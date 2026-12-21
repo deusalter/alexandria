@@ -272,6 +272,7 @@ function weatherVec(name, lamp) {
 function craftVec(name) {
   return (CRAFT_PRESETS[name] || [0, 0, 0, 0]).slice();
 }
+let hourReadAt = Date.now();   // by the clock, so the light is right again after a long rest
 function nowHour() { const d = new Date(); return d.getHours() + d.getMinutes() / 60; }
 function setHour(h, say, weatherName) {
   state.hour = ((h % 24) + 24) % 24; state.hourFixed = true;
@@ -2979,7 +2980,7 @@ function frame(now, dt, wind) {
   // the hour (decoration): the real clock, or a time-lapse in ambient (an hour every 25 s); held still under reduced motion
   if (!reduced) {
     if (state.ambient) { const nightH = state.hour > 21.5 || state.hour < 5; state.hour = (state.hour + dt / (nightH ? 8 : 25)) % 24; arr.hourCur = arr.hourGoal = state.hour; }
-    else if (!state.hourFixed && Math.floor(state.time) % 30 === 0) { state.hour = nowHour(); arr.hourGoal = state.hour; }
+    else if (!state.hourFixed && Math.abs(Date.now() - hourReadAt) > 30000) { hourReadAt = Date.now(); state.hour = nowHour(); arr.hourGoal = state.hour; }
     state.glint += dt * 0.55 * state.decor * wind;
   }
   // smooth transitions for hour, weather behind the glass, room lamp, and lantern
