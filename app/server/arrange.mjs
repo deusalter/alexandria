@@ -844,9 +844,11 @@ function filterShellVocabForClient(vocab, state) {
     ? new Set(state.supportedVerbs.filter((v) => typeof v === 'string'))
     : null;
   const filteredVerbs = {};
+  let includedArchiveVerb = false;
   for (const [vn, vs] of Object.entries(vocab.verbs || {})) {
-    if (ARCHIVE_REF_VERBS.has(vn) && !(supported && supported.has(vn))) {
-      continue;
+    if (ARCHIVE_REF_VERBS.has(vn)) {
+      if (!(supported && supported.has(vn))) continue;
+      includedArchiveVerb = true;
     }
     filteredVerbs[vn] = vs;
   }
@@ -855,8 +857,12 @@ function filterShellVocabForClient(vocab, state) {
         Array.isArray(ex?.do) && ex.do.every((d) => !ARCHIVE_REF_VERBS.has(d?.verb) || (supported && supported.has(d.verb)))
       )
     : undefined;
+  const description = includedArchiveVerb
+    ? vocab.description
+    : 'Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order or pull forward Library works, arrange memory and discovery lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.';
   return {
     ...vocab,
+    description,
     verbs: filteredVerbs,
     ...(filteredExamples ? { examples: filteredExamples } : {}),
   };
@@ -873,8 +879,14 @@ function compactVocabForPrompt(vocab, state = null) {
     if (!f || typeof f !== 'object') return f;
     const out = { type: f.type };
     if (f.required) out.required = true;
+    if (f.integer) out.integer = true;
+    if (f.nonEmpty) out.nonEmpty = true;
     if (f.min != null) out.min = f.min;
     if (f.max != null) out.max = f.max;
+    if (f.minLength != null) out.minLength = f.minLength;
+    if (f.maxLength != null) out.maxLength = f.maxLength;
+    if (f.minItems != null) out.minItems = f.minItems;
+    if (f.maxItems != null) out.maxItems = f.maxItems;
     if (f.values) out.values = f.values;
     if (f.items) out.items = compactField(f.items);
     if (f.fields) {
@@ -1495,6 +1507,47 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     });
   };
 
+  const supportedSet = Array.isArray(state?.supportedVerbs)
+    ? new Set(state.supportedVerbs.filter((v) => typeof v === 'string'))
+    : null;
+
+  const validateForClient = async (directives, activeScope) => {
+    const allowedList = [];
+    const unsupportedRefused = [];
+    for (let i = 0; i < (Array.isArray(directives) ? directives.length : 0); i++) {
+      const d = directives[i];
+      if (
+        activeScope === 'shell' &&
+        d &&
+        typeof d.verb === 'string' &&
+        ARCHIVE_REF_VERBS.has(d.verb.trim()) &&
+        !(supportedSet && supportedSet.has(d.verb.trim()))
+      ) {
+        unsupportedRefused.push({
+          index: i,
+          verb: d.verb.trim(),
+          reason: `Verb "${d.verb.trim()}" is not advertised in state.supportedVerbs by this client.`,
+        });
+        continue;
+      }
+      allowedList.push(d);
+    }
+    const archiveIndex = await getArchiveIndexIfNeeded(allowedList);
+    const validation = allowedList.length > 0
+      ? await validateDirectives(allowedList, {
+          scope: activeScope,
+          graph,
+          agent,
+          state,
+          archiveIndex,
+        })
+      : { valid: [], refused: [] };
+    return {
+      valid: Array.isArray(validation?.valid) ? validation.valid : [],
+      refused: [...unsupportedRefused, ...(Array.isArray(validation?.refused) ? validation.refused : [])],
+    };
+  };
+
   try {
     let attempts = 1;
     let raw = await executeAttempt(1, null);
@@ -1508,16 +1561,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
     if (extracted.ok) {
       scope = determineValidationScope(extracted.value.do, place, graph);
-      const archiveIndex = await getArchiveIndexIfNeeded(extracted.value.do);
-      const validation = await validateDirectives(extracted.value.do, {
-        scope,
-        graph,
-        agent,
-        state,
-        archiveIndex,
-      });
-      valid = Array.isArray(validation?.valid) ? validation.valid : [];
-      refused = Array.isArray(validation?.refused) ? validation.refused : [];
+      const validation = await validateForClient(extracted.value.do, scope);
+      valid = validation.valid;
+      refused = validation.refused;
     }
 
     if (!extracted.ok || valid.length === 0) {
@@ -1540,16 +1586,9 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
       if (extracted.ok) {
         scope = determineValidationScope(extracted.value.do, place, graph);
-        const archiveIndex = await getArchiveIndexIfNeeded(extracted.value.do);
-        const validation = await validateDirectives(extracted.value.do, {
-          scope,
-          graph,
-          agent,
-          state,
-          archiveIndex,
-        });
-        valid = Array.isArray(validation?.valid) ? validation.valid : [];
-        refused = Array.isArray(validation?.refused) ? validation.refused : [];
+        const validation = await validateForClient(extracted.value.do, scope);
+        valid = validation.valid;
+        refused = validation.refused;
       }
     }
 

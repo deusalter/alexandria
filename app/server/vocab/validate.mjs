@@ -239,7 +239,7 @@ function validateValue(val, rawSpec, paramPath, verb, index, extraRefused) {
       const nestedRefused = [];
       const refusedKeys = new Set();
       for (const [fk, fv] of Object.entries(val)) {
-        if (!(fk in spec.fields)) {
+        if (!Object.prototype.hasOwnProperty.call(spec.fields, fk)) {
           if (spec.allowExtra) {
             cleaned[fk] = clone(fv);
           } else {
@@ -340,7 +340,7 @@ function matchTargetShape(target, shape, verb) {
     }
   }
   for (const [k, v] of Object.entries(target)) {
-    if (!(k in fields)) {
+    if (!Object.prototype.hasOwnProperty.call(fields, k)) {
       if (!allowExtra) {
         return { ok: false, reason: `Unknown target field "${k}" for ${verb}.` };
       }
@@ -599,11 +599,23 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
   if (verb === 'passages.gather') {
     const passages = Array.isArray(cleanParams.passages) ? cleanParams.passages : [];
     const kept = [];
+    const seenKeys = new Set();
     for (let i = 0; i < passages.length; i++) {
       const p = passages[i];
       const spanErr = checkSpanConsistency(p, `passages[${i}]`);
       if (spanErr) {
         refused.push({ index, verb, param: `passages[${i}]`, value: p, reason: spanErr });
+        continue;
+      }
+      const key = `${p.ref}::${p.start ?? ''}::${p.end ?? ''}`;
+      if (seenKeys.has(key)) {
+        refused.push({
+          index,
+          verb,
+          param: `passages[${i}]`,
+          value: p.ref,
+          reason: `Passage "${p.ref}" is duplicated in this spread.`,
+        });
         continue;
       }
       if (archiveIdx) {
@@ -613,6 +625,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
           continue;
         }
       }
+      seenKeys.add(key);
       kept.push(p);
     }
     if (kept.length < 2) {
@@ -620,7 +633,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
         index,
         verb,
         param: 'passages',
-        reason: `passages.gather needs at least 2 valid archive passages (only ${kept.length} survived).`,
+        reason: `passages.gather needs at least 2 distinct valid archive passages (only ${kept.length} survived).`,
       });
       return false;
     }
@@ -631,11 +644,23 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
   if (verb === 'thread.follow') {
     const stops = Array.isArray(cleanParams.stops) ? cleanParams.stops : [];
     const kept = [];
+    const seenKeys = new Set();
     for (let i = 0; i < stops.length; i++) {
       const s = stops[i];
       const spanErr = checkSpanConsistency(s, `stops[${i}]`);
       if (spanErr) {
         refused.push({ index, verb, param: `stops[${i}]`, value: s, reason: spanErr });
+        continue;
+      }
+      const key = `${s.ref}::${s.start ?? ''}::${s.end ?? ''}`;
+      if (seenKeys.has(key)) {
+        refused.push({
+          index,
+          verb,
+          param: `stops[${i}]`,
+          value: s.ref,
+          reason: `Stop "${s.ref}" is duplicated in this thread.`,
+        });
         continue;
       }
       if (archiveIdx) {
@@ -645,6 +670,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
           continue;
         }
       }
+      seenKeys.add(key);
       kept.push(s);
     }
     if (kept.length < 3) {
@@ -652,7 +678,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
         index,
         verb,
         param: 'stops',
-        reason: `thread.follow needs at least 3 valid stops (only ${kept.length} survived).`,
+        reason: `thread.follow needs at least 3 distinct valid stops (only ${kept.length} survived).`,
       });
       return false;
     }
@@ -707,9 +733,21 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
   if (verb === 'library.group') {
     const groups = Array.isArray(cleanParams.groups) ? cleanParams.groups : [];
     const seenWorkIds = new Set();
+    const seenGroupNames = new Set();
     const keptGroups = [];
     for (let gi = 0; gi < groups.length; gi++) {
       const g = groups[gi];
+      const normName = String(g.name || '').trim().toLowerCase();
+      if (seenGroupNames.has(normName)) {
+        refused.push({
+          index,
+          verb,
+          param: `groups[${gi}].name`,
+          value: g.name,
+          reason: `Group name "${g.name}" is already used in this grouping.`,
+        });
+        continue;
+      }
       const keptIds = [];
       for (let ii = 0; ii < g.ids.length; ii++) {
         const id = g.ids[ii];
@@ -737,6 +775,7 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
         keptIds.push(id);
       }
       if (keptIds.length > 0) {
+        seenGroupNames.add(normName);
         keptGroups.push({ name: g.name, ids: keptIds });
       } else {
         refused.push({
@@ -1081,7 +1120,7 @@ export function validateDirectives(list, options = {}) {
 
     for (const k of incomingKeys) {
       const v = rawParams[k];
-      if (!(k in activeParams)) {
+      if (!Object.prototype.hasOwnProperty.call(activeParams, k)) {
         refusedParamKeys.add(k);
         refused.push({
           index,
