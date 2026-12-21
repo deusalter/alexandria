@@ -318,7 +318,7 @@
     return D;
   }
 
-  /* ---------- 5. Siphonophore Colony: her three manuscripts ---------- */
+  /* ---------- 5. Siphonophore Colony: your manuscripts ---------- */
   function drawColony(ms) {
     const D = new Drawing(), chs = ms.chapters || [], N = Math.max(1, chs.length);
     const W = 132, x0 = 18, sag = 11;
@@ -365,7 +365,7 @@
     return D;
   }
 
-  /* ---------- 6. Foraminifer: her memory entries ---------- */
+  /* ---------- 6. Foraminifer: your memory entries ---------- */
   function drawForam(m) {
     const D = new Drawing(), seed = hash(m.id || 'mem');
     const COIL = { journal: 'spiral', 'reading-log': 'spiral', letter: 'uniserial', 'letter-received': 'uniserial', email: 'uniserial', 'email-received': 'uniserial', postcard: 'uniserial', list: 'biserial', conversation: 'biserial', messages: 'biserial', dream: 'cluster', fragment: 'spiral', 'voice-note': 'flask', photo: 'orb' };
@@ -408,7 +408,7 @@
 
   function daysAgo(iso, todayIso) {
     if (!iso) return 1e5;
-    const t = new Date((todayIso || '2026-12-14').slice(0, 10) + 'T12:00:00Z');
+    const t = new Date((todayIso || new Date().toISOString().slice(0, 10)).slice(0, 10) + 'T12:00:00Z');
     const d = new Date(iso.slice(0, 10) + 'T12:00:00Z');
     return Math.round((t - d) / 864e5);
   }
@@ -531,7 +531,7 @@
     manuscriptsOnShelf: true,
     swatch: { ground: '#DDDCD4', leaf: '#EFEEE8', ink: '#1D1C19', accent: '#BC0E32', chips: ['#DDDCD4', '#1D1C19', '#BC0E32'] },
     graph: 'planet',
-    reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Her notes sit on the right in Special Elite with carmine marks, and her Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
+    reading: 'The book is set in Old Standard TT on an inset leaf over lithographic stone. Your notes sit on the right in Special Elite with carmine marks, and your Bench drafts are set in Literata. Agents speak from the left on cut-paper determination slips pinned across the leaf edge: scissor-cut and hatched for Claude Code (IBM Plex Sans), torn and perforated for Codex (Commit Mono), and clipped Prussian cyanotype for Antigravity (Space Grotesk). Dotted edges mark inference; solid lines mark what was observed. In the Cabinet, each book and manuscript is grown as a deterministic specimen silhouette from its structure.',
 
     slots: {
       /* ---------- 1. SHELF: THE CABINET (3 manuscript colonies + 89 work specimens) ---------- */
@@ -543,19 +543,19 @@
         const pager = document.createElement('div'); pager.className = 'hb-pager'; pager.setAttribute('role', 'navigation'); pager.setAttribute('aria-label', 'Cabinet plates'); pager.hidden = true;
         inner.append(colRow, grid); cab.append(inner, pager); el.append(cab);
 
-        const todayIso = (AX.A.meta && AX.A.meta.today) || '2026-12-14';
+        const todayIso = (AX.A.meta && AX.A.meta.today) || new Date().toISOString().slice(0, 10);
         const nodes = {};
         const workBtns = [];
         const workIdx = new Map();
         let fig = 0;
 
-        // Her 3 manuscripts as siphonophore colonies (always visible at head of cabinet)
+        // Your manuscripts as siphonophore colonies (always visible at head of cabinet)
         (AX.A.manuscripts || []).forEach(ms => {
           fig++;
           const btn = document.createElement('button');
           btn.className = 'hb-spec mine';
           btn.dataset.id = ms.id;
-          btn.title = `${ms.title} — her manuscript (${ms.chapters.length} chapters)`;
+          btn.title = `${ms.title} — your manuscript (${ms.chapters.length} chapters)`;
           btn.innerHTML =
             `<span class="hb-spec-num">${fig}</span>` +
             `<span class="hb-spec-body">${colonySVG(ms, 146)}</span>` +
@@ -566,7 +566,7 @@
           nodes[ms.id] = btn;
         });
 
-        // All 89 works as deterministic morphological silhouettes
+        // All works as deterministic morphological silhouettes
         ctx.works.forEach((w, idx) => {
           fig++;
           const btn = document.createElement('button');
@@ -859,7 +859,7 @@
         const totalLen = lens.reduce((s, v) => s + v, 0) || 1;
         const avail = Math.max(20, Hh - gap * (count - 1) - minH * count);
 
-        // Which blocks carry agent glosses (left) or her marks (right)?
+        // Which blocks carry agent glosses (left) or your marks (right)?
         const agentBlocks = new Set();
         (P.items && P.items.left || []).forEach(it => {
           const b = it.anchor && it.anchor.closest ? it.anchor.closest('[data-block]') : null;
@@ -875,7 +875,7 @@
           const rect = svgEl('rect', { class: 'cb', x: -cw / 2, y: r1(y), width: cw, height: r1(h) });
           g.append(rect);
 
-          // Carmine setae on cells with her highlights/notes
+          // Carmine setae on cells with your highlights/notes
           const marks = b.querySelectorAll('mark.hl').length;
           for (let k = 0; k < Math.min(marks, 3); k++) {
             const sy = y + h * (0.28 + k * 0.24);
@@ -924,12 +924,12 @@
       });
 
 
-      // Deterministic foraminifer figure in Her memory entry header
+      // Deterministic foraminifer figure in Your memory entry header
       if (ctx.surface === 'human-memory') {
-        const entry = main.querySelector('.page.memory.her .entry');
+        const entry = main.querySelector('.page.memory.you .entry');
         const r = AX.state.route || {};
         if (entry && !entry.querySelector('.hb-entry-fig') && (!r.arg || !r.arg.startsWith('notes'))) {
-          const mid = r.arg && AX.A.get(r.arg) ? r.arg : 'h-2019-03-17';
+          const mid = r.arg && AX.A.get(r.arg) ? r.arg : ((entry.closest('.page').querySelector('.mem-index .mi.on') || {}).dataset || {}).id;
           const m = AX.A.get(mid);
           if (m && m.kind) {
             const fig = document.createElement('div');
