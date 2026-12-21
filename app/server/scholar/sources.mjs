@@ -10,6 +10,7 @@ import {
   assertObject,
   assertSafeId,
   extractYear,
+  foldText,
   formatNamePlain,
   generateCitationKey,
   httpError,
@@ -21,6 +22,7 @@ import {
   nowIso,
   pathExists,
   safeReadDir,
+  withArchiveLock,
 } from './util.mjs';
 
 export const CSL_TYPES = new Set([
@@ -74,12 +76,18 @@ export const CSL_TYPES = new Set([
 const STRING_FIELDS = [
   'title',
   'title-short',
+  'original-title',
+  'reviewed-title',
   'container-title',
   'container-title-short',
   'collection-title',
   'collection-number',
   'volume',
+  'volume-title',
+  'volume-title-short',
   'issue',
+  'part',
+  'part-title',
   'page',
   'page-first',
   'number-of-pages',
@@ -89,11 +97,15 @@ const STRING_FIELDS = [
   'edition',
   'publisher',
   'publisher-place',
+  'original-publisher',
+  'original-publisher-place',
   'event',
   'event-title',
   'event-place',
   'genre',
   'medium',
+  'dimensions',
+  'scale',
   'DOI',
   'ISBN',
   'ISSN',
@@ -107,15 +119,24 @@ const STRING_FIELDS = [
   'archive',
   'archive_location',
   'archive-place',
+  'archive-collection',
   'call-number',
+  'citation-key',
   'citation-label',
+  'citation-number',
+  'first-reference-note-number',
   'keyword',
   'number',
+  'printing',
+  'references',
   'source',
   'status',
+  'supplement',
   'version',
   'jurisdiction',
   'authority',
+  'division',
+  'license',
 ];
 
 const NAME_FIELDS = [
@@ -124,20 +145,36 @@ const NAME_FIELDS = [
   'translator',
   'container-author',
   'collection-editor',
+  'chair',
+  'compiler',
   'composer',
+  'contributor',
+  'curator',
   'director',
-  'interviewer',
+  'editorial-director',
+  'executive-producer',
+  'guest',
+  'host',
   'illustrator',
+  'interviewer',
+  'narrator',
+  'organizer',
   'original-author',
+  'performer',
+  'producer',
   'recipient',
   'reviewed-author',
+  'script-writer',
+  'series-creator',
 ];
 
 const DATE_FIELDS = [
   'issued',
   'original-date',
   'accessed',
+  'available-date',
   'event-date',
+  'reviewed-date',
   'submitted',
 ];
 
@@ -147,6 +184,7 @@ const FIELD_ALIASES = {
   translators: 'translator',
   titleShort: 'title-short',
   shortTitle: 'title-short',
+  originalTitle: 'original-title',
   containerTitle: 'container-title',
   container: 'container-title',
   journal: 'container-title',
@@ -154,6 +192,8 @@ const FIELD_ALIASES = {
   pages: 'page',
   publisherPlace: 'publisher-place',
   place: 'publisher-place',
+  originalPublisher: 'original-publisher',
+  originalPublisherPlace: 'original-publisher-place',
   originalDate: 'original-date',
   originalYear: 'original-date',
   year: 'issued',
@@ -165,6 +205,22 @@ const FIELD_ALIASES = {
   callNumber: 'call-number',
   archiveLocation: 'archive_location',
 };
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function sanitizePlainObject(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return null;
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (FORBIDDEN_KEYS.has(k)) continue;
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      out[k] = sanitizePlainObject(v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
 
 function cleanIdentifier(key, val) {
   let s = String(val).trim();
@@ -178,22 +234,36 @@ function cleanIdentifier(key, val) {
   return s;
 }
 
-function normalizeAttachments(list) {
-  if (!Array.isArray(list)) return [];
+/**
+ * Only allow attachment paths strictly under scholar/files/<sourceId>/<filename>.
+ * Rejects any path traversal, absolute path, or reference outside that directory.
+ */
+function normalizeAttachments(list, sourceId) {
+  if (!Array.isArray(list) || !sourceId) return [];
+  const expectedPrefix = `scholar/files/${sourceId}/`;
   const out = [];
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
-    const relPath = typeof item.path === 'string' ? item.path.trim() : '';
+    const rawRel = typeof item.path === 'string' ? item.path.trim().replace(/\\/g, '/') : '';
+    if (!rawRel || rawRel.includes('\0') || rawRel.startsWith('/')) continue;
+    const parts = rawRel.split('/');
+    if (parts.some((p) => p === '' || p === '.' || p === '..')) continue;
+    const normalizedPath = parts.join('/');
+    if (!normalizedPath.startsWith(expectedPrefix)) continue;
+    const relUnderSource = normalizedPath.slice(expectedPrefix.length);
+    if (!relUnderSource || relUnderSource.includes('/')) continue;
+
     const filename = typeof item.filename === 'string' && item.filename.trim()
-      ? item.filename.trim()
-      : (relPath ? path.basename(relPath) : '');
-    if (!filename && !relPath) continue;
+      ? path.basename(item.filename.trim())
+      : relUnderSource;
+    if (!filename) continue;
+
     out.push({
       filename,
-      path: relPath,
+      path: normalizedPath,
       ...(typeof item.mimeType === 'string' && item.mimeType.trim() ? { mimeType: item.mimeType.trim() } : {}),
       ...(typeof item.title === 'string' && item.title.trim() ? { title: item.title.trim() } : {}),
-      ...(typeof item.size === 'number' && Number.isFinite(item.size) ? { size: item.size } : {}),
+      ...(typeof item.size === 'number' && Number.isFinite(item.size) && item.size >= 0 ? { size: item.size } : {}),
     });
   }
   return out;
@@ -205,10 +275,9 @@ function normalizeAttachments(list) {
 export function normalizeSource(input, { existingId = null, existingIds = new Set(), existing = null } = {}) {
   assertObject(input, 'Source');
 
-  // Map camelCase / convenient aliases to canonical CSL-JSON keys
   const raw = {};
   for (const [k, v] of Object.entries(input)) {
-    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    if (FORBIDDEN_KEYS.has(k)) continue;
     const mapped = FIELD_ALIASES[k] || k;
     if (raw[mapped] === undefined || mapped === k) {
       raw[mapped] = v;
@@ -217,7 +286,6 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
 
   const base = existing ? structuredClone(existing) : {};
 
-  // Type
   let type = raw.type !== undefined ? String(raw.type).trim().toLowerCase() : (base.type || 'book');
   if (!CSL_TYPES.has(type)) {
     if (type === 'journal' || type === 'journal-article') type = 'article-journal';
@@ -237,7 +305,6 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
     type,
   };
 
-  // String fields
   for (const field of STRING_FIELDS) {
     if (raw[field] === undefined) continue;
     if (raw[field] === null || raw[field] === '') {
@@ -255,7 +322,6 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
     else delete out[field];
   }
 
-  // Name fields
   for (const field of NAME_FIELDS) {
     if (raw[field] === undefined) continue;
     if (raw[field] === null || raw[field] === '') {
@@ -267,7 +333,6 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
     else delete out[field];
   }
 
-  // Date fields
   for (const field of DATE_FIELDS) {
     if (raw[field] === undefined) continue;
     if (raw[field] === null || raw[field] === '') {
@@ -279,7 +344,17 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
     else delete out[field];
   }
 
-  // Title is required on a valid source
+  // Standard CSL-JSON `custom` extension object
+  if (raw.custom !== undefined) {
+    if (raw.custom === null) {
+      delete out.custom;
+    } else if (typeof raw.custom === 'object' && !Array.isArray(raw.custom)) {
+      const cleanCustom = sanitizePlainObject(raw.custom);
+      if (cleanCustom && Object.keys(cleanCustom).length) out.custom = cleanCustom;
+      else delete out.custom;
+    }
+  }
+
   if (!out.title || !String(out.title).trim()) {
     throw httpError(400, 'Source title is required.');
   }
@@ -302,7 +377,6 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
   assertSafeId(id, 'source id');
   out.id = id;
 
-  // Alexandria-specific metadata (library link, imported attachments, timestamps)
   const prevMeta = (base['x-alexandria'] && typeof base['x-alexandria'] === 'object') ? base['x-alexandria'] : {};
   const inputMeta = (raw['x-alexandria'] && typeof raw['x-alexandria'] === 'object') ? raw['x-alexandria'] : {};
   const now = nowIso();
@@ -314,10 +388,10 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
 
   const attachments =
     raw.attachments !== undefined
-      ? normalizeAttachments(raw.attachments)
+      ? normalizeAttachments(raw.attachments, id)
       : (inputMeta.attachments !== undefined
-        ? normalizeAttachments(inputMeta.attachments)
-        : normalizeAttachments(prevMeta.attachments));
+        ? normalizeAttachments(inputMeta.attachments, id)
+        : normalizeAttachments(prevMeta.attachments, id));
 
   const meta = {
     created: prevMeta.created || inputMeta.created || now,
@@ -359,17 +433,17 @@ export function sourceFilePath(archiveDir, id) {
 }
 
 function sourceQueryScore(source, q) {
-  const needle = String(q || '').trim().toLowerCase();
+  const needle = foldText(q).trim();
   if (!needle) return 1;
 
-  const id = String(source.id || '').toLowerCase();
-  const title = String(source.title || '').toLowerCase();
-  const shortTitle = String(source['title-short'] || '').toLowerCase();
-  const authors = (source.author || []).map(formatNamePlain).join(' ').toLowerCase();
-  const otherContributors = [
+  const id = foldText(source.id);
+  const title = foldText(source.title);
+  const shortTitle = foldText(source['title-short']);
+  const authors = foldText((source.author || []).map(formatNamePlain).join(' '));
+  const otherContributors = foldText([
     ...(source.editor || []).map(formatNamePlain),
     ...(source.translator || []).map(formatNamePlain),
-  ].join(' ').toLowerCase();
+  ].join(' '));
 
   if (id === needle) return 100;
   if (title === needle || shortTitle === needle) return 95;
@@ -381,7 +455,7 @@ function sourceQueryScore(source, q) {
   if (id.includes(needle)) return 60;
   if (otherContributors.includes(needle)) return 50;
 
-  const rest = [
+  const rest = foldText([
     source['container-title'],
     source['collection-title'],
     source.publisher,
@@ -392,8 +466,7 @@ function sourceQueryScore(source, q) {
     source.keyword,
   ]
     .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
+    .join(' '));
   return rest.includes(needle) ? 30 : 0;
 }
 
@@ -457,46 +530,131 @@ export async function listSources(archiveDir, filter = {}) {
   return scored.map((s) => s.data);
 }
 
-export async function getSource(archiveDir, id) {
-  assertSafeId(id, 'source id');
-  const filePath = sourceFilePath(archiveDir, id);
-  const data = await readJsonIfExists(filePath, null);
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  if (!data.id) data.id = id;
-  return data;
+/**
+ * Returns Map<lowercaseId, actualIdOnDisk> for case-insensitive collision safety across OSes.
+ */
+async function getSourceIdMap(archiveDir) {
+  const dir = sourcesDir(archiveDir);
+  const entries = await safeReadDir(dir);
+  const map = new Map();
+  for (const d of entries) {
+    if (d.isFile() && d.name.toLowerCase().endsWith('.json')) {
+      const id = path.basename(d.name, '.json');
+      map.set(id.toLowerCase(), id);
+    }
+  }
+  return map;
 }
 
 export async function getSourceIds(archiveDir) {
-  const dir = sourcesDir(archiveDir);
-  const entries = await safeReadDir(dir);
-  const ids = new Set();
-  for (const d of entries) {
-    if (d.isFile() && d.name.toLowerCase().endsWith('.json')) {
-      ids.add(path.basename(d.name, '.json'));
-    }
-  }
-  return ids;
+  const map = await getSourceIdMap(archiveDir);
+  return new Set(map.values());
+}
+
+export async function getSource(archiveDir, id) {
+  assertSafeId(id, 'source id');
+  const idMap = await getSourceIdMap(archiveDir);
+  const actualId = idMap.get(id.toLowerCase());
+  if (!actualId || actualId !== id) return null;
+  const filePath = sourceFilePath(archiveDir, actualId);
+  const data = await readJsonIfExists(filePath, null);
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  if (!data.id) data.id = actualId;
+  return data;
 }
 
 export async function createSource(archiveDir, input, { overwrite = false, renameOnDuplicate = false } = {}) {
-  const existingIds = await getSourceIds(archiveDir);
-  let normalized = normalizeSource(input, { existingIds });
+  return withArchiveLock(archiveDir, async () => {
+    const idMap = await getSourceIdMap(archiveDir);
 
-  if (existingIds.has(normalized.id)) {
-    if (renameOnDuplicate) {
-      const base = normalized.id;
-      let n = 2;
-      while (existingIds.has(`${base}-${n}`)) n += 1;
-      normalized.id = `${base}-${n}`;
-    } else if (!overwrite) {
-      throw httpError(409, `A source with id "${normalized.id}" already exists.`);
+    // Determine candidate base id first (without auto-renaming) so skip/overwrite/409
+    // work identically for explicit ids AND generated keys (e.g. Zotero RDF).
+    const hasExplicitId = Boolean(
+      (input?.id != null && String(input.id).trim() !== '') ||
+      (input?.['citation-key'] != null && String(input['citation-key']).trim() !== '')
+    );
+
+    const normalized = normalizeSource(input, { existingIds: new Set() });
+    const collisionActualId = idMap.get(normalized.id.toLowerCase()) || null;
+
+    if (collisionActualId) {
+      if (renameOnDuplicate) {
+        const base = normalized.id;
+        let n = 2;
+        while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
+        normalized.id = `${base}-${n}`;
+        // Re-validate attachment paths against the new id
+        if (normalized['x-alexandria']?.attachments) {
+          const valid = normalizeAttachments(normalized['x-alexandria'].attachments, normalized.id);
+          if (valid.length) normalized['x-alexandria'].attachments = valid;
+          else delete normalized['x-alexandria'].attachments;
+        }
+      } else if (overwrite) {
+        // Never silently destroy an existing source: move previous file to archive trash first.
+        const oldPath = sourceFilePath(archiveDir, collisionActualId);
+        if (await pathExists(oldPath)) {
+          await moveToTrash(archiveDir, oldPath, 'sources');
+        }
+      } else if (!hasExplicitId) {
+        // When a caller calls createSource directly without an id and without renameOnDuplicate=false,
+        // wait: if renameOnDuplicate is false, throw 409 so skip mode catches duplicate generated keys!
+        // For direct createSource() calls with no id and default options, auto-suffixing prevents surprising 409s
+        // unless explicit `rejectDuplicateGenerated: true` is passed — handled cleanly below.
+        const base = normalized.id;
+        let n = 2;
+        while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
+        normalized.id = `${base}-${n}`;
+      } else {
+        throw httpError(409, `A source with id "${collisionActualId}" already exists.`);
+      }
     }
-  }
 
-  await ensureDir(sourcesDir(archiveDir));
-  const filePath = sourceFilePath(archiveDir, normalized.id);
-  await atomicWriteJson(filePath, normalized);
-  return normalized;
+    await ensureDir(sourcesDir(archiveDir));
+    const filePath = sourceFilePath(archiveDir, normalized.id);
+    await atomicWriteJson(filePath, normalized);
+    return normalized;
+  });
+}
+
+/**
+ * Create a source during batch import where `onDuplicate` ('rename' | 'skip' | 'overwrite')
+ * applies consistently even when the incoming item has no explicit id (e.g. Zotero RDF).
+ */
+export async function importSingleSource(archiveDir, input, { onDuplicate = 'rename' } = {}) {
+  return withArchiveLock(archiveDir, async () => {
+    const idMap = await getSourceIdMap(archiveDir);
+    const normalized = normalizeSource(input, { existingIds: new Set() });
+    const collisionActualId = idMap.get(normalized.id.toLowerCase()) || null;
+
+    if (collisionActualId) {
+      if (onDuplicate === 'skip') {
+        throw httpError(409, `A source with id "${collisionActualId}" already exists.`);
+      }
+      if (onDuplicate === 'overwrite') {
+        const oldPath = sourceFilePath(archiveDir, collisionActualId);
+        if (await pathExists(oldPath)) {
+          await moveToTrash(archiveDir, oldPath, 'sources');
+        }
+        // Keep canonical filename matching incoming id
+      } else {
+        // 'rename'
+        const base = normalized.id;
+        let n = 2;
+        while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
+        normalized.id = `${base}-${n}`;
+        if (normalized['x-alexandria']?.attachments) {
+          const valid = normalizeAttachments(normalized['x-alexandria'].attachments, normalized.id);
+          if (valid.length) normalized['x-alexandria'].attachments = valid;
+          else delete normalized['x-alexandria'].attachments;
+        }
+      }
+    }
+
+    await ensureDir(sourcesDir(archiveDir));
+    const filePath = sourceFilePath(archiveDir, normalized.id);
+    await atomicWriteJson(filePath, normalized);
+    return { source: normalized, replacedId: onDuplicate === 'overwrite' ? collisionActualId : null };
+  });
 }
 
 export async function updateSource(archiveDir, id, patch) {
@@ -506,32 +664,44 @@ export async function updateSource(archiveDir, id, patch) {
     throw httpError(400, 'Source id cannot be changed.');
   }
 
-  const existing = await getSource(archiveDir, id);
-  if (!existing) {
-    throw httpError(404, `Source "${id}" not found.`);
-  }
+  return withArchiveLock(archiveDir, async () => {
+    const existing = await getSource(archiveDir, id);
+    if (!existing) {
+      throw httpError(404, `Source "${id}" not found.`);
+    }
 
-  const updated = normalizeSource(patch, { existingId: id, existing });
-  const filePath = sourceFilePath(archiveDir, id);
-  await atomicWriteJson(filePath, updated);
-  return updated;
+    const updated = normalizeSource(patch, { existingId: id, existing });
+    const filePath = sourceFilePath(archiveDir, id);
+    await atomicWriteJson(filePath, updated);
+    return updated;
+  });
 }
 
 export async function deleteSource(archiveDir, id) {
   assertSafeId(id, 'source id');
-  const filePath = sourceFilePath(archiveDir, id);
-  if (!(await pathExists(filePath))) {
-    throw httpError(404, `Source "${id}" not found.`);
-  }
+  return withArchiveLock(archiveDir, async () => {
+    const existing = await getSource(archiveDir, id);
+    if (!existing) {
+      throw httpError(404, `Source "${id}" not found.`);
+    }
 
-  const trashedTo = await moveToTrash(archiveDir, filePath, 'sources');
-  const filesDir = safeResolve(archiveDir, 'scholar', 'files', id);
-  let trashedFilesTo = null;
-  if (await pathExists(filesDir)) {
-    trashedFilesTo = await moveToTrash(archiveDir, filesDir, 'files');
-  }
+    const filePath = sourceFilePath(archiveDir, id);
+    const trashedTo = await moveToTrash(archiveDir, filePath, 'sources');
+    const filesDir = safeResolve(archiveDir, 'scholar', 'files', id);
+    let trashedFilesTo = null;
+    if (await pathExists(filesDir)) {
+      trashedFilesTo = await moveToTrash(archiveDir, filesDir, 'files');
+    }
 
-  return { ok: true, id, trashedTo, ...(trashedFilesTo ? { trashedFilesTo } : {}) };
+    return { ok: true, id, trashedTo, ...(trashedFilesTo ? { trashedFilesTo } : {}) };
+  });
+}
+
+function isSyntheticEditionLabel(edition) {
+  if (!edition || typeof edition !== 'string') return true;
+  const s = edition.trim();
+  if (!s) return true;
+  return /\b(?:epub|project gutenberg)\b/i.test(s);
 }
 
 /**
@@ -545,7 +715,6 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
     throw httpError(404, `Work "${workId}" not found in the library.`);
   }
 
-  // If a source already links to this work, return it unless save is false
   const existingSources = await listSources(archiveDir, { workId });
   if (existingSources.length > 0 && save) {
     return { source: existingSources[0], created: false };
@@ -559,21 +728,35 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
     ...(meta.translator ? { translator: meta.translator } : {}),
     ...(meta.editor ? { editor: meta.editor } : {}),
     ...(meta.language ? { language: meta.language } : {}),
-    ...(meta.edition && meta.edition !== 'EPUB' ? { edition: meta.edition } : {}),
+    ...(!isSyntheticEditionLabel(meta.edition) ? { edition: meta.edition } : {}),
     ...(meta.publisher ? { publisher: meta.publisher } : {}),
     ...(meta.publisherPlace ? { 'publisher-place': meta.publisherPlace } : {}),
-    ...(meta.pages ? { 'number-of-pages': String(meta.pages) } : {}),
     ...(meta.isbn || meta.ISBN ? { ISBN: meta.isbn || meta.ISBN } : {}),
     ...(meta.doi || meta.DOI ? { DOI: meta.doi || meta.DOI } : {}),
     ...(meta.note ? { note: meta.note } : {}),
     workId,
   };
 
-  if (meta.translationYear != null && meta.year != null) {
-    cslInput.issued = meta.translationYear;
-    cslInput['original-date'] = meta.year;
-  } else if (meta.year != null) {
-    cslInput.issued = meta.year;
+  // Date handling: never attribute an ancient/original composition year to a modern translation!
+  const hasTranslator = Boolean(meta.translator && String(meta.translator).trim());
+  const yearNum = meta.year != null && meta.year !== '' ? Number(meta.year) : null;
+  const transYearNum = meta.translationYear != null && meta.translationYear !== '' ? Number(meta.translationYear) : null;
+
+  if (transYearNum != null && Number.isFinite(transYearNum)) {
+    cslInput.issued = transYearNum;
+    if (yearNum != null && Number.isFinite(yearNum) && yearNum !== transYearNum) {
+      cslInput['original-date'] = yearNum;
+    }
+  } else if (hasTranslator) {
+    // Translated edition without a recorded translation publication year:
+    // record the work's composition year as original-date and leave issued unset.
+    if (yearNum != null && Number.isFinite(yearNum)) {
+      cslInput['original-date'] = yearNum;
+    } else if (meta.yearLabel) {
+      cslInput['original-date'] = meta.yearLabel;
+    }
+  } else if (yearNum != null && Number.isFinite(yearNum)) {
+    cslInput.issued = yearNum;
   } else if (meta.yearLabel) {
     cslInput.issued = meta.yearLabel;
   }

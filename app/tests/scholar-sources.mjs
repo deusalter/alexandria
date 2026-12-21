@@ -475,6 +475,217 @@ await check('Zotero ZIP export (nested folder, BibTeX + files/) imports attachme
   });
 });
 
+await check('Regression: case-insensitive id collisions, concurrent creates, and trash-on-overwrite never lose data', async () => {
+  await withTempDir(async (archiveDir) => {
+    // 1. Case-insensitive id collision on Windows/macOS
+    const res = await importSourcesFromText(archiveDir, {
+      format: 'bibtex',
+      content: '@book{Smith2000, title={First Book}}\n@book{smith2000, title={Second Book}}',
+      onDuplicate: 'rename',
+    });
+    assert.equal(res.imported.length, 2);
+    assert.equal(res.imported[0].id, 'Smith2000');
+    assert.equal(res.imported[1].id, 'smith2000-2');
+    const all = await listSources(archiveDir);
+    assert.equal(all.length, 2);
+    assert.ok(all.some((s) => s.title === 'First Book'));
+    assert.ok(all.some((s) => s.title === 'Second Book'));
+
+    // 2. Concurrent creates with identical title/author serialize safely without overwriting
+    const created = await Promise.all(
+      [1, 2, 3].map((i) => createSource(archiveDir, { title: 'Same', author: 'A B', note: `n${i}` }))
+    );
+    const ids = new Set(created.map((c) => c.id.toLowerCase()));
+    assert.equal(ids.size, 3);
+    const onDisk = await listSources(archiveDir, { q: 'Same' });
+    assert.equal(onDisk.length, 3);
+
+    // 3. Overwrite moves the previous source to trash instead of destroying it
+    await createSource(archiveDir, { id: 'keep-me', title: 'Mine', note: 'my long annotation' });
+    await importSourcesFromText(archiveDir, {
+      format: 'bibtex',
+      content: '@book{keep-me, title={Theirs}}',
+      onDuplicate: 'overwrite',
+    });
+    const replaced = await getSource(archiveDir, 'keep-me');
+    assert.equal(replaced.title, 'Theirs');
+    const trashDir = path.join(archiveDir, 'trash', 'scholar', 'sources');
+    const trashedFiles = await fs.readdir(trashDir);
+    assert.ok(trashedFiles.some((f) => f.includes('keep-me.json')), 'Expected previous record in trash');
+    const trashedContent = JSON.parse(await fs.readFile(path.join(trashDir, trashedFiles[0]), 'utf8'));
+    assert.equal(trashedContent.note, 'my long annotation');
+  });
+});
+
+await check('Regression: BibTeX unclosed entry, verbatim URL/DOI, backslash/tilde round-trip, accents, and suffixes', async () => {
+  // 4. Missing closing brace warns instead of merging next entry under previous key
+  const broken = '@book{a,\n title={Alpha},\n author={Ann One}\n\n@book{b,\n title={Beta},\n author={Bo Two}\n}\n';
+  const brokenParsed = parseBibtex(broken);
+  assert.equal(brokenParsed.items.length, 2);
+  assert.equal(brokenParsed.items[0].id, 'a');
+  assert.equal(brokenParsed.items[0].title, 'Alpha');
+  assert.equal(brokenParsed.items[1].id, 'b');
+  assert.equal(brokenParsed.items[1].title, 'Beta');
+  assert.ok(brokenParsed.warnings.length >= 1);
+
+  // 8, 9, 10, 12. Suffixes, verbatim URL/DOI, backslash/tilde/caret, dotless-i/ogonek/dot-above/cedilla, thesis genre & dates
+  const bib = `@mastersthesis{martinez2021,
+  author = {Mart{\\'\\i}nez, Fran\\c cois and King, Jr., Martin Luther},
+  title = {Na{\\"\\i}ve {\\k{a}} \\.{Z}ak A\\textbackslash{}B \\textasciicircum{} \\textasciitilde{}},
+  school = {University of Edinburgh},
+  year = {2021},
+  origdate = {1850-03},
+  urldate = {2026-12-01},
+  doi = {10.1000/a--b},
+  url = {http://x.edu/~smith/a--b},
+  isbn = {978-0-123456-78-9},
+  issn = {1234-5678}
+}`;
+  const parsed = parseBibtex(bib);
+  assert.equal(parsed.items.length, 1);
+  const item = parsed.items[0];
+  assert.equal(item.author[0].family, 'Martínez');
+  assert.equal(item.author[0].given, 'François');
+  assert.deepEqual(item.author[1], { family: 'King', given: 'Martin Luther', suffix: 'Jr.' });
+  assert.equal(item.title, 'Naïve ą Żak A\\B ^ ~');
+  assert.equal(item.DOI, '10.1000/a--b');
+  assert.equal(item.URL, 'http://x.edu/~smith/a--b');
+  assert.equal(item.genre, "Master's thesis");
+  assert.deepEqual(item['original-date'], { 'date-parts': [[1850, 3]] });
+  assert.deepEqual(item.accessed, { 'date-parts': [[2026, 12, 1]] });
+
+  // Round-trip BibTeX serialize -> parse
+  const rebib = serializeBibtex([item]);
+  assert.ok(rebib.startsWith('@mastersthesis{martinez2021,'));
+  const reparsed = parseBibtex(rebib).items[0];
+  assert.deepEqual(reparsed.author[1], { family: 'King', given: 'Martin Luther', suffix: 'Jr.' });
+  assert.equal(reparsed.title, 'Naïve ą Żak A\\B ^ ~');
+  assert.equal(reparsed.URL, 'http://x.edu/~smith/a--b');
+  assert.equal(reparsed.DOI, '10.1000/a--b');
+  assert.equal(reparsed.genre, "Master's thesis");
+  assert.deepEqual(reparsed['original-date'], { 'date-parts': [[1850, 3]] });
+  assert.deepEqual(reparsed.accessed, { 'date-parts': [[2026, 12, 1]] });
+
+  // Round-trip RIS serialize -> parse (preserving suffix, genre, ISBN+ISSN, original-date, accessed)
+  const reris = serializeRis([item]);
+  const risItem = parseRis(reris).items[0];
+  assert.deepEqual(risItem.author[1], { family: 'King', given: 'Martin Luther', suffix: 'Jr.' });
+  assert.equal(risItem.genre, "Master's thesis");
+  assert.equal(risItem.ISBN, '978-0-123456-78-9');
+  assert.equal(risItem.ISSN, '1234-5678');
+  assert.deepEqual(risItem['original-date'], { 'date-parts': [[1850, 3]] });
+  assert.deepEqual(risItem.accessed, { 'date-parts': [[2026, 12, 1]] });
+});
+
+await check('Regression: Zotero RDF entities, numeric strings, linked journals, webpages, and skip-on-duplicate without id', async () => {
+  await withTempDir(async (tmpRoot) => {
+    const archiveDir = path.join(tmpRoot, 'archive');
+    const zoteroDir = path.join(tmpRoot, 'zotero-export');
+    await fs.mkdir(zoteroDir, { recursive: true });
+
+    const rdf = `<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF
+ xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:z="http://www.zotero.org/namespaces/export#"
+ xmlns:dcterms="http://purl.org/dc/terms/"
+ xmlns:bib="http://purl.org/net/biblio#"
+ xmlns:foaf="http://xmlns.com/foaf/0.1/"
+ xmlns:dc="http://purl.org/dc/elements/1.1/"
+ xmlns:prism="http://prismstandard.org/namespaces/1.2/basic/">
+  <bib:Journal rdf:about="urn:issn:0028-0836">
+    <dc:title>Nature</dc:title>
+    <dc:identifier>ISSN 0028-0836</dc:identifier>
+  </bib:Journal>
+  <bib:Article rdf:about="#item_1">
+    <z:itemType>journalArticle</z:itemType>
+    <dcterms:isPartOf rdf:resource="urn:issn:0028-0836"/>
+    <prism:volume>500</prism:volume>
+    <prism:edition>2.10</prism:edition>
+    <dc:title>Pride &amp; &quot;Prejudice&quot; 1.10</dc:title>
+    <dc:date>2020</dc:date>
+  </bib:Article>
+  <rdf:Description rdf:about="#item_2">
+    <z:itemType>webpage</z:itemType>
+    <dc:title>1.10</dc:title>
+    <dc:identifier><dcterms:URI><rdf:value>https://example.org/page</rdf:value></dcterms:URI></dc:identifier>
+  </rdf:Description>
+</rdf:RDF>`;
+
+    await fs.writeFile(path.join(zoteroDir, 'export.rdf'), rdf, 'utf8');
+    const first = await importZoteroDirectory(archiveDir, zoteroDir);
+    assert.equal(first.imported.length, 2);
+
+    const art = first.imported.find((x) => x.type === 'article-journal');
+    assert.equal(art.title, 'Pride & "Prejudice" 1.10');
+    assert.equal(art.edition, '2.10');
+    assert.equal(art['container-title'], 'Nature');
+    assert.equal(art.ISSN, '0028-0836');
+    assert.equal(art.volume, '500');
+
+    const web = first.imported.find((x) => x.type === 'webpage');
+    assert.equal(web.title, '1.10');
+    assert.equal(web.URL, 'https://example.org/page');
+
+    // Re-importing with onDuplicate: 'skip' skips items even though RDF has no explicit id
+    const second = await importZoteroDirectory(archiveDir, zoteroDir, { onDuplicate: 'skip' });
+    assert.equal(second.imported.length, 0);
+    assert.equal(second.skipped.length, 2);
+  });
+});
+
+await check('Regression: CSL-JSON extra fields, attachment path sanitization, accent-folded search, and truthful sourceFromWork', async () => {
+  await withTempDir(async (archiveDir) => {
+    // 11 & 15 & 16
+    const zola = await createSource(archiveDir, {
+      id: 'zola-germinal',
+      type: 'book',
+      title: 'Germinal',
+      'original-title': 'Germinal',
+      'original-publisher': 'Charpentier',
+      'original-publisher-place': 'Paris',
+      'reviewed-title': 'Germinal Review',
+      part: 'Part I',
+      custom: { shelfmark: 'NLS-42' },
+      author: [{ family: 'Zola', given: 'Émile' }],
+      attachments: [
+        { filename: 'evil.txt', path: '../../../../secret.txt' },
+        { filename: 'ok.pdf', path: 'scholar/files/zola-germinal/ok.pdf' },
+      ],
+    });
+    assert.equal(zola['original-title'], 'Germinal');
+    assert.equal(zola['original-publisher'], 'Charpentier');
+    assert.equal(zola['original-publisher-place'], 'Paris');
+    assert.equal(zola['reviewed-title'], 'Germinal Review');
+    assert.equal(zola.part, 'Part I');
+    assert.deepEqual(zola.custom, { shelfmark: 'NLS-42' });
+    assert.equal(zola['x-alexandria'].attachments.length, 1);
+    assert.equal(zola['x-alexandria'].attachments[0].path, 'scholar/files/zola-germinal/ok.pdf');
+
+    // Accent-folded search
+    const found = await listSources(archiveDir, { q: 'emile zola' });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].id, 'zola-germinal');
+
+    // 13. Truthful sourceFromWork on seeded Phaedrus and Divine Comedy
+    const devBooksDir = path.join(APP_DIR, 'dev-archive', 'books');
+    for (const workId of ['w-phaedrus', 'w-divine-comedy-longfellow-s-translation-complete']) {
+      const destBookDir = path.join(archiveDir, 'books', workId);
+      await fs.mkdir(destBookDir, { recursive: true });
+      await fs.copyFile(path.join(devBooksDir, workId, 'meta.json'), path.join(destBookDir, 'meta.json'));
+    }
+
+    const phaedrus = (await sourceFromWork(archiveDir, 'w-phaedrus', { save: false })).source;
+    assert.equal(phaedrus.issued, undefined, 'Translated Phaedrus without translationYear must not set issued to -370');
+    assert.deepEqual(phaedrus['original-date'], { 'date-parts': [[-370]] });
+    assert.equal(phaedrus.edition, undefined, 'Synthetic Project Gutenberg EPUB edition must not be emitted');
+    assert.equal(phaedrus['number-of-pages'], undefined, 'Estimated EPUB page count must not be emitted');
+
+    const dante = (await sourceFromWork(archiveDir, 'w-divine-comedy-longfellow-s-translation-complete', { save: false })).source;
+    assert.deepEqual(dante.issued, { 'date-parts': [[1867]] });
+    assert.equal(dante['original-date'], undefined, 'Translation year must not be duplicated into original-date');
+  });
+});
+
 await check('Bad inputs produce clean 400 errors instead of crashing', async () => {
   await withTempDir(async (archiveDir) => {
     await assert.rejects(() => createSource(archiveDir, { type: 'book' }), (e) => e.statusCode === 400);

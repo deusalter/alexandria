@@ -8,9 +8,9 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
-import { createSource } from './sources.mjs';
+import { importSingleSource, updateSource } from './sources.mjs';
 import { parseBibtex, parseCslJson, parseRis } from './formats.mjs';
-import { httpError, normalizeDate, normalizeName } from './util.mjs';
+import { httpError, moveToTrash, normalizeDate, normalizeName, pathExists } from './util.mjs';
 
 const MAX_ZIP_ENTRIES = 5000;
 const MAX_SINGLE_FILE_BYTES = 50 * 1024 * 1024; // 50 MB
@@ -107,22 +107,47 @@ const ZOTERO_RDF_TYPE_MAP = {
   'bib:Legislation': 'legislation',
   'bib:ConferenceProceedings': 'paper-conference',
   'z:Item': 'document',
+  'rdf:Description': 'document',
+};
+
+const ZOTERO_ITEM_TYPE_TO_CSL = {
+  book: 'book',
+  journalarticle: 'article-journal',
+  booksection: 'chapter',
+  conferencepaper: 'paper-conference',
+  webpage: 'webpage',
+  blogpost: 'post-weblog',
+  magazinearticle: 'article-magazine',
+  newspaperarticle: 'article-newspaper',
+  thesis: 'thesis',
+  report: 'report',
+  manuscript: 'manuscript',
+  encyclopediaarticle: 'entry-encyclopedia',
+  dictionaryentry: 'entry-dictionary',
+  dataset: 'dataset',
+  document: 'document',
 };
 
 /**
  * Parse Zotero RDF XML into CSL-JSON items with `_attachments` paths.
  */
 export function parseZoteroRdf(xmlText) {
+  const rawXml = String(xmlText || '');
+  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(rawXml)) {
+    throw httpError(400, 'Zotero RDF XML must not contain DOCTYPE or ENTITY declarations.');
+  }
+
   const parser = new XMLParser({
     ignoreAttributes: false,
     attributeNamePrefix: '@_',
     trimValues: true,
-    processEntities: false,
+    parseTagValue: false,
+    processEntities: { enabled: true, maxTotalExpansions: 1000 },
   });
 
   let doc;
   try {
-    doc = parser.parse(String(xmlText || ''));
+    doc = parser.parse(rawXml);
   } catch {
     throw httpError(400, 'Invalid Zotero RDF XML.');
   }
@@ -130,6 +155,16 @@ export function parseZoteroRdf(xmlText) {
   const root = doc?.['rdf:RDF'];
   if (!root || typeof root !== 'object') {
     throw httpError(400, 'File is not a valid Zotero RDF export.');
+  }
+
+  // Index top-level containers (e.g. <bib:Journal rdf:about="urn:issn:...">) referenced by rdf:resource
+  const containersByAbout = new Map();
+  for (const containerTag of ['bib:Journal', 'bib:Book', 'bib:Series', 'bib:Periodical', 'bib:Collection']) {
+    for (const cNode of toArray(root[containerTag])) {
+      if (!cNode || typeof cNode !== 'object') continue;
+      const about = cNode['@_rdf:about'];
+      if (about) containersByAbout.set(about, cNode);
+    }
   }
 
   // Index attachments by rdf:about
@@ -158,20 +193,21 @@ export function parseZoteroRdf(xmlText) {
   for (const [tagName, cslType] of Object.entries(ZOTERO_RDF_TYPE_MAP)) {
     for (const node of toArray(root[tagName])) {
       if (!node || typeof node !== 'object') continue;
+
+      // Skip standalone container descriptions in <bib:Book> that only serve as rdf:resource targets
+      // unless they carry a z:itemType or are not referenced exclusively as containers.
+      const zItemType = textOfXml(node['z:itemType']).toLowerCase();
+      if (tagName === 'rdf:Description' && !zItemType && !textOfXml(node['dc:title'])) {
+        continue;
+      }
+
       const title = textOfXml(node['dc:title']);
       if (!title) {
         warnings.push(`Skipped Zotero RDF ${tagName} item with no title.`);
         continue;
       }
 
-      const zItemType = textOfXml(node['z:itemType']).toLowerCase();
-      let resolvedType = cslType;
-      if (zItemType === 'journalarticle') resolvedType = 'article-journal';
-      else if (zItemType === 'booksection') resolvedType = 'chapter';
-      else if (zItemType === 'conferencepaper') resolvedType = 'paper-conference';
-      else if (zItemType === 'webpage') resolvedType = 'webpage';
-      else if (zItemType === 'magazinearticle') resolvedType = 'article-magazine';
-      else if (zItemType === 'newspaperarticle') resolvedType = 'article-newspaper';
+      const resolvedType = ZOTERO_ITEM_TYPE_TO_CSL[zItemType] || cslType;
 
       const item = {
         type: resolvedType,
@@ -188,7 +224,6 @@ export function parseZoteroRdf(xmlText) {
       const translators = extractRdfPersons(node['z:translators']);
       if (translators.length) item.translator = translators;
 
-      // Publisher
       const pubNode = node['dc:publisher']?.['foaf:Organization'] || node['dc:publisher'];
       if (pubNode) {
         const pubName = textOfXml(pubNode['foaf:name'] || pubNode);
@@ -198,25 +233,37 @@ export function parseZoteroRdf(xmlText) {
         if (place) item['publisher-place'] = place;
       }
 
-      // Container (Journal, Book, Series)
+      // Container: inline OR linked via <dcterms:isPartOf rdf:resource="urn:..."/>
       const partOf = node['dcterms:isPartOf'];
       if (partOf && typeof partOf === 'object') {
+        const refUri = partOf['@_rdf:resource'];
         const containerNode =
+          (refUri && containersByAbout.get(refUri)) ||
           partOf['bib:Journal'] ||
           partOf['bib:Book'] ||
           partOf['bib:Series'] ||
+          partOf['bib:Periodical'] ||
           partOf;
+
         const containerTitle = textOfXml(containerNode?.['dc:title']);
         if (containerTitle) item['container-title'] = containerTitle;
-        const vol = textOfXml(containerNode?.['prism:volume']);
+        const vol = textOfXml(node['prism:volume'] || containerNode?.['prism:volume']);
         if (vol) item.volume = vol;
-        const iss = textOfXml(containerNode?.['prism:number']);
+        const iss = textOfXml(node['prism:number'] || containerNode?.['prism:number']);
         if (iss) item.issue = iss;
         for (const idVal of toArray(containerNode?.['dc:identifier'])) {
           const s = textOfXml(idVal);
           if (/^ISSN\s+/i.test(s)) item.ISSN = s.replace(/^ISSN\s+/i, '').trim();
           else if (/^ISBN\s+/i.test(s)) item.ISBN = s.replace(/^ISBN\s+/i, '').trim();
         }
+        if (!item.ISSN && typeof refUri === 'string' && /^urn:issn:/i.test(refUri)) {
+          item.ISSN = refUri.replace(/^urn:issn:/i, '').trim();
+        }
+      } else {
+        const vol = textOfXml(node['prism:volume']);
+        if (vol) item.volume = vol;
+        const iss = textOfXml(node['prism:number']);
+        if (iss) item.issue = iss;
       }
 
       // Identifiers (DOI, ISBN, ISSN, URL)
@@ -246,7 +293,6 @@ export function parseZoteroRdf(xmlText) {
         if (parsedDate) item.issued = parsedDate;
       }
 
-      // Linked attachments
       const linkedAttachments = [];
       for (const link of toArray(node['link:link'])) {
         const ref = link?.['@_rdf:resource'];
@@ -310,8 +356,9 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
     delete cleanItem._attachments;
 
     let saved;
+    let replacedId = null;
     try {
-      saved = await createSource(
+      const res = await importSingleSource(
         archiveDir,
         {
           ...cleanItem,
@@ -320,11 +367,10 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
             importedFrom: `zotero:${sourceFormat}`,
           },
         },
-        {
-          overwrite: onDuplicate === 'overwrite',
-          renameOnDuplicate: onDuplicate === 'rename',
-        }
+        { onDuplicate }
       );
+      saved = res.source;
+      replacedId = res.replacedId;
     } catch (err) {
       if (err && err.statusCode === 409 && onDuplicate === 'skip') {
         skipped.push({ id: rawItem.id || null, title: rawItem.title || '', reason: err.message });
@@ -332,6 +378,14 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
         errors.push({ id: rawItem.id || null, title: rawItem.title || '', error: err?.message || String(err) });
       }
       continue;
+    }
+
+    // If overwriting an existing source that had attached files, move old files to archive trash first.
+    if (replacedId) {
+      const oldFilesDir = safeResolve(archiveDir, 'scholar', 'files', replacedId);
+      if (await pathExists(oldFilesDir)) {
+        await moveToTrash(archiveDir, oldFilesDir, 'files');
+      }
     }
 
     const copiedAttachments = [];
@@ -389,14 +443,9 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
     }
 
     if (copiedAttachments.length) {
-      saved = await createSource(
-        archiveDir,
-        {
-          ...saved,
-          attachments: copiedAttachments,
-        },
-        { overwrite: true }
-      );
+      saved = await updateSource(archiveDir, saved.id, {
+        attachments: copiedAttachments,
+      });
     }
 
     imported.push(saved);
@@ -490,7 +539,6 @@ export async function importZoteroZip(archiveDir, zipBuffer, options = {}) {
     throw httpError(413, 'ZIP archive contains too many entries.');
   }
 
-  // Build normalized safe map of entries
   const entryMap = new Map();
   let declaredTotal = 0;
 
@@ -513,7 +561,6 @@ export async function importZoteroZip(archiveDir, zipBuffer, options = {}) {
     entryMap.set(norm, entry);
   }
 
-  // Detect optional single top-level wrapper folder (e.g. "My Library/My Library.rdf")
   const allPaths = [...entryMap.keys()];
   let basePrefix = '';
   const topSegments = new Set(allPaths.map((p) => p.split('/')[0]));
@@ -540,7 +587,12 @@ export async function importZoteroZip(archiveDir, zipBuffer, options = {}) {
   }
 
   const metaEntry = entryMap.get(`${basePrefix}${metaFile}`);
-  const metaContent = metaEntry.getData().toString('utf8');
+  const metaBuf = metaEntry.getData();
+  if (metaBuf.length > MAX_SINGLE_FILE_BYTES) {
+    throw httpError(413, 'Zotero metadata file exceeds the 50 MB single-file limit.');
+  }
+  let actualReadBytes = metaBuf.length;
+  const metaContent = metaBuf.toString('utf8');
   const parsed = parseMetadataByExt(path.extname(metaFile).toLowerCase(), metaContent);
 
   const readAttachment = async (relPath) => {
@@ -550,6 +602,10 @@ export async function importZoteroZip(archiveDir, zipBuffer, options = {}) {
     const buf = entry.getData();
     if (buf.length > MAX_SINGLE_FILE_BYTES) {
       throw httpError(413, 'Attachment file is too large.');
+    }
+    actualReadBytes += buf.length;
+    if (actualReadBytes > MAX_TOTAL_BYTES) {
+      throw httpError(413, 'ZIP archive uncompressed content exceeds 250 MB limit.');
     }
     return buf;
   };

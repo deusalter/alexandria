@@ -25,6 +25,9 @@ Plain files a person or a coding agent can read without the app. Every write is 
   memory/her/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/agents/<agent>/*.jsonl      what each agent keeps
   summons/<id>.json                  each time an agent was asked: anchor, her prompt, the reply, the residue
+  scholar/sources/<id>.json          bibliographic sources stored as readable CSL-JSON
+  scholar/files/<id>/<file>          attached files imported from Zotero exports
+  trash/scholar/<category>/          deleted scholar files moved here instead of unlinked
   state.json                         interface state (theme, last place, reading positions)
 ```
 

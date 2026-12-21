@@ -43,6 +43,13 @@ export function naturalSort(a, b) {
   });
 }
 
+export function foldText(str) {
+  return String(str || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
 export async function pathExists(filePath) {
   try {
     await fs.access(filePath);
@@ -58,6 +65,27 @@ export async function safeReadDir(dirPath) {
   } catch (err) {
     if (err && err.code === 'ENOENT') return [];
     throw err;
+  }
+}
+
+// Per-archive async mutex so concurrent creates/updates/deletes never race on IDs or disk writes.
+const ARCHIVE_LOCKS = new Map();
+
+export async function withArchiveLock(archiveDir, fn) {
+  const key = path.resolve(archiveDir).toLowerCase();
+  const prev = ARCHIVE_LOCKS.get(key) || Promise.resolve();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const tail = prev.then(() => gate);
+  ARCHIVE_LOCKS.set(key, tail);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (ARCHIVE_LOCKS.get(key) === tail) {
+      ARCHIVE_LOCKS.delete(key);
+    }
   }
 }
 
@@ -113,8 +141,13 @@ const PARTICLES = new Set([
 
 /**
  * Parse a single person or corporate name into a CSL-JSON name object.
+ *
+ * When `bibtexOrder` is false (default, used for RIS and general human input):
+ *   3 comma-separated parts are interpreted as "Family, Given, Suffix" (e.g. "King, Martin Luther, Jr.").
+ * When `bibtexOrder` is true (BibTeX convention):
+ *   3 comma-separated parts are interpreted as "von Family, Suffix, Given" (e.g. "King, Jr., Martin Luther").
  */
-export function normalizeName(input) {
+export function normalizeName(input, { bibtexOrder = false } = {}) {
   if (!input) return null;
   if (typeof input === 'object' && !Array.isArray(input)) {
     const out = {};
@@ -132,7 +165,7 @@ export function normalizeName(input) {
     }
     if (typeof input.suffix === 'string' && input.suffix.trim()) out.suffix = input.suffix.trim();
     if (typeof input.name === 'string' && input.name.trim() && !out.family && !out.given) {
-      return normalizeName(input.name);
+      return normalizeName(input.name, { bibtexOrder });
     }
     return Object.keys(out).length ? out : null;
   }
@@ -155,18 +188,21 @@ export function normalizeName(input) {
       const [familyPart, given] = parts;
       return splitParticleFromFamily(familyPart, given, null);
     }
-    // BibTeX "von Last, Jr., First"
-    const [familyPart, suffix, given] = parts;
+    if (bibtexOrder) {
+      // BibTeX "von Last, Jr., First"
+      const [familyPart, suffix, given] = parts;
+      return splitParticleFromFamily(familyPart, given, suffix);
+    }
+    // RIS / standard "Last, First, Suffix"
+    const [familyPart, given, suffix] = parts;
     return splitParticleFromFamily(familyPart, given, suffix);
   }
 
   const tokens = raw.split(/\s+/).filter(Boolean);
   if (tokens.length === 1) {
-    // Single-name authors like Plato, Aristotle, Homer
     return { family: tokens[0] };
   }
 
-  // Handle "First von Last"
   const lastToken = tokens[tokens.length - 1];
   let familyStart = tokens.length - 1;
   while (familyStart > 1 && PARTICLES.has(tokens[familyStart - 1].toLowerCase())) {
@@ -206,21 +242,20 @@ function splitParticleFromFamily(familyPart, given, suffix) {
 /**
  * Split a string or array of names into an array of CSL-JSON name objects.
  */
-export function normalizeNameList(input) {
+export function normalizeNameList(input, { bibtexOrder = false } = {}) {
   if (!input) return [];
   if (Array.isArray(input)) {
-    return input.map(normalizeName).filter(Boolean);
+    return input.map((x) => normalizeName(x, { bibtexOrder })).filter(Boolean);
   }
   if (typeof input === 'object') {
-    const one = normalizeName(input);
+    const one = normalizeName(input, { bibtexOrder });
     return one ? [one] : [];
   }
   const raw = String(input).trim();
   if (!raw) return [];
 
-  // Split on top-level " and " (respecting braces) or "; "
   const parts = splitTopLevelNames(raw);
-  return parts.map(normalizeName).filter(Boolean);
+  return parts.map((x) => normalizeName(x, { bibtexOrder })).filter(Boolean);
 }
 
 export function splitTopLevelNames(raw) {
@@ -248,7 +283,6 @@ export function splitTopLevelNames(raw) {
         current = '';
         continue;
       }
-      // Check for word-bounded " and " (case-insensitive)
       if (/\s/.test(ch)) {
         const match = /^\s+and\s+/i.exec(s.slice(i));
         if (match && current.trim()) {
@@ -346,14 +380,12 @@ function parseDateString(str) {
     cleaned = cleaned.replace(/^(?:c\.|ca\.?|circa)\s*/i, '').trim();
   }
 
-  // BC / BCE years: e.g. "370 BC", "370 BCE"
   const bcMatch = /^(\d{1,5})\s*(?:b\.?c\.?e?\.?)$/i.exec(cleaned);
   if (bcMatch) {
     const yr = -Number(bcMatch[1]);
     return { 'date-parts': [[yr]], ...(circa ? { circa: true } : {}) };
   }
 
-  // ISO range "1837/1861" or "1837–1861" or "1837-1861" (only when both look like 4-digit years)
   const rangeMatch = /^(-?\d{1,4})\s*(?:\/|–|—|-)\s*(-?\d{4})$/.exec(cleaned);
   if (rangeMatch && Math.abs(Number(rangeMatch[1])) >= 100) {
     return {
@@ -362,7 +394,6 @@ function parseDateString(str) {
     };
   }
 
-  // ISO date: YYYY, YYYY-MM, YYYY-MM-DD (also supports negative years like -0370)
   const isoMatch = /^(-?\d{1,4})(?:[-/](\d{1,2})(?:[-/](\d{1,2}))?)?$/.exec(cleaned);
   if (isoMatch) {
     const tuple = [Number(isoMatch[1])];
@@ -377,7 +408,6 @@ function parseDateString(str) {
     return { 'date-parts': [tuple], ...(circa ? { circa: true } : {}) };
   }
 
-  // "Month YYYY" or "DD Month YYYY" or "Month DD, YYYY"
   const mdyMatch = /^([A-Za-z]+)\.?\s+(\d{1,2}),?\s+(\d{4})$/.exec(cleaned);
   if (mdyMatch) {
     const m = parseMonthNumber(mdyMatch[1]);
@@ -409,7 +439,6 @@ function parseDateString(str) {
     }
   }
 
-  // Extract a 4-digit year if embedded, while keeping literal
   const yearFallback = /\b(\d{4})\b/.exec(cleaned);
   if (yearFallback) {
     return {
@@ -435,6 +464,26 @@ export function extractYear(dateObj) {
   return null;
 }
 
+export function formatIsoDate(dateObj) {
+  if (!dateObj || typeof dateObj !== 'object') return '';
+  if (Array.isArray(dateObj['date-parts']) && Array.isArray(dateObj['date-parts'][0])) {
+    const formatTuple = (t) => {
+      const [y, m, d] = t;
+      if (y == null) return '';
+      const yStr = y < 0 ? `-${String(-y).padStart(4, '0')}` : String(y).padStart(4, '0');
+      if (m == null) return y < 0 ? String(y) : String(y);
+      const mStr = String(m).padStart(2, '0');
+      if (d == null) return `${yStr}-${mStr}`;
+      return `${yStr}-${mStr}-${String(d).padStart(2, '0')}`;
+    };
+    if (dateObj['date-parts'].length >= 2) {
+      return `${formatTuple(dateObj['date-parts'][0])}/${formatTuple(dateObj['date-parts'][1])}`;
+    }
+    return formatTuple(dateObj['date-parts'][0]);
+  }
+  return typeof dateObj.literal === 'string' ? dateObj.literal : '';
+}
+
 export function formatNamePlain(name) {
   if (!name || typeof name !== 'object') return '';
   if (name.literal) return name.literal;
@@ -447,6 +496,9 @@ export function formatNamePlain(name) {
   return parts.join(' ').trim();
 }
 
+/**
+ * Format name in RIS / standard order: "Family, Given, Suffix".
+ */
 export function formatNameFamilyFirst(name) {
   if (!name || typeof name !== 'object') return '';
   if (name.literal) return name.literal;
@@ -458,10 +510,25 @@ export function formatNameFamilyFirst(name) {
   return family || given || '';
 }
 
+/**
+ * Format name in BibTeX order: "von Family, Suffix, Given".
+ */
+export function formatNameForBibtex(name) {
+  if (!name || typeof name !== 'object') return '';
+  if (name.literal) return `{${name.literal}}`;
+  const family = [name['non-dropping-particle'], name.family].filter(Boolean).join(' ').trim();
+  const given = [name.given, name['dropping-particle']].filter(Boolean).join(' ').trim();
+  if (family && given) {
+    return name.suffix ? `${family}, ${name.suffix}, ${given}` : `${family}, ${given}`;
+  }
+  return family || given || '';
+}
+
 const TITLE_STOPWORDS = new Set(['a', 'an', 'the', 'of', 'in', 'on', 'to', 'for', 'and', 'de', 'la', 'le', 'les', 'der', 'die', 'das']);
 
 /**
  * Generate a readable, stable citation key such as "plato-phaedrus" or "melville-moby-dick-1851".
+ * Collision checks are case-insensitive for cross-platform filesystem safety.
  */
 export function generateCitationKey(item, existingIds = new Set()) {
   const firstPerson =
@@ -492,9 +559,10 @@ export function generateCitationKey(item, existingIds = new Set()) {
   let base = slugify(parts.join('-'), 'source');
   if (!base) base = 'source';
 
+  const existingLower = new Set([...existingIds].map((x) => String(x).toLowerCase()));
   let candidate = base;
   let n = 2;
-  while (existingIds.has(candidate)) {
+  while (existingLower.has(candidate.toLowerCase())) {
     candidate = `${base}-${n}`;
     n += 1;
   }

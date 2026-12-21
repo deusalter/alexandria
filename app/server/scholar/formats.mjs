@@ -1,11 +1,12 @@
 import {
-  createSource,
+  importSingleSource,
   listSources,
   stripInternalFields,
 } from './sources.mjs';
 import {
-  extractYear,
+  formatIsoDate,
   formatNameFamilyFirst,
+  formatNameForBibtex,
   httpError,
   normalizeDate,
   normalizeNameList,
@@ -23,11 +24,13 @@ const LATEX_ACCENTS = {
   '"': { a: 'ä', e: 'ë', i: 'ï', o: 'ö', u: 'ü', y: 'ÿ', A: 'Ä', E: 'Ë', I: 'Ï', O: 'Ö', U: 'Ü', Y: 'Ÿ' },
   '~': { a: 'ã', n: 'ñ', o: 'õ', A: 'Ã', N: 'Ñ', O: 'Õ' },
   '=': { a: 'ā', e: 'ē', i: 'ī', o: 'ō', u: 'ū', A: 'Ā', E: 'Ē', I: 'Ī', O: 'Ō', U: 'Ū' },
+  '.': { z: 'ż', Z: 'Ż', c: 'ċ', C: 'Ċ', e: 'ė', E: 'Ė', g: 'ġ', G: 'Ġ', I: 'İ' },
   'c': { c: 'ç', C: 'Ç', s: 'ş', S: 'Ş', t: 'ţ', T: 'Ţ' },
-  'v': { c: 'č', C: 'Č', s: 'š', S: 'Š', z: 'ž', Z: 'Ž', r: 'ř', R: 'Ř', n: 'ň', N: 'Ň' },
+  'v': { c: 'č', C: 'Č', s: 'š', S: 'Š', z: 'ž', Z: 'Ž', r: 'ř', R: 'Ř', n: 'ň', N: 'Ň', e: 'ě', E: 'Ě' },
   'u': { a: 'ă', g: 'ğ', A: 'Ă', G: 'Ğ' },
   'H': { o: 'ő', u: 'ű', O: 'Ő', U: 'Ű' },
   'r': { a: 'å', A: 'Å', u: 'ů', U: 'Ů' },
+  'k': { a: 'ą', A: 'Ą', e: 'ę', E: 'Ę', i: 'į', I: 'Į', u: 'ų', U: 'Ų' },
 };
 
 const LATEX_SYMBOLS = {
@@ -43,49 +46,104 @@ const LATEX_SYMBOLS = {
   '\\l': 'ł',
   '\\L': 'Ł',
   '\\i': 'ı',
+  '\\j': 'ȷ',
   '\\textendash': '–',
   '\\textemdash': '—',
   '\\textquoteleft': '‘',
   '\\textquoteright': '’',
   '\\textquotedblleft': '“',
   '\\textquotedblright': '”',
+  '\\textasciitilde': '~',
+  '\\textasciicircum': '^',
+  '\\textbackslash': '\\',
 };
 
-export function decodeLatex(raw, { preserveOuterBraces = false } = {}) {
+export function decodeLatex(raw, { preserveOuterBraces = false, verbatim = false } = {}) {
   let s = String(raw || '');
-  // Accents like {\'e}, \'e, \'{e}, \c{c}, \v{s}
-  s = s.replace(/\{\\(['`^"~=cvuHr])\s*\{?([A-Za-z])\}?\}/g, (m, acc, ch) => LATEX_ACCENTS[acc]?.[ch] || ch);
-  s = s.replace(/\\(['`^"~=])\{?([A-Za-z])\}?/g, (m, acc, ch) => LATEX_ACCENTS[acc]?.[ch] || ch);
-  s = s.replace(/\\([cvuHr])\{([A-Za-z])\}/g, (m, acc, ch) => LATEX_ACCENTS[acc]?.[ch] || ch);
 
-  // Named symbol macros like {\ss}, \ae{}
-  for (const [cmd, rep] of Object.entries(LATEX_SYMBOLS)) {
-    const escaped = cmd.replace(/\\/g, '\\\\');
-    s = s.replace(new RegExp(`\\{${escaped}\\}`, 'g'), rep);
-    s = s.replace(new RegExp(`${escaped}(?:\\{\\}|(?![A-Za-z]))`, 'g'), rep);
+  if (verbatim) {
+    // Preserve URLs, DOIs, ISBNs, ISSNs verbatim: do not turn ~ into space or -- into en-dash.
+    s = s.replace(/\\([&%$_#])/g, '$1');
+    return s.trim();
   }
+
+  // First handle dotless-i / dotless-j accents: {\'\i}, \'{\i}, \'\i, {\"\i}, etc.
+  s = s.replace(/\{\\(['`^"~=.])\s*\{?\\([ij])\}?\}/g, (m, acc, ch) => LATEX_ACCENTS[acc]?.[ch] || ch);
+  s = s.replace(/\\(['`^"~=.])\{?\\([ij])\}?/g, (m, acc, ch) => LATEX_ACCENTS[acc]?.[ch] || ch);
+
+  // Symbol-command accents: {\'e}, \'{e}, \'e, \.{Z}, {\"u}
+  s = s.replace(/\{\\(['`^"~=.])\s*\{?([A-Za-z])\}?\}/g, (m, acc, ch) => LATEX_ACCENTS[acc]?.[ch] || ch);
+  s = s.replace(/\\(['`^"~=.])\{?([A-Za-z])\}?/g, (m, acc, ch) => LATEX_ACCENTS[acc]?.[ch] || ch);
+
+  // Letter-command accents: {\c{c}}, \c{c}, \c c, {\k{a}}, \k{a}, \v{s}, \v s, \u{a}, \H{o}, \r{a}
+  s = s.replace(/\{\\([cvuHrk])(?:\{([A-Za-z])\}|\s+([A-Za-z]))\}/g, (m, acc, ch1, ch2) => {
+    const ch = ch1 || ch2;
+    return LATEX_ACCENTS[acc]?.[ch] || ch;
+  });
+  s = s.replace(/\\([cvuHrk])(?:\{([A-Za-z])\}|\s+([A-Za-z]))/g, (m, acc, ch1, ch2) => {
+    const ch = ch1 || ch2;
+    return LATEX_ACCENTS[acc]?.[ch] || ch;
+  });
 
   // Formatting wrappers: \emph{...}, \textit{...}, \textbf{...}, \textsc{...}
   s = s.replace(/\\(?:emph|textit|textbf|textsc|textrm|textsf|texttt)\{([^{}]*)\}/g, '$1');
 
-  // Escaped punctuation
-  s = s.replace(/\\([&%$_#{}])/g, '$1');
+  // Named symbol macros (decode \textbackslash and \textasciitilde via placeholders so later rules don't touch them)
+  const BACKSLASH_TOKEN = '\uE000BSLASH\uE001';
+  const LBRACE_TOKEN = '\uE000LB\uE001';
+  const RBRACE_TOKEN = '\uE000RB\uE001';
+  const TILDE_TOKEN = '\uE000TILDE\uE001';
+  s = s.replace(/\{\\textbackslash(?:\{\})?\}/g, BACKSLASH_TOKEN);
+  s = s.replace(/\\textbackslash(?:\{\}|(?![A-Za-z]))/g, BACKSLASH_TOKEN);
+  s = s.replace(/\{\\textasciitilde(?:\{\})?\}/g, TILDE_TOKEN);
+  s = s.replace(/\\textasciitilde(?:\{\}|(?![A-Za-z]))/g, TILDE_TOKEN);
+
+  for (const [cmd, rep] of Object.entries(LATEX_SYMBOLS)) {
+    if (cmd === '\\textbackslash' || cmd === '\\textasciitilde') continue;
+    const escaped = cmd.replace(/\\/g, '\\\\');
+    s = s.replace(new RegExp(`\\{${escaped}(?:\\{\\})?\\}`, 'g'), rep);
+    s = s.replace(new RegExp(`${escaped}(?:\\{\\}|(?![A-Za-z]))`, 'g'), rep);
+  }
+
+  // Escaped punctuation (preserve escaped braces via tokens until outer brace stripping completes)
+  s = s.replace(/\\\{/g, LBRACE_TOKEN);
+  s = s.replace(/\\\}/g, RBRACE_TOKEN);
+  s = s.replace(/\\~/g, TILDE_TOKEN);
+  s = s.replace(/\\([&%$_#])/g, '$1');
+
+  // Plain TeX non-breaking space (~) -> space, dashes
   s = s.replace(/~/g, ' ');
   s = s.replace(/---/g, '—').replace(/--/g, '–');
 
   if (!preserveOuterBraces) {
-    // Strip BibTeX case-protection braces
     s = s.replace(/[{}]/g, '');
   }
+
+  s = s
+    .replaceAll(BACKSLASH_TOKEN, '\\')
+    .replaceAll(LBRACE_TOKEN, '{')
+    .replaceAll(RBRACE_TOKEN, '}')
+    .replaceAll(TILDE_TOKEN, '~');
+
   return s.replace(/\s+/g, ' ').trim();
 }
 
-function escapeBibtexValue(str) {
-  return String(str ?? '')
-    .replace(/\\/g, '\\textbackslash{}')
-    .replace(/([&%$#_])/g, '\\$1')
-    .replace(/\{/g, '\\{')
-    .replace(/\}/g, '\\}');
+function escapeBibtexValue(str, { verbatim = false } = {}) {
+  const s = String(str ?? '');
+  if (verbatim) {
+    return s;
+  }
+  // Single-pass escaping so inserted braces in \textbackslash{} etc. are never re-escaped!
+  return s.replace(/[\\{}&%$#_~^]/g, (ch) => {
+    switch (ch) {
+      case '\\': return '\\textbackslash{}';
+      case '{': return '\\{';
+      case '}': return '\\}';
+      case '~': return '\\textasciitilde{}';
+      case '^': return '\\textasciicircum{}';
+      default: return '\\' + ch;
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -138,12 +196,10 @@ const CSL_TO_BIBTEX_TYPE = {
 
 function parseBibtexFileField(rawFile) {
   if (!rawFile) return [];
-  // Zotero Better BibTeX / JabRef format: "Label:path/to/file.pdf:application/pdf;Label2:..."
   const results = [];
   for (const part of String(rawFile).split(';')) {
     const trimmed = part.trim();
     if (!trimmed) continue;
-    // Split on unescaped colons (preserving Windows drive letter like C:\)
     const segs = [];
     let cur = '';
     for (let i = 0; i < trimmed.length; i++) {
@@ -196,6 +252,15 @@ export function parseBibtex(text) {
         break;
       }
     }
+  }
+
+  function isNewEntryAtPos(idx) {
+    if (src[idx] !== '@') return false;
+    // Must be at start of file or start of line (only spaces/tabs since last \n)
+    let back = idx - 1;
+    while (back >= 0 && (src[back] === ' ' || src[back] === '\t' || src[back] === '\r')) back -= 1;
+    if (back >= 0 && src[back] !== '\n') return false;
+    return /^@[A-Za-z][A-Za-z0-9_-]*\s*[{(]/.test(src.slice(idx, idx + 40));
   }
 
   function readBraced() {
@@ -268,7 +333,6 @@ export function parseBibtex(text) {
     if (at === -1) break;
     pos = at + 1;
 
-    // Read entry type
     const typeStart = pos;
     while (pos < len && /[A-Za-z0-9_-]/.test(src[pos])) pos += 1;
     const entryType = src.slice(typeStart, pos).toLowerCase();
@@ -306,7 +370,6 @@ export function parseBibtex(text) {
       continue;
     }
 
-    // Read citation key
     skipWsAndComments();
     const keyStart = pos;
     while (pos < len && src[pos] !== ',' && src[pos] !== closeChar && !/\s/.test(src[pos])) {
@@ -317,12 +380,22 @@ export function parseBibtex(text) {
     if (src[pos] === ',') pos += 1;
 
     const fields = {};
+    let closedProperly = false;
     while (pos < len) {
       skipWsAndComments();
-      if (pos >= len || src[pos] === closeChar) {
-        if (src[pos] === closeChar) pos += 1;
+      if (pos >= len) break;
+      if (src[pos] === closeChar) {
+        pos += 1;
+        closedProperly = true;
         break;
       }
+      // Guard against an unclosed entry running into the next @entry{...}
+      if (isNewEntryAtPos(pos)) {
+        warnings.push(`Unclosed BibTeX entry "${citeKey || entryType}" ended before the next "@" entry.`);
+        closedProperly = true;
+        break;
+      }
+
       const fStart = pos;
       while (pos < len && /[A-Za-z0-9_:-]/.test(src[pos])) pos += 1;
       const fieldName = src.slice(fStart, pos).toLowerCase();
@@ -332,7 +405,7 @@ export function parseBibtex(text) {
         continue;
       }
       if (src[pos] !== '=') {
-        while (pos < len && src[pos] !== ',' && src[pos] !== closeChar) pos += 1;
+        while (pos < len && src[pos] !== ',' && src[pos] !== closeChar && !isNewEntryAtPos(pos)) pos += 1;
         if (src[pos] === ',') pos += 1;
         continue;
       }
@@ -341,6 +414,10 @@ export function parseBibtex(text) {
       fields[fieldName] = value;
       skipWsAndComments();
       if (src[pos] === ',') pos += 1;
+    }
+
+    if (!closedProperly) {
+      warnings.push(`Unclosed BibTeX entry "${citeKey || entryType}" reached end of file.`);
     }
 
     const cslType = BIBTEX_TO_CSL_TYPE[entryType] || 'document';
@@ -362,9 +439,9 @@ export function parseBibtex(text) {
     };
 
     if (fields.shorttitle) csl['title-short'] = decodeLatex(fields.shorttitle);
-    if (fields.author) csl.author = normalizeNameList(decodeLatex(fields.author, { preserveOuterBraces: true }));
-    if (fields.editor) csl.editor = normalizeNameList(decodeLatex(fields.editor, { preserveOuterBraces: true }));
-    if (fields.translator) csl.translator = normalizeNameList(decodeLatex(fields.translator, { preserveOuterBraces: true }));
+    if (fields.author) csl.author = normalizeNameList(decodeLatex(fields.author, { preserveOuterBraces: true }), { bibtexOrder: true });
+    if (fields.editor) csl.editor = normalizeNameList(decodeLatex(fields.editor, { preserveOuterBraces: true }), { bibtexOrder: true });
+    if (fields.translator) csl.translator = normalizeNameList(decodeLatex(fields.translator, { preserveOuterBraces: true }), { bibtexOrder: true });
 
     const container = fields.journaltitle || fields.journal || fields.booktitle;
     if (container) csl['container-title'] = decodeLatex(container);
@@ -378,23 +455,28 @@ export function parseBibtex(text) {
     }
     if (fields.address || fields.location) csl['publisher-place'] = decodeLatex(fields.location || fields.address);
     if (fields.edition) csl.edition = decodeLatex(fields.edition);
-    if (fields.doi) csl.DOI = decodeLatex(fields.doi);
-    if (fields.isbn) csl.ISBN = decodeLatex(fields.isbn);
-    if (fields.issn) csl.ISSN = decodeLatex(fields.issn);
-    if (fields.url) csl.URL = decodeLatex(fields.url);
+    // Verbatim fields: never replace ~ or -- inside URLs, DOIs, ISBNs, ISSNs
+    if (fields.doi) csl.DOI = decodeLatex(fields.doi, { verbatim: true });
+    if (fields.isbn) csl.ISBN = decodeLatex(fields.isbn, { verbatim: true });
+    if (fields.issn) csl.ISSN = decodeLatex(fields.issn, { verbatim: true });
+    if (fields.url) csl.URL = decodeLatex(fields.url, { verbatim: true });
     if (fields.language || fields.langid) csl.language = decodeLatex(fields.language || fields.langid);
     if (fields.abstract) csl.abstract = decodeLatex(fields.abstract);
     if (fields.note || fields.annote) csl.note = decodeLatex(fields.note || fields.annote);
     if (fields.keywords) csl.keyword = decodeLatex(fields.keywords);
     if (fields.chapter) csl['chapter-number'] = decodeLatex(fields.chapter);
-    if (entryType === 'phdthesis' && !csl.genre) csl.genre = 'PhD thesis';
-    if (entryType === 'mastersthesis' && !csl.genre) csl.genre = "Master's thesis";
+    if (fields.type) {
+      csl.genre = decodeLatex(fields.type);
+    } else if (entryType === 'phdthesis') {
+      csl.genre = 'PhD thesis';
+    } else if (entryType === 'mastersthesis') {
+      csl.genre = "Master's thesis";
+    }
 
-    // Issued date
     if (fields.date) {
-      csl.issued = normalizeDate(decodeLatex(fields.date));
+      csl.issued = normalizeDate(decodeLatex(fields.date, { verbatim: true }));
     } else if (fields.year) {
-      const yStr = decodeLatex(fields.year);
+      const yStr = decodeLatex(fields.year, { verbatim: true });
       const yNum = Number(yStr);
       const mNum = parseMonthNumber(fields.month ? decodeLatex(fields.month) : null);
       if (Number.isFinite(yNum)) {
@@ -405,10 +487,10 @@ export function parseBibtex(text) {
     }
 
     if (fields.origdate || fields.origyear) {
-      csl['original-date'] = normalizeDate(decodeLatex(fields.origdate || fields.origyear));
+      csl['original-date'] = normalizeDate(decodeLatex(fields.origdate || fields.origyear, { verbatim: true }));
     }
     if (fields.urldate) {
-      csl.accessed = normalizeDate(decodeLatex(fields.urldate));
+      csl.accessed = normalizeDate(decodeLatex(fields.urldate, { verbatim: true }));
     }
 
     if (fields.file) {
@@ -427,17 +509,20 @@ export function parseBibtex(text) {
 export function serializeBibtex(sources) {
   const blocks = [];
   for (const s of sources) {
-    const bibType = CSL_TO_BIBTEX_TYPE[s.type] || 'misc';
+    let bibType = CSL_TO_BIBTEX_TYPE[s.type] || 'misc';
+    if (s.type === 'thesis' && s.genre && /master/i.test(s.genre)) {
+      bibType = 'mastersthesis';
+    }
     const key = s.id || 'source';
     const lines = [`@${bibType}{${key},`];
-    const addField = (name, val) => {
+    const addField = (name, val, { verbatim = false } = {}) => {
       if (val == null || val === '') return;
-      lines.push(`  ${name} = {${escapeBibtexValue(val)}},`);
+      lines.push(`  ${name} = {${escapeBibtexValue(val, { verbatim })}},`);
     };
 
     const formatBibNames = (list) =>
       (list || [])
-        .map((n) => (n.literal ? `{${n.literal}}` : formatNameFamilyFirst(n)))
+        .map((n) => formatNameForBibtex(n))
         .filter(Boolean)
         .join(' and ');
 
@@ -448,21 +533,26 @@ export function serializeBibtex(sources) {
     addField('shorttitle', s['title-short']);
 
     if (s['container-title']) {
-      const containerKey =
-        bibType === 'article' ? 'journal' : 'booktitle';
+      const containerKey = bibType === 'article' ? 'journal' : 'booktitle';
       addField(containerKey, s['container-title']);
     }
     addField('series', s['collection-title']);
     addField('volume', s.volume);
     addField('number', s.issue);
-    if (s.page) addField('pages', String(s.page).replace(/–/g, '--'));
+    if (s.page) addField('pages', String(s.page).replace(/–/g, '--'), { verbatim: true });
     addField('publisher', s.publisher);
     addField('address', s['publisher-place']);
     addField('edition', s.edition);
+    if (s.genre && !(bibType === 'phdthesis' && /^phd thesis$/i.test(s.genre)) && !(bibType === 'mastersthesis' && /^master'?s thesis$/i.test(s.genre))) {
+      addField('type', s.genre);
+    }
 
     const issuedParts = s.issued?.['date-parts']?.[0];
     if (issuedParts?.[0] != null) {
-      addField('year', String(issuedParts[0]));
+      if (issuedParts.length >= 3) {
+        addField('date', formatIsoDate(s.issued), { verbatim: true });
+      }
+      addField('year', String(issuedParts[0]), { verbatim: true });
       if (issuedParts[1]) {
         const months = ['', 'jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
         if (months[issuedParts[1]]) lines.push(`  month = ${months[issuedParts[1]]},`);
@@ -471,13 +561,16 @@ export function serializeBibtex(sources) {
       addField('year', s.issued.literal);
     }
 
-    const origYear = extractYear(s['original-date']);
-    if (origYear != null) addField('origdate', String(origYear));
+    const origDateStr = formatIsoDate(s['original-date']);
+    if (origDateStr) addField('origdate', origDateStr, { verbatim: true });
 
-    addField('doi', s.DOI);
-    addField('isbn', s.ISBN);
-    addField('issn', s.ISSN);
-    addField('url', s.URL);
+    const accessedStr = formatIsoDate(s.accessed);
+    if (accessedStr) addField('urldate', accessedStr, { verbatim: true });
+
+    addField('doi', s.DOI, { verbatim: true });
+    addField('isbn', s.ISBN, { verbatim: true });
+    addField('issn', s.ISSN, { verbatim: true });
+    addField('url', s.URL, { verbatim: true });
     addField('language', s.language);
     addField('abstract', s.abstract);
     addField('note', s.note);
@@ -542,7 +635,6 @@ const CSL_TO_RIS_TYPE = {
 function parseRisDate(raw) {
   const s = String(raw || '').trim();
   if (!s) return null;
-  // Standard RIS date: YYYY/MM/DD/other
   const parts = s.split('/');
   if (/^-?\d{1,4}$/.test(parts[0].trim())) {
     const tuple = [Number(parts[0].trim())];
@@ -557,6 +649,19 @@ function parseRisDate(raw) {
     return { 'date-parts': [tuple] };
   }
   return normalizeDate(s);
+}
+
+function formatRisDate(dateObj) {
+  if (!dateObj || typeof dateObj !== 'object') return '';
+  const tuple = dateObj['date-parts']?.[0];
+  if (Array.isArray(tuple) && tuple[0] != null) {
+    const y = String(tuple[0]);
+    if (tuple.length === 1) return y;
+    const mm = String(tuple[1]).padStart(2, '0');
+    const dd = tuple[2] ? String(tuple[2]).padStart(2, '0') : '';
+    return `${y}/${mm}/${dd}/`;
+  }
+  return dateObj.literal || '';
 }
 
 function looksLikeIssn(val) {
@@ -586,11 +691,11 @@ export function parseRis(text) {
 
     if (rec.ST?.[0]) csl['title-short'] = rec.ST[0];
     const authors = [...(rec.AU || []), ...(rec.A1 || [])];
-    if (authors.length) csl.author = normalizeNameList(authors);
+    if (authors.length) csl.author = normalizeNameList(authors, { bibtexOrder: false });
     const editors = [...(rec.ED || []), ...(rec.A2 || [])];
-    if (editors.length) csl.editor = normalizeNameList(editors);
+    if (editors.length) csl.editor = normalizeNameList(editors, { bibtexOrder: false });
     const translators = rec.A4 || [];
-    if (translators.length) csl.translator = normalizeNameList(translators);
+    if (translators.length) csl.translator = normalizeNameList(translators, { bibtexOrder: false });
 
     const container = rec.JF?.[0] || rec.JO?.[0] || rec.T2?.[0];
     if (container) csl['container-title'] = container;
@@ -607,6 +712,7 @@ export function parseRis(text) {
     if (rec.PB?.[0]) csl.publisher = rec.PB[0];
     if (rec.CY?.[0] || rec.PP?.[0]) csl['publisher-place'] = rec.CY?.[0] || rec.PP?.[0];
     if (rec.ET?.[0]) csl.edition = rec.ET[0];
+    if (rec.M3?.[0]) csl.genre = rec.M3[0];
     if (rec.DO?.[0]) csl.DOI = rec.DO[0];
 
     for (const sn of rec.SN || []) {
@@ -625,6 +731,7 @@ export function parseRis(text) {
 
     const issuedRaw = rec.DA?.[0] || rec.PY?.[0] || rec.Y1?.[0];
     if (issuedRaw) csl.issued = parseRisDate(issuedRaw);
+    if (rec.OP?.[0]) csl['original-date'] = parseRisDate(rec.OP[0]);
     if (rec.Y2?.[0]) csl.accessed = parseRisDate(rec.Y2[0]);
 
     if (rec.L1?.length) {
@@ -703,17 +810,19 @@ export function serializeRis(sources) {
     if (issuedParts?.[0] != null) {
       add('PY', String(issuedParts[0]));
       if (issuedParts.length > 1) {
-        const mm = String(issuedParts[1]).padStart(2, '0');
-        const dd = issuedParts[2] ? String(issuedParts[2]).padStart(2, '0') : '';
-        add('DA', `${issuedParts[0]}/${mm}/${dd}/`);
+        add('DA', formatRisDate(s.issued));
       }
     }
+    if (s['original-date']) add('OP', formatRisDate(s['original-date']));
+    if (s.accessed) add('Y2', formatRisDate(s.accessed));
 
     add('PB', s.publisher);
     add('CY', s['publisher-place']);
     add('ET', s.edition);
+    add('M3', s.genre);
     add('DO', s.DOI);
-    add('SN', s.ISBN || s.ISSN);
+    if (s.ISBN) add('SN', s.ISBN);
+    if (s.ISSN) add('SN', s.ISSN);
     add('UR', s.URL);
     add('LA', s.language);
     add('AB', s.abstract);
@@ -826,7 +935,7 @@ export async function importSourcesFromText(
     const cleanItem = { ...rawItem };
     delete cleanItem._attachments;
     try {
-      const saved = await createSource(
+      const { source } = await importSingleSource(
         archiveDir,
         {
           ...cleanItem,
@@ -835,12 +944,9 @@ export async function importSourcesFromText(
             importedFrom: resolvedFormat,
           },
         },
-        {
-          overwrite: onDuplicate === 'overwrite',
-          renameOnDuplicate: onDuplicate === 'rename',
-        }
+        { onDuplicate }
       );
-      imported.push(saved);
+      imported.push(source);
     } catch (err) {
       if (err && err.statusCode === 409 && onDuplicate === 'skip') {
         skipped.push({ id: rawItem.id || null, title: rawItem.title || '', reason: err.message });
