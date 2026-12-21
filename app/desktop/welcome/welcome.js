@@ -21,6 +21,7 @@
   let busy = false;
   let lastInfo = null;
   let canCancel = false;
+  let missingPreviousArchive = null;
 
   function updateScale() {
     const s = Math.max(1, Math.min(1 + (window.innerWidth - 1600) / 1920, window.innerHeight / 900, 1.5));
@@ -57,7 +58,12 @@
   function describeFolder(info) {
     if (!info) return '';
     if (!info.valid) return info.error || 'Choose a valid folder.';
-    if (!info.exists) return 'A new archive folder will be created here.';
+    if (!info.exists) {
+      if (missingPreviousArchive && info.path && info.path.toLowerCase() === missingPreviousArchive.toLowerCase()) {
+        return 'Your previous archive folder is no longer here. Choose its new location, or create a new archive.';
+      }
+      return 'A new archive folder will be created here.';
+    }
     if (info.isArchive && (info.bookCount > 0 || info.manuscriptCount > 0)) {
       const parts = [];
       if (info.bookCount > 0) parts.push(`${info.bookCount} ${info.bookCount === 1 ? 'book' : 'books'}`);
@@ -163,6 +169,10 @@
         path: targetPath,
         includeStarterBooks: Boolean(includeStarterBooks),
       });
+      if (res && res.canceled) {
+        setBusy(false, '');
+        return;
+      }
       if (res && res.error) {
         setBusy(false, '');
         statusEl.textContent = res.error;
@@ -252,6 +262,7 @@
     }
 
     canCancel = Boolean(initial.canCancel);
+    missingPreviousArchive = initial.missingPreviousArchive || null;
     cancelBtn.hidden = !canCancel;
     pathInput.value = initial.suggestedPath || '';
     renderRecentArchives(initial.recentArchives, initial.activeArchive);

@@ -311,8 +311,13 @@ function scheduleDraftSync() {
 }
 
 // Flush pending saves cleanly before window closes or switches archive.
-ipcRenderer.on('desktop:prepare-close', () => {
+ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
+  const freeze = Boolean(opts && opts.freeze);
   const info = syncTrackedEditor();
+  if (freeze && info) {
+    info.editor.readOnly = true;
+    if (info.titleEl) info.titleEl.readOnly = true;
+  }
   const mark = document.querySelector('.live-save-mark');
   const markState = readMarkState(mark);
   const dirty = Boolean(info && (isEditorDirty(info) || markState === 'saving' || markState === 'error'));
@@ -358,6 +363,13 @@ ipcRenderer.on('desktop:prepare-close', () => {
   } catch {
     ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true });
   }
+});
+
+ipcRenderer.on('desktop:unfreeze-editor', () => {
+  const info = activeStudioEditorInfo();
+  if (!info) return;
+  info.editor.readOnly = false;
+  if (info.titleEl) info.titleEl.readOnly = false;
 });
 
 // ---------- 4. Global drag-and-drop for EPUB and PDF ----------

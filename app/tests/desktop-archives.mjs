@@ -21,6 +21,7 @@ import { buildApplicationMenuTemplate } from '../desktop/menu.mjs';
 import { startWelcomeServer } from '../desktop/welcome-server.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { importEpubBuffer } from '../server/epub.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { createRunner, createSampleEpub } from './ui-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -102,11 +103,16 @@ try {
     assert.equal(formatWindowTitle(existingDir, path.join(docsDir, 'Alexandria')), 'Alexandria — ExistingArchive');
   });
 
-  await runner.check('archives: starter book seeding imports all 10 books and never overwrites existing archives', async () => {
+  await runner.check('archives: starter book seeding imports all 10 books and preserves existing inbox files', async () => {
     const starterDir = resolveStarterLibraryDir({ appDir: APP_DIR });
     assert.ok(starterDir, 'starter-library should be found');
 
     const archiveDir = path.join(tempRoot, 'SeededArchive');
+    // Put a user's own file in inbox/ with the exact same filename as a starter book.
+    await fsp.mkdir(path.join(archiveDir, 'inbox'), { recursive: true });
+    const userInboxFile = path.join(archiveDir, 'inbox', 'moby-dick.epub');
+    await fsp.writeFile(userInboxFile, 'MY_PERSONAL_COPY', 'utf8');
+
     const progressEvents = [];
     const res = await seedStarterBooks(archiveDir, {
       starterDir,
@@ -115,7 +121,7 @@ try {
     assert.equal(res.skipped, false);
     assert.equal(res.seeded, 10);
     assert.equal(progressEvents.length, 10);
-    assert.equal(fs.existsSync(path.join(archiveDir, 'inbox')), false, 'Temporary inbox should be cleaned up');
+    assert.equal(await fsp.readFile(userInboxFile, 'utf8'), 'MY_PERSONAL_COPY', 'User inbox file must never be overwritten or deleted');
 
     // Running again on a populated archive skips without modifying existing books.
     const res2 = await seedStarterBooks(archiveDir, { starterDir });
@@ -199,7 +205,18 @@ try {
         const emptyWorks = await mainPage.evaluate(() => window.ALEXANDRIA.works.length);
         assert.equal(emptyWorks, 0, 'Empty archive must start with 0 books when starter books are unchecked');
 
-        // 2. Open Switch Archive -> create a second archive WITH the ten starter books checked.
+        // Seed a manuscript in archiveEmpty and open it in Studio before switching.
+        const { manuscript } = await createManuscript(archiveEmpty, { title: 'Draft', kind: 'novel' });
+        await saveManuscriptChapter(archiveEmpty, manuscript.id, 1, { title: 'Chapter 1', text: 'Start.' });
+        const msDir = path.join(archiveEmpty, 'manuscripts', manuscript.id);
+        const chFile = path.join(msDir, (await fsp.readdir(msDir)).find((f) => f.endsWith('.md')));
+        await mainPage.reload({ waitUntil: 'load' });
+        await mainPage.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX), null, { timeout: 10000 });
+        await mainPage.evaluate((id) => { window.location.hash = `#studio/${id}/01`; }, manuscript.id);
+        const editor = mainPage.locator('textarea.live-editor');
+        await editor.waitFor({ state: 'visible', timeout: 8000 });
+
+        // 2. Open Switch Archive -> create a second archive WITH starter books, AND type in the old Studio editor during seeding!
         const switchWinPromise = run1.electronApp.waitForEvent('window', { timeout: 10000 });
         await mainPage.evaluate(() => window.alexandriaDesktop.switchArchive());
         const switchPage = await switchWinPromise;
@@ -214,14 +231,23 @@ try {
         );
         await switchPage.check('#starter-check');
 
-        await Promise.all([
-          mainPage.waitForEvent('load', { timeout: 30000 }),
-          switchPage.click('#open-btn'),
-        ]);
+        const loadPromise = mainPage.waitForEvent('load', { timeout: 45000 });
+        await switchPage.click('#open-btn');
+        // Type into the old Studio editor WHILE starter books are seeding for the new archive.
+        await editor.click();
+        await mainPage.keyboard.press('End');
+        await mainPage.keyboard.type(' TYPED_DURING_SEED');
+        await loadPromise;
+
         await mainPage.waitForFunction(
           () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length === 10,
           null,
           { timeout: 15000 }
+        );
+        const savedOldChapter = await fsp.readFile(chFile, 'utf8');
+        assert.ok(
+          savedOldChapter.includes('TYPED_DURING_SEED'),
+          `Words typed during archive switch seeding must be saved to disk, got: ${savedOldChapter}`
         );
 
         // 3. Switch back to archiveEmpty via Recent Archives menu.
@@ -240,7 +266,18 @@ try {
           { timeout: 10000 }
         );
 
-        await run1.electronApp.close();
+        // 4. Open switcher and quit while switcher is open -> app must exit cleanly.
+        const switchWin2Promise = run1.electronApp.waitForEvent('window', { timeout: 10000 });
+        await mainPage.evaluate(() => window.alexandriaDesktop.switchArchive());
+        const switchPage2 = await switchWin2Promise;
+        await switchPage2.locator('#path-input').waitFor({ state: 'visible', timeout: 8000 });
+        await run1.electronApp.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
+        const exited = await new Promise((resolve) => {
+          if (run1.proc.exitCode !== null) return resolve(true);
+          const t = setTimeout(() => resolve(false), 8000);
+          run1.proc.once('exit', () => { clearTimeout(t); resolve(true); });
+        });
+        assert.equal(exited, true, 'App must exit cleanly when quitting while archive switcher is open');
       } finally {
         if (run1.proc && run1.proc.exitCode === null) await run1.electronApp.close().catch(() => {});
       }

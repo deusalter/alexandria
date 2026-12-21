@@ -279,10 +279,24 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
   }
 
   switchingArchive = true;
+  let editorFrozen = false;
   try {
-    // If switching away from a running archive, flush Studio edits and drain in-flight writes first.
+    // 1. Seed starter books into the NEW archive FIRST while the old archive stays safely untouched.
+    if (includeStarterBooks && inspection.canOfferStarterBooks) {
+      const starterDir = resolveStarterLibraryDir({
+        appDir: APP_DIR,
+        resourcesPath: process.resourcesPath,
+      });
+      await seedStarterBooks(inspection.path, {
+        starterDir,
+        onProgress: onSeedProgress,
+      });
+    }
+
+    // 2. Right before swapping the window, freeze the current editor and flush EVERY last keystroke.
     if (mainWindow && !mainWindow.isDestroyed() && started) {
-      const flushResult = await flushRendererSaves(mainWindow);
+      editorFrozen = true;
+      const flushResult = await flushRendererSaves(mainWindow, { freeze: true });
       await new Promise((r) => setTimeout(r, 30));
       await waitForInFlightWrites(4000);
       if (flushResult && flushResult.saved === false && flushResult.dirty === true && !smokeTest) {
@@ -296,23 +310,14 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
           cancelId: 1,
         });
         if (res !== 0) {
+          mainWindow.webContents.send('desktop:unfreeze-editor');
+          editorFrozen = false;
           return { canceled: true };
         }
       }
     }
 
-    if (includeStarterBooks && inspection.canOfferStarterBooks) {
-      const starterDir = resolveStarterLibraryDir({
-        appDir: APP_DIR,
-        resourcesPath: process.resourcesPath,
-      });
-      await seedStarterBooks(inspection.path, {
-        starterDir,
-        onProgress: onSeedProgress,
-      });
-    }
-
-    // Start the new archive server BEFORE closing the old one so a failure leaves the current archive running.
+    // 3. Start the new archive server BEFORE closing the old one so a failure leaves the current archive running.
     const previousServer = started;
     const nextServer = await startServer({ archiveDir: inspection.path, port: 0 });
     started = nextServer;
@@ -343,6 +348,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       } finally {
         bypassUnloadPrompt = false;
       }
+      editorFrozen = false;
       focusMainWindow();
     }
 
@@ -354,6 +360,9 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
     rebuildMenu();
     return { ok: true, archiveDir: started.archiveDir };
   } catch (err) {
+    if (editorFrozen && mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('desktop:unfreeze-editor');
+    }
     return { error: (err && err.message) || 'Could not open that archive.' };
   } finally {
     switchingArchive = false;
@@ -728,7 +737,7 @@ function rebuildMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function flushRendererSaves(win) {
+function flushRendererSaves(win, opts = {}) {
   return new Promise((resolve) => {
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
       resolve({ saved: true, dirty: false });
@@ -750,7 +759,7 @@ function flushRendererSaves(win) {
     const timer = setTimeout(() => finish({ saved: false, dirty: true }), 2400);
     ipcMain.on('desktop:close-ready', onReady);
     try {
-      win.webContents.send('desktop:prepare-close');
+      win.webContents.send('desktop:prepare-close', opts);
     } catch {
       finish({ saved: false, dirty: true });
     }
@@ -799,11 +808,14 @@ function registerIpcHandlers() {
   ipcMain.handle('setup:get-initial-state', (event) => {
     if (!isSetupSender(event)) return null;
     const defaultDir = getDefaultDocumentsArchive();
-    const suggestedPath = (started && started.archiveDir) || (desktopConfig && desktopConfig.activeArchive) || defaultDir;
+    const savedActive = desktopConfig && desktopConfig.activeArchive ? desktopConfig.activeArchive : null;
+    const missingPreviousArchive = Boolean(!started && savedActive && !fsSync.existsSync(savedActive));
+    const suggestedPath = (started && started.archiveDir) || savedActive || defaultDir;
     return {
       defaultPath: defaultDir,
       suggestedPath,
-      activeArchive: started ? started.archiveDir : (desktopConfig ? desktopConfig.activeArchive : null),
+      activeArchive: started ? started.archiveDir : savedActive,
+      missingPreviousArchive: missingPreviousArchive ? savedActive : null,
       recentArchives: desktopConfig ? desktopConfig.recentArchives : [],
       canCancel: Boolean(setupWindow && setupWindow._canCancelSetup),
       theme: currentTheme,
@@ -1103,6 +1115,9 @@ async function createMainWindow(serverInfo) {
       closeFlushed = false;
       lastCloseSaveFailed = false;
       flushingClose = false;
+      if (quitRequested || process.platform !== 'darwin') {
+        void closeSetupWindow();
+      }
     }
   });
 

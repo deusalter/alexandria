@@ -180,35 +180,39 @@ export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = 
 
   const corrections = JSON.parse(await fs.readFile(path.join(starterDir, 'library.json'), 'utf8'));
   const epubs = (await fs.readdir(starterDir)).filter((n) => n.toLowerCase().endsWith('.epub')).sort();
-  const inbox = path.join(base, 'inbox');
-  await fs.mkdir(inbox, { recursive: true });
+  const stageRelDir = path.join('inbox', `.starter-${process.pid}-${Date.now()}`);
+  const stageDir = path.join(base, stageRelDir);
+  await fs.mkdir(stageDir, { recursive: true });
 
   let seeded = 0;
-  for (let i = 0; i < epubs.length; i++) {
-    const filename = epubs[i];
-    const corr = corrections[filename] || {};
-    const label = corr.short || corr.title || filename.replace(/\.epub$/i, '');
-    if (typeof onProgress === 'function') {
-      onProgress({ current: i + 1, total: epubs.length, title: label });
-    }
+  try {
+    for (let i = 0; i < epubs.length; i++) {
+      const filename = epubs[i];
+      const corr = corrections[filename] || {};
+      const label = corr.short || corr.title || filename.replace(/\.epub$/i, '');
+      if (typeof onProgress === 'function') {
+        onProgress({ current: i + 1, total: epubs.length, title: label });
+      }
 
-    const tempInboxFile = path.join(inbox, filename);
-    await fs.copyFile(path.join(starterDir, filename), tempInboxFile);
-    try {
-      const { work } = await importEpubFile(base, path.join('inbox', filename));
-      const metaPath = path.join(base, 'books', work.id, 'meta.json');
-      const existingMeta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
-      await atomicWriteJson(metaPath, { ...existingMeta, ...corr });
-      seeded++;
-    } finally {
-      await fs.unlink(tempInboxFile).catch(() => {});
+      const tempStageFile = path.join(stageDir, filename);
+      await fs.copyFile(path.join(starterDir, filename), tempStageFile);
+      try {
+        const { work } = await importEpubFile(base, path.join(stageRelDir, filename));
+        const metaPath = path.join(base, 'books', work.id, 'meta.json');
+        const existingMeta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+        await atomicWriteJson(metaPath, { ...existingMeta, ...corr });
+        seeded++;
+      } finally {
+        await fs.unlink(tempStageFile).catch(() => {});
+      }
     }
-  }
-
-  // Remove empty temporary inbox directory if nothing else is in it.
-  const remainingInbox = await fs.readdir(inbox).catch(() => []);
-  if (remainingInbox.length === 0) {
-    await fs.rmdir(inbox).catch(() => {});
+  } finally {
+    await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+    const inboxDir = path.join(base, 'inbox');
+    const remainingInbox = await fs.readdir(inboxDir).catch(() => []);
+    if (remainingInbox.length === 0) {
+      await fs.rmdir(inboxDir).catch(() => {});
+    }
   }
 
   return { seeded, skipped: false };

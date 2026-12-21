@@ -39,6 +39,7 @@ button {
 
 .sheet {
   max-width: calc(var(--dialog-w) + var(--edge) * 2);
+  margin: 0 auto;
   padding: var(--s-6) var(--edge) var(--s-7);
 }
 
