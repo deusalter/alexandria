@@ -3,7 +3,7 @@
 import { openBare, chapters, equal, ok } from './helpers/bare.mjs';
 
 const t = await openBare(['fonts/fonts.css', 'css/shell.css', 'css/scale.css', 'css/page.css']), HOST = '<div style="position:fixed;inset:0"><div class="page-run" style="position:absolute;inset:0;overflow:hidden auto;overflow-anchor:none"></div></div>';
-const whale = chapters('w-moby-dick', '040', '041', '042', '043', '044', '045'), dante = chapters('w-divine-comedy-longfellow-s-translation-complete', '003');
+const whale = chapters('w-moby-dick', ...[40, 41, 42, 43, 44, 45].map((n) => 't-moby-dick-' + n)), dante = chapters('w-divine-comedy-longfellow-s-translation-complete', 't-divine-comedy-longfellow-s-translation-complete-3');
 const p = await t.page();
 const check = (name, fn, want) => t.runner.check(name, async () => equal(await p.evaluate(fn), want, name));
 
