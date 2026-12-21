@@ -203,6 +203,49 @@
   color: var(--ink);
 }
 
+.live-recovery-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.live-conflict-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 10px;
+  font-family: var(--f-label);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--accent);
+  cursor: pointer;
+}
+
+.live-conflict-btn:hover {
+  background: var(--accent);
+  color: var(--leaf);
+}
+
+.live-conflict-btn.is-secondary {
+  color: var(--ink-soft);
+  border-color: var(--rule);
+  font-weight: 500;
+}
+
+.live-conflict-btn.is-secondary:hover {
+  color: var(--ink);
+  border-color: var(--ink-soft);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.live-conflict-btn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
 /* ---------- Plain Markdown chapter editor (<textarea>) ---------- */
 .live-editor {
   display: block;

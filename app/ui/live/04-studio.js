@@ -62,8 +62,13 @@
     try {
       const raw = sessionStorage.getItem(draftKey(chId));
       if (!raw) return null;
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && typeof parsed.text === 'string') return parsed;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && typeof parsed.text === 'string') return parsed;
+        if (typeof parsed === 'string') return { text: parsed };
+      } catch (e) {
+        return { text: raw };
+      }
     } catch (e) {}
     return null;
   }
@@ -76,6 +81,206 @@
     try {
       sessionStorage.removeItem(draftKey(chId));
     } catch (e) {}
+  }
+  function draftMatches(draft, rawTitle, text) {
+    if (!draft || draft.text !== text) return false;
+    if (typeof draft.title === 'string' && typeof rawTitle === 'string' && draft.title !== rawTitle) return false;
+    return true;
+  }
+
+  // ---------- per-chapter serialized save queue ----------
+  const chapterSaveQueues = Object.create(null);
+
+  function getChapterQueue(chId) {
+    if (!chapterSaveQueues[chId]) {
+      chapterSaveQueues[chId] = {
+        chain: Promise.resolve(),
+        pendingCount: 0,
+        latestEnqueued: null,
+        listeners: new Set(),
+      };
+    }
+    return chapterSaveQueues[chId];
+  }
+
+  function isChapterSaving(chId) {
+    const q = chapterSaveQueues[chId];
+    return Boolean(q && q.pendingCount > 0);
+  }
+
+  function notifyChapterQueue(chId, event) {
+    const q = chapterSaveQueues[chId];
+    if (!q) return;
+    q.listeners.forEach(fn => {
+      try { fn(event); } catch (e) {}
+    });
+  }
+
+  function commitConfirmedSave(chId, msId, savedTitle, savedText, savedWords, savedRevision) {
+    const curCh = A.get(chId);
+    if (curCh) {
+      if (typeof savedRevision === 'string') curCh.revision = savedRevision;
+      curCh.title = savedTitle;
+      curCh.text = splitParagraphs(savedText);
+      curCh.rawText = savedText;
+      curCh.hasFullText = true;
+      curCh.words = savedWords;
+      const curMs = (curCh.manuscriptId && A.get(curCh.manuscriptId)) || (msId && A.get(msId));
+      if (curMs && Array.isArray(curMs.chapters)) {
+        curMs.words = curMs.chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
+      }
+    }
+    live._gotoDirty = true;
+  }
+
+  function enqueueChapterSave(opts) {
+    const {
+      chId,
+      msId,
+      chN,
+      rawTitle,
+      title,
+      text,
+      forceOverwrite = false,
+      omitBaseRevision = false,
+      fallbackBaseRevision,
+    } = opts;
+    const q = getChapterQueue(chId);
+    q.pendingCount += 1;
+    q.latestEnqueued = { rawTitle, title, text, forceOverwrite: Boolean(forceOverwrite) };
+
+    const run = async () => {
+      let eventToNotify = null;
+      try {
+        const preDraft = readDraft(chId);
+        if (!forceOverwrite && preDraft && preDraft.conflicted) {
+          return { ok: false, skipped: true, conflicted: true };
+        }
+
+        const curCh = A.get(chId);
+        const putBody = { title, text };
+        let sentBaseRevision = undefined;
+
+        if (!forceOverwrite && !omitBaseRevision) {
+          if (
+            preDraft &&
+            Object.prototype.hasOwnProperty.call(preDraft, 'baseRevision') &&
+            preDraft.baseRevision !== undefined
+          ) {
+            sentBaseRevision = preDraft.baseRevision;
+          } else if (curCh && curCh.revision !== undefined) {
+            sentBaseRevision = curCh.revision;
+          } else if (fallbackBaseRevision !== undefined) {
+            sentBaseRevision = fallbackBaseRevision;
+          }
+          if (sentBaseRevision !== undefined) {
+            putBody.baseRevision = sentBaseRevision;
+          }
+        }
+
+        notifyChapterQueue(chId, { type: 'saving', rawTitle, title, text, forceOverwrite });
+
+        try {
+          const res = await live.api(
+            'PUT',
+            `/api/manuscripts/${encodeURIComponent(msId)}/chapters/${encodeURIComponent(String(chN))}`,
+            putBody
+          );
+          const savedRevision = res && typeof res.revision === 'string' ? res.revision : undefined;
+          const savedTitle = (res && res.chapter && res.chapter.title) || title;
+          const savedWords = (res && typeof res.words === 'number') ? res.words : countWords(text);
+
+          commitConfirmedSave(chId, msId, savedTitle, text, savedWords, savedRevision);
+
+          const latestDraft = readDraft(chId);
+          if (latestDraft) {
+            if (draftMatches(latestDraft, rawTitle, text)) {
+              clearDraft(chId);
+            } else if (savedRevision !== undefined) {
+              const updatedDraft = {
+                ...latestDraft,
+                baseRevision: savedRevision,
+                conflicted: false,
+                savedAt: Date.now(),
+              };
+              delete updatedDraft.conflictMessage;
+              delete updatedDraft.serverRevision;
+              delete updatedDraft.serverText;
+              writeDraft(chId, updatedDraft);
+            }
+          }
+
+          const result = {
+            ok: true,
+            revision: savedRevision,
+            title: savedTitle,
+            rawTitle,
+            text,
+            words: savedWords,
+            chapter: res && res.chapter,
+            forceOverwrite: Boolean(forceOverwrite),
+          };
+          eventToNotify = { type: 'saved', ...result };
+          return result;
+        } catch (err) {
+          const isConflict = Boolean(err && (err.status === 409 || (err.data && err.data.conflict)));
+          const latestDraft = readDraft(chId);
+          const keepTitle = latestDraft && typeof latestDraft.title === 'string' ? latestDraft.title : rawTitle;
+          const keepText = latestDraft && typeof latestDraft.text === 'string' ? latestDraft.text : text;
+          const keepBase = latestDraft && Object.prototype.hasOwnProperty.call(latestDraft, 'baseRevision')
+            ? latestDraft.baseRevision
+            : sentBaseRevision;
+
+          if (isConflict) {
+            const message = (err && err.message) || 'This chapter changed since you opened it.';
+            const serverRevision = err && err.data && err.data.currentRevision !== undefined ? err.data.currentRevision : null;
+            const serverText = err && err.data && typeof err.data.currentText === 'string' ? err.data.currentText : null;
+            writeDraft(chId, {
+              title: keepTitle,
+              text: keepText,
+              baseRevision: keepBase,
+              conflicted: true,
+              conflictMessage: message,
+              serverRevision,
+              serverText,
+              savedAt: Date.now(),
+            });
+            const result = { ok: false, conflicted: true, message, serverRevision, serverText, err };
+            eventToNotify = { type: 'conflict', ...result };
+            return result;
+          }
+
+          const wasConflicted = Boolean(latestDraft && latestDraft.conflicted);
+          const nextDraft = {
+            ...(latestDraft || {}),
+            title: keepTitle,
+            text: keepText,
+            conflicted: wasConflicted,
+            savedAt: Date.now(),
+          };
+          if (keepBase !== undefined) nextDraft.baseRevision = keepBase;
+          writeDraft(chId, nextDraft);
+
+          const message = (err && err.message) || 'Could not reach the local server.';
+          const result = { ok: false, conflicted: wasConflicted, message, err };
+          eventToNotify = { type: 'error', ...result };
+          return result;
+        }
+      } finally {
+        q.pendingCount = Math.max(0, q.pendingCount - 1);
+        if (q.pendingCount === 0) {
+          q.latestEnqueued = null;
+        }
+        if (eventToNotify) notifyChapterQueue(chId, eventToNotify);
+        if (q.pendingCount === 0 && q.listeners.size === 0 && chapterSaveQueues[chId] === q) {
+          delete chapterSaveQueues[chId];
+        }
+      }
+    };
+
+    const next = q.chain.then(run, run);
+    q.chain = next.then(() => {}, () => {});
+    return next;
   }
 
   // ---------- sentence extraction around textarea caret (for 05-summon.js) ----------
@@ -434,13 +639,39 @@
     const serverTitle = ch.title || (unit + ' ' + chN);
     const serverText = chapterTextToMarkdown(ch);
     const recovered = readDraft(ch.id);
+    const chapterInFlight = isChapterSaving(ch.id);
     const hasRecovered = Boolean(
       recovered && (
         recovered.text !== serverText ||
         (typeof recovered.title === 'string' && recovered.title !== serverTitle)
       )
     );
-    if (recovered && !hasRecovered) clearDraft(ch.id);
+    if (recovered && !hasRecovered && !chapterInFlight) clearDraft(ch.id);
+
+    const hasRecoveredBaseRev = Boolean(
+      hasRecovered &&
+      Object.prototype.hasOwnProperty.call(recovered, 'baseRevision') &&
+      recovered.baseRevision !== undefined
+    );
+    const revMismatch = Boolean(
+      hasRecoveredBaseRev &&
+      ch.revision !== undefined &&
+      recovered.baseRevision !== ch.revision
+    );
+    const initialConflicted = Boolean(
+      hasRecovered && (recovered.conflicted || revMismatch)
+    );
+    const initialConflictInfo = initialConflicted
+      ? {
+          message: (recovered && recovered.conflictMessage) || 'This chapter changed since you opened it.',
+          serverRevision: ch.revision !== undefined
+            ? ch.revision
+            : (recovered && recovered.serverRevision !== undefined ? recovered.serverRevision : null),
+          serverText: revMismatch
+            ? serverText
+            : (recovered && typeof recovered.serverText === 'string' ? recovered.serverText : serverText),
+        }
+      : null;
 
     const initialTitle = hasRecovered && typeof recovered.title === 'string' ? recovered.title : serverTitle;
     const initialText = hasRecovered ? recovered.text : serverText;
@@ -509,19 +740,8 @@
     );
     P.col.append(head);
 
-    // ---------- recovery notice (if unsaved draft existed in sessionStorage) ----------
+    // ---------- recovery / conflict banner placeholder (managed dynamically) ----------
     let recoveryBar = null;
-    if (hasRecovered) {
-      recoveryBar = h('div', { class: 'live-recovery label', role: 'status' },
-        h('span', { class: 'live-recovery-msg' }, 'Recovered unsaved text — not yet saved.'),
-        h('button', {
-          type: 'button',
-          class: 'live-retry-btn',
-          onclick: () => saveNow('manual'),
-        }, 'Save now')
-      );
-      P.col.append(recoveryBar);
-    }
 
     // ---------- editor textarea ----------
     const ed = h('textarea', {
@@ -574,7 +794,7 @@
         newChBtn.disabled = true;
         newChStatus.hidden = true;
         newChStatus.textContent = '';
-        if (dirty) {
+        if (dirty && !conflicted) {
           try { await saveNow('before-new-chapter'); } catch (e) {}
         }
         const nextN = (ms.chapters || []).reduce((m, c) => Math.max(m, Number(c.n) || 0), 0) + 1;
@@ -694,16 +914,131 @@
     let dirty = hasRecovered;
     let saving = false;
     let saveQueued = false;
+    let pendingForceOverwrite = false;
     let editVersion = hasRecovered ? 1 : 0;
-    let inFlightVersion = -1;
-    let knownRevision = ch.revision !== undefined ? ch.revision : undefined;
+    let draftBaseRevision = hasRecovered
+      ? (hasRecoveredBaseRev ? recovered.baseRevision : undefined)
+      : ch.revision;
+    let hasDraftBaseRev = draftBaseRevision !== undefined;
+    let conflicted = initialConflicted;
+    let conflictInfo = initialConflictInfo;
     let saveTimer = null;
     let quietTimer = null;
     let tornDown = false;
 
+    function persistDraft() {
+      const payload = {
+        title: titleInput.value,
+        text: ed.value,
+        conflicted: Boolean(conflicted),
+        savedAt: Date.now(),
+      };
+      if (hasDraftBaseRev) {
+        payload.baseRevision = draftBaseRevision;
+      }
+      if (conflicted && conflictInfo) {
+        if (conflictInfo.message) payload.conflictMessage = conflictInfo.message;
+        if (conflictInfo.serverRevision !== undefined) payload.serverRevision = conflictInfo.serverRevision;
+        if (conflictInfo.serverText !== undefined) payload.serverText = conflictInfo.serverText;
+      }
+      writeDraft(ch.id, payload);
+    }
+
+    function removeRecoveryBar() {
+      if (recoveryBar && recoveryBar.isConnected) {
+        recoveryBar.remove();
+        recoveryBar = null;
+        if (P.body.isConnected) AX.layoutMargins(P);
+      } else {
+        recoveryBar = null;
+      }
+    }
+
+    function setConflictButtonsDisabled(disabled) {
+      P.col.querySelectorAll('.live-conflict-btn').forEach(btn => {
+        btn.disabled = Boolean(disabled);
+      });
+    }
+
+    async function loadDiskVersion() {
+      if (tornDown) return;
+      setConflictButtonsDisabled(true);
+      try {
+        await live.refreshCorpus();
+      } catch (e) {
+        // Fall back to the server text captured from the 409 response or page load.
+      }
+      if (tornDown) return;
+      const freshCh = A.get(ch.id) || ch;
+      const nextTitle = freshCh.title || (unit + ' ' + chN);
+      const nextText = (freshCh && freshCh !== ch)
+        ? chapterTextToMarkdown(freshCh)
+        : (conflictInfo && typeof conflictInfo.serverText === 'string'
+            ? conflictInfo.serverText
+            : chapterTextToMarkdown(freshCh));
+      const nextRev = (freshCh && freshCh.revision !== undefined)
+        ? freshCh.revision
+        : (conflictInfo && conflictInfo.serverRevision !== undefined ? conflictInfo.serverRevision : ch.revision);
+
+      ch = freshCh;
+      draftBaseRevision = nextRev;
+      hasDraftBaseRev = draftBaseRevision !== undefined;
+      conflicted = false;
+      conflictInfo = null;
+      dirty = false;
+      editVersion++;
+
+      titleInput.value = nextTitle;
+      ed.value = nextText;
+      P.title = nextTitle;
+      if (chLinkTitleById[ch.id]) chLinkTitleById[ch.id].textContent = nextTitle;
+      updateWordCount();
+      resizeTitle();
+      resizeEditor();
+
+      clearDraft(ch.id);
+      removeRecoveryBar();
+      setSaveStatus('loaded');
+    }
+
+    function renderRecoveryBar() {
+      if (tornDown || !P.col.isConnected) return;
+      if (recoveryBar && recoveryBar.isConnected) recoveryBar.remove();
+      if (conflicted) {
+        recoveryBar = h('div', { class: 'live-recovery is-conflict label', role: 'status' },
+          h('span', { class: 'live-recovery-msg' }, 'This chapter changed elsewhere. Your draft is kept here; saving it backs up the other copy in trash.'),
+          h('div', { class: 'live-recovery-actions' },
+            h('button', {
+              type: 'button',
+              class: 'live-conflict-btn',
+              'data-action': 'keep-mine',
+              onclick: () => saveNow('keep-mine'),
+            }, 'Keep my version'),
+            h('button', {
+              type: 'button',
+              class: 'live-conflict-btn is-secondary',
+              'data-action': 'load-disk',
+              onclick: () => loadDiskVersion(),
+            }, 'Load disk version')
+          )
+        );
+      } else {
+        recoveryBar = h('div', { class: 'live-recovery label', role: 'status' },
+          h('span', { class: 'live-recovery-msg' }, 'Recovered unsaved text — not yet saved.'),
+          h('button', {
+            type: 'button',
+            class: 'live-retry-btn',
+            onclick: () => saveNow('manual'),
+          }, 'Save now')
+        );
+      }
+      P.col.insertBefore(recoveryBar, ed);
+      if (P.body.isConnected) AX.layoutMargins(P);
+    }
+
     function setSaveStatus(state, errorMessage) {
       if (!saveMark.isConnected) return;
-      saveMark.classList.remove('is-error', 'is-saving', 'is-saved');
+      saveMark.classList.remove('is-error', 'is-conflict', 'is-saving', 'is-saved');
       saveMark.innerHTML = '';
       if (state === 'saving') {
         saveMark.classList.add('is-saving');
@@ -711,6 +1046,28 @@
       } else if (state === 'saved') {
         saveMark.classList.add('is-saved');
         saveMark.textContent = 'Saved';
+      } else if (state === 'loaded') {
+        saveMark.textContent = 'Loaded version on disk';
+      } else if (state === 'conflict') {
+        saveMark.classList.add('is-error', 'is-conflict');
+        const reason = errorMessage || 'This chapter changed since you opened it.';
+        saveMark.append(
+          document.createTextNode(`Not saved — ${reason} Text kept here.`),
+          ' ',
+          h('button', {
+            type: 'button',
+            class: 'live-conflict-btn',
+            'data-action': 'keep-mine',
+            onclick: () => saveNow('keep-mine'),
+          }, 'Keep my version'),
+          ' ',
+          h('button', {
+            type: 'button',
+            class: 'live-conflict-btn is-secondary',
+            'data-action': 'load-disk',
+            onclick: () => loadDiskVersion(),
+          }, 'Load disk version')
+        );
       } else if (state === 'error') {
         saveMark.classList.add('is-error');
         const reason = errorMessage || 'Could not reach the local server.';
@@ -730,10 +1087,14 @@
       clearTimeout(saveTimer);
       saveTimer = null;
       if (tornDown) return;
-      if (!dirty && reason !== 'manual') return;
 
-      if (saving) {
+      const forceOverwrite = reason === 'keep-mine';
+      if (conflicted && !forceOverwrite) return;
+      if (!dirty && reason !== 'manual' && !forceOverwrite) return;
+
+      if (saving || isChapterSaving(ch.id)) {
         saveQueued = true;
+        if (forceOverwrite) pendingForceOverwrite = true;
         return;
       }
 
@@ -743,78 +1104,156 @@
       const snapText = ed.value;
 
       // Always back up to sessionStorage before sending
-      writeDraft(ch.id, { title: snapRawTitle, text: snapText, savedAt: Date.now() });
+      persistDraft();
 
       saving = true;
       saveQueued = false;
-      inFlightVersion = snapVersion;
+      pendingForceOverwrite = false;
+      setConflictButtonsDisabled(true);
       setSaveStatus('saving');
 
-      try {
-        const putBody = { title: snapTitle, text: snapText };
-        if (knownRevision !== undefined) putBody.baseRevision = knownRevision;
-        const res = await live.api(
-          'PUT',
-          `/api/manuscripts/${encodeURIComponent(ms.id)}/chapters/${encodeURIComponent(String(chN))}`,
-          putBody
-        );
-        saving = false;
-        inFlightVersion = -1;
-        if (res && typeof res.revision === 'string') {
-          knownRevision = res.revision;
-          ch.revision = res.revision;
+      const result = await enqueueChapterSave({
+        chId: ch.id,
+        msId: ms.id,
+        chN,
+        rawTitle: snapRawTitle,
+        title: snapTitle,
+        text: snapText,
+        forceOverwrite,
+        omitBaseRevision: !hasDraftBaseRev,
+        fallbackBaseRevision: draftBaseRevision,
+      });
+
+      saving = false;
+
+      if (tornDown) return;
+
+      if (result && result.ok) {
+        if (typeof result.revision === 'string') {
+          draftBaseRevision = result.revision;
+          hasDraftBaseRev = true;
         }
+        conflicted = false;
+        conflictInfo = null;
+        if (chLinkTitleById[ch.id]) {
+          chLinkTitleById[ch.id].textContent = result.title;
+        }
+        P.title = result.title;
 
         if (editVersion === snapVersion && !saveQueued) {
-          // Update in-memory corpus object without re-rendering or moving cursor
-          const savedTitle = (res && res.chapter && res.chapter.title) || snapTitle;
-          const savedWords = (res && typeof res.words === 'number') ? res.words : countWords(snapText);
-          ch.title = savedTitle;
-          ch.text = splitParagraphs(snapText);
-          ch.hasFullText = true;
-          ch.words = savedWords;
-          if (Array.isArray(ms.chapters)) {
-            ms.words = ms.chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0);
-          }
-          if (chLinkTitleById[ch.id]) {
-            chLinkTitleById[ch.id].textContent = savedTitle;
-          }
-          P.title = savedTitle;
-          live._gotoDirty = true;
-
           dirty = false;
-          clearDraft(ch.id);
-          if (recoveryBar && recoveryBar.isConnected) {
-            recoveryBar.remove();
-            recoveryBar = null;
-            if (P.body.isConnected) AX.layoutMargins(P);
-          }
+          removeRecoveryBar();
           setSaveStatus('saved');
         } else {
-          // More edits arrived while in flight: keep backup and run follow-up save if still mounted
+          // More edits arrived while in flight: keep backup and run follow-up save
           dirty = true;
-          if (!tornDown) {
-            writeDraft(ch.id, { title: titleInput.value, text: ed.value, savedAt: Date.now() });
-            if (!saveTimer) saveNow('queued');
-          }
+          persistDraft();
+          if (!saveTimer) saveNow(pendingForceOverwrite ? 'keep-mine' : 'queued');
         }
-      } catch (err) {
-        saving = false;
-        inFlightVersion = -1;
+      } else if (result && result.conflicted) {
         dirty = true;
         saveQueued = false;
-        // Keep all text in editor AND keep sessionStorage backup
-        writeDraft(ch.id, { title: titleInput.value, text: ed.value, savedAt: Date.now() });
-        setSaveStatus('error', err && err.message);
+        pendingForceOverwrite = false;
+        conflicted = true;
+        conflictInfo = {
+          message: result.message || 'This chapter changed since you opened it.',
+          serverRevision: result.serverRevision !== undefined ? result.serverRevision : null,
+          serverText: typeof result.serverText === 'string' ? result.serverText : null,
+        };
+        persistDraft();
+        renderRecoveryBar();
+        setSaveStatus('conflict', conflictInfo.message);
+      } else {
+        dirty = true;
+        saveQueued = false;
+        pendingForceOverwrite = false;
+        persistDraft();
+        if (conflicted) {
+          renderRecoveryBar();
+          setSaveStatus('conflict', (result && result.message) || (conflictInfo && conflictInfo.message));
+        } else {
+          setSaveStatus('error', result && result.message);
+        }
       }
+    }
+
+    const onQueueEvent = ev => {
+      if (tornDown || saving) return;
+      if (ev.type === 'saving') {
+        setSaveStatus('saving');
+        return;
+      }
+      if (ev.type === 'saved') {
+        if (typeof ev.revision === 'string') {
+          draftBaseRevision = ev.revision;
+          hasDraftBaseRev = true;
+        }
+        conflicted = false;
+        conflictInfo = null;
+        if (chLinkTitleById[ch.id]) chLinkTitleById[ch.id].textContent = ev.title;
+        P.title = ev.title;
+        if (ed.value === ev.text && titleInput.value === ev.rawTitle) {
+          dirty = false;
+          removeRecoveryBar();
+          setSaveStatus('saved');
+        } else {
+          dirty = true;
+          persistDraft();
+          if (!saveTimer) saveNow(pendingForceOverwrite ? 'keep-mine' : 'queued');
+        }
+        return;
+      }
+      if (ev.type === 'conflict') {
+        dirty = true;
+        saveQueued = false;
+        pendingForceOverwrite = false;
+        conflicted = true;
+        conflictInfo = {
+          message: ev.message || 'This chapter changed since you opened it.',
+          serverRevision: ev.serverRevision !== undefined ? ev.serverRevision : null,
+          serverText: typeof ev.serverText === 'string' ? ev.serverText : null,
+        };
+        persistDraft();
+        renderRecoveryBar();
+        setSaveStatus('conflict', conflictInfo.message);
+        return;
+      }
+      if (ev.type === 'error') {
+        dirty = true;
+        saveQueued = false;
+        pendingForceOverwrite = false;
+        persistDraft();
+        if (conflicted) {
+          renderRecoveryBar();
+          setSaveStatus('conflict', ev.message || (conflictInfo && conflictInfo.message));
+        } else {
+          renderRecoveryBar();
+          setSaveStatus('error', ev.message);
+        }
+      }
+    };
+
+    const queue = getChapterQueue(ch.id);
+    queue.listeners.add(onQueueEvent);
+
+    if (conflicted) {
+      persistDraft();
+      renderRecoveryBar();
+      setSaveStatus('conflict', conflictInfo && conflictInfo.message);
+    } else if (chapterInFlight) {
+      setSaveStatus('saving');
+    } else if (hasRecovered) {
+      renderRecoveryBar();
     }
 
     function scheduleAutosave() {
       dirty = true;
       editVersion++;
       P.title = titleInput.value.trim() || ch.title || (unit + ' ' + chN);
-      writeDraft(ch.id, { title: titleInput.value, text: ed.value, savedAt: Date.now() });
+      persistDraft();
       clearTimeout(saveTimer);
+      saveTimer = null;
+      if (conflicted) return;
       saveTimer = setTimeout(() => saveNow('debounce'), 800);
     }
 
@@ -825,38 +1264,37 @@
       const snapRawTitle = titleInput.value;
       const snapTitle = snapRawTitle.trim() || ch.title || (unit + ' ' + chN);
       const snapText = ed.value;
-      writeDraft(ch.id, { title: snapRawTitle, text: snapText, savedAt: Date.now() });
 
-      // Optimistically update in-memory chapter so immediate navigation keeps latest words
-      ch.title = snapTitle;
-      ch.text = splitParagraphs(snapText);
-      ch.hasFullText = true;
-      ch.words = countWords(snapText);
-      live._gotoDirty = true;
+      // Keep draft in sessionStorage without mutating ch.text/ch.title until server confirms save.
+      persistDraft();
 
-      // Skip duplicate PUT if the exact same version is already in flight
-      if (saving && inFlightVersion === editVersion) return;
+      // Never auto-save a conflicted chapter on leave; keep conflict state intact.
+      if (conflicted) return;
 
-      const payloadObj = { title: snapTitle, text: snapText };
-      if (knownRevision !== undefined) payloadObj.baseRevision = knownRevision;
-      const payload = JSON.stringify(payloadObj);
-      const url = `/api/manuscripts/${encodeURIComponent(ms.id)}/chapters/${encodeURIComponent(String(chN))}`;
-      try {
-        fetch(url, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: payload,
-          keepalive: payload.length <= 60000,
-          cache: 'no-store',
-        }).then(res => {
-          if (res && res.ok) {
-            clearDraft(ch.id);
-            res.json().then(data => {
-              if (data && typeof data.revision === 'string') ch.revision = data.revision;
-            }).catch(() => {});
-          }
-        }).catch(() => {});
-      } catch (e) {}
+      // Skip duplicate PUT if the exact same snapshot is already in flight or queued.
+      const q = chapterSaveQueues[ch.id];
+      if (
+        q &&
+        q.pendingCount > 0 &&
+        q.latestEnqueued &&
+        q.latestEnqueued.text === snapText &&
+        q.latestEnqueued.title === snapTitle &&
+        q.latestEnqueued.rawTitle === snapRawTitle
+      ) {
+        return;
+      }
+
+      enqueueChapterSave({
+        chId: ch.id,
+        msId: ms.id,
+        chN,
+        rawTitle: snapRawTitle,
+        title: snapTitle,
+        text: snapText,
+        forceOverwrite: false,
+        omitBaseRevision: !hasDraftBaseRev,
+        fallbackBaseRevision: draftBaseRevision,
+      });
     }
 
     ed.addEventListener('input', () => {
@@ -869,7 +1307,7 @@
     });
 
     ed.addEventListener('blur', () => {
-      if (dirty) saveNow('blur');
+      if (dirty && !conflicted) saveNow('blur');
     });
 
     titleInput.addEventListener('input', () => {
@@ -879,7 +1317,7 @@
     });
 
     titleInput.addEventListener('blur', () => {
-      if (dirty) saveNow('blur');
+      if (dirty && !conflicted) saveNow('blur');
     });
 
     titleInput.addEventListener('keydown', e => {
@@ -890,8 +1328,8 @@
     });
 
     const onBeforeUnload = e => {
-      if (dirty || saving) {
-        writeDraft(ch.id, { title: titleInput.value, text: ed.value, savedAt: Date.now() });
+      if (dirty || saving || isChapterSaving(ch.id)) {
+        persistDraft();
         e.preventDefault();
         e.returnValue = '';
       }
@@ -1005,6 +1443,10 @@
       clearTimeout(quietTimer);
       document.body.classList.remove('quiet');
       flushOnLeave();
+      queue.listeners.delete(onQueueEvent);
+      if (queue.pendingCount === 0 && queue.listeners.size === 0 && chapterSaveQueues[ch.id] === queue) {
+        delete chapterSaveQueues[ch.id];
+      }
       window.removeEventListener('beforeunload', onBeforeUnload);
       removeEventListener('resize', onWinResize);
       sc.removeEventListener('scroll', onScrollProgress);
