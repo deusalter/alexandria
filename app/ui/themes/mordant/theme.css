@@ -1,13 +1,13 @@
-/* Mordant (from 04-illuminated): damp wove paper; the book in type, her words in relief earth ink,
+/* Mordant (from 04-illuminated): damp wove paper; the book in type, your words in relief earth ink,
    each agent knocked out of its own bitten ground. */
 html[data-theme=mordant] {
   --ground: #F3EDDD; --ground-2: #EEE5CE; --leaf: #F3EDDD; --ink: #24201C; --ink-soft: #6e5e4c; --rule: #d8ccb2; --accent: #A93E19;
   --ground-ink: #24201C; --ground-soft: #6e5e4c;
-  --ink-her: #3B2416; --p-her: #A93E19; --p-book: #24201C; --p-correspondent: #4D5C6B;
+  --ink-you: #3B2416; --p-you: #A93E19; --p-book: #24201C; --p-correspondent: #4D5C6B;
   --p-claude: #274764; --p-codex: #27483B; --p-antigravity: #7E2A40;
   --g-claude: #274764; --g-codex: #27483B; --g-antigravity: #7E2A40; --on-agent: #EEE5CE;
   --hl: rgba(224, 169, 46, .38); --head-bg: transparent; --head-ink: #24201C;
-  --f-text: "Libre Caslon Text", serif; --f-her: "Alegreya", serif; --f-display: "IM Fell Double Pica", serif;
+  --f-text: "Libre Caslon Text", serif; --f-you: "Alegreya", serif; --f-display: "IM Fell Double Pica", serif;
   --f-label: "Alegreya", serif; --f-mono: "Commit Mono", monospace;
   --f-claude: "Brygada 1918", serif; --f-codex: "Commit Mono", monospace; --f-antigravity: "Bricolage Grotesque", sans-serif;
   --label-size: 13.5px; --text-size: 18.5px; --leading: 1.62; --measure: 64ch;
@@ -17,7 +17,7 @@ html[data-theme=mordant] {
 html[data-theme=mordant][data-light=night] {
   --ground: #100C0A; --ground-2: #1C1512; --leaf: #1C1512; --ink: #D8C8AC; --ink-soft: #9a8a74; --rule: #3a2e26; --accent: #E9A36B;
   --ground-ink: #D8C8AC; --ground-soft: #9a8a74;
-  --ink-her: #E9A36B; --p-her: #E9A36B; --p-book: #D8C8AC; --p-correspondent: #8FA0B2;
+  --ink-you: #E9A36B; --p-you: #E9A36B; --p-book: #D8C8AC; --p-correspondent: #8FA0B2;
   --p-claude: #8fb0d0; --p-codex: #8fc0a6; --p-antigravity: #d6909f;
   /* at night each agent's bitten ground is its own ink, deep (Prussian, green-black, madder), the letters pale */
   --g-claude: #22384f; --g-codex: #1f362c; --g-antigravity: #4a2030; --on-agent: #E6DCC8;
@@ -39,8 +39,8 @@ html[data-theme=mordant] .label { font-style: italic; }
 html[data-theme=mordant] .place-title { letter-spacing: -.015em; }
 html[data-theme=mordant] .text-title { font-size: 58px; }
 html[data-theme=mordant] .column { background: transparent; }
-/* Studio sets her manuscript in Alegreya (narrower than Caslon), so measure in Alegreya's own ch to hold 60-75 cpl. */
-html[data-theme=mordant] .page.studio .reading-body { font-family: var(--f-her); }
+/* Studio sets your manuscript in Alegreya (narrower than Caslon), so measure in Alegreya's own ch to hold 60-75 cpl. */
+html[data-theme=mordant] .page.studio .reading-body { font-family: var(--f-you); }
 /* Keep paragraph numbers inside the narrow 1024 px gutter and at full --ink-soft contrast. */
 html[data-theme=mordant] .pn { opacity: 1; left: -2em; width: 1.6em; }
 /* Stalled / unwritten chapters keep >= 4.5:1 contrast while staying distinct by italic style. */
@@ -66,9 +66,9 @@ html[data-theme=mordant][data-light=night] #head::after { background: #6d4a33; o
 html[data-theme=mordant] mark.hl { background: linear-gradient(176deg, transparent 6%, var(--hl) 10%, var(--hl) 88%, transparent 94%); }
 html[data-theme=mordant] mark.hl.k-objection { background: linear-gradient(176deg, transparent 6%, rgba(184, 50, 74, .25) 10%, rgba(184, 50, 74, .25) 90%, transparent); }
 html[data-theme=mordant] .note .nt { font-size: 15.5px; }
-html[data-theme=mordant] .note .nd { font-variant: small-caps; font-style: normal; color: var(--p-her); }
-html[data-theme=mordant] .tether.her { stroke: #3B2416; stroke-width: 1.3; opacity: .7; }
-html[data-theme=mordant][data-light=night] .tether.her { stroke: var(--p-her); }
+html[data-theme=mordant] .note .nd { font-variant: small-caps; font-style: normal; color: var(--p-you); }
+html[data-theme=mordant] .tether.you { stroke: #3B2416; stroke-width: 1.3; opacity: .7; }
+html[data-theme=mordant][data-light=night] .tether.you { stroke: var(--p-you); }
 
 /* agents: white-line letters knocked out of a bitten ground. Polarity tells who at a squint. */
 html[data-theme=mordant] .mk-agent { color: var(--on-agent); background: transparent; isolation: isolate; }
@@ -83,8 +83,8 @@ html[data-theme=mordant] .gloss .gt { font-weight: 500; }
 html[data-theme=mordant] .mk-agent[data-agent=codex] { font-size: 13px; }
 html[data-theme=mordant] .agent-intro, html[data-theme=mordant] .am-item, html[data-theme=mordant] .thesis, html[data-theme=mordant] .explain, html[data-theme=mordant] .turn.mk-agent { margin-left: 4px; }
 html[data-theme=mordant] .agents .am-h { font-style: italic; }
-html[data-theme=mordant] .her-reply, html[data-theme=mordant] .contest { background: var(--ground); color: var(--ink-her); }
-html[data-theme=mordant] .summon.composer { background: var(--ground); border: 0; border-left: 2px solid var(--p-her); font-family: "Alegreya"; }
+html[data-theme=mordant] .your-reply, html[data-theme=mordant] .contest { background: var(--ground); color: var(--ink-you); }
+html[data-theme=mordant] .summon.composer { background: var(--ground); border: 0; border-left: 2px solid var(--p-you); font-family: "Alegreya"; }
 html[data-theme=mordant] .open-btn { background: #3B2416; color: #F3EDDD; font-family: "Alegreya"; font-style: italic; font-size: 18px; font-weight: 500; }
 html[data-theme=mordant][data-light=night] .open-btn { background: #E9A36B; color: #1C1512; }
 html[data-theme=mordant] .lib-detail { background: transparent; border-top: 1px solid var(--ink); }
@@ -111,8 +111,8 @@ html[data-theme=mordant] .lib-detail .ms-link .mt { font-size: calc(17px * var(-
   html[data-theme=mordant] .lib-detail .ld-note p { font-size: 16px; line-height: 1.44; }
 }
 
-/* Her memory, Agents' memory, Discoveries and Graph: contrast on muted/inactive items, clear distinction
-   between her paper and the agents' baths, and proportional scaling on large monitors (--ax-scale > 1). */
+/* Your memory, Agents' memory, Discoveries and Graph: contrast on muted/inactive items, clear distinction
+   between your paper and the agents' baths, and proportional scaling on large monitors (--ax-scale > 1). */
 html[data-theme=mordant] .modes a, html[data-theme=mordant] .agent-switch a { opacity: .88; }
 html[data-theme=mordant] .modes a.on, html[data-theme=mordant] .agent-switch a.on { opacity: 1; }
 html[data-theme=mordant] .mi.on .label, html[data-theme=mordant] .dl.on .label { color: var(--ink); }
@@ -121,7 +121,7 @@ html[data-theme=mordant] .am-mi.st-refuted, html[data-theme=mordant] .am-mi.st-a
 html[data-theme=mordant] .am-mi.st-refuted .mt, html[data-theme=mordant] .am-mi.st-abandoned .mt, html[data-theme=mordant] .am-mi.st-withdrawn .mt { text-decoration: line-through; color: var(--ink-soft); }
 
 /* Agents' memory ("the baths"): each agent's etched mordant trough (white-line knocked out of its bitten ground)
-   around a mineral bath basin holding a plate-marked proof sheet — unmistakably separate from Her memory by day and night. */
+   around a mineral bath basin holding a plate-marked proof sheet — unmistakably separate from Your memory by day and night. */
 html[data-theme=mordant] .page.memory.agents {
   --ag-cur: var(--p-claude);
   --am-bath: #213D56; --am-trough: #1B3247; --am-trough-on: #2B4E6E; --am-trough-border: #3B5F80;
@@ -269,7 +269,7 @@ html[data-theme=mordant][data-light=night] .page.memory.agents .am-badge.mk-agen
 html[data-theme=mordant][data-light=night] .page.memory.agents .am-badge.mk-agent[data-agent=codex] { --ag: #0A1B15; }
 html[data-theme=mordant][data-light=night] .page.memory.agents .am-badge.mk-agent[data-agent=antigravity] { --ag: #220B14; }
 html[data-theme=mordant][data-light=night] .page.memory.agents .am-badge.mk-agent::before { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ag-cur) 52%, transparent); }
-html[data-theme=mordant] .page.memory.agents .am-her {
+html[data-theme=mordant] .page.memory.agents .am-you {
   left: calc(100% + 22px * var(--ax-scale, 1));
   width: calc(200px * var(--ax-scale, 1));
   background: #F3EDDD; color: #3B2416; --soft: #6e5e4c;
@@ -277,13 +277,13 @@ html[data-theme=mordant] .page.memory.agents .am-her {
   padding: calc(12px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1));
   box-shadow: 0 4px 14px rgba(24, 36, 48, .14);
 }
-html[data-theme=mordant][data-light=night] .page.memory.agents .am-her {
+html[data-theme=mordant][data-light=night] .page.memory.agents .am-you {
   background: #1C1512; color: #E9A36B; --soft: #C2AD92;
   border: 1px solid #4A3528; border-left: 3px solid #E9A36B;
   box-shadow: 0 10px 26px rgba(0, 0, 0, .5);
 }
 @media (max-width: 1500px) {
-  html[data-theme=mordant] .page.memory.agents .am-her { position: static; left: auto; width: auto; margin-top: 26px; }
+  html[data-theme=mordant] .page.memory.agents .am-you { position: static; left: auto; width: auto; margin-top: 26px; }
 }
 @media (max-width: 1150px) {
   html[data-theme=mordant] .page.memory.agents .where { padding: 20px 28px 16px; }
@@ -312,7 +312,7 @@ html[data-theme=mordant] .page.memory .xref .xp, html[data-theme=mordant] .page.
 html[data-theme=mordant] .page.memory .conf .cn, html[data-theme=mordant] .page.discovery .conf .cn { font-size: calc(11px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.memory .am-badge { font-size: calc(13px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.memory .am-hist, html[data-theme=mordant] .page.memory .am-ev, html[data-theme=mordant] .page.memory .am-src { font-size: calc(15px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.memory .am-her { left: calc(100% + 26px * var(--ax-scale, 1)); width: calc(205px * var(--ax-scale, 1)); font-size: calc(15.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .am-you { left: calc(100% + 26px * var(--ax-scale, 1)); width: calc(205px * var(--ax-scale, 1)); font-size: calc(15.5px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.discovery .dl .dt { font-size: calc(15px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.discovery .disc-pane { padding: calc(30px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) calc(90px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.discovery .disc { max-width: calc(980px * var(--ax-scale, 1)); margin: 0 auto; }
@@ -320,7 +320,7 @@ html[data-theme=mordant] .page.discovery .disc-title { font-size: calc(44px * va
 html[data-theme=mordant] .page.discovery .thesis { font-size: calc(19px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.discovery .node blockquote { font-size: calc(16px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.discovery .explain { font-size: calc(15px * var(--ax-scale, 1)); }
-html[data-theme=mordant] .page.discovery .her-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .your-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.discovery .verdicts .vb { font-size: calc(14px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.graph { --title-size: calc(64px * var(--ax-scale, 1)); }
 html[data-theme=mordant] .page.graph .graph-btn { font-size: calc(15px * var(--ax-scale, 1)); }
@@ -357,5 +357,5 @@ html[data-light=night] .m-ground { background: var(--ink-soft); }
 html[data-theme=mordant] .furniture { z-index: 2; pointer-events: none; }
 /* the menus' small words (a graph's theme, "default", the condition names) stay at 4.5:1 or better */
 html[data-theme=mordant] #graph-menu small, html[data-theme=mordant] #theme-menu small { opacity: .85; }
-/* by day the madder of her note dates is bitten a shade deeper, so the small capitals read at 4.5:1 */
+/* by day the madder of your note dates is bitten a shade deeper, so the small capitals read at 4.5:1 */
 html[data-theme=mordant]:not([data-light=night]) .note .nd, html[data-theme=mordant]:not([data-light=night]) #keys th { color: #A93E19; }
