@@ -396,9 +396,9 @@ await check('Regression: Unicode keys, false positives (URLs/autolinks/indented 
   assert.equal(parsed[2].items[0].key, 'doe+2001');
   assert.equal(parsed[2].items[0].locator, '33, 35-37');
 
-  // APA pp. for comma-separated pages + no leaked year-suffix when only second 2001 book cited + original-date + edition
+  // APA pp. for comma-separated pages + en-dash range + no leaked year-suffix when only second 2001 book cited + original-date + edition
   const apa = await renderManuscriptCitations('See [@doe+2001b, pp. 33, 35-37] and [@kant-1998].', { sources, styleId: 'apa' });
-  assert.equal(apa.citations[0].text, '(Doe, 2001, pp. 33, 35-37)');
+  assert.equal(apa.citations[0].text, '(Doe, 2001, pp. 33, 35–37)');
   assert.equal(apa.citations[1].text, '(Kant, 1781/1998)');
   assert.ok(apa.bibliography.some((b) => b.id === 'kant-1998' && b.text.includes('Original work published 1781')));
 
@@ -462,6 +462,130 @@ await check('Regression: Unicode keys, false positives (URLs/autolinks/indented 
     assert.equal(r2.notes[0].number, 2);
     // Carried state from chapter 1: chapter 2 uses ibid/short form, not full first-note form!
     assert.ok(!r2.notes[0].text.includes('2011'), `Expected short/ibid form in chapter 2, got: ${r2.notes[0].text}`);
+  });
+});
+
+await check('Regression pass 2: indented list/footnote paragraphs, cite-colon prose, citation-key aliases, scholarly locators, footnote reading order, APA/MLA polish, NFD keys, en-dash ranges', async () => {
+  const b = (id, title, x = {}) => ({
+    id,
+    type: 'book',
+    title,
+    publisher: 'Pub',
+    author: [{ family: 'Smith', given: 'Ann' }],
+    issued: { 'date-parts': [[2001]] },
+    ...x,
+  });
+  const sources = [
+    b('a', 'Alpha'),
+    b('z', 'Zed', { 'citation-key': 'smithZed' }),
+    b('q', 'Quo', { author: [{ family: 'Roe', given: 'Bo' }] }),
+    b('edonly', 'Edited Book', { author: undefined, editor: [{ family: 'Doe', given: 'Jane' }], issued: { 'date-parts': [[2000]] } }),
+    b('org', 'Report', { author: [{ literal: 'WHO' }], issued: undefined }),
+    b('kant', 'Critique', {
+      author: [{ family: 'Kant', given: 'Immanuel' }],
+      editor: [{ family: 'Guyer', given: 'Paul' }],
+      issued: { 'date-parts': [[1998]] },
+      'original-date': { 'date-parts': [[1781]] },
+    }),
+  ];
+
+  // 1. Indented list and footnote continuation paragraphs are NOT treated as indented code
+  const rList1 = await renderManuscriptCitations('- Point\n\n    Second paragraph of the item [@a, 3].\n', { sources });
+  assert.equal(rList1.citations.length, 1);
+  const rList2 = await renderManuscriptCitations('1. Point\n    - nested\n\n    - also nested [@a, 3]\n', { sources });
+  assert.equal(rList2.citations.length, 1);
+  const rFnCont = await renderManuscriptCitations('Claim.[^1]\n\n[^1]: First.\n\n    More, see [@a, 4].\n', { sources });
+  assert.equal(rFnCont.citations.length, 1);
+  assert.equal(rFnCont.citations[0].inFootnote, true);
+
+  // 2. Paragraph starting with citation + colon prose is NOT treated as link reference definition
+  const rColon = await renderManuscriptCitations('[@a, 3]: this is where the argument starts.\n', { sources });
+  assert.equal(rColon.citations.length, 1);
+
+  // 3. citation-key alias resolves to the exact same canonical work (no duplicate bib, proper Ibid, proper year suffix, no false MLA title disambig)
+  const rAliasApa = await renderManuscriptCitations('A [@z] then [@smithZed].', { sources, styleId: 'apa' });
+  assert.equal(rAliasApa.bibliography.length, 1);
+  const rAliasIbid = await renderManuscriptCitations('A [@smithZed, 3] B [@smithZed, 3].', { sources });
+  assert.equal(rAliasIbid.notes[1].text, 'Ibid.');
+  const rAliasMla = await renderManuscriptCitations('A [@z, 3] then [@smithZed, 3].', { sources, styleId: 'mla' });
+  assert.equal(rAliasMla.bibliography.length, 1);
+  assert.equal(rAliasMla.citations[0].text, '(Smith 3)');
+  const rAliasSuffix = await renderManuscriptCitations('A [@a] B [@smithZed].', { sources, styleId: 'apa' });
+  assert.equal(rAliasSuffix.citations[0].text, '(Smith, 2001a)');
+  assert.equal(rAliasSuffix.citations[1].text, '(Smith, 2001b)');
+
+  // 4. Bekker, Kant A/B, note refs, Stephanus ranges parse as locators & never produce false Ibid.
+  const rBekker = await renderManuscriptCitations('[@a, 1094a1] then [@a].', { sources });
+  assert.equal(rBekker.citations[0].items[0].locator, '1094a1');
+  assert.ok(!rBekker.notes[1].text.startsWith('Ibid'), `Expected subsequent short form, got: ${rBekker.notes[1].text}`);
+  const rStephanus = await renderManuscriptCitations('[@a, 514a-c] and [@a, A51] and [@a, 45-78].', { sources, styleId: 'chicago-author-date' });
+  assert.equal(rStephanus.citations[0].text, '(Smith 2001, 514a–c)');
+  assert.equal(rStephanus.citations[1].text, '(Smith 2001, A51)');
+  assert.equal(rStephanus.citations[2].text, '(Smith 2001, 45–78)');
+
+  // 5. Citations inside user footnotes are evaluated in reading order (where [^1] sits in body)
+  const rOrder1 = await renderManuscriptCitations('One.[^1] Two [@a].\n\n[^1]: See [@a].', { sources });
+  // Citation 1 (in [^1], read first) gets full first form; Citation 0 ("Two [@a]", read second) gets Ibid.
+  const inFnCite = rOrder1.citations.find((c) => c.inFootnote);
+  const bodyCite = rOrder1.citations.find((c) => !c.inFootnote);
+  assert.ok(inFnCite.text.includes('Ann Smith, Alpha'), `Expected full first form in footnote 1, got: ${inFnCite.text}`);
+  assert.equal(bodyCite.text, 'Ibid.');
+
+  const rOrder2 = await renderManuscriptCitations('One [@a, 5]. Two.[^1] Three [@a, 5].\n\n[^1]: See [@q].', { sources });
+  const thirdBody = rOrder2.citations.filter((c) => !c.inFootnote)[1];
+  assert.ok(!thirdBody.text.startsWith('Ibid'), `Expected short form after intervening footnote citing Roe, got: ${thirdBody.text}`);
+
+  // Smaller fixes: APA period after (Ed.) and WHO; MLA capitalized "Edited" after period; NFD keys
+  const rApaPolish = await renderManuscriptCitations('[@edonly] and [@org].', { sources, styleId: 'apa' });
+  assert.ok(rApaPolish.bibliography.some((x) => x.text.startsWith('Doe, J. (Ed.). (2000).')));
+  assert.ok(rApaPolish.bibliography.some((x) => x.text.startsWith('WHO. (n.d.).')));
+
+  const rMlaPolish = await renderManuscriptCitations('[@kant].', { sources, styleId: 'mla' });
+  assert.ok(rMlaPolish.bibliography[0].text.includes('1781. Edited by Paul Guyer'));
+
+  const nfdKey = 'mu\u0308ller';
+  const nfdParsed = parseCitations(`[@${nfdKey}, 3]`);
+  assert.equal(nfdParsed.length, 1);
+  assert.equal(nfdParsed[0].items[0].key, nfdKey);
+
+  // Cross-chapter consistent year suffixes + padded '02' chapterId matching
+  await withTempDir(async (archiveDir) => {
+    await fs.mkdir(path.join(archiveDir, 'scholar', 'sources'), { recursive: true });
+    await fs.writeFile(path.join(archiveDir, 'scholar', 'sources', 'a.json'), JSON.stringify(sources[0]), 'utf8');
+    await fs.writeFile(path.join(archiveDir, 'scholar', 'sources', 'z.json'), JSON.stringify(sources[1]), 'utf8');
+    const msDir = path.join(archiveDir, 'manuscripts', 'ms-multi');
+    await fs.mkdir(msDir, { recursive: true });
+    await fs.writeFile(
+      path.join(msDir, 'manuscript.json'),
+      JSON.stringify({
+        id: 'ms-multi',
+        chapters: [
+          { id: 'ms-multi/01', n: 1, file: '01.md' },
+          { id: 'ms-multi/02', n: 2, file: '02.md' },
+        ],
+      }),
+      'utf8'
+    );
+    const ch1 = 'Chapter one [@a].\n';
+    const ch2 = 'Chapter two [@z].\n';
+    await fs.writeFile(path.join(msDir, '01.md'), ch1, 'utf8');
+    await fs.writeFile(path.join(msDir, '02.md'), ch2, 'utf8');
+
+    const r1 = await renderManuscriptCitationsForArchive(archiveDir, {
+      markdown: ch1,
+      styleId: 'apa',
+      manuscriptId: 'ms-multi',
+      chapterId: '01',
+    });
+    const r2 = await renderManuscriptCitationsForArchive(archiveDir, {
+      markdown: ch2,
+      styleId: 'apa',
+      manuscriptId: 'ms-multi',
+      chapterId: '02',
+    });
+    assert.equal(r1.citations[0].text, '(Smith, 2001a)');
+    assert.equal(r2.citations[0].text, '(Smith, 2001b)');
+    assert.equal(r2.firstNote, 2);
   });
 });
 

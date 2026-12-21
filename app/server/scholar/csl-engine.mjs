@@ -875,8 +875,13 @@ function isNumericValue(val) {
 // Evaluator core
 // ---------------------------------------------------------------------------
 
+function normalizePageRangeDashes(val) {
+  return String(val || '').replace(/\b([0-9]+[a-zA-Z0-9.]*|[ivxlcdmIVXLCDM]+)\s*-\s*([0-9a-zA-Z]+)/g, '$1–$2');
+}
+
 function resolveVariable(item, name, ctx) {
-  if (name === 'locator') return ctx.citeItem?.locator || '';
+  if (name === 'locator') return normalizePageRangeDashes(ctx.citeItem?.locator || '');
+  if (name === 'page') return normalizePageRangeDashes(item.page || '');
   if (name === 'citation-number') return ctx.citationNumber != null ? String(ctx.citationNumber) : '';
   if (name === 'year-suffix') return ctx.yearSuffix || '';
   if (ctx.textForm === 'short') {
@@ -1293,21 +1298,38 @@ export function createCslProcessor({
   const baseLocale = localeXml ? mergeLocales(getDefaultLocale(), parseLocaleXml(localeXml)) : getDefaultLocale();
   const locale = mergeLocales(baseLocale, style.styleLocale);
 
-  const sourceMap = sources instanceof Map
-    ? sources
-    : new Map((Array.isArray(sources) ? sources : Object.values(sources || {})).filter(Boolean).map((s) => [s.id, s]));
+  const sourceMap = new Map();
+  const canonicalById = new Map();
+  const rawList = sources instanceof Map
+    ? [...sources.entries()]
+    : (Array.isArray(sources) ? sources : Object.values(sources || {})).filter(Boolean).map((s) => [s.id, s]);
 
-  // Scope disambiguation strictly to the cited set when provided
+  for (const [k, s] of rawList) {
+    if (!s || typeof s !== 'object') continue;
+    const cid = s.id || k;
+    canonicalById.set(cid, s);
+    sourceMap.set(k, s);
+    sourceMap.set(cid, s);
+    if (typeof s['citation-key'] === 'string' && s['citation-key'].trim() && !sourceMap.has(s['citation-key'].trim())) {
+      sourceMap.set(s['citation-key'].trim(), s);
+    }
+  }
+
+  function resolveSource(key) {
+    return sourceMap.get(key) || null;
+  }
+
+  // Scope disambiguation strictly to canonical cited IDs when provided
   const disambigScopeIds = citedIds
-    ? [...new Set([...citedIds].filter((id) => sourceMap.has(id)))]
-    : [...sourceMap.keys()];
+    ? [...new Set([...citedIds].map((k) => resolveSource(k)?.id).filter(Boolean))]
+    : [...canonicalById.keys()];
 
   // 1. Year-suffix disambiguation (same author + same year among cited works)
   const yearSuffixMap = new Map();
   if (style.citation?.attrs?.['disambiguate-add-year-suffix'] === 'true') {
     const groups = new Map();
     for (const id of disambigScopeIds) {
-      const item = sourceMap.get(id);
+      const item = canonicalById.get(id);
       const aKey = authorGroupKey(item);
       const year = item.issued?.['date-parts']?.[0]?.[0];
       if (!aKey || year == null) continue;
@@ -1317,7 +1339,7 @@ export function createCslProcessor({
     }
     for (const ids of groups.values()) {
       if (ids.length < 2) continue;
-      ids.sort((a, b) => (sourceMap.get(a)?.title || '').localeCompare(sourceMap.get(b)?.title || ''));
+      ids.sort((a, b) => (canonicalById.get(a)?.title || '').localeCompare(canonicalById.get(b)?.title || ''));
       ids.forEach((id, idx) => {
         yearSuffixMap.set(id, String.fromCharCode(97 + (idx % 26)));
       });
@@ -1329,7 +1351,7 @@ export function createCslProcessor({
   if (style.citation?.attrs?.['disambiguate-add-title'] === 'true') {
     const byAuthor = new Map();
     for (const id of disambigScopeIds) {
-      const item = sourceMap.get(id);
+      const item = canonicalById.get(id);
       const aKey = authorGroupKey(item);
       if (!aKey) continue;
       if (!byAuthor.has(aKey)) byAuthor.set(aKey, []);
@@ -1345,11 +1367,11 @@ export function createCslProcessor({
   const seenIds = new Set();
   const citedOrder = [];
   const citationNumberMap = new Map();
-  let lastSingleCite = null; // { id, locator, label }
+  let lastSingleCite = null; // { id, locator, label, suffix }
 
   function recordClusterHistory(clusterItems) {
     for (const citeItem of clusterItems) {
-      const item = sourceMap.get(citeItem.key);
+      const item = resolveSource(citeItem.key);
       if (!item) continue;
       if (!seenIds.has(item.id)) {
         seenIds.add(item.id);
@@ -1357,15 +1379,19 @@ export function createCslProcessor({
         citationNumberMap.set(item.id, citedOrder.length);
       }
     }
-    if (clusterItems.length === 1 && sourceMap.has(clusterItems[0].key)) {
-      lastSingleCite = {
-        id: clusterItems[0].key,
-        locator: clusterItems[0].locator || '',
-        label: clusterItems[0].label || 'page',
-      };
-    } else {
-      lastSingleCite = null;
+    if (clusterItems.length === 1) {
+      const single = resolveSource(clusterItems[0].key);
+      if (single) {
+        lastSingleCite = {
+          id: single.id,
+          locator: clusterItems[0].locator || '',
+          label: clusterItems[0].label || 'page',
+          suffix: clusterItems[0].suffix || '',
+        };
+        return;
+      }
     }
+    lastSingleCite = null;
   }
 
   function formatCitationCluster(clusterItems, { inText = false } = {}) {
@@ -1374,7 +1400,7 @@ export function createCslProcessor({
     const renderedItems = [];
 
     for (const citeItem of clusterItems) {
-      const item = sourceMap.get(citeItem.key);
+      const item = resolveSource(citeItem.key);
       if (!item) {
         renderedItems.push(makeRun(`[?${citeItem.key}]`));
         continue;
@@ -1388,16 +1414,19 @@ export function createCslProcessor({
       }
 
       // Exact CSL 1.0.2 position semantics:
-      // - If previous single cite had a locator and current has NO locator -> 'subsequent' (NOT 'ibid', which would falsely imply the previous page!)
+      // - Never emit bare 'ibid' after a citation that carried a locator OR an unparsed suffix,
+      //   because bare 'Ibid.' implies the exact previously cited page/passage.
       let position = 'first';
       if (clusterItems.length === 1 && lastSingleCite && lastSingleCite.id === item.id) {
         const curLoc = citeItem.locator || '';
         const curLbl = citeItem.label || 'page';
+        const curSuf = citeItem.suffix || '';
+        const prevHadQualifier = Boolean(lastSingleCite.locator || lastSingleCite.suffix);
         if (curLoc) {
-          position = (curLoc === lastSingleCite.locator && curLbl === lastSingleCite.label)
+          position = (curLoc === lastSingleCite.locator && curLbl === lastSingleCite.label && !lastSingleCite.suffix && !curSuf)
             ? 'ibid'
             : 'ibid-with-locator';
-        } else if (!lastSingleCite.locator) {
+        } else if (!prevHadQualifier) {
           position = 'ibid';
         } else {
           position = 'subsequent';
@@ -1439,12 +1468,18 @@ export function createCslProcessor({
       renderedItems.push(joinRunGroups(pieces, '', locale.punctuationInQuote));
     }
 
-    if (clusterItems.length === 1 && sourceMap.has(clusterItems[0].key)) {
-      lastSingleCite = {
-        id: clusterItems[0].key,
-        locator: clusterItems[0].locator || '',
-        label: clusterItems[0].label || 'page',
-      };
+    if (clusterItems.length === 1) {
+      const single = resolveSource(clusterItems[0].key);
+      if (single) {
+        lastSingleCite = {
+          id: single.id,
+          locator: clusterItems[0].locator || '',
+          label: clusterItems[0].label || 'page',
+          suffix: clusterItems[0].suffix || '',
+        };
+      } else {
+        lastSingleCite = null;
+      }
     } else {
       lastSingleCite = null;
     }
@@ -1455,30 +1490,32 @@ export function createCslProcessor({
       innerRuns = wrapAffixes(innerRuns, layoutEl.attrs, locale);
     }
 
-    if (inText && !style.isNoteStyle && clusterItems.length === 1 && sourceMap.has(clusterItems[0].key)) {
-      const item = sourceMap.get(clusterItems[0].key);
-      const authorMacro = style.macros.get('author-short');
-      const ctx = {
-        style,
-        locale,
-        sectionAttrs,
-        citeItem: clusterItems[0],
-        position: 'first',
-        suppressAuthor: false,
-        citationNumber: citationNumberMap.get(item.id),
-        yearSuffix: yearSuffixMap.get(item.id) || '',
-        suppressedVars: new Set(),
-        textForm: 'long',
-        currentNamesVar: '',
-        labelBeforeName: false,
-        disambiguate: disambiguateIds.has(item.id),
-        macroDepth: 0,
-      };
-      const authorRuns = authorMacro
-        ? renderSequence(authorMacro, item, ctx, '').runs
-        : makeRun((item.author?.[0]?.family || item.title || item.id));
-      if (authorRuns.length) {
-        innerRuns = joinRunGroups([authorRuns, innerRuns], ' ', locale.punctuationInQuote);
+    if (inText && !style.isNoteStyle && clusterItems.length === 1) {
+      const item = resolveSource(clusterItems[0].key);
+      if (item) {
+        const authorMacro = style.macros.get('author-short');
+        const ctx = {
+          style,
+          locale,
+          sectionAttrs,
+          citeItem: clusterItems[0],
+          position: 'first',
+          suppressAuthor: false,
+          citationNumber: citationNumberMap.get(item.id),
+          yearSuffix: yearSuffixMap.get(item.id) || '',
+          suppressedVars: new Set(),
+          textForm: 'long',
+          currentNamesVar: '',
+          labelBeforeName: false,
+          disambiguate: disambiguateIds.has(item.id),
+          macroDepth: 0,
+        };
+        const authorRuns = authorMacro
+          ? renderSequence(authorMacro, item, ctx, '').runs
+          : makeRun((item.author?.[0]?.family || item.title || item.id));
+        if (authorRuns.length) {
+          innerRuns = joinRunGroups([authorRuns, innerRuns], ' ', locale.punctuationInQuote);
+        }
       }
     }
 
@@ -1499,11 +1536,10 @@ export function createCslProcessor({
     const targetIds = Array.isArray(ids) ? ids : citedOrder;
     const uniqueItems = [];
     const seen = new Set();
-    for (const id of targetIds) {
-      if (seen.has(id)) continue;
-      const item = sourceMap.get(id);
-      if (!item) continue;
-      seen.add(id);
+    for (const rawId of targetIds) {
+      const item = resolveSource(rawId);
+      if (!item || seen.has(item.id)) continue;
+      seen.add(item.id);
       uniqueItems.push(item);
     }
 

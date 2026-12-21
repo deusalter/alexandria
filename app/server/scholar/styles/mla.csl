@@ -134,7 +134,7 @@
         <text macro="author-bib"/>
         <text macro="title-bib"/>
         <text macro="original-year-bib"/>
-        <group delimiter=", ">
+        <group delimiter=", " text-case="capitalize-first">
           <text variable="container-title" font-style="italic"/>
           <names variable="translator">
             <label form="verb" suffix=" "/>
