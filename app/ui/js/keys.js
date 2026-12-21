@@ -103,7 +103,7 @@ document.addEventListener('keydown', e => {
   if (k === 'h' || k === 'H') { later(() => hand.toggle()); return; }
   if (k === 'g' || k === 'G') { e.preventDefault(); goTo(true); return; }
   if (k === '@') { e.preventDefault(); openAsk(); return; }
-  if (/^[KCX]$/.test(k) && answerVerdict(k)) { e.preventDefault(); return; }
+  if (/^[kcx]$/i.test(k) && answerVerdict(k.toUpperCase())) { e.preventDefault(); return; }
   for (const hnd of placeKeys) if (hnd.keys.includes(k)) {
     if (k === 'Enter') {
       const ae = document.activeElement;

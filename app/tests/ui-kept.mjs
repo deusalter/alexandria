@@ -1,0 +1,73 @@
+#!/usr/bin/env node
+// What you chose or wrote is still there after a reload, and a book added from the empty Reader opens there.
+import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner(), errors = [];
+let srv = null, browser = null;
+try {
+  srv = await startRealServer();
+  browser = await launchBrowser();
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on('pageerror', e => errors.push(e.message));
+  const at = rest => page.goto('about:blank').then(() => page.goto(srv.baseUrl + '/ui/index.html' + rest));
+
+  await runner.check('a book added from the empty Reader opens in the Reader', async () => {
+    await at('#reader');
+    await page.locator('.live-import-input').first().setInputFiles({ name: 'soundings.epub', mimeType: 'application/epub+zip', buffer: createSampleEpub() });
+    await page.waitForSelector('.page.reader .column .blk', { timeout: 10000 });
+  });
+
+  await runner.check('a theme and a light you choose outlast the ones named in the address', async () => {
+    await at('?theme=mordant&light=day#library');
+    await page.waitForSelector('.page.library');
+    const worn = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.light].join(' '));
+    const before = await worn();
+    const press = name => page.evaluate(async n => { (await import('/ui/js/themes.js'))[n](); }, name);
+    await press('nextTheme');
+    await press('toggleLight');
+    const chosen = await worn();
+    if (chosen === before) throw new Error('Nothing changed: ' + chosen);
+    const [theme, light] = chosen.split(' ');
+    for (const end = Date.now() + 5000; ; await new Promise(r => setTimeout(r, 50))) {
+      const kept = JSON.stringify(await (await fetch(srv.baseUrl + '/api/state')).json());
+      if (kept.includes(`"theme":"${theme}"`) && kept.includes(`"light.${theme}":"${light}"`)) break;
+      if (Date.now() > end) throw new Error('The server never kept ' + chosen + ': ' + kept);
+    }
+    await page.reload();
+    await page.waitForSelector('.page.library');
+    if (await worn() !== chosen) throw new Error('Chose ' + chosen + ', got ' + await worn());
+  });
+
+  await runner.check('words whose save failed outlast a new theme and a reload, and are sent again', async () => {
+    const made = await (await fetch(srv.baseUrl + '/api/manuscripts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'The Salt Bench' }) })).json();
+    const id = (made.manuscript || made).id;
+    await at('#studio/' + id);
+    const ed = page.locator('textarea.live-editor');
+    await ed.waitFor();
+    const chapters = '**/api/manuscripts/*/chapters/*';
+    await page.route(chapters, r => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
+    await ed.fill('Nobody remembered when it was cut.');
+    await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
+    await page.waitForFunction(() => document.querySelector('textarea.live-editor')?.value === 'Nobody remembered when it was cut.');
+    page.once('dialog', d => d.accept());
+    await page.reload();
+    await ed.waitFor();
+    if (await ed.inputValue() !== 'Nobody remembered when it was cut.') throw new Error('Lost on reload: ' + await ed.inputValue());
+    // Failing again as the place is drawn again, then answered: the words arrive with nothing typed.
+    await ed.fill('Nobody remembered who cut it.');
+    await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
+    await page.waitForFunction(() => document.querySelector('textarea.live-editor')?.value === 'Nobody remembered who cut it.');
+    const arrives = page.waitForResponse(r => /chapters/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 8000 });
+    await page.unroute(chapters);
+    await arrives;
+    await page.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith('alexandria.draft.')), null, { timeout: 5000 });
+    await page.reload();
+    await ed.waitFor();
+    if (await ed.inputValue() !== 'Nobody remembered who cut it.') throw new Error('Not on the server: ' + await ed.inputValue());
+  });
+  await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

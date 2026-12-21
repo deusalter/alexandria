@@ -50,10 +50,19 @@ function readDraft(chId) {
   } catch (e) {}
   return null;
 }
+// Chapters whose last words the server has not confirmed yet. Their draft stays until it has.
+const unconfirmed = new Set();
 function writeDraft(chId, draft) {
   try {
     sessionStorage.setItem(draftKey(chId), JSON.stringify(draft));
   } catch (e) {}
+}
+/** The server has these words. The draft may go, unless newer ones have been typed since. */
+function confirmed(chId, title, text) {
+  const kept = readDraft(chId);
+  if (kept && (kept.text !== text || kept.title !== title)) return;
+  unconfirmed.delete(chId);
+  clearDraft(chId);
 }
 function clearDraft(chId) {
   try {
@@ -288,7 +297,7 @@ export function mount(main, r, ctx) {
       (typeof recovered.title === 'string' && recovered.title !== serverTitle)
     )
   );
-  if (recovered && !hasRecovered) clearDraft(ch.id);
+  if (recovered && !hasRecovered && !unconfirmed.has(ch.id)) clearDraft(ch.id);
 
   const initialTitle = hasRecovered && typeof recovered.title === 'string' ? recovered.title : serverTitle;
   const initialText = hasRecovered ? recovered.text : serverText;
@@ -481,7 +490,7 @@ export function mount(main, r, ctx) {
   addEventListener('resize', resizeEditor);
 
   // ---------- autosave & zero-data-loss state machine ----------
-  let dirty = hasRecovered;
+  let dirty = hasRecovered || unconfirmed.has(ch.id);
   let saving = false;
   let saveQueued = false;
   let editVersion = hasRecovered ? 1 : 0;
@@ -534,6 +543,7 @@ export function mount(main, r, ctx) {
     // Always back up to sessionStorage before sending
     writeDraft(ch.id, { title: snapRawTitle, text: snapText, savedAt: Date.now() });
 
+    unconfirmed.add(ch.id);
     saving = true;
     saveQueued = false;
     inFlightVersion = snapVersion;
@@ -543,6 +553,7 @@ export function mount(main, r, ctx) {
       const res = await api('PUT', chapterUrl(ms, chN), { title: snapTitle, text: snapText });
       saving = false;
       inFlightVersion = -1;
+      if (tornDown) { confirmed(ch.id, snapRawTitle, snapText); return; }
 
       if (editVersion === snapVersion && !saveQueued) {
         // Update in-memory corpus object without re-rendering or moving cursor
@@ -562,7 +573,7 @@ export function mount(main, r, ctx) {
         emit('archive:changed', { changes: [{ kind: 'chapter', action: 'change', id: ch.id }] });
 
         dirty = false;
-        clearDraft(ch.id);
+        confirmed(ch.id, snapRawTitle, snapText);
         if (recoveryBar && recoveryBar.isConnected) {
           recoveryBar.remove();
           recoveryBar = null;
@@ -580,6 +591,7 @@ export function mount(main, r, ctx) {
     } catch (err) {
       saving = false;
       inFlightVersion = -1;
+      if (tornDown) return; // the draft was kept on leaving, and is sent again on coming back
       dirty = true;
       saveQueued = false;
       // Keep all text in editor AND keep sessionStorage backup
@@ -605,6 +617,7 @@ export function mount(main, r, ctx) {
     const snapTitle = snapRawTitle.trim() || ch.title || (unit + ' ' + chN);
     const snapText = ed.value;
     writeDraft(ch.id, { title: snapRawTitle, text: snapText, savedAt: Date.now() });
+    unconfirmed.add(ch.id);
 
     // Optimistically update in-memory chapter so immediate navigation keeps latest words
     ch.title = snapTitle;
@@ -625,10 +638,13 @@ export function mount(main, r, ctx) {
         keepalive: payload.length <= 60000,
         cache: 'no-store',
       }).then(res => {
-        if (res && res.ok) clearDraft(ch.id);
+        if (res.ok) confirmed(ch.id, snapRawTitle, snapText);
       }).catch(() => {});
     } catch (e) {}
   }
+
+  // Drawn again while its last words were still on their way: make sure that they arrived.
+  if (dirty && !hasRecovered) saveTimer = setTimeout(() => { if (unconfirmed.has(ch.id)) saveNow('again'); else if (!editVersion) dirty = false; }, 800);
 
   ed.addEventListener('input', () => {
     updateWordCount();

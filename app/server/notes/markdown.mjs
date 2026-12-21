@@ -1,0 +1,1323 @@
+/**
+ * Lossless Markdown & Obsidian-flavor parser, metadata extractor, and surgical
+ * link rewriter.
+ *
+ * Design invariant:
+ * - Never alters or re-serializes user content.
+ * - Any edit or link rewrite operates strictly on exact character spans outside
+ *   fenced/inline code, preserving line endings, front matter, unknown YAML,
+ *   callouts, footnotes, tables, comments, custom plugin blocks, and trailing bytes.
+ */
+
+const KNOWN_CODE_LANGS = new Set([
+  '', 'text', 'txt', 'plain', 'markdown', 'md',
+  'js', 'javascript', 'mjs', 'cjs', 'ts', 'typescript', 'jsx', 'tsx',
+  'json', 'jsonc', 'yaml', 'yml', 'toml', 'xml', 'html', 'css', 'scss', 'less', 'svg',
+  'sh', 'bash', 'zsh', 'shell', 'powershell', 'ps1', 'bat', 'cmd',
+  'py', 'python', 'rb', 'ruby', 'go', 'rust', 'rs', 'c', 'h', 'cpp', 'cxx', 'hpp', 'cs', 'java', 'kt', 'swift', 'php', 'r', 'lua', 'perl', 'scala', 'elixir', 'erlang', 'haskell', 'ocaml', 'zig', 'nim', 'julia',
+  'sql', 'graphql', 'gql', 'regex', 'diff', 'patch', 'ini', 'conf', 'dockerfile', 'docker', 'makefile', 'cmake', 'nix', 'tex', 'latex', 'bibtex', 'csv', 'tsv', 'http',
+  'mermaid', 'math', 'katex',
+]);
+
+const PLUGIN_CODE_LANGS = new Set([
+  'dataview', 'dataviewjs', 'tasks', 'query', 'templater', 'ad-note', 'ad-info',
+  'ad-tip', 'ad-warning', 'ad-danger', 'ad-example', 'ad-quote', 'ad-abstract',
+  'tracker', 'charts', 'chart', 'leaflet', 'kanban', 'button', 'meta-bind',
+  'excalidraw', 'calendar', 'timeline', 'gantt', 'abc', 'lilypond',
+]);
+
+const EXTERNAL_SCHEME_RE = /^(?:[a-z][a-z0-9+.-]*:)/i;
+
+/**
+ * Compute sorted line-start offsets for fast offset -> 1-based line mapping.
+ */
+function buildLineOffsets(text) {
+  const offsets = [0];
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) {
+      offsets.push(i + 1);
+    }
+  }
+  return offsets;
+}
+
+function offsetToLine(lineOffsets, offset) {
+  let lo = 0;
+  let hi = lineOffsets.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >>> 1;
+    if (lineOffsets[mid] <= offset) {
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return hi + 1; // 1-based
+}
+
+function lineSlice(text, lineOffsets, lineNum) {
+  const idx = lineNum - 1;
+  if (idx < 0 || idx >= lineOffsets.length) return '';
+  const start = lineOffsets[idx];
+  const end = idx + 1 < lineOffsets.length ? lineOffsets[idx + 1] : text.length;
+  return text.slice(start, end).replace(/\r?\n$/, '');
+}
+
+function parseYamlScalar(raw) {
+  const v = String(raw ?? '').trim();
+  if (!v || v === 'null' || v === '~') return null;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  if (/^[+-]?\d+(?:\.\d+)?$/.test(v)) {
+    const n = Number(v);
+    if (Number.isFinite(n)) return n;
+  }
+  if ((v.startsWith('"') && v.endsWith('"') && v.length >= 2) ||
+      (v.startsWith("'") && v.endsWith("'") && v.length >= 2)) {
+    const inner = v.slice(1, -1);
+    return v.startsWith('"')
+      ? inner.replace(/\\n/g, '\n').replace(/\\r/g, '\r').replace(/\\t/g, '\t').replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+      : inner.replace(/''/g, "'");
+  }
+  if (v.startsWith('[') && v.endsWith(']')) {
+    const inner = v.slice(1, -1).trim();
+    if (!inner) return [];
+    const items = [];
+    let cur = '';
+    let quote = null;
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (quote) {
+        if (ch === '\\' && quote === '"' && i + 1 < inner.length) {
+          cur += ch + inner[++i];
+        } else if (ch === quote) {
+          cur += ch;
+          quote = null;
+        } else {
+          cur += ch;
+        }
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+      } else if (ch === ',') {
+        const parsed = parseYamlScalar(cur);
+        if (parsed !== null && parsed !== '') items.push(parsed);
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    const last = parseYamlScalar(cur);
+    if (last !== null && last !== '') items.push(last);
+    return items;
+  }
+  return v;
+}
+
+/**
+ * Parse YAML front matter without ever mutating the original text.
+ */
+export function parseFrontMatter(text) {
+  const src = String(text || '');
+  // Allow optional UTF-8 BOM at offset 0.
+  const bomOffset = src.startsWith('\uFEFF') ? 1 : 0;
+  const sub = bomOffset ? src.slice(1) : src;
+  const match = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(sub);
+  if (!match) {
+    // Also handle empty front matter `---\n---`
+    const emptyMatch = /^---[ \t]*\r?\n---[ \t]*(?:\r?\n|$)/.exec(sub);
+    if (emptyMatch) {
+      return {
+        hasFrontMatter: true,
+        raw: emptyMatch[0],
+        startOffset: bomOffset,
+        endOffset: bomOffset + emptyMatch[0].length,
+        data: {},
+        bodyOffset: bomOffset + emptyMatch[0].length,
+      };
+    }
+    return {
+      hasFrontMatter: false,
+      raw: '',
+      startOffset: 0,
+      endOffset: 0,
+      data: {},
+      bodyOffset: bomOffset,
+    };
+  }
+
+  const data = {};
+  const lines = match[1].split(/\r?\n/);
+  let currentListKey = null;
+  let currentBlockKey = null;
+  let currentBlockLines = [];
+  let blockIndent = 0;
+
+  const flushBlock = () => {
+    if (currentBlockKey !== null) {
+      data[currentBlockKey] = currentBlockLines.join('\n').trimEnd();
+      currentBlockKey = null;
+      currentBlockLines = [];
+      blockIndent = 0;
+    }
+  };
+
+  for (const line of lines) {
+    if (currentBlockKey !== null) {
+      if (!line.trim()) {
+        currentBlockLines.push('');
+        continue;
+      }
+      const indentMatch = /^(\s+)/.exec(line);
+      const indent = indentMatch ? indentMatch[1].length : 0;
+      if (indent > 0 && (blockIndent === 0 || indent >= blockIndent)) {
+        if (blockIndent === 0) blockIndent = indent;
+        currentBlockLines.push(line.slice(blockIndent));
+        continue;
+      }
+      flushBlock();
+    }
+
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+
+    const listMatch = /^\s*-\s+(.*)$/.exec(line);
+    if (listMatch && currentListKey) {
+      if (!Array.isArray(data[currentListKey])) data[currentListKey] = [];
+      const val = parseYamlScalar(listMatch[1]);
+      if (val !== null && val !== '') data[currentListKey].push(val);
+      continue;
+    }
+
+    const kvMatch = /^([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
+    if (kvMatch) {
+      const key = kvMatch[1];
+      const rest = kvMatch[2].trim();
+      if (rest === '' || rest === '|' || rest === '>' || rest === '|-' || rest === '>-') {
+        if (rest === '') {
+          data[key] = [];
+          currentListKey = key;
+        } else {
+          currentListKey = null;
+          currentBlockKey = key;
+          currentBlockLines = [];
+          blockIndent = 0;
+        }
+      } else {
+        data[key] = parseYamlScalar(rest);
+        currentListKey = null;
+      }
+    } else if (/^\s+/.test(line) && currentListKey && typeof data[currentListKey] === 'object') {
+      // Nested mapping under a key: preserve as raw text if list wasn't populated
+      if (Array.isArray(data[currentListKey]) && data[currentListKey].length === 0) {
+        data[currentListKey] = {};
+      }
+      if (data[currentListKey] && !Array.isArray(data[currentListKey])) {
+        const subKv = /^\s+([A-Za-z0-9_.-]+)\s*:\s*(.*)$/.exec(line);
+        if (subKv) {
+          data[currentListKey][subKv[1]] = parseYamlScalar(subKv[2]);
+        }
+      }
+    }
+  }
+  flushBlock();
+
+  return {
+    hasFrontMatter: true,
+    raw: match[0],
+    startOffset: bomOffset,
+    endOffset: bomOffset + match[0].length,
+    data,
+    bodyOffset: bomOffset + match[0].length,
+  };
+}
+
+/**
+ * Normalize heading text to an Obsidian-style comparison key.
+ */
+export function normalizeHeading(heading) {
+  return String(heading || '')
+    .trim()
+    .replace(/[#*_~`]+/g, '')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+export function slugifyHeading(heading) {
+  return String(heading || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s-]/g, '')
+    .trim()
+    .replace(/\s+/g, '-');
+}
+
+function leadingColumns(str) {
+  let cols = 0;
+  for (let k = 0; k < str.length; k++) {
+    const ch = str[k];
+    if (ch === ' ') cols += 1;
+    else if (ch === '\t') cols += 4 - (cols % 4);
+    else break;
+  }
+  return cols;
+}
+
+function isThematicBreak(trimmed) {
+  return /^(?:\*(?:[ \t]*\*){2,}|-(?:[ \t]*-){2,}|_(?:[ \t]*_){2,})[ \t]*$/.test(trimmed);
+}
+
+/**
+ * Scan fenced code blocks, indented code blocks, inline code spans, and Obsidian %%...%% comments.
+ * Returns sorted non-overlapping protected ranges `[start, end)` plus fenced code metadata.
+ */
+function scanProtectedRanges(text, bodyOffset, lineOffsets) {
+  const codeBlocks = [];
+  const protectedRanges = [];
+  const comments = [];
+
+  if (bodyOffset > 0) {
+    protectedRanges.push({ start: 0, end: bodyOffset, kind: 'frontmatter' });
+  }
+
+  let i = bodyOffset;
+  const len = text.length;
+
+  // Pass 1: fenced code blocks (including inside blockquotes & lists) and indented code blocks
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let fenceStart = 0;
+  let fenceLine = 1;
+  let fenceLang = '';
+  let fenceQuoteDepth = 0;
+  let fenceIndentCols = 0;
+
+  let prevCanStartIndented = true; // start of doc, blank line, heading, or thematic break
+  let prevWasBlank = true;
+  let prevQuoteDepth = 0;
+  let inList = false;
+  let listContentCol = 0;
+  let inFootnoteDef = false;
+  let inIndentedCode = false;
+  let indentedStart = 0;
+  let indentedStartLine = 1;
+  let indentedQuoteDepth = 0;
+  let indentedMinCols = 4;
+
+  while (i < len) {
+    const lineStart = i;
+    let lineEnd = text.indexOf('\n', i);
+    if (lineEnd === -1) lineEnd = len;
+    else lineEnd += 1;
+    const rawLine = text.slice(lineStart, lineEnd).replace(/\r?\n$/, '');
+
+    // Count leading blockquote markers (`>`)
+    let qDepth = 0;
+    let rest = rawLine;
+    while (true) {
+      const qm = /^[ \t]{0,3}>[ \t]?/.exec(rest);
+      if (!qm) break;
+      qDepth++;
+      rest = rest.slice(qm[0].length);
+    }
+
+    const restBlank = rest.trim().length === 0;
+    const isBlank = rawLine.trim().length === 0;
+    const indentCols = leadingColumns(rest);
+    const trimmed = rest.trimStart();
+
+    if (inFence) {
+      if (fenceQuoteDepth > 0 && qDepth < fenceQuoteDepth) {
+        const endLine = Math.max(fenceLine, offsetToLine(lineOffsets, lineStart) - 1);
+        codeBlocks.push({
+          lang: fenceLang,
+          start: fenceStart,
+          end: lineStart,
+          startLine: fenceLine,
+          endLine,
+          isPlugin: PLUGIN_CODE_LANGS.has(fenceLang) || (fenceLang !== '' && !KNOWN_CODE_LANGS.has(fenceLang)),
+        });
+        protectedRanges.push({ start: fenceStart, end: lineStart, kind: 'codeblock' });
+        inFence = false;
+        fenceQuoteDepth = 0;
+        fenceIndentCols = 0;
+        // Fall through to process this line outside the fence
+      } else {
+        const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`);
+        if (indentCols <= fenceIndentCols + 3 && closeRe.test(trimmed)) {
+          const endLine = offsetToLine(lineOffsets, lineStart);
+          codeBlocks.push({
+            lang: fenceLang,
+            start: fenceStart,
+            end: lineEnd,
+            startLine: fenceLine,
+            endLine,
+            isPlugin: PLUGIN_CODE_LANGS.has(fenceLang) || (fenceLang !== '' && !KNOWN_CODE_LANGS.has(fenceLang)),
+          });
+          protectedRanges.push({ start: fenceStart, end: lineEnd, kind: 'codeblock' });
+          inFence = false;
+          fenceQuoteDepth = 0;
+          fenceIndentCols = 0;
+          prevCanStartIndented = true;
+          prevWasBlank = false;
+          prevQuoteDepth = qDepth;
+        }
+        i = lineEnd;
+        continue;
+      }
+    }
+
+    // Entering a deeper blockquote level starts a fresh block context inside the quote
+    if (qDepth > prevQuoteDepth) {
+      inList = false;
+      listContentCol = 0;
+      inFootnoteDef = false;
+      prevCanStartIndented = true;
+    } else if (qDepth < prevQuoteDepth && !isBlank) {
+      inList = false;
+      listContentCol = 0;
+      inFootnoteDef = false;
+    }
+
+    if (inIndentedCode) {
+      const stillInQuote = indentedQuoteDepth === 0 ? qDepth === 0 : qDepth >= indentedQuoteDepth;
+      if (stillInQuote && (restBlank || indentCols >= indentedMinCols)) {
+        prevQuoteDepth = qDepth;
+        i = lineEnd;
+        continue;
+      }
+      codeBlocks.push({
+        lang: '',
+        start: indentedStart,
+        end: lineStart,
+        startLine: indentedStartLine,
+        endLine: Math.max(indentedStartLine, offsetToLine(lineOffsets, lineStart) - 1),
+        isPlugin: false,
+      });
+      protectedRanges.push({ start: indentedStart, end: lineStart, kind: 'codeblock' });
+      inIndentedCode = false;
+      indentedQuoteDepth = 0;
+      indentedMinCols = 4;
+    }
+
+    // Check for fenced code block at start of line, inside list/footnote continuation,
+    // OR directly after a list marker on the same line (e.g. `- ``` ` or `1. ```js`)
+    const listMarkerMatch = !restBlank ? /^((?:[-*+]|\d+[.)])[ \t]+)(.*)$/.exec(trimmed) : null;
+    const allowIndentedFence = inList || inFootnoteDef;
+
+    let fenceCandidate = null;
+    let fenceCols = indentCols;
+    if (!restBlank && (indentCols <= 3 || allowIndentedFence)) {
+      const openMatch = /^(`{3,}|~{3,})([^\r\n]*)$/.exec(trimmed);
+      if (openMatch) {
+        fenceCandidate = openMatch;
+        fenceCols = indentCols;
+      }
+    }
+    if (!fenceCandidate && listMarkerMatch) {
+      const afterMarker = listMarkerMatch[2];
+      const openAfterMarker = /^(`{3,}|~{3,})([^\r\n]*)$/.exec(afterMarker);
+      if (openAfterMarker) {
+        fenceCandidate = openAfterMarker;
+        fenceCols = indentCols + listMarkerMatch[1].length;
+        inList = true;
+        listContentCol = fenceCols;
+        inFootnoteDef = false;
+      }
+    }
+
+    if (fenceCandidate) {
+      const marker = fenceCandidate[1];
+      const info = fenceCandidate[2].trim();
+      if (marker[0] === '~' || !info.includes('`')) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        fenceStart = lineStart;
+        fenceLine = offsetToLine(lineOffsets, lineStart);
+        fenceLang = info.split(/\s+/)[0].toLowerCase();
+        fenceQuoteDepth = qDepth;
+        fenceIndentCols = fenceCols;
+        prevCanStartIndented = false;
+        prevWasBlank = false;
+        prevQuoteDepth = qDepth;
+        i = lineEnd;
+        continue;
+      }
+    }
+
+    // Indented code block:
+    // - Outside lists/footnotes: 4+ columns after blank, heading, hr, or start of doc
+    // - Inside a list item: (listContentCol + 4)+ columns after a blank line
+    const neededIndentCols = inList ? listContentCol + 4 : 4;
+    if (!restBlank && prevCanStartIndented && !inFootnoteDef && indentCols >= neededIndentCols) {
+      inIndentedCode = true;
+      indentedStart = lineStart;
+      indentedStartLine = offsetToLine(lineOffsets, lineStart);
+      indentedQuoteDepth = qDepth;
+      indentedMinCols = neededIndentCols;
+      prevQuoteDepth = qDepth;
+      i = lineEnd;
+      continue;
+    }
+
+    if (isBlank || restBlank) {
+      prevCanStartIndented = true;
+      prevWasBlank = true;
+    } else {
+      const isAtxHeading = indentCols <= 3 && /^#{1,6}(?:[ \t]+|$)/.test(trimmed);
+      const isHr = indentCols <= 3 && isThematicBreak(trimmed);
+      const isFnDef = qDepth === 0 && indentCols <= 3 && /^\[\^[^\]\s]+\]:/.test(trimmed);
+
+      if (isFnDef) {
+        inFootnoteDef = true;
+        inList = false;
+        listContentCol = 0;
+        prevCanStartIndented = false;
+      } else if (isAtxHeading || isHr) {
+        inList = false;
+        listContentCol = 0;
+        inFootnoteDef = false;
+        prevCanStartIndented = true;
+      } else if (listMarkerMatch) {
+        inList = true;
+        listContentCol = indentCols + listMarkerMatch[1].length;
+        inFootnoteDef = false;
+        prevCanStartIndented = false;
+      } else if (inFootnoteDef) {
+        if (indentCols === 0 && prevWasBlank) {
+          inFootnoteDef = false;
+        }
+        prevCanStartIndented = false;
+      } else if (inList) {
+        if (indentCols === 0 && prevWasBlank) {
+          inList = false;
+          listContentCol = 0;
+        }
+        prevCanStartIndented = false;
+      } else {
+        prevCanStartIndented = false;
+      }
+      prevWasBlank = false;
+    }
+
+    prevQuoteDepth = qDepth;
+    i = lineEnd;
+  }
+
+  if (inIndentedCode) {
+    codeBlocks.push({
+      lang: '',
+      start: indentedStart,
+      end: len,
+      startLine: indentedStartLine,
+      endLine: offsetToLine(lineOffsets, len),
+      isPlugin: false,
+    });
+    protectedRanges.push({ start: indentedStart, end: len, kind: 'codeblock' });
+  }
+
+  if (inFence) {
+    const endLine = offsetToLine(lineOffsets, len);
+    codeBlocks.push({
+      lang: fenceLang,
+      start: fenceStart,
+      end: len,
+      startLine: fenceLine,
+      endLine,
+      isPlugin: PLUGIN_CODE_LANGS.has(fenceLang) || (fenceLang !== '' && !KNOWN_CODE_LANGS.has(fenceLang)),
+    });
+    protectedRanges.push({ start: fenceStart, end: len, kind: 'codeblock' });
+  }
+
+  // Pass 2: inline code spans and %%...%% comments outside fenced/indented blocks
+  const isInsideRange = (pos) => {
+    for (let r = 0; r < protectedRanges.length; r++) {
+      if (pos >= protectedRanges[r].start && pos < protectedRanges[r].end) return protectedRanges[r].end;
+      if (protectedRanges[r].start > pos) break;
+    }
+    return -1;
+  };
+
+  let pos = bodyOffset;
+  const inlineRanges = [];
+  while (pos < len) {
+    const skipTo = isInsideRange(pos);
+    if (skipTo !== -1) {
+      pos = skipTo;
+      continue;
+    }
+    const ch = text.charCodeAt(pos);
+    if (ch === 92 /* \ */) {
+      pos += 2;
+      continue;
+    }
+    if (ch === 96 /* ` */) {
+      let ticks = 1;
+      while (pos + ticks < len && text.charCodeAt(pos + ticks) === 96) ticks++;
+      // Measure opening line's blockquote depth so wrapped inline code inside `> ...` stays protected
+      const openLineNum = offsetToLine(lineOffsets, pos);
+      const openLineRaw = lineSlice(text, lineOffsets, openLineNum);
+      let openQDepth = 0;
+      let openRest = openLineRaw;
+      while (true) {
+        const qm = /^[ \t]{0,3}>[ \t]?/.exec(openRest);
+        if (!qm) break;
+        openQDepth++;
+        openRest = openRest.slice(qm[0].length);
+      }
+
+      // Find matching closing backtick run (never crosses blank lines or new block boundaries)
+      let search = pos + ticks;
+      let foundEnd = -1;
+      while (search < len) {
+        if (text.charCodeAt(search) === 10) {
+          const nextLineStart = search + 1;
+          if (nextLineStart >= len) break;
+          let nextLineEnd = text.indexOf('\n', nextLineStart);
+          if (nextLineEnd === -1) nextLineEnd = len;
+          const nextLine = text.slice(nextLineStart, nextLineEnd).replace(/\r$/, '');
+
+          let nextQDepth = 0;
+          let nextRest = nextLine;
+          while (true) {
+            const qm = /^[ \t]{0,3}>[ \t]?/.exec(nextRest);
+            if (!qm) break;
+            nextQDepth++;
+            nextRest = nextRest.slice(qm[0].length);
+          }
+
+          // Blank line (or empty quote line) ends paragraph
+          if (nextRest.trim().length === 0) break;
+          // Blockquote depth change ends paragraph
+          if (nextQDepth !== openQDepth) break;
+          // New block inside same quote depth (list item, heading, footnote def) ends paragraph
+          if (/^[ \t]*(?:[-*+]|\d+[.)])[ \t]+|^[ \t]{0,3}(?:#{1,6}[ \t]|\[\^[^\]\s]+\]:)/.test(nextRest)) {
+            break;
+          }
+        }
+        if (text.charCodeAt(search) === 96) {
+          let run = 1;
+          while (search + run < len && text.charCodeAt(search + run) === 96) run++;
+          if (run === ticks) {
+            foundEnd = search + run;
+            break;
+          }
+          search += run;
+          continue;
+        }
+        search++;
+      }
+      if (foundEnd !== -1) {
+        inlineRanges.push({ start: pos, end: foundEnd, kind: 'inlinecode' });
+        pos = foundEnd;
+        continue;
+      }
+      pos += ticks;
+      continue;
+    }
+    if (ch === 37 /* % */ && pos + 1 < len && text.charCodeAt(pos + 1) === 37) {
+      const closeIdx = text.indexOf('%%', pos + 2);
+      if (closeIdx !== -1) {
+        const end = closeIdx + 2;
+        comments.push({ start: pos, end, line: offsetToLine(lineOffsets, pos) });
+        inlineRanges.push({ start: pos, end, kind: 'comment' });
+        pos = end;
+        continue;
+      }
+    }
+    pos++;
+  }
+
+  const allProtected = [...protectedRanges, ...inlineRanges].sort((a, b) => a.start - b.start);
+  return { codeBlocks, comments, protectedRanges: allProtected };
+}
+
+function makeRangeChecker(ranges) {
+  return function isProtected(pos) {
+    let lo = 0;
+    let hi = ranges.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const r = ranges[mid];
+      if (pos < r.start) {
+        hi = mid - 1;
+      } else if (pos >= r.end) {
+        lo = mid + 1;
+      } else {
+        return true;
+      }
+    }
+    return false;
+  };
+}
+
+function normalizeTagList(raw) {
+  const out = [];
+  if (typeof raw === 'string') {
+    for (const part of raw.split(/[,\s]+/)) {
+      const clean = part.trim().replace(/^#/, '');
+      if (clean) out.push(clean);
+    }
+  } else if (Array.isArray(raw)) {
+    for (const item of raw) {
+      if (typeof item === 'string' || typeof item === 'number') {
+        const clean = String(item).trim().replace(/^#/, '');
+        if (clean) out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+
+function normalizeStringList(raw) {
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    return s ? [s] : [];
+  }
+  if (Array.isArray(raw)) {
+    return raw
+      .filter((x) => typeof x === 'string' || typeof x === 'number')
+      .map((x) => String(x).trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+/**
+ * Parse a single wiki-link inner string (`folder/Title#Heading|shown` or `Title\|shown`).
+ */
+export function parseWikiInner(inner) {
+  // Handle Obsidian escaped pipe `\|` used inside Markdown tables
+  let pipeIdx = -1;
+  let pipeEscaped = false;
+  for (let i = 0; i < inner.length; i++) {
+    if (inner[i] === '|') {
+      if (i > 0 && inner[i - 1] === '\\') {
+        pipeIdx = i - 1;
+        pipeEscaped = true;
+      } else {
+        pipeIdx = i;
+        pipeEscaped = false;
+      }
+      break;
+    }
+  }
+
+  const targetAndSub = pipeIdx === -1 ? inner : inner.slice(0, pipeIdx);
+  const alias = pipeIdx === -1 ? null : inner.slice(pipeIdx + (pipeEscaped ? 2 : 1));
+
+  const hashIdx = targetAndSub.indexOf('#');
+  const rawTargetPart = hashIdx === -1 ? targetAndSub : targetAndSub.slice(0, hashIdx);
+  const rawSubpath = hashIdx === -1 ? '' : targetAndSub.slice(hashIdx + 1);
+
+  const target = rawTargetPart.trim();
+  const subpath = rawSubpath.trim();
+  let heading = null;
+  let blockId = null;
+
+  if (subpath) {
+    if (subpath.startsWith('^')) {
+      blockId = subpath.slice(1).trim() || null;
+    } else {
+      // Could be `Heading` or `Heading#Subheading` or `Heading#^block`
+      const blockMatch = /#\^([A-Za-z0-9-]+)$/.exec(subpath);
+      if (blockMatch) {
+        blockId = blockMatch[1];
+        heading = subpath.slice(0, blockMatch.index).trim() || null;
+      } else {
+        heading = subpath;
+      }
+    }
+  }
+
+  return {
+    target,
+    subpath: subpath || null,
+    heading,
+    blockId,
+    alias,
+    pipeEscaped,
+    targetLengthInInner: hashIdx === -1 ? targetAndSub.length : hashIdx,
+  };
+}
+
+/**
+ * Parse a Markdown file completely without altering any bytes.
+ */
+export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
+  const text = String(content || '');
+  const lineOffsets = buildLineOffsets(text);
+  const frontMatter = parseFrontMatter(text);
+  const fm = frontMatter.data;
+  const { codeBlocks, comments, protectedRanges } = scanProtectedRanges(
+    text,
+    frontMatter.bodyOffset,
+    lineOffsets
+  );
+  const isProtected = makeRangeChecker(protectedRanges);
+
+  const links = [];
+  const embeds = [];
+  const headings = [];
+  const blocks = [];
+  const tasks = [];
+  const callouts = [];
+  const footnotes = { refs: [], defs: [] };
+  const highlights = [];
+  const tables = [];
+  const tagMap = new Map(); // lower -> display
+
+  const addTag = (rawTag) => {
+    const clean = String(rawTag || '').trim().replace(/^#/, '');
+    if (!clean) return;
+    const lower = clean.toLowerCase();
+    if (!tagMap.has(lower)) tagMap.set(lower, clean);
+  };
+
+  // Front matter tags & aliases
+  for (const t of normalizeTagList(fm.tags)) addTag(t);
+  for (const t of normalizeTagList(fm.tag)) addTag(t);
+  const aliases = [
+    ...normalizeStringList(fm.aliases),
+    ...normalizeStringList(fm.alias),
+  ];
+
+  // 1. Line-by-line structural scan (headings, block IDs, tasks, callouts, tables, footnote defs)
+  const totalLines = lineOffsets.length;
+  for (let ln = 1; ln <= totalLines; ln++) {
+    const rawLineStart = lineOffsets[ln - 1];
+    // Handle UTF-8 BOM at offset 0 when there is no front matter
+    const lineStart =
+      ln === 1 && !frontMatter.hasFrontMatter && frontMatter.bodyOffset > 0
+        ? frontMatter.bodyOffset
+        : rawLineStart;
+    if (lineStart < frontMatter.bodyOffset) continue;
+    if (isProtected(lineStart)) continue;
+
+    const rawLine = lineSlice(text, lineOffsets, ln);
+    const line = lineStart > rawLineStart ? rawLine.slice(lineStart - rawLineStart) : rawLine;
+
+    // ATX Heading
+    const hMatch = /^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(line);
+    if (hMatch) {
+      const level = hMatch[1].length;
+      const headingText = hMatch[2].trim();
+      headings.push({
+        level,
+        text: headingText,
+        norm: normalizeHeading(headingText),
+        slug: slugifyHeading(headingText),
+        line: ln,
+        offset: lineStart,
+      });
+    } else if (ln > 1 && /^[ \t]{0,3}(={3,}|-{3,})[ \t]*$/.test(line)) {
+      // Setext heading (only if previous line was non-empty plain text, not list/quote/hr/table)
+      const prevStart = lineOffsets[ln - 2];
+      if (prevStart >= frontMatter.bodyOffset && !isProtected(prevStart)) {
+        const prevLine = lineSlice(text, lineOffsets, ln - 1).trim();
+        if (
+          prevLine &&
+          !/^(?:#|>|\*|-|\+|\d+\.|\|)/.test(prevLine) &&
+          !/^[-=*_]{3,}$/.test(prevLine)
+        ) {
+          const level = line.trim()[0] === '=' ? 1 : 2;
+          headings.push({
+            level,
+            text: prevLine,
+            norm: normalizeHeading(prevLine),
+            slug: slugifyHeading(prevLine),
+            line: ln - 1,
+            offset: prevStart,
+          });
+        }
+      }
+    }
+
+    // Block ID (`^block-id` at end of line)
+    const blockMatch = /(?:^|\s)\^([A-Za-z0-9-]+)[ \t]*$/.exec(line);
+    if (blockMatch && !/^#{1,6}\s/.test(line.trim())) {
+      blocks.push({
+        id: blockMatch[1],
+        line: ln,
+        text: line.slice(0, blockMatch.index).trim(),
+      });
+    }
+
+    // Task item (`- [ ]`, `* [x]`, `+ [/]`, `1. [ ]`)
+    const taskMatch = /^([ \t]*)(?:[-*+]|\d+[.)])[ \t]+\[([^\]]?)\][ \t]+(.*)$/.exec(line);
+    if (taskMatch) {
+      const status = taskMatch[2] || ' ';
+      tasks.push({
+        line: ln,
+        indent: taskMatch[1].length,
+        status,
+        done: status.toLowerCase() === 'x',
+        text: taskMatch[3].trim(),
+      });
+    }
+
+    // Obsidian Callout (`> [!type]+/- Optional title`)
+    const calloutMatch = /^[ \t]*>[ \t]*\[!([A-Za-z0-9_-]+)\]([+-])?(?:[ \t]+(.*))?$/.exec(line);
+    if (calloutMatch) {
+      callouts.push({
+        type: calloutMatch[1].toLowerCase(),
+        fold: calloutMatch[2] || null,
+        title: (calloutMatch[3] || '').trim() || calloutMatch[1],
+        line: ln,
+      });
+    }
+
+    // Footnote definition (`[^id]: text`)
+    const fnDefMatch = /^\[\^([^\]\s]+)\]:[ \t]*(.*)$/.exec(line);
+    if (fnDefMatch) {
+      footnotes.defs.push({
+        id: fnDefMatch[1],
+        line: ln,
+        text: fnDefMatch[2].trim(),
+      });
+    }
+
+    // GFM Pipe Table separator row
+    if (ln > 1 && /^[ \t]*\|?[ \t]*:?-{3,}:?[ \t]*(?:\|[ \t]*:?-{3,}:?[ \t]*)+\|?[ \t]*$/.test(line)) {
+      const prevLine = lineSlice(text, lineOffsets, ln - 1);
+      if (prevLine.includes('|')) {
+        tables.push({ line: ln - 1 });
+      }
+    }
+  }
+
+  // 2. Wiki-links & embeds: `[[...]]` and `![[...]]` (in body AND inside YAML front matter properties)
+  const wikiRe = /(!)?\[\[([^\r\n\[\]]+?)\]\]/g;
+  let m;
+  wikiRe.lastIndex = frontMatter.hasFrontMatter ? frontMatter.startOffset : frontMatter.bodyOffset;
+  while ((m = wikiRe.exec(text)) !== null) {
+    const start = m.index;
+    const inFrontMatter = frontMatter.hasFrontMatter && start < frontMatter.endOffset;
+    if (!inFrontMatter && isProtected(start)) continue;
+    // Skip escaped `\[[`
+    if (start > 0 && text[start - 1] === '\\') continue;
+
+    const isEmbed = Boolean(m[1]);
+    const inner = m[2];
+    const end = start + m[0].length;
+    const innerStart = start + (isEmbed ? 3 : 2);
+    const innerEnd = end - 2;
+    const parsed = parseWikiInner(inner);
+    const line = offsetToLine(lineOffsets, start);
+    const snippet = lineSlice(text, lineOffsets, line).trim().slice(0, 240);
+
+    const record = {
+      kind: isEmbed ? 'embed' : 'wikilink',
+      raw: m[0],
+      start,
+      end,
+      innerStart,
+      innerEnd,
+      targetStart: innerStart,
+      targetEnd: innerStart + parsed.targetLengthInInner,
+      target: parsed.target,
+      subpath: parsed.subpath,
+      heading: parsed.heading,
+      blockId: parsed.blockId,
+      alias: parsed.alias,
+      pipeEscaped: parsed.pipeEscaped,
+      line,
+      snippet,
+      external: false,
+      inFrontMatter,
+    };
+
+    links.push(record);
+    if (isEmbed) embeds.push(record);
+  }
+
+  // Helper to build a parsed local/external Markdown link record
+  const pushMdLinkRecord = (kind, start, end, urlStart, urlEnd, urlRaw, angled, label) => {
+    const external = EXTERNAL_SCHEME_RE.test(urlRaw) || urlRaw.startsWith('//');
+    let target = urlRaw;
+    let subpath = null;
+    let heading = null;
+    let blockId = null;
+
+    if (!external) {
+      const hashIdx = urlRaw.indexOf('#');
+      const rawPathPart = hashIdx === -1 ? urlRaw : urlRaw.slice(0, hashIdx);
+      const rawHash = hashIdx === -1 ? '' : urlRaw.slice(hashIdx + 1);
+      try {
+        target = decodeURIComponent(rawPathPart);
+      } catch {
+        target = rawPathPart;
+      }
+      if (rawHash) {
+        try {
+          subpath = decodeURIComponent(rawHash);
+        } catch {
+          subpath = rawHash;
+        }
+        if (subpath.startsWith('^')) blockId = subpath.slice(1) || null;
+        else heading = subpath;
+      }
+    }
+
+    const line = offsetToLine(lineOffsets, start);
+    const snippet = lineSlice(text, lineOffsets, line).trim().slice(0, 240);
+
+    const record = {
+      kind,
+      raw: text.slice(start, end),
+      start,
+      end,
+      targetStart: urlStart,
+      targetEnd: urlEnd,
+      angled,
+      target,
+      subpath,
+      heading,
+      blockId,
+      alias: label || null,
+      line,
+      snippet,
+      external,
+    };
+    links.push(record);
+    if (kind === 'md-embed' && !external) embeds.push(record);
+  };
+
+  // 3. Standard Markdown links & images: `[label](target)` and `![alt](target)`
+  // Scans anchored on `](` so long lines with many unmatched `[` run in linear time,
+  // while walking backward for matching `[` supports nested brackets (`[see [1]](Old.md)`, `[![i](p.png)](Old.md)`).
+  let searchPos = frontMatter.bodyOffset;
+  while (searchPos < text.length) {
+    const closeBracket = text.indexOf('](', searchPos);
+    if (closeBracket === -1) break;
+    searchPos = closeBracket + 2;
+
+    if (isProtected(closeBracket)) continue;
+    if (closeBracket > 0 && text[closeBracket - 1] === '\\') continue;
+
+    // Walk backward on the same line to find the matching opening `[`
+    let scanBack = closeBracket - 1;
+    let bDepth = 0;
+    let openBracket = -1;
+    while (scanBack >= frontMatter.bodyOffset) {
+      const ch = text[scanBack];
+      if (ch === '\r' || ch === '\n') break;
+      // Count consecutive preceding backslashes to know if ch is escaped
+      let bs = 0;
+      while (scanBack - 1 - bs >= frontMatter.bodyOffset && text[scanBack - 1 - bs] === '\\') bs++;
+      if (bs % 2 === 1) {
+        scanBack -= bs + 1;
+        continue;
+      }
+      if (ch === ']') {
+        bDepth++;
+      } else if (ch === '[') {
+        if (bDepth === 0) {
+          openBracket = scanBack;
+          break;
+        }
+        bDepth--;
+      }
+      scanBack--;
+    }
+    if (openBracket === -1) continue;
+    if (isProtected(openBracket)) continue;
+    // Skip `[[wiki]]`
+    if (openBracket > 0 && text[openBracket - 1] === '[') continue;
+    if (openBracket + 1 < text.length && text[openBracket + 1] === '[') continue;
+
+    const isEmbed =
+      openBracket > 0 &&
+      text[openBracket - 1] === '!' &&
+      !(openBracket > 1 && text[openBracket - 2] === '\\');
+    const start = isEmbed ? openBracket - 1 : openBracket;
+    const label = text.slice(openBracket + 1, closeBracket);
+    const destOffset = closeBracket + 2;
+
+    // Scan for matching closing `)` on the same line.
+    // Quotes (`"` / `'`) only open a title AFTER whitespace, never inside the URL itself.
+    let scan = destOffset;
+    let closeParen = -1;
+    let pDepth = 0;
+    let inAngle = false;
+    let seenUrlChar = false;
+    let inTitle = false;
+    let titleQuote = null;
+
+    while (scan < text.length) {
+      const ch = text[scan];
+      if (ch === '\r' || ch === '\n') break;
+      if (ch === '\\' && scan + 1 < text.length) {
+        scan += 2;
+        continue;
+      }
+      if (titleQuote) {
+        if (ch === titleQuote) titleQuote = null;
+      } else if (inAngle) {
+        if (ch === '>') {
+          inAngle = false;
+          inTitle = true;
+        }
+      } else if (!seenUrlChar && (ch === ' ' || ch === '\t')) {
+        // leading whitespace before URL
+      } else if (!seenUrlChar && ch === '<') {
+        inAngle = true;
+        seenUrlChar = true;
+      } else if (!inTitle && (ch === ' ' || ch === '\t') && pDepth === 0) {
+        inTitle = true;
+      } else if (inTitle && (ch === '"' || ch === "'")) {
+        titleQuote = ch;
+      } else if (ch === '(') {
+        seenUrlChar = true;
+        pDepth++;
+      } else if (ch === ')') {
+        if (pDepth === 0) {
+          closeParen = scan;
+          break;
+        }
+        pDepth--;
+      } else {
+        seenUrlChar = true;
+      }
+      scan++;
+    }
+    if (closeParen === -1) continue;
+
+    const destRaw = text.slice(destOffset, closeParen);
+    const end = closeParen + 1;
+
+    let urlRaw = destRaw.trim();
+    let angled = false;
+    let urlStart = destOffset + (destRaw.length - destRaw.trimStart().length);
+    let urlEnd = urlStart;
+
+    if (urlRaw.startsWith('<')) {
+      const closeAngle = urlRaw.indexOf('>');
+      if (closeAngle !== -1) {
+        angled = true;
+        urlRaw = urlRaw.slice(1, closeAngle);
+        urlStart += 1;
+        urlEnd = urlStart + urlRaw.length;
+      } else {
+        continue;
+      }
+    } else {
+      const spIdx = urlRaw.search(/\s/);
+      if (spIdx !== -1) {
+        urlRaw = urlRaw.slice(0, spIdx);
+      }
+      urlEnd = urlStart + urlRaw.length;
+    }
+
+    if (!urlRaw) continue;
+    pushMdLinkRecord(isEmbed ? 'md-embed' : 'markdown', start, end, urlStart, urlEnd, urlRaw, angled, label);
+  }
+
+  // 3b. Markdown reference link definitions: `[label]: target "optional title"`
+  for (let ln = 1; ln <= totalLines; ln++) {
+    const rawLineStart = lineOffsets[ln - 1];
+    const lineStart =
+      ln === 1 && !frontMatter.hasFrontMatter && frontMatter.bodyOffset > 0
+        ? frontMatter.bodyOffset
+        : rawLineStart;
+    if (lineStart < frontMatter.bodyOffset || isProtected(lineStart)) continue;
+    const rawLine = lineSlice(text, lineOffsets, ln);
+    const line = lineStart > rawLineStart ? rawLine.slice(lineStart - rawLineStart) : rawLine;
+    const refMatch = /^([ \t]{0,3}\[([^\]\^][^\]]*)\]:[ \t]+)(.*)$/.exec(line);
+    if (!refMatch) continue;
+    const prefixLen = refMatch[1].length;
+    const label = refMatch[2];
+    const rest = refMatch[3];
+    if (!rest.trim()) continue;
+
+    let urlRaw = rest.trim();
+    let angled = false;
+    let urlStart = lineStart + prefixLen + (rest.length - rest.trimStart().length);
+    let urlEnd = urlStart;
+    if (urlRaw.startsWith('<')) {
+      const closeAngle = urlRaw.indexOf('>');
+      if (closeAngle === -1) continue;
+      angled = true;
+      urlRaw = urlRaw.slice(1, closeAngle);
+      urlStart += 1;
+      urlEnd = urlStart + urlRaw.length;
+    } else {
+      const spIdx = urlRaw.search(/\s/);
+      if (spIdx !== -1) urlRaw = urlRaw.slice(0, spIdx);
+      urlEnd = urlStart + urlRaw.length;
+    }
+    if (!urlRaw) continue;
+    pushMdLinkRecord('md-refdef', lineStart, lineStart + line.length, urlStart, urlEnd, urlRaw, angled, label);
+  }
+
+  // Sort links by start offset
+  links.sort((a, b) => a.start - b.start);
+
+  // 4. Inline tags: `#tag` or `#nested/tag` (outside code, URLs, headings, entities)
+  const tagRe = /(^|[\s([{"'.,;:!?])#([A-Za-z_\p{L}][\p{L}\p{N}_/-]*)/gu;
+  tagRe.lastIndex = frontMatter.bodyOffset;
+  while ((m = tagRe.exec(text)) !== null) {
+    const hashPos = m.index + m[1].length;
+    if (isProtected(hashPos)) continue;
+    // Skip if inside a link span (e.g. `[[Note#Heading]]` or URL `#anchor`)
+    const inLink = links.some((l) => hashPos >= l.start && hashPos < l.end);
+    if (inLink) continue;
+    const tag = m[2].replace(/\/+$/, '');
+    if (!tag) continue;
+    // Ignore pure hex colors like #ff00aa or #fff
+    if (/^(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(tag)) continue;
+    addTag(tag);
+  }
+
+  // 5. Footnote inline references: `[^id]` (not followed by `:`)
+  const fnRefRe = /\[\^([^\]\s]+)\](?!:)/g;
+  fnRefRe.lastIndex = frontMatter.bodyOffset;
+  while ((m = fnRefRe.exec(text)) !== null) {
+    if (isProtected(m.index)) continue;
+    footnotes.refs.push({
+      id: m[1],
+      line: offsetToLine(lineOffsets, m.index),
+    });
+  }
+
+  // 6. Highlights: `==...==`
+  const hlRe = /==([^\r\n=](?:[^\r\n]*?[^\r\n=])?)==/g;
+  hlRe.lastIndex = frontMatter.bodyOffset;
+  while ((m = hlRe.exec(text)) !== null) {
+    if (isProtected(m.index)) continue;
+    highlights.push({
+      text: m[1],
+      line: offsetToLine(lineOffsets, m.index),
+    });
+  }
+
+  // Title resolution: front matter `title`, else first H1 heading, else filename stem
+  const firstH1 = headings.find((h) => h.level === 1);
+  const title =
+    (typeof fm.title === 'string' && fm.title.trim()) ||
+    (firstH1 && firstH1.text) ||
+    fallbackTitle;
+
+  const bodyText = text.slice(frontMatter.bodyOffset);
+  const words = (bodyText.match(/\S+/g) || []).length;
+
+  const pluginBlocks = codeBlocks
+    .filter((b) => b.isPlugin)
+    .map((b) => ({ lang: b.lang, line: b.startLine }));
+
+  return {
+    title,
+    words,
+    frontMatter: {
+      hasFrontMatter: frontMatter.hasFrontMatter,
+      data: fm,
+      startOffset: frontMatter.startOffset,
+      endOffset: frontMatter.endOffset,
+    },
+    aliases,
+    tags: [...tagMap.values()],
+    headings,
+    blocks,
+    links,
+    embeds,
+    tasks,
+    callouts,
+    footnotes,
+    highlights,
+    tables,
+    codeBlocks: codeBlocks.map((b) => ({
+      lang: b.lang,
+      startLine: b.startLine,
+      endLine: b.endLine,
+      isPlugin: b.isPlugin,
+    })),
+    commentsCount: comments.length,
+    features: {
+      frontMatter: frontMatter.hasFrontMatter,
+      tables: tables.length,
+      callouts: callouts.length,
+      footnotes: footnotes.defs.length + footnotes.refs.length,
+      highlights: highlights.length,
+      codeBlocks: codeBlocks.length,
+      tasks: tasks.length,
+      embeds: embeds.length,
+      pluginBlocks,
+    },
+  };
+}
+
+/**
+ * Surgically rewrite link targets inside a Markdown document without altering
+ * any surrounding bytes, front matter, code blocks, line endings, or unknown syntax.
+ *
+ * `rewriter(link)` returns `null | undefined` to leave unchanged, or
+ * `{ target: string }` to replace ONLY the link's target path portion.
+ */
+export function rewriteLinksInMarkdown(content, rewriter) {
+  const text = String(content || '');
+  const parsed = parseMarkdown(text);
+  const edits = [];
+
+  for (const link of parsed.links) {
+    if (link.external) continue;
+    const result = rewriter(link);
+    if (!result || typeof result.target !== 'string') continue;
+    if (result.target === link.target) continue;
+
+    if (link.kind === 'wikilink' || link.kind === 'embed') {
+      // Preserve leading/trailing whitespace if any, and keep `#subpath` and `|alias` untouched
+      const originalSlice = text.slice(link.targetStart, link.targetEnd);
+      const leadWs = originalSlice.match(/^\s*/)[0];
+      const trailWs = originalSlice.match(/\s*$/)[0];
+      let nextTarget = result.target;
+      // Preserve valid YAML escaping when rewriting a wiki-link inside quoted front matter
+      if (link.inFrontMatter) {
+        const lineStart = text.lastIndexOf('\n', link.start) + 1;
+        const beforeOnLine = text.slice(lineStart, link.start);
+        const afterEnd = text.slice(link.end, text.indexOf('\n', link.end) === -1 ? text.length : text.indexOf('\n', link.end));
+        if (beforeOnLine.includes("'") && afterEnd.includes("'") && !beforeOnLine.trimEnd().endsWith('"')) {
+          nextTarget = nextTarget.replace(/'/g, "''");
+        } else if (beforeOnLine.includes('"') && afterEnd.includes('"')) {
+          nextTarget = nextTarget.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+        }
+      }
+      edits.push({
+        start: link.targetStart,
+        end: link.targetEnd,
+        replacement: leadWs + nextTarget + trailWs,
+      });
+    } else if (link.kind === 'markdown' || link.kind === 'md-embed' || link.kind === 'md-refdef') {
+      // Encode spaces, parens, and special chars if not wrapped in `<...>`
+      let encodedPath = result.target;
+      if (!link.angled) {
+        encodedPath = result.target
+          .split('/')
+          .map((seg) => encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29'))
+          .join('/');
+      }
+      const origUrl = text.slice(link.targetStart, link.targetEnd);
+      const hashIdx = origUrl.indexOf('#');
+      const suffix = hashIdx === -1 ? '' : origUrl.slice(hashIdx);
+      edits.push({
+        start: link.targetStart,
+        end: link.targetEnd,
+        replacement: encodedPath + suffix,
+      });
+    }
+  }
+
+  if (edits.length === 0) {
+    return { content: text, changes: 0 };
+  }
+
+  // Apply edits in descending offset order so earlier offsets stay valid
+  edits.sort((a, b) => b.start - a.start);
+  let out = text;
+  for (const edit of edits) {
+    out = out.slice(0, edit.start) + edit.replacement + out.slice(edit.end);
+  }
+  return { content: out, changes: edits.length };
+}

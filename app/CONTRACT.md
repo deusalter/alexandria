@@ -23,14 +23,18 @@ Plain files a person or a coding agent can read without the app. Every write is 
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
-  memory/agents/<agent>/*.jsonl      what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
-  privacy/exclusions.json            refs and scopes marked never to be sent to agents, plus explicit allow overrides
-  privacy/outbound.jsonl             append-only ledger of exact passages sent to agents (full text + sha256)
-  proposals/notes.jsonl              notes proposed by agents (never written into notes/)
-  summons/<id>.json                  each time an agent was asked: anchor, your prompt, the reply, the residue
-  trash/                             deleted agent memory, archived reader replies, deleted proposals
+  memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
+  memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
+  privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
+  privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
+  proposals/notes.jsonl                notes proposed by agents (never written into notes/)
+  summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
+  trash/                               deleted agent memory, archived reader replies, deleted proposals, and trashed free notes (`trash/notes/manifest.jsonl`)
   state.json                         interface state (theme, last place, reading positions)
-  .alexandria/index.db               rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
+  .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
+  .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
+  .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
+  .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
 ```
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
@@ -51,6 +55,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text }` (Markdown) | `{ chapter, words }` |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
 | `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
+| `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
 | `POST /api/summon` | `{ agent, prompt, anchor: { textId, block, quote } | null, place }` | `text/event-stream`: `delta { text }` repeated, then `done { summon }` or `error { message }`. The finished summon is saved under `summons/`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
 | `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` to that state and puts your theme on before the first paint |
@@ -81,3 +86,10 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`.
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js`.
 - The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
+
+## Archive MCP server (`app/server/mcp/server.mjs`)
+
+- Speaks MCP JSON-RPC 2.0 over stdio (`node app/server/mcp/server.mjs --archive <dir> --agent <claude|codex|antigravity>`).
+- Exposes seven tools: `search_archive`, `read_passage`, `list_notes`, `propose_note`, `list_own_memory`, `add_own_memory`, and `revise_own_memory`.
+- Strictly read-only towards your books, notes, manuscripts, and personal memory; enforces `privacy/exclusions.json`, records outbound reads to `privacy/outbound.jsonl`, and fences all returned archival material inside `<archive-material>` blocks.
+- `GET /api/mcp/commands` returns one copyable registration command each for Claude Code (`claude mcp add`), Codex (`codex mcp add`), and Antigravity (`agy mcp add`).

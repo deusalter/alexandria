@@ -31,63 +31,80 @@ function marksIn(blockId, text) {
   }
   return out;
 }
-/** Text with its emphasis (em: [start, end] pairs) and marks. */
-function markup(text, em, anns) {
+/** Text with your marks in it, and what the book does to its words: em, strong and sc (small capitals) are
+    [start, end] pairs, refs are footnote signs { at, id, mark }, dropcap is { chars }. */
+function markup(text, marks, { em = [], strong = [], sc = [], refs = [], dropcap = null } = {}) {
   const n = text.length;
   if (!n) return '';
-  const cuts = new Set([0, n]);
-  (em || []).forEach(([s, e]) => { cuts.add(s); cuts.add(e); });
-  anns.forEach(a => { cuts.add(a.s); cuts.add(a.e); });
-  const pts = [...cuts].filter(x => x >= 0 && x <= n).sort((a, b) => a - b);
-  let out = '';
+  const big = dropcap && dropcap.chars > 0 && dropcap.chars <= n ? dropcap.chars : 0;
+  const cuts = new Set([0, n, big, ...[...em, ...strong, ...sc].flat(), ...refs.map(r => r.at), ...marks.flatMap(m => [m.s, m.e])]);
+  const pts = [...cuts].filter(x => x >= 0 && x <= n).sort((x, y) => x - y);
+  const signs = at => refs.filter(r => Math.max(0, Math.min(n, r.at)) === at).map(r => `<sup class="fnref" data-fn="${esc(r.id)}">${esc(r.mark || '*')}</sup>`).join('');
+  let out = signs(0);
   for (let i = 0; i < pts.length - 1; i++) {
-    const s = pts[i], e = pts[i + 1];
-    if (s === e) continue;
+    const s = pts[i], e = pts[i + 1], within = pairs => pairs.some(([x, y]) => x <= s && e <= y);
     let seg = esc(text.slice(s, e)).replace(/\n/g, '<br>');
-    if ((em || []).some(([a, b]) => a <= s && e <= b)) seg = '<em>' + seg + '</em>';
-    const on = anns.filter(a => a.s <= s && e <= a.e);
+    if (e <= big) seg = '<span class="dropcap">' + seg + '</span>';
+    if (within(sc)) seg = '<span class="smcap">' + seg + '</span>';
+    if (within(strong)) seg = '<strong>' + seg + '</strong>';
+    if (within(em)) seg = '<em>' + seg + '</em>';
+    const on = marks.filter(m => m.s <= s && e <= m.e);
     if (on.length) {
-      const primary = on.find(a => a.kind === 'note') || on[0];
-      seg = `<mark class="hl k-${esc(primary.kind)}" data-a="${on.map(a => esc(a.id)).join(' ')}">${seg}</mark>`;
+      const primary = on.find(m => m.kind === 'note') || on[0];
+      seg = `<mark class="hl k-${esc(primary.kind)}" data-a="${on.map(m => esc(m.id)).join(' ')}">${seg}</mark>`;
     }
-    out += seg;
+    out += seg + signs(e);
   }
   return out;
 }
 
-/** One block of a text. Its shapes are in CONTRACT.md. */
-function renderBlock(b, idx) {
-  const rawKind = b.kind || b.type || 'para';
-  const plain = blockText(b);
-  const anns = marksIn(b.id, plain);
-  const num = b.n != null ? b.n : (idx + 1);
-  let el;
-  let showPn = true;
-
-  if (rawKind === 'h' || rawKind === 'heading') {
-    el = h('h2', { class: 'blk blk-h', 'data-block': b.id, html: markup(plain, b.em, anns) });
-    showPn = false;
-  } else if (rawKind === 'quote' || rawKind === 'blockquote') {
-    el = h('blockquote', { class: 'blk blk-quote', 'data-block': b.id, html: markup(plain, b.em, anns) });
-  } else if (rawKind === 'stanza' || rawKind === 'verse') {
-    el = h('div', { class: 'blk stanza', 'data-block': b.id, html: markup(plain, b.em, anns) });
-  } else if (rawKind === 'speech') {
-    const spk = b.speaker ? `<span class="speaker">${esc(b.speaker)} </span>` : '';
-    el = h('p', { class: 'blk speech', 'data-block': b.id, html: spk + markup(plain, b.em, anns) });
-  } else {
-    const fnSup = b.fn && b.fn.length ? '<sup class="fnref">*</sup>' : '';
-    el = h('p', { class: 'blk', 'data-block': b.id, html: markup(plain, b.em, anns) + fnSup });
-  }
-
-  if (showPn) {
-    el.prepend(h('span', { class: 'pn', 'aria-hidden': 'true' }, num));
-  }
-  return el;
+/** Indented verse: a line is an element of its own. Its <br> shows nothing, and counts as the line's end when you select. */
+function verseLines(b, marks) {
+  let from = 0;
+  return b.lines.map((line, i) => {
+    const text = String((line && line.text) ?? line ?? ''), at = from, to = at + text.length;
+    from = to + 1;
+    const here = pairs => (pairs || []).filter(([s, e]) => e > at && s < to).map(([s, e]) => [Math.max(0, s - at), Math.min(text.length, e - at)]);
+    const own = marks.filter(m => m.e > at && m.s < to).map(m => ({ ...m, s: Math.max(0, m.s - at), e: Math.min(text.length, m.e - at) }));
+    const refs = (b.refs || []).filter(r => r.at >= at && r.at <= to).map(r => ({ ...r, at: r.at - at }));
+    return h('div', { class: 'verse-line', style: line && line.indent ? { paddingLeft: line.indent * 1.5 + 'em' } : null,
+      html: markup(text, own, { em: here(b.em), strong: here(b.strong), sc: here(b.sc), refs }) + (i < b.lines.length - 1 ? '<br>' : '') });
+  });
 }
 
+const caption = b => (b.caption ? h('figcaption', { class: 'blk-caption label' }, b.caption) : null);
+const rowsOf = (rows, cell) => rows.map(row => h('tr', null, row.map(c => h(cell, null, c))));
+
+/** One block of a text. Its shapes are in CONTRACT.md. */
+function renderBlock(b, idx, workId) {
+  const plain = blockText(b), marks = marksIn(b.id, plain);
+  const words = () => markup(plain, marks, { em: b.em, strong: b.strong, sc: b.sc, refs: b.refs, dropcap: b.dropcap });
+  const el = (tag, cls, ...kids) => h(tag, { class: ('blk ' + cls).trim(), 'data-block': b.id }, kids);
+  const set = (tag, cls, before = '', after = '') => h(tag, { class: ('blk ' + cls).trim(), 'data-block': b.id, html: before + words() + after });
+  const level = 'h' + Math.max(2, Math.min(6, Number(b.level) || 2));
+  const draw = {
+    break: () => h('div', { class: 'blk blk-break', 'data-block': b.id, role: 'separator' }, b.text || '· · ·'),
+    image: () => el('figure', 'blk-image',
+      b.src && workId ? h('img', { src: `/api/works/${encodeURIComponent(workId)}/${b.src}`, alt: b.alt || b.caption || '', loading: 'lazy', width: b.width || null, height: b.height || null }) : null, caption(b)),
+    table: () => el('figure', 'blk-table', caption(b), h('div', { class: 'blk-table-wrap' }, h('table', null,
+      b.headers && b.headers.length ? h('thead', null, rowsOf(b.headers, 'th')) : null, b.rows && b.rows.length ? h('tbody', null, rowsOf(b.rows, 'td')) : null))),
+    h: () => set(level, 'blk-h blk-' + level),
+    letter: () => set('div', 'blk-letter'),
+    quote: () => { const q = set('blockquote', 'blk-quote'); if (b.attribution) q.append(h('footer', { class: 'blk-attrib label' }, '— ' + b.attribution)); return q; },
+    verse: () => (Array.isArray(b.lines) && b.lines.some(l => l && l.indent) ? el('div', 'stanza', verseLines(b, marks)) : set('div', 'stanza')),
+    speech: () => set('p', 'speech', b.speaker ? `<span class="speaker">${esc(b.speaker)} </span>` : ''),
+    para: () => set('p', '', '', b.fn && b.fn.length && !(b.refs && b.refs.length) ? '<sup class="fnref">*</sup>' : ''),
+  };
+  const kind = { heading: 'h', blockquote: 'quote', stanza: 'verse' }[b.kind || b.type] || b.kind || b.type;
+  const block = (draw[kind] || draw.para)();
+  if (b.dir === 'rtl' || b.dir === 'ltr') block.setAttribute('dir', b.dir);
+  if (b.lang) block.setAttribute('lang', b.lang);
+  if (!['break', 'image', 'table', 'h'].includes(kind)) block.prepend(h('span', { class: 'pn', 'aria-hidden': 'true' }, b.n != null ? b.n : idx + 1));
+  return block;
+}
 
 // ---------- what you have selected ----------
-const skipped = node => node.nodeType === 1 && node.matches('.pn, .speaker, .fnref, .fnmark'); // printed, but not the book's text
+const skipped = node => node.nodeType === 1 && node.matches('.pn, .speaker, .fnref, .fnmark, .blk-attrib, .blk-caption'); // printed, but not the book's text
 function plainText(blk) {
   let out = '';
   function walk(node) {
@@ -330,11 +347,11 @@ export function mount(main, r, ctx) {
     const near = nearby(work);
     if (near) P.col.append(near);
   }
-  blocks.forEach((b, i) => { if (b.loc) P.col.append(h('div', { class: 'loc label' }, b.loc)); P.col.append(renderBlock(b, i)); });
+  blocks.forEach((b, i) => { if (b.loc) P.col.append(h('div', { class: 'loc label' }, b.loc)); P.col.append(renderBlock(b, i, work.id)); });
   if (footnotes.length) P.col.append(h('div', { class: 'fn-head label' }, 'Notes'));
   footnotes.forEach(f => {
     const paras = f.paragraphs || [f.text || ''], marks = marksIn(f.id, paras.join('\n\n'));
-    P.col.append(h('div', { class: 'blk footnote', 'data-block': f.id, html: (f.mark != null ? '<span class="fnmark">' + esc(f.mark) + ' </span>' : '') + paras.map((p, i) => markup(p, f.em && f.em[i], i ? [] : marks)).join('<br><br>') }));
+    P.col.append(h('div', { class: 'blk footnote', 'data-block': f.id, html: (f.mark != null ? '<span class="fnmark">' + esc(f.mark) + ' </span>' : '') + paras.map((p, i) => markup(p, i ? [] : marks, { em: (f.em && f.em[i]) || [] })).join('<br><br>') }));
   });
   const next = chapters[chapters.indexOf(open) + 1];
   P.col.append(h('div', { class: 'end label' }, isText ? 'End of ' + (open.label || title) + '. ' : null,

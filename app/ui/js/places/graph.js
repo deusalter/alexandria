@@ -533,7 +533,7 @@ document.addEventListener('click', e => {
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
 on('archive:changed', () => {
   const open = G.shown && G.gid;
-  for (const id of Object.keys(G.frames)) { G.frames[id].frame.remove(); delete G.frames[id]; }
+  for (const id of Object.keys(G.frames)) { G.frames[id].frame.remove(); delete G.frames[id]; hand.graphLeft(id); }
   G.frame = null; G.gid = null; G.ready = false;
   if (open) G.show(open);
 });
