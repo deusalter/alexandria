@@ -1,0 +1,373 @@
+#!/usr/bin/env node
+// Tests for Word (.docx), Markdown, and passage citation exporters.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { XMLValidator, XMLParser } from 'fast-xml-parser';
+
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
+import { exportManuscriptDocx } from '../server/export/docx.mjs';
+import { exportManuscriptMarkdown, formatPassageCitation } from '../server/export/markdown.mjs';
+import { parseMarkdown, smartenText } from '../server/export/markdown-ast.mjs';
+import { getExportOptions } from '../server/export/options.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.message ? err.message.replace(/\s+/g, ' ').trim() : String(err);
+    console.log(`FAIL ${name} — ${msg}`);
+  }
+}
+
+function validateDocxPackage(buffer) {
+  const zip = new AdmZip(buffer);
+  const entries = zip.getEntries();
+  const byName = new Map(entries.map((e) => [e.entryName, e]));
+
+  const required = [
+    '[Content_Types].xml',
+    '_rels/.rels',
+    'word/document.xml',
+    'word/_rels/document.xml.rels',
+    'word/styles.xml',
+    'word/numbering.xml',
+    'word/settings.xml',
+    'word/fontTable.xml',
+    'word/footnotes.xml',
+    'word/header1.xml',
+    'word/footer1.xml',
+    'docProps/core.xml',
+    'docProps/app.xml',
+  ];
+
+  for (const name of required) {
+    assert.ok(byName.has(name), `Missing required OOXML part: ${name}`);
+  }
+
+  const xmlText = new Map();
+  for (const entry of entries) {
+    if (entry.entryName.endsWith('.xml') || entry.entryName.endsWith('.rels')) {
+      const text = entry.getData().toString('utf8');
+      const valid = XMLValidator.validate(text);
+      assert.equal(valid, true, `Invalid XML in ${entry.entryName}: ${JSON.stringify(valid)}`);
+      xmlText.set(entry.entryName, text);
+    }
+  }
+
+  const parser = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@_' });
+
+  // Verify every non-external relationship target in _rels/.rels and word/_rels/document.xml.rels exists.
+  const verifyRels = (relsPath, baseDir) => {
+    const parsed = parser.parse(xmlText.get(relsPath));
+    const list = parsed?.Relationships?.Relationship;
+    const rels = Array.isArray(list) ? list : list ? [list] : [];
+    const ids = new Set();
+    for (const rel of rels) {
+      const id = rel['@_Id'];
+      assert.ok(id && !ids.has(id), `Duplicate or missing relationship id ${id} in ${relsPath}`);
+      ids.add(id);
+      if (rel['@_TargetMode'] !== 'External') {
+        const target = path.posix.normalize(path.posix.join(baseDir, rel['@_Target']));
+        assert.ok(byName.has(target), `Missing relationship target ${target} referenced by ${relsPath}`);
+      }
+    }
+    return ids;
+  };
+
+  verifyRels('_rels/.rels', '');
+  const docRelIds = verifyRels('word/_rels/document.xml.rels', 'word');
+  const fnRelIds = byName.has('word/_rels/footnotes.xml.rels')
+    ? verifyRels('word/_rels/footnotes.xml.rels', 'word')
+    : new Set();
+
+  // Verify every hyperlink r:id in document.xml exists in document.xml.rels.
+  const docXml = xmlText.get('word/document.xml');
+  for (const m of docXml.matchAll(/<w:hyperlink[^>]+r:id="([^"]+)"/g)) {
+    assert.ok(docRelIds.has(m[1]), `document.xml references missing hyperlink rel ${m[1]}`);
+  }
+
+  // Verify every hyperlink r:id in footnotes.xml exists in footnotes.xml.rels.
+  const fnXml = xmlText.get('word/footnotes.xml');
+  for (const m of fnXml.matchAll(/<w:hyperlink[^>]+r:id="([^"]+)"/g)) {
+    assert.ok(fnRelIds.has(m[1]), `footnotes.xml references missing hyperlink rel ${m[1]}`);
+  }
+
+  // Verify every footnoteReference id in document.xml exists in footnotes.xml, and separators -1 & 0 exist.
+  assert.ok(fnXml.includes('w:type="separator" w:id="-1"'), 'Missing footnote separator id="-1"');
+  assert.ok(fnXml.includes('w:type="continuationSeparator" w:id="0"'), 'Missing footnote continuationSeparator id="0"');
+  const fnIds = new Set([...fnXml.matchAll(/<w:footnote\b[^>]*w:id="([^"]+)"/g)].map((m) => m[1]));
+  const docFnRefs = [...docXml.matchAll(/<w:footnoteReference\b[^>]*w:id="([^"]+)"/g)].map((m) => m[1]);
+  for (const id of docFnRefs) {
+    assert.ok(fnIds.has(id), `document.xml references missing footnote id="${id}"`);
+  }
+
+  return { zip, xmlText, docFnRefs, fnIds };
+}
+
+const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-export-docx-'));
+
+try {
+  await ensureArchiveLayout(tmpDir);
+
+  // Seed a book and a CSL source so citation resolution & passage citation can be tested end-to-end.
+  const bookDir = safeResolve(tmpDir, 'books', 'w-moby-dick');
+  await atomicWriteJson(safeResolve(bookDir, 'meta.json'), {
+    id: 'w-moby-dick',
+    title: 'Moby-Dick',
+    author: 'Herman Melville',
+    year: 1851,
+    language: 'English',
+  });
+  await atomicWriteJson(safeResolve(bookDir, 'text', '042.json'), {
+    id: 't-moby-dick-42',
+    n: 42,
+    title: 'The Whiteness of the Whale',
+    blocks: [
+      {
+        id: 't-moby-dick-42:1',
+        n: 1,
+        kind: 'p',
+        text: 'What the white whale was to Ahab, has been hinted; what, at times, he was to me, as yet remains unsaid.',
+      },
+    ],
+  });
+
+  await atomicWriteJson(safeResolve(tmpDir, 'scholar', 'sources', 'plato.json'), {
+    id: 'plato-phaedrus',
+    type: 'book',
+    title: 'Phaedrus',
+    author: [{ literal: 'Plato' }],
+    translator: [{ given: 'Robin', family: 'Waterfield' }],
+    publisher: 'Oxford University Press',
+    issued: { 'date-parts': [[2002]] },
+  });
+
+  // 1. Novel manuscript
+  const { manuscript: novel } = await createManuscript(tmpDir, { title: 'The Salt Bench', kind: 'novel' });
+  const ch1Text = [
+    '"The brass benchmark sat four feet above the high-water line," she said -- and checked her watch...',
+    '',
+    'Nobody in the harbour remembered when it was cut, though *everyone* knew the salt would reach it before **winter**.',
+    '',
+    '***',
+    '',
+    'By noon the mist lifted across the firth. A single gull rested on the granite coping & watched the surveyor pack his rod.',
+  ].join('\n');
+  const ch2Text = [
+    'In the second chapter, the tide chart showed a blank bay.',
+    '',
+    '#',
+    '',
+    'Later that evening she wrote down the height: 4.18 m < 5.00 m.',
+  ].join('\n');
+
+  await saveManuscriptChapter(tmpDir, novel.id, 1, { title: 'Benchmarks', text: ch1Text });
+  await saveManuscriptChapter(tmpDir, novel.id, 2, { title: 'White Paper', text: ch2Text });
+
+  // 2. Essay manuscript with headings, blockquotes, lists, verse, real footnotes, citations, hyperlinks, and ax-quote comment
+  const { manuscript: essay } = await createManuscript(tmpDir, { title: 'Notes on Doubtful Reefs', kind: 'essay' });
+  const essayText = [
+    '## I. The Blank on the Chart',
+    '',
+    'Hydrographers once wrote *ED* beside an unconfirmed shoal.[^1] As Plato argued about writing and memory, the mark can stand in for recollection [@plato-phaedrus, 274b].',
+    '',
+    '<!-- ax-quote id="q-001" work="w-moby-dick" text="t-moby-dick-42" block="t-moby-dick-42:1" -->',
+    '> What the white whale was to Ahab, has been hinted; what, at times, he was to me, as yet remains unsaid.',
+    '',
+    '### Three Habits of Survey',
+    '',
+    '- Sound twice in slack water.',
+    '- Date every pencil erasure.',
+    '- Keep the [Admiralty catalogue](https://example.org/charts?a=1&b=2) beside the log.',
+    '',
+    '| Salt on the brass,',
+    '| Fog on the sound.',
+    '',
+    '[^1]: Existence Doubtful — see [Hydrographic notes](https://example.org/notes?x=1&y=2) and Melville [@w-moby-dick, ch. 42].',
+  ].join('\n');
+  await saveManuscriptChapter(tmpDir, essay.id, 1, { title: 'Doubtful Reefs', text: essayText });
+
+  // 3. Empty manuscript
+  const { manuscript: emptyMs } = await createManuscript(tmpDir, { title: 'Empty Draft', kind: 'novel' });
+
+  await check('export options catalog lists all formats and choices', async () => {
+    const opts = getExportOptions();
+    const ids = opts.formats.map((f) => f.id);
+    assert.deepEqual(ids, ['docx', 'epub', 'pdf', 'markdown']);
+    assert.ok(opts.citationStyles.length >= 4);
+    assert.ok(opts.draftImportFormats.length >= 4);
+  });
+
+  await check('smartenText and inline smart typography handle quotes spanning emphasis boundaries', async () => {
+    const res = smartenText(`"Don't stop -- wait..." he said, 'tis '90s weather --- truly.`);
+    assert.ok(res.includes('\u201CDon\u2019t stop \u2013 wait\u2026\u201D'), `Got: ${res}`);
+    assert.ok(res.includes('\u2019tis \u201990s'), `Got: ${res}`);
+    assert.ok(res.includes('\u2014'), `Missing em-dash in: ${res}`);
+
+    const parsed = parseMarkdown('"*Wait*," she whispered, and `"not code"`.', { smartTypography: true });
+    const inlines = parsed.blocks[0].inlines;
+    assert.equal(inlines[0].text, '\u201C');
+    assert.equal(inlines[1].type, 'em');
+    assert.equal(inlines[1].children[0].text, 'Wait');
+    assert.ok(inlines[2].text.startsWith(',\u201D'));
+    const codeNode = inlines.find((n) => n.type === 'code');
+    assert.equal(codeNode.text, '"not code"');
+  });
+
+  await check('parseMarkdown handles footnotes, citations, blockquotes, lists, verse, and strips ax-quote comments', async () => {
+    const parsed = parseMarkdown(essayText, { smartTypography: true });
+    assert.equal(parsed.footnotes.size, 1);
+    assert.ok(parsed.footnotes.has('1'));
+    const types = parsed.blocks.map((b) => b.type);
+    assert.ok(types.includes('heading'));
+    assert.ok(types.includes('blockquote'));
+    assert.ok(types.includes('list'));
+    assert.ok(types.includes('verse'));
+    const serialized = JSON.stringify(parsed.blocks);
+    assert.ok(!serialized.includes('ax-quote'), 'ax-quote HTML comment leaked into AST');
+  });
+
+  await check('Word (.docx) standard manuscript format has valid OOXML, title page, running head, scene breaks, and THE END', async () => {
+    const result = await exportManuscriptDocx(tmpDir, novel.id, {
+      preset: 'manuscript',
+      author: 'Clara Fenwick',
+      authorAddress: '14 Shore Street\nLeith, Edinburgh',
+      font: 'Courier Prime',
+    });
+
+    assert.equal(result.preset, 'manuscript');
+    assert.equal(result.filename, 'the-salt-bench.docx');
+    assert.equal(result.chapterCount, 2);
+    assert.ok(result.buffer.length > 1000);
+
+    const { xmlText } = validateDocxPackage(result.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const hdrXml = xmlText.get('word/header1.xml');
+    const stylesXml = xmlText.get('word/styles.xml');
+
+    assert.ok(docXml.includes('THE SALT BENCH'), 'Missing title on title page');
+    assert.ok(docXml.includes('Clara Fenwick'), 'Missing author on title page');
+    assert.ok(docXml.includes('14 Shore Street'), 'Missing address on title page');
+    assert.ok(docXml.includes('words'), 'Missing word count on title page');
+    assert.ok(docXml.includes('<w:pStyle w:val="SceneBreak"/>'), 'Missing SceneBreak style');
+    assert.ok(docXml.includes('<w:t xml:space="preserve">#</w:t>'), 'Missing # scene break');
+    assert.ok(docXml.includes('THE END'), 'Missing THE END mark');
+    assert.ok(docXml.includes('<w:titlePg/>'), 'Missing titlePg to suppress header on page 1');
+    assert.ok(docXml.includes('&amp;') && docXml.includes('&lt;'), 'XML special chars must be escaped');
+    assert.ok(hdrXml.includes('FENWICK / THE SALT BENCH / '), `Unexpected running head: ${hdrXml}`);
+    assert.ok(hdrXml.includes(' PAGE '), 'Missing PAGE field in running head');
+    assert.ok(stylesXml.includes('w:line="480"'), 'Standard manuscript must be double spaced');
+    assert.ok(stylesXml.includes('Courier Prime'), 'Selected font missing from styles.xml');
+  });
+
+  await check('Word (.docx) essay format has Heading styles, Quote style, real footnotes, footnote hyperlinks, and Bibliography', async () => {
+    const result = await exportManuscriptDocx(tmpDir, essay.id, {
+      preset: 'essay',
+      author: 'Clara Fenwick',
+      citationStyle: 'chicago-note-bibliography',
+    });
+
+    assert.equal(result.preset, 'essay');
+    assert.ok(result.footnoteCount >= 2, `Expected >=2 footnotes (user note + Chicago citation), got ${result.footnoteCount}`);
+
+    const { xmlText, docFnRefs } = validateDocxPackage(result.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const fnXml = xmlText.get('word/footnotes.xml');
+    const fnRelsXml = xmlText.get('word/_rels/footnotes.xml.rels');
+
+    assert.equal(docFnRefs.length, result.footnoteCount);
+    assert.ok(docXml.includes('<w:pStyle w:val="Heading2"/>'), 'Missing Heading2 style');
+    assert.ok(docXml.includes('<w:pStyle w:val="Heading3"/>'), 'Missing Heading3 style');
+    assert.ok(docXml.includes('<w:pStyle w:val="Quote"/>'), 'Missing Quote style for blockquote');
+    assert.ok(docXml.includes('<w:pStyle w:val="Verse"/>'), 'Missing Verse style');
+    assert.ok(docXml.includes('<w:pStyle w:val="Bibliography"/>'), 'Missing Bibliography section');
+    assert.ok(docXml.includes('Phaedrus'), 'Missing cited work in Bibliography');
+    assert.ok(!docXml.includes('ax-quote'), 'HTML quote anchor comment leaked into Word document');
+    assert.ok(fnXml.includes('Existence Doubtful'), 'Missing footnote body in word/footnotes.xml');
+    assert.ok(fnXml.includes('Plato'), 'Missing Chicago citation footnote in word/footnotes.xml');
+    assert.ok(fnRelsXml && fnRelsXml.includes('https://example.org/notes?x=1&amp;y=2'), 'Footnote hyperlink must live in word/_rels/footnotes.xml.rels');
+  });
+
+  await check('Word (.docx) handles empty manuscript without error and produces valid OOXML', async () => {
+    const result = await exportManuscriptDocx(tmpDir, emptyMs.id);
+    assert.equal(result.chapterCount, 0);
+    validateDocxPackage(result.buffer);
+  });
+
+  await check('Word (.docx) rejects path traversal manuscript id', async () => {
+    await assert.rejects(
+      () => exportManuscriptDocx(tmpDir, '../books/w-moby-dick'),
+      (err) => err && err.statusCode === 400
+    );
+  });
+
+  await check('Markdown export preserves prose verbatim in single and chapters-zip layouts', async () => {
+    const single = await exportManuscriptMarkdown(tmpDir, novel.id, { author: 'Clara Fenwick' });
+    assert.equal(single.filename, 'the-salt-bench.md');
+    assert.ok(single.content.includes('title: The Salt Bench'));
+    assert.ok(single.content.includes('author: Clara Fenwick'));
+    // Verbatim check: straight quotes & double hyphens in source prose must NOT be altered in Markdown export.
+    assert.ok(single.content.includes('"The brass benchmark sat four feet above the high-water line," she said -- and checked her watch...'));
+    assert.ok(single.content.includes('4.18 m < 5.00 m.'));
+
+    const bundled = await exportManuscriptMarkdown(tmpDir, novel.id, { layout: 'chapters' });
+    assert.equal(bundled.filename, 'the-salt-bench-markdown.zip');
+    const zip = new AdmZip(bundled.buffer);
+    const names = zip.getEntries().map((e) => e.entryName);
+    assert.ok(names.includes('the-salt-bench/README.md'));
+    assert.ok(names.some((n) => n.endsWith('01-benchmarks.md')));
+    assert.ok(names.some((n) => n.endsWith('02-white-paper.md')));
+
+    // Confirm source file on disk was never modified.
+    const onDisk = await fs.readFile(safeResolve(tmpDir, 'manuscripts', novel.id, '01-benchmarks.md'), 'utf8');
+    assert.equal(onDisk, ch1Text);
+  });
+
+  await check('Passage citation resolves book/chapter/block from archive in Chicago, MLA, APA, and Plain styles', async () => {
+    const chi = await formatPassageCitation(tmpDir, {
+      workId: 'w-moby-dick',
+      textId: 't-moby-dick-42',
+      blockId: 't-moby-dick-42:1',
+      style: 'chicago',
+    });
+    assert.ok(chi.quote.startsWith('What the white whale was to Ahab'));
+    assert.ok(chi.citation.includes('Herman Melville'));
+    assert.ok(chi.citation.includes('Moby-Dick (1851)'));
+    assert.ok(chi.citation.includes('The Whiteness of the Whale'));
+    assert.ok(chi.citation.includes('\u00B61'));
+    assert.ok(chi.markdown.startsWith('> What the white whale'));
+    assert.ok(chi.markdown.includes('*Moby-Dick*'));
+    assert.ok(chi.html.includes('data-work="w-moby-dick"') && chi.html.includes('<em>Moby-Dick</em>'));
+    assert.equal(chi.citeTag, '[@moby-dick, \u00B61]');
+
+    const mla = await formatPassageCitation(tmpDir, {
+      workId: 'w-moby-dick',
+      textId: 't-moby-dick-42',
+      blockId: 't-moby-dick-42:1',
+      style: 'mla',
+    });
+    assert.equal(mla.citation, '(Melville \u00B61)');
+
+    const apa = await formatPassageCitation(tmpDir, {
+      workId: 'w-moby-dick',
+      textId: 't-moby-dick-42',
+      blockId: 't-moby-dick-42:1',
+      style: 'apa',
+    });
+    assert.equal(apa.citation, '(Melville, 1851, \u00B61)');
+  });
+} finally {
+  await fs.rm(tmpDir, { recursive: true, force: true });
+}
+
+console.log(`failed: ${failed}`);
+process.exit(failed ? 1 : 0);
