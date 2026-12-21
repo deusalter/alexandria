@@ -3,7 +3,6 @@ import { buildWorld, makeLeadClass, routeFrom, pickSite, KIND, KIND_NAMES, TYPE_
 import { createRenderer } from './render.js';
 
 const A = window.ALEXANDRIA;
-const isLive = !!(A && A.meta && A.meta.live);
 const Q = new URLSearchParams(location.search);
 const MAXN = 20000;
 const askedN = parseInt(Q.get('n') || '5000', 10) || 5000;
@@ -22,9 +21,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const fmt = (n) => n.toLocaleString('en-GB');
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const AGENT = ['', '', 'Claude', 'Codex', 'Antigravity'];
-const PROV_LONG = isLive ? ['a book', 'yours', 'Claude', 'Codex', 'Antigravity'] : ['a book', 'Ines', 'Claude', 'Codex', 'Antigravity'];
+const PROV_LONG = ['a book', 'yours', 'Claude', 'Codex', 'Antigravity'];
 const GLASS_NAME = ['clear antique glass', 'rippled glass, blown by hand', 'seeded glass', 'reeded glass', 'fractured glass'];
-let YEAR_END = 2026.999;
+let YEAR_END = new Date().getFullYear() + 0.999;
 // the stone the window is set in (CSS px): the words live on it, not on the glass (zero in embed/hosted mode)
 const FRAME = (PARAM.embed || PARAM.hosted) ? { top: 0, bottom: 0, side: 0 } : { top: 44, bottom: 46, side: 14 };
 
@@ -79,18 +78,17 @@ function boot() {
   };
   worker.onerror = (e) => { e.preventDefault(); if (ready) { console.warn('[cloisonne] glazier failed', e.message); return; } worker.terminate(); fallback(e.message || 'worker failed'); };
   const corpusScript = document.querySelector('script[src*="corpus"]');
-  const corpusUrl = corpusScript ? corpusScript.src : new URL(isLive ? '/api/corpus.js' : '/api/corpus.js', location.href).href;
+  const corpusUrl = corpusScript ? corpusScript.src : new URL('/api/corpus.js', location.href).href;
   worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, corpusUrl });
 }
 function finish(world, tb) {
   W = world;
   W.yearF = W.yearF || new Float32Array(W.N);
-  if (isLive) {
-    let maxY = 2026;
-    for (let i = 0; i < W.N; i++) if (W.year[i] > maxY) maxY = W.year[i];
-    YEAR_END = Math.max(2026.999, maxY + 0.999);
-    if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
-  }
+  let maxY = new Date().getFullYear();
+  for (let i = 0; i < W.N; i++) if (W.year[i] > maxY) maxY = W.year[i];
+  YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
+  if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
+  $('#scrub .from').textContent = '2011'; $('#scrub .to').textContent = String(Math.floor(YEAR_END));
   R = createRenderer(canvas);
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
@@ -132,7 +130,7 @@ function finish(world, tb) {
   if (PARAM.zoom === 'far') setView(...farView());
   if (PARAM.focus && !PARAM.zoom) enterFrom(PARAM.focus);
   if (PARAM.ambient) startAmbient();
-  cartoon.handOver(glaze ? (isLive ? 'glazing the archive' : 'glazing 2011–2026') : '');
+  cartoon.handOver(glaze ? 'glazing the archive' : '');
   ready = true;
   if (readyResolve) readyResolve();
   requestAnimationFrame(frame);
@@ -481,14 +479,11 @@ function buildMeta() {
   W.motifOf = W.g.clusters.map((c) => A.get(c.motif));
   W.realText = new Array(W.N);
   W.bloomSince = W.g.clusters.map((c, ci) => {
-    if (isLive) {
-      const hub = W.motifNode && W.motifNode[ci] >= 0 ? W.g.nodes[W.motifNode[ci]] : null;
-      const it = (hub && hub.ref ? A.get(hub.ref) : null) || A.get(c.motif) || {};
-      if (it.yearLabel) return it.yearLabel;
-      const yr = typeof it.year === 'number' && it.year !== 0 ? it.year : (hub && typeof hub.year === 'number' && hub.year !== 0 ? hub.year : null);
-      return yr !== null ? formatSignedYear(yr) : null;
-    }
-    return (A.get(c.motif) || {}).since || null;
+    const hub = W.motifNode && W.motifNode[ci] >= 0 ? W.g.nodes[W.motifNode[ci]] : null;
+    const it = (hub && hub.ref ? A.get(hub.ref) : null) || A.get(c.motif) || {};
+    if (it.yearLabel) return it.yearLabel;
+    const yr = typeof it.year === 'number' && it.year !== 0 ? it.year : (hub && typeof hub.year === 'number' && hub.year !== 0 ? hub.year : null);
+    return yr !== null ? formatSignedYear(yr) : null;
   });
   W.byYear = new Map();
   for (let i = 0; i < W.N; i++) { const y = W.year[i]; W.byYear.set(y, (W.byYear.get(y) || 0) + 1); }
@@ -500,7 +495,6 @@ const LIVE_TYPE_LABELS = {
   interpretation: 'interpretation', understanding: 'agent note', research: 'research', summons: 'summons',
 };
 function realTypeName(i) {
-  if (!isLive) return TYPE_NAMES[W.type[i]];
   const ref = W.g.nodes[i] && W.g.nodes[i].ref;
   if (ref) {
     const ty = A.typeOf(ref);
@@ -513,7 +507,6 @@ function formatSignedYear(y) {
   return y < 0 ? `${Math.abs(Math.round(y))} BC` : String(Math.round(y));
 }
 function realYearLabel(i) {
-  if (!isLive) return String(W.year[i]);
   const nd = W.g.nodes[i];
   const ref = nd && nd.ref;
   if (ref) {
@@ -745,7 +738,7 @@ function buildBloomSeams() {
     for (const [a, rs] of bySrc) {
       const from = W.motifNode[a];
       if (from < 0) continue;
-      const routes = routeFrom(W, from, rs.map((r) => W.motifNode[r.b]).filter((x) => x >= 0), { penalty: (e) => { const p = W.LE_c0[e], q = W.LE_c1[e]; if (isLive && q < 0) return 6.0; if (p >= W.N || q < 0 || q >= W.N) return 0.75; return (W.cl[p] === a && W.cl[q] === a) ? 1 : 2.6; } });
+      const routes = routeFrom(W, from, rs.map((r) => W.motifNode[r.b]).filter((x) => x >= 0), { penalty: (e) => { const p = W.LE_c0[e], q = W.LE_c1[e]; if (q < 0) return 6.0; if (p >= W.N || q < 0 || q >= W.N) return 0.75; return (W.cl[p] === a && W.cl[q] === a) ? 1 : 2.6; } });
       for (const r of rs) {
         const p = routes.get(W.motifNode[r.b]); if (!p) continue;
         const hum = r.n - r.agent;
@@ -769,7 +762,7 @@ function updateLotSeams(now) {
   const [x0, y1] = toWorld(-state.W * 0.15, -state.H * 0.15), [x1, y0] = toWorld(state.W * 1.15, state.H * 1.15);
   const inView = (i) => W.incX[i] > x0 && W.incX[i] < x1 && W.incY[i] > y0 && W.incY[i] < y1;
   const cand = [];
-  for (const r of W.lotAgg) { if (r.n < (isLive ? 1 : 3)) break; const ha = W.lotHead[r.a], hb = W.lotHead[r.b]; const va = inView(ha), vb = inView(hb); if (va && vb) cand.push(r); if (cand.length >= 36) break; }
+  for (const r of W.lotAgg) { if (r.n < 1) break; const ha = W.lotHead[r.a], hb = W.lotHead[r.b]; const va = inView(ha), vb = inView(hb); if (va && vb) cand.push(r); if (cand.length >= 36) break; }
   const key = cand.map((r) => r.a + ':' + r.b).join(',');
   if (key === lotKey) return; lotKey = key;
   const need = new Map();
@@ -924,7 +917,7 @@ function placeNames(occupied, alpha, panels = []) {
     const [bx, by] = toScreen(W.cx[c], W.cy[c]);
     const [hx, hy] = hub >= 0 ? toScreen(W.incX[hub], W.incY[hub]) : [bx, by];
     const Rpx = W.clR[c] * state.zoom;
-    if (isLive && (bx < boundL - Rpx * 0.2 || bx > boundR + Rpx * 0.2 || by < boundT - Rpx * 0.2 || by > boundB + Rpx * 0.2)) {
+    if (bx < boundL - Rpx * 0.2 || bx > boundR + Rpx * 0.2 || by < boundT - Rpx * 0.2 || by > boundB + Rpx * 0.2) {
       nameGoal[c] = 0;
       continue;
     }
@@ -1063,7 +1056,7 @@ function placeInscriptions(nameAlpha, panels = []) {
       if (!el) { el = insPool.pop() || host.appendChild(document.createElement('div')); insShown.set(i, el); }
       el._mode = mode;
       const pv = W.prov[i];
-      el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' hers' : ' book') + (q ? ' has-q' : '');
+      el.className = 'ins' + (real ? ' real' : ' gen') + (pv >= 2 ? ' agent a' + pv : pv === 1 ? ' yours' : ' book') + (q ? ' has-q' : '');
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
       el._q = !!q;
       requestAnimationFrame(() => { if (insShown.get(i) === el) el.classList.add('on'); });
@@ -1117,11 +1110,10 @@ function updateTip() {
   if (i < 0 || state.ambient || insShown.has(i)) { el.classList.remove('on'); return; }
   const nd = W.g.nodes[i]; const pv = W.prov[i];
   const yr = realYearLabel(i);
-  const recTag = isLive ? '' : (W.real[i] ? ' · <span class="pearl"></span> a real record' : ' · generated, no text behind it');
   const clName = W.g.clusters[W.cl[i]].name;
   const lotHeadNm = cellLabel(W.lotHead[W.lot[i]]);
   const crumb = lotHeadNm.toLowerCase() !== clName.toLowerCase() ? `${esc(clName)} › ${esc(lotHeadNm)}` : esc(clName);
-  el.innerHTML = `<div class="tt ${pv >= 2 ? 'agent a' + pv : ''}">${esc(nd.label)}</div><div class="mm">${realTypeName(i)} · ${PROV_LONG[pv]}${yr ? ' · ' + esc(yr) : ''}${recTag}</div><div class="mm">${crumb} · ${W.deg[i]} relation${W.deg[i] === 1 ? '' : 's'}</div>`;
+  el.innerHTML = `<div class="tt ${pv >= 2 ? 'agent a' + pv : ''}">${esc(nd.label)}</div><div class="mm">${realTypeName(i)} · ${PROV_LONG[pv]}${yr ? ' · ' + esc(yr) : ''}</div><div class="mm">${crumb} · ${W.deg[i]} relation${W.deg[i] === 1 ? '' : 's'}</div>`;
   el.classList.add('on');
 }
 function positionTip() {
@@ -1138,7 +1130,7 @@ function openDetail(i) {
   const share = W.cellArea[i] / W.windowArea * 100;
   let body;
   if (ref) body = realText(ref);
-  else body = `<p class="gen">A generated cell, grown around the real archive. Its label is plausible, not true, and there is no text behind it — the glass is cut, but nothing is painted on it.</p>`;
+  else body = `<p class="gen">This record has no text of its own.</p>`;
   const fs = focusSeams.cell === i ? focusSeams : null;
   const drawn = fs ? fs.list : [];
   const groups = new Map();
@@ -1151,8 +1143,8 @@ function openDetail(i) {
     rel += `<div class="kh">${seamSample(k, g.some((s) => s.metal === 2) && k !== KIND.inferred ? 2 : k === KIND.inferred ? 2 : g[0].metal, 0.8)} <span>${KIND_NAMES[k]}</span> <i>${g.length}</i></div><ul>`;
     for (const s of g) {
       const e = s.e, j = s.j; const out = W.src[e] === i;
-      const how = W.ep[e] >= 2 ? `${AGENT[W.ep[e]]}${k === KIND.inferred ? `, confidence ${W.econf[e].toFixed(2)}` : ''}` : W.ep[e] === 1 ? (isLive ? 'yours' : 'Ines') : 'the book';
-      const why = isLive && W.g.edges[e] && W.g.edges[e].why ? W.g.edges[e].why : '';
+      const how = W.ep[e] >= 2 ? `${AGENT[W.ep[e]]}${k === KIND.inferred ? `, confidence ${W.econf[e].toFixed(2)}` : ''}` : W.ep[e] === 1 ? 'yours' : 'the book';
+      const why = W.g.edges[e] && W.g.edges[e].why ? W.g.edges[e].why : '';
       rel += `<li data-j="${j}"><span class="dir">${out ? '→' : '←'}</span> <span class="nm ${W.real[j] ? 'real' : ''}">${esc(cellLabel(j))}</span> <span class="how">${W.cl[j] !== W.cl[i] ? esc(W.g.clusters[W.cl[j]].name) + ' · ' : ''}${how}</span>${why ? `<span class="why">${esc(why)}</span>` : ''}</li>`;
       letter++;
     }
@@ -1167,17 +1159,16 @@ function openDetail(i) {
   const lotHead = W.lotHead[W.lot[i]];
   const clName = W.g.clusters[W.cl[i]].name;
   const lotHeadNm = cellLabel(lotHead);
-  const showLot = lotHead !== i && (!isLive || lotHeadNm.toLowerCase() !== clName.toLowerCase());
-  const whatProv = pv === 0 ? 'from a book' : pv === 1 ? (isLive ? 'in your own hand' : 'in her own hand') : 'an agent’s — ' + AGENT[pv];
-  const whatWhen = isLive ? realYearLabel(i) : 'entered ' + W.year[i];
-  const whatReal = isLive ? '' : (ref ? ' · <span class="pearl"></span> real record' : ' · generated');
-  const footHtml = (PARAM.hosted && isLive)
+  const showLot = lotHead !== i && lotHeadNm.toLowerCase() !== clName.toLowerCase();
+  const whatProv = pv === 0 ? 'from a book' : pv === 1 ? 'in your own hand' : 'an agent’s — ' + AGENT[pv];
+  const whatWhen = realYearLabel(i);
+  const footHtml = PARAM.hosted
     ? `<div class="foot hosted-foot"><button type="button" class="openbtn">Open in archive →</button><span>Enter · Esc</span></div>`
     : `<div class="foot">Enter — open the page · Esc — let go</div>`;
   el.innerHTML = `<div class="plate">
     <div class="ref">${esc(clName)}${showLot ? ' › ' + esc(lotHeadNm) : ''}</div>
-    <h2 class="${pv >= 2 ? 'agent a' + pv : pv === 1 ? 'hers' : 'book'}">${esc(nd.label)}</h2>
-    <div class="what">${realTypeName(i)} · ${whatProv}${whatWhen ? ' · ' + esc(whatWhen) : ''}${whatReal}</div>
+    <h2 class="${pv >= 2 ? 'agent a' + pv : pv === 1 ? 'yours' : 'book'}">${esc(nd.label)}</h2>
+    <div class="what">${realTypeName(i)} · ${whatProv}${whatWhen ? ' · ' + esc(whatWhen) : ''}</div>
     <div class="body">${body}</div>
     <div class="glass">The cell: ${GLASS_NAME[pv]} for ${PROV_LONG[pv]}; ${share < 0.01 ? share.toFixed(3) : share.toFixed(2)}% of the window, for ${W.deg[i]} relation${W.deg[i] === 1 ? '' : 's'}.</div>
     <div class="rel"><div class="rh">Seams — ${W.deg[i]} relation${W.deg[i] === 1 ? '' : 's'}${fs && fs.rest.length ? `, ${drawn.length} laid in gold` : ''}</div>${rel}${restHtml}</div>
@@ -1206,14 +1197,14 @@ function realText(ref) {
   try {
     if (type === 'work') {
       const byline = [it.author, it.yearLabel || formatSignedYear(it.year)].filter(Boolean).join(', ');
-      const extra = isLive ? (() => {
+      const extra = (() => {
         const chs = (A.texts || []).filter((tx) => tx.workId === it.id);
         const bits = [];
         if (chs.length) bits.push(`${fmt(chs.length)} chapter${chs.length === 1 ? '' : 's'}`);
         const wds = chs.reduce((s, tx) => s + (tx.words || 0), 0);
         if (wds) bits.push(`${fmt(wds)} words`);
         return bits.length ? `<p class="src">${bits.join(' · ')}</p>` : '';
-      })() : '';
+      })();
       h = (byline ? `<p class="src">${esc(byline)}${it.translator ? ', tr. ' + esc(it.translator) : ''}</p>` : '') + extra + (it.note ? `<p class="hand">${esc(it.note)}</p>` : '');
     }
     else if (type === 'text') {
@@ -1222,9 +1213,9 @@ function realText(ref) {
       const meta = [w ? w.short : null, it.short || it.title, it.words ? `${fmt(it.words)} words` : null].filter(Boolean).join(' · ');
       h = (exc ? `<blockquote>${esc(exc)}</blockquote>` : '') + (meta ? `<p class="src">${esc(meta)}</p>` : '');
     }
-    else if (type === 'motif') h = `<p class="hand">${esc(it.gloss)}</p><p class="src">${isLive ? 'in your notes' : 'in her notes'} since ${it.since}</p>`;
+    else if (type === 'motif') h = `<p class="hand">${esc(it.gloss)}</p><p class="src">in your notes since ${it.since}</p>`;
     else if (type === 'annotation') h = `<blockquote>${esc(it.quote)}</blockquote>` + (it.note ? `<p class="hand">${esc(it.note)}</p>` : '') + `<p class="src">${esc(A.label(it.target) || '')}, ${A.formatDate(it.date)}</p>`;
-    else if (type === 'hypothesis') { const c = it.history && it.history.length ? it.history[it.history.length - 1].confidence : it.confidence; h = P(it.claim) + `<p class="src">${esc(it.status)}, confidence ${(+c).toFixed(2)}</p>` + (it.human ? `<p class="hand">${isLive ? 'Your reply' : 'Her reply'}: ${esc(it.human.text)}</p>` : ''); }
+    else if (type === 'hypothesis') { const c = it.history && it.history.length ? it.history[it.history.length - 1].confidence : it.confidence; h = P(it.claim) + `<p class="src">${esc(it.status)}, confidence ${(+c).toFixed(2)}</p>` + (it.human ? `<p class="hand">Your reply: ${esc(it.human.text)}</p>` : ''); }
     else if (type === 'discovery') h = `<p><em>${esc(it.thesis)}</em></p>` + P(trunc(it.explanation, 600)) + `<p class="src">${esc(it.status)}, strength ${(+it.strength).toFixed(2)}</p>`;
     else if (type === 'chapter') h = P(it.summary) + `<p class="src">${esc(it.status)}, ${fmt(it.words || 0)} words</p>`;
     else if (type === 'character') h = P(it.note || it.role || '');
@@ -1239,7 +1230,7 @@ function realText(ref) {
 function fallInto(i) {
   const nd = W.g.nodes[i];
   if (!nd) return;
-  if (PARAM.hosted && isLive) {
+  if (PARAM.hosted) {
     try { window.parent.postMessage({ type: 'graph.open', id: nd.ref || nd.id }, '*'); } catch (_) {}
     return;
   }
@@ -1247,7 +1238,7 @@ function fallInto(i) {
   flyTo(W.incX[i], W.incY[i], maxZoom, 0.7);
   let html;
   if (nd.ref) { const t = A.textOf(nd.ref) || quoteOf(i) || ''; html = `<div class="pref">${esc(A.label(nd.ref) || nd.label)}</div><h1>${esc(nd.label)}</h1>` + t.split(/\n\n+/).slice(0, 30).map((p) => `<p>${esc(p).replace(/\n/g, '<br>')}</p>`).join(''); }
-  else html = `<div class="pref">${esc(W.g.clusters[W.cl[i]].name)}</div><h1>${esc(nd.label)}</h1><p class="gen">There is no page behind this cell. It is one of the ${fmt(W.N - W.g.stats.real)} generated records grown around the real archive to give it its true scale; its title is plausible and its relations are real within the window, but nobody wrote it.</p>`;
+  else html = `<div class="pref">${esc(W.g.clusters[W.cl[i]].name)}</div><h1>${esc(nd.label)}</h1><p class="gen">This record has no text of its own.</p>`;
   el.innerHTML = `<div class="leaf">${html}<div class="foot">Esc — back to the window</div></div>`;
   setTimeout(() => { el.hidden = false; requestAnimationFrame(() => el.classList.add('on')); }, 650);
 }
@@ -1333,7 +1324,7 @@ function relight() {
   }
   state.yearPinnedByAgent = false;
   state.year = 2011.2; state.yearTarget = YEAR_END; state.yearRate = 2.2;
-  flash(isLive ? 'Relighting by year (T to finish).' : 'Relighting 2011–2026 (T to finish).', 2.4);
+  flash('Relighting by year (T to finish).', 2.4);
 }
 function buildLegend() {
   const a = W.adjacency;
@@ -1341,7 +1332,6 @@ function buildLegend() {
   const nearNote = notes.find((n) => n.enc === "nearness");
   const changed = notes.length ? `<div class="changed">${notes.map((n) => `<p style="border-color:${AGC[n.agent]}"><span class="foil f${n.agent}"></span><b class="a${n.agent}c">Changed by ${AGN[n.agent]}</b> — ${esc(n.text)}</p>`).join("")}</div>` : "";
   const pct = (x) => (Number.isFinite(x) ? (x * 100).toFixed(0) : '0') + '%';
-  const humanWho = isLive ? 'you' : 'Ines';
   const rows = [
     ['sec', 'Gold — relations, and nothing else'],
     [seamSample(KIND.contains, 0), '<i>contains, wrote</i> — heavy wire'],
@@ -1349,31 +1339,31 @@ function buildLegend() {
     [seamSample(KIND.echoes, 1), '<i>echoes, recalls, drafts</i> — beaded wire'],
     [seamSample(KIND.bridges, 1), '<i>bridges</i> — twisted cable: a discovery across blooms'],
     [seamSample(KIND.inferred, 2), '<i>inferred</i> by an agent — broken white gold; the gaps widen as its confidence falls'],
-    ['<span class="sw" style="background:#f2c25a"></span><span class="sw" style="background:#f0925c"></span><span class="sw" style="background:#d9dcd2"></span>', `who made the link: yellow gold a book, red gold ${humanWho}, white gold an agent (always broken, so it reads without colour)`],
+    ['<span class="sw" style="background:#f2c25a"></span><span class="sw" style="background:#f0925c"></span><span class="sw" style="background:#d9dcd2"></span>', 'who made the link: yellow gold a book, red gold you, white gold an agent (always broken, so it reads without colour)'],
     [seamSample('agg', 0), 'far and middle distance: one cable per pair of blooms or lots, as thick as the relations between them; an agent strand runs beside it, broken'],
     ['<span class="stud"></span>', 'a stud: the seam ends in that cell'],
     ['sec', 'Glass — what a thing is and who made it'],
-    ['<span class="chip" style="background:linear-gradient(90deg,#b01030,#e0a024,#2440b8,#00808a)"></span>', isLive ? 'a bloom is a work or collection: one colour family per bloom, with chapters and notes nested inside it' : 'a bloom is a motif: one colour family per motif, nested lots inside it (a work and what belongs to it)'],
+    ['<span class="chip" style="background:linear-gradient(90deg,#b01030,#e0a024,#2440b8,#00808a)"></span>', 'a bloom is a work or collection: one colour family per bloom, with chapters and notes nested inside it'],
     ['<span class="leads"><b></b><b></b><b></b></span>', 'lead: heavy between blooms, medium between lots, fine between cells'],
-    ['<span class="chip area"></span>', isLive ? 'a cell’s area grows with how many relations it has (relations<sup>0.72</sup>, a little more for works)' : 'a cell’s area grows with how many relations it has (relations<sup>0.86</sup>, a little more for motifs and works)'],
-    ['<span class="pearl big"></span>', 'a pearl: a real record, with text behind it. No pearl: generated to give the archive its true scale'],
-    ['<span class="glassk g0"></span><span class="glassk g1"></span><span class="glassk g2"></span><span class="glassk g3"></span><span class="glassk g4"></span>', `the glass is cut by who made the thing: clear (a book), rippled (${humanWho}), seeded (Claude), reeded (Codex), fractured (Antigravity)`],
+    ['<span class="chip area"></span>', 'a cell’s area grows with how many relations it has (relations<sup>0.72</sup>, a little more for works)'],
+    ['<span class="pearl big"></span>', 'a pearl: a record with text behind it'],
+    ['<span class="glassk g0"></span><span class="glassk g1"></span><span class="glassk g2"></span><span class="glassk g3"></span><span class="glassk g4"></span>', 'the glass is cut by who made the thing: clear (a book), rippled (you), seeded (Claude), reeded (Codex), fractured (Antigravity)'],
     ['<span class="chip dark"></span>', 'plain dark glass: no record — it fills the window between blooms'],
     ['<span class="chip unlit"></span>', 'unglazed: not yet in the archive at the year on the scale'],
     ['<span class="chip matt"></span>', 'pewter nameplates soldered into the leading carry each bloom’s name cleanly across every glass colour; inscriptions sit on compact smoked-glass grounds'],
     ['sec', 'The agents’ hand — restorations, always marked'],
     ['<span class="foil f1"></span><span class="foil f2"></span><span class="foil f3"></span>', 'panes an agent changed are set in foil instead of lead: copper for Claude, tin for Codex, verdigris for Antigravity. Whole-window refires or reorders use a lighter foil edge and are declared on the plaque. Foil stays when D puts decoration out'],
     ['<span class="lozenge a1c"></span><span class="lozenge a2c"></span><span class="lozenge a3c"></span>', 'the restorer’s lozenge, etched low in each pane an agent touched (seen close to)'],
-    ['<svg width="64" height="14"><rect x="2" y="2" width="60" height="10" fill="none" stroke="#060504" stroke-width="5"/><rect x="2" y="2" width="60" height="10" fill="none" stroke="#d07a48" stroke-width="1.3"/></svg>', 'an inlaid figure: a double rule in the agent’s foil with a cartouche naming it. Drawn over the glass, never along the lead, never gold'],
+    ['<svg width="64" height="14"><rect x="2" y="2" width="60" height="10" fill="none" stroke="#060504" stroke-width="5"/><rect x="2" y="2" width="60" height="10" fill="none" stroke="#d07a48" stroke-width="1.3"/></svg>', 'an inlaid figure: a double rule in the agent’s foil with a cartouche naming it and the agent (name); never gold, never on the lead'],
     ['<span class="chip" style="background:#141110"></span>', 'dark plating: glass an agent folded away. It is still there; <b>O</b> shows the window as it was'],
     ['sec', 'Nearness'],
     ...(nearNote ? [['<span class="foil f' + nearNote.agent + '"></span>', '<b>' + esc(nearNote.text) + '</b>']] : []),
-    ['', `${nearNote ? 'Before the re-leading, cells' : 'Cells'} touch because the layout put related things close where it could: lots gather around their work, blooms around their ${isLive ? 'work' : 'motif'}. A shared lead is not a relation. In this window ${a.neighbourPairs ? pct(a.relatedNeighbours / a.neighbourPairs) : '0%'} of touching cells are related, and ${a.relations ? pct(a.relationsAdjacent / a.relations) : '0%'} of relations join touching cells; the rest travel along the lead as gold.`],
+    ['', `${nearNote ? 'Before the re-leading, cells' : 'Cells'} touch because the layout put related things close where it could: lots gather around their work, blooms around their work. A shared lead is not a relation. In this window ${a.neighbourPairs ? pct(a.relatedNeighbours / a.neighbourPairs) : '0%'} of touching cells are related, and ${a.relations ? pct(a.relationsAdjacent / a.relations) : '0%'} of relations join touching cells; the rest travel along the lead as gold.`],
     ['sec', 'Decoration — not data, D removes it'],
     ['<span class="chip deco"></span>', 'the sun behind the window and its slow travel, light through the glass, bevels, glints, the jewel rims, opal fire, bloom, dust'],
   ];
   $('#legend').innerHTML = `<h3>The glazier’s key</h3>${changed}<div class="cnt">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} blooms · ${W.L} lots · ${fmt(W.V)} panes of plain glass</div>
-    <div class="rule">Colour is ${isLive ? 'work' : 'motif'}; area is relation count; only gold is a real relation — solid where a book or ${humanWho} made the link, beaded for an echo, twisted for a discovery, broken where an agent inferred it. The light, weather and lamp are the glazier’s, and <b>D</b> puts them out.</div>
+    <div class="rule">Colour is work; area is relation count; only gold is a real relation — solid where a book or you made the link, beaded for an echo, twisted for a discovery, broken where an agent inferred it. The light, weather and lamp are the glazier’s, and <b>D</b> puts them out.</div>
     <table>${rows.map((r) => r[0] === 'sec' ? `<tr><td colspan="2" class="sec">${r[1]}</td></tr>` : `<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table>
     <div class="keys"><b>drag</b> / <b>wheel</b> pan and zoom · <b>arrows</b> pan · <b>+ −</b> zoom · <b>0</b> whole window · <b>/</b> find · <b>click</b> hold a cell · <b>Enter</b> open its page · <b>Esc</b> back · <b>D</b> decoration · <b>T</b> relight by year · <b>H</b> hour of the light · <b>R</b> conservation record · <b>O</b> as it was · <b>A</b> ambient · <b>L</b> this key · <b>P</b> timing</div>`;
 }
@@ -1436,7 +1426,7 @@ function actBloom() {
   flyTo(v[0], v[1], v[2] * 0.85, 2.2);
   const m = W.motifOf[next];
   amb.act = { kind: 'bloom', t: 0, T: (state.fly ? state.fly.T : 4) + 7.5, captionAt: (state.fly ? state.fly.T : 1) + 0.3 };
-  amb.caption = `<div class="cap-name">${esc(W.g.clusters[next].name)}</div>` + (m ? `<div class="cap-gloss">${esc(m.gloss)}</div>` : '') + `<div class="cap-src">a bloom of ${fmt(W.g.clusters[next].size)} cells${m ? ` · ${isLive ? 'in your notes' : 'in her notes'} since ${m.since}` : ''}</div>`;
+  amb.caption = `<div class="cap-name">${esc(W.g.clusters[next].name)}</div>` + (m ? `<div class="cap-gloss">${esc(m.gloss)}</div>` : '') + `<div class="cap-src">a bloom of ${fmt(W.g.clusters[next].size)} cells${m ? ` · in your notes since ${m.since}` : ''}</div>`;
 }
 function realCellsIn(c, needText = true) { const out = []; for (let i = 0; i < W.N; i++) if (W.cl[i] === c && W.real[i] && (!needText || quoteOf(i))) out.push(i); return out; }
 function actRecord() {
@@ -1475,7 +1465,7 @@ function actSeam() {
   const z = Math.min(state.W / (x1 - x0), (state.H * 0.62) / (y1 - y0), cellZoom(i, 260));
   flyTo((x0 + x1) / 2, (y0 + y1) / 2 - state.H * 0.12 / z, z, 1.4);
   const ft = state.fly ? state.fly.T : 3;
-  const who = pv >= 2 ? `inferred by ${AGENT[pv]}${kind === KIND.inferred ? ', confidence ' + W.econf[e].toFixed(2) : ''}` : pv === 1 ? (isLive ? 'made by you' : 'made by Ines') : 'asserted by the book';
+  const who = pv >= 2 ? `inferred by ${AGENT[pv]}${kind === KIND.inferred ? ', confidence ' + W.econf[e].toFixed(2) : ''}` : pv === 1 ? 'made by you' : 'asserted by the book';
   const short = (s) => { s = s || ''; return s.length > 170 ? s.slice(0, 170).replace(/\s+\S*$/, '') + ' …' : s; };
   const a = W.src[e] === i ? i : j, b = a === i ? j : i;
   amb.pair = [i, j]; W.fT.fill(0.0); for (let k = W.N; k < W.S; k++) W.fT[k] = 0.2; W.fT[i] = 0.8; W.fT[j] = 0.8; focusDirty = true;
@@ -1802,7 +1792,7 @@ function onReleaded(m) {
 function onReleadFailed(m) { const p = rest.pending.get(m.id); if (!p) return; rest.pending.delete(m.id); p.reject(new Error(m.message.split('\n')[0])); }
 
 // ---- targets
-const PROV_ALIAS = { book: 0, books: 0, ines: 1, human: 1, her: 1, claude: 2, 'claude-code': 2, codex: 3, antigravity: 4 };
+const PROV_ALIAS = { book: 0, books: 0, human: 1, yours: 1, you: 1, claude: 2, 'claude-code': 2, codex: 3, antigravity: 4 };
 function bloomByName(s) {
   if (s === null || s === undefined) return -1;
   if (typeof s === 'number') return s >= 0 && s < W.C ? s : -1;
@@ -1840,7 +1830,7 @@ function resolveTarget(t) {
     addCell(i); for (const [j] of neighbours(i)) addCell(j); cell = i; names.push(`“${cellLabel(i)}” and what it is related to`);
   }
   if (t.provenance !== undefined) {
-    const p = PROV_ALIAS[String(t.provenance).toLowerCase()]; if (p === undefined) return { error: `Provenance is one of book, ${isLive ? 'yours' : 'Ines'}, Claude, Codex, Antigravity; not “${t.provenance}”.` };
+    const p = PROV_ALIAS[String(t.provenance).toLowerCase()]; if (p === undefined) return { error: `Provenance is one of book, yours, Claude, Codex, Antigravity; not “${t.provenance}”.` };
     for (let i = 0; i < W.N; i++) if (W.prov[i] === p) addCell(i); names.push(`everything ${PROV_LONG[p] === 'a book' ? 'from the books' : PROV_LONG[p] + ' made'}`);
   }
   if (t.year !== undefined) {
@@ -1876,8 +1866,8 @@ function rampAt(y) { let k = 0; while (k < YEAR_RAMP.length - 2 && YEAR_RAMP[k +
 const PALETTES = {
   quiet: { says: 'each bloom keeps its own colour family at about a third of its saturation; colour still means motif', fn: (i, c) => { const l = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2]; return [l + (c[0] - l) * 0.34, l + (c[1] - l) * 0.34, l + (c[2] - l) * 0.34].map((v) => v * 0.86); } },
   grisaille: { says: 'unrelated blooms are silvered into architectural grisaille (keeping subtle hue memory) so the subject reads in full glass', fn: (i, c) => { const l = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2]; const g = Math.min(0.46, l * 0.72 + 0.048); return [g * 0.94 + (c[0] - l) * 0.15, g * 0.98 + (c[1] - l) * 0.15, g * 1.07 + (c[2] - l) * 0.15].map((v) => Math.max(0.012, v)); } },
-  year: { says: isLive ? 'colour now means the year a thing entered the archive — cobalt earliest to ruby latest — not its motif' : 'colour now means the year a thing entered the archive — cobalt 2011, teal, sap green, amber, ruby 2026 — not its motif', fn: (i, c) => { const l = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2]; const r = rampAt(W.yearF[i] || W.year[i]); const k = 0.8 + 0.5 * Math.min(1, l / 0.4); return r.map((v) => v * k); } },
-  provenance: { says: `colour now means who made the thing — amber glass a book, ruby ${isLive ? 'yours' : 'Ines'}, copper Claude, steel blue Codex, verdigris Antigravity — not its motif`, fn: (i, c) => { const l = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2]; const k = 0.75 + 0.6 * Math.min(1, l / 0.4); return PROV_GLASS[W.prov[i]].map((v) => v * k); } },
+  year: { says: 'colour now means the year a thing entered the archive — cobalt earliest to ruby latest — not its motif', fn: (i, c) => { const l = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2]; const r = rampAt(W.yearF[i] || W.year[i]); const k = 0.8 + 0.5 * Math.min(1, l / 0.4); return r.map((v) => v * k); } },
+  provenance: { says: 'colour now means who made the thing — amber glass a book, ruby yours, copper Claude, steel blue Codex, verdigris Antigravity — not its motif', fn: (i, c) => { const l = 0.3 * c[0] + 0.55 * c[1] + 0.15 * c[2]; const k = 0.75 + 0.6 * Math.min(1, l / 0.4); return PROV_GLASS[W.prov[i]].map((v) => v * k); } },
 };
 
 // ---- the vocabulary
@@ -2358,14 +2348,14 @@ function requestsFor(R0) {
     } },
     { id: 'figure', label: `Draw the figure of ${R0.isBloom ? 'the motif ' + B : R0.name}`, plan: (a) => {
       const L = short(cellLabel(R0.cell), 40);
-      if (a === 1) return [D(a, 'inlay', R0.rel, { name: `${L} and what it touches` }, `Outlines ${L} and its ${deg} relation${deg === 1 ? '' : 's'}.`), ...(q ? [D(a, 'annotate', { record: W.g.nodes[R0.cell].id }, { text: `“${short(q, 120)}”` }, isLive ? 'Sets a note beside it.' : 'Sets her note beside it.')] : []), D(a, 'light', { all: true }, { hour: 17.4, weather: 'shafts' }, 'Afternoon shafts across the figure.'), D(a, 'frame', R0.rel, {}, '')];
+      if (a === 1) return [D(a, 'inlay', R0.rel, { name: `${L} and what it touches` }, `Outlines ${L} and its ${deg} relation${deg === 1 ? '' : 's'}.`), ...(q ? [D(a, 'annotate', { record: W.g.nodes[R0.cell].id }, { text: `“${short(q, 120)}”` }, 'Sets a note beside it.')] : []), D(a, 'light', { all: true }, { hour: 17.4, weather: 'shafts' }, 'Afternoon shafts across the figure.'), D(a, 'frame', R0.rel, {}, '')];
       if (a === 2) return [D(a, 'inlay', R0.rel, { name: `${L} across ${nbBlooms.size} bloom${nbBlooms.size === 1 ? '' : 's'}` }, `Marks ${L} and its ${deg} relation${deg === 1 ? '' : 's'} across ${nbBlooms.size} bloom${nbBlooms.size === 1 ? '' : 's'}.`), D(a, 'annotate', { record: W.g.nodes[R0.cell].id }, { text: [...kinds].sort((x, y) => y[1] - x[1]).map(([k, n]) => `${k} ${n}`).join(' · ') }, 'Counts relations by kind.'), D(a, 'light', { all: true }, { hour: 11.0, weather: 'overcast' }, 'Even north light.'), D(a, 'frame', R0.rel, {}, '')];
       return [D(a, 'inlay', R0.rel, { name: `The reach of ${L}` }, ''), D(a, 'fold', R0.rel, { rest: true }, 'Folds away everything outside the figure.'), D(a, 'light', R0.rel, { hour: 23.0, weather: 'nightlamp', dim: 0.65 }, ''), D(a, 'frame', R0.rel, {}, '')];
     } },
     { id: 'years', label: `Show me the years of ${B}`, plan: (a) => {
       if (a === 1) return [D(a, 'light', { all: true }, { hour: 17.4, weather: 'shafts' }, ''), D(a, 'tour', { motif: B }, { count: 4, over: 5 }, `Tours four records in ${B} from ${y0} to ${y1}.`)];
       if (a === 2) return [D(a, 'refire', { all: true }, { palette: 'year' }, 'Colours every pane by year of entry.'), D(a, 'light', { all: true }, { hour: 11.2, weather: 'overcast' }, 'Even north skylight for reading the year ramp.'), D(a, 'frame', { motif: B }, {}, '')];
-      return [D(a, 'light', { motif: B }, { hour: 23.0, weather: 'nightlamp', dim: 0.72 }, ''), D(a, 'frame', { motif: B }, {}, ''), D(a, 'time', null, { sweep: [2011, 2026], over: 9 }, `Sweeps ${B} from ${y0} to ${y1}.`)];
+      return [D(a, 'light', { motif: B }, { hour: 23.0, weather: 'nightlamp', dim: 0.72 }, ''), D(a, 'frame', { motif: B }, {}, ''), D(a, 'time', null, { sweep: [y0, y1], over: 9 }, `Sweeps ${B} from ${y0} to ${y1}.`)];
     } },
     { id: 'quiet', label: `Make the window quieter around ${B}`, plan: (a) => {
       if (a === 1) return [D(a, 'refire', { all: true }, { palette: 'quiet', except: { motif: B } }, `Mutes surrounding blooms in morning mist so ${B} rests clearly in view.`), D(a, 'light', { motif: B }, { hour: 7.4, weather: 'mist', dim: 0.35 }, 'Soft rose dawn mist behind the glass.')];
@@ -2465,12 +2455,12 @@ function inViewBlooms() { const [x0, y1] = toWorld(FRAME.side, FRAME.top), [x1, 
 function context() {
   const zf = state.zoom / fitZoom, L = [];
   L.push(`Cloisonné · Alexandria: ${fmt(W.N)} records (${fmt(W.g.stats.real)} real, with text) in ${W.C} blooms, ${fmt(W.E)} relations.`);
-  L.push('encodings: pane area = relations^0.86 · place = bloom and lot · colour family = motif · glass texture = maker · gold seam = a real relation · pearl = real text');
+  L.push('encodings: pane area = relations^0.72 · place = bloom and lot · colour family = work · glass texture = maker · gold seam = a real relation · pearl = real text');
   L.push(`light: ${fmtHour(state.hour)} (${hourName(state.hour)}) · year scale: ${state.year >= YEAR_END - 0.01 ? 'now' : Math.floor(state.year)} · decoration ${state.decorTarget ? 'on' : 'off'}${rest.untouched ? ' · showing the untouched window' : ''}`);
   L.push(`view: ×${zf.toFixed(2)} (${zf < 1.6 ? 'far' : zf < 9 ? 'middle' : 'near'})${W.C ? `, centred on ${bname(nearestBloom(state.cx, state.cy))}; in view: ${inViewBlooms().join(', ')}` : ' · empty archive'}`);
-  if (state.selected >= 0) { const i = state.selected; L.push(`held: “${cellLabel(i)}” · ${realTypeName(i)} · ${PROV_LONG[W.prov[i]]} · ${realYearLabel(i) || W.year[i]} · ${bname(W.cl[i])} · ${W.deg[i]} relations${W.real[i] ? ' · real' : ' · generated'} · id ${W.g.nodes[i].id}`); }
+  if (state.selected >= 0) { const i = state.selected; L.push(`held: “${cellLabel(i)}” · ${realTypeName(i)} · ${PROV_LONG[W.prov[i]]} · ${realYearLabel(i) || W.year[i]} · ${bname(W.cl[i])} · ${W.deg[i]} relations · id ${W.g.nodes[i].id}`); }
   else L.push('held: nothing');
-  L.push(isLive ? 'blooms (name · panes · real · year · most related blooms by relation count):' : 'blooms (name · panes · real · in her notes since · most related blooms by relation count):');
+  L.push('blooms (name · panes · real · year · most related blooms by relation count):');
   const order = Array.from({ length: W.C }, (_, c) => c).sort((x, y) => W.g.clusters[y].size - W.g.clusters[x].size);
   for (const c of order) {
     const sc = new Float64Array(W.C); for (const r of W.bloomAgg) { if (r.a === c) sc[r.b] += r.n; else if (r.b === c) sc[r.a] += r.n; }
