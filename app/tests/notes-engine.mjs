@@ -848,6 +848,84 @@ async function run() {
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
       }
     });
+
+    await check('regression r3 (1-6 + perf): list-marker fences, wrapped inline code in quotes, list indented code, single-quoted YAML apostrophe, BOM line 1, creating inside bracketed folder, linear unmatched brackets', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-r3-'));
+      try {
+        const notesDir = path.join(sub, 'memory', 'notes');
+        await fsp.mkdir(path.join(notesDir, 'Papers [2024]'), { recursive: true });
+        await createNote(sub, { path: 'Old.md', content: '# Old\n' });
+
+        // 1: Fence opening on a list marker line (`- ``` ` and `1. ```js`)
+        await createNote(sub, {
+          path: 'listfence.md',
+          content: '- ```\n  #codetag [[Old]]\n  ```\n\n[[Old]] #realtag\n\n## Later\n',
+        });
+
+        // 2: Inline code wrapping inside blockquote/callout
+        await createNote(sub, {
+          path: 'quotecode.md',
+          content: '> [!note]\n> run `x\n> [[Old]]` ok\n',
+        });
+
+        // 3: Indented code inside a list item (listContentCol + 4 = 6+ spaces; 10 spaces here)
+        await createNote(sub, {
+          path: 'listcode.md',
+          content: '- item\n\n          [[Old]] code\n',
+        });
+
+        // 4: Single-quoted YAML front matter apostrophe escaping
+        await createNote(sub, {
+          path: 'yamlap.md',
+          content: "---\nrelated: '[[Old]]'\n---\nBody\n",
+        });
+
+        // 5: BOM on line 1 (heading + reference link def)
+        await fsp.writeFile(path.join(notesDir, 'bomhead.md'), Buffer.from('\uFEFF# Head\nx\n', 'utf8'));
+        await fsp.writeFile(path.join(notesDir, 'bomref.md'), Buffer.from('\uFEFF[r]: Old.md\n', 'utf8'));
+
+        // 6: Creating notes & attachments inside an existing bracketed folder succeeds while new `#` filename still fails
+        const inExisting = await createNote(sub, { path: 'Papers [2024]/new.md', content: 'inside [[Old]]\n' });
+        assert.equal(inExisting.path, 'Papers [2024]/new.md');
+        await assert.rejects(
+          () => createNote(sub, { path: 'Papers [2024]/bad#name.md', content: 'no' }),
+          (err) => err.statusCode === 400
+        );
+
+        await moveNoteOrFolder(sub, 'Old.md', "Bob's.md");
+
+        const lf = await getNote(sub, 'listfence.md');
+        assert.ok(lf.content.includes('  #codetag [[Old]]'), 'Code inside list-marker fence stays untouched');
+        assert.ok(lf.content.includes("[[Bob's]] #realtag"), 'Real link after list-marker fence must update');
+        assert.ok(lf.tags.includes('realtag') && !lf.tags.includes('codetag'));
+        assert.equal(lf.headings.length, 1);
+
+        const qc = await getNote(sub, 'quotecode.md');
+        assert.ok(qc.content.includes('> [[Old]]` ok'), 'Inline code wrapping inside quote/callout must stay untouched');
+
+        const lc = await getNote(sub, 'listcode.md');
+        assert.ok(lc.content.includes('          [[Old]] code'), 'Indented code inside list item must stay untouched');
+
+        const ya = await getNote(sub, 'yamlap.md');
+        assert.ok(ya.content.includes("related: '[[Bob''s]]'"), `Expected valid YAML single-quote escape, got: ${ya.content}`);
+
+        const bh = await getNote(sub, 'bomhead.md');
+        assert.equal(bh.headings.length, 1);
+        assert.equal(bh.headings[0].text, 'Head');
+
+        const br = await getNote(sub, 'bomref.md');
+        assert.ok(br.content.includes("[r]: Bob's.md"), `Expected updated BOM line-1 refdef, got: ${br.content}`);
+
+        // Linear-time parse on 40,000 unmatched `[`
+        const t0 = Date.now();
+        parseMarkdown('[x '.repeat(40000));
+        const elapsed = Date.now() - t0;
+        assert.ok(elapsed < 500, `Expected linear parse <500ms, took ${elapsed}ms`);
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});

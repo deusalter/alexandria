@@ -150,6 +150,36 @@ export function validateRelPath(rawPath, { allowEmpty = false, forWriteTarget = 
  * Resolve the exact on-disk casing of an existing relative path under `rootDir`.
  * Returns the canonical POSIX relative path, or null if not found.
  */
+/**
+ * Refuse `#`, `^`, `[`, `]` only on path segments that do NOT already exist on disk,
+ * so a person can still create notes, save attachments, or move files inside an
+ * existing folder whose name contains brackets (such as `Papers [2024]`).
+ */
+async function assertNoLinkMetaOnNewSegments(rootDir, relPath) {
+  const segments = relPath.split('/');
+  let cur = path.resolve(rootDir);
+  let existsPrefix = true;
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    cur = path.join(cur, seg);
+    const isLast = i === segments.length - 1;
+    if (existsPrefix && !isLast) {
+      const st = await pathStat(cur);
+      if (st && st.isDirectory()) {
+        continue;
+      }
+      existsPrefix = false;
+    }
+    if (LINK_META_SEGMENT_RE.test(seg)) {
+      throw httpError(400, `Name "${seg}" cannot contain #, ^, [, or ].`);
+    }
+  }
+}
+
+/**
+ * Resolve the exact on-disk casing of an existing relative path under `rootDir`.
+ * Returns the canonical POSIX relative path, or null if not found.
+ */
 async function resolveCanonicalRelPath(rootDir, relPath) {
   const segments = relPath.split('/');
   let curAbs = path.resolve(rootDir);
@@ -842,13 +872,13 @@ export async function getNote(archiveDir, relPath) {
 export async function createNote(archiveDir, { path: rawPath, folder = '', title = '', content = '' } = {}) {
   let relPath;
   if (typeof rawPath === 'string' && rawPath.trim()) {
-    relPath = validateRelPath(rawPath, { forWriteTarget: true });
+    relPath = validateRelPath(rawPath);
     if (!path.posix.extname(relPath)) relPath += '.md';
   } else if (typeof title === 'string' && title.trim()) {
     const cleanTitle = title.trim().replace(/[<>:"/\\|?*#^\[\]\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim();
     if (!cleanTitle) throw httpError(400, 'Note title is required.');
-    const folderNorm = validateRelPath(folder, { allowEmpty: true, forWriteTarget: true });
-    relPath = validateRelPath(folderNorm ? `${folderNorm}/${cleanTitle}.md` : `${cleanTitle}.md`, { forWriteTarget: true });
+    const folderNorm = validateRelPath(folder, { allowEmpty: true });
+    relPath = validateRelPath(folderNorm ? `${folderNorm}/${cleanTitle}.md` : `${cleanTitle}.md`);
   } else {
     throw httpError(400, 'Note path or title is required.');
   }
@@ -858,7 +888,9 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
   }
 
   return enqueueWrite(archiveDir, async () => {
-    const absPath = await assertNoSymlinkEscape(notesRootDir(archiveDir), relPath);
+    const root = notesRootDir(archiveDir);
+    await assertNoLinkMetaOnNewSegments(root, relPath);
+    const absPath = await assertNoSymlinkEscape(root, relPath);
     if (await pathStat(absPath)) {
       throw httpError(409, `A note already exists at "${relPath}".`);
     }
@@ -935,9 +967,11 @@ export async function saveNote(
  * Create a folder inside `memory/notes/`.
  */
 export async function createFolder(archiveDir, folderPath) {
-  const norm = validateRelPath(folderPath, { forWriteTarget: true });
+  const norm = validateRelPath(folderPath);
   return enqueueWrite(archiveDir, async () => {
-    const absDir = await assertNoSymlinkEscape(notesRootDir(archiveDir), norm);
+    const root = notesRootDir(archiveDir);
+    await assertNoLinkMetaOnNewSegments(root, norm);
+    const absDir = await assertNoSymlinkEscape(root, norm);
     const existing = await pathStat(absDir);
     if (existing && !existing.isDirectory()) {
       throw httpError(409, `A file already exists at "${norm}".`);
@@ -951,9 +985,11 @@ export async function createFolder(archiveDir, folderPath) {
  * Save a binary or text attachment atomically inside `memory/notes/`.
  */
 export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = false } = {}) {
-  const normPath = validateRelPath(relPath, { forWriteTarget: true });
+  const normPath = validateRelPath(relPath);
   return enqueueWrite(archiveDir, async () => {
-    const absPath = await assertNoSymlinkEscape(notesRootDir(archiveDir), normPath);
+    const root = notesRootDir(archiveDir);
+    await assertNoLinkMetaOnNewSegments(root, normPath);
+    const absPath = await assertNoSymlinkEscape(root, normPath);
     if (!overwrite && (await pathStat(absPath))) {
       throw httpError(409, `A file already exists at "${normPath}".`);
     }
@@ -1094,11 +1130,12 @@ function buildPostMoveLookup(preLookup, movedMap) {
  */
 export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
-  const toPath = validateRelPath(toRaw, { forWriteTarget: true });
+  const toPath = validateRelPath(toRaw);
 
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     await assertNoSymlinkEscape(root, requestedFrom);
+    await assertNoLinkMetaOnNewSegments(root, toPath);
     const canonicalFrom = await resolveCanonicalRelPath(root, requestedFrom);
     if (!canonicalFrom) {
       throw httpError(404, 'Source note or folder not found.');

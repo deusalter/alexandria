@@ -780,9 +780,15 @@ export async function syncNoteIndex(archiveDir) {
     return { db, folders, addedOrUpdated: 0, deleted: 0 };
   }
 
-  const parsed = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, (f) =>
-    parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size)
-  );
+  const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
+    try {
+      return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') return null; // File vanished concurrently during scan
+      throw err;
+    }
+  });
+  const parsed = parsedRaw.filter(Boolean);
 
   const stmts = prepareStatements(db);
   db.exec('BEGIN IMMEDIATE');
