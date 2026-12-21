@@ -186,7 +186,8 @@ export function makeFlow(scroller, o) {
     return { textId: active.id, block: block?.dataset.block || null, at, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title };
   }
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
-  let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (!dead && active) { known = place(); into = scroller.scrollTop - active.page.offsetTop; o.onPlace?.(known); } }); };
+  const know = () => { known = place(); into = scroller.scrollTop - active.page.offsetTop; };
+  let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (!dead && active) { know(); o.onPlace?.(known); } }); };
 
   function reveal(P, range, { top = .28 } = {}) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.getClientRects?.()[0] || r;
@@ -208,7 +209,7 @@ export function makeFlow(scroller, o) {
     const P = active; if (!P) return; held = null;
     if (!type.turned) { scroller.scrollBy({ top: d * (geo.H - geo.line * 3), behavior: calm() ? 'auto' : 'smooth' }); return; }
     const next = sheet + d;
-    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); const Q = await open(id); if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); tell(); return; }
+    if (next < 0 || next >= P.sheets) { const id = near(P.id, d); if (!id) return; arrive(); const Q = await open(id); if (dead || active !== P) return; setActive(Q); under(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = to(Q, sheet); settle(Q); know(); tell(); return; }
     sheet = next; slide(P, to(P, sheet));
   }
   // A chapter on or back; the start or the end of this one.
@@ -224,7 +225,7 @@ export function makeFlow(scroller, o) {
   function arrive() { if (!sliding) return; cancelAnimationFrame(sliding.frame); const { P, x } = sliding; sliding = null; P.col.scrollLeft = x; }
   function slide(P, x) {
     if (sliding) cancelAnimationFrame(sliding.frame); const s = sliding = { P, x, frame: 0 }, from = P.col.scrollLeft, t0 = performance.now(), ms = calm() ? 0 : 240;
-    const step = (t) => { const k = ms ? clamp((t - t0) / ms, 0, 1) : 1; P.col.scrollLeft = from + (x - from) * (1 - (1 - k) ** 3); if (k < 1) s.frame = requestAnimationFrame(step); else { sliding = null; settle(P); tell(); } };
+    const step = (t) => { const k = ms ? clamp((t - t0) / ms, 0, 1) : 1; P.col.scrollLeft = from + (x - from) * (1 - (1 - k) ** 3); if (k < 1) s.frame = requestAnimationFrame(step); else { sliding = null; settle(P); know(); tell(); } };  // known at once: a face may arrive before the next frame
     P.page.querySelectorAll('.margin > *').forEach((e) => { e.hidden = true; }); P.tethers.replaceChildren(); step(t0);
   }
 

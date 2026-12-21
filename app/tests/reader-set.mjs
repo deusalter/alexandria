@@ -96,6 +96,7 @@ await Promise.all([
   t.runner.check('a chapter written from right to left turns the other way', async () => {
     const far = { id: 'x-9', title: 'שיר', lang: 'he', dir: 'rtl', blocks: Array.from({ length: 30 }, (_, i) => ({ id: 'x-9:' + i, kind: 'p', text: 'שלום עולם '.repeat(60) })) }, p = await run({ chapters: [far] }, { turned: true }, 0);
     await p.evaluate(async () => { await flow.turn(1); await flow.turn(1); }); await rest(p); const r = await p.evaluate(() => [flow.place().sheet, flow.active.col.scrollLeft < -100, flow.place().block !== null]); equal(r, [3, true, true], 'third page');
+    equal(await p.evaluate(async () => { await flow.turn(1); document.fonts.dispatchEvent(new Event('loadingdone')); return flow.place().sheet; }), 4, 'a letter that comes as the page rests'); await p.evaluate(() => flow.turn(-1)); await rest(p);
     const b = await block(p); await p.evaluate(async (b) => { await flow.go('x-9'); await flow.go('x-9', { block: b, at: flow.place().at }); }, b); ok(await p.evaluate(() => flow.place().sheet >= 2), 'gone back to');
   }),
   t.runner.check('margins: beside the line, never over each other; many fold and keep their first words; under the line when narrow', async () => {
