@@ -1,0 +1,18 @@
+/* Every place, by the first word of its address. To replace one, change its line here. */
+import * as library from './library.js';
+import * as reader from './reader.js';
+import * as studio from './studio.js';
+import * as yourMemory from './your-memory.js';
+import * as agentsMemory from './agents-memory.js';
+import * as discoveries from './discoveries.js';
+import * as graph from './graph.js';
+
+export const places = {
+  library,
+  reader,
+  studio,
+  'human-memory': yourMemory,
+  'agent-memory': agentsMemory,
+  discovery: discoveries,
+  graph,
+};
