@@ -3,6 +3,7 @@
 import { A, api, defaultChapter, firstChapterOf, refresh } from '../archive.js';
 import { openAsk } from '../ask.js';
 import { emit } from '../bus.js';
+import { button } from '../controls.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { answersFor, closePage, followScroll, layoutMargins, readingPage, selectionBar, settle } from '../page.js';
@@ -144,12 +145,8 @@ function buildManuscriptForm(opts) {
     essayBtn.setAttribute('aria-pressed', kind === 'essay' ? 'true' : 'false');
   }
 
-  const createBtn = h('button', { type: 'submit', class: 'live-action' }, 'Create');
-  const cancelBtn = h('button', {
-    type: 'button',
-    class: 'live-btn-quiet',
-    onclick: () => { if (!submitting && onCancel) onCancel(); },
-  }, 'Cancel');
+  const createBtn = button('Create', null, { main: true, type: 'submit' });
+  const cancelBtn = button('Cancel', () => { if (!submitting && onCancel) onCancel(); });
   const status = h('span', { class: 'label live-ms-status', role: 'status', 'aria-live': 'polite' }, '');
 
   const form = h('form', {
@@ -235,11 +232,7 @@ function renderEmptyStudio(main) {
     built.titleIn.focus();
   }
 
-  startBtn = h('button', {
-    type: 'button',
-    class: 'live-action',
-    onclick: openForm,
-  }, 'Start a manuscript');
+  startBtn = button('Start a manuscript', openForm, { main: true });
 
   const empty = h('div', { class: 'live-empty live-studio-empty-box' },
     h('p', { class: 'live-empty-line' }, 'No manuscripts yet.'),
@@ -253,7 +246,7 @@ function renderEmptyStudio(main) {
 
 // ---------- a manuscript with no chapter yet gets its first ----------
 function openFirstChapter(main, ms) {
-  const line = h('p', { class: 'live-empty-line' }), again = h('div', { class: 'live-ms-actions', hidden: true }, h('button', { type: 'button', class: 'live-action', onclick: () => run() }, 'Retry'));
+  const line = h('p', { class: 'live-empty-line' }), again = h('div', { class: 'live-ms-actions', hidden: true }, button('Retry', () => run(), { main: true }));
   const page = h('div', { class: 'page reading studio live-studio-empty' }, h('div', { class: 'live-empty live-studio-empty-box' }, line, again));
   main.append(h('div', { class: 'scroller' }, page));
   const run = async () => {
@@ -277,7 +270,7 @@ function whatToOpen(arg) {
 }
 
 export function mount(main, r, ctx) {
-  if (!A.manuscripts.length) { renderEmptyStudio(main); return { focus: () => main.querySelector('.live-action') }; }
+  if (!A.manuscripts.length) { renderEmptyStudio(main); return { focus: () => main.querySelector('.c-button') }; }
   const { ms, ch } = whatToOpen(r.arg);
   if (!ch) { openFirstChapter(main, ms); return {}; }
   const chN = numberOf(ch), unit = unitOf(ms);

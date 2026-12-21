@@ -24,15 +24,17 @@ export function field(label, { value = '', placeholder = '', rows = 0, type = 't
   return el;
 }
 
-let opened = null; // the open menu: { el, from }
+let opened = null; // the open menu: { el, from, outside }
 export const menuOpen = () => !!opened;
 /** Closes it. The focus goes back to the button it came from. */
 export function closeMenu() {
   if (!opened) return;
-  const { el, from } = opened;
+  const { el, from, outside } = opened;
   opened = null;
+  removeEventListener('pointerdown', outside, true); removeEventListener('resize', closeMenu); removeEventListener('blur', closeMenu);
+  from.setAttribute('aria-expanded', 'false');
   if (el.contains(document.activeElement)) from.focus({ preventScroll: true });
-  el.hidePopover();
+  el.remove();
 }
 
 /** Opens a menu at a button; pressing the button again closes it.
@@ -66,14 +68,8 @@ export function openMenu(from, items, { label } = {}) {
     el.style.left = Math.max(gap, Math.min(b.left, innerWidth - m.width - gap)) + 'px';
     el.style.top = (b.bottom + gap + m.height <= innerHeight || b.top < m.height + gap ? Math.min(b.bottom + gap, Math.max(gap, innerHeight - m.height - gap)) : b.top - gap - m.height) + 'px';
   };
-  el.addEventListener('toggle', e => {
-    if (e.newState === 'open') return;
-    removeEventListener('pointerdown', outside, true); removeEventListener('resize', closeMenu); removeEventListener('blur', closeMenu);
-    from.setAttribute('aria-expanded', 'false');
-    el.remove();
-  });
   document.body.append(el);
-  opened = { el, from };
+  opened = { el, from, outside };
   from.setAttribute('aria-haspopup', 'menu'); from.setAttribute('aria-expanded', 'true');
   el.showPopover(); place();
   addEventListener('pointerdown', outside, true); addEventListener('resize', closeMenu);

@@ -1,5 +1,6 @@
 /* Your memory: what you wrote, and your notes in books. */
 import { A, AGENTS, agentName, api, date, defaultText, refresh } from '../archive.js';
+import { button } from '../controls.js';
 import { h, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { noteActions } from '../notes.js';
@@ -95,7 +96,7 @@ function composer(pane, ctx) {
   const title = h('input', { class: 'live-field', type: 'text', placeholder: 'Title', 'aria-label': 'Entry title' });
   const body = h('textarea', { class: 'live-textarea mk-you', rows: 10, placeholder: 'Write here…', 'aria-label': 'Entry text' });
   const status = h('span', { class: 'label live-status', role: 'status' });
-  const save = h('button', { type: 'submit', class: 'live-action' }, 'Save entry');
+  const save = button('Save entry', null, { main: true, type: 'submit' });
   const submit = async e => {
     e.preventDefault();
     if (!title.value.trim() && !body.value.trim()) { status.textContent = 'Write something first.'; return; }
@@ -108,7 +109,7 @@ function composer(pane, ctx) {
   };
   pane.replaceChildren(h('form', { class: 'entry live-mem-form', onsubmit: submit },
     h('div', { class: 'label' }, 'New entry'), title, body,
-    h('div', { class: 'live-form-bar' }, save, h('button', { type: 'button', class: 'live-btn-quiet', onclick: () => redraw({ keepScroll: false }) }, 'Cancel'), status)));
+    h('div', { class: 'live-form-bar' }, save, button('Cancel', () => redraw({ keepScroll: false })), status)));
   title.focus();
 }
 

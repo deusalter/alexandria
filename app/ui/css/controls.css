@@ -5,8 +5,9 @@
 .c-button:hover { background: var(--wash-1); }
 .c-button:active { background: var(--wash-2); }
 a.c-button { display: inline-flex; align-items: center; }
-.c-button.main { border-color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
-.c-button:disabled { color: var(--ink-soft); cursor: default; background: none; }
+.c-button.main { border-color: var(--accent); background: var(--accent); color: var(--leaf); }
+.c-button.main:hover { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
+.c-button:disabled { border-color: var(--rule); background: none; color: var(--ink-soft); cursor: default; }
 
 .c-field { display: grid; gap: var(--s-1); }
 .c-label { color: var(--ink-soft); }
