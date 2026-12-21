@@ -626,22 +626,38 @@ ${BILLION_LAUGHS_DOCTYPE}
       }
     });
 
-    await check('Hostile standalone .svg entries in EPUB rejected with 400; benign .svg allowed', async () => {
+    await check('Hostile standalone .svg entries rejected by assertSafeSvg/validateEpubImages and allowlist-sanitized on extraction', async () => {
       const hostileSvgs = [
-        '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect width="10" height="10"/></svg>',
         '<svg xmlns="http://www.w3.org/2000/svg"><g onload="evil()"><rect width="10" height="10"/></g></svg>',
-        '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div/></foreignObject></svg>',
-        '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><rect width="10" height="10"/></a></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div/></foreignObject><rect width="10" height="10"/></svg>',
+        '<svg xmlns="http://www.w3.org/2000/svg"><a href="javascript:alert(1)"><rect width="10" height="10"/></a><circle cx="5" cy="5" r="4"/></svg>',
       ];
       for (let i = 0; i < hostileSvgs.length; i++) {
+        await expectStatusError(
+          () => assertSafeSvg(hostileSvgs[i], `hostile-${i}.svg`),
+          400,
+          `assertSafeSvg rejects hostile svg #${i}`
+        );
         const buf = buildEpub({
+          title: `Hostile SVG ${i}`,
+          ch1Xml: `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter One</h1><p>Before image.</p><img src="evil-${i}.svg" alt="diagram"/></body></html>`,
           extraEntries: [{ name: `OEBPS/evil-${i}.svg`, data: hostileSvgs[i] }],
         });
         await expectStatusError(
-          () => importEpubBuffer(archiveDir, buf, `hostile-svg-${i}.epub`),
+          () => validateEpubImages(new AdmZip(buf)),
           400,
-          `hostile standalone svg #${i}`
+          `validateEpubImages rejects hostile svg #${i}`
         );
+        const res = await importEpubBuffer(archiveDir, buf, `hostile-svg-${i}.epub`);
+        const ch = JSON.parse(
+          await fs.readFile(path.join(archiveDir, 'books', res.work.id, 'text', '001.json'), 'utf8')
+        );
+        const imgBlock = ch.blocks.find((b) => b.kind === 'image');
+        assert.ok(imgBlock && imgBlock.src, `Expected sanitized image block for hostile svg #${i}`);
+        const diskSvg = await fs.readFile(path.join(archiveDir, 'books', res.work.id, imgBlock.src), 'utf8');
+        assert.ok(!/<script|onload=|foreignObject|javascript:/i.test(diskSvg), `Active payload survived in ${imgBlock.src}: ${diskSvg}`);
+        assertSafeSvg(diskSvg, `extracted ${imgBlock.src}`);
       }
 
       const benignSvg =
@@ -907,8 +923,8 @@ ${BILLION_LAUGHS_DOCTYPE}
       }
     });
 
-    await check('Active SVG bypasses rejected: UTF-16LE/BE (BOM and BOM-less), non-.svg filenames, CDATA in <style>, and <?xml-stylesheet?> PIs', async () => {
-      const evilSvgStr = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+    await check('Active SVG bypasses blocked/sanitized: UTF-16LE/BE (BOM and BOM-less), non-.svg filenames, CDATA in <style>, and <?xml-stylesheet?> PIs', async () => {
+      const evilSvgStr = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script><rect width="10" height="10"/></svg>';
       const utf16leNoBom = Buffer.from(evilSvgStr, 'utf16le');
       const utf16leBom = Buffer.concat([Buffer.from([0xff, 0xfe]), utf16leNoBom]);
       const utf16beNoBom = Buffer.alloc(utf16leNoBom.length);
@@ -923,15 +939,26 @@ ${BILLION_LAUGHS_DOCTYPE}
       assert.equal(decodeXmlBuffer(utf16leNoBom), evilSvgStr);
       assert.equal(decodeXmlBuffer(utf16beNoBom), evilSvgStr);
 
-      // (a) UTF-16LE/BE with and without BOM
+      // (a) UTF-16LE/BE with and without BOM: rejected by validateEpubImages, and strictly sanitized on extraction
       for (const [label, data] of [
         ['UTF-16LE BOM .svg', utf16leBom],
         ['UTF-16BE BOM .svg', utf16beBom],
         ['UTF-16LE no-BOM .svg', utf16leNoBom],
         ['UTF-16BE no-BOM .svg', utf16beNoBom],
       ]) {
-        const buf = buildEpub({ extraEntries: [{ name: 'OEBPS/a.svg', data }] });
-        await expectStatusError(() => importEpubBuffer(archiveDir, buf, `${label}.epub`), 400, label);
+        const buf = buildEpub({
+          title: label,
+          ch1Xml: '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Ch</h1><p>Text.</p><img src="a.svg" alt="vec"/></body></html>',
+          extraEntries: [{ name: 'OEBPS/a.svg', data }],
+        });
+        await expectStatusError(() => validateEpubImages(new AdmZip(buf)), 400, label);
+        const res = await importEpubBuffer(archiveDir, buf, `${label}.epub`);
+        const ch = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+        const imgBlock = ch.blocks.find((b) => b.kind === 'image');
+        assert.ok(imgBlock && imgBlock.src, `${label}: expected sanitized image block`);
+        const diskSvg = await fs.readFile(path.join(archiveDir, 'books', res.work.id, imgBlock.src), 'utf8');
+        assert.ok(!/<script/i.test(diskSvg), `${label}: <script> survived on disk: ${diskSvg}`);
+        assertSafeSvg(diskSvg, `${label} disk SVG`);
       }
 
       // (b) Non-.svg filename: declared image/svg+xml in manifest (a.xml) and undeclared (pic.dat, utf16.xml)
@@ -944,54 +971,62 @@ ${BILLION_LAUGHS_DOCTYPE}
   </manifest>
   <spine><itemref idref="ch1"/></spine>
 </package>`;
+      const bufSvgXml = buildEpub({
+        opfXml: opfSvgXml,
+        ch1Xml: '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Ch</h1><p>Text.</p><img src="a.xml" alt="vec"/></body></html>',
+        extraEntries: [{ name: 'OEBPS/a.xml', data: evilSvgStr }],
+      });
       await expectStatusError(
-        () =>
-          importEpubBuffer(
-            archiveDir,
-            buildEpub({ opfXml: opfSvgXml, extraEntries: [{ name: 'OEBPS/a.xml', data: evilSvgStr }] }),
-            'svg-as-xml-manifest.epub'
-          ),
+        () => validateEpubImages(new AdmZip(bufSvgXml), {}, { mediaTypesByPath: new Map([['oebps/a.xml', 'image/svg+xml']]) }),
         400,
         'active SVG declared image/svg+xml as a.xml'
       );
+      const resSvgXml = await importEpubBuffer(archiveDir, bufSvgXml, 'svg-as-xml-manifest.epub');
+      const chSvgXml = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', resSvgXml.work.id, 'text', '001.json'), 'utf8'));
+      const imgSvgXml = chSvgXml.blocks.find((b) => b.kind === 'image');
+      assert.ok(imgSvgXml && imgSvgXml.src.endsWith('.svg'), 'Expected sanitized .svg asset for a.xml');
+      const diskSvgXml = await fs.readFile(path.join(archiveDir, 'books', resSvgXml.work.id, imgSvgXml.src), 'utf8');
+      assert.ok(!/<script/i.test(diskSvgXml), `a.xml <script> survived: ${diskSvgXml}`);
+      assertSafeSvg(diskSvgXml, 'a.xml disk SVG');
 
-      await expectStatusError(
-        () =>
-          importEpubBuffer(
-            archiveDir,
-            buildEpub({ extraEntries: [{ name: 'OEBPS/pic.dat', data: evilSvgStr }] }),
-            'svg-as-dat.epub'
-          ),
-        400,
-        'active SVG disguised as pic.dat'
-      );
-
-      await expectStatusError(
-        () =>
-          importEpubBuffer(
-            archiveDir,
-            buildEpub({ extraEntries: [{ name: 'OEBPS/utf16.xml', data: utf16leBom }] }),
-            'svg-utf16-xml.epub'
-          ),
-        400,
-        'UTF-16 active SVG disguised as .xml'
-      );
+      for (const [label, entryName, data] of [
+        ['active SVG disguised as pic.dat', 'OEBPS/pic.dat', evilSvgStr],
+        ['UTF-16 active SVG disguised as .xml', 'OEBPS/utf16.xml', utf16leBom],
+      ]) {
+        const refName = path.posix.basename(entryName);
+        const bufDisguised = buildEpub({
+          title: label,
+          ch1Xml: `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Ch</h1><p>Text.</p><img src="${refName}" alt="vec"/></body></html>`,
+          extraEntries: [{ name: entryName, data }],
+        });
+        await expectStatusError(() => validateEpubImages(new AdmZip(bufDisguised)), 400, label);
+        const resD = await importEpubBuffer(archiveDir, bufDisguised, `${refName}.epub`);
+        const chD = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', resD.work.id, 'text', '001.json'), 'utf8'));
+        const imgD = chD.blocks.find((b) => b.kind === 'image');
+        assert.ok(imgD && imgD.src.endsWith('.svg'), `${label}: expected sanitized .svg asset`);
+        const diskD = await fs.readFile(path.join(archiveDir, 'books', resD.work.id, imgD.src), 'utf8');
+        assert.ok(!/<script/i.test(diskD), `${label}: <script> survived on disk: ${diskD}`);
+        assertSafeSvg(diskD, `${label} disk SVG`);
+      }
 
       // (c) CDATA inside <style>
       const cdataStyleSvg =
         '<svg xmlns="http://www.w3.org/2000/svg"><style><![CDATA[@import url(http://evil.example/x.css);]]></style><rect width="10" height="10"/></svg>';
-      await expectStatusError(
-        () =>
-          importEpubBuffer(
-            archiveDir,
-            buildEpub({ extraEntries: [{ name: 'OEBPS/cdata.svg', data: cdataStyleSvg }] }),
-            'svg-cdata-style.epub'
-          ),
-        400,
-        'SVG CDATA @import inside <style>'
-      );
+      const bufCdata = buildEpub({
+        title: 'CDATA Style SVG',
+        ch1Xml: '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Ch</h1><p>Text.</p><img src="cdata.svg" alt="vec"/></body></html>',
+        extraEntries: [{ name: 'OEBPS/cdata.svg', data: cdataStyleSvg }],
+      });
+      await expectStatusError(() => validateEpubImages(new AdmZip(bufCdata)), 400, 'SVG CDATA @import inside <style>');
+      const resCdata = await importEpubBuffer(archiveDir, bufCdata, 'svg-cdata-style.epub');
+      const chCdata = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', resCdata.work.id, 'text', '001.json'), 'utf8'));
+      const imgCdata = chCdata.blocks.find((b) => b.kind === 'image');
+      assert.ok(imgCdata && imgCdata.src, 'CDATA style SVG should extract sanitized image');
+      const diskCdata = await fs.readFile(path.join(archiveDir, 'books', resCdata.work.id, imgCdata.src), 'utf8');
+      assert.ok(!/@import|evil\.example/i.test(diskCdata), `CDATA @import survived: ${diskCdata}`);
+      assertSafeSvg(diskCdata, 'CDATA disk SVG');
 
-      // (d) Processing instruction <?xml-stylesheet ...?>
+      // (d) Processing instruction <?xml-stylesheet ...?> rejected at import time with 400
       const piSvg =
         '<?xml-stylesheet href="javascript:alert(1)"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>';
       await expectStatusError(
@@ -1248,7 +1283,33 @@ ${BILLION_LAUGHS_DOCTYPE}
       );
       assert.equal(resF.texts.length, 1, 'Case F viewBox-only vector SVG should import');
 
-      // Dangerous PIs still rejected across XHTML, OPF, and SVG
+      // Case G: OPF with remote <?xml-model href="http://..."?> schema pointer
+      const opfRemoteXmlModel = `<?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="http://www.idpf.org/epub/30/schema/package-30.rnc" type="application/relax-ng-compact-syntax"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Case G Remote XML Model</dc:title></metadata>
+  <manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+      const resG = await importEpubBuffer(
+        archiveDir,
+        buildEpub({ opfXml: opfRemoteXmlModel }),
+        'case-g-remote-xml-model.epub'
+      );
+      assert.equal(resG.texts.length, 1, 'Case G OPF with remote xml-model PI should import');
+
+      // Case H: Chapter with remote https <?xml-model ...?> schema pointer
+      const chRemoteXmlModel = `<?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="https://example.org/xhtml.rng" schematypens="http://relaxng.org/ns/structure/1.0"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter</h1><p>Schema-validated text.</p></body></html>`;
+      const resH = await importEpubBuffer(
+        archiveDir,
+        buildEpub({ title: 'Case H Chapter XML Model', ch1Xml: chRemoteXmlModel }),
+        'case-h-chapter-xml-model.epub'
+      );
+      assert.equal(resH.texts.length, 1, 'Case H chapter with remote xml-model PI should import');
+
+      // Dangerous xml-stylesheet PIs still rejected across XHTML, OPF, and SVG
       const dangerousPis = [
         '<?xml-stylesheet href="javascript:alert(1)"?>',
         '<?xml-stylesheet href="data:text/css,body{color:red}" ?>',
@@ -1256,7 +1317,6 @@ ${BILLION_LAUGHS_DOCTYPE}
         '<?xml-stylesheet href="https://evil.example/a.css" type="text/css"?>',
         '<?xml-stylesheet href="file:///etc/passwd"?>',
         '<?xml-stylesheet href="vbscript:msgbox(1)"?>',
-        '<?xml-model href="http://evil.example/package.rnc"?>',
       ];
       for (const pi of dangerousPis) {
         await expectStatusError(

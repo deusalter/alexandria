@@ -742,13 +742,15 @@ function checkDangerousPiContent(content) {
   const trimmed = String(content || '').trimStart();
   const targetMatch = trimmed.match(/^([^\s?>]+)/);
   const target = targetMatch ? targetMatch[1].toLowerCase() : '';
-  if (target === 'xml') return null;
+  // Only xml-stylesheet processing instructions can trigger stylesheet/script loading.
+  // Schema-validation PIs (e.g. <?xml-model href="http://..."?>) and metadata PIs (<?xpacket ...?>) are inert.
+  if (target !== 'xml-stylesheet') return null;
 
   const body = targetMatch ? trimmed.slice(targetMatch[0].length) : '';
   const attrs = parsePiPseudoAttrs(body);
   for (const { name, value } of attrs) {
     if (localName(name) === 'href' && isDangerousPiHref(value)) {
-      return `"<?${target || 'unknown'}?>" with disallowed href scheme`;
+      return `"<?${target}?>" with disallowed href scheme`;
     }
   }
   return null;
@@ -1222,7 +1224,7 @@ function classifySvgRoot(text) {
   return 'incomplete';
 }
 
-function looksLikeSvgBuffer(buf, entryName, mediaType = '') {
+export function looksLikeSvgBuffer(buf, entryName, mediaType = '') {
   if (String(mediaType || '').toLowerCase() === 'image/svg+xml') return true;
   if (/\.svg$/i.test(String(entryName || ''))) return true;
   if (!buf || buf.length === 0) return false;
@@ -1576,7 +1578,13 @@ export function validateEpubImages(zip, limits = {}, opts = {}) {
 
     if (looksLikeSvgBuffer(buf, entry.entryName, declaredMediaType)) {
       const svgText = decodeXmlBuffer(buf);
-      assertSafeSvg(svgText, `EPUB SVG image "${entry.entryName}"`);
+      if (opts?.allowSanitizableSvg) {
+        assertSafeXml(svgText, `EPUB SVG image "${entry.entryName}"`);
+        const svgDoc = parseDocument(svgText, { xmlMode: true, decodeEntities: true });
+        assertSafeDomDepth(svgDoc, lim.maxDomDepth, `EPUB SVG image "${entry.entryName}"`);
+      } else {
+        assertSafeSvg(svgText, `EPUB SVG image "${entry.entryName}"`);
+      }
       const svgDims = parseSvgDimensions(svgText);
       for (const dim of svgDims) {
         checkImageDimensions(dim.width, dim.height, entry.entryName, lim);
