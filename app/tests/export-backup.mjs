@@ -1,0 +1,791 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import AdmZip from 'adm-zip';
+import {
+  createArchiveBackup,
+  inspectBackup,
+  restoreArchiveBackup,
+  getBackupSettings,
+  updateBackupSettings,
+  listBackups,
+  thinBackups,
+  runScheduledBackupIfDue,
+  startBackupScheduler,
+} from '../server/export/backup.mjs';
+import { loadArchive } from '../server/archive.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.message ? err.message.replace(/\s+/g, ' ').trim() : String(err);
+    console.log(`FAIL: ${name} — ${msg}`);
+  }
+}
+
+async function writeFileEnsuringDir(filePath, content) {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs.writeFile(filePath, content);
+}
+
+async function listAllFilesRel(rootDir, prefix = '') {
+  const out = [];
+  let entries;
+  try {
+    entries = await fs.readdir(rootDir, { withFileTypes: true });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return [];
+    throw err;
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  for (const e of entries) {
+    const rel = prefix ? `${prefix}/${e.name}` : e.name;
+    const full = path.join(rootDir, e.name);
+    if (e.isDirectory()) {
+      out.push(...(await listAllFilesRel(full, rel)));
+    } else if (e.isFile()) {
+      out.push(rel);
+    }
+  }
+  return out;
+}
+
+/**
+ * Low-level raw ZIP builder for crafting hostile/malformed test archives
+ * without any automatic path sanitization.
+ */
+function buildRawZip(entries, { overrideEntryCount = null, overrideUncompressedSize = null } = {}) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const entry of entries) {
+    const nameBuf = Buffer.isBuffer(entry.name) ? entry.name : Buffer.from(entry.name, 'utf8');
+    const uncompressed = Buffer.isBuffer(entry.data)
+      ? entry.data
+      : Buffer.from(String(entry.data ?? ''), 'utf8');
+    const crc = zlib.crc32(uncompressed) >>> 0;
+    const method = entry.method ?? 0;
+    const payload =
+      entry.rawPayload ??
+      (method === 8 ? zlib.deflateRawSync(uncompressed) : uncompressed);
+    const declaredSize =
+      entry.declaredUncompressedSize ??
+      (overrideUncompressedSize ?? uncompressed.length);
+
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(method, 8);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(payload.length, 18);
+    local.writeUInt32LE(declaredSize, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);
+    nameBuf.copy(local, 30);
+
+    localParts.push(local, payload);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(method, 10);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(payload.length, 20);
+    central.writeUInt32LE(declaredSize, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+
+    centralParts.push(central);
+    offset += local.length + payload.length;
+  }
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const count = overrideEntryCount ?? centralParts.length;
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(count, 8);
+  eocd.writeUInt16LE(count, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, ...centralParts, eocd]);
+}
+
+async function populateRealisticArchive(archiveDir) {
+  const binaryEpub = Buffer.from(Array.from({ length: 256 }, (_, i) => i));
+
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'books', 'w-café', 'meta.json'),
+    JSON.stringify({
+      id: 'w-café',
+      title: 'Mémoires d’un Café',
+      author: 'Jean-Luc Écrivain',
+      year: 1924,
+      language: 'fr',
+    }, null, 2) + '\n'
+  );
+  await writeFileEnsuringDir(path.join(archiveDir, 'books', 'w-café', 'source.epub'), binaryEpub);
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'books', 'w-café', 'text', '001.json'),
+    JSON.stringify({
+      id: 't-café-1',
+      title: 'Chapitre I — L’Aube',
+      blocks: [{ id: 't-café-1:1', kind: 'p', text: 'Il pleuvait doucement sur les quais.' }],
+      footnotes: [],
+    }, null, 2) + '\n'
+  );
+
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'notes', 'w-café.jsonl'),
+    [
+      JSON.stringify({ id: 'a-1', textId: 't-café-1', block: 't-café-1:1', kind: 'mark', quote: 'Il pleuvait' }),
+      JSON.stringify({ id: 'a-2', textId: 't-café-1', block: 't-café-1:1', kind: 'note', quote: 'les quais', note: 'Echoes the river motif.' }),
+    ].join('\n') + '\n'
+  );
+
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'manuscripts', 'ms-日本語', 'manuscript.json'),
+    JSON.stringify({ id: 'ms-日本語', title: '静かな図書館', kind: 'novel' }, null, 2) + '\n'
+  );
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'manuscripts', 'ms-日本語', '01-序章.md'),
+    '# 序章\n\n朝の光が書棚に差し込む — a quiet room.\n'
+  );
+
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'memory', 'her', '2026-05-01-élan-vital.md'),
+    '---\nid: h-2026-05-01\ndate: 2026-05-01\ntitle: Élan vital\n---\n\nRemember to revisit chapter one.\n'
+  );
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'memory', 'agents', 'claude', 'understanding.jsonl'),
+    JSON.stringify({ id: 'cl-u-01', kind: 'understanding', title: 'Water motif', text: 'Rain recurs across chapters.' }) + '\n'
+  );
+
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'summons', 's-01.json'),
+    JSON.stringify({
+      id: 's-01',
+      date: '2026-05-02',
+      agent: 'claude',
+      prompt: 'Trace the river imagery.',
+      response: ['It opens on the quays.'],
+    }, null, 2) + '\n'
+  );
+
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'arrangements', 'arr-01.json'),
+    JSON.stringify({ id: 'arr-01', agent: 'claude', request: 'Wider margins', do: [] }) + '\n'
+  );
+
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'scholar', 'sources', 'refs.json'),
+    JSON.stringify([{ id: 'src-1', title: 'Paris Notebooks' }]) + '\n'
+  );
+
+  await writeFileEnsuringDir(
+    path.join(archiveDir, 'state.json'),
+    JSON.stringify({ theme: 'mordant', lastPlace: 'reader', reading: { 't-café-1': 1 } }, null, 2) + '\n'
+  );
+
+  await writeFileEnsuringDir(path.join(archiveDir, 'custom', 'empty.txt'), Buffer.alloc(0));
+  await writeFileEnsuringDir(path.join(archiveDir, 'custom', 'extra-note.txt'), 'Keep every user file.\n');
+
+  // Transient .tmp file and .trash/ snapshot that must be skipped by default.
+  await writeFileEnsuringDir(path.join(archiveDir, '.state.json.1234.abcdef.tmp'), 'partial');
+  await writeFileEnsuringDir(path.join(archiveDir, 'books', 'w-café', 'meta.json.tmp'), 'partial');
+  await writeFileEnsuringDir(path.join(archiveDir, '.trash', 'pre-restore-old', 'old.txt'), 'old trash');
+
+  return { binaryEpub };
+}
+
+function isoWeekKey(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  const dayNum = dt.getUTCDay() || 7;
+  dt.setUTCDate(dt.getUTCDate() + 4 - dayNum);
+  const yearStart = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1));
+  const weekNo = Math.ceil(((dt - yearStart) / 86_400_000 + 1) / 7);
+  return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+}
+
+const rootTmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-backup-test-'));
+
+try {
+  await check('full round-trip backup + restore on realistic Unicode archive', async () => {
+    const srcArchive = path.join(rootTmp, 'rt-src');
+    const dstArchive = path.join(rootTmp, 'rt-dst');
+    const outDir = path.join(rootTmp, 'rt-backups');
+    const { binaryEpub } = await populateRealisticArchive(srcArchive);
+
+    const beforeFiles = await listAllFilesRel(srcArchive);
+
+    const created = await createArchiveBackup(srcArchive, {
+      destDir: outDir,
+      now: new Date('2026-06-15T10:30:00Z'),
+    });
+
+    // Source archive must never be modified.
+    const afterFiles = await listAllFilesRel(srcArchive);
+    assert.deepEqual(afterFiles, beforeFiles);
+
+    assert.equal(created.filename, 'alexandria-backup-2026-06-15.zip');
+    assert.equal(created.manifest.format, 'alexandria-archive-backup');
+    assert.equal(created.manifest.version, 1);
+    assert.equal(created.manifest.createdAt, '2026-06-15T10:30:00.000Z');
+    assert.deepEqual(created.manifest.counts, {
+      works: 1,
+      manuscripts: 1,
+      annotations: 2,
+      memories: 1,
+      summons: 1,
+      files: 14,
+    });
+    assert.equal(created.fileCount, 14);
+
+    // Must exclude .tmp and .trash/ files.
+    const archivedPaths = created.manifest.files.map((f) => f.path);
+    assert.ok(!archivedPaths.some((p) => p.endsWith('.tmp')));
+    assert.ok(!archivedPaths.some((p) => p.startsWith('.trash/')));
+    assert.ok(archivedPaths.includes('books/w-café/source.epub'));
+    assert.ok(archivedPaths.includes('manuscripts/ms-日本語/01-序章.md'));
+    assert.ok(archivedPaths.includes('arrangements/arr-01.json'));
+    assert.ok(archivedPaths.includes('scholar/sources/refs.json'));
+    assert.ok(archivedPaths.includes('custom/empty.txt'));
+
+    // Standard ZIP interoperability check with AdmZip.
+    const adm = new AdmZip(created.buffer);
+    const admNames = adm.getEntries().map((e) => e.entryName);
+    assert.ok(admNames.includes('backup-manifest.json'));
+    assert.ok(admNames.includes('archive/state.json'));
+
+    // Inspect both Buffer and file path.
+    const inspectedBuf = await inspectBackup(created.buffer);
+    assert.equal(inspectedBuf.ok, true);
+    assert.equal(inspectedBuf.fileCount, 14);
+    assert.equal(inspectedBuf.totalBytes, created.totalBytes);
+
+    const inspectedFile = await inspectBackup(created.path);
+    assert.equal(inspectedFile.ok, true);
+    assert.deepEqual(inspectedFile.manifest, created.manifest);
+
+    // Restore to fresh directory and verify byte-for-byte equality.
+    const restored = await restoreArchiveBackup(dstArchive, created.path);
+    assert.equal(restored.ok, true);
+    assert.equal(restored.restoredFiles, 14);
+    assert.ok(restored.preservedAt.includes(path.join('.trash', 'pre-restore-')));
+
+    for (const item of created.manifest.files) {
+      const srcBytes = await fs.readFile(path.join(srcArchive, ...item.path.split('/')));
+      const dstBytes = await fs.readFile(path.join(dstArchive, ...item.path.split('/')));
+      assert.ok(dstBytes.equals(srcBytes), `Mismatch on ${item.path}`);
+    }
+    const restoredEpub = await fs.readFile(path.join(dstArchive, 'books', 'w-café', 'source.epub'));
+    assert.ok(restoredEpub.equals(binaryEpub));
+
+    // Verify Alexandria's archive loader reads everything cleanly.
+    const loaded = await loadArchive(dstArchive);
+    assert.equal(loaded.works.length, 1);
+    assert.equal(loaded.works[0].title, 'Mémoires d’un Café');
+    assert.equal(loaded.annotations.length, 2);
+    assert.equal(loaded.manuscripts.length, 1);
+    assert.equal(loaded.memories.length, 1);
+    assert.equal(loaded.summons.length, 1);
+    assert.equal(loaded.state.theme, 'mordant');
+  });
+
+  await check('restore preserves existing archive files verbatim in .trash/pre-restore-... and allows recovery', async () => {
+    const backupSrc = path.join(rootTmp, 'preserve-backup-src');
+    const target = path.join(rootTmp, 'preserve-target');
+
+    await writeFileEnsuringDir(path.join(backupSrc, 'state.json'), JSON.stringify({ theme: 'new-theme' }) + '\n');
+    await writeFileEnsuringDir(path.join(backupSrc, 'custom', 'from-backup.txt'), 'restored content\n');
+    const backup = await createArchiveBackup(backupSrc);
+
+    // Populate target with irreplaceable user writing.
+    await writeFileEnsuringDir(path.join(target, 'state.json'), JSON.stringify({ theme: 'old-theme' }) + '\n');
+    await writeFileEnsuringDir(
+      path.join(target, 'manuscripts', 'ms-draft', '01-draft.md'),
+      'These words must never be lost.\n'
+    );
+    await writeFileEnsuringDir(path.join(target, 'custom', 'only-in-target.txt'), 'precious original\n');
+
+    const res = await restoreArchiveBackup(target, backup.buffer);
+    assert.equal(res.ok, true);
+    assert.ok(res.preservedAt.startsWith(path.join(target, '.trash', 'pre-restore-')));
+
+    // Target now has backup's files and no leftover old file at live root.
+    assert.equal(await fs.readFile(path.join(target, 'custom', 'from-backup.txt'), 'utf8'), 'restored content\n');
+    await assert.rejects(() => fs.access(path.join(target, 'custom', 'only-in-target.txt')));
+
+    // Preserved snapshot has every original file verbatim.
+    assert.equal(
+      await fs.readFile(path.join(res.preservedAt, 'manuscripts', 'ms-draft', '01-draft.md'), 'utf8'),
+      'These words must never be lost.\n'
+    );
+    assert.equal(
+      await fs.readFile(path.join(res.preservedAt, 'custom', 'only-in-target.txt'), 'utf8'),
+      'precious original\n'
+    );
+    assert.equal(
+      JSON.parse(await fs.readFile(path.join(res.preservedAt, 'state.json'), 'utf8')).theme,
+      'old-theme'
+    );
+
+    // Recover the preserved snapshot back into target using backup + restore.
+    const recoveryBackup = await createArchiveBackup(res.preservedAt);
+    const recovered = await restoreArchiveBackup(target, recoveryBackup.buffer);
+    assert.equal(recovered.ok, true);
+    assert.equal(
+      await fs.readFile(path.join(target, 'manuscripts', 'ms-draft', '01-draft.md'), 'utf8'),
+      'These words must never be lost.\n'
+    );
+    assert.equal(
+      await fs.readFile(path.join(target, 'custom', 'only-in-target.txt'), 'utf8'),
+      'precious original\n'
+    );
+  });
+
+  await check('restore rolls back cleanly if an error occurs mid-restore', async () => {
+    const src = path.join(rootTmp, 'rollback-src');
+    const target = path.join(rootTmp, 'rollback-target');
+
+    await writeFileEnsuringDir(path.join(src, 'state.json'), JSON.stringify({ version: 'new' }) + '\n');
+    const backup = await createArchiveBackup(src);
+
+    await writeFileEnsuringDir(path.join(target, 'state.json'), JSON.stringify({ version: 'original' }) + '\n');
+    await writeFileEnsuringDir(path.join(target, 'notes', 'keep.jsonl'), '{"id":"a-1"}\n');
+
+    await assert.rejects(
+      () =>
+        restoreArchiveBackup(target, backup.buffer, {
+          _beforeFinalize: async () => {
+            throw new Error('Simulated disk failure');
+          },
+        }),
+      /Simulated disk failure/
+    );
+
+    // Original archive files must be back in place intact.
+    assert.equal(
+      JSON.parse(await fs.readFile(path.join(target, 'state.json'), 'utf8')).version,
+      'original'
+    );
+    assert.equal(await fs.readFile(path.join(target, 'notes', 'keep.jsonl'), 'utf8'), '{"id":"a-1"}\n');
+  });
+
+  await check('empty archive backup and restore', async () => {
+    const emptyDir = path.join(rootTmp, 'empty-src');
+    const dstDir = path.join(rootTmp, 'empty-dst');
+    await fs.mkdir(emptyDir, { recursive: true });
+    await writeFileEnsuringDir(path.join(dstDir, 'custom', 'existing.txt'), 'existing data\n');
+
+    const created = await createArchiveBackup(emptyDir);
+    assert.equal(created.fileCount, 0);
+    assert.equal(created.totalBytes, 0);
+    assert.deepEqual(created.manifest.counts, {
+      works: 0,
+      manuscripts: 0,
+      annotations: 0,
+      memories: 0,
+      summons: 0,
+      files: 0,
+    });
+
+    const inspected = await inspectBackup(created.buffer);
+    assert.equal(inspected.ok, true);
+    assert.equal(inspected.fileCount, 0);
+    assert.equal(inspected.totalBytes, 0);
+
+    const restored = await restoreArchiveBackup(dstDir, created.buffer);
+    assert.equal(restored.ok, true);
+    assert.equal(restored.restoredFiles, 0);
+    // Existing file preserved in .trash, standard layout dirs exist.
+    assert.equal(
+      await fs.readFile(path.join(restored.preservedAt, 'custom', 'existing.txt'), 'utf8'),
+      'existing data\n'
+    );
+    const booksStat = await fs.stat(path.join(dstDir, 'books'));
+    assert.ok(booksStat.isDirectory());
+  });
+
+  await check('tampered and corrupted backups fail SHA-256/CRC checks and leave target untouched', async () => {
+    const src = path.join(rootTmp, 'tamper-src');
+    const target = path.join(rootTmp, 'tamper-target');
+    await writeFileEnsuringDir(path.join(src, 'state.json'), JSON.stringify({ theme: 'mordant' }) + '\n');
+    await writeFileEnsuringDir(path.join(target, 'state.json'), JSON.stringify({ theme: 'untouched' }) + '\n');
+
+    const backup = await createArchiveBackup(src);
+
+    // 1. Re-zip with modified file content (valid ZIP & CRC-32, invalid manifest SHA-256).
+    const tamperedZip = new AdmZip(backup.buffer);
+    tamperedZip.updateFile('archive/state.json', Buffer.from(JSON.stringify({ theme: 'evil' }) + '\n', 'utf8'));
+    const tamperedBuf = tamperedZip.toBuffer();
+
+    await assert.rejects(
+      () => inspectBackup(tamperedBuf),
+      (err) => err.statusCode === 400 && /size mismatch|SHA-256/i.test(err.message)
+    );
+
+    // 2. Same-length byte swap so size matches and ONLY SHA-256 catches it.
+    const sameLenZip = new AdmZip(backup.buffer);
+    sameLenZip.updateFile('archive/state.json', Buffer.from(JSON.stringify({ theme: 'mordanX' }) + '\n', 'utf8'));
+    const sameLenBuf = sameLenZip.toBuffer();
+
+    await assert.rejects(
+      () => inspectBackup(sameLenBuf),
+      (err) => err.statusCode === 400 && /SHA-256/i.test(err.message)
+    );
+    await assert.rejects(
+      () => restoreArchiveBackup(target, sameLenBuf),
+      (err) => err.statusCode === 400 && /SHA-256/i.test(err.message)
+    );
+
+    // 3. Extra smuggled file inside archive/ not in manifest.
+    const smuggledZip = new AdmZip(backup.buffer);
+    smuggledZip.addFile('archive/extra.txt', Buffer.from('smuggled', 'utf8'));
+    await assert.rejects(
+      () => inspectBackup(smuggledZip.toBuffer()),
+      (err) => err.statusCode === 400
+    );
+
+    // 4. Random non-zip garbage.
+    await assert.rejects(
+      () => restoreArchiveBackup(target, Buffer.from('not a zip file at all')),
+      (err) => err.statusCode === 400
+    );
+
+    // Target archive must be completely untouched (no .trash created, original state intact).
+    const targetFiles = await listAllFilesRel(target);
+    assert.deepEqual(targetFiles, ['state.json']);
+    assert.equal(JSON.parse(await fs.readFile(path.join(target, 'state.json'), 'utf8')).theme, 'untouched');
+    await assert.rejects(() => fs.access(path.join(target, '.trash')));
+  });
+
+  await check('hostile zips (path traversal, backslashes, null bytes, missing manifest, zip bombs) rejected before touching disk', async () => {
+    const target = path.join(rootTmp, 'hostile-target');
+    await writeFileEnsuringDir(path.join(target, 'keep.txt'), 'safe\n');
+
+    const emptyManifest = JSON.stringify({
+      format: 'alexandria-archive-backup',
+      version: 1,
+      createdAt: '2026-06-15T00:00:00.000Z',
+      counts: { works: 0, manuscripts: 0, annotations: 0, memories: 0, summons: 0, files: 0 },
+      files: [],
+    });
+
+    const hostileCases = [
+      {
+        label: 'dot-dot traversal',
+        buf: buildRawZip([
+          { name: 'backup-manifest.json', data: emptyManifest },
+          { name: '../../evil.txt', data: 'pwned' },
+        ]),
+      },
+      {
+        label: 'archive prefix traversal',
+        buf: buildRawZip([
+          { name: 'backup-manifest.json', data: emptyManifest },
+          { name: 'archive/books/../../../evil.txt', data: 'pwned' },
+        ]),
+      },
+      {
+        label: 'backslash traversal',
+        buf: buildRawZip([
+          { name: 'backup-manifest.json', data: emptyManifest },
+          { name: 'archive/books\\..\\..\\evil.txt', data: 'pwned' },
+        ]),
+      },
+      {
+        label: 'absolute POSIX path',
+        buf: buildRawZip([
+          { name: 'backup-manifest.json', data: emptyManifest },
+          { name: '/etc/passwd', data: 'root' },
+        ]),
+      },
+      {
+        label: 'Windows drive path',
+        buf: buildRawZip([
+          { name: 'backup-manifest.json', data: emptyManifest },
+          { name: 'C:/Windows/win.ini', data: 'ini' },
+        ]),
+      },
+      {
+        label: 'null byte in entry path',
+        buf: buildRawZip([
+          { name: 'backup-manifest.json', data: emptyManifest },
+          { name: Buffer.from('archive/state.json\0.txt', 'utf8'), data: '{}' },
+        ]),
+      },
+      {
+        label: 'missing manifest',
+        buf: buildRawZip([{ name: 'archive/state.json', data: '{}' }]),
+      },
+      {
+        label: 'zip bomb (> 500MB declared)',
+        buf: buildRawZip(
+          [{ name: 'backup-manifest.json', data: emptyManifest }],
+          { overrideUncompressedSize: 600 * 1024 * 1024 }
+        ),
+      },
+      {
+        label: 'zip bomb (> 20,000 entries declared)',
+        buf: buildRawZip(
+          [{ name: 'backup-manifest.json', data: emptyManifest }],
+          { overrideEntryCount: 25_000 }
+        ),
+      },
+      {
+        label: 'lying header (actual inflated size differs from declared)',
+        buf: buildRawZip([
+          {
+            name: 'backup-manifest.json',
+            data: Buffer.from('A'.repeat(2048), 'utf8'),
+            method: 8,
+            declaredUncompressedSize: 10,
+          },
+        ]),
+      },
+    ];
+
+    for (const tc of hostileCases) {
+      await assert.rejects(
+        () => restoreArchiveBackup(target, tc.buf),
+        (err) => err && err.statusCode === 400,
+        `Expected 400 rejection for ${tc.label}`
+      );
+    }
+
+    // Verify nothing leaked or modified target or its parent.
+    assert.deepEqual(await listAllFilesRel(target), ['keep.txt']);
+    await assert.rejects(() => fs.access(path.join(rootTmp, 'evil.txt')));
+    await assert.rejects(() => fs.access(path.join(target, '.trash')));
+  });
+
+  await check('thinBackups GFS retention over 550 daily backups spanning 18 months', async () => {
+    const folder = path.join(rootTmp, 'thin-folder');
+    await fs.mkdir(folder, { recursive: true });
+
+    // Generate 550 consecutive daily backups from 2025-01-01 to 2026-07-04.
+    const startMs = Date.UTC(2025, 0, 1);
+    const totalDays = 550;
+    const allDates = [];
+    for (let i = 0; i < totalDays; i++) {
+      const d = new Date(startMs + i * 86_400_000);
+      const dateStr = d.toISOString().slice(0, 10);
+      allDates.push(dateStr);
+      await fs.writeFile(path.join(folder, `alexandria-backup-${dateStr}.zip`), 'stub');
+    }
+
+    const latestDate = allDates[allDates.length - 1]; // 2026-07-04
+    // Add a second timestamped backup on the latest day (must also be kept in daily tier).
+    await fs.writeFile(path.join(folder, `alexandria-backup-${latestDate}-180000.zip`), 'stub2');
+
+    // Add unrelated user files that must NEVER be touched.
+    await fs.writeFile(path.join(folder, 'my-notes.txt'), 'personal note');
+    await fs.writeFile(path.join(folder, 'vacation-photos.zip'), 'photos');
+    await fs.writeFile(path.join(folder, 'alexandria-backup-2026-99-99.zip'), 'not valid date');
+    await writeFileEnsuringDir(path.join(folder, 'other-dir', 'keep.txt'), 'nested');
+
+    // Verify listBackups returns only valid Alexandria backups, newest first.
+    const beforeList = await listBackups(folder);
+    assert.equal(beforeList.length, totalDays + 1);
+    assert.equal(beforeList[0].filename, `alexandria-backup-${latestDate}-180000.zip`);
+    assert.equal(beforeList[1].filename, `alexandria-backup-${latestDate}.zip`);
+    assert.equal(beforeList[beforeList.length - 1].date, '2025-01-01');
+
+    const now = new Date(`${latestDate}T20:00:00Z`);
+    const res = await thinBackups(folder, {
+      keepDaily: 7,
+      keepWeekly: 4,
+      keepMonthly: 12,
+      now,
+    });
+
+    assert.equal(res.kept.length + res.removed.length, totalDays + 1);
+
+    const keptNames = new Set(res.kept.map((b) => b.filename));
+    const keptDates = new Set(res.kept.map((b) => b.date));
+
+    // 1. All backups from the 7 most recent days are kept (including both on latestDate).
+    const expectedDailyDates = allDates.slice(-7);
+    for (const d of expectedDailyDates) {
+      assert.ok(keptNames.has(`alexandria-backup-${d}.zip`), `Missing daily backup ${d}`);
+    }
+    assert.ok(keptNames.has(`alexandria-backup-${latestDate}-180000.zip`), 'Missing second same-day backup');
+
+    // 2. All 4 most recent ISO weeks are represented.
+    const expectedWeeks = [];
+    for (let i = allDates.length - 1; i >= 0 && expectedWeeks.length < 4; i--) {
+      const wk = isoWeekKey(allDates[i]);
+      if (!expectedWeeks.includes(wk)) expectedWeeks.push(wk);
+    }
+    const keptWeeks = new Set(res.kept.map((b) => isoWeekKey(b.date)));
+    for (const wk of expectedWeeks) {
+      assert.ok(keptWeeks.has(wk), `Missing weekly slot ${wk}`);
+    }
+
+    // 3. All 12 most recent calendar months are represented, and older months are removed.
+    const expectedMonths = [];
+    for (let i = allDates.length - 1; i >= 0 && expectedMonths.length < 12; i--) {
+      const ym = allDates[i].slice(0, 7);
+      if (!expectedMonths.includes(ym)) expectedMonths.push(ym);
+    }
+    const keptMonths = new Set(res.kept.map((b) => b.date.slice(0, 7)));
+    assert.equal(keptMonths.size, 12);
+    for (const ym of expectedMonths) {
+      assert.ok(keptMonths.has(ym), `Missing monthly slot ${ym}`);
+    }
+    assert.ok(!keptDates.has('2025-07-31'), 'Month 13 should be thinned');
+    assert.ok(!keptDates.has('2025-01-01'), 'Month 18 should be thinned');
+
+    // Total kept should be small (around 19-21 out of 551).
+    assert.ok(res.kept.length >= 16 && res.kept.length <= 24, `Unexpected kept count: ${res.kept.length}`);
+    assert.ok(res.removed.length > 520);
+
+    // Unrelated files must remain completely untouched.
+    assert.equal(await fs.readFile(path.join(folder, 'my-notes.txt'), 'utf8'), 'personal note');
+    assert.equal(await fs.readFile(path.join(folder, 'vacation-photos.zip'), 'utf8'), 'photos');
+    assert.equal(await fs.readFile(path.join(folder, 'alexandria-backup-2026-99-99.zip'), 'utf8'), 'not valid date');
+    assert.equal(await fs.readFile(path.join(folder, 'other-dir', 'keep.txt'), 'utf8'), 'nested');
+
+    // Single-backup guarantee: thinBackups must NEVER delete the last backup.
+    const singleDir = path.join(rootTmp, 'thin-single');
+    await fs.mkdir(singleDir, { recursive: true });
+    await fs.writeFile(path.join(singleDir, 'alexandria-backup-2020-01-01.zip'), 'only one');
+    const singleRes = await thinBackups(singleDir, { keepDaily: 1, keepWeekly: 1, keepMonthly: 1, now });
+    assert.equal(singleRes.kept.length, 1);
+    assert.equal(singleRes.removed.length, 0);
+    assert.equal(await fs.readFile(path.join(singleDir, 'alexandria-backup-2020-01-01.zip'), 'utf8'), 'only one');
+  });
+
+  await check('settings validation, runScheduledBackupIfDue once-per-day, and scheduler', async () => {
+    const archiveDir = path.join(rootTmp, 'sched-archive');
+    const backupDir = path.join(rootTmp, 'sched-archive-backups'); // sibling sharing string prefix!
+    await writeFileEnsuringDir(path.join(archiveDir, 'state.json'), JSON.stringify({ theme: 'mordant' }) + '\n');
+    await writeFileEnsuringDir(path.join(archiveDir, 'custom', 'diary.txt'), 'Day one.\n');
+
+    // Defaults.
+    const initial = await getBackupSettings(archiveDir);
+    assert.equal(initial.enabled, false);
+    assert.equal(initial.folder, null);
+    assert.equal(initial.keepDaily, 7);
+    assert.equal(initial.keepWeekly, 4);
+    assert.equal(initial.keepMonthly, 12);
+
+    // Reject backup folder equal to or inside archiveDir.
+    await assert.rejects(
+      () => updateBackupSettings(archiveDir, { folder: archiveDir }),
+      (err) => err.statusCode === 400
+    );
+    await assert.rejects(
+      () => updateBackupSettings(archiveDir, { folder: path.join(archiveDir, 'backups') }),
+      (err) => err.statusCode === 400
+    );
+    await assert.rejects(
+      () => updateBackupSettings(archiveDir, { folder: path.join(archiveDir, 'books', 'nested') }),
+      (err) => err.statusCode === 400
+    );
+
+    // Reject non-positive / non-integer retention limits.
+    for (const bad of [0, -2, 1.5, '7', NaN]) {
+      await assert.rejects(
+        () => updateBackupSettings(archiveDir, { keepDaily: bad }),
+        (err) => err.statusCode === 400
+      );
+    }
+
+    // Disabled -> does not run.
+    const skippedDisabled = await runScheduledBackupIfDue(archiveDir, {
+      now: new Date('2026-08-10T09:00:00Z'),
+    });
+    assert.equal(skippedDisabled.ran, false);
+    assert.equal(skippedDisabled.reason, 'disabled');
+
+    // Sibling folder sharing string prefix is allowed; preserves other state.json keys.
+    const updated = await updateBackupSettings(archiveDir, {
+      enabled: true,
+      folder: backupDir,
+      keepDaily: 3,
+      keepWeekly: 2,
+      keepMonthly: 6,
+    });
+    assert.equal(updated.enabled, true);
+    assert.equal(updated.folder, path.resolve(backupDir));
+    const rawState = JSON.parse(await fs.readFile(path.join(archiveDir, 'state.json'), 'utf8'));
+    assert.equal(rawState.theme, 'mordant');
+
+    // First run on 2026-08-10 succeeds.
+    const run1 = await runScheduledBackupIfDue(archiveDir, {
+      now: new Date('2026-08-10T09:00:00Z'),
+    });
+    assert.equal(run1.ran, true);
+    assert.equal(run1.date, '2026-08-10');
+    assert.equal(run1.backup.filename, 'alexandria-backup-2026-08-10.zip');
+    assert.equal(run1.settings.lastBackupFile, 'alexandria-backup-2026-08-10.zip');
+    assert.equal(run1.settings.lastBackupAt, '2026-08-10T09:00:00.000Z');
+    const verified = await inspectBackup(run1.backup.path);
+    assert.equal(verified.ok, true);
+
+    // Second run on the same day is skipped.
+    const run2 = await runScheduledBackupIfDue(archiveDir, {
+      now: new Date('2026-08-10T21:45:00Z'),
+    });
+    assert.equal(run2.ran, false);
+    assert.equal(run2.reason, 'already-backed-up-today');
+
+    // Next day runs again.
+    const run3 = await runScheduledBackupIfDue(archiveDir, {
+      now: new Date('2026-08-11T08:00:00Z'),
+    });
+    assert.equal(run3.ran, true);
+    assert.equal(run3.backup.filename, 'alexandria-backup-2026-08-11.zip');
+    assert.equal((await listBackups(backupDir)).length, 2);
+
+    // startBackupScheduler triggers an immediate check and stops cleanly.
+    const schedArchive2 = path.join(rootTmp, 'sched-timer-archive');
+    const schedBackup2 = path.join(rootTmp, 'sched-timer-backups');
+    await writeFileEnsuringDir(path.join(schedArchive2, 'state.json'), '{}\n');
+    await updateBackupSettings(schedArchive2, { enabled: true, folder: schedBackup2 });
+
+    let schedulerRan = null;
+    await new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('Scheduler did not fire immediate check')), 5000);
+      const handle = startBackupScheduler(schedArchive2, {
+        intervalMs: 60 * 60 * 1000,
+        onBackup: (res) => {
+          schedulerRan = res;
+          clearTimeout(timeout);
+          handle.stop();
+          resolve();
+        },
+        onError: (err) => {
+          clearTimeout(timeout);
+          handle.stop();
+          reject(err);
+        },
+      });
+    });
+    assert.equal(schedulerRan?.ran, true);
+    assert.equal((await listBackups(schedBackup2)).length, 1);
+  });
+} finally {
+  await fs.rm(rootTmp, { recursive: true, force: true });
+}
+
+if (failed > 0) {
+  console.log(`\nexport-backup: ${failed} failed`);
+  process.exit(1);
+}
+console.log('\nexport-backup: all checks passed');
