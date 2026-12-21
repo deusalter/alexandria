@@ -1,0 +1,331 @@
+:root {
+  font-synthesis: none;
+  --ink: #d8ccb0; --ink2: #a99d84; --faint: #6f6a5e; --rule: rgba(216, 204, 176, 0.28);
+  --bg: #04060c; --panel: rgba(5, 8, 16, 0.95); --accent: #e0c27c; --red: #d9826a;
+  --p-book: #d9e2ff; --p-human: #ffd58e; --p-claude: #ffa46e; --p-codex: #86b4ff; --p-antigravity: #ff7a6a;
+  --bridge: #bba6ff;
+}
+body.chart {
+  --ink: #2a2118; --ink2: #5b4a38; --faint: #8b7a64; --rule: rgba(60, 40, 20, 0.35);
+  --bg: #ece2cc; --panel: rgba(240, 232, 214, 0.94); --accent: #8a2e1c; --red: #8a2e1c;
+  --p-book: #22201e; --p-human: #a52a2a; --p-claude: #b8731c; --p-codex: #1f4e8c; --p-antigravity: #2f7d6a;
+  --bridge: #6c3a8a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); }
+body { font-family: "EB Garamond", serif; font-kerning: normal; text-rendering: optimizeLegibility; }
+canvas#gl, canvas#ink, canvas#dissolve { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+canvas#gl { cursor: grab; }
+canvas#gl.dragging { cursor: grabbing; }
+canvas#gl.pointing { cursor: pointer; }
+canvas#ink, canvas#dissolve { pointer-events: none; }
+canvas#dissolve { z-index: 2; opacity: 0; }
+.chrome { transition: opacity 0.6s ease; }
+body.ambient .chrome { opacity: 0 !important; pointer-events: none; }
+body.legend-open #commission, body.legend-open #errata-stamp { opacity: 0; pointer-events: none; }
+body.zoomed #title, body.errata-open #title { opacity: 0; pointer-events: none; }
+body.embed #title { display: none !important; }
+body.embed #loading .ld-b { display: none; }
+/* hosted mode (?hosted=1 inside Alexandria shell): shell owns all chrome, stamps, logs & legend trigger */
+body.hosted #title,
+body.hosted #legend-btn,
+body.hosted #commission,
+body.hosted #errata,
+body.hosted #errata-stamp,
+body.hosted #brief,
+body.hosted #proposal,
+body.hosted #toast { display: none !important; }
+
+/* ---------------------------------------------------------------- minimal title & legend mark */
+#title { position: fixed; left: 24px; top: 18px; pointer-events: none; z-index: 3; }
+#title h1 { font-family: "IM Fell Double Pica", serif; font-weight: 400; font-size: 32px; line-height: 1; margin: 0; color: var(--ink); letter-spacing: 0.015em; text-shadow: 0 1px 16px var(--bg); }
+
+#legend-btn {
+  position: fixed; right: 18px; top: 16px; z-index: 5;
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  border: 1px solid var(--rule); color: var(--ink2);
+  padding: 4px 10px; cursor: pointer; backdrop-filter: blur(4px);
+  font-family: "Old Standard TT", serif; font-size: 13px; line-height: 1.15;
+}
+#legend-btn:hover, #legend-btn.on { color: var(--ink); border-color: var(--ink2); }
+#legend-btn kbd { border: 0; padding: 0; margin: 0; font-size: 13px; color: inherit; }
+
+.p-book { color: var(--p-book); } .p-human { color: var(--p-human); } .p-claude { color: var(--p-claude); }
+.p-codex { color: var(--p-codex); } .p-antigravity { color: var(--p-antigravity); }
+.keys { font-family: "IM Fell English", serif; font-style: italic; font-size: 12.5px; color: var(--faint); margin-top: 12px; line-height: 1.9; }
+kbd { font-family: "Old Standard TT", serif; font-style: normal; font-size: 11px; border: 1px solid var(--rule); padding: 0 4px 1px; margin-right: 2px; color: var(--ink2); }
+
+/* ---------------------------------------------------------------- legend */
+#legend {
+  position: fixed; left: 50%; bottom: 3vh; transform: translateX(-50%); width: min(1180px, 92vw);
+  max-height: 88vh; overflow-y: auto; z-index: 20;
+  background: var(--panel); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+  padding: 18px 26px 12px; font-family: "IM Fell English", serif; color: var(--ink2); font-size: 14px;
+  scrollbar-width: thin; scrollbar-color: var(--rule) transparent;
+}
+#legend .lg-close { position: absolute; top: 12px; right: 16px; background: none; border: 1px solid var(--rule); color: var(--faint); font-family: "Old Standard TT", serif; font-size: 11.5px; padding: 1px 7px; cursor: pointer; }
+#legend .lg-close:hover { color: var(--ink); border-color: var(--ink2); }
+#legend h2 { font-family: "IM Fell English SC", serif; font-weight: 400; letter-spacing: 0.3em; font-size: 15px; margin: 0 0 6px; color: var(--ink); text-align: center; }
+#legend .honest { font-style: italic; text-align: center; margin: 0 auto 10px; max-width: 900px; color: var(--ink); font-size: 15px; }
+#legend .lg-meta { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 10px 24px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 8px 0; margin: 0 0 12px; }
+#legend .lg-desc { font-style: italic; font-size: 14px; color: var(--ink2); margin: 0; flex: 1 1 320px; }
+#legend .facts { margin: 0; display: flex; flex-wrap: wrap; gap: 6px 20px; }
+#legend .facts div { display: flex; align-items: baseline; gap: 6px; }
+#legend dt { font-family: "IM Fell English SC", serif; font-size: 11px; letter-spacing: 0.18em; color: var(--faint); }
+#legend dd { margin: 0; font-family: "Old Standard TT", serif; font-size: 14.5px; color: var(--ink); font-variant-numeric: oldstyle-nums; }
+#legend .asked { font-size: 12px; color: var(--faint); font-style: italic; }
+#legend .lg-grid { display: grid; grid-template-columns: 1.15fr 1.15fr 1fr; gap: 26px; }
+#legend h3 { font-family: "IM Fell English SC", serif; font-weight: 400; letter-spacing: 0.18em; font-size: 13px; margin: 4px 0 8px; color: var(--ink); }
+#legend h3 span { font-family: "IM Fell English", serif; font-style: italic; letter-spacing: 0; color: var(--faint); }
+#legend p { margin: 0 0 10px; line-height: 1.4; }
+.lg-row { display: flex; gap: 12px; align-items: center; margin: 0 0 8px; line-height: 1.3; }
+.lg-c { width: 120px; height: 26px; flex: none; }
+.lg-greek { font-family: "GFS Didot", serif; font-size: 17px; width: 120px; flex: none; text-align: center; color: var(--ink); }
+@media (max-width: 980px) {
+  #legend { padding: 14px 16px 10px; font-size: 13px; }
+  #legend .lg-grid { grid-template-columns: 1fr 1fr; gap: 16px; }
+}
+
+/* ---------------------------------------------------------------- the catalogue entry */
+#entry {
+  backdrop-filter: blur(6px);
+  position: fixed; right: 4vw; top: 50%; transform: translateY(-50%); width: min(460px, 34vw); max-height: 88vh; overflow: auto;
+  padding: 22px 26px 18px; background: var(--panel); border-left: 1px solid var(--rule);
+  font-family: "EB Garamond", serif; color: var(--ink); scrollbar-width: thin; scrollbar-color: var(--rule) transparent;
+}
+#entry .desig { font-family: "Old Standard TT", serif; font-size: 13px; letter-spacing: 0.12em; color: var(--faint); }
+#entry .desig b { font-family: "GFS Didot", serif; font-weight: 400; font-size: 20px; letter-spacing: 0; color: var(--accent); margin-right: 4px; }
+#entry h2 { font-family: "IM Fell English", serif; font-weight: 400; font-size: 25px; line-height: 1.15; margin: 6px 0 8px; }
+#entry .meta { font-family: "IM Fell English", serif; font-style: italic; font-size: 14.5px; color: var(--ink2); margin-bottom: 12px; }
+#entry .meta .sw { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin: 0 4px 1px 0; vertical-align: middle; }
+#entry .text { font-size: 17px; line-height: 1.55; color: var(--ink); hanging-punctuation: first; font-variant-numeric: oldstyle-nums; }
+#entry .text p { margin: 0 0 0.6em; }
+#entry .text p + p { text-indent: 1.2em; margin-top: -0.6em; }
+#entry .src { font-family: "IM Fell English", serif; font-style: italic; font-size: 13.5px; color: var(--faint); margin: 6px 0 12px; }
+#entry .synthetic { font-style: italic; color: var(--ink2); font-size: 15px; }
+#entry h3 { font-family: "IM Fell English SC", serif; font-weight: 400; letter-spacing: 0.2em; font-size: 12.5px; color: var(--faint); margin: 16px 0 6px; border-top: 1px solid var(--rule); padding-top: 10px; }
+#entry ol { list-style: none; padding: 0; margin: 0; }
+#entry li { display: grid; grid-template-columns: 104px 1fr; gap: 10px; align-items: baseline; padding: 3px 0; cursor: pointer; font-size: 15px; line-height: 1.25; }
+#entry li:hover .nm { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+#entry li .k { font-family: "IM Fell English", serif; font-style: italic; font-size: 12.5px; color: var(--faint); }
+#entry li svg { display: inline-block; vertical-align: middle; margin-right: 6px; }
+#entry li > span:first-child { white-space: nowrap; }
+#entry .close { position: absolute; top: 12px; right: 16px; font-family: "IM Fell English", serif; font-style: italic; font-size: 13px; color: var(--faint); cursor: pointer; }
+
+/* ---------------------------------------------------------------- seek */
+#seek { position: fixed; left: 50%; top: 9vh; transform: translateX(-50%); width: 460px; font-family: "IM Fell English", serif; background: var(--panel); padding: 12px 18px 10px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); backdrop-filter: blur(6px); }
+#seek label { font-family: "IM Fell English SC", serif; letter-spacing: 0.3em; font-size: 12px; color: var(--faint); display: block; text-align: center; margin-bottom: 2px; }
+#seek input { width: 100%; background: transparent; border: 0; border-bottom: 1px solid var(--rule); color: var(--ink); font-family: "IM Fell English", serif; font-style: italic; font-size: 24px; text-align: center; padding: 4px 0 6px; outline: none; }
+#seek input::placeholder { color: var(--faint); }
+#seek ol { list-style: none; margin: 8px -18px 0; padding: 0; }
+#seek li { padding: 5px 12px; font-size: 16px; display: flex; gap: 12px; align-items: baseline; cursor: pointer; color: var(--ink2); }
+#seek li.on, #seek li:hover { color: var(--ink); background: rgba(128, 110, 80, 0.12); }
+#seek li .d { font-family: "Old Standard TT", serif; font-size: 12px; color: var(--faint); min-width: 64px; }
+#seek li .d b { font-family: "GFS Didot", serif; font-weight: 400; font-size: 15px; color: var(--accent); }
+
+/* ---------------------------------------------------------------- captions (ambient) */
+#caption { position: fixed; left: 6vw; bottom: 9vh; max-width: 760px; pointer-events: none; opacity: 0; transition: opacity 2.2s ease; }
+#caption.on { opacity: 1; }
+#caption::before { content: ""; position: absolute; inset: -70px -110px -60px -90px; z-index: -1; background: radial-gradient(farthest-side, var(--bg) 0%, color-mix(in srgb, var(--bg) 86%, transparent) 58%, transparent 100%); }
+#caption .cap-a { font-family: "IM Fell English SC", serif; letter-spacing: 0.34em; font-size: 15px; color: var(--accent); margin-bottom: 10px; }
+#caption .cap-b { font-family: "IM Fell English", serif; font-style: italic; font-size: 25px; line-height: 1.38; color: var(--ink); text-shadow: 0 0 24px var(--bg), 0 0 6px var(--bg); }
+#caption .cap-b .who { display: block; font-style: normal; font-family: "IM Fell English SC", serif; letter-spacing: 0.18em; font-size: 13px; color: var(--ink2); margin-top: 10px; }
+
+/* ---------------------------------------------------------------- hud, loading, failure */
+#hud { position: fixed; left: 14px; top: 12px; font-family: "Old Standard TT", serif; font-size: 12.5px; line-height: 1.45; color: var(--ink2); white-space: pre; pointer-events: none; }
+#loading { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 7vh; pointer-events: none; transition: opacity 1.4s ease; }
+#loading.gone { opacity: 0; }
+#loading .ld-a { font-family: "IM Fell English SC", serif; letter-spacing: 0.5em; font-size: 15px; color: var(--accent); }
+#loading .ld-b { font-family: "IM Fell English", serif; font-style: italic; font-size: 15px; color: var(--ink2); margin-top: 6px; }
+#fail { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; font-family: "IM Fell English", serif; font-style: italic; font-size: 22px; color: var(--ink); text-align: center; padding: 20vh 20vw; }
+
+[hidden] { display: none !important; }
+
+/* round two: the line language of the kinds, the companions by kind and destination */
+.qk-star { width: 46px; display: inline-flex; gap: 10px; align-items: center; justify-content: center; }
+.qk-star i { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+.qk-star i.solid { background: var(--ink); }
+.qk-star i.stip { background: radial-gradient(circle, var(--ink) 0.8px, transparent 1.1px) 0 0 / 2.6px 2.6px; box-shadow: 0 0 0 0.5px color-mix(in srgb, var(--ink) 40%, transparent); }
+.qk-kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; margin: 8px 0 2px; }
+.qk-kinds div { display: flex; align-items: center; gap: 7px; font-size: 13px; font-style: italic; color: var(--ink2); }
+.qk-kinds svg { flex: none; }
+.rule-of-plate { font-family: "IM Fell English", serif; font-style: italic; font-size: 14px; line-height: 1.4; color: var(--ink); margin: 14px 0 0; padding-left: 12px; border-left: 1px solid var(--rule); }
+#lg-kinds .lg-row svg { width: 120px; flex: none; }
+.lg-note { font-style: italic; font-size: 13.5px; color: var(--ink2); margin: 6px 0 0; }
+#entry h3 .drawn { letter-spacing: 0.04em; font-family: "IM Fell English", serif; font-style: italic; text-transform: none; font-size: 12.5px; margin-left: 6px; }
+#entry .kgroup { margin: 8px 0 10px; }
+#entry .khead { display: flex; align-items: center; gap: 10px; font-family: "IM Fell English SC", serif; letter-spacing: 0.12em; font-size: 13px; color: var(--ink2); margin-bottom: 3px; }
+#entry li.kc { display: grid; grid-template-columns: 104px 1fr; gap: 10px; align-items: baseline; padding: 2px 0; cursor: default; font-size: 14.5px; line-height: 1.3; }
+#entry li.kc .cn { font-family: "IM Fell English", serif; font-style: italic; font-size: 13px; color: var(--faint); }
+#entry li.kc .items a { display: block; cursor: pointer; color: var(--ink2); }
+#entry li.kc .items a.on { color: var(--ink); }
+#entry li.kc .items a.gen { font-style: italic; }
+#entry li.kc .items a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+#entry li.kc .gk { font-family: "GFS Didot", serif; }
+#entry li.kc .cf { font-family: "Old Standard TT", serif; font-size: 11.5px; color: var(--faint); }
+#entry li.kc .why { display: block; font-style: italic; font-size: 12.5px; line-height: 1.3; color: var(--faint); margin: 1px 0 4px 10px; }
+#entry li.kc .more { display: block; font-style: italic; font-size: 13px; color: var(--faint); }
+#entry .work-meta { font-style: italic; font-size: 15px; line-height: 1.48; color: var(--ink2); margin: 6px 0 10px; }
+#entry .work-meta p { margin: 0 0 0.45em; }
+
+/* the leaf: a page the eyepiece opens into */
+#leaf { position: fixed; inset: 0; z-index: 30; overflow: auto; background: var(--leaf-bg); color: var(--leaf-ink);
+  display: grid; grid-template-columns: minmax(40px, 1fr) minmax(0, 37.5em) 40px minmax(240px, 22em) minmax(40px, 1fr); grid-template-rows: auto 1fr auto; column-gap: 0;
+  clip-path: circle(var(--r0) at var(--lx) var(--ly)); transition: clip-path 720ms cubic-bezier(.6,.05,.25,1); font-family: "EB Garamond", serif; }
+#leaf.open { clip-path: circle(var(--r1) at var(--lx) var(--ly)); }
+#leaf.still { transition: opacity 200ms linear; clip-path: none; opacity: 0; }
+#leaf.still.open { opacity: 1; }
+body.night { --leaf-bg: #0c0f18; --leaf-ink: #ebe2cc; --leaf-ink2: #b9ad93; }
+body.chart { --leaf-bg: #efe6d0; --leaf-ink: #1d1712; --leaf-ink2: #4c3e30; }
+#leaf header { grid-column: 2 / 5; padding: 9vh 0 3vh; border-bottom: 1px solid var(--rule); margin-bottom: 4vh; }
+#leaf .l-desig { font-family: "IM Fell English SC", serif; letter-spacing: 0.24em; font-size: 14px; color: var(--leaf-ink2); }
+#leaf .l-desig b { font-family: "GFS Didot", serif; font-weight: 400; font-size: 26px; letter-spacing: 0; color: var(--accent); }
+#leaf h1 { font-family: "IM Fell Double Pica", serif; font-weight: 400; font-size: 46px; line-height: 1.08; margin: 10px 0 12px; max-width: 22em; }
+#leaf .l-meta { font-family: "IM Fell English", serif; font-style: italic; font-size: 16px; color: var(--leaf-ink2); }
+#leaf .l-body { grid-column: 2; }
+#leaf .l-text { font-size: 21px; line-height: 1.58; font-variant-numeric: oldstyle-nums; hanging-punctuation: first; }
+#leaf .l-text p { margin: 0; }
+#leaf .l-text p + p { text-indent: 1.4em; }
+#leaf .l-text.l-gen p + p { text-indent: 0; margin-top: 0.8em; }
+#leaf .l-gen { font-style: italic; }
+#leaf .l-src { font-family: "IM Fell English", serif; font-style: italic; font-size: 15px; color: var(--leaf-ink2); margin: 2em 0 4em; }
+#leaf .l-rel { grid-column: 4; font-size: 15px; color: var(--leaf-ink2); }
+#leaf .l-rel h3 { font-family: "IM Fell English SC", serif; font-weight: 400; letter-spacing: 0.2em; font-size: 13px; margin: 0 0 8px; color: var(--leaf-ink2); }
+#leaf .l-rel .kgroup { margin: 8px 0 12px; }
+#leaf .l-rel .khead { display: flex; gap: 10px; align-items: center; font-family: "IM Fell English SC", serif; letter-spacing: 0.12em; font-size: 13px; }
+#leaf .l-rel ol { list-style: none; padding: 0; margin: 4px 0 0; }
+#leaf .l-rel li.kc { display: block; margin: 0 0 4px; }
+#leaf .l-rel .cn { display: block; font-style: italic; font-size: 13.5px; }
+#leaf .l-rel a { display: block; color: var(--leaf-ink); cursor: pointer; line-height: 1.35; }
+#leaf .l-rel a.gen { font-style: italic; color: var(--leaf-ink2); }
+#leaf .l-rel .more, #leaf .l-rel .cf, #leaf .l-rel .drawn { font-style: italic; font-size: 13.5px; }
+#leaf footer { grid-column: 2 / 5; font-family: "IM Fell English", serif; font-style: italic; font-size: 14px; color: var(--leaf-ink2); padding: 4vh 0 6vh; }
+#entry .enter { font-family: "IM Fell English", serif; font-style: italic; font-size: 14px; color: var(--accent); cursor: pointer; margin: -2px 0 10px; }
+#column .asked { font-size: 12px; color: var(--faint); font-style: italic; }
+#caption .cap-b .sig { float: left; margin: 4px 14px 0 0; width: 40px; height: 40px; }
+#caption .cap-b .sig svg { width: 40px; height: 40px; }
+#caption .cap-b .dt { font-style: normal; font-family: "IM Fell English SC", serif; letter-spacing: 0.06em; font-weight: 400; margin-right: 6px; }
+@media (prefers-reduced-motion: reduce) { #leaf { transition: opacity 200ms linear; } }
+#leaf .l-plate { grid-column: 1; grid-row: 1 / 3; justify-self: end; align-self: start; position: sticky; top: 9vh; margin: 9vh 36px 0 0; width: min(220px, 15vw); }
+#leaf .l-field { width: 100%; aspect-ratio: 1; display: block; }
+#leaf .l-fieldcap { font-family: "IM Fell English", serif; font-style: italic; font-size: 13px; color: var(--leaf-ink2); text-align: center; margin-top: 8px; }
+.lg-star { width: 64px; flex: none; } .lg-star i { width: 12px; height: 12px; }
+#leaf .l-rel h3 .drawn { display: block; text-transform: none; letter-spacing: 0.02em; font-family: "IM Fell English", serif; margin: 4px 0 0; }
+
+/* ---------------------------------------------------------------- round three: the agent's hand */
+#commission {
+  position: fixed; right: 16px; bottom: 14px; z-index: 4;
+  font-family: "IM Fell English", serif; font-size: 14px; line-height: 1.25; color: var(--ink2);
+}
+#commission .cm-trigger {
+  font-family: "IM Fell English SC", serif; letter-spacing: 0.2em; font-size: 11.5px; color: var(--ink2);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  border: 1px solid var(--rule); padding: 5px 11px; cursor: pointer; backdrop-filter: blur(4px);
+  display: block;
+}
+#commission .cm-trigger:hover { color: var(--ink); border-color: var(--ink2); }
+#commission .cm-drawer {
+  display: none; flex-direction: column; gap: 5px;
+  padding: 8px 13px; background: color-mix(in srgb, var(--panel) 94%, transparent);
+  backdrop-filter: blur(6px); border: 1px solid var(--rule);
+}
+#commission:hover .cm-trigger, #commission:focus-within .cm-trigger, #commission.open .cm-trigger { display: none; }
+#commission:hover .cm-drawer, #commission:focus-within .cm-drawer, #commission.open .cm-drawer { display: flex; }
+#commission .cm-top, #commission .cm-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 10px; }
+#commission .cm-h { font-family: "IM Fell English SC", serif; letter-spacing: 0.2em; font-size: 11.5px; color: var(--faint); }
+#commission .cm-agents, #commission .cm-req { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; }
+#commission .cm-drawer button { font: inherit; color: var(--ink2); background: none; border: 0; padding: 1px 4px; cursor: pointer; border-bottom: 1px solid transparent; }
+#commission .cm-drawer button:hover { color: var(--ink); border-bottom-color: var(--rule); }
+#commission .cm-agents button { font-size: 14.5px; }
+#commission .cm-agents button.on { color: var(--ag); border-bottom: 1.5px solid var(--ag); }
+#commission .cm-req button { color: var(--ink); font-size: 13.5px; }
+#commission .cm-req button + button::before { content: "· "; color: var(--faint); margin-right: 3px; }
+#commission .cm-on { font-style: italic; font-size: 13.5px; color: var(--faint); }
+#commission b { font-weight: 400; color: var(--accent); font-style: normal; }
+@media (max-width: 1000px) {
+  #commission { right: 8px; bottom: 8px; font-size: 11.5px; }
+  #commission .cm-trigger { font-size: 10px; padding: 4px 8px; letter-spacing: 0.14em; }
+  #commission .cm-drawer { padding: 5px 8px; gap: 3px; }
+  #commission .cm-top, #commission .cm-row { flex-wrap: nowrap; gap: 4px 6px; }
+  #commission .cm-h { font-size: 10px; letter-spacing: 0.14em; }
+  #commission .cm-agents, #commission .cm-req { flex-wrap: nowrap; gap: 2px 3px; }
+  #commission .cm-agents button { font-size: 12px; padding: 0 2px; }
+  #commission .cm-req button { font-size: 11px; padding: 0 1px; }
+  #commission .cm-req button + button::before { margin-right: 1px; }
+  #commission .cm-on { font-size: 11px; }
+}
+@media (min-width: 2100px) {
+  #title h1 { font-size: 40px; }
+  #legend-btn { right: 24px; top: 20px; padding: 6px 13px; font-size: 16px; }
+  #legend-btn kbd { font-size: 16px; }
+  #commission { right: 24px; bottom: 20px; font-size: 17px; }
+  #commission .cm-trigger { font-size: 14px; padding: 7px 15px; }
+  #commission .cm-drawer { padding: 11px 17px; gap: 7px; }
+  #commission .cm-h { font-size: 14px; }
+  #commission .cm-agents button { font-size: 17.5px; }
+  #commission .cm-req button, #commission .cm-on { font-size: 16.5px; }
+  #errata { left: 24px; top: 22px; width: min(360px, 24vw); font-size: 15.5px; padding: 12px 16px; }
+  #errata .er-h { font-size: 16px; }
+  #errata li .why, #errata li .rf { font-size: 14px; }
+  #errata button { font-size: 14px; padding: 2px 8px; }
+  #errata-stamp { right: 74px; top: 20px; left: auto; font-size: 15.5px; padding: 6px 13px; }
+  #brief { left: calc(24px + min(360px, 24vw) + 16px); top: 22px; }
+  #brief pre { font-size: 14.5px; }
+}
+#errata-stamp {
+  position: fixed; right: 58px; top: 16px; left: auto; z-index: 5;
+  display: inline-flex; align-items: center; gap: 8px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent); backdrop-filter: blur(5px);
+  border: 1px solid var(--rule); border-left: 2.5px solid var(--ag, var(--accent));
+  padding: 5px 11px; cursor: pointer;
+  font-family: "IM Fell English", serif; font-style: italic; font-size: 13.5px; color: var(--ink);
+}
+#errata-stamp:hover { border-color: var(--ink2); border-left-color: var(--ag, var(--accent)); }
+#errata-stamp .es-k { font-style: normal; font-family: "Old Standard TT", serif; font-size: 11px; color: var(--ink2); border: 1px solid var(--rule); padding: 0 4px; }
+#errata-stamp .es-ref { font-style: normal; color: var(--red); font-size: 12px; }
+#toast {
+  position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 12;
+  background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(5px);
+  border: 1px solid var(--rule); padding: 6px 15px;
+  font-family: "IM Fell English", serif; font-style: italic; font-size: 14px; color: var(--ink);
+  pointer-events: none;
+}
+#errata {
+  position: fixed; left: 16px; top: 16px; z-index: 5;
+  width: min(296px, 28vw); max-height: 64vh; display: flex; flex-direction: column;
+  background: var(--panel); backdrop-filter: blur(6px);
+  border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+  padding: 9px 12px; font-family: "IM Fell English", serif; color: var(--ink2); font-size: 13px;
+}
+#errata.folded ol, #errata.folded .er-keep, #errata.folded .views, #errata.folded pre { display: none; }
+#errata .er-h { display: flex; align-items: center; justify-content: space-between; font-family: "IM Fell English SC", serif; letter-spacing: 0.24em; font-size: 13.5px; color: var(--ink); margin-bottom: 6px; }
+#errata .er-fold { font: 11px "Old Standard TT", serif; padding: 0 6px; color: var(--faint); }
+#errata ol { list-style: none; margin: 0; padding: 0; overflow-y: auto; flex: 1; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
+#errata li { display: flex; gap: 7px; padding: 4px 4px 5px; border-left: 2px solid var(--ag); margin: 3px 0; cursor: pointer; line-height: 1.28; }
+#errata li:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+#errata li.cur { background: color-mix(in srgb, var(--ag) 14%, transparent); }
+#errata li.prop { border-left-style: dashed; opacity: 0.85; }
+#errata li .no { font-family: "Old Standard TT", serif; font-size: 11px; color: var(--faint); min-width: 14px; padding-top: 2px; }
+#errata li .w { color: var(--ink); }
+#errata li .why { display: block; font-style: italic; color: var(--ink2); font-size: 12px; }
+#errata li .rf { display: block; color: var(--red); font-size: 12px; }
+#errata .er-ctl, #errata .er-keep, #errata .views { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 5px; align-items: center; font-size: 12px; }
+#errata button { font: italic 12px "IM Fell English", serif; color: var(--ink2); background: none; border: 1px solid var(--rule); padding: 1px 6px; cursor: pointer; }
+#errata button:hover, #errata button.on { color: var(--ink); border-color: var(--ink2); }
+#errata input { font: italic 12.5px "IM Fell English", serif; color: var(--ink); background: transparent; border: 0; border-bottom: 1px solid var(--rule); flex: 1; min-width: 80px; padding: 2px 0; outline: none; }
+#errata pre.json { display: none; max-height: 22vh; overflow: auto; font: 11px/1.35 "Old Standard TT", serif; color: var(--ink2); white-space: pre-wrap; margin: 8px 0 0; }
+#errata.show-json pre.json { display: block; }
+#brief { position: fixed; left: calc(16px + min(296px, 28vw) + 12px); top: 16px; z-index: 6; width: min(640px, 50vw); max-height: 80vh; overflow: auto; background: var(--panel); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); padding: 10px 14px; }
+#brief .br-h { font-family: "IM Fell English SC", serif; letter-spacing: 0.2em; font-size: 13.5px; color: var(--ink); }
+#brief .br-h span { font-family: "IM Fell English", serif; font-style: italic; letter-spacing: 0; color: var(--faint); font-size: 12.5px; }
+#brief pre { font: 12px/1.42 "Old Standard TT", serif; color: var(--ink2); white-space: pre-wrap; margin: 8px 0 0; }
+#proposal { position: fixed; right: 24px; bottom: 86px; width: min(350px, 34vw); background: var(--panel); border-left: 3px solid var(--ag); padding: 11px 15px; font-family: "IM Fell English", serif; color: var(--ink); z-index: 5; }
+#proposal .pa { font-family: "IM Fell English SC", serif; letter-spacing: 0.2em; font-size: 14px; color: var(--ag); display: flex; align-items: center; gap: 8px; }
+#proposal .pa .sig svg { width: 26px; height: 26px; display: block; }
+#proposal .pb { font-style: italic; font-size: 16px; line-height: 1.35; margin: 8px 0; }
+#proposal .pb .pt { display: block; font-size: 13px; color: var(--ink2); margin-top: 6px; }
+#proposal .pc { display: flex; gap: 10px; }
+#proposal button { font: italic 14px "IM Fell English", serif; color: var(--ink); background: none; border: 1px solid var(--rule); padding: 2px 10px; cursor: pointer; }
+
+/* reduced motion: chrome appears and goes without transition, like the plate */
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }

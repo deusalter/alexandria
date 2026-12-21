@@ -1,0 +1,597 @@
+{
+  "id": "shell",
+  "name": "Alexandria Shell",
+  "kind": "shell",
+  "agentKey": {
+    "claude": "claude-code",
+    "codex": "codex",
+    "antigravity": "antigravity"
+  },
+  "description": "Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order or pull forward Library works, arrange memory and discovery lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.",
+  "themes": {
+    "mordant": {
+      "name": "Mordant",
+      "conditions": ["day", "night"]
+    },
+    "zwischenraum": {
+      "name": "Zwischenraum",
+      "conditions": ["day", "night"]
+    },
+    "proof": {
+      "name": "Progressive Proof",
+      "conditions": ["day", "night"]
+    },
+    "habitus": {
+      "name": "Habitus",
+      "conditions": ["day", "night"]
+    },
+    "engine": {
+      "name": "Paper Engine",
+      "conditions": ["day", "night"]
+    },
+    "legenda": {
+      "name": "Legenda",
+      "conditions": ["day", "night"]
+    },
+    "glossa": {
+      "name": "Glossa",
+      "conditions": ["day", "night"]
+    },
+    "fairsheet": {
+      "name": "Fair Sheet",
+      "conditions": ["day", "night"]
+    },
+    "selvedge": {
+      "name": "Selvedge",
+      "conditions": ["day", "night"]
+    },
+    "tacet": {
+      "name": "TACET",
+      "conditions": ["day", "night"]
+    },
+    "lucubration": {
+      "name": "Lucubration",
+      "conditions": ["night", "day"]
+    }
+  },
+  "graphs": [
+    "celestial",
+    "cloisonne",
+    "murmuration",
+    "pixelfield",
+    "planet",
+    "mordant-plant",
+    "atlas-wall",
+    "haul",
+    "engine-planisphere",
+    "legenda-bestiary",
+    "glossa-plain",
+    "fairsheet-chart",
+    "selvedge-room",
+    "tacet-score",
+    "lucubration-night",
+    "proof-chart"
+  ],
+  "arrangeableGraphs": [
+    "celestial",
+    "cloisonne",
+    "murmuration",
+    "pixelfield",
+    "planet"
+  ],
+  "limits": [
+    "Her own words are never changed (text.edit, words.edit, memory.edit, note.edit, manuscript.edit, and regions her-words/manuscript/text/words are always refused).",
+    "Provenance marks are never hidden or restyled (regions marks/provenance are always refused).",
+    "Her notes stay on the right margin or inline under paragraphs, never on the left (agents' side).",
+    "Agent glosses and Studio chapters may be folded to a mark, never hidden.",
+    "Reading limits: size 17-24 px, leading 1.45-1.8, measure 56-72 ch, warmth -1..1, contrast 0.85..1, minimum 7:1 contrast."
+  ],
+  "verbs": {
+    "theme.switch": {
+      "description": "Switch the active shell theme and optionally its lighting condition.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "description": "Empty object or null; theme applies across the shell."
+      },
+      "params": {
+        "theme": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "mordant",
+            "zwischenraum",
+            "proof",
+            "habitus",
+            "engine",
+            "legenda",
+            "glossa",
+            "fairsheet",
+            "selvedge",
+            "tacet",
+            "lucubration"
+          ],
+          "description": "Registered theme ID to activate."
+        },
+        "light": {
+          "type": "enum",
+          "required": false,
+          "values": ["day", "night"],
+          "description": "Optional lighting condition supported by the selected theme."
+        }
+      }
+    },
+    "tokens.tune": {
+      "description": "Tune reading typography and page colour tokens within the contract's legibility bounds (minimum 7:1 body contrast).",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": [
+                  "library",
+                  "reader",
+                  "studio",
+                  "human-memory",
+                  "agent-memory",
+                  "discovery",
+                  "graph"
+                ],
+                "description": "Optional surface context (typically 'reader' or 'studio')."
+              }
+            }
+          }
+        ],
+        "description": "Optional { surface } object, empty object, or null."
+      },
+      "requiresAnyParam": true,
+      "params": {
+        "size": {
+          "type": "number",
+          "min": 17,
+          "max": 24,
+          "unit": "px",
+          "description": "Body text size in pixels (17 to 24 px)."
+        },
+        "leading": {
+          "type": "number",
+          "min": 1.45,
+          "max": 1.8,
+          "description": "Line-height multiplier (1.45 to 1.8)."
+        },
+        "measure": {
+          "type": "number",
+          "min": 56,
+          "max": 72,
+          "unit": "ch",
+          "description": "Reading column measure in characters (56 to 72 ch)."
+        },
+        "warmth": {
+          "type": "number",
+          "min": -1,
+          "max": 1,
+          "description": "Page colour warmth shift (-1 cooler to 1 warmer)."
+        },
+        "contrast": {
+          "type": "number",
+          "min": 0.85,
+          "max": 1,
+          "description": "Ink contrast multiplier (0.85 to 1; body text must remain >= 7:1)."
+        }
+      }
+    },
+    "layout.arrange": {
+      "description": "Arrange one of the five allowed shell regions: notes, glosses, chrome, chapters, or graph.",
+      "targets": {
+        "description": "Object naming the target region and optional surface.",
+        "shapes": [
+          {
+            "fields": {
+              "region": {
+                "type": "enum",
+                "required": true,
+                "values": ["notes", "glosses", "chrome", "chapters", "graph"],
+                "description": "Region to arrange."
+              },
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": [
+                  "library",
+                  "reader",
+                  "studio",
+                  "human-memory",
+                  "agent-memory",
+                  "discovery",
+                  "graph"
+                ],
+                "description": "Optional surface context (e.g. 'reader' for notes/glosses, 'studio' for chapters)."
+              }
+            }
+          }
+        ]
+      },
+      "byTargetField": {
+        "field": "region",
+        "cases": {
+          "notes": {
+            "params": {
+              "place": {
+                "type": "enum",
+                "required": true,
+                "values": ["margin", "inline"],
+                "description": "Place her notes in the right margin or inline under their paragraphs (never on the left)."
+              }
+            }
+          },
+          "glosses": {
+            "params": {
+              "state": {
+                "type": "enum",
+                "required": true,
+                "values": ["margin", "folded"],
+                "description": "Show agent glosses open in the left margin or folded to a mark (never hidden)."
+              }
+            }
+          },
+          "chrome": {
+            "params": {
+              "state": {
+                "type": "enum",
+                "required": true,
+                "values": ["normal", "quiet"],
+                "description": "Keep top navigation chrome normal or quiet."
+              }
+            }
+          },
+          "chapters": {
+            "params": {
+              "state": {
+                "type": "enum",
+                "required": true,
+                "values": ["open", "folded"],
+                "description": "Keep Studio's chapter list open or folded to a mark (never hidden)."
+              }
+            }
+          },
+          "graph": {
+            "params": {
+              "graph": {
+                "type": "enum",
+                "required": true,
+                "values": [
+                  "celestial",
+                  "cloisonne",
+                  "murmuration",
+                  "pixelfield",
+                  "planet",
+                  "mordant-plant",
+                  "atlas-wall",
+                  "haul",
+                  "engine-planisphere",
+                  "legenda-bestiary",
+                  "glossa-plain",
+                  "fairsheet-chart",
+                  "selvedge-room",
+                  "tacet-score",
+                  "lucubration-night",
+                  "proof-chart"
+                ],
+                "description": "Registered graph ID to open on the Graph place."
+              }
+            }
+          }
+        }
+      }
+    },
+    "library.order": {
+      "description": "Order the shelves on the Library surface.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["library"],
+                "description": "Optional { surface: 'library' } target."
+              }
+            }
+          }
+        ],
+        "description": "Optional { surface: 'library' }, empty object, or null."
+      },
+      "params": {
+        "by": {
+          "type": "enum",
+          "required": true,
+          "values": ["acquired", "author", "marked"],
+          "description": "Shelf ordering: by when acquired, author, or most marked."
+        }
+      }
+    },
+    "library.pull": {
+      "description": "Pull forward books and manuscripts in the Library matching a subject or question, or clear an active pulled set.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["library"],
+                "description": "Optional { surface: 'library' } target."
+              }
+            }
+          }
+        ],
+        "description": "Optional { surface: 'library' }, empty object, or null."
+      },
+      "requiresAnyParam": true,
+      "params": {
+        "query": {
+          "type": "string",
+          "nonEmpty": true,
+          "description": "Non-empty subject, motif, or question to pull matching works forward (required unless clear is true)."
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "Set true to clear the currently pulled set."
+        }
+      }
+    },
+    "list.arrange": {
+      "description": "Arrange the active list, agent filter, group filter, or sort order on Her memory, Agents' memory, or Discoveries.",
+      "targets": {
+        "description": "Object specifying which list surface to arrange.",
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": true,
+                "values": ["human-memory", "agent-memory", "discovery"],
+                "description": "Target list surface."
+              }
+            }
+          }
+        ]
+      },
+      "byTargetField": {
+        "field": "surface",
+        "cases": {
+          "human-memory": {
+            "requiresAnyParam": true,
+            "params": {
+              "list": {
+                "type": "enum",
+                "values": ["entries", "notes"],
+                "description": "Show Journals/letters/conversations ('entries') or Her notes in books ('notes')."
+              },
+              "order": {
+                "type": "enum",
+                "values": ["chronological", "reverse", "kind", "count", "title"],
+                "description": "Sort order for Her memory."
+              }
+            }
+          },
+          "agent-memory": {
+            "requiresAnyParam": true,
+            "params": {
+              "agent": {
+                "type": "enum",
+                "values": ["claude", "codex", "antigravity"],
+                "description": "Filter Agents' memory by agent ('claude-code' is normalized to 'claude')."
+              },
+              "group": {
+                "type": "enum",
+                "values": ["all", "understanding", "hypotheses", "interpretations", "research"],
+                "description": "Filter Agents' memory by record group."
+              },
+              "order": {
+                "type": "enum",
+                "values": ["default", "confidence", "recent"],
+                "description": "Sort order for Agents' memory."
+              }
+            }
+          },
+          "discovery": {
+            "requiresAnyParam": true,
+            "params": {
+              "group": {
+                "type": "enum",
+                "values": ["all", "new", "kept", "contested", "dismissed"],
+                "description": "Filter Discoveries by review status."
+              },
+              "order": {
+                "type": "enum",
+                "values": ["status", "strength", "recent", "agent"],
+                "description": "Sort order for Discoveries."
+              }
+            }
+          }
+        }
+      }
+    },
+    "graph.direct": {
+      "description": "Forward a non-empty list of graph-native directives to one of the five arrangeable standalone graphs.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "graph": {
+                "type": "enum",
+                "required": false,
+                "values": ["celestial", "cloisonne", "murmuration", "pixelfield", "planet"],
+                "description": "ID of the arrangeable standalone graph (defaults to the active graph context if omitted)."
+              }
+            }
+          }
+        ],
+        "description": "Object { graph: '<arrangeableGraphId>' } or empty object when a graph context is supplied."
+      },
+      "params": {
+        "list": {
+          "type": "array",
+          "required": true,
+          "nonEmpty": true,
+          "description": "Non-empty array of graph-native directives validated against the target graph's vocabulary."
+        },
+        "lookName": {
+          "type": "string",
+          "required": false,
+          "description": "Optional short name (2-3 words) for a named whole-image look."
+        },
+        "improvised": {
+          "type": "boolean",
+          "required": false,
+          "description": "Optional flag marking an improvised look."
+        },
+        "turn": {
+          "type": "boolean",
+          "required": false,
+          "description": "Optional flag marking an automatic turn-taking look."
+        }
+      }
+    },
+    "view.keep": {
+      "description": "Save the currently active shell arrangement as a named view.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "description": "Empty object or null."
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "description": "Non-empty name for the kept view."
+        }
+      }
+    },
+    "view.revert": {
+      "description": "Revert either the last agent batch ('last') or every agent change ('all').",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "description": "Empty object or null."
+      },
+      "params": {
+        "to": {
+          "type": "enum",
+          "required": false,
+          "values": ["last", "all"],
+          "description": "Revert scope: 'last' steps back the last batch; 'all' (or omitted) reverts everything."
+        }
+      }
+    }
+  },
+  "forbidden": [
+    {
+      "verb": "text.edit",
+      "reason": "Her own words are never changed by an agent."
+    },
+    {
+      "verb": "words.edit",
+      "reason": "Her own words are never changed by an agent."
+    },
+    {
+      "verb": "memory.edit",
+      "reason": "Her own words are never changed by an agent."
+    },
+    {
+      "verb": "note.edit",
+      "reason": "Her own words are never changed by an agent."
+    },
+    {
+      "verb": "manuscript.edit",
+      "reason": "Her own words are never changed by an agent."
+    }
+  ],
+  "examples": [
+    {
+      "name": "Reader late at night",
+      "agent": "claude-code",
+      "request": "Make this easier on my eyes tonight.",
+      "say": "Warmed the page, loosened the leading, and quieted navigation while keeping contrast above 7:1.",
+      "do": [
+        {
+          "agent": "claude-code",
+          "verb": "tokens.tune",
+          "target": { "surface": "reader" },
+          "params": { "warmth": 0.6, "contrast": 0.92, "leading": 1.72 },
+          "reason": "Warmer paper, less glare; ink stays above 7:1."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "layout.arrange",
+          "target": { "region": "chrome" },
+          "params": { "state": "quiet" },
+          "reason": "Navigation out of the way at night."
+        }
+      ]
+    },
+    {
+      "name": "Reader notes and measure",
+      "agent": "codex",
+      "request": "Bring my notes beside the text.",
+      "say": "Folded agents' glosses to marks, set her notes inline under their paragraphs, and tuned the column to 66 characters.",
+      "do": [
+        {
+          "agent": "codex",
+          "verb": "layout.arrange",
+          "target": { "surface": "reader", "region": "glosses" },
+          "params": { "state": "folded" },
+          "reason": "Agents' glosses folded to marks to make room."
+        },
+        {
+          "agent": "codex",
+          "verb": "layout.arrange",
+          "target": { "surface": "reader", "region": "notes" },
+          "params": { "place": "inline" },
+          "reason": "Her notes set inline under the paragraphs they answer."
+        },
+        {
+          "agent": "codex",
+          "verb": "tokens.tune",
+          "target": { "surface": "reader" },
+          "params": { "measure": 66 },
+          "reason": "Mid-range 66-character measure."
+        }
+      ]
+    },
+    {
+      "name": "Library pull and order",
+      "agent": "antigravity",
+      "request": "What bears on sea voyages?",
+      "say": "Pulled forward works touching sea voyages and stood the shelf by most marked.",
+      "do": [
+        {
+          "agent": "antigravity",
+          "verb": "library.pull",
+          "target": { "surface": "library" },
+          "params": { "query": "sea voyages" },
+          "reason": "Pull forward every book and draft touching sea voyages."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "library.order",
+          "target": { "surface": "library" },
+          "params": { "by": "marked" },
+          "reason": "Order the shelf by annotation count, most marked first."
+        }
+      ]
+    }
+  ]
+}

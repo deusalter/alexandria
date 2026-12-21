@@ -1,0 +1,46 @@
+/* Live agent arrangement card styles — theme tokens only, square corners, day & night legible across all 11 themes. */
+
+.live-arrange-dock {
+  pointer-events: auto;
+  border-radius: 0;
+  top: 112px;
+}
+
+.summon.answer.live-arrange-card {
+  border-radius: 0;
+}
+
+.summon.answer.live-arrange-card .ans-body {
+  margin-top: 4px;
+}
+
+.summon.answer.live-arrange-card .arr-say {
+  margin: 4px 0 6px;
+  line-height: 1.45;
+  color: inherit;
+}
+
+.summon.answer.live-arrange-card .live-arrange-counts {
+  margin: 4px 0 6px;
+  padding-left: 8px;
+  border-left: var(--rule-w, 1px) var(--rule-style, solid) currentColor;
+  font-family: var(--f-label);
+  font-size: 12px;
+  line-height: 1.35;
+  color: inherit;
+}
+
+.summon.answer.live-arrange-card .arr-status-msg {
+  font-family: var(--f-label);
+  color: inherit;
+}
+
+.summon.answer.live-arrange-card .vb,
+.summon.answer.live-arrange-card .ask-close {
+  min-height: 28px;
+  border-radius: 0;
+}
+
+.summon.answer.live-arrange-card .ask-close.ans-close {
+  min-width: 28px;
+}

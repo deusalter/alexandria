@@ -1,0 +1,700 @@
+{
+  "id": "celestial",
+  "name": "Uranographia",
+  "kind": "graph",
+  "agentKey": {
+    "claude": "claude",
+    "codex": "codex",
+    "antigravity": "antigravity"
+  },
+  "description": "A WebGL2 celestial atlas setting the archive's records as fixed stars and real archival relations on a turning celestial sphere, which agents may redraw, rename, annotate, ink, light, weight, reorder, fold, and frame.",
+  "limits": [
+    "Stars (records) and real archival relationships are fixed and may never be added, deleted, hidden, or fabricated.",
+    "Star colour encodes provenance (book, human, claude, codex, antigravity) and star magnitude encodes archive weight; any stars parameter on ink or light is refused.",
+    "Labels must stay readable; hiding labels is refused and agent-renamed constellations keep the original record name beneath.",
+    "Folded constellations are dimmed to a visible trace (minimum gain 0.06), never removed, and the central pole constellation cannot be folded.",
+    "Promoted views dim non-promoted constellations no lower than 0.12 so nothing disappears.",
+    "Reordering the zodiac rotates constellations rigidly about the ecliptic pole and rewrites the ecliptic lettering to state the new order instead of her years.",
+    "Optical parameters are bounded for legibility: exposure in [0.5, 1.6], bloom in [0, 1.2], depth in [0, 1], weight emphasis in [1, 2.2], epoch year in [2011, 2026], pause in [0, 20] s.",
+    "Agent figures, aurora weather, glints, and dust are decorative and lift off when decoration (D) is turned off; U shows the untouched record instantly and revert clears every arrangement."
+  ],
+  "verbs": {
+    "order": {
+      "description": "Reorders non-pole zodiac constellations rigidly about the ecliptic pole and updates the ecliptic lettering to state the new order.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "by": {
+          "type": "enum",
+          "required": true,
+          "values": ["year", "size", "kin"],
+          "description": "Zodiac order: 'year' restores her chronological order, 'size' orders by star count descending, 'kin' chains by strongest inter-constellation affinity."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Queue hold duration in seconds while the zodiac rotates (default 2.4; 0 under reduced motion or instant replay)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused unless params.by is 'year', 'size', or 'kin'. Setting by:'year' clears any custom ordering back to the record's ecliptic."
+    },
+    "promote": {
+      "description": "Lifts one constellation (and optional companions) to full prominence while letting all others recede without hiding them.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target constellation by motif id or display name.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or constellation display name from the live graph state."
+              }
+            }
+          },
+          {
+            "description": "Alternate target key for a constellation.",
+            "fields": {
+              "constellation": {
+                "type": "string",
+                "required": true,
+                "description": "Constellation display name or motif id."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "with": {
+          "type": "array",
+          "required": false,
+          "items": { "type": "string" },
+          "description": "Optional companion motif ids or constellation names kept at full prominence alongside the target."
+        },
+        "others": {
+          "type": "number",
+          "required": false,
+          "min": 0.12,
+          "max": 1,
+          "description": "Visibility gain applied to non-promoted constellations (default 0.4, clamped to [0.12, 1])."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused with 'No such constellation in this sky.' if target does not resolve to an existing constellation (clusterOf also resolves a bare motif/name string or numeric cluster index). Unresolved entries in params.with are ignored."
+    },
+    "fold": {
+      "description": "Folds selected non-pole constellations below the horizon of attention by dimming them to a trace while keeping them counted on the plate.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "List of non-pole constellations to dim to a trace.",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "Motif ids or constellation names to fold (must contain at least one valid non-pole constellation; the pole constellation is skipped)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "to": {
+          "type": "number",
+          "required": false,
+          "min": 0.06,
+          "max": 1,
+          "description": "Residual visibility gain for folded constellations (default 0.12, floored at 0.06 in hand.js and bounded at <= 1 by min(gain, to) in main.js)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused with 'Nothing eligible to fold.' if target.motifs is empty or resolves only to unknown motifs or the central pole constellation."
+    },
+    "ink": {
+      "description": "Sets the plate's night or chart condition, sky/paper tint, engraving plate treatment, decorative weather, depth, and flat-plate projection.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "condition": {
+          "type": "enum",
+          "required": false,
+          "values": ["night", "chart"],
+          "description": "Switches between emitted-light 'night' and Beer-Lambert laid-paper 'chart' with a 620 ms cross-dissolve."
+        },
+        "tint": {
+          "type": "enum",
+          "required": false,
+          "values": ["sepia", "cyanotype", "violet", "vellum", "boreal"],
+          "description": "Palette tint for sky, Milky Way, paper, graticule, figures, and rim (omitted or unrecognized tint resets to default)."
+        },
+        "plate": {
+          "type": "enum",
+          "required": false,
+          "values": ["folio", "astrolabe"],
+          "description": "Whole-plate finish: 'folio' adds warm wiped plate-tone and intaglio bevel on chart; 'astrolabe' adds horizon airglow and oxidized rim on night."
+        },
+        "weather": {
+          "type": "enum",
+          "required": false,
+          "values": ["aurora"],
+          "description": "Decorative atmospheric veil over the night plate; 'aurora' adds translucent boreal northern lights (lifted by D)."
+        },
+        "depth": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Strength of folio plate-tone/bevel or astrolabe airglow (default 0, clamped to [0, 1])."
+        },
+        "projection": {
+          "type": "enum",
+          "required": false,
+          "values": ["equidistant", "stereographic"],
+          "description": "Flat-plate projection: 'equidistant' (azimuthal-equidistant default) or 'stereographic' (radius-normalized planisphere curvature)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused if params.stars is provided ('Star colour encodes provenance and cannot be changed.') or if params.projection is neither 'equidistant' nor 'stereographic'. Setting tint:'vellum' implicitly enables plate:'folio', and tint:'boreal' implicitly enables plate:'astrolabe'."
+    },
+    "light": {
+      "description": "Sets exposure and optical bloom of the night plate while protecting star provenance colours.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "exposure": {
+          "type": "number",
+          "required": false,
+          "min": 0.5,
+          "max": 1.6,
+          "description": "Night-plate exposure multiplier (default 1.0, clamped to [0.5, 1.6])."
+        },
+        "bloom": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1.2,
+          "description": "Night-plate optical bloom amount (default 0.5, clamped to [0, 1.2])."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Defaults are exposure 1.0 and bloom 0.5. Any truthy params.stars is refused ('Light set, but “stars: ...” refused: star colour encodes provenance.')."
+    },
+    "weight": {
+      "description": "Emphasises one archival relation kind while receding all other kinds to 0.5x without changing the engraved line styles.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "kind": {
+          "type": "enum",
+          "required": true,
+          "values": ["contains", "wrote", "annotates", "echoes", "cites", "recalls", "drafts", "inferred", "bridges"],
+          "description": "Exact archival relation kind to weight."
+        },
+        "emphasis": {
+          "type": "number",
+          "required": false,
+          "min": 1,
+          "max": 2.2,
+          "description": "Gain multiplier for the chosen relation kind (default 1.6, clamped to [1, 2.2]; all other kinds recede to 0.5)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused with 'No relation kind “...”' unless params.kind is one of the nine corpus KINDS."
+    },
+    "redraw": {
+      "description": "Replaces a constellation's engraved figure with an agent-drawn copperplate serpent, surveyor's frame, or twin-tailed comet in the agent's ink and seal.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target constellation by motif id or display name.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or constellation display name."
+              }
+            }
+          },
+          {
+            "description": "Alternate target key for a constellation.",
+            "fields": {
+              "constellation": {
+                "type": "string",
+                "required": true,
+                "description": "Constellation display name or motif id."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "plan": {
+          "type": "enum",
+          "required": true,
+          "values": ["serpent", "survey", "comet"],
+          "description": "Figure geometry: 'serpent' (date-ordered spline through up to 9 brightest real stars), 'survey' (minimum spanning frame over 16 brightest stars), or 'comet' (translucent veil and engraved striae from the alpha star toward a neighbour)."
+        },
+        "toward": {
+          "type": "string",
+          "required": false,
+          "description": "Optional motif id or constellation name toward which a 'comet' tail streams (defaults to the constellation's strongest-affinity neighbour)."
+        },
+        "through": {
+          "type": "string",
+          "required": false,
+          "description": "Optional descriptive summary of the star selection logged with the directive."
+        },
+        "stars": {
+          "type": "number",
+          "required": false,
+          "min": 1,
+          "description": "Optional descriptive star count logged with the directive (growFigure uses up to 9 brightest real stars for serpent and 16 brightest for survey)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused if target does not resolve to a constellation or if params.plan is not 'serpent', 'survey', or 'comet'. Agent figures are decorative and lift off when D is pressed."
+    },
+    "rename": {
+      "description": "Gives a constellation or an asterism an agent name in the agent's ink and seal while keeping the record's name beneath.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Constellation target by motif id or display name.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or constellation display name."
+              }
+            }
+          },
+          {
+            "description": "Alternate target key for a constellation.",
+            "fields": {
+              "constellation": {
+                "type": "string",
+                "required": true,
+                "description": "Constellation display name or motif id."
+              }
+            }
+          },
+          {
+            "description": "Asterism target identified by its head star.",
+            "fields": {
+              "asterism": {
+                "type": "string",
+                "required": true,
+                "description": "Star ref or node id of the asterism's head star (numeric node index also accepted)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "description": "New display name (truncated to 40 characters for constellations and 48 characters for asterisms)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused if params.name is empty, if the target constellation or asterism head star does not exist, or if a constellation already bears the same normalized name."
+    },
+    "annotate": {
+      "description": "Pins a margin note in the agent's ink to a specific star or constellation on the plate.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Pin the note to a specific star.",
+            "fields": {
+              "star": {
+                "type": "string",
+                "required": true,
+                "description": "Star ref or node id (numeric node index also accepted)."
+              }
+            }
+          },
+          {
+            "description": "Pin the note to a constellation by motif id or display name.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or constellation display name."
+              }
+            }
+          },
+          {
+            "description": "Alternate target key for a constellation.",
+            "fields": {
+              "constellation": {
+                "type": "string",
+                "required": true,
+                "description": "Constellation display name or motif id."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "text": {
+          "type": "string",
+          "required": false,
+          "description": "Margin note text (truncated to 160 characters; defaults to empty string if omitted)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused with 'A note must be pinned to a star or constellation.' if target resolves to neither a star nor a constellation. At most 8 notes are retained at once (oldest shifted out)."
+    },
+    "frame": {
+      "description": "Points and zooms the instrument to the whole plate (naked eye), a constellation (opera glass), or a star (telescope).",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Frame a constellation by motif id or display name.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or constellation display name."
+              }
+            }
+          },
+          {
+            "description": "Alternate target key for a constellation.",
+            "fields": {
+              "constellation": {
+                "type": "string",
+                "required": true,
+                "description": "Constellation display name or motif id."
+              }
+            }
+          },
+          {
+            "description": "Frame a specific star at telescope magnification.",
+            "fields": {
+              "star": {
+                "type": "string",
+                "required": true,
+                "description": "Star ref or node id (numeric node index also accepted)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "power": {
+          "type": "enum",
+          "required": false,
+          "values": ["far", "mid", "near"],
+          "description": "Instrument magnification: 'far' (whole plate), 'mid' (opera glass on target constellation, default), or 'near' (telescope on brightest star)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Transition duration and queue hold in seconds (default 0; instant under reduced motion or instant replay)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Null target or power:'far' frames the whole plate at the pole and exits dome mode. If target.star resolves to a star, frames it at telescope power (24x scaleFar) regardless of params.power."
+    },
+    "epoch": {
+      "description": "Sets the plate's timeline cutoff year so the sky fills to what she had written through that year.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "year": {
+          "type": "number",
+          "required": false,
+          "min": 2011,
+          "max": 2026,
+          "description": "Archive year to reveal through (integer, default 2026, rounded and clamped to [2011, 2026])."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Transition wait duration in seconds (default 0; values <= 0 snap the epoch immediately)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Year is rounded to the nearest integer and clamped to [2011, 2026] (default 2026, which reveals the full archive)."
+    },
+    "horizon": {
+      "description": "Switches to a gnomonic horizon dome view, turning local sidereal time so the target constellation has risen above the horizon.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Constellation to rise above the horizon.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or constellation display name."
+              }
+            }
+          },
+          {
+            "description": "Alternate target key for a constellation.",
+            "fields": {
+              "constellation": {
+                "type": "string",
+                "required": true,
+                "description": "Constellation display name or motif id."
+              }
+            }
+          }
+        ]
+      },
+      "params": {},
+      "requiresAnyParam": false,
+      "notes": "If target resolves to a constellation, sets local sidereal time to its right ascension and focuses it; if target is null, enters dome view at the current sidereal time. Fixed 2.2 s transition (0 under reduced motion or instant replay)."
+    },
+    "pause": {
+      "description": "Holds the directive queue still for a number of seconds to pace multi-step performances.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "for": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 20,
+          "description": "Hold duration in seconds (default 1 when omitted or 0, clamped to [0, 20]; skipped under reduced motion or instant replay)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Pure tempo hold; not undoable as a batch on its own."
+    },
+    "keep": {
+      "description": "Saves the current arrangement and camera state as a named view in localStorage.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": false,
+          "description": "Name for the saved view (defaults to 'view N' if omitted)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Persists to localStorage under 'uranographia.views'. Not undoable via stepBack."
+    },
+    "revert": {
+      "description": "Clears every agent arrangement and restores the plate, camera, and epoch to the untouched record.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {},
+      "requiresAnyParam": false,
+      "notes": "Clears all arrangements and undo batches and restores the captured pre-agent baseView (or TODAY_EPOCH if none was recorded)."
+    }
+  },
+  "forbidden": [
+    {
+      "verb": "ink",
+      "reason": "Passing params.stars is refused because star colour encodes archival provenance and cannot be changed; unknown params.projection values outside 'equidistant' and 'stereographic' are also refused."
+    },
+    {
+      "verb": "light",
+      "reason": "Passing params.stars is refused because star colour encodes provenance (exposure and bloom still apply, while the directive is logged as refused)."
+    },
+    {
+      "verb": "fold",
+      "reason": "Folding the central pole constellation or passing no eligible non-pole motifs is refused."
+    },
+    {
+      "verb": "rename",
+      "reason": "Omitting params.name or renaming a constellation to the normalized name it already bears is refused."
+    },
+    {
+      "verb": "hideLabels",
+      "reason": "Hiding labels (via label-hiding verbs or params such as hideLabels: true, labels: false, showLabels: false, labels: 'hidden'/'none') is refused because labels must stay readable."
+    },
+    {
+      "verb": "fabricate",
+      "reason": "Adding, deleting, hiding, or fabricating stars or archival relationships (verbs such as fake, fabricate, invent, hideEdges, hideRelations, removeEdges, deleteEdges, or matching boolean params) is refused."
+    }
+  ],
+  "examples": [
+    {
+      "name": "Cellarius vellum folio",
+      "agent": "claude",
+      "request": "Make the plate a warm hand-rubricated vellum folio and bring out the echoes.",
+      "say": "I set the plate on warm laid vellum with a copperplate bevel and lifted echoes gently, leaving her years untouched on the ecliptic.",
+      "do": [
+        {
+          "agent": "claude",
+          "verb": "frame",
+          "target": null,
+          "params": { "power": "far", "over": 1.2 },
+          "reason": "Whole plate as a hand-rubricated vellum folio."
+        },
+        {
+          "agent": "claude",
+          "verb": "ink",
+          "target": null,
+          "params": { "condition": "chart", "tint": "vellum", "plate": "folio", "depth": 0.72 },
+          "reason": "Warm laid vellum paper, copperplate bevel, and vermilion-gilt rim."
+        },
+        {
+          "agent": "claude",
+          "verb": "weight",
+          "target": null,
+          "params": { "kind": "echoes", "emphasis": 1.45 },
+          "reason": "Gave echoes a gentle ink emphasis across the folio."
+        }
+      ]
+    },
+    {
+      "name": "Ranked cyanotype zodiac",
+      "agent": "codex",
+      "request": "Switch to cyanotype paper, rank the zodiac by star count, fold the four smallest constellations, and weight citations.",
+      "say": "Set cyanotype paper, ordered the zodiac by star count, folded the four smallest constellations to a trace, and weighted citations.",
+      "do": [
+        {
+          "agent": "codex",
+          "verb": "frame",
+          "target": null,
+          "params": { "power": "far", "over": 1.0 },
+          "reason": "Whole plate framed for reordering."
+        },
+        {
+          "agent": "codex",
+          "verb": "ink",
+          "target": null,
+          "params": { "condition": "chart", "tint": "cyanotype", "depth": 0.48 },
+          "reason": "Engraved Prussian cyanotype chart on cool paper."
+        },
+        {
+          "agent": "codex",
+          "verb": "order",
+          "target": null,
+          "params": { "by": "size", "over": 2.2 },
+          "reason": "Ordered the zodiac by star count, largest first."
+        },
+        {
+          "agent": "codex",
+          "verb": "fold",
+          "target": { "motifs": ["Cluster B", "Cluster C", "Cluster D", "Cluster E"] },
+          "params": { "to": 0.14 },
+          "reason": "Folded the four smallest constellations to a trace."
+        },
+        {
+          "agent": "codex",
+          "verb": "weight",
+          "target": null,
+          "params": { "kind": "cites", "emphasis": 1.75 },
+          "reason": "Weighted citations across the plate."
+        }
+      ]
+    },
+    {
+      "name": "Boreal twilight planisphere",
+      "agent": "antigravity",
+      "request": "Turn the sky into a nocturnal boreal twilight astrolabe with aurora and stereographic lens curvature, lifting Cluster A and Cluster B.",
+      "say": "Shifted into obsidian-teal dusk with boreal aurora, stereographic curvature, and crisp starlight lifting Cluster A beside Cluster B.",
+      "do": [
+        {
+          "agent": "antigravity",
+          "verb": "frame",
+          "target": null,
+          "params": { "power": "far", "over": 1.4 },
+          "reason": "Whole plate as a nautical twilight planisphere."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "ink",
+          "target": null,
+          "params": { "condition": "night", "tint": "boreal", "plate": "astrolabe", "weather": "aurora", "depth": 0.85, "projection": "stereographic" },
+          "reason": "Obsidian-teal astronomical dusk, boreal airglow, oxidized silver rim, and stereographic lens curvature."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "light",
+          "target": null,
+          "params": { "exposure": 1.16, "bloom": 0.7 },
+          "reason": "Crisp twilight starlight and soft optical bloom."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "promote",
+          "target": { "motif": "Cluster A" },
+          "params": { "with": ["Cluster B"], "others": 0.36 },
+          "reason": "Cluster A and Cluster B lifted together across the twilight sky."
+        }
+      ]
+    }
+  ]
+}

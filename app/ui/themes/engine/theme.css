@@ -1,0 +1,1902 @@
+/* Paper Engine (from 05-machina): engraved rag paper, copperplate linework,
+   Petra Sancta heraldic hatching and solid-vs-pecked epistemic rules.
+   Zero grey fills. Zero drop shadows. Zero paper grain. Tone is line. */
+
+/* Required unscoped menu swatch (Theme menu renders swatches for all themes) */
+
+/* ---------- Tokens: day (rag paper) ---------- */
+html[data-theme=engine] {
+  --ground: #EFECE3;
+  --ground-2: #E6E2D6;
+  --leaf: #F6F4EC;
+  --ink: #1A1916;
+  --ink-soft: #57534A;
+  --rule: #B5B0A2;
+  --accent: #B32A1C;
+  --ground-ink: #1A1916;
+  --ground-soft: #57534A;
+
+  --p-book: #1A1916;
+  --p-her: #B32A1C;
+  --ink-her: #861D12;
+  --p-correspondent: #2E2C28;
+  --p-claude: #27528F;
+  --p-codex: #6E5109;
+  --p-antigravity: #235B41;
+
+  --g-claude: #27528F;
+  --g-codex: #6E5109;
+  --g-antigravity: #235B41;
+  --on-agent: #1A1916;
+
+  --focus: var(--p-her);
+  --focus-head: var(--p-her);
+  --focus-halo: color-mix(in srgb, var(--leaf) 88%, transparent);
+
+  --hl: transparent;
+  --head-bg: #EFECE3;
+  --head-ink: #1A1916;
+
+  --f-text: "Junicode", serif;
+  --f-her: "Junicode", serif;
+  --f-display: "Junicode", serif;
+  --f-label: "Junicode", serif;
+  --f-mono: "IBM Plex Mono", monospace;
+  --f-claude: "IBM Plex Sans", sans-serif;
+  --f-codex: "IBM Plex Mono", monospace;
+  --f-antigravity: "Space Grotesk", sans-serif;
+
+  --label-size: 12px;
+  --label-case: uppercase;
+  --label-track: .11em;
+
+  --text-size: 20px;
+  --leading: 1.56;
+  --measure: 60ch;
+  --margin-w: 290px;
+  --gutter: 44px;
+  --title-size: 52px;
+  --title-weight: 400;
+  --title-style: italic;
+
+  --rule-w: 1px;
+  --rule-style: solid;
+  --dur: 260ms;
+  --ease: cubic-bezier(.22, .85, .3, 1);
+
+  --pe-faint: #D9D5C8;
+  --pe-wght: 430;
+  font-synthesis: none;
+}
+
+/* ---------- Tokens: night (lantern — white-line copperplate) ---------- */
+html[data-theme=engine][data-light=night] {
+  --ground: #0F0E0D;
+  --ground-2: #191815;
+  --leaf: #161513;
+  --ink: #D8D1C0;
+  --ink-soft: #9E988A;
+  --rule: #46433D;
+  --accent: #E36A52;
+  --ground-ink: #D8D1C0;
+  --ground-soft: #9E988A;
+
+  --p-book: #D8D1C0;
+  --p-her: #E36A52;
+  --ink-her: #F08A74;
+  --p-correspondent: #C7C2B6;
+  --p-claude: #86ADE2;
+  --p-codex: #D4B25A;
+  --p-antigravity: #77BC98;
+
+  --g-claude: #86ADE2;
+  --g-codex: #D4B25A;
+  --g-antigravity: #77BC98;
+  --on-agent: #D8D1C0;
+
+  --head-bg: #0F0E0D;
+  --head-ink: #D8D1C0;
+  --pe-faint: #272521;
+  --pe-wght: 455;
+}
+
+@media (max-width: 1500px) {
+  html[data-theme=engine] {
+    --margin-w: 242px;
+    --gutter: 32px;
+    --measure: 60ch;
+    --text-size: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme=engine] { --dur: 0ms; }
+  html[data-theme=engine] *,
+  html[data-theme=engine] *::before,
+  html[data-theme=engine] *::after {
+    animation: none !important;
+    transition-duration: 0ms !important;
+  }
+}
+
+/* ---------- Base & Typography ---------- */
+html[data-theme=engine] body {
+  background: var(--ground);
+  font-weight: var(--pe-wght);
+  font-variant-numeric: oldstyle-nums proportional-nums;
+}
+html[data-theme=engine] ::selection {
+  background: color-mix(in srgb, var(--p-her) 20%, transparent);
+}
+html[data-theme=engine] .label {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  text-transform: none;
+  font-size: 12.5px;
+  letter-spacing: .12em;
+  font-weight: 500;
+}
+html[data-theme=engine] .k {
+  font-family: var(--f-mono);
+  font-size: max(10.5px, .84em);
+  color: var(--p-her);
+}
+
+/* ---------- Engraved Instrument Index Bar (#head) ---------- */
+html[data-theme=engine] #head {
+  background: var(--head-bg);
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+}
+/* Graduated copperplate degree-tick hairline beneath the head bar */
+html[data-theme=engine] #head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  height: 5px;
+  border-bottom: 0.6px solid var(--rule);
+  background-image:
+    repeating-linear-gradient(90deg, var(--ink) 0 0.8px, transparent 0.8px 48px),
+    repeating-linear-gradient(90deg, var(--rule) 0 0.6px, transparent 0.6px 12px);
+  background-size: 100% 5px, 100% 2.5px;
+  background-position: 0 0, 0 0;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+html[data-theme=engine] .head-row {
+  padding: 0 18px 0 22px;
+  gap: 14px;
+}
+html[data-theme=engine] .wordmark {
+  align-items: center;
+  gap: 9px;
+  font-family: var(--f-display);
+  font-size: 18px;
+  font-weight: 500;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .2em;
+  padding-right: 14px;
+  height: 100%;
+  border-right: 0.6px solid var(--rule);
+}
+/* Decorative miniature corner-quadrant SVG emblem beside the wordmark */
+html[data-theme=engine] .wordmark::before {
+  content: "";
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M1 1V19H19' fill='none' stroke='%231A1916' stroke-width='1.1'/%3E%3Cpath d='M1 5A14 14 0 0 1 15 19' fill='none' stroke='%231A1916' stroke-width='0.9'/%3E%3Cpath d='M1 2A17 17 0 0 1 18 19' fill='none' stroke='%2357534A' stroke-width='0.6'/%3E%3Cpath d='M1 19L15.5 6.5' fill='none' stroke='%23B32A1C' stroke-width='1.2'/%3E%3Ccircle cx='1' cy='19' r='1.3' fill='%23B32A1C'/%3E%3C/svg%3E");
+}
+html[data-theme=engine][data-light=night] .wordmark::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M1 1V19H19' fill='none' stroke='%23D8D1C0' stroke-width='1.1'/%3E%3Cpath d='M1 5A14 14 0 0 1 15 19' fill='none' stroke='%23D8D1C0' stroke-width='0.9'/%3E%3Cpath d='M1 2A17 17 0 0 1 18 19' fill='none' stroke='%239E988A' stroke-width='0.6'/%3E%3Cpath d='M1 19L15.5 6.5' fill='none' stroke='%23E36A52' stroke-width='1.2'/%3E%3Ccircle cx='1' cy='19' r='1.3' fill='%23E36A52'/%3E%3C/svg%3E");
+}
+html[data-theme=engine] .places {
+  gap: 0;
+}
+html[data-theme=engine] .place {
+  font-family: var(--f-label);
+  font-size: 13.5px;
+  font-weight: 500;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+  padding: 0 11px;
+  border-left: 0.6px solid var(--pe-faint);
+  opacity: .76;
+  transition: color var(--dur) var(--ease), opacity var(--dur) var(--ease), background-color var(--dur) var(--ease);
+}
+html[data-theme=engine] .place:last-child {
+  border-right: 0.6px solid var(--pe-faint);
+}
+html[data-theme=engine] .place .n {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: 10px;
+  letter-spacing: 0;
+  color: var(--ink-soft);
+  opacity: .75;
+}
+html[data-theme=engine] .place:hover {
+  opacity: 1;
+  color: var(--ink);
+}
+html[data-theme=engine] .place.here {
+  opacity: 1;
+  background: var(--leaf);
+  color: var(--ink-her);
+  border-left-color: var(--rule);
+  border-right-color: var(--rule);
+}
+html[data-theme=engine] .place.here .n {
+  color: var(--p-her);
+  opacity: 1;
+}
+html[data-theme=engine] .place.here::after {
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2px;
+  background: var(--p-her);
+}
+html[data-theme=engine] .place.here::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 1.5px;
+  height: 6px;
+  transform: translateX(-50%);
+  background: var(--p-her);
+  pointer-events: none;
+}
+html[data-theme=engine] .head-tools {
+  gap: 2px;
+}
+html[data-theme=engine] .tool {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-size: 13px;
+  letter-spacing: .08em;
+  padding: 6px 8px;
+  border: 0.6px solid transparent;
+}
+html[data-theme=engine] .tool:hover:not(:disabled) {
+  background: var(--leaf);
+  border-color: var(--rule);
+}
+html[data-theme=engine] .tool .lbl {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: 10px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=engine] #head #back:disabled {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=engine] #head #back:disabled .k {
+  color: var(--ink-soft);
+}
+@media (max-width: 1360px) {
+  html[data-theme=engine] .head-row { padding: 0 12px 0 14px; gap: 8px; }
+  html[data-theme=engine] .wordmark { font-size: 16px; letter-spacing: .14em; padding-right: 10px; gap: 6px; }
+  html[data-theme=engine] .place { padding: 0 8px; font-size: 12.5px; letter-spacing: .06em; }
+  html[data-theme=engine] .tool { padding: 5px 6px; font-size: 12px; letter-spacing: .05em; }
+}
+
+/* Menus, Keys, Hand panel: crisp double-ruled copperplate frames on leaf */
+html[data-theme=engine] .menu,
+html[data-theme=engine] #keys,
+html[data-theme=engine] .find-results {
+  background: var(--leaf);
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 3px;
+}
+html[data-theme=engine] #hand {
+  background: var(--leaf);
+  border-left: 1px solid var(--ink);
+  box-shadow: -3px 0 0 var(--ground), -4px 0 0 var(--ink);
+  font-family: var(--f-text);
+}
+html[data-theme=engine] .hand-head h2,
+html[data-theme=engine] #keys h2 {
+  font-family: var(--f-display);
+  font-style: italic;
+}
+html[data-theme=engine] .hand-ctl button,
+html[data-theme=engine] .view,
+html[data-theme=engine] .vb {
+  font-family: var(--f-mono);
+  font-size: 11.5px;
+  letter-spacing: .04em;
+  border: 1px solid var(--ink);
+  background: transparent;
+}
+html[data-theme=engine] .hand-ctl button:hover,
+html[data-theme=engine] .view:hover,
+html[data-theme=engine] .vb:hover {
+  border-color: var(--p-her);
+  color: var(--ink-her);
+}
+html[data-theme=engine] .am-entry .label,
+html[data-theme=engine] .disc .label {
+  font-size: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .am-entry .conf .bar,
+html[data-theme=engine] .disc .conf .bar {
+  width: calc(130px * var(--ax-scale, 1));
+  height: calc(8px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .am-entry .conf .cn,
+html[data-theme=engine] .disc .conf .cn,
+html[data-theme=engine] .disc .mk-agent .who {
+  font-size: calc(10.5px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .am-entry .xref {
+  font-size: calc(13px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .verdicts .vb {
+  font-size: calc(12.5px * var(--ax-scale, 1));
+  padding: calc(8px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .theme-opt .tn small,
+html[data-theme=engine] #theme-menu .light-opt small,
+html[data-theme=engine] #graph-menu small.of {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=engine] .he.st-stepped-back,
+html[data-theme=engine] .he.st-superseded,
+html[data-theme=engine] .he.st-silent,
+html[data-theme=engine] .he.st-left {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=engine] #toast {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-mono);
+  font-size: 12px;
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ---------- Place Headers ---------- */
+html[data-theme=engine] .where {
+  padding: 26px 56px 0;
+  gap: 24px;
+}
+html[data-theme=engine] .place-title {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -.01em;
+}
+html[data-theme=engine] .place-title .ep {
+  font-family: var(--f-label);
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  font-size: 13px;
+  letter-spacing: .16em;
+  color: var(--ink-soft);
+  padding-left: 14px;
+  margin-left: 14px;
+  border-left: 1px solid var(--rule);
+}
+
+/* ---------- Library — The Theatre ---------- */
+html[data-theme=engine] .page.library .where {
+  padding-top: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .page.library .place-title {
+  font-size: calc(42px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .page.library .lib-top {
+  padding-right: calc(48px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .find {
+  font-family: var(--f-mono);
+  font-size: calc(13px * var(--ax-scale, 1));
+  width: calc(280px * var(--ax-scale, 1));
+  border-bottom: 1px solid var(--ink);
+  padding: 5px 2px;
+}
+html[data-theme=engine] .find:focus {
+  border-bottom-color: var(--p-her);
+}
+html[data-theme=engine] .sorts {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-size: calc(13px * var(--ax-scale, 1));
+  letter-spacing: .1em;
+  color: var(--ink-soft);
+}
+html[data-theme=engine] .sort {
+  color: var(--ink);
+  padding-bottom: 3px;
+  border-bottom: 1.5px solid transparent;
+}
+html[data-theme=engine] .sort.on {
+  color: var(--ink-her);
+  border-bottom-color: var(--p-her);
+}
+html[data-theme=engine] .shelf {
+  margin-top: 4px;
+}
+html[data-theme=engine] .lib-detail {
+  background: var(--leaf);
+  border-top: 1px solid var(--ink);
+  box-shadow: 0 -4px 0 var(--ground), 0 -4.8px 0 var(--ink);
+  padding: calc(13px * var(--ax-scale, 1)) calc(48px * var(--ax-scale, 1));
+  height: auto;
+  min-height: calc(144px * var(--ax-scale, 1));
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(calc(200px * var(--ax-scale, 1)), .68fr);
+  gap: calc(32px * var(--ax-scale, 1));
+  align-items: start;
+}
+html[data-theme=engine] .ld-book {
+  padding-right: calc(14px * var(--ax-scale, 1));
+  border-right: 0.6px solid var(--rule);
+  min-width: 0;
+}
+html[data-theme=engine] .ld-book .label,
+html[data-theme=engine] .ld-note .label {
+  font-size: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .ld-title {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: calc(27px * var(--ax-scale, 1));
+  line-height: 1.08;
+  margin: 3px 0 5px;
+}
+html[data-theme=engine] .ld-meta {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: calc(11px * var(--ax-scale, 1));
+  line-height: 1.38;
+  letter-spacing: .02em;
+}
+html[data-theme=engine] .ld-note {
+  padding-right: calc(14px * var(--ax-scale, 1));
+  border-right: 0.6px solid var(--rule);
+  min-width: 0;
+}
+html[data-theme=engine] .ld-note:not(:has(p.mk-her)) {
+  border-right: 0;
+  padding-right: 0;
+}
+html[data-theme=engine] .ld-note p.mk-her {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: calc(15px * var(--ax-scale, 1));
+  line-height: 1.36;
+  color: var(--ink-her);
+  border-left: 1.5px solid var(--p-her);
+  padding-left: calc(12px * var(--ax-scale, 1));
+  margin: 4px 0 5px;
+}
+html[data-theme=engine] .ld-open {
+  align-self: center;
+}
+html[data-theme=engine] .open-btn {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-size: calc(15px * var(--ax-scale, 1));
+  font-weight: 500;
+  letter-spacing: .12em;
+  padding: calc(11px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1));
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 2px;
+  margin-bottom: 0;
+  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
+}
+html[data-theme=engine] .open-btn .k {
+  color: inherit;
+  opacity: .84;
+}
+html[data-theme=engine] .open-btn:hover {
+  background: var(--p-her);
+  border-color: var(--p-her);
+  outline-color: var(--p-her);
+  filter: none;
+}
+html[data-theme=engine] .ms-link .mt {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: calc(16px * var(--ax-scale, 1));
+  color: var(--ink-her);
+}
+html[data-theme=engine] .ms-link.on .mt {
+  text-decoration: underline 1.3px var(--p-her);
+  text-underline-offset: 3px;
+}
+@media (max-width: 1360px) {
+  html[data-theme=engine] .lib-detail { padding: 10px 32px; gap: 22px; min-height: 126px; }
+  html[data-theme=engine] .ld-title { font-size: 23px; }
+  html[data-theme=engine] .ld-note p.mk-her { font-size: 14px; line-height: 1.32; }
+  html[data-theme=engine] .where { padding: 14px 40px 0; }
+  html[data-theme=engine] .page.library .where { padding-top: 8px; }
+  html[data-theme=engine] .page.library .place-title { font-size: 36px; }
+  html[data-theme=engine] .page.library .lib-top { padding-right: 36px; }
+}
+@media (max-width: 1120px) {
+  html[data-theme=engine] .lib-detail {
+    padding: 8px 22px;
+    gap: 16px;
+    min-height: 104px;
+    grid-template-columns: minmax(0, .95fr) minmax(0, 1.55fr) minmax(176px, auto);
+  }
+  html[data-theme=engine] .ld-title { font-size: 19px; line-height: 1.1; margin: 2px 0 3px; }
+  html[data-theme=engine] .ld-meta { font-size: 10.5px; line-height: 1.28; }
+  html[data-theme=engine] .ld-note p.mk-her { font-size: 13px; line-height: 1.28; margin: 3px 0 3px; }
+  html[data-theme=engine] .open-btn { padding: 9px 13px; font-size: 13.5px; }
+  html[data-theme=engine] .page.library .where { padding: 4px 22px 0; }
+  html[data-theme=engine] .page.library .place-title { font-size: 29px; }
+  html[data-theme=engine] .page.library .lib-top { padding-right: 22px; }
+  html[data-theme=engine] .shelf { margin-top: 2px; }
+  html[data-theme=engine] .find { width: 196px; padding: 4px 2px; }
+  html[data-theme=engine] .lib-tools { gap: 16px; padding-bottom: 3px; }
+}
+
+/* Shelf Slot: The Theatre (three-tier curved amphitheatre + manuscripts + reading glass) */
+html[data-theme=engine] .pe-theatre {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+html[data-theme=engine] .pe-theatre svg.pe-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+html[data-theme=engine] .pe-theatre .pe-ln { fill: none; stroke: var(--ink); stroke-width: 1; }
+html[data-theme=engine] .pe-theatre .pe-hair { fill: none; stroke: var(--ink); stroke-width: 0.6; opacity: .68; }
+html[data-theme=engine] .pe-theatre .pe-faint { fill: none; stroke: var(--rule); stroke-width: 0.6; opacity: .72; }
+html[data-theme=engine] .pe-theatre .pe-hx { fill: none; stroke: var(--ink); stroke-width: 0.55; opacity: .62; }
+html[data-theme=engine] .pe-theatre .pe-yr { font-family: var(--f-mono); fill: var(--ink-soft); font-variant-numeric: normal; pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-tier-num { font-family: var(--f-display); font-weight: 600; fill: var(--ink-her); letter-spacing: .04em; pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-start-arrow { fill: var(--p-her); stroke: none; pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-cont-arrow { fill: none; stroke: var(--ink-soft); stroke-width: 1; pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-ms-plinth { fill: none; stroke: var(--p-her); stroke-width: 1.1; opacity: .82; }
+html[data-theme=engine] .pe-theatre .pe-ms-plinth-hair { fill: none; stroke: var(--p-her); stroke-width: 0.55; opacity: .48; }
+
+html[data-theme=engine] .pe-theatre .pe-bk { cursor: pointer; transition: opacity var(--dur) var(--ease); }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-hit { fill: transparent; stroke: none; pointer-events: all; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-rise { transform-origin: 0 0; transition: transform var(--dur) var(--ease); }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-box { fill: var(--leaf); stroke: var(--ink); stroke-width: 0.9; transition: stroke var(--dur) var(--ease), stroke-width var(--dur) var(--ease); }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-h { fill: none; stroke: var(--ink); stroke-width: 0.52; opacity: .55; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-t { font-family: var(--f-text); fill: var(--ink); font-weight: 460; pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-ray { fill: none; stroke: var(--p-her); stroke-width: 1; opacity: .82; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-prog { fill: none; stroke: var(--p-her); stroke-width: 1.5; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-match-foot,
+html[data-theme=engine] .pe-theatre .pe-bk .pe-lead,
+html[data-theme=engine] .pe-theatre .pe-bk .pe-lead-ln,
+html[data-theme=engine] .pe-theatre .pe-bk .pe-sel-frame { opacity: 0; pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-match-foot { fill: none; stroke: var(--p-her); stroke-width: 1.1; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-lead { fill: var(--p-her); }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-lead-ln { fill: none; stroke: var(--p-her); stroke-width: 1.25; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-sel-frame { fill: none; stroke: var(--p-her); stroke-width: 0.85; }
+
+/* Her three manuscripts in the central orchestra */
+html[data-theme=engine] .pe-theatre .pe-ms .pe-box { fill: var(--leaf); stroke: var(--p-her); stroke-width: 1.15; }
+html[data-theme=engine] .pe-theatre .pe-ms .pe-h { stroke: var(--p-her); stroke-width: 0.55; opacity: .52; }
+html[data-theme=engine] .pe-theatre .pe-ms .pe-ms-t { font-family: var(--f-her); font-style: italic; font-weight: 500; fill: var(--ink-her); pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-ms .pe-ms-prog-bg { fill: none; stroke: var(--rule); stroke-width: 0.8; opacity: .7; }
+html[data-theme=engine] .pe-theatre .pe-ms .pe-ms-prog { fill: none; stroke: var(--p-her); stroke-width: 1.6; }
+
+/* Find matches */
+html[data-theme=engine] .pe-theatre .pe-bk.hit .pe-rise { transform: translateY(-6px); }
+html[data-theme=engine] .pe-theatre .pe-bk.hit .pe-match-foot { opacity: 1; }
+html[data-theme=engine] .pe-theatre .pe-bk.hit .pe-box { stroke: var(--ink); stroke-width: 1.2; }
+
+/* Reading Glass (alidade swell on pointer hover, keyboard focus/step, and narrow viewports) */
+html[data-theme=engine] .pe-theatre .pe-bk.lens-2 .pe-rise { transform: translateY(-3px) scale(1.04); }
+html[data-theme=engine] .pe-theatre .pe-bk.lens-1 .pe-rise { transform: translateY(-6px) scale(1.10); }
+html[data-theme=engine] .pe-theatre .pe-bk.lens-1 .pe-box { stroke-width: 1.05; }
+html[data-theme=engine] .pe-theatre .pe-bk.lens-0 .pe-rise { transform: translateY(-11px) scale(1.17); }
+html[data-theme=engine] .pe-theatre .pe-bk.lens-0 .pe-box { stroke: var(--p-her); stroke-width: 1.45; }
+html[data-theme=engine] .pe-theatre .pe-bk.lens-0 .pe-t { fill: var(--ink-her); }
+html[data-theme=engine] .pe-theatre .pe-ms.lens-0 .pe-rise { transform: translateY(-6px) scale(1.07); }
+
+/* Refined reading glass magnification at 1024 (resting titles are already >= 10.2px in 4-tier layout) */
+html[data-theme=engine] .pe-theatre.narrow .pe-bk.lens-2 .pe-rise { transform: translateY(-1.5px) scale(1.02); }
+html[data-theme=engine] .pe-theatre.narrow .pe-bk.lens-1 .pe-rise { transform: translateY(-3px) scale(1.05); }
+html[data-theme=engine] .pe-theatre.narrow .pe-bk.lens-0 .pe-rise { transform: translateY(-5px) scale(1.09); }
+
+/* Unmistakable selection state (both click and keyboard arrow selection) */
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-rise { transform: translateY(-11px); }
+html[data-theme=engine] .pe-theatre.narrow .pe-bk.on .pe-rise { transform: translateY(-5px); }
+html[data-theme=engine] .pe-theatre .pe-bk.on.lens-0 .pe-rise { transform: translateY(-12px) scale(1.18); }
+html[data-theme=engine] .pe-theatre.narrow .pe-bk.on.lens-0 .pe-rise { transform: translateY(-5px) scale(1.10); }
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-box { stroke: var(--p-her); stroke-width: 1.9; fill: var(--leaf); }
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-t,
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-ms-t { fill: var(--ink-her); font-weight: 600; }
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-h { stroke: var(--p-her); opacity: .78; }
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-lead,
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-lead-ln,
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-sel-frame { opacity: 1; }
+html[data-theme=engine] .pe-theatre .pe-ms.on .pe-rise { transform: translateY(-6px); }
+html[data-theme=engine] .pe-theatre .pe-ms.on.lens-0 .pe-rise { transform: translateY(-7px) scale(1.07); }
+html[data-theme=engine] .pe-theatre .pe-bk.dim:not(.on) { opacity: .15; }
+
+/* Full Title Plate (reading glass readout for hovered, keyboard-focused, arrow-selected, or 1024-selected book) */
+html[data-theme=engine] .pe-tip {
+  position: absolute;
+  z-index: 15;
+  pointer-events: none;
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 2px;
+  padding: calc(6px * var(--ax-scale, 1)) calc(12px * var(--ax-scale, 1)) calc(7px * var(--ax-scale, 1));
+  max-width: calc(340px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .pe-tip-t {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: calc(16.5px * var(--ax-scale, 1));
+  line-height: 1.18;
+  color: var(--ink);
+}
+html[data-theme=engine] .pe-tip-t.ms {
+  color: var(--ink-her);
+}
+html[data-theme=engine] .pe-tip-m {
+  font-family: var(--f-mono);
+  font-variant-numeric: normal;
+  font-size: calc(10.5px * var(--ax-scale, 1));
+  letter-spacing: .02em;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+
+/* ---------- Reading Page: The Leaf (Reader) & Fair Sheet (Studio) ---------- */
+html[data-theme=engine] .page.reading {
+  background: transparent;
+}
+html[data-theme=engine] .reading-body {
+  padding-top: 44px;
+  font-size: var(--text-size);
+}
+html[data-theme=engine] .column {
+  background: var(--leaf);
+  color: var(--ink);
+  font-weight: var(--pe-wght);
+  font-variant-numeric: oldstyle-nums proportional-nums;
+}
+html[data-theme=engine] .text-head {
+  margin-bottom: 36px;
+}
+html[data-theme=engine] .running {
+  padding-bottom: 8px;
+  border-bottom: 0.6px solid var(--rule);
+  margin-bottom: 22px;
+}
+html[data-theme=engine] .chap {
+  color: var(--ink);
+  letter-spacing: .16em;
+  margin-bottom: 8px;
+}
+html[data-theme=engine] .text-title {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 46px;
+  line-height: 1.05;
+  letter-spacing: -.008em;
+  margin-bottom: 14px;
+}
+html[data-theme=engine] .text-meta {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: 11px;
+  letter-spacing: .03em;
+  color: var(--ink-her);
+  margin-bottom: 8px;
+}
+html[data-theme=engine] .desk {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-size: 12.5px;
+  letter-spacing: .1em;
+}
+html[data-theme=engine] .desk a {
+  border-bottom: 0.6px solid var(--rule);
+  padding-bottom: 1px;
+}
+html[data-theme=engine] .desk a:hover,
+html[data-theme=engine] .desk a.on {
+  border-bottom-color: var(--p-her);
+  color: var(--ink-her);
+}
+html[data-theme=engine] .pn {
+  font-family: var(--f-mono);
+  font-variant-numeric: normal;
+  font-size: 10.5px;
+  color: var(--ink-soft);
+  opacity: 1;
+  left: -2.8em;
+  top: .42em;
+}
+html[data-theme=engine] .fn-head {
+  border-top: 1px solid var(--ink);
+  width: 110px;
+}
+html[data-theme=engine] .end {
+  border-top: 0.6px solid var(--rule);
+  padding-top: 14px;
+}
+
+/* Highlights: solid gules underline — zero yellow wash */
+html[data-theme=engine] mark.hl {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: var(--p-her);
+  text-decoration-thickness: 1.35px;
+  text-underline-offset: 0.2em;
+  text-decoration-skip-ink: none;
+}
+html[data-theme=engine] mark.hl.k-objection {
+  text-decoration-style: wavy;
+  text-decoration-color: var(--p-her);
+}
+html[data-theme=engine] mark.hl.k-question {
+  text-decoration-style: dashed;
+  text-decoration-color: var(--p-her);
+}
+html[data-theme=engine] mark.hl.k-crossref {
+  text-decoration-thickness: 1px;
+  text-decoration-color: var(--ink-her);
+}
+html[data-theme=engine] mark.hl.lit,
+html[data-theme=engine] .flash {
+  outline: 1.5px solid var(--p-her);
+  outline-offset: 2px;
+}
+
+/* Her notes (right margin): solid gules rule + Junicode italic */
+html[data-theme=engine] .note {
+  border-left: 1.4px solid var(--p-her);
+  padding: 1px 0 2px 13px;
+  color: var(--ink-her);
+}
+html[data-theme=engine] .note .nd {
+  color: var(--ink-her);
+  opacity: .86;
+  font-size: 11.5px;
+  letter-spacing: .1em;
+  margin-bottom: 2px;
+}
+html[data-theme=engine] .note.k-objection .nd::before {
+  content: "÷ ";
+  font-style: italic;
+  font-weight: 600;
+}
+html[data-theme=engine] .note.k-question .nd::before {
+  content: "? ";
+  font-style: italic;
+  font-weight: 600;
+}
+html[data-theme=engine] .note.k-crossref .nd::before {
+  content: "cf. ";
+  font-style: italic;
+}
+html[data-theme=engine] .note .nt {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 16px;
+  line-height: 1.42;
+  color: var(--ink-her);
+}
+html[data-theme=engine] .note .xref {
+  font-family: var(--f-text);
+  font-size: 13px;
+  color: var(--ink-her);
+  border-bottom: 0.6px solid color-mix(in srgb, var(--p-her) 45%, transparent);
+}
+html[data-theme=engine] .note.inline {
+  border-left: 1.5px solid var(--p-her);
+  padding-left: 14px;
+}
+
+/* Studio: her vertical gules pale rule beside her manuscript column */
+html[data-theme=engine] .studio .manuscript {
+  font-family: var(--f-text);
+  color: var(--ink);
+  border-left: 1.4px solid var(--p-her);
+  padding-left: 18px;
+  margin-left: -19.4px;
+}
+html[data-theme=engine] .studio .chapters {
+  border-top: 1px solid var(--ink);
+  padding-top: 8px;
+}
+html[data-theme=engine] .studio .chl {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 15px;
+  color: var(--ink-soft);
+  padding: 3px 0;
+  border-bottom: 0.6px solid var(--pe-faint);
+}
+html[data-theme=engine] .studio .chl .cn {
+  font-style: normal;
+  color: var(--p-her);
+}
+html[data-theme=engine] .studio .chl.on {
+  color: var(--ink-her);
+  text-decoration: none;
+  border-left: 2px solid var(--p-her);
+  padding-left: 7px;
+}
+html[data-theme=engine] .studio .chl.st-stalled,
+html[data-theme=engine] .studio .chl.st-unwritten {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=engine] .studio .chl.st-unwritten {
+  border-bottom-style: dashed;
+}
+@media (max-width: 1500px) {
+  html[data-theme=engine] .studio .chl {
+    font-size: 13.8px;
+    line-height: 1.32;
+  }
+  html[data-theme=engine] .studio .chl .label {
+    font-size: 10px;
+    letter-spacing: .05em;
+  }
+}
+
+/* Tethers: solid gules for hers, pecked tincture for agents */
+html[data-theme=engine] .tether.her {
+  stroke: var(--p-her);
+  stroke-width: 0.85;
+  opacity: .68;
+}
+html[data-theme=engine] .tether.agent {
+  stroke-dasharray: 5 3.2;
+  stroke-linecap: butt;
+  stroke-width: 1.05;
+  opacity: .86;
+}
+
+/* ---------- Petra Sancta Agent Plates (.mk-agent) ---------- */
+html[data-theme=engine] .mk-agent {
+  --a: var(--p-claude);
+  color: var(--ink);
+  background: transparent;
+  font-family: var(--f-claude);
+  font-style: normal;
+  border-left: 1.6px solid var(--a);
+  border-bottom: 0.8px solid var(--rule);
+  padding: 10px 0 12px 13px;
+}
+html[data-theme=engine] .mk-agent:not(.margin > *) {
+  position: relative;
+}
+html[data-theme=engine] .mk-agent[data-agent=claude] {
+  --a: var(--p-claude);
+  font-family: var(--f-claude);
+  font-style: normal;
+}
+html[data-theme=engine] .mk-agent[data-agent=codex] {
+  --a: var(--p-codex);
+  font-family: var(--f-codex);
+  font-style: normal;
+  letter-spacing: -.01em;
+}
+html[data-theme=engine] .mk-agent[data-agent=antigravity] {
+  --a: var(--p-antigravity);
+  font-family: var(--f-antigravity);
+  font-style: normal;
+  letter-spacing: -.005em;
+}
+
+/* Top Petra Sancta heraldic hatch band — colour encoded in line direction */
+html[data-theme=engine] .mk-agent::before {
+  content: "";
+  display: block;
+  height: 7px;
+  margin: -10px 0 9px -13px;
+  background-color: var(--a);
+  -webkit-mask: repeating-linear-gradient(0deg, #000 0 1.2px, transparent 1.2px 3px);
+  mask: repeating-linear-gradient(0deg, #000 0 1.2px, transparent 1.2px 3px);
+}
+/* Claude · azure · horizontal level lines */
+html[data-theme=engine] .mk-agent[data-agent=claude]::before {
+  -webkit-mask: repeating-linear-gradient(0deg, #000 0 1.2px, transparent 1.2px 3px);
+  mask: repeating-linear-gradient(0deg, #000 0 1.2px, transparent 1.2px 3px);
+}
+/* Codex · or · stippled dots */
+html[data-theme=engine] .mk-agent[data-agent=codex]::before {
+  height: 8px;
+  -webkit-mask:
+    radial-gradient(circle, #000 1.1px, transparent 1.4px) 0 0 / 5px 8px,
+    radial-gradient(circle, #000 1.1px, transparent 1.4px) 2.5px 4px / 5px 8px;
+  mask:
+    radial-gradient(circle, #000 1.1px, transparent 1.4px) 0 0 / 5px 8px,
+    radial-gradient(circle, #000 1.1px, transparent 1.4px) 2.5px 4px / 5px 8px;
+}
+/* Antigravity · vert · 45-degree diagonals */
+html[data-theme=engine] .mk-agent[data-agent=antigravity]::before {
+  -webkit-mask: repeating-linear-gradient(-45deg, #000 0 1.15px, transparent 1.15px 3.6px);
+  mask: repeating-linear-gradient(-45deg, #000 0 1.15px, transparent 1.15px 3.6px);
+}
+
+/* Epistemic distinction: pecked (dashed) rules for machine inference */
+html[data-theme=engine] .mk-agent.mk-inferred {
+  border-left: 1.8px dashed var(--a);
+  border-bottom: 1.1px dashed var(--a);
+}
+html[data-theme=engine] .mk-agent .who,
+html[data-theme=engine] .mk-agent .mk-name {
+  color: var(--a);
+  opacity: 1;
+}
+html[data-theme=engine] .mk-agent .who {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: 10.5px;
+  letter-spacing: .04em;
+  font-style: normal;
+}
+html[data-theme=engine] .mk-agent .who .mk-name {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-size: 13.5px;
+  letter-spacing: .14em;
+  font-weight: 600;
+}
+html[data-theme=engine] .mk-agent .label {
+  color: var(--ink-soft);
+  opacity: 1;
+  font-style: normal;
+}
+html[data-theme=engine] .mk-agent .gt {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 500;
+  font-size: 16.5px;
+  line-height: 1.25;
+  color: var(--ink);
+  margin: 4px 0 4px;
+}
+html[data-theme=engine] .gloss,
+html[data-theme=engine] .summon {
+  font-size: 13.5px;
+  line-height: 1.48;
+  padding: 10px 0 12px 13px;
+}
+html[data-theme=engine] .thesis.mk-agent,
+html[data-theme=engine] .explain.mk-agent,
+html[data-theme=engine] .turn.mk-agent {
+  padding: 12px 0 14px 16px;
+}
+html[data-theme=engine] .thesis.mk-agent::before,
+html[data-theme=engine] .explain.mk-agent::before,
+html[data-theme=engine] .turn.mk-agent::before {
+  margin: -12px 0 10px -16px;
+}
+html[data-theme=engine] .gloss[data-agent=codex],
+html[data-theme=engine] .summon[data-agent=codex] {
+  font-size: 12.5px;
+}
+html[data-theme=engine] .gloss .gf {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: 10.5px;
+  letter-spacing: .02em;
+}
+html[data-theme=engine] .gloss .gf a,
+html[data-theme=engine] .summon a {
+  color: var(--a);
+  border-bottom: 0.6px dashed var(--a);
+  text-decoration: none;
+}
+html[data-theme=engine] .summon.composer {
+  background: var(--leaf);
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 2px;
+  padding: 12px 14px;
+}
+html[data-theme=engine] .summon.composer::before {
+  display: none;
+}
+html[data-theme=engine] .asked-q {
+  border-left: 1.2px solid var(--p-her);
+  padding-left: 9px;
+  color: var(--ink-her);
+  font-family: var(--f-her);
+  font-style: italic;
+}
+html[data-theme=engine] .contest,
+html[data-theme=engine] .her-reply {
+  background: transparent;
+  border-left: 1.5px solid var(--p-her);
+  padding: 4px 0 4px 11px;
+  color: var(--ink-her);
+  font-family: var(--f-her);
+  font-style: italic;
+}
+html[data-theme=engine] .selbar {
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 2px;
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+}
+html[data-theme=engine] .selbar button:hover {
+  background: color-mix(in srgb, var(--p-her) 12%, transparent);
+  color: var(--ink-her);
+}
+html[data-theme=engine] .selbar .k {
+  color: var(--p-her);
+  opacity: 1;
+}
+
+/* Confidence meter: engraved hatched bar in agent tincture */
+html[data-theme=engine] .conf {
+  gap: 10px;
+  margin: 8px 0 4px;
+}
+html[data-theme=engine] .conf .bar {
+  width: 130px;
+  height: 8px;
+  background: transparent;
+  border: 0.9px solid var(--a, var(--ink));
+}
+html[data-theme=engine] .conf .bar i {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--a, var(--ink)) 0 1.8px,
+    transparent 1.8px 3.2px
+  );
+  border-right: 1.2px solid var(--a, var(--ink));
+  opacity: 1;
+}
+html[data-theme=engine] .conf .cn {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: 10.5px;
+  letter-spacing: .03em;
+  color: var(--ink-soft);
+}
+
+/* ---------- Her Memory — The Loci (ruled chronological ledger) ---------- */
+html[data-theme=engine] .page.memory .where,
+html[data-theme=engine] .page.discovery .where {
+  padding: calc(24px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1)) 0;
+}
+html[data-theme=engine] .page.memory .place-title,
+html[data-theme=engine] .page.discovery .place-title {
+  font-size: calc(48px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .modes {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-size: calc(14px * var(--ax-scale, 1));
+  letter-spacing: .1em;
+}
+html[data-theme=engine] .modes a {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=engine] .modes a:hover {
+  color: var(--ink);
+}
+html[data-theme=engine] .modes a.on {
+  color: var(--ink-her);
+  border-bottom-color: var(--p-her);
+}
+html[data-theme=engine] .mem-split {
+  grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr;
+  border-top: 1px solid var(--ink);
+  margin-top: calc(16px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .mem-index {
+  border-right: 1px solid var(--ink);
+  background: var(--ground);
+  padding: 6px 0 60px;
+}
+html[data-theme=engine] .yr {
+  font-family: var(--f-mono);
+  font-size: calc(12px * var(--ax-scale, 1));
+  font-weight: 500;
+  color: var(--ink-her);
+  letter-spacing: .08em;
+  padding: calc(12px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(5px * var(--ax-scale, 1)) calc(44px * var(--ax-scale, 1));
+  border-bottom: 0.6px solid var(--ink);
+  background-color: var(--ground);
+  margin-top: 0;
+}
+html[data-theme=engine] .mi {
+  grid-template-columns: calc(64px * var(--ax-scale, 1)) 1fr;
+  column-gap: calc(8px * var(--ax-scale, 1));
+  padding: calc(6px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(44px * var(--ax-scale, 1));
+  border-bottom: 0.6px solid var(--pe-faint);
+  font-size: calc(14.5px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .mi:not(:has(.md)) {
+  grid-template-columns: 1fr auto;
+  column-gap: calc(14px * var(--ax-scale, 1));
+  align-items: baseline;
+}
+html[data-theme=engine] .mi:not(:has(.md)) .mk {
+  grid-column: 2;
+  white-space: nowrap;
+}
+html[data-theme=engine] .mi .md {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: calc(10.5px * var(--ax-scale, 1));
+  letter-spacing: 0;
+  padding-top: 2px;
+}
+html[data-theme=engine] .mi .mk {
+  font-size: calc(10.5px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .mi .mt {
+  font-family: var(--f-her);
+  font-style: italic;
+  color: var(--ink);
+}
+html[data-theme=engine] .mi:hover {
+  background: color-mix(in srgb, var(--leaf) 80%, transparent);
+}
+html[data-theme=engine] .mi.on {
+  background: var(--leaf);
+  border-left: 3px solid var(--p-her);
+  padding-left: calc(41px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .mi.on .mt {
+  color: var(--ink-her);
+}
+html[data-theme=engine] .mem-pane {
+  background: var(--leaf);
+  padding: calc(34px * var(--ax-scale, 1)) calc(48px * var(--ax-scale, 1)) calc(80px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .entry {
+  max-width: calc(64ch * var(--ax-scale, 1));
+  border-top: 1px solid var(--ink);
+  padding-top: calc(22px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .entry > .label,
+html[data-theme=engine] .appears .label,
+html[data-theme=engine] .hn > .label {
+  font-size: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .entry-title {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: calc(38px * var(--ax-scale, 1));
+  color: var(--ink);
+}
+html[data-theme=engine] .page.memory.her .entry-title {
+  color: var(--ink-her);
+}
+html[data-theme=engine] .prov-line {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: calc(11px * var(--ax-scale, 1));
+  letter-spacing: .03em;
+  padding-bottom: calc(14px * var(--ax-scale, 1));
+  border-bottom: 0.6px solid var(--rule);
+}
+html[data-theme=engine] .entry-text p,
+html[data-theme=engine] .turn p {
+  font-size: calc(var(--text-size) * var(--ax-scale, 1));
+}
+html[data-theme=engine] .entry-text.mk-her {
+  font-family: var(--f-text);
+  color: var(--ink);
+  border-left: 1.5px solid var(--p-her);
+  padding-left: calc(18px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .entry-text.mk-correspondent,
+html[data-theme=engine] .turn.mk-correspondent {
+  font-family: var(--f-text);
+  color: var(--p-correspondent);
+  border-left: 1.5px solid var(--ink);
+  padding-left: calc(18px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .turn.mk-her {
+  border-left: 1.5px solid var(--p-her);
+  padding-left: calc(16px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .hn {
+  padding-bottom: calc(18px * var(--ax-scale, 1));
+  border-bottom: 0.6px solid var(--rule);
+}
+html[data-theme=engine] .hn blockquote.mk-book {
+  border-left: 1px solid var(--rule);
+  padding-left: calc(14px * var(--ax-scale, 1));
+  font-size: calc(17px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .hn p.mk-her {
+  border-left: 1.5px solid var(--p-her);
+  padding-left: calc(14px * var(--ax-scale, 1));
+  color: var(--ink-her);
+  font-size: calc(17px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .appears {
+  border-top: 1px solid var(--ink);
+}
+html[data-theme=engine] .appears .xref,
+html[data-theme=engine] .hn .go {
+  font-size: calc(13px * var(--ax-scale, 1));
+}
+
+/* ---------- Agents' Memory — The Intelligences (engraved Prussian-slate drafting room, unmistakably distinct from Her memory in both day and night) ---------- */
+html[data-theme=engine] .page.agents {
+  --am-head-bg: #1B2634;
+  --am-head-ink: #EEF2F7;
+  --am-head-border: #0E151F;
+  --am-head-tick: rgba(238, 242, 247, .28);
+  --am-head-claude: #8ABAF2;
+  --am-head-codex: #E6C66C;
+  --am-head-antigravity: #7ED1A7;
+
+  --am-idx-bg: #C8D3DF;
+  --am-idx-hover: #DAE3EC;
+  --am-idx-on: #F5F8FB;
+  --am-idx-ink: #131B26;
+  --am-idx-soft: #334354;
+  --am-idx-rule: #91A3B7;
+  --am-idx-border: #4A5D73;
+  --am-idx-claude: #1A4580;
+  --am-idx-codex: #5E4204;
+  --am-idx-antigravity: #144D34;
+
+  --am-bench-bg: #D5DEE8;
+  --am-bench-grid: rgba(35, 58, 84, .09);
+  --am-bench-grid-maj: rgba(35, 58, 84, .17);
+  --am-plate-bg: #F5F8FB;
+  --am-plate-border: #3A4D63;
+  --am-plate-outline: #7D91A6;
+  --am-plate-ink: #131B26;
+  --am-plate-soft: #3B4B5C;
+  --am-plate-rule: #9AAABB;
+
+  --am-her-bg: #F6F4EC;
+  --am-her-border: #C5BBAA;
+  --am-her-ink: #861D12;
+  --am-her-rule: #B32A1C;
+
+  background: var(--am-bench-bg);
+}
+html[data-theme=engine][data-light=night] .page.agents {
+  --am-head-bg: #142336;
+  --am-head-ink: #E8F0F8;
+  --am-head-border: #3A5A7C;
+  --am-head-tick: rgba(154, 194, 236, .32);
+  --am-head-claude: #8FBDF5;
+  --am-head-codex: #E8C970;
+  --am-head-antigravity: #84D6AC;
+
+  --am-idx-bg: #0D1928;
+  --am-idx-hover: #14253B;
+  --am-idx-on: #162B44;
+  --am-idx-ink: #DEE8F3;
+  --am-idx-soft: #94AEC8;
+  --am-idx-rule: #233B55;
+  --am-idx-border: #314E6E;
+  --am-idx-claude: #8FBDF5;
+  --am-idx-codex: #E8C970;
+  --am-idx-antigravity: #84D6AC;
+
+  --am-bench-bg: #091320;
+  --am-bench-grid: rgba(138, 186, 242, .08);
+  --am-bench-grid-maj: rgba(138, 186, 242, .16);
+  --am-plate-bg: #102033;
+  --am-plate-border: #3F6185;
+  --am-plate-outline: #26415E;
+  --am-plate-ink: #E5EDF6;
+  --am-plate-soft: #9BB2CA;
+  --am-plate-rule: #2E4A68;
+
+  --am-her-bg: #1C1815;
+  --am-her-border: #4D443B;
+  --am-her-ink: #F08A74;
+  --am-her-rule: #E36A52;
+}
+html[data-theme=engine] .page.agents[data-agent=claude] {
+  --a: var(--p-claude);
+  --am-idx-a: var(--am-idx-claude);
+  --am-head-a: var(--am-head-claude);
+  --am-face: var(--f-claude);
+}
+html[data-theme=engine] .page.agents[data-agent=codex] {
+  --a: var(--p-codex);
+  --am-idx-a: var(--am-idx-codex);
+  --am-head-a: var(--am-head-codex);
+  --am-face: var(--f-codex);
+}
+html[data-theme=engine] .page.agents[data-agent=antigravity] {
+  --a: var(--p-antigravity);
+  --am-idx-a: var(--am-idx-antigravity);
+  --am-head-a: var(--am-head-antigravity);
+  --am-face: var(--f-antigravity);
+}
+
+/* Inverted Prussian-iron instrument header band */
+html[data-theme=engine] .page.agents .where {
+  position: relative;
+  background: var(--am-head-bg);
+  color: var(--am-head-ink);
+  padding: calc(18px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1));
+  border-bottom: 1.5px solid var(--am-head-border);
+  box-shadow: inset 0 -4px 0 0 transparent;
+}
+html[data-theme=engine] .page.agents .where::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  background-image:
+    repeating-linear-gradient(90deg, var(--am-head-tick) 0 1px, transparent 1px 40px),
+    repeating-linear-gradient(90deg, var(--am-head-tick) 0 0.7px, transparent 0.7px 10px);
+  background-size: 100% 5px, 100% 2.5px;
+  background-position: 0 100%, 0 100%;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+html[data-theme=engine] .page.agents .place-title {
+  color: var(--am-head-ink);
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .08em;
+  font-size: calc(40px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .page.agents .where .list-arranged {
+  color: var(--am-head-ink);
+  border-color: var(--am-head-a);
+}
+html[data-theme=engine] .agent-switch {
+  gap: calc(16px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .agent-switch .as {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-size: calc(14.5px * var(--ax-scale, 1));
+  letter-spacing: .12em;
+  padding: 5px 10px 6px;
+  border: 0.7px solid transparent;
+  border-bottom: 2px solid transparent;
+  opacity: 1;
+}
+html[data-theme=engine] .page.agents .agent-switch .as[data-agent=claude] { color: var(--am-head-claude); }
+html[data-theme=engine] .page.agents .agent-switch .as[data-agent=codex] { color: var(--am-head-codex); }
+html[data-theme=engine] .page.agents .agent-switch .as[data-agent=antigravity] { color: var(--am-head-antigravity); }
+/* Petra Sancta miniature heraldic swatch in the agent switcher: distinguishes the three agents without colour */
+html[data-theme=engine] .agent-switch .as::before {
+  content: "";
+  display: inline-block;
+  width: 16px;
+  height: 9px;
+  flex: none;
+  border: 0.7px solid currentColor;
+  background-color: currentColor;
+  -webkit-mask: repeating-linear-gradient(0deg, #000 0 1.2px, transparent 1.2px 3px);
+  mask: repeating-linear-gradient(0deg, #000 0 1.2px, transparent 1.2px 3px);
+}
+html[data-theme=engine] .agent-switch .as[data-agent=codex]::before {
+  -webkit-mask:
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 0 0 / 5px 8px,
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 2.5px 4px / 5px 8px;
+  mask:
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 0 0 / 5px 8px,
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 2.5px 4px / 5px 8px;
+}
+html[data-theme=engine] .agent-switch .as[data-agent=antigravity]::before {
+  -webkit-mask: repeating-linear-gradient(-45deg, #000 0 1.15px, transparent 1.15px 3.4px);
+  mask: repeating-linear-gradient(-45deg, #000 0 1.15px, transparent 1.15px 3.4px);
+}
+html[data-theme=engine] .page.agents .agent-switch .as:hover {
+  background: rgba(255, 255, 255, .07);
+}
+html[data-theme=engine] .page.agents .agent-switch .as.on {
+  font-weight: 600;
+  background: rgba(255, 255, 255, .10);
+  border-color: rgba(255, 255, 255, .20);
+  border-bottom: 2px solid currentColor;
+}
+
+html[data-theme=engine] .page.agents .mem-split {
+  margin-top: 0;
+  border-top: 0;
+  grid-template-columns: calc(360px * var(--ax-scale, 1)) 1fr;
+}
+html[data-theme=engine] .page.agents .am-index {
+  background-color: var(--am-idx-bg);
+  color: var(--am-idx-ink);
+  border-right: 1px solid var(--am-idx-border);
+  padding: 6px 0 60px;
+}
+html[data-theme=engine] .page.agents .am-index .yr {
+  font-family: var(--f-mono);
+  font-size: calc(11px * var(--ax-scale, 1));
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--am-idx-a);
+  background-color: var(--am-idx-bg);
+  border-bottom: 1px dashed var(--am-idx-a);
+  margin-top: 0;
+  padding: calc(13px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(5px * var(--ax-scale, 1)) calc(36px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .page.agents .am-mi {
+  padding: calc(6px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(36px * var(--ax-scale, 1));
+  border-bottom: 0.6px dashed var(--am-idx-rule);
+  color: var(--am-idx-ink);
+}
+html[data-theme=engine] .page.agents .am-mi .md,
+html[data-theme=engine] .page.agents .am-mi .mk,
+html[data-theme=engine] .page.agents .am-mi .label {
+  color: var(--am-idx-soft);
+}
+html[data-theme=engine] .am-mi:has(.md:empty) {
+  grid-template-columns: 1fr;
+}
+html[data-theme=engine] .am-mi:has(.md:empty) .md {
+  display: none;
+}
+html[data-theme=engine] .am-mi:has(.md:empty) .mk {
+  grid-column: 1;
+  margin-top: 2px;
+}
+html[data-theme=engine] .am-mi .mt {
+  font-family: var(--am-face, var(--f-claude));
+  font-style: normal;
+  font-size: calc(13.5px * var(--ax-scale, 1));
+  line-height: 1.38;
+  color: var(--am-idx-ink);
+}
+html[data-theme=engine] .page.agents[data-agent=codex] .am-mi .mt {
+  font-size: calc(12.2px * var(--ax-scale, 1));
+  letter-spacing: -.015em;
+}
+html[data-theme=engine] .page.agents[data-agent=antigravity] .am-mi .mt {
+  font-style: normal;
+  letter-spacing: -.005em;
+}
+html[data-theme=engine] .am-mi.st-refuted,
+html[data-theme=engine] .am-mi.st-abandoned,
+html[data-theme=engine] .am-mi.st-withdrawn {
+  opacity: 1;
+}
+html[data-theme=engine] .page.agents .am-mi.st-refuted .mt,
+html[data-theme=engine] .page.agents .am-mi.st-abandoned .mt,
+html[data-theme=engine] .page.agents .am-mi.st-withdrawn .mt {
+  color: var(--am-idx-soft);
+  text-decoration: line-through;
+  text-decoration-thickness: 0.85px;
+}
+html[data-theme=engine] .page.agents .am-mi:hover {
+  background: var(--am-idx-hover);
+}
+html[data-theme=engine] .page.agents .am-mi.on {
+  background: var(--am-idx-on);
+  border-left: 3px solid var(--am-idx-a);
+  padding-left: calc(33px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .page.agents .am-mi.on .mt {
+  color: var(--am-plate-ink);
+  font-weight: 500;
+}
+
+/* Engraved cyanotype/slate drafting workbench */
+html[data-theme=engine] .page.agents .mem-pane {
+  background-color: var(--am-bench-bg);
+  background-image:
+    linear-gradient(to right, var(--am-bench-grid-maj) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--am-bench-grid-maj) 1px, transparent 1px),
+    linear-gradient(to right, var(--am-bench-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--am-bench-grid) 1px, transparent 1px);
+  background-size: 144px 144px, 144px 144px, 36px 36px, 36px 36px;
+  padding: calc(32px * var(--ax-scale, 1)) calc(48px * var(--ax-scale, 1)) calc(80px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .page.agents .am-entry {
+  --ink: var(--am-plate-ink);
+  --ink-soft: var(--am-plate-soft);
+  --rule: var(--am-plate-rule);
+  --leaf: var(--am-plate-bg);
+  background: var(--am-plate-bg);
+  color: var(--am-plate-ink);
+  border: 1px solid var(--am-plate-border);
+  border-top: 0;
+  outline: 0.6px solid var(--am-plate-outline);
+  outline-offset: 4px;
+  padding: calc(16px * var(--ax-scale, 1)) calc(28px * var(--ax-scale, 1)) calc(28px * var(--ax-scale, 1));
+}
+/* Full-width Petra Sancta hatch header band atop the agent dossier */
+html[data-theme=engine] .am-entry::before {
+  content: "";
+  display: block;
+  height: 10px;
+  margin: calc(-16px * var(--ax-scale, 1)) calc(-28px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1));
+  background-color: var(--a);
+  -webkit-mask: repeating-linear-gradient(0deg, #000 0 1.2px, transparent 1.2px 3px);
+  mask: repeating-linear-gradient(0deg, #000 0 1.2px, transparent 1.2px 3px);
+}
+html[data-theme=engine] .am-entry[data-agent=codex]::before {
+  height: 10px;
+  -webkit-mask:
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 0 0 / 5px 8px,
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 2.5px 4px / 5px 8px;
+  mask:
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 0 0 / 5px 8px,
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 2.5px 4px / 5px 8px;
+}
+html[data-theme=engine] .am-entry[data-agent=antigravity]::before {
+  -webkit-mask: repeating-linear-gradient(-45deg, #000 0 1.15px, transparent 1.15px 3.6px);
+  mask: repeating-linear-gradient(-45deg, #000 0 1.15px, transparent 1.15px 3.6px);
+}
+/* Each agent's dossier title is set in that agent's own typographic voice, never Junicode italic */
+html[data-theme=engine] .am-title {
+  font-family: var(--f-claude);
+  font-style: normal;
+  font-weight: 500;
+  font-size: calc(28px * var(--ax-scale, 1));
+  line-height: 1.22;
+  letter-spacing: -.01em;
+  color: var(--ink);
+}
+html[data-theme=engine] .am-title[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-size: calc(23px * var(--ax-scale, 1));
+  line-height: 1.3;
+  letter-spacing: -.02em;
+}
+html[data-theme=engine] .am-title[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-style: normal;
+  font-weight: 500;
+  font-size: calc(28px * var(--ax-scale, 1));
+  letter-spacing: -.015em;
+}
+html[data-theme=engine] .am-badge.mk-agent {
+  padding: 3px 10px;
+  border: 1px solid var(--a);
+  font-size: calc(11.5px * var(--ax-scale, 1));
+  color: var(--a);
+  font-style: normal;
+  font-family: var(--f-claude);
+  font-variant-caps: normal;
+  text-transform: uppercase;
+  letter-spacing: .1em;
+}
+html[data-theme=engine] .am-badge.mk-agent[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-variant-caps: normal;
+  font-size: calc(11.5px * var(--ax-scale, 1));
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  outline: 0.8px solid var(--a);
+  outline-offset: 2px;
+}
+html[data-theme=engine] .am-badge.mk-agent[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-variant-caps: normal;
+  text-transform: uppercase;
+  font-size: calc(11.5px * var(--ax-scale, 1));
+  letter-spacing: .08em;
+  border-style: dashed;
+  font-style: normal;
+}
+html[data-theme=engine] .am-badge.mk-agent::before {
+  display: none;
+}
+html[data-theme=engine] .am-voice {
+  border-left-width: 2px;
+  font-size: calc(16.5px * var(--ax-scale, 1));
+  line-height: 1.56;
+  margin-left: 0;
+  padding-left: calc(16px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .am-voice[data-agent=codex] {
+  font-size: calc(14.5px * var(--ax-scale, 1));
+  line-height: 1.58;
+}
+html[data-theme=engine] .am-voice[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-style: normal;
+  font-size: calc(16.5px * var(--ax-scale, 1));
+  letter-spacing: -.005em;
+}
+html[data-theme=engine] .am-voice.mk-inferred {
+  border-left-style: dashed;
+}
+/* Her reply pinned as a warm rag-paper slip beside (or inside on <=1500px) the cool slate machine plate */
+html[data-theme=engine] .am-her {
+  top: calc(132px * var(--ax-scale, 1));
+  left: calc(100% + 36px * var(--ax-scale, 1));
+  width: calc(250px * var(--ax-scale, 1));
+  font-size: calc(15.5px * var(--ax-scale, 1));
+  background: var(--am-her-bg);
+  border: 0.8px solid var(--am-her-border);
+  border-left: 2.5px solid var(--am-her-rule);
+  padding: calc(10px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1));
+  font-family: var(--f-her);
+  font-style: italic;
+  color: var(--am-her-ink);
+}
+html[data-theme=engine] .am-her .label {
+  font-style: normal;
+  color: var(--am-her-ink);
+}
+@media (max-width: 1500px) {
+  html[data-theme=engine] .am-her {
+    position: static;
+    top: auto;
+    left: auto;
+    width: auto;
+    margin-top: 22px;
+  }
+}
+html[data-theme=engine] .am-sec {
+  border-top: 0.8px dashed var(--rule);
+  padding-top: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .am-hist,
+html[data-theme=engine] .am-ev,
+html[data-theme=engine] .am-src {
+  font-family: var(--am-face, var(--f-claude));
+  font-size: calc(14.5px * var(--ax-scale, 1));
+  line-height: 1.5;
+}
+html[data-theme=engine] .page.agents[data-agent=codex] .am-hist,
+html[data-theme=engine] .page.agents[data-agent=codex] .am-ev,
+html[data-theme=engine] .page.agents[data-agent=codex] .am-src {
+  font-size: calc(13px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .page.agents[data-agent=antigravity] .am-hist .am-n,
+html[data-theme=engine] .page.agents[data-agent=antigravity] .am-ev li > span:first-child {
+  font-style: normal;
+}
+
+/* ---------- Discoveries — The Table ---------- */
+html[data-theme=engine] .disc-list {
+  border-right: 1px solid var(--ink);
+  background: var(--ground);
+}
+html[data-theme=engine] .dl-h {
+  padding: calc(14px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(5px * var(--ax-scale, 1)) calc(44px * var(--ax-scale, 1));
+  border-bottom: 0.6px solid var(--ink);
+  color: var(--ink-soft);
+  background-color: var(--ground);
+  margin-top: 0;
+  font-size: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .dl {
+  padding: calc(7px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1)) calc(7px * var(--ax-scale, 1)) calc(44px * var(--ax-scale, 1));
+  border-bottom: 0.6px solid var(--pe-faint);
+}
+html[data-theme=engine] .dl .dt {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: calc(16px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .dl .label {
+  font-size: calc(11.5px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .dl.st-dismissed .dt {
+  opacity: 1;
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+html[data-theme=engine] .dl.on {
+  background: var(--leaf);
+  border-left: 3px dashed var(--p-her);
+  padding-left: calc(41px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .dl.st-kept.on {
+  border-left-style: solid;
+}
+html[data-theme=engine] .disc-pane {
+  background: var(--leaf);
+  padding: calc(30px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1)) calc(90px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .disc {
+  max-width: calc(960px * var(--ax-scale, 1));
+  margin: 0 auto;
+  border-top: 1px solid var(--ink);
+  padding-top: calc(18px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .disc-title {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-size: calc(42px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .thesis {
+  font-size: calc(17px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .explain {
+  font-size: calc(15px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .nodes {
+  border-top: 0.6px solid var(--rule);
+  border-bottom: 0.6px solid var(--rule);
+  padding: calc(20px * var(--ax-scale, 1)) 0;
+}
+html[data-theme=engine] .node blockquote {
+  font-size: calc(16px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .node .xref {
+  font-size: calc(13px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .node blockquote.mk-her {
+  border-left: 1.5px solid var(--p-her);
+  padding-left: 12px;
+  font-style: italic;
+  color: var(--ink-her);
+}
+html[data-theme=engine] .node blockquote.mk-book {
+  border-left: 1px solid var(--ink);
+  padding-left: 12px;
+}
+html[data-theme=engine] .node blockquote.mk-correspondent {
+  border-left: 3px double var(--ink);
+  padding-left: 12px;
+}
+html[data-theme=engine] .her-verdict {
+  border-top: 1.2px solid var(--p-her);
+  color: var(--ink-her);
+  font-style: italic;
+}
+html[data-theme=engine] .her-verdict p {
+  font-size: calc(17px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .her-verdict .label {
+  font-style: normal;
+  color: var(--ink-her);
+}
+@media (max-width: 1120px) {
+  html[data-theme=engine] .mem-split,
+  html[data-theme=engine] .page.agents .mem-split { grid-template-columns: 300px 1fr; }
+  html[data-theme=engine] .yr,
+  html[data-theme=engine] .page.agents .am-index .yr,
+  html[data-theme=engine] .dl-h { padding-left: 24px; padding-right: 14px; }
+  html[data-theme=engine] .mi,
+  html[data-theme=engine] .page.agents .am-mi,
+  html[data-theme=engine] .dl { padding-left: 24px; padding-right: 14px; }
+  html[data-theme=engine] .mi.on,
+  html[data-theme=engine] .page.agents .am-mi.on,
+  html[data-theme=engine] .dl.on { padding-left: 21px; }
+  html[data-theme=engine] .mem-pane,
+  html[data-theme=engine] .page.agents .mem-pane,
+  html[data-theme=engine] .disc-pane { padding: 24px 30px 70px; }
+  html[data-theme=engine] .page.memory .where,
+  html[data-theme=engine] .page.discovery .where { padding: 14px 24px 0; }
+  html[data-theme=engine] .page.agents .where { padding: 14px 24px 14px; }
+}
+
+/* ---------- Graph — The Planisphere ---------- */
+html[data-theme=engine] .graph-bar {
+  background: var(--ground);
+}
+html[data-theme=engine] .graph-bar .place-title {
+  font-size: calc(34px * var(--ax-scale, 1));
+}
+html[data-theme=engine] .graph-stage {
+  border-top: 1px solid var(--ink);
+}
+html[data-theme=engine] .graph-btn {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-size: calc(15px * var(--ax-scale, 1));
+  letter-spacing: .12em;
+  border-bottom: 1px solid var(--ink);
+}
+
+/* ---------- Agent-Arranged Stamp & Banner ---------- */
+html[data-theme=engine] #stamp {
+  background: var(--leaf);
+  border: 1.4px dashed var(--p-claude);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 3px;
+  font-family: var(--f-mono);
+  font-size: 11.5px;
+}
+html[data-theme=engine] #stamp[data-agent=codex] { border-color: var(--p-codex); }
+html[data-theme=engine] #stamp[data-agent=antigravity] { border-color: var(--p-antigravity); }
+html[data-theme=engine] .reading-body[data-arranged-by]::before {
+  font-family: var(--f-mono);
+  font-size: 10px;
+  letter-spacing: .08em;
+  border: 1px dashed var(--p-her);
+  color: var(--ink-her);
+  background: var(--leaf);
+}
+
+/* ---------- Ornament Slot (plate-mark frame & corner reticles) ---------- */
+.pe-orn {
+  position: fixed;
+  top: 52px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: calc(100% - 52px);
+  pointer-events: none;
+}
+.pe-orn .pe-o-ln { fill: none; stroke: var(--ink); stroke-width: 0.7; opacity: .28; }
+.pe-orn .pe-o-hair { fill: none; stroke: var(--ink); stroke-width: 0.5; opacity: .22; }
+.pe-orn .pe-o-red { fill: none; stroke: var(--p-her); stroke-width: 0.9; opacity: .55; }
+
+/* ---------- Furniture Slot: The Great Wheel (quiet architectural engraving behind the leaf) ---------- */
+.pe-wheel-wrap {
+  position: fixed;
+  top: 52px;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.pe-wheel {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pe-wheel .w-bg { opacity: .42; }
+.pe-wheel .w-ln { fill: none; stroke: var(--w-ink); stroke-width: 0.9; }
+.pe-wheel .w-rim { fill: none; stroke: var(--w-ink); stroke-width: 1.3; }
+.pe-wheel .w-hair { fill: none; stroke: var(--w-ink); stroke-width: 0.55; opacity: .68; }
+.pe-wheel .w-hx { fill: none; stroke: var(--w-ink); stroke-width: 0.5; opacity: .52; }
+.pe-wheel .w-sw { fill: var(--w-ink); stroke: none; opacity: .65; }
+.pe-wheel .w-datum { fill: none; stroke: var(--w-ink); stroke-width: 0.7; opacity: .46; }
+.pe-wheel .w-datum-pip { fill: var(--ground); stroke: var(--w-idx); stroke-width: 1; opacity: .72; }
+.pe-wheel .w-cut-her { fill: none; stroke: var(--p-her); stroke-width: 1.15; opacity: .82; }
+.pe-wheel .w-cut-ag { fill: none; stroke-width: 1.05; stroke-dasharray: 3 2; opacity: .78; }
+.pe-wheel .w-leaf { fill: var(--leaf); stroke: none; }
+.pe-wheel .w-ground { fill: var(--ground); stroke: none; }
+.pe-wheel .w-ap-rule { fill: none; stroke: var(--w-ink); stroke-width: 0.9; opacity: .58; }
+.pe-wheel .w-ap-hair { fill: none; stroke: var(--w-ink); stroke-width: 0.5; opacity: .34; }
+.pe-wheel .w-ap-hx { fill: none; stroke: var(--w-ink); stroke-width: 0.5; opacity: .38; }
+.pe-wheel .w-rot,
+.pe-wheel .w-let {
+  transition: transform var(--dur) var(--ease);
+}
+
+.pe-wheel-wrap[data-surface=reader] {
+  --w-ink: var(--ink);
+  --w-idx: var(--p-her);
+}
+.pe-wheel-wrap[data-surface=studio] {
+  --w-ink: var(--ink-her);
+  --w-idx: var(--p-her);
+}
+html[data-theme=engine][data-light=night] .pe-wheel-wrap[data-surface=studio] {
+  --w-ink: var(--p-her);
+  --w-idx: var(--p-her);
+}
+html[data-theme=engine][data-light=night] .pe-wheel .w-bg {
+  opacity: .38;
+}
+html[data-theme=engine][data-light=night] .pe-wheel .w-hx {
+  opacity: .44;
+}

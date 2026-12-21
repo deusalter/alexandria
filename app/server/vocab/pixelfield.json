@@ -1,0 +1,863 @@
+{
+  "id": "pixelfield",
+  "name": "Pixelfield",
+  "kind": "graph",
+  "agentKey": {
+    "claude": "claude",
+    "codex": "codex",
+    "antigravity": "antigravity"
+  },
+  "description": "WebGL2 index-colour proof-sheet graph where zoom is resolution (1:4 to 1:2 to 1:1), ordered halftone tone counts real particles and inter-motif currents, and orthogonal red staircases trace bridges.",
+  "limits": [
+    "Records cannot be removed, deleted, dropped, erased, hidden, or invented; use fold or mask instead.",
+    "Only the declared inks (vellum, blueprint, flare, verdigris, amber, proof), screens (bayer, line, dot, diagonal, crosshatch, contour), and plates (none, relief, phosphor) are accepted; unknown values such as gold are refused.",
+    "Agent figures (frame, note) render strictly in the acting agent's own colour, never in the inks of real relations, and never over placed lettering.",
+    "sort clears existing figures, develop, and mask, and withdraws sea currents and red bridge traces while particle positions no longer encode motifs.",
+    "mask thins non-paper ink outside a disc without removing any records; main.js clamps keep to 0.05..0.9 (default 0.25) while the shell safety validator enforces a 0.1 legibility floor.",
+    "develop composites the next finer grain inside a disc in 12 Bayer steps and is visible only when plate resolution is coarser than 1:1 (1:4 or 1:2).",
+    "Labels and real relationships may never be hidden or fabricated.",
+    "Directive reasons are truncated to 240 characters and figure captions (frame/note) are truncated to 90 characters.",
+    "hold pauses are capped at 8000 ms and skipped under instant or prefers-reduced-motion playback.",
+    "Each direct(list) call applies as one undoable batch; stepBack and revert restore exact prior positions, inks, screen, plate, camera, zoom, and selection."
+  ],
+  "verbs": {
+    "gather": {
+      "description": "Draws a motif's particles inward toward its centroid, keeping a share k of its original spread.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Cluster/motif display name, slug, or numeric cluster index from the live graph state."
+              }
+            }
+          },
+          {
+            "description": "Target a record by id or ref (resolves to its enclosing motif).",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref; gathers the motif containing that record."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "k": {
+          "type": "number",
+          "required": false,
+          "min": 0.1,
+          "max": 1,
+          "description": "Share of the motif's spread kept around its centroid (default 0.5; clamped to 0.1..1)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Animation duration in seconds (default 1.3)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "No-op if target does not resolve to a motif. Code uses clamp(+p.k || 0.5, 0.1, 1), so k=0 falls back to 0.5. Rebuilds density field and sea-current bundles on landing."
+    },
+    "part": {
+      "description": "Pushes all other motifs radially outward away from the target motif to give it open sea.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Cluster/motif display name, slug, or numeric cluster index from the live graph state."
+              }
+            }
+          },
+          {
+            "description": "Target a record by id or ref (resolves to its enclosing motif).",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref; parts motifs away from its enclosing motif."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "d": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 0.4,
+          "description": "Outward push distance as a share of the sheet's major dimension (default 0.16; clamped to 0..0.4)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Animation duration in seconds (default 1.3)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "No-op if target does not resolve to a motif. Code uses clamp(+p.d || 0.16, 0, 0.4), so d=0 falls back to 0.16."
+    },
+    "promote": {
+      "description": "Carries the target motif to the centre of the sheet and parts all other motifs outward around it.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Cluster/motif display name, slug, or numeric cluster index from the live graph state."
+              }
+            }
+          },
+          {
+            "description": "Target a record by id or ref (resolves to its enclosing motif).",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref; promotes its enclosing motif to the sheet centre."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "d": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 0.4,
+          "description": "Outward push distance for surrounding motifs as a share of the sheet (default 0.16; clamped to 0..0.4)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Animation duration in seconds (default 1.5)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Translates the motif centroid to the midpoint of the 1–99% world bounds, then applies the same outward falloff push as part. No-op if target does not resolve."
+    },
+    "fold": {
+      "description": "Folds a motif tightly into a small knot (fixed k = 0.14 of its spread) at its own centre without removing any records.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Cluster/motif display name, slug, or numeric cluster index from the live graph state."
+              }
+            }
+          },
+          {
+            "description": "Target a record by id or ref (resolves to its enclosing motif).",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref; folds its enclosing motif."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Animation duration in seconds (default 1.2)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Always uses fixed k = 0.14 (ignores params.k). No-op if target does not resolve to a motif."
+    },
+    "sort": {
+      "description": "Re-sorts every particle into bottom-aligned histogram columns grouped by year, hand (provenance), or kind (record type).",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "key": {
+          "type": "enum",
+          "required": false,
+          "values": [
+            "year",
+            "hand",
+            "kind"
+          ],
+          "description": "Column grouping key: year, hand (provenance: book/reader/agents), or kind (record type). Defaults to 'year'."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Animation duration in seconds (default 2.0)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Unrecognized or omitted key defaults to 'year'. Clears active figures, develop, and mask, and hides sea currents and red bridge traces. Scales column widths proportionally when distribution is skewed so area remains strictly proportional to count."
+    },
+    "ink": {
+      "description": "Re-inks the whole plate with a named agent palette (updating paper, field, ink, agent, bridge, and dust colours) or restores proof.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "ink": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "vellum",
+            "blueprint",
+            "flare",
+            "verdigris",
+            "amber",
+            "proof"
+          ],
+          "description": "Palette name: vellum (burnt sienna/cobalt on cream), blueprint (cyan/orange on navy), flare (magenta/yellow on obsidian), verdigris (oxidized pine/madder crimson on laid linen), amber (amber ochre/turquoise on smoked umber), or proof (restore user base palette)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Any unknown non-empty ink string (such as 'gold') is refused by normalise(). Omitting params.ink is a silent no-op. Triggers a stepped scan wipe unless decoration is off or reduced motion is active."
+    },
+    "screen": {
+      "description": "Swaps the halftone threshold screen used to print continent density tone while preserving exact particle counts.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "screen": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "bayer",
+            "line",
+            "dot",
+            "diagonal",
+            "crosshatch",
+            "contour"
+          ],
+          "description": "Land tone screen: bayer (8x8 ordered Bayer dither), line (horizontal line screen), dot (4x4 clustered dot), diagonal (45-degree screen), crosshatch (45/135-degree intaglio engraving), or contour (1-px topographic density isobars with interior stipple)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Any unknown non-empty screen string is refused by normalise(). Omitting params.screen resets to 'bayer' (0)."
+    },
+    "plate": {
+      "description": "Applies a whole-plate physical or optical composite finish across the sheet.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "plate": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "none",
+            "relief",
+            "phosphor"
+          ],
+          "description": "Composite finish: none (plain sheet), relief (1-cell NW/SE raking letterpress deboss with laid-paper mould/chain lines), or phosphor (nocturnal optical vignette, subtle scanlines, and 1-cell halation around bridges and marks)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Any unknown non-empty plate string is refused by normalise(). Omitting params.plate resets to 'none' (0)."
+    },
+    "develop": {
+      "description": "Composites the next finer resolution grain inside a disc around the target, emerging in 12 Bayer steps like a photograph in a tray.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Cluster/motif display name, slug, or numeric cluster index from the live graph state."
+              }
+            }
+          },
+          {
+            "description": "Target a single record by id or ref.",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref; centres a disc of radius 40 * r world units on that particle."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "r": {
+          "type": "number",
+          "required": false,
+          "min": 0.1,
+          "description": "Disc radius multiplier (default 1.2; scales max(core*1.35, r*0.7, 20) for motifs or 40 world units for records; typical values 1.15–2.1)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Duration in seconds for the 12-step Bayer develop reveal (default 2.4 in derive; 2.0 in DEFAULT_OVER)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Only one develop disc is active at a time (later develop replaces earlier). Visible only at 1:4 or 1:2 (no finer level exists at 1:1). Draws a chequered rim in the agent's colour avoiding placed lettering. No-op if target does not resolve."
+    },
+    "mask": {
+      "description": "Thins non-paper ink everywhere outside a disc around the target using a Bayer-8 threshold without removing any records.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Cluster/motif display name, slug, or numeric cluster index from the live graph state."
+              }
+            }
+          },
+          {
+            "description": "Target a single record by id or ref.",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref; centres a disc of radius 40 * r world units on that particle."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "r": {
+          "type": "number",
+          "required": false,
+          "min": 0.1,
+          "description": "Unmasked disc radius multiplier (default 1.4; scales motif core or 40 world units for records)."
+        },
+        "keep": {
+          "type": "number",
+          "required": false,
+          "min": 0.1,
+          "max": 0.9,
+          "description": "Share of ink retained outside the disc (default 0.25; main.js clamps to 0.05..0.9, shell safety validator enforces >= 0.1)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Only one mask is active at a time (later mask replaces earlier). Nothing is removed; outside ink is Bayer-thinned. main.js clamps keep to [0.05, 0.9], while design/shell/js/graph-looks.js validateList refuses keep < 0.1. No-op if target does not resolve."
+    },
+    "frame": {
+      "description": "Draws quiet 1-px corner brackets (styled per agent) and an optional signed caption slip around a motif or record.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index (brackets its 5–95% particle quantile box).",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Cluster/motif display name, slug, or numeric cluster index from the live graph state."
+              }
+            }
+          },
+          {
+            "description": "Target a single record by id or ref (brackets a 16x16 buffer-pixel box around it).",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": false,
+          "description": "Short caption printed on a paper slip beside the brackets (truncated to 90 chars; auto-prefixed with the agent's name)."
+        },
+        "text": {
+          "type": "string",
+          "required": false,
+          "description": "Alternate caption text used if 'name' is omitted (truncated to 90 chars)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Rendered only in the acting agent's colour (Claude dotted corners, Codex registration ticks, Antigravity outer corner dots), skipping pixels over placed lettering. Accumulates in figures until cleared by 'sort' or 'clear'. No-op if target does not resolve."
+    },
+    "note": {
+      "description": "Places a short agent-signed annotation on an opaque paper slip beside a motif or record without corner brackets.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif display name, slug, or numeric cluster index (0..24)."
+              }
+            }
+          },
+          {
+            "description": "Target a single record by id or ref.",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "text": {
+          "type": "string",
+          "required": false,
+          "description": "Short annotation text shown on a paper slip beside the target (truncated to 90 chars; auto-prefixed with the agent's name)."
+        },
+        "name": {
+          "type": "string",
+          "required": false,
+          "description": "Alternate caption key checked before 'text' in derive() (truncated to 90 chars)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Requires non-empty 'text' or 'name' to render anything (uses p.name || p.text). Placed clear of titles, chrome, and red traces. Accumulates in figures until cleared by 'sort' or 'clear'. No-op if target does not resolve."
+    },
+    "look": {
+      "description": "Flies the camera to frame the whole plate, a motif, or a single record at far, mid, or near resolution.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Target a motif by display name, slug, or cluster index.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif display name, slug, or numeric cluster index (0..24)."
+              }
+            }
+          },
+          {
+            "description": "Target a single record by id or ref.",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Node id or corpus ref."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "zoom": {
+          "type": "enum",
+          "required": false,
+          "values": [
+            "far",
+            "mid",
+            "near"
+          ],
+          "description": "Target zoom preset: 'far' (full plate 1:4), 'mid' (1.12–1.38x home for motifs, 3x for records), or 'near' (6x home for motifs, 8x for records). Numeric multipliers (1..12 relative to home z0) are also accepted by lookAt()."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Flight duration in seconds (default 1.2; animated flyTo enforces at least 0.65 s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Null or empty target frames the whole plate at 1:4 (home or plateFit). lookAt() also accepts a numeric zoom multiplier (clamped by flyTo to [1, 12] times home z0)."
+    },
+    "tour": {
+      "description": "Runs a sequential camera tour composed of look stops and hold pauses.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "stops": {
+          "type": "array",
+          "required": true,
+          "items": {
+            "type": "object"
+          },
+          "description": "Ordered list of stop objects: { target: { motif | record } | null, zoom?: 'far'|'mid'|'near'|number, over?: number, hold?: number (ms, default 1800, max 8000) }."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Expands each stop into a 'look' followed by a 'hold' (default 1800 ms, capped at 8000 ms). Under instant or prefers-reduced-motion playback, jumps directly to the last stop. Empty stops is a no-op."
+    },
+    "hold": {
+      "description": "Waits for a duration in milliseconds before executing the next directive in the list.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "ms": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 8000,
+          "description": "Wait duration in milliseconds (default 1200; capped at 8000; 0 falls back to 1200 via || 1200)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Skipped completely under instant playback or prefers-reduced-motion."
+    },
+    "keep": {
+      "description": "Saves the current arrangement and camera framing as a named view in browser localStorage.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": false,
+          "description": "View name stored under localStorage key 'pixelfield.views' (defaults to '<AGENT> · HH:MM'; retains up to 8 saved views)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Does not alter the plate; replaces any existing saved view with the same name."
+    },
+    "clear": {
+      "description": "Removes an active mask, develop disc, or all agent figures from the current arrangement.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "what": {
+          "type": "enum",
+          "required": true,
+          "values": [
+            "mask",
+            "develop",
+            "figures"
+          ],
+          "description": "Layer to clear: 'mask', 'develop', or 'figures'."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Explicitly accepted by normalise() alongside the public VERBS map. Unrecognized 'what' values are a no-op."
+    }
+  },
+  "forbidden": [
+    {
+      "verb": "delete",
+      "reason": "Records cannot be removed from the plate; use fold or mask instead."
+    },
+    {
+      "verb": "remove",
+      "reason": "Records cannot be removed from the plate; use fold or mask instead."
+    },
+    {
+      "verb": "drop",
+      "reason": "Records cannot be removed from the plate; use fold or mask instead."
+    },
+    {
+      "verb": "erase",
+      "reason": "Records cannot be removed from the plate; use fold or mask instead."
+    },
+    {
+      "verb": "hide",
+      "reason": "Records cannot be removed from the plate; use fold or mask instead."
+    },
+    {
+      "verb": "ink (unknown, e.g. gold)",
+      "reason": "Only vellum, blueprint, flare, verdigris, amber, or proof are available; unknown ink names are explicitly refused by normalise()."
+    },
+    {
+      "verb": "screen (unknown)",
+      "reason": "Only bayer, line, dot, diagonal, crosshatch, or contour are available; unknown screen names are explicitly refused by normalise()."
+    },
+    {
+      "verb": "plate (unknown)",
+      "reason": "Only none, relief, or phosphor are available; unknown plate finishes are explicitly refused by normalise()."
+    },
+    {
+      "verb": "hidelabels",
+      "reason": "Labels must stay readable; the shell safety validator refuses hiding labels via verb (hidelabels, hide_labels, nolabels, removelabels, clearlabels) or params (hideLabels, labels:false, showLabels:false)."
+    },
+    {
+      "verb": "fake",
+      "reason": "Real relationships may never be hidden or fabricated; the shell safety validator refuses fake, fabricate, invent, hideedges, hiderelations, hidelinks, removeedges, deleteedges, and equivalent params."
+    }
+  ],
+  "examples": [
+    {
+      "name": "Intaglio verdigris",
+      "agent": "claude",
+      "request": "Give the plate a quiet copperplate etching feel on warm laid paper and develop Cluster A one grain finer.",
+      "say": "I have printed the sheet in oxidized verdigris with engraved cross-hatching, laid-paper letterpress relief, and a finer develop over Cluster A.",
+      "do": [
+        {
+          "agent": "claude",
+          "verb": "ink",
+          "target": null,
+          "params": {
+            "ink": "verdigris"
+          },
+          "reason": "Oxidized pine-verdigris continents and madder-crimson bridges on laid linen."
+        },
+        {
+          "agent": "claude",
+          "verb": "screen",
+          "target": null,
+          "params": {
+            "screen": "crosshatch"
+          },
+          "reason": "Engraved 45° and 135° intaglio cross-hatching across density tiers."
+        },
+        {
+          "agent": "claude",
+          "verb": "plate",
+          "target": null,
+          "params": {
+            "plate": "relief"
+          },
+          "reason": "Raking northwest letterpress impression with laid-paper chain lines."
+        },
+        {
+          "agent": "claude",
+          "verb": "develop",
+          "target": {
+            "motif": "Cluster A"
+          },
+          "params": {
+            "r": 1.3,
+            "over": 1.6
+          },
+          "reason": "Developed Cluster A one grain finer."
+        },
+        {
+          "agent": "claude",
+          "verb": "look",
+          "target": null,
+          "params": {
+            "zoom": "far"
+          },
+          "reason": "Full plate at 1:4."
+        }
+      ]
+    },
+    {
+      "name": "Line-screen hand sort",
+      "agent": "codex",
+      "request": "Sort the whole archive by hand on a clean blueprint drafting sheet.",
+      "say": "Set to blueprint ink with a horizontal line screen on a flat plate, and sorted every particle into equal-area columns by hand.",
+      "do": [
+        {
+          "agent": "codex",
+          "verb": "look",
+          "target": null,
+          "params": {
+            "zoom": "far",
+            "over": 0.6
+          },
+          "reason": "Whole sheet for column sorting."
+        },
+        {
+          "agent": "codex",
+          "verb": "ink",
+          "target": null,
+          "params": {
+            "ink": "blueprint"
+          },
+          "reason": "Blueprint ink for tabular legibility."
+        },
+        {
+          "agent": "codex",
+          "verb": "screen",
+          "target": null,
+          "params": {
+            "screen": "line"
+          },
+          "reason": "Line screen across the columns."
+        },
+        {
+          "agent": "codex",
+          "verb": "plate",
+          "target": null,
+          "params": {
+            "plate": "none"
+          },
+          "reason": "Flat architectural drafting plate."
+        },
+        {
+          "agent": "codex",
+          "verb": "sort",
+          "target": null,
+          "params": {
+            "key": "hand",
+            "over": 1.6
+          },
+          "reason": "Sorted the whole field by hand; area equals count."
+        }
+      ]
+    },
+    {
+      "name": "Amber isobars focus",
+      "agent": "antigravity",
+      "request": "Switch to a nocturnal topographic amber plate and isolate Cluster B without removing anything.",
+      "say": "Re-inked to smoked-umber amber with elevation isobars and phosphor halation, developing Cluster B and thinning the surround to 28%.",
+      "do": [
+        {
+          "agent": "antigravity",
+          "verb": "ink",
+          "target": null,
+          "params": {
+            "ink": "amber"
+          },
+          "reason": "Luminous amber-ochre continents and cyan-turquoise bridges on smoked umber."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "screen",
+          "target": null,
+          "params": {
+            "screen": "contour"
+          },
+          "reason": "Topographic elevation isobars at every density tier with honest interior tone."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "plate",
+          "target": null,
+          "params": {
+            "plate": "phosphor"
+          },
+          "reason": "Nocturnal optical vignette with crisp 1-px phosphor halation on bridges and marks."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "develop",
+          "target": {
+            "motif": "Cluster B"
+          },
+          "params": {
+            "r": 1.65,
+            "over": 1.2
+          },
+          "reason": "Developed Cluster B one grain finer."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "mask",
+          "target": {
+            "motif": "Cluster B"
+          },
+          "params": {
+            "r": 1.7,
+            "keep": 0.28
+          },
+          "reason": "Thinned outside Cluster B to 28%; nothing removed."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "look",
+          "target": null,
+          "params": {
+            "zoom": "far"
+          },
+          "reason": "Full nocturnal sheet."
+        }
+      ]
+    }
+  ]
+}

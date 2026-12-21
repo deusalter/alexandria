@@ -1,0 +1,907 @@
+{
+  "id": "planet",
+  "name": "Planet",
+  "kind": "graph",
+  "agentKey": {
+    "claude": "claude-code",
+    "codex": "codex",
+    "antigravity": "antigravity"
+  },
+  "description": "A seamless WebGL globe of the archive where clusters form continents, elevation encodes record counts, rock strata mark entry years, roads trace real relations over passes, and open sea marks unwritten space.",
+  "limits": [
+    "Land heights are record counts, continent positions are set by relations, and rock strata colours are entry years; agents may never raise, lower, move, recolour, delete, or connect data.",
+    "Atmosphere and cartographic plate are mutually exclusive: setting a non-clear atmosphere resets plate to 'cosmos', and setting a non-cosmos plate resets atmosphere to 'clear'.",
+    "Vertical exaggeration is clamped to 0.5–3 in planet/agents.js (and capped at 0.5–2.4 by the Alexandria shell validator) and is always declared in the legend and vertical-scale badge.",
+    "Camera distance is clamped to [Dmin, Dmax], where Dmin = max(W.sig[2] * 4.4, 0.088) and Dmax is viewport-aware (~2.9–3.2 on the globe; >= 5.2 on the unrolled Lambert sheet).",
+    "Expedition ink legs must reference existing route indices in W.routes; naming a sea is refused on land (elevation >= 0.9 * seaLevel).",
+    "The 'unfold' verb has a switch branch in agents.js (line 398) and is mentioned in NOTES.md, but is omitted from the VERBS allowlist (lines 18–36) and is therefore refused at runtime; undo folding via stepBack or revert.",
+    "The shell safety validator additionally forbids hiding labels or hiding/fabricating real relations, and each graph.direct list runs as one undoable batch.",
+    "The shared corpus caps at 20,000 records, and shader uniform arrays track at most 48 massifs."
+  ],
+  "verbs": {
+    "orient": {
+      "description": "Turn and fly the camera to centre a target at a chosen distance and heading, choosing the hemisphere presented.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A massif (continent) by name, motif/cluster id, or index.",
+            "fields": {
+              "massif": {
+                "type": "string|number",
+                "required": true,
+                "description": "Massif name (case-insensitive exact or substring), cluster motif/id, or massif index (0..C-1)."
+              }
+            }
+          },
+          {
+            "description": "A single record by id, ref, or index.",
+            "fields": {
+              "record": {
+                "type": "string|number",
+                "required": true,
+                "description": "Record node id, ref string, or index (0..N-1)."
+              }
+            }
+          },
+          {
+            "description": "An open-water sea basin by index.",
+            "fields": {
+              "sea": {
+                "type": "number",
+                "required": true,
+                "min": 0,
+                "description": "Index into W.seas (0..W.seas.length-1)."
+              }
+            }
+          },
+          {
+            "description": "An arbitrary sphere direction vector.",
+            "fields": {
+              "dir": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "number" },
+                "description": "3-element direction vector [x, y, z] on the sphere (normalized internally)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "distance": {
+          "type": "number|enum",
+          "required": false,
+          "min": 0.088,
+          "max": 5.2,
+          "values": ["orbit", "plate", "sheet", "region", "ground"],
+          "description": "Camera distance preset or numeric distance (defaults to 'region'; clamped to [max(W.sig[2]*4.4, 0.088), maxD] where maxD is ~2.9–3.2 on globe and >= 5.2 on sheet)."
+        },
+        "heading": {
+          "type": "number|enum",
+          "required": false,
+          "min": -360,
+          "max": 360,
+          "values": ["keep", "north", "route", "sun"],
+          "description": "Up-screen heading: 'keep' (default), 'north', 'route' (toward heaviest neighbouring massif), numeric degrees rotated from north, or 'sun' (falls through to 'keep')."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Flight duration in seconds (defaults to 2.5; <= 0.3 cuts immediately; otherwise flight takes max(over, 1.2) s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "When target is null, empty, or unresolved, falls back to the current subject (selected record, hovered massif, or centre massif). At distance 'region' on a massif, runs frameMassif() to fit the whole shoreline hull."
+    },
+    "frame": {
+      "description": "Frame a massif or record whole with a margin (aliases orient with the same target resolution and parameters).",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A massif (continent) by name, motif/cluster id, or index.",
+            "fields": {
+              "massif": {
+                "type": "string|number",
+                "required": true,
+                "description": "Massif name (case-insensitive exact or substring), cluster motif/id, or massif index (0..C-1)."
+              }
+            }
+          },
+          {
+            "description": "A single record by id, ref, or index.",
+            "fields": {
+              "record": {
+                "type": "string|number",
+                "required": true,
+                "description": "Record node id, ref string, or index (0..N-1)."
+              }
+            }
+          },
+          {
+            "description": "An open-water sea basin by index.",
+            "fields": {
+              "sea": {
+                "type": "number",
+                "required": true,
+                "min": 0,
+                "description": "Index into W.seas (0..W.seas.length-1)."
+              }
+            }
+          },
+          {
+            "description": "An arbitrary sphere direction vector.",
+            "fields": {
+              "dir": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "number" },
+                "description": "3-element direction vector [x, y, z] on the sphere (normalized internally)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "distance": {
+          "type": "number|enum",
+          "required": false,
+          "min": 0.088,
+          "max": 5.2,
+          "values": ["orbit", "plate", "sheet", "region", "ground"],
+          "description": "Camera distance preset or numeric distance (defaults to 'region', which fits the massif hull via frameMassif())."
+        },
+        "heading": {
+          "type": "number|enum",
+          "required": false,
+          "min": -360,
+          "max": 360,
+          "values": ["keep", "north", "route", "sun"],
+          "description": "Up-screen heading: 'keep' (default), 'north', 'route', numeric degrees rotated from north, or 'sun' (falls through to 'keep')."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Flight duration in seconds (defaults to 2.5; <= 0.3 cuts immediately; otherwise flight takes max(over, 1.2) s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Shares the exact switch branch with 'orient' in agents.js; differs only in errata wording."
+    },
+    "tour": {
+      "description": "Fly through a sequence of target stops, pausing for a dwell at each stop.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "stops": {
+          "type": "array",
+          "required": true,
+          "items": { "type": "object" },
+          "description": "Ordered array of target objects ({ massif }, { record }, { sea }, or { dir }) resolved via resolve()."
+        },
+        "distance": {
+          "type": "number|enum",
+          "required": false,
+          "min": 0.088,
+          "max": 5.2,
+          "values": ["orbit", "plate", "sheet", "region", "ground"],
+          "description": "Camera distance used at each stop (defaults to 'region'; numeric 0 falls back to 'region')."
+        },
+        "dwell": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Seconds to hold at each stop (defaults to 2.5; 0.6 under reduced motion; 0 in instant mode)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Each flight leg takes 2.6 s (0.25 s under reduced motion). In instant mode, jumps straight to the final stop. An empty stops array is a no-op."
+    },
+    "wait": {
+      "description": "Pause execution for a number of seconds before running the next directive in the list.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "s": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Seconds to hold (defaults to 0; capped at 0.5 s under reduced motion; 0 in instant mode)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Marked quiet: does not increment the arrangement count or create a standalone undo batch."
+    },
+    "years": {
+      "description": "Show the archive terrain as it stood in a year, or animate the strata rising from one year to another.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "from": {
+          "type": "number",
+          "required": false,
+          "min": 2011,
+          "max": 2026,
+          "description": "Start year of the replay (defaults to 2011)."
+        },
+        "to": {
+          "type": "number",
+          "required": false,
+          "min": 2011,
+          "max": 2026,
+          "description": "End year shown or animated to (defaults to 2026; clamped at 2026.999)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Animation duration in seconds (defaults to 10; <= 0 or reduced/instant mode cuts straight to 'to')."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Archive spans 2011 through 2026. Under reduced motion or instant replay, cuts directly to 'to'."
+    },
+    "light": {
+      "description": "Set the sun's azimuth, altitude, warmth, and seasonal polar tilt over the scene.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "az": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 360,
+          "description": "Sun azimuth in degrees relative to the view basis (0=east, 90=north, 180=west, 270=south; wraps mod 360; initial default 140)."
+        },
+        "alt": {
+          "type": "number",
+          "required": false,
+          "min": -12,
+          "max": 88,
+          "description": "Sun altitude in degrees above or below horizon (clamped to -12..88; initial default 16)."
+        },
+        "warmth": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Sunlight warmth from crisp white (0) to deep amber (1) (clamped to 0..1; initial default 0.25)."
+        },
+        "season": {
+          "type": "number",
+          "required": false,
+          "min": -1,
+          "max": 1,
+          "description": "Seasonal polar tilt favoring south (-1) to north (+1) (clamped to -1..1; initial default 0)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 12,
+          "description": "Fade duration in seconds (defaults to 1.5; easing time constant is over/4 capped at 3 s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Omitted lighting fields preserve their current values in the active arrangement."
+    },
+    "atmosphere": {
+      "description": "Shift the whole world's sky, air, limb corona, and water lighting to an atmospheric mood preset.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "kind": {
+          "type": "enum",
+          "required": false,
+          "values": ["clear", "alpenglow", "nocturne", "frost", "eclipse"],
+          "description": "Atmospheric preset (defaults to 'clear'; unknown values are refused)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 12,
+          "description": "Fade duration in seconds (defaults to 1.8; easing time constant is over/4 capped at 3 s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Setting any atmosphere other than 'clear' resets plate to 'cosmos'. Refuses unknown kind strings with 'Unknown atmosphere “<kind>”.'."
+    },
+    "plate": {
+      "description": "Switch the whole-image cartographic finish between starlit space and engraved printmaking plates.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "as": {
+          "type": "enum",
+          "required": false,
+          "values": ["cosmos", "vellum", "portolan", "copperplate"],
+          "description": "Cartographic plate style (defaults to 'cosmos'; unknown values are refused)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 12,
+          "description": "Fade duration in seconds (defaults to 1.8; easing time constant is over/4 capped at 3 s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Setting any plate other than 'cosmos' resets atmosphere to 'clear'. 'portolan' pairs with project:'sheet' and distance:'sheet'; 'vellum' and 'copperplate' pair with distance:'plate'. Refuses unknown values with 'Unknown plate “<as>”.'."
+    },
+    "project": {
+      "description": "Morph between the orthographic globe and Lambert's azimuthal equal-area sheet unrolled about the view centre.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "as": {
+          "type": "enum",
+          "required": false,
+          "values": ["globe", "sheet"],
+          "description": "Projection mode: exact 'sheet' unrolls onto Lambert's equal-area sheet; any other value or omission sets 'globe'."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 12,
+          "description": "Morph duration in seconds (defaults to 2; easing time constant is over/4 capped at 3 s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Clears any owner O-key projection override and updates the sheet camera distance ceiling."
+    },
+    "exaggerate": {
+      "description": "Scale vertical terrain relief uniformly across the planet and declare the encoding change in the legend and badge.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "factor": {
+          "type": "number",
+          "required": false,
+          "min": 0.5,
+          "max": 3,
+          "description": "Vertical relief multiplier (clamped to 0.5–3 in agents.js; shell validator caps safe range at 0.5–2.4; defaults to 1 = true vertical scale)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 12,
+          "description": "Fade duration in seconds (defaults to 1.2; easing time constant is over/4 capped at 3 s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Preserves the rank order of heights while changing proportions. Any factor != 1 shows the vertical-scale badge and marks the legend as changed."
+    },
+    "graticule": {
+      "description": "Engrave or lift the 15° latitude/longitude graticule across the globe or sheet.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "show": {
+          "type": "boolean",
+          "required": false,
+          "description": "Show the 15° graticule (defaults to true; only exact false lifts it)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Renders in style matched to the active plate or atmosphere (e.g. antique brass on copperplate, silver-blue on frost)."
+    },
+    "fold": {
+      "description": "Set one or more massifs aside as pale, unlettered unsurveyed ground without removing their height, place, or relations.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Multiple massifs to fold together.",
+            "fields": {
+              "massifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string|number" },
+                "description": "Array of massif names, motif/cluster ids, or massif indices (0..C-1)."
+              }
+            }
+          },
+          {
+            "description": "A single massif to fold.",
+            "fields": {
+              "massif": {
+                "type": "string|number",
+                "required": true,
+                "description": "Massif name (case-insensitive exact or substring), cluster motif/id, or massif index (0..C-1)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 12,
+          "description": "Fade duration in seconds (defaults to 1; easing time constant is over/4 capped at 3 s)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused with 'no such massif' if no target massif resolves. Folding is additive within an arrangement; because 'unfold' is missing from VERBS, undo folding via stepBack or revert."
+    },
+    "promote": {
+      "description": "Letter one massif larger as the primary subject, draw its routes stronger, and softly recede unrelated routes.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "The massif to foreground.",
+            "fields": {
+              "massif": {
+                "type": "string|number",
+                "required": true,
+                "description": "Massif name (case-insensitive exact or substring), cluster motif/id, or massif index (0..C-1)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {},
+      "requiresAnyParam": false,
+      "notes": "Refused with 'no such massif' if target.massif does not resolve. Only one massif is promoted at a time; calling promote again replaces it."
+    },
+    "name": {
+      "description": "Engrave a sea, range, or pass name on the map in the agent's ink with its siglum lozenge.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A massif (for range names).",
+            "fields": {
+              "massif": {
+                "type": "string|number",
+                "required": true,
+                "description": "Massif name, cluster motif/id, or massif index (0..C-1)."
+              }
+            }
+          },
+          {
+            "description": "An open-water basin (for sea names).",
+            "fields": {
+              "sea": {
+                "type": "number",
+                "required": true,
+                "min": 0,
+                "description": "Index into W.seas (0..W.seas.length-1)."
+              }
+            }
+          },
+          {
+            "description": "A sphere direction (for passes or specific open-water coordinates).",
+            "fields": {
+              "dir": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "number" },
+                "description": "3-element direction vector [x, y, z] on the sphere."
+              }
+            }
+          },
+          {
+            "description": "A record location.",
+            "fields": {
+              "record": {
+                "type": "string|number",
+                "required": true,
+                "description": "Record node id, ref string, or index (0..N-1)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "description": "Place name to engrave (truncated to 60 characters; empty text is refused)."
+        },
+        "kind": {
+          "type": "enum",
+          "required": false,
+          "values": ["sea", "range", "pass"],
+          "description": "Feature category (defaults to 'sea' when target.sea is provided, otherwise 'range')."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused with 'a name needs text' if text is empty. When kind is 'sea', refused on land (elevation >= 0.9 * seaLevel) with 'that place is land; a sea can only be named where nothing has been written'. Replaces any prior name of the same kind within 0.02 rad."
+    },
+    "ink": {
+      "description": "Ink a titled expedition line threaded with open lozenges along a sequence of existing real routes.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Optional informational massif origin (ignored by apply(), attached by compose()).",
+            "fields": {
+              "massif": {
+                "type": "string|number",
+                "required": false,
+                "description": "Optional origin massif name or index."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "legs": {
+          "type": "array",
+          "required": true,
+          "items": { "type": "number" },
+          "description": "Non-empty array of valid existing route indices in W.routes (0..W.routes.length-1)."
+        },
+        "title": {
+          "type": "string",
+          "required": false,
+          "description": "Expedition caption drawn beside the first leg (defaults to 'An expedition', truncated to 80 characters)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Draw-in animation duration in seconds (defaults to 3; directive waits 0.6 * over before advancing)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused with 'an expedition may only follow routes that exist on the record' if legs is empty or any index is absent from W.routes. Route indices depend on the active world layout."
+    },
+    "annotate": {
+      "description": "Pin a marginal note with an open lozenge mark in the agent's ink at a record or place.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "A single record to annotate.",
+            "fields": {
+              "record": {
+                "type": "string|number",
+                "required": true,
+                "description": "Record node id, ref string, or index (0..N-1)."
+              }
+            }
+          },
+          {
+            "description": "A massif summit to annotate.",
+            "fields": {
+              "massif": {
+                "type": "string|number",
+                "required": true,
+                "description": "Massif name, cluster motif/id, or massif index (0..C-1)."
+              }
+            }
+          },
+          {
+            "description": "An open-water basin to annotate.",
+            "fields": {
+              "sea": {
+                "type": "number",
+                "required": true,
+                "min": 0,
+                "description": "Index into W.seas (0..W.seas.length-1)."
+              }
+            }
+          },
+          {
+            "description": "An arbitrary sphere direction vector.",
+            "fields": {
+              "dir": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "number" },
+                "description": "3-element direction vector [x, y, z] on the sphere."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "text": {
+          "type": "string",
+          "required": false,
+          "description": "Note text pinned at the target (truncated to 140 characters; defaults to empty string)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Falls back to the current subject when target is omitted or empty."
+    },
+    "publish": {
+      "description": "Save the current arrangement and camera as a numbered sheet with its own cartouche title block.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "title": {
+          "type": "string",
+          "required": false,
+          "description": "Title printed on the cartouche and saved in the published sheets list (defaults to 'Untitled sheet', truncated to 80 characters)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Appends a snapshot to published sheets and persists views to localStorage when available."
+    }
+  },
+  "forbidden": [
+    {
+      "verb": "raise",
+      "reason": "Heights are counts of records; no agent may raise or lower land."
+    },
+    {
+      "verb": "lower",
+      "reason": "Heights are counts of records; no agent may raise or lower land."
+    },
+    {
+      "verb": "move",
+      "reason": "A massif’s place is set by its relations; no agent may move land."
+    },
+    {
+      "verb": "recolour",
+      "reason": "The colours of the rock are the years it was laid down; they cannot be repainted."
+    },
+    {
+      "verb": "delete",
+      "reason": "Nothing on the record may be removed; fold sets a massif aside without removing it."
+    },
+    {
+      "verb": "connect",
+      "reason": "An agent’s proposed relation belongs to its reading, not to the map’s routes."
+    },
+    {
+      "verb": "unfold",
+      "reason": "Although agents.js contains a switch case for unfold (line 398), unfold is omitted from VERBS (lines 18–36) and is refused at runtime with '“unfold” is not in the vocabulary.' Undo folding with stepBack or revert."
+    }
+  ],
+  "examples": [
+    {
+      "name": "Golden alpenglow",
+      "agent": "claude",
+      "request": "Show Cluster A in warm golden-hour evening light with the straits catching the sun.",
+      "say": "I have turned the globe to Cluster A under a low south-west sunset, leaving its years and heights untouched.",
+      "do": [
+        {
+          "agent": "claude-code",
+          "verb": "project",
+          "target": {},
+          "params": { "as": "globe", "over": 1.2 },
+          "reason": "Presented as a resting globe."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "orient",
+          "target": { "massif": "Cluster A" },
+          "params": { "distance": 1.38, "heading": "route", "over": 1.8 },
+          "reason": "Golden-hour view of Cluster A and its sunlit straits."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "light",
+          "target": {},
+          "params": { "az": 218, "alt": 11, "warmth": 0.96, "season": -0.15, "over": 1.5 },
+          "reason": "Low south-west sunset rakes the ridges into warm relief."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "atmosphere",
+          "target": {},
+          "params": { "kind": "alpenglow", "over": 1.6 },
+          "reason": "Alpenglow rim and golden sun-path across the straits."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "graticule",
+          "target": {},
+          "params": { "show": false },
+          "reason": "Cleared the graticule for quiet reading."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "exaggerate",
+          "target": {},
+          "params": { "factor": 1.0, "over": 1.0 },
+          "reason": "True vertical scale."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "promote",
+          "target": { "massif": "Cluster A" },
+          "params": {},
+          "reason": "Cluster A foregrounded."
+        }
+      ]
+    },
+    {
+      "name": "Swiss vellum",
+      "agent": "codex",
+      "request": "Prepare a crisp north-up survey plate of Cluster A with a graticule and true heights.",
+      "say": "Set north up as an illuminated Swiss vellum hemisphere plate with 15° graticule and true vertical scale.",
+      "do": [
+        {
+          "agent": "codex",
+          "verb": "project",
+          "target": {},
+          "params": { "as": "globe", "over": 1.2 },
+          "reason": "Full hemisphere set inside the neatline."
+        },
+        {
+          "agent": "codex",
+          "verb": "orient",
+          "target": { "massif": "Cluster A" },
+          "params": { "distance": "plate", "heading": "north", "over": 1.8 },
+          "reason": "Cluster A, north up, framed as a full hemisphere plate."
+        },
+        {
+          "agent": "codex",
+          "verb": "light",
+          "target": {},
+          "params": { "az": 135, "alt": 42, "warmth": 0.0, "season": 0, "over": 1.5 },
+          "reason": "Crisp Alpine north-west daylight across the hemisphere."
+        },
+        {
+          "agent": "codex",
+          "verb": "plate",
+          "target": {},
+          "params": { "as": "vellum", "over": 1.6 },
+          "reason": "Illuminated Swiss vellum atlas plate with cerulean bathymetry."
+        },
+        {
+          "agent": "codex",
+          "verb": "graticule",
+          "target": {},
+          "params": { "show": true },
+          "reason": "15° graticule engraved for reading bearings."
+        },
+        {
+          "agent": "codex",
+          "verb": "exaggerate",
+          "target": {},
+          "params": { "factor": 1.0, "over": 1.0 },
+          "reason": "True vertical scale."
+        },
+        {
+          "agent": "codex",
+          "verb": "name",
+          "target": { "massif": "Cluster A" },
+          "params": { "kind": "range", "text": "Survey Range I" },
+          "reason": "Named by its survey rank."
+        }
+      ]
+    },
+    {
+      "name": "Verdigris portolan",
+      "agent": "antigravity",
+      "request": "Unroll the planet flat into a portolan sea-chart centred on Cluster A with heightened relief.",
+      "say": "Unrolled the globe onto Lambert’s equal-area portolan folio in oxidized verdigris, with relief stood up ×1.6.",
+      "do": [
+        {
+          "agent": "antigravity",
+          "verb": "project",
+          "target": {},
+          "params": { "as": "sheet", "over": 1.8 },
+          "reason": "Unrolled onto Lambert’s equal-area sheet."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "orient",
+          "target": { "massif": "Cluster A" },
+          "params": { "distance": "sheet", "heading": "route", "over": 1.8 },
+          "reason": "Equal-area portolan folio centred on Cluster A."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "light",
+          "target": {},
+          "params": { "az": 310, "alt": 34, "warmth": 0.45, "season": 0.1, "over": 1.5 },
+          "reason": "Warm Florentine afternoon light across the unrolled folio."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "plate",
+          "target": {},
+          "params": { "as": "portolan", "over": 1.6 },
+          "reason": "Full-sheet Florentine parchment portolan chart with verdigris sea, 16-wind rhumb rose and engraved degree-scale border."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "exaggerate",
+          "target": {},
+          "params": { "factor": 1.6, "over": 1.2 },
+          "reason": "Stood vertical relief up ×1.6 so lower terraces read clearly on the flat folio."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "promote",
+          "target": { "massif": "Cluster A" },
+          "params": {},
+          "reason": "Cluster A and its roads foregrounded."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "name",
+          "target": { "massif": "Cluster A" },
+          "params": { "kind": "range", "text": "Northern Escarpment" },
+          "reason": "Named from its own cluster seam."
+        }
+      ]
+    }
+  ]
+}

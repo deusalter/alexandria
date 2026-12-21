@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pixelfield — Alexandria</title>
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/ui/fonts/fonts.css">
+<style>
+:root { --paper: #F4F0E5; --ink: #141418; --field: #1B369E; --red: #D6331F; --agent: #2B4EC2; --tile: 16px; font-synthesis: none; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); }
+body { font: 11px/1.5 "Departure Mono", monospace; -webkit-font-smoothing: none; }
+#gl { position: fixed; inset: 0; display: block; cursor: crosshair; }
+#ov { position: fixed; left: 0; top: 0; image-rendering: pixelated; pointer-events: none; }
+.mono, #mast .sub, #colophon, #tools button, #backSheet, #hud, .kick, .meta, .src, .rel, #search, #legend, #flash, #loading { font-family: "Departure Mono", monospace; font-size: 11px; letter-spacing: 0; text-transform: uppercase; }
+.crisp { filter: url(#crisp1); }
+
+/* masthead: the plate's title block, top left */
+#mast { position: fixed; left: 26px; top: 22px; pointer-events: none; background: var(--paper); padding: 4px 8px 4px 6px; z-index: 5; }
+#mast .top { display: flex; align-items: baseline; gap: 10px; }
+#mast h1 { margin: 0; font: 400 clamp(34px, 2.3vw, 48px)/1 "Redaction 50", serif; letter-spacing: 0; pointer-events: auto; cursor: default; }
+#mast.away h1 { cursor: pointer; }
+#mast #plate { font-family: "Departure Mono", monospace; font-size: 11px; font-weight: 400; background: var(--ink); color: var(--paper); padding: 1px 6px; align-self: flex-end; margin-bottom: 4px; pointer-events: auto; cursor: pointer; border: 1px solid var(--ink); }
+#mast #plate:hover { background: var(--field); border-color: var(--field); color: var(--paper); }
+#backSheet { align-self: flex-end; margin-bottom: 4px; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); padding: 1px 6px; cursor: pointer; pointer-events: auto; line-height: 1.4; }
+#backSheet:hover { background: var(--ink); color: var(--paper); }
+#colophon { position: fixed; left: 24px; bottom: 18px; background: var(--paper); padding: 6px 8px; display: grid; grid-template-columns: auto auto auto auto auto; column-gap: 22px; pointer-events: none; }
+#colophon span { display: block; }
+#colophon span i { font-style: normal; opacity: 1; color: var(--field); }
+body.dark #colophon span i { color: var(--agent); }
+#tools { position: fixed; right: 24px; bottom: 18px; display: flex; gap: 4px; z-index: 6; }
+#tools button { width: 24px; height: 24px; padding: 0; display: grid; place-items: center; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); cursor: pointer; line-height: 1; }
+#tools button:hover, #tools button.on { background: var(--ink); color: var(--paper); }
+#tools button svg { width: 12px; height: 12px; display: block; fill: currentColor; }
+/* crop marks: the sheet's corners */
+.crop { position: fixed; width: 14px; height: 14px; pointer-events: none; border-color: var(--ink); border-style: solid; border-width: 0; }
+.crop.tl { left: 12px; top: 12px; border-left-width: 1px; border-top-width: 1px; }
+.crop.tr { right: 12px; top: 12px; border-right-width: 1px; border-top-width: 1px; }
+.crop.bl { left: 12px; bottom: 12px; border-left-width: 1px; border-bottom-width: 1px; }
+.crop.br { right: 12px; bottom: 12px; border-right-width: 1px; border-bottom-width: 1px; }
+.reg { position: fixed; top: 12px; left: 50%; width: 42px; height: 6px; margin-left: -21px; display: flex; pointer-events: none; }
+.reg i { flex: 1; }
+.reg i:nth-child(1) { background: var(--field); } .reg i:nth-child(2) { background: var(--red); } .reg i:nth-child(3) { background: var(--ink); }
+
+/* the reading plate: the one place where the grain disappears */
+#panel { position: fixed; right: 28px; top: 28px; bottom: 64px; width: min(452px, 34vw); background: var(--paper); color: var(--ink);
+  border: 1px solid var(--ink); padding: 22px 26px 18px; overflow: auto; scrollbar-width: thin;
+  -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); }
+#panel::before { content: ""; }
+#panel .kick { color: var(--ink); }
+#panel .kick i { font-style: normal; color: var(--red); }
+#panel h2 { font: 400 30px/1.08 "Redaction 10", "Redaction", serif; margin: 14px 0 16px; letter-spacing: -0.005em; }
+#panel .body { font: 400 17px/1.62 "Literata", serif; font-variant-numeric: oldstyle-nums; hanging-punctuation: first; color: color-mix(in srgb, var(--ink) 92%, var(--paper)); }
+#panel .body p { margin: 0 0 0.75em; }
+#panel .body p + p { text-indent: 1.2em; margin-top: -0.75em; }
+#panel .body .quiet { font-style: italic; }
+#panel .meta { margin: 10px 0 0; color: var(--field); }
+body.dark #panel .meta { color: var(--agent); }
+#panel .src { margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--ink); }
+#panel .rel { margin-top: 22px; }
+#panel .rel .h { border-bottom: 1px solid var(--ink); padding-bottom: 4px; display: flex; justify-content: space-between; }
+#panel .rel .h b { font-weight: 400; }
+#panel .rel ul { list-style: none; margin: 6px 0 0; padding: 0; }
+#panel .rel li { display: grid; grid-template-columns: 14px 1fr; column-gap: 6px; padding: 3px 0; cursor: pointer; text-transform: none; }
+#panel .rel li .k { grid-column: 2; color: var(--ink); opacity: 1; text-transform: uppercase; font-size: 11px; }
+#panel .rel li .why, #page .rels li .why { grid-column: 2; font: italic 400 12.5px/1.35 "Literata", serif; text-transform: none; opacity: 0.84; margin-top: 1px; }
+#panel .rel li.inf .k, #panel .rel li.inf .d { color: var(--agent); }
+#panel .rel li.br .k, #panel .rel li.br .d { color: var(--red); }
+#panel .rel li:hover .l { background: var(--ink); color: var(--paper); }
+#panel .rel .more { margin-top: 6px; }
+#panel .close { margin-top: 18px; display: flex; justify-content: flex-end; }
+#panel .close span { cursor: pointer; padding: 2px 6px; border: 1px solid var(--ink); }
+#panel .close span:hover { background: var(--ink); color: var(--paper); }
+#panel .open { margin-top: 14px; display: inline-block; background: var(--ink); color: var(--paper); padding: 2px 6px; cursor: pointer; }
+#panel .rel .sub { margin: 6px 0 2px; color: var(--red); }
+#panel .rel .h2 { margin-top: 16px; border-bottom: 1px solid var(--ink); padding-bottom: 4px; display: flex; justify-content: space-between; }
+#panel .rel .h2 b { font-weight: 400; }
+#panel table.grp { width: 100%; border-collapse: collapse; margin-top: 4px; }
+#panel table.grp td { padding: 2px 0; vertical-align: baseline; cursor: pointer; }
+#panel table.grp td.k { width: 92px; }
+#panel table.grp td.l { text-transform: none; font: 400 14px/1.3 "Literata", serif; }
+#panel table.grp td.n { text-align: right; width: 40px; }
+#panel table.grp tr:hover td { background: var(--ink); color: var(--paper); }
+
+/* the page: falling out of the plate into a record */
+#page { position: fixed; inset: 0; background: var(--paper); color: var(--ink); overflow: auto; z-index: 20; }
+#page.opening { background: var(--field); overflow: hidden; }
+#page .edge { position: sticky; top: 0; height: 24px; display: grid; grid-template-rows: 8px 8px 8px; z-index: 1; }
+#page .edge i { background: var(--field); -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); }
+#page .edge i:nth-child(1) { } #page .edge i:nth-child(2) { -webkit-mask-image: var(--d50); mask-image: var(--d50); } #page .edge i:nth-child(3) { -webkit-mask-image: var(--d12); mask-image: var(--d12); }
+#page .leaf { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 37.5em) minmax(220px, 300px) minmax(0, 1fr); column-gap: 56px; padding: 44px 32px 96px; -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); }
+#page .leaf > .main { grid-column: 2; grid-row: 1; }
+#page .kick { margin-bottom: 18px; } #page .kick i { font-style: normal; color: var(--red); }
+#page h1 { font: 400 clamp(40px, 5.2vw, 72px)/1.02 "Redaction 50", serif; margin: 0 0 34px; letter-spacing: -0.01em; text-wrap: balance; }
+#page .text { font: 400 19px/1.62 "Literata", serif; font-variant-numeric: oldstyle-nums; hanging-punctuation: first; max-width: 37.5em; }
+#page .text p { margin: 0 0 0.8em; } #page .text p + p { text-indent: 1.3em; margin-top: -0.8em; }
+#page .text .quiet { font-style: italic; }
+#page .src { margin-top: 26px; padding-top: 8px; border-top: 1px solid var(--ink); }
+#page .rels { grid-column: 3; grid-row: 1; align-self: start; position: sticky; top: 44px; border-top: 1px solid var(--ink); padding-top: 6px; }
+#page .rels .h { display: flex; justify-content: space-between; } #page .rels .h b { font-weight: 400; }
+#page .rels ul { list-style: none; margin: 8px 0 0; padding: 0; }
+#page .rels li { display: grid; grid-template-columns: 14px 1fr; column-gap: 6px; padding: 2px 0; text-transform: none; }
+#page .rels li .l { font: 400 14px/1.35 "Literata", serif; }
+#page .rels li .k { grid-column: 2; text-transform: uppercase; }
+#page .rels li.inf .k, #page .rels li.inf .d { color: var(--agent); } #page .rels li.br .k, #page .rels li.br .d { color: var(--red); }
+#page .rels li.gen .l { opacity: 0.62; }
+#page .back { position: fixed; right: 28px; top: 36px; background: var(--ink); color: var(--paper); padding: 2px 6px; cursor: pointer; z-index: 2; }
+#page.opening .leaf, #page.opening .back { visibility: hidden; }
+@media (max-width: 1100px) { #page .leaf { grid-template-columns: 0 minmax(0, 1fr) 260px 0; column-gap: 32px; } }
+/* search: one typeset line, not a bar */
+#search { position: fixed; left: 50%; top: 31%; width: min(560px, calc(100vw - 32px)); transform: translateX(-50%); background: var(--paper); border: 1px solid var(--ink); padding: 14px 16px 10px;
+  -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); z-index: 10; }
+#search .row { display: flex; align-items: baseline; gap: 12px; border-bottom: 1px solid var(--ink); padding-bottom: 6px; }
+#search input { flex: 1; border: 0; outline: 0; background: transparent; color: var(--ink); font: 400 30px/1.1 "Redaction 10", "Redaction", serif; caret-color: var(--red); padding: 0; text-transform: none; }
+#search ul { list-style: none; margin: 8px 0 0; padding: 0; }
+#search li { display: grid; grid-template-columns: 96px 1fr auto; gap: 10px; padding: 3px 4px; cursor: pointer; }
+#search li .l { text-transform: none; font: 400 16px/1.3 "Literata", serif; }
+#search li .c { color: var(--field); }
+body.dark #search li .c { color: var(--agent); }
+#search li.on { background: var(--ink); color: var(--paper); }
+#search li.on .c { color: var(--paper); }
+#search li.none { display: block; text-transform: none; font: italic 16px "Literata", serif; }
+
+/* legend */
+#legend { position: fixed; left: 24px; top: 80px; width: min(440px, calc(100vw - 32px)); background: var(--paper); border: 1px solid var(--ink); padding: 12px 14px 10px;
+  -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); max-height: calc(100vh - 104px); overflow: auto; scrollbar-width: thin; z-index: 8; }
+#legend h3 { margin: 0 0 6px; font: 400 11px "Departure Mono"; border-bottom: 1px solid var(--ink); padding-bottom: 4px; display: flex; justify-content: space-between; align-items: center; }
+#legend h3 .x { cursor: pointer; padding: 0 4px; }
+#legend h3 .x:hover { background: var(--ink); color: var(--paper); }
+#legend .rule { text-transform: none; font: italic 13px/1.4 "Literata", serif; margin: 0 0 8px; }
+#legend .guide { text-transform: none; font: 400 12.5px/1.42 "Literata", serif; margin: 0 0 8px; padding: 6px 8px; border-left: 2px solid var(--field); }
+#legend .guide b { font-weight: 600; color: var(--ink); }
+#legend .row { display: grid; grid-template-columns: 66px 1fr; gap: 8px; align-items: center; margin: 2px 0; }
+#legend canvas { width: 66px; height: 21px; image-rendering: pixelated; display: block; }
+#legend .glyphs { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px 6px; margin: 4px 0 6px; }
+#legend .glyphs div { display: flex; align-items: center; gap: 4px; }
+#legend .glyphs canvas { width: 21px; height: 21px; }
+#legend .sec { margin-top: 8px; border-top: 1px solid var(--ink); padding-top: 5px; }
+#legend .keygrid { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin-top: 4px; align-items: baseline; }
+#legend .keygrid kbd { font: inherit; border: 1px solid var(--ink); padding: 0 3px; white-space: nowrap; justify-self: start; }
+#legend .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--ink); }
+#legend .actions button { font: inherit; background: var(--paper); color: var(--ink); border: 1px solid var(--ink); padding: 2px 6px; cursor: pointer; text-transform: uppercase; }
+#legend .actions button:hover { background: var(--ink); color: var(--paper); }
+#legArr { border: 1px solid var(--ink); border-left-width: 6px; padding: 4px 8px; margin: 0 0 10px; } #legArr .sec { margin-top: 0; border-top: 0; padding-top: 0; }
+
+#hud { position: fixed; right: 32px; top: 26px; text-align: right; background: var(--paper); border: 1px solid var(--ink); padding: 6px 8px; }
+#hud i { font-style: normal; color: var(--field); }
+#flash { position: fixed; left: 50%; bottom: 54px; transform: translateX(-50%); max-width: calc(100vw - 24px); background: var(--ink); color: var(--paper); padding: 3px 8px; white-space: normal; text-align: center; z-index: 12; }
+#loading { position: fixed; left: 50%; bottom: 25%; transform: translateX(-50%); background: var(--paper); padding: 2px 8px; pointer-events: none; -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); }
+#loading b { font-weight: 400; color: var(--red); }
+
+/* the reading glass */
+#glass { position: fixed; left: 0; top: 0; width: 330px; background: var(--paper); border: 1px solid var(--ink); padding: 10px 14px 10px; pointer-events: none;
+  -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); }
+#glass .kick { color: var(--ink); } #glass .kick i { font-style: normal; color: var(--red); }
+#glass p { margin: 8px 0 8px; font: 400 15.5px/1.5 "Literata", serif; font-variant-numeric: oldstyle-nums; hanging-punctuation: first; }
+#glass .src { border-top: 1px solid var(--ink); padding-top: 5px; text-transform: none; }
+body.ambient #glass { display: none !important; }
+/* ambient captions */
+#caption { position: fixed; left: 56px; bottom: 64px; max-width: 640px; pointer-events: none; -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); }
+#caption .nm { display: inline-block; font: 400 40px/40px "Redaction 50", serif; background: var(--paper); padding: 4px 10px 2px; }
+#caption blockquote { margin: 0; background: var(--paper); padding: 12px 16px 6px; font: italic 400 21px/1.5 "Literata", serif; max-width: 600px; }
+#caption .src { background: var(--paper); padding: 2px 16px 10px; display: inline-block; font: 11px "Departure Mono"; text-transform: uppercase; }
+
+body.ambient #mast, body.ambient #colophon, body.ambient #tools, body.ambient #panel, body.ambient #legend, body.ambient #hud, body.ambient .crop, body.ambient .reg, body.ambient #flash { display: none !important; }
+body.ambient #gl { cursor: none; }
+#fail { position: fixed; inset: 0; display: grid; place-items: center; background: var(--paper); font: 400 20px/1.5 "Literata", serif; text-align: center; padding: 20vh 20vw; }
+#fail h2 { font: 400 40px "Redaction 50", serif; margin: 0 0 12px; }
+/* the agent's hand: its sign, the press log, and an unasked proposal */
+#stamp { position: fixed; right: 24px; top: 20px; max-width: min(380px, calc(100vw - 48px)); background: var(--paper); border: 1px solid var(--ac, var(--ink)); border-left-width: 6px; padding: 5px 10px; pointer-events: auto; cursor: pointer; font: 11px/1.45 "Departure Mono", monospace; text-transform: uppercase; z-index: 6; }
+#panel:not([hidden]) ~ #stamp { right: calc(min(452px, 34vw) + 44px); }
+#stamp .summary { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+#stamp .who { color: var(--ac, var(--ink)); } #stamp .who b { font-weight: 400; }
+#stamp .cnt { color: var(--ink); opacity: 0.78; }
+#stamp .chev { margin-left: auto; opacity: 0.7; }
+#stamp .details { display: none; margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--ac, var(--ink)); }
+#stamp:hover .details, #stamp.open .details { display: block; }
+#stamp .ln { text-transform: none; font: 400 12.5px/1.38 "Literata", serif; margin: 2px 0; }
+#stamp .k { margin-top: 6px; display: flex; gap: 10px; flex-wrap: wrap; } #stamp .k span[data-act] { cursor: pointer; } #stamp .k span[data-act]:hover { background: var(--ink); color: var(--paper); }
+#stamp kbd, #press kbd, #proposal kbd { font: inherit; border: 1px solid currentColor; padding: 0 3px; }
+#stamp.orig { border-color: var(--ink); border-left-width: 1px; }
+#press { position: fixed; left: 24px; bottom: 18px; width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 120px); overflow: auto; scrollbar-width: thin; background: var(--paper); border: 1px solid var(--ink); padding: 8px 10px;
+  font: 11px/1.48 "Departure Mono", monospace; text-transform: uppercase; -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); z-index: 7; }
+#press.collapsed { width: auto; max-height: none; overflow: visible; padding: 5px 10px; }
+#press.collapsed > :not(.h) { display: none !important; }
+#press.collapsed .h { border-bottom: 0; padding-bottom: 0; gap: 14px; }
+#press .h { border-bottom: 1px solid var(--ink); padding-bottom: 4px; display: flex; justify-content: space-between; align-items: center; gap: 8px; } #press .h b { font-weight: 400; }
+#press .h .hctl { display: flex; gap: 6px; align-items: center; }
+#press .h .hctl span { cursor: pointer; padding: 0 4px; border: 1px solid var(--ink); line-height: 1.3; }
+#press .h .hctl span:hover { background: var(--ink); color: var(--paper); }
+#press .order { margin: 7px 0 5px; } #press .order b { font-weight: 400; background: var(--ink); color: var(--paper); padding: 0 4px; text-transform: none; }
+#press .ag { display: flex; gap: 5px; margin: 5px 0; flex-wrap: wrap; } #press .ag span { border: 1px solid var(--ac); color: var(--ac); padding: 0 5px; cursor: pointer; }
+#press .ag span.on { background: var(--ac); color: var(--paper); }
+#press ol { list-style: none; margin: 0; padding: 0; }
+#press .rq li { padding: 1px 0; cursor: pointer; } #press .rq li:hover { background: var(--ink); color: var(--paper); } #press .rq i { font-style: normal; opacity: 0.7; }
+#press .log { border-top: 1px solid var(--ink); margin-top: 6px; padding-top: 4px; max-height: 220px; overflow: auto; }
+#press .log li { display: grid; grid-template-columns: 20px 84px 1fr; column-gap: 5px; padding: 2px 0; border-left: 3px solid var(--ac); padding-left: 5px; margin: 2px 0; }
+#press .log li.refused { border-left-color: var(--red); }
+#press .log li.refused .a { color: var(--red); }
+#press .log li .a { color: var(--ac); } #press .log li .w { text-transform: none; font: 400 12.5px/1.3 "Literata", serif; }
+#press .log li .r { grid-column: 2 / 4; text-transform: none; font: italic 400 12px/1.32 "Literata", serif; opacity: 0.85; }
+#press .log li.empty { display: block; border: 0; text-transform: none; font: italic 13px "Literata", serif; }
+#press .ctl { display: flex; flex-wrap: wrap; gap: 5px 9px; margin-top: 7px; border-top: 1px solid var(--ink); padding-top: 5px; }
+#press .ctl span, #press .views span { cursor: pointer; } #press .ctl span:hover, #press .ctl span.on, #press .views span:hover { background: var(--ink); color: var(--paper); }
+#press .views { margin-top: 5px; display: flex; flex-wrap: wrap; gap: 4px 9px; } #press .views span { border-bottom: 1px solid var(--ink); text-transform: none; }
+#press pre { margin: 8px 0 0; max-height: 260px; overflow: auto; font: 10.5px/1.35 "Departure Mono", monospace; text-transform: none; border-top: 1px solid var(--ink); padding-top: 6px; white-space: pre; }
+#proposal { position: fixed; right: 24px; bottom: 52px; width: min(350px, calc(100vw - 32px)); background: var(--paper); border: 1px solid var(--ac); border-left-width: 6px; padding: 9px 11px; font: 11px/1.45 "Departure Mono", monospace; text-transform: uppercase; -webkit-mask-size: var(--tile) var(--tile); mask-size: var(--tile) var(--tile); z-index: 7; }
+#proposal .who { color: var(--ac); } #proposal .why { text-transform: none; font: italic 400 14.5px/1.38 "Literata", serif; margin: 5px 0 7px; }
+#proposal .k { display: flex; gap: 14px; } #proposal .k span { cursor: pointer; }
+body.ambient #press { display: none !important; }
+/* embed mode (?embed=1): edge-to-edge drawing inside an iframe */
+body.embed #mast, body.embed .crop, body.embed .reg { display: none !important; }
+body.embed #tools { right: 12px; bottom: 12px; }
+body.embed #stamp { right: 12px; top: 12px; }
+body.embed #panel:not([hidden]) ~ #stamp { right: calc(min(380px, 38vw) + 24px); }
+body.embed #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
+body.embed #press { left: 12px; bottom: 12px; max-height: calc(100vh - 36px); }
+body.embed #panel { right: 12px; top: 12px; bottom: 48px; width: min(380px, 38vw); padding: 16px 18px 14px; }
+body.embed #proposal { right: 12px; bottom: 44px; }
+body.embed #hud { right: 12px; top: 12px; }
+body.embed #colophon { left: 12px; bottom: 12px; }
+/* hosted mode (?embed=1&hosted=1): shell owns all chrome; keep only the picture and in-picture marks */
+body.hosted #mast, body.hosted .crop, body.hosted .reg, body.hosted #tools,
+body.hosted #stamp, body.hosted #press, body.hosted #proposal, body.hosted #flash,
+body.hosted #colophon { display: none !important; }
+body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="crisp1" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB"><feComponentTransfer><feFuncA type="discrete" tableValues="0 0 1"/></feComponentTransfer></filter>
+</svg>
+<canvas id="gl"></canvas>
+<canvas id="ov"></canvas>
+
+<div class="crop tl"></div><div class="crop tr"></div><div class="crop bl"></div><div class="crop br"></div>
+<div class="reg"><i></i><i></i><i></i></div>
+
+<header id="mast">
+  <div class="top"><h1 class="crisp" title="Click to return to full sheet">Alexandria</h1><b id="plate" class="crisp" title="Current grain — click to step grain">1:4</b><button id="backSheet" class="crisp" type="button" hidden title="Back to full sheet (0 / Home)">← 1:4</button></div>
+</header>
+
+<div id="colophon" class="crisp">
+  <span>SEED <i id="seed">0001</i></span>
+  <span>PARTICLES <i id="nN">0</i></span>
+  <span>RELATIONS <i id="nE">0</i></span>
+  <span>MOTIFS <i id="nC">0</i></span>
+  <span>DECORATION <i id="decoState">ON</i></span>
+  <span>BUFFER <i id="res">0×0</i></span>
+  <span>ZOOM <i id="zoomv">×1.00</i></span>
+  <span>RESOLVED <i id="vis">0</i></span>
+</div>
+<div id="tools" class="crisp" aria-label="Sheet controls">
+  <button id="resetBtn" type="button" hidden title="Back to full sheet (0 / Home)" aria-label="Back to full sheet">
+    <svg viewBox="0 0 12 12" shape-rendering="crispEdges"><path d="M2 2h5v1H4l5 5-1 1-5-5v3H2V2z"/></svg>
+  </button>
+  <button id="zoomOutBtn" type="button" title="Zoom out (−)" aria-label="Zoom out">−</button>
+  <button id="zoomInBtn" type="button" title="Zoom in (+)" aria-label="Zoom in">+</button>
+  <button id="searchBtn" type="button" title="Find motif, book, or word (/)" aria-label="Find">
+    <svg viewBox="0 0 12 12" shape-rendering="crispEdges"><path d="M4 1h3v1H4zm-2 1h2v1H2zm5 0h1v2H7zm1 2h1v3H8zM1 4h1v3H1zm1 3h2v1H2zm2 1h3v1H4zm3-1h1v1H7zm1 1h1v1H8zm1 1h1v1H9zm1 1h1v1h-1z"/></svg>
+  </button>
+  <button id="pressBtn" type="button" title="Agents &amp; press log (J)" aria-label="Agents and press log">
+    <svg viewBox="0 0 12 12" shape-rendering="crispEdges"><path d="M5 1h2v2H5zm0 8h2v2H5zM1 5h2v2H1zm8 0h2v2H9zM4 4h4v4H4z"/></svg>
+  </button>
+  <button id="helpBtn" type="button" title="Legend &amp; keys (? or L)" aria-label="Legend and keys">?</button>
+</div>
+
+<aside id="panel" hidden></aside>
+<div id="stamp" hidden></div>
+<div id="press" hidden></div>
+<div id="proposal" hidden></div>
+
+<div id="search" hidden>
+  <div class="row"><span>FIND</span><input id="q" autocomplete="off" spellcheck="false" placeholder="a motif, a book, a date, a word"></div>
+  <ul id="results"></ul>
+</div>
+
+<aside id="legend" hidden>
+  <h3><span>LEGEND &amp; KEYS</span><span class="x" data-close="legend">×</span></h3>
+  <div id="legArr" hidden></div>
+  <p class="rule">Every dot of tone counts real particles or real relations, and every line is a real relation. Only the drifting dust, its flicker, and resolution dissolves are decoration — press <b>D</b> to remove them.</p>
+  <p class="guide"><b>Halftone islands</b> are motifs of related records (denser tone = more records). <b>Blue squares on the sea</b> are currents of relations between motifs. <b>Red squares &amp; stepped lines</b> are bridge discoveries joining motifs. <b>Scroll</b> re-prints finer (1:4 → 1:2 → 1:1) down to passages.</p>
+  <div class="row"><canvas data-m="tone" width="66" height="21"></canvas><span>FINE DITHER — PARTICLE DENSITY</span></div>
+  <div class="row"><canvas data-m="current" width="66" height="21"></canvas><span>CURRENT — RELATIONS BETWEEN MOTIFS; SQUARE SIZE IS COUNT (BUNDLES BEND RIGHT OF NET DIRECTION)</span></div>
+  <div class="row"><canvas data-m="trace" width="66" height="21"></canvas><span>RED TRACE — BRIDGES BETWEEN MOTIFS (THICK FROM 3; AT FAR, PAIRS WITH 2+)</span></div>
+  <div class="row"><canvas data-m="station" width="66" height="21"></canvas><span>RED STATION — MOTIF WITH BRIDGES (LARGER FROM 7)</span></div>
+  <div class="sec">SINGLE RELATIONS (FROM 1:1, OR ON HELD SELECTION)</div>
+  <div class="row"><canvas data-m="solid" width="66" height="21"></canvas><span>ASSERTED BY PERSON OR BOOK</span></div>
+  <div class="row"><canvas data-m="inf9" width="66" height="21"></canvas><span>INFERRED BY AGENT (0.9 CONFIDENCE)</span></div>
+  <div class="row"><canvas data-m="inf" width="66" height="21"></canvas><span>INFERRED (0.45 — DOTS = CONFIDENCE)</span></div>
+  <div class="row"><canvas data-m="bridge" width="66" height="21"></canvas><span>SINGLE BRIDGE (ANTS MARCH SOURCE → TARGET)</span></div>
+  <div class="row"><canvas data-m="gen" width="66" height="21"></canvas><span>REAL RECORD SOLID · GENERATED HALF-PRINTED</span></div>
+  <div class="sec">SHAPE = KIND · FILL = PROVENANCE</div>
+  <div class="glyphs">
+    <div><canvas data-m="g0_1" width="21" height="21"></canvas>WORK</div>
+    <div><canvas data-m="g1_0" width="21" height="21"></canvas>AUTHOR</div>
+    <div><canvas data-m="g2_0" width="21" height="21"></canvas>PASSAGE</div>
+    <div><canvas data-m="g3_1" width="21" height="21"></canvas>NOTE</div>
+    <div><canvas data-m="g4_1" width="21" height="21"></canvas>MEMORY</div>
+    <div><canvas data-m="g5_1" width="21" height="21"></canvas>SCENE</div>
+    <div><canvas data-m="g6_1" width="21" height="21"></canvas>PERSON</div>
+    <div><canvas data-m="g7_1" width="21" height="21"></canvas>MOTIF</div>
+    <div><canvas data-m="g8_2" width="21" height="21"></canvas>HYPOTH.</div>
+    <div><canvas data-m="g9_3" width="21" height="21"></canvas>DISCOV.</div>
+  </div>
+  <div class="glyphs">
+    <div><canvas data-m="g0_0" width="21" height="21"></canvas>BOOK</div>
+    <div><canvas data-m="g0_1" width="21" height="21"></canvas>HER</div>
+    <div><canvas data-m="g0_2" width="21" height="21"></canvas>CLAUDE</div>
+    <div><canvas data-m="g0_3" width="21" height="21"></canvas>CODEX</div>
+    <div><canvas data-m="g0_4" width="21" height="21"></canvas>ANTIGR.</div>
+  </div>
+  <div class="row"><span style="grid-column:1/3">BLINK = RECENCY (WEEK 2 HZ · MONTH 1 HZ · QUARTER 0.5 HZ · OLDER STILL)</span></div>
+  <div class="sec">DECORATION</div>
+  <div class="row"><canvas data-m="dust" width="66" height="21"></canvas><span>DRIFTING DUST — ORNAMENT ONLY</span></div>
+  <div class="sec">KEYS</div>
+  <div class="keygrid">
+    <kbd>SCROLL</kbd><span>Zoom — re-prints one grain finer</span>
+    <kbd>DRAG / WASD</kbd><span>Pan</span>
+    <kbd>0 / HOME</kbd><span>Reset view</span>
+    <kbd>CLICK</kbd><span>Select node, or fly to motif</span>
+    <kbd>ENTER</kbd><span>Open page (or double-click)</span>
+    <kbd>SHIFT</kbd><span>Hold for finer-grain loupe</span>
+    <kbd>/</kbd><span>Find motif, book, date or word</span>
+    <kbd>J</kbd><span>Agents &amp; press log (Tab agent · 1–5 request)</span>
+    <kbd>⌫</kbd><span>Step back one agent request</span>
+    <kbd>O</kbd><span>Hold for untouched original plate</span>
+    <kbd>D</kbd><span>Toggle decoration</span>
+    <kbd>C</kbd><span>Cycle ink (proof / night / cyanotype)</span>
+    <kbd>A</kbd><span>Ambient mode (K keep · X dismiss proposal)</span>
+    <kbd>P</kbd><span>Timing HUD &amp; colophon</span>
+    <kbd>L / ?</kbd><span>Legend &amp; keys</span>
+    <kbd>ESC</kbd><span>Back out</span>
+  </div>
+  <div class="actions">
+    <button type="button" data-leg="ink">INK: PROOF</button>
+    <button type="button" data-leg="deco">DECORATION: ON</button>
+    <button type="button" data-leg="ambient">AMBIENT</button>
+  </div>
+</aside>
+
+<div id="page" hidden><div class="edge"><i></i><i></i><i></i></div><div class="back">ESC · BACK TO THE PLATE</div><article class="leaf"></article></div>
+<div id="hud" hidden></div>
+<div id="flash" hidden></div>
+<div id="loading" class="crisp">DEVELOPING THE PLATE · <b id="loadp">1:32</b></div>
+<div id="caption" hidden></div>
+<div id="glass" hidden></div>
+<div id="fail" hidden><div><h2>The plate cannot be printed</h2><p class="why"></p></div></div>
+
+<script src="/api/corpus.js"></script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

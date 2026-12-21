@@ -1,0 +1,321 @@
+/* Live agent summoning styles — theme tokens only, square corners, day & night legible across all 11 themes. */
+
+.summon.composer {
+  border-radius: 0;
+}
+
+.summon.composer .ask-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.summon.composer .ask-heading {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.summon .ask-close {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-soft);
+  font: 16px var(--f-label);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.summon .ask-close:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+.summon.answer .ask-close.ans-close {
+  color: inherit;
+}
+
+.summon.answer .ask-close.ans-close:hover {
+  color: inherit;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+/* Agent chooser: always shows all three agents; unavailable agents remain legible and distinct. */
+.summon.composer .ask-agents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 8px 0 10px;
+}
+
+.summon.composer .ask-a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  font: 600 13px var(--f-label);
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.summon.composer .ask-a.on,
+.summon.composer .ask-a:not(:disabled):hover {
+  border-bottom-color: currentColor;
+}
+
+.summon.composer .ask-a.mk-name.is-unavailable {
+  color: var(--ink-soft);
+  border-bottom: 1px dashed var(--rule);
+  font-weight: 400;
+  cursor: not-allowed;
+}
+
+.summon.composer .ask-a.mk-name.is-unavailable:hover {
+  border-bottom-color: var(--rule);
+}
+
+.summon.composer .ask-a.mk-name.is-checking {
+  color: var(--ink-soft);
+  cursor: wait;
+}
+
+.summon.composer .ask-unavail {
+  display: inline-block;
+  padding: 1px 5px;
+  border: 1px dashed var(--rule);
+  border-radius: 0;
+  color: var(--ink-soft);
+  font: 500 10.5px var(--f-label);
+  letter-spacing: .04em;
+  text-transform: uppercase;
+  line-height: 1.25;
+}
+
+/* Question row + Ask button */
+.summon.composer .ask-form-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.summon.composer .ask-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 28px;
+  border-radius: 0;
+}
+
+.summon.composer .ask-input:disabled {
+  color: var(--ink-soft);
+  border-bottom-color: var(--rule);
+  cursor: not-allowed;
+}
+
+.summon.composer .ask-send {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 12px;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--ink);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 600 12.5px var(--f-label);
+  cursor: pointer;
+}
+
+.summon.composer .ask-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.summon.composer .ask-send:disabled {
+  color: var(--ink-soft);
+  border-color: var(--rule);
+  cursor: not-allowed;
+}
+
+/* Inline status / error notice inside composer */
+.summon.composer .ask-notice {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font: 12.5px var(--f-label);
+  line-height: 1.4;
+  color: var(--ink-soft);
+}
+
+.summon.composer .ask-notice[hidden] {
+  display: none;
+}
+
+.summon.composer .ask-notice.is-err {
+  color: var(--ink);
+  padding-left: 8px;
+  border-left: 2px solid var(--accent);
+}
+
+.summon.composer .ask-retry {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 8px;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 12px var(--f-label);
+  cursor: pointer;
+}
+
+.summon.composer .ask-retry:hover {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+/* Floating bar mode on non-reading surfaces (Library, Memory, Discoveries, Graph) */
+html[data-theme] .summon.composer.summon-bar {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 32px));
+  z-index: 44;
+  background: var(--leaf);
+  color: var(--ink);
+  --soft: var(--ink-soft);
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--ink);
+  border-radius: 0;
+  padding: 14px 16px;
+  box-shadow: 0 14px 40px color-mix(in srgb, var(--ink) 24%, transparent);
+}
+
+.live-summon-dock {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  z-index: 44;
+  background: var(--leaf);
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  box-shadow: 0 14px 40px color-mix(in srgb, var(--ink) 24%, transparent);
+}
+
+.live-summon-dock > .summon.answer {
+  margin: 0;
+  width: 100%;
+  border-radius: 0;
+}
+
+/* Streaming answer header, footer, status indicator, and error line */
+.summon.answer .who {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.summon.answer .ans-who-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.summon.answer .ans-status {
+  color: inherit;
+}
+
+.summon.answer .ans-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 8px;
+}
+
+.summon.answer .ans-wait {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  color: inherit;
+}
+
+.summon.answer .ans-pulse {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 0;
+  animation: live-summon-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes live-summon-pulse {
+  0%, 100% { opacity: .25; }
+  50% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .summon.answer .ans-pulse {
+    animation: none;
+    opacity: .8;
+  }
+}
+
+.summon.answer .vb {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 4px 9px;
+  margin: 0;
+  border: 1px solid currentColor;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font: 12.5px var(--f-label);
+  cursor: pointer;
+}
+
+.summon.answer .vb:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+
+.summon.answer .live-summon-err {
+  margin: 4px 0 6px;
+  padding-left: 8px;
+  border-left: 2px solid currentColor;
+  font-family: var(--f-label);
+  font-size: 13px;
+  line-height: 1.4;
+  color: inherit;
+}
+
+.summon.answer .contest {
+  border-radius: 0;
+}
+
+.summon.answer .contest .ask-input {
+  min-height: 28px;
+  border-radius: 0;
+}

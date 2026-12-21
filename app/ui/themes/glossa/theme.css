@@ -1,0 +1,2230 @@
+/* Glossa (from 07-gloss): pure Swiss-Talmudic typography — central text surrounded by commentary rings.
+   Only type, nested hairline rules, Wuxing ink and architectural space. A person is a serif; a machine never is. */
+
+html[data-theme=glossa] {
+  --ground: #F5F1E6;
+  --ground-2: #E8E3D5;
+  --leaf: #F5F1E6;
+  --ink: #1B1A17;
+  --ink-soft: #55514A;
+  --rule: #BFB8A6;
+  --accent: #9E2813;
+  --ground-ink: #1B1A17;
+  --ground-soft: #55514A;
+
+  /* Wuxing provenance inks — attribution only, never state */
+  --ink-her: #8F2310;
+  --p-her: #B8321A;
+  --p-book: #1B1A17;
+  --p-correspondent: #5E5344;
+  --p-claude: #18428A;
+  --p-codex: #115238;
+  --p-antigravity: #684904;
+  --g-claude: transparent;
+  --g-codex: transparent;
+  --g-antigravity: transparent;
+  --on-agent: #1B1A17;
+
+  /* Zero highlight box: her marks use Wuxing vermilion emphasis dots */
+  --hl: transparent;
+  --head-bg: #F5F1E6;
+  --head-ink: #1B1A17;
+
+  /* Type roles: a person is a serif; a machine never is */
+  --f-text: "Newsreader", Georgia, serif;
+  --f-her: "Alegreya", Georgia, serif;
+  --f-display: "Newsreader", Georgia, serif;
+  --f-label: "Newsreader", Georgia, serif;
+  --f-mono: "IBM Plex Mono", monospace;
+  --f-claude: "IBM Plex Sans", sans-serif;
+  --f-codex: "IBM Plex Mono", monospace;
+  --f-antigravity: "Bricolage Grotesque", sans-serif;
+  --f-correspondent: "Literata", Georgia, serif;
+  --f-sym: "Noto Sans Symbols 2", "Newsreader", serif;
+  --label-size: 12.5px;
+  --label-case: none;
+  --label-track: .08em;
+
+  /* Measure and rhythm */
+  --text-size: 20px;
+  --leading: 1.56;
+  --measure: 64ch;
+  --margin-w: 286px;
+  --gutter: 48px;
+  --title-size: 52px;
+  --title-weight: 300;
+  --title-style: italic;
+
+  /* Hairlines & motion */
+  --rule-w: 1px;
+  --rule-style: solid;
+  --dur: 220ms;
+  --ease: cubic-bezier(.25, .6, .2, 1);
+
+  /* Theme-internal ruling & deep inks (all >= 5.5:1 on leaf/ground) */
+  --gl-faint: #DAD4C5;
+  --gl-pale: #5D584D;
+  --gl-h-deep: #261812;
+  --gl-her-ground: #F6F2E7;
+  --gl-her-index: #EFE9DA;
+  font-synthesis: none;
+}
+
+html[data-theme=glossa][data-light=night] {
+  --ground: #171614;
+  --ground-2: #211F1C;
+  --leaf: #171614;
+  --ink: #CFC8B8;
+  --ink-soft: #A19A8B;
+  --rule: #4A463D;
+  --accent: #E8735A;
+  --ground-ink: #CFC8B8;
+  --ground-soft: #A19A8B;
+
+  --ink-her: #F08B73;
+  --p-her: #E8735A;
+  --p-book: #CFC8B8;
+  --p-correspondent: #A89E8D;
+  --p-claude: #8FB4F5;
+  --p-codex: #6FD0A6;
+  --p-antigravity: #E3BA58;
+  --on-agent: #CFC8B8;
+
+  --head-bg: #171614;
+  --head-ink: #CFC8B8;
+
+  --gl-faint: #2B2924;
+  --gl-pale: #9B9486;
+  --gl-h-deep: #DFD5C5;
+  --gl-her-ground: #1F1914;
+  --gl-her-index: #261F18;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme=glossa] { --dur: 0ms; }
+}
+
+@media (max-width: 1500px) {
+  html[data-theme=glossa] { --margin-w: 248px; --gutter: 34px; --text-size: 19px; --measure: 62ch; }
+}
+@media (max-width: 1320px) {
+  html[data-theme=glossa] { --margin-w: 230px; --gutter: 28px; --text-size: 18.5px; --measure: 60ch; }
+}
+@media (min-width: 1500px) {
+  html[data-theme=glossa] body.hand-open.hand-slim { --margin-w: 244px; --gutter: 34px; }
+}
+
+/* Flat ungrained sheet: zero paper grain, zero shadows */
+html[data-theme=glossa] body {
+  background-color: var(--ground);
+  background-image: none;
+  font-optical-sizing: auto;
+  text-rendering: optimizeLegibility;
+}
+html[data-theme=glossa] ::selection {
+  background: color-mix(in srgb, var(--p-her) 20%, transparent);
+}
+html[data-theme=glossa] .label {
+  font-family: var(--f-label);
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: oldstyle-nums;
+  letter-spacing: .12em;
+}
+html[data-theme=glossa] .k {
+  font-family: var(--f-mono);
+  font-size: .82em;
+  color: var(--p-her);
+}
+
+/* ---------- the head: Swiss-Talmudic running head ---------- */
+html[data-theme=glossa] #head {
+  background: var(--head-bg);
+  border-bottom: 1px solid var(--gl-faint);
+}
+html[data-theme=glossa] .head-row {
+  padding: 0 20px 0 24px;
+  gap: 14px;
+}
+html[data-theme=glossa] .wordmark {
+  font-family: var(--f-text);
+  font-size: 15.5px;
+  font-weight: 500;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .16em;
+  color: var(--ink);
+}
+html[data-theme=glossa] .places { gap: 1px; }
+html[data-theme=glossa] .place {
+  font-family: var(--f-text);
+  font-size: 13.5px;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .08em;
+  padding: 0 8px;
+  color: var(--ink-soft);
+  opacity: 1;
+}
+html[data-theme=glossa] .place .n {
+  font-family: var(--f-text);
+  font-variant-caps: normal;
+  font-variant-numeric: oldstyle-nums;
+  font-size: 11px;
+  color: var(--gl-pale);
+  opacity: 1;
+}
+html[data-theme=glossa] .place:hover { color: var(--ink); }
+html[data-theme=glossa] .place.here { color: var(--ink); font-weight: 500; }
+html[data-theme=glossa] .place.here::after {
+  left: 8px;
+  right: 8px;
+  bottom: -1px;
+  height: 1.5px;
+  background: var(--ink);
+}
+html[data-theme=glossa] .tool {
+  font-family: var(--f-text);
+  font-size: 13px;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .07em;
+  padding: 6px 6px;
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .tool:hover {
+  background: none;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 1px;
+}
+html[data-theme=glossa] .tool .lbl {
+  opacity: 1;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] #head #back:disabled,
+html[data-theme=glossa] #head #back:disabled .k {
+  opacity: 1;
+  color: var(--gl-pale);
+}
+@media (max-width: 1420px) {
+  html[data-theme=glossa] .head-row { padding: 0 16px 0 18px; gap: 10px; }
+  html[data-theme=glossa] .place { padding: 0 7px; font-size: 13px; letter-spacing: .06em; }
+  html[data-theme=glossa] .tool { padding: 6px 5px; font-size: 12.5px; letter-spacing: .05em; }
+}
+
+/* ---------- place headers & dropdowns (pure hairline, zero shadows) ---------- */
+html[data-theme=glossa] .where {
+  padding: 20px 44px 0;
+  gap: 24px;
+}
+html[data-theme=glossa] .place-title {
+  font-family: var(--f-display);
+  font-weight: 300;
+  font-style: italic;
+  font-variation-settings: "opsz" 72;
+  letter-spacing: -.018em;
+}
+html[data-theme=glossa] .place-title .ep {
+  font-family: var(--f-text);
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  font-size: 13px;
+  letter-spacing: .16em;
+  color: var(--gl-pale);
+  margin-left: 14px;
+}
+html[data-theme=glossa] .menu,
+html[data-theme=glossa] #keys,
+html[data-theme=glossa] #hand,
+html[data-theme=glossa] #goto,
+html[data-theme=glossa] .find-results {
+  background: var(--leaf);
+  border: 1px solid var(--ink-soft);
+  box-shadow: none;
+}
+html[data-theme=glossa] #theme-menu .tn small,
+html[data-theme=glossa] #theme-menu .light-opt small,
+html[data-theme=glossa] #graph-menu .tn small,
+html[data-theme=glossa] #graph-menu small.of {
+  opacity: 1;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] #theme-menu .light-opt:disabled {
+  opacity: 1;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] .theme-opt:hover,
+html[data-theme=glossa] .theme-opt.on {
+  background: none;
+  box-shadow: inset 2px 0 0 var(--p-her);
+}
+html[data-theme=glossa] .theme-opt .tn {
+  font-family: var(--f-text);
+  font-weight: 500;
+}
+
+/* ---------- library tools & bottom colophon strip ---------- */
+html[data-theme=glossa] .find {
+  font: italic 15.5px var(--f-her);
+  color: var(--ink-her);
+  border-bottom: 1px solid var(--ink-soft);
+  padding: 6px 2px;
+}
+html[data-theme=glossa] .find::placeholder {
+  font-family: var(--f-text);
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] .sorts {
+  font: 13px var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] .sort {
+  color: var(--ink-soft);
+  border-bottom: 1px solid transparent;
+}
+html[data-theme=glossa] .sort:hover { color: var(--ink); }
+html[data-theme=glossa] .sort.on {
+  color: var(--ink);
+  border-bottom: 1.5px solid var(--p-her);
+}
+html[data-theme=glossa] .page.library .lib-top {
+  padding-right: 44px;
+  zoom: var(--ax-scale, 1);
+}
+html[data-theme=glossa] .page.library .shelf {
+  margin-top: 12px;
+}
+html[data-theme=glossa] .lib-detail {
+  height: auto;
+  min-height: 126px;
+  padding: 12px 44px 14px;
+  gap: 36px;
+  grid-template-columns: 1.05fr 1.3fr .85fr;
+  background: var(--leaf);
+  border-top: 1px solid var(--ink-soft);
+  box-shadow: inset 0 3px 0 0 var(--leaf), inset 0 4px 0 0 var(--gl-faint);
+  zoom: var(--ax-scale, 1);
+}
+html[data-theme=glossa] .ld-title {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 300;
+  font-variation-settings: "opsz" 60;
+  font-size: 27px;
+  line-height: 1.06;
+  letter-spacing: -.015em;
+  margin: 3px 0 5px;
+}
+html[data-theme=glossa] .ld-note p {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 15px;
+  line-height: 1.42;
+  color: var(--ink-her);
+  margin: 3px 0 6px;
+}
+html[data-theme=glossa] .open-btn {
+  background: var(--ink);
+  color: var(--leaf);
+  font: 500 14px var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+  padding: 10px 14px;
+  margin-bottom: 6px;
+  outline: 1px solid var(--rule);
+  outline-offset: 3px;
+}
+html[data-theme=glossa] .open-btn:hover {
+  filter: none;
+  background: var(--p-her);
+  outline-color: var(--p-her);
+}
+html[data-theme=glossa] .open-btn .k,
+html[data-theme=glossa] .selbar .k {
+  color: inherit;
+  opacity: .85;
+}
+html[data-theme=glossa] .ms-link .mt {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 15.5px;
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .ms-link.on .mt {
+  text-decoration: underline;
+  text-decoration-color: var(--p-her);
+  text-underline-offset: 3px;
+}
+
+@media (max-width: 1360px) {
+  html[data-theme=glossa] .where { padding: 16px 32px 0; }
+  html[data-theme=glossa] .page.library .lib-top { padding-right: 32px; }
+  html[data-theme=glossa] .lib-detail { min-height: 118px; padding: 10px 32px 12px; gap: 24px; }
+  html[data-theme=glossa] .ld-title { font-size: 24px; }
+}
+@media (max-width: 1120px) {
+  html[data-theme=glossa] .where { padding: 14px 24px 0; gap: 16px; }
+  html[data-theme=glossa] .place-title { font-size: 40px; }
+  html[data-theme=glossa] .page.library .lib-top { padding-right: 24px; }
+  html[data-theme=glossa] .find { width: 200px; }
+  html[data-theme=glossa] .lib-tools { gap: 18px; }
+  html[data-theme=glossa] .lib-detail { min-height: 110px; padding: 10px 24px 10px; gap: 18px; }
+  html[data-theme=glossa] .ld-title { font-size: 21px; }
+  html[data-theme=glossa] .ld-note p { font-size: 14px; line-height: 1.38; }
+}
+
+/* ---------- SLOT: shelf — The Glossed Title-Page Folio (Ring IV) ---------- */
+html[data-theme=glossa] .gl-cat-wrap {
+  position: absolute;
+  inset: 0;
+  padding: 0 44px 8px;
+  display: grid;
+  grid-template-columns: 1fr;
+  min-height: 0;
+}
+@media (max-width: 1360px) {
+  html[data-theme=glossa] .gl-cat-wrap { padding: 0 32px 6px; }
+}
+@media (max-width: 1120px) {
+  html[data-theme=glossa] .gl-cat-wrap { padding: 0 24px 6px; }
+}
+html[data-theme=glossa] .gl-ledger {
+  overflow: hidden;
+  min-height: 0;
+  padding: 0;
+  border-top: 1.5px solid var(--ink);
+  box-shadow: inset 0 3px 0 0 var(--leaf), inset 0 4px 0 0 var(--rule);
+}
+html[data-theme=glossa] .gl-leaf {
+  zoom: var(--gl-z, 1);
+  padding-top: 6px;
+}
+
+/* Top Ring: Manuscripts (vermilion hand) + Roman Folio Pager */
+html[data-theme=glossa] .gl-top-ring {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 0 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+}
+html[data-theme=glossa] .gl-ms-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  min-width: 0;
+}
+html[data-theme=glossa] .gl-ring-lbl {
+  font: 500 12px/1 var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .16em;
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .gl-ring-lbl.her {
+  color: var(--ink-her);
+  padding-right: 4px;
+  border-right: 1px solid color-mix(in srgb, var(--p-her) 42%, transparent);
+}
+html[data-theme=glossa] .gl-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+html[data-theme=glossa] .gl-pager[hidden] { display: none; }
+html[data-theme=glossa] .gl-pg-btn {
+  min-height: 28px;
+  min-width: 28px;
+  padding: 0 7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 400 13px/1 var(--f-text);
+  color: var(--ink-soft);
+  border-bottom: 1.5px solid transparent;
+  position: relative;
+}
+html[data-theme=glossa] .gl-pg-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-bottom-color: var(--rule);
+}
+html[data-theme=glossa] .gl-pg-btn.on {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: var(--p-her);
+}
+html[data-theme=glossa] .gl-pg-btn:disabled {
+  color: var(--gl-pale);
+  cursor: default;
+}
+html[data-theme=glossa] .gl-pg-num.has-match::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--p-her);
+}
+
+/* The Glossed Spread: Flanking Catalogue Rings + Central Title-Page Island */
+html[data-theme=glossa] .gl-spread {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(300px, 388px) minmax(0, 1fr);
+  column-gap: 22px;
+  align-items: start;
+}
+html[data-theme=glossa] .gl-spread[data-sides="2"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(330px, 410px) minmax(0, 1fr) minmax(0, 1fr);
+  column-gap: 20px;
+}
+@media (max-width: 1120px) {
+  html[data-theme=glossa] .gl-spread {
+    grid-template-columns: minmax(0, 1fr) minmax(276px, 316px) minmax(0, 1fr);
+    column-gap: 16px;
+  }
+}
+
+html[data-theme=glossa] .gl-ring-col {
+  min-width: 0;
+}
+html[data-theme=glossa] .gl-spread[data-sides="2"] .gl-ring-left:not(.gl-inner-edge) {
+  padding-right: 14px;
+  border-right: 1px solid var(--gl-faint);
+}
+html[data-theme=glossa] .gl-spread[data-sides="2"] .gl-ring-right:not(.gl-inner-edge) {
+  padding-left: 14px;
+  border-left: 1px solid var(--gl-faint);
+}
+html[data-theme=glossa] .gl-ring-left.gl-inner-edge {
+  padding-right: 16px;
+  border-right: 1px solid var(--rule);
+}
+html[data-theme=glossa] .gl-ring-right.gl-inner-edge {
+  padding-left: 16px;
+  border-left: 1px solid var(--rule);
+}
+
+/* Centre Track: Double-Hairline Title Page Island + Foot Gloss Band */
+html[data-theme=glossa] .gl-center-track {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+html[data-theme=glossa] .gl-island {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  width: 100%;
+  padding: 16px 18px 13px;
+  text-align: left;
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1px solid var(--ink-soft);
+  transition: border-color var(--dur) var(--ease);
+  overflow: hidden;
+}
+html[data-theme=glossa] .gl-island::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--gl-faint);
+  pointer-events: none;
+  transition: border-color var(--dur) var(--ease);
+}
+html[data-theme=glossa] .gl-island:hover {
+  border-color: var(--p-her);
+}
+html[data-theme=glossa] .gl-island:hover::before {
+  border-color: color-mix(in srgb, var(--p-her) 45%, transparent);
+}
+html[data-theme=glossa] .gl-island.is-ms {
+  border-color: var(--p-her);
+}
+html[data-theme=glossa] .gl-island.is-ms::before {
+  border-color: color-mix(in srgb, var(--p-her) 36%, transparent);
+}
+html[data-theme=glossa] .gl-isl-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 14px;
+  align-items: start;
+}
+html[data-theme=glossa] .gl-isl-init {
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 300;
+  font-variation-settings: "opsz" 72;
+  font-size: 68px;
+  line-height: .82;
+  color: var(--ink);
+  padding: 2px 10px 4px 2px;
+  border-right: 1px solid var(--gl-faint);
+  user-select: none;
+}
+html[data-theme=glossa] .gl-island.is-ms .gl-isl-init {
+  font-family: var(--f-her);
+  color: var(--ink-her);
+  border-right-color: color-mix(in srgb, var(--p-her) 35%, transparent);
+}
+html[data-theme=glossa] .gl-isl-titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+html[data-theme=glossa] .gl-isl-au {
+  font: 400 11.5px/1.25 var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .gl-island.is-ms .gl-isl-au {
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .gl-isl-ti {
+  font: italic 300 22px/1.12 var(--f-display);
+  font-variation-settings: "opsz" 48;
+  color: var(--ink);
+}
+html[data-theme=glossa] .gl-island.is-ms .gl-isl-ti {
+  font-family: var(--f-her);
+  font-weight: 400;
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .gl-isl-meta {
+  font: 400 11.5px/1.25 var(--f-text);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--gl-pale);
+  margin-top: 2px;
+}
+html[data-theme=glossa] .gl-isl-rule {
+  display: block;
+  height: 1px;
+  width: 44%;
+  margin: 8px auto 6px;
+  background: var(--rule);
+}
+html[data-theme=glossa] .gl-island.is-ms .gl-isl-rule {
+  background: color-mix(in srgb, var(--p-her) 48%, transparent);
+}
+html[data-theme=glossa] .gl-isl-body {
+  display: block;
+  min-height: 0;
+}
+html[data-theme=glossa] .gl-isl-quote {
+  font: 400 13.5px/1.4 var(--f-text);
+  color: var(--ink);
+  text-align: center;
+}
+html[data-theme=glossa] .gl-island.is-ms .gl-isl-quote {
+  font-family: var(--f-her);
+  font-style: italic;
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .gl-isl-loc {
+  font: 400 11px/1.25 var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .09em;
+  color: var(--gl-pale);
+  text-align: center;
+  margin-top: 4px;
+}
+html[data-theme=glossa] .gl-isl-motifs {
+  font: 400 12px/1.4 var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+  color: var(--ink-soft);
+  text-align: center;
+}
+html[data-theme=glossa] .gl-isl-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 7px;
+  margin-top: 6px;
+  border-top: 1px solid var(--gl-faint);
+}
+html[data-theme=glossa] .gl-isl-sigs {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1;
+}
+html[data-theme=glossa] .gl-sig.s-her { font-family: var(--f-her); font-style: italic; font-weight: 600; color: var(--ink-her); }
+html[data-theme=glossa] .gl-sig.s-cl { font-family: var(--f-claude); font-weight: 600; color: var(--p-claude); }
+html[data-theme=glossa] .gl-sig.s-cx { font-family: var(--f-codex); font-weight: 500; color: var(--p-codex); }
+html[data-theme=glossa] .gl-sig.s-ag { font-family: var(--f-antigravity); font-weight: 600; color: var(--p-antigravity); }
+html[data-theme=glossa] .gl-isl-prog {
+  display: block;
+  position: relative;
+  width: 68px;
+  height: 1px;
+  background: var(--rule);
+  flex: none;
+}
+html[data-theme=glossa] .gl-isl-prog i {
+  position: absolute;
+  left: 0;
+  top: -1px;
+  height: 2.5px;
+  background: var(--ink);
+}
+html[data-theme=glossa] .gl-island.is-ms .gl-isl-prog i {
+  background: var(--p-her);
+}
+
+/* Foot Gloss Ring beneath the Title Page Island */
+html[data-theme=glossa] .gl-foot-ring {
+  padding-top: 4px;
+  border-top: 1px solid var(--rule);
+}
+
+/* Running Scholiast Catalogue Entries (NOT a rigid spreadsheet grid) */
+html[data-theme=glossa] .gl-entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 7px;
+  align-items: baseline;
+  width: 100%;
+  min-height: 28px;
+  padding: 4.5px 2px 5px 14px;
+  text-align: left;
+  color: var(--ink);
+  border-bottom: 1px solid var(--gl-faint);
+  transition: color var(--dur) var(--ease), opacity var(--dur) var(--ease);
+}
+html[data-theme=glossa] .gl-entry::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  bottom: -1px;
+  width: calc(var(--gl-p, 0%) * 0.28);
+  max-width: 44px;
+  height: 1.5px;
+  background: var(--rule);
+  pointer-events: none;
+}
+html[data-theme=glossa] .gl-entry.mine {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  width: auto;
+  min-height: 28px;
+  padding: 2px 6px 2px 16px;
+  border-bottom: 1.5px solid transparent;
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .gl-entry.mine::after {
+  display: none;
+}
+html[data-theme=glossa] .gl-entry:hover {
+  border-bottom-color: var(--ink-soft);
+}
+html[data-theme=glossa] .gl-entry:hover .gl-ti {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-thickness: 1px;
+}
+html[data-theme=glossa] .gl-entry.on {
+  border-bottom: 1.5px solid var(--p-her);
+}
+html[data-theme=glossa] .gl-entry.on::after {
+  background: var(--p-her);
+}
+html[data-theme=glossa] .gl-entry.on::before {
+  content: "☞";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  font-family: var(--f-sym);
+  font-size: 12px;
+  color: var(--p-her);
+}
+html[data-theme=glossa] .gl-entry.mine.on::before {
+  top: 6px;
+}
+html[data-theme=glossa] .gl-entry.dim:not(.on) {
+  opacity: .24;
+}
+html[data-theme=glossa] .gl-idx {
+  font: 400 11px/1.2 var(--f-text);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  color: var(--gl-pale);
+  text-align: right;
+}
+html[data-theme=glossa] .gl-entry.mine .gl-idx {
+  color: var(--ink-her);
+  text-align: left;
+}
+html[data-theme=glossa] .gl-line {
+  display: block;
+  min-width: 0;
+  line-height: 1.28;
+}
+html[data-theme=glossa] .gl-au {
+  font: 400 12px/1.25 var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .04em;
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .gl-au::after {
+  content: "·";
+  margin-left: 4px;
+  color: var(--rule);
+}
+html[data-theme=glossa] .gl-entry.on .gl-au {
+  color: var(--ink);
+  font-weight: 500;
+}
+html[data-theme=glossa] .gl-ti {
+  font: italic 400 14px/1.25 var(--f-text);
+  color: var(--ink);
+}
+html[data-theme=glossa] .gl-entry.mine .gl-ti {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 14.5px;
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .gl-entry.on .gl-ti {
+  font-weight: 600;
+}
+html[data-theme=glossa] .gl-entry.st-abandoned .gl-ti {
+  text-decoration: line-through;
+  text-decoration-thickness: 1px;
+}
+html[data-theme=glossa] .gl-tail {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+html[data-theme=glossa] .gl-yr {
+  font: 400 11px/1 var(--f-text);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] .gl-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 2.5px;
+  vertical-align: middle;
+}
+html[data-theme=glossa] .gl-pip {
+  display: inline-block;
+  width: 4px;
+  height: 4px;
+}
+html[data-theme=glossa] .gl-pip.s-cl { background: var(--p-claude); }
+html[data-theme=glossa] .gl-pip.s-cx { background: var(--p-codex); }
+html[data-theme=glossa] .gl-pip.s-ag { background: var(--p-antigravity); }
+
+/* ---------- SLOT: ornament — printer's double-hairline corner chase marks ---------- */
+html[data-theme=glossa] .gl-chase {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  pointer-events: none;
+}
+html[data-theme=glossa] .gl-chase::before,
+html[data-theme=glossa] .gl-chase::after {
+  content: "";
+  position: absolute;
+}
+html[data-theme=glossa] .gl-chase.tl { left: 10px; top: 58px; border-top: 1px solid var(--rule); border-left: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.tl::after { left: 3px; top: 3px; right: 2px; bottom: 2px; border-top: 1px solid var(--gl-faint); border-left: 1px solid var(--gl-faint); }
+html[data-theme=glossa] .gl-chase.tr { right: 10px; top: 58px; border-top: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.tr::after { left: 2px; top: 3px; right: 3px; bottom: 2px; border-top: 1px solid var(--gl-faint); border-right: 1px solid var(--gl-faint); }
+html[data-theme=glossa] .gl-chase.bl { left: 10px; bottom: 10px; border-bottom: 1px solid var(--rule); border-left: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.bl::after { left: 3px; top: 2px; right: 2px; bottom: 3px; border-bottom: 1px solid var(--gl-faint); border-left: 1px solid var(--gl-faint); }
+html[data-theme=glossa] .gl-chase.br { right: 10px; bottom: 10px; border-bottom: 1px solid var(--rule); border-right: 1px solid var(--rule); }
+html[data-theme=glossa] .gl-chase.br::after { left: 2px; top: 2px; right: 3px; bottom: 3px; border-bottom: 1px solid var(--gl-faint); border-right: 1px solid var(--gl-faint); }
+
+/* ---------- SLOT: furniture — Talmudic ring hairlines, concentric emblem, progress rule ---------- */
+html[data-theme=glossa] .gl-furn-svg {
+  position: absolute;
+  left: 0;
+  top: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+html[data-theme=glossa] .gl-prog-bar {
+  position: fixed;
+  top: 52px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  z-index: 25;
+  pointer-events: none;
+}
+html[data-theme=glossa] .gl-prog-fill {
+  display: block;
+  height: 1.5px;
+  width: 0%;
+  background: var(--ink);
+}
+html[data-theme=glossa] .gl-chap-num {
+  position: absolute;
+  font-family: var(--f-display);
+  font-style: italic;
+  font-weight: 300;
+  font-variation-settings: "opsz" 72;
+  font-variant-numeric: lining-nums;
+  line-height: .82;
+  letter-spacing: -.05em;
+  color: var(--ink);
+  opacity: .14;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* ---------- READING PAGE (Reader & Studio) — Ring 0 Island + Ring I Right + Ring II Left ---------- */
+html[data-theme=glossa] .reading-body {
+  padding-top: 44px;
+}
+html[data-theme=glossa] .column {
+  background: var(--leaf);
+  font-family: var(--f-text);
+  font-variation-settings: "opsz" 16;
+  font-variant-numeric: oldstyle-nums;
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+}
+html[data-theme=glossa][data-light=night] .column {
+  font-weight: 420;
+  letter-spacing: .003em;
+}
+html[data-theme=glossa] .text-head {
+  text-align: center;
+  margin-bottom: 36px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--gl-faint);
+}
+html[data-theme=glossa] .running {
+  margin-bottom: 14px;
+  color: var(--gl-pale);
+  letter-spacing: .16em;
+}
+html[data-theme=glossa] .chap {
+  margin-bottom: 6px;
+  color: var(--ink-soft);
+  letter-spacing: .2em;
+}
+html[data-theme=glossa] .text-title {
+  font-family: var(--f-display);
+  font-weight: 300;
+  font-style: normal;
+  font-variation-settings: "opsz" 60;
+  font-size: calc(var(--title-size) * .84);
+  line-height: 1.08;
+  letter-spacing: -.005em;
+  margin: 0 0 14px;
+}
+html[data-theme=glossa] .desk {
+  justify-content: center;
+  margin-top: 8px;
+}
+html[data-theme=glossa] .desk a {
+  border-bottom: 1px solid var(--gl-faint);
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .desk a:hover,
+html[data-theme=glossa] .desk a.on {
+  border-bottom-color: var(--ink);
+  color: var(--ink);
+}
+html[data-theme=glossa] .blk { text-indent: 1.5em; }
+html[data-theme=glossa] .pn {
+  font-family: var(--f-text);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  font-size: 12px;
+  color: var(--gl-pale);
+  opacity: 1;
+  left: -2.05em;
+  width: 1.65em;
+  top: .22em;
+}
+html[data-theme=glossa] .fn-head { border-top: 1px solid var(--ink-soft); }
+html[data-theme=glossa] .fnref,
+html[data-theme=glossa] .fnmark { color: var(--ink); font-weight: 600; }
+
+/* Studio: her manuscript at the centre — ragged Alegreya, rubricated in vermilion */
+html[data-theme=glossa] .studio .text-head {
+  text-align: left;
+  border-bottom-color: color-mix(in srgb, var(--p-her) 35%, transparent);
+}
+html[data-theme=glossa] .studio .running,
+html[data-theme=glossa] .studio .chap {
+  font-family: var(--f-her);
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .studio .text-title {
+  font-family: var(--f-her);
+  font-weight: 400;
+  font-style: normal;
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .studio .desk { justify-content: flex-start; }
+html[data-theme=glossa] .studio .column {
+  text-align: left;
+  hyphens: none;
+  -webkit-hyphens: none;
+}
+html[data-theme=glossa] .studio .manuscript,
+html[data-theme=glossa] .studio .manuscript.mk-her {
+  font-family: var(--f-her);
+  color: var(--gl-h-deep);
+  text-align: left;
+}
+html[data-theme=glossa] .chapters .chl {
+  font-family: var(--f-her);
+  color: var(--ink-soft);
+  border-bottom: 1px solid var(--gl-faint);
+  padding: 4px 0;
+}
+html[data-theme=glossa] .chapters .chl.on {
+  color: var(--ink-her);
+  text-decoration: none;
+  border-bottom: 1.5px solid var(--p-her);
+}
+html[data-theme=glossa] .chapters .chl.st-unwritten,
+html[data-theme=glossa] .chapters .chl.st-stalled {
+  opacity: 1;
+  color: var(--gl-pale);
+  font-style: italic;
+}
+
+/* Her highlights in the book: Wuxing vermilion emphasis dots (zero highlight boxes) */
+html[data-theme=glossa] mark.hl {
+  background: none;
+  color: inherit;
+  padding: 0;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--p-her) 86%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+html[data-theme=glossa] mark.hl.k-crossref {
+  text-decoration-style: double;
+  text-decoration-thickness: 1px;
+}
+html[data-theme=glossa] mark.hl.k-objection {
+  text-decoration-style: wavy;
+  text-decoration-thickness: 1.2px;
+}
+html[data-theme=glossa] mark.hl.k-question {
+  text-decoration-style: dashed;
+  text-decoration-thickness: 1.3px;
+}
+html[data-theme=glossa] mark.hl.lit,
+html[data-theme=glossa] .flash {
+  outline: 1px solid var(--p-her);
+  outline-offset: 2px;
+}
+
+/* Tethers: solid vermilion for her, dotted Wuxing ink for agents */
+html[data-theme=glossa] .tether.her {
+  stroke: var(--p-her);
+  stroke-width: 1;
+  opacity: .52;
+}
+html[data-theme=glossa] .tether.agent {
+  stroke-dasharray: 1.5 4;
+  stroke-linecap: round;
+  stroke-width: 1.35;
+  opacity: .72;
+}
+
+/* ---------- Ring I: Her notes (right margin) & .mk-her ---------- */
+html[data-theme=glossa] .mk-her {
+  font-family: var(--f-her);
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .mk-correspondent {
+  font-family: var(--f-correspondent);
+  font-style: italic;
+  color: var(--p-correspondent);
+}
+html[data-theme=glossa] .note {
+  padding: 0 0 0 11px;
+  border-left: 1px solid color-mix(in srgb, var(--p-her) 45%, transparent);
+  background: none;
+  text-align: left;
+}
+html[data-theme=glossa] .note .nd {
+  font-family: var(--f-her);
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--ink-her);
+  letter-spacing: .09em;
+  margin-bottom: 3px;
+}
+html[data-theme=glossa] .note .nt {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .note.inline {
+  border-left: 1.5px solid var(--p-her);
+  padding: 4px 0 4px 14px;
+}
+html[data-theme=glossa] .note-input {
+  border: 0;
+  border-bottom: 1px solid var(--p-her);
+  padding: 4px 0;
+}
+
+/* ---------- Ring II: Agents (left margin & all surfaces) — unmistakable non-colour structure per agent ---------- */
+html[data-theme=glossa] .mk-agent {
+  background: transparent;
+  color: var(--a);
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, var(--a) 68%, transparent);
+  border-left: 2px solid var(--a);
+  padding: 8px 0 8px 12px;
+}
+html[data-theme=glossa] .mk-agent[data-agent=claude] {
+  font-family: var(--f-claude);
+  font-size: 13.5px;
+  line-height: 1.46;
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+}
+html[data-theme=glossa] .mk-agent[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-size: 12.5px;
+  line-height: 1.48;
+  letter-spacing: -.01em;
+  text-align: left;
+  border-top: 3px double color-mix(in srgb, var(--a) 75%, transparent);
+  border-left: 4px double var(--a);
+}
+html[data-theme=glossa] .mk-agent[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-stretch: 92%;
+  font-variation-settings: "opsz" 14;
+  font-size: 13.5px;
+  line-height: 1.46;
+  text-align: left;
+  border-left: 2px solid var(--a);
+  box-shadow: inset 3px 0 0 var(--leaf), inset 5px 0 0 var(--a);
+  padding-left: 15px;
+}
+html[data-theme=glossa] .mk-agent .label,
+html[data-theme=glossa] .mk-agent .who {
+  font-family: inherit;
+  font-variant-caps: normal;
+  letter-spacing: .04em;
+  color: var(--a);
+  opacity: 1;
+}
+html[data-theme=glossa] .mk-agent .mk-name {
+  color: var(--a);
+  font-weight: 600;
+}
+
+/* Alexandrian critical signs per agent — legible in greyscale */
+html[data-theme=glossa] .mk-agent[data-agent=claude] > .who::before,
+html[data-theme=glossa] .am-badge[data-agent=claude]::before {
+  content: "÷ ";
+  font-family: var(--f-text);
+  font-weight: 600;
+}
+html[data-theme=glossa] .mk-agent[data-agent=codex] > .who::before,
+html[data-theme=glossa] .am-badge[data-agent=codex]::before {
+  content: "§ ";
+  font-family: var(--f-text);
+  font-weight: 600;
+}
+html[data-theme=glossa] .mk-agent[data-agent=antigravity] > .who::before,
+html[data-theme=glossa] .am-badge[data-agent=antigravity]::before {
+  content: "‖ ";
+  font-family: var(--f-text);
+  font-weight: 600;
+}
+
+/* Epistemic grammar: solid hairline = record; dotted top + left + bottom hairlines = inference */
+html[data-theme=glossa] .mk-agent.mk-inferred {
+  border-top: 1.5px dotted var(--a);
+  border-left: 1.5px dotted var(--a);
+  border-bottom: 1px dotted color-mix(in srgb, var(--a) 62%, transparent);
+  box-shadow: none;
+}
+html[data-theme=glossa] .mk-agent[data-agent=antigravity].mk-inferred {
+  padding-left: 12px;
+}
+html[data-theme=glossa] .gloss .gt {
+  font-weight: 600;
+  margin-bottom: 3px;
+}
+html[data-theme=glossa] .glosses-folded .gloss {
+  padding: 4px 0 4px 10px;
+}
+
+/* Summon composer & contest (unboxed hairlines, wraps cleanly at 1024px) */
+html[data-theme=glossa] .summon.composer {
+  background: var(--leaf);
+  color: var(--ink);
+  border: 0;
+  border-top: 1.5px solid var(--ink);
+  border-bottom: 1px solid var(--rule);
+  border-left: 1.5px solid var(--p-her);
+  padding: 10px 0 10px 12px;
+}
+html[data-theme=glossa] .ask-agents {
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+html[data-theme=glossa] .ask-a {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .06em;
+}
+html[data-theme=glossa] .ask-input {
+  font-family: var(--f-her);
+  font-style: italic;
+  color: var(--ink-her);
+  border-bottom: 1px solid var(--p-her);
+}
+html[data-theme=glossa] .contest,
+html[data-theme=glossa] .her-reply {
+  background: transparent;
+  color: var(--ink-her);
+  font-family: var(--f-her);
+  font-style: italic;
+  border-left: 1.5px solid var(--p-her);
+  padding: 6px 0 6px 12px;
+}
+html[data-theme=glossa] .vb {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+  border: 1px solid var(--rule);
+  padding: 4px 10px;
+}
+html[data-theme=glossa] .vb:hover {
+  border-color: var(--ink);
+}
+html[data-theme=glossa] .selbar {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+}
+
+/* Confidence ruled measure (.conf) + confidence-as-weight */
+html[data-theme=glossa] .conf {
+  gap: 10px;
+  margin: 8px 0 4px;
+}
+html[data-theme=glossa] .conf .bar {
+  width: 130px;
+  height: 1px;
+  background: var(--rule);
+  overflow: visible;
+}
+html[data-theme=glossa] .conf .bar i {
+  top: -1px;
+  bottom: auto;
+  height: 3px;
+  background: currentColor;
+  opacity: 1;
+}
+html[data-theme=glossa] .conf .cn {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+html[data-theme=glossa] [data-conf-band="1"], html[data-theme=glossa] .am-title[data-agent][data-conf-band="1"] { font-weight: 300; }
+html[data-theme=glossa] [data-conf-band="2"], html[data-theme=glossa] .am-title[data-agent][data-conf-band="2"] { font-weight: 400; }
+html[data-theme=glossa] [data-conf-band="3"], html[data-theme=glossa] .am-title[data-agent][data-conf-band="3"] { font-weight: 500; }
+html[data-theme=glossa] [data-conf-band="4"], html[data-theme=glossa] .am-title[data-agent][data-conf-band="4"] { font-weight: 600; }
+html[data-theme=glossa] [data-conf-band="5"], html[data-theme=glossa] .am-title[data-agent][data-conf-band="5"] { font-weight: 700; }
+
+/* ---------- SHARED MEMORY & DISCOVERY BASE ---------- */
+html[data-theme=glossa] .page.memory > .where,
+html[data-theme=glossa] .page.discovery > .where,
+html[data-theme=glossa] .page.graph .graph-bar {
+  zoom: var(--ax-scale, 1);
+}
+html[data-theme=glossa] .modes,
+html[data-theme=glossa] .agent-switch {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+}
+html[data-theme=glossa] .modes a,
+html[data-theme=glossa] .agent-switch a {
+  opacity: 1;
+}
+html[data-theme=glossa] .modes a.on,
+html[data-theme=glossa] .agent-switch a.on {
+  font-weight: 600;
+  border-bottom: 1.5px solid currentColor;
+}
+html[data-theme=glossa] .mem-split {
+  grid-template-columns: calc(350px * var(--ax-scale, 1)) 1fr;
+  margin-top: 14px;
+  border-top: 1px solid var(--ink-soft);
+}
+html[data-theme=glossa] .mi,
+html[data-theme=glossa] .dl {
+  border-bottom: 1px solid var(--gl-faint);
+  padding: calc(7px * var(--ax-scale, 1)) 18px calc(7px * var(--ax-scale, 1)) 44px;
+  font-size: calc(14px * var(--ax-scale, 1));
+  position: relative;
+}
+html[data-theme=glossa] .mi {
+  grid-template-columns: calc(54px * var(--ax-scale, 1)) 1fr;
+}
+html[data-theme=glossa] .mi .md,
+html[data-theme=glossa] .mi .mk,
+html[data-theme=glossa] .dl .label {
+  font-size: calc(11.5px * var(--ax-scale, 1));
+}
+html[data-theme=glossa] .dl .dt {
+  font-size: calc(14.5px * var(--ax-scale, 1));
+}
+html[data-theme=glossa] .mi:hover,
+html[data-theme=glossa] .dl:hover {
+  background: none;
+  color: var(--ink);
+}
+html[data-theme=glossa] .mi.on,
+html[data-theme=glossa] .dl.on {
+  background: none;
+  box-shadow: inset 3px 0 0 var(--p-her);
+  color: var(--ink);
+}
+html[data-theme=glossa] .mi.on .mt,
+html[data-theme=glossa] .dl.on .dt {
+  font-weight: 600;
+}
+
+/* ---------- HER MEMORY — Ring I Unwound: Warm Ivory Vellum / Warm Sepia Night Glossed Folio ---------- */
+html[data-theme=glossa] .page.memory.her {
+  background-color: var(--gl-her-ground);
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .page.memory.her .place-title {
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .page.memory.her .modes a {
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .page.memory.her .modes a.on {
+  color: var(--ink-her);
+  border-bottom-color: var(--p-her);
+}
+html[data-theme=glossa] .page.her .mem-split {
+  border-top: 1.5px solid var(--p-her);
+  box-shadow: inset 0 3px 0 0 var(--gl-her-ground), inset 0 4px 0 0 color-mix(in srgb, var(--p-her) 36%, transparent);
+}
+html[data-theme=glossa] .page.her .mem-index {
+  background-color: var(--gl-her-index);
+  border-right: 1px solid color-mix(in srgb, var(--p-her) 44%, transparent);
+  box-shadow: inset -4px 0 0 0 var(--gl-her-index), inset -5px 0 0 0 color-mix(in srgb, var(--p-her) 18%, transparent);
+}
+html[data-theme=glossa] .page.her .yr {
+  margin-top: 0;
+  font-family: var(--f-her);
+  font-style: italic;
+  font-weight: 500;
+  font-size: calc(22px * var(--ax-scale, 1));
+  color: var(--ink-her);
+  letter-spacing: 0;
+  padding: calc(12px * var(--ax-scale, 1)) 20px 4px calc(46px * var(--ax-scale, 1));
+  border-bottom: 1.5px solid color-mix(in srgb, var(--p-her) 46%, transparent);
+}
+html[data-theme=glossa] .page.her .mi {
+  font-family: var(--f-her);
+  color: var(--gl-h-deep);
+  padding-left: calc(46px * var(--ax-scale, 1));
+  border-bottom-color: color-mix(in srgb, var(--p-her) 18%, var(--gl-faint));
+}
+html[data-theme=glossa] .page.her .mi .md,
+html[data-theme=glossa] .page.her .mi .mk {
+  color: var(--ink-soft);
+}
+html[data-theme=glossa] .page.her .mi.on {
+  color: var(--ink-her);
+  box-shadow: inset 3px 0 0 var(--p-her);
+}
+html[data-theme=glossa] .page.her .mi.on::before {
+  content: "☞";
+  position: absolute;
+  left: calc(16px * var(--ax-scale, 1));
+  top: calc(7px * var(--ax-scale, 1));
+  font-family: var(--f-sym);
+  font-size: calc(12px * var(--ax-scale, 1));
+  color: var(--p-her);
+}
+
+/* Central Glossed Vellum Spread for Her Memory */
+html[data-theme=glossa] .page.her .mem-pane {
+  padding: 26px 36px 56px;
+  background-color: var(--gl-her-ground);
+}
+html[data-theme=glossa] .page.her .entry {
+  zoom: var(--ax-scale, 1);
+  position: relative;
+  max-width: 68ch;
+  margin: 0 auto;
+  padding: 20px 28px 26px;
+  border-left: 1px solid color-mix(in srgb, var(--p-her) 36%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--p-her) 36%, transparent);
+  background: var(--gl-her-ground);
+}
+/* When backlinks (.appears) exist, lift them into the Right Gloss Ring flanking her text */
+@media (min-width: 1180px) {
+  html[data-theme=glossa] .page.her .entry:has(.appears) {
+    max-width: 960px;
+    display: grid;
+    grid-template-columns: minmax(0, 60ch) minmax(200px, 250px);
+    column-gap: 32px;
+    align-items: start;
+    border-right: 0;
+    padding-right: 8px;
+  }
+  html[data-theme=glossa] .page.her .entry:has(.appears) > :not(.appears) {
+    grid-column: 1;
+  }
+  html[data-theme=glossa] .page.her .entry:has(.appears) > .appears {
+    grid-column: 2;
+    grid-row: 1 / span 12;
+    margin-top: 6px;
+    padding: 4px 0 12px 18px;
+    border-top: 0;
+    border-left: 1.5px solid color-mix(in srgb, var(--p-her) 44%, transparent);
+    gap: 10px;
+  }
+}
+html[data-theme=glossa] .page.her .entry > .label:first-child {
+  color: var(--ink-her);
+  letter-spacing: .14em;
+}
+html[data-theme=glossa] .page.her .entry-title {
+  font-family: var(--f-her);
+  font-weight: 400;
+  font-style: normal;
+  font-size: 38px;
+  color: var(--gl-h-deep);
+  margin: 6px 0 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--p-her) 34%, transparent);
+}
+html[data-theme=glossa] .page.her .prov-line {
+  color: var(--ink-soft);
+  margin-bottom: 22px;
+}
+html[data-theme=glossa] .page.her .entry-text.mk-her {
+  color: var(--gl-h-deep);
+  text-align: left;
+}
+html[data-theme=glossa] .page.her .appears .label {
+  color: var(--ink-her);
+  letter-spacing: .14em;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--p-her) 35%, transparent);
+}
+html[data-theme=glossa] .page.her .appears .xref {
+  font-family: var(--f-her);
+  font-size: 13.5px;
+  line-height: 1.38;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--gl-faint);
+  color: var(--gl-h-deep);
+}
+html[data-theme=glossa] .page.her .appears .xref.prov-human { color: var(--ink-her); font-style: italic; }
+html[data-theme=glossa] .page.her .appears .xref.prov-claude { font-family: var(--f-claude); font-size: 12.5px; color: var(--p-claude); }
+html[data-theme=glossa] .page.her .appears .xref.prov-codex { font-family: var(--f-codex); font-size: 12px; color: var(--p-codex); }
+html[data-theme=glossa] .page.her .appears .xref.prov-antigravity { font-family: var(--f-antigravity); font-size: 12.5px; color: var(--p-antigravity); }
+html[data-theme=glossa] .page.her .turn.mk-her {
+  color: var(--gl-h-deep);
+  border-left: 1.5px solid var(--p-her);
+  padding-left: 14px;
+}
+html[data-theme=glossa] .page.her .turn.mk-correspondent {
+  border-left: 1px solid var(--p-correspondent);
+  padding-left: 14px;
+}
+html[data-theme=glossa] .page.her .turn.mk-agent {
+  padding: 8px 0 8px 14px;
+}
+
+/* Her notes in books: true Glossa Ordinaria (book passage left, her vermilion gloss right) */
+html[data-theme=glossa] .page.her .entry:has(.hn) {
+  max-width: 920px;
+}
+html[data-theme=glossa] .hn {
+  padding: 14px 0 18px;
+  border-bottom: 1px solid var(--gl-faint);
+  margin-bottom: 0;
+}
+@media (min-width: 1160px) {
+  html[data-theme=glossa] .hn {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr);
+    column-gap: 28px;
+    align-items: start;
+  }
+  html[data-theme=glossa] .hn > .label { grid-column: 1 / -1; margin-bottom: 4px; }
+  html[data-theme=glossa] .hn > blockquote { grid-column: 1; margin: 4px 0 6px; }
+  html[data-theme=glossa] .hn > p.mk-her {
+    grid-column: 2;
+    grid-row: 2 / span 2;
+    margin: 4px 0 0;
+    padding-left: 16px;
+    border-left: 1.5px solid color-mix(in srgb, var(--p-her) 48%, transparent);
+  }
+  html[data-theme=glossa] .hn > .go { grid-column: 1; }
+}
+html[data-theme=glossa] .hn blockquote {
+  border-left: 1px solid var(--rule);
+  padding-left: 14px;
+  color: var(--ink);
+}
+html[data-theme=glossa] .hn p.mk-her {
+  color: var(--ink-her);
+}
+
+/* Her Memory Foot Chronicle Rule (16-year axis, 2011-2026) */
+html[data-theme=glossa] .gl-chronicle {
+  flex: none;
+  height: 50px;
+  padding: 9px 44px 6px;
+  background-color: var(--gl-her-index);
+  border-top: 1px solid color-mix(in srgb, var(--p-her) 42%, transparent);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+html[data-theme=glossa] .gl-chr-track {
+  position: relative;
+  height: 20px;
+  border-bottom: 1px solid var(--rule);
+}
+html[data-theme=glossa] .gl-chr-tick {
+  position: absolute;
+  bottom: 0;
+  width: 5px;
+  margin-left: -2.5px;
+  display: block;
+}
+html[data-theme=glossa] .gl-chr-tick::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  bottom: 0;
+  top: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--p-her) 68%, transparent);
+}
+html[data-theme=glossa] .gl-chr-tick.is-co::after {
+  background: var(--p-correspondent);
+}
+html[data-theme=glossa] .gl-chr-tick:hover::after {
+  width: 2px;
+  left: 1.5px;
+  background: var(--p-her);
+}
+html[data-theme=glossa] .gl-chr-tick.on::after {
+  width: 2px;
+  left: 1.5px;
+  background: var(--ink);
+}
+html[data-theme=glossa] .gl-chr-tick.on::before {
+  content: "◆";
+  position: absolute;
+  top: -8px;
+  left: -2px;
+  font-size: 9px;
+  line-height: 1;
+  color: var(--p-her);
+}
+html[data-theme=glossa] .gl-chr-years {
+  position: relative;
+  height: 14px;
+  margin-top: 2px;
+}
+html[data-theme=glossa] .gl-chr-yr {
+  position: absolute;
+  top: 0;
+  font: 400 10.5px/1.2 var(--f-text);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--ink-soft);
+}
+
+/* ---------- AGENTS' MEMORY — UNMISTAKABLY DIFFERENT ROOM (DAY & NIGHT) ----------
+   Cool Archival Slate-Blue/Verdigris/Pewter (Day) & Cold Prussian-Obsidian (Night),
+   Index flipped to the RIGHT, Central Bayle Waterline Critical Plate with Left Critical-Sign Rail. */
+html[data-theme=glossa] .page.agents {
+  --am-room: #D8E0EA;
+  --am-idx: #CDD7E4;
+  --am-plate: #E8EEF5;
+  --am-ink: #151B26;
+  --am-soft: #3B4554;
+  --am-rule: #9AA8BC;
+  --am-faint: #BCC6D4;
+  --am-accent: #18428A;
+  --am-font: var(--f-claude);
+  --am-her-bg: #F6F2E7;
+  background-color: var(--am-room);
+  color: var(--am-ink);
+  --ink: var(--am-ink);
+  --ink-soft: var(--am-soft);
+  --ground-ink: var(--am-ink);
+  --ground-soft: var(--am-soft);
+  --rule: var(--am-rule);
+  --gl-faint: var(--am-faint);
+  --gl-pale: var(--am-soft);
+  --leaf: var(--am-plate);
+}
+html[data-theme=glossa] .page.agents[data-agent=codex] {
+  --am-room: #D6E3DC;
+  --am-idx: #CADBD2;
+  --am-plate: #E6F0EB;
+  --am-ink: #131F1A;
+  --am-soft: #364A41;
+  --am-rule: #92ADA0;
+  --am-faint: #B7CBC0;
+  --am-accent: #115238;
+  --am-font: var(--f-codex);
+}
+html[data-theme=glossa] .page.agents[data-agent=antigravity] {
+  --am-room: #DADBE5;
+  --am-idx: #CFD1DE;
+  --am-plate: #EAEBF2;
+  --am-ink: #191B24;
+  --am-soft: #404352;
+  --am-rule: #A1A4B8;
+  --am-faint: #C1C4D4;
+  --am-accent: #684904;
+  --am-font: var(--f-antigravity);
+}
+
+/* Night mode Agents' memory: Cold Prussian-Navy / Deep Verdigris / Iron-Indigo (vs Her Memory's Warm Umber-Sepia) */
+html[data-theme=glossa][data-light=night] .page.agents {
+  --am-room: #0D1622;
+  --am-idx: #09111B;
+  --am-plate: #121D2B;
+  --am-ink: #D8E1EE;
+  --am-soft: #96A6BC;
+  --am-rule: #344861;
+  --am-faint: #1F2E42;
+  --am-accent: #8FB4F5;
+  --am-her-bg: #241D17;
+}
+html[data-theme=glossa][data-light=night] .page.agents[data-agent=codex] {
+  --am-room: #0B1915;
+  --am-idx: #081310;
+  --am-plate: #10211C;
+  --am-ink: #D4E6DD;
+  --am-soft: #8FAEA1;
+  --am-rule: #2D4E42;
+  --am-faint: #1A312A;
+  --am-accent: #6FD0A6;
+}
+html[data-theme=glossa][data-light=night] .page.agents[data-agent=antigravity] {
+  --am-room: #121420;
+  --am-idx: #0E101A;
+  --am-plate: #181B29;
+  --am-ink: #DFDFEC;
+  --am-soft: #9DA1B6;
+  --am-rule: #3B3F56;
+  --am-faint: #25283A;
+  --am-accent: #E3BA58;
+}
+
+/* Agents' memory header: machine sans/mono room identity */
+html[data-theme=glossa] .page.agents .place-title {
+  font-family: var(--am-font);
+  font-style: normal;
+  font-weight: 400;
+  font-size: 40px;
+  letter-spacing: -.015em;
+  color: var(--am-ink);
+}
+html[data-theme=glossa] .page.agents[data-agent=codex] .place-title {
+  font-size: 34px;
+  letter-spacing: -.02em;
+}
+html[data-theme=glossa] .page.agents .agent-switch {
+  font-family: var(--f-mono);
+  font-variant-caps: normal;
+  font-size: 13px;
+  letter-spacing: .04em;
+}
+html[data-theme=glossa] .page.agents .agent-switch .as {
+  font-size: 14px;
+  padding: 2px 4px 4px;
+}
+html[data-theme=glossa] .page.agents .agent-switch .as[data-agent=claude] { font-family: var(--f-claude); color: var(--p-claude); }
+html[data-theme=glossa] .page.agents .agent-switch .as[data-agent=codex] { font-family: var(--f-codex); color: var(--p-codex); }
+html[data-theme=glossa] .page.agents .agent-switch .as[data-agent=antigravity] { font-family: var(--f-antigravity); color: var(--p-antigravity); }
+
+/* Spatial Room Flip: Central Bayle Plate on LEFT, Machine Apparatus Index on RIGHT */
+html[data-theme=glossa] .page.agents .mem-split {
+  grid-template-columns: 1fr calc(340px * var(--ax-scale, 1));
+  border-top: 2px solid var(--am-accent);
+  box-shadow: inset 0 4px 0 0 var(--am-room), inset 0 5px 0 0 var(--am-rule);
+}
+html[data-theme=glossa] .page.agents .mem-pane {
+  grid-column: 1;
+  grid-row: 1;
+  background-color: var(--am-room);
+  padding: 26px 40px 72px;
+}
+html[data-theme=glossa] .page.agents .mem-index.am-index {
+  grid-column: 2;
+  grid-row: 1;
+  background-color: var(--am-idx);
+  border-right: 0;
+  border-left: 3px double var(--am-accent);
+}
+html[data-theme=glossa] .page.agents .yr.am-g {
+  margin-top: 0;
+  font-family: var(--am-font);
+  font-style: normal;
+  font-weight: 600;
+  font-size: calc(11.5px * var(--ax-scale, 1));
+  text-transform: uppercase;
+  letter-spacing: .16em;
+  color: var(--am-accent);
+  padding: calc(13px * var(--ax-scale, 1)) 20px 6px 22px;
+  border-bottom: 1.5px solid var(--am-rule);
+}
+html[data-theme=glossa] .page.agents .am-mi {
+  font-family: var(--am-font);
+  font-size: calc(13px * var(--ax-scale, 1));
+  color: var(--am-ink);
+  padding: calc(7px * var(--ax-scale, 1)) 18px calc(7px * var(--ax-scale, 1)) 22px;
+  grid-template-columns: calc(44px * var(--ax-scale, 1)) 1fr;
+  border-bottom-color: var(--am-faint);
+}
+html[data-theme=glossa] .page.agents .am-mi:has(.md:empty) {
+  grid-template-columns: 1fr;
+}
+html[data-theme=glossa] .page.agents .am-mi .md:empty {
+  display: none;
+}
+html[data-theme=glossa] .page.agents .am-mi:has(.md:empty) .mt,
+html[data-theme=glossa] .page.agents .am-mi:has(.md:empty) .mk {
+  grid-column: 1;
+}
+html[data-theme=glossa] .page.agents[data-agent=codex] .am-mi {
+  font-size: calc(12px * var(--ax-scale, 1));
+  letter-spacing: -.01em;
+}
+html[data-theme=glossa] .page.agents .am-mi .md,
+html[data-theme=glossa] .page.agents .am-mi .mk {
+  font-family: var(--am-font);
+  font-variant-caps: normal;
+  letter-spacing: .04em;
+  color: var(--am-soft);
+}
+html[data-theme=glossa] .page.agents .am-mi:hover {
+  background: color-mix(in srgb, var(--am-accent) 8%, transparent);
+}
+html[data-theme=glossa] .page.agents .am-mi.on {
+  background: var(--am-plate);
+  box-shadow: inset 3px 0 0 var(--am-accent);
+  color: var(--am-ink);
+}
+html[data-theme=glossa] .page.agents .am-mi.st-refuted,
+html[data-theme=glossa] .page.agents .am-mi.st-abandoned,
+html[data-theme=glossa] .page.agents .am-mi.st-withdrawn {
+  opacity: 1;
+  color: var(--am-soft);
+}
+
+/* Central Bayle Critical Apparatus Plate (Left Critical-Sign Gloss Rail + Central Machine Text + 2-Col Foot Apparatus) */
+html[data-theme=glossa] .page.agents .am-entry {
+  zoom: var(--ax-scale, 1);
+  position: relative;
+  max-width: 820px;
+  margin: 0 auto;
+  padding: 26px 34px 32px 92px;
+  background-color: var(--am-plate);
+  border: 1px solid var(--am-rule);
+  border-top: 2px solid var(--am-accent);
+  color: var(--am-ink);
+}
+html[data-theme=glossa] .page.agents .am-entry::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: 1px solid var(--am-faint);
+  pointer-events: none;
+}
+html[data-theme=glossa] .gl-am-rail {
+  position: absolute;
+  left: 18px;
+  top: 22px;
+  bottom: 24px;
+  width: 54px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+}
+html[data-theme=glossa] .gl-am-glyph {
+  font-family: var(--f-text);
+  font-weight: 300;
+  font-size: 46px;
+  line-height: 1;
+  color: var(--am-accent);
+}
+html[data-theme=glossa] .gl-am-sig {
+  font-family: var(--am-font);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--am-accent);
+}
+html[data-theme=glossa] .gl-am-rule {
+  flex: 1;
+  width: 1px;
+  margin-top: 6px;
+  background: var(--am-rule);
+}
+html[data-theme=glossa] .page.agents[data-agent=codex] .gl-am-rule {
+  width: 3px;
+  background: none;
+  border-left: 1px solid var(--am-accent);
+  border-right: 1px solid var(--am-rule);
+}
+html[data-theme=glossa] .page.agents[data-agent=antigravity] .gl-am-rule {
+  border-left: 1.5px dotted var(--am-accent);
+  background: none;
+}
+
+html[data-theme=glossa] .page.agents .am-entry > .label {
+  font-family: var(--am-font);
+  font-variant-caps: normal;
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: .12em;
+  color: var(--am-soft);
+}
+html[data-theme=glossa] .am-title[data-agent=claude] { font-family: var(--f-claude); font-style: normal; font-weight: 400; font-size: 30px; line-height: 1.18; color: var(--am-accent); }
+html[data-theme=glossa] .am-title[data-agent=codex] { font-family: var(--f-codex); font-style: normal; font-weight: 400; font-size: 24px; line-height: 1.24; color: var(--am-accent); }
+html[data-theme=glossa] .am-title[data-agent=antigravity] { font-family: var(--f-antigravity); font-style: normal; font-stretch: 96%; font-weight: 500; font-size: 30px; line-height: 1.18; color: var(--am-accent); }
+html[data-theme=glossa] .am-entry[data-agent] > .conf { color: var(--am-accent); }
+
+html[data-theme=glossa] .mk-agent.am-badge {
+  border: 0;
+  border-bottom: 1.5px solid var(--am-accent);
+  box-shadow: none;
+  padding: 2px 0;
+  font-weight: 600;
+  color: var(--am-accent);
+}
+html[data-theme=glossa] .am-voice {
+  border-left-width: 2px;
+  padding: 4px 0 4px 18px;
+  margin-left: 0;
+  color: var(--am-ink);
+}
+html[data-theme=glossa] .am-voice[data-agent=claude] {
+  font-family: var(--f-claude);
+  border-left-color: var(--am-accent);
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+}
+html[data-theme=glossa] .am-voice[data-agent=codex] {
+  font-family: var(--f-codex);
+  letter-spacing: -.01em;
+  border-left: 4px double var(--am-accent);
+}
+html[data-theme=glossa] .am-voice[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-stretch: 96%;
+  border-left: 2px solid var(--am-accent);
+  box-shadow: inset 3px 0 0 var(--am-plate), inset 5px 0 0 var(--am-accent);
+  padding-left: 20px;
+}
+html[data-theme=glossa] .am-voice.mk-inferred {
+  border-left: 2px dotted var(--am-accent);
+  box-shadow: none;
+  padding-left: 18px;
+}
+
+/* Bayle Waterline Apparatus beneath the primary agent reading */
+html[data-theme=glossa] .gl-am-apparatus {
+  margin-top: 26px;
+  padding-top: 16px;
+  border-top: 1.5px solid var(--am-accent);
+  box-shadow: inset 0 3px 0 0 var(--am-plate), inset 0 4px 0 0 var(--am-rule);
+}
+@media (min-width: 1220px) {
+  html[data-theme=glossa] .gl-am-apparatus.two-col {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px 28px;
+    align-items: start;
+  }
+}
+html[data-theme=glossa] .gl-am-apparatus .am-sec {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+html[data-theme=glossa] .am-sec .am-sh {
+  font-family: var(--am-font);
+  font-variant-caps: normal;
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: .14em;
+  color: var(--am-accent);
+  margin-bottom: 8px;
+}
+html[data-theme=glossa] .am-hist,
+html[data-theme=glossa] .am-ev,
+html[data-theme=glossa] .am-src {
+  font-family: var(--am-font);
+  font-size: 13.5px;
+  line-height: 1.45;
+}
+html[data-theme=glossa] .am-hist li,
+html[data-theme=glossa] .am-ev li,
+html[data-theme=glossa] .am-src li {
+  border-top-color: var(--am-faint);
+}
+
+/* Her reply inside Agents' memory: a warm ivory vellum slip interrupting the cool machine room */
+html[data-theme=glossa] .page.agents .am-her {
+  position: static;
+  width: auto;
+  margin-top: 22px;
+  padding: 12px 16px;
+  background-color: var(--am-her-bg);
+  border: 1px solid color-mix(in srgb, var(--p-her) 45%, transparent);
+  border-left: 3px solid var(--p-her);
+  font-family: var(--f-her);
+  font-style: italic;
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .page.agents .am-her .label {
+  color: var(--ink-her);
+  font-style: normal;
+}
+
+/* ---------- DISCOVERIES — The Eusebian Glossed Synopsis Page ---------- */
+html[data-theme=glossa] .page.discovery .mem-split {
+  border-top: 1.5px solid var(--ink);
+  box-shadow: inset 0 3px 0 0 var(--leaf), inset 0 4px 0 0 var(--rule);
+}
+html[data-theme=glossa] .disc-list {
+  background-color: var(--ground-2);
+  border-right: 1px solid var(--ink-soft);
+  box-shadow: inset -4px 0 0 0 var(--ground-2), inset -5px 0 0 0 var(--rule);
+}
+html[data-theme=glossa] .disc-list .dl-h {
+  margin-top: 0;
+  font-size: calc(12px * var(--ax-scale, 1));
+  letter-spacing: .16em;
+  color: var(--ink);
+  padding: calc(13px * var(--ax-scale, 1)) 20px 5px 44px;
+  border-bottom: 1.5px solid var(--rule);
+}
+html[data-theme=glossa] .disc-list .dl {
+  display: grid;
+  grid-template-columns: calc(46px * var(--ax-scale, 1)) minmax(0, 1fr);
+  column-gap: 6px;
+  padding: calc(7px * var(--ax-scale, 1)) 16px calc(7px * var(--ax-scale, 1)) 18px;
+}
+html[data-theme=glossa] .gl-can-num {
+  grid-row: 1 / span 2;
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 5px;
+  padding-top: 1px;
+}
+html[data-theme=glossa] .gl-can-rn {
+  font: 400 calc(11.5px * var(--ax-scale, 1))/1.2 var(--f-text);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] .gl-can-mk {
+  font-family: var(--f-her);
+  font-size: calc(11px * var(--ax-scale, 1));
+  font-weight: 600;
+  color: var(--ink-her);
+  min-width: 14px;
+  text-align: center;
+}
+html[data-theme=glossa] .dl.st-new .gl-can-mk { font-family: var(--f-sym); color: var(--p-her); }
+html[data-theme=glossa] .dl.st-contested .gl-can-mk { color: var(--p-her); }
+html[data-theme=glossa] .dl.st-dismissed .gl-can-mk { color: var(--gl-pale); }
+html[data-theme=glossa] .dl .dt { grid-column: 2; }
+html[data-theme=glossa] .dl > .label { grid-column: 2; }
+html[data-theme=glossa] .dl.st-dismissed .dt {
+  opacity: 1;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] .dl.on {
+  background-color: var(--leaf);
+  box-shadow: inset 3px 0 0 var(--p-her);
+}
+
+/* Synopsis Sheet: Central Thesis Island + Eusebian Parallel Witness Arcade + Bayle Commentary */
+html[data-theme=glossa] .disc-pane {
+  padding: 26px 44px 76px;
+  background-color: var(--leaf);
+}
+html[data-theme=glossa] .disc {
+  zoom: var(--ax-scale, 1);
+  max-width: 960px;
+  margin: 0 auto;
+}
+html[data-theme=glossa] .disc-title {
+  font-family: var(--f-display);
+  font-weight: 300;
+  font-style: italic;
+  font-variation-settings: "opsz" 60;
+  font-size: 42px;
+  margin: 4px 0 14px;
+}
+html[data-theme=glossa] .thesis {
+  position: relative;
+  padding: 14px 20px 14px 20px;
+  font-size: 17px;
+  line-height: 1.5;
+  margin-bottom: 22px;
+  border-right: 1.5px dotted var(--a);
+  background: color-mix(in srgb, var(--a) 4%, var(--leaf));
+}
+
+/* Eusebian Arcade over Parallel Witnesses + Central Equivalence Gutter */
+html[data-theme=glossa] .nodes {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr);
+  gap: 0 12px;
+  padding: 20px 0 22px;
+  margin-bottom: 22px;
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--ink-soft);
+  box-shadow: inset 0 4px 0 0 var(--leaf), inset 0 5px 0 0 var(--ink);
+}
+html[data-theme=glossa] .nodes:not(:has(.gl-syn-gutter)) {
+  grid-template-columns: 1fr 1fr;
+  gap: 20px 28px;
+}
+html[data-theme=glossa] .nodes-col.left { grid-column: 1; gap: 18px; }
+html[data-theme=glossa] .gl-syn-gutter {
+  grid-column: 2;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  align-self: stretch;
+}
+html[data-theme=glossa] .gl-syn-gutter::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--gl-faint);
+}
+html[data-theme=glossa] .gl-syn-eq {
+  position: relative;
+  z-index: 1;
+  background: var(--leaf);
+  padding: 6px 4px;
+  font-family: var(--f-display);
+  font-weight: 300;
+  font-size: 32px;
+  line-height: 1;
+  color: var(--ink);
+}
+html[data-theme=glossa] .gl-syn-gutter.is-ne .gl-syn-eq {
+  color: var(--p-her);
+}
+html[data-theme=glossa] .nodes:has(.gl-syn-gutter) .nodes-col.right {
+  grid-column: 3;
+  gap: 18px;
+}
+html[data-theme=glossa] .node {
+  padding: 8px 0 10px 14px;
+  border-left: 1px solid var(--rule);
+  border-top: 1px solid var(--gl-faint);
+}
+html[data-theme=glossa] .node.prov-human {
+  border-left: 1.5px solid color-mix(in srgb, var(--p-her) 60%, transparent);
+}
+html[data-theme=glossa] .node.prov-correspondent {
+  border-left-color: var(--p-correspondent);
+}
+html[data-theme=glossa] .node blockquote {
+  margin: 7px 0 8px;
+  font-size: 15.5px;
+  line-height: 1.48;
+}
+html[data-theme=glossa] .node blockquote.mk-book {
+  text-align: justify;
+}
+html[data-theme=glossa] .node blockquote.mk-her {
+  font-style: italic;
+}
+html[data-theme=glossa] .node blockquote.mk-agent {
+  padding: 6px 0 6px 10px;
+}
+
+/* Foot Commentary beneath the Witness Arcade: 2-Column Bayle Agent Explanation + Rubricated Verdict */
+html[data-theme=glossa] .explain {
+  padding: 12px 0 12px 16px;
+  margin-bottom: 20px;
+}
+@media (min-width: 1240px) {
+  html[data-theme=glossa] .explain p {
+    column-count: 2;
+    column-gap: 28px;
+    column-rule: 1px solid var(--gl-faint);
+  }
+}
+html[data-theme=glossa] .her-verdict {
+  padding: 12px 16px;
+  border-top: 1.5px solid var(--p-her);
+  border-left: 2px solid var(--p-her);
+  background: color-mix(in srgb, var(--p-her) 4%, var(--leaf));
+  font-style: italic;
+}
+html[data-theme=glossa] .her-verdict .label {
+  font-style: normal;
+  color: var(--ink-her);
+}
+html[data-theme=glossa] .verdicts .vb {
+  color: var(--ink);
+  padding: 7px 14px;
+}
+
+/* ---------- GRAPH ---------- */
+html[data-theme=glossa] .graph-btn {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+  border-bottom: 1px solid var(--ink-soft);
+}
+html[data-theme=glossa] .graph-stage {
+  border-top: 1px solid var(--ink-soft);
+}
+
+/* ---------- STAMP, ARRANGED-BY, HAND, TOAST ---------- */
+html[data-theme=glossa] .reading-body[data-arranged-by]::before {
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .14em;
+  text-transform: none;
+  border: 0;
+  border-bottom: 1.5px dotted var(--p-her);
+  padding: 2px 0;
+  color: var(--ink-her);
+}
+html[data-theme=glossa] #stamp {
+  background: var(--leaf);
+  color: var(--ink);
+  font-family: var(--f-text);
+  font-size: 13.5px;
+  border: 1.5px dotted var(--p-claude);
+  padding: 7px 12px;
+}
+html[data-theme=glossa] #stamp[data-agent=codex] { border-color: var(--p-codex); }
+html[data-theme=glossa] #stamp[data-agent=antigravity] { border-color: var(--p-antigravity); }
+html[data-theme=glossa] #hand {
+  border-left: 1px solid var(--ink-soft);
+  font-family: var(--f-text);
+}
+html[data-theme=glossa] .hand-head h2 {
+  font-style: italic;
+  font-weight: 300;
+}
+html[data-theme=glossa] .hand-ctl button,
+html[data-theme=glossa] .view {
+  border: 1px solid var(--rule);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .08em;
+}
+html[data-theme=glossa] .hand-ctl button:hover,
+html[data-theme=glossa] .view:hover {
+  border-color: var(--ink);
+}
+html[data-theme=glossa] .he.st-stepped-back,
+html[data-theme=glossa] .he.st-superseded,
+html[data-theme=glossa] .he.st-silent,
+html[data-theme=glossa] .he.st-left {
+  opacity: 1;
+  color: var(--gl-pale);
+}
+html[data-theme=glossa] #toast {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-text);
+  font-variant-caps: all-small-caps;
+  letter-spacing: .1em;
+}
+
+/* ---------- RESPONSIVE REFINEMENTS (1360px & 1024px) ---------- */
+@media (max-width: 1360px) {
+  html[data-theme=glossa] .mem-split { grid-template-columns: 296px 1fr; }
+  html[data-theme=glossa] .page.agents .mem-split { grid-template-columns: 1fr 296px; }
+  html[data-theme=glossa] .page.her .yr,
+  html[data-theme=glossa] .disc-list .dl-h { padding-left: 36px; }
+  html[data-theme=glossa] .page.her .mi { padding-left: 36px; }
+  html[data-theme=glossa] .page.her .mi.on::before { left: 11px; }
+  html[data-theme=glossa] .page.her .mem-pane { padding: 20px 24px 48px; }
+  html[data-theme=glossa] .page.agents .mem-pane { padding: 20px 24px 56px; }
+  html[data-theme=glossa] .page.agents .am-entry { padding: 22px 24px 26px 76px; }
+  html[data-theme=glossa] .gl-am-rail { left: 12px; width: 46px; }
+  html[data-theme=glossa] .gl-am-glyph { font-size: 38px; }
+  html[data-theme=glossa] .disc-pane { padding: 20px 28px 64px; }
+  html[data-theme=glossa] .gl-chronicle { padding: 9px 32px 6px; }
+}
+@media (max-width: 1120px) {
+  html[data-theme=glossa] .mem-split { grid-template-columns: 256px 1fr; }
+  html[data-theme=glossa] .page.agents .mem-split { grid-template-columns: 1fr 256px; }
+  html[data-theme=glossa] .page.her .yr,
+  html[data-theme=glossa] .disc-list .dl-h { padding-left: 32px; }
+  html[data-theme=glossa] .page.her .mi { padding-left: 32px; }
+  html[data-theme=glossa] .page.her .mi.on::before { left: 9px; }
+  html[data-theme=glossa] .page.agents .am-entry { padding: 18px 20px 22px 66px; }
+  html[data-theme=glossa] .gl-am-rail { left: 10px; width: 40px; }
+  html[data-theme=glossa] .gl-am-glyph { font-size: 32px; }
+  html[data-theme=glossa] .disc-pane { padding: 18px 22px 56px; }
+  html[data-theme=glossa] .disc-title { font-size: 34px; }
+  html[data-theme=glossa] .nodes { grid-template-columns: minmax(0, 1fr) 32px minmax(0, 1fr); gap: 0 8px; }
+  html[data-theme=glossa] .gl-syn-eq { font-size: 24px; }
+  html[data-theme=glossa] .gl-chronicle { padding: 9px 24px 6px; }
+  html[data-theme=glossa] .gl-isl-init { font-size: 54px; padding-right: 8px; }
+  html[data-theme=glossa] .gl-isl-ti { font-size: 18px; }
+  html[data-theme=glossa] .gl-isl-quote { font-size: 12.5px; }
+}

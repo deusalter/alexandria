@@ -1,0 +1,529 @@
+#!/usr/bin/env node
+// UI test: Live arrangement through the agents' hand (Part 6) —
+// Reader arrangement + Step back, partial refusal counts, Graph arrangement via graph.direct + Step back,
+// network failure error handling, and literary question routing back to /api/summon.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+
+const runner = createRunner();
+const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-arrange-'));
+const epubPath = path.join(epubDir, 'northern-soundings.epub');
+const epubPath2 = path.join(epubDir, 'salt-marsh-letters.epub');
+fs.writeFileSync(epubPath, createSampleEpub());
+fs.writeFileSync(
+  epubPath2,
+  createSampleEpub({
+    title: 'Letters from the Salt Marsh',
+    author: 'Thomas Aldridge',
+    year: '1908',
+    chapters: [
+      {
+        title: 'Letter I. Winter Tides',
+        body: [
+          'By November the marsh freezes into pale ribs of ice that mirror the winter sky.',
+          'Every lantern along the seawall keeps its own pale ring against the boreal dark.',
+        ],
+      },
+      {
+        title: 'Letter II. Bearings',
+        body: [
+          'The harbour master records each sounding in red ink when fog hides the channel buoys.',
+          'Old charts outlive the sandbanks they describe, yet sailors still fold them beside the compass.',
+        ],
+      },
+    ],
+  })
+);
+
+let srv = null;
+let browser = null;
+const pageErrors = [];
+
+function makeSse(events) {
+  return events
+    .map(({ event, data }) => `event: ${event}\ndata: ${JSON.stringify(data)}\n`)
+    .join('\n') + '\n';
+}
+
+const MOCK_AGENTS = [
+  { id: 'claude', installed: true, version: '1.0.0' },
+  { id: 'codex', installed: true, version: '1.0.0' },
+  { id: 'antigravity', installed: false, version: null },
+];
+
+async function openAskAndSubmit(page, text, agentId = 'claude') {
+  await page.locator('#ask').click();
+  await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
+  await page.waitForSelector(
+    `.summon.composer .ask-agents button[data-agent="${agentId}"]:not([disabled]):not(.is-checking)`,
+    { timeout: 5000 }
+  );
+  const input = page.locator('.summon.composer .ask-input');
+  await input.fill(text);
+  await input.press('Enter');
+}
+
+try {
+  srv = await startRealServer();
+  const importRes = await fetch(`${srv.baseUrl}/api/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
+    body: fs.readFileSync(epubPath),
+  });
+  if (!importRes.ok) throw new Error('Setup import failed: ' + await importRes.text());
+  const imported = await importRes.json();
+  const importRes2 = await fetch(`${srv.baseUrl}/api/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'salt-marsh-letters.epub' },
+    body: fs.readFileSync(epubPath2),
+  });
+  if (!importRes2.ok) throw new Error('Second setup import failed: ' + await importRes2.text());
+  const textId = imported.texts[0];
+  const readerUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#reader/${textId}`;
+  const graphUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#graph`;
+
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await ctx.newPage();
+  page.on('pageerror', e => pageErrors.push(e.message));
+
+  await page.route('**/api/agents', route => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify(MOCK_AGENTS),
+  }));
+
+  // 1. Reader arrangement applied through the hand & Step back restores
+  await runner.check('Reader arrangement applies through the hand and Step back restores', async () => {
+    let arrangeCalls = 0;
+    let summonCalls = 0;
+
+    await page.route('**/api/summon', route => {
+      summonCalls++;
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: makeSse([{ event: 'done', data: { summon: { id: 'unexpected' } } }]),
+      });
+    });
+
+    await page.route('**/api/arrange', route => {
+      arrangeCalls++;
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: makeSse([
+          { event: 'progress', data: { message: 'Reading the page…' } },
+          {
+            event: 'done',
+            data: {
+              id: 'arr-01',
+              agent: 'claude',
+              scope: 'shell',
+              say: 'Warmed the paper and quieted the chrome for late reading.',
+              do: [
+                {
+                  agent: 'claude-code',
+                  verb: 'tokens.tune',
+                  target: { surface: 'reader' },
+                  params: { warmth: 0.55, leading: 1.72 },
+                  reason: 'Warmer ground and easier leading.',
+                },
+                {
+                  agent: 'claude-code',
+                  verb: 'layout.arrange',
+                  target: { region: 'chrome' },
+                  params: { state: 'quiet' },
+                  reason: 'Quiet navigation at night.',
+                },
+              ],
+              refused: [],
+              ms: 120,
+            },
+          },
+        ]),
+      });
+    });
+
+    try {
+      await page.goto(readerUrl, { waitUntil: 'load' });
+      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+
+      const before = await page.evaluate(() => ({
+        theme: document.documentElement.dataset.theme,
+        light: document.documentElement.dataset.light,
+        textSize: document.documentElement.style.getPropertyValue('--text-size'),
+        leading: document.documentElement.style.getPropertyValue('--leading'),
+        stampHidden: document.getElementById('stamp').hidden,
+        chromeQuiet: document.body.classList.contains('chrome-quiet'),
+      }));
+
+      if (!before.stampHidden) throw new Error('Expected #stamp to be hidden before arrangement');
+      if (before.chromeQuiet) throw new Error('Expected body.chrome-quiet to be false before arrangement');
+
+      await openAskAndSubmit(page, '@claude set this page for reading late at night');
+
+      await page.waitForSelector('.live-arrange-card .arr-say', { timeout: 6000 });
+      await page.waitForFunction(() => document.body.classList.contains('chrome-quiet'), undefined, { timeout: 6000 });
+
+      if (arrangeCalls !== 1) throw new Error(`Expected 1 /api/arrange call, got ${arrangeCalls}`);
+      if (summonCalls !== 0) throw new Error(`Expected 0 /api/summon calls, got ${summonCalls}`);
+
+      const after = await page.evaluate(() => ({
+        chromeQuiet: document.body.classList.contains('chrome-quiet'),
+        leading: document.documentElement.style.getPropertyValue('--leading').trim(),
+        stampHidden: document.getElementById('stamp').hidden,
+        stampText: document.getElementById('stamp').innerText,
+        cardText: document.querySelector('.live-arrange-card')?.innerText || '',
+        countsEl: document.querySelector('.live-arrange-counts') !== null,
+      }));
+
+      if (!after.chromeQuiet) throw new Error('Expected body.chrome-quiet to be true after arrangement');
+      if (after.leading !== '1.72') throw new Error(`Expected --leading to be 1.72, got "${after.leading}"`);
+      if (after.stampHidden) throw new Error('Expected #stamp to be visible after arrangement');
+      if (!/Claude Code/i.test(after.stampText)) {
+        throw new Error(`Expected #stamp to mention Claude Code, got "${after.stampText}"`);
+      }
+      if (!after.cardText.includes('Warmed the paper and quieted the chrome for late reading.')) {
+        throw new Error(`Expected agent sentence in .live-arrange-card, got "${after.cardText}"`);
+      }
+      if (after.countsEl) {
+        throw new Error('Expected .live-arrange-counts NOT to be shown when refused is empty');
+      }
+
+      // Click Step back and verify restoration
+      await page.locator('.live-arrange-card .arr-stepback').click();
+      await page.waitForFunction(() => document.getElementById('stamp').hidden === true, undefined, { timeout: 6000 });
+
+      const restored = await page.evaluate(() => ({
+        theme: document.documentElement.dataset.theme,
+        light: document.documentElement.dataset.light,
+        textSize: document.documentElement.style.getPropertyValue('--text-size'),
+        leading: document.documentElement.style.getPropertyValue('--leading'),
+        stampHidden: document.getElementById('stamp').hidden,
+        chromeQuiet: document.body.classList.contains('chrome-quiet'),
+      }));
+
+      if (restored.chromeQuiet) throw new Error('Expected body.chrome-quiet to be false after Step back');
+      if (restored.leading !== before.leading) {
+        throw new Error(`Expected --leading restored to "${before.leading}", got "${restored.leading}"`);
+      }
+      if (restored.textSize !== before.textSize) {
+        throw new Error(`Expected --text-size restored to "${before.textSize}", got "${restored.textSize}"`);
+      }
+      if (restored.theme !== before.theme || restored.light !== before.light) {
+        throw new Error(`Expected theme/light restored to ${before.theme}/${before.light}, got ${restored.theme}/${restored.light}`);
+      }
+      if (!restored.stampHidden) throw new Error('Expected #stamp to be hidden after Step back');
+    } finally {
+      await page.unroute('**/api/arrange');
+      await page.unroute('**/api/summon');
+    }
+  });
+
+  // 2. Partial refusal shows "n applied, m refused" only when refused > 0
+  await runner.check('partial refusal shows "1 applied, 1 refused" and Step back restores --text-size', async () => {
+    await page.route('**/api/arrange', route => {
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: makeSse([
+          { event: 'progress', data: { message: 'Checking contract bounds…' } },
+          {
+            event: 'done',
+            data: {
+              id: 'arr-02',
+              agent: 'claude',
+              scope: 'shell',
+              say: 'Set larger body text, leaving her own words untouched.',
+              do: [
+                {
+                  agent: 'claude-code',
+                  verb: 'tokens.tune',
+                  target: { surface: 'reader' },
+                  params: { size: 21 },
+                  reason: 'Larger reading text.',
+                },
+              ],
+              refused: [
+                { index: 1, verb: 'text.edit', reason: 'Her own words are never changed.' },
+              ],
+              ms: 95,
+            },
+          },
+        ]),
+      });
+    });
+
+    try {
+      await page.goto(readerUrl, { waitUntil: 'load' });
+      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+
+      const beforeTextSize = await page.evaluate(() =>
+        document.documentElement.style.getPropertyValue('--text-size')
+      );
+
+      await openAskAndSubmit(page, '@claude make the text size bigger and edit this paragraph');
+
+      await page.waitForSelector('.live-arrange-card .live-arrange-counts', { timeout: 6000 });
+      const countsLoc = page.locator('.live-arrange-card .live-arrange-counts');
+      if (!(await countsLoc.isVisible())) throw new Error('Expected .live-arrange-counts to be visible');
+      const countsText = (await countsLoc.innerText()).trim();
+      if (!countsText.includes('1 applied, 1 refused')) {
+        throw new Error(`Expected "1 applied, 1 refused" in .live-arrange-counts, got "${countsText}"`);
+      }
+
+      const appliedTextSize = await page.evaluate(() =>
+        document.documentElement.style.getPropertyValue('--text-size').trim()
+      );
+      if (appliedTextSize !== '21px') {
+        throw new Error(`Expected --text-size to be "21px", got "${appliedTextSize}"`);
+      }
+
+      await page.locator('.live-arrange-card .arr-stepback').click();
+      await page.waitForFunction(() => document.getElementById('stamp').hidden === true, undefined, { timeout: 6000 });
+
+      const restoredTextSize = await page.evaluate(() =>
+        document.documentElement.style.getPropertyValue('--text-size')
+      );
+      if (restoredTextSize !== beforeTextSize) {
+        throw new Error(`Expected --text-size restored to "${beforeTextSize}", got "${restoredTextSize}"`);
+      }
+    } finally {
+      await page.unroute('**/api/arrange');
+    }
+  });
+
+  // 3. Graph place arrangement routes to /api/arrange, applies via graph.direct, and Step back restores
+  await runner.check('Graph place arrangement applies via graph.direct and Step back restores', async () => {
+    let capturedBody = null;
+
+    await page.route('**/api/arrange', route => {
+      try {
+        capturedBody = route.request().postDataJSON();
+      } catch {
+        capturedBody = null;
+      }
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: makeSse([
+          { event: 'progress', data: { message: 'Setting the celestial plate…' } },
+          {
+            event: 'done',
+            data: {
+              id: 'arr-03',
+              agent: 'claude',
+              scope: 'graph',
+              graph: 'celestial',
+              say: 'Set a boreal night sky for winter.',
+              do: [
+                {
+                  agent: 'claude',
+                  verb: 'ink',
+                  target: null,
+                  params: { condition: 'night', tint: 'boreal' },
+                  reason: 'Winter night plate.',
+                },
+              ],
+              refused: [],
+              ms: 140,
+            },
+          },
+        ]),
+      });
+    });
+
+    try {
+      await page.evaluate(() => {
+        if (window.AX && AX.store) AX.store.set('graph.mordant', 'celestial');
+      });
+      await page.goto(graphUrl, { waitUntil: 'load' });
+      await page.evaluate(() => {
+        AX.store.set('graph.mordant', 'celestial');
+        AX.render();
+      });
+
+      await page.waitForFunction(
+        () => !!(window.AX && AX.graphHost && AX.graphHost.ready && AX.graphHost.gid === 'celestial'),
+        undefined,
+        { timeout: 15000 }
+      );
+
+      await openAskAndSubmit(page, '@claude make this look like a winter night');
+
+      await page.waitForSelector('.live-arrange-card .arr-say', { timeout: 8000 });
+
+      if (!capturedBody) throw new Error('Expected /api/arrange to receive a JSON body');
+      if (capturedBody.place !== 'graph') {
+        throw new Error(`Expected place "graph" in /api/arrange payload, got "${capturedBody.place}"`);
+      }
+      if (capturedBody.graph !== 'celestial') {
+        throw new Error(`Expected graph "celestial" in /api/arrange payload, got "${capturedBody.graph}"`);
+      }
+
+      // Wait for graph.direct entry to be applied in hand log & window.alexandria.log
+      await page.waitForFunction(() => {
+        const raw = window.AX?.hand?.log || [];
+        const entry = raw.find(e => e.d && e.d.verb === 'graph.direct');
+        if (!entry || entry.status !== 'applied') return false;
+        const pub = (window.alexandria?.log || []).find(e => e.n === entry.n);
+        return Boolean(pub && pub.status === 'applied');
+      }, undefined, { timeout: 6000 });
+
+      const stampInfo = await page.evaluate(() => ({
+        hidden: document.getElementById('stamp').hidden,
+        text: document.getElementById('stamp').innerText,
+      }));
+      if (stampInfo.hidden) throw new Error('Expected #stamp to be visible after graph arrangement');
+      if (!/Claude Code/i.test(stampInfo.text)) {
+        throw new Error(`Expected #stamp to mention Claude Code, got "${stampInfo.text}"`);
+      }
+
+      await page.locator('.live-arrange-card .arr-stepback').click();
+
+      await page.waitForFunction(() => {
+        const raw = window.AX?.hand?.log || [];
+        const entry = raw.find(e => e.d && e.d.verb === 'graph.direct');
+        if (!entry || entry.status !== 'stepped-back') return false;
+        const pub = (window.alexandria?.log || []).find(e => e.n === entry.n);
+        return Boolean(pub && pub.status === 'stepped-back') && document.getElementById('stamp').hidden === true;
+      }, undefined, { timeout: 6000 });
+    } finally {
+      await page.unroute('**/api/arrange');
+    }
+  });
+
+  // 4. Network failure on /api/arrange shows one plain error line and leaves page untouched
+  await runner.check('network failure on /api/arrange shows one plain error line and leaves page untouched', async () => {
+    await page.route('**/api/arrange', route => route.abort('internetdisconnected'));
+
+    try {
+      await page.goto(readerUrl, { waitUntil: 'load' });
+      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+
+      const before = await page.evaluate(() => ({
+        theme: document.documentElement.dataset.theme,
+        light: document.documentElement.dataset.light,
+        leading: document.documentElement.style.getPropertyValue('--leading'),
+        textSize: document.documentElement.style.getPropertyValue('--text-size'),
+        chromeQuiet: document.body.classList.contains('chrome-quiet'),
+        stampHidden: document.getElementById('stamp').hidden,
+        logLen: (window.alexandria?.log || []).length,
+      }));
+
+      await openAskAndSubmit(page, '@claude make this warmer for night');
+
+      await page.waitForSelector('.live-arrange-card .live-summon-err', { timeout: 6000 });
+      const errLoc = page.locator('.live-arrange-card .live-summon-err');
+      if (!(await errLoc.isVisible())) throw new Error('Expected .live-summon-err to be visible');
+      const errText = (await errLoc.innerText()).trim();
+      if (!errText || !/network|unavailable|reach|agent|offline/i.test(errText)) {
+        throw new Error(`Expected plain network error line, got "${errText}"`);
+      }
+
+      const after = await page.evaluate(() => ({
+        theme: document.documentElement.dataset.theme,
+        light: document.documentElement.dataset.light,
+        leading: document.documentElement.style.getPropertyValue('--leading'),
+        textSize: document.documentElement.style.getPropertyValue('--text-size'),
+        chromeQuiet: document.body.classList.contains('chrome-quiet'),
+        stampHidden: document.getElementById('stamp').hidden,
+        logLen: (window.alexandria?.log || []).length,
+      }));
+
+      if (!after.stampHidden) throw new Error('Expected #stamp to stay hidden on network error');
+      if (
+        after.theme !== before.theme ||
+        after.light !== before.light ||
+        after.leading !== before.leading ||
+        after.textSize !== before.textSize ||
+        after.chromeQuiet !== before.chromeQuiet ||
+        after.logLen !== before.logLen
+      ) {
+        throw new Error('Expected page and hand log to remain untouched on /api/arrange network failure');
+      }
+    } finally {
+      await page.unroute('**/api/arrange');
+    }
+  });
+
+  // 5. Ordinary literary question in Reader still goes to /api/summon (not /api/arrange)
+  await runner.check('ordinary literary question in Reader routes to /api/summon and not /api/arrange', async () => {
+    let summonCalls = 0;
+    let arrangeCalls = 0;
+
+    await page.route('**/api/arrange', route => {
+      arrangeCalls++;
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: makeSse([{ event: 'done', data: { id: 'unexpected', do: [], say: 'Unexpected arrange', refused: [] } }]),
+      });
+    });
+
+    await page.route('**/api/summon', route => {
+      summonCalls++;
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: makeSse([
+          { event: 'delta', data: { text: 'A benchmark cut into stone above the highest tide.' } },
+          {
+            event: 'done',
+            data: {
+              summon: {
+                id: 's-101',
+                date: '2026-12-20',
+                surface: 'reader',
+                agent: 'claude',
+                anchor: { ref: `${textId}:1`, quote: 'mark cut into stone' },
+                prompt: 'What is cut into stone here?',
+                response: ['A benchmark cut into stone above the highest tide.'],
+                residue: {
+                  gloss: 'A benchmark cut into stone above the highest tide.',
+                  crossrefs: [],
+                  memory: [],
+                },
+              },
+            },
+          },
+        ]),
+      });
+    });
+
+    try {
+      await page.goto(readerUrl, { waitUntil: 'load' });
+      await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+
+      await openAskAndSubmit(page, '@claude What is cut into stone here?');
+
+      await page.waitForFunction(
+        () => document.querySelector('.margin.left .summon.answer .ans-body')?.innerText.includes('benchmark cut into stone'),
+        undefined,
+        { timeout: 6000 }
+      );
+
+      if (summonCalls !== 1) throw new Error(`Expected 1 /api/summon call, got ${summonCalls}`);
+      if (arrangeCalls !== 0) throw new Error(`Expected 0 /api/arrange calls, got ${arrangeCalls}`);
+    } finally {
+      await page.unroute('**/api/summon');
+      await page.unroute('**/api/arrange');
+    }
+  });
+
+  // 6. Zero uncaught page errors
+  await runner.check('zero uncaught page errors', async () => {
+    if (pageErrors.length) throw new Error(pageErrors.join(' | '));
+  });
+
+  await ctx.close();
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop(true);
+  fs.rmSync(epubDir, { recursive: true, force: true });
+}
+
+process.exit(runner.finish() ? 1 : 0);

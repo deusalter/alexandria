@@ -1,0 +1,305 @@
+/* Live Reader styles: chapter bar, imported EPUB blocks, persistent marks & margin note controls.
+   Uses theme tokens only; square corners; min-height 28px controls; day & night legible. */
+
+/* Imported EPUB heading & blockquote blocks */
+.blk.blk-h {
+  text-indent: 0;
+  font-family: var(--f-display);
+  font-weight: var(--title-weight, 400);
+  font-style: var(--title-style, normal);
+  font-size: calc(var(--text-size, 19px) * 1.28);
+  line-height: 1.2;
+  margin: 1.8em 0 .6em;
+  color: var(--ink);
+}
+.text-head + .blk.blk-h { margin-top: .4em; }
+.blk.blk-h + .blk { text-indent: 0; }
+
+.blk.blk-quote {
+  text-indent: 0;
+  margin: 1em 0 1em 1.4em;
+  padding-left: 14px;
+  border-left: 2px solid var(--rule);
+  color: var(--ink);
+}
+
+/* Chapter navigation bar inside .text-head — quiet text-button manner matching Library sorts, native in all themes day & night */
+.live-chap-nav {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 10px;
+}
+.live-chap-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 0;
+  font-family: var(--f-label);
+  font-size: var(--label-size, 13px);
+  text-transform: var(--label-case, none);
+  letter-spacing: var(--label-track, 0);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  white-space: nowrap;
+}
+.live-chap-btn:hover:not(:disabled) {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.live-chap-btn:disabled {
+  color: var(--ink-soft);
+  border-bottom-color: transparent;
+  opacity: .45;
+  cursor: default;
+}
+
+.live-chap-select-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 120px;
+  max-width: min(360px, 100%);
+}
+.live-chap-select-wrap::after {
+  content: "▾";
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  font-family: var(--f-label);
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+.live-chap-select {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 18px 4px 0;
+  font-family: var(--f-label);
+  font-size: var(--label-size, 13px);
+  text-transform: var(--label-case, none);
+  letter-spacing: var(--label-track, 0);
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  cursor: pointer;
+}
+.live-chap-select:hover,
+.live-chap-select:focus {
+  border-bottom-color: var(--accent);
+}
+.live-chap-select option {
+  background: var(--leaf);
+  color: var(--ink);
+}
+
+.live-chap-lib {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 0;
+  font-family: var(--f-label);
+  font-size: var(--label-size, 13px);
+  text-transform: var(--label-case, none);
+  letter-spacing: var(--label-track, 0);
+  color: var(--ink-soft);
+  text-decoration: none;
+  border-bottom: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  white-space: nowrap;
+}
+.live-chap-lib:hover {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+/* Interactive highlights & bare marks */
+mark.hl[data-a] {
+  cursor: pointer;
+}
+mark.hl.k-mark:hover,
+mark.hl.k-highlight:hover {
+  outline: 1px solid var(--p-her);
+  outline-offset: 1px;
+}
+
+/* Selection toolbar buttons */
+.selbar {
+  border-radius: 0;
+}
+.selbar button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  white-space: nowrap;
+  border-radius: 0;
+}
+
+/* Right-margin note actions (quiet until hover or focus-within) */
+.note .live-note-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+  opacity: 0;
+  transition: opacity var(--dur, 180ms) var(--ease, ease);
+}
+.note:hover .live-note-acts,
+.note:focus-within .live-note-acts,
+.note.editing .live-note-acts {
+  opacity: 1;
+}
+@media (hover: none) {
+  .note .live-note-acts {
+    opacity: 1;
+  }
+}
+
+.live-note-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 3px 8px;
+  font: 12px var(--f-label);
+  color: var(--ink-soft);
+  background: transparent;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  white-space: nowrap;
+}
+.live-note-act:hover:not(:disabled) {
+  color: var(--ink);
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.live-note-act.live-note-del:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.live-note-act:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+/* Note composer & inline editor controls */
+.note-input {
+  display: block;
+  width: 100%;
+  background: var(--leaf);
+  color: var(--ink-her, var(--ink));
+  border: 1px solid var(--p-her);
+  border-radius: 0;
+  resize: vertical;
+}
+.note-input::placeholder {
+  color: var(--ink-soft);
+}
+
+.live-note-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.live-note-save {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  font: 600 12.5px var(--f-label);
+  background: var(--accent);
+  color: var(--leaf);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  white-space: nowrap;
+}
+.live-note-save:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.live-note-save:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.live-note-cancel {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 10px;
+  font: 12.5px var(--f-label);
+  color: var(--ink);
+  background: transparent;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-radius: 0;
+  white-space: nowrap;
+}
+.live-note-cancel:hover:not(:disabled) {
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.live-note-cancel:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.live-note-err {
+  margin-top: 4px;
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.live-note-err[hidden] {
+  display: none;
+}
+
+/* Bare-mark quick editor card in the right margin */
+.live-mark-card {
+  background: var(--leaf);
+  padding: 10px 12px;
+  border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
+  border-left: 2px solid var(--p-her);
+}
+
+/* Her memory -> Her notes in books action buttons & inline editor */
+.hn .live-note-acts {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.hn .live-note-acts[hidden] {
+  display: none;
+}
+.live-hn-edit {
+  margin: 8px 0 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.live-hn-input {
+  min-height: 76px;
+  padding: 8px 10px;
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+/* Empty Reader state */
+.page.reading.live-reader-empty {
+  padding-top: 24px;
+}

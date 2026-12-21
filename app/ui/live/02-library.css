@@ -1,0 +1,268 @@
+/* Alexandria live library & EPUB import styles — theme tokens only, square corners. */
+
+.live-import-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Keep Library toolbar comfortably inside the right padding at 1024px–1280px with Import EPUB added. */
+.page.library .lib-top {
+  gap: 20px;
+}
+.page.library .lib-tools {
+  gap: 18px;
+  min-width: 0;
+  flex-shrink: 1;
+}
+html[data-theme] .page.library .lib-tools .find {
+  width: clamp(140px, 18vw, 230px);
+}
+.page.library.is-empty .lib-tools .find-wrap,
+.page.library.is-empty .lib-tools .sorts,
+.page.library.is-empty .lib-tools .live-import-btn {
+  display: none;
+}
+
+/* Toolbar Import EPUB button — sits on --ground, so use --ground-ink / --ground-soft / --rule / --accent. */
+.page.library .lib-top .live-import-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-height: 28px;
+  padding: 4px 12px;
+  font-family: var(--f-label);
+  font-size: 13px;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: var(--ground-ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  cursor: pointer;
+}
+.page.library .lib-top .live-import-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: color-mix(in srgb, var(--ground-ink) 6%, transparent);
+}
+.page.library .lib-top .live-import-btn:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.page.library .lib-top .live-import-btn:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+/* Detail strip hidden when the archive is completely empty. */
+.page.library .lib-detail[hidden] {
+  display: none;
+}
+
+/* Subtle + New manuscript link inside .lib-detail (sits on --leaf). */
+.page.library .lib-detail .live-ms-new {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  margin-top: 2px;
+  padding: 2px 0;
+  font-family: var(--f-label);
+  font-size: 13px;
+  color: var(--ink-soft);
+  text-decoration: none;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+}
+.page.library .lib-detail .live-ms-new:hover {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+.page.library .lib-detail .live-ms-new:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Empty library state inside .shelf (sits on --ground). */
+.page.library .live-lib-empty {
+  padding: 48px 56px;
+  max-width: 56ch;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 18px;
+}
+.page.library .live-lib-empty-line {
+  margin: 0;
+  font-family: var(--f-text);
+  font-size: 19px;
+  line-height: 1.5;
+  color: var(--ground-ink);
+}
+.page.library .live-empty-actions {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.page.library .live-lib-empty .live-import-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 6px 14px;
+  font-family: var(--f-label);
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--leaf);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 0;
+  cursor: pointer;
+}
+.page.library .live-lib-empty .live-import-btn:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.page.library .live-lib-empty .live-import-btn:focus-visible {
+  outline: 1px solid var(--ground-ink);
+  outline-offset: 2px;
+}
+.page.library .live-lib-empty .live-import-btn:disabled {
+  opacity: .55;
+  cursor: default;
+}
+.page.library .live-empty-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 0;
+  font-family: var(--f-label);
+  font-size: 13.5px;
+  color: var(--ground-soft);
+  text-decoration: none;
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+}
+.page.library .live-empty-link:hover {
+  color: var(--ground-ink);
+  border-bottom-color: var(--accent);
+}
+.page.library .live-empty-link:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Safe manuscripts-only shelf when 0 books and >= 1 manuscripts (sits on --ground). */
+.page.library .live-ms-shelf {
+  height: 100%;
+  overflow-y: auto;
+  padding: 18px 56px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.page.library .live-ms-head {
+  color: var(--ground-soft);
+}
+.page.library .live-ms-list {
+  display: flex;
+  flex-direction: column;
+  max-width: 560px;
+}
+.page.library .live-ms-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  min-height: 32px;
+  padding: 7px 0;
+  text-align: left;
+  font-family: var(--f-text);
+  font-size: 17px;
+  color: var(--ground-ink);
+  border-bottom: 1px solid var(--rule);
+  border-radius: 0;
+}
+.page.library .live-ms-row .label {
+  color: var(--ground-soft);
+  flex: none;
+}
+.page.library .live-ms-row:hover {
+  color: var(--accent);
+}
+.page.library .live-ms-row.on {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.page.library .live-ms-row.dim {
+  opacity: .32;
+}
+.page.library .live-ms-shelf-foot {
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.page.library .live-ms-shelf-foot .label {
+  color: var(--ground-soft);
+}
+.page.library .live-ms-shelf-foot .live-import-quiet {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 4px 12px;
+  font-family: var(--f-label);
+  font-size: 13px;
+  color: var(--ground-ink);
+  background: transparent;
+  border: 1px solid var(--rule);
+  border-radius: 0;
+  cursor: pointer;
+}
+.page.library .live-ms-shelf-foot .live-import-quiet:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.page.library .live-ms-shelf-foot .live-import-quiet:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 2px;
+}
+.page.library .live-ms-shelf-foot .live-import-quiet:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+/* Quiet, square-cornered drag-and-drop overlay across .page.library. */
+.page.library .live-drop-overlay {
+  display: none;
+  position: absolute;
+  inset: 12px 24px 16px;
+  z-index: 25;
+  pointer-events: none;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--ground) 86%, transparent);
+  border: 1px dashed var(--accent);
+  border-radius: 0;
+}
+.page.library.is-drop-target .live-drop-overlay {
+  display: flex;
+}
+.page.library .live-drop-msg {
+  padding: 10px 18px;
+  font-family: var(--f-label);
+  font-size: 14px;
+  color: var(--ground-ink);
+  background: var(--ground);
+  border: 1px solid var(--rule);
+  border-radius: 0;
+}

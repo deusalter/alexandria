@@ -1,0 +1,76 @@
+# Alexandria app: the contract between the server and the interface
+
+The interface in `app/ui/` reads one global, `window.ALEXANDRIA`, whose shape is in `app/docs/CORPUS.md`. The server builds it from an archive kept as plain files on disk. If the server has to differ from what is written here, change this file in the same pull request.
+
+## Run
+
+```
+node app/server/index.mjs [--archive <dir>] [--port 4180]
+```
+
+- Listens on 127.0.0.1 only. Default port 4180. Default archive: `app/dev-archive/` (not committed). A person's real archive would be `%USERPROFILE%/Alexandria`.
+- `GET /` redirects to `/ui/index.html`. `GET /ui/**` serves `app/ui/`. Nothing is served from `design/`.
+
+## The archive on disk
+
+Plain files a person or a coding agent can read without the app. Every write is atomic (write a temp file, then rename).
+
+```
+<archive>/
+  books/<work-id>/source.epub        the file as imported
+  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, note
+  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind: 'p'|'h'|'verse'|'quote', text }], footnotes }
+  notes/<work-id>.jsonl              her marks and notes, one JSON object per line
+  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md
+  memory/her/<yyyy-mm-dd>-<slug>.md  front matter + body
+  memory/agents/<agent>/*.jsonl      what each agent keeps
+  summons/<id>.json                  each time an agent was asked: anchor, her prompt, the reply, the residue
+  state.json                         interface state (theme, last place, reading positions)
+```
+
+Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, her memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
+
+## Endpoints
+
+All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx status.
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
+| `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Never cached. |
+| `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
+| `POST /api/annotations` | `{ textId, block, start, end, quote, kind: 'mark'|'note', note? }` | `{ annotation }` |
+| `PATCH /api/annotations/:id` | `{ note?, kind? }` | `{ annotation }` |
+| `DELETE /api/annotations/:id` | | `{ ok }` |
+| `POST /api/manuscripts` | `{ title, kind: 'novel'|'essay' }` | `{ manuscript }` |
+| `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text }` (Markdown) | `{ chapter, words }` |
+| `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
+| `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
+| `POST /api/summon` | `{ agent, prompt, anchor: { textId, block, quote } | null, place }` | `text/event-stream`: `delta { text }` repeated, then `done { summon }` or `error { message }`. The finished summon is saved under `summons/`. |
+| `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
+
+## Rules both sides keep
+
+- Her words are never changed by the server or by an agent. An agent run by `/api/summon` gets read-only access to the archive folder.
+- Imported book markup is reduced to text blocks; no script or style from an EPUB ever reaches the page.
+- Paths from requests are checked so nothing outside the archive is read or written.
+- Nothing invented is shown as hers: a collection with nothing in it is empty, not filled with sample content.
+
+## Live arrangement (`POST /api/arrange`)
+
+Real agents can arrange the interface and the five standalone WebGL graphs (`celestial`, `cloisonne`, `murmuration`, `pixelfield`, `planet`) within their documented vocabularies (`app/server/vocab/*.json`, checked by `app/server/vocab/validate.mjs`).
+
+- **Archive records:** `<archive>/arrangements/arr-<nn>.json` stores each arrangement request, agent, raw reply, validated directives (`do`), and any refused entries (`refused`).
+- **Endpoint:** `POST /api/arrange`
+  - **Body:** `{ agent: 'claude'|'codex'|'antigravity', request, place, graph?: string|null, state?: object }`
+  - **Answer:** `text/event-stream`: `progress { stage, message }`, then `done { id, say, do, refused, scope, graph, agent, ms }` or `error { message }`.
+  - Runs the chosen CLI read-only with a 120 s limit, parses JSON strictly (never `eval`), validates against the active vocabulary removing out-of-range or unknown items with reasons, and retries once with the error if JSON parsing fails or nothing survives validation.
+  - The interface (`app/ui/live/06-arrange.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` and applies the returned list through `window.alexandria.direct(...)` (as one `graph.direct` directive for a standalone graph), keeping changes signed, logged, one Step back from undone, and comparable with Hold (`U`).
+
+## The real-archive knowledge graph
+
+- `app/server/graph-real.mjs` builds the graph returned by `ALEXANDRIA.makeGraph()` and `ALEXANDRIA.graphToTyped()` in `GET /api/corpus.js`, strictly from real archive items (works, chapters, marked blocks/footnotes, annotations, manuscripts, chapters, characters, human memory, summons, agent memory, discoveries). Zero filler nodes and zero invented dates: works carry their real publication year (or import year when unknown); notes, manuscripts, memories, and summons carry the year they were written.
+- Every node's `id` equals its `ref` and resolves via `ALEXANDRIA.get(id)`. Clusters are real groupings (one per work named with its short title, plus `Her manuscripts` and `Her memory` when present); her notes pull the passages they touch closer together.
+- Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`.
+- The five graph pages in `app/ui/graphs/` load `/api/corpus.js`.
+- In live mode (`app/ui/live/07-graph.js`), the Graph place offers only the real-archive WebGL graphs, pairs each theme with a WebGL default, refreshes cached graph iframes when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Her memory.

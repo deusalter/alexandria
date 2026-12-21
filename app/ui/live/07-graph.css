@@ -1,0 +1,5 @@
+/* Alexandria live graph styles — uses theme tokens only. */
+#graph-menu .graph-opt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

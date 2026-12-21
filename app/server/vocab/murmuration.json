@@ -1,0 +1,1421 @@
+{
+  "id": "murmuration",
+  "name": "Murmuration",
+  "kind": "graph",
+  "agentKey": {
+    "claude": "claude-code",
+    "codex": "codex",
+    "antigravity": "antigravity"
+  },
+  "description": "WebGL2 starling murmuration of the archive over a twilight estuary, where thematic flocks fly by year and agent share, land onto true roosts on inspection, and respond to signed agent choreography.",
+  "limits": [
+    "Arrangement moves only what flies (flight centres, scale, follower mass, dimness, gilding, sky, weather, tempo); landed birds always snap to their true archive roosts and real relations are never hidden or fabricated.",
+    "Every directive requires a recognised agent (claude-code or alias claude, codex, antigravity or alias ag, or owner) and one of the 19 verbs in VERBS; unknown agents or verbs are refused.",
+    "stream only flies along pairs that share real cross-flock relations (at least 4 relations, or one of either flock's top 3 ties) and is refused when two flocks share no relations or too few.",
+    "Flock identifiers resolve by exact cluster name, exact motif id, case-insensitive name prefix, or numeric cluster index (0 to C-1).",
+    "Directives execute sequentially with per-verb default pacing delays (params.over, or params.for on hold) unless params.with is true or instant replay is active.",
+    "Labels must always remain readable and may never be hidden; shell validation also rejects cloud, haze, mist, or aurora values outside 0..1.",
+    "Numeric parameters are clamped by the executor: sun [-11, -0.6], cloud/haze/wind/mist/aurora/amount [0, 1], mass [0.1, 1], promote.scale [1.05, 1.7], part.by [1.05, 2.5], tempo.rate [0.25, 2]."
+  ],
+  "verbs": {
+    "gather": {
+      "description": "Draws two or more flocks into a named figure (one body, rank, arc, or ring) around an anchor flock and parts flocks in the way.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "List of at least two flocks to gather into the figure.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Two or more flock names, motif ids, case-insensitive prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "figure": {
+          "type": "enum",
+          "required": false,
+          "values": [
+            "one body",
+            "rank",
+            "arc",
+            "ring"
+          ],
+          "description": "Geometric figure layout for the gathered flocks (default 'one body'; unknown figures are refused)."
+        },
+        "around": {
+          "type": "string",
+          "required": false,
+          "description": "Anchor flock name, motif id, prefix, or index (defaults to the first resolved target flock)."
+        },
+        "title": {
+          "type": "string",
+          "required": false,
+          "description": "Label drawn on the signed notation track around the figure (defaults to the figure name)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 2.6)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused if fewer than 2 valid flocks resolve or if figure is not one of 'one body', 'rank', 'arc', 'ring'. Single-flock targets ({ flock } or { motif }) are always refused. Non-member flocks in the way (and across rank/arc corridors) are automatically parted."
+    },
+    "part": {
+      "description": "Pushes target flocks radially outward from an anchor flock by a multiplier to open sky around it.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Multiple flocks to part.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "from": {
+          "type": "string",
+          "required": true,
+          "description": "Anchor flock name, motif id, prefix, or index to part target flocks away from (refused if missing or unresolved)."
+        },
+        "by": {
+          "type": "number",
+          "required": false,
+          "min": 1.05,
+          "max": 2.5,
+          "description": "Radial expansion factor away from the anchor flock (default 1.5, clamped to 1.05..2.5)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 2)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused if no target flocks resolve or if params.from does not resolve to a valid flock. Clamps parted flocks inside frameBox."
+    },
+    "order": {
+      "description": "Lays every flock west to east by a chosen archive measure and relabels the shore ruler accordingly.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Optional explicit all-flocks target (target is ignored; order always applies to every flock).",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Explicitly indicate all flocks."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "by": {
+          "type": "enum",
+          "required": false,
+          "values": [
+            "size",
+            "agents",
+            "tightness",
+            "restlessness",
+            "year",
+            "ties"
+          ],
+          "description": "Measure used to sort flocks west to east (default 'size'; unknown measures are refused)."
+        },
+        "of": {
+          "type": "string",
+          "required": false,
+          "description": "Reference flock name, motif id, prefix, or index when by is 'ties' (if omitted, orders by total inter-cluster relations)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 2.6)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Always reorders all flocks regardless of target ('all' is conventional). Setting by to 'year' restores original horizontal positions and clears the custom shore label."
+    },
+    "promote": {
+      "description": "Brings target flocks forward with a larger body, full density, and full brightness as if nearer.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Multiple flocks to promote.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "scale": {
+          "type": "number",
+          "required": false,
+          "min": 1.05,
+          "max": 1.7,
+          "description": "Apparent forward scale factor for the flock body and birds (default 1.35, clamped to 1.05..1.7)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 1.6)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused if no target flock resolves. Also resets target dim and mass to 1 and clamps the enlarged flock inside frameBox."
+    },
+    "fold": {
+      "description": "Folds target flocks back into distant mist—thinned, dimmed, smaller, and ungilded—while keeping their records and names readable.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Multiple flocks to fold away.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 1.4)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused if no target flock resolves. Always applies fixed legibility-floor values (dim 0.42, mass 0.52, scale 0.82, gild 0)."
+    },
+    "land": {
+      "description": "Brings target flocks down to settle on their true archive roost positions and reveals their real relation lines.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Multiple flocks to land.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 2.6)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused if no target flock resolves. Landed birds always go to their true archive coordinates regardless of any prior flight choreography."
+    },
+    "home": {
+      "description": "Returns target flocks (or every flock if target is null) to their untouched axis positions, scale, mass, and clears their figures and notes.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Multiple flocks to return home.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 2)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Null target defaults to 'all', also clearing shore order. Empty object {} resolves zero flocks and is a no-op. Leaves sky, weather, streams, and tempo unchanged."
+    },
+    "light": {
+      "description": "Sets the sun's depth below the distant hills and atmospheric sky mood (dusk, afterglow, frost, squall, night, haar, or aurora).",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "sun": {
+          "type": "number",
+          "required": false,
+          "min": -11,
+          "max": -0.6,
+          "description": "Sun elevation in degrees below the horizon (clamped to -11..-0.6; resting default is -2.2)."
+        },
+        "hour": {
+          "type": "enum",
+          "required": false,
+          "values": [
+            "after sunset",
+            "haar",
+            "frost",
+            "dusk",
+            "afterglow",
+            "late dusk",
+            "squall",
+            "blue hour",
+            "aurora",
+            "night"
+          ],
+          "description": "Named twilight hour preset mapping to a sun depth (-1.4, -1.15, -1.7, -2.2, -3.1, -3.2, -4.4, -4.5, -7.6, -8.5) when sun is omitted."
+        },
+        "mood": {
+          "type": "enum",
+          "required": false,
+          "values": [
+            "dusk",
+            "afterglow",
+            "frost",
+            "squall",
+            "night",
+            "haar",
+            "aurora"
+          ],
+          "description": "Sky and water colour/glint/mist/aurora mood; also supplies sun depth from HOURS[mood] when sun and hour are omitted."
+        },
+        "season": {
+          "type": "enum",
+          "required": false,
+          "values": [
+            "dusk",
+            "afterglow",
+            "frost",
+            "squall",
+            "night",
+            "haar",
+            "aurora"
+          ],
+          "description": "Fallback alias for mood when mood is omitted (requires sun or hour to supply sun depth)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 2.4)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused unless sun (finite number), hour, or mood resolves a sun depth. If mood/season is omitted, mood is inferred from sun (<= -7.0 night, <= -4.1 squall, <= -2.8 afterglow, else dusk)."
+    },
+    "weather": {
+      "description": "Sets cloud deck cover, horizon haze over the far shore, wind ripple on the water, coastal sea-haar mist, aurora intensity, or sky mood.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "cloud": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Stratocumulus and cirrus cover from clear (0) to heavy stratus (1); resting default 0.54."
+        },
+        "haze": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Aerial haze over the far shore from razor-sharp (0) to veiled (1); resting default 0.30."
+        },
+        "wind": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Wind on the water and flock turbulence from glass-still (0) to brisk squall (1); resting default 0.24."
+        },
+        "mist": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Coastal sea-haar mist and depth separation override (0..1; defaults to active mood's mist)."
+        },
+        "aurora": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Northern lights curtain intensity override (0..1; defaults to active mood's aurora)."
+        },
+        "mood": {
+          "type": "enum",
+          "required": false,
+          "values": [
+            "dusk",
+            "afterglow",
+            "frost",
+            "squall",
+            "night",
+            "haar",
+            "aurora"
+          ],
+          "description": "Optional sky mood preset to switch to alongside weather parameters."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 2)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused unless at least one of cloud, haze, wind, mist, aurora, or a valid mood is provided. All numeric weather parameters clamp to 0..1."
+    },
+    "gild": {
+      "description": "Applies a warm sunward catchlight sheen to turning real birds and outer-rim followers in the target flocks.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Multiple flocks to gild.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "amount": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Catchlight intensity on turning wings (default 0.7, clamped to 0..1)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 1.2)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused if no target flock resolves. amount defaults to 0.7 and clamps to 0..1."
+    },
+    "weight": {
+      "description": "Thickens or thins target flocks' decorative follower mass without altering any real archive records.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Multiple flocks to reweight.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "mass": {
+          "type": "number",
+          "required": false,
+          "min": 0.1,
+          "max": 1,
+          "description": "Follower mass ratio from thinned (0.1) to full density (1.0); default 0.5, clamped to 0.1..1."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 1)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused if no target flock resolves. mass defaults to 0.5 and clamps to 0.1..1."
+    },
+    "stream": {
+      "description": "Sends (or stills) a live bird stream along real cross-flock relations between two distinct flocks.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Pair of distinct flocks linked by at least 4 real relations (or a top-3 tie).",
+            "fields": {
+              "from": {
+                "type": "string",
+                "required": true,
+                "description": "First flock name, motif id, prefix, or cluster index."
+              },
+              "to": {
+                "type": "string",
+                "required": true,
+                "description": "Second distinct flock name, motif id, prefix, or cluster index."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "on": {
+          "type": "boolean",
+          "required": false,
+          "description": "Whether the stream flies (default true) or is stilled (false)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 1.2)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused if from or to is missing/unknown/identical, if the two flocks share 0 relations, or if they share fewer than 4 relations (and are not in either flock's top 3 ties). Hovering either endpoint flock displays the signed relation count."
+    },
+    "name": {
+      "description": "Draws a dashed signed notation track around one or more flocks and titles it in the agent's colour without moving them.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Multiple flocks to enclose and title.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to target every flock."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "description": "Title drawn above the notation track (required, non-empty, truncated to 80 characters)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 0.6)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused if no target flocks resolve or if params.title is missing/empty. Replaces any prior figure spanning the exact same flock set."
+    },
+    "note": {
+      "description": "Writes a signed marginal note with a leader line beside a flock (with optional hover-only detail).",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "Array of flocks (note attaches to the first resolved flock).",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices; only the first is annotated."
+              }
+            }
+          },
+          {
+            "description": "All flocks (note attaches to the first flock).",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Resolves all flocks; only the first is annotated."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "description": "Short marginal note text rendered in the sky (required, non-empty, truncated to 140 characters)."
+        },
+        "detail": {
+          "type": "string",
+          "required": false,
+          "description": "Secondary detail line shown only when hovering the flock (truncated to 160 characters)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 0.6)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused if no target flock resolves or if params.text is missing/empty. Attaches to the first resolved flock and replaces any previous note on that flock."
+    },
+    "frame": {
+      "description": "Flies the camera to frame the target flocks or the entire estuary sky.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": false,
+        "allowStrings": [
+          "all"
+        ],
+        "shapes": [
+          {
+            "description": "Single flock by name, motif id, prefix, or index.",
+            "fields": {
+              "flock": {
+                "type": "string",
+                "required": true,
+                "description": "Flock name, motif id, prefix, or cluster index."
+              }
+            }
+          },
+          {
+            "description": "Multiple flocks to fit in view.",
+            "fields": {
+              "flocks": {
+                "type": "array",
+                "required": true,
+                "items": {
+                  "type": "string"
+                },
+                "description": "Flock names, motif ids, prefixes, or cluster indices."
+              }
+            }
+          },
+          {
+            "description": "Single flock addressed by motif id.",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Motif id or flock name."
+              }
+            }
+          },
+          {
+            "description": "All flocks in the sky.",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Must be true to frame the whole sky."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 2.2)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Null target defaults to 'all' (fitZoom). Empty object {} or unrecognized flock names are refused ('nothing to frame'). Subgroup framing caps zoom at 1.7x fitZoom."
+    },
+    "tempo": {
+      "description": "Sets the simulation speed multiplier governing how quickly flocks wheel, turn, and unfold.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "rate": {
+          "type": "number",
+          "required": false,
+          "min": 0.25,
+          "max": 2,
+          "description": "Playback speed multiplier from hushed drift (0.25) to brisk wheeling (2.0); default 1, clamped to 0.25..2."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 0.2)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Target is ignored. rate defaults to 1 and clamps to 0.25..2."
+    },
+    "hold": {
+      "description": "Inserts a timed pause in seconds before executing the next directive in the sequence.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "for": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Rest duration in seconds (default 1; capped at 0.35 under reduced motion and skipped during instant replay)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, skips waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Target is ignored. Makes no visual state change; only delays between sequential directives."
+    },
+    "keep": {
+      "description": "Saves the applied directive sequence so far as a named view in localStorage (murm.views).",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": false,
+          "description": "Display name for the kept view (defaults to 'a view')."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 0)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Target is ignored. Persists up to the 9 most recent kept views in localStorage under key 'murm.views'."
+    },
+    "revert": {
+      "description": "Resets all flocks, sky, weather, streams, figures, notes, shore ordering, tempo, and camera baseline back to untouched dusk.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "description": "Pacing delay in seconds before the next directive (default 1.6)."
+        },
+        "with": {
+          "type": "boolean",
+          "required": false,
+          "description": "If true, advance immediately to the next directive without waiting."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Target is ignored. Restores baseState() and flies camera/selection back to the pre-arrangement baseline."
+    }
+  },
+  "forbidden": [
+    {
+      "verb": "delete",
+      "reason": "Not in Murmuration's 19-verb vocabulary; archive records and flocks can never be deleted or removed."
+    },
+    {
+      "verb": "hideLabels",
+      "reason": "Labels must stay readable; agents may not hide flock names or landed record labels (refused by both vocabulary and shell validator)."
+    },
+    {
+      "verb": "fake",
+      "reason": "Real relationships may never be fabricated; birds in flight never invent links."
+    },
+    {
+      "verb": "hideEdges",
+      "reason": "Real relationships may never be hidden; landed birds always draw their true archive edges."
+    },
+    {
+      "verb": "stream (unlinked or <4 relations)",
+      "reason": "Refused by choreo.js whenever two flocks share 0 real relations or fewer than 4 relations (outside either flock's top 3 ties)."
+    },
+    {
+      "verb": "<unknown verb>",
+      "reason": "Any verb outside the 19 verbs in VERBS is refused with 'no verb \"...\" in this sky's vocabulary'."
+    }
+  ],
+  "examples": [
+    {
+      "name": "Silver sea-haar",
+      "agent": "claude",
+      "request": "Let a pale coastal sea-haar roll quietly across the water.",
+      "say": "I have drawn a pale silver sea-haar across the estuary and hushed the drift while leaving the archive's years untouched.",
+      "do": [
+        {
+          "agent": "claude-code",
+          "verb": "light",
+          "target": null,
+          "params": {
+            "sun": -1.15,
+            "mood": "haar",
+            "with": true
+          },
+          "reason": "Pale silver sea-haar rolling across the water."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "weather",
+          "target": null,
+          "params": {
+            "cloud": 0.22,
+            "haze": 0.92,
+            "wind": 0.06,
+            "mist": 0.9,
+            "with": true
+          },
+          "reason": "Still pewter water and drifting coastal mist."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "tempo",
+          "target": null,
+          "params": {
+            "rate": 0.58,
+            "with": true
+          },
+          "reason": "Hushed, unhurried drift."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "frame",
+          "target": "all",
+          "params": {
+            "over": 1.6
+          },
+          "reason": "The whole estuary in silver mist."
+        }
+      ]
+    },
+    {
+      "name": "Measured rank",
+      "agent": "codex",
+      "request": "Clear the winter air and order every flock west to east by size.",
+      "say": "Cleared the sky to alpine frost over glass-still water and ordered every flock west to east by bird count.",
+      "do": [
+        {
+          "agent": "codex",
+          "verb": "light",
+          "target": null,
+          "params": {
+            "sun": -1.7,
+            "mood": "frost",
+            "with": true
+          },
+          "reason": "Frost-clear light for a clean measure."
+        },
+        {
+          "agent": "codex",
+          "verb": "weather",
+          "target": null,
+          "params": {
+            "cloud": 0.08,
+            "haze": 0.04,
+            "wind": 0.05,
+            "with": true
+          },
+          "reason": "Still water and sharp far shore."
+        },
+        {
+          "agent": "codex",
+          "verb": "order",
+          "target": "all",
+          "params": {
+            "by": "size",
+            "with": true
+          },
+          "reason": "Ordered west to east by number of birds."
+        },
+        {
+          "agent": "codex",
+          "verb": "frame",
+          "target": "all",
+          "params": {
+            "over": 1.6
+          },
+          "reason": "The full ordered sky in one frame."
+        }
+      ]
+    },
+    {
+      "name": "Winter borealis",
+      "agent": "antigravity",
+      "request": "Bring the winter northern lights and fly long-range real ties out of Cluster A.",
+      "say": "Raised the winter aurora over the far shore, quickened the wheeling, and lit long-range real crossings from Cluster A.",
+      "do": [
+        {
+          "agent": "antigravity",
+          "verb": "light",
+          "target": null,
+          "params": {
+            "sun": -7.6,
+            "mood": "aurora",
+            "with": true
+          },
+          "reason": "Winter northern lights over the far shore."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "weather",
+          "target": null,
+          "params": {
+            "cloud": 0.14,
+            "haze": 0.08,
+            "wind": 0.62,
+            "aurora": 1.0,
+            "with": true
+          },
+          "reason": "Clear northern sky and wind-rippled emerald water."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "tempo",
+          "target": null,
+          "params": {
+            "rate": 1.38,
+            "with": true
+          },
+          "reason": "Brisk wheeling under the curtains."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "stream",
+          "target": {
+            "from": "Cluster A",
+            "to": "Cluster B"
+          },
+          "params": {
+            "with": true
+          },
+          "reason": "Long-range real ties luminous against the aurora."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "stream",
+          "target": {
+            "from": "Cluster A",
+            "to": "Cluster C"
+          },
+          "params": {
+            "with": true
+          },
+          "reason": "Distant archival crossings lit against the aurora."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "frame",
+          "target": "all",
+          "params": {
+            "over": 1.6
+          },
+          "reason": "Wide under the northern lights."
+        }
+      ]
+    }
+  ]
+}

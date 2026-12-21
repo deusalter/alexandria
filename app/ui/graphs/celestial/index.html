@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Uranographia — a celestial atlas of one mind</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/ui/fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="night">
+<canvas id="gl"></canvas>
+<canvas id="ink"></canvas>
+<canvas id="dissolve" aria-hidden="true"></canvas>
+
+<!-- minimal title at rest (hidden in embed mode, when zoomed, or when errata is open) -->
+<header id="title" class="chrome">
+  <h1>Uranographia</h1>
+</header>
+
+<!-- one quiet way into the legend & keys (L) -->
+<button id="legend-btn" class="chrome" type="button" title="Explanation of the marks &amp; keys (L)" aria-label="Explanation of the marks and keys"><kbd>L</kbd></button>
+
+<!-- the full explanation of the marks -->
+<section id="legend" class="chrome" hidden>
+  <button type="button" class="lg-close" aria-label="Close legend">Esc</button>
+  <h2>Explanation of the Marks</h2>
+  <p class="honest" id="honesty"></p>
+  <div class="lg-meta">
+    <p class="lg-desc">The archive of Ines Varley, 2011 – 2026, set as the fixed stars of a celestial sphere; projected upon the plane of the pole.</p>
+    <dl class="facts">
+      <div><dt>Stars</dt><dd id="f-stars">—</dd></div>
+      <div><dt>Constellations</dt><dd id="f-cons">—</dd></div>
+      <div><dt>Epoch</dt><dd id="f-epoch">—</dd></div>
+      <div><dt>Instrument</dt><dd id="f-inst">naked eye</dd></div>
+    </dl>
+  </div>
+  <div class="lg-grid">
+    <div class="lg-col">
+      <h3>Stars <span>(each is one thing in the archive)</span></h3>
+      <div class="lg-row"><canvas class="lg-c" data-k="mag"></canvas><span>Magnitude 1–6, by how much of the archive touches it (weight)</span></div>
+      <div class="lg-row"><canvas class="lg-c" data-k="spec"></canvas><span>Spectral class by provenance: A the book's · G hers · K Claude's · B Codex's · M Antigravity's</span></div>
+      <div class="lg-row"><canvas class="lg-c" data-k="types"></canvas><span>Symbol by kind, at the opera glass and the telescope: work ◦ author ◇ passage • note ⊖ memory ⊙ scene ▫ character ▵ motif ◎ hypothesis (dotted ring) discovery (nova)</span></div>
+      <div class="lg-row"><span class="lg-greek">α β γ</span><span>Bayer letters: the brightest stars of each constellation, in order</span></div>
+      <div class="lg-row"><span class="qk-star lg-star"><i class="solid"></i><i class="stip"></i></span><span>Solid, a real record of hers; stippled with a fine lattice, a generated star (filler for the scale tests): Enter on one says so and what it stands for</span></div>
+    </div>
+    <div class="lg-col">
+      <h3>Lines <span>(only ever real edges)</span></h3>
+      <div class="lg-row"><canvas class="lg-c" data-k="con"></canvas><span>Constellation line: the backbone of a constellation, the shortest tree of real relations joining its brightest stars; bright at every power</span></div>
+      <div id="lg-kinds"></div>
+      <div class="lg-row"><canvas class="lg-c" data-k="bundle"></canvas><span>Bundle, at the opera glass: all the real relations between two constellations, as one engraved band; its width is their number</span></div>
+      <p class="lg-note">From the opera glass on, every line is engraved in the hand of its kind. Where an agent asserted it, the line is broken in proportion to its doubt. A single relation is drawn only when both its stars are in view.</p>
+    </div>
+    <div class="lg-col">
+      <h3>The sphere</h3>
+      <p>Whiteness, the largest constellation, is at the pole. The others lie along the ecliptic in the order in which their motif entered her notes; within a constellation, nearness follows relation. The grid is reference, not data.</p>
+      <h3>Agents’ hand <span>(U shows the record)</span></h3>
+      <p>Figures, names and notes added by an agent appear in its ink with its sigil seal and a broken outer burin; the record’s name stays beneath. Refused directives are logged in red in Errata (<kbd>E</kbd>).</p>
+      <h3>Decoration <span>(removed by D)</span></h3>
+      <p>The engraved figures and their nebular washes, grown from each constellation's own skeleton and drawn in another ink; twinkle and diffraction spikes; the nebulous band (the density of the catalogue, mottled); the turning of the sky.</p>
+    </div>
+  </div>
+  <p class="keys"><kbd>drag</kbd> turn &nbsp;<kbd>wheel</kbd> <kbd>+</kbd><kbd>−</kbd> zoom &nbsp;<kbd>click</kbd> open star &nbsp;<kbd>Enter</kbd> open page &nbsp;<kbd>/</kbd> seek &nbsp;<kbd>Esc</kbd> back &nbsp;<kbd>0</kbd> whole plate &nbsp;<kbd>D</kbd> data only &nbsp;<kbd>L</kbd> legend &nbsp;<kbd>T</kbd> night / chart &nbsp;<kbd>V</kbd> dome / chart &nbsp;<kbd>G</kbd> sky / globe &nbsp;<kbd>[ ]</kbd> epoch &nbsp;<kbd>A</kbd> ambient &nbsp;<kbd>U</kbd> record untouched &nbsp;<kbd>E</kbd> errata &nbsp;<kbd>B</kbd> agent brief &nbsp;<kbd>K</kbd>/<kbd>X</kbd> keep or dismiss proposal &nbsp;<kbd>P</kbd> timings</p>
+</section>
+
+<!-- the catalogue entry of an opened star -->
+<article id="entry" class="chrome" hidden></article>
+
+<!-- seek -->
+<div id="seek" class="chrome" hidden>
+  <label for="seek-in">Seek</label>
+  <input id="seek-in" autocomplete="off" spellcheck="false" placeholder="a star, a work, a constellation…">
+  <ol id="seek-out"></ol>
+</div>
+
+<!-- the imprint line: commission an agent to work on the plate (quiet chip at rest, opens on hover/focus) -->
+<nav id="commission" class="chrome" aria-label="Commission an agent">
+  <button type="button" class="cm-trigger" id="cm-trigger" aria-expanded="false">Commission</button>
+  <div class="cm-drawer">
+    <div class="cm-top">
+      <span class="cm-h">Commission</span>
+      <span class="cm-agents"><button type="button" data-agent="claude">Claude Code</button><button type="button" data-agent="codex">Codex</button><button type="button" data-agent="antigravity">Antigravity</button></span>
+    </div>
+    <div class="cm-row">
+      <span class="cm-req"><button type="button" data-req="redraw">Redraw</button><button type="button" data-req="light">Focus</button><button type="button" data-req="name">Asterisms</button><button type="button" data-req="years">Years</button><button type="button" data-req="recompose">Recompose</button></span>
+      <span class="cm-on">· <b id="cm-target">Whiteness</b></span>
+    </div>
+  </div>
+</nav>
+
+<!-- errata: what the agents did to the plate, in plain words; collapses to a one-line stamp when idle -->
+<aside id="errata" class="chrome" hidden>
+  <div class="er-h"><span id="er-title">Errata</span><button type="button" id="er-fold" class="er-fold" title="Fold or unfold errata (E)">E</button></div>
+  <ol></ol>
+  <div class="er-ctl">
+    <button type="button" id="step-btn" title="Step back one">step back</button>
+    <button type="button" id="pristine-btn" title="U">record (U)</button>
+    <button type="button" id="revert-btn">revert</button>
+    <button type="button" id="json-btn">JSON</button>
+    <button type="button" id="brief-btn" title="B">brief (B)</button>
+  </div>
+  <div class="er-keep"><input id="keep-name" placeholder="name this view…" spellcheck="false"><button type="button" id="keep-btn">keep</button></div>
+  <div class="views"></div>
+  <pre class="json"></pre>
+</aside>
+<button type="button" id="errata-stamp" class="chrome" hidden></button>
+<aside id="brief" class="chrome" hidden><div class="br-h">Agent brief <span>(live · B closes)</span></div><pre></pre></aside>
+<div id="proposal" hidden><div class="pa"></div><div class="pb"></div><div class="pc"><button type="button" data-p="keep">keep <kbd>K</kbd></button><button type="button" data-p="dismiss">dismiss <kbd>X</kbd></button></div></div>
+<div id="toast" class="chrome" hidden role="status" aria-live="polite"></div>
+
+<article id="leaf" hidden></article>
+<div id="caption"><div class="cap-a"></div><div class="cap-b"></div></div>
+<div id="hud" hidden></div>
+<div id="loading"><div class="ld-a">Uranographia</div><div class="ld-b">the plate is being engraved</div></div>
+<div id="fail" hidden></div>
+
+<script src="/api/corpus.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

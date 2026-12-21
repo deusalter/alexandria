@@ -1,0 +1,1241 @@
+{
+  "id": "cloisonne",
+  "name": "Cloisonné",
+  "kind": "graph",
+  "agentKey": {
+    "claude": "claude-code",
+    "codex": "codex",
+    "antigravity": "antigravity"
+  },
+  "description": "An exact power-diagram leaded stained-glass window of the archive where pane area encodes relation count, colour family encodes motif blooms, gold seams along the lead carry real relations, and agents restore glass marked in their own metal foil.",
+  "limits": [
+    "Pane area encodes relation count (relations^0.86); promote, enlarge, and resize are refused.",
+    "Gold seams along the lead are reserved for real archive relations; relate and link are refused (use inlay for agent figures).",
+    "Records are never removed; delete and remove are refused (use fold to plate panes over).",
+    "Re-leading (gather, order) moves whole motif blooms only, never single panes (move is refused), and runs asynchronously in a worker (~1.2 s at 5k, ~6 s at 20k).",
+    "Every restoration is marked in that agent's metal foil (Claude copper, Codex tin, Antigravity verdigris), pane lozenges, the single-line plaque, and legend encoding notes; foil survives D (decoration off).",
+    "Light, hour, weather, craft mediums (kiln, clerestory), room lamp, and backlit lantern are pure decoration and turn off under D; the central bloom remains luminous pearl-white under every light unless explicitly refired.",
+    "Agent keys must start with claude (canonical claude-code), codex, or anti (antigravity); unknown agents are refused.",
+    "Every direct(list) call is grouped as a single undoable batch on the conservation stack; empty object targets ({}) are always refused, even on no-target verbs (use null instead).",
+    "Window scale is capped at 500–20,000 records."
+  ],
+  "verbs": {
+    "gather": {
+      "description": "Re-lead the window in the worker so blooms most related to the target (or explicitly listed in with) are drawn toward the target's bloom(s); pane areas never change.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Single motif / bloom by name, motif id, or index",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or cluster id from the live graph state (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Multiple motifs / blooms",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "List of bloom names, motif ids, or indices (alias: blooms)."
+              }
+            }
+          },
+          {
+            "description": "Single or multiple records",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, exact case-insensitive label, or numeric index (aliases: records, ref)."
+              }
+            }
+          },
+          {
+            "description": "A record and all records directly related to it",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or exact case-insensitive label."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom in view",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the held record or nearest bloom (alias: here)."
+              }
+            }
+          },
+          {
+            "description": "All records by a given maker / provenance",
+            "fields": {
+              "provenance": {
+                "type": "enum",
+                "required": true,
+                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "description": "Maker provenance alias (case-insensitive)."
+              }
+            }
+          },
+          {
+            "description": "All records from a year or inclusive [from, to] year range",
+            "fields": {
+              "year": {
+                "type": "number",
+                "required": true,
+                "description": "Archive year (2011–2026) or 2-element [fromYear, toYear] array."
+              }
+            }
+          },
+          {
+            "description": "All records of a given corpus type",
+            "fields": {
+              "type": {
+                "type": "enum",
+                "required": true,
+                "values": ["work", "author", "passage", "note", "memory", "scene", "character", "motif", "hypothesis", "discovery"],
+                "description": "Record type name (case-insensitive, trailing 's' stripped)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "count": {
+          "type": "number",
+          "required": false,
+          "min": 1,
+          "max": 12,
+          "description": "Integer number of top related partner blooms to pull toward the target (default 4; ignored if with is provided)."
+        },
+        "strength": {
+          "type": "number",
+          "required": false,
+          "min": 0.05,
+          "max": 0.8,
+          "description": "Pull and goal weight drawing partner blooms toward the core bloom (default 0.3)."
+        },
+        "with": {
+          "type": "array",
+          "required": false,
+          "items": { "type": "string" },
+          "description": "Explicit partner bloom names, motif ids, or indices to gather instead of top related blooms (also accepts a single value)."
+        },
+        "only": {
+          "type": "boolean",
+          "required": false,
+          "description": "When true, drops background bloom-to-bloom relation springs during re-leading (default false)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Defaults: count=4, strength=0.3, only=false. Whole blooms move; areas never change. Refused if the target has no cross-bloom relations outside its home blooms (so { all: true } is always refused)."
+    },
+    "order": {
+      "description": "Re-lead all 25 blooms into left-to-right, top-to-bottom reading order by relations to target, year since entering notes, bloom size, or name.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Whole window (valid for since, size, or name ordering)",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the whole window."
+              }
+            }
+          },
+          {
+            "description": "Single motif / bloom (used as relation reference when by='relations')",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or index (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Multiple motifs / blooms",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "List of bloom names, motif ids, or indices (alias: blooms)."
+              }
+            }
+          },
+          {
+            "description": "Single or multiple records",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, label, or index (aliases: records, ref)."
+              }
+            }
+          },
+          {
+            "description": "A record and its directly related neighbours",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or label."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom in view",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the selection or nearest bloom (alias: here)."
+              }
+            }
+          },
+          {
+            "description": "Records by provenance",
+            "fields": {
+              "provenance": {
+                "type": "enum",
+                "required": true,
+                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "description": "Maker provenance alias."
+              }
+            }
+          },
+          {
+            "description": "Records by year or [from, to] range",
+            "fields": {
+              "year": {
+                "type": "number",
+                "required": true,
+                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+              }
+            }
+          },
+          {
+            "description": "Records by corpus type",
+            "fields": {
+              "type": {
+                "type": "enum",
+                "required": true,
+                "values": ["work", "author", "passage", "note", "memory", "scene", "character", "motif", "hypothesis", "discovery"],
+                "description": "Record type name."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "by": {
+          "type": "enum",
+          "required": false,
+          "values": ["relations", "since", "size", "name"],
+          "description": "Sort criterion for blooms (default 'relations'). Unknown values are refused."
+        },
+        "strength": {
+          "type": "number",
+          "required": false,
+          "min": 0.01,
+          "max": 0.3,
+          "description": "Goal-spring weight pulling blooms onto the ordered grid (default 0.06)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Defaults: by='relations', strength=0.06. Not in NO_TARGET: a valid target (e.g. { all: true } or { motif: 'Cluster A' }) is always required; null or {} is refused. Marks whole window as reordered with lighter foil."
+    },
+    "fold": {
+      "description": "Veil glass panes behind dark twilight-slate plating without removing any record, area, or relation.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Whole window",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target every pane."
+              }
+            }
+          },
+          {
+            "description": "Single motif / bloom",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or index (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Multiple motifs / blooms",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "List of bloom names, motif ids, or indices (alias: blooms)."
+              }
+            }
+          },
+          {
+            "description": "Single or multiple records",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, label, or index (aliases: records, ref)."
+              }
+            }
+          },
+          {
+            "description": "A record and its directly related neighbours",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or label."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the selection or nearest bloom (alias: here)."
+              }
+            }
+          },
+          {
+            "description": "Records by provenance",
+            "fields": {
+              "provenance": {
+                "type": "enum",
+                "required": true,
+                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "description": "Maker provenance alias."
+              }
+            }
+          },
+          {
+            "description": "Records by year or [from, to] range",
+            "fields": {
+              "year": {
+                "type": "number",
+                "required": true,
+                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+              }
+            }
+          },
+          {
+            "description": "Records by corpus type",
+            "fields": {
+              "type": {
+                "type": "enum",
+                "required": true,
+                "values": ["work", "author", "passage", "note", "memory", "scene", "character", "motif", "hypothesis", "discovery"],
+                "description": "Record type name."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "rest": {
+          "type": "boolean",
+          "required": false,
+          "description": "When false (default), plates the target panes; when true, plates everything except the target and clears prior plating by this agent on the target."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Default: rest=false. Plated panes mute their foil weight so folded regions recede cleanly; O shows them untouched."
+    },
+    "refire": {
+      "description": "Refire the enamel colours of targeted panes into another palette (quiet, grisaille, year, or provenance), optionally preserving an excluded target in original glass.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Whole window (typical with palette or except)",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to refire every pane."
+              }
+            }
+          },
+          {
+            "description": "Single motif / bloom",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or index (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Multiple motifs / blooms",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "List of bloom names, motif ids, or indices (alias: blooms)."
+              }
+            }
+          },
+          {
+            "description": "Single or multiple records",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, label, or index (aliases: records, ref)."
+              }
+            }
+          },
+          {
+            "description": "A record and its directly related neighbours",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or label."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the selection or nearest bloom (alias: here)."
+              }
+            }
+          },
+          {
+            "description": "Records by provenance",
+            "fields": {
+              "provenance": {
+                "type": "enum",
+                "required": true,
+                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "description": "Maker provenance alias."
+              }
+            }
+          },
+          {
+            "description": "Records by year or [from, to] range",
+            "fields": {
+              "year": {
+                "type": "number",
+                "required": true,
+                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+              }
+            }
+          },
+          {
+            "description": "Records by corpus type",
+            "fields": {
+              "type": {
+                "type": "enum",
+                "required": true,
+                "values": ["work", "author", "passage", "note", "memory", "scene", "character", "motif", "hypothesis", "discovery"],
+                "description": "Record type name."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "palette": {
+          "type": "enum",
+          "required": false,
+          "values": ["quiet", "grisaille", "year", "provenance"],
+          "description": "Refire palette (default 'quiet'): quiet (~1/3 saturation, motif families kept), grisaille (silver-slate wash with subtle hue memory), year (2011 cobalt to 2026 ruby), or provenance (by maker)."
+        },
+        "except": {
+          "type": "object",
+          "required": false,
+          "description": "Optional target object (same shapes as directive target) whose panes keep their original base enamel colours."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Default: palette='quiet'. Refused on unknown palette or invalid except target. Refiring >= 60% of panes applies lighter whole-window foil and declares 'whole window refired' on the plaque."
+    },
+    "light": {
+      "description": "Set the hour of daylight, weather or physical glass craft medium behind the window (clear, shafts, rain, overcast, mist, nightlamp, kiln, clerestory), interior room-lamp sheen, and an optional backlit lantern behind a non-whole target.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Whole window (sets atmosphere/hour without a spotlight lantern)",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true for whole-window lighting (requires hour or weather; lantern:false clears an existing lantern)."
+              }
+            }
+          },
+          {
+            "description": "Single motif / bloom (also sets a backlit lantern unless lantern:false)",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or index (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Multiple motifs / blooms (also sets a backlit lantern unless lantern:false)",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "List of bloom names, motif ids, or indices (alias: blooms)."
+              }
+            }
+          },
+          {
+            "description": "Single or multiple records",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, label, or index (aliases: records, ref)."
+              }
+            }
+          },
+          {
+            "description": "A record and its directly related neighbours",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or label."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the selection or nearest bloom (alias: here)."
+              }
+            }
+          },
+          {
+            "description": "Records by provenance",
+            "fields": {
+              "provenance": {
+                "type": "enum",
+                "required": true,
+                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "description": "Maker provenance alias."
+              }
+            }
+          },
+          {
+            "description": "Records by year or [from, to] range",
+            "fields": {
+              "year": {
+                "type": "number",
+                "required": true,
+                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+              }
+            }
+          },
+          {
+            "description": "Records by corpus type",
+            "fields": {
+              "type": {
+                "type": "enum",
+                "required": true,
+                "values": ["work", "author", "passage", "note", "memory", "scene", "character", "motif", "hypothesis", "discovery"],
+                "description": "Record type name."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "hour": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 24,
+          "description": "Hour of day (wrapped mod 24) controlling sun position and sky/night backlight (dawn ~6.5, noon ~12.5, evening ~18.5, night 21.5–5)."
+        },
+        "weather": {
+          "type": "enum",
+          "required": false,
+          "values": ["clear", "shafts", "rain", "overcast", "mist", "nightlamp", "kiln", "clerestory"],
+          "description": "Behind-the-glass atmosphere or physical craft medium (kiln = annealing hearth & molten crazed glaze; clerestory = sunlit frosted crown-glass quarries & silhouetted lead)."
+        },
+        "lamp": {
+          "type": "number",
+          "required": false,
+          "min": 0,
+          "max": 1,
+          "description": "Interior room-lamp specular reflection intensity off bevels and lead (overrides weather preset default)."
+        },
+        "lantern": {
+          "type": "boolean",
+          "required": false,
+          "description": "Set false to suppress the backlit lantern on a subset target, or with { all: true } to clear an active lantern (defaults to enabled on non-whole targets)."
+        },
+        "dim": {
+          "type": "number",
+          "required": false,
+          "min": 0.15,
+          "max": 1,
+          "description": "Dimming strength applied outside the backlit lantern target (defaults: 0.35 for kiln, 0.32 for clerestory, 0.72 otherwise)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Refused on unknown weather, or when no hour, weather, or non-whole lantern target is provided (e.g. { all: true } with empty params or only lamp is refused). All lighting is decoration and turns off under D."
+    },
+    "inlay": {
+      "description": "Draw an inlaid double-rule figure in the agent's foil hugging the exact boundary of targeted panes, with a labelled cartouche (never gold, never on the lead).",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Whole window",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target all panes."
+              }
+            }
+          },
+          {
+            "description": "Single motif / bloom",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or index (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Multiple motifs / blooms",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "List of bloom names, motif ids, or indices (alias: blooms)."
+              }
+            }
+          },
+          {
+            "description": "Single or multiple records",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, label, or index (aliases: records, ref)."
+              }
+            }
+          },
+          {
+            "description": "A record and its directly related neighbours",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or label."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the selection or nearest bloom (alias: here)."
+              }
+            }
+          },
+          {
+            "description": "Records by provenance",
+            "fields": {
+              "provenance": {
+                "type": "enum",
+                "required": true,
+                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "description": "Maker provenance alias."
+              }
+            }
+          },
+          {
+            "description": "Records by year or [from, to] range",
+            "fields": {
+              "year": {
+                "type": "number",
+                "required": true,
+                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+              }
+            }
+          },
+          {
+            "description": "Records by corpus type",
+            "fields": {
+              "type": {
+                "type": "enum",
+                "required": true,
+                "values": ["work", "author", "passage", "note", "memory", "scene", "character", "motif", "hypothesis", "discovery"],
+                "description": "Record type name."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": false,
+          "description": "Cartouche label naming the inlaid figure (defaults to the resolved target name)."
+        },
+        "note": {
+          "type": "string",
+          "required": false,
+          "description": "Optional supplementary note stored with the figure."
+        },
+        "shape": {
+          "type": "enum",
+          "required": false,
+          "values": ["round", "rect", "hull"],
+          "description": "Outline treatment: round (smoothed curves, Claude default), rect (crisp polygon with lozenges, Codex default), or hull (bolder 1.18x polygon with lozenges, Antigravity default)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Defaults: name=target name, shape=agent default ('round' Claude, 'rect' Codex, 'hull' Antigravity). Cartouches automatically avoid open panels, bloom names, and inscriptions."
+    },
+    "annotate": {
+      "description": "Set a small foil-accented note cartouche tethered beside one record (or a bloom's motif hub).",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Single record to anchor the note beside",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, exact label, or index (alias: ref)."
+              }
+            }
+          },
+          {
+            "description": "Record via its neighbourhood (anchors to the centre record)",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or exact label."
+              }
+            }
+          },
+          {
+            "description": "Single motif / bloom (anchors to its motif hub pane)",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or index (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the selection or nearest bloom (alias: here)."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "description": "Short text displayed in the tethered cartouche beside the record."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Refused if text is missing or empty ('annotate needs one record and a text.'). Anchors to T.cell when a single record or relatedTo is targeted, otherwise to the motif hub cell of the first targeted pane."
+    },
+    "frame": {
+      "description": "Fly the camera (or cut under reduced motion) to fit the targeted panes inside the window viewport.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Whole window",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to frame the whole window."
+              }
+            }
+          },
+          {
+            "description": "Single motif / bloom",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or index (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Multiple motifs / blooms",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "List of bloom names, motif ids, or indices (alias: blooms)."
+              }
+            }
+          },
+          {
+            "description": "Single or multiple records",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, label, or index (aliases: records, ref)."
+              }
+            }
+          },
+          {
+            "description": "A record and its directly related neighbours",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or label."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the selection or nearest bloom (alias: here)."
+              }
+            }
+          },
+          {
+            "description": "Records by provenance",
+            "fields": {
+              "provenance": {
+                "type": "enum",
+                "required": true,
+                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "description": "Maker provenance alias."
+              }
+            }
+          },
+          {
+            "description": "Records by year or [from, to] range",
+            "fields": {
+              "year": {
+                "type": "number",
+                "required": true,
+                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+              }
+            }
+          },
+          {
+            "description": "Records by corpus type",
+            "fields": {
+              "type": {
+                "type": "enum",
+                "required": true,
+                "values": ["work", "author", "passage", "note", "memory", "scene", "character", "motif", "hypothesis", "discovery"],
+                "description": "Record type name."
+              }
+            }
+          }
+        ]
+      },
+      "params": {},
+      "requiresAnyParam": false,
+      "notes": "Takes no parameters. Participates in the undo stack so stepBack restores the pre-batch camera."
+    },
+    "tour": {
+      "description": "Fly chronologically through real quoted records in the target, holding each with a dated caption while the year scale follows.",
+      "targets": {
+        "required": true,
+        "allowNull": false,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": [
+          {
+            "description": "Whole window",
+            "fields": {
+              "all": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to tour records across the whole window."
+              }
+            }
+          },
+          {
+            "description": "Single motif / bloom",
+            "fields": {
+              "motif": {
+                "type": "string",
+                "required": true,
+                "description": "Bloom name, motif id, or index (alias: bloom)."
+              }
+            }
+          },
+          {
+            "description": "Multiple motifs / blooms",
+            "fields": {
+              "motifs": {
+                "type": "array",
+                "required": true,
+                "items": { "type": "string" },
+                "description": "List of bloom names, motif ids, or indices (alias: blooms)."
+              }
+            }
+          },
+          {
+            "description": "Single or multiple records",
+            "fields": {
+              "record": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, label, or index (aliases: records, ref)."
+              }
+            }
+          },
+          {
+            "description": "A record and its directly related neighbours",
+            "fields": {
+              "relatedTo": {
+                "type": "string",
+                "required": true,
+                "description": "Record node id, corpus ref, or label."
+              }
+            }
+          },
+          {
+            "description": "Currently selected record or nearest bloom",
+            "fields": {
+              "selection": {
+                "type": "boolean",
+                "required": true,
+                "description": "Set true to target the selection or nearest bloom (alias: here)."
+              }
+            }
+          },
+          {
+            "description": "Records by provenance",
+            "fields": {
+              "provenance": {
+                "type": "enum",
+                "required": true,
+                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "description": "Maker provenance alias."
+              }
+            }
+          },
+          {
+            "description": "Records by year or [from, to] range",
+            "fields": {
+              "year": {
+                "type": "number",
+                "required": true,
+                "description": "Archive year (2011–2026) or [fromYear, toYear] array."
+              }
+            }
+          },
+          {
+            "description": "Records by corpus type",
+            "fields": {
+              "type": {
+                "type": "enum",
+                "required": true,
+                "values": ["work", "author", "passage", "note", "memory", "scene", "character", "motif", "hypothesis", "discovery"],
+                "description": "Record type name."
+              }
+            }
+          }
+        ]
+      },
+      "params": {
+        "count": {
+          "type": "number",
+          "required": false,
+          "min": 1,
+          "max": 8,
+          "description": "Integer number of records to visit in year order (default 4)."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 1.5,
+          "max": 20,
+          "description": "Hold duration in seconds at each stop after flying to it (default 4.5)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Defaults: count=4, over=4.5. Non-blocking and cancelled immediately on user input, stepBack, or revert. Restores full year scale when finished."
+    },
+    "time": {
+      "description": "Pin the glazing year scale to a single archive year or sweep it smoothly across a year range so future panes appear as frosted unglazed glass.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "year": {
+          "type": "number",
+          "required": false,
+          "min": 2011,
+          "max": 2026,
+          "description": "Archive year to pin the glazing year scale to (clamped internally at 2026.999)."
+        },
+        "sweep": {
+          "type": "array",
+          "required": false,
+          "items": { "type": "number" },
+          "description": "Two-element [fromYear, toYear] array (within 2011–2026) to animate the year scale across; takes precedence over year."
+        },
+        "over": {
+          "type": "number",
+          "required": false,
+          "min": 1,
+          "max": 60,
+          "description": "Sweep duration in seconds when sweep is supplied (default 8)."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Pass target: null (do NOT pass {}, which triggers target validation and refuses). Refused if neither year nor sweep is provided ('time needs a year or a sweep.')."
+    },
+    "keep": {
+      "description": "Save the current arrangement's live directive sequence, camera, and hour as a named view in browser localStorage.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": false,
+          "description": "Optional view name (auto-generated from active agent hands and timestamp if omitted; up to 24 views retained)."
+        }
+      },
+      "requiresAnyParam": false,
+      "notes": "Pass target: null (never {}). Non-stack action; does not push an undo step."
+    },
+    "restore": {
+      "description": "Revert to base and replay a previously kept named view's directives and camera from browser localStorage.",
+      "targets": {
+        "required": false,
+        "allowNull": true,
+        "allowEmptyObject": false,
+        "allowStrings": [],
+        "shapes": []
+      },
+      "params": {
+        "name": {
+          "type": "string",
+          "required": true,
+          "description": "Exact name of a previously kept view to restore."
+        }
+      },
+      "requiresAnyParam": true,
+      "notes": "Pass target: null (never {}). Non-stack action; refused if no kept view matches the exact name."
+    }
+  },
+  "forbidden": [
+    {
+      "verb": "promote",
+      "reason": "Area encodes relation count and cannot be changed."
+    },
+    {
+      "verb": "enlarge",
+      "reason": "Area encodes relation count and cannot be changed."
+    },
+    {
+      "verb": "resize",
+      "reason": "Area encodes relation count and cannot be changed."
+    },
+    {
+      "verb": "relate",
+      "reason": "Gold seams are reserved for real relations; use inlay instead."
+    },
+    {
+      "verb": "link",
+      "reason": "Gold seams are reserved for real relations; use inlay instead."
+    },
+    {
+      "verb": "delete",
+      "reason": "Records cannot be removed; use fold instead."
+    },
+    {
+      "verb": "remove",
+      "reason": "Records cannot be removed; use fold instead."
+    },
+    {
+      "verb": "move",
+      "reason": "Agents re-lead whole blooms, not single panes."
+    }
+  ],
+  "examples": [
+    {
+      "name": "Cathedral afternoon focus",
+      "agent": "claude",
+      "request": "Quiet the rest of the window and bring late-afternoon cathedral sunlight onto Cluster A.",
+      "say": "I have softened the surrounding glass and drawn late-afternoon cathedral sun-shafts across Cluster A.",
+      "do": [
+        {
+          "agent": "claude-code",
+          "verb": "refire",
+          "target": { "all": true },
+          "params": { "palette": "quiet", "except": { "motif": "Cluster A" } },
+          "reason": "Mutes surrounding blooms to a third of their saturation while keeping Cluster A in full colour."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "light",
+          "target": { "motif": "Cluster A" },
+          "params": { "hour": 17.4, "weather": "shafts", "dim": 0.52 },
+          "reason": "Diagonal cathedral afternoon sun-shafts and a gentle lantern behind Cluster A."
+        },
+        {
+          "agent": "claude-code",
+          "verb": "inlay",
+          "target": { "motif": "Cluster A" },
+          "params": { "name": "Cluster A in afternoon light", "shape": "round" },
+          "reason": "Soft copper double-rule outline framing Cluster A."
+        }
+      ]
+    },
+    {
+      "name": "Sunlit clerestory & grisaille survey",
+      "agent": "codex",
+      "request": "Give me a crisp noon clerestory view that isolates Cluster A, Cluster B, and Cluster C in architectural grisaille.",
+      "say": "Set the window in sunlit clerestory crown glass and silvered the remaining blooms into architectural grisaille so those three clusters read cleanly.",
+      "do": [
+        {
+          "agent": "codex",
+          "verb": "refire",
+          "target": { "all": true },
+          "params": { "palette": "grisaille", "except": { "motifs": ["Cluster A", "Cluster B", "Cluster C"] } },
+          "reason": "Silvers unrelated blooms into architectural grisaille while keeping Cluster A, Cluster B, and Cluster C in full glass."
+        },
+        {
+          "agent": "codex",
+          "verb": "light",
+          "target": { "all": true },
+          "params": { "hour": 12.2, "weather": "clerestory" },
+          "reason": "Sunlit clerestory daylight with frosted spun crown-glass quarries, silhouetted wrought-lead armature, and prismatic bevel caustics."
+        }
+      ]
+    },
+    {
+      "name": "Annealing kiln hearth & twilight fold",
+      "agent": "antigravity",
+      "request": "Fire the window in the annealing kiln and fold away everything outside the core clusters.",
+      "say": "Drawn from the annealing kiln: distant blooms are folded behind twilight plating while the core clusters burn over the basalt hearth.",
+      "do": [
+        {
+          "agent": "antigravity",
+          "verb": "fold",
+          "target": { "motifs": ["Cluster A", "Cluster B", "Cluster C", "Cluster D", "Cluster E"] },
+          "params": { "rest": true },
+          "reason": "Plates distant blooms into twilight hush without removing a single pane."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "light",
+          "target": { "motif": "Cluster A" },
+          "params": { "hour": 21.4, "weather": "kiln", "dim": 0.36 },
+          "reason": "Annealing kiln hearth beneath molten pooled glaze, thermal crazing, and forged glowing cloisons centred on Cluster A."
+        },
+        {
+          "agent": "antigravity",
+          "verb": "inlay",
+          "target": { "motifs": ["Cluster A", "Cluster B", "Cluster C", "Cluster D", "Cluster E"] },
+          "params": { "name": "Core hearth clusters", "shape": "hull" },
+          "reason": "Bold verdigris figure outlining the five unplated blooms."
+        }
+      ]
+    }
+  ]
+}
