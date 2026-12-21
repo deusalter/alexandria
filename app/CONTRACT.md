@@ -18,10 +18,12 @@ Plain files a person or a coding agent can read without the app. Every write is 
 ```
 <archive>/
   books/<work-id>/source.epub        the file as imported
-  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, note
-  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind: 'p'|'h'|'verse'|'quote', text }], footnotes }
+  books/<work-id>/cover.<ext>        extracted cover image, when present
+  books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
+  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, tags, collections, note
+  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line
-  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md
+  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files append in natural order)
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
   memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
@@ -29,7 +31,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
   proposals/notes.jsonl                notes proposed by agents (never written into notes/)
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
-  trash/                               deleted agent memory, archived reader replies, deleted proposals, and trashed free notes (`trash/notes/manifest.jsonl`)
+  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, and trashed free notes (`trash/notes/manifest.jsonl`)
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
@@ -47,8 +49,19 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | --- | --- | --- |
 | `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
 | `GET /api/search` | | Full-text ranked search (`?q=&limit=60&offset=0&kind=&workId=&work=&manuscript=&author=&order=relevance\|reading`) across books (`passage`), notes (`note`), manuscripts (`manuscript`), memories and linked notes (`memory`), agent memory (`agent`), and agent replies (`answer`). Returns `{ query, total, tookMs, counts, hits }` with `snippet: [[text, isMatch], ...]`, exact `block`/`blockId`, and UTF-16 `start`/`end`. |
-| `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Never cached. |
+| `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Pass `?mode=lean` to omit chapter `blocks`/`footnotes` (keeping chapter metadata including `chars` and `blockCount`) and load chapters on demand via `A.loadText(id)`. Never cached. |
+| `GET /api/corpus.json` | | JSON archive payload (`?mode=lean` by default, or `?mode=full`). Never cached. |
+| `GET /api/texts/:id` | | One chapter in full: metadata, `blocks`, `footnotes`, `annotations` on that chapter, and `prevId`/`nextId`. |
+| `GET /api/texts?ids=a,b` | | Batch fetch of up to 20 chapters (`{ texts: [...] }`) for neighbour prefetching. |
+| `GET /api/works/:id/texts` | | Ordered chapter list for a work (`{ workId, texts: [...] }`), without chapter text unless `?include=blocks`. |
 | `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
+| `GET /api/works/:id/cover` | | Cover image bytes for the work |
+| `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
+| `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
+| `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
+| `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
+| `GET /api/trash` | | `{ items: [{ id, originalId, title, author, trashedAt, notesPreserved }] }` (newest first) |
+| `POST /api/trash/:id/restore` | | Moves book back into `books/` (reconnecting notes); `{ ok, work }` |
 | `POST /api/annotations` | `{ textId, block, start, end, quote, kind: 'mark'|'note', note? }` | `{ annotation }` |
 | `PATCH /api/annotations/:id` | `{ note?, kind? }` | `{ annotation }` |
 | `DELETE /api/annotations/:id` | | `{ ok }` |
