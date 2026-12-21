@@ -1,0 +1,68 @@
+/* The card an agent's reply comes in: in the left margin beside the words it was asked about,
+   or floating at the foot of a place that has no margin. */
+import { AGENTS, agentName } from './archive.js';
+import { h } from './dom.js';
+import { layoutMargins } from './page.js';
+import { state } from './state.js';
+
+// ---------- @handles ----------
+const HANDLE = /^@([a-zA-Z]+)\s*/;
+/** The agent a line is addressed to ("@cl what is this" is Claude), or null. */
+export function addressee(line) {
+  const m = HANDLE.exec(line), name = m && m[1].toLowerCase();
+  return (m && AGENTS.find(id => id === name || (name.length >= 2 && id.startsWith(name)))) || null;
+}
+/** The line without the handle at its start. A name that is no agent's stays: it is part of the words. */
+export const withoutHandle = line => (addressee(line) ? line.replace(HANDLE, '') : line).trim();
+
+// ---------- where it stands ----------
+/** The open page, if it has a left margin to stand something in. */
+export function marginPage() {
+  const P = state.page;
+  return P && P.col.isConnected && P.left.isConnected ? P : null;
+}
+export const blockIn = (root, id) => (id && [...root.querySelectorAll('[data-block]')].find(b => b.dataset.block === id)) || null;
+
+/** Stands el in the page's margin beside anchor, or in a floating dock when there is no page. Returns the
+    place it took: { P, item, dock }. */
+export function standCard(el, { P, anchor, agent, label, role = 'dialog', dockClass = '' }) {
+  if (P) {
+    const item = { el, anchor, agent };
+    P.left.append(el); P.items.left.push(item);
+    return { P, item, dock: null };
+  }
+  const dock = h('div', { class: 'live-summon-dock ' + dockClass, role, 'aria-live': role === 'status' ? 'polite' : null, 'aria-label': label }, el);
+  document.body.append(dock);
+  return { P: null, item: null, dock };
+}
+export function takeCardAway({ P, item, dock }) {
+  if (dock) dock.remove();
+  if (!item) return;
+  item.el.remove();
+  const at = P.items.left.indexOf(item);
+  if (at >= 0) P.items.left.splice(at, 1);
+}
+/** Lays the margin out again, if the card stands in one that is still on screen. */
+export const settleCard = ({ P }) => { if (P && P.col.isConnected) layoutMargins(P); };
+
+// ---------- the card itself ----------
+export const closeButton = onclick => h('button', { type: 'button', class: 'ask-close ans-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick }, '×');
+export const cardButton = (label, onclick, cls = '') => h('button', { type: 'button', class: ('vb ' + cls).trim(), onclick }, label);
+
+/** { el, body, foot, status(text) }: the agent's name, what you asked, a body and a foot for buttons. */
+export function buildCard(agent, asked, status, { onClose, cls = '' } = {}) {
+  const says = h('span', { class: 'ans-status' }, ' · ' + status);
+  const body = h('div', { class: 'ans-body' }), foot = h('div', { class: 'ans-foot label' });
+  const el = h('div', { class: ('summon answer mk-agent mk-inferred ' + cls).trim(), 'data-agent': agent },
+    h('div', { class: 'who label' },
+      h('span', { class: 'ans-who-text' }, h('b', { class: 'mk-name' }, agentName(agent)), says),
+      onClose ? closeButton(onClose) : null),
+    h('div', { class: 'asked-q mk-you' }, h('span', { class: 'label' }, 'asked '), asked),
+    body, foot);
+  return { el, body, foot, status: text => { says.textContent = ' · ' + text; } };
+}
+/** The line that shows an agent is at work. Returns { el, say(text) }. */
+export function waiting(text) {
+  const words = h('span', { class: 'arr-status-msg' }, text);
+  return { el: h('span', { class: 'ans-wait' }, h('span', { class: 'ans-pulse', 'aria-hidden': 'true' }), words), say: t => { words.textContent = t; } };
+}
