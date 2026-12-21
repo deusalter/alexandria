@@ -829,7 +829,12 @@ export async function createImportBatchIndex(archiveDir) {
     update(saved, newGeneration = null) {
       removeSourceById(saved.id);
       indexSource(saved, saved.id);
-      generation = newGeneration != null ? newGeneration : getArchiveGeneration(archiveDir);
+      const currentGen = newGeneration != null ? newGeneration : getArchiveGeneration(archiveDir);
+      // Only advance generation when our own updateSource was the sole write since the last item;
+      // if any concurrent write happened in between, leave generation stale so ensureFresh() reloads.
+      if (currentGen === generation + 1) {
+        generation = currentGen;
+      }
     },
   };
 }

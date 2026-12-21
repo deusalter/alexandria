@@ -1121,6 +1121,19 @@ await check('Regression pass 4: re-import overwrite stability, safe-vs-slugified
     ]);
     assert.equal((await listSources(twoDir)).length, 2);
 
+    // Concurrent createSource during a Zotero import with attachments is never silently overwritten
+    const zConcDir = path.join(archiveDir, '_z_conc');
+    const zSrcDir = path.join(archiveDir, '_z_conc_src');
+    await fs.mkdir(path.join(zSrcDir, 'files', '1'), { recursive: true });
+    await fs.writeFile(path.join(zSrcDir, 'files', '1', 'a.pdf'), Buffer.from('%PDF-1.4\na'));
+    const zConcBib = Array.from({ length: 12 }, (_, i) => `@book{zk${i}, title={Z ${i}}, file={A:files/1/a.pdf:application/pdf}}`).join('\n');
+    await fs.writeFile(path.join(zSrcDir, 'export.bib'), zConcBib, 'utf8');
+    const zConcP = importZoteroDirectory(zConcDir, zSrcDir, { onDuplicate: 'rename' });
+    await createSource(zConcDir, { id: 'zk11', title: 'Manual During Zotero', note: 'KEEP ME' });
+    await zConcP;
+    const allZConc = await listSources(zConcDir);
+    assert.ok(allZConc.some((s) => s.title === 'Manual During Zotero' && s.note === 'KEEP ME'), 'Concurrent manual source during Zotero import must survive');
+
     // 2. Unparseable hand-edited source file or mismatched inner id is never silently overwritten
     const badFileDir = path.join(archiveDir, '_bad_file');
     await fs.mkdir(path.join(badFileDir, 'scholar', 'sources'), { recursive: true });
