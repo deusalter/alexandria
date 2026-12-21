@@ -90,8 +90,10 @@ try {
 
   // 6. Theme & state persistence across reload
   await runner.check('theme choice persists through /api/state across reload', async () => {
-    await page.evaluate(() => window.AX.userSetTheme('tacet'));
-    await page.waitForTimeout(300);
+    await page.click('#theme-btn');
+    const saved = page.waitForResponse(r => r.url().includes('/api/state') && r.request().method() === 'PUT' && r.request().postData().includes('tacet'));
+    await page.click('#theme-menu .theme-opt[data-id="tacet"]');
+    await saved;
     await page.goto(`${srv.baseUrl}/ui/index.html`, { waitUntil: 'load' });
     await page.waitForSelector('.page', { timeout: 6000 });
     const theme = await page.evaluate(() => document.documentElement.dataset.theme);

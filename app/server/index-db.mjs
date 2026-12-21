@@ -220,7 +220,7 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
 
       if (b.kind === 'verse' || b.type === 'stanza') {
         const lines = Array.isArray(b.lines)
-          ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l && l.n != null ? l.n : li + 1, text: safeToString(l && l.text) }))
+          ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l && l.n != null ? l.n : li + 1, text: safeToString(l && l.text), ...(l && l.indent ? { indent: l.indent } : {}) }))
           : safeToString(b.text).split('\n').map((t, li) => ({ n: li + 1, text: t }));
         const text = b.text != null ? safeToString(b.text) : lines.map((l) => l.text).join('\n');
         return {
