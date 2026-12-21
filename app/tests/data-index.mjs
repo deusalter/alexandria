@@ -442,6 +442,117 @@ async function run() {
       const exists = await fs.access(tmpWatch).then(() => true, () => false);
       assert.equal(exists, false, 'tmpWatch directory was not cleanly removed');
     });
+
+    // 9. Reviewer repros: copied book deletion, duplicate IDs, odd values, mid-file corruption, custom & late-bound annotation targets
+    await check('copied book removal, duplicate IDs, odd values, mid-file corruption, and custom/late annotation targets all match fresh rebuild', async () => {
+      const tmpEdge = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-idx-edge-'));
+      const writeRel = async (rel, content) => {
+        const p = path.join(tmpEdge, ...rel.split('/'));
+        await fs.mkdir(path.dirname(p), { recursive: true });
+        await fs.writeFile(p, typeof content === 'string' ? content : JSON.stringify(content));
+      };
+      const writeBook = async (dir, id, tid) => {
+        await writeRel(`books/${dir}/meta.json`, {
+          id,
+          title: dir,
+          passages: [{ id: `p-${dir}-1`, n: 1, loc: 'p. 1', text: 'A quoted passage.' }],
+        });
+        await writeRel(`books/${dir}/text/001.json`, {
+          id: tid,
+          blocks: [
+            { id: `${tid}:1`, text: 'Opening sentence.' },
+            { id: 'custom', text: 'Custom block id text.' },
+          ],
+          footnotes: [{ id: 'fn-a', block: `${tid}:1`, text: 'Footnote text.' }],
+        });
+      };
+
+      try {
+        // 9a. Copy a book folder then delete the copy — original must survive
+        await writeBook('w-a', 'w-a', 't-a-1');
+        const loaded1 = await loadArchive(tmpEdge);
+        assert.equal(loaded1.works.length, 1);
+
+        await fs.cp(path.join(tmpEdge, 'books', 'w-a'), path.join(tmpEdge, 'books', 'w-a copy'), { recursive: true });
+        const loaded2 = await loadArchive(tmpEdge);
+        assert.equal(loaded2.works.length, 2, 'Expected both original and copy');
+
+        await fs.rm(path.join(tmpEdge, 'books', 'w-a copy'), { recursive: true, force: true });
+        const loaded3 = await loadArchive(tmpEdge);
+        assert.equal(loaded3.works.length, 1, 'Original book vanished after removing copy');
+        assert.equal(loaded3.texts.length, 1);
+
+        // 9b. Duplicate IDs across notes, chapters, summons, and agent memory must all appear
+        await writeBook('w-b', 'w-b', 't-a-1'); // same chapter id 't-a-1' as w-a
+        await writeRel('notes/w-a.jsonl', '{"id":"a-001","target":"custom"}\n{"id":"a-002","target":"fn-a"}\n{"id":"a-003","target":"p-w-a-1"}\n{"target":"t-a-1:1","note":"no explicit id"}\n');
+        await writeRel('notes/w-b.jsonl', '{"id":"a-001","target":"t-a-1:1"}\n');
+        await writeRel('summons/s-1.json', { id: 's-1', prompt: 'first' });
+        await writeRel('summons/s-2.json', { id: 's-1', prompt: 'second' });
+        await writeRel('memory/agents/claude/understanding.jsonl', '{"id":"u1","title":"one"}\n{"id":"u1","title":"two"}\n');
+
+        const dupData = await loadArchive(tmpEdge);
+        assert.equal(dupData.texts.filter((t) => t.id === 't-a-1').length, 2, 'Duplicate chapter id lost');
+        assert.equal(dupData.annotations.filter((a) => a.id === 'a-001').length, 2, 'Duplicate annotation id lost');
+        assert.equal(dupData.summons.filter((s) => s.id === 's-1').length, 2, 'Duplicate summon id lost');
+        assert.equal(dupData.agentMemory.claude.understanding.filter((u) => u.id === 'u1').length, 2, 'Duplicate agent entry id lost');
+        assert.ok(dupData.annotations.some((a) => a.id === 'a-004' && a.note === 'no explicit id'), 'Fallback annotation id should use a-004');
+
+        // Custom block, custom footnote, and passage target resolution
+        const aCustom = dupData.annotations.find((a) => a.target === 'custom');
+        const aFn = dupData.annotations.find((a) => a.target === 'fn-a');
+        const aPass = dupData.annotations.find((a) => a.target === 'p-w-a-1');
+        assert.equal(aCustom?.textId, 't-a-1');
+        assert.equal(aCustom?.targetType, 'block');
+        assert.equal(aFn?.textId, 't-a-1');
+        assert.equal(aFn?.targetType, 'footnote');
+        assert.equal(aPass?.workId, 'w-a');
+        assert.equal(aPass?.targetType, 'passage');
+
+        // 9c. Late-bound book added after notes file: cached load must match fresh rebuild
+        await writeRel('notes/w-late.jsonl', '{"id":"a-late","target":"t-late-1:1"}\n');
+        const beforeLate = await loadArchive(tmpEdge);
+        assert.equal(beforeLate.annotations.find((a) => a.id === 'a-late')?.textId, null);
+        await writeBook('w-late', 'w-late', 't-late-1');
+        const afterLateCached = await loadArchive(tmpEdge);
+        assert.equal(afterLateCached.annotations.find((a) => a.id === 'a-late')?.textId, 't-late-1', 'Late-bound annotation did not resolve textId');
+
+        // 9d. Odd / wrong-typed values in hand-edited JSON/JSONL must not crash sync
+        await writeRel('notes/w-odd.jsonl', '{"id":"a-odd1","target":5}\n{"id":"a-odd2","date":true}\n');
+        await writeRel('summons/s-odd.json', { prompt: ['a'], agent: { a: 1 } });
+        await writeRel('books/w-odd/meta.json', { id: 'w-odd', status: {} });
+        await writeRel('manuscripts/m-odd/manuscript.json', { started: true });
+        const oddData = await loadArchive(tmpEdge);
+        assert.ok(oddData.works.some((w) => w.id === 'w-odd'), 'Work with odd status failed to load');
+        assert.ok(oddData.manuscripts.some((m) => m.id === 'm-odd'), 'Manuscript with odd started failed to load');
+
+        // 9e. Mid-file corruption (64 KiB overwritten with 0xAB at 20% offset) must auto-rebuild
+        const devCopy = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-idx-corrupt-'));
+        try {
+          await fs.cp(path.join(DEV_ARCHIVE, 'books', 'w-moby-dick'), path.join(devCopy, 'books', 'w-moby-dick'), { recursive: true });
+          const clean = await loadArchive(devCopy);
+          const dbPath = path.join(devCopy, '.alexandria', 'index.db');
+          const buf = await fs.readFile(dbPath);
+          const offset = Math.floor((buf.length * 0.2) / 4096) * 4096;
+          const patchLen = Math.min(65536, Math.max(4096, buf.length - offset));
+          buf.fill(0xab, offset, offset + patchLen);
+          await fs.writeFile(dbPath, buf);
+
+          const recovered = await loadArchive(devCopy);
+          assert.equal(recovered.works.length, clean.works.length, 'Mid-file corrupt DB did not recover works');
+          assert.equal(recovered.texts.length, clean.texts.length, 'Mid-file corrupt DB did not recover texts');
+        } finally {
+          await fs.rm(devCopy, { recursive: true, force: true }).catch(() => {});
+        }
+
+        // 9f. Compare cached load against fresh rebuild after deleting .alexandria
+        const cachedSnap = await loadArchive(tmpEdge);
+        await fs.rm(path.join(tmpEdge, '.alexandria'), { recursive: true, force: true });
+        const rebuiltSnap = await loadArchive(tmpEdge);
+        assert.deepEqual(cachedSnap, rebuiltSnap, 'Cached archive diverged from fresh rebuild');
+      } finally {
+        await fs.rm(tmpEdge, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     await fs.rm(tmpEmpty, { recursive: true, force: true }).catch(() => {});
     await fs.rm(tmpWork, { recursive: true, force: true }).catch(() => {});

@@ -6,7 +6,7 @@
 
 /* ── Tokens: daylight (default) ──────────────────────────────────────────── */
 html[data-theme=selvedge] {
-  /* Literal #RRGGBB hex for --ground, --leaf, --ink, --ink-her (hand.js arithmetic) */
+  /* Literal #RRGGBB hex for --ground, --leaf, --ink, --ink-you (hand.js arithmetic) */
   --ground: #F3F4F1;
   --ground-2: #EAE8E0;
   --leaf: #F3F4F1;
@@ -21,8 +21,8 @@ html[data-theme=selvedge] {
 
   /* Provenance voices */
   --p-book: #1C2030;
-  --p-her: #AD174E;
-  --ink-her: #7A183B;
+  --p-you: #AD174E;
+  --ink-you: #7A183B;
   --p-correspondent: #7D5000;
   --p-claude: #096554;
   --p-codex: #214AC1;
@@ -41,7 +41,7 @@ html[data-theme=selvedge] {
 
   /* Four-voice typography (all non-condensed; blackletter strictly for titles) */
   --f-text: "Crimson Pro", Georgia, serif;
-  --f-her: "Vollkorn", Georgia, serif;
+  --f-you: "Vollkorn", Georgia, serif;
   --f-display: "Jacquard 24", serif;
   --f-label: "Crimson Pro", Georgia, serif;
   --f-mono: "Commit Mono", monospace;
@@ -86,8 +86,8 @@ html[data-theme=selvedge][data-light=night] {
   --focus: #F2A429;
 
   --p-book: #D8D6D2;
-  --p-her: #FF85AA;
-  --ink-her: #FF9AB8;
+  --p-you: #FF85AA;
+  --ink-you: #FF9AB8;
   --p-correspondent: #F0C26A;
   --p-claude: #69DAB8;
   --p-codex: #A1BBFF;
@@ -214,7 +214,7 @@ html[data-theme=selvedge] .place.here::after {
   left: 8px;
   right: 8px;
   bottom: 0;
-  background: linear-gradient(90deg, var(--p-her) 0 18%, var(--accent) 18% 100%);
+  background: linear-gradient(90deg, var(--p-you) 0 18%, var(--accent) 18% 100%);
 }
 html[data-theme=selvedge] .head-tools {
   gap: 2px;
@@ -352,12 +352,12 @@ html[data-theme=selvedge] #toast {
 }
 
 /* ── Provenance stitch icons (greyscale-safe exact Selvedge silhouettes) ─── */
-html[data-theme=selvedge] .mk-her > .nd::before,
+html[data-theme=selvedge] .mk-you > .nd::before,
 html[data-theme=selvedge] .mk-agent > .who::before,
 html[data-theme=selvedge] .am-badge.mk-agent::before,
 html[data-theme=selvedge] .agent-switch .as::before,
 html[data-theme=selvedge] .ask-a.mk-name::before,
-html[data-theme=selvedge] .page.her .prov-line::before {
+html[data-theme=selvedge] .page.you .prov-line::before {
   content: "";
   display: inline-block;
   width: 20px;
@@ -372,10 +372,10 @@ html[data-theme=selvedge] .page.her .prov-line::before {
   mask-position: center;
   mask-size: contain;
 }
-/* Crossing stitch: Ines */
-html[data-theme=selvedge] .mk-her > .nd::before,
-html[data-theme=selvedge] .page.her .prov-line::before {
-  background-color: var(--p-her);
+/* Crossing stitch: you */
+html[data-theme=selvedge] .mk-you > .nd::before,
+html[data-theme=selvedge] .page.you .prov-line::before {
+  background-color: var(--p-you);
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M1 5C8 5 17 19 23 15 M1 15C8 19 17 1 23 5' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M1 5C8 5 17 19 23 15 M1 15C8 19 17 1 23 5' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
 }
@@ -465,7 +465,7 @@ html[data-theme=selvedge] .desk a.on {
 html[data-theme=selvedge] mark.hl {
   background: none;
   color: inherit;
-  text-decoration: underline solid color-mix(in srgb, var(--p-her) 76%, transparent) 1.6px;
+  text-decoration: underline solid color-mix(in srgb, var(--p-you) 76%, transparent) 1.6px;
   text-underline-offset: .22em;
 }
 html[data-theme=selvedge] mark.hl.k-crossref {
@@ -475,17 +475,17 @@ html[data-theme=selvedge] mark.hl.k-crossref {
 }
 html[data-theme=selvedge] mark.hl.k-objection {
   text-decoration-style: wavy;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
   text-decoration-thickness: 1.5px;
 }
 html[data-theme=selvedge] mark.hl.k-question {
   text-decoration-style: dashed;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
   text-decoration-thickness: 1.6px;
 }
 html[data-theme=selvedge] mark.hl.lit {
-  background: color-mix(in srgb, var(--p-her) 11%, transparent);
-  outline: 1.5px dashed var(--p-her);
+  background: color-mix(in srgb, var(--p-you) 11%, transparent);
+  outline: 1.5px dashed var(--p-you);
   outline-offset: 2px;
 }
 html[data-theme=selvedge] .asked {
@@ -496,9 +496,9 @@ html[data-theme=selvedge] .was-asked {
   box-shadow: -8px 0 0 -6px var(--p-claude);
 }
 
-/* Tethers: hers solid raspberry, agents dotted/dashed */
-html[data-theme=selvedge] .tether.her {
-  stroke: var(--p-her);
+/* Tethers: yours solid raspberry, agents dotted/dashed */
+html[data-theme=selvedge] .tether.you {
+  stroke: var(--p-you);
   stroke-width: 1.35;
   opacity: .62;
 }
@@ -509,7 +509,7 @@ html[data-theme=selvedge] .tether.agent {
   opacity: .85;
 }
 
-/* ── Her notes (RIGHT margin — position is identity) ─────────────────────── */
+/* ── Your notes (RIGHT margin — position is identity) ─────────────────────── */
 html[data-theme=selvedge] .note {
   padding-left: 18px;
   position: relative;
@@ -524,21 +524,21 @@ html[data-theme=selvedge] .note::before {
   top: 4px;
   bottom: 4px;
   width: 10px;
-  background-color: var(--p-her);
+  background-color: var(--p-you);
   opacity: .6;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='22' viewBox='0 0 10 22'%3E%3Cpath d='M2 0C8 5.5 8 5.5 2 11C8 16.5 8 16.5 2 22M8 0C2 5.5 2 5.5 8 11C2 16.5 2 16.5 8 22' fill='none' stroke='%23000' stroke-width='1.35'/%3E%3C/svg%3E") repeat-y left top;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='22' viewBox='0 0 10 22'%3E%3Cpath d='M2 0C8 5.5 8 5.5 2 11C8 16.5 8 16.5 2 22M8 0C2 5.5 2 5.5 8 11C2 16.5 2 16.5 8 22' fill='none' stroke='%23000' stroke-width='1.35'/%3E%3C/svg%3E") repeat-y left top;
 }
 html[data-theme=selvedge] .note .nd {
-  color: var(--p-her);
+  color: var(--p-you);
   margin-bottom: 4px;
 }
 html[data-theme=selvedge] .note .nt {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: 15.5px;
   line-height: 1.42;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=selvedge] .note.inline {
   position: relative;
@@ -547,21 +547,21 @@ html[data-theme=selvedge] .note.inline {
 }
 html[data-theme=selvedge] .note-input {
   border: 0;
-  border-bottom: 1.5px solid var(--p-her);
+  border-bottom: 1.5px solid var(--p-you);
   padding: 6px 2px;
-  font-family: var(--f-her);
-  color: var(--ink-her);
+  font-family: var(--f-you);
+  color: var(--ink-you);
 }
 
 /* ── Studio: drafting cloth in Vollkorn + raspberry Jacquard title + frayed hem */
 html[data-theme=selvedge] .studio .text-title,
 html[data-theme=selvedge] .studio .chap {
-  color: var(--p-her);
+  color: var(--p-you);
 }
 html[data-theme=selvedge] .studio .manuscript {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   color: var(--ink);
-  caret-color: var(--p-her);
+  caret-color: var(--p-you);
 }
 html[data-theme=selvedge] .studio .manuscript::after {
   content: "";
@@ -570,7 +570,7 @@ html[data-theme=selvedge] .studio .manuscript::after {
   margin-top: 28px;
   background: repeating-linear-gradient(
     90deg,
-    var(--p-her) 0 1.4px,
+    var(--p-you) 0 1.4px,
     transparent 1.4px 7px
   );
   -webkit-mask-image: linear-gradient(#000, transparent);
@@ -579,7 +579,7 @@ html[data-theme=selvedge] .studio .manuscript::after {
 }
 html[data-theme=selvedge] .studio .chapters {
   padding-left: 14px;
-  border-left: 1.5px dashed color-mix(in srgb, var(--p-her) 45%, transparent);
+  border-left: 1.5px dashed color-mix(in srgb, var(--p-you) 45%, transparent);
 }
 html[data-theme=selvedge] .studio .chl {
   color: var(--ink);
@@ -591,7 +591,7 @@ html[data-theme=selvedge] .studio .chl.st-unwritten {
   font-style: italic;
 }
 html[data-theme=selvedge] .studio .chl.on {
-  color: var(--ink-her);
+  color: var(--ink-you);
   text-decoration-color: var(--accent);
 }
 
@@ -692,12 +692,12 @@ html[data-theme=selvedge] .summon.composer {
   padding: 12px 14px;
 }
 html[data-theme=selvedge] .contest,
-html[data-theme=selvedge] .her-reply {
+html[data-theme=selvedge] .your-reply {
   background: transparent;
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
   padding: 6px 10px;
-  color: var(--ink-her);
-  font-family: var(--f-her);
+  color: var(--ink-you);
+  font-family: var(--f-you);
   font-style: italic;
 }
 html[data-theme=selvedge] .vb {
@@ -806,11 +806,11 @@ html[data-theme=selvedge] .ld-title {
   margin: calc(4px * var(--ax-scale, 1)) 0 calc(5px * var(--ax-scale, 1));
 }
 html[data-theme=selvedge] .ld-note p {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: calc(15.5px * var(--ax-scale, 1));
   line-height: 1.4;
-  color: var(--ink-her);
+  color: var(--ink-you);
   margin: calc(4px * var(--ax-scale, 1)) 0 calc(5px * var(--ax-scale, 1));
 }
 html[data-theme=selvedge] .open-btn {
@@ -835,7 +835,7 @@ html[data-theme=selvedge] .open-btn .k {
 html[data-theme=selvedge][data-light=night] .open-btn {
   background: var(--accent);
   color: #191825;
-  border-left-color: var(--p-her);
+  border-left-color: var(--p-you);
 }
 html[data-theme=selvedge][data-light=night] .open-btn .k {
   color: #191825;
@@ -843,8 +843,8 @@ html[data-theme=selvedge][data-light=night] .open-btn .k {
   border-bottom-color: #191825;
 }
 html[data-theme=selvedge] .ms-link .mt {
-  font-family: var(--f-her);
-  color: var(--ink-her);
+  font-family: var(--f-you);
+  color: var(--ink-you);
   font-size: calc(16px * var(--ax-scale, 1));
 }
 html[data-theme=selvedge] .ms-link.on .mt {
@@ -927,8 +927,8 @@ html[data-theme=selvedge] .sv-rod-tick {
   font-variant-numeric: oldstyle-nums;
 }
 html[data-theme=selvedge] .sv-rod-tick.mine {
-  color: var(--p-her);
-  border-left-color: color-mix(in srgb, var(--p-her) 65%, transparent);
+  color: var(--p-you);
+  border-left-color: color-mix(in srgb, var(--p-you) 65%, transparent);
 }
 html[data-theme=selvedge] .sv-rod-stage {
   position: relative;
@@ -977,7 +977,7 @@ html[data-theme=selvedge] .sv-hank.works-start::before {
   top: calc(var(--sv-rod-y, 10px) - 6px);
   height: calc(var(--sv-hank-h, 128px) - 4px);
   width: 0;
-  border-left: 1px dashed color-mix(in srgb, var(--p-her) 44%, transparent);
+  border-left: 1px dashed color-mix(in srgb, var(--p-you) 44%, transparent);
   pointer-events: none;
 }
 html[data-theme=selvedge] .sv-skein-box {
@@ -1020,7 +1020,7 @@ html[data-theme=selvedge] .sv-plumb {
 html[data-theme=selvedge] .sv-hank.mine .sv-plumb {
   background: repeating-linear-gradient(
     180deg,
-    color-mix(in srgb, var(--p-her) 44%, transparent) 0 2px,
+    color-mix(in srgb, var(--p-you) 44%, transparent) 0 2px,
     transparent 2px 4.5px
   );
 }
@@ -1057,9 +1057,9 @@ html[data-theme=selvedge] .sv-hank.edge-r .sv-hank-title {
   text-align: right;
 }
 html[data-theme=selvedge] .sv-hank.mine .sv-hank-title {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=selvedge] .sv-hank:hover .sv-hank-title {
   font-weight: 600;
@@ -1117,7 +1117,7 @@ html[data-theme=selvedge] .sv-hank.on .sv-hank-title {
   z-index: 8;
 }
 html[data-theme=selvedge] .sv-hank.mine.on .sv-hank-title {
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=selvedge] .sv-hank.dim:not(.on) {
   opacity: .14;
@@ -1325,9 +1325,9 @@ html[data-theme=selvedge][data-light=night] .sv-orn-warp {
   height: 3px;
   background: linear-gradient(180deg, rgba(28, 32, 48, .48) 0 1px, var(--pick-col, #E88800) 1px 3px);
 }
-.sv-loom-rail.sv-rail-her { left: auto; right: 0; width: 10px; }
-.sv-rail-her .sv-weft-pick { left: -6px; right: 0; }
-.sv-weft-pick.pick-her {
+.sv-loom-rail.sv-rail-you { left: auto; right: 0; width: 10px; }
+.sv-rail-you .sv-weft-pick { left: -6px; right: 0; }
+.sv-weft-pick.pick-you {
   --pick-col: #EA1C62;
   box-shadow: 0 1px 0 rgba(255, 190, 10, .65);
 }
@@ -1345,7 +1345,7 @@ html[data-theme=selvedge][data-light=night] .sv-orn-warp {
   filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .28));
 }
 
-/* ── Shared split-view scaling & contrast (Her memory, Agents' memory, Discoveries) ── */
+/* ── Shared split-view scaling & contrast (Your memory, Agents' memory, Discoveries) ── */
 html[data-theme=selvedge] .page.memory .mem-split,
 html[data-theme=selvedge] .page.discovery .mem-split {
   grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr;
@@ -1365,7 +1365,7 @@ html[data-theme=selvedge] .mi .md {
 html[data-theme=selvedge] .mi .mk {
   font-size: calc(11px * var(--ax-scale, 1));
 }
-/* Fix Her notes in books list rows that omit .md (prevent .mt colliding with .mk) */
+/* Fix Your notes in books list rows that omit .md (prevent .mt colliding with .mk) */
 html[data-theme=selvedge] .mi:not(:has(.md)) {
   grid-template-columns: 1fr auto;
   column-gap: 14px;
@@ -1384,8 +1384,8 @@ html[data-theme=selvedge] .disc-pane > .disc {
   zoom: var(--ax-scale, 1);
 }
 
-/* ── Her memory: raspberry fringe divider, Vollkorn years & prose ────────── */
-html[data-theme=selvedge] .page.her .modes {
+/* ── Your memory: raspberry fringe divider, Vollkorn years & prose ────────── */
+html[data-theme=selvedge] .page.you .modes {
   font-family: var(--f-label);
   font-weight: 600;
   font-size: calc(13px * var(--ax-scale, 1));
@@ -1393,15 +1393,15 @@ html[data-theme=selvedge] .page.her .modes {
   text-transform: uppercase;
   color: var(--ink-soft);
 }
-html[data-theme=selvedge] .page.her .modes a:hover {
+html[data-theme=selvedge] .page.you .modes a:hover {
   color: var(--ink);
 }
-html[data-theme=selvedge] .page.her .modes a.on {
-  border-bottom-color: var(--p-her);
-  color: var(--ink-her);
+html[data-theme=selvedge] .page.you .modes a.on {
+  border-bottom-color: var(--p-you);
+  color: var(--ink-you);
 }
-html[data-theme=selvedge] .page.her .mem-split {
-  border-top: 2.5px solid var(--p-her);
+html[data-theme=selvedge] .page.you .mem-split {
+  border-top: 2.5px solid var(--p-you);
   position: relative;
   grid-template-rows: 22px minmax(0, 1fr);
 }
@@ -1415,28 +1415,28 @@ html[data-theme=selvedge] .sv-fringe-bar {
     var(--leaf);
   border-bottom: 1px dashed color-mix(in srgb, var(--ink) 14%, transparent);
 }
-html[data-theme=selvedge] .page.her .mem-index {
+html[data-theme=selvedge] .page.you .mem-index {
   background: var(--ground);
   padding-top: 6px;
   border-right: 1px dashed color-mix(in srgb, var(--ink) 32%, transparent);
 }
-html[data-theme=selvedge] .page.her .mem-pane {
+html[data-theme=selvedge] .page.you .mem-pane {
   padding-top: 24px;
   background: var(--leaf);
 }
-html[data-theme=selvedge] .page.her .yr {
-  font-family: var(--f-her);
+html[data-theme=selvedge] .page.you .yr {
+  font-family: var(--f-you);
   font-weight: 700;
   font-size: calc(16px * var(--ax-scale, 1));
   letter-spacing: .04em;
-  color: var(--p-her);
+  color: var(--p-you);
   background-color: var(--list-ground, var(--ground));
-  border-bottom: 1px dashed color-mix(in srgb, var(--p-her) 28%, transparent);
+  border-bottom: 1px dashed color-mix(in srgb, var(--p-you) 28%, transparent);
   padding: calc(12px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(5px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1));
 }
-html[data-theme=selvedge] .page.her .mi.on {
-  background: color-mix(in srgb, var(--p-her) 10%, transparent);
-  border-left: 3px solid var(--p-her);
+html[data-theme=selvedge] .page.you .mi.on {
+  background: color-mix(in srgb, var(--p-you) 10%, transparent);
+  border-left: 3px solid var(--p-you);
 }
 html[data-theme=selvedge] .entry-title {
   font-family: var(--f-display);
@@ -1444,21 +1444,21 @@ html[data-theme=selvedge] .entry-title {
   line-height: 1.06;
   color: var(--ink);
 }
-html[data-theme=selvedge] .page.her .entry-text.mk-her p {
-  font-family: var(--f-her);
+html[data-theme=selvedge] .page.you .entry-text.mk-you p {
+  font-family: var(--f-you);
   color: var(--ink);
 }
-html[data-theme=selvedge] .page.her .entry-text.mk-correspondent p {
+html[data-theme=selvedge] .page.you .entry-text.mk-correspondent p {
   font-family: var(--f-text);
   color: var(--p-correspondent);
 }
 html[data-theme=selvedge] .hn {
   padding-left: 16px;
-  border-left: 1.5px dashed color-mix(in srgb, var(--p-her) 45%, transparent);
+  border-left: 1.5px dashed color-mix(in srgb, var(--p-you) 45%, transparent);
 }
-html[data-theme=selvedge] .hn p.mk-her {
-  font-family: var(--f-her);
-  color: var(--ink-her);
+html[data-theme=selvedge] .hn p.mk-you {
+  font-family: var(--f-you);
+  color: var(--ink-you);
 }
 
 /* ── Agents' memory: linen tension bay & stitched catenary voice ─────────── */
@@ -1616,11 +1616,11 @@ html[data-theme=selvedge] .am-voice.mk-inferred[data-agent=antigravity]::before 
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-dasharray='4 3.5' stroke-linejoin='round'/%3E%3C/svg%3E");
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-dasharray='4 3.5' stroke-linejoin='round'/%3E%3C/svg%3E");
 }
-html[data-theme=selvedge] .am-her {
+html[data-theme=selvedge] .am-you {
   left: calc(100% + 28px);
   width: 232px;
   background: var(--leaf);
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
   padding: 10px 14px;
   font-style: italic;
 }
@@ -1706,7 +1706,7 @@ html[data-theme=selvedge] .node::before {
   background: var(--accent);
 }
 html[data-theme=selvedge] .node.prov-human {
-  border-top-color: var(--p-her);
+  border-top-color: var(--p-you);
 }
 html[data-theme=selvedge] .node.prov-correspondent {
   border-top-color: var(--p-correspondent);
@@ -1714,10 +1714,10 @@ html[data-theme=selvedge] .node.prov-correspondent {
 html[data-theme=selvedge] .node.prov-claude { border-top-color: var(--p-claude); }
 html[data-theme=selvedge] .node.prov-codex { border-top-color: var(--p-codex); }
 html[data-theme=selvedge] .node.prov-antigravity { border-top-color: var(--p-antigravity); }
-html[data-theme=selvedge] .node blockquote.mk-her {
-  font-family: var(--f-her);
+html[data-theme=selvedge] .node blockquote.mk-you {
+  font-family: var(--f-you);
   font-style: italic;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=selvedge] .node blockquote.mk-book {
   font-family: var(--f-text);
@@ -1727,9 +1727,9 @@ html[data-theme=selvedge] .node blockquote.mk-correspondent {
   font-family: var(--f-text);
   color: var(--p-correspondent);
 }
-html[data-theme=selvedge] .her-verdict {
-  border-top: 2px solid var(--p-her);
-  font-family: var(--f-her);
+html[data-theme=selvedge] .your-verdict {
+  border-top: 2px solid var(--p-you);
+  font-family: var(--f-you);
   font-style: italic;
 }
 

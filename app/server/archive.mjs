@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDir } from './fs-atomic.mjs';
 import {
@@ -15,7 +16,7 @@ const ARCHIVE_DIRS = [
   'books',
   'notes',
   'manuscripts',
-  'memory/her',
+  'memory/yours',
   'memory/agents/claude',
   'memory/agents/codex',
   'memory/agents/antigravity',
@@ -33,12 +34,40 @@ export {
   notifyArchiveChanged,
 };
 
+async function safeReadDir(dirPath) {
+  try {
+    return await fs.readdir(dirPath, { withFileTypes: true });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+// Archives made before 21 December 2026 kept the person's own entries in memory/her. They are now in
+// memory/yours. Every file is moved, none is overwritten or deleted, and a move cut short is finished
+// the next time the archive opens.
+async function moveOldMemoryFolder(base) {
+  const from = path.join(base, 'memory', 'her');
+  const to = path.join(base, 'memory', 'yours');
+  const names = (await safeReadDir(from)).map((d) => d.name);
+  if (names.length) await ensureDir(to);
+  for (const name of names) {
+    const { name: stem, ext } = path.parse(name);
+    const taken = new Set((await safeReadDir(to)).map((d) => d.name.toLowerCase()));
+    let free = name;
+    for (let n = 2; taken.has(free.toLowerCase()); n++) free = `${stem}-${n}${ext}`;
+    await fs.rename(path.join(from, name), path.join(to, free));
+  }
+  await fs.rmdir(from).catch(() => {});
+}
+
 /**
  * Create the expected on-disk archive directory layout.
  */
 export async function ensureArchiveLayout(archiveDir) {
   const base = path.resolve(archiveDir);
   await ensureDir(base);
+  await moveOldMemoryFolder(base);
   await Promise.all(ARCHIVE_DIRS.map((rel) => ensureDir(path.join(base, rel))));
   return base;
 }
@@ -68,7 +97,7 @@ export async function getArchiveHealth(archiveDir) {
 }
 
 /**
- * Load a single chapter text (with blocks, footnotes, prevId, nextId) on demand.
+ * Load a single chapter text (with blocks, footnotes, annotations, prevId, nextId) on demand.
  */
 export async function getTextById(archiveDir, textId) {
   return withArchiveIndex(archiveDir, async (idx) => {

@@ -3,14 +3,14 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { EventEmitter } from 'node:events';
 import { DatabaseSync } from 'node:sqlite';
-import { ensureDir, slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { slugify, todayIso, wordCount } from './fs-atomic.mjs';
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 
 const AGENT_IDS = ['claude', 'codex', 'antigravity'];
-const MEMORY_SUBDIRS = ['yours', 'her'];
+const MEMORY_DIRS = ['memory/yours', 'memory/her'];
 const LINKED_NOTE_EXTS = new Set(['.md', '.txt']);
 
 const SPINE_PALETTE = [
@@ -38,7 +38,36 @@ const STAT_CONCURRENCY = 64;
 const BOOK_BATCH_SIZE = 16;
 const WATCH_DEBOUNCE_MS = 50;
 
-// ---------- Pure normalization helpers (shared with archive.mjs) ----------
+// ---------- Safe SQLite parameter coercion ----------
+
+function sqlStr(v, fallback = '') {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  return fallback;
+}
+
+function sqlNullableStr(v) {
+  if (v === undefined || v === null) return null;
+  return sqlStr(v, null);
+}
+
+function sqlInt(v, fallback = 0) {
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+  return fallback;
+}
+
+function sqlNullableInt(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+  return null;
+}
+
+function sqlReal(v, fallback = 0) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  return fallback;
+}
+
+// ---------- Pure normalization helpers ----------
 
 export function fnv1a(str) {
   let h = 2166136261;
@@ -128,23 +157,25 @@ export function parseFrontMatter(raw) {
 }
 
 export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
-  const footnotes = (Array.isArray(rawFootnotes) ? rawFootnotes : []).map((f, idx) => {
-    const paragraphs = Array.isArray(f.paragraphs)
-      ? f.paragraphs.map((p) => String(p))
-      : (f.text != null ? splitParagraphs(String(f.text)) : []);
-    const {
-      id: _fId, mark: _fMark, block: _fBlock, paragraphs: _fParas, text: _fText,
-      ...extraFn
-    } = f;
-    return {
-      ...extraFn,
-      id: f.id || `${textId}:fn${idx + 1}`,
-      mark: f.mark != null ? String(f.mark) : String(idx + 1),
-      block: f.block || null,
-      paragraphs,
-      ...(f.em ? { em: f.em } : {}),
-    };
-  });
+  const footnotes = (Array.isArray(rawFootnotes) ? rawFootnotes : [])
+    .filter((f) => f && typeof f === 'object')
+    .map((f, idx) => {
+      const paragraphs = Array.isArray(f.paragraphs)
+        ? f.paragraphs.map((p) => String(p))
+        : (f.text != null ? splitParagraphs(String(f.text)) : []);
+      const {
+        id: _fId, mark: _fMark, block: _fBlock, paragraphs: _fParas, text: _fText,
+        ...extraFn
+      } = f;
+      return {
+        ...extraFn,
+        id: typeof f.id === 'string' && f.id ? f.id : `${textId}:fn${idx + 1}`,
+        mark: f.mark != null ? String(f.mark) : String(idx + 1),
+        block: f.block || null,
+        paragraphs,
+        ...(f.em ? { em: f.em } : {}),
+      };
+    });
 
   const fnByBlock = new Map();
   for (const fn of footnotes) {
@@ -154,59 +185,61 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
     }
   }
 
-  const blocks = (Array.isArray(rawBlocks) ? rawBlocks : []).map((b, idx) => {
-    const n = b.n != null ? b.n : idx + 1;
-    const id = b.id || `${textId}:${n}`;
-    const linkedFns = fnByBlock.get(id) || (Array.isArray(b.fn) ? b.fn : []);
-    const {
-      id: _bId, n: _bN, type: _bType, kind: _bKind, text: _bText, lines: _bLines,
-      speaker: _bSpeaker, em: _bEm, fn: _bFn,
-      ...extraBlock
-    } = b;
+  const blocks = (Array.isArray(rawBlocks) ? rawBlocks : [])
+    .filter((b) => b && typeof b === 'object')
+    .map((b, idx) => {
+      const n = b.n != null ? b.n : idx + 1;
+      const id = typeof b.id === 'string' && b.id ? b.id : `${textId}:${n}`;
+      const linkedFns = fnByBlock.get(id) || (Array.isArray(b.fn) ? b.fn : []);
+      const {
+        id: _bId, n: _bN, type: _bType, kind: _bKind, text: _bText, lines: _bLines,
+        speaker: _bSpeaker, em: _bEm, fn: _bFn,
+        ...extraBlock
+      } = b;
 
-    if (b.kind === 'verse' || b.type === 'stanza') {
-      const lines = Array.isArray(b.lines)
-        ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l.n != null ? l.n : li + 1, text: String(l.text || '') }))
-        : String(b.text || '').split('\n').map((t, li) => ({ n: li + 1, text: t }));
-      const text = b.text != null ? String(b.text) : lines.map((l) => l.text).join('\n');
+      if (b.kind === 'verse' || b.type === 'stanza') {
+        const lines = Array.isArray(b.lines)
+          ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l && l.n != null ? l.n : li + 1, text: String((l && l.text) || '') }))
+          : String(b.text || '').split('\n').map((t, li) => ({ n: li + 1, text: t }));
+        const text = b.text != null ? String(b.text) : lines.map((l) => l.text).join('\n');
+        return {
+          ...extraBlock,
+          id,
+          n,
+          type: 'stanza',
+          kind: 'verse',
+          text,
+          lines,
+          ...(b.em ? { em: b.em } : {}),
+          ...(linkedFns.length ? { fn: linkedFns } : {}),
+        };
+      }
+
+      if (b.type === 'speech') {
+        return {
+          ...extraBlock,
+          id,
+          n,
+          type: 'speech',
+          kind: b.kind || 'p',
+          speaker: b.speaker || '',
+          text: String(b.text || ''),
+          ...(b.em ? { em: b.em } : {}),
+          ...(linkedFns.length ? { fn: linkedFns } : {}),
+        };
+      }
+
       return {
         ...extraBlock,
         id,
         n,
-        type: 'stanza',
-        kind: 'verse',
-        text,
-        lines,
-        ...(b.em ? { em: b.em } : {}),
-        ...(linkedFns.length ? { fn: linkedFns } : {}),
-      };
-    }
-
-    if (b.type === 'speech') {
-      return {
-        ...extraBlock,
-        id,
-        n,
-        type: 'speech',
+        type: b.type || 'para',
         kind: b.kind || 'p',
-        speaker: b.speaker || '',
         text: String(b.text || ''),
         ...(b.em ? { em: b.em } : {}),
         ...(linkedFns.length ? { fn: linkedFns } : {}),
       };
-    }
-
-    return {
-      ...extraBlock,
-      id,
-      n,
-      type: b.type || 'para',
-      kind: b.kind || 'p',
-      text: String(b.text || ''),
-      ...(b.em ? { em: b.em } : {}),
-      ...(linkedFns.length ? { fn: linkedFns } : {}),
-    };
-  });
+    });
 
   return { blocks, footnotes };
 }
@@ -321,23 +354,23 @@ function extractPlainBlocksText(blocks, footnotes) {
 }
 
 function normalizeWorkRecord(dirName, meta, totalWorkWords) {
-  const workId = meta.id || dirName;
+  const workId = typeof meta.id === 'string' && meta.id ? meta.id : dirName;
   const h = fnv1a(workId);
-  const title = meta.title || dirName;
-  const author = meta.author || 'Unknown';
-  const format = meta.format || 'paperback';
-  const pages = typeof meta.pages === 'number'
+  const title = typeof meta.title === 'string' && meta.title ? meta.title : dirName;
+  const author = typeof meta.author === 'string' && meta.author ? meta.author : 'Unknown';
+  const format = typeof meta.format === 'string' && meta.format ? meta.format : 'paperback';
+  const pages = typeof meta.pages === 'number' && Number.isFinite(meta.pages)
     ? meta.pages
     : (totalWorkWords > 0 ? Math.max(16, Math.round(totalWorkWords / 280)) : 200);
   const baseHeight = HEIGHT_BY_FORMAT[String(format).toLowerCase()] || 216;
-  const heightMm = typeof meta.heightMm === 'number' ? meta.heightMm : baseHeight + (h % 9) - 4;
-  const spineMm = typeof meta.spineMm === 'number'
+  const heightMm = typeof meta.heightMm === 'number' && Number.isFinite(meta.heightMm) ? meta.heightMm : baseHeight + (h % 9) - 4;
+  const spineMm = typeof meta.spineMm === 'number' && Number.isFinite(meta.spineMm)
     ? meta.spineMm
     : (format === 'scans' ? 0 : Math.max(8, Math.min(64, Math.round(pages * 0.055 + 4))));
-  const spineColor = meta.spineColor || SPINE_PALETTE[h % SPINE_PALETTE.length];
+  const spineColor = typeof meta.spineColor === 'string' && meta.spineColor ? meta.spineColor : SPINE_PALETTE[h % SPINE_PALETTE.length];
   const yearNum = typeof meta.year === 'number' && Number.isFinite(meta.year)
     ? meta.year
-    : (meta.year != null && meta.year !== '' && !Number.isNaN(Number(meta.year)) ? Number(meta.year) : null);
+    : (meta.year != null && meta.year !== '' && typeof meta.year !== 'boolean' && !Number.isNaN(Number(meta.year)) ? Number(meta.year) : null);
   const yearLabel = typeof meta.yearLabel === 'string' && meta.yearLabel.trim()
     ? meta.yearLabel.trim()
     : (yearNum != null ? (yearNum < 0 ? `${-yearNum} BC` : String(yearNum)) : '');
@@ -355,75 +388,73 @@ function normalizeWorkRecord(dirName, meta, totalWorkWords) {
   return {
     id: workId,
     title,
-    short: meta.short || computeShortTitle(title),
+    short: (typeof meta.short === 'string' && meta.short) || computeShortTitle(title),
     ...(meta.subtitle ? { subtitle: meta.subtitle } : {}),
     ...(meta.originalTitle ? { originalTitle: meta.originalTitle } : {}),
     author,
-    authorSort: meta.authorSort || computeAuthorSort(author),
+    authorSort: (typeof meta.authorSort === 'string' && meta.authorSort) || computeAuthorSort(author),
     year: yearNum,
     yearLabel,
     translator: meta.translator ?? null,
     translationYear: meta.translationYear ?? null,
-    language: meta.language || 'English',
-    originalLanguage: meta.originalLanguage || meta.language || 'English',
-    kind: meta.kind || 'book',
+    language: (typeof meta.language === 'string' && meta.language) || 'English',
+    originalLanguage: (typeof meta.originalLanguage === 'string' && meta.originalLanguage) || (typeof meta.language === 'string' && meta.language) || 'English',
+    kind: (typeof meta.kind === 'string' && meta.kind) || 'book',
     subjects: Array.isArray(meta.subjects) ? meta.subjects : [],
     motifs: Array.isArray(meta.motifs) ? meta.motifs : [],
-    acquired: meta.acquired || todayIso(),
+    acquired: (typeof meta.acquired === 'string' && meta.acquired) || todayIso(),
     lastOpened: meta.lastOpened ?? null,
-    status: meta.status || 'reading',
-    progress: typeof meta.progress === 'number' ? meta.progress : 0,
-    timesRead: typeof meta.timesRead === 'number' ? meta.timesRead : 0,
+    status: (typeof meta.status === 'string' && meta.status) || 'reading',
+    progress: typeof meta.progress === 'number' && Number.isFinite(meta.progress) ? meta.progress : 0,
+    timesRead: typeof meta.timesRead === 'number' && Number.isFinite(meta.timesRead) ? meta.timesRead : 0,
     annotationCount: 0,
     annotationsInCorpus: 0,
-    note: meta.note || '',
-    edition: meta.edition || 'EPUB',
+    note: typeof meta.note === 'string' ? meta.note : '',
+    edition: (typeof meta.edition === 'string' && meta.edition) || 'EPUB',
     pages,
     format,
     heightMm,
     spineMm,
     spineColor,
-    rights: meta.rights || 'personal copy',
+    rights: (typeof meta.rights === 'string' && meta.rights) || 'personal copy',
     quotable: meta.quotable !== undefined ? Boolean(meta.quotable) : true,
     textSource: meta.textSource ?? null,
     anchorTexts: [],
     passages,
     ...extraMeta,
-    _hasExplicitPages: typeof meta.pages === 'number',
-    _hasExplicitSpineMm: typeof meta.spineMm === 'number',
   };
 }
 
 function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
-  const workId = workMeta.id || dirName;
-  const title = workMeta.title || dirName;
-  const author = workMeta.author || 'Unknown';
-  const chNum = ch.n != null ? ch.n : seq + 1;
+  const workId = typeof workMeta.id === 'string' && workMeta.id ? workMeta.id : dirName;
+  const title = typeof workMeta.title === 'string' && workMeta.title ? workMeta.title : dirName;
+  const author = typeof workMeta.author === 'string' && workMeta.author ? workMeta.author : 'Unknown';
+  const chNum = typeof ch.n === 'number' && Number.isFinite(ch.n) ? ch.n : seq + 1;
   const slugPart = workId.replace(/^w-/, '');
-  const textId = ch.id || `t-${slugPart}-${chNum}`;
+  const textId = typeof ch.id === 'string' && ch.id ? ch.id : `t-${slugPart}-${chNum}`;
   const { blocks, footnotes } = normalizeBlocksAndFootnotes(textId, ch.blocks, ch.footnotes);
 
   const paragraphs = blocks.filter((b) => b.type === 'para').length;
   const speeches = blocks.filter((b) => b.type === 'speech').length;
   const stanzas = blocks.filter((b) => b.type === 'stanza').length;
   const lines = blocks.reduce((acc, b) => acc + (b.lines ? b.lines.length : 0), 0);
-  const words = typeof ch.words === 'number'
+  const words = typeof ch.words === 'number' && Number.isFinite(ch.words)
     ? ch.words
     : blocks.reduce((acc, b) => acc + wordCount(b.lines ? b.lines.map((l) => l.text) : b.text), 0);
-  const chars = typeof ch.chars === 'number'
+  const chars = typeof ch.chars === 'number' && Number.isFinite(ch.chars)
     ? ch.chars
     : blocks.reduce((acc, b) => acc + (b.lines ? b.lines.map((l) => l.text).join('\n').length : String(b.text || '').length), 0);
 
-  const form = ch.form || (stanzas > 0 && paragraphs === 0 ? 'verse' : speeches > 0 && paragraphs === 0 ? 'dialogue' : 'prose');
-  const workShort = workMeta.short || computeShortTitle(title);
-  const textTitle = ch.title || `Chapter ${chNum}`;
-  const textLabel = ch.label || textTitle;
-  let textShort = ch.short || `ch. ${chNum}`;
+  const form = (typeof ch.form === 'string' && ch.form) || (stanzas > 0 && paragraphs === 0 ? 'verse' : speeches > 0 && paragraphs === 0 ? 'dialogue' : 'prose');
+  const workShort = (typeof workMeta.short === 'string' && workMeta.short) || computeShortTitle(title);
+  const textTitle = (typeof ch.title === 'string' && ch.title) || `Chapter ${chNum}`;
+  const textLabel = (typeof ch.label === 'string' && ch.label) || textTitle;
+  let textShort = (typeof ch.short === 'string' && ch.short) || `ch. ${chNum}`;
   if (workShort && textShort.startsWith(`${workShort} · `)) {
     textShort = textShort.slice(workShort.length + 3);
-  } else if (ch.label && textShort.endsWith(` · ${ch.label}`)) {
+  } else if (typeof ch.label === 'string' && ch.label && textShort.endsWith(` · ${ch.label}`)) {
     textShort = ch.label;
-  } else if (workMeta.originalTitle) {
+  } else if (typeof workMeta.originalTitle === 'string' && workMeta.originalTitle) {
     const origShort = computeShortTitle(workMeta.originalTitle);
     if (origShort && textShort.startsWith(`${origShort} · `)) {
       textShort = textShort.slice(origShort.length + 3);
@@ -438,6 +469,21 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
     if (ch[key] !== undefined) extraText[key] = ch[key];
   }
 
+  // Collect only non-standard block/footnote IDs (standard `${textId}:${n}` and `${textId}:fn${k}` resolve via `texts` PK)
+  const customRefs = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (!b.id.startsWith(`${textId}:`) || /^fn/i.test(b.id.slice(textId.length + 1))) {
+      customRefs.push({ targetId: b.id, targetType: 'block' });
+    }
+  }
+  for (let i = 0; i < footnotes.length; i++) {
+    const fn = footnotes[i];
+    if (!fn.id.startsWith(`${textId}:fn`)) {
+      customRefs.push({ targetId: fn.id, targetType: 'footnote' });
+    }
+  }
+
   return {
     id: textId,
     workId,
@@ -449,9 +495,9 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
     label: textLabel,
     short: textShort,
     form,
-    author: ch.author || author,
+    author: (typeof ch.author === 'string' && ch.author) || author,
     translator: ch.translator ?? workMeta.translator ?? null,
-    source: ch.source || workMeta.textSource || { name: workMeta.edition || 'EPUB', ebook: null, url: null },
+    source: ch.source || workMeta.textSource || { name: (typeof workMeta.edition === 'string' && workMeta.edition) || 'EPUB', ebook: null, url: null },
     words,
     chars,
     blockCount: blocks.length,
@@ -462,76 +508,11 @@ function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
     blocks,
     footnotes,
     extra: extraText,
+    customRefs,
   };
 }
 
-// ---------- File system helpers ----------
-
-async function safeReadDir(dirPath) {
-  try {
-    return await fsp.readdir(dirPath, { withFileTypes: true });
-  } catch (err) {
-    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
-    throw err;
-  }
-}
-
-async function safeStat(filePath) {
-  try {
-    return await fsp.stat(filePath);
-  } catch (err) {
-    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
-    throw err;
-  }
-}
-
-async function safeReadText(filePath) {
-  try {
-    return await fsp.readFile(filePath, 'utf8');
-  } catch (err) {
-    if (err && err.code === 'ENOENT') return null;
-    throw err;
-  }
-}
-
-async function safeReadJson(filePath) {
-  const raw = await safeReadText(filePath);
-  if (raw == null) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
-}
-
-function parseJsonl(raw) {
-  if (raw == null) return [];
-  const items = [];
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed) continue;
-    try {
-      items.push(JSON.parse(trimmed));
-    } catch {
-      // Skip malformed JSONL line so one corrupted line does not break indexing.
-    }
-  }
-  return items;
-}
-
-async function mapConcurrent(items, limit, fn) {
-  if (!items.length) return [];
-  const results = new Array(items.length);
-  let nextIdx = 0;
-  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
-    while (nextIdx < items.length) {
-      const idx = nextIdx++;
-      results[idx] = await fn(items[idx], idx);
-    }
-  });
-  await Promise.all(workers);
-  return results;
-}
+// ---------- Linked notes parser (memory/notes/**) ----------
 
 function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
   const fileName = path.posix.basename(relPath);
@@ -593,7 +574,6 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
       if (/^\[\^[^\]]+\]:/.test(trimmed)) footnotes++;
       if (/==[^=\n]+==/.test(line)) highlights++;
 
-      // Wikilinks & embeds: [[target#heading|^block|alias]] or ![[...]]
       const wikiRe = /(!)?\[\[([^\]\n]+)\]\]/g;
       let wm;
       while ((wm = wikiRe.exec(line)) !== null) {
@@ -623,7 +603,6 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
         });
       }
 
-      // Standard Markdown links: [text](url) (skip images/wikilinks already matched)
       const mdRe = /(?<!!)\[([^\]\n]*)\]\(([^)\n]+)\)/g;
       let mm;
       while ((mm = mdRe.exec(line)) !== null) {
@@ -648,7 +627,6 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
         }
       }
 
-      // Inline #tags (avoid headings and URL fragments)
       const tagRe = /(?:^|[\s(])#([a-zA-Z][a-zA-Z0-9_/-]*)/g;
       let tm;
       while ((tm = tagRe.exec(line)) !== null) {
@@ -703,6 +681,60 @@ function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
   };
 }
 
+// ---------- File system helpers ----------
+
+async function safeReadDir(dirPath) {
+  try {
+    return await fsp.readdir(dirPath, { withFileTypes: true });
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
+    throw err;
+  }
+}
+
+async function safeStat(filePath) {
+  try {
+    return await fsp.stat(filePath);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
+async function safeReadText(filePath) {
+  try {
+    return await fsp.readFile(filePath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function safeReadJson(filePath) {
+  const raw = await safeReadText(filePath);
+  if (raw == null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function parseJsonl(raw) {
+  if (raw == null) return [];
+  const items = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      items.push(JSON.parse(trimmed));
+    } catch {
+      // Skip malformed JSONL line so one corrupted line does not break indexing.
+    }
+  }
+  return items;
+}
+
 async function walkLinkedNoteFiles(notesRoot) {
   const results = [];
   async function walk(absDir, relPrefix) {
@@ -726,6 +758,20 @@ async function walkLinkedNoteFiles(notesRoot) {
   return results;
 }
 
+async function mapConcurrent(items, limit, fn) {
+  if (!items.length) return [];
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
 function isSameStat(stat, row) {
   return Boolean(row && stat && row.mtime_ms === stat.mtimeMs && row.size === stat.size);
 }
@@ -745,9 +791,11 @@ function isIgnoredWatchPath(relPosix) {
   return false;
 }
 
-function isCorruptDbError(err) {
-  const msg = String(err?.message || err || '').toLowerCase();
-  const code = String(err?.errcode || err?.code || '').toLowerCase();
+export function isCorruptDbError(err) {
+  if (!err) return false;
+  if (err.errcode === 11 || err.errcode === 26) return true; // SQLITE_CORRUPT, SQLITE_NOTADB
+  const msg = String(err.message || err).toLowerCase();
+  const code = String(err.errstr || err.code || '').toLowerCase();
   return (
     msg.includes('not a database') ||
     msg.includes('malformed') ||
@@ -771,7 +819,7 @@ function isReadOnlyFsError(err) {
   );
 }
 
-// ---------- SQLite Schema ----------
+// ---------- SQLite Schema (physical-location keys prevent duplicate-ID clobbering) ----------
 
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS meta (
@@ -790,8 +838,8 @@ CREATE INDEX IF NOT EXISTS idx_files_kind ON files(kind);
 CREATE INDEX IF NOT EXISTS idx_files_entity ON files(entity_id);
 
 CREATE TABLE IF NOT EXISTS works (
-  id TEXT PRIMARY KEY,
-  dir_name TEXT NOT NULL UNIQUE,
+  dir_name TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
   title TEXT NOT NULL,
   short TEXT NOT NULL,
   author TEXT NOT NULL,
@@ -804,12 +852,13 @@ CREATE TABLE IF NOT EXISTS works (
   meta_json TEXT NOT NULL,
   raw_meta_json TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_works_id ON works(id);
 
 CREATE TABLE IF NOT EXISTS texts (
-  id TEXT PRIMARY KEY,
-  work_id TEXT NOT NULL,
   dir_name TEXT NOT NULL,
   file_name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
   seq INTEGER NOT NULL,
   n INTEGER NOT NULL,
   title TEXT NOT NULL,
@@ -827,15 +876,30 @@ CREATE TABLE IF NOT EXISTS texts (
   stanzas INTEGER NOT NULL,
   lines INTEGER NOT NULL,
   extra_json TEXT NOT NULL DEFAULT '{}',
-  UNIQUE(dir_name, file_name)
+  PRIMARY KEY (dir_name, file_name)
 );
+CREATE INDEX IF NOT EXISTS idx_texts_id ON texts(id);
 CREATE INDEX IF NOT EXISTS idx_texts_work ON texts(work_id, seq);
-CREATE INDEX IF NOT EXISTS idx_texts_dir ON texts(dir_name);
+CREATE INDEX IF NOT EXISTS idx_texts_dir ON texts(dir_name, seq);
+
+CREATE TABLE IF NOT EXISTS target_refs (
+  dir_name TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
+  text_id TEXT,
+  target_type TEXT NOT NULL,
+  PRIMARY KEY (dir_name, file_name, target_id)
+);
+CREATE INDEX IF NOT EXISTS idx_target_refs_target ON target_refs(target_id);
+CREATE INDEX IF NOT EXISTS idx_target_refs_dir ON target_refs(dir_name);
 
 CREATE TABLE IF NOT EXISTS annotations (
-  id TEXT PRIMARY KEY,
   file_name TEXT NOT NULL,
   seq INTEGER NOT NULL,
+  id TEXT NOT NULL,
+  has_explicit_id INTEGER NOT NULL DEFAULT 1,
+  file_work_id TEXT NOT NULL,
   work_id TEXT NOT NULL,
   text_id TEXT,
   target TEXT NOT NULL,
@@ -844,40 +908,46 @@ CREATE TABLE IF NOT EXISTS annotations (
   kind TEXT NOT NULL,
   quote TEXT NOT NULL,
   note TEXT NOT NULL,
-  data_json TEXT NOT NULL
+  raw_json TEXT NOT NULL,
+  data_json TEXT NOT NULL,
+  PRIMARY KEY (file_name, seq)
 );
-CREATE INDEX IF NOT EXISTS idx_annotations_file ON annotations(file_name);
+CREATE INDEX IF NOT EXISTS idx_annotations_id ON annotations(id);
 CREATE INDEX IF NOT EXISTS idx_annotations_work ON annotations(work_id);
 CREATE INDEX IF NOT EXISTS idx_annotations_text ON annotations(text_id);
 
 CREATE TABLE IF NOT EXISTS manuscripts (
-  id TEXT PRIMARY KEY,
-  dir_name TEXT NOT NULL UNIQUE,
+  dir_name TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
   title TEXT NOT NULL,
   kind TEXT NOT NULL,
   started TEXT NOT NULL,
   words INTEGER NOT NULL DEFAULT 0,
   data_json TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_manuscripts_id ON manuscripts(id);
 
 CREATE TABLE IF NOT EXISTS manuscript_chapters (
-  id TEXT PRIMARY KEY,
-  manuscript_id TEXT NOT NULL,
   dir_name TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  id TEXT NOT NULL,
+  manuscript_id TEXT NOT NULL,
   n INTEGER NOT NULL,
   file_name TEXT,
   title TEXT NOT NULL,
   words INTEGER NOT NULL,
   last_edited TEXT NOT NULL,
   data_json TEXT NOT NULL,
-  raw_text TEXT NOT NULL
+  raw_text TEXT NOT NULL,
+  PRIMARY KEY (dir_name, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_ms_chapters_ms ON manuscript_chapters(manuscript_id, n);
-CREATE INDEX IF NOT EXISTS idx_ms_chapters_dir ON manuscript_chapters(dir_name);
 
 CREATE TABLE IF NOT EXISTS memories (
-  id TEXT PRIMARY KEY,
-  rel_path TEXT NOT NULL UNIQUE,
+  rel_path TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  raw_id TEXT NOT NULL DEFAULT '',
+  slug TEXT NOT NULL DEFAULT '',
   file_name TEXT NOT NULL,
   date TEXT NOT NULL,
   kind TEXT NOT NULL,
@@ -889,21 +959,21 @@ CREATE TABLE IF NOT EXISTS memories (
 CREATE INDEX IF NOT EXISTS idx_memories_date ON memories(date, id);
 
 CREATE TABLE IF NOT EXISTS agent_memory (
-  id TEXT NOT NULL,
   agent_id TEXT NOT NULL,
-  bucket TEXT NOT NULL,
   file_name TEXT NOT NULL,
   seq INTEGER NOT NULL,
+  id TEXT NOT NULL,
+  bucket TEXT NOT NULL,
   date TEXT NOT NULL,
   title TEXT NOT NULL,
   data_json TEXT NOT NULL,
-  PRIMARY KEY (agent_id, id)
+  PRIMARY KEY (agent_id, file_name, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_agent_memory_agent ON agent_memory(agent_id, bucket, seq);
 
 CREATE TABLE IF NOT EXISTS summons (
-  id TEXT PRIMARY KEY,
-  file_name TEXT NOT NULL UNIQUE,
+  file_name TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
   date TEXT NOT NULL,
   agent TEXT NOT NULL,
   surface TEXT NOT NULL,
@@ -1029,6 +1099,23 @@ export class ArchiveIndex extends EventEmitter {
     this._stmts = null;
   }
 
+  _removeDbFiles() {
+    for (const suffix of ['', '-wal', '-shm']) {
+      try { fs.rmSync(this.dbPath + suffix, { force: true }); } catch {}
+    }
+  }
+
+  _recoverFromCorruption() {
+    if (this.db) {
+      try { this.db.close(); } catch {}
+      this.db = null;
+      this._stmts = null;
+    }
+    this._hasSyncedOnce = false;
+    this._removeDbFiles();
+    this.open();
+  }
+
   open() {
     if (this.db && !this.closed) return this;
     this.closed = false;
@@ -1043,9 +1130,8 @@ export class ArchiveIndex extends EventEmitter {
         }
         db.exec('PRAGMA temp_store = MEMORY;');
         db.exec('PRAGMA foreign_keys = ON;');
-        db.exec('PRAGMA cache_size = -16000;'); // ~16 MB page cache
+        db.exec('PRAGMA cache_size = -16000;');
 
-        // Check schema version if meta table already exists
         const hasMeta = db
           .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'")
           .get();
@@ -1056,7 +1142,6 @@ export class ArchiveIndex extends EventEmitter {
             db.close();
             return { rebuild: true };
           }
-          // Fast sanity check (avoids full-DB B-tree scan of PRAGMA quick_check on 500-book caches)
           const hasFiles = db
             .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='files'")
             .get();
@@ -1079,24 +1164,18 @@ export class ArchiveIndex extends EventEmitter {
       }
     };
 
-    const removeDbFiles = () => {
-      for (const suffix of ['', '-wal', '-shm']) {
-        try { fs.rmSync(this.dbPath + suffix, { force: true }); } catch {}
-      }
-    };
-
     try {
       fs.mkdirSync(this.indexDir, { recursive: true });
       let res = initDb(this.dbPath);
       if (res.rebuild) {
-        removeDbFiles();
+        this._removeDbFiles();
         res = initDb(this.dbPath);
       }
       this.db = res.db;
       this.inMemory = false;
     } catch (err) {
       if (isCorruptDbError(err)) {
-        removeDbFiles();
+        this._removeDbFiles();
         try {
           fs.mkdirSync(this.indexDir, { recursive: true });
           const res = initDb(this.dbPath);
@@ -1131,6 +1210,7 @@ export class ArchiveIndex extends EventEmitter {
       ),
       deleteFile: db.prepare('DELETE FROM files WHERE rel_path = ?'),
       deleteFilesByPrefix: db.prepare('DELETE FROM files WHERE rel_path LIKE ?'),
+
       upsertSearch: db.prepare(`
         INSERT INTO search_docs (ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date, content)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -1147,73 +1227,80 @@ export class ArchiveIndex extends EventEmitter {
           content = excluded.content
       `),
       deleteSearchByKey: db.prepare('DELETE FROM search_docs WHERE ref_key = ?'),
-      deleteSearchByWork: db.prepare("DELETE FROM search_docs WHERE work_id = ? AND kind IN ('book', 'manuscript')"),
-      deleteSearchByKind: db.prepare('DELETE FROM search_docs WHERE kind = ?'),
       deleteSearchByPrefix: db.prepare('DELETE FROM search_docs WHERE ref_key LIKE ?'),
 
       getWorkByDir: db.prepare('SELECT * FROM works WHERE dir_name = ?'),
-      getWorkById: db.prepare('SELECT * FROM works WHERE id = ?'),
+      getWorkById: db.prepare('SELECT * FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1'),
       upsertWork: db.prepare(`
         INSERT OR REPLACE INTO works
-          (id, dir_name, title, short, author, author_sort, year, year_label, acquired, status, total_words, meta_json, raw_meta_json)
+          (dir_name, id, title, short, author, author_sort, year, year_label, acquired, status, total_words, meta_json, raw_meta_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
-      updateWorkWords: db.prepare('UPDATE works SET total_words = ?, meta_json = ? WHERE id = ?'),
       deleteWorkByDir: db.prepare('DELETE FROM works WHERE dir_name = ?'),
 
       upsertText: db.prepare(`
         INSERT OR REPLACE INTO texts
-          (id, work_id, dir_name, file_name, seq, n, title, label, short, form, author, translator, source_json, words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json)
+          (dir_name, file_name, id, work_id, seq, n, title, label, short, form, author, translator, source_json, words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
       getTextByDirFile: db.prepare('SELECT id, work_id FROM texts WHERE dir_name = ? AND file_name = ?'),
-      getTextWorkById: db.prepare('SELECT work_id FROM texts WHERE id = ?'),
+      getTextWorkById: db.prepare('SELECT work_id FROM texts WHERE id = ? ORDER BY dir_name ASC, seq ASC LIMIT 1'),
       deleteTextByDirFile: db.prepare('DELETE FROM texts WHERE dir_name = ? AND file_name = ?'),
       deleteTextsByDir: db.prepare('DELETE FROM texts WHERE dir_name = ?'),
-      sumWorkWords: db.prepare('SELECT COALESCE(SUM(words), 0) AS total FROM texts WHERE work_id = ?'),
-      listTextsForDir: db.prepare('SELECT id, file_name, seq FROM texts WHERE dir_name = ?'),
-      updateTextSeq: db.prepare('UPDATE texts SET seq = ? WHERE id = ?'),
+      sumWorkWordsByDir: db.prepare('SELECT COALESCE(SUM(words), 0) AS total FROM texts WHERE dir_name = ?'),
+      listTextsForDir: db.prepare('SELECT dir_name, file_name, id, seq FROM texts WHERE dir_name = ?'),
+      updateTextSeq: db.prepare('UPDATE texts SET seq = ? WHERE dir_name = ? AND file_name = ?'),
 
+      deleteTargetRefsByDir: db.prepare('DELETE FROM target_refs WHERE dir_name = ?'),
+      deleteTargetRefsByDirFile: db.prepare('DELETE FROM target_refs WHERE dir_name = ? AND file_name = ?'),
+      upsertTargetRef: db.prepare(
+        'INSERT OR REPLACE INTO target_refs (dir_name, file_name, target_id, work_id, text_id, target_type) VALUES (?, ?, ?, ?, ?, ?)'
+      ),
+      findTargetRef: db.prepare(
+        'SELECT work_id, text_id, target_type FROM target_refs WHERE target_id = ? ORDER BY dir_name ASC, file_name ASC LIMIT 1'
+      ),
+
+      countAnnotations: db.prepare('SELECT COUNT(*) AS c FROM annotations'),
+      allAnnotationsRaw: db.prepare('SELECT file_name, seq, file_work_id, raw_json FROM annotations'),
       deleteAnnotationsByFile: db.prepare('DELETE FROM annotations WHERE file_name = ?'),
-      selectAnnotationIdsByFile: db.prepare('SELECT id FROM annotations WHERE file_name = ?'),
+      selectAnnotationsByFile: db.prepare('SELECT seq, id FROM annotations WHERE file_name = ?'),
       upsertAnnotation: db.prepare(`
         INSERT OR REPLACE INTO annotations
-          (id, file_name, seq, work_id, text_id, target, target_type, date, kind, quote, note, data_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (file_name, seq, id, has_explicit_id, file_work_id, work_id, text_id, target, target_type, date, kind, quote, note, raw_json, data_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
 
       getManuscriptByDir: db.prepare('SELECT id FROM manuscripts WHERE dir_name = ?'),
       deleteManuscriptByDir: db.prepare('DELETE FROM manuscripts WHERE dir_name = ?'),
       deleteMsChaptersByDir: db.prepare('DELETE FROM manuscript_chapters WHERE dir_name = ?'),
-      selectMsChapterIdsByDir: db.prepare('SELECT id FROM manuscript_chapters WHERE dir_name = ?'),
       upsertManuscript: db.prepare(`
-        INSERT OR REPLACE INTO manuscripts (id, dir_name, title, kind, started, words, data_json)
+        INSERT OR REPLACE INTO manuscripts (dir_name, id, title, kind, started, words, data_json)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `),
       upsertMsChapter: db.prepare(`
         INSERT OR REPLACE INTO manuscript_chapters
-          (id, manuscript_id, dir_name, n, file_name, title, words, last_edited, data_json, raw_text)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (dir_name, seq, id, manuscript_id, n, file_name, title, words, last_edited, data_json, raw_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
 
       getMemoryByRel: db.prepare('SELECT id FROM memories WHERE rel_path = ?'),
       allMemoryIds: db.prepare('SELECT id, rel_path FROM memories'),
       deleteMemoryByRel: db.prepare('DELETE FROM memories WHERE rel_path = ?'),
       upsertMemory: db.prepare(`
-        INSERT OR REPLACE INTO memories (id, rel_path, file_name, date, kind, title, voice, words, data_json)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT OR REPLACE INTO memories (rel_path, id, raw_id, slug, file_name, date, kind, title, voice, words, data_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
 
       deleteAgentMemoryByAgent: db.prepare('DELETE FROM agent_memory WHERE agent_id = ?'),
       upsertAgentMemory: db.prepare(`
-        INSERT OR REPLACE INTO agent_memory (id, agent_id, bucket, file_name, seq, date, title, data_json)
+        INSERT OR REPLACE INTO agent_memory (agent_id, file_name, seq, id, bucket, date, title, data_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `),
 
       getSummonByFile: db.prepare('SELECT id FROM summons WHERE file_name = ?'),
       deleteSummonByFile: db.prepare('DELETE FROM summons WHERE file_name = ?'),
       upsertSummon: db.prepare(`
-        INSERT OR REPLACE INTO summons (id, file_name, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json)
+        INSERT OR REPLACE INTO summons (file_name, id, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `),
 
@@ -1245,7 +1332,6 @@ export class ArchiveIndex extends EventEmitter {
     if (!this.db) {
       this.open();
     } else if (!this.inMemory && !fs.existsSync(this.dbPath)) {
-      // Index DB was deleted externally while open: cleanly recreate it!
       try { this.db.close(); } catch {}
       this.db = null;
       this._stmts = null;
@@ -1256,8 +1342,16 @@ export class ArchiveIndex extends EventEmitter {
 
   hasCachedData() {
     this._ensureOpen();
-    const row = this.db.prepare('SELECT 1 AS ok FROM files LIMIT 1').get();
-    return Boolean(row && row.ok === 1);
+    try {
+      const row = this.db.prepare('SELECT 1 AS ok FROM files LIMIT 1').get();
+      return Boolean(row && row.ok === 1);
+    } catch (err) {
+      if (isCorruptDbError(err)) {
+        this._recoverFromCorruption();
+        return false;
+      }
+      throw err;
+    }
   }
 
   /**
@@ -1293,23 +1387,36 @@ export class ArchiveIndex extends EventEmitter {
 
   getMeta(key) {
     this._ensureOpen();
-    const row = this._stmts.getMeta.get(key);
+    const row = this._stmts.getMeta.get(sqlStr(key));
     return row ? row.value : null;
   }
 
   setMeta(key, value) {
     this._ensureOpen();
-    this._stmts.setMeta.run(key, String(value));
+    this._stmts.setMeta.run(sqlStr(key), sqlStr(value));
   }
 
   /**
    * Synchronize the SQLite cache with the plain files on disk.
    * Only reads and updates files whose mtime or size changed (or that were added/removed).
+   * Automatically recovers and rebuilds if the SQLite file is corrupted mid-file.
    */
   sync(opts = {}) {
-    const task = this._syncQueue.then(() => this._doSync(opts));
+    const task = this._syncQueue.then(() => this._doSyncWithRecovery(opts));
     this._syncQueue = task.catch(() => {});
     return task;
+  }
+
+  async _doSyncWithRecovery(opts = {}) {
+    try {
+      return await this._doSync(opts);
+    } catch (err) {
+      if (!this.closed && isCorruptDbError(err)) {
+        this._recoverFromCorruption();
+        return this._doSync({ ...opts, force: true, dirtyPaths: null });
+      }
+      throw err;
+    }
   }
 
   async _doSync(opts = {}) {
@@ -1319,7 +1426,6 @@ export class ArchiveIndex extends EventEmitter {
     const t0 = performance.now();
     this._ensureOpen();
 
-    // Fast path: if watcher is running, we already synced once, no dirty paths, and not forced
     if (
       this.watching &&
       this._hasSyncedOnce &&
@@ -1339,7 +1445,6 @@ export class ArchiveIndex extends EventEmitter {
       };
     }
 
-    // Consume pending watcher dirty paths if any
     let dirtySet = null;
     if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
       dirtySet = new Set(opts.dirtyPaths);
@@ -1370,7 +1475,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const touchedBookDirs = new Set();
     const touchedBookMetaDirs = new Set();
-    const touchedBookTextFiles = new Map(); // dirName -> Set(fileName)
+    const touchedBookTextFiles = new Map();
     const touchedNoteFiles = new Set();
     const touchedMsDirs = new Set();
     const touchedMemPaths = new Set();
@@ -1410,7 +1515,8 @@ export class ArchiveIndex extends EventEmitter {
         touchedMsDirs.add(parts[1]);
       } else if (parts[0] === 'memory') {
         if (parts.length === 1) { needsFallbackFull = true; break; }
-        if (MEMORY_SUBDIRS.includes(parts[1])) {
+        const memPrefix = `${parts[0]}/${parts[1]}`;
+        if (MEMORY_DIRS.includes(memPrefix)) {
           if (parts.length === 2) { needsFallbackFull = true; break; }
           if (parts.length === 3 && parts[2].toLowerCase().endsWith('.md')) {
             touchedMemPaths.add(rel);
@@ -1421,7 +1527,6 @@ export class ArchiveIndex extends EventEmitter {
           if (LINKED_NOTE_EXTS.has(ext)) {
             touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
           } else {
-            // Directory added/removed/renamed under memory/notes
             needsFallbackFull = true;
             break;
           }
@@ -1447,8 +1552,8 @@ export class ArchiveIndex extends EventEmitter {
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
+    let booksMutated = false;
 
-    // 1. Touched books (full dir scan for touchedBookDirs, or individual files for meta/text)
     const allBookDirs = new Set([...touchedBookDirs, ...touchedBookMetaDirs, ...touchedBookTextFiles.keys()]);
     for (const dirName of allBookDirs) {
       const onlyFiles = !touchedBookDirs.has(dirName) && !touchedBookMetaDirs.has(dirName)
@@ -1461,10 +1566,10 @@ export class ArchiveIndex extends EventEmitter {
       filesScanned += stats.scanned;
       filesUpdated += stats.updated;
       filesRemoved += stats.removed;
+      if (stats.updated > 0 || stats.removed > 0) booksMutated = true;
       changes.push(...stats.changes);
     }
 
-    // 2. Touched notes
     for (const fileName of touchedNoteFiles) {
       const stats = await this._syncSingleNoteFile(fileName, existingFiles);
       filesScanned += stats.scanned;
@@ -1473,7 +1578,10 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
-    // 3. Touched manuscripts
+    if (booksMutated) {
+      this._reconcileAnnotationsIfNeeded();
+    }
+
     for (const dirName of touchedMsDirs) {
       const stats = await this._syncSingleManuscript(dirName, existingFiles);
       filesScanned += stats.scanned;
@@ -1482,7 +1590,6 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
-    // 4. Touched human memories
     for (const relPath of touchedMemPaths) {
       const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
       filesScanned += stats.scanned;
@@ -1491,7 +1598,6 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
-    // 4b. Touched linked notes (memory/notes/**)
     if (touchedLinkedNoteRels.size > 0) {
       const stats = await this._syncLinkedNotes(existingFiles, [...touchedLinkedNoteRels]);
       filesScanned += stats.scanned;
@@ -1500,7 +1606,6 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
-    // 5. Touched agent memories
     for (const agentId of touchedAgents) {
       const stats = await this._syncSingleAgent(agentId, existingFiles);
       filesScanned += stats.scanned;
@@ -1509,7 +1614,6 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
-    // 6. Touched summons
     for (const fileName of touchedSummonFiles) {
       const stats = await this._syncSingleSummonFile(fileName, existingFiles);
       filesScanned += stats.scanned;
@@ -1518,7 +1622,6 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
-    // 7. State
     if (touchedState) {
       const stats = await this._syncStateFile(existingFiles);
       filesScanned += stats.scanned;
@@ -1556,8 +1659,9 @@ export class ArchiveIndex extends EventEmitter {
     let filesScanned = 0;
     let filesUpdated = 0;
     let filesRemoved = 0;
+    let booksMutated = false;
 
-    // 1. Books (process in bounded batches so peak RAM stays low even at 500 books)
+    // 1. Books
     const booksBase = path.join(this.archiveDir, 'books');
     const diskBookDirs = (await safeReadDir(booksBase))
       .filter((d) => d.isDirectory())
@@ -1565,7 +1669,6 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskBookSet = new Set(diskBookDirs);
 
-    // Find deleted book directories
     const indexedBookDirs = new Set();
     for (const [rel, row] of existingFiles) {
       if (row.kind === 'book_meta' || row.kind === 'book_text') {
@@ -1575,6 +1678,7 @@ export class ArchiveIndex extends EventEmitter {
     }
     const removedBookDirs = [...indexedBookDirs].filter((d) => !diskBookSet.has(d));
     if (removedBookDirs.length > 0) {
+      booksMutated = true;
       this._runTx(() => {
         for (const dirName of removedBookDirs) {
           const r = this._deleteBookFromDb(dirName);
@@ -1584,7 +1688,6 @@ export class ArchiveIndex extends EventEmitter {
       });
     }
 
-    // Scan books with bounded I/O concurrency to avoid thrashing the libuv threadpool on NTFS.
     for (let i = 0; i < diskBookDirs.length; i += BOOK_BATCH_SIZE) {
       const batch = diskBookDirs.slice(i, i + BOOK_BATCH_SIZE);
       const batchPrepared = await mapConcurrent(batch, 4, (dirName) =>
@@ -1596,6 +1699,7 @@ export class ArchiveIndex extends EventEmitter {
         if (p.hasChanges) anyWork = true;
       }
       if (anyWork) {
+        booksMutated = true;
         this._runTx(() => {
           for (const p of batchPrepared) {
             if (!p.hasChanges) continue;
@@ -1632,7 +1736,11 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    // 3. Manuscripts (manuscripts/<dir>/)
+    if (booksMutated) {
+      this._reconcileAnnotationsIfNeeded();
+    }
+
+    // 3. Manuscripts
     const msBase = path.join(this.archiveDir, 'manuscripts');
     const diskMsDirs = (await safeReadDir(msBase))
       .filter((d) => d.isDirectory())
@@ -1653,13 +1761,13 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...st.changes);
     }
 
-    // 4. Human memories (memory/yours/*.md and memory/her/*.md)
+    // 4. Human memories (memory/yours/*.md and legacy memory/her/*.md)
     const diskMemRels = [];
-    for (const sub of MEMORY_SUBDIRS) {
-      const memDir = path.join(this.archiveDir, 'memory', sub);
+    for (const memRelDir of MEMORY_DIRS) {
+      const memDir = path.join(this.archiveDir, ...memRelDir.split('/'));
       const entries = (await safeReadDir(memDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
-        .map((d) => `memory/${sub}/${d.name}`)
+        .map((d) => `${memRelDir}/${d.name}`)
         .sort(naturalSort);
       diskMemRels.push(...entries);
     }
@@ -1682,7 +1790,7 @@ export class ArchiveIndex extends EventEmitter {
     filesRemoved += lnSt.removed;
     changes.push(...lnSt.changes);
 
-    // 5. Agent memory (memory/agents/<agent>/*.jsonl)
+    // 5. Agent memory
     for (const agentId of AGENT_IDS) {
       const st = await this._syncSingleAgent(agentId, existingFiles);
       filesScanned += st.scanned;
@@ -1691,7 +1799,7 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...st.changes);
     }
 
-    // 6. Summons (summons/*.json)
+    // 6. Summons
     const summonsBase = path.join(this.archiveDir, 'summons');
     const diskSummonFiles = (await safeReadDir(summonsBase))
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
@@ -1709,7 +1817,7 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...st.changes);
     }
 
-    // 7. State (state.json)
+    // 7. State
     const stateSt = await this._syncStateFile(existingFiles);
     filesScanned += stateSt.scanned;
     filesUpdated += stateSt.updated;
@@ -1754,14 +1862,15 @@ export class ArchiveIndex extends EventEmitter {
     const existingTexts = this._stmts.listTextsForDir.all(dirName);
 
     for (const t of existingTexts) {
-      this._stmts.deleteSearchByKey.run(`text:${t.id}`);
+      this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${t.file_name}`);
       changes.push({ kind: 'text', action: 'removed', id: t.id, workId: existingWork?.id || dirName });
       removed++;
     }
     this._stmts.deleteTextsByDir.run(dirName);
+    this._stmts.deleteTargetRefsByDir.run(dirName);
 
     if (existingWork) {
-      this._stmts.deleteSearchByKey.run(`work:${existingWork.id}`);
+      this._stmts.deleteSearchByKey.run(`work-dir:${dirName}`);
       this._stmts.deleteWorkByDir.run(dirName);
       changes.push({ kind: 'work', action: 'removed', id: existingWork.id, workId: existingWork.id });
       removed++;
@@ -1821,7 +1930,6 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    // Detect deleted chapter files during full dir scan
     if (allDiskTextFiles !== null) {
       const diskSet = new Set(allDiskTextFiles);
       const prefix = `books/${dirName}/text/`;
@@ -1843,7 +1951,7 @@ export class ArchiveIndex extends EventEmitter {
     let rawMeta = null;
     if (metaChanged) {
       rawMeta = await safeReadJson(metaPath);
-      if (!rawMeta || typeof rawMeta !== 'object') {
+      if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
         const hadWork = Boolean(this._stmts.getWorkByDir.get(dirName));
         return { dirName, deleted: hadWork, hasChanges: hadWork, scanned };
       }
@@ -1851,7 +1959,7 @@ export class ArchiveIndex extends EventEmitter {
       const wRow = this._stmts.getWorkByDir.get(dirName);
       if (!wRow) {
         rawMeta = await safeReadJson(metaPath);
-        if (!rawMeta || typeof rawMeta !== 'object') {
+        if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
           return { dirName, deleted: false, hasChanges: false, scanned };
         }
       } else {
@@ -1859,7 +1967,6 @@ export class ArchiveIndex extends EventEmitter {
       }
     }
 
-    // Read only the changed text files from disk
     const parsedTexts = await mapConcurrent(changedTexts, 32, async ({ fileName, rel, st }) => {
       const ch = await safeReadJson(path.join(textDir, fileName));
       return { fileName, rel, st, ch };
@@ -1888,23 +1995,17 @@ export class ArchiveIndex extends EventEmitter {
 
     const { dirName, metaRel, metaStat, metaChanged, rawMeta, allDiskTextFiles, parsedTexts, removedTextFiles } = prep;
     const existingWork = this._stmts.getWorkByDir.get(dirName);
-    const workId = rawMeta.id || dirName;
+    const workId = typeof rawMeta.id === 'string' && rawMeta.id ? rawMeta.id : dirName;
     const changes = [];
     let updated = 0;
     let removed = 0;
-
-    // If workId changed inside meta.json for same dir, clean old workId
-    if (existingWork && existingWork.id !== workId) {
-      const r = this._deleteBookFromDb(dirName);
-      removed += r.removed;
-      changes.push(...r.changes);
-    }
 
     // Remove deleted chapter files
     for (const { fileName, rel } of removedTextFiles) {
       const prevText = this._stmts.getTextByDirFile.get(dirName, fileName);
       if (prevText) {
-        this._stmts.deleteSearchByKey.run(`text:${prevText.id}`);
+        this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${fileName}`);
+        this._stmts.deleteTargetRefsByDirFile.run(dirName, fileName);
         this._stmts.deleteTextByDirFile.run(dirName, fileName);
         changes.push({ kind: 'text', action: 'removed', id: prevText.id, workId });
       }
@@ -1912,7 +2013,7 @@ export class ArchiveIndex extends EventEmitter {
       removed++;
     }
 
-    // Determine sequence map for chapters
+    // Sequence map for chapters within this book directory
     const seqByFile = new Map();
     if (allDiskTextFiles) {
       for (let i = 0; i < allDiskTextFiles.length; i++) seqByFile.set(allDiskTextFiles[i], i);
@@ -1922,8 +2023,7 @@ export class ArchiveIndex extends EventEmitter {
       for (let i = 0; i < merged.length; i++) seqByFile.set(merged[i], i);
     }
 
-    // Upsert changed chapter files
-    const workShort = rawMeta.short || computeShortTitle(rawMeta.title || dirName);
+    const workShort = (typeof rawMeta.short === 'string' && rawMeta.short) || computeShortTitle(rawMeta.title || dirName);
     const workYearLabel = typeof rawMeta.yearLabel === 'string' && rawMeta.yearLabel.trim()
       ? rawMeta.yearLabel.trim()
       : (typeof rawMeta.year === 'number' && Number.isFinite(rawMeta.year)
@@ -1931,14 +2031,15 @@ export class ArchiveIndex extends EventEmitter {
         : '');
 
     for (const { fileName, rel, st, ch } of parsedTexts) {
-      if (!ch || typeof ch !== 'object') {
+      if (!ch || typeof ch !== 'object' || Array.isArray(ch)) {
         const prevText = this._stmts.getTextByDirFile.get(dirName, fileName);
         if (prevText) {
-          this._stmts.deleteSearchByKey.run(`text:${prevText.id}`);
+          this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${fileName}`);
+          this._stmts.deleteTargetRefsByDirFile.run(dirName, fileName);
           this._stmts.deleteTextByDirFile.run(dirName, fileName);
           changes.push({ kind: 'text', action: 'removed', id: prevText.id, workId });
         }
-        this._stmts.upsertFile.run(rel, 'book_text', workId, st.mtimeMs, st.size);
+        this._stmts.upsertFile.run(rel, 'book_text', sqlStr(workId), sqlReal(st.mtimeMs), sqlInt(st.size));
         continue;
       }
 
@@ -1946,51 +2047,59 @@ export class ArchiveIndex extends EventEmitter {
       const seq = seqByFile.has(fileName) ? seqByFile.get(fileName) : 0;
       const rec = normalizeTextRecord(rawMeta, dirName, fileName, seq, ch);
 
-      if (prevText && prevText.id !== rec.id) {
-        this._stmts.deleteSearchByKey.run(`text:${prevText.id}`);
-        this._stmts.deleteTextByDirFile.run(dirName, fileName);
-      }
-
       this._stmts.upsertText.run(
-        rec.id,
-        rec.workId,
-        rec.dirName,
-        rec.fileName,
-        rec.seq,
-        rec.n,
-        rec.title,
-        rec.label,
-        rec.short,
-        rec.form,
-        rec.author,
-        rec.translator,
+        sqlStr(rec.dirName),
+        sqlStr(rec.fileName),
+        sqlStr(rec.id),
+        sqlStr(rec.workId),
+        sqlInt(rec.seq),
+        sqlInt(rec.n),
+        sqlStr(rec.title),
+        sqlStr(rec.label),
+        sqlStr(rec.short),
+        sqlStr(rec.form),
+        sqlStr(rec.author),
+        sqlNullableStr(rec.translator),
         JSON.stringify(rec.source),
-        rec.words,
-        rec.chars,
-        rec.blockCount,
-        rec.paragraphs,
-        rec.speeches,
-        rec.stanzas,
-        rec.lines,
+        sqlInt(rec.words),
+        sqlInt(rec.chars),
+        sqlInt(rec.blockCount),
+        sqlInt(rec.paragraphs),
+        sqlInt(rec.speeches),
+        sqlInt(rec.stanzas),
+        sqlInt(rec.lines),
         JSON.stringify(rec.extra || {})
       );
 
+      // Update custom target refs for this chapter
+      this._stmts.deleteTargetRefsByDirFile.run(dirName, fileName);
+      for (const ref of rec.customRefs) {
+        this._stmts.upsertTargetRef.run(
+          sqlStr(dirName),
+          sqlStr(fileName),
+          sqlStr(ref.targetId),
+          sqlStr(rec.workId),
+          sqlStr(rec.id),
+          sqlStr(ref.targetType)
+        );
+      }
+
       const plainText = extractPlainBlocksText(rec.blocks, rec.footnotes);
       this._stmts.upsertSearch.run(
-        `text:${rec.id}`,
+        `text-file:${dirName}/${fileName}`,
         'book',
-        rec.id,
-        rec.workId,
-        rec.id,
+        sqlStr(rec.id),
+        sqlStr(rec.workId),
+        sqlStr(rec.id),
         null,
-        rec.author,
-        `${workShort} · ${rec.short}`,
-        rec.title,
-        workYearLabel,
-        plainText
+        sqlStr(rec.author),
+        sqlStr(`${workShort} · ${rec.short}`),
+        sqlStr(rec.title),
+        sqlStr(workYearLabel),
+        sqlStr(plainText)
       );
 
-      this._stmts.upsertFile.run(rel, 'book_text', workId, st.mtimeMs, st.size);
+      this._stmts.upsertFile.run(rel, 'book_text', sqlStr(workId), sqlReal(st.mtimeMs), sqlInt(st.size));
       changes.push({
         kind: 'text',
         action: prevText ? 'updated' : 'added',
@@ -2001,61 +2110,74 @@ export class ArchiveIndex extends EventEmitter {
       updated++;
     }
 
-    // Re-sync seq numbers if chapters were added/removed so order matches naturalSort(fileName)
     if (parsedTexts.length > 0 || removedTextFiles.length > 0) {
       const currentTexts = this._stmts.listTextsForDir.all(dirName);
       currentTexts.sort((a, b) => naturalSort(a.file_name, b.file_name));
       for (let i = 0; i < currentTexts.length; i++) {
         if (currentTexts[i].seq !== i) {
-          this._stmts.updateTextSeq.run(i, currentTexts[i].id);
+          this._stmts.updateTextSeq.run(i, currentTexts[i].dir_name, currentTexts[i].file_name);
         }
       }
     }
 
-    // Recompute work total words & upsert work record
-    const sumRow = this._stmts.sumWorkWords.get(workId);
+    // Recompute work total words for this directory & upsert work record
+    const sumRow = this._stmts.sumWorkWordsByDir.get(dirName);
     const totalWords = sumRow ? Number(sumRow.total) || 0 : 0;
-    const workObj = normalizeWorkRecord(dirName, rawMeta, totalWords);
-    const { _hasExplicitPages, _hasExplicitSpineMm, ...cleanWorkObj } = workObj;
+    const cleanWorkObj = normalizeWorkRecord(dirName, rawMeta, totalWords);
 
     this._stmts.upsertWork.run(
-      cleanWorkObj.id,
-      dirName,
-      cleanWorkObj.title,
-      cleanWorkObj.short,
-      cleanWorkObj.author,
-      cleanWorkObj.authorSort,
-      cleanWorkObj.year,
-      cleanWorkObj.yearLabel,
-      cleanWorkObj.acquired,
-      cleanWorkObj.status,
-      totalWords,
+      sqlStr(dirName),
+      sqlStr(cleanWorkObj.id),
+      sqlStr(cleanWorkObj.title),
+      sqlStr(cleanWorkObj.short),
+      sqlStr(cleanWorkObj.author),
+      sqlStr(cleanWorkObj.authorSort),
+      sqlNullableInt(cleanWorkObj.year),
+      sqlStr(cleanWorkObj.yearLabel),
+      sqlStr(cleanWorkObj.acquired),
+      sqlStr(cleanWorkObj.status),
+      sqlInt(totalWords),
       JSON.stringify(cleanWorkObj),
       JSON.stringify(rawMeta)
     );
+
+    // Update passage target refs from meta.json
+    this._stmts.deleteTargetRefsByDirFile.run(dirName, 'meta.json');
+    for (const p of cleanWorkObj.passages || []) {
+      if (p && typeof p.id === 'string' && p.id) {
+        this._stmts.upsertTargetRef.run(
+          sqlStr(dirName),
+          'meta.json',
+          sqlStr(p.id),
+          sqlStr(cleanWorkObj.id),
+          null,
+          'passage'
+        );
+      }
+    }
 
     const workContentParts = [];
     if (cleanWorkObj.note) workContentParts.push(cleanWorkObj.note);
     if (cleanWorkObj.subjects?.length) workContentParts.push(cleanWorkObj.subjects.join(' '));
     for (const p of cleanWorkObj.passages || []) {
-      if (p && p.text) workContentParts.push(p.text);
+      if (p && p.text) workContentParts.push(String(p.text));
     }
     this._stmts.upsertSearch.run(
-      `work:${cleanWorkObj.id}`,
+      `work-dir:${dirName}`,
       'book',
-      cleanWorkObj.id,
-      cleanWorkObj.id,
+      sqlStr(cleanWorkObj.id),
+      sqlStr(cleanWorkObj.id),
       null,
       null,
-      cleanWorkObj.author,
-      cleanWorkObj.title,
-      cleanWorkObj.short,
-      cleanWorkObj.yearLabel,
-      workContentParts.join('\n\n')
+      sqlStr(cleanWorkObj.author),
+      sqlStr(cleanWorkObj.title),
+      sqlStr(cleanWorkObj.short),
+      sqlStr(cleanWorkObj.yearLabel),
+      sqlStr(workContentParts.join('\n\n'))
     );
 
     if (metaChanged) {
-      this._stmts.upsertFile.run(metaRel, 'book_meta', workId, metaStat.mtimeMs, metaStat.size);
+      this._stmts.upsertFile.run(metaRel, 'book_meta', sqlStr(workId), sqlReal(metaStat.mtimeMs), sqlInt(metaStat.size));
       changes.push({
         kind: 'work',
         action: existingWork ? 'updated' : 'added',
@@ -2077,30 +2199,37 @@ export class ArchiveIndex extends EventEmitter {
     return { scanned: prep.scanned, ...applied };
   }
 
-  _resolveAnnotationTarget(a, fileWorkId) {
-    const target = a.target || a.block || a.textId || fileWorkId;
-    let textId = a.textId ?? null;
-    let targetType = a.targetType || null;
-    let workId = a.workId || null;
+  _resolveAnnotationRow(a, fileWorkId) {
+    const rawTarget = a.target ?? a.block ?? a.textId ?? fileWorkId;
+    const target = typeof rawTarget === 'string' ? rawTarget : String(rawTarget ?? fileWorkId);
+    let textId = typeof a.textId === 'string' && a.textId ? a.textId : null;
+    let targetType = typeof a.targetType === 'string' && a.targetType ? a.targetType : null;
+    let workId = typeof a.workId === 'string' && a.workId ? a.workId : null;
 
-    if (!textId || !targetType || !workId) {
-      if (typeof target === 'string' && target.includes(':')) {
-        const colonIdx = target.lastIndexOf(':');
-        const prefix = target.slice(0, colonIdx);
-        const suffix = target.slice(colonIdx + 1);
-        const tRow = this._stmts.getTextWorkById.get(prefix);
-        if (tRow) {
-          if (!textId) textId = prefix;
-          if (!workId) workId = tRow.work_id;
-          if (!targetType) targetType = suffix.startsWith('fn') ? 'footnote' : 'block';
-        }
-      } else if (typeof target === 'string') {
-        const tRow = this._stmts.getTextWorkById.get(target);
-        if (tRow) {
-          if (!textId) textId = target;
-          if (!workId) workId = tRow.work_id;
-          if (!targetType) targetType = 'text';
-        }
+    // 1. Exact lookup in custom target_refs (passages, custom block IDs, custom footnote IDs)
+    const customRef = this._stmts.findTargetRef.get(target);
+    if (customRef) {
+      if (a.textId === undefined || a.textId === null) textId = customRef.text_id ?? null;
+      if (!workId) workId = customRef.work_id;
+      if (!targetType) targetType = customRef.target_type;
+    } else if (target.includes(':')) {
+      // 2. Standard `${textId}:${n}` or `${textId}:fn${k}` lookup
+      const colonIdx = target.lastIndexOf(':');
+      const prefix = target.slice(0, colonIdx);
+      const suffix = target.slice(colonIdx + 1);
+      const tRow = this._stmts.getTextWorkById.get(prefix);
+      if (tRow) {
+        if (a.textId === undefined || a.textId === null) textId = prefix;
+        if (!workId) workId = tRow.work_id;
+        if (!targetType) targetType = suffix.startsWith('fn') ? 'footnote' : 'block';
+      }
+    } else {
+      // 3. Direct chapter text ID lookup
+      const tRow = this._stmts.getTextWorkById.get(target);
+      if (tRow) {
+        if (a.textId === undefined || a.textId === null) textId = target;
+        if (!workId) workId = tRow.work_id;
+        if (!targetType) targetType = 'text';
       }
     }
 
@@ -2109,9 +2238,82 @@ export class ArchiveIndex extends EventEmitter {
       if (tRow) workId = tRow.work_id;
     }
     if (!workId) workId = fileWorkId;
-    if (!targetType) targetType = target.includes(':') ? 'block' : 'block';
+    if (!targetType) targetType = 'block';
 
-    return { target, textId, workId, targetType };
+    const quote = typeof a.quote === 'string' ? a.quote : (a.quote != null ? String(a.quote) : '');
+    const start = typeof a.start === 'number' && Number.isFinite(a.start) ? a.start : 0;
+    const end = typeof a.end === 'number' && Number.isFinite(a.end) ? a.end : start + quote.length;
+    const hasExplicitId = typeof a.id === 'string' && a.id.length > 0;
+    const id = hasExplicitId ? a.id : '';
+    const date = typeof a.date === 'string' && a.date ? a.date : todayIso();
+    const kind = typeof a.kind === 'string' && a.kind ? a.kind : 'note';
+    const note = typeof a.note === 'string' ? a.note : (a.note != null ? String(a.note) : '');
+
+    return {
+      hasExplicitId,
+      norm: {
+        id,
+        date,
+        kind,
+        workId,
+        textId,
+        target,
+        targetType,
+        quote,
+        start,
+        end,
+        note,
+        motifs: Array.isArray(a.motifs) ? a.motifs : [],
+        links: Array.isArray(a.links) ? a.links : [],
+      },
+    };
+  }
+
+  _reconcileAnnotationsIfNeeded() {
+    const countRow = this._stmts.countAnnotations.get();
+    if (!countRow || Number(countRow.c) === 0) return;
+
+    this._runTx(() => {
+      const rows = this._stmts.allAnnotationsRaw.all();
+      for (const r of rows) {
+        let parsed;
+        try { parsed = JSON.parse(r.raw_json); } catch { continue; }
+        if (!parsed || typeof parsed !== 'object') continue;
+        const { hasExplicitId, norm } = this._resolveAnnotationRow(parsed, r.file_work_id);
+        this._stmts.upsertAnnotation.run(
+          sqlStr(r.file_name),
+          sqlInt(r.seq),
+          sqlStr(norm.id),
+          hasExplicitId ? 1 : 0,
+          sqlStr(r.file_work_id),
+          sqlStr(norm.workId),
+          sqlNullableStr(norm.textId),
+          sqlStr(norm.target),
+          sqlStr(norm.targetType),
+          sqlStr(norm.date),
+          sqlStr(norm.kind),
+          sqlStr(norm.quote),
+          sqlStr(norm.note),
+          r.raw_json,
+          JSON.stringify(norm)
+        );
+        const wRow = this._stmts.getWorkById.get(norm.workId);
+        const content = [norm.note, norm.quote].filter(Boolean).join('\n\n');
+        this._stmts.upsertSearch.run(
+          `note-row:${r.file_name}:${r.seq}`,
+          'note',
+          sqlStr(norm.id || `a-${r.file_work_id}-${r.seq}`),
+          sqlStr(norm.workId),
+          sqlNullableStr(norm.textId),
+          sqlStr(norm.target),
+          wRow ? sqlStr(wRow.author) : '',
+          wRow ? sqlStr(wRow.short) : sqlStr(norm.workId),
+          sqlStr(norm.kind),
+          sqlStr(norm.date),
+          sqlStr(content)
+        );
+      }
+    });
   }
 
   async _syncSingleNoteFile(fileName, existingFiles) {
@@ -2124,9 +2326,9 @@ export class ArchiveIndex extends EventEmitter {
       if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
       const changes = [];
       this._runTx(() => {
-        const oldIds = this._stmts.selectAnnotationIdsByFile.all(fileName);
-        for (const r of oldIds) {
-          this._stmts.deleteSearchByKey.run(`note:${r.id}`);
+        const oldRows = this._stmts.selectAnnotationsByFile.all(fileName);
+        for (const r of oldRows) {
+          this._stmts.deleteSearchByKey.run(`note-row:${fileName}:${r.seq}`);
           changes.push({ kind: 'annotation', action: 'removed', id: r.id, workId: path.basename(fileName, '.jsonl') });
         }
         this._stmts.deleteAnnotationsByFile.run(fileName);
@@ -2145,74 +2347,61 @@ export class ArchiveIndex extends EventEmitter {
     const changes = [];
 
     this._runTx(() => {
-      const oldIds = new Set(this._stmts.selectAnnotationIdsByFile.all(fileName).map((r) => r.id));
-      for (const oldId of oldIds) {
-        this._stmts.deleteSearchByKey.run(`note:${oldId}`);
+      const oldRows = this._stmts.selectAnnotationsByFile.all(fileName);
+      const oldIds = new Set(oldRows.map((r) => r.id).filter(Boolean));
+      for (const r of oldRows) {
+        this._stmts.deleteSearchByKey.run(`note-row:${fileName}:${r.seq}`);
       }
       this._stmts.deleteAnnotationsByFile.run(fileName);
 
       const newIds = new Set();
       let seq = 0;
       for (const a of rows) {
-        if (!a || typeof a !== 'object') continue;
+        if (!a || typeof a !== 'object' || Array.isArray(a)) continue;
         seq++;
-        const { target, textId, workId, targetType } = this._resolveAnnotationTarget(a, fileWorkId);
-        const quote = a.quote || '';
-        const start = typeof a.start === 'number' ? a.start : 0;
-        const end = typeof a.end === 'number' ? a.end : start + quote.length;
-        const id = a.id || `a-${fileWorkId}-${String(seq).padStart(3, '0')}`;
-        const norm = {
-          id,
-          date: a.date || todayIso(),
-          kind: a.kind || 'note',
-          workId,
-          textId,
-          target,
-          targetType,
-          quote,
-          start,
-          end,
-          note: a.note || '',
-          motifs: Array.isArray(a.motifs) ? a.motifs : [],
-          links: Array.isArray(a.links) ? a.links : [],
-        };
+        const { hasExplicitId, norm } = this._resolveAnnotationRow(a, fileWorkId);
+        const rawJson = JSON.stringify(a);
 
         this._stmts.upsertAnnotation.run(
-          norm.id,
-          fileName,
-          seq,
-          norm.workId,
-          norm.textId,
-          norm.target,
-          norm.targetType,
-          norm.date,
-          norm.kind,
-          norm.quote,
-          norm.note,
+          sqlStr(fileName),
+          sqlInt(seq),
+          sqlStr(norm.id),
+          hasExplicitId ? 1 : 0,
+          sqlStr(fileWorkId),
+          sqlStr(norm.workId),
+          sqlNullableStr(norm.textId),
+          sqlStr(norm.target),
+          sqlStr(norm.targetType),
+          sqlStr(norm.date),
+          sqlStr(norm.kind),
+          sqlStr(norm.quote),
+          sqlStr(norm.note),
+          rawJson,
           JSON.stringify(norm)
         );
 
         const wRow = this._stmts.getWorkById.get(norm.workId);
         const content = [norm.note, norm.quote].filter(Boolean).join('\n\n');
         this._stmts.upsertSearch.run(
-          `note:${norm.id}`,
+          `note-row:${fileName}:${seq}`,
           'note',
-          norm.id,
-          norm.workId,
-          norm.textId,
-          norm.target,
-          wRow ? wRow.author : '',
-          wRow ? wRow.short : norm.workId,
-          norm.kind,
-          norm.date,
-          content
+          sqlStr(norm.id || `a-${fileWorkId}-${seq}`),
+          sqlStr(norm.workId),
+          sqlNullableStr(norm.textId),
+          sqlStr(norm.target),
+          wRow ? sqlStr(wRow.author) : '',
+          wRow ? sqlStr(wRow.short) : sqlStr(norm.workId),
+          sqlStr(norm.kind),
+          sqlStr(norm.date),
+          sqlStr(content)
         );
 
-        newIds.add(norm.id);
+        const changeId = norm.id || `a-${fileWorkId}-${seq}`;
+        if (norm.id) newIds.add(norm.id);
         changes.push({
           kind: 'annotation',
           action: oldIds.has(norm.id) ? 'updated' : 'added',
-          id: norm.id,
+          id: changeId,
           workId: norm.workId,
           textId: norm.textId,
         });
@@ -2224,7 +2413,7 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
 
-      this._stmts.upsertFile.run(rel, 'notes', fileWorkId, st.mtimeMs, st.size);
+      this._stmts.upsertFile.run(rel, 'notes', sqlStr(fileWorkId), sqlReal(st.mtimeMs), sqlInt(st.size));
     });
 
     return { scanned: 1, updated: 1, removed: 0, changes };
@@ -2260,10 +2449,9 @@ export class ArchiveIndex extends EventEmitter {
       const changes = [];
       this._runTx(() => {
         const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-        const oldChs = this._stmts.selectMsChapterIdsByDir.all(dirName);
-        for (const ch of oldChs) this._stmts.deleteSearchByKey.run(`ms:${ch.id}`);
+        this._stmts.deleteSearchByPrefix.run(`ms-ch:${dirName}:%`);
+        this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
         if (oldMs) {
-          this._stmts.deleteSearchByKey.run(`ms-root:${oldMs.id}`);
           changes.push({ kind: 'manuscript', action: 'removed', id: oldMs.id });
         }
         this._stmts.deleteMsChaptersByDir.run(dirName);
@@ -2273,7 +2461,6 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned, updated: 0, removed: prevRels.length || 1, changes };
     }
 
-    // Check if anything changed in this manuscript directory
     const currentRelSet = new Set(mdStats.map((m) => m.rel));
     if (metaStat && metaStat.isFile()) currentRelSet.add(metaRel);
 
@@ -2293,10 +2480,10 @@ export class ArchiveIndex extends EventEmitter {
       return { scanned, updated: 0, removed: 0, changes: [] };
     }
 
-    // Parse manuscript.json + all .md files for this manuscript
     const msRaw = metaStat && metaStat.isFile() ? await safeReadJson(path.join(msDir, 'manuscript.json')) : null;
-    const ms = msRaw && typeof msRaw === 'object' ? msRaw : {};
-    const msId = ms.id || dirName;
+    const ms = msRaw && typeof msRaw === 'object' && !Array.isArray(msRaw) ? msRaw : {};
+    const msId = typeof ms.id === 'string' && ms.id ? ms.id : dirName;
+    const msStarted = typeof ms.started === 'string' && ms.started ? ms.started : todayIso();
 
     const mdByName = new Map();
     const mdByNum = new Map();
@@ -2317,13 +2504,13 @@ export class ArchiveIndex extends EventEmitter {
     for (let i = 0; i < declaredChapters.length; i++) {
       const ch = declaredChapters[i];
       if (!ch || typeof ch !== 'object') continue;
-      const n = ch.n != null ? Number(ch.n) : i + 1;
+      const n = ch.n != null && !Number.isNaN(Number(ch.n)) ? Number(ch.n) : i + 1;
       const padded = String(n).padStart(2, '0');
-      const chId = ch.id || `${msId}/${padded}`;
+      const chId = typeof ch.id === 'string' && ch.id ? ch.id : `${msId}/${padded}`;
 
       let rawMarkdown = '';
       let matchedFile = null;
-      if (ch.file && mdByName.has(ch.file)) {
+      if (typeof ch.file === 'string' && mdByName.has(ch.file)) {
         matchedFile = ch.file;
         rawMarkdown = mdByName.get(ch.file);
       } else if (mdByNum.has(n)) {
@@ -2344,12 +2531,12 @@ export class ArchiveIndex extends EventEmitter {
         id: chId,
         manuscriptId: msId,
         n,
-        title: ch.title || `Chapter ${n}`,
+        title: (typeof ch.title === 'string' && ch.title) || `Chapter ${n}`,
         part: ch.part ?? 1,
         words,
-        status: ch.status || 'drafting',
-        lastEdited: ch.lastEdited || ms.started || todayIso(),
-        summary: ch.summary || '',
+        status: (typeof ch.status === 'string' && ch.status) || 'drafting',
+        lastEdited: (typeof ch.lastEdited === 'string' && ch.lastEdited) || msStarted,
+        summary: typeof ch.summary === 'string' ? ch.summary : '',
         motifs: Array.isArray(ch.motifs) ? ch.motifs : [],
         hasFullText: true,
         text: paragraphs,
@@ -2383,7 +2570,7 @@ export class ArchiveIndex extends EventEmitter {
         part: 1,
         words,
         status: 'drafting',
-        lastEdited: ms.started || todayIso(),
+        lastEdited: msStarted,
         summary: '',
         motifs: [],
         hasFullText: true,
@@ -2395,21 +2582,23 @@ export class ArchiveIndex extends EventEmitter {
 
     chapters.sort((a, b) => a.n - b.n || naturalSort(a.id, b.id));
     const totalWords = chapters.reduce((acc, c) => acc + c.words, 0);
-    const kind = ms.kind || 'novel';
+    const kind = (typeof ms.kind === 'string' && ms.kind) || 'novel';
 
     const msMetaObj = {
       id: msId,
-      title: ms.title || dirName,
-      subtitle: ms.subtitle || '',
+      title: (typeof ms.title === 'string' && ms.title) || dirName,
+      subtitle: typeof ms.subtitle === 'string' ? ms.subtitle : '',
       kind,
-      status: ms.status || 'drafting',
-      started: ms.started || todayIso(),
+      status: (typeof ms.status === 'string' && ms.status) || 'drafting',
+      started: msStarted,
       words: totalWords,
-      targetWords: ms.targetWords || (kind === 'essay' || kind === 'essays' ? 30000 : 80000),
+      targetWords: typeof ms.targetWords === 'number' && Number.isFinite(ms.targetWords)
+        ? ms.targetWords
+        : (kind === 'essay' || kind === 'essays' ? 30000 : 80000),
       epigraph: ms.epigraph ?? null,
-      premise: ms.premise || '',
+      premise: typeof ms.premise === 'string' ? ms.premise : '',
       synopsis: Array.isArray(ms.synopsis) ? ms.synopsis : [],
-      repo: ms.repo || {
+      repo: ms.repo && typeof ms.repo === 'object' ? ms.repo : {
         name: msId,
         path: '',
         remote: null,
@@ -2432,70 +2621,71 @@ export class ArchiveIndex extends EventEmitter {
     const changes = [];
     this._runTx(() => {
       const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-      const oldChs = this._stmts.selectMsChapterIdsByDir.all(dirName);
-      for (const c of oldChs) this._stmts.deleteSearchByKey.run(`ms:${c.id}`);
-      if (oldMs) this._stmts.deleteSearchByKey.run(`ms-root:${oldMs.id}`);
+      this._stmts.deleteSearchByPrefix.run(`ms-ch:${dirName}:%`);
+      this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
       this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
       this._stmts.deleteFilesByPrefix.run(`manuscripts/${dirName}/%`);
 
       this._stmts.upsertManuscript.run(
-        msMetaObj.id,
-        dirName,
-        msMetaObj.title,
-        msMetaObj.kind,
-        msMetaObj.started,
-        msMetaObj.words,
+        sqlStr(dirName),
+        sqlStr(msMetaObj.id),
+        sqlStr(msMetaObj.title),
+        sqlStr(msMetaObj.kind),
+        sqlStr(msMetaObj.started),
+        sqlInt(msMetaObj.words),
         JSON.stringify(msMetaObj)
       );
 
       this._stmts.upsertSearch.run(
-        `ms-root:${msMetaObj.id}`,
+        `ms-dir:${dirName}`,
         'manuscript',
-        msMetaObj.id,
-        msMetaObj.id,
+        sqlStr(msMetaObj.id),
+        sqlStr(msMetaObj.id),
         null,
         null,
         '',
-        msMetaObj.title,
-        msMetaObj.subtitle || msMetaObj.kind,
-        msMetaObj.started,
-        [msMetaObj.premise, ...(msMetaObj.synopsis || [])].filter(Boolean).join('\n\n')
+        sqlStr(msMetaObj.title),
+        sqlStr(msMetaObj.subtitle || msMetaObj.kind),
+        sqlStr(msMetaObj.started),
+        sqlStr([msMetaObj.premise, ...(msMetaObj.synopsis || [])].filter(Boolean).join('\n\n'))
       );
 
-      for (const ch of chapters) {
+      for (let i = 0; i < chapters.length; i++) {
+        const ch = chapters[i];
         this._stmts.upsertMsChapter.run(
-          ch.id,
-          msMetaObj.id,
-          dirName,
-          ch.n,
-          ch.file || null,
-          ch.title,
-          ch.words,
-          ch.lastEdited,
+          sqlStr(dirName),
+          sqlInt(i),
+          sqlStr(ch.id),
+          sqlStr(msMetaObj.id),
+          sqlInt(ch.n),
+          sqlNullableStr(ch.file),
+          sqlStr(ch.title),
+          sqlInt(ch.words),
+          sqlStr(ch.lastEdited),
           JSON.stringify(ch),
-          ch.rawText
+          sqlStr(ch.rawText)
         );
         this._stmts.upsertSearch.run(
-          `ms:${ch.id}`,
+          `ms-ch:${dirName}:${i}`,
           'manuscript',
-          ch.id,
-          msMetaObj.id,
-          ch.id,
+          sqlStr(ch.id),
+          sqlStr(msMetaObj.id),
+          sqlStr(ch.id),
           null,
           '',
-          `${msMetaObj.title} · ${ch.title}`,
-          ch.title,
-          ch.lastEdited,
-          ch.rawText || ch.summary || ''
+          sqlStr(`${msMetaObj.title} · ${ch.title}`),
+          sqlStr(ch.title),
+          sqlStr(ch.lastEdited),
+          sqlStr(ch.rawText || ch.summary || '')
         );
       }
 
       if (metaStat && metaStat.isFile()) {
-        this._stmts.upsertFile.run(metaRel, 'ms_meta', msMetaObj.id, metaStat.mtimeMs, metaStat.size);
+        this._stmts.upsertFile.run(metaRel, 'ms_meta', sqlStr(msMetaObj.id), sqlReal(metaStat.mtimeMs), sqlInt(metaStat.size));
       }
       for (const m of mdStats) {
-        this._stmts.upsertFile.run(m.rel, 'ms_md', msMetaObj.id, m.st.mtimeMs, m.st.size);
+        this._stmts.upsertFile.run(m.rel, 'ms_md', sqlStr(msMetaObj.id), sqlReal(m.st.mtimeMs), sqlInt(m.st.size));
       }
 
       changes.push({
@@ -2519,7 +2709,7 @@ export class ArchiveIndex extends EventEmitter {
       this._runTx(() => {
         const oldMem = this._stmts.getMemoryByRel.get(relPath);
         if (oldMem) {
-          this._stmts.deleteSearchByKey.run(`mem:${oldMem.id}`);
+          this._stmts.deleteSearchByKey.run(`mem-file:${relPath}`);
           this._stmts.deleteMemoryByRel.run(relPath);
           changes.push({ kind: 'memory', action: 'removed', id: oldMem.id });
         }
@@ -2538,7 +2728,7 @@ export class ArchiveIndex extends EventEmitter {
     const baseName = path.basename(fileName, '.md');
     const dateMatch = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(baseName);
     const date = (typeof fm.date === 'string' && fm.date) || (dateMatch ? dateMatch[1] : todayIso());
-    const slug = (dateMatch && dateMatch[2]) ? dateMatch[2] : slugify(fm.title || baseName, 'entry');
+    const slug = (dateMatch && dateMatch[2]) ? dateMatch[2] : slugify(typeof fm.title === 'string' ? fm.title : baseName, 'entry');
 
     const paragraphs = splitParagraphs(body);
     const title = (typeof fm.title === 'string' && fm.title)
@@ -2546,7 +2736,8 @@ export class ArchiveIndex extends EventEmitter {
     const links = Array.isArray(fm.links) ? fm.links : (typeof fm.links === 'string' ? [fm.links] : []);
     const motifs = Array.isArray(fm.motifs) ? fm.motifs : (typeof fm.motifs === 'string' ? [fm.motifs] : []);
     const turns = Array.isArray(fm.turns) ? fm.turns : null;
-    const words = wordCount(paragraphs) + (turns ? wordCount(turns.map((t) => t.text || '')) : 0);
+    const words = wordCount(paragraphs) + (turns ? wordCount(turns.map((t) => (t && t.text) || '')) : 0);
+    const rawId = typeof fm.id === 'string' && fm.id ? fm.id : (baseName.startsWith('h-') ? baseName : `h-${date}`);
 
     const changes = [];
     this._runTx(() => {
@@ -2557,7 +2748,7 @@ export class ArchiveIndex extends EventEmitter {
           .map((r) => r.id)
       );
 
-      let id = typeof fm.id === 'string' && fm.id ? fm.id : (baseName.startsWith('h-') ? baseName : `h-${date}`);
+      let id = rawId;
       if (otherIds.has(id)) {
         id = `h-${date}-${slug}`;
         let suffix = 2;
@@ -2566,20 +2757,15 @@ export class ArchiveIndex extends EventEmitter {
         }
       }
 
-      if (oldMem && oldMem.id !== id) {
-        this._stmts.deleteSearchByKey.run(`mem:${oldMem.id}`);
-        this._stmts.deleteMemoryByRel.run(relPath);
-      }
-
       const memObj = {
         id,
         date,
         kind: (typeof fm.kind === 'string' && fm.kind) || 'journal',
         title,
         text: paragraphs,
-        place: fm.place || null,
-        source: fm.source || fileName,
-        with: fm.with || null,
+        place: typeof fm.place === 'string' ? fm.place : null,
+        source: typeof fm.source === 'string' && fm.source ? fm.source : fileName,
+        with: typeof fm.with === 'string' ? fm.with : null,
         voice: (typeof fm.voice === 'string' && fm.voice) || 'human',
         links,
         motifs,
@@ -2588,38 +2774,40 @@ export class ArchiveIndex extends EventEmitter {
       };
 
       this._stmts.upsertMemory.run(
-        memObj.id,
-        relPath,
-        fileName,
-        memObj.date,
-        memObj.kind,
-        memObj.title,
-        memObj.voice,
-        memObj.words,
+        sqlStr(relPath),
+        sqlStr(memObj.id),
+        sqlStr(rawId),
+        sqlStr(slug),
+        sqlStr(fileName),
+        sqlStr(memObj.date),
+        sqlStr(memObj.kind),
+        sqlStr(memObj.title),
+        sqlStr(memObj.voice),
+        sqlInt(memObj.words),
         JSON.stringify(memObj)
       );
 
       const contentParts = [...paragraphs];
       if (turns) {
         for (const t of turns) {
-          if (t && t.text) contentParts.push(t.text);
+          if (t && t.text) contentParts.push(String(t.text));
         }
       }
       this._stmts.upsertSearch.run(
-        `mem:${memObj.id}`,
+        `mem-file:${relPath}`,
         'memory',
-        memObj.id,
+        sqlStr(memObj.id),
         null,
         null,
         null,
         '',
-        memObj.title,
-        memObj.kind,
-        memObj.date,
-        contentParts.join('\n\n')
+        sqlStr(memObj.title),
+        sqlStr(memObj.kind),
+        sqlStr(memObj.date),
+        sqlStr(contentParts.join('\n\n'))
       );
 
-      this._stmts.upsertFile.run(relPath, 'memory', memObj.id, st.mtimeMs, st.size);
+      this._stmts.upsertFile.run(relPath, 'memory', sqlStr(memObj.id), sqlReal(st.mtimeMs), sqlInt(st.size));
       changes.push({
         kind: 'memory',
         action: oldMem ? 'updated' : 'added',
@@ -2669,52 +2857,55 @@ export class ArchiveIndex extends EventEmitter {
     for (const f of fileStats) {
       const raw = await safeReadText(path.join(agentDir, f.fileName));
       const rows = parseJsonl(raw);
+      let fileSeq = 0;
       for (const entry of rows) {
-        if (!entry || typeof entry !== 'object') continue;
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
         const bucket = bucketForEntry(entry, f.fileName);
         const norm = normalizeAgentEntry(agentId, bucket, entry, buckets[bucket].length);
         buckets[bucket].push(norm);
-        entries.push({ bucket, fileName: f.fileName, seq: buckets[bucket].length - 1, norm });
+        entries.push({ bucket, fileName: f.fileName, seq: fileSeq++, norm });
       }
     }
 
     const changes = [];
     this._runTx(() => {
-      this._stmts.deleteSearchByPrefix.run(`agent:${agentId}:%`);
+      this._stmts.deleteSearchByPrefix.run(`agent-row:${agentId}:%`);
       this._stmts.deleteAgentMemoryByAgent.run(agentId);
       this._stmts.deleteFilesByPrefix.run(`memory/agents/${agentId}/%`);
 
       for (const { bucket, fileName, seq, norm } of entries) {
-        const dt = norm.date || norm.updated || norm.created || '';
-        const title = norm.title || norm.claim || norm.question || norm.id;
+        const dt = sqlStr(norm.date || norm.updated || norm.created, '');
+        const title = sqlStr(norm.title || norm.claim || norm.question || norm.id, '');
         this._stmts.upsertAgentMemory.run(
-          norm.id,
-          agentId,
-          bucket,
-          fileName,
-          seq,
+          sqlStr(agentId),
+          sqlStr(fileName),
+          sqlInt(seq),
+          sqlStr(norm.id),
+          sqlStr(bucket),
           dt,
           title,
           JSON.stringify(norm)
         );
-        const contentParts = [norm.text, norm.claim, norm.summary, ...(norm.findings || [])].filter(Boolean);
+        const contentParts = [norm.text, norm.claim, norm.summary, ...(Array.isArray(norm.findings) ? norm.findings : [])]
+          .filter((x) => x != null && x !== '')
+          .map((x) => (typeof x === 'string' ? x : String(x)));
         this._stmts.upsertSearch.run(
-          `agent:${agentId}:${norm.id}`,
+          `agent-row:${agentId}:${fileName}:${seq}`,
           'agent',
-          norm.id,
+          sqlStr(norm.id),
           null,
           null,
-          norm.target || null,
-          agentId,
+          sqlNullableStr(norm.target),
+          sqlStr(agentId),
           title,
-          norm.kind,
+          sqlStr(norm.kind),
           dt,
-          contentParts.join('\n\n')
+          sqlStr(contentParts.join('\n\n'))
         );
       }
 
       for (const f of fileStats) {
-        this._stmts.upsertFile.run(f.rel, 'agent_memory', agentId, f.st.mtimeMs, f.st.size);
+        this._stmts.upsertFile.run(f.rel, 'agent_memory', sqlStr(agentId), sqlReal(f.st.mtimeMs), sqlInt(f.st.size));
       }
 
       changes.push({ kind: 'agent-memory', action: 'updated', id: agentId });
@@ -2735,7 +2926,7 @@ export class ArchiveIndex extends EventEmitter {
       this._runTx(() => {
         const oldS = this._stmts.getSummonByFile.get(fileName);
         if (oldS) {
-          this._stmts.deleteSearchByKey.run(`summons:${oldS.id}`);
+          this._stmts.deleteSearchByKey.run(`summon-file:${fileName}`);
           this._stmts.deleteSummonByFile.run(fileName);
           changes.push({ kind: 'summons', action: 'removed', id: oldS.id });
         }
@@ -2752,13 +2943,13 @@ export class ArchiveIndex extends EventEmitter {
     const changes = [];
     this._runTx(() => {
       const oldS = this._stmts.getSummonByFile.get(fileName);
-      if (!s || typeof s !== 'object') {
+      if (!s || typeof s !== 'object' || Array.isArray(s)) {
         if (oldS) {
-          this._stmts.deleteSearchByKey.run(`summons:${oldS.id}`);
+          this._stmts.deleteSearchByKey.run(`summon-file:${fileName}`);
           this._stmts.deleteSummonByFile.run(fileName);
           changes.push({ kind: 'summons', action: 'removed', id: oldS.id });
         }
-        this._stmts.upsertFile.run(rel, 'summons', fileName, st.mtimeMs, st.size);
+        this._stmts.upsertFile.run(rel, 'summons', sqlStr(fileName), sqlReal(st.mtimeMs), sqlInt(st.size));
         return;
       }
 
@@ -2769,39 +2960,34 @@ export class ArchiveIndex extends EventEmitter {
         : (typeof s.response === 'string' && s.response.trim() ? splitParagraphs(s.response) : []);
 
       const norm = {
-        id: s.id || path.basename(fileName, '.json'),
-        date: s.date || todayIso(),
-        surface: s.surface || 'reader',
-        agent: s.agent || 'claude',
+        id: (typeof s.id === 'string' && s.id) || path.basename(fileName, '.json'),
+        date: (typeof s.date === 'string' && s.date) || todayIso(),
+        surface: (typeof s.surface === 'string' && s.surface) || 'reader',
+        agent: (typeof s.agent === 'string' && s.agent) || 'claude',
         anchor: {
           ref: anchorRaw.ref || anchorRaw.block || anchorRaw.textId || null,
-          quote: anchorRaw.quote || '',
+          quote: typeof anchorRaw.quote === 'string' ? anchorRaw.quote : '',
         },
-        prompt: s.prompt || '',
+        prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map(String).join(' ') : ''),
         response,
         followups: Array.isArray(s.followups) ? s.followups : [],
         residue: {
-          gloss: residueRaw.gloss || '',
+          gloss: typeof residueRaw.gloss === 'string' ? residueRaw.gloss : '',
           crossrefs: Array.isArray(residueRaw.crossrefs) ? residueRaw.crossrefs : [],
           memory: Array.isArray(residueRaw.memory) ? residueRaw.memory : [],
           ...(residueRaw.hypothesis ? { hypothesis: residueRaw.hypothesis } : {}),
         },
       };
 
-      if (oldS && oldS.id !== norm.id) {
-        this._stmts.deleteSearchByKey.run(`summons:${oldS.id}`);
-        this._stmts.deleteSummonByFile.run(fileName);
-      }
-
       this._stmts.upsertSummon.run(
-        norm.id,
-        fileName,
-        norm.date,
-        norm.agent,
-        norm.surface,
-        norm.anchor.ref,
-        norm.anchor.quote,
-        norm.prompt,
+        sqlStr(fileName),
+        sqlStr(norm.id),
+        sqlStr(norm.date),
+        sqlStr(norm.agent),
+        sqlStr(norm.surface),
+        sqlNullableStr(norm.anchor.ref),
+        sqlStr(norm.anchor.quote),
+        sqlStr(norm.prompt),
         JSON.stringify(norm)
       );
 
@@ -2814,20 +3000,20 @@ export class ArchiveIndex extends EventEmitter {
       ].filter(Boolean);
 
       this._stmts.upsertSearch.run(
-        `summons:${norm.id}`,
+        `summon-file:${fileName}`,
         'summons',
-        norm.id,
+        sqlStr(norm.id),
         null,
         null,
-        norm.anchor.ref,
-        norm.agent,
-        norm.residue.gloss || norm.prompt || norm.id,
-        norm.surface,
-        norm.date,
-        contentParts.join('\n\n')
+        sqlNullableStr(norm.anchor.ref),
+        sqlStr(norm.agent),
+        sqlStr(norm.residue.gloss || norm.prompt || norm.id),
+        sqlStr(norm.surface),
+        sqlStr(norm.date),
+        sqlStr(contentParts.join('\n\n'))
       );
 
-      this._stmts.upsertFile.run(rel, 'summons', norm.id, st.mtimeMs, st.size);
+      this._stmts.upsertFile.run(rel, 'summons', sqlStr(norm.id), sqlReal(st.mtimeMs), sqlInt(st.size));
       changes.push({
         kind: 'summons',
         action: oldS ? 'updated' : 'added',
@@ -2865,7 +3051,7 @@ export class ArchiveIndex extends EventEmitter {
 
     this._runTx(() => {
       this._stmts.upsertState.run(JSON.stringify(stateObj));
-      this._stmts.upsertFile.run(rel, 'state', 'state', st.mtimeMs, st.size);
+      this._stmts.upsertFile.run(rel, 'state', 'state', sqlReal(st.mtimeMs), sqlInt(st.size));
     });
     return { scanned: 1, updated: 1, removed: 0, changes: [{ kind: 'state', action: 'updated', id: 'state' }] };
   }
@@ -2905,7 +3091,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const resolveTarget = (srcId, targetRaw, kind) => {
       const raw = String(targetRaw || '').trim();
-      if (!raw) return { targetId: srcId, status: 'resolved' }; // Same-file heading/block link [[#heading]]
+      if (!raw) return { targetId: srcId, status: 'resolved' };
 
       const srcRel = srcId.startsWith('note:') ? srcId.slice(5) : '';
       const srcDir = path.posix.dirname(srcRel) === '.' ? '' : path.posix.dirname(srcRel);
@@ -2941,18 +3127,14 @@ export class ArchiveIndex extends EventEmitter {
 
   async _syncLinkedNotes(existingFiles, onlyNoteRels = null) {
     const notesRoot = path.join(this.archiveDir, 'memory', 'notes');
-    let candidates;
-    let isFullScan = onlyNoteRels === null;
-
-    if (isFullScan) {
-      candidates = await walkLinkedNoteFiles(notesRoot);
-    } else {
-      candidates = onlyNoteRels.map((rel) => ({
-        rel,
-        abs: path.join(notesRoot, ...rel.split('/')),
-        ext: path.posix.extname(rel).toLowerCase(),
-      }));
-    }
+    const isFullScan = onlyNoteRels === null;
+    const candidates = isFullScan
+      ? await walkLinkedNoteFiles(notesRoot)
+      : onlyNoteRels.map((rel) => ({
+          rel,
+          abs: path.join(notesRoot, ...rel.split('/')),
+          ext: path.posix.extname(rel).toLowerCase(),
+        }));
 
     const statted = await mapConcurrent(candidates, STAT_CONCURRENCY, async (c) => {
       const st = await safeStat(c.abs);
@@ -2992,7 +3174,6 @@ export class ArchiveIndex extends EventEmitter {
     let removed = 0;
     let noteSetChanged = false;
 
-    // Remove deleted notes
     if (toRemove.length > 0) {
       this._runTx(() => {
         for (const item of toRemove) {
@@ -3009,7 +3190,6 @@ export class ArchiveIndex extends EventEmitter {
       });
     }
 
-    // Update changed/added notes in bounded batches so >10k-word notes don't spike RAM
     const NOTE_BATCH = 40;
     for (let i = 0; i < toUpdate.length; i += NOTE_BATCH) {
       const batch = toUpdate.slice(i, i + NOTE_BATCH);
@@ -3025,17 +3205,17 @@ export class ArchiveIndex extends EventEmitter {
           if (!existed) noteSetChanged = true;
 
           this._stmts.upsertLinkedNote.run(
-            parsed.id,
-            parsed.relPath,
-            parsed.folder,
-            parsed.fileName,
-            parsed.ext,
-            parsed.title,
-            parsed.created,
-            parsed.updated,
-            item.st.mtimeMs,
-            item.st.size,
-            parsed.words,
+            sqlStr(parsed.id),
+            sqlStr(parsed.relPath),
+            sqlStr(parsed.folder),
+            sqlStr(parsed.fileName),
+            sqlStr(parsed.ext),
+            sqlStr(parsed.title),
+            sqlStr(parsed.created),
+            sqlStr(parsed.updated),
+            sqlReal(item.st.mtimeMs),
+            sqlInt(item.st.size),
+            sqlInt(parsed.words),
             JSON.stringify(parsed.tags),
             JSON.stringify(parsed.aliases),
             JSON.stringify(parsed.headings),
@@ -3048,14 +3228,14 @@ export class ArchiveIndex extends EventEmitter {
           this._stmts.deleteNoteLinksBySrc.run(parsed.id);
           for (const lnk of parsed.rawLinks) {
             this._stmts.insertNoteLink.run(
-              parsed.id,
-              lnk.targetRaw,
+              sqlStr(parsed.id),
+              sqlStr(lnk.targetRaw),
               null,
-              lnk.heading,
-              lnk.blockId,
-              lnk.alias,
-              lnk.kind,
-              lnk.line,
+              sqlNullableStr(lnk.heading),
+              sqlNullableStr(lnk.blockId),
+              sqlNullableStr(lnk.alias),
+              sqlStr(lnk.kind),
+              sqlInt(lnk.line, 1),
               lnk.external ? 'external' : 'unresolved'
             );
           }
@@ -3063,18 +3243,18 @@ export class ArchiveIndex extends EventEmitter {
           this._stmts.upsertSearch.run(
             `note-doc:${parsed.relPath}`,
             'note-doc',
-            parsed.id,
+            sqlStr(parsed.id),
             null,
             null,
             null,
             '',
-            parsed.title,
-            parsed.folder,
-            parsed.updated,
-            parsed.plainText
+            sqlStr(parsed.title),
+            sqlStr(parsed.folder),
+            sqlStr(parsed.updated),
+            sqlStr(parsed.plainText)
           );
 
-          this._stmts.upsertFile.run(item.fileRel, 'linked_note', parsed.id, item.st.mtimeMs, item.st.size);
+          this._stmts.upsertFile.run(item.fileRel, 'linked_note', sqlStr(parsed.id), sqlReal(item.st.mtimeMs), sqlInt(item.st.size));
           changes.push({
             kind: 'note-doc',
             action: existed ? 'updated' : 'added',
@@ -3086,7 +3266,6 @@ export class ArchiveIndex extends EventEmitter {
       });
     }
 
-    // Re-resolve wikilinks & markdown links whenever notes were added/removed/updated
     if (updated > 0 || noteSetChanged) {
       this._runTx(() => {
         this._resolveAllNoteLinks();
@@ -3186,11 +3365,11 @@ export class ArchiveIndex extends EventEmitter {
     if (!row) return null;
     const work = JSON.parse(row.meta_json);
     const textIds = this.db
-      .prepare('SELECT id FROM texts WHERE work_id = ? ORDER BY seq ASC, file_name ASC')
-      .all(workId)
+      .prepare('SELECT id FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC')
+      .all(row.dir_name)
       .map((r) => r.id);
     const annCount = Number(
-      this.db.prepare('SELECT COUNT(*) AS c FROM annotations WHERE work_id = ?').get(workId)?.c || 0
+      this.db.prepare('SELECT COUNT(*) AS c FROM annotations WHERE work_id = ?').get(work.id)?.c || 0
     );
     work.anchorTexts = textIds;
     work.annotationsInCorpus = annCount;
@@ -3215,17 +3394,17 @@ export class ArchiveIndex extends EventEmitter {
       .prepare(
         `SELECT id, work_id, dir_name, file_name, seq, title, label, short, form, author, translator, source_json,
                 words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
-         FROM texts WHERE id = ?`
+         FROM texts WHERE id = ? ORDER BY dir_name ASC, seq ASC LIMIT 1`
       )
       .get(textId);
     if (!row) return null;
 
     const prevRow = this.db
-      .prepare('SELECT id FROM texts WHERE work_id = ? AND seq < ? ORDER BY seq DESC LIMIT 1')
-      .get(row.work_id, row.seq);
+      .prepare('SELECT id FROM texts WHERE dir_name = ? AND seq < ? ORDER BY seq DESC LIMIT 1')
+      .get(row.dir_name, row.seq);
     const nextRow = this.db
-      .prepare('SELECT id FROM texts WHERE work_id = ? AND seq > ? ORDER BY seq ASC LIMIT 1')
-      .get(row.work_id, row.seq);
+      .prepare('SELECT id FROM texts WHERE dir_name = ? AND seq > ? ORDER BY seq ASC LIMIT 1')
+      .get(row.dir_name, row.seq);
     const annRows = this.db
       .prepare('SELECT id, date, data_json FROM annotations WHERE text_id = ?')
       .all(textId);
@@ -3272,13 +3451,23 @@ export class ArchiveIndex extends EventEmitter {
 
   getWorkTexts(workId, { includeBlocks = false } = {}) {
     this._ensureOpen();
-    const rows = this.db
-      .prepare(
-        `SELECT id, work_id, dir_name, file_name, title, label, short, form, author, translator, source_json,
-                words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
-         FROM texts WHERE work_id = ? ORDER BY seq ASC, file_name ASC`
-      )
-      .all(workId);
+    const wRow = this._stmts.getWorkById.get(workId);
+    const rows = wRow
+      ? this.db
+          .prepare(
+            `SELECT id, work_id, dir_name, file_name, title, label, short, form, author, translator, source_json,
+                    words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
+             FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC`
+          )
+          .all(wRow.dir_name)
+      : this.db
+          .prepare(
+            `SELECT id, work_id, dir_name, file_name, title, label, short, form, author, translator, source_json,
+                    words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
+             FROM texts WHERE work_id = ? ORDER BY dir_name ASC, seq ASC, file_name ASC`
+          )
+          .all(workId);
+
     const sourceCache = new Map();
     const parseSource = (s) => {
       let val = sourceCache.get(s);
@@ -3319,35 +3508,39 @@ export class ArchiveIndex extends EventEmitter {
     this._ensureOpen();
     const db = this.db;
 
-    // 1. Works (sorted by dir_name naturalSort to match archive.mjs)
-    const workRows = db.prepare('SELECT id, dir_name, meta_json FROM works').all();
+    // 1. Works (sorted by dir_name naturalSort; keyed by dir_name so duplicate workIds both appear)
+    const workRows = db.prepare('SELECT dir_name, id, meta_json FROM works').all();
     workRows.sort((a, b) => naturalSort(a.dir_name, b.dir_name));
 
     const works = [];
-    const workById = new Map();
-    const workOrder = new Map();
+    const workByDir = new Map();
+    const worksById = new Map();
+    const dirOrder = new Map();
     for (let i = 0; i < workRows.length; i++) {
       const w = JSON.parse(workRows[i].meta_json);
       w.anchorTexts = [];
       w.annotationsInCorpus = 0;
       w.annotationCount = 0;
       works.push(w);
-      workById.set(w.id, w);
-      workOrder.set(w.id, i);
+      workByDir.set(workRows[i].dir_name, w);
+      dirOrder.set(workRows[i].dir_name, i);
+      let list = worksById.get(w.id);
+      if (!list) { list = []; worksById.set(w.id, list); }
+      list.push(w);
     }
 
-    // 2. Texts (ordered by work dir_name naturalSort, then chapter seq)
+    // 2. Texts (ordered by book dir_name naturalSort, then chapter seq)
     const textRows = db
       .prepare(
-        `SELECT id, work_id, dir_name, file_name, seq, title, label, short, form, author, translator, source_json,
+        `SELECT dir_name, file_name, id, work_id, seq, title, label, short, form, author, translator, source_json,
                 words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
          FROM texts`
       )
       .all();
     textRows.sort((a, b) => {
-      const wa = workOrder.get(a.work_id) ?? 1e9;
-      const wb = workOrder.get(b.work_id) ?? 1e9;
-      if (wa !== wb) return wa - wb;
+      const da = dirOrder.get(a.dir_name) ?? 1e9;
+      const dbIdx = dirOrder.get(b.dir_name) ?? 1e9;
+      if (da !== dbIdx) return da - dbIdx;
       return a.seq - b.seq;
     });
 
@@ -3387,51 +3580,70 @@ export class ArchiveIndex extends EventEmitter {
         ...(includeBlocks ? {} : { _blocksLoaded: false }),
       };
       texts[i] = obj;
-      const w = workById.get(r.work_id);
+      const w = workByDir.get(r.dir_name);
       if (w) w.anchorTexts.push(r.id);
     }
 
-    // 3. Annotations (sorted by date, then id naturalSort)
-    const annRows = db.prepare('SELECT id, date, work_id, data_json FROM annotations').all();
-    annRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
+    // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
+    const annRows = db.prepare('SELECT file_name, seq, has_explicit_id, data_json FROM annotations').all();
+    annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
     const annotations = new Array(annRows.length);
     for (let i = 0; i < annRows.length; i++) {
       const a = JSON.parse(annRows[i].data_json);
+      if (!annRows[i].has_explicit_id || !a.id) {
+        a.id = `a-${String(i + 1).padStart(3, '0')}`;
+      }
       annotations[i] = a;
-      const w = workById.get(a.workId);
-      if (w) {
-        w.annotationsInCorpus += 1;
-        w.annotationCount += 1;
+      const wList = worksById.get(a.workId);
+      if (wList) {
+        for (const w of wList) {
+          w.annotationsInCorpus += 1;
+          w.annotationCount += 1;
+        }
       }
     }
+    annotations.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
 
-    // 4. Manuscripts + chapters
-    const msRows = db.prepare('SELECT id, dir_name, data_json FROM manuscripts').all();
+    // 4. Manuscripts + chapters (keyed by dir_name)
+    const msRows = db.prepare('SELECT dir_name, id, data_json FROM manuscripts').all();
     msRows.sort((a, b) => naturalSort(a.dir_name, b.dir_name));
     const chRows = db
-      .prepare('SELECT manuscript_id, n, id, data_json FROM manuscript_chapters ORDER BY manuscript_id ASC, n ASC')
+      .prepare('SELECT dir_name, seq, data_json FROM manuscript_chapters ORDER BY dir_name ASC, seq ASC')
       .all();
-    const chByMs = new Map();
+    const chByDir = new Map();
     for (const r of chRows) {
-      let arr = chByMs.get(r.manuscript_id);
+      let arr = chByDir.get(r.dir_name);
       if (!arr) {
         arr = [];
-        chByMs.set(r.manuscript_id, arr);
+        chByDir.set(r.dir_name, arr);
       }
       arr.push(JSON.parse(r.data_json));
     }
     const manuscripts = msRows.map((r) => {
       const m = JSON.parse(r.data_json);
-      const chs = chByMs.get(r.id) || [];
+      const chs = chByDir.get(r.dir_name) || [];
       chs.sort((a, b) => a.n - b.n || naturalSort(a.id, b.id));
       m.chapters = chs;
       return m;
     });
 
-    // 5. Memories
-    const memRows = db.prepare('SELECT id, date, data_json FROM memories').all();
-    memRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
-    const memories = memRows.map((r) => JSON.parse(r.data_json));
+    // 5. Memories (deterministic dedup in rel_path naturalSort order)
+    const memRows = db.prepare('SELECT rel_path, raw_id, slug, date, data_json FROM memories').all();
+    memRows.sort((a, b) => naturalSort(a.rel_path, b.rel_path));
+    const seenMemIds = new Set();
+    const memories = memRows.map((r) => {
+      const m = JSON.parse(r.data_json);
+      let id = r.raw_id || m.id;
+      if (seenMemIds.has(id)) {
+        id = `h-${r.date}-${r.slug || 'entry'}`;
+        let suffix = 2;
+        while (seenMemIds.has(id)) id = `h-${r.date}-${r.slug || 'entry'}-${suffix++}`;
+      }
+      seenMemIds.add(id);
+      m.id = id;
+      return m;
+    });
+    memories.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
 
     // 6. Agent memory
     const agentMemory = {};
@@ -3439,8 +3651,9 @@ export class ArchiveIndex extends EventEmitter {
       agentMemory[aid] = { understanding: [], interpretations: [], hypotheses: [], research: [] };
     }
     const amRows = db
-      .prepare('SELECT agent_id, bucket, data_json FROM agent_memory ORDER BY agent_id ASC, bucket ASC, seq ASC')
+      .prepare('SELECT agent_id, file_name, seq, bucket, data_json FROM agent_memory')
       .all();
+    amRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
     for (const r of amRows) {
       if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
         agentMemory[r.agent_id][r.bucket].push(JSON.parse(r.data_json));
@@ -3493,7 +3706,6 @@ export class ArchiveIndex extends EventEmitter {
       this._watchers.push(w);
       this.watching = true;
     } catch {
-      // Fallback for platforms without recursive fs.watch: watch top-level archive folders
       const dirsToWatch = [
         '',
         'books',
@@ -3526,9 +3738,7 @@ export class ArchiveIndex extends EventEmitter {
             this._watchNeedsFullScan = true;
           });
           this._watchers.push(w);
-        } catch {
-          // Ignore individual unwatched dir
-        }
+        } catch {}
       }
       this.watching = this._watchers.length > 0;
     }
@@ -3579,9 +3789,9 @@ export class ArchiveIndex extends EventEmitter {
   }
 }
 
-// ---------- Active index registry (ref-counted for running servers; leak-free for standalone calls) ----------
+// ---------- Active index registry ----------
 
-const activeRegistry = new Map(); // resolvedArchiveDir -> { index: ArchiveIndex, refs: number }
+const activeRegistry = new Map();
 
 export function retainArchiveIndex(archiveDir, { watch = false } = {}) {
   const key = path.resolve(archiveDir);
@@ -3620,11 +3830,29 @@ export async function withArchiveIndex(archiveDir, fn) {
   const key = path.resolve(archiveDir);
   const existing = getActiveArchiveIndex(key);
   if (existing) {
-    return fn(existing);
+    try {
+      return await fn(existing);
+    } catch (err) {
+      if (!existing.closed && isCorruptDbError(err)) {
+        existing._recoverFromCorruption();
+        await existing.sync({ force: true });
+        return await fn(existing);
+      }
+      throw err;
+    }
   }
   const temp = new ArchiveIndex(key).open();
   try {
-    return await fn(temp);
+    try {
+      return await fn(temp);
+    } catch (err) {
+      if (!temp.closed && isCorruptDbError(err)) {
+        temp._recoverFromCorruption();
+        await temp.sync({ force: true });
+        return await fn(temp);
+      }
+      throw err;
+    }
   } finally {
     temp.close();
   }

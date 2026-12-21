@@ -1,7 +1,7 @@
 /* Alexandria shell — the Graph place.
    A graph's frame is created the first time it is shown and kept alive after (hidden, never reloaded),
-   so coming back is instant. A graph an agent has arranged keeps its frame when she changes graph, so
-   the arrangement is still there when she returns (up to KEEP frames; the oldest is let go after that).
+   so coming back is instant. A graph an agent has arranged keeps its frame when you change graph, so
+   the arrangement is still there when you return (up to KEEP frames; the oldest is let go after that).
    The five standalone graphs are embedded with ?embed=1&hosted=1 (none of their own chrome) and spoken
    to by postMessage:
      { type:'graph.direct', list } → { type:'graph.directed', ok, applied, refused:[{index, verb, reason}] }
@@ -218,8 +218,8 @@
     if (!t || !it) return null;
     if (t === 'work') return { hash: AX.openTarget(id), label: 'Open in Reader' };
     if (t === 'text' || t === 'block' || t === 'footnote' || t === 'passage') return { hash: AX.hrefFor(id), label: 'Open in Reader' };
-    if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Her memory', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
-    if (t === 'memory') return { hash: '#human-memory/' + id, label: 'Open in Her memory' };
+    if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Your memory', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
+    if (t === 'memory') return { hash: '#human-memory/' + id, label: 'Open in Your memory' };
     if (t === 'manuscript' || t === 'chapter') return { hash: AX.hrefFor(id), label: 'Open in Studio' };
     if (t === 'character') {
       const ms = A.manuscripts.find(m => (m.characters || []).some(c => c.id === id));

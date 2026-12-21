@@ -12,9 +12,9 @@
 
 
   function yearFrac(iso) {
-    if (!iso) return 2011;
+    if (!iso) return new Date().getFullYear();
     const parts = String(iso).split('-').map(Number);
-    const y = parts[0] || 2011;
+    const y = parts[0] || new Date().getFullYear();
     const m = parts[1] || 1;
     const d = parts[2] || 1;
     return y + (m - 1) / 12 + (d - 1) / 365.25;
@@ -187,7 +187,7 @@
     epithets: {
       library: 'Repertoire',
       reader: 'Score',
-      studio: 'Her part',
+      studio: 'Your part',
       'human-memory': 'Line',
       'agent-memory': 'Parts',
       discovery: 'Ties',
@@ -196,13 +196,13 @@
     manuscriptsOnShelf: true,
     swatch: { ground: '#DDE2E3', leaf: '#DDE2E3', ink: '#121419', accent: '#D23417', chips: ['#DDE2E3', '#121419', '#D23417'] },
     graph: 'murmuration',
-    reading: 'In the Library, all 92 parts stand in two stacked orchestral systems, with her three manuscripts braced in vermilion on the left of System I. On each system’s left rule, years run downward: 1989–2010 is compressed above the double-slash axis break, followed by 2011 through 2026 at an even pace to the final double barline. Each book enters with a horizontal onset bar when she acquired it; its stem weight is its spine. Solid stems mark what she has read (ending in a double barline when finished, running to 2026 when reread); a dashed lower stem marks the unread remainder; a taper with a vermilion slash marks an abandoned book; staccato dots mark a reference work. Vermilion swells encode how heavily she marked it (pulsed at dated notes, smooth where only the copy count is held), with hollow rings for reading-log entries and coloured elliptical noteheads in 2025–2026 where Claude Code, Codex or Antigravity read it. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; her notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
+    reading: 'In the Library, the parts stand in stacked orchestral systems, with your manuscripts braced in vermilion at the left. On each system’s left rule, years run downward to this year’s double barline. Each book enters with a horizontal onset bar when you acquired it; its stem weight is its spine. Solid stems mark what you have read (ending in a double barline when finished, running to this year when reread); a dashed lower stem marks the unread remainder; a taper with a vermilion slash marks an abandoned book; staccato dots mark a reference work. Vermilion swells encode how heavily you marked it (pulsed at dated notes, smooth where only the copy count is held), with hollow rings for reading-log entries and coloured elliptical noteheads where Claude Code, Codex or Antigravity read it. On the reading page, Newsreader prose sits inside boxed Bodoni Moda bar numbers and system brackets; your notes stand on the right in vermilion Alegreya with a legato bar; agents stand on the left under coloured articulation bands — cadmium slur for Claude Code (Source Serif 4), ultramarine staccato dots for Codex (IBM Plex Mono), viridian glissando wave for Antigravity (Bricolage Grotesque) — with dotted brackets and crescendo hairpins for inferences.',
     slots: {
-      // Full Score Library: 92 parts (3 manuscripts + 89 works) arranged as two stacked orchestral systems
-      // with angled whole titles, plain vertical year rules (1989–2010 compressed // 2011–2026), and reading notation.
+      // Full Score Library: manuscripts, then works, arranged as stacked orchestral systems
+      // with angled whole titles, plain vertical year rules (a sparse early stretch compressed), and reading notation.
       shelf(el, ctx, AX) {
         const A = AX.A;
-        const TODAY = A.meta?.today || '2026-12-14';
+        const TODAY = A.meta?.today || new Date().toISOString().slice(0, 10);
         const wrap = document.createElement('div');
         wrap.className = 't-score';
         el.appendChild(wrap);
@@ -382,7 +382,7 @@
           const sysH = (H - topPad - botPad - sysGap) / 2;
 
           // Split 92 parts across two stacked systems in exact keyboard-arrow order:
-          // System 0: her 3 manuscripts (left, braced in vermilion) + first 43 works = 46 parts
+          // System 0: your manuscripts (left, braced in vermilion) + first 43 works = 46 parts
           // System 1: remaining 46 works = 46 parts
           const splitAt = Math.max(1, Math.ceil((ctx.works.length + mss.length) / 2) - mss.length);
           const works0 = ctx.works.slice(0, splitAt);
@@ -423,13 +423,13 @@
           }
           const acqYears = [...yearCounts.keys()].sort((a, b) => a - b);
           const acqYearSet = new Set(acqYears);
-          const todayY = parseInt(String(TODAY || '').slice(0, 4), 10) || (acqYears[acqYears.length - 1] || 2026);
+          const todayY = parseInt(String(TODAY || '').slice(0, 4), 10) || (acqYears[acqYears.length - 1] || new Date().getFullYear());
           const hasOngoing = ctx.works.some(w => w.status === 'reading' || w.status === 'rereading') || mss.length > 0;
           const minY = acqYears.length ? acqYears[0] : todayY;
           const maxAcqY = acqYears.length ? acqYears[acqYears.length - 1] : todayY;
           const endY = acqYears.length > 1 && hasOngoing ? Math.max(maxAcqY, todayY) : maxAcqY;
 
-          // Compress a sparse early tail (e.g. 1989–2010 before 2011–2026) only when the shelf actually has one.
+          // Compress a sparse early tail only when the shelf actually has one.
           let compStart = null, compEnd = null, mainStart = minY;
           if (acqYears.length >= 6 && ctx.works.length >= 12) {
             let earlyCount = 0;
@@ -509,7 +509,7 @@
                 stroke: 'var(--ink)', 'stroke-width': '1.3',
               }, chromeLayer);
 
-              // Compressed range label (e.g. "1989–2010")
+              // Compressed range label (first year to last)
               const compLbl = svg('text', {
                 x: (axisX - 6).toFixed(1),
                 y: (restTop + restH / 2 + 3.5).toFixed(1),
@@ -594,11 +594,11 @@
               }
             }
 
-            // Final double barline at 2026 (today)
+            // Final double barline (today)
             if (hasMs) {
-              svg('rect', { x: (xStart - 4).toFixed(1), y: bot.toFixed(1), width: (msW + 8).toFixed(1), height: '1.6', fill: 'var(--p-her)' }, chromeLayer);
-              svg('rect', { x: (xStart - 4).toFixed(1), y: (bot + 4).toFixed(1), width: (msW + 8).toFixed(1), height: '4', fill: 'var(--p-her)' }, chromeLayer);
-              // Vertical separator between her manuscripts and the book system (staves zone only so angled title stays clean)
+              svg('rect', { x: (xStart - 4).toFixed(1), y: bot.toFixed(1), width: (msW + 8).toFixed(1), height: '1.6', fill: 'var(--p-you)' }, chromeLayer);
+              svg('rect', { x: (xStart - 4).toFixed(1), y: (bot + 4).toFixed(1), width: (msW + 8).toFixed(1), height: '4', fill: 'var(--p-you)' }, chromeLayer);
+              // Vertical separator between your manuscripts and the book system (staves zone only so angled title stays clean)
               const sepX = xStart + msW + msGap / 2;
               svg('line', {
                 x1: sepX.toFixed(1), x2: sepX.toFixed(1),
@@ -628,7 +628,7 @@
             }
 
             if (hasMs) {
-              drawBracket(xStart + 2, xStart + msW - 2, 'her own', 'var(--p-her)', 'var(--ink-her)');
+              drawBracket(xStart + 2, xStart + msW - 2, 'your own', 'var(--p-you)', 'var(--ink-you)');
             }
 
             if (ctx.sort === 'author') {
@@ -650,12 +650,12 @@
               svg('line', {
                 x1: a.toFixed(1), y1: (cy - hL).toFixed(1),
                 x2: b.toFixed(1), y2: (cy - hR).toFixed(1),
-                stroke: 'var(--p-her)', 'stroke-width': '1.6', 'stroke-linecap': 'square',
+                stroke: 'var(--p-you)', 'stroke-width': '1.6', 'stroke-linecap': 'square',
               }, chromeLayer);
               svg('line', {
                 x1: a.toFixed(1), y1: (cy + hL).toFixed(1),
                 x2: b.toFixed(1), y2: (cy + hR).toFixed(1),
-                stroke: 'var(--p-her)', 'stroke-width': '1.6', 'stroke-linecap': 'square',
+                stroke: 'var(--p-you)', 'stroke-width': '1.6', 'stroke-linecap': 'square',
               }, chromeLayer);
             } else {
               // When acquired: show exact acquisition year span bracket for each system (single year once, no range)
@@ -679,7 +679,7 @@
               const fullTitle = isMs ? item.title : (item.short || item.title);
               const tip = svg('title', {}, pg);
               tip.textContent = isMs
-                ? `${item.title} — her manuscript (${(item.words || 0).toLocaleString()} / ${(item.targetWords || 0).toLocaleString()} words · ${item.status})`
+                ? `${item.title} — your manuscript (${(item.words || 0).toLocaleString()} / ${(item.targetWords || 0).toLocaleString()} words · ${item.status})`
                 : `${item.title}${item.author ? ' — ' + item.author : ''} (${item.yearLabel || ''}) · ${item.status} · ${item.annotationCount || 0} marks`;
 
               const startIso = isMs ? (item.repo?.firstCommit || '2019-01-01') : item.acquired;
@@ -688,7 +688,7 @@
               const ya = yMap(startIso);
               const live = isMs || status === 'reading' || status === 'rereading';
               const yb = live ? bot : Math.max(ya + 6, yMap(endIso) || bot);
-              const ink = isMs ? 'var(--p-her)' : 'var(--ink)';
+              const ink = isMs ? 'var(--p-you)' : 'var(--ink)';
               const base = (isMs ? 1.5 : Math.max(0.8, Math.min(2.1, (item.spineMm || 10) / 16))) * Math.sqrt(sc);
 
               // Stem-band transparent hit area (kept below titleBaseY so later columns never paint over earlier slanted titles)
@@ -807,7 +807,7 @@
                   const baseSw = prog * msMaxHalf * 0.44 * Math.pow(env, 0.55);
                   return Math.min(msMaxHalf, baseSw + w * 2.2);
                 });
-                svg('polygon', { points: poly, fill: 'var(--p-her)', 'fill-opacity': '0.46' }, pg);
+                svg('polygon', { points: poly, fill: 'var(--p-you)', 'fill-opacity': '0.46' }, pg);
               } else {
                 const myMarks = marksBy.get(item.id) || [];
                 const myLogs = logsBy.get(item.id) || [];
@@ -823,7 +823,7 @@
                     const baseRibbon = floorHw * Math.pow(env, 0.65);
                     return Math.min(maxHalf, baseRibbon + w * (2.3 + norm * 1.6));
                   });
-                  svg('polygon', { points: poly, fill: 'var(--p-her)', 'fill-opacity': '0.86' }, pg);
+                  svg('polygon', { points: poly, fill: 'var(--p-you)', 'fill-opacity': '0.86' }, pg);
                 } else if (totalMarks >= 15) {
                   const pts = swellCurve([], yMap, ya, yb, sigma);
                   const peak = Math.min(maxHalf, base + norm * (maxHalf - base + 0.5) * 0.92);
@@ -832,7 +832,7 @@
                     const env = Math.sin(Math.PI * Math.min(1, Math.max(0, t)));
                     return peak * Math.pow(env, 0.68);
                   });
-                  svg('polygon', { points: poly, fill: 'var(--p-her)', 'fill-opacity': '0.72' }, pg);
+                  svg('polygon', { points: poly, fill: 'var(--p-you)', 'fill-opacity': '0.72' }, pg);
                 }
               }
 
@@ -853,13 +853,13 @@
                 svg('rect', {
                   x: (x - base).toFixed(1), y: ya.toFixed(1),
                   width: (base * 2).toFixed(1), height: Math.max(2, yDraft - ya).toFixed(1),
-                  fill: 'var(--p-her)',
+                  fill: 'var(--p-you)',
                 }, pg);
                 if (yb - yDraft > 3) {
                   svg('line', {
                     x1: x.toFixed(1), x2: x.toFixed(1),
                     y1: yDraft.toFixed(1), y2: yb.toFixed(1),
-                    stroke: 'var(--p-her)', 'stroke-width': '1.6', 'stroke-dasharray': '2.5 3',
+                    stroke: 'var(--p-you)', 'stroke-width': '1.6', 'stroke-dasharray': '2.5 3',
                   }, pg);
                 }
               } else if (status === 'reference') {
@@ -876,7 +876,7 @@
                 svg('line', {
                   x1: (x - 4.5).toFixed(1), y1: (yb + 4.5).toFixed(1),
                   x2: (x + 4.5).toFixed(1), y2: (yb - 4.5).toFixed(1),
-                  stroke: 'var(--p-her)', 'stroke-width': '2',
+                  stroke: 'var(--p-you)', 'stroke-width': '2',
                 }, pg);
               } else if (status === 'reading' && (item.progress || 0) < 0.96) {
                 const prog = Math.max(0.1, Math.min(0.92, item.progress || 0.25));
@@ -918,13 +918,13 @@
                     svg('circle', {
                       cx: x.toFixed(1), cy: ly.toFixed(1),
                       r: isTight ? '2.2' : '2.7',
-                      fill: 'var(--ground)', stroke: 'var(--p-her)', 'stroke-width': '1.5',
+                      fill: 'var(--ground)', stroke: 'var(--p-you)', 'stroke-width': '1.5',
                     }, pg);
                   }
                 }
               }
 
-              // Agent readings: elliptical noteheads at their 2025-2026 date
+              // Agent readings: elliptical noteheads at their date
               if (!isMs) {
                 for (const r of agentBy.get(item.id) || []) {
                   const ay = yMap(r.date);
@@ -1006,7 +1006,7 @@
       },
 
       // Furniture: SVG orchestral system brackets & boxed Bodoni Moda bar numbers framing blocks,
-      // vertical Cl/Cx/Ag (left) and Ines (right) part-activity ribbons, and a vermilion conductor playhead.
+      // vertical Cl/Cx/Ag (left) and yours (right) part-activity ribbons, and a vermilion conductor playhead.
       furniture(el, ctx) {
         const P = ctx.page;
         if (!P || !P.col) return;
@@ -1023,9 +1023,9 @@
         const g = svg('svg', { class: 't-furn', width: pageR.width, height: totalH }, el);
 
         const blocks = [...P.col.querySelectorAll('[data-block]')];
-        const brStroke = isStudio ? 'var(--p-her)' : 'var(--ink)';
+        const brStroke = isStudio ? 'var(--p-you)' : 'var(--ink)';
         const boxFill = isStudio ? 'var(--t-studio-leaf)' : 'var(--leaf)';
-        const boxText = isStudio ? 'var(--ink-her)' : 'var(--ink)';
+        const boxText = isStudio ? 'var(--ink-you)' : 'var(--ink)';
         const colLeft = colR.left - pageR.left;
         const leftEdge = leftR.right - pageR.left;
         const gutterW = Math.max(12, colR.left - leftR.right);
@@ -1144,27 +1144,27 @@
           });
         }
 
-        // Right: Ines vermilion part ribbon outside .margin.right (Reader only, where her notes live)
+        // Right: your vermilion part ribbon outside .margin.right (Reader only, where your notes live)
         const rightStart = rightR.right - pageR.left + 14 * z;
         if (!isStudio && pageR.width - rightStart >= 48 * z) {
           const rw = 16 * z;
-          svg('rect', { x: rightStart, y: ribTop, width: rw, height: ribH, fill: 'var(--p-her)', 'fill-opacity': '0.08' }, g);
-          svg('rect', { x: rightStart, y: ribTop - 3 * z, width: rw, height: 3.5 * z, fill: 'var(--p-her)' }, g);
-          svg('rect', { x: rightStart, y: ribTop, width: 1.8 * z, height: ribH, fill: 'var(--p-her)', 'fill-opacity': '0.52' }, g);
+          svg('rect', { x: rightStart, y: ribTop, width: rw, height: ribH, fill: 'var(--p-you)', 'fill-opacity': '0.08' }, g);
+          svg('rect', { x: rightStart, y: ribTop - 3 * z, width: rw, height: 3.5 * z, fill: 'var(--p-you)' }, g);
+          svg('rect', { x: rightStart, y: ribTop, width: 1.8 * z, height: ribH, fill: 'var(--p-you)', 'fill-opacity': '0.52' }, g);
           const lbl = svg('text', {
             x: rightStart + rw / 2, y: ribTop - 8 * z, 'text-anchor': 'middle',
-            class: 't-part-lbl is-her', fill: 'var(--ink-her)',
+            class: 't-part-lbl is-you', fill: 'var(--ink-you)',
             style: `font-size:${(12 * z).toFixed(1)}px`,
           }, g);
-          lbl.textContent = 'Ines';
+          lbl.textContent = 'You';
 
           (P.items?.right || []).forEach(it => {
-            if (it.kind !== 'her') return;
+            if (it.kind !== 'you') return;
             const [y0, y1] = itemSpan(it, 28);
             const h = Math.max(14 * z, y1 - y0);
             const cx = rightStart + rw / 2 + 1;
-            svg('rect', { x: cx - 1.75 * z, y: y0, width: 3.5 * z, height: h, fill: 'var(--p-her)' }, g);
-            svg('rect', { x: cx - 5 * z, y: y0, width: 10 * z, height: 1.8 * z, fill: 'var(--p-her)' }, g);
+            svg('rect', { x: cx - 1.75 * z, y: y0, width: 3.5 * z, height: h, fill: 'var(--p-you)' }, g);
+            svg('rect', { x: cx - 5 * z, y: y0, width: 10 * z, height: 1.8 * z, fill: 'var(--p-you)' }, g);
           });
         }
 

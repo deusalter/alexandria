@@ -21,7 +21,7 @@
     graph: { graph: null },
   };
   const TEXT_EDIT_VERBS = new Set(['text.edit', 'words.edit', 'memory.edit', 'note.edit', 'manuscript.edit']);
-  const HER_WORD_REGIONS = new Set(['her-words', 'manuscript', 'text', 'words']);
+  const YOUR_WORD_REGIONS = new Set(['your-words', 'manuscript', 'text', 'words']);
   const LIBRARY_ORDERS = ['acquired', 'author', 'marked'];
   const LIST_RULES = {
     'human-memory': {
@@ -65,7 +65,7 @@
   };
   let nextBatch = 1;
 
-  // Compute a real pulled-forward set over her library (delegating to surfaces.js when present).
+  // Compute a real pulled-forward set over your library (delegating to surfaces.js when present).
   function computeLibraryPull(rawQuery) {
     if (typeof AX.computeLibraryPull === 'function') return AX.computeLibraryPull(rawQuery);
     const A = AX.A;
@@ -113,7 +113,7 @@
   function check(d) {
     const p = d.params || {}, t = d.target || {};
     if (!AGENT_ALIAS[d.agent]) return refuse(d, 'Unknown agent. Only Claude Code, Codex and Antigravity have a hand here.');
-    if (TEXT_EDIT_VERBS.has(d.verb)) return refuse(d, 'Her own words are never changed by an agent.');
+    if (TEXT_EDIT_VERBS.has(d.verb)) return refuse(d, 'Your own words are never changed by an agent.');
     switch (d.verb) {
       case 'theme.switch':
         if (!AX.themes[p.theme]) return refuse(d, `There is no theme called “${p.theme}”.`);
@@ -133,10 +133,10 @@
       case 'layout.arrange': {
         const reg = t.region;
         if (reg === 'marks' || reg === 'provenance') return refuse(d, 'Provenance marks may never be hidden or restyled by an agent: whose words these are must always be legible.');
-        if (HER_WORD_REGIONS.has(reg)) return refuse(d, 'Her own words are never changed by an agent.');
-        if (reg === 'notes' && p.place && !REGIONS.notes.place.includes(p.place)) return refuse(d, `Her notes may not be moved to the ${p.place}: her words stand on the right or under their paragraph, never on the agents’ side.`);
+        if (YOUR_WORD_REGIONS.has(reg)) return refuse(d, 'Your own words are never changed by an agent.');
+        if (reg === 'notes' && p.place && !REGIONS.notes.place.includes(p.place)) return refuse(d, `Your notes may not be moved to the ${p.place}: your words stand on the right or under their paragraph, never on the agents’ side.`);
         if (reg === 'glosses' && p.state === 'hidden') return refuse(d, 'Agent glosses may be folded to a mark, not hidden: what an agent said here must stay findable.');
-        if (reg === 'chapters' && p.state === 'hidden') return refuse(d, 'Her chapter list may be folded to a mark, not hidden.');
+        if (reg === 'chapters' && p.state === 'hidden') return refuse(d, 'Your chapter list may be folded to a mark, not hidden.');
         if (!REGIONS[reg]) return refuse(d, `“${reg}” is not a region an agent may arrange. Regions: notes, glosses, chrome, chapters, graph.`);
         if (reg === 'graph' && !AX.GRAPHS[p.graph]) return refuse(d, `There is no graph called “${p.graph}”.`);
         for (const [k, allowed] of Object.entries(REGIONS[reg])) if (allowed && p[k] != null && !allowed.includes(p[k])) return refuse(d, `${reg}.${k} may be ${allowed.join(' or ')}, not ${p[k]}.`);
@@ -151,7 +151,7 @@
         const q = String(p.query || '').trim();
         if (!q) return refuse(d, 'Pulling books forward needs a subject or question.');
         const pull = computeLibraryPull(q);
-        if (!pull || !pull.count) return refuse(d, `No books in her library touch “${q}”; nothing was invented.`);
+        if (!pull || !pull.count) return refuse(d, `No books in your library touch “${q}”; nothing was invented.`);
         d.params._pull = {
           query: pull.query || q,
           ids: Array.isArray(pull.ids) ? pull.ids.slice() : [],
@@ -209,22 +209,22 @@
   hand.ratio = ratio; hand.hex2rgb = hex2rgb;
   function baseTokens() {
     const st = document.documentElement.style, saved = {};
-    ['--leaf', '--ground', '--ink', '--ink-her'].forEach(k => { saved[k] = st.getPropertyValue(k); st.removeProperty(k); });
+    ['--leaf', '--ground', '--ink', '--ink-you'].forEach(k => { saved[k] = st.getPropertyValue(k); st.removeProperty(k); });
     const cs = getComputedStyle(document.documentElement);
-    const out = { leaf: cs.getPropertyValue('--leaf'), ground: cs.getPropertyValue('--ground'), ink: cs.getPropertyValue('--ink'), her: cs.getPropertyValue('--ink-her') };
+    const out = { leaf: cs.getPropertyValue('--leaf'), ground: cs.getPropertyValue('--ground'), ink: cs.getPropertyValue('--ink'), you: cs.getPropertyValue('--ink-you') };
     for (const k in saved) if (saved[k]) st.setProperty(k, saved[k]);
     return out;
   }
   function tunedColours(tune) {
-    const b = baseTokens(); const leaf = hex2rgb(b.leaf), ground = hex2rgb(b.ground), ink = hex2rgb(b.ink), her = hex2rgb(b.her);
+    const b = baseTokens(); const leaf = hex2rgb(b.leaf), ground = hex2rgb(b.ground), ink = hex2rgb(b.ink), you = hex2rgb(b.you);
     const dark = lum(leaf) < 0.2;
     const w = tune.warmth || 0;
     const warmT = dark ? [58, 40, 22] : [246, 214, 160], coolT = dark ? [20, 28, 40] : [214, 226, 240];
     const tgt = w >= 0 ? warmT : coolT, a = Math.abs(w) * (dark ? 0.35 : 0.3);
     const L = mix(leaf, tgt, a), G = mix(ground, tgt, a * 0.8);
     const c = tune.contrast == null ? 1 : tune.contrast;
-    const I = mix(ink, L, (1 - c) * 1.6), H = mix(her, L, (1 - c) * 1.6);
-    return { leaf: rgb2hex(L), ground: rgb2hex(G), ink: rgb2hex(I), her: rgb2hex(H), ratio: ratio(I, L) };
+    const I = mix(ink, L, (1 - c) * 1.6), H = mix(you, L, (1 - c) * 1.6);
+    return { leaf: rgb2hex(L), ground: rgb2hex(G), ink: rgb2hex(I), you: rgb2hex(H), ratio: ratio(I, L) };
   }
   function previewRatio(p) { const cur = Object.assign({}, hand.layout.tune || {}, p); return tunedColours(cur).ratio; }
   hand.currentRatio = () => { const b = baseTokens(); return ratio(hex2rgb(b.ink), hex2rgb(b.leaf)); };
@@ -263,7 +263,7 @@
   }
   function apply(st, opts = {}) {
     const root = document.documentElement.style;
-    ['--leaf', '--ground', '--ink', '--ink-her', '--text-size', '--leading', '--measure'].forEach(k => root.removeProperty(k));
+    ['--leaf', '--ground', '--ink', '--ink-you', '--text-size', '--leading', '--measure'].forEach(k => root.removeProperty(k));
     const lists = Object.assign({ 'human-memory': null, 'agent-memory': null, discovery: null }, st.lists || {});
     hand.layout = {
       notes: st.notes || null,
@@ -284,7 +284,7 @@
     if (t.size) root.setProperty('--text-size', t.size + 'px');
     if (t.leading) root.setProperty('--leading', t.leading);
     if (t.measure) root.setProperty('--measure', t.measure + 'ch');
-    if (t.warmth != null || t.contrast != null) { const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-her', c.her); }
+    if (t.warmth != null || t.contrast != null) { const c = tunedColours(t); root.setProperty('--leaf', c.leaf); root.setProperty('--ground', c.ground); root.setProperty('--ink', c.ink); root.setProperty('--ink-you', c.you); }
     if (!opts.noRender) AX.render({ keepScroll: true });
     drawStamp(); if (!document.getElementById('hand').hidden) draw();
   }
@@ -304,17 +304,17 @@
 
   function sentence(d) {
     const p = d.params || {}, t = d.target || {}, a = agentName(AGENT_ALIAS[d.agent] || d.agent);
-    if (TEXT_EDIT_VERBS.has(d.verb)) return `${a} asked to edit her own words`;
+    if (TEXT_EDIT_VERBS.has(d.verb)) return `${a} asked to edit your own words`;
     switch (d.verb) {
       case 'theme.switch': return `${a} switched the theme to ${AX.themes[p.theme] ? AX.themes[p.theme].name : p.theme}${p.light ? ', ' + (AX.themes[p.theme]?.conditionNames?.[p.light] || p.light) : ''}`;
       case 'tokens.tune': return `${a} retuned the page: ` + Object.entries(p).map(([k, v]) => ({ size: `text ${v} px`, leading: `leading ${v}`, measure: `measure ${v} characters`, warmth: `${v >= 0 ? 'warmer' : 'cooler'} ground (${v})`, contrast: `contrast ×${v}` }[k] || k + ' ' + v)).join(', ');
       case 'layout.arrange': {
         const r = t.region; const v = p.place || p.state || p.graph;
-        if (HER_WORD_REGIONS.has(r)) return `${a} asked to alter her own words`;
+        if (YOUR_WORD_REGIONS.has(r)) return `${a} asked to alter your own words`;
         return `${a} ` + ({
-          notes: v === 'inline' ? 'set her notes under their paragraphs, beside the text' : v === 'margin' ? 'set her notes in the right margin' : 'tried to move her notes to the ' + v,
+          notes: v === 'inline' ? 'set your notes under their paragraphs, beside the text' : v === 'margin' ? 'set your notes in the right margin' : 'tried to move your notes to the ' + v,
           glosses: v === 'folded' ? 'folded the agents’ glosses to marks' : v === 'margin' ? 'opened the agents’ glosses' : 'tried to set the agents’ glosses to ' + v,
-          chapters: v === 'folded' ? 'folded her chapter list to a mark' : v === 'open' ? 'opened her chapter list' : 'tried to set her chapter list to ' + v,
+          chapters: v === 'folded' ? 'folded your chapter list to a mark' : v === 'open' ? 'opened your chapter list' : 'tried to set your chapter list to ' + v,
           chrome: `made the navigation ${v}`,
           graph: `chose the graph ${AX.GRAPHS[v]?.name || v}`,
         }[r] || `asked to change “${r}”`);
@@ -332,9 +332,9 @@
         const surf = t.surface;
         if (surf === 'human-memory') {
           const ord = { chronological: 'chronological', reverse: 'newest first', kind: 'by kind', count: 'most notes first', title: 'by title' }[p.order] || p.order;
-          if (p.list === 'notes') return `${a} opened Her notes in books` + (ord ? `, ordered ${ord}` : '');
+          if (p.list === 'notes') return `${a} opened Your notes in books` + (ord ? `, ordered ${ord}` : '');
           if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (ord ? `, ordered ${ord}` : '');
-          return `${a} arranged Her memory` + (ord ? `: ${ord}` : '');
+          return `${a} arranged Your memory` + (ord ? `: ${ord}` : '');
         }
         if (surf === 'agent-memory') {
           const grp = { all: 'All', understanding: 'Believes', hypotheses: 'Testing', interpretations: 'Readings', research: 'Research' }[p.group] || p.group;
@@ -453,7 +453,7 @@
 
   // ---------- the graph's half of the log ----------
   // The graph answers each list once, in order; replies are matched first in, first out.
-  // One queue per graph frame (a graph she left may still be alive, holding its arrangement).
+  // One queue per graph frame (a graph you left may still be alive, holding its arrangement).
   const graphQueues = {};
   const queueOf = gid => graphQueues[gid] || (graphQueues[gid] = []);
   const graphActive = (gid) => { gid = gid || (AX.graphHost && AX.graphHost.gid); return hand.log.filter(x => (x.status === 'applied' || x.status === 'sent') && x.d.verb === 'graph.direct' && x.graph === gid); };
@@ -542,7 +542,7 @@
     }
     return true;
   };
-  // Her graph was let go with an arrangement still on it: say so in the log, once.
+  // Your graph was let go with an arrangement still on it: say so in the log, once.
   hand.graphLeft = function (gid) {
     let any = false;
     hand.log.forEach(e => { if (e.d.verb === 'graph.direct' && e.graph === gid && (e.status === 'applied' || e.status === 'sent')) { e.status = 'left'; any = true; } });
@@ -673,7 +673,7 @@
       out.push({
         id: 'memory-order', text: 'Put the most important first.', plans: {
           claude: [{ agent: 'claude-code', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'entries', order: 'reverse' }, reason: 'Newest entries at the top of the index.' }],
-          codex: [{ agent: 'codex', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'notes', order: 'count' }, reason: 'Her notes in books, most annotated first.' }],
+          codex: [{ agent: 'codex', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'notes', order: 'count' }, reason: 'Your notes in books, most annotated first.' }],
           antigravity: [{ agent: 'antigravity', verb: 'list.arrange', target: { surface: 'human-memory' }, params: { list: 'entries', order: 'kind' }, reason: 'Grouped by kind: journals, letters, conversations.' }],
         },
       });
@@ -746,7 +746,7 @@
       `regions: notes=${st.notes || 'margin'} glosses=${st.glosses || 'margin'} chrome=${st.chrome || 'normal'} chapters=${st.chapters || 'open'} graph=${st.graph || AX.currentGraph()}`,
       `library: order=${st.libraryOrder || 'default'} pull=${st.libraryPull ? st.libraryPull.label : 'none'}`,
       `lists: ${JSON.stringify(st.lists)}`,
-      `never: edit her words; hide provenance; move her notes to the agents' side; hide glosses or chapters; text < 17 px; contrast < 7:1; move navigation; change keys`,
+      `never: edit the person's words; hide provenance; move their notes to the agents' side; hide glosses or chapters; text < 17 px; contrast < 7:1; move navigation; change keys`,
       `log: ${hand.log.length} directives, ${effectiveActive().length} in force; views: ${hand.views.map(v => v.name).join('; ') || 'none'}`,
     ];
     return lines.join('\n');
@@ -773,13 +773,13 @@
       holdBtn('Hold: as it was', 'st-btn hold-btn'));
   }
   const STATUS = {
-    superseded: 'Superseded by her choice.',
-    supersededTheme: 'Superseded: she chose a theme herself.',
+    superseded: 'Superseded by your choice.',
+    supersededTheme: 'Superseded: you chose a theme yourself.',
     replaced: 'Replaced by the next turn.',
     'stepped-back': 'Stepped back.',
     sent: 'With the graph…',
     silent: 'The graph did not answer.',
-    left: 'Gone with the graph she left.',
+    left: 'Gone with the graph you left.',
   };
   function draw() {
     const el = document.getElementById('hand'); el.innerHTML = '';
@@ -787,7 +787,7 @@
     el.append(h('div', { class: 'hand-head' }, h('h2', null, slim ? 'Agents’ hand' : 'The agents’ hand'),
       h('span', { class: 'hb' }, h('button', { class: 'slim-btn', onclick: () => hand.slim(!slim) }, slim ? 'Full' : 'Slim'), h('button', { class: 'x', onclick: () => hand.toggle(false) }, 'Esc ×'))));
     const reqs = h('div', { class: 'reqs' }); // each request carries its agents' buttons; no heading needed
-    hand.requests().forEach(q => reqs.append(h('div', { class: 'req' }, h('div', { class: 'rq mk-her' }, '“' + q.text + '”'),
+    hand.requests().forEach(q => reqs.append(h('div', { class: 'req' }, h('div', { class: 'rq mk-you' }, '“' + q.text + '”'),
       h('div', { class: 'ra' }, AX.AGENTS.map(a => h('button', { class: 'ask-a mk-name', 'data-agent': a, onclick: () => { hand.direct(q.plans[a]); } }, agentName(a)))))));
     el.append(reqs);
     const log = h('ol', { class: 'hlog' });

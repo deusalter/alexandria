@@ -977,7 +977,7 @@ export function buildArrangePrompt({
   sections.push(
     [
       '--- Non-Negotiable Limits ---',
-      '- Her own words are never changed.',
+      '- The person\'s own words are never changed.',
       '- Labels stay readable.',
       '- Real relationships are never hidden or fabricated.',
       '- Decoration never outweighs content.',
