@@ -489,6 +489,196 @@ async function run() {
       const shallow = await listNotes(tmpArchive, { folder: 'L1', recursive: false });
       assert.equal(shallow.notes.length, 0);
     });
+
+    // 11. Regression tests for review findings (UTF-8 preservation, indented code, concurrency,
+    //     .markdown, CRLF backticks, unclosed quote fence, parens, #/^/[/], repointing,
+    //     partial-cache backlinks, alias/heading re-resolve, case-insensitive privacy,
+    //     corrupt privacy pre-check, junctions/symlinks, and canvas file refs)
+    await check('regression: non-UTF-8 files are never corrupted on rename', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-utf8-'));
+      try {
+        await createNote(sub, { path: 'Old.md', content: '# Old\n' });
+        const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x20, 0x5b, 0x5b, 0x4f, 0x6c, 0x64, 0x5d, 0x5d, 0x0a]);
+        const refPath = path.join(sub, 'memory', 'notes', 'ref.md');
+        await fsp.writeFile(refPath, latin1);
+
+        const res = await moveNoteOrFolder(sub, 'Old.md', 'New.md');
+        const afterBytes = await fsp.readFile(refPath);
+        assert.deepEqual(afterBytes, latin1, 'Non-UTF-8 bytes must remain byte-for-byte untouched');
+        assert.ok(res.skippedFiles?.some((f) => f.path === 'ref.md' && f.reason === 'non-utf8'));
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('regression: indented code, CRLF stray backtick, and unclosed blockquote fence', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-md-'));
+      try {
+        await createNote(sub, { path: 'Old.md', content: '# Old\n' });
+        await createNote(sub, {
+          path: 'indented.md',
+          content: 'Intro\n\n    [[Old]] indented code\n\nReal [[Old]] link.\n',
+        });
+        await createNote(sub, {
+          path: 'crlf.md',
+          content: 'a ` stray\r\n\r\n[[Old]]\r\n\r\nanother ` tick\r\n',
+        });
+        await createNote(sub, {
+          path: 'quote.md',
+          content: '> ```\n> code [[Old]]\n\nOutside [[Old]]\n',
+        });
+        await createNote(sub, {
+          path: 'ref.markdown',
+          content: 'See [[Old]] in dot-markdown.\n',
+        });
+
+        await moveNoteOrFolder(sub, 'Old.md', 'New.md');
+
+        const ind = await getNote(sub, 'indented.md');
+        assert.ok(ind.content.includes('    [[Old]] indented code'), '4-space indented code must stay untouched');
+        assert.ok(ind.content.includes('Real [[New]] link.'));
+
+        const crlf = await getNote(sub, 'crlf.md');
+        assert.ok(crlf.content.includes('[[New]]'), 'CRLF blank line must terminate stray backtick');
+
+        const quote = await getNote(sub, 'quote.md');
+        assert.ok(quote.content.includes('> code [[Old]]'), 'Code inside quote fence stays untouched');
+        assert.ok(quote.content.includes('Outside [[New]]'), 'Unclosed fence inside quote ends when quote ends');
+
+        const mdExt = await getNote(sub, 'ref.markdown');
+        assert.ok(mdExt.content.includes('[[New]]'), '.markdown files must be rewritten on rename');
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('regression: concurrent trash, concurrent create, and concurrent save conflict detection', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-conc-'));
+      try {
+        for (let i = 0; i < 8; i++) {
+          await createNote(sub, { path: `n${i}.md`, content: `Note ${i}\n` });
+        }
+        await Promise.all([...Array(8).keys()].map((i) => trashPath(sub, `n${i}.md`)));
+        const tr = await listTrash(sub);
+        assert.equal(tr.items.length, 8, `Expected all 8 trashed items recorded, got ${tr.items.length}`);
+
+        const creates = await Promise.allSettled([
+          createNote(sub, { path: 'race.md', content: 'one' }),
+          createNote(sub, { path: 'race.md', content: 'two' }),
+        ]);
+        assert.equal(creates.filter((r) => r.status === 'fulfilled').length, 1);
+        assert.equal(creates.filter((r) => r.status === 'rejected' && r.reason?.statusCode === 409).length, 1);
+
+        const opened = await getNote(sub, 'race.md');
+        const saves = await Promise.allSettled([
+          saveNote(sub, 'race.md', 'edit A', { expectedMtimeMs: opened.mtimeMs }),
+          saveNote(sub, 'race.md', 'edit B', { expectedMtimeMs: opened.mtimeMs }),
+        ]);
+        assert.equal(saves.filter((r) => r.status === 'fulfilled').length, 1);
+        assert.equal(saves.filter((r) => r.status === 'rejected' && r.reason?.statusCode === 409).length, 1);
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('regression: parentheses survive chained renames, #/^/[/] refused, moved note does not repoint, and canvas nodes update', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-links-'));
+      try {
+        await createNote(sub, { path: 'Old.md', content: '# Old\n' });
+        await createNote(sub, { path: 'ref.md', content: '[a](Old.md)\n' });
+        await saveAttachment(
+          sub,
+          'board.canvas',
+          Buffer.from(JSON.stringify({ nodes: [{ id: '1', type: 'file', file: 'Old.md' }], edges: [] }))
+        );
+
+        // Chained rename through parentheses
+        await moveNoteOrFolder(sub, 'Old.md', 'Plan (v2).md');
+        const mid = await getNote(sub, 'ref.md');
+        assert.ok(mid.content.includes('%28v2%29'), `Expected encoded parens, got: ${mid.content}`);
+        await moveNoteOrFolder(sub, 'Plan (v2).md', 'Final.md');
+        const fin = await getNote(sub, 'ref.md');
+        assert.equal(fin.content, '[a](Final.md)\n');
+
+        const board = await getNote(sub, 'board.canvas');
+        assert.equal(board.canvas.nodes[0].file, 'Final.md', 'Canvas file node must update on rename');
+
+        // Link-breaking meta chars refused
+        for (const badName of ['C# tips.md', 'Up^caret.md', 'Brack[1].md', 'Close].md']) {
+          await assert.rejects(
+            () => moveNoteOrFolder(sub, 'Final.md', badName),
+            (err) => err.statusCode === 400,
+            `Expected 400 for "${badName}"`
+          );
+        }
+
+        // Moving a note must not silently repoint its own shortest-path link
+        await createNote(sub, { path: 'a/Dup.md', content: '# A Dup\n' });
+        await createNote(sub, { path: 'b/Dup.md', content: '# B Dup\n' });
+        await createNote(sub, { path: 'a/src.md', content: 'Points to [[Dup]].\n' });
+        await moveNoteOrFolder(sub, 'a/src.md', 'b/src.md');
+        const movedSrc = await getNote(sub, 'b/src.md');
+        assert.ok(movedSrc.content.includes('[[a/Dup]]'), `Expected disambiguated [[a/Dup]], got: ${movedSrc.content}`);
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('regression: backlinks after partial cache, alias/heading re-resolve, case-insensitive privacy, corrupt privacy pre-check, and junction rejection', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-sec-'));
+      const outside = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-out-'));
+      try {
+        // Partial cache backlinks (#11)
+        const notesDir = path.join(sub, 'memory', 'notes');
+        await fsp.mkdir(notesDir, { recursive: true });
+        await fsp.writeFile(path.join(notesDir, 'T.md'), '# Target\n');
+        await fsp.writeFile(path.join(notesDir, 'ref.md'), 'See [[T]].\n');
+        await createNote(sub, { path: 'new.md', content: 'fresh\n' });
+        const tNote = await getNote(sub, 'T.md');
+        assert.equal(tNote.backlinks.length, 1, 'Backlinks must not be missed when createNote runs before first full sync');
+
+        // Saving aliases/headings/blocks re-resolves incoming links (#12)
+        await createNote(sub, { path: 'B.md', content: '# B\n' });
+        await createNote(sub, { path: 'a.md', content: 'See [[Nick]] and [[B#New Section]].\n' });
+        await listNotes(sub);
+        await saveNote(sub, 'B.md', '---\naliases: [Nick]\n---\n# B\n\n## New Section\nText.\n');
+        const bBacklinks = await getBacklinks(sub, 'B.md');
+        assert.equal(bBacklinks.backlinks.length, 2, 'Incoming alias and heading links must resolve right after saveNote');
+
+        // Case-insensitive folder privacy (#13)
+        await createNote(sub, { path: 'Secret/x.md', content: 'private\n' });
+        await setFolderAgentAccess(sub, 'Secret', false);
+        assert.equal(await isNoteAllowedForAgents(sub, 'secret/x.md'), false);
+        if (process.platform === 'win32' || process.platform === 'darwin') {
+          const lowerRead = await getNote(sub, 'secret/x.md');
+          assert.equal(lowerRead.allowAgents, false);
+        }
+
+        // Corrupt privacy/exclusions.json rejects BEFORE moving file (#14)
+        await fsp.writeFile(path.join(sub, 'privacy', 'exclusions.json'), '{bad json');
+        await assert.rejects(() => moveNoteOrFolder(sub, 'B.md', 'B2.md'));
+        assert.equal(await fileExists(path.join(notesDir, 'B.md')), true, 'File must not have moved when privacy file is corrupt');
+        assert.equal(await fileExists(path.join(notesDir, 'B2.md')), false);
+
+        // Junction / symlinked directory escape rejected (#15)
+        await fsp.writeFile(path.join(outside, 's.md'), 'outside secret\n');
+        const linkPath = path.join(notesDir, 'j');
+        await fsp.symlink(outside, linkPath, process.platform === 'win32' ? 'junction' : 'dir');
+        await assert.rejects(
+          () => getNote(sub, 'j/s.md'),
+          (err) => err.statusCode === 403,
+          'Junction/symlinked folder inside notes must be rejected with 403'
+        );
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+        await fsp.rm(outside, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});

@@ -573,8 +573,8 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
 
   // 5. Shortest-path / basename match (only when target has no `/`)
   if (!noLead.includes('/')) {
-    const hasMdExt = lower.endsWith('.md');
-    const stemKey = hasMdExt ? lower.slice(0, -3) : lower;
+    const extMatch = /\.(?:md|markdown)$/i.exec(lower);
+    const stemKey = extMatch ? lower.slice(0, -extMatch[0].length) : lower;
 
     // Try exact filename first (covers attachments like `photo.png`, `doc.pdf`, `board.canvas`, and `Note.md`)
     const byName = lookup.byNameLower.get(lower);
@@ -776,6 +776,7 @@ export async function syncNoteIndex(archiveDir) {
   }
 
   if (toParse.length === 0 && toDelete.length === 0) {
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
     return { db, folders, addedOrUpdated: 0, deleted: 0 };
   }
 
@@ -801,6 +802,7 @@ export async function syncNoteIndex(archiveDir) {
     if (structuralChange || parsed.length > 0) {
       resolveLinksInDb(db, stmts, null);
     }
+    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch {}
@@ -810,20 +812,38 @@ export async function syncNoteIndex(archiveDir) {
   return { db, folders, addedOrUpdated: parsed.length, deleted: toDelete.length };
 }
 
+export function isFullSyncDone(db) {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get('full_sync_done');
+  return row?.value === '1';
+}
+
 /**
  * Incrementally index a single created or modified file without walking the entire folder tree.
+ * Re-resolves incoming links automatically whenever aliases, headings, or block IDs changed,
+ * or when the file is newly created.
  */
 export async function indexSingleFile(archiveDir, relPath, { reResolveAll = false } = {}) {
   const db = await openNoteIndex(archiveDir);
   const absPath = safeResolve(notesRootDir(archiveDir), relPath);
   const st = await fsp.stat(absPath);
   const rec = await parseFileForIndex(relPath, absPath, Math.round(st.mtimeMs), st.size);
+
+  const prev = db.prepare(
+    'SELECT aliases_json, headings_json, blocks_json FROM files WHERE path = ?'
+  ).get(relPath);
+
+  const targetsChanged =
+    !prev ||
+    prev.aliases_json !== JSON.stringify(rec.aliases) ||
+    prev.headings_json !== JSON.stringify(rec.headings) ||
+    prev.blocks_json !== JSON.stringify(rec.blocks);
+
   const stmts = prepareStatements(db);
 
   db.exec('BEGIN IMMEDIATE');
   try {
     writeFileRecordToDb(db, stmts, rec);
-    resolveLinksInDb(db, stmts, reResolveAll ? null : [relPath]);
+    resolveLinksInDb(db, stmts, reResolveAll || targetsChanged ? null : [relPath]);
     db.exec('COMMIT');
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch {}

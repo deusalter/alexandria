@@ -115,25 +115,51 @@ export async function readPrivacyDoc(archiveDir) {
 
 /**
  * Pure check against a loaded privacy doc: most-specific ref wins; deny wins on tie.
+ * Matching for `note:` and `note-folder:` exclusions is case-insensitive so
+ * letter-case differences on Windows/macOS cannot bypass exclusions.
  */
 export function evaluateAgentAccess(privacyDoc, relPath, { isFolder = false } = {}) {
-  const excludedSet = new Set((privacyDoc?.items || []).map((x) => x.ref));
-  const allowSet = new Set((privacyDoc?.allow || []).map((x) => x.ref));
+  const excludedExact = new Set();
+  const excludedLower = new Map();
+  for (const x of privacyDoc?.items || []) {
+    excludedExact.add(x.ref);
+    if (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:')) {
+      excludedLower.set(x.ref.toLowerCase(), x.ref);
+    }
+  }
+
+  const allowExact = new Set();
+  const allowLower = new Map();
+  const caseInsensitiveAllow = process.platform === 'win32' || process.platform === 'darwin';
+  for (const x of privacyDoc?.allow || []) {
+    allowExact.add(x.ref);
+    if (caseInsensitiveAllow && (x.ref.startsWith('note:') || x.ref.startsWith('note-folder:'))) {
+      allowLower.set(x.ref.toLowerCase(), x.ref);
+    }
+  }
+
+  const findExcluded = (ref) => excludedExact.has(ref) ? ref : excludedLower.get(ref.toLowerCase()) || null;
+  const findAllowed = (ref) =>
+    allowExact.has(ref) ? ref : (caseInsensitiveAllow ? allowLower.get(ref.toLowerCase()) || null : null);
 
   if (!isFolder) {
     const nRef = noteRef(relPath);
-    if (excludedSet.has(nRef)) return { allowed: false, matchedRule: nRef };
-    if (allowSet.has(nRef)) return { allowed: true, matchedRule: nRef };
+    const ex = findExcluded(nRef);
+    if (ex) return { allowed: false, matchedRule: ex };
+    const al = findAllowed(nRef);
+    if (al) return { allowed: true, matchedRule: al };
   }
 
   for (const folder of ancestorFolders(relPath, isFolder)) {
     const fRef = folderRef(folder);
-    if (excludedSet.has(fRef)) return { allowed: false, matchedRule: fRef };
-    if (allowSet.has(fRef)) return { allowed: true, matchedRule: fRef };
+    const ex = findExcluded(fRef);
+    if (ex) return { allowed: false, matchedRule: ex };
+    const al = findAllowed(fRef);
+    if (al) return { allowed: true, matchedRule: al };
   }
 
   for (const scope of ['all:linked-notes', 'all:notes', 'all:memory']) {
-    if (excludedSet.has(scope)) return { allowed: false, matchedRule: scope };
+    if (excludedExact.has(scope)) return { allowed: false, matchedRule: scope };
   }
 
   return { allowed: true, matchedRule: null };
@@ -214,9 +240,10 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
     for (const { folder, allowAgents } of normalized) {
       const ref = folderRef(folder);
+      const refLower = ref.toLowerCase();
       const label = folder || 'Notes root';
-      items = items.filter((x) => x.ref !== ref);
-      allow = allow.filter((x) => x.ref !== ref);
+      items = items.filter((x) => x.ref.toLowerCase() !== refLower);
+      allow = allow.filter((x) => x.ref.toLowerCase() !== refLower);
 
       if (!allowAgents) {
         items.push({ ref, kind: 'note-folder', label, added: today });
@@ -224,7 +251,7 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
         // Check if any ancestor folder or global scope is excluded; if so, add explicit allow override
         const ancestorExcluded = ancestorFolders(folder, true)
           .slice(1)
-          .some((anc) => items.some((x) => x.ref === folderRef(anc)));
+          .some((anc) => items.some((x) => x.ref.toLowerCase() === folderRef(anc).toLowerCase()));
         if (ancestorExcluded) {
           allow.push({ ref, kind: 'note-folder', label, added: today });
         }
@@ -263,22 +290,25 @@ export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder)
     let changed = false;
 
     const rewriteRef = (ref) => {
+      const refLower = ref.toLowerCase();
       if (isFolder) {
         const fromPrefix = `note-folder:${fromRel}`;
-        if (ref === fromPrefix) {
+        const fromPrefixLower = fromPrefix.toLowerCase();
+        if (refLower === fromPrefixLower) {
           changed = true;
           return `note-folder:${toRel}`;
         }
-        if (ref.startsWith(`${fromPrefix}/`)) {
+        if (refLower.startsWith(`${fromPrefixLower}/`)) {
           changed = true;
           return `note-folder:${toRel}${ref.slice(fromPrefix.length)}`;
         }
         const fromNotePrefix = `note:${fromRel}/`;
-        if (ref.startsWith(fromNotePrefix)) {
+        const fromNotePrefixLower = fromNotePrefix.toLowerCase();
+        if (refLower.startsWith(fromNotePrefixLower)) {
           changed = true;
           return `note:${toRel}/${ref.slice(fromNotePrefix.length)}`;
         }
-      } else if (ref === `note:${fromRel}`) {
+      } else if (refLower === `note:${fromRel}`.toLowerCase()) {
         changed = true;
         return `note:${toRel}`;
       }

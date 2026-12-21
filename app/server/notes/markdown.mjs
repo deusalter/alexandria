@@ -268,14 +268,21 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
 
   let i = bodyOffset;
   const len = text.length;
+  // Pass 1: fenced code blocks and 4-space indented code blocks (line-oriented)
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
   let fenceStart = 0;
   let fenceLine = 1;
   let fenceLang = '';
+  let fenceQuoteDepth = 0;
 
-  // Pass 1: fenced code blocks (line-oriented)
+  let prevLineBlank = true;
+  let prevLineList = false;
+  let inIndentedCode = false;
+  let indentedStart = 0;
+  let indentedStartLine = 1;
+
   while (i < len) {
     const lineStart = i;
     let lineEnd = text.indexOf('\n', i);
@@ -283,44 +290,132 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
     else lineEnd += 1;
     const rawLine = text.slice(lineStart, lineEnd).replace(/\r?\n$/, '');
 
-    // Strip leading blockquote markers (`> `) so code blocks inside callouts are caught too
-    const stripped = rawLine.replace(/^(?:[ \t]*>[ \t]?)+/, '');
-    const indentSpaces = stripped.length - stripped.replace(/^ {0,3}/, '').length;
-    const trimmed = stripped.slice(indentSpaces);
+    // Count leading blockquote markers (`>`)
+    let qDepth = 0;
+    let rest = rawLine;
+    while (true) {
+      const qm = /^[ \t]{0,3}>[ \t]?/.exec(rest);
+      if (!qm) break;
+      qDepth++;
+      rest = rest.slice(qm[0].length);
+    }
 
-    if (!inFence) {
-      const openMatch = /^(`{3,}|~{3,})([^\r\n]*)$/.exec(trimmed);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const info = openMatch[2].trim();
-        // Backtick info strings cannot contain backticks per CommonMark
-        if (marker[0] === '~' || !info.includes('`')) {
-          inFence = true;
-          fenceChar = marker[0];
-          fenceLen = marker.length;
-          fenceStart = lineStart;
-          fenceLine = offsetToLine(lineOffsets, lineStart);
-          fenceLang = info.split(/\s+/)[0].toLowerCase();
-        }
-      }
-    } else {
-      const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`);
-      if (closeRe.test(trimmed)) {
-        const endLine = offsetToLine(lineOffsets, lineStart);
+    if (inFence) {
+      // A fence opened inside a blockquote/callout ends if the quote ends
+      if (fenceQuoteDepth > 0 && qDepth < fenceQuoteDepth) {
+        const endLine = Math.max(fenceLine, offsetToLine(lineOffsets, lineStart) - 1);
         codeBlocks.push({
           lang: fenceLang,
           start: fenceStart,
-          end: lineEnd,
+          end: lineStart,
           startLine: fenceLine,
           endLine,
           isPlugin: PLUGIN_CODE_LANGS.has(fenceLang) || (fenceLang !== '' && !KNOWN_CODE_LANGS.has(fenceLang)),
         });
-        protectedRanges.push({ start: fenceStart, end: lineEnd, kind: 'codeblock' });
+        protectedRanges.push({ start: fenceStart, end: lineStart, kind: 'codeblock' });
         inFence = false;
+        fenceQuoteDepth = 0;
+        // Fall through to process this line normally outside the fence
+      } else {
+        const indentSpaces = rest.length - rest.replace(/^ {0,3}/, '').length;
+        const trimmed = rest.slice(indentSpaces);
+        const closeRe = new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`);
+        if (closeRe.test(trimmed)) {
+          const endLine = offsetToLine(lineOffsets, lineStart);
+          codeBlocks.push({
+            lang: fenceLang,
+            start: fenceStart,
+            end: lineEnd,
+            startLine: fenceLine,
+            endLine,
+            isPlugin: PLUGIN_CODE_LANGS.has(fenceLang) || (fenceLang !== '' && !KNOWN_CODE_LANGS.has(fenceLang)),
+          });
+          protectedRanges.push({ start: fenceStart, end: lineEnd, kind: 'codeblock' });
+          inFence = false;
+          fenceQuoteDepth = 0;
+          prevLineBlank = false;
+          prevLineList = false;
+        }
+        i = lineEnd;
+        continue;
       }
     }
 
+    const isBlank = rawLine.trim().length === 0;
+    const isIndented4 = qDepth === 0 && /^(?: {4}|\t)/.test(rawLine) && !isBlank;
+
+    if (inIndentedCode) {
+      if (isIndented4 || isBlank) {
+        i = lineEnd;
+        continue;
+      }
+      codeBlocks.push({
+        lang: '',
+        start: indentedStart,
+        end: lineStart,
+        startLine: indentedStartLine,
+        endLine: Math.max(indentedStartLine, offsetToLine(lineOffsets, lineStart) - 1),
+        isPlugin: false,
+      });
+      protectedRanges.push({ start: indentedStart, end: lineStart, kind: 'codeblock' });
+      inIndentedCode = false;
+    }
+
+    if (isIndented4 && prevLineBlank && !prevLineList) {
+      inIndentedCode = true;
+      indentedStart = lineStart;
+      indentedStartLine = offsetToLine(lineOffsets, lineStart);
+      i = lineEnd;
+      continue;
+    }
+
+    const indentSpaces = rest.length - rest.replace(/^ {0,3}/, '').length;
+    const trimmed = rest.slice(indentSpaces);
+    const openMatch = /^(`{3,}|~{3,})([^\r\n]*)$/.exec(trimmed);
+    if (openMatch) {
+      const marker = openMatch[1];
+      const info = openMatch[2].trim();
+      // Backtick info strings cannot contain backticks per CommonMark
+      if (marker[0] === '~' || !info.includes('`')) {
+        inFence = true;
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+        fenceStart = lineStart;
+        fenceLine = offsetToLine(lineOffsets, lineStart);
+        fenceLang = info.split(/\s+/)[0].toLowerCase();
+        fenceQuoteDepth = qDepth;
+        prevLineBlank = false;
+        prevLineList = false;
+        i = lineEnd;
+        continue;
+      }
+    }
+
+    if (isBlank) {
+      prevLineBlank = true;
+    } else {
+      const isListLine = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.test(rest);
+      if (isListLine) {
+        prevLineList = true;
+      } else if (qDepth > 0 || !/^[ \t]+/.test(rawLine)) {
+        prevLineList = false;
+      }
+      prevLineBlank = false;
+    }
+
     i = lineEnd;
+  }
+
+  if (inIndentedCode) {
+    codeBlocks.push({
+      lang: '',
+      start: indentedStart,
+      end: len,
+      startLine: indentedStartLine,
+      endLine: offsetToLine(lineOffsets, len),
+      isPlugin: false,
+    });
+    protectedRanges.push({ start: indentedStart, end: len, kind: 'codeblock' });
   }
 
   if (inFence) {
@@ -365,8 +460,14 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
       let search = pos + ticks;
       let foundEnd = -1;
       while (search < len) {
-        if (text.charCodeAt(search) === 10 && search + 1 < len && text.charCodeAt(search + 1) === 10) {
-          break; // blank line terminates inline span search
+        if (text.charCodeAt(search) === 10) {
+          // Stop on any blank line (LF or CRLF, optional spaces/tabs)
+          let k = search + 1;
+          while (k < len && (text.charCodeAt(k) === 32 || text.charCodeAt(k) === 9)) k++;
+          if (k < len && text.charCodeAt(k) === 13) k++;
+          if (k < len && text.charCodeAt(k) === 10) {
+            break;
+          }
         }
         if (text.charCodeAt(search) === 96) {
           let run = 1;
@@ -697,20 +798,55 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
   }
 
   // 3. Standard Markdown links & images: `[label](target)` and `![alt](target)`
-  const mdLinkRe = /(!)?\[([^\]\r\n]*)\]\(([^)\r\n]+)\)/g;
-  mdLinkRe.lastIndex = frontMatter.bodyOffset;
-  while ((m = mdLinkRe.exec(text)) !== null) {
+  // Supports `<angled dest>` and balanced parentheses inside destinations like `Plan (v2).md`.
+  const mdLinkStartRe = /(!)?\[([^\]\r\n]*)\]\(/g;
+  mdLinkStartRe.lastIndex = frontMatter.bodyOffset;
+  while ((m = mdLinkStartRe.exec(text)) !== null) {
     const start = m.index;
     if (isProtected(start)) continue;
     if (start > 0 && text[start - 1] === '\\') continue;
-    // Skip footnote refs `[^id](...)` or wiki-links `[[...]]`
     if (start > 0 && text[start - 1] === '[') continue;
 
     const isEmbed = Boolean(m[1]);
     const label = m[2];
-    const destRaw = m[3];
-    const end = start + m[0].length;
-    const destOffset = start + (isEmbed ? 1 : 0) + 1 + label.length + 2; // after `](`
+    const destOffset = start + m[0].length;
+
+    // Scan for matching closing `)` on the same line, respecting `<...>` and balanced `(...)`
+    let scan = destOffset;
+    let closeParen = -1;
+    let depth = 0;
+    let inAngle = false;
+    let quote = null;
+    while (scan < text.length) {
+      const ch = text[scan];
+      if (ch === '\r' || ch === '\n') break;
+      if (ch === '\\' && scan + 1 < text.length) {
+        scan += 2;
+        continue;
+      }
+      if (quote) {
+        if (ch === quote) quote = null;
+      } else if (inAngle) {
+        if (ch === '>') inAngle = false;
+      } else if (ch === '<' && scan === destOffset) {
+        inAngle = true;
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else if (ch === '(') {
+        depth++;
+      } else if (ch === ')') {
+        if (depth === 0) {
+          closeParen = scan;
+          break;
+        }
+        depth--;
+      }
+      scan++;
+    }
+    if (closeParen === -1) continue;
+
+    const destRaw = text.slice(destOffset, closeParen);
+    const end = closeParen + 1;
 
     let urlRaw = destRaw.trim();
     let angled = false;
@@ -728,7 +864,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
         continue;
       }
     } else {
-      // Optional title after whitespace
+      // Optional title after whitespace (ignoring whitespace inside balanced parens is unnecessary since URLs don't have raw spaces)
       const spIdx = urlRaw.search(/\s/);
       if (spIdx !== -1) {
         urlRaw = urlRaw.slice(0, spIdx);
@@ -769,7 +905,7 @@ export function parseMarkdown(content, { fallbackTitle = 'Untitled' } = {}) {
 
     const record = {
       kind: isEmbed ? 'md-embed' : 'markdown',
-      raw: m[0],
+      raw: text.slice(start, end),
       start,
       end,
       targetStart: urlStart,
@@ -914,12 +1050,12 @@ export function rewriteLinksInMarkdown(content, rewriter) {
         replacement: leadWs + result.target + trailWs,
       });
     } else if (link.kind === 'markdown' || link.kind === 'md-embed') {
-      // Encode spaces/parens if not wrapped in `<...>`
+      // Encode spaces, parens, and special chars if not wrapped in `<...>`
       let encodedPath = result.target;
       if (!link.angled) {
         encodedPath = result.target
           .split('/')
-          .map((seg) => encodeURIComponent(seg))
+          .map((seg) => encodeURIComponent(seg).replace(/\(/g, '%28').replace(/\)/g, '%29'))
           .join('/');
       }
       const origUrl = text.slice(link.targetStart, link.targetEnd);
