@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { safeResolve } from './fs-atomic.mjs';
 
 const DEFAULT_UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ui');
-const START_PATH = '/ui/index.html?theme=mordant&nohint';
+const START_PATH = '/ui/index.html';
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',

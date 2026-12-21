@@ -7,12 +7,11 @@ import { h } from './dom.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey, toggleKeys } from './keys.js';
 import { drawFurniture } from './page.js';
-import { toast } from './pieces.js';
 import { places } from './places/index.js';
 import { PLACES, back, behind, go, lastText, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
 import { fitScale } from './scale.js';
 import { state } from './state.js';
-import { loadStore, store } from './store.js';
+import { store } from './store.js';
 import { decorate, lightFor, slot, themeMenu, themeOrder, themes, wear } from './themes.js';
 
 // ---------- the head ----------
@@ -150,9 +149,9 @@ function wireHead() {
 }
 
 /** Starts the app: what it remembers, the theme, then the place you left. */
-export async function start() {
+export function start() {
   const q = new URLSearchParams(location.search), fresh = q.has('fresh');
-  await loadStore({ fresh });
+  if (fresh) store.forget();
   const asked = q.get('theme') || store.get('theme', null);
   const theme = themes[asked] ? asked : themeOrder[0];
   wear(theme, themes[theme].conditions.includes(q.get('light')) ? q.get('light') : lightFor(theme));
@@ -163,6 +162,4 @@ export async function start() {
   on('address', () => { drawHead(); rememberPlace(); });
   on('theme', () => render({ keepScroll: true }));
   startRouter({ fresh });
-  // Once, on the first visit.
-  if (!store.get('hinted', false) && !q.has('nohint')) { store.set('hinted', true); setTimeout(() => toast('Press ? for help and keys.', 4200), 900); }
 }

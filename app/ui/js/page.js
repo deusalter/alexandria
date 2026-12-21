@@ -41,14 +41,11 @@ export function settle(P) {
 /** Follows the scroller: the page's progress for its theme, and where you were for next time. */
 export function followScroll(P, scroller, id) {
   store.set('last.' + state.route.surface, id);
-  let timer = null;
   scroller.addEventListener('scroll', () => {
     P.progress = scroller.scrollTop / Math.max(1, scroller.scrollHeight - scroller.clientHeight);
     if (P.onProgress) P.onProgress(P.progress);
-    clearTimeout(timer);
-    timer = setTimeout(() => store.set('scroll.' + id, Math.round(scroller.scrollTop)), 250);
+    store.set('scroll.' + id, Math.round(scroller.scrollTop));
   }, { passive: true });
-  P.cleanups.push(() => clearTimeout(timer));
 }
 
 // Place margin items at the height of their anchors, without overlap; draw tethers.

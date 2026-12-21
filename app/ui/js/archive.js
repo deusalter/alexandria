@@ -14,7 +14,7 @@ export const date = iso => (iso ? A.formatDate(iso) : '');
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
-  const init = { method, headers, signal: opts.signal, cache: 'no-store' };
+  const init = { method, headers, signal: opts.signal, keepalive: opts.keepalive, cache: 'no-store' };
   if (body !== undefined && body !== null) {
     if (opts.raw) init.body = body;
     else {

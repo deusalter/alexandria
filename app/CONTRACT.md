@@ -9,7 +9,7 @@ node app/server/index.mjs [--archive <dir>] [--port 4180]
 ```
 
 - Listens on 127.0.0.1 only. Default port 4180. Default archive: `app/dev-archive/` (not committed). A person's real archive would be `%USERPROFILE%/Alexandria`.
-- `GET /` redirects to `/ui/index.html`. `GET /ui/**` serves `app/ui/`. Nothing is served from `design/`.
+- `GET /` redirects to `/ui/index.html`, which opens where you left off, in your theme. `GET /ui/**` serves `app/ui/`. Nothing is served from `design/`.
 
 ## The archive on disk
 
@@ -48,6 +48,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
 | `POST /api/summon` | `{ agent, prompt, anchor: { textId, block, quote } | null, place }` | `text/event-stream`: `delta { text }` repeated, then `done { summon }` or `error { message }`. The finished summon is saved under `summons/`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
+| `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` to that state and puts your theme on before the first paint |
 
 ## Rules both sides keep
 
