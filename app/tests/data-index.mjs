@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -551,6 +552,87 @@ async function run() {
         assert.deepEqual(cachedSnap, rebuiltSnap, 'Cached archive diverged from fresh rebuild');
       } finally {
         await fs.rm(tmpEdge, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    // 10. Wildcard folder names (_ and %), damaged cached JSON recovery, hostile toString/valueOf objects, manuscript chapter array order, and .alexandria/undo preservation
+    await check('underscore/percent folder names, damaged cached JSON, hostile objects, and manuscript chapter order work cleanly', async () => {
+      const tmpW = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-idx-wild-'));
+      const writeRel = async (rel, content) => {
+        const p = path.join(tmpW, ...rel.split('/'));
+        await fs.mkdir(path.dirname(p), { recursive: true });
+        await fs.writeFile(p, typeof content === 'string' ? content : JSON.stringify(content));
+      };
+      try {
+        // 10a. Wildcard characters _ and % in book and manuscript folder names
+        for (const n of ['war_and_peace', 'war-and-peace', 'book%50', 'bookX50']) {
+          await writeRel(`books/${n}/meta.json`, { id: n, title: n });
+          await writeRel(`books/${n}/text/001.json`, { id: `t-${n}`, blocks: [{ text: 'a' }] });
+        }
+        for (const n of ['my_essay', 'my-essay', 'draft%1', 'draftA1']) {
+          await writeRel(`manuscripts/${n}/manuscript.json`, {
+            id: n,
+            title: n,
+            chapters: [
+              { n: 3, file: '03.md', title: 'Third first' },
+              { n: 1, file: '01.md', title: 'First second' },
+              { n: 7, file: '07.md', title: 'Seventh third' },
+            ],
+          });
+          await writeRel(`manuscripts/${n}/03.md`, 'three');
+          await writeRel(`manuscripts/${n}/01.md`, 'one');
+          await writeRel(`manuscripts/${n}/07.md`, 'seven');
+        }
+
+        const init = await loadArchive(tmpW);
+        assert.equal(init.works.length, 4);
+        assert.equal(init.manuscripts.length, 4);
+        // Verify manuscript chapter array order (3, 1, 7) is preserved, not sorted by n
+        assert.deepEqual(init.manuscripts[0].chapters.map((c) => c.n), [3, 1, 7], 'Manuscript chapter order must follow manuscript.json array');
+
+        // Remove wildcard-bearing folders first, reload, then remove the lookalikes
+        await fs.rm(path.join(tmpW, 'books', 'war_and_peace'), { recursive: true });
+        await fs.rm(path.join(tmpW, 'books', 'book%50'), { recursive: true });
+        await fs.rm(path.join(tmpW, 'manuscripts', 'my_essay'), { recursive: true });
+        await fs.rm(path.join(tmpW, 'manuscripts', 'draft%1'), { recursive: true });
+        await loadArchive(tmpW);
+
+        await fs.rm(path.join(tmpW, 'books', 'war-and-peace'), { recursive: true });
+        await fs.rm(path.join(tmpW, 'books', 'bookX50'), { recursive: true });
+        await fs.rm(path.join(tmpW, 'manuscripts', 'my-essay'), { recursive: true });
+        await fs.rm(path.join(tmpW, 'manuscripts', 'draftA1'), { recursive: true });
+        const afterRm = await loadArchive(tmpW);
+        assert.deepEqual(afterRm.works, [], 'Lookalike books remained after removing underscore/percent sibling');
+        assert.deepEqual(afterRm.texts, [], 'Lookalike texts remained after removing underscore/percent sibling');
+        assert.deepEqual(afterRm.manuscripts, [], 'Lookalike manuscripts remained after removing underscore/percent sibling');
+
+        // 10b. Hostile objects with { toString: 1, valueOf: 1 } must not crash loading
+        await writeRel('books/w-hostile/meta.json', { id: 'w-hostile', title: 'Hostile' });
+        await writeRel('books/w-hostile/text/001.json', {
+          id: 't-hostile-1',
+          blocks: [{ text: 'ok', caption: { toString: 1, valueOf: 1 } }],
+        });
+        await writeRel('notes/w-hostile.jsonl', '{"id":"a-h1","quote":{"toString":1,"valueOf":1},"note":{"toString":1,"valueOf":1},"target":{"toString":1,"valueOf":1}}\n');
+        await writeRel('memory/agents/claude/understanding.jsonl', '{"id":"u-h1","text":{"toString":1,"valueOf":1}}\n');
+        const hostileData = await loadArchive(tmpW);
+        assert.equal(hostileData.works.length, 1);
+        assert.equal(hostileData.annotations.length, 1);
+        assert.equal(hostileData.agentMemory.claude.understanding.length, 1);
+
+        // 10c. Damaged JSON inside SQLite cache must auto-rebuild without touching sibling .alexandria/undo/
+        const undoPath = path.join(tmpW, '.alexandria', 'undo', 'ms-test.json');
+        await writeRel('.alexandria/undo/ms-test.json', { kept: true });
+        const db = new DatabaseSync(path.join(tmpW, '.alexandria', 'index.db'));
+        db.exec('UPDATE works SET meta_json = substr(meta_json, 1, 15)');
+        db.close();
+
+        const repaired = await loadArchive(tmpW);
+        assert.equal(repaired.works.length, 1);
+        assert.equal(repaired.works[0].title, 'Hostile');
+        const undoStillThere = JSON.parse(await fs.readFile(undoPath, 'utf8'));
+        assert.equal(undoStillThere.kept, true, '.alexandria/undo/ must survive index rebuild');
+      } finally {
+        await fs.rm(tmpW, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {

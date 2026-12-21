@@ -40,11 +40,36 @@ const WATCH_DEBOUNCE_MS = 50;
 
 // ---------- Safe SQLite parameter coercion ----------
 
+function safeToString(v, fallback = '') {
+  if (typeof v === 'string') return v;
+  if (v === undefined || v === null) return fallback;
+  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
+  try {
+    return String(v);
+  } catch {
+    return fallback;
+  }
+}
+
 function sqlStr(v, fallback = '') {
   if (typeof v === 'string') return v;
   if (typeof v === 'number' && Number.isFinite(v)) return String(v);
   if (typeof v === 'boolean') return v ? 'true' : 'false';
   return fallback;
+}
+
+function likePrefix(prefix) {
+  return String(prefix).replace(/[\\%_]/g, '\\$&') + '%';
+}
+
+function parseCachedJson(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    const ce = new Error(`Corrupt cached JSON in index: ${err && err.message ? err.message : err}`);
+    ce.isCacheCorrupt = true;
+    throw ce;
+  }
 }
 
 function sqlNullableStr(v) {
@@ -161,8 +186,8 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
     .filter((f) => f && typeof f === 'object')
     .map((f, idx) => {
       const paragraphs = Array.isArray(f.paragraphs)
-        ? f.paragraphs.map((p) => String(p))
-        : (f.text != null ? splitParagraphs(String(f.text)) : []);
+        ? f.paragraphs.map((p) => safeToString(p))
+        : (f.text != null ? splitParagraphs(safeToString(f.text)) : []);
       const {
         id: _fId, mark: _fMark, block: _fBlock, paragraphs: _fParas, text: _fText,
         ...extraFn
@@ -170,7 +195,7 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
       return {
         ...extraFn,
         id: typeof f.id === 'string' && f.id ? f.id : `${textId}:fn${idx + 1}`,
-        mark: f.mark != null ? String(f.mark) : String(idx + 1),
+        mark: f.mark != null ? safeToString(f.mark, String(idx + 1)) : String(idx + 1),
         block: f.block || null,
         paragraphs,
         ...(f.em ? { em: f.em } : {}),
@@ -199,9 +224,9 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
 
       if (b.kind === 'verse' || b.type === 'stanza') {
         const lines = Array.isArray(b.lines)
-          ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l && l.n != null ? l.n : li + 1, text: String((l && l.text) || '') }))
-          : String(b.text || '').split('\n').map((t, li) => ({ n: li + 1, text: t }));
-        const text = b.text != null ? String(b.text) : lines.map((l) => l.text).join('\n');
+          ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l && l.n != null ? l.n : li + 1, text: safeToString(l && l.text) }))
+          : safeToString(b.text).split('\n').map((t, li) => ({ n: li + 1, text: t }));
+        const text = b.text != null ? safeToString(b.text) : lines.map((l) => l.text).join('\n');
         return {
           ...extraBlock,
           id,
@@ -222,8 +247,8 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
           n,
           type: 'speech',
           kind: b.kind || 'p',
-          speaker: b.speaker || '',
-          text: String(b.text || ''),
+          speaker: safeToString(b.speaker),
+          text: safeToString(b.text),
           ...(b.em ? { em: b.em } : {}),
           ...(linkedFns.length ? { fn: linkedFns } : {}),
         };
@@ -235,7 +260,7 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
         n,
         type: b.type || 'para',
         kind: b.kind || 'p',
-        text: String(b.text || ''),
+        text: safeToString(b.text),
         ...(b.em ? { em: b.em } : {}),
         ...(linkedFns.length ? { fn: linkedFns } : {}),
       };
@@ -334,13 +359,13 @@ function extractPlainBlocksText(blocks, footnotes) {
     } else if (b.text) {
       parts.push(b.text);
     }
-    if (b.caption) parts.push(String(b.caption));
-    if (b.alt) parts.push(String(b.alt));
-    if (b.attribution) parts.push(String(b.attribution));
-    if (Array.isArray(b.headers) && b.headers.length) parts.push(b.headers.join(' '));
+    if (b.caption) parts.push(safeToString(b.caption));
+    if (b.alt) parts.push(safeToString(b.alt));
+    if (b.attribution) parts.push(safeToString(b.attribution));
+    if (Array.isArray(b.headers) && b.headers.length) parts.push(b.headers.map((x) => safeToString(x)).join(' '));
     if (Array.isArray(b.rows)) {
       for (const row of b.rows) {
-        if (Array.isArray(row)) parts.push(row.join(' '));
+        if (Array.isArray(row)) parts.push(row.map((x) => safeToString(x)).join(' '));
       }
     }
   }
@@ -793,6 +818,7 @@ function isIgnoredWatchPath(relPosix) {
 
 export function isCorruptDbError(err) {
   if (!err) return false;
+  if (err.isCacheCorrupt) return true;
   if (err.errcode === 11 || err.errcode === 26) return true; // SQLITE_CORRUPT, SQLITE_NOTADB
   const msg = String(err.message || err).toLowerCase();
   const code = String(err.errstr || err.code || '').toLowerCase();
@@ -1209,7 +1235,7 @@ export class ArchiveIndex extends EventEmitter {
         'INSERT OR REPLACE INTO files (rel_path, kind, entity_id, mtime_ms, size) VALUES (?, ?, ?, ?, ?)'
       ),
       deleteFile: db.prepare('DELETE FROM files WHERE rel_path = ?'),
-      deleteFilesByPrefix: db.prepare('DELETE FROM files WHERE rel_path LIKE ?'),
+      deleteFilesByPrefix: db.prepare("DELETE FROM files WHERE rel_path LIKE ? ESCAPE '\\'"),
 
       upsertSearch: db.prepare(`
         INSERT INTO search_docs (ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date, content)
@@ -1227,7 +1253,7 @@ export class ArchiveIndex extends EventEmitter {
           content = excluded.content
       `),
       deleteSearchByKey: db.prepare('DELETE FROM search_docs WHERE ref_key = ?'),
-      deleteSearchByPrefix: db.prepare('DELETE FROM search_docs WHERE ref_key LIKE ?'),
+      deleteSearchByPrefix: db.prepare("DELETE FROM search_docs WHERE ref_key LIKE ? ESCAPE '\\'"),
 
       getWorkByDir: db.prepare('SELECT * FROM works WHERE dir_name = ?'),
       getWorkById: db.prepare('SELECT * FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1'),
@@ -1876,7 +1902,7 @@ export class ArchiveIndex extends EventEmitter {
       removed++;
     }
 
-    this._stmts.deleteFilesByPrefix.run(`books/${dirName}/%`);
+    this._stmts.deleteFilesByPrefix.run(likePrefix(`books/${dirName}/`));
     return { removed, changes };
   }
 
@@ -1963,7 +1989,7 @@ export class ArchiveIndex extends EventEmitter {
           return { dirName, deleted: false, hasChanges: false, scanned };
         }
       } else {
-        rawMeta = JSON.parse(wRow.raw_meta_json);
+        rawMeta = parseCachedJson(wRow.raw_meta_json);
       }
     }
 
@@ -2160,7 +2186,7 @@ export class ArchiveIndex extends EventEmitter {
     if (cleanWorkObj.note) workContentParts.push(cleanWorkObj.note);
     if (cleanWorkObj.subjects?.length) workContentParts.push(cleanWorkObj.subjects.join(' '));
     for (const p of cleanWorkObj.passages || []) {
-      if (p && p.text) workContentParts.push(String(p.text));
+      if (p && p.text) workContentParts.push(safeToString(p.text));
     }
     this._stmts.upsertSearch.run(
       `work-dir:${dirName}`,
@@ -2201,7 +2227,7 @@ export class ArchiveIndex extends EventEmitter {
 
   _resolveAnnotationRow(a, fileWorkId) {
     const rawTarget = a.target ?? a.block ?? a.textId ?? fileWorkId;
-    const target = typeof rawTarget === 'string' ? rawTarget : String(rawTarget ?? fileWorkId);
+    const target = typeof rawTarget === 'string' ? rawTarget : safeToString(rawTarget, fileWorkId);
     let textId = typeof a.textId === 'string' && a.textId ? a.textId : null;
     let targetType = typeof a.targetType === 'string' && a.targetType ? a.targetType : null;
     let workId = typeof a.workId === 'string' && a.workId ? a.workId : null;
@@ -2240,14 +2266,14 @@ export class ArchiveIndex extends EventEmitter {
     if (!workId) workId = fileWorkId;
     if (!targetType) targetType = 'block';
 
-    const quote = typeof a.quote === 'string' ? a.quote : (a.quote != null ? String(a.quote) : '');
+    const quote = typeof a.quote === 'string' ? a.quote : (a.quote != null ? safeToString(a.quote) : '');
     const start = typeof a.start === 'number' && Number.isFinite(a.start) ? a.start : 0;
     const end = typeof a.end === 'number' && Number.isFinite(a.end) ? a.end : start + quote.length;
     const hasExplicitId = typeof a.id === 'string' && a.id.length > 0;
     const id = hasExplicitId ? a.id : '';
     const date = typeof a.date === 'string' && a.date ? a.date : todayIso();
     const kind = typeof a.kind === 'string' && a.kind ? a.kind : 'note';
-    const note = typeof a.note === 'string' ? a.note : (a.note != null ? String(a.note) : '');
+    const note = typeof a.note === 'string' ? a.note : (a.note != null ? safeToString(a.note) : '');
 
     return {
       hasExplicitId,
@@ -2449,14 +2475,14 @@ export class ArchiveIndex extends EventEmitter {
       const changes = [];
       this._runTx(() => {
         const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-        this._stmts.deleteSearchByPrefix.run(`ms-ch:${dirName}:%`);
+        this._stmts.deleteSearchByPrefix.run(likePrefix(`ms-ch:${dirName}:`));
         this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
         if (oldMs) {
           changes.push({ kind: 'manuscript', action: 'removed', id: oldMs.id });
         }
         this._stmts.deleteMsChaptersByDir.run(dirName);
         this._stmts.deleteManuscriptByDir.run(dirName);
-        this._stmts.deleteFilesByPrefix.run(`manuscripts/${dirName}/%`);
+        this._stmts.deleteFilesByPrefix.run(likePrefix(`manuscripts/${dirName}/`));
       });
       return { scanned, updated: 0, removed: prevRels.length || 1, changes };
     }
@@ -2580,7 +2606,7 @@ export class ArchiveIndex extends EventEmitter {
       });
     }
 
-    chapters.sort((a, b) => a.n - b.n || naturalSort(a.id, b.id));
+    // Preserve manuscript.json chapters array order; undeclared .md files follow in natural order.
     const totalWords = chapters.reduce((acc, c) => acc + c.words, 0);
     const kind = (typeof ms.kind === 'string' && ms.kind) || 'novel';
 
@@ -2621,11 +2647,11 @@ export class ArchiveIndex extends EventEmitter {
     const changes = [];
     this._runTx(() => {
       const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-      this._stmts.deleteSearchByPrefix.run(`ms-ch:${dirName}:%`);
+      this._stmts.deleteSearchByPrefix.run(likePrefix(`ms-ch:${dirName}:`));
       this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
       this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
-      this._stmts.deleteFilesByPrefix.run(`manuscripts/${dirName}/%`);
+      this._stmts.deleteFilesByPrefix.run(likePrefix(`manuscripts/${dirName}/`));
 
       this._stmts.upsertManuscript.run(
         sqlStr(dirName),
@@ -2790,7 +2816,7 @@ export class ArchiveIndex extends EventEmitter {
       const contentParts = [...paragraphs];
       if (turns) {
         for (const t of turns) {
-          if (t && t.text) contentParts.push(String(t.text));
+          if (t && t.text) contentParts.push(safeToString(t.text));
         }
       }
       this._stmts.upsertSearch.run(
@@ -2869,9 +2895,9 @@ export class ArchiveIndex extends EventEmitter {
 
     const changes = [];
     this._runTx(() => {
-      this._stmts.deleteSearchByPrefix.run(`agent-row:${agentId}:%`);
+      this._stmts.deleteSearchByPrefix.run(likePrefix(`agent-row:${agentId}:`));
       this._stmts.deleteAgentMemoryByAgent.run(agentId);
-      this._stmts.deleteFilesByPrefix.run(`memory/agents/${agentId}/%`);
+      this._stmts.deleteFilesByPrefix.run(likePrefix(`memory/agents/${agentId}/`));
 
       for (const { bucket, fileName, seq, norm } of entries) {
         const dt = sqlStr(norm.date || norm.updated || norm.created, '');
@@ -2888,7 +2914,8 @@ export class ArchiveIndex extends EventEmitter {
         );
         const contentParts = [norm.text, norm.claim, norm.summary, ...(Array.isArray(norm.findings) ? norm.findings : [])]
           .filter((x) => x != null && x !== '')
-          .map((x) => (typeof x === 'string' ? x : String(x)));
+          .map((x) => safeToString(x))
+          .filter(Boolean);
         this._stmts.upsertSearch.run(
           `agent-row:${agentId}:${fileName}:${seq}`,
           'agent',
@@ -2956,7 +2983,7 @@ export class ArchiveIndex extends EventEmitter {
       const anchorRaw = s.anchor && typeof s.anchor === 'object' ? s.anchor : {};
       const residueRaw = s.residue && typeof s.residue === 'object' ? s.residue : {};
       const response = Array.isArray(s.response)
-        ? s.response.map((p) => String(p))
+        ? s.response.map((p) => safeToString(p))
         : (typeof s.response === 'string' && s.response.trim() ? splitParagraphs(s.response) : []);
 
       const norm = {
@@ -2968,7 +2995,7 @@ export class ArchiveIndex extends EventEmitter {
           ref: anchorRaw.ref || anchorRaw.block || anchorRaw.textId || null,
           quote: typeof anchorRaw.quote === 'string' ? anchorRaw.quote : '',
         },
-        prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map(String).join(' ') : ''),
+        prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
         response,
         followups: Array.isArray(s.followups) ? s.followups : [],
         residue: {
@@ -2996,7 +3023,7 @@ export class ArchiveIndex extends EventEmitter {
         norm.anchor.quote,
         norm.residue.gloss,
         ...norm.response,
-        ...norm.followups.map((f) => (f && f.text ? String(f.text) : '')),
+        ...norm.followups.map((f) => (f && f.text ? safeToString(f.text) : '')),
       ].filter(Boolean);
 
       this._stmts.upsertSearch.run(
@@ -3299,12 +3326,8 @@ export class ArchiveIndex extends EventEmitter {
     this._ensureOpen();
     const row = this._stmts.getState.get();
     if (!row) return {};
-    try {
-      const parsed = JSON.parse(row.data_json);
-      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-    } catch {
-      return {};
-    }
+    const parsed = parseCachedJson(row.data_json);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
   }
 
   _hydrateLinkedNoteRow(row) {
@@ -3321,13 +3344,13 @@ export class ArchiveIndex extends EventEmitter {
       mtimeMs: row.mtime_ms,
       size: row.size,
       words: row.words,
-      tags: JSON.parse(row.tags_json || '[]'),
-      aliases: JSON.parse(row.aliases_json || '[]'),
-      headings: JSON.parse(row.headings_json || '[]'),
-      blocks: JSON.parse(row.blocks_json || '[]'),
-      tasks: JSON.parse(row.tasks_json || '[]'),
-      features: JSON.parse(row.features_json || '{}'),
-      meta: JSON.parse(row.meta_json || '{}'),
+      tags: parseCachedJson(row.tags_json || '[]'),
+      aliases: parseCachedJson(row.aliases_json || '[]'),
+      headings: parseCachedJson(row.headings_json || '[]'),
+      blocks: parseCachedJson(row.blocks_json || '[]'),
+      tasks: parseCachedJson(row.tasks_json || '[]'),
+      features: parseCachedJson(row.features_json || '{}'),
+      meta: parseCachedJson(row.meta_json || '{}'),
     };
   }
 
@@ -3363,7 +3386,7 @@ export class ArchiveIndex extends EventEmitter {
     this._ensureOpen();
     const row = this._stmts.getWorkById.get(workId);
     if (!row) return null;
-    const work = JSON.parse(row.meta_json);
+    const work = parseCachedJson(row.meta_json);
     const textIds = this.db
       .prepare('SELECT id FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC')
       .all(row.dir_name)
@@ -3409,7 +3432,7 @@ export class ArchiveIndex extends EventEmitter {
       .prepare('SELECT id, date, data_json FROM annotations WHERE text_id = ?')
       .all(textId);
     annRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
-    const extra = row.extra_json && row.extra_json !== '{}' ? JSON.parse(row.extra_json) : {};
+    const extra = row.extra_json && row.extra_json !== '{}' ? parseCachedJson(row.extra_json) : {};
     const { blocks, footnotes } = this._readChapterBlocksSync(row.id, row.dir_name, row.file_name);
 
     return {
@@ -3422,7 +3445,7 @@ export class ArchiveIndex extends EventEmitter {
       form: row.form,
       author: row.author,
       translator: row.translator,
-      source: JSON.parse(row.source_json),
+      source: parseCachedJson(row.source_json),
       words: row.words,
       chars: row.chars,
       blockCount: row.block_count,
@@ -3432,7 +3455,7 @@ export class ArchiveIndex extends EventEmitter {
       lines: row.lines,
       blocks,
       footnotes,
-      annotations: annRows.map((r) => JSON.parse(r.data_json)),
+      annotations: annRows.map((r) => parseCachedJson(r.data_json)),
       prevId: prevRow ? prevRow.id : null,
       nextId: nextRow ? nextRow.id : null,
     };
@@ -3471,11 +3494,11 @@ export class ArchiveIndex extends EventEmitter {
     const sourceCache = new Map();
     const parseSource = (s) => {
       let val = sourceCache.get(s);
-      if (val === undefined) { val = JSON.parse(s); sourceCache.set(s, val); }
+      if (val === undefined) { val = parseCachedJson(s); sourceCache.set(s, val); }
       return val;
     };
     return rows.map((row) => {
-      const extra = row.extra_json && row.extra_json !== '{}' ? JSON.parse(row.extra_json) : {};
+      const extra = row.extra_json && row.extra_json !== '{}' ? parseCachedJson(row.extra_json) : {};
       const body = includeBlocks
         ? this._readChapterBlocksSync(row.id, row.dir_name, row.file_name)
         : { blocks: [], footnotes: [] };
@@ -3517,7 +3540,7 @@ export class ArchiveIndex extends EventEmitter {
     const worksById = new Map();
     const dirOrder = new Map();
     for (let i = 0; i < workRows.length; i++) {
-      const w = JSON.parse(workRows[i].meta_json);
+      const w = parseCachedJson(workRows[i].meta_json);
       w.anchorTexts = [];
       w.annotationsInCorpus = 0;
       w.annotationCount = 0;
@@ -3550,10 +3573,10 @@ export class ArchiveIndex extends EventEmitter {
       const r = textRows[i];
       let src = sourceCache.get(r.source_json);
       if (src === undefined) {
-        src = JSON.parse(r.source_json);
+        src = parseCachedJson(r.source_json);
         sourceCache.set(r.source_json, src);
       }
-      const extra = r.extra_json && r.extra_json !== '{}' ? JSON.parse(r.extra_json) : null;
+      const extra = r.extra_json && r.extra_json !== '{}' ? parseCachedJson(r.extra_json) : null;
       const body = includeBlocks
         ? this._readChapterBlocksSync(r.id, r.dir_name, r.file_name)
         : null;
@@ -3589,7 +3612,7 @@ export class ArchiveIndex extends EventEmitter {
     annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
     const annotations = new Array(annRows.length);
     for (let i = 0; i < annRows.length; i++) {
-      const a = JSON.parse(annRows[i].data_json);
+      const a = parseCachedJson(annRows[i].data_json);
       if (!annRows[i].has_explicit_id || !a.id) {
         a.id = `a-${String(i + 1).padStart(3, '0')}`;
       }
@@ -3617,13 +3640,11 @@ export class ArchiveIndex extends EventEmitter {
         arr = [];
         chByDir.set(r.dir_name, arr);
       }
-      arr.push(JSON.parse(r.data_json));
+      arr.push(parseCachedJson(r.data_json));
     }
     const manuscripts = msRows.map((r) => {
-      const m = JSON.parse(r.data_json);
-      const chs = chByDir.get(r.dir_name) || [];
-      chs.sort((a, b) => a.n - b.n || naturalSort(a.id, b.id));
-      m.chapters = chs;
+      const m = parseCachedJson(r.data_json);
+      m.chapters = chByDir.get(r.dir_name) || [];
       return m;
     });
 
@@ -3632,7 +3653,7 @@ export class ArchiveIndex extends EventEmitter {
     memRows.sort((a, b) => naturalSort(a.rel_path, b.rel_path));
     const seenMemIds = new Set();
     const memories = memRows.map((r) => {
-      const m = JSON.parse(r.data_json);
+      const m = parseCachedJson(r.data_json);
       let id = r.raw_id || m.id;
       if (seenMemIds.has(id)) {
         id = `h-${r.date}-${r.slug || 'entry'}`;
@@ -3656,14 +3677,14 @@ export class ArchiveIndex extends EventEmitter {
     amRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
     for (const r of amRows) {
       if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
-        agentMemory[r.agent_id][r.bucket].push(JSON.parse(r.data_json));
+        agentMemory[r.agent_id][r.bucket].push(parseCachedJson(r.data_json));
       }
     }
 
     // 7. Summons
     const sumRows = db.prepare('SELECT id, date, data_json FROM summons').all();
     sumRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
-    const summons = sumRows.map((r) => JSON.parse(r.data_json));
+    const summons = sumRows.map((r) => parseCachedJson(r.data_json));
 
     // 8. State
     const state = this.getState();
