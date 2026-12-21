@@ -1,5 +1,11 @@
 # Theme contract
 
+## Changed (21 Dec 2026), for theme authors
+
+- **Sizes, spaces, times and states come from `ui/css/scale.css`**, by the rules in `design/frame.md`. As each place is
+  rebuilt it takes the class `even` and those steps; from then on a theme sets no size, space or time in that place.
+  `--label-size`, `--title-size` and `--dur` stay for the places not yet rebuilt.
+
 ## Changed (20 Dec 2026, tenth pass — Intelligent UI & final-round review), for theme authors
 
 - **Graph Commission control (`.commission-switch`, `#commission-menu`).** Shown in `.graph-bar` beside the graph chooser only on the five standalone WebGL graphs (`embed: true`); omitted on direction graphs. Styled purely from `--ground-ink`, `--leaf`, `--ink`, `--ink-soft`, `--rule`, `--accent`, and `--p-<agent>`. Offers each agent's named whole-image looks (2–3 words), fresh manner-specific improvisation (`Improvise`), and opt-in idle turn-taking (`Let them take turns`, off by default, disabled under `prefers-reduced-motion`).
