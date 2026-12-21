@@ -71,6 +71,39 @@ try {
     }
     ok(!wrong.length, wrong.join('; '));
   });
+  await page.close();
+
+  const plain = await open(1280, 800);
+  // One call per theme: how a label and a field come out, and the title face to try below.
+  const inThemes = await plain.evaluate((list) => list.map((t) => { document.documentElement.dataset.theme = t;
+    const d = document.createElement('div'); d.className = 'even'; d.innerHTML = '<b class="t2 caps">Books</b><input class="t2"><textarea class="t2"></textarea><select class="t2"></select><button class="t2">x</button>'; document.body.append(d);
+    const [label, ...fields] = [...d.children].map((e) => getComputedStyle(e)); const root = getComputedStyle(document.documentElement);
+    const out = { t, want: root.getPropertyValue('--label-case').trim(), case: label.textTransform, by: label.fontSizeAdjust, fields: fields.map((f) => f.fontSizeAdjust), display: root.getPropertyValue('--f-display').trim() };
+    d.remove(); return out; }), themes);
+  await runner.check('labels are in capitals only in the themes that ask for it', () => {
+    for (const x of inThemes) ok(x.case === x.want && x.by === (x.want === 'uppercase' ? 'cap-height 0.62' : '0.47'), `${x.t} asks for ${x.want}, gets ${x.case} sized by ${x.by}`);
+    ok(new Set(inThemes.map((x) => x.want)).size === 2, 'both kinds of theme are tried');
+  });
+  await runner.check('fields and buttons are the size of the words around them', () => {
+    for (const x of inThemes) ok(x.fields.every((f) => f === '0.47'), `${x.t}: ${x.fields}`);
+  });
+  const titles = [...new Set(inThemes.map((x) => x.display))];
+  await runner.check(`the lines of a long title never touch, in ${titles.length} faces`, async () => {
+    const wrong = [];
+    for (const face of titles) {
+      await plain.evaluate(async (f) => { await Promise.all([document.fonts.load(`17px ${f}`, 'x'), document.fonts.load(`italic 17px ${f}`, 'x')]); const q = f.replace(/"/g, "'");
+        document.body.innerHTML = `<div class="even" style="position:fixed;inset:0;z-index:99;background:#fff;color:#000;font-family:${q}">` + [5, 6, 7].flatMap((n) => ['normal', 'italic'].map((s) => [n, s]))
+          .map(([n, s], i) => `<div class="t${n}" style="position:absolute;top:40px;left:${i * 200 + 20}px;width:180px;white-space:nowrap;font-style:${s}">pgyq<br>HTlbd</div>`).join('') + '</div>';
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }, face);
+      const png = (await plain.screenshot({ clip: { x: 0, y: 0, width: 1220, height: 260 } })).toString('base64');
+      const lines = await plain.evaluate(async (d) => { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode();
+        const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+        return [0, 1, 2, 3, 4, 5].map((n) => { const a = g.getImageData(n * 200 + 8, 0, 200, c.height).data; let runs = 0, was = false;
+          for (let y = 0; y < c.height; y++) { let ink = false; for (let x = 0; x < 200; x++) if (a[(y * 200 + x) * 4] < 128) { ink = true; break; } if (ink && !was) runs++; was = ink; } return runs; }); }, png);
+      lines.forEach((n, i) => { if (n !== 2) wrong.push(`${face.split(',')[0]} step ${5 + (i >> 1)}${i % 2 ? ' italic' : ''}`); });
+    }
+    ok(!wrong.length, `these touch: ${wrong.join(', ')}`);
+  });
 } finally {
   await browser.close();
   await srv.stop();

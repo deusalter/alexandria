@@ -14,16 +14,16 @@ Seven sizes. The reading text of the Reader and the Studio is not one of them: t
 | `--t-2` | 15 / 20 | Furniture: buttons, fields, menus, labels |
 | `--t-3` | 17 / 24 | Words: rows of a list, notes, answers, the places in the bar |
 | `--t-4` | 21 / 28 | Lead: the main action, one thought standing alone |
-| `--t-5` | 28 / 32 | Heading: of a pane, a dialog, a group |
-| `--t-6` | 40 / 44 | The thing in hand: a book, a chapter, a discovery |
-| `--t-7` | 64 / 64 | The name of an empty place; the first run |
+| `--t-5` | 28 / 36 | Heading: of a pane, a dialog, a group |
+| `--t-6` | 40 / 52 | The thing in hand: a book, a chapter, a discovery |
+| `--t-7` | 64 / 80 | The name of an empty place; the first run |
 
 - **Nothing is smaller than step 1.** If it does not fit, say less.
 - **Four steps to a screen**, not counting the reading text.
 - **Steps next to each other do not make a rank.** Between 1, 2 and 3, show rank by ink (`--ink` or `--ink-soft`) or by face. For a real difference in size, skip a step.
 - **The largest words are the thing in hand.** The bar already says which place this is, so a place does not repeat its name as a title. It does only when it is empty.
 - Anything longer than three lines takes `--l-prose` (class `prose`), and stays under 72 characters wide.
-- Capitals only where a theme asks for them (`--label-case`), only on step 1 and 2, never more than four words. Give them class `caps`.
+- Capitals only where a theme asks for them, only on step 1 and 2, never more than four words. Give such a label the class `caps`: it is in capitals in the themes that want that (`--label-case`), and as written in the others.
 - Numbers that are compared stand in a column, aligned right, with `font-variant-numeric: tabular-nums`.
 
 ### One size in eleven faces
