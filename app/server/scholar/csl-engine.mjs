@@ -502,7 +502,8 @@ function appendSmartRun(runs, run, punctuationInQuote) {
       (pLast === '.' && nFirst === '.') ||
       (pLast === ',' && nFirst === ',') ||
       (pLast === ';' && nFirst === ';') ||
-      (pLast === ':' && nFirst === ':')
+      (pLast === ':' && nFirst === ':') ||
+      (pLast === ' ' && nFirst === ' ')
     ) {
       text = text.slice(1);
     } else if ((pLast === '?' || pLast === '!') && (nFirst === '.' || nFirst === ',')) {
@@ -882,6 +883,14 @@ function normalizePageRangeDashes(val) {
 function resolveVariable(item, name, ctx) {
   if (name === 'locator') return normalizePageRangeDashes(ctx.citeItem?.locator || '');
   if (name === 'page') return normalizePageRangeDashes(item.page || '');
+  if (name === 'page-first') {
+    if (item['page-first'] != null && String(item['page-first']).trim()) return String(item['page-first']).trim();
+    if (item.page != null && String(item.page).trim()) {
+      const m = /^([^\s–—,-]+)/.exec(String(item.page).trim());
+      return m ? m[1] : '';
+    }
+    return '';
+  }
   if (name === 'citation-number') return ctx.citationNumber != null ? String(ctx.citationNumber) : '';
   if (name === 'year-suffix') return ctx.yearSuffix || '';
   if (ctx.textForm === 'short') {
@@ -1052,7 +1061,8 @@ function renderNode(el, item, ctx) {
     const subEl = children.find((c) => c.tag === 'substitute') || null;
     const labelIdx = children.findIndex((c) => c.tag === 'label');
     const nameIdx = children.findIndex((c) => c.tag === 'name');
-    const labelBeforeName = labelIdx !== -1 && (nameIdx === -1 || labelIdx < nameIdx);
+    // When <name> is omitted, CSL implies <name/> first and <label> after it.
+    const labelBeforeName = labelIdx !== -1 && nameIdx !== -1 && labelIdx < nameIdx;
 
     const groups = [];
     let varsAttempted = 0;

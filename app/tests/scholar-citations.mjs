@@ -589,6 +589,50 @@ await check('Regression pass 2: indented list/footnote paragraphs, cite-colon pr
   });
 });
 
+await check('Regression pass 3: lazy wrapped list/footnote continuations, indented code fences in lists, implied name before label, page-first derivation, double-space folding', async () => {
+  const e = {
+    id: 'e',
+    type: 'book',
+    title: 'Edited',
+    publisher: 'Pub',
+    editor: [{ family: 'Doe', given: 'J' }, { family: 'Roe', given: 'K' }],
+    issued: { 'date-parts': [[2001]] },
+  };
+  const a = { id: 'a', type: 'article-journal', title: 'T', page: '45-78', issued: { 'date-parts': [[2001]] } };
+  const wrap = (c) => `<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>T</title></info><citation><layout>${c}</layout></citation></style>`;
+
+  // 1. Hard-wrapped lines in lists and footnotes keep following indented paragraphs out of code blocks
+  assert.equal((await renderManuscriptCitations('- item\ncontinued here\n\n    Second paragraph [@e].\n', { sources: [e] })).citations.length, 1);
+  const fnWrapped = await renderManuscriptCitations('X.[^1]\n\n[^1]: First line\nwrapped.\n\n    More [@e].\n', { sources: [e] });
+  assert.equal(fnWrapped.citations.length, 1);
+  assert.equal(fnWrapped.citations[0].inFootnote, true);
+  assert.equal((await renderManuscriptCitations('- one\nwrapped\n\n  two\nwrapped\n\n    three [@e]\n', { sources: [e] })).citations.length, 1);
+
+  // Indented ~~~ fence inside a list item is still ignored as code
+  assert.equal((await renderManuscriptCitations('1. item\n\n    ~~~\n    [@e]\n    ~~~\n', { sources: [e] })).citations.length, 0);
+
+  // 2. <names><label/></names> without <name> places implied name before label
+  const rLabel = await renderManuscriptCitations('[@e]', {
+    sources: [e],
+    styleXml: wrap('<names variable="editor"><label form="short" prefix=", "/></names>'),
+  });
+  assert.equal(rLabel.citations[0].text, 'J Doe, K Roe, eds.');
+
+  // 3. page-first derived from page
+  const rPageFirst = await renderManuscriptCitations('[@a]', {
+    sources: [a],
+    styleXml: wrap('<group delimiter=" "><text variable="title"/><text variable="page-first"/></group>'),
+  });
+  assert.equal(rPageFirst.citations[0].text, 'T 45');
+
+  // Double spaces folded cleanly
+  const rSpaces = await renderManuscriptCitations('[@a]', {
+    sources: [a],
+    styleXml: wrap('<group delimiter=" "><text term="in" suffix=" "/><text variable="title"/></group>'),
+  });
+  assert.equal(rSpaces.citations[0].text, 'in T');
+});
+
 await check('Performance: 10,000 words with 100 citations renders fast', async () => {
   const paragraph = 'The surveyor measured the headland twice before entering the reef in the register, noting how the chart leaves blank what cannot be verified. ';
   const parts = [];

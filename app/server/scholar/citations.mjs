@@ -202,20 +202,21 @@ function findIgnoredRanges(markdown) {
         continue;
       }
 
-      // Track whether current line belongs to a list item or footnote definition (including indented continuations)
+      // Track whether current line belongs to a list item or footnote definition
+      // (including CommonMark lazy wrapped continuations when !prevLineBlank and indented continuations after blank lines)
       if (/^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(lineStr) || /^\s{0,3}\[\^[^\s\]]+\]:/.test(lineStr)) {
         inListOrFootnote = true;
-      } else if (inListOrFootnote && (markdown[i] === '\t' || markdown.startsWith('  ', i))) {
-        // Stay inside list/footnote across indented continuations
+      } else if (inListOrFootnote && (!prevLineBlank || markdown[i] === '\t' || markdown.startsWith('  ', i))) {
         inListOrFootnote = true;
       } else {
         inListOrFootnote = false;
       }
 
-      // 2. Fenced code block (``` or ~~~)
+      // 2. Fenced code block (``` or ~~~) — allow deeper indentation inside list items or footnotes
       let j = i;
       let spaces = 0;
-      while (j < lineContentEnd && markdown[j] === ' ' && spaces < 3) {
+      const maxFenceIndent = inListOrFootnote ? 16 : 3;
+      while (j < lineContentEnd && (markdown[j] === ' ' || markdown[j] === '\t') && spaces < maxFenceIndent) {
         j += 1;
         spaces += 1;
       }
@@ -232,7 +233,7 @@ function findIgnoredRanges(markdown) {
             const lce = le === -1 ? len : (markdown[le - 1] === '\r' ? le - 1 : le);
             let k = scan;
             let sp = 0;
-            while (k < lce && markdown[k] === ' ' && sp < 3) {
+            while (k < lce && (markdown[k] === ' ' || markdown[k] === '\t') && sp < maxFenceIndent) {
               k += 1;
               sp += 1;
             }
@@ -253,7 +254,6 @@ function findIgnoredRanges(markdown) {
           }
           ranges.push([i, closedEnd]);
           prevLineBlank = false;
-          inListOrFootnote = false;
           i = closedEnd;
           continue;
         }
@@ -395,6 +395,10 @@ function scanUserFootnotes(markdown) {
           continue;
         }
         if (/^(?: {2,}|\t)/.test(nextLine)) {
+          endPos = np;
+          scan = np;
+        } else if (!/^\s{0,3}\[\^[^\s\]]+\]:/.test(nextLine)) {
+          // CommonMark lazy wrapped continuation line directly following footnote text
           endPos = np;
           scan = np;
         } else {
