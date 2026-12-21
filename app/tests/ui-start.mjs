@@ -81,6 +81,7 @@ try {
     let page = await visit();
     await page.waitForSelector('.page.library');
     await page.context().close();
+    await until('the last thing that page had to say', async () => (await stateOf(srv)).lastPlace === '#library');
     fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), '{"theme": "tac');
     page = await visit();
     await page.waitForSelector('.page.library');
