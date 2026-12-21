@@ -8,6 +8,7 @@ import {
   ensureDir,
   atomicWriteFile,
   atomicWriteJson,
+  readJsonIfExists,
   slugify,
   todayIso,
   wordCount,
@@ -297,6 +298,219 @@ export function makeWorkSlug(shortTitle, fullTitle, filename, sourceHash = '') {
   if (fromFile && fromFile !== 'book') return fromFile;
   const hashSource = sourceHash || crypto.createHash('sha256').update(`${shortTitle}:${fullTitle}:${filename}`).digest('hex');
   return `book-${hashSource.slice(0, 8)}`;
+}
+
+async function hashSourceFileInDir(dirPath) {
+  let entries;
+  try {
+    entries = await fs.readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return null;
+  }
+  const src = entries.find((e) => e.isFile() && /^source(\.[^.]+)?$/i.test(e.name));
+  if (!src) return null;
+  try {
+    const buf = await fs.readFile(safeResolve(dirPath, src.name));
+    return crypto.createHash('sha256').update(buf).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+async function readBookSourceHash(bookDir, meta = null) {
+  if (meta && typeof meta.sourceHash === 'string' && meta.sourceHash.trim()) {
+    return meta.sourceHash.trim().toLowerCase();
+  }
+  return hashSourceFileInDir(bookDir);
+}
+
+async function pathExistsQuiet(targetPath) {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function scanTrashedOriginalIds(archiveDir) {
+  // Map<originalId, Set<sourceHash | null>>
+  const map = new Map();
+  const trashBooksDir = safeResolve(archiveDir, 'trash', 'books');
+  let entries;
+  try {
+    entries = await fs.readdir(trashBooksDir, { withFileTypes: true });
+  } catch {
+    return map;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const trashDir = safeResolve(trashBooksDir, entry.name);
+    let trashMeta = null;
+    try {
+      trashMeta = await readJsonIfExists(safeResolve(trashDir, 'trash-meta.json'), null);
+    } catch {
+      trashMeta = null;
+    }
+    let meta = null;
+    try {
+      meta = await readJsonIfExists(safeResolve(trashDir, 'meta.json'), null);
+    } catch {
+      meta = null;
+    }
+    const origId =
+      (trashMeta && typeof trashMeta.originalId === 'string' && trashMeta.originalId) ||
+      (meta && typeof meta.id === 'string' && meta.id) ||
+      null;
+    if (!origId) continue;
+    let hash =
+      (trashMeta && typeof trashMeta.sourceHash === 'string' && trashMeta.sourceHash.trim().toLowerCase()) ||
+      (await readBookSourceHash(trashDir, meta));
+    if (!map.has(origId)) map.set(origId, new Set());
+    map.get(origId).add(hash || null);
+  }
+  return map;
+}
+
+/**
+ * Pick a safe work id/slug that:
+ * - reuses an existing book's id when the exact same file (`sourceHash`) is re-imported (unless `forceNewId`),
+ * - never overwrites a different existing book sharing the same short title,
+ * - never takes the id of a trashed different book (so Restore keeps its id and notes),
+ * - never claims an orphaned `notes/<id>.jsonl` file belonging to another book.
+ */
+export async function resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, options = {}) {
+  const cleanHash = typeof sourceHash === 'string' && sourceHash.trim() ? sourceHash.trim().toLowerCase() : null;
+  if (options.workIdOverride || options.replaceWorkId) {
+    const id = String(options.workIdOverride || options.replaceWorkId);
+    const slug = options.workSlugOverride || id.replace(/^w-/, '');
+    return { workId: id, workSlug: slug };
+  }
+
+  const booksDir = safeResolve(archiveDir, 'books');
+
+  // 1. If exact same source file is already in books/, reuse its workId (unless forceNewId is requested).
+  if (cleanHash && !options.forceNewId) {
+    let entries = [];
+    try {
+      entries = (await fs.readdir(booksDir, { withFileTypes: true }))
+        .filter((d) => d.isDirectory())
+        .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+    } catch {
+      entries = [];
+    }
+    for (const entry of entries) {
+      const bookDir = safeResolve(booksDir, entry.name);
+      let meta = null;
+      try {
+        meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
+      } catch {
+        meta = null;
+      }
+      const existingHash = await readBookSourceHash(bookDir, meta);
+      if (existingHash && existingHash === cleanHash) {
+        const workId = (meta && typeof meta.id === 'string' && meta.id) || entry.name;
+        return { workId, workSlug: workId.replace(/^w-/, '') };
+      }
+    }
+  }
+
+  // 2. Scan trash/books so we never steal a trashed book's originalId (unless exact same file is re-imported).
+  const trashedIds = await scanTrashedOriginalIds(archiveDir);
+
+  let candidateSlug = baseSlug;
+  let candidateId = `w-${candidateSlug}`;
+  let suffix = 2;
+
+  while (true) {
+    const candidateBookDir = safeResolve(booksDir, candidateId);
+    const bookExists = await pathExistsQuiet(candidateBookDir);
+    if (bookExists) {
+      candidateSlug = `${baseSlug}-${suffix}`;
+      candidateId = `w-${candidateSlug}`;
+      suffix += 1;
+      continue;
+    }
+
+    const trashedHashes = trashedIds.get(candidateId);
+    const matchesTrashedSameFile =
+      Boolean(cleanHash && !options.forceNewId && trashedHashes && trashedHashes.has(cleanHash));
+
+    if (trashedHashes && !matchesTrashedSameFile) {
+      candidateSlug = `${baseSlug}-${suffix}`;
+      candidateId = `w-${candidateSlug}`;
+      suffix += 1;
+      continue;
+    }
+
+    // Never claim an existing notes/<candidateId>.jsonl unless we matched the exact same trashed file.
+    if (!matchesTrashedSameFile) {
+      const notesPath = safeResolve(archiveDir, 'notes', `${candidateId}.jsonl`);
+      if (await pathExistsQuiet(notesPath)) {
+        candidateSlug = `${baseSlug}-${suffix}`;
+        candidateId = `w-${candidateSlug}`;
+        suffix += 1;
+        continue;
+      }
+    }
+
+    return { workId: candidateId, workSlug: candidateSlug };
+  }
+}
+
+const PRESERVED_USER_SCALAR_FIELDS = [
+  'title',
+  'short',
+  'subtitle',
+  'author',
+  'authorSort',
+  'translator',
+  'translationYear',
+  'year',
+  'yearLabel',
+  'language',
+  'originalLanguage',
+  'kind',
+  'edition',
+  'note',
+  'status',
+  'progress',
+  'timesRead',
+  'lastOpened',
+  'acquired',
+  'spineColor',
+  'format',
+  'rights',
+  'quotable',
+];
+
+const PRESERVED_USER_LIST_FIELDS = ['subjects', 'tags', 'collections', 'motifs'];
+
+export function mergePreservedUserMeta(existingMeta, freshMeta) {
+  if (!existingMeta || typeof existingMeta !== 'object' || Array.isArray(existingMeta)) {
+    return freshMeta;
+  }
+  const merged = { ...freshMeta };
+  const hasOwn = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k) && obj[k] !== undefined;
+
+  for (const field of PRESERVED_USER_SCALAR_FIELDS) {
+    if (hasOwn(existingMeta, field)) {
+      merged[field] = existingMeta[field];
+    }
+  }
+
+  for (const field of PRESERVED_USER_LIST_FIELDS) {
+    if (Array.isArray(existingMeta[field])) {
+      if (field === 'collections' && Array.isArray(freshMeta[field]) && freshMeta[field].length > 0) {
+        merged[field] = [...new Set([...existingMeta[field], ...freshMeta[field]])];
+      } else {
+        merged[field] = [...existingMeta[field]];
+      }
+    }
+  }
+
+  merged.fingerprint = computeFingerprint(merged.title, merged.author);
+  return merged;
 }
 
 // ---------- Image Validation, Dimensions & Dominant Cover Colour (zero dependencies) ----------
@@ -1056,8 +1270,17 @@ export async function writeImportedWork(archiveDir, {
     // ignore cleanup errors
   }
 
-  await atomicWriteJson(safeResolve(bookDir, 'meta.json'), workMeta);
-  return { work: workMeta, texts: builtTexts.map((t) => t.data.id) };
+  const metaPath = safeResolve(bookDir, 'meta.json');
+  let existingMeta = null;
+  try {
+    existingMeta = await readJsonIfExists(metaPath, null);
+  } catch {
+    existingMeta = null;
+  }
+  const finalMeta = existingMeta ? mergePreservedUserMeta(existingMeta, workMeta) : workMeta;
+
+  await atomicWriteJson(metaPath, finalMeta);
+  return { work: finalMeta, texts: builtTexts.map((t) => t.data.id) };
 }
 
 export { safeResolve, ensureDir, atomicWriteFile, atomicWriteJson, slugify, todayIso, wordCount };
