@@ -22,6 +22,74 @@
   border-left: 2px solid var(--rule);
   color: var(--ink);
 }
+.blk-attrib {
+  margin-top: 6px;
+  color: var(--ink-soft);
+}
+.blk.blk-image {
+  margin: 1.5em 0;
+  padding: 0;
+  text-align: center;
+}
+.blk.blk-image img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto;
+}
+.blk-caption {
+  margin-top: 8px;
+  color: var(--ink-soft);
+  text-align: center;
+}
+.blk.blk-table {
+  margin: 1.4em 0;
+  padding: 0;
+}
+.blk-table-wrap {
+  overflow-x: auto;
+}
+.blk.blk-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+  color: var(--ink);
+}
+.blk.blk-table th,
+.blk.blk-table td {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+.blk.blk-table th {
+  font-weight: 600;
+  border-bottom-width: 2px;
+}
+.blk.blk-break {
+  text-align: center;
+  text-indent: 0;
+  margin: 1.6em 0;
+  color: var(--ink-soft);
+  letter-spacing: 0.25em;
+}
+.blk.blk-letter {
+  text-indent: 0;
+  margin: 1.2em 0 1.2em 1.2em;
+  padding-left: 14px;
+  border-left: 1px solid var(--rule);
+}
+.smcap {
+  font-variant-caps: small-caps;
+}
+.dropcap {
+  font-family: var(--f-display);
+  font-weight: 600;
+}
+.blk[dir="rtl"] {
+  direction: rtl;
+  text-align: right;
+}
 
 /* Chapter navigation bar inside .text-head — quiet text-button manner matching Library sorts, native in all themes day & night */
 .live-chap-nav {

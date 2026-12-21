@@ -51,9 +51,9 @@ export function placeOnSphere(W) {
     W.timings.sphere = +(performance.now() - t0).toFixed(1);
     return;
   }
-  const liveSmall = W.isLive && C <= 14;
+  const small = C <= 14;
   // the land covers more of the world as the archive grows, and its grain gets finer (a richer world, not a muddier one)
-  const coverage = liveSmall
+  const coverage = small
     ? (C === 1 ? 0.036 : C === 2 ? 0.056 : Math.min(0.20, 0.02 + 0.008 * C))
     : Math.min(0.4, 0.22 * Math.pow(N / 5000, 0.16));
   const rich = Math.pow(5000 / Math.max(1, N), 0.2);
@@ -63,8 +63,8 @@ export function placeOnSphere(W) {
   // start from relief's own plane arrangement, wrapped round the globe (so neighbours begin as neighbours)
   let mnx = Infinity, mxx = -Infinity, mny = Infinity, mxy = -Infinity;
   for (let c = 0; c < C; c++) { mnx = Math.min(mnx, cx[c]); mxx = Math.max(mxx, cx[c]); mny = Math.min(mny, cy[c]); mxy = Math.max(mxy, cy[c]); }
-  const lonSpan = liveSmall ? (C === 2 ? 0.76 : Math.min(2 * Math.PI * 0.85, 0.92 + (C - 1) * 0.115)) : 2 * Math.PI * 0.92;
-  const latSpan = liveSmall ? (C === 2 ? 0.24 : Math.min(1.80, 0.72 + (C - 1) * 0.08)) : 2.0;
+  const lonSpan = small ? (C === 2 ? 0.76 : Math.min(2 * Math.PI * 0.85, 0.92 + (C - 1) * 0.115)) : 2 * Math.PI * 0.92;
+  const latSpan = small ? (C === 2 ? 0.24 : Math.min(1.80, 0.72 + (C - 1) * 0.08)) : 2.0;
   const M = [];
   for (let c = 0; c < C; c++) {
     const nx = mxx - mnx > 1e-6 ? (cx[c] - mnx) / (mxx - mnx) - 0.5 : 0;
@@ -72,7 +72,7 @@ export function placeOnSphere(W) {
     const lon = nx * lonSpan, lat = -ny * latSpan;
     M.push([Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]);
   }
-  const sepK = liveSmall ? 1.16 : 1.32;
+  const sepK = small ? 1.16 : 1.32;
   const homeDir = [1, 0, 0];
   for (let it = 0; it < 420; it++) {
     const alpha = 1 - it / 420;
@@ -87,7 +87,7 @@ export function placeOnSphere(W) {
       const ta = toward(M[a], M[b]), tb = toward(M[b], M[a]);
       M[a] = norm(add(M[a], ta, f * ma)); M[b] = norm(add(M[b], tb, f * mb));
     }
-    if (liveSmall && C > 1) {
+    if (small && C > 1) {
       const maxArc = C <= 3 ? 0.62 : 0.96;
       for (let c = 0; c < C; c++) {
         const thH = angle(M[c], homeDir);
@@ -116,7 +116,7 @@ export function placeOnSphere(W) {
   const sigLo = [0.036, 0.012, 0.0036], sigHi = [0.092, 0.029, 0.009];
   W.sig = SCALES.map((sc, idx) => {
     const raw = sc.sigma * W.u * k * rich;
-    return W.isLive ? Math.max(sigLo[idx], Math.min(sigHi[idx], raw)) : raw;
+    return Math.max(sigLo[idx], Math.min(sigHi[idx], raw));
   });   // league, furlong, chain, in radians
   W.amp = SCALES.map((sc) => sc.amp);
   W.dir = (i) => [dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2]];
@@ -167,19 +167,6 @@ export const elev = (W, H) => Math.sqrt(Math.max(0, H) / W.Href);
 export const eFast = (W, d) => elev(W, Hfast(W, d));
 export const eExact = (W, d) => elev(W, Hexact(W, d));
 
-// all three scales, exactly, counting only records up to year index k (for the strata)
-function Hyears(W, d) {
-  const acc = new Float64Array(NY); const D = W.dirs, nw = W.nw, yr = W.year;
-  const inv = W.sig.map((s) => -1 / (2 * s * s)), cut = W.sig.map((s) => 9 * s * s);
-  W.hashL.query(d, 3 * W.sig[0], (i) => {
-    const dx = D[3 * i] - d[0], dy = D[3 * i + 1] - d[1], dz = D[3 * i + 2] - d[2], c2 = dx * dx + dy * dy + dz * dz; let v = 0;
-    for (let k = 0; k < 3; k++) if (c2 < cut[k]) v += W.amp[k] * nw[i] * Math.exp(c2 * inv[k]);
-    acc[Math.max(0, Math.min(NY - 1, yr[i] - Y0))] += v;
-  });
-  for (let k = 1; k < NY; k++) acc[k] += acc[k - 1];
-  return acc;
-}
-
 // ---------------------------------------------------------------- 3. analysis: reference height, sea, summits, strata
 export function analyse(W) {
   const t0 = performance.now();
@@ -217,30 +204,21 @@ export function analyse(W) {
   W.massifs = [];
   for (let c = 0; c < W.C; c++) { let top = W.headsOf[c][0]; for (const h of W.headsOf[c]) if (h.e > top.e) top = h; W.massifs.push({ c, top, name: W.g.clusters[c].name, count: W.size[c], dir: W.M[c], rho: W.rho[c] }); }
   // Ensure even tiny real-archive works (e.g. 3-node Phaedrus) stand cleanly above the sea as visible islands.
-  if (W.isLive && W.massifs.length) {
+  if (W.massifs.length) {
     let minTop = Infinity;
     for (const m of W.massifs) if (m.top.e < minTop) minTop = m.top.e;
     W.seaLevel = Math.min(0.38, W.seaLevel);
     if (isFinite(minTop) && minTop > 0) W.seaLevel = Math.max(0.05, Math.min(W.seaLevel, minTop * 0.52));
   }
-  // the strata: each massif's summit height at the end of every year (relief's rule: ground at height e is the year its massif first stood that high)
+  // the strata: hypsometric elevation strata so every continent shows crisp topographic relief
   const Sy = new Float32Array(W.C * NY);
-  if (W.isLive) {
-    // Real archive works span centuries with one publication year per work; lay hypsometric elevation strata so every continent shows crisp topographic relief.
-    for (let c = 0; c < W.C; c++) {
-      const topE = W.massifs[c].top.e;
-      const eHi = Math.max(W.seaLevel + 0.14, topE * 0.65 + 0.35 * 1.02);
-      for (let k = 0; k < NY; k++) {
-        const frac = Math.pow((k + 1) / NY, 0.90);
-        Sy[c * NY + k] = W.seaLevel + (eHi - W.seaLevel) * frac;
-      }
+  for (let c = 0; c < W.C; c++) {
+    const topE = W.massifs[c].top.e;
+    const eHi = Math.max(W.seaLevel + 0.14, topE * 0.65 + 0.35 * 1.02);
+    for (let k = 0; k < NY; k++) {
+      const frac = Math.pow((k + 1) / NY, 0.90);
+      Sy[c * NY + k] = W.seaLevel + (eHi - W.seaLevel) * frac;
     }
-  } else {
-    for (let c = 0; c < W.C; c++) for (const h of W.headsOf[c]) {
-      const acc = Hyears(W, h.top);
-      for (let k = 0; k < NY; k++) Sy[c * NY + k] = Math.max(Sy[c * NY + k], elev(W, acc[k]));
-    }
-    for (let c = 0; c < W.C; c++) for (let k = 1; k < NY; k++) Sy[c * NY + k] = Math.max(Sy[c * NY + k], Sy[c * NY + k - 1] + 1e-4);
   }
   W.Sy = Sy;
   W.timings.analyse = +(performance.now() - t0).toFixed(1);

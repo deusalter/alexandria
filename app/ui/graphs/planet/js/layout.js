@@ -24,7 +24,6 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
   const cl = t.nodeCluster, deg = t.nodeDegree, type = t.nodeType, prov = t.nodeProvenance, year = t.nodeYear;
   const ek = t.edgeKind, ep = t.edgeProvenance, conf = t.edgeConfidence;
   const off = t.adjOffsets, adj = t.adjNeighbors, adjE = t.adjEdges;
-  const isLive = Boolean(A && A.meta && A.meta.live);
   const real = new Uint8Array(N); for (let i = 0; i < N; i++) real[i] = g.nodes[i].ref ? 1 : 0;
 
   // ---------------------------------------------------------------- scale: keep the walking distance between records constant
@@ -35,9 +34,7 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
   const size = new Float32Array(C); for (let i = 0; i < N; i++) size[cl[i]]++;
   const R = new Float32Array(C);
   for (let c = 0; c < C; c++) {
-    R[c] = isLive
-      ? s * Math.pow(Math.max(1, size[c]) / Math.PI, 0.36) * 1.95 + 18
-      : s * Math.sqrt(size[c] / Math.PI) * 1.32 + 16;
+    R[c] = s * Math.pow(Math.max(1, size[c]) / Math.PI, 0.36) * 1.95 + 18;
   }
   const W = new Float32Array(C * C), extOf = new Float32Array(C);
   for (let e = 0; e < E; e++) { const a = cl[src[e]], b = cl[dst[e]]; if (a !== b) { W[a * C + b]++; W[b * C + a]++; extOf[a]++; extOf[b]++; } }
@@ -83,7 +80,7 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
     const m = members[c];
     if (!m.length) continue;
     const hs = [];
-    if (isLive && m.length >= 16) {
+    if (m.length >= 16) {
       // Real works have one high-degree work hub plus sequential chapters (degree 2-6);
       // divide larger works into natural sections so each continent forms ridges and spurs rather than a single cone.
       const k = Math.max(2, Math.min(8, Math.round(Math.sqrt(m.length) * 0.42)));
@@ -204,7 +201,7 @@ export function buildWorld(A, { n = 5000, seed = 1 } = {}) {
   const grid = makeGrid(N, x, y, sheet, 24);
 
   const world = {
-    g, t, A, isLive, N, E, C, src, dst, cl, deg, type, prov, year, real, ek, ep, conf, off, adj, adjE,
+    g, t, A, N, E, C, src, dst, cl, deg, type, prov, year, real, ek, ep, conf, off, adj, adjE,
     x, y, nw, head, headIndex, heads, headsOf, size, R, cx, cy, W, sheet, land, grid, u, s, timings: T,
   };
   return world;
