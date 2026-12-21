@@ -688,6 +688,56 @@ try {
     assert.ok(md.content.includes('First kept paragraph.') && md.content.includes('Second kept paragraph.') && md.content.includes('Third kept paragraph.'), 'Stray <!-- deleted text in Markdown');
     assert.ok(!md.content.includes('real private note') && !md.content.includes('hidden note'), 'Real comment leaked into Markdown after stray backtick');
   });
+
+  await check('line-start stray <!-- before arrow, mid-line <!-- across headings/quotes, code --> inside comment, and strict URI encoding', async () => {
+    const { manuscript: m4 } = await createManuscript(tmpDir, { title: 'Comment Boundaries', kind: 'essay' });
+    const body = [
+      '<!-- is how a comment opens.',
+      '',
+      'Two.',
+      '',
+      'The road goes A --> B.',
+      '',
+      'Type <!-- once.',
+      '## A heading',
+      '- item one',
+      'A --> B.',
+      '',
+      '> Type <!-- once.',
+      '>',
+      '> Kept quoted paragraph.',
+      '>',
+      '> A --> B.',
+      '',
+      'Text <!-- note',
+      'use `-->` here',
+      'secret --> more.',
+      '',
+      '<!-- multiline private',
+      '',
+      'second private para -->',
+      '',
+      'Links [h](https://example.com/a#b#c) and [p](https://example.com/?a=x|y[1]{2}).',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, m4.id, 1, { title: 'Boundaries', text: body });
+
+    const docx = await exportManuscriptDocx(tmpDir, m4.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+
+    assert.ok(docXml.includes('Two.'), 'Line-start stray <!-- before A --> B deleted Two.');
+    assert.ok(docXml.includes('A heading') && docXml.includes('item one'), 'Mid-line stray <!-- deleted heading/list');
+    assert.ok(docXml.includes('Kept quoted paragraph.'), 'Mid-line stray <!-- deleted quoted paragraph across >');
+    assert.ok(!docXml.includes('secret') && docXml.includes('Text ') && docXml.includes('more.'), 'Code --> inside multiline comment leaked private text');
+    assert.ok(!docXml.includes('multiline private') && !docXml.includes('second private para'), 'Block comment with blank line leaked');
+    assert.ok(docRels.includes('Target="https://example.com/a#b%23c"'), `Extra # in fragment not encoded: ${docRels}`);
+    assert.ok(docRels.includes('Target="https://example.com/?a=x%7Cy%5B1%5D%7B2%7D"'), `Invalid URI chars not encoded: ${docRels}`);
+
+    const md = await exportManuscriptMarkdown(tmpDir, m4.id);
+    assert.ok(md.content.includes('Two.') && md.content.includes('Kept quoted paragraph.'), 'Stray <!-- deleted text in Markdown');
+    assert.ok(!md.content.includes('secret') && !md.content.includes('second private para'), 'Private comments leaked in Markdown');
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

@@ -18,14 +18,28 @@ export function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
+function encodeUriPart(part, { encodeHash = false } = {}) {
+  let s = String(part || '').replace(/%(?![0-9A-Fa-f]{2})/g, '%25');
+  s = s.replace(/[|\[\]{}\\^`<>"\s]/g, (ch) => encodeURIComponent(ch));
+  if (encodeHash) s = s.replace(/#/g, '%23');
+  return s;
+}
+
 export function normalizeHref(url) {
   const s = String(url || '').trim();
   if (!s) return null;
-  if (s.startsWith('#')) return s;
+  if (s.startsWith('#')) return '#' + encodeUriPart(s.slice(1), { encodeHash: true });
   try {
     const parsed = new URL(s);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
-      return parsed.href.replace(/%(?![0-9A-Fa-f]{2})/g, '%25');
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      const origin = parsed.origin;
+      const pathname = encodeUriPart(parsed.pathname);
+      const search = parsed.search ? '?' + encodeUriPart(parsed.search.slice(1)) : '';
+      const hash = parsed.hash ? '#' + encodeUriPart(parsed.hash.slice(1), { encodeHash: true }) : '';
+      return `${origin}${pathname}${search}${hash}`;
+    }
+    if (parsed.protocol === 'mailto:') {
+      return encodeUriPart(parsed.href);
     }
     return null;
   } catch {
@@ -832,9 +846,11 @@ function findCodeSpanEnd(line, pos) {
 
 /**
  * Find the index of `-->` on `line` starting at `startIdx`, skipping inline code spans
- * and stopping if a nested `<!--` appears first. Returns -1 if not found cleanly.
+ * and stopping if a nested `<!--` appears first.
+ * When `requireLineEnd` is true (multi-line block comments), `-->` must end the line (trailing whitespace allowed),
+ * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
  */
-function findCommentCloseOnLine(line, startIdx) {
+function findCommentCloseOnLine(line, startIdx, { requireLineEnd = false } = {}) {
   let i = startIdx;
   while (i < line.length) {
     if (line[i] === '`') {
@@ -842,19 +858,36 @@ function findCommentCloseOnLine(line, startIdx) {
       if (endCode !== -1) { i = endCode; continue; }
     }
     if (line.startsWith('<!--', i)) return -1;
-    if (line.startsWith('-->', i)) return i;
+    if (line.startsWith('-->', i)) {
+      if (!requireLineEnd || line.slice(i + 3).trim() === '') return i;
+    }
     i++;
   }
   return -1;
 }
 
-function hasClosingCommentAhead(lines, startLineIdx, allowBlankLines) {
+function isInlineCommentBoundary(line) {
+  const trimmed = line.trim();
+  if (!trimmed) return true;
+  // Empty blockquote separator line (`>`, `> >`, etc.)
+  if (/^(?:>\s*)+$/.test(trimmed)) return true;
+  const unquoted = trimmed.replace(/^(?:>\s*)+/, '');
+  if (!unquoted) return true;
+  if (isHeadingLine(unquoted) || isSceneBreakLine(unquoted) || isUnorderedListLine(unquoted) || isFenceLine(unquoted)) {
+    return true;
+  }
+  const om = isOrderedListLine(unquoted);
+  if (om && parseInt(om[2], 10) === 1) return true;
+  return false;
+}
+
+function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
-    if (!allowBlankLines && line.trim() === '') return false;
+    if (!isBlockComment && isInlineCommentBoundary(line)) return false;
     const fence = isFenceLine(line, { allowQuoted: true });
     if (fence) {
       if (!inFence) {
@@ -868,7 +901,7 @@ function hasClosingCommentAhead(lines, startLineIdx, allowBlankLines) {
     }
     if (inFence) continue;
 
-    // Scan line skipping inline code spans; abort if another `<!--` appears before `-->`.
+    // Scan line using the exact same closer rule as the stripping loop.
     let i = 0;
     while (i < line.length) {
       if (line[i] === '`') {
@@ -876,7 +909,9 @@ function hasClosingCommentAhead(lines, startLineIdx, allowBlankLines) {
         if (endCode !== -1) { i = endCode; continue; }
       }
       if (line.startsWith('<!--', i)) return false;
-      if (line.startsWith('-->', i)) return true;
+      if (line.startsWith('-->', i)) {
+        if (!isBlockComment || line.slice(i + 3).trim() === '') return true;
+      }
       i++;
     }
   }
@@ -886,9 +921,11 @@ function hasClosingCommentAhead(lines, startLineIdx, allowBlankLines) {
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
  * and inline code spans.
- * - An unclosed `<!--` (or one whose only later `-->` is inside code, after a nested `<!--`,
- *   or across a blank line from an inline opener) is left untouched as ordinary text.
- * - A lone stray backtick with no matching closing backtick does not disable comment stripping.
+ * - A line-starting multi-line comment (`^\s*<!--`) closes only where `-->` ends a line
+ *   (so an unclosed `<!--` never swallows prose up to an ordinary `A --> B` arrow).
+ * - A mid-line comment closes only within the same paragraph (never across blank lines,
+ *   `>`-only quote breaks, headings, lists, or scene breaks).
+ * - Look-ahead and stripping share the exact same closer finder (skipping inline code spans).
  * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
 export function stripHtmlComments(text, { keepScholar = false } = {}) {
@@ -898,6 +935,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
   let fenceChar = '';
   let fenceLen = 0;
   let inComment = false;
+  let inBlockComment = false;
   let keepCurrentComment = false;
 
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
@@ -927,13 +965,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     let i = 0;
     while (i < line.length) {
       if (inComment) {
-        const end = line.indexOf('-->', i);
+        const end = findCommentCloseOnLine(line, i, { requireLineEnd: inBlockComment });
         if (end === -1) {
           if (keepCurrentComment) res += line.slice(i);
           i = line.length;
         } else {
           if (keepCurrentComment) res += line.slice(i, end + 3);
           inComment = false;
+          inBlockComment = false;
           keepCurrentComment = false;
           i = end + 3;
         }
@@ -961,13 +1000,14 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
       if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
-        const sameLineEnd = findCommentCloseOnLine(line, i + 4);
+        const sameLineEnd = findCommentCloseOnLine(line, i + 4, { requireLineEnd: false });
         const isBlockStart = line.slice(0, i).trim() === '';
         if (sameLineEnd !== -1) {
           if (isScholar) res += line.slice(i, sameLineEnd + 3);
           i = sameLineEnd + 3;
         } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
           inComment = true;
+          inBlockComment = isBlockStart;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);
           i = line.length;
