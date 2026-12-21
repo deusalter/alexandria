@@ -167,20 +167,24 @@ export const BOOT_LOADER_SCRIPT = `(function () {
 })();
 `;
 
-// Injected at top of authenticated HTML pages: reads the origin-scoped token from
-// localStorage and attaches X-Alexandria-Token to every same-origin /api/** fetch().
+// Injected at top of authenticated HTML pages: reads the current origin-scoped token from
+// localStorage on each same-origin /api/** fetch() so tabs left open across a server restart
+// automatically pick up the fresh token once another tab opens the new startup link.
 export const SESSION_CLIENT_SCRIPT = `(function () {
   'use strict';
   var STORAGE_KEY = 'alexandria.token';
-  var token = '';
-  try { token = window.localStorage.getItem(STORAGE_KEY) || ''; } catch (_e) { token = ''; }
-  if (!token) return;
 
   var origFetch = window.fetch;
   if (typeof origFetch !== 'function') return;
 
+  function currentToken() {
+    try { return window.localStorage.getItem(STORAGE_KEY) || ''; } catch (_e) { return ''; }
+  }
+
   window.fetch = function (input, init) {
     try {
+      var token = currentToken();
+      if (!token) return origFetch.call(this, input, init);
       var rawUrl = typeof input === 'string' ? input : (input && input.url) || '';
       var u = new URL(rawUrl, window.location.href);
       if (u.origin === window.location.origin && (u.pathname === '/api' || u.pathname.startsWith('/api/'))) {

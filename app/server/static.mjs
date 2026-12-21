@@ -255,8 +255,19 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     return true;
   }
 
-  const ext = path.extname(filePath).toLowerCase();
-  const contentType = getMimeType(filePath);
+  // Resolve real filename (handles Windows 8.3 short names like INDEX~1.HTM and symlinks)
+  // so extension checks and HTML session gates cannot be bypassed.
+  let realFilePath;
+  try {
+    realFilePath = await fs.realpath(filePath);
+    safeResolve(await fs.realpath(baseDir), path.relative(await fs.realpath(baseDir), realFilePath));
+  } catch {
+    sendJson(res, 403, { error: 'Path escapes allowed directory.' }, { head: isHead });
+    return true;
+  }
+
+  const ext = path.extname(realFilePath).toLowerCase();
+  const contentType = getMimeType(realFilePath);
 
   if (ext === '.html') {
     if (token && !hasValidHeaderToken(req, token)) {

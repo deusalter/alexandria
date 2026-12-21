@@ -468,6 +468,27 @@ async function run() {
         const stillLive = await page1.evaluate(() => Boolean(window.ALEXANDRIA?.meta?.live));
         assert.equal(stillLive, true, 'First copy lost its session after opening second copy');
 
+        // Tab left open across a server restart picks up the fresh token once another tab opens the new link
+        const restartedPort = srv.port;
+        await srv.close();
+        srv = await startServer({ archiveDir: tmpArchive, port: restartedPort, host: '127.0.0.1' });
+        const tabAfterRestart = await ctx.newPage();
+        await tabAfterRestart.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}`, {
+          waitUntil: 'load',
+        });
+        await tabAfterRestart.waitForSelector('.live-empty', { timeout: 8000 });
+        await tabAfterRestart.close();
+
+        const saveAfterRestart = await page1.evaluate(async () => {
+          const r = await fetch('/api/state', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: 'afterRestart', value: true }),
+          });
+          return r.status;
+        });
+        assert.equal(saveAfterRestart, 200, `Open tab failed to save after restart (${saveAfterRestart})`);
+
         assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(' | ')}`);
         const rawViolations = await page1.evaluate(() => window.__cspViolations || []);
         const unexpected = rawViolations.filter((v) => !v.includes('eval'));
