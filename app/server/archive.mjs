@@ -236,7 +236,7 @@ function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
   return { blocks, footnotes };
 }
 
-function normalizeAgentEntry(agentId, category, entry, idx) {
+function normalizeAgentEntry(agentId, category, entry, idx, usedIds = null) {
   const kindMap = {
     understanding: 'understanding',
     interpretations: 'interpretation',
@@ -248,7 +248,16 @@ function normalizeAgentEntry(agentId, category, entry, idx) {
   const singularKind = kindMap[category] || 'understanding';
   const prefix = { claude: 'cl', codex: 'cx', antigravity: 'ag' }[agentId] || agentId.slice(0, 2);
   const kindChar = { understanding: 'u', interpretation: 'i', hypothesis: 'h', research: 'r' }[singularKind] || 'u';
-  const id = entry.id || `${prefix}-${kindChar}-${String(idx + 1).padStart(2, '0')}`;
+  let id = (typeof entry.id === 'string' && entry.id.trim()) ? entry.id.trim() : '';
+  if (!id) {
+    let n = idx + 1;
+    id = `${prefix}-${kindChar}-${String(n).padStart(2, '0')}`;
+    while (usedIds && usedIds.has(id)) {
+      n += 1;
+      id = `${prefix}-${kindChar}-${String(n).padStart(2, '0')}`;
+    }
+  }
+  if (usedIds) usedIds.add(id);
 
   if (singularKind === 'understanding') {
     return {
@@ -772,12 +781,30 @@ export async function loadArchive(archiveDir) {
       .map((d) => d.name)
       .sort(naturalSort);
 
+    const allFileRows = [];
+    const usedIds = new Set();
+    const trashEntries = await safeReadDir(path.join(base, 'trash', 'agent-memory'));
+    const prefix = { claude: 'cl', codex: 'cx', antigravity: 'ag' }[agentId] || agentId.slice(0, 2);
+    const trashIdRe = new RegExp(`-(${prefix}-[uihr]-\\d+)\\.json$`);
+    for (const td of trashEntries) {
+      if (!td.isFile()) continue;
+      const m = trashIdRe.exec(td.name);
+      if (m) usedIds.add(m[1]);
+    }
     for (const fileName of files) {
       const rows = await readJsonlIfExists(path.join(agentDir, fileName));
+      allFileRows.push({ fileName, rows });
+      for (const entry of rows) {
+        if (entry && typeof entry === 'object' && typeof entry.id === 'string' && entry.id.trim()) {
+          usedIds.add(entry.id.trim());
+        }
+      }
+    }
+    for (const { fileName, rows } of allFileRows) {
       for (const entry of rows) {
         if (!entry || typeof entry !== 'object') continue;
         const bucket = bucketForEntry(entry, fileName);
-        buckets[bucket].push(normalizeAgentEntry(agentId, bucket, entry, buckets[bucket].length));
+        buckets[bucket].push(normalizeAgentEntry(agentId, bucket, entry, buckets[bucket].length, usedIds));
       }
     }
     agentMemory[agentId] = buckets;
