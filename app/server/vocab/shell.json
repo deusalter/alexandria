@@ -80,9 +80,9 @@
     "planet"
   ],
   "limits": [
-    "Her own words are never changed (text.edit, words.edit, memory.edit, note.edit, manuscript.edit, and regions her-words/manuscript/text/words are always refused).",
+    "The person's own words are never changed (text.edit, words.edit, memory.edit, note.edit, manuscript.edit, and regions your-words/manuscript/text/words are always refused).",
     "Provenance marks are never hidden or restyled (regions marks/provenance are always refused).",
-    "Her notes stay on the right margin or inline under paragraphs, never on the left (agents' side).",
+    "The person's notes stay on the right margin or inline under paragraphs, never on the left (agents' side).",
     "Agent glosses and Studio chapters may be folded to a mark, never hidden.",
     "Reading limits: size 17-24 px, leading 1.45-1.8, measure 56-72 ch, warmth -1..1, contrast 0.85..1, minimum 7:1 contrast."
   ],
@@ -224,7 +224,7 @@
                 "type": "enum",
                 "required": true,
                 "values": ["margin", "inline"],
-                "description": "Place her notes in the right margin or inline under their paragraphs (never on the left)."
+                "description": "Place the notes in the right margin or inline under their paragraphs (never on the left)."
               }
             }
           },
@@ -349,7 +349,7 @@
       }
     },
     "list.arrange": {
-      "description": "Arrange the active list, agent filter, group filter, or sort order on Her memory, Agents' memory, or Discoveries.",
+      "description": "Arrange the active list, agent filter, group filter, or sort order on human-memory (the person's journal), Agents' memory, or Discoveries.",
       "targets": {
         "description": "Object specifying which list surface to arrange.",
         "shapes": [
@@ -374,12 +374,12 @@
               "list": {
                 "type": "enum",
                 "values": ["entries", "notes"],
-                "description": "Show Journals/letters/conversations ('entries') or Her notes in books ('notes')."
+                "description": "Show Journals/letters/conversations ('entries') or the notes in books ('notes')."
               },
               "order": {
                 "type": "enum",
                 "values": ["chronological", "reverse", "kind", "count", "title"],
-                "description": "Sort order for Her memory."
+                "description": "Sort order for human-memory (the person's journal)."
               }
             }
           },
@@ -500,23 +500,23 @@
   "forbidden": [
     {
       "verb": "text.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     },
     {
       "verb": "words.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     },
     {
       "verb": "memory.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     },
     {
       "verb": "note.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     },
     {
       "verb": "manuscript.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     }
   ],
   "examples": [
@@ -546,7 +546,7 @@
       "name": "Reader notes and measure",
       "agent": "codex",
       "request": "Bring my notes beside the text.",
-      "say": "Folded agents' glosses to marks, set her notes inline under their paragraphs, and tuned the column to 66 characters.",
+      "say": "Folded agents' glosses to marks, set your notes inline under their paragraphs, and tuned the column to 66 characters.",
       "do": [
         {
           "agent": "codex",
@@ -560,7 +560,7 @@
           "verb": "layout.arrange",
           "target": { "surface": "reader", "region": "notes" },
           "params": { "place": "inline" },
-          "reason": "Her notes set inline under the paragraphs they answer."
+          "reason": "Your notes set inline under the paragraphs they answer."
         },
         {
           "agent": "codex",

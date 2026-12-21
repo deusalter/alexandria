@@ -4,7 +4,7 @@
   const B8 = [0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26, 12, 44, 4, 36, 14, 46, 6, 38, 60, 28, 52, 20, 62, 30, 54, 22, 3, 35, 11, 43, 1, 33, 9, 41, 51, 19, 59, 27, 49, 17, 57, 25, 15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21].map(v => (v + .5) / 64);
   const bayer = (x, y) => B8[(y & 7) * 8 + (x & 7)];
   const tok = (name, fb) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
-  const ink = () => tok('--p-her', '#2337F0');
+  const ink = () => tok('--p-you', '#2337F0');
   const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII'];
 
   // Register Pixelfield with a dynamic URL so night mode opens its dark plate (?theme=night).
@@ -66,8 +66,8 @@
   }
 
   function ditherTitle(h1) {
-    // Her memory is the H separation alone: continuous tone, never dithered by a machine.
-    if (h1.closest('.page.memory.her')) return;
+    // Your memory is the H separation alone: continuous tone, never dithered by a machine.
+    if (h1.closest('.page.memory.you')) return;
     const text = h1.dataset.text || h1.textContent; if (!text) return;
     const ep = h1.querySelector('.ep');
     const small = !!h1.closest('.graph-bar');
@@ -130,7 +130,7 @@
     manuscriptsOnShelf: true,
     swatch: { ground: '#E9E9E3', leaf: '#E9E9E3', ink: '#22232A', accent: '#2337F0', chips: ['#E9E9E3', '#2337F0', '#E03516'] },
     graph: 'pixelfield',
-    reading: 'The book is printed in carbon. Her hand is pen blue — continuous tone, never dithered, including her memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). In the galley, a book’s bar is as long as the book and as dense as how far she has read it; whole rows pack cleanly onto numbered sheets. The strip at the right edge of the reader resolves as she reads.',
+    reading: 'The book is printed in carbon. Your hand is pen blue — continuous tone, never dithered, including your memory. Each machine prints in its own risograph spot ink, screen, and typeface: Claude Code in vermilion halftone dots and Redaction serif, Codex in teal diagonal lines and Commit Mono, Antigravity in plum cross-dither and Space Grotesk. Inferred lines carry each machine’s own underscore (dotted, dashed, doubled). In the galley, a book’s bar is as long as the book and as dense as how far you have read it; whole rows pack cleanly onto numbered sheets. The strip at the right edge of the reader resolves as you read.',
     slots: {
       shelf(el, ctx, AX) {
         const sheet = document.createElement('div'); sheet.className = 'p-sheet';
@@ -140,7 +140,7 @@
         el.append(sheet);
 
         const items = AX.A.manuscripts.map(m => ({
-          id: m.id, title: m.title, author: 'hers',
+          id: m.id, title: m.title, author: 'yours',
           pages: m.words / 300, progress: m.words / m.targetWords, mine: true,
         })).concat(ctx.works);
 
@@ -152,7 +152,7 @@
           const cv = document.createElement('canvas');
           bar(cv, Math.min(1, (w.pages || 200) / 726), .1 + .9 * (w.progress || 0), w.timesRead > 1 ? 1 : 0);
           const t = document.createElement('span'); t.className = 'pt';
-          t.innerHTML = AX.esc(w.short || w.title) + '<i>' + AX.esc(w.mine ? 'hers' : (w.authorSort || '').split(',')[0]) + '</i>';
+          t.innerHTML = AX.esc(w.short || w.title) + '<i>' + AX.esc(w.mine ? 'yours' : (w.authorSort || '').split(',')[0]) + '</i>';
           r.title = w.title + (w.author && !w.mine ? ' — ' + w.author : '');
           r.append(cv, t);
           r.onclick = () => curCtx.select(w.id);
