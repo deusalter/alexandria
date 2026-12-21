@@ -101,7 +101,7 @@ export function mount(host, route, ctx) {
   function highlight(q) { if (!words) return; words.clear(); const re = q && q.length > 1 && pattern(q); if (!re) return; for (const b of flow.active?.blocks.values() || []) { const t = b.el._text; if (!t) continue; re.lastIndex = 0; for (let m; (m = re.exec(t));) { const r = rangeOf(b.el, m.index, m.index + m[0].length); if (r) words.add(r); if (!m[0].length) re.lastIndex++; } } }
   let looking = '';
   const panel = makePanel({ host: root, book, here: () => at,
-    width: () => { const g = flow.geo, col = flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left; return Math.round(col > 270 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); },
+    width: () => { const g = flow.geo, col = flow.active.col.getBoundingClientRect().left - root.getBoundingClientRect().left; return Math.round(col > 228 * g.scale ? Math.min(360 * g.scale, col - 18 * g.scale) : 320 * g.scale); },
     go: async (p) => { if (!panel.from) panel.from = spot(); await go(p); highlight(looking); }, back: async () => { const p = panel.from; panel.from = null; if (p) { await go(p); tellPlace(); } },
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); tellPlace(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
