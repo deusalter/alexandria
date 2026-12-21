@@ -166,6 +166,8 @@ export function createRest(opts = {}) {
       return;
     }
     const dt = lastNow > 0 ? Math.min(0.05, Math.max(0.0005, (now - lastNow) / 1000)) : 1 / 60;
+    // Decorative motion winds down by the clock, however long a frame takes, so a slow machine rests on time.
+    const real = lastNow > 0 ? Math.min(1, Math.max(0.0005, (now - lastNow) / 1000)) : 1 / 60;
     lastNow = now;
 
     const decorOn = !reduced && !!hasDecorFn();
@@ -175,9 +177,9 @@ export function createRest(opts = {}) {
     if (!decorOn) {
       windRaw = 0;
     } else if (stayAwake || inCalmWindow) {
-      windRaw = windUpSec > 0 ? Math.min(1, windRaw + dt / windUpSec) : 1;
+      windRaw = windUpSec > 0 ? Math.min(1, windRaw + real / windUpSec) : 1;
     } else {
-      windRaw = windDownSec > 0 ? Math.max(0, windRaw - dt / windDownSec) : 0;
+      windRaw = windDownSec > 0 ? Math.max(0, windRaw - real / windDownSec) : 0;
     }
     windEased = windRaw * windRaw * (3 - 2 * windRaw);
 
