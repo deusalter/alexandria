@@ -10,6 +10,7 @@ node app/server/index.mjs [--archive <dir>] [--port 4180]
 
 - Listens on 127.0.0.1 only. Default port 4180. Default archive: `app/dev-archive/` (not committed). A person's real archive would be `%USERPROFILE%/Alexandria`.
 - `GET /` redirects to `/ui/index.html`. `GET /ui/**` serves `app/ui/`. Nothing is served from `design/`.
+- **Local access & security:** Every server run generates a 256-bit per-run secret (`token`). Opening `/?token=<token>` (printed at CLI startup and used automatically by the desktop app) sets an `HttpOnly; SameSite=Strict` session cookie and redirects without the token in the URL. HTML pages require an active session and inject a `<meta name="alexandria-token">` tag plus `/ui/_session.js`, which attaches `X-Alexandria-Token` to same-origin `/api/**` `fetch()` calls. Every request checks `Host` (loopback + listening port only, blocking DNS rebinding), `Origin`, and `Sec-Fetch-Site`. All `/api/**` endpoints require `X-Alexandria-Token` (or `Authorization: Bearer`), except same-origin `GET /api/corpus.js` and `GET /api/events` which also accept the `SameSite=Strict` session cookie. Responses carry `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`, and a strict `Content-Security-Policy` (no `unsafe-eval`, no external origins, ES modules supported).
 
 ## The archive on disk
 

@@ -78,7 +78,9 @@ function focusMainWindow() {
 
 function createMainWindow(serverInfo) {
   const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
-  const startUrl = `${allowedOrigin}/`;
+  const startUrl = serverInfo.token
+    ? `${allowedOrigin}/?token=${encodeURIComponent(serverInfo.token)}`
+    : `${allowedOrigin}/`;
 
   const win = new BrowserWindow({
     width: 1440,

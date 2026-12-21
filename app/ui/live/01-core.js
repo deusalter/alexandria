@@ -108,29 +108,48 @@
   // Shell files hold closures over the initial window.ALEXANDRIA object (`AX.A`).
   // Refreshing mutates AX.A in place (copying both data arrays and helper closures) so every
   // surface and lookup helper immediately sees newly imported books, notes, chapters, and summons.
-  live.refreshCorpus = async function () {
-    const code = await live.api('GET', '/api/corpus.js?t=' + Date.now());
-    const sandbox = { ALEXANDRIA: null };
-    const fn = new Function('window', 'globalThis', code + '\nreturn window.ALEXANDRIA;');
-    const fresh = fn(sandbox, sandbox);
-    if (!fresh || typeof fresh !== 'object') throw new Error('Invalid corpus response.');
+  let refreshQueue = Promise.resolve();
+  live.refreshCorpus = function () {
+    const run = async () => {
+      const fresh = await new Promise((resolve, reject) => {
+        const prev = window.ALEXANDRIA;
+        const s = document.createElement('script');
+        s.src = '/api/corpus.js?t=' + Date.now();
+        s.onload = () => {
+          const next = window.ALEXANDRIA;
+          window.ALEXANDRIA = prev;
+          s.remove();
+          resolve(next);
+        };
+        s.onerror = () => {
+          window.ALEXANDRIA = prev;
+          s.remove();
+          reject(new Error('Invalid corpus response.'));
+        };
+        document.head.appendChild(s);
+      });
+      if (!fresh || typeof fresh !== 'object') throw new Error('Invalid corpus response.');
 
-    const descs = Object.getOwnPropertyDescriptors(fresh);
-    for (const key of Object.keys(descs)) {
-      const existing = Object.getOwnPropertyDescriptor(A, key);
-      if (existing && existing.configurable === false) {
-        if (existing.writable) A[key] = fresh[key];
-      } else {
-        Object.defineProperty(A, key, descs[key]);
+      const descs = Object.getOwnPropertyDescriptors(fresh);
+      for (const key of Object.keys(descs)) {
+        const existing = Object.getOwnPropertyDescriptor(A, key);
+        if (existing && existing.configurable === false) {
+          if (existing.writable) A[key] = fresh[key];
+        } else {
+          Object.defineProperty(A, key, descs[key]);
+        }
       }
-    }
-    window.ALEXANDRIA = A;
-    AX.A = A;
-    live._gotoDirty = true;
-    for (const cb of live._onCorpusRefresh) {
-      try { cb(A); } catch (e) { console.error('[live] refresh hook', e); }
-    }
-    return A;
+      window.ALEXANDRIA = A;
+      AX.A = A;
+      live._gotoDirty = true;
+      for (const cb of live._onCorpusRefresh) {
+        try { cb(A); } catch (e) { console.error('[live] refresh hook', e); }
+      }
+      return A;
+    };
+    const next = refreshQueue.then(run, run);
+    refreshQueue = next.catch(() => {});
+    return next;
   };
 
   // ---------- /api/state persistence (Part 6) ----------

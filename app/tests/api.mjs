@@ -46,7 +46,7 @@ async function bootServer(archiveDir) {
       );
     }
   };
-  return { server, port, baseUrl, close };
+  return { server, port, baseUrl, token: res?.token, headers: res?.token ? { 'X-Alexandria-Token': res.token } : {}, close };
 }
 
 function rawHttpGet(port, rawPath) {
@@ -75,10 +75,12 @@ function rawHttpGet(port, rawPath) {
   });
 }
 
-async function apiJson(baseUrl, method, reqPath, body, headers = {}) {
+async function apiJson(srv, method, reqPath, body, headers = {}) {
+  const baseUrl = typeof srv === 'string' ? srv : srv.baseUrl;
+  const authHeaders = typeof srv === 'object' && srv?.headers ? srv.headers : {};
   const init = {
     method,
-    headers: { ...headers },
+    headers: { ...authHeaders, ...headers },
   };
   if (body !== undefined) {
     init.headers['Content-Type'] = init.headers['Content-Type'] || 'application/json';
@@ -228,7 +230,7 @@ async function run() {
 
     // 1. GET /api/health on fresh archive
     await check('GET /api/health on fresh archive', async () => {
-      const { status, json } = await apiJson(srv.baseUrl, 'GET', '/api/health');
+      const { status, json } = await apiJson(srv, 'GET', '/api/health');
       assert.equal(status, 200, `Expected 200, got ${status}`);
       assert.equal(json?.ok, true, 'Expected ok: true');
       assert.ok(json?.counts && typeof json.counts === 'object', 'Missing counts');
@@ -239,7 +241,7 @@ async function run() {
 
     // 2. GET /api/corpus.js on fresh archive
     await check('GET /api/corpus.js defines window.ALEXANDRIA and makeGraph works', async () => {
-      const res = await fetch(`${srv.baseUrl}/api/corpus.js`);
+      const res = await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers });
       assert.equal(res.status, 200, `Expected 200, got ${res.status}`);
       const code = await res.text();
       assert.ok(code.length > 0, 'Empty corpus.js');
@@ -264,7 +266,7 @@ async function run() {
         `Unexpected redirect location: ${rootRes.headers.location}`
       );
 
-      const liveRes = await fetch(`${srv.baseUrl}/ui/index.html`);
+      const liveRes = await fetch(`${srv.baseUrl}/ui/index.html`, { headers: srv.headers });
       assert.equal(liveRes.status, 200, `Expected 200 on shell index, got ${liveRes.status}`);
       const liveHtml = await liveRes.text();
       assert.ok(liveHtml.includes('/api/corpus.js'), 'Missing /api/corpus.js in shell index');
@@ -291,6 +293,7 @@ async function run() {
       const res = await fetch(`${srv.baseUrl}/api/import`, {
         method: 'POST',
         headers: {
+          ...srv.headers,
           'Content-Type': 'application/epub+zip',
           'x-filename': filename,
         },
@@ -333,7 +336,7 @@ async function run() {
     // 6. POST /api/annotations
     await check('POST /api/annotations creates annotation on block 1', async () => {
       assert.ok(importedTextId, 'Skipping: no imported text');
-      const { status, json, text } = await apiJson(srv.baseUrl, 'POST', '/api/annotations', {
+      const { status, json, text } = await apiJson(srv, 'POST', '/api/annotations', {
         textId: importedTextId,
         block: 1,
         start: 0,
@@ -355,7 +358,7 @@ async function run() {
     await check('PATCH /api/annotations/:id updates note and kind', async () => {
       assert.ok(annotation1?.id, 'Skipping: no annotation to patch');
       const { status, json, text } = await apiJson(
-        srv.baseUrl,
+        srv,
         'PATCH',
         `/api/annotations/${encodeURIComponent(annotation1.id)}`,
         { note: 'Revised marginal thought.', kind: 'objection' }
@@ -370,7 +373,7 @@ async function run() {
     // 8. Second annotation + DELETE first annotation
     await check('DELETE /api/annotations/:id removes first annotation while keeping second', async () => {
       assert.ok(importedTextId && annotation1?.id, 'Skipping: missing prior annotation');
-      const create2 = await apiJson(srv.baseUrl, 'POST', '/api/annotations', {
+      const create2 = await apiJson(srv, 'POST', '/api/annotations', {
         textId: importedTextId,
         block: 1,
         start: 0,
@@ -384,7 +387,7 @@ async function run() {
       assert.ok(annotation2?.id && annotation2.id !== annotation1.id, 'Second annotation id collision');
 
       const del = await apiJson(
-        srv.baseUrl,
+        srv,
         'DELETE',
         `/api/annotations/${encodeURIComponent(annotation1.id)}`
       );
@@ -403,7 +406,7 @@ async function run() {
 
     // 9. POST /api/manuscripts
     await check('POST /api/manuscripts creates manuscript', async () => {
-      const { status, json, text } = await apiJson(srv.baseUrl, 'POST', '/api/manuscripts', {
+      const { status, json, text } = await apiJson(srv, 'POST', '/api/manuscripts', {
         title: 'Test Novel',
         kind: 'novel',
       });
@@ -422,7 +425,7 @@ async function run() {
     await check('PUT /api/manuscripts/:msId/chapters/1 saves exact Markdown verbatim', async () => {
       assert.ok(manuscriptId, 'Skipping: no manuscript');
       const { status, json, text } = await apiJson(
-        srv.baseUrl,
+        srv,
         'PUT',
         `/api/manuscripts/${encodeURIComponent(manuscriptId)}/chapters/1`,
         { title: 'Salt Flat', text: chapterMarkdown }
@@ -441,7 +444,7 @@ async function run() {
 
     // 11. POST /api/memory
     await check('POST /api/memory creates memory entry on disk', async () => {
-      const { status, json, text } = await apiJson(srv.baseUrl, 'POST', '/api/memory', {
+      const { status, json, text } = await apiJson(srv, 'POST', '/api/memory', {
         date: '2026-12-20',
         title: 'Winter Tide',
         body: memoryBody,
@@ -460,23 +463,23 @@ async function run() {
 
     // 12. PUT /api/state and GET /api/state
     await check('PUT /api/state and GET /api/state persist key/value and reject forbidden keys', async () => {
-      const p1 = await apiJson(srv.baseUrl, 'PUT', '/api/state', { key: 'theme', value: 'mordant' });
+      const p1 = await apiJson(srv, 'PUT', '/api/state', { key: 'theme', value: 'mordant' });
       assert.equal(p1.status, 200, `PUT theme failed: ${p1.status}`);
-      const p2 = await apiJson(srv.baseUrl, 'PUT', '/api/state', { key: 'lastPlace', value: '#library' });
+      const p2 = await apiJson(srv, 'PUT', '/api/state', { key: 'lastPlace', value: '#library' });
       assert.equal(p2.status, 200, `PUT lastPlace failed: ${p2.status}`);
 
-      const g = await apiJson(srv.baseUrl, 'GET', '/api/state');
+      const g = await apiJson(srv, 'GET', '/api/state');
       assert.equal(g.status, 200, `GET state failed: ${g.status}`);
       assert.equal(g.json?.state?.theme, 'mordant');
       assert.equal(g.json?.state?.lastPlace, '#library');
 
-      const bad = await apiJson(srv.baseUrl, 'PUT', '/api/state', { key: '__proto__', value: 'nope' });
+      const bad = await apiJson(srv, 'PUT', '/api/state', { key: '__proto__', value: 'nope' });
       assert.equal(bad.status, 400, `Expected 400 for __proto__ key, got ${bad.status}`);
     });
 
     // 13. GET /api/agents
     await check('GET /api/agents returns claude, codex, antigravity', async () => {
-      const { status, json, text } = await apiJson(srv.baseUrl, 'GET', '/api/agents');
+      const { status, json, text } = await apiJson(srv, 'GET', '/api/agents');
       assert.equal(status, 200, `Expected 200, got ${status}: ${text}`);
       assert.ok(Array.isArray(json), 'Expected agents array');
       const ids = json.map((a) => a.id);
@@ -491,7 +494,7 @@ async function run() {
       await srv.close();
       srv = await bootServer(tmpArchive);
 
-      const health = await apiJson(srv.baseUrl, 'GET', '/api/health');
+      const health = await apiJson(srv, 'GET', '/api/health');
       assert.equal(health.status, 200);
       assert.equal(health.json?.ok, true);
       assert.ok(health.json.counts.works >= 1, 'Works count lost after restart');
@@ -500,7 +503,7 @@ async function run() {
       assert.equal(health.json.counts.manuscripts, 1, 'Manuscript count lost after restart');
       assert.equal(health.json.counts.memory, 1, 'Memory count lost after restart');
 
-      const corpusRes = await fetch(`${srv.baseUrl}/api/corpus.js`);
+      const corpusRes = await fetch(`${srv.baseUrl}/api/corpus.js`, { headers: srv.headers });
       assert.equal(corpusRes.status, 200);
       const A = evalCorpus(await corpusRes.text());
 
@@ -535,7 +538,7 @@ async function run() {
       const mem = A.memories.find((m) => m.id === memoryEntry?.id);
       assert.ok(mem && mem.title === 'Winter Tide', 'Memory entry missing in corpus after restart');
 
-      const stateRes = await apiJson(srv.baseUrl, 'GET', '/api/state');
+      const stateRes = await apiJson(srv, 'GET', '/api/state');
       assert.equal(stateRes.status, 200);
       assert.equal(stateRes.json?.state?.theme, 'mordant', 'State theme lost after restart');
       assert.equal(stateRes.json?.state?.lastPlace, '#library', 'State lastPlace lost after restart');

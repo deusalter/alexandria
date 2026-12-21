@@ -264,7 +264,9 @@ async function run() {
       srv = await startServer({ archiveDir: DEV_ARCHIVE, port: 0, host: '127.0.0.1' });
       const base = `http://127.0.0.1:${srv.port}`;
       for (const gid of ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet']) {
-        const liveRes = await fetch(`${base}/ui/graphs/${gid}/index.html?embed=1&hosted=1`);
+        const liveRes = await fetch(`${base}/ui/graphs/${gid}/index.html?embed=1&hosted=1`, {
+          headers: { 'X-Alexandria-Token': srv.token },
+        });
         assert.equal(liveRes.status, 200, `${gid} live status ${liveRes.status}`);
         const liveHtml = await liveRes.text();
         assert.ok(liveHtml.includes('<script src="/api/corpus.js"></script>'), `${gid} live HTML missing /api/corpus.js`);
@@ -278,6 +280,13 @@ async function run() {
       const browser = await launchBrowser();
       try {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 740 } });
+        await ctx.addCookies([{
+          name: 'alexandria_session',
+          value: srvOne.token,
+          url: `http://127.0.0.1:${srvOne.port}`,
+          httpOnly: true,
+          sameSite: 'Strict',
+        }]);
         const page = await ctx.newPage();
         const errs = [];
         page.on('pageerror', (e) => errs.push(e.message));

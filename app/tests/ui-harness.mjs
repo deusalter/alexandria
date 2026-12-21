@@ -174,14 +174,28 @@ export function createSampleEpub({
   return makeZip(entries);
 }
 
-export async function checkHealth(baseUrl) {
+export async function checkHealth(baseUrl, token) {
   try {
-    const res = await fetch(`${baseUrl}/api/health`, { signal: AbortSignal.timeout(1500) });
+    const headers = token ? { 'X-Alexandria-Token': token } : {};
+    const res = await fetch(`${baseUrl}/api/health`, { headers, signal: AbortSignal.timeout(1500) });
     if (!res.ok) return null;
     return await res.json();
   } catch {
     return null;
   }
+}
+
+export async function authenticateContext(ctx, srv) {
+  if (!srv || !srv.token) return;
+  await ctx.addCookies([
+    {
+      name: 'alexandria_session',
+      value: srv.token,
+      url: srv.baseUrl,
+      httpOnly: true,
+      sameSite: 'Strict',
+    },
+  ]);
 }
 
 export async function startRealServer({ archiveDir, port = 0, keepArchive = false } = {}) {
@@ -201,20 +215,34 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   let stdout = '';
   const bound = new Promise((resolve) => proc.stdout.on('data', (d) => {
     stdout += d.toString();
-    const m = stdout.match(/http:\/\/127\.0\.0\.1:(\d+)/);
-    if (m) resolve(Number(m[1]));
+    const m = stdout.match(/http:\/\/127\.0\.0\.1:(\d+)\/\?token=([A-Za-z0-9_-]+)/);
+    if (m) resolve({ port: Number(m[1]), token: m[2] });
   }));
-  chosenPort = await Promise.race([bound, new Promise((r) => setTimeout(() => r(0), 8000)), new Promise((r) => proc.once('exit', () => r(0)))]);
-  if (!chosenPort) { proc.kill(); throw new Error(`Server did not start: ${stderr}`); }
+  const started = await Promise.race([
+    bound,
+    new Promise((r) => setTimeout(() => r(null), 8000)),
+    new Promise((r) => proc.once('exit', () => r(null))),
+  ]);
+  if (!started || !started.port || !started.token) {
+    proc.kill();
+    throw new Error(`Server did not start: ${stderr}`);
+  }
+  chosenPort = started.port;
+  const token = started.token;
   const baseUrl = `http://127.0.0.1:${chosenPort}`;
+  const authUrl = `${baseUrl}/?token=${encodeURIComponent(token)}`;
+  const headers = { 'X-Alexandria-Token': token };
   const deadline = Date.now() + 8000;
   while (Date.now() < deadline) {
     if (proc.exitCode != null) throw new Error(`Server exited early (${proc.exitCode}): ${stderr}`);
-    const h = await checkHealth(baseUrl);
+    const h = await checkHealth(baseUrl, token);
     if (h && h.ok) {
       return {
         baseUrl,
+        authUrl,
         port: chosenPort,
+        token,
+        headers,
         archiveDir: dir,
         async stop(removeArchive = ownsArchive) {
           if (proc.exitCode === null) {
