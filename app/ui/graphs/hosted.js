@@ -177,7 +177,7 @@ export function hosted(g) {
     return true;
   };
 
-  Object.assign((window.graph ??= {}), { view: g.view, at: g.at });
+  Object.assign((window.graph ??= {}), { view: g.view, at: g.at, resting: g.sched.isResting });
   say({ type: 'graph.ready' });
   return {
     /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */
