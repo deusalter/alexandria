@@ -1,8 +1,10 @@
 import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
-import bufferModule from 'node:buffer';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import {
   atomicWriteFile,
   atomicWriteJson,
@@ -16,18 +18,28 @@ export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
 export const MAX_BACKUP_ENTRIES = 100_000;
 export const MAX_BACKUP_UNCOMPRESSED_BYTES = 4 * 1024 * 1024 * 1024; // 4 GiB
-const MAX_SINGLE_BUFFER_BYTES = bufferModule.constants.MAX_LENGTH;
+const MAX_IN_MEMORY_ZIP_BYTES = 512 * 1024 * 1024; // 512 MiB cap for Buffer-only backups
+const RETURN_BUFFER_THRESHOLD = 64 * 1024 * 1024; // Populate .buffer on disk backups up to 64 MiB
+const STREAM_FILE_THRESHOLD = 4 * 1024 * 1024; // Stream files > 4 MiB directly to disk
+const STREAM_CHUNK_BYTES = 256 * 1024;
 const MAX_RETENTION_LIMIT = 10_000;
 
 export const BACKUP_SETTINGS_FILE = 'backup-settings.json';
+const CACHE_DIR_NAME = '.alexandria';
 const RESTORE_MARKER_FILE = '.restore-in-progress.json';
+
+const PRECOMPRESSED_EXTS = new Set([
+  '.epub', '.zip', '.jpg', '.jpeg', '.png', '.webp', '.gif',
+  '.pdf', '.mp3', '.mp4', '.m4a', '.ogg', '.woff', '.woff2',
+  '.gz', '.bz2', '.xz', '.7z', '.zst',
+]);
 
 // Matches both archive-tagged backups (alexandria-backup-<tag>-YYYY-MM-DD[-HHMMSS][-N].zip)
 // and legacy untagged backups (alexandria-backup-YYYY-MM-DD[-HHMMSS][-N].zip).
 export const BACKUP_FILENAME_RE =
   /^alexandria-backup-(?:([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)-)?(\d{4}-\d{2}-\d{2})(?:-(\d{6}))?(?:-(\d+))?\.zip$/;
 
-const ARCHIVE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+const ARCHIVE_ID_RE = /^[a-z0-9](?:[a-z0-9-]{0,54}[a-z0-9])?$/;
 
 const DEFAULT_BACKUP_SETTINGS = Object.freeze({
   enabled: false,
@@ -40,7 +52,7 @@ const DEFAULT_BACKUP_SETTINGS = Object.freeze({
   lastBackupFile: null,
 });
 
-// Per-archive in-process async mutexes to prevent overlapping writes or restores.
+// Per-archive in-process async mutexes to prevent overlapping writes, backups, or restores.
 const settingsLocks = new Map();
 const archiveOpLocks = new Map();
 
@@ -94,11 +106,11 @@ const CRC_TABLE = (() => {
   return table;
 })();
 
-function crc32(buf) {
+function crc32(buf, prev = 0) {
   if (typeof zlib.crc32 === 'function') {
-    return zlib.crc32(buf) >>> 0;
+    return zlib.crc32(buf, prev >>> 0) >>> 0;
   }
-  let c = 0xffffffff;
+  let c = (prev ^ 0xffffffff) >>> 0;
   for (let i = 0; i < buf.length; i++) {
     c = CRC_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
   }
@@ -107,6 +119,41 @@ function crc32(buf) {
 
 function sha256Hex(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+async function hashFileStreaming(filePath) {
+  const hash = crypto.createHash('sha256');
+  let size = 0;
+  const fh = await fs.open(filePath, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(STREAM_CHUNK_BYTES);
+    while (true) {
+      const { bytesRead } = await fh.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      const view = bytesRead === chunk.length ? chunk : chunk.subarray(0, bytesRead);
+      hash.update(view);
+      size += bytesRead;
+    }
+  } finally {
+    await fh.close().catch(() => {});
+  }
+  return { size, sha256: hash.digest('hex') };
+}
+
+async function writeFullBuffer(fh, buf) {
+  let written = 0;
+  while (written < buf.length) {
+    const res = await fh.write(buf, written, buf.length - written, null);
+    written += res.bytesWritten;
+  }
+}
+
+async function writeAtPosition(fh, buf, position) {
+  let written = 0;
+  while (written < buf.length) {
+    const res = await fh.write(buf, written, buf.length - written, position + written);
+    written += res.bytesWritten;
+  }
 }
 
 function toDosTimeDate(date) {
@@ -186,34 +233,6 @@ function isoWeekKey(dateStr) {
   return `${dt.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
 }
 
-export function deriveArchiveTag(archiveDir) {
-  const abs = path.resolve(archiveDir);
-  const norm = process.platform === 'win32' ? abs.toLowerCase() : abs;
-  const hash = crypto.createHash('sha256').update(norm).digest('hex').slice(0, 8);
-  const baseSlug = path
-    .basename(abs)
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 16)
-    .replace(/-+$/, '');
-  return baseSlug ? `${baseSlug}-${hash}` : hash;
-}
-
-async function resolveArchiveId(archiveDir, explicitArchiveId = null) {
-  if (explicitArchiveId !== null && explicitArchiveId !== undefined) {
-    if (explicitArchiveId === '') return null;
-    if (typeof explicitArchiveId !== 'string' || !ARCHIVE_ID_RE.test(explicitArchiveId)) {
-      throw httpError(400, 'archiveId must contain only lowercase letters, digits, and hyphens.');
-    }
-    return explicitArchiveId;
-  }
-  const settings = await getBackupSettings(archiveDir);
-  return settings.archiveId || deriveArchiveTag(archiveDir);
-}
-
 async function resolveRealIfPossible(targetPath) {
   const abs = path.resolve(targetPath);
   const missingParts = [];
@@ -232,6 +251,51 @@ async function resolveRealIfPossible(targetPath) {
       cursor = parent;
     }
   }
+}
+
+export function deriveArchiveTag(archiveDir) {
+  const abs = path.resolve(archiveDir);
+  const norm = process.platform === 'win32' ? abs.toLowerCase() : abs;
+  const hash = crypto.createHash('sha256').update(norm).digest('hex').slice(0, 6);
+  const baseSlug = path
+    .basename(abs)
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 16)
+    .replace(/-+$/, '');
+  return baseSlug ? `${baseSlug}-${hash}` : hash;
+}
+
+async function canonicalPathHash6(archiveDir) {
+  const real = await resolveRealIfPossible(archiveDir);
+  const norm = process.platform === 'win32' ? real.toLowerCase() : real;
+  return crypto.createHash('sha256').update(norm).digest('hex').slice(0, 6);
+}
+
+/**
+ * Resolve the backup filename tag for an archive.
+ * Combines the archive's configured `archiveId` with a 6-char hash of the canonical
+ * archive path so even a raw OS copy of the folder (including backup-settings.json)
+ * gets its own distinct backup series.
+ */
+async function resolveBackupTag(archiveDir, explicitArchiveId = null) {
+  if (explicitArchiveId !== null && explicitArchiveId !== undefined) {
+    if (explicitArchiveId === '') return null;
+    if (typeof explicitArchiveId !== 'string' || !ARCHIVE_ID_RE.test(explicitArchiveId)) {
+      throw httpError(400, 'archiveId must contain only lowercase letters, digits, and hyphens.');
+    }
+    return explicitArchiveId;
+  }
+  const settings = await getBackupSettings(archiveDir);
+  const pHash = await canonicalPathHash6(archiveDir);
+  const baseId = settings.archiveId || deriveArchiveTag(archiveDir);
+  if (baseId.endsWith(`-${pHash}`) || baseId === pHash) {
+    return baseId;
+  }
+  return `${baseId}-${pHash}`;
 }
 
 function isSameOrInsideSync(candidatePath, rootPath) {
@@ -329,9 +393,8 @@ function assertSafeRelativePosixPath(relPath, label = 'Backup path', { allowTrai
 }
 
 /**
- * Validate a list of archive file paths for safety, duplicates, case-insensitive
- * collisions, and file-vs-directory path conflicts. Used identically by both
- * createArchiveBackup and inspectBackup so create never emits what inspect refuses.
+ * Validate archive file paths for safety, duplicates, case-insensitive collisions,
+ * and file-vs-directory conflicts. Used identically by createArchiveBackup and inspectBackup.
  */
 function assertNoPathCollisions(paths, label = 'Backup path') {
   const seenExact = new Set();
@@ -363,112 +426,102 @@ function assertNoPathCollisions(paths, label = 'Backup path') {
   }
 }
 
-/**
- * Build a standards-compliant ZIP archive buffer (with UTF-8 filenames and ZIP64 support).
- */
-function buildZip(entries) {
-  const localParts = [];
-  const centralParts = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const name = String(entry.name || '');
-    const nameBuf = Buffer.from(name, 'utf8');
-    const uncompressed = Buffer.isBuffer(entry.data)
-      ? entry.data
-      : entry.data instanceof Uint8Array
-        ? Buffer.from(entry.data)
-        : Buffer.from(String(entry.data ?? ''), 'utf8');
-
-    const crc = crc32(uncompressed);
-    const forceStore = Boolean(entry.store) || uncompressed.length === 0;
-    const compressed = forceStore ? uncompressed : zlib.deflateRawSync(uncompressed, { level: 6 });
-    const useStore = forceStore || compressed.length >= uncompressed.length;
-    const payload = useStore ? uncompressed : compressed;
-    const method = useStore ? 0 : 8;
-    const { dosTime, dosDate } = toDosTimeDate(entry.date);
-    const flags = 0x0800; // UTF-8 filename encoding
-
-    const needZip64Sizes = uncompressed.length >= 0xffffffff || payload.length >= 0xffffffff;
-    const needZip64Offset = offset >= 0xffffffff;
-
-    let localExtra = Buffer.alloc(0);
-    if (needZip64Sizes) {
-      localExtra = Buffer.alloc(20);
-      localExtra.writeUInt16LE(0x0001, 0);
-      localExtra.writeUInt16LE(16, 2);
-      localExtra.writeBigUInt64LE(BigInt(uncompressed.length), 4);
-      localExtra.writeBigUInt64LE(BigInt(payload.length), 12);
-    }
-
-    const versionNeeded = needZip64Sizes || needZip64Offset ? 45 : 20;
-
-    const localHeader = Buffer.alloc(30 + nameBuf.length + localExtra.length);
-    localHeader.writeUInt32LE(0x04034b50, 0);
-    localHeader.writeUInt16LE(versionNeeded, 4);
-    localHeader.writeUInt16LE(flags, 6);
-    localHeader.writeUInt16LE(method, 8);
-    localHeader.writeUInt16LE(dosTime, 10);
-    localHeader.writeUInt16LE(dosDate, 12);
-    localHeader.writeUInt32LE(crc, 14);
-    localHeader.writeUInt32LE(needZip64Sizes ? 0xffffffff : payload.length, 18);
-    localHeader.writeUInt32LE(needZip64Sizes ? 0xffffffff : uncompressed.length, 22);
-    localHeader.writeUInt16LE(nameBuf.length, 26);
-    localHeader.writeUInt16LE(localExtra.length, 28);
-    nameBuf.copy(localHeader, 30);
-    if (localExtra.length) localExtra.copy(localHeader, 30 + nameBuf.length);
-
-    localParts.push(localHeader, payload);
-
-    const cdExtraValues = [];
-    if (needZip64Sizes) {
-      cdExtraValues.push(BigInt(uncompressed.length), BigInt(payload.length));
-    }
-    if (needZip64Offset) {
-      cdExtraValues.push(BigInt(offset));
-    }
-    let cdExtra = Buffer.alloc(0);
-    if (cdExtraValues.length) {
-      cdExtra = Buffer.alloc(4 + cdExtraValues.length * 8);
-      cdExtra.writeUInt16LE(0x0001, 0);
-      cdExtra.writeUInt16LE(cdExtraValues.length * 8, 2);
-      for (let i = 0; i < cdExtraValues.length; i++) {
-        cdExtra.writeBigUInt64LE(cdExtraValues[i], 4 + i * 8);
-      }
-    }
-
-    const centralHeader = Buffer.alloc(46 + nameBuf.length + cdExtra.length);
-    centralHeader.writeUInt32LE(0x02014b50, 0);
-    centralHeader.writeUInt16LE(versionNeeded, 4);
-    centralHeader.writeUInt16LE(versionNeeded, 6);
-    centralHeader.writeUInt16LE(flags, 8);
-    centralHeader.writeUInt16LE(method, 10);
-    centralHeader.writeUInt16LE(dosTime, 12);
-    centralHeader.writeUInt16LE(dosDate, 14);
-    centralHeader.writeUInt32LE(crc, 16);
-    centralHeader.writeUInt32LE(needZip64Sizes ? 0xffffffff : payload.length, 20);
-    centralHeader.writeUInt32LE(needZip64Sizes ? 0xffffffff : uncompressed.length, 24);
-    centralHeader.writeUInt16LE(nameBuf.length, 28);
-    centralHeader.writeUInt16LE(cdExtra.length, 30);
-    centralHeader.writeUInt16LE(0, 32);
-    centralHeader.writeUInt16LE(0, 34);
-    centralHeader.writeUInt16LE(0, 36);
-    centralHeader.writeUInt32LE(0, 38);
-    centralHeader.writeUInt32LE(needZip64Offset ? 0xffffffff : offset, 42);
-    nameBuf.copy(centralHeader, 46);
-    if (cdExtra.length) cdExtra.copy(centralHeader, 46 + nameBuf.length);
-
-    centralParts.push(centralHeader);
-    offset += localHeader.length + payload.length;
+function buildLocalHeaderBuffer({
+  nameBuf,
+  method,
+  dosTime,
+  dosDate,
+  crc,
+  compressedSize,
+  uncompressedSize,
+  forceZip64Sizes = false,
+}) {
+  const needZip64Sizes =
+    forceZip64Sizes || uncompressedSize >= 0xffffffff || compressedSize >= 0xffffffff;
+  let localExtra = Buffer.alloc(0);
+  if (needZip64Sizes) {
+    localExtra = Buffer.alloc(20);
+    localExtra.writeUInt16LE(0x0001, 0);
+    localExtra.writeUInt16LE(16, 2);
+    localExtra.writeBigUInt64LE(BigInt(uncompressedSize), 4);
+    localExtra.writeBigUInt64LE(BigInt(compressedSize), 12);
   }
+  const versionNeeded = needZip64Sizes ? 45 : 20;
+  const localHeader = Buffer.alloc(30 + nameBuf.length + localExtra.length);
+  localHeader.writeUInt32LE(0x04034b50, 0);
+  localHeader.writeUInt16LE(versionNeeded, 4);
+  localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename encoding
+  localHeader.writeUInt16LE(method, 8);
+  localHeader.writeUInt16LE(dosTime, 10);
+  localHeader.writeUInt16LE(dosDate, 12);
+  localHeader.writeUInt32LE(crc >>> 0, 14);
+  localHeader.writeUInt32LE(needZip64Sizes ? 0xffffffff : compressedSize, 18);
+  localHeader.writeUInt32LE(needZip64Sizes ? 0xffffffff : uncompressedSize, 22);
+  localHeader.writeUInt16LE(nameBuf.length, 26);
+  localHeader.writeUInt16LE(localExtra.length, 28);
+  nameBuf.copy(localHeader, 30);
+  if (localExtra.length) localExtra.copy(localHeader, 30 + nameBuf.length);
+  return localHeader;
+}
 
-  const centralSize = centralParts.reduce((sum, part) => sum + part.length, 0);
+function buildCentralHeaderBuffer({
+  nameBuf,
+  method,
+  dosTime,
+  dosDate,
+  crc,
+  compressedSize,
+  uncompressedSize,
+  localHeaderOffset,
+}) {
+  const needZip64Sizes = uncompressedSize >= 0xffffffff || compressedSize >= 0xffffffff;
+  const needZip64Offset = localHeaderOffset >= 0xffffffff;
+  const cdExtraValues = [];
+  if (needZip64Sizes) {
+    cdExtraValues.push(BigInt(uncompressedSize), BigInt(compressedSize));
+  }
+  if (needZip64Offset) {
+    cdExtraValues.push(BigInt(localHeaderOffset));
+  }
+  let cdExtra = Buffer.alloc(0);
+  if (cdExtraValues.length) {
+    cdExtra = Buffer.alloc(4 + cdExtraValues.length * 8);
+    cdExtra.writeUInt16LE(0x0001, 0);
+    cdExtra.writeUInt16LE(cdExtraValues.length * 8, 2);
+    for (let i = 0; i < cdExtraValues.length; i++) {
+      cdExtra.writeBigUInt64LE(cdExtraValues[i], 4 + i * 8);
+    }
+  }
+  const versionNeeded = needZip64Sizes || needZip64Offset ? 45 : 20;
+  const centralHeader = Buffer.alloc(46 + nameBuf.length + cdExtra.length);
+  centralHeader.writeUInt32LE(0x02014b50, 0);
+  centralHeader.writeUInt16LE(versionNeeded, 4);
+  centralHeader.writeUInt16LE(versionNeeded, 6);
+  centralHeader.writeUInt16LE(0x0800, 8);
+  centralHeader.writeUInt16LE(method, 10);
+  centralHeader.writeUInt16LE(dosTime, 12);
+  centralHeader.writeUInt16LE(dosDate, 14);
+  centralHeader.writeUInt32LE(crc >>> 0, 16);
+  centralHeader.writeUInt32LE(needZip64Sizes ? 0xffffffff : compressedSize, 20);
+  centralHeader.writeUInt32LE(needZip64Sizes ? 0xffffffff : uncompressedSize, 24);
+  centralHeader.writeUInt16LE(nameBuf.length, 28);
+  centralHeader.writeUInt16LE(cdExtra.length, 30);
+  centralHeader.writeUInt16LE(0, 32);
+  centralHeader.writeUInt16LE(0, 34);
+  centralHeader.writeUInt16LE(0, 36);
+  centralHeader.writeUInt32LE(0, 38);
+  centralHeader.writeUInt32LE(needZip64Offset ? 0xffffffff : localHeaderOffset, 42);
+  nameBuf.copy(centralHeader, 46);
+  if (cdExtra.length) cdExtra.copy(centralHeader, 46 + nameBuf.length);
+  return centralHeader;
+}
+
+function buildZipTrailers(entryCount, centralSize, cdOffset) {
   const needZip64Eocd =
-    centralParts.length >= 0xffff || centralSize >= 0xffffffff || offset >= 0xffffffff;
-
+    entryCount >= 0xffff || centralSize >= 0xffffffff || cdOffset >= 0xffffffff;
   const trailerParts = [];
   if (needZip64Eocd) {
-    const zip64EocdOffset = offset + centralSize;
+    const zip64EocdOffset = cdOffset + centralSize;
     const zip64Eocd = Buffer.alloc(56);
     zip64Eocd.writeUInt32LE(0x06064b50, 0);
     zip64Eocd.writeBigUInt64LE(44n, 4);
@@ -476,10 +529,10 @@ function buildZip(entries) {
     zip64Eocd.writeUInt16LE(45, 14);
     zip64Eocd.writeUInt32LE(0, 16);
     zip64Eocd.writeUInt32LE(0, 20);
-    zip64Eocd.writeBigUInt64LE(BigInt(centralParts.length), 24);
-    zip64Eocd.writeBigUInt64LE(BigInt(centralParts.length), 32);
+    zip64Eocd.writeBigUInt64LE(BigInt(entryCount), 24);
+    zip64Eocd.writeBigUInt64LE(BigInt(entryCount), 32);
     zip64Eocd.writeBigUInt64LE(BigInt(centralSize), 40);
-    zip64Eocd.writeBigUInt64LE(BigInt(offset), 48);
+    zip64Eocd.writeBigUInt64LE(BigInt(cdOffset), 48);
 
     const zip64Locator = Buffer.alloc(20);
     zip64Locator.writeUInt32LE(0x07064b50, 0);
@@ -494,14 +547,302 @@ function buildZip(entries) {
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(0, 4);
   eocd.writeUInt16LE(0, 6);
-  eocd.writeUInt16LE(Math.min(centralParts.length, 0xffff), 8);
-  eocd.writeUInt16LE(Math.min(centralParts.length, 0xffff), 10);
+  eocd.writeUInt16LE(Math.min(entryCount, 0xffff), 8);
+  eocd.writeUInt16LE(Math.min(entryCount, 0xffff), 10);
   eocd.writeUInt32LE(Math.min(centralSize, 0xffffffff), 12);
-  eocd.writeUInt32LE(Math.min(offset, 0xffffffff), 16);
+  eocd.writeUInt32LE(Math.min(cdOffset, 0xffffffff), 16);
   eocd.writeUInt16LE(0, 20);
   trailerParts.push(eocd);
 
-  return Buffer.concat([...localParts, ...centralParts, ...trailerParts]);
+  return Buffer.concat(trailerParts);
+}
+
+/**
+ * Build an in-memory ZIP archive Buffer (for small archives without a disk destination).
+ */
+async function buildZipBufferFromFiles(manifestBuf, files, now) {
+  const localParts = [];
+  const centralParts = [];
+  const { dosTime, dosDate } = toDosTimeDate(now);
+  let offset = 0;
+
+  function appendInMemoryEntry(name, uncompressed) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const crc = crc32(uncompressed);
+    const forceStore = uncompressed.length === 0 || PRECOMPRESSED_EXTS.has(path.extname(name).toLowerCase());
+    const compressed = forceStore ? uncompressed : zlib.deflateRawSync(uncompressed, { level: 6 });
+    const useStore = forceStore || compressed.length >= uncompressed.length;
+    const payload = useStore ? uncompressed : compressed;
+    const method = useStore ? 0 : 8;
+
+    const localHeader = buildLocalHeaderBuffer({
+      nameBuf,
+      method,
+      dosTime,
+      dosDate,
+      crc,
+      compressedSize: payload.length,
+      uncompressedSize: uncompressed.length,
+    });
+    const centralHeader = buildCentralHeaderBuffer({
+      nameBuf,
+      method,
+      dosTime,
+      dosDate,
+      crc,
+      compressedSize: payload.length,
+      uncompressedSize: uncompressed.length,
+      localHeaderOffset: offset,
+    });
+
+    offset += localHeader.length + payload.length;
+    if (offset > MAX_IN_MEMORY_ZIP_BYTES) {
+      throw httpError(
+        400,
+        'Archive is too large for an in-memory backup buffer; specify destPath or destDir to stream to disk.'
+      );
+    }
+    localParts.push(localHeader, payload);
+    centralParts.push(centralHeader);
+  }
+
+  appendInMemoryEntry('backup-manifest.json', manifestBuf);
+
+  for (const file of files) {
+    const data = await fs.readFile(file.fullPath);
+    if (data.length !== file.size || sha256Hex(data) !== file.sha256) {
+      throw httpError(409, `Archive file changed during backup: ${file.path}`);
+    }
+    appendInMemoryEntry(`archive/${file.path}`, data);
+  }
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const trailer = buildZipTrailers(centralParts.length, centralSize, offset);
+  return Buffer.concat([...localParts, ...centralParts, trailer]);
+}
+
+/**
+ * Stream a complete ZIP (with ZIP64 support) atomically to `destPath` using a temp file
+ * and file handle, keeping peak RAM bounded even for multi-gigabyte archives.
+ */
+async function streamZipToDisk(destPath, manifestBuf, files, now) {
+  const dir = path.dirname(destPath);
+  await ensureDir(dir);
+  const tmpName = `.${path.basename(destPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  const tmpPath = path.join(dir, tmpName);
+  const { dosTime, dosDate } = toDosTimeDate(now);
+  const centralParts = [];
+  let offset = 0;
+
+  const fh = await fs.open(tmpPath, 'w');
+  let closed = false;
+  try {
+    async function writeBufferedEntry(name, uncompressed) {
+      const nameBuf = Buffer.from(name, 'utf8');
+      const crc = crc32(uncompressed);
+      const forceStore = uncompressed.length === 0 || PRECOMPRESSED_EXTS.has(path.extname(name).toLowerCase());
+      const compressed = forceStore ? uncompressed : zlib.deflateRawSync(uncompressed, { level: 6 });
+      const useStore = forceStore || compressed.length >= uncompressed.length;
+      const payload = useStore ? uncompressed : compressed;
+      const method = useStore ? 0 : 8;
+
+      const localHeaderOffset = offset;
+      const localHeader = buildLocalHeaderBuffer({
+        nameBuf,
+        method,
+        dosTime,
+        dosDate,
+        crc,
+        compressedSize: payload.length,
+        uncompressedSize: uncompressed.length,
+      });
+      await writeFullBuffer(fh, localHeader);
+      if (payload.length) {
+        await writeFullBuffer(fh, payload);
+      }
+      offset += localHeader.length + payload.length;
+
+      centralParts.push(
+        buildCentralHeaderBuffer({
+          nameBuf,
+          method,
+          dosTime,
+          dosDate,
+          crc,
+          compressedSize: payload.length,
+          uncompressedSize: uncompressed.length,
+          localHeaderOffset,
+        })
+      );
+    }
+
+    async function writeStreamedLargeEntry(file) {
+      const name = `archive/${file.path}`;
+      const nameBuf = Buffer.from(name, 'utf8');
+      const ext = path.extname(file.path).toLowerCase();
+      const storeDirectly = PRECOMPRESSED_EXTS.has(ext);
+      const localHeaderOffset = offset;
+
+      if (storeDirectly) {
+        const localHeader = buildLocalHeaderBuffer({
+          nameBuf,
+          method: 0,
+          dosTime,
+          dosDate,
+          crc: 0,
+          compressedSize: file.size,
+          uncompressedSize: file.size,
+        });
+        await writeFullBuffer(fh, localHeader);
+        offset += localHeader.length;
+
+        let runningCrc = 0;
+        let bytesReadTotal = 0;
+        const hash = crypto.createHash('sha256');
+        const srcFh = await fs.open(file.fullPath, 'r');
+        try {
+          const buf = Buffer.allocUnsafe(STREAM_CHUNK_BYTES);
+          while (true) {
+            const { bytesRead } = await srcFh.read(buf, 0, buf.length, null);
+            if (bytesRead === 0) break;
+            const view = bytesRead === buf.length ? buf : buf.subarray(0, bytesRead);
+            runningCrc = crc32(view, runningCrc);
+            hash.update(view);
+            bytesReadTotal += bytesRead;
+            await writeFullBuffer(fh, view);
+          }
+        } finally {
+          await srcFh.close().catch(() => {});
+        }
+
+        if (bytesReadTotal !== file.size || hash.digest('hex') !== file.sha256) {
+          throw httpError(409, `Archive file changed during backup: ${file.path}`);
+        }
+        offset += bytesReadTotal;
+
+        const crcPatch = Buffer.alloc(4);
+        crcPatch.writeUInt32LE(runningCrc >>> 0, 0);
+        await writeAtPosition(fh, crcPatch, localHeaderOffset + 14);
+
+        centralParts.push(
+          buildCentralHeaderBuffer({
+            nameBuf,
+            method: 0,
+            dosTime,
+            dosDate,
+            crc: runningCrc,
+            compressedSize: bytesReadTotal,
+            uncompressedSize: bytesReadTotal,
+            localHeaderOffset,
+          })
+        );
+        return;
+      }
+
+      // Large compressible file: reserve ZIP64 sizes in local header so patched sizes always fit.
+      const localHeader = buildLocalHeaderBuffer({
+        nameBuf,
+        method: 8,
+        dosTime,
+        dosDate,
+        crc: 0,
+        compressedSize: 0,
+        uncompressedSize: 0,
+        forceZip64Sizes: true,
+      });
+      await writeFullBuffer(fh, localHeader);
+      offset += localHeader.length;
+
+      let runningCrc = 0;
+      let uncompressedTotal = 0;
+      let compressedTotal = 0;
+      const hash = crypto.createHash('sha256');
+
+      const srcStream = fsSync.createReadStream(file.fullPath, { highWaterMark: STREAM_CHUNK_BYTES });
+      async function* hashTap(source) {
+        for await (const chunk of source) {
+          runningCrc = crc32(chunk, runningCrc);
+          hash.update(chunk);
+          uncompressedTotal += chunk.length;
+          yield chunk;
+        }
+      }
+
+      await pipeline(
+        srcStream,
+        hashTap,
+        zlib.createDeflateRaw({ level: 6 }),
+        async function writeCompressed(source) {
+          for await (const chunk of source) {
+            compressedTotal += chunk.length;
+            await writeFullBuffer(fh, chunk);
+          }
+        }
+      );
+
+      if (uncompressedTotal !== file.size || hash.digest('hex') !== file.sha256) {
+        throw httpError(409, `Archive file changed during backup: ${file.path}`);
+      }
+      offset += compressedTotal;
+
+      const crcPatch = Buffer.alloc(4);
+      crcPatch.writeUInt32LE(runningCrc >>> 0, 0);
+      await writeAtPosition(fh, crcPatch, localHeaderOffset + 14);
+
+      const sizesPatch = Buffer.alloc(16);
+      sizesPatch.writeBigUInt64LE(BigInt(uncompressedTotal), 0);
+      sizesPatch.writeBigUInt64LE(BigInt(compressedTotal), 8);
+      await writeAtPosition(fh, sizesPatch, localHeaderOffset + 30 + nameBuf.length + 4);
+
+      centralParts.push(
+        buildCentralHeaderBuffer({
+          nameBuf,
+          method: 8,
+          dosTime,
+          dosDate,
+          crc: runningCrc,
+          compressedSize: compressedTotal,
+          uncompressedSize: uncompressedTotal,
+          localHeaderOffset,
+        })
+      );
+    }
+
+    await writeBufferedEntry('backup-manifest.json', manifestBuf);
+
+    for (const file of files) {
+      if (file.size > STREAM_FILE_THRESHOLD) {
+        await writeStreamedLargeEntry(file);
+      } else {
+        const data = await fs.readFile(file.fullPath);
+        if (data.length !== file.size || sha256Hex(data) !== file.sha256) {
+          throw httpError(409, `Archive file changed during backup: ${file.path}`);
+        }
+        await writeBufferedEntry(`archive/${file.path}`, data);
+      }
+    }
+
+    const cdOffset = offset;
+    let centralSize = 0;
+    for (const part of centralParts) {
+      await writeFullBuffer(fh, part);
+      centralSize += part.length;
+    }
+    const trailer = buildZipTrailers(centralParts.length, centralSize, cdOffset);
+    await writeFullBuffer(fh, trailer);
+    const totalZipSize = cdOffset + centralSize + trailer.length;
+
+    await fh.close();
+    closed = true;
+    await renameWithRetry(tmpPath, destPath);
+    return { size: totalZipSize };
+  } catch (err) {
+    if (!closed) {
+      await fh.close().catch(() => {});
+    }
+    await fs.unlink(tmpPath).catch(() => {});
+    throw err;
+  }
 }
 
 function parseZip64ExtraField(extraBuf, { needUncompressed, needCompressed, needOffset }) {
@@ -537,39 +878,111 @@ function parseZip64ExtraField(extraBuf, { needUncompressed, needCompressed, need
 }
 
 /**
- * Parse and decompress a ZIP buffer (including ZIP64) with strict structural, path,
- * CRC-32, entry count, and decompression bomb protections.
+ * Open a random-access ZIP reader over either a Buffer or a file path on disk
+ * (using FileHandle so files > 2 GiB never hit Node's fs.readFile Buffer cap).
  */
-function parseAndValidateZip(buf, {
-  maxEntries = MAX_BACKUP_ENTRIES,
-  maxBytes = MAX_BACKUP_UNCOMPRESSED_BYTES,
-} = {}) {
-  if (!Buffer.isBuffer(buf) || buf.length < 22) {
+async function openZipSource(backupInput, maxBytes) {
+  const maxZipBytes = Math.max(maxBytes + 256 * 1024 * 1024, 64 * 1024 * 1024);
+
+  if (Buffer.isBuffer(backupInput) || backupInput instanceof Uint8Array) {
+    const buf = Buffer.isBuffer(backupInput) ? backupInput : Buffer.from(backupInput);
+    if (buf.length > maxZipBytes) {
+      throw httpError(400, 'Backup file exceeds maximum allowed size.');
+    }
+    return {
+      size: buf.length,
+      async readRange(offset, length) {
+        if (offset < 0 || length < 0 || offset + length > buf.length) {
+          throw httpError(400, 'Backup file read out of bounds.');
+        }
+        return buf.subarray(offset, offset + length);
+      },
+      async close() {},
+    };
+  }
+
+  if (typeof backupInput === 'string' && backupInput.trim().length > 0) {
+    const absPath = path.resolve(backupInput);
+    let fh;
+    try {
+      fh = await fs.open(absPath, 'r');
+    } catch {
+      throw httpError(400, `Backup file could not be read: ${backupInput}`);
+    }
+    try {
+      const st = await fh.stat();
+      if (!st.isFile()) {
+        throw httpError(400, `Backup path is not a regular file: ${backupInput}`);
+      }
+      if (st.size > maxZipBytes) {
+        throw httpError(400, 'Backup file exceeds maximum allowed size.');
+      }
+      const fileSize = st.size;
+      return {
+        size: fileSize,
+        async readRange(offset, length) {
+          if (offset < 0 || length < 0 || offset + length > fileSize) {
+            throw httpError(400, 'Backup file read out of bounds.');
+          }
+          if (length === 0) return Buffer.alloc(0);
+          const out = Buffer.allocUnsafe(length);
+          let filled = 0;
+          while (filled < length) {
+            const { bytesRead } = await fh.read(out, filled, length - filled, offset + filled);
+            if (bytesRead === 0) {
+              throw httpError(400, 'Backup file is truncated.');
+            }
+            filled += bytesRead;
+          }
+          return out;
+        },
+        async close() {
+          await fh.close().catch(() => {});
+        },
+      };
+    } catch (err) {
+      await fh.close().catch(() => {});
+      throw err;
+    }
+  }
+
+  throw httpError(400, 'Backup input must be a Buffer or file path.');
+}
+
+/**
+ * Parse the ZIP central directory and verify local headers via random-access reads
+ * without loading entry payloads into memory.
+ */
+async function parseZipIndex(source, { maxEntries = MAX_BACKUP_ENTRIES, maxBytes = MAX_BACKUP_UNCOMPRESSED_BYTES } = {}) {
+  if (source.size < 22) {
     throw httpError(400, 'Backup file is not a valid ZIP archive.');
   }
 
-  // Locate End of Central Directory (EOCD) scanning backwards within max comment length (65535).
-  const minOffset = Math.max(0, buf.length - 22 - 65535);
-  let eocdOffset = -1;
-  for (let i = buf.length - 22; i >= minOffset; i--) {
-    if (buf.readUInt32LE(i) === 0x06054b50) {
-      const commentLen = buf.readUInt16LE(i + 20);
-      if (i + 22 + commentLen === buf.length) {
-        eocdOffset = i;
+  const tailLen = Math.min(source.size, 22 + 65535);
+  const tailStart = source.size - tailLen;
+  const tailBuf = await source.readRange(tailStart, tailLen);
+
+  let eocdLocal = -1;
+  for (let i = tailBuf.length - 22; i >= 0; i--) {
+    if (tailBuf.readUInt32LE(i) === 0x06054b50) {
+      const commentLen = tailBuf.readUInt16LE(i + 20);
+      if (i + 22 + commentLen === tailBuf.length) {
+        eocdLocal = i;
         break;
       }
     }
   }
-  if (eocdOffset === -1) {
+  if (eocdLocal === -1) {
     throw httpError(400, 'Backup file is corrupted: missing ZIP central directory.');
   }
 
-  const diskNumber = buf.readUInt16LE(eocdOffset + 4);
-  const cdStartDisk = buf.readUInt16LE(eocdOffset + 6);
-  let diskEntries = buf.readUInt16LE(eocdOffset + 8);
-  let totalEntries = buf.readUInt16LE(eocdOffset + 10);
-  let cdSize = buf.readUInt32LE(eocdOffset + 12);
-  let cdOffset = buf.readUInt32LE(eocdOffset + 16);
+  const eocdOffset = tailStart + eocdLocal;
+  const diskNumber = tailBuf.readUInt16LE(eocdLocal + 4);
+  const cdStartDisk = tailBuf.readUInt16LE(eocdLocal + 6);
+  let diskEntries = tailBuf.readUInt16LE(eocdLocal + 8);
+  let totalEntries = tailBuf.readUInt16LE(eocdLocal + 10);
+  let cdSize = tailBuf.readUInt32LE(eocdLocal + 12);
+  let cdOffset = tailBuf.readUInt32LE(eocdLocal + 16);
   let cdEndBound = eocdOffset;
 
   if (diskNumber !== 0 || cdStartDisk !== 0) {
@@ -577,31 +990,36 @@ function parseAndValidateZip(buf, {
   }
 
   if (totalEntries === 0xffff || diskEntries === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff) {
-    if (eocdOffset < 20 || buf.readUInt32LE(eocdOffset - 20) !== 0x07064b50) {
+    if (eocdOffset < 20) {
       throw httpError(400, 'Backup exceeds ZIP32 limits and has no valid ZIP64 locator.');
     }
-    const locatorDisk = buf.readUInt32LE(eocdOffset - 16);
-    const zip64EocdOffsetBig = buf.readBigUInt64LE(eocdOffset - 12);
-    const totalDisks = buf.readUInt32LE(eocdOffset - 4);
+    const locBuf = await source.readRange(eocdOffset - 20, 20);
+    if (locBuf.readUInt32LE(0) !== 0x07064b50) {
+      throw httpError(400, 'Backup exceeds ZIP32 limits and has no valid ZIP64 locator.');
+    }
+    const locatorDisk = locBuf.readUInt32LE(4);
+    const zip64EocdOffsetBig = locBuf.readBigUInt64LE(8);
+    const totalDisks = locBuf.readUInt32LE(16);
     if (locatorDisk !== 0 || totalDisks > 1) {
       throw httpError(400, 'Multi-disk ZIP64 backups are not supported.');
     }
     if (zip64EocdOffsetBig > BigInt(eocdOffset - 20 - 56)) {
       throw httpError(400, 'Backup file is corrupted: ZIP64 central directory header out of bounds.');
     }
-    const z64 = Number(zip64EocdOffsetBig);
-    if (buf.readUInt32LE(z64) !== 0x06064b50) {
+    const z64Offset = Number(zip64EocdOffsetBig);
+    const z64Buf = await source.readRange(z64Offset, 56);
+    if (z64Buf.readUInt32LE(0) !== 0x06064b50) {
       throw httpError(400, 'Backup file is corrupted: invalid ZIP64 EOCD signature.');
     }
-    const z64Disk = buf.readUInt32LE(z64 + 16);
-    const z64CdDisk = buf.readUInt32LE(z64 + 20);
+    const z64Disk = z64Buf.readUInt32LE(16);
+    const z64CdDisk = z64Buf.readUInt32LE(20);
     if (z64Disk !== 0 || z64CdDisk !== 0) {
       throw httpError(400, 'Multi-disk ZIP64 backups are not supported.');
     }
-    const z64DiskEntries = buf.readBigUInt64LE(z64 + 24);
-    const z64TotalEntries = buf.readBigUInt64LE(z64 + 32);
-    const z64CdSize = buf.readBigUInt64LE(z64 + 40);
-    const z64CdOffset = buf.readBigUInt64LE(z64 + 48);
+    const z64DiskEntries = z64Buf.readBigUInt64LE(24);
+    const z64TotalEntries = z64Buf.readBigUInt64LE(32);
+    const z64CdSize = z64Buf.readBigUInt64LE(40);
+    const z64CdOffset = z64Buf.readBigUInt64LE(48);
     if (z64DiskEntries !== z64TotalEntries) {
       throw httpError(400, 'Multi-disk ZIP64 backups are not supported.');
     }
@@ -611,11 +1029,14 @@ function parseAndValidateZip(buf, {
     if (z64CdOffset + z64CdSize > zip64EocdOffsetBig) {
       throw httpError(400, 'Backup file is corrupted: ZIP64 central directory extends past end of archive.');
     }
+    if (z64CdSize > 256n * 1024n * 1024n) {
+      throw httpError(400, 'Backup central directory exceeds maximum allowed size.');
+    }
     totalEntries = Number(z64TotalEntries);
     diskEntries = totalEntries;
     cdSize = Number(z64CdSize);
     cdOffset = Number(z64CdOffset);
-    cdEndBound = z64;
+    cdEndBound = z64Offset;
   }
 
   if (diskEntries !== totalEntries) {
@@ -628,35 +1049,34 @@ function parseAndValidateZip(buf, {
     throw httpError(400, 'Backup file is corrupted: central directory extends past end of archive.');
   }
 
+  const cdBuf = await source.readRange(cdOffset, cdSize);
   const entries = [];
   const seenNames = new Set();
   let declaredTotalBytes = 0;
-  let actualTotalBytes = 0;
-  let pos = cdOffset;
+  let pos = 0;
 
   for (let i = 0; i < totalEntries; i++) {
-    if (pos + 46 > cdOffset + cdSize) {
+    if (pos + 46 > cdBuf.length) {
       throw httpError(400, 'Backup file is corrupted: truncated central directory entry.');
     }
-    if (buf.readUInt32LE(pos) !== 0x02014b50) {
+    if (cdBuf.readUInt32LE(pos) !== 0x02014b50) {
       throw httpError(400, 'Backup file is corrupted: invalid central directory header.');
     }
 
-    const flags = buf.readUInt16LE(pos + 8);
-    const method = buf.readUInt16LE(pos + 10);
-    const expectedCrc = buf.readUInt32LE(pos + 16);
-    let compressedSize = buf.readUInt32LE(pos + 20);
-    let uncompressedSize = buf.readUInt32LE(pos + 24);
-    const nameLen = buf.readUInt16LE(pos + 28);
-    const extraLen = buf.readUInt16LE(pos + 30);
-    const commentLen = buf.readUInt16LE(pos + 32);
-    let localHeaderOffset = buf.readUInt32LE(pos + 42);
+    const flags = cdBuf.readUInt16LE(pos + 8);
+    const method = cdBuf.readUInt16LE(pos + 10);
+    const expectedCrc = cdBuf.readUInt32LE(pos + 16);
+    let compressedSize = cdBuf.readUInt32LE(pos + 20);
+    let uncompressedSize = cdBuf.readUInt32LE(pos + 24);
+    const nameLen = cdBuf.readUInt16LE(pos + 28);
+    const extraLen = cdBuf.readUInt16LE(pos + 30);
+    const commentLen = cdBuf.readUInt16LE(pos + 32);
+    let localHeaderOffset = cdBuf.readUInt32LE(pos + 42);
 
     const headerEnd = pos + 46 + nameLen + extraLen + commentLen;
-    if (headerEnd > cdOffset + cdSize) {
+    if (headerEnd > cdBuf.length) {
       throw httpError(400, 'Backup file is corrupted: central directory entry overflows table.');
     }
-
     if (flags & 0x0001) {
       throw httpError(400, 'Encrypted ZIP backups are not supported.');
     }
@@ -668,14 +1088,14 @@ function parseAndValidateZip(buf, {
     const needCompressed = compressedSize === 0xffffffff;
     const needOffset = localHeaderOffset === 0xffffffff;
     if (needUncompressed || needCompressed || needOffset) {
-      const extraBuf = buf.subarray(pos + 46 + nameLen, pos + 46 + nameLen + extraLen);
+      const extraBuf = cdBuf.subarray(pos + 46 + nameLen, pos + 46 + nameLen + extraLen);
       const z64Fields = parseZip64ExtraField(extraBuf, { needUncompressed, needCompressed, needOffset });
       if (needUncompressed) uncompressedSize = z64Fields.uncompressedSize;
       if (needCompressed) compressedSize = z64Fields.compressedSize;
       if (needOffset) localHeaderOffset = z64Fields.localHeaderOffset;
     }
 
-    const rawNameBuf = buf.subarray(pos + 46, pos + 46 + nameLen);
+    const rawNameBuf = cdBuf.subarray(pos + 46, pos + 46 + nameLen);
     if (rawNameBuf.includes(0)) {
       throw httpError(400, 'Backup entry path contains a null byte.');
     }
@@ -687,21 +1107,22 @@ function parseAndValidateZip(buf, {
     }
     seenNames.add(name);
 
-    // Verify local file header consistency and bounds.
+    // Verify local file header consistency and bounds via random-access read.
     if (localHeaderOffset + 30 > cdOffset) {
       throw httpError(400, `Backup file is corrupted: local header out of bounds for ${name}.`);
     }
-    if (buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+    const localFixed = await source.readRange(localHeaderOffset, 30);
+    if (localFixed.readUInt32LE(0) !== 0x04034b50) {
       throw httpError(400, `Backup file is corrupted: invalid local header signature for ${name}.`);
     }
-    const localNameLen = buf.readUInt16LE(localHeaderOffset + 26);
-    const localExtraLen = buf.readUInt16LE(localHeaderOffset + 28);
+    const localNameLen = localFixed.readUInt16LE(26);
+    const localExtraLen = localFixed.readUInt16LE(28);
     const localNameStart = localHeaderOffset + 30;
     const dataStart = localNameStart + localNameLen + localExtraLen;
     if (dataStart > cdOffset || dataStart + compressedSize > cdOffset) {
       throw httpError(400, `Backup file is corrupted: entry data out of bounds for ${name}.`);
     }
-    const localNameBuf = buf.subarray(localNameStart, localNameStart + localNameLen);
+    const localNameBuf = await source.readRange(localNameStart, localNameLen);
     if (!localNameBuf.equals(rawNameBuf)) {
       throw httpError(400, `Backup file is corrupted: mismatched local and central paths for ${name}.`);
     }
@@ -714,57 +1135,15 @@ function parseAndValidateZip(buf, {
       );
     }
 
-    const isDirectory = name.endsWith('/');
-    const remainingBudget = maxBytes - actualTotalBytes;
-    const compressedSlice = buf.subarray(dataStart, dataStart + compressedSize);
-    let data;
-
-    if (isDirectory) {
-      if (uncompressedSize !== 0) {
-        throw httpError(400, `Backup directory entry has unexpected data: ${name}`);
-      }
-      data = Buffer.alloc(0);
-    } else if (method === 0) {
-      if (compressedSize !== uncompressedSize) {
-        throw httpError(400, `Backup stored entry size mismatch for ${name}.`);
-      }
-      if (compressedSize > remainingBudget) {
-        throw httpError(
-          400,
-          `Backup exceeds maximum allowed uncompressed size (${maxBytes} bytes).`
-        );
-      }
-      data = Buffer.from(compressedSlice);
-    } else {
-      try {
-        const inflateLimit = Math.min(remainingBudget, MAX_SINGLE_BUFFER_BYTES);
-        data = zlib.inflateRawSync(compressedSlice, { maxOutputLength: inflateLimit });
-      } catch (err) {
-        if (err && err.code === 'ERR_BUFFER_TOO_LARGE') {
-          throw httpError(
-            400,
-            `Backup exceeds maximum allowed uncompressed size (${maxBytes} bytes).`
-          );
-        }
-        throw httpError(400, `Backup entry could not be decompressed (${name}): ${err.message}`);
-      }
-    }
-
-    actualTotalBytes += data.length;
-    if (actualTotalBytes > maxBytes) {
-      throw httpError(
-        400,
-        `Backup exceeds maximum allowed uncompressed size (${maxBytes} bytes).`
-      );
-    }
-    if (data.length !== uncompressedSize) {
-      throw httpError(400, `Backup entry size mismatch after decompression for ${name}.`);
-    }
-    if (!isDirectory && crc32(data) !== expectedCrc) {
-      throw httpError(400, `Backup entry failed CRC-32 check: ${name}`);
-    }
-
-    entries.push({ name, isDirectory, data });
+    entries.push({
+      name,
+      isDirectory: name.endsWith('/'),
+      method,
+      expectedCrc,
+      compressedSize,
+      uncompressedSize,
+      dataStart,
+    });
     pos = headerEnd;
   }
 
@@ -772,11 +1151,144 @@ function parseAndValidateZip(buf, {
 }
 
 /**
- * Recursively collect all real files in archiveDir without modifying anything.
- * Follows directory symlinks / Windows junctions with an ancestor realpath loop guard,
- * throws on broken symlinks, skips cycles safely, and enforces backup entry/byte limits.
+ * Stream a single ZIP entry from `source` in bounded chunks, verifying CRC-32,
+ * uncompressed size, and remaining byte budget (preventing zip bombs), computing SHA-256,
+ * and optionally writing directly to `writeToPath` or collecting into a Buffer.
  */
-async function collectArchiveFiles(
+async function streamZipEntry(
+  source,
+  entry,
+  { remainingBudget, maxBytes, writeToPath = null, collectBuffer = false }
+) {
+  if (entry.isDirectory) {
+    if (entry.uncompressedSize !== 0) {
+      throw httpError(400, `Backup directory entry has unexpected data: ${entry.name}`);
+    }
+    return {
+      size: 0,
+      sha256: sha256Hex(Buffer.alloc(0)),
+      buffer: collectBuffer ? Buffer.alloc(0) : null,
+    };
+  }
+
+  const hash = crypto.createHash('sha256');
+  let runningCrc = 0;
+  let bytesOut = 0;
+  const collectedChunks = collectBuffer ? [] : null;
+  let outFh = null;
+  let tmpPath = null;
+
+  if (writeToPath) {
+    const dir = path.dirname(writeToPath);
+    await ensureDir(dir);
+    tmpPath = path.join(
+      dir,
+      `.${path.basename(writeToPath)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`
+    );
+    outFh = await fs.open(tmpPath, 'w');
+  }
+
+  async function onPlainChunk(chunk) {
+    if (!chunk.length) return;
+    bytesOut += chunk.length;
+    if (bytesOut > remainingBudget) {
+      throw httpError(
+        400,
+        `Backup exceeds maximum allowed uncompressed size (${maxBytes} bytes).`
+      );
+    }
+    runningCrc = crc32(chunk, runningCrc);
+    hash.update(chunk);
+    if (collectedChunks) {
+      collectedChunks.push(Buffer.from(chunk));
+    }
+    if (outFh) {
+      await writeFullBuffer(outFh, chunk);
+    }
+  }
+
+  try {
+    if (entry.method === 0) {
+      if (entry.compressedSize !== entry.uncompressedSize) {
+        throw httpError(400, `Backup stored entry size mismatch for ${entry.name}.`);
+      }
+      if (entry.compressedSize > remainingBudget) {
+        throw httpError(
+          400,
+          `Backup exceeds maximum allowed uncompressed size (${maxBytes} bytes).`
+        );
+      }
+      let pos = 0;
+      while (pos < entry.compressedSize) {
+        const len = Math.min(STREAM_CHUNK_BYTES, entry.compressedSize - pos);
+        const slice = await source.readRange(entry.dataStart + pos, len);
+        pos += slice.length;
+        await onPlainChunk(slice);
+      }
+    } else {
+      async function* compressedChunks() {
+        let pos = 0;
+        while (pos < entry.compressedSize) {
+          const len = Math.min(STREAM_CHUNK_BYTES, entry.compressedSize - pos);
+          const slice = await source.readRange(entry.dataStart + pos, len);
+          pos += slice.length;
+          yield slice;
+        }
+      }
+
+      try {
+        await pipeline(
+          Readable.from(compressedChunks()),
+          zlib.createInflateRaw(),
+          async function consumePlain(iterable) {
+            for await (const chunk of iterable) {
+              await onPlainChunk(chunk);
+            }
+          }
+        );
+      } catch (err) {
+        if (err && err.statusCode) throw err;
+        throw httpError(400, `Backup entry could not be decompressed (${entry.name}): ${err.message}`);
+      }
+    }
+
+    if (bytesOut !== entry.uncompressedSize) {
+      throw httpError(400, `Backup entry size mismatch after decompression for ${entry.name}.`);
+    }
+    if (runningCrc !== entry.expectedCrc) {
+      throw httpError(400, `Backup entry failed CRC-32 check: ${entry.name}`);
+    }
+
+    if (outFh) {
+      await outFh.close();
+      outFh = null;
+      await renameWithRetry(tmpPath, writeToPath);
+      tmpPath = null;
+    }
+
+    return {
+      size: bytesOut,
+      sha256: hash.digest('hex'),
+      buffer: collectedChunks ? Buffer.concat(collectedChunks) : null,
+    };
+  } catch (err) {
+    if (outFh) {
+      await outFh.close().catch(() => {});
+    }
+    if (tmpPath) {
+      await fs.unlink(tmpPath).catch(() => {});
+    }
+    throw err;
+  }
+}
+
+/**
+ * Recursively collect metadata and streaming SHA-256 hashes of all real archive files
+ * without modifying anything and without holding file bodies in RAM.
+ * Excludes transient `.tmp` files, `.trash/` (by default), and local `backup-settings.json`.
+ * Follows directory/file symlinks and Windows junctions with a realpath cycle guard.
+ */
+async function collectArchiveFileEntries(
   archiveDir,
   {
     includeTrash = false,
@@ -804,6 +1316,22 @@ async function collectArchiveFiles(
   const collected = [];
   let runningBytes = 0;
 
+  async function addRegularFile(fullPath, relPosix) {
+    // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits match.
+    if (collected.length + 1 >= maxEntries) {
+      throw httpError(
+        400,
+        `Archive has too many files to back up (exceeds limit of ${maxEntries} ZIP entries).`
+      );
+    }
+    const { size, sha256 } = await hashFileStreaming(fullPath);
+    runningBytes += size;
+    if (runningBytes > maxBytes) {
+      throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
+    }
+    collected.push({ path: relPosix, fullPath, size, sha256 });
+  }
+
   async function walk(currentDir, relPrefix) {
     const dirEntries = await fs.readdir(currentDir, { withFileTypes: true });
     dirEntries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -813,6 +1341,9 @@ async function collectArchiveFiles(
 
       // Skip transient atomic temp files everywhere.
       if (entry.name.endsWith('.tmp')) continue;
+
+      // Keep backup-settings.json local and skip rebuildable .alexandria/ caches.
+      if (!relPrefix && (entry.name === BACKUP_SETTINGS_FILE || entry.name === CACHE_DIR_NAME)) continue;
 
       // Skip .trash/ safety snapshots by default, and always skip internal restore artifacts.
       if (!relPrefix && entry.name === '.trash' && !includeTrash) continue;
@@ -845,7 +1376,6 @@ async function collectArchiveFiles(
         if (targetStat.isDirectory()) {
           const realKey = process.platform === 'win32' ? targetReal.toLowerCase() : targetReal;
           if (activeRealpaths.has(realKey)) {
-            // Symlink cycle back to an active ancestor; skip back-edge without losing ancestor files.
             continue;
           }
           activeRealpaths.add(realKey);
@@ -858,26 +1388,7 @@ async function collectArchiveFiles(
         }
 
         if (targetStat.isFile()) {
-          if (collected.length + 1 >= maxEntries) {
-            throw httpError(
-              400,
-              `Archive has too many files to back up (exceeds limit of ${maxEntries} ZIP entries).`
-            );
-          }
-          const data = await fs.readFile(fullPath);
-          runningBytes += data.length;
-          if (runningBytes > maxBytes) {
-            throw httpError(
-              400,
-              `Archive exceeds maximum backup size (${maxBytes} bytes).`
-            );
-          }
-          collected.push({
-            path: relPosix,
-            size: data.length,
-            sha256: sha256Hex(data),
-            data,
-          });
+          await addRegularFile(fullPath, relPosix);
         }
         continue;
       }
@@ -893,27 +1404,7 @@ async function collectArchiveFiles(
           activeRealpaths.delete(realKey);
         }
       } else if (entry.isFile()) {
-        // Reserve 1 ZIP entry slot for backup-manifest.json so create and inspect limits agree.
-        if (collected.length + 1 >= maxEntries) {
-          throw httpError(
-            400,
-            `Archive has too many files to back up (exceeds limit of ${maxEntries} ZIP entries).`
-          );
-        }
-        const data = await fs.readFile(fullPath);
-        runningBytes += data.length;
-        if (runningBytes > maxBytes) {
-          throw httpError(
-            400,
-            `Archive exceeds maximum backup size (${maxBytes} bytes).`
-          );
-        }
-        collected.push({
-          path: relPosix,
-          size: data.length,
-          sha256: sha256Hex(data),
-          data,
-        });
+        await addRegularFile(fullPath, relPosix);
       }
     }
   }
@@ -928,9 +1419,9 @@ async function collectArchiveFiles(
 }
 
 /**
- * Compute real archive counts from the in-memory snapshot of archived files.
+ * Compute real archive counts from the scanned file entries (reading only small metadata files).
  */
-function computeManifestCounts(files) {
+async function computeManifestCounts(files) {
   const workDirs = new Set();
   const manuscriptDirs = new Set();
   let annotations = 0;
@@ -943,7 +1434,8 @@ function computeManifestCounts(files) {
     const bookMatch = /^books\/([^/]+)\/meta\.json$/.exec(p);
     if (bookMatch) {
       try {
-        const parsed = JSON.parse(file.data.toString('utf8'));
+        const raw = await fs.readFile(file.fullPath, 'utf8');
+        const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           workDirs.add(bookMatch[1]);
         }
@@ -963,18 +1455,22 @@ function computeManifestCounts(files) {
     }
 
     if (/^notes\/[^/]+\.jsonl$/i.test(p)) {
-      const lines = file.data.toString('utf8').split(/\r?\n/);
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed) continue;
-        try {
-          const obj = JSON.parse(trimmed);
-          if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
-            annotations += 1;
+      try {
+        const raw = await fs.readFile(file.fullPath, 'utf8');
+        for (const line of raw.split(/\r?\n/)) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          try {
+            const obj = JSON.parse(trimmed);
+            if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+              annotations += 1;
+            }
+          } catch {
+            // Skip malformed JSONL line.
           }
-        } catch {
-          // Skip malformed JSONL line.
         }
+      } catch {
+        // Ignore unreadable note file when computing counts.
       }
       continue;
     }
@@ -989,7 +1485,8 @@ function computeManifestCounts(files) {
 
     if (/^summons\/[^/]+\.json$/i.test(p)) {
       try {
-        const parsed = JSON.parse(file.data.toString('utf8'));
+        const raw = await fs.readFile(file.fullPath, 'utf8');
+        const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
           summons += 1;
         }
@@ -1035,10 +1532,10 @@ async function pickUniqueBackupPath(resolvedDir, prefix, timeStr, { timestamped 
 }
 
 /**
- * Package the entire archive into one .zip buffer, optionally writing it
- * atomically to `options.destPath` or `options.destDir`.
- * Never modifies anything inside `archiveDir`.
- * When writing to `destDir`, never overwrites an existing backup unless `options.overwrite === true`.
+ * Package the entire archive into one .zip (streamed atomically to disk when
+ * `options.destPath` or `options.destDir` is provided, or as a Buffer in memory).
+ * Waits for any running restore and refuses to back up if an interrupted restore
+ * marker is present. Never modifies anything inside `archiveDir`.
  */
 export async function createArchiveBackup(archiveDir, options = {}) {
   const base = path.resolve(archiveDir);
@@ -1046,126 +1543,103 @@ export async function createArchiveBackup(archiveDir, options = {}) {
   const includeTrash = Boolean(options.includeTrash);
   const { maxEntries, maxBytes } = normalizeLimits(options);
 
-  let forbiddenDestReal = null;
-  if (options.destPath) {
-    const resolvedDest = path.resolve(options.destPath);
-    if (await isSameOrInside(resolvedDest, base)) {
-      throw httpError(400, 'Backup destination cannot be inside the archive directory.');
+  return withArchiveLock(base, async () => {
+    const markerPath = safeResolve(base, '.trash', RESTORE_MARKER_FILE);
+    if (await pathExists(markerPath)) {
+      throw httpError(
+        409,
+        'Cannot back up while an interrupted restore is pending; run recoverInterruptedRestore first.'
+      );
     }
-    forbiddenDestReal = await resolveRealIfPossible(resolvedDest);
-  } else if (options.destDir) {
-    const resolvedDir = path.resolve(options.destDir);
-    if (await isSameOrInside(resolvedDir, base)) {
-      throw httpError(400, 'Backup folder cannot be inside the archive directory.');
+
+    let forbiddenDestReal = null;
+    if (options.destPath) {
+      const resolvedDest = path.resolve(options.destPath);
+      if (await isSameOrInside(resolvedDest, base)) {
+        throw httpError(400, 'Backup destination cannot be inside the archive directory.');
+      }
+      forbiddenDestReal = await resolveRealIfPossible(resolvedDest);
+    } else if (options.destDir) {
+      const resolvedDir = path.resolve(options.destDir);
+      if (await isSameOrInside(resolvedDir, base)) {
+        throw httpError(400, 'Backup folder cannot be inside the archive directory.');
+      }
+      forbiddenDestReal = await resolveRealIfPossible(resolvedDir);
     }
-    forbiddenDestReal = await resolveRealIfPossible(resolvedDir);
-  }
 
-  const files = await collectArchiveFiles(base, {
-    includeTrash,
-    maxEntries,
-    maxBytes,
-    forbiddenDestReal,
-  });
-  const counts = computeManifestCounts(files);
-
-  const manifest = {
-    format: BACKUP_FORMAT,
-    version: BACKUP_VERSION,
-    createdAt: now.toISOString(),
-    counts,
-    files: files.map((f) => ({
-      path: f.path,
-      size: f.size,
-      sha256: f.sha256,
-    })),
-  };
-
-  const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-  const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
-
-  // Enforce the exact same uncompressed total limit (manifest + archive files) that inspectBackup checks.
-  if (manifestBuf.length + totalBytes > maxBytes) {
-    throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
-  }
-
-  const zipEntries = [
-    { name: 'backup-manifest.json', data: manifestBuf, date: now },
-    ...files.map((f) => ({
-      name: `archive/${f.path}`,
-      data: f.data,
-      date: now,
-    })),
-  ];
-
-  const buffer = buildZip(zipEntries);
-
-  let writtenPath = null;
-  let archiveId = null;
-  if (options.destPath) {
-    const resolvedDest = path.resolve(options.destPath);
-    await atomicWriteFile(resolvedDest, buffer);
-    writtenPath = resolvedDest;
-  } else if (options.destDir) {
-    const resolvedDir = path.resolve(options.destDir);
-    await ensureDir(resolvedDir);
-    archiveId = await resolveArchiveId(base, options.archiveId);
-    const dateStr = formatUtcDate(now);
-    const timeStr = formatUtcTimeCompact(now);
-    const prefix = archiveId
-      ? `alexandria-backup-${archiveId}-${dateStr}`
-      : `alexandria-backup-${dateStr}`;
-
-    const candidate = await pickUniqueBackupPath(resolvedDir, prefix, timeStr, {
-      timestamped: Boolean(options.timestamped),
-      overwrite: options.overwrite === true,
+    const files = await collectArchiveFileEntries(base, {
+      includeTrash,
+      maxEntries,
+      maxBytes,
+      forbiddenDestReal,
     });
-    await atomicWriteFile(candidate, buffer);
-    writtenPath = candidate;
-  }
+    const counts = await computeManifestCounts(files);
 
-  return {
-    buffer,
-    manifest,
-    fileCount: files.length,
-    totalBytes,
-    archiveId,
-    path: writtenPath,
-    filename: writtenPath ? path.basename(writtenPath) : null,
-  };
-}
+    const manifest = {
+      format: BACKUP_FORMAT,
+      version: BACKUP_VERSION,
+      createdAt: now.toISOString(),
+      counts,
+      files: files.map((f) => ({
+        path: f.path,
+        size: f.size,
+        sha256: f.sha256,
+      })),
+    };
 
-async function readBackupInputBuffer(backupInput, maxBytes) {
-  const maxZipBytes = Math.max(maxBytes + 256 * 1024 * 1024, 64 * 1024 * 1024);
-  if (Buffer.isBuffer(backupInput)) {
-    if (backupInput.length > maxZipBytes) {
-      throw httpError(400, 'Backup file exceeds maximum allowed size.');
+    const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+    const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+
+    // Enforce the exact same uncompressed byte budget (manifest + archive files) that inspectBackup checks.
+    if (manifestBuf.length + totalBytes > maxBytes) {
+      throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
     }
-    return backupInput;
-  }
-  if (backupInput instanceof Uint8Array) {
-    if (backupInput.byteLength > maxZipBytes) {
-      throw httpError(400, 'Backup file exceeds maximum allowed size.');
+
+    let writtenPath = null;
+    let archiveId = null;
+    let buffer = null;
+    let zipSize = 0;
+
+    if (options.destPath || options.destDir) {
+      if (options.destPath) {
+        writtenPath = path.resolve(options.destPath);
+      } else {
+        const resolvedDir = path.resolve(options.destDir);
+        await ensureDir(resolvedDir);
+        archiveId = await resolveBackupTag(base, options.archiveId);
+        const dateStr = formatUtcDate(now);
+        const timeStr = formatUtcTimeCompact(now);
+        const prefix = archiveId
+          ? `alexandria-backup-${archiveId}-${dateStr}`
+          : `alexandria-backup-${dateStr}`;
+
+        writtenPath = await pickUniqueBackupPath(resolvedDir, prefix, timeStr, {
+          timestamped: Boolean(options.timestamped),
+          overwrite: options.overwrite === true,
+        });
+      }
+
+      const streamed = await streamZipToDisk(writtenPath, manifestBuf, files, now);
+      zipSize = streamed.size;
+      if (zipSize <= RETURN_BUFFER_THRESHOLD && options.returnBuffer !== false) {
+        buffer = await fs.readFile(writtenPath);
+      }
+    } else {
+      buffer = await buildZipBufferFromFiles(manifestBuf, files, now);
+      zipSize = buffer.length;
     }
-    return Buffer.from(backupInput);
-  }
-  if (typeof backupInput === 'string' && backupInput.trim().length > 0) {
-    const absPath = path.resolve(backupInput);
-    let stat;
-    try {
-      stat = await fs.stat(absPath);
-    } catch {
-      throw httpError(400, `Backup file could not be read: ${backupInput}`);
-    }
-    if (!stat.isFile()) {
-      throw httpError(400, `Backup path is not a regular file: ${backupInput}`);
-    }
-    if (stat.size > maxZipBytes) {
-      throw httpError(400, 'Backup file exceeds maximum allowed size.');
-    }
-    return fs.readFile(absPath);
-  }
-  throw httpError(400, 'Backup input must be a Buffer or file path.');
+
+    return {
+      buffer,
+      size: zipSize,
+      manifest,
+      fileCount: files.length,
+      totalBytes,
+      archiveId,
+      path: writtenPath,
+      filename: writtenPath ? path.basename(writtenPath) : null,
+    };
+  });
 }
 
 function validateManifestSchema(manifest, { maxEntries = MAX_BACKUP_ENTRIES } = {}) {
@@ -1218,10 +1692,12 @@ function validateManifestSchema(manifest, { maxEntries = MAX_BACKUP_ENTRIES } = 
   );
 }
 
-async function inspectBackupWithEntries(backupInput, options = {}) {
-  const { maxEntries, maxBytes } = normalizeLimits(options);
-  const buf = await readBackupInputBuffer(backupInput, maxBytes);
-  const zipEntries = parseAndValidateZip(buf, { maxEntries, maxBytes });
+/**
+ * Inspect and thoroughly verify a backup zip (Buffer or file path) using streaming
+ * random-access reads so archives > 2 GiB verify cleanly without writing anything to disk.
+ */
+async function inspectBackupSource(source, { maxEntries, maxBytes }) {
+  const zipEntries = await parseZipIndex(source, { maxEntries, maxBytes });
 
   let manifestEntry = null;
   const archiveEntryMap = new Map();
@@ -1244,16 +1720,23 @@ async function inspectBackupWithEntries(backupInput, options = {}) {
 
     const relPath = entry.name.slice('archive/'.length);
     assertSafeRelativePosixPath(relPath, 'Archived file path', { allowTrailingSlash: false });
-    archiveEntryMap.set(relPath, entry.data);
+    archiveEntryMap.set(relPath, entry);
   }
 
   if (!manifestEntry) {
     throw httpError(400, 'Backup is missing backup-manifest.json.');
   }
 
+  // Manifest JSON should stay bounded (< 128 MiB even for 100k files).
+  const manifestRes = await streamZipEntry(source, manifestEntry, {
+    remainingBudget: Math.min(maxBytes, 128 * 1024 * 1024),
+    maxBytes,
+    collectBuffer: true,
+  });
+
   let manifest;
   try {
-    manifest = JSON.parse(manifestEntry.data.toString('utf8'));
+    manifest = JSON.parse(manifestRes.buffer.toString('utf8'));
   } catch {
     throw httpError(400, 'Backup manifest is not valid JSON.');
   }
@@ -1267,42 +1750,49 @@ async function inspectBackupWithEntries(backupInput, options = {}) {
     );
   }
 
-  let totalBytes = 0;
-  const verifiedFiles = [];
+  let actualUncompressedTotal = manifestRes.size;
+  let totalFileBytes = 0;
+  const verifiedDescriptors = [];
 
   for (const item of manifest.files) {
-    const data = archiveEntryMap.get(item.path);
-    if (!data) {
+    const entry = archiveEntryMap.get(item.path);
+    if (!entry) {
       throw httpError(400, `Backup is missing file listed in manifest: ${item.path}`);
     }
-    if (data.length !== item.size) {
+    const remainingBudget = maxBytes - actualUncompressedTotal;
+    const res = await streamZipEntry(source, entry, {
+      remainingBudget,
+      maxBytes,
+      collectBuffer: false,
+    });
+    if (res.size !== item.size) {
       throw httpError(
         400,
-        `Backup file size mismatch for ${item.path} (expected ${item.size}, got ${data.length}).`
+        `Backup file size mismatch for ${item.path} (expected ${item.size}, got ${res.size}).`
       );
     }
-    const actualHash = sha256Hex(data);
-    if (actualHash !== item.sha256) {
+    if (res.sha256 !== item.sha256) {
       throw httpError(400, `Backup file failed SHA-256 verification: ${item.path}`);
     }
-    totalBytes += data.length;
-    if (manifestEntry.data.length + totalBytes > maxBytes) {
+    actualUncompressedTotal += res.size;
+    totalFileBytes += res.size;
+    if (actualUncompressedTotal > maxBytes) {
       throw httpError(400, `Backup exceeds maximum allowed uncompressed size (${maxBytes} bytes).`);
     }
-    verifiedFiles.push({
+    verifiedDescriptors.push({
       path: item.path,
-      size: data.length,
-      sha256: actualHash,
-      data,
+      size: item.size,
+      sha256: item.sha256,
+      entry,
     });
   }
 
   return {
     ok: true,
     manifest,
-    fileCount: verifiedFiles.length,
-    totalBytes,
-    files: verifiedFiles,
+    fileCount: verifiedDescriptors.length,
+    totalBytes: totalFileBytes,
+    descriptors: verifiedDescriptors,
   };
 }
 
@@ -1310,8 +1800,43 @@ async function inspectBackupWithEntries(backupInput, options = {}) {
  * Inspect and thoroughly verify a backup zip (Buffer or file path) without writing to disk.
  */
 export async function inspectBackup(backupInput, options = {}) {
-  const { ok, manifest, fileCount, totalBytes } = await inspectBackupWithEntries(backupInput, options);
-  return { ok, manifest, fileCount, totalBytes };
+  const { maxEntries, maxBytes } = normalizeLimits(options);
+  const source = await openZipSource(backupInput, maxBytes);
+  try {
+    const { ok, manifest, fileCount, totalBytes } = await inspectBackupSource(source, {
+      maxEntries,
+      maxBytes,
+    });
+    return { ok, manifest, fileCount, totalBytes };
+  } finally {
+    await source.close();
+  }
+}
+
+/**
+ * Resolve a folder name stored in `.restore-in-progress.json` safely inside `trashRoot`.
+ * Supports relative names (`preservedName` / `stagingName`) and falls back gracefully to
+ * older absolute fields (`preservedAt` / `stagingDir`) even if the archive folder was moved.
+ */
+function resolveTrashMemberFromMarker(trashRoot, relativeName, legacyAbsPath, expectedPrefix) {
+  if (typeof relativeName === 'string' && relativeName.length > 0) {
+    if (relativeName.includes('/') || relativeName.includes('\\') || relativeName === '.' || relativeName === '..') {
+      throw httpError(400, `Invalid restore marker folder name: ${relativeName}`);
+    }
+    return safeResolve(trashRoot, relativeName);
+  }
+  if (typeof legacyAbsPath === 'string' && legacyAbsPath.length > 0) {
+    const abs = path.resolve(legacyAbsPath);
+    if (isSameOrInsideSync(abs, trashRoot) && path.dirname(abs).toLowerCase() === path.resolve(trashRoot).toLowerCase()) {
+      return safeResolve(trashRoot, path.basename(abs));
+    }
+    const baseName = path.basename(abs);
+    if (baseName && baseName.startsWith(expectedPrefix) && !baseName.includes('..')) {
+      return safeResolve(trashRoot, baseName);
+    }
+    throw httpError(403, 'Restore marker path escapes allowed directory.');
+  }
+  return null;
 }
 
 /**
@@ -1329,7 +1854,6 @@ async function cleanStagedOrPreserveLiveEntry(base, topName, stagedShaMap, inter
       for (const child of children) {
         await processPath(path.join(currentAbs, child), `${relPosix}/${child}`);
       }
-      // Remove directory ONLY if completely empty.
       await fs.rmdir(currentAbs).catch(() => {});
       return;
     }
@@ -1338,8 +1862,8 @@ async function cleanStagedOrPreserveLiveEntry(base, topName, stagedShaMap, inter
       const expectedSha = stagedShaMap ? stagedShaMap.get(relPosix) : null;
       if (expectedSha) {
         try {
-          const buf = await fs.readFile(currentAbs);
-          if (sha256Hex(buf) === expectedSha) {
+          const { sha256 } = await hashFileStreaming(currentAbs);
+          if (sha256 === expectedSha) {
             await fs.unlink(currentAbs);
             return;
           }
@@ -1349,7 +1873,6 @@ async function cleanStagedOrPreserveLiveEntry(base, topName, stagedShaMap, inter
       }
     }
 
-    // Unknown or modified file (e.g. saved concurrently during restore): preserve in .trash/.
     const dest = safeResolve(interruptedDir, ...relPosix.split('/'));
     await ensureDir(path.dirname(dest));
     await renameWithRetry(currentAbs, dest);
@@ -1367,16 +1890,75 @@ async function moveLiveEntryToInterrupted(base, topName, interruptedDir) {
   const src = safeResolve(base, topName);
   if (!(await pathExists(src))) return false;
   await ensureDir(interruptedDir);
-  const dest = safeResolve(interruptedDir, topName);
+  let dest = safeResolve(interruptedDir, topName);
+  if (await pathExists(dest)) {
+    const parsed = path.parse(topName);
+    for (let n = 2; n < 10_000; n++) {
+      const candidate = safeResolve(interruptedDir, `${parsed.name}-${n}${parsed.ext}`);
+      if (!(await pathExists(candidate))) {
+        dest = candidate;
+        break;
+      }
+    }
+  }
   await renameWithRetry(src, dest);
   return true;
 }
 
 /**
+ * Move a staged top-level entry into `base` without ever silently overwriting
+ * a file or directory created concurrently during restore.
+ * Any pre-existing entry at `dest` is moved into `interruptedDir` first.
+ */
+async function moveStagedEntryWithoutClobber(src, dest, base, entryName, interruptedDir) {
+  let preservedConcurrent = false;
+
+  if (await pathExists(dest)) {
+    if (await moveLiveEntryToInterrupted(base, entryName, interruptedDir)) {
+      preservedConcurrent = true;
+    }
+  }
+
+  const st = await fs.lstat(src);
+  if (st.isFile()) {
+    // Hardlink never overwrites an existing file (throws EEXIST atomically on POSIX and NTFS).
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await fs.link(src, dest);
+        await fs.unlink(src);
+        return preservedConcurrent;
+      } catch (err) {
+        if (err && err.code === 'EEXIST') {
+          if (await moveLiveEntryToInterrupted(base, entryName, interruptedDir)) {
+            preservedConcurrent = true;
+          }
+          continue;
+        }
+        if (err && (err.code === 'EXDEV' || err.code === 'ENOTSUP' || err.code === 'EPERM')) {
+          // Filesystem without hardlink support: check once more before rename.
+          if (await pathExists(dest)) {
+            if (await moveLiveEntryToInterrupted(base, entryName, interruptedDir)) {
+              preservedConcurrent = true;
+            }
+          }
+          await renameWithRetry(src, dest);
+          return preservedConcurrent;
+        }
+        throw err;
+      }
+    }
+  }
+
+  await renameWithRetry(src, dest);
+  return preservedConcurrent;
+}
+
+/**
  * Detect and recover from a restore that was interrupted (e.g., process killed mid-restore).
- * Restores preserved pre-restore files back into `archiveDir`, moves any partially placed
- * live entries safely into `.trash/interrupted-restore-.../`, removes the staging directory,
- * and clears `.trash/.restore-in-progress.json`.
+ * Idempotent across retries and resilient to moving/renaming `archiveDir`:
+ * - Moves partial live entries to `.trash/interrupted-restore-.../` ONLY when transitioning
+ *   out of `phase === 'applying'`, then immediately records `phase: 'recovering'`.
+ * - Retrying recovery in `phase === 'recovering'` never moves already-recovered files back out.
  */
 export async function recoverInterruptedRestore(archiveDir, options = {}) {
   const base = path.resolve(archiveDir);
@@ -1390,14 +1972,18 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
       return { recovered: false, reason: 'none' };
     }
 
-    const preservedAt =
-      typeof marker.preservedAt === 'string' && marker.preservedAt
-        ? safeResolve(trashRoot, path.relative(trashRoot, path.resolve(marker.preservedAt)))
-        : null;
-    const stagingDir =
-      typeof marker.stagingDir === 'string' && marker.stagingDir
-        ? safeResolve(trashRoot, path.relative(trashRoot, path.resolve(marker.stagingDir)))
-        : null;
+    const preservedAt = resolveTrashMemberFromMarker(
+      trashRoot,
+      marker.preservedName,
+      marker.preservedAt,
+      'pre-restore-'
+    );
+    const stagingDir = resolveTrashMemberFromMarker(
+      trashRoot,
+      marker.stagingName,
+      marker.stagingDir,
+      '.staging-restore-'
+    );
 
     const stamp = formatTrashStamp(now);
     const rand = crypto.randomBytes(4).toString('hex');
@@ -1405,23 +1991,36 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
     let movedInterrupted = false;
     const restoredEntries = [];
 
-    if (preservedAt && (await pathExists(preservedAt))) {
-      const preservedTop = await fs.readdir(preservedAt, { withFileTypes: true });
-      const preservedNames = new Set(preservedTop.map((e) => e.name));
-
-      // Move any live top-level entries (excluding .trash) into interruptedDir so nothing is overwritten or deleted.
+    // Only sweep live partial entries when transitioning from `applying` -> `recovering`.
+    // Never sweep live entries on a retry when already in `recovering`, `preserving`, or `rollback-incomplete`.
+    if (marker.phase === 'applying') {
       const liveTop = await fs.readdir(base, { withFileTypes: true });
       for (const entry of liveTop) {
-        if (entry.name === '.trash') continue;
-        if (preservedNames.has(entry.name) || marker.phase === 'applying') {
-          if (await moveLiveEntryToInterrupted(base, entry.name, interruptedDir)) {
-            movedInterrupted = true;
-          }
+        if (entry.name === '.trash' || entry.name === BACKUP_SETTINGS_FILE) continue;
+        if (await moveLiveEntryToInterrupted(base, entry.name, interruptedDir)) {
+          movedInterrupted = true;
         }
       }
+    }
 
+    if (marker.phase !== 'recovering') {
+      await atomicWriteJson(markerPath, {
+        version: 1,
+        startedAt: marker.startedAt || now.toISOString(),
+        phase: 'recovering',
+        preservedName: preservedAt ? path.basename(preservedAt) : null,
+        stagingName: stagingDir ? path.basename(stagingDir) : null,
+      });
+    }
+
+    if (preservedAt && (await pathExists(preservedAt))) {
+      const preservedTop = await fs.readdir(preservedAt, { withFileTypes: true });
       let allRestored = true;
+
       for (const entry of preservedTop) {
+        if (entry.name === BACKUP_SETTINGS_FILE) {
+          continue;
+        }
         const src = safeResolve(preservedAt, entry.name);
         const dest = safeResolve(base, entry.name);
         if (await pathExists(dest)) {
@@ -1466,185 +2065,102 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
 }
 
 /**
- * Restore an archive from a verified backup zip.
- * Always validates the backup before touching `archiveDir`, writes a crash-recovery marker,
- * preserves all current archive contents into `<archiveDir>/.trash/pre-restore-<timestamp>-<random>/`,
- * stages and verifies extracted files, and rolls back safely on failure without ever deleting
- * preserved or concurrently written files.
+ * Restore an archive from a verified backup zip (Buffer or file path, including > 2 GiB).
+ * Validates before touching `archiveDir`, writes a relative crash-recovery marker, preserves
+ * all current archive contents (leaving local `backup-settings.json` untouched), stages and
+ * verifies extracted files by streaming, never overwrites files saved during restore, and
+ * rolls back safely on failure without ever deleting preserved or concurrently written files.
  */
 export async function restoreArchiveBackup(archiveDir, backupInput, options = {}) {
-  // 1. Validate thoroughly BEFORE touching archiveDir at all.
-  const inspected = await inspectBackupWithEntries(backupInput, options);
+  const { maxEntries, maxBytes } = normalizeLimits(options);
   const base = path.resolve(archiveDir);
   const now = normalizeNow(options.now);
 
-  return withArchiveLock(base, async () => {
-    await ensureDir(base);
+  // 1. Validate thoroughly BEFORE touching archiveDir at all.
+  const source = await openZipSource(backupInput, maxBytes);
+  try {
+    const inspected = await inspectBackupSource(source, { maxEntries, maxBytes });
 
-    const trashRoot = safeResolve(base, '.trash');
-    await ensureDir(trashRoot);
+    return await withArchiveLock(base, async () => {
+      await ensureDir(base);
 
-    const markerPath = safeResolve(trashRoot, RESTORE_MARKER_FILE);
-    if (await pathExists(markerPath)) {
-      const err = httpError(
-        409,
-        'An earlier restore did not finish. Run recoverInterruptedRestore before starting a new restore.'
-      );
-      err.markerPath = markerPath;
-      throw err;
-    }
+      const trashRoot = safeResolve(base, '.trash');
+      await ensureDir(trashRoot);
 
-    const rand = crypto.randomBytes(4).toString('hex');
-    const stamp = formatTrashStamp(now);
-    const stagingDir = safeResolve(trashRoot, `.staging-restore-${stamp}-${rand}`);
-    const preservedAt = safeResolve(trashRoot, `pre-restore-${stamp}-${rand}`);
-    const stagedShaMap = new Map(inspected.files.map((f) => [f.path, f.sha256]));
-
-    // 2. Stage all backup files into a temporary directory on the same filesystem
-    //    and verify every written file's SHA-256 on disk before moving anything live.
-    try {
-      await ensureDir(stagingDir);
-      for (const file of inspected.files) {
-        const stagedPath = safeResolve(stagingDir, ...file.path.split('/'));
-        await atomicWriteFile(stagedPath, file.data);
-        const written = await fs.readFile(stagedPath);
-        if (written.length !== file.size || sha256Hex(written) !== file.sha256) {
-          throw httpError(500, `Staged file failed verification: ${file.path}`);
-        }
-      }
-    } catch (err) {
-      try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
-      throw err;
-    }
-
-    // Write crash-recovery marker before moving any live files out of archiveDir.
-    const markerData = {
-      version: 1,
-      startedAt: now.toISOString(),
-      phase: 'preserving',
-      preservedAt,
-      stagingDir,
-    };
-    await atomicWriteJson(markerPath, markerData);
-
-    // 3. Preserve all current archive contents (excluding .trash/) into preservedAt.
-    await ensureDir(preservedAt);
-    const movedToPreserved = [];
-
-    try {
-      const existingTop = await fs.readdir(base, { withFileTypes: true });
-      for (const entry of existingTop) {
-        if (entry.name === '.trash') continue;
-        const src = safeResolve(base, entry.name);
-        const dest = safeResolve(preservedAt, entry.name);
-        await renameWithRetry(src, dest);
-        movedToPreserved.push(entry.name);
-      }
-    } catch (err) {
-      // Roll back ONLY what we moved; NEVER rm -rf preservedAt!
-      let allRestored = true;
-      for (const name of movedToPreserved) {
-        try {
-          await renameWithRetry(safeResolve(preservedAt, name), safeResolve(base, name));
-        } catch {
-          allRestored = false;
-        }
-      }
-      try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
-      if (allRestored) {
-        // rmdir only succeeds when preservedAt is completely empty.
-        await fs.rmdir(preservedAt).catch(() => {});
-        await fs.unlink(markerPath).catch(() => {});
+      const markerPath = safeResolve(trashRoot, RESTORE_MARKER_FILE);
+      if (await pathExists(markerPath)) {
+        const err = httpError(
+          409,
+          'An earlier restore did not finish. Run recoverInterruptedRestore before starting a new restore.'
+        );
+        err.markerPath = markerPath;
         throw err;
       }
-      await atomicWriteJson(markerPath, {
-        ...markerData,
-        phase: 'rollback-incomplete',
-      }).catch(() => {});
-      const wrapped = httpError(
-        err.statusCode || 500,
-        `Restore failed and could not roll back every file; remaining files are safely preserved at ${preservedAt}: ${err.message}`
-      );
-      wrapped.preservedAt = preservedAt;
-      wrapped.cause = err;
-      throw wrapped;
-    }
 
-    // Update marker to applying phase once all original entries are safely in preservedAt.
-    await atomicWriteJson(markerPath, {
-      ...markerData,
-      phase: 'applying',
-      movedToPreserved,
-    });
-
-    // 4. Atomically move staged contents into archiveDir and ensure archive layout.
-    const movedIntoArchive = new Set();
-    try {
-      const stagedTop = await fs.readdir(stagingDir, { withFileTypes: true });
-      for (const entry of stagedTop) {
-        if (entry.name === '.trash') {
-          const stagedTrash = safeResolve(stagingDir, '.trash');
-          const innerEntries = await fs.readdir(stagedTrash, { withFileTypes: true });
-          for (const inner of innerEntries) {
-            if (
-              inner.name === path.basename(preservedAt) ||
-              inner.name === RESTORE_MARKER_FILE ||
-              inner.name.startsWith('.staging-restore-')
-            ) {
-              continue;
-            }
-            const destTrashItem = safeResolve(trashRoot, inner.name);
-            if (!(await pathExists(destTrashItem))) {
-              await renameWithRetry(safeResolve(stagedTrash, inner.name), destTrashItem);
-            }
-          }
-          continue;
-        }
-
-        const src = safeResolve(stagingDir, entry.name);
-        const dest = safeResolve(base, entry.name);
-        await renameWithRetry(src, dest);
-        movedIntoArchive.add(entry.name);
-      }
-
-      if (typeof options._beforeFinalize === 'function') {
-        await options._beforeFinalize({
-          base,
-          preservedAt,
-          stagingDir,
-          markerPath,
-          movedIntoArchive: [...movedIntoArchive],
-        });
-      }
-
-      await ensureArchiveLayout(base);
-    } catch (err) {
-      // Safe rollback: NEVER delete unknown or concurrently written user files,
-      // and NEVER rm -rf preservedAt!
+      const rand = crypto.randomBytes(4).toString('hex');
+      const stamp = formatTrashStamp(now);
+      const stagingName = `.staging-restore-${stamp}-${rand}`;
+      const preservedName = `pre-restore-${stamp}-${rand}`;
+      const stagingDir = safeResolve(trashRoot, stagingName);
+      const preservedAt = safeResolve(trashRoot, preservedName);
       const interruptedDir = safeResolve(trashRoot, `interrupted-restore-${stamp}-${rand}`);
-      let preservedConcurrent = false;
-      let allRestored = true;
+      const stagedShaMap = new Map();
+
+      // 2. Stream all backup files into stagingDir and verify every written file on disk.
+      try {
+        await ensureDir(stagingDir);
+        let remainingBudget = maxBytes;
+        for (const desc of inspected.descriptors) {
+          // Never restore a backup's copy of local backup-settings.json or rebuildable .alexandria/ caches.
+          if (
+            desc.path === BACKUP_SETTINGS_FILE ||
+            desc.path === CACHE_DIR_NAME ||
+            desc.path.startsWith(`${CACHE_DIR_NAME}/`)
+          ) {
+            continue;
+          }
+          const stagedPath = safeResolve(stagingDir, ...desc.path.split('/'));
+          const streamed = await streamZipEntry(source, desc.entry, {
+            remainingBudget,
+            maxBytes,
+            writeToPath: stagedPath,
+          });
+          remainingBudget -= streamed.size;
+          const verifiedDisk = await hashFileStreaming(stagedPath);
+          if (verifiedDisk.size !== desc.size || verifiedDisk.sha256 !== desc.sha256) {
+            throw httpError(500, `Staged file failed verification: ${desc.path}`);
+          }
+          stagedShaMap.set(desc.path, desc.sha256);
+        }
+      } catch (err) {
+        try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
+        throw err;
+      }
+
+      // Write relative crash-recovery marker before moving any live files out of archiveDir.
+      const markerBase = {
+        version: 1,
+        startedAt: now.toISOString(),
+        preservedName,
+        stagingName,
+      };
+      await atomicWriteJson(markerPath, { ...markerBase, phase: 'preserving' });
+
+      // 3. Preserve all current archive contents (excluding .trash/ and local backup-settings.json).
+      await ensureDir(preservedAt);
+      const movedToPreserved = [];
 
       try {
-        const currentTop = await fs.readdir(base, { withFileTypes: true });
-        for (const entry of currentTop) {
-          if (entry.name === '.trash') continue;
-          if (movedIntoArchive.has(entry.name)) {
-            const kept = await cleanStagedOrPreserveLiveEntry(
-              base,
-              entry.name,
-              stagedShaMap,
-              interruptedDir
-            );
-            if (kept) preservedConcurrent = true;
-          } else {
-            // Entry was created in archiveDir while restore was running: preserve it in .trash/.
-            if (await moveLiveEntryToInterrupted(base, entry.name, interruptedDir)) {
-              preservedConcurrent = true;
-            }
-          }
+        const existingTop = await fs.readdir(base, { withFileTypes: true });
+        for (const entry of existingTop) {
+          if (entry.name === '.trash' || entry.name === BACKUP_SETTINGS_FILE) continue;
+          const src = safeResolve(base, entry.name);
+          const dest = safeResolve(preservedAt, entry.name);
+          await renameWithRetry(src, dest);
+          movedToPreserved.push(entry.name);
         }
-
+      } catch (err) {
+        let allRestored = true;
         for (const name of movedToPreserved) {
           try {
             await renameWithRetry(safeResolve(preservedAt, name), safeResolve(base, name));
@@ -1652,46 +2168,158 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
             allRestored = false;
           }
         }
-      } catch {
-        allRestored = false;
-      }
-
-      try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
-
-      if (allRestored) {
-        await fs.rmdir(preservedAt).catch(() => {});
-        await fs.unlink(markerPath).catch(() => {});
-        if (preservedConcurrent) {
-          err.interruptedFilesAt = interruptedDir;
+        try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
+        if (allRestored) {
+          await fs.rmdir(preservedAt).catch(() => {});
+          await fs.unlink(markerPath).catch(() => {});
+          throw err;
         }
-        throw err;
+        await atomicWriteJson(markerPath, {
+          ...markerBase,
+          phase: 'rollback-incomplete',
+        }).catch(() => {});
+        const wrapped = httpError(
+          err.statusCode || 500,
+          `Restore failed and could not roll back every file; remaining files are safely preserved at ${preservedAt}: ${err.message}`
+        );
+        wrapped.preservedAt = preservedAt;
+        wrapped.cause = err;
+        throw wrapped;
       }
 
+      // Update marker to applying phase once all original entries are safely in preservedAt.
       await atomicWriteJson(markerPath, {
-        ...markerData,
-        phase: 'rollback-incomplete',
-      }).catch(() => {});
-      const wrapped = httpError(
-        err.statusCode || 500,
-        `Restore failed and could not roll back every file; remaining files are safely preserved at ${preservedAt}: ${err.message}`
-      );
-      wrapped.preservedAt = preservedAt;
-      if (preservedConcurrent) wrapped.interruptedFilesAt = interruptedDir;
-      wrapped.cause = err;
-      throw wrapped;
-    }
+        ...markerBase,
+        phase: 'applying',
+      });
 
-    // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
-    try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
-    await fs.unlink(markerPath).catch(() => {});
+      // 4. Move staged contents into archiveDir without clobbering concurrent writes, then ensure layout.
+      const movedIntoArchive = new Set();
+      let preservedConcurrent = false;
+      try {
+        const stagedTop = await fs.readdir(stagingDir, { withFileTypes: true });
+        for (const entry of stagedTop) {
+          if (entry.name === BACKUP_SETTINGS_FILE || entry.name === CACHE_DIR_NAME) continue;
+          if (entry.name === '.trash') {
+            const stagedTrash = safeResolve(stagingDir, '.trash');
+            const innerEntries = await fs.readdir(stagedTrash, { withFileTypes: true });
+            for (const inner of innerEntries) {
+              if (
+                inner.name === preservedName ||
+                inner.name === RESTORE_MARKER_FILE ||
+                inner.name.startsWith('.staging-restore-') ||
+                inner.name.startsWith('interrupted-restore-')
+              ) {
+                continue;
+              }
+              const destTrashItem = safeResolve(trashRoot, inner.name);
+              if (!(await pathExists(destTrashItem))) {
+                await renameWithRetry(safeResolve(stagedTrash, inner.name), destTrashItem);
+              }
+            }
+            continue;
+          }
 
-    return {
-      ok: true,
-      restoredFiles: inspected.fileCount,
-      preservedAt,
-      manifest: inspected.manifest,
-    };
-  });
+          const src = safeResolve(stagingDir, entry.name);
+          const dest = safeResolve(base, entry.name);
+          const hadConflict = await moveStagedEntryWithoutClobber(
+            src,
+            dest,
+            base,
+            entry.name,
+            interruptedDir
+          );
+          if (hadConflict) preservedConcurrent = true;
+          movedIntoArchive.add(entry.name);
+        }
+
+        if (typeof options._beforeFinalize === 'function') {
+          await options._beforeFinalize({
+            base,
+            preservedAt,
+            stagingDir,
+            markerPath,
+            movedIntoArchive: [...movedIntoArchive],
+          });
+        }
+
+        await ensureArchiveLayout(base);
+      } catch (err) {
+        let allRestored = true;
+
+        try {
+          const currentTop = await fs.readdir(base, { withFileTypes: true });
+          for (const entry of currentTop) {
+            if (entry.name === '.trash' || entry.name === BACKUP_SETTINGS_FILE) continue;
+            if (movedIntoArchive.has(entry.name)) {
+              const kept = await cleanStagedOrPreserveLiveEntry(
+                base,
+                entry.name,
+                stagedShaMap,
+                interruptedDir
+              );
+              if (kept) preservedConcurrent = true;
+            } else {
+              if (await moveLiveEntryToInterrupted(base, entry.name, interruptedDir)) {
+                preservedConcurrent = true;
+              }
+            }
+          }
+
+          for (const name of movedToPreserved) {
+            try {
+              await renameWithRetry(safeResolve(preservedAt, name), safeResolve(base, name));
+            } catch {
+              allRestored = false;
+            }
+          }
+        } catch {
+          allRestored = false;
+        }
+
+        try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
+
+        if (allRestored) {
+          await fs.rmdir(preservedAt).catch(() => {});
+          await fs.unlink(markerPath).catch(() => {});
+          if (preservedConcurrent) {
+            err.interruptedFilesAt = interruptedDir;
+          }
+          throw err;
+        }
+
+        await atomicWriteJson(markerPath, {
+          ...markerBase,
+          phase: 'rollback-incomplete',
+        }).catch(() => {});
+        const wrapped = httpError(
+          err.statusCode || 500,
+          `Restore failed and could not roll back every file; remaining files are safely preserved at ${preservedAt}: ${err.message}`
+        );
+        wrapped.preservedAt = preservedAt;
+        if (preservedConcurrent) wrapped.interruptedFilesAt = interruptedDir;
+        wrapped.cause = err;
+        throw wrapped;
+      }
+
+      // 5. Remove temporary staging directory and crash marker; preservedAt stays intact under .trash/.
+      try { await fs.rm(stagingDir, { recursive: true, force: true }); } catch {}
+      await fs.unlink(markerPath).catch(() => {});
+
+      const result = {
+        ok: true,
+        restoredFiles: stagedShaMap.size,
+        preservedAt,
+        manifest: inspected.manifest,
+      };
+      if (preservedConcurrent) {
+        result.interruptedFilesAt = interruptedDir;
+      }
+      return result;
+    });
+  } finally {
+    await source.close();
+  }
 }
 
 function validateRetentionInt(value, fieldName) {
@@ -2048,9 +2676,9 @@ export async function thinBackups(
 }
 
 /**
- * Run an automatic daily backup if enabled, a folder is configured, and no backup
- * exists yet for this archive on today's date (UTC YYYY-MM-DD). Thins old backups
- * for this archive only and updates `backup-settings.json`.
+ * Run an automatic daily backup if enabled, a folder is configured, no interrupted
+ * restore is pending, and no backup exists yet for this archive on today's date (UTC YYYY-MM-DD).
+ * Thins old backups for this archive only and updates `backup-settings.json`.
  */
 export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } = {}) {
   const base = path.resolve(archiveDir);
@@ -2067,7 +2695,12 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
     throw httpError(400, 'Backup folder cannot be inside the archive directory.');
   }
 
-  const archiveId = settings.archiveId || deriveArchiveTag(base);
+  const markerPath = safeResolve(base, '.trash', RESTORE_MARKER_FILE);
+  if (await pathExists(markerPath)) {
+    return { ran: false, reason: 'restore-in-progress', settings };
+  }
+
+  const archiveId = await resolveBackupTag(base);
   await ensureDir(settings.folder);
   const today = formatUtcDate(nowDate);
   const existing = await listBackups(settings.folder, { archiveId });
@@ -2082,11 +2715,19 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
     };
   }
 
-  const created = await createArchiveBackup(base, {
-    destDir: settings.folder,
-    archiveId,
-    now: nowDate,
-  });
+  let created;
+  try {
+    created = await createArchiveBackup(base, {
+      destDir: settings.folder,
+      archiveId,
+      now: nowDate,
+    });
+  } catch (err) {
+    if (err && err.statusCode === 409 && /interrupted restore/i.test(err.message)) {
+      return { ran: false, reason: 'restore-in-progress', settings };
+    }
+    throw err;
+  }
 
   const thinned = await thinBackups(settings.folder, {
     keepDaily: settings.keepDaily,
@@ -2097,7 +2738,6 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
   });
 
   const updatedSettings = await updateBackupSettings(base, {
-    archiveId,
     lastBackupAt: nowDate.toISOString(),
     lastBackupFile: created.filename,
   });
@@ -2109,7 +2749,7 @@ export async function runScheduledBackupIfDue(archiveDir, { now = new Date() } =
     backup: {
       filename: created.filename,
       path: created.path,
-      size: created.buffer.length,
+      size: created.size,
       fileCount: created.fileCount,
     },
     manifest: created.manifest,

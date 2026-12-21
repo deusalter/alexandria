@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -245,10 +246,12 @@ async function populateRealisticArchive(archiveDir) {
   await writeFileEnsuringDir(path.join(archiveDir, 'custom', 'empty.txt'), Buffer.alloc(0));
   await writeFileEnsuringDir(path.join(archiveDir, 'custom', 'extra-note.txt'), 'Keep every user file.\n');
 
-  // Transient .tmp file and .trash/ snapshot that must be skipped by default.
+  // Transient .tmp files, .trash/ snapshots, and rebuildable .alexandria/ caches must be skipped by default.
   await writeFileEnsuringDir(path.join(archiveDir, '.state.json.1234.abcdef.tmp'), 'partial');
   await writeFileEnsuringDir(path.join(archiveDir, 'books', 'w-café', 'meta.json.tmp'), 'partial');
   await writeFileEnsuringDir(path.join(archiveDir, '.trash', 'pre-restore-old', 'old.txt'), 'old trash');
+  await writeFileEnsuringDir(path.join(archiveDir, '.alexandria', 'index.sqlite'), 'rebuildable cache');
+  await writeFileEnsuringDir(path.join(archiveDir, '.alexandria', 'undo.json'), '[]\n');
 
   return { binaryEpub };
 }
@@ -298,10 +301,11 @@ try {
     });
     assert.equal(created.fileCount, 14);
 
-    // Must exclude .tmp and .trash/ files.
+    // Must exclude .tmp, .trash/, and .alexandria/ cache files.
     const archivedPaths = created.manifest.files.map((f) => f.path);
     assert.ok(!archivedPaths.some((p) => p.endsWith('.tmp')));
     assert.ok(!archivedPaths.some((p) => p.startsWith('.trash/')));
+    assert.ok(!archivedPaths.some((p) => p === '.alexandria' || p.startsWith('.alexandria/')));
     assert.ok(archivedPaths.includes('books/w-café/source.epub'));
     assert.ok(archivedPaths.includes('manuscripts/ms-日本語/01-序章.md'));
     assert.ok(archivedPaths.includes('arrangements/arr-01.json'));
@@ -557,6 +561,254 @@ try {
     const rec2 = await recoverInterruptedRestore(a);
     assert.equal(rec2.recovered, false);
     assert.equal(rec2.reason, 'none');
+  });
+
+  await check('A: recoverInterruptedRestore is idempotent across retries and works after moving archiveDir', async () => {
+    // 1. Retrying recovery after a lock must NOT move already-recovered files back to .trash.
+    const a = path.join(rootTmp, 'idempotent-recover');
+    await writeFileEnsuringDir(path.join(a, 'books', 'w-a', 'meta.json'), '{}');
+    await writeFileEnsuringDir(path.join(a, 'memory', 'yours', 'x.md'), 'mine');
+    await writeFileEnsuringDir(path.join(a, 'notes', 'w-a.jsonl'), '{}\n');
+
+    const trash = path.join(a, '.trash');
+    const preName = 'pre-restore-2026-06-15T12-00-00-aabbccdd';
+    const pre = path.join(trash, preName);
+    await fs.mkdir(pre, { recursive: true });
+    for (const n of await fs.readdir(a)) {
+      if (n !== '.trash') await fs.rename(path.join(a, n), path.join(pre, n));
+    }
+    await writeFileEnsuringDir(
+      path.join(trash, '.restore-in-progress.json'),
+      JSON.stringify({ version: 1, phase: 'applying', preservedName: preName })
+    );
+
+    const origRename = fs.rename;
+    try {
+      fs.rename = async (s, d) => {
+        if (s === path.join(pre, 'notes')) {
+          throw Object.assign(new Error('lock'), { code: 'EIO' });
+        }
+        return origRename(s, d);
+      };
+      await assert.rejects(() => recoverInterruptedRestore(a));
+    } finally {
+      fs.rename = origRename;
+    }
+
+    // Retry recovery once lock clears: books and memory MUST remain live, and notes returns too.
+    const retryRes = await recoverInterruptedRestore(a);
+    assert.equal(retryRes.recovered, true);
+    assert.equal(await fs.readFile(path.join(a, 'books', 'w-a', 'meta.json'), 'utf8'), '{}');
+    assert.equal(await fs.readFile(path.join(a, 'memory', 'yours', 'x.md'), 'utf8'), 'mine');
+    assert.equal(await fs.readFile(path.join(a, 'notes', 'w-a.jsonl'), 'utf8'), '{}\n');
+
+    // 2. Moving/renaming archiveDir while marker is pending still recovers cleanly via relative names.
+    const beforeMove = path.join(rootTmp, 'move-before');
+    const afterMove = path.join(rootTmp, 'move-after');
+    await writeFileEnsuringDir(path.join(beforeMove, 'memory', 'yours', 'stay.md'), 'survived move\n');
+    const zip = (await createArchiveBackup(beforeMove)).buffer;
+
+    const origRename2 = fs.rename;
+    try {
+      fs.rename = async (s, d) => {
+        if (s.includes('.staging-restore') && d === path.join(beforeMove, 'memory')) {
+          throw new Error('simulated crash');
+        }
+        return origRename2(s, d);
+      };
+      await restoreArchiveBackup(beforeMove, zip).catch(() => {});
+    } finally {
+      fs.rename = origRename2;
+    }
+
+    // Manually simulate an unfinished marker written with relative preservedName, then rename folder.
+    const movedTrash = path.join(beforeMove, '.trash');
+    const pre2Name = 'pre-restore-moved-11223344';
+    await fs.mkdir(path.join(movedTrash, pre2Name), { recursive: true });
+    await fs.rename(path.join(beforeMove, 'memory'), path.join(movedTrash, pre2Name, 'memory'));
+    await writeFileEnsuringDir(
+      path.join(movedTrash, '.restore-in-progress.json'),
+      JSON.stringify({ version: 1, phase: 'applying', preservedName: pre2Name })
+    );
+    await fs.rename(beforeMove, afterMove);
+
+    const movedRec = await recoverInterruptedRestore(afterMove);
+    assert.equal(movedRec.recovered, true);
+    assert.equal(await fs.readFile(path.join(afterMove, 'memory', 'yours', 'stay.md'), 'utf8'), 'survived move\n');
+  });
+
+  await check('B: streaming backup, inspect, and restore work via FileHandle without fs.readFile on ZIP', async () => {
+    const src = path.join(rootTmp, 'stream-src');
+    const outDir = path.join(rootTmp, 'stream-out');
+    const dst = path.join(rootTmp, 'stream-dst');
+
+    // Create > 4 MiB precompressed .epub (stored streaming) + > 4 MiB compressible .txt (deflated streaming).
+    const bigEpub = crypto.randomBytes(5 * 1024 * 1024 + 123);
+    const bigText = Buffer.from('Alexandria streaming backup test line.\n'.repeat(140_000), 'utf8'); // > 5 MiB
+    assert.ok(bigText.length > 4 * 1024 * 1024);
+
+    await writeFileEnsuringDir(path.join(src, 'books', 'w-big', 'meta.json'), JSON.stringify({ id: 'w-big', title: 'Big Book' }) + '\n');
+    await writeFileEnsuringDir(path.join(src, 'books', 'w-big', 'source.epub'), bigEpub);
+    await writeFileEnsuringDir(path.join(src, 'custom', 'large-notes.txt'), bigText);
+
+    const created = await createArchiveBackup(src, { destDir: outDir, returnBuffer: false });
+    assert.equal(created.buffer, null);
+    assert.ok(created.size > 5 * 1024 * 1024);
+    assert.equal(created.fileCount, 3);
+
+    // Assert inspectBackup and restoreArchiveBackup NEVER call fs.readFile on the backup ZIP path!
+    const origReadFile = fs.readFile;
+    let readFileCalledOnZip = false;
+    try {
+      fs.readFile = async (p, ...rest) => {
+        if (typeof p === 'string' && path.resolve(p) === path.resolve(created.path)) {
+          readFileCalledOnZip = true;
+        }
+        return origReadFile(p, ...rest);
+      };
+
+      const inspected = await inspectBackup(created.path);
+      assert.equal(inspected.ok, true);
+      assert.equal(inspected.fileCount, 3);
+      assert.equal(inspected.totalBytes, created.totalBytes);
+
+      const restored = await restoreArchiveBackup(dst, created.path);
+      assert.equal(restored.ok, true);
+      assert.equal(restored.restoredFiles, 3);
+    } finally {
+      fs.readFile = origReadFile;
+    }
+
+    assert.equal(readFileCalledOnZip, false, 'inspectBackup/restoreArchiveBackup must use FileHandle, never fs.readFile on the ZIP');
+
+    // Verify byte-for-byte integrity of both streamed files.
+    assert.ok((await fs.readFile(path.join(dst, 'books', 'w-big', 'source.epub'))).equals(bigEpub));
+    assert.ok((await fs.readFile(path.join(dst, 'custom', 'large-notes.txt'))).equals(bigText));
+  });
+
+  await check('C: createArchiveBackup refuses and runScheduledBackupIfDue skips when restore marker exists', async () => {
+    const a = path.join(rootTmp, 'half-restored-archive');
+    const d = path.join(rootTmp, 'half-restored-backups');
+    await writeFileEnsuringDir(path.join(a, 'memory', 'yours', 'x.md'), 'mine\n');
+    await updateBackupSettings(a, { enabled: true, folder: d });
+
+    // Place an active restore marker simulating a killed restore.
+    const preName = 'pre-restore-2026-06-15T12-00-00-deadbeef';
+    await writeFileEnsuringDir(path.join(a, '.trash', preName, 'memory', 'yours', 'x.md'), 'mine\n');
+    await writeFileEnsuringDir(
+      path.join(a, '.trash', '.restore-in-progress.json'),
+      JSON.stringify({ version: 1, phase: 'applying', preservedName: preName })
+    );
+
+    await assert.rejects(
+      () => createArchiveBackup(a, { destDir: d }),
+      (err) => err && err.statusCode === 409
+    );
+
+    const sched = await runScheduledBackupIfDue(a, { now: new Date('2026-06-16T10:00:00Z') });
+    assert.equal(sched.ran, false);
+    assert.equal(sched.reason, 'restore-in-progress');
+    assert.equal((await listBackups(d)).length, 0);
+  });
+
+  await check('D: file saved concurrently during a successful restore is preserved in .trash/interrupted-restore-* instead of overwritten', async () => {
+    const a = path.join(rootTmp, 'concurrent-success-restore');
+    await writeFileEnsuringDir(path.join(a, 'books', 'w-1', 'meta.json'), '{"title":"Book"}\n');
+    await writeFileEnsuringDir(path.join(a, 'state.json'), '{"place":"old"}\n');
+    const zip = (await createArchiveBackup(a)).buffer;
+
+    // Inject a concurrent state.json write while books is being moved into place, before state.json moves.
+    const origRename = fs.rename;
+    let injected = false;
+    let res;
+    try {
+      fs.rename = async (s, d) => {
+        const ret = await origRename(s, d);
+        if (!injected && s.includes('.staging-restore') && d === path.join(a, 'books')) {
+          injected = true;
+          await writeFileEnsuringDir(path.join(a, 'state.json'), '{"place":"typed-during-restore"}\n');
+        }
+        return ret;
+      };
+      res = await restoreArchiveBackup(a, zip);
+    } finally {
+      fs.rename = origRename;
+    }
+
+    assert.equal(res.ok, true);
+    assert.ok(res.interruptedFilesAt, 'Expected interruptedFilesAt to record concurrently saved file');
+    // Restored state.json is live, AND concurrently written state.json is preserved verbatim in .trash!
+    assert.equal(await fs.readFile(path.join(a, 'state.json'), 'utf8'), '{"place":"old"}\n');
+    assert.equal(
+      await fs.readFile(path.join(res.interruptedFilesAt, 'state.json'), 'utf8'),
+      '{"place":"typed-during-restore"}\n'
+    );
+  });
+
+  await check('E & F: backup-settings.json stays local across restore, and copied or restored archives get distinct backup tags', async () => {
+    const a = path.join(rootTmp, 'ef-arch-a');
+    const b = path.join(rootTmp, 'ef-arch-b');
+    const c = path.join(rootTmp, 'ef-arch-c-copy');
+    const sharedDir = path.join(rootTmp, 'ef-shared-backups');
+
+    // F: Make an older backup BEFORE daily backups are enabled.
+    await writeFileEnsuringDir(path.join(a, 'memory', 'yours', 'a.md'), 'original A\n');
+    const olderBackup = await createArchiveBackup(a);
+
+    // Enable automatic backups on A, then restore olderBackup into A.
+    await updateBackupSettings(a, { enabled: true, folder: sharedDir });
+    await restoreArchiveBackup(a, olderBackup.buffer);
+    const afterRestoreSettings = await getBackupSettings(a);
+    assert.equal(afterRestoreSettings.enabled, true, 'Restoring an older backup must not disable daily backups');
+    assert.equal(afterRestoreSettings.folder, path.resolve(sharedDir));
+
+    // Also verify new backups exclude backup-settings.json and restore never restores .alexandria/ caches.
+    const newBackupA = await createArchiveBackup(a);
+    assert.ok(
+      !newBackupA.manifest.files.some((f) => f.path === 'backup-settings.json'),
+      'backup-settings.json must stay local and not be packaged into backups'
+    );
+
+    const cachePayload = Buffer.from('stale cache', 'utf8');
+    const cacheSha = crypto.createHash('sha256').update(cachePayload).digest('hex');
+    const zipWithCache = buildRawZip([
+      {
+        name: 'backup-manifest.json',
+        data: JSON.stringify({
+          format: 'alexandria-archive-backup',
+          version: 1,
+          createdAt: '2026-11-01T00:00:00.000Z',
+          counts: { works: 0, manuscripts: 0, annotations: 0, memories: 0, summons: 0, files: 1 },
+          files: [{ path: '.alexandria/index.sqlite', size: cachePayload.length, sha256: cacheSha }],
+        }),
+      },
+      { name: 'archive/.alexandria/index.sqlite', data: cachePayload },
+    ]);
+    const cacheDst = path.join(rootTmp, 'ef-cache-dst');
+    await writeFileEnsuringDir(path.join(cacheDst, '.alexandria', 'old-index.sqlite'), 'old cache');
+    const cacheRestore = await restoreArchiveBackup(cacheDst, zipWithCache);
+    assert.equal(cacheRestore.ok, true);
+    await assert.rejects(() => fs.access(path.join(cacheDst, '.alexandria')));
+
+    // E1: Restore A's backup into B, configure B to share sharedDir -> B gets its own series!
+    await restoreArchiveBackup(b, newBackupA.buffer);
+    await writeFileEnsuringDir(path.join(b, 'memory', 'yours', 'b.md'), 'only in B\n');
+    await updateBackupSettings(b, { enabled: true, folder: sharedDir });
+
+    // E2: Raw OS-level copy of A (including backup-settings.json verbatim!) to C -> C STILL gets its own tag via path hash!
+    await fs.cp(a, c, { recursive: true });
+    await writeFileEnsuringDir(path.join(c, 'memory', 'yours', 'c.md'), 'only in C\n');
+
+    const day = new Date('2026-11-01T10:00:00Z');
+    const runA = await runScheduledBackupIfDue(a, { now: day });
+    const runB = await runScheduledBackupIfDue(b, { now: day });
+    const runC = await runScheduledBackupIfDue(c, { now: day });
+
+    assert.equal(runA.ran, true);
+    assert.equal(runB.ran, true, 'Restored archive B sharing backup folder must back up independently');
+    assert.equal(runC.ran, true, 'OS-copied archive C with copied backup-settings.json must back up independently');
+    assert.equal(new Set([runA.archiveId, runB.archiveId, runC.archiveId]).size, 3);
+    assert.equal(new Set([runA.backup.filename, runB.backup.filename, runC.backup.filename]).size, 3);
   });
 
   await check('createArchiveBackup and inspectBackup enforce identical entry and byte limits (and support 500-book library limits)', async () => {
