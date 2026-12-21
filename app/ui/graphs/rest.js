@@ -1,0 +1,330 @@
+/**
+ * Shared rest & frame scheduler for the five Alexandria WebGL graphs.
+ *
+ * How a graph uses it:
+ *   import { createRest } from '../../rest.js';
+ *
+ *   const rest = createRest({
+ *     busy: () => boolean,     // true while camera, easing, arrangements, years, ambient, pointer, or async readbacks are active
+ *     hasDecor: () => boolean, // optional: true when decorative motion is enabled (default true)
+ *     keepWind: () => boolean, // optional: true while ambient mode runs so decorative motion stays at full speed
+ *     onResize: () => void,    // optional: called when viewport dimensions change (including after unhiding)
+ *     onShow: () => void,      // optional: called right before drawing after unhiding
+ *   });
+ *
+ *   rest.loop((now, dt, wind) => {
+ *     // Advance real transitions and camera with dt.
+ *     // Advance decorative motion (birds, sky turn, glints, clouds, light drift) with dt * wind.
+ *     // wind eases smoothly 1 -> 0 after calm seconds (default 20 s) and 0 -> 1 on wake without jumps.
+ *   });
+ *
+ * Call rest.wake() when input or an external message should wake decorative motion too.
+ * Call rest.nudge() when an internal async event (fonts loaded, timeout expired, readback ready) needs a redraw
+ * without restarting the 20 s decorative countdown.
+ * Support { type: 'graph.control', op: 'sleep', on: true|false } by calling rest.setSleeping(!!m.on).
+ *
+ * Query parameter ?calm=<seconds> overrides the 20 s calm window (for tests).
+ */
+
+const DEFAULT_CALM_SEC = 20;
+
+function parseCalmSeconds() {
+  try {
+    const q = new URLSearchParams(location.search).get('calm');
+    if (q !== null && q !== '') {
+      const v = Number(q);
+      if (Number.isFinite(v) && v >= 0) return v;
+    }
+  } catch (_) {}
+  return DEFAULT_CALM_SEC;
+}
+
+function checkFrameElementHidden() {
+  try {
+    const fe = window.frameElement;
+    if (!fe) return false;
+    if (fe.hidden) return true;
+    const pWin = fe.ownerDocument && fe.ownerDocument.defaultView;
+    if (pWin) {
+      const cs = pWin.getComputedStyle(fe);
+      if (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse') return true;
+    }
+    const r = fe.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return true;
+  } catch (_) {
+    // Cross-origin frame: rely on document.hidden, IntersectionObserver, size, and sleep message.
+  }
+  return false;
+}
+
+export function createRest(opts = {}) {
+  const calmSec = opts.calm != null ? Math.max(0, Number(opts.calm) || 0) : parseCalmSeconds();
+  // 2 s wind-down and 1 s wind-up at the default 20 s calm window; scaled proportionally when shortened via ?calm=
+  const windDownSec = calmSec >= 4 ? 2.0 : Math.min(2.0, calmSec * 0.25);
+  const windUpSec = calmSec >= 4 ? 1.0 : Math.min(1.0, Math.max(0.15, calmSec * 0.2));
+
+  const busyFn = typeof opts.busy === 'function' ? opts.busy : () => false;
+  const hasDecorFn = typeof opts.hasDecor === 'function' ? opts.hasDecor : () => true;
+  const keepWindFn = typeof opts.keepWind === 'function' ? opts.keepWind : () => false;
+  const onResizeFn = typeof opts.onResize === 'function' ? opts.onResize : null;
+  const onShowFn = typeof opts.onShow === 'function' ? opts.onShow : null;
+
+  const reducedMQ = typeof window.matchMedia === 'function'
+    ? window.matchMedia('(prefers-reduced-motion: reduce)')
+    : null;
+  let reduced = !!(reducedMQ && reducedMQ.matches);
+
+  let frameFn = null;
+  let rafId = 0;
+  let lastNow = 0;
+  let needDraw = false;
+  let lastWakeAt = performance.now();
+  let windRaw = (!reduced && calmSec > 0) ? 1 : 0;
+  let windEased = windRaw;
+
+  let docHidden = !!document.hidden;
+  let sleepHidden = false;
+  let ioHidden = false;
+  let frameHidden = checkFrameElementHidden();
+  let sizeHidden = window.innerWidth <= 0 || window.innerHeight <= 0;
+  let wasHidden = docHidden || sleepHidden || ioHidden || frameHidden || sizeHidden;
+
+  let lastW = window.innerWidth;
+  let lastH = window.innerHeight;
+  let lastDpr = window.devicePixelRatio || 1;
+  let resizedWhileHidden = false;
+
+  const isHidden = () => docHidden || sleepHidden || ioHidden || frameHidden || sizeHidden;
+
+  function schedule() {
+    if (!frameFn || rafId || isHidden()) return;
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function stopNow() {
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    lastNow = 0;
+  }
+
+  function checkSizeAndResize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const d = window.devicePixelRatio || 1;
+    if (w <= 0 || h <= 0) return false;
+    if (resizedWhileHidden || w !== lastW || h !== lastH || d !== lastDpr) {
+      lastW = w;
+      lastH = h;
+      lastDpr = d;
+      resizedWhileHidden = false;
+      if (onResizeFn) onResizeFn();
+      return true;
+    }
+    return false;
+  }
+
+  function syncHidden() {
+    docHidden = !!document.hidden;
+    frameHidden = checkFrameElementHidden();
+    sizeHidden = window.innerWidth <= 0 || window.innerHeight <= 0;
+    const nowHidden = isHidden();
+    if (nowHidden) {
+      wasHidden = true;
+      stopNow();
+      return;
+    }
+    if (wasHidden) {
+      wasHidden = false;
+      lastNow = 0;
+      checkSizeAndResize();
+      if (onShowFn) onShowFn();
+      needDraw = true;
+      if (!reduced && calmSec > 0) lastWakeAt = performance.now();
+      schedule();
+    }
+  }
+
+  function wake() {
+    lastWakeAt = performance.now();
+    needDraw = true;
+    schedule();
+  }
+
+  function nudge() {
+    needDraw = true;
+    schedule();
+  }
+
+  function tick(now) {
+    rafId = 0;
+    if (isHidden()) {
+      wasHidden = true;
+      lastNow = 0;
+      return;
+    }
+    const dt = lastNow > 0 ? Math.min(0.05, Math.max(0.0005, (now - lastNow) / 1000)) : 1 / 60;
+    lastNow = now;
+
+    const decorOn = !reduced && !!hasDecorFn();
+    const stayAwake = !!keepWindFn();
+    const inCalmWindow = calmSec > 0 && (now - lastWakeAt) < calmSec * 1000;
+
+    if (!decorOn) {
+      windRaw = 0;
+    } else if (stayAwake || inCalmWindow) {
+      windRaw = windUpSec > 0 ? Math.min(1, windRaw + dt / windUpSec) : 1;
+    } else {
+      windRaw = windDownSec > 0 ? Math.max(0, windRaw - dt / windDownSec) : 0;
+    }
+    windEased = windRaw * windRaw * (3 - 2 * windRaw);
+
+    needDraw = false;
+    if (frameFn) frameFn(now, dt, windEased);
+
+    if (isHidden()) {
+      wasHidden = true;
+      lastNow = 0;
+      return;
+    }
+
+    const wantBusy = !!busyFn();
+    const wantDecor = decorOn && (stayAwake || inCalmWindow || windRaw > 0);
+    if (wantBusy || wantDecor || needDraw) {
+      rafId = requestAnimationFrame(tick);
+    } else {
+      lastNow = 0;
+    }
+  }
+
+  // Wake on user input over the graph
+  const wakeEvents = ['pointermove', 'pointerdown', 'pointerup', 'wheel', 'keydown', 'keyup', 'touchstart', 'touchmove', 'focus'];
+  for (const ev of wakeEvents) {
+    window.addEventListener(ev, wake, { passive: true, capture: true });
+  }
+
+  // Wake on parent/window messages (except sleep: true)
+  window.addEventListener('message', (ev) => {
+    const m = ev.data;
+    if (m && typeof m === 'object' && m.type === 'graph.control' && m.op === 'sleep' && m.on) return;
+    wake();
+  }, { capture: true });
+
+  // Visibility & hidden detection
+  document.addEventListener('visibilitychange', syncHidden);
+
+  window.addEventListener('resize', () => {
+    sizeHidden = window.innerWidth <= 0 || window.innerHeight <= 0;
+    if (isHidden()) {
+      resizedWhileHidden = true;
+      syncHidden();
+      return;
+    }
+    checkSizeAndResize();
+    nudge();
+  });
+
+  const cleanups = [];
+
+  if (typeof ResizeObserver === 'function') {
+    try {
+      const ro = new ResizeObserver(() => {
+        sizeHidden = window.innerWidth <= 0 || window.innerHeight <= 0;
+        if (isHidden()) {
+          resizedWhileHidden = true;
+          syncHidden();
+        } else if (wasHidden) {
+          syncHidden();
+        } else if (checkSizeAndResize()) {
+          nudge();
+        }
+      });
+      ro.observe(document.documentElement);
+      cleanups.push(() => ro.disconnect());
+    } catch (_) {}
+  }
+
+  if (typeof IntersectionObserver === 'function') {
+    try {
+      const io = new IntersectionObserver((entries) => {
+        const e = entries[entries.length - 1];
+        if (!e) return;
+        ioHidden = !e.isIntersecting || e.intersectionRect.width <= 0 || e.intersectionRect.height <= 0;
+        syncHidden();
+      }, { threshold: 0 });
+      io.observe(document.documentElement);
+      cleanups.push(() => io.disconnect());
+    } catch (_) {}
+  }
+
+  // Observe same-origin iframe and its ancestors for hidden/class/style changes (e.g. #graph-host toggling .on or frame.hidden)
+  try {
+    const fe = window.frameElement;
+    if (fe && typeof MutationObserver === 'function') {
+      const mo = new MutationObserver(syncHidden);
+      let cur = fe;
+      while (cur && cur.nodeType === 1) {
+        mo.observe(cur, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+        cur = cur.parentElement;
+      }
+      cleanups.push(() => mo.disconnect());
+      const pWin = fe.ownerDocument && fe.ownerDocument.defaultView;
+      if (pWin) {
+        const onParentResize = () => {
+          if (isHidden()) resizedWhileHidden = true;
+          syncHidden();
+        };
+        pWin.addEventListener('resize', onParentResize, { passive: true });
+        cleanups.push(() => {
+          try { pWin.removeEventListener('resize', onParentResize); } catch (_) {}
+        });
+      }
+    }
+  } catch (_) {}
+
+  window.addEventListener('pagehide', () => {
+    stopNow();
+    for (const fn of cleanups) { try { fn(); } catch (_) {} }
+  });
+
+  if (reducedMQ && reducedMQ.addEventListener) {
+    reducedMQ.addEventListener('change', (e) => {
+      reduced = !!e.matches;
+      if (reduced) {
+        windRaw = 0;
+        windEased = 0;
+      }
+      nudge();
+    });
+  }
+
+  // Redraw when fonts finish loading
+  if (document.fonts) {
+    if (document.fonts.ready) document.fonts.ready.then(nudge);
+    if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', nudge);
+  }
+
+  return {
+    calmSeconds: calmSec,
+    loop(fn) {
+      frameFn = fn;
+      lastWakeAt = performance.now();
+      windRaw = (!reduced && calmSec > 0) ? 1 : 0;
+      windEased = windRaw;
+      needDraw = true;
+      syncHidden();
+      schedule();
+    },
+    wake,
+    nudge,
+    setSleeping(on) {
+      sleepHidden = !!on;
+      syncHidden();
+    },
+    isHidden,
+    isResting: () => !rafId && !isHidden(),
+    wind: () => windEased,
+    reduced: () => reduced,
+  };
+}

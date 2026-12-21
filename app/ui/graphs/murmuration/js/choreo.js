@@ -362,7 +362,7 @@ export function makeChoreo(ctx) {
 
   // ---------------------------------------------------------------------------------------------
   // The executor + exact batch undo (camera, zoom, selection, sky, weather, flocks, streams, tempo)
-  let queue = Promise.resolve(), runId = 0, lastRevertAt = -1e9, nextBatchId = 0;
+  let queue = Promise.resolve(), runId = 0, lastRevertAt = -1e9, nextBatchId = 0, running = 0, easing = false;
   let baseline = null, lastBaseline = null, arrangedSnap = null, restoreBoost = 0;
   const hasApplied = (n = cursor) => n > 0 && log.slice(0, n).some((e) => !e.refused && e.d.verb !== 'revert');
   function captureBaseline(explicit = null) {
@@ -377,40 +377,45 @@ export function makeChoreo(ctx) {
     const id = ++runId;
     const instant = !!opt.instant;
     const batchId = ++nextBatchId;
+    running++;
     const run = queue.then(async () => {
-      const refused = [];
-      let applied = 0;
-      if (cursor < log.length) log.length = cursor;                     // a new batch after stepping back drops the bars after it
-      const wasActiveBefore = hasApplied(cursor);
-      let batchBefore = opt.before ? { ...opt.before } : (opt.baseline ? { ...opt.baseline } : null);
-      if (!batchBefore) {
-        if (!wasActiveBefore && revertedRecently(1000) && lastBaseline) batchBefore = { ...lastBaseline };
-        else if (ctx.snapshot) batchBefore = ctx.snapshot();
-      }
-      if (!wasActiveBefore && batchBefore) baseline = { ...batchBefore };
-      for (let idx = 0; idx < list.length; idx++) {
-        const d = list[idx];
-        if (id !== runId && !opt.force) break;
-        const camBefore = ctx.snapshot ? ctx.snapshot() : null;
-        const s = JSON.parse(JSON.stringify(state));
-        const r = applyTo(s, d);
-        const entry = { d: JSON.parse(JSON.stringify(d)), text: r.text || '', refused: r.refused || null, proposal: !!opt.proposal, t: Date.now(), batch: batchId, batchBefore, camBefore };
-        log.push(entry); cursor = log.length;
-        if (r.refused) refused.push({ index: idx, verb: String((d && d.verb) || ''), reason: String(r.refused) });
-        else { applied++; state = s; untouched = false; arrangedSnap = null; }
-        if (!r.refused && d.verb === 'frame') frameOn(flocksOf(d.target || 'all'), (d.params || {}).over, instant);
-        if (!r.refused && d.verb === 'keep') keepView((d.params || {}).name || entry.text);
-        if (!r.refused && d.verb === 'revert' && baseline && ctx.restore) { restoreBoost = 1.4; ctx.restore(baseline, instant || REDUCED, false); baseline = null; }
-        if (instant) snapNext = true;
-        ctx.changed({ fromDirect: true });
-        if (!instant) {
-          const over = d.verb === 'hold' ? ((d.params || {}).for ?? 1) : ((d.params || {}).over ?? DEFAULT_OVER[d.verb] ?? 1);
-          if (!(d.params || {}).with && idx < list.length - 1) await sleep(REDUCED ? Math.min(0.35, over) : over);
+      try {
+        const refused = [];
+        let applied = 0;
+        if (cursor < log.length) log.length = cursor;                     // a new batch after stepping back drops the bars after it
+        const wasActiveBefore = hasApplied(cursor);
+        let batchBefore = opt.before ? { ...opt.before } : (opt.baseline ? { ...opt.baseline } : null);
+        if (!batchBefore) {
+          if (!wasActiveBefore && revertedRecently(1000) && lastBaseline) batchBefore = { ...lastBaseline };
+          else if (ctx.snapshot) batchBefore = ctx.snapshot();
         }
+        if (!wasActiveBefore && batchBefore) baseline = { ...batchBefore };
+        for (let idx = 0; idx < list.length; idx++) {
+          const d = list[idx];
+          if (id !== runId && !opt.force) break;
+          const camBefore = ctx.snapshot ? ctx.snapshot() : null;
+          const s = JSON.parse(JSON.stringify(state));
+          const r = applyTo(s, d);
+          const entry = { d: JSON.parse(JSON.stringify(d)), text: r.text || '', refused: r.refused || null, proposal: !!opt.proposal, t: Date.now(), batch: batchId, batchBefore, camBefore };
+          log.push(entry); cursor = log.length;
+          if (r.refused) refused.push({ index: idx, verb: String((d && d.verb) || ''), reason: String(r.refused) });
+          else { applied++; state = s; untouched = false; arrangedSnap = null; }
+          if (!r.refused && d.verb === 'frame') frameOn(flocksOf(d.target || 'all'), (d.params || {}).over, instant);
+          if (!r.refused && d.verb === 'keep') keepView((d.params || {}).name || entry.text);
+          if (!r.refused && d.verb === 'revert' && baseline && ctx.restore) { restoreBoost = 1.4; ctx.restore(baseline, instant || REDUCED, false); baseline = null; }
+          if (instant) snapNext = true;
+          ctx.changed({ fromDirect: true });
+          if (!instant) {
+            const over = d.verb === 'hold' ? ((d.params || {}).for ?? 1) : ((d.params || {}).over ?? DEFAULT_OVER[d.verb] ?? 1);
+            if (!(d.params || {}).with && idx < list.length - 1) await sleep(REDUCED ? Math.min(0.35, over) : over);
+          }
+        }
+        if (!wasActiveBefore && applied === 0) baseline = null;
+        if (instant) snapNext = true;
+        return { ok: refused.length === 0, applied, refused };
+      } finally {
+        running = Math.max(0, running - 1);
       }
-      if (!wasActiveBefore && applied === 0) baseline = null;
-      if (instant) snapNext = true;
-      return { ok: refused.length === 0, applied, refused };
     });
     queue = run.catch(() => ({ ok: false, applied: 0, refused: [] }));
     return run;
@@ -549,7 +554,12 @@ export function makeChoreo(ctx) {
     const brisk = restoreBoost > 0;
     if (restoreBoost > 0) restoreBoost = Math.max(0, restoreBoost - dt);
     codexClock += dt; const tick = codexClock > 0.42; if (tick) codexClock = 0;
-    const approach = (cur, tgt, k) => (Math.abs(tgt - cur) < 1e-3 ? tgt : cur + (tgt - cur) * k);
+    let moving = restoreBoost > 0;
+    const approach = (cur, tgt, k) => {
+      if (Math.abs(tgt - cur) < 1e-3 || k >= 1) return tgt;
+      moving = true;
+      return cur + (tgt - cur) * k;
+    };
     for (const k of cl) {
       const F = S.f[k.c], v = vel[k.c], ox = k.cx, oy = k.cy;
       if (snap) { k.cx = F.x; k.cy = F.y; v[0] = v[1] = 0; mid[k.c] = [F.x, F.y]; }
@@ -570,7 +580,8 @@ export function makeChoreo(ctx) {
           const ax = w * w * (tx - k.cx) - 2 * z * w * v[0], ay = w * w * (ty - k.cy) - 2 * z * w * v[1];
           v[0] += ax * h; v[1] += ay * h; k.cx += v[0] * h; k.cy += v[1] * h;
         }
-        if (brisk && Math.hypot(F.x - k.cx, F.y - k.cy) < 0.05) { k.cx = F.x; k.cy = F.y; v[0] = v[1] = 0; }
+        if (Math.hypot(F.x - k.cx, F.y - k.cy) < 0.15 && Math.hypot(v[0], v[1]) < 0.8) { k.cx = F.x; k.cy = F.y; v[0] = v[1] = 0; }
+        else moving = true;
       }
       k.dcx += k.cx - ox; k.dcy += k.cy - oy;
       const e = snap ? 1 : 1 - Math.exp(-dt / (brisk ? 0.11 : 0.7));
@@ -584,7 +595,7 @@ export function makeChoreo(ctx) {
       const t = S.pairs[i];
       const sent = S.pairBy[i] ? 1 : 0;
       if (p.sent !== sent) { p.sent = sent; pdirty = true; }
-      if (Math.abs(p.onT - t) > 1e-3) { p.onT += (t - p.onT) * (snap ? 1 : 1 - Math.exp(-dt / (brisk ? 0.10 : 0.5))); if (Math.abs(p.onT - t) < 0.004) p.onT = t; pdirty = true; }
+      if (Math.abs(p.onT - t) > 1e-3) { p.onT += (t - p.onT) * (snap ? 1 : 1 - Math.exp(-dt / (brisk ? 0.10 : 0.5))); if (Math.abs(p.onT - t) < 0.004) p.onT = t; else moving = true; pdirty = true; }
     });
     if (pdirty) ctx.uploadPairs();
     WX.cloud = approach(WX.cloud, S.sky.cloud, e); WX.haze = approach(WX.haze, S.sky.haze, e); WX.wind = approach(WX.wind, S.sky.wind, e);
@@ -604,6 +615,7 @@ export function makeChoreo(ctx) {
     WX.sun = WX.sun == null ? sunT : approach(WX.sun, sunT, e);
     WX.sunSet = S.sky.sun != null;
     TEMPO.v = approach(TEMPO.v, S.tempo, e);
+    easing = moving;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -1026,6 +1038,7 @@ export function makeChoreo(ctx) {
 
   return {
     direct, describe, compose, REQUESTS, propose, keepProposal, dismissProposal, update, markOf, isFolded, noteOf, offAxis, drawNotation, setCursor, stepBack, stepForward, revertAll, revertedRecently, toggleUntouched, recall, captureBaseline, clearBaseline,
+    busy: () => running > 0 || easing || !!proposal,
     get log() { return log; }, get cursor() { return cursor; }, get untouched() { return untouched; }, get proposal() { return proposal; }, get state() { return state; }, get kept() { return kept; },
     active, agentsInPlay, byName, json: () => JSON.stringify(log.slice(0, cursor).map((e) => e.d), null, 1),
   };
