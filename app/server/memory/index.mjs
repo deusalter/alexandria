@@ -19,9 +19,15 @@ export {
 } from './store.mjs';
 
 export {
+  inferKindFromRef,
+  resolveAnchorRef,
+  loadArchiveExclusionMap,
+  ancestorChainOf,
   getExclusions,
   setExclusion,
+  setAllowance,
   matchExclusion,
+  isMemoryEntryExcluded,
   isExcluded,
   filterOutboundItems,
   previewOutbound,

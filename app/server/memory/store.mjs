@@ -5,11 +5,13 @@ import {
   ensureDir,
   atomicWriteFile,
   atomicWriteJson,
+  readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { withArchiveLock } from './lock.mjs';
+import { getExclusions, loadArchiveExclusionMap, isMemoryEntryExcluded } from './privacy.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
-
 export const MEMORY_KINDS = ['understanding', 'interpretation', 'hypothesis', 'research'];
 export const MEMORY_ABOUTS = ['you', 'work'];
 export const MEMORY_STATUSES = ['held', 'contested', 'withdrawn'];
@@ -60,6 +62,13 @@ const STATUS_MAP = {
   abandoned: 'withdrawn',
 };
 
+const HUMAN_DECIDED_STATUSES = new Set([
+  'contested',
+  'contested-by-human',
+  'rejected-by-human',
+  'confirmed-by-human',
+]);
+
 const STOPWORDS = new Set([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'being', 'but', 'by',
   'can', 'could', 'did', 'do', 'does', 'for', 'from', 'had', 'has', 'have',
@@ -73,20 +82,14 @@ const STOPWORDS = new Set([
   'you', 'your', 'yours',
 ]);
 
-const writeQueues = new Map();
-
-function enqueueWrite(archiveDir, fn) {
-  const key = path.resolve(archiveDir);
-  const prev = writeQueues.get(key) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  writeQueues.set(key, next.catch(() => {}));
-  return next;
-}
-
 function httpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
+}
+
+function naturalSort(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 }
 
 export function normalizeAgentId(agent) {
@@ -145,7 +148,7 @@ function normalizeEvidence(rawEvidence) {
   for (const item of rawEvidence) {
     if (typeof item === 'string') {
       const trimmed = item.trim();
-      if (trimmed) out.push({ ref: trimmed, quote: '', note: '', for: true, weight: 1 });
+      if (trimmed) out.push({ ref: trimmed, quote: '', note: trimmed, for: true, weight: 1 });
       continue;
     }
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
@@ -153,20 +156,21 @@ function normalizeEvidence(rawEvidence) {
     }
     const ref = typeof item.ref === 'string' && item.ref.trim() ? item.ref.trim() : null;
     const quote = typeof item.quote === 'string' ? item.quote : '';
-    const note = typeof item.note === 'string' ? item.note.trim() : '';
+    const rawNote = typeof item.note === 'string' ? item.note.trim() : '';
+    const note = rawNote || quote || (ref || '');
     let isFor = true;
     if (typeof item.for === 'boolean') {
       isFor = item.for;
     } else if (item.weight === -1) {
       isFor = false;
     }
-    if (!ref && !quote.trim() && !note) continue;
+    if (!ref && !quote.trim() && !rawNote) continue;
     out.push({
       ref,
       quote,
+      note,
       for: isFor,
       weight: isFor ? 1 : -1,
-      ...(note ? { note } : {}),
     });
   }
   return out;
@@ -260,11 +264,18 @@ async function listAgentJsonlFiles(archiveDir, agentId) {
   }
   return dirents
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
-    .map((d) => safeResolve(agentDir, d.name))
-    .sort();
+    .map((d) => d.name)
+    .sort(naturalSort)
+    .map((name) => safeResolve(agentDir, name));
 }
 
-function inferBucketFromFilename(filePath) {
+function inferBucketFromEntryAndFile(entry, filePath) {
+  const raw = String(entry?.kind || '').toLowerCase();
+  if (raw === 'understanding') return 'understanding';
+  if (raw === 'interpretation' || raw === 'interpretations') return 'interpretations';
+  if (raw === 'hypothesis' || raw === 'hypotheses') return 'hypotheses';
+  if (raw === 'research') return 'research';
+
   const base = path.basename(filePath, '.jsonl').toLowerCase();
   if (base.includes('interpret')) return 'interpretations';
   if (base.includes('hypothes')) return 'hypotheses';
@@ -272,15 +283,25 @@ function inferBucketFromFilename(filePath) {
   return 'understanding';
 }
 
+function synthesizeId(agentId, bucket, bucketIdx) {
+  const kind = BUCKET_TO_KIND[bucket] || 'understanding';
+  const prefix = AGENT_PREFIX[agentId] || agentId.slice(0, 2);
+  const kindChar = KIND_CHAR[kind] || 'u';
+  return `${prefix}-${kindChar}-${String(bucketIdx + 1).padStart(2, '0')}`;
+}
+
 function hydrateEvidenceItem(ev) {
   if (!ev || typeof ev !== 'object') return null;
   const isFor = typeof ev.for === 'boolean' ? ev.for : ev.weight !== -1;
+  const quote = typeof ev.quote === 'string' ? ev.quote : '';
+  const rawNote = typeof ev.note === 'string' ? ev.note : '';
+  const ref = typeof ev.ref === 'string' && ev.ref ? ev.ref : null;
   return {
-    ref: typeof ev.ref === 'string' && ev.ref ? ev.ref : null,
-    quote: typeof ev.quote === 'string' ? ev.quote : '',
+    ref,
+    quote,
+    note: rawNote || quote || (ref || ''),
     for: isFor,
     weight: isFor ? 1 : -1,
-    ...(typeof ev.note === 'string' && ev.note ? { note: ev.note } : {}),
   };
 }
 
@@ -291,15 +312,15 @@ function hydrateHistory(rawEntry, fallbackSure) {
   return rawList
     .filter((h) => h && typeof h === 'object')
     .map((h) => {
-      const sure = typeof h.sure === 'number'
+      const sure = typeof h.sure === 'number' && Number.isFinite(h.sure)
         ? h.sure
-        : (typeof h.confidence === 'number' ? h.confidence : fallbackSure);
+        : (typeof h.confidence === 'number' && Number.isFinite(h.confidence) ? h.confidence : fallbackSure);
       return {
+        ...h,
         date: typeof h.date === 'string' && h.date ? h.date : (rawEntry.updated || rawEntry.date || rawEntry.created || todayIso()),
         sure,
+        confidence: sure,
         note: typeof h.note === 'string' ? h.note : '',
-        ...(h.action ? { action: h.action } : {}),
-        ...(h.by ? { by: h.by } : {}),
       };
     });
 }
@@ -320,12 +341,13 @@ function hydrateReply(rawEntry) {
   return null;
 }
 
-function hydrateEntry(agentId, rawEntry, fallbackBucket = 'understanding') {
-  const kind = normalizeMemoryKind(rawEntry.kind) || BUCKET_TO_KIND[fallbackBucket] || 'understanding';
+function hydrateEntry(agentId, rawEntry, bucket, resolvedId) {
+  const kind = normalizeMemoryKind(rawEntry.kind) || BUCKET_TO_KIND[bucket] || 'understanding';
   const sure = typeof rawEntry.sure === 'number' && Number.isFinite(rawEntry.sure)
     ? rawEntry.sure
     : (typeof rawEntry.confidence === 'number' && Number.isFinite(rawEntry.confidence) ? rawEntry.confidence : 0.6);
-  const status = normalizeMemoryStatus(rawEntry.status, 'held') || 'held';
+  const rawStatus = typeof rawEntry.status === 'string' && rawEntry.status ? rawEntry.status : 'held';
+  const normalizedStatus = normalizeMemoryStatus(rawStatus, 'held') || 'held';
   const about = rawEntry.about === 'you' || rawEntry.about === 'work'
     ? rawEntry.about
     : (kind === 'understanding' ? 'you' : 'work');
@@ -340,9 +362,13 @@ function hydrateEntry(agentId, rawEntry, fallbackBucket = 'understanding') {
     : [];
   const history = hydrateHistory(rawEntry, sure);
   const reply = hydrateReply(rawEntry);
+  const replies = Array.isArray(rawEntry.replies)
+    ? rawEntry.replies.slice()
+    : (reply ? [{ text: reply.text, date: reply.date }] : []);
 
   return {
     ...rawEntry,
+    id: resolvedId,
     agent: agentId,
     kind,
     claim,
@@ -352,30 +378,105 @@ function hydrateEntry(agentId, rawEntry, fallbackBucket = 'understanding') {
     evidence,
     history,
     revisions: Array.isArray(rawEntry.revisions) ? rawEntry.revisions : history,
-    status,
+    status: normalizedStatus,
+    rawStatus,
     reply,
+    replies,
     updated: rawEntry.updated || rawEntry.date || rawEntry.created || todayIso(),
   };
 }
 
-async function nextMemoryId(archiveDir, agentId, kind) {
-  const prefix = `${AGENT_PREFIX[agentId]}-${KIND_CHAR[kind]}-`;
+function isContestedOrRejected(rawEntry) {
+  const st = String(rawEntry?.status || '').toLowerCase();
+  if (st === 'contested' || st === 'contested-by-human' || st === 'rejected-by-human') return true;
+  const hStance = String(rawEntry?.human?.stance || '').toLowerCase();
+  if (hStance === 'contested' || hStance === 'rejected') return true;
+  return false;
+}
+
+function isHumanDecided(rawEntry) {
+  const st = String(rawEntry?.status || '').toLowerCase();
+  if (HUMAN_DECIDED_STATUSES.has(st)) return true;
+  if (rawEntry?.human && typeof rawEntry.human.stance === 'string' && rawEntry.human.stance) return true;
+  return false;
+}
+
+/**
+ * Scan every entry for an agent matching archive.mjs's exact bucket indexing so
+ * hand-written entries without an explicit `id` get the exact same synthetic ID
+ * (e.g. `cl-u-01`) as loadArchive().
+ */
+async function scanAgentEntries(archiveDir, agentId) {
   const files = await listAgentJsonlFiles(archiveDir, agentId);
-  let maxNum = 0;
-  const seen = new Set();
+  const bucketCounts = { understanding: 0, interpretations: 0, hypotheses: 0, research: 0 };
+  const results = [];
 
   for (const filePath of files) {
     const rows = await readJsonlRows(filePath);
-    for (const { obj } of rows) {
-      if (!obj || typeof obj.id !== 'string') continue;
-      seen.add(obj.id);
-      if (obj.id.startsWith(prefix)) {
-        const tail = obj.id.slice(prefix.length);
-        if (/^\d+$/.test(tail)) {
-          const n = Number(tail);
-          if (n > maxNum) maxNum = n;
-        }
+    for (let index = 0; index < rows.length; index++) {
+      const row = rows[index];
+      if (!row.obj) continue;
+      const bucket = inferBucketFromEntryAndFile(row.obj, filePath);
+      const bucketIdx = bucketCounts[bucket] || 0;
+      bucketCounts[bucket] = bucketIdx + 1;
+      const resolvedId = (typeof row.obj.id === 'string' && row.obj.id.trim())
+        ? row.obj.id.trim()
+        : synthesizeId(agentId, bucket, bucketIdx);
+      results.push({
+        agent: agentId,
+        filePath,
+        rows,
+        index,
+        bucket,
+        rawEntry: row.obj,
+        id: resolvedId,
+        entry: hydrateEntry(agentId, row.obj, bucket, resolvedId),
+      });
+    }
+  }
+  return results;
+}
+
+async function locateEntry(archiveDir, id) {
+  if (typeof id !== 'string' || !id.trim()) return null;
+  const wanted = id.trim();
+  for (const agentId of AGENT_IDS) {
+    const scanned = await scanAgentEntries(archiveDir, agentId);
+    const hit = scanned.find((x) => x.id === wanted);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function nextMonotonicMemoryId(archiveDir, agentId, kind) {
+  const prefix = `${AGENT_PREFIX[agentId]}-${KIND_CHAR[kind]}-`;
+  const counterPath = safeResolve(archiveDir, 'memory', 'agents', '.counters.json');
+  const counters = (await readJsonIfExists(counterPath, {})) || {};
+  let maxNum = Number.isInteger(counters[prefix]) ? counters[prefix] : 0;
+  const seen = new Set();
+
+  // Scan active entries.
+  const scanned = await scanAgentEntries(archiveDir, agentId);
+  for (const item of scanned) {
+    seen.add(item.id);
+    if (item.id.startsWith(prefix)) {
+      const tail = item.id.slice(prefix.length);
+      if (/^\d+$/.test(tail)) {
+        const n = Number(tail);
+        if (n > maxNum) maxNum = n;
       }
+    }
+  }
+
+  // Also scan trash/agent-memory so deleted IDs are never reused even if .counters.json was removed.
+  const trashDir = safeResolve(archiveDir, 'trash', 'agent-memory');
+  const trashFiles = await fs.readdir(trashDir).catch(() => []);
+  const re = new RegExp(`-${prefix.replace('-', '\\-')}(\\d+)\\.json$`);
+  for (const f of trashFiles) {
+    const m = re.exec(f);
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxNum) maxNum = n;
     }
   }
 
@@ -385,29 +486,10 @@ async function nextMemoryId(archiveDir, agentId, kind) {
     next += 1;
     candidate = `${prefix}${String(next).padStart(2, '0')}`;
   }
-  return candidate;
-}
 
-async function locateEntry(archiveDir, id) {
-  if (typeof id !== 'string' || !id.trim()) return null;
-  const wanted = id.trim();
-  for (const agentId of AGENT_IDS) {
-    const files = await listAgentJsonlFiles(archiveDir, agentId);
-    for (const filePath of files) {
-      const rows = await readJsonlRows(filePath);
-      const index = rows.findIndex((r) => r.obj && r.obj.id === wanted);
-      if (index !== -1) {
-        return {
-          agent: agentId,
-          filePath,
-          rows,
-          index,
-          entry: hydrateEntry(agentId, rows[index].obj, inferBucketFromFilename(filePath)),
-        };
-      }
-    }
-  }
-  return null;
+  counters[prefix] = next;
+  await atomicWriteJson(counterPath, counters);
+  return candidate;
 }
 
 /**
@@ -433,19 +515,13 @@ export async function listAgentMemory(archiveDir, filters = {}) {
   const entries = [];
 
   for (const agentId of agents) {
-    const files = await listAgentJsonlFiles(archiveDir, agentId);
-    for (const filePath of files) {
-      const fallbackBucket = inferBucketFromFilename(filePath);
-      const rows = await readJsonlRows(filePath);
-      for (const { obj } of rows) {
-        if (!obj) continue;
-        const entry = hydrateEntry(agentId, obj, fallbackBucket);
-        if (wantedKind && entry.kind !== wantedKind) continue;
-        if (wantedAbout && entry.about !== wantedAbout) continue;
-        if (!includeWithdrawn && entry.status === 'withdrawn') continue;
-        if (wantedStatus && entry.status !== wantedStatus) continue;
-        entries.push(entry);
-      }
+    const scanned = await scanAgentEntries(archiveDir, agentId);
+    for (const { entry } of scanned) {
+      if (wantedKind && entry.kind !== wantedKind) continue;
+      if (wantedAbout && entry.about !== wantedAbout) continue;
+      if (!includeWithdrawn && entry.status === 'withdrawn') continue;
+      if (wantedStatus && entry.status !== wantedStatus) continue;
+      entries.push(entry);
     }
   }
 
@@ -459,11 +535,7 @@ export async function getMemoryEntry(archiveDir, id) {
 
 /**
  * Add a new entry to an agent's own memory.
- * Stored atomically under <archive>/memory/agents/<agent>/<bucket>.jsonl.
- * Every entry conforms to:
- *   { id, agent, claim, about: 'you'|'work', sure: 0..1, evidence: [{ ref, quote, for }],
- *     history: [{ date, sure, note }], status: 'held'|'contested'|'withdrawn', reply: { text, date }|null }
- * while preserving bucket/archive compatibility fields (kind, title, text, confidence, etc.).
+ * Stored atomically under <archive>/memory/agents/<agent>/<bucket>.jsonl with cross-process locking.
  */
 export async function addMemoryEntry(archiveDir, rawAgent, input) {
   const agent = normalizeAgentId(rawAgent);
@@ -499,7 +571,7 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     throw httpError(400, 'Memory entry requires a claim.');
   }
 
-  const history = [{ date: today, sure, note: initNote }];
+  const history = [{ date: today, sure, confidence: sure, note: initNote }];
   const shared = {
     agent,
     kind: inferredKind,
@@ -512,6 +584,7 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     revisions: history,
     status: 'held',
     reply: null,
+    replies: [],
     created: today,
     date: today,
     updated: today,
@@ -544,20 +617,23 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
     };
   }
 
-  return enqueueWrite(archiveDir, async () => {
-    const id = await nextMemoryId(archiveDir, agent, inferredKind);
+  return withArchiveLock(archiveDir, 'agent-memory', async () => {
+    const id = await nextMonotonicMemoryId(archiveDir, agent, inferredKind);
     const entry = { id, ...recordBase };
     const bucket = bucketForKind(inferredKind);
     const filePath = safeResolve(archiveDir, 'memory', 'agents', agent, `${bucket}.jsonl`);
     const rows = await readJsonlRows(filePath);
     rows.push({ raw: JSON.stringify(entry), obj: entry });
     await writeJsonlRows(filePath, rows);
-    return hydrateEntry(agent, entry, bucket);
+    return hydrateEntry(agent, entry, bucket, id);
   });
 }
 
 /**
- * Revise an agent's own memory entry. Only the owning agent may revise its entry.
+ * Revise an agent's own memory entry.
+ * - Only the owning agent may revise its entry.
+ * - An agent can never overturn a person's contest, rejection, or confirmation.
+ * - Preserves existing on-disk status and confidence history without lossy rewriting.
  */
 export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
   const agent = normalizeAgentId(rawAgent);
@@ -568,7 +644,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
     throw httpError(400, 'Revision patch must be a JSON object.');
   }
 
-  return enqueueWrite(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const found = await locateEntry(archiveDir, id);
     if (!found) {
       throw httpError(404, `Memory entry "${id}" not found.`);
@@ -577,44 +653,64 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       throw httpError(403, `Agent ${agent} cannot revise an entry owned by ${found.agent}.`);
     }
 
-    const prev = found.entry;
-    const next = { ...prev };
+    const raw = found.rawEntry;
+    const prevHydrated = found.entry;
+
+    if (isContestedOrRejected(raw)) {
+      throw httpError(
+        403,
+        'An agent cannot revise or overturn a contested entry; withdraw it or wait for the reader to restore it.'
+      );
+    }
+
+    if (patch.status !== undefined) {
+      const requestedStatus = normalizeMemoryStatus(patch.status, null);
+      if (!requestedStatus) {
+        throw httpError(400, `Invalid status "${patch.status}". Expected held or withdrawn.`);
+      }
+      if (isHumanDecided(raw) && requestedStatus !== 'withdrawn') {
+        throw httpError(403, 'An agent cannot overwrite the reader\'s verdict on this entry.');
+      }
+    }
+
+    // Start from the raw on-disk record so legacy statuses and history fields are preserved.
+    const next = { ...raw, id: found.id, agent };
     const today = todayIso();
     const revisionNote = typeof patch.note === 'string' && patch.note.trim()
       ? patch.note.trim()
       : 'Revised entry.';
 
+    let nextSure = prevHydrated.sure;
     if (patch.sure !== undefined || patch.confidence !== undefined) {
-      const nextSure = validateSure(patch.sure, patch.confidence, prev.sure);
+      nextSure = validateSure(patch.sure, patch.confidence, prevHydrated.sure);
       next.sure = nextSure;
       next.confidence = nextSure;
     }
 
     if (patch.about !== undefined) {
-      next.about = normalizeAbout(patch.about, prev.kind);
+      next.about = normalizeAbout(patch.about, prevHydrated.kind);
     }
 
     if (patch.evidence !== undefined) {
       const normalizedEv = normalizeEvidence(patch.evidence);
+      const existingEv = Array.isArray(raw.evidence)
+        ? raw.evidence.map(hydrateEvidenceItem).filter(Boolean)
+        : [];
       next.evidence = patch.replaceEvidence === true
         ? normalizedEv
-        : [...(Array.isArray(prev.evidence) ? prev.evidence : []), ...normalizedEv];
+        : [...existingEv, ...normalizedEv];
     }
 
-    if (patch.status !== undefined) {
-      const mapped = normalizeMemoryStatus(patch.status, null);
-      if (!mapped) {
-        throw httpError(400, `Invalid status "${patch.status}". Expected held, contested, or withdrawn.`);
-      }
-      next.status = mapped;
+    if (patch.status !== undefined && !isHumanDecided(raw)) {
+      next.status = normalizeMemoryStatus(patch.status, raw.status || 'held');
     }
 
     if (typeof patch.claim === 'string' && patch.claim.trim()) {
       next.claim = patch.claim.trim();
-      if (prev.kind === 'understanding' || prev.kind === 'interpretation') {
+      if (prevHydrated.kind === 'understanding' || prevHydrated.kind === 'interpretation') {
         if (!patch.title) next.title = next.claim;
         if (!patch.text) next.text = next.claim;
-      } else if (prev.kind === 'hypothesis') {
+      } else if (prevHydrated.kind === 'hypothesis') {
         next.title = next.claim;
       }
     }
@@ -627,34 +723,38 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       next.text = patch.text.trim();
       if (!patch.claim && !patch.title) next.claim = next.text;
     }
-    if (prev.kind === 'interpretation' && patch.target !== undefined) {
+    if (prevHydrated.kind === 'interpretation' && patch.target !== undefined) {
       next.target = typeof patch.target === 'string' && patch.target.trim() ? patch.target.trim() : null;
     }
-    if (prev.kind === 'research') {
+    if (prevHydrated.kind === 'research') {
       if (typeof patch.question === 'string' && patch.question.trim()) next.question = patch.question.trim();
       if (typeof patch.summary === 'string' && patch.summary.trim()) next.summary = patch.summary.trim();
       if (patch.findings !== undefined) next.findings = normalizeStringArray(patch.findings, 'findings');
       if (patch.sources !== undefined) next.sources = normalizeSources(patch.sources);
     }
 
+    const existingHistory = hydrateHistory(raw, prevHydrated.sure);
     const historyItem = {
       date: today,
-      sure: next.sure,
+      sure: nextSure,
+      confidence: nextSure,
       note: revisionNote,
-      ...(prev.claim !== next.claim ? { previousClaim: prev.claim } : {}),
+      ...(prevHydrated.claim !== (next.claim || prevHydrated.claim) ? { previousClaim: prevHydrated.claim } : {}),
     };
-    next.history = [...(Array.isArray(prev.history) ? prev.history : []), historyItem];
-    next.revisions = next.history;
+    next.history = [...existingHistory, historyItem];
+    if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
+      next.revisions = next.history;
+    }
     next.updated = today;
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
     await writeJsonlRows(found.filePath, found.rows);
-    return hydrateEntry(agent, next, inferBucketFromFilename(found.filePath));
+    return hydrateEntry(agent, next, found.bucket, found.id);
   });
 }
 
 /**
- * Withdraw / retract an agent's own memory entry, keeping an audit trail.
+ * Withdraw / retract an agent's own memory entry, keeping an audit trail and any reader reply intact.
  * Only the owning agent may withdraw its own entry.
  */
 export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') {
@@ -663,7 +763,7 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   }
 
-  return enqueueWrite(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const found = await locateEntry(archiveDir, id);
     if (!found) {
       throw httpError(404, `Memory entry "${id}" not found.`);
@@ -672,139 +772,216 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
       throw httpError(403, `Agent ${agent} cannot withdraw an entry owned by ${found.agent}.`);
     }
 
-    const prev = found.entry;
+    const raw = found.rawEntry;
+    const prevHydrated = found.entry;
     const today = todayIso();
     const note = typeof reason === 'string' && reason.trim()
       ? reason.trim()
       : 'Withdrawn by agent.';
 
+    const existingHistory = hydrateHistory(raw, prevHydrated.sure);
     const historyItem = {
       date: today,
       sure: 0,
+      confidence: 0,
       note,
       action: 'withdrawn',
     };
     const next = {
-      ...prev,
+      ...raw,
+      id: found.id,
+      agent,
       status: 'withdrawn',
       sure: 0,
       confidence: 0,
       updated: today,
       withdrawnAt: today,
       withdrawnReason: note,
-      history: [...(Array.isArray(prev.history) ? prev.history : []), historyItem],
+      history: [...existingHistory, historyItem],
     };
-    next.revisions = next.history;
+    if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
+      next.revisions = next.history;
+    }
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
     await writeJsonlRows(found.filePath, found.rows);
-    return hydrateEntry(agent, next, inferBucketFromFilename(found.filePath));
+    return hydrateEntry(agent, next, found.bucket, found.id);
   });
 }
 
 /**
  * Record the person's reply / contestation on an agent memory entry.
  * The person's words in `text` are kept strictly word for word, never edited or trimmed.
+ * Prior replies are preserved in `replies[]` so no words written by the person are ever lost.
  */
 export async function contestMemoryEntry(archiveDir, id, { text = '', status = 'contested', stance = null } = {}) {
   const requested = stance || status || 'contested';
-  const nextStatus = normalizeMemoryStatus(requested, null);
-  if (!nextStatus || nextStatus === 'withdrawn') {
+  const nextNormalized = normalizeMemoryStatus(requested, null);
+  if (!nextNormalized || nextNormalized === 'withdrawn') {
     throw httpError(400, 'Status must be contested or held (or stance contested/confirmed/rejected).');
   }
   if (text !== null && text !== undefined && typeof text !== 'string') {
     throw httpError(400, 'Reply text must be a string.');
   }
 
-  return enqueueWrite(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const found = await locateEntry(archiveDir, id);
     if (!found) {
       throw httpError(404, `Memory entry "${id}" not found.`);
     }
 
-    const prev = found.entry;
+    const raw = found.rawEntry;
+    const prevHydrated = found.entry;
     const today = todayIso();
+    const nowIso = new Date().toISOString();
     const hasReplyText = typeof text === 'string' && text.length > 0;
-    const reply = hasReplyText
-      ? { text, date: today }
-      : prev.reply;
+
+    const existingReplies = Array.isArray(raw.replies)
+      ? raw.replies.slice()
+      : (prevHydrated.reply ? [{ text: prevHydrated.reply.text, date: prevHydrated.reply.date }] : []);
+
+    let reply = prevHydrated.reply;
+    if (hasReplyText) {
+      reply = { text, date: today };
+      existingReplies.push({ text, date: today, at: nowIso });
+    }
+
+    const storedStatus = stance === 'confirmed'
+      ? 'confirmed-by-human'
+      : stance === 'rejected'
+        ? 'rejected-by-human'
+        : nextNormalized;
 
     const note = hasReplyText
-      ? (nextStatus === 'contested' ? 'Contested by reader.' : 'Reader replied.')
-      : (nextStatus === 'contested' ? 'Marked contested by reader.' : 'Confirmed by reader.');
+      ? (nextNormalized === 'contested' ? 'Contested by reader.' : 'Reader replied.')
+      : (nextNormalized === 'contested' ? 'Marked contested by reader.' : 'Confirmed by reader.');
 
+    const existingHistory = hydrateHistory(raw, prevHydrated.sure);
     const historyItem = {
       date: today,
-      sure: prev.sure,
+      sure: prevHydrated.sure,
+      confidence: prevHydrated.sure,
       note,
       by: 'you',
     };
 
     const next = {
-      ...prev,
-      status: nextStatus,
+      ...raw,
+      id: found.id,
+      agent: found.agent,
+      status: storedStatus,
       updated: today,
       reply,
-      human: reply ? { date: reply.date, stance: stance || nextStatus, text: reply.text } : prev.human,
-      history: [...(Array.isArray(prev.history) ? prev.history : []), historyItem],
+      replies: existingReplies,
+      human: reply
+        ? { date: reply.date, stance: stance || nextNormalized, text: reply.text }
+        : (raw.human || { date: today, stance: stance || nextNormalized, text: '' }),
+      history: [...existingHistory, historyItem],
     };
-    next.revisions = next.history;
+    if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
+      next.revisions = next.history;
+    }
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
     await writeJsonlRows(found.filePath, found.rows);
-    return hydrateEntry(found.agent, next, inferBucketFromFilename(found.filePath));
+    return hydrateEntry(found.agent, next, found.bucket, found.id);
   });
+}
+
+async function archiveReplyToTrash(archiveDir, entryId, agent, replyObj, allReplies) {
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const trashPath = safeResolve(
+    archiveDir,
+    'trash',
+    'agent-memory-replies',
+    `${stamp}-${agent}-${entryId}.json`
+  );
+  await atomicWriteJson(trashPath, {
+    archivedAt: new Date().toISOString(),
+    entryId,
+    agent,
+    reply: replyObj,
+    replies: allReplies,
+  });
+  return trashPath;
 }
 
 /**
  * Restore a contested or withdrawn agent memory entry back to `held`.
+ * If `clearReply: true` is passed, the person's prior reply words are copied into
+ * archive trash and retained in `replies[]` before clearing the active `reply` field.
  */
 export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, note = '' } = {}) {
-  return enqueueWrite(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const found = await locateEntry(archiveDir, id);
     if (!found) {
       throw httpError(404, `Memory entry "${id}" not found.`);
     }
 
-    const prev = found.entry;
+    const raw = found.rawEntry;
+    const prevHydrated = found.entry;
     const today = todayIso();
-    // If the entry was withdrawn (sure dropped to 0), restore its last non-zero sure if known.
-    let restoredSure = prev.sure;
-    if (restoredSure === 0 && Array.isArray(prev.history)) {
-      for (let i = prev.history.length - 1; i >= 0; i--) {
-        if (typeof prev.history[i].sure === 'number' && prev.history[i].sure > 0) {
-          restoredSure = prev.history[i].sure;
+
+    let restoredSure = prevHydrated.sure;
+    const existingHistory = hydrateHistory(raw, prevHydrated.sure);
+    if (restoredSure === 0) {
+      for (let i = existingHistory.length - 1; i >= 0; i--) {
+        if (typeof existingHistory[i].sure === 'number' && existingHistory[i].sure > 0) {
+          restoredSure = existingHistory[i].sure;
           break;
         }
       }
       if (restoredSure === 0) restoredSure = 0.5;
     }
 
+    const existingReplies = Array.isArray(raw.replies)
+      ? raw.replies.slice()
+      : (prevHydrated.reply ? [{ text: prevHydrated.reply.text, date: prevHydrated.reply.date }] : []);
+
+    let replyTrashPath = null;
+    if (clearReply && (prevHydrated.reply || existingReplies.length > 0)) {
+      replyTrashPath = await archiveReplyToTrash(
+        archiveDir,
+        found.id,
+        found.agent,
+        prevHydrated.reply,
+        existingReplies
+      );
+    }
+
     const historyItem = {
       date: today,
       sure: restoredSure,
+      confidence: restoredSure,
       note: typeof note === 'string' && note.trim() ? note.trim() : 'Restored by reader.',
       action: 'restored',
       by: 'you',
     };
 
     const next = {
-      ...prev,
+      ...raw,
+      id: found.id,
+      agent: found.agent,
       status: 'held',
       sure: restoredSure,
       confidence: restoredSure,
       updated: today,
-      reply: clearReply ? null : prev.reply,
-      history: [...(Array.isArray(prev.history) ? prev.history : []), historyItem],
+      reply: clearReply ? null : prevHydrated.reply,
+      replies: existingReplies,
+      history: [...existingHistory, historyItem],
     };
     if (clearReply) delete next.human;
     delete next.withdrawnAt;
     delete next.withdrawnReason;
-    next.revisions = next.history;
+    if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
+      next.revisions = next.history;
+    }
 
     found.rows[found.index] = { raw: JSON.stringify(next), obj: next };
     await writeJsonlRows(found.filePath, found.rows);
-    return hydrateEntry(found.agent, next, inferBucketFromFilename(found.filePath));
+    const hydrated = hydrateEntry(found.agent, next, found.bucket, found.id);
+    if (replyTrashPath) hydrated.replyTrashPath = replyTrashPath;
+    return hydrated;
   });
 }
 
@@ -827,7 +1004,7 @@ async function moveEntryToTrash(archiveDir, entry) {
  * Delete a single agent memory entry (moves a snapshot into archive trash before removing).
  */
 export async function deleteMemoryEntry(archiveDir, id) {
-  return enqueueWrite(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const found = await locateEntry(archiveDir, id);
     if (!found) {
       throw httpError(404, `Memory entry "${id}" not found.`);
@@ -848,32 +1025,23 @@ export async function clearAgentMemory(archiveDir, rawAgent = null) {
     throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
   }
 
-  return enqueueWrite(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'agent-memory', async () => {
     const agents = wantedAgent ? [wantedAgent] : AGENT_IDS;
     let deletedCount = 0;
     const deletedIds = [];
 
     for (const agentId of agents) {
-      const files = await listAgentJsonlFiles(archiveDir, agentId);
-      for (const filePath of files) {
-        const fallbackBucket = inferBucketFromFilename(filePath);
-        const rows = await readJsonlRows(filePath);
-        let removedFromFile = false;
-        const kept = [];
-        for (const row of rows) {
-          if (!row.obj) {
-            kept.push(row);
-            continue;
-          }
-          const entry = hydrateEntry(agentId, row.obj, fallbackBucket);
-          await moveEntryToTrash(archiveDir, entry);
-          deletedCount += 1;
-          deletedIds.push(entry.id);
-          removedFromFile = true;
-        }
-        if (removedFromFile) {
-          await writeJsonlRows(filePath, kept);
-        }
+      const scanned = await scanAgentEntries(archiveDir, agentId);
+      const byFile = new Map();
+      for (const item of scanned) {
+        await moveEntryToTrash(archiveDir, item.entry);
+        deletedCount += 1;
+        deletedIds.push(item.id);
+        byFile.set(item.filePath, item.rows);
+      }
+      for (const [filePath, rows] of byFile.entries()) {
+        const kept = rows.filter((r) => !r.obj);
+        await writeJsonlRows(filePath, kept);
       }
     }
 
@@ -935,19 +1103,36 @@ function refMatches(entryRef, wantedRef) {
 
 /**
  * Select the most relevant slice of an agent's own memory to seed a conversation.
- * Excludes withdrawn entries by default; keeps contested entries if they directly match
- * so the agent sees the reader's verbatim correction and does not repeat a contested claim.
+ * - Excludes withdrawn entries by default.
+ * - Respects privacy exclusions: skips any memory entry that is itself excluded OR
+ *   whose target, evidence, or sources reference an excluded book, memory, or note.
  */
 export async function selectRelevantMemory(
   archiveDir,
   rawAgent,
-  { prompt = '', anchorRef = null, anchorWorkId = null, targetRefs = [], limit = 6 } = {}
+  {
+    prompt = '',
+    anchorRef = null,
+    anchorWorkId = null,
+    targetRefs = [],
+    limit = 6,
+    respectExclusions = true,
+  } = {}
 ) {
   const agent = normalizeAgentId(rawAgent);
   if (!agent) return [];
 
   const all = await listAgentMemory(archiveDir, { agent, includeWithdrawn: false });
   if (all.length === 0) return [];
+
+  let exclusions = null;
+  let archiveMap = null;
+  if (respectExclusions) {
+    exclusions = await getExclusions(archiveDir);
+    if (exclusions.items.length > 0) {
+      archiveMap = await loadArchiveExclusionMap(archiveDir);
+    }
+  }
 
   const wantedRefs = [anchorRef, anchorWorkId, ...(Array.isArray(targetRefs) ? targetRefs : [])]
     .filter((r) => typeof r === 'string' && r.trim())
@@ -956,6 +1141,12 @@ export async function selectRelevantMemory(
 
   const scored = [];
   for (const entry of all) {
+    if (respectExclusions && exclusions && exclusions.items.length > 0) {
+      if (isMemoryEntryExcluded(exclusions, entry, archiveMap)) {
+        continue;
+      }
+    }
+
     let refScore = 0;
     const refs = collectEntryRefs(entry);
     for (const wanted of wantedRefs) {
@@ -976,8 +1167,6 @@ export async function selectRelevantMemory(
       tokenScore = Math.min(8, overlap * 2);
     }
 
-    // Contested entries only surface when directly relevant to the current topic/ref
-    // (so the agent respects the reader's correction), not as generic background.
     if (entry.status === 'contested' && refScore === 0 && tokenScore === 0) {
       continue;
     }

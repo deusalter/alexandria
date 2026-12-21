@@ -5,23 +5,16 @@ import {
   ensureDir,
   atomicWriteFile,
   atomicWriteJson,
+  readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { withArchiveLock } from './lock.mjs';
 import { normalizeAgentId } from './store.mjs';
 
 const PROPOSALS_REL = ['proposals', 'notes.jsonl'];
+const PROPOSALS_COUNTER_REL = ['proposals', '.counters.json'];
 const VALID_NOTE_KINDS = new Set(['note', 'mark', 'highlight', 'crossref', 'objection', 'question']);
 const VALID_STATUSES = new Set(['pending', 'accepted', 'dismissed']);
-
-const proposalQueues = new Map();
-
-function enqueueProposal(archiveDir, fn) {
-  const key = path.resolve(archiveDir);
-  const prev = proposalQueues.get(key) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  proposalQueues.set(key, next.catch(() => {}));
-  return next;
-}
 
 function httpError(statusCode, message) {
   const err = new Error(message);
@@ -60,6 +53,35 @@ async function writeRows(filePath, rows) {
   await atomicWriteFile(filePath, out, 'utf8');
 }
 
+async function nextProposalId(archiveDir, rows) {
+  const counterPath = safeResolve(archiveDir, ...PROPOSALS_COUNTER_REL);
+  const counters = (await readJsonIfExists(counterPath, {})) || {};
+  let maxNum = Number.isInteger(counters.proposals) ? counters.proposals : 0;
+
+  for (const { obj } of rows) {
+    const m = typeof obj?.id === 'string' ? /^pn-(\d+)$/.exec(obj.id) : null;
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+
+  const trashDir = safeResolve(archiveDir, 'trash', 'proposals');
+  const trashFiles = await fs.readdir(trashDir).catch(() => []);
+  for (const f of trashFiles) {
+    const m = /-pn-(\d+)\.json$/.exec(f);
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+
+  const next = maxNum + 1;
+  counters.proposals = next;
+  await atomicWriteJson(counterPath, counters);
+  return `pn-${String(next).padStart(3, '0')}`;
+}
+
 /**
  * Propose a note on a passage. Stored under <archive>/proposals/notes.jsonl;
  * NEVER modifies <archive>/notes/*.jsonl (the person's own notes).
@@ -89,18 +111,10 @@ export async function proposeNote(archiveDir, rawAgent, input) {
     ? input.kind.trim()
     : 'note';
 
-  return enqueueProposal(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'proposals', async () => {
     const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
     const rows = await readRows(filePath);
-    let maxNum = 0;
-    for (const { obj } of rows) {
-      const m = typeof obj?.id === 'string' ? /^pn-(\d+)$/.exec(obj.id) : null;
-      if (m) {
-        const n = Number(m[1]);
-        if (n > maxNum) maxNum = n;
-      }
-    }
-    const id = `pn-${String(maxNum + 1).padStart(3, '0')}`;
+    const id = await nextProposalId(archiveDir, rows);
     const proposal = {
       id,
       date: todayIso(),
@@ -142,7 +156,7 @@ export async function updateProposedNoteStatus(archiveDir, id, status) {
   if (typeof status !== 'string' || !VALID_STATUSES.has(status)) {
     throw httpError(400, 'Status must be pending, accepted, or dismissed.');
   }
-  return enqueueProposal(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'proposals', async () => {
     const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
     const rows = await readRows(filePath);
     const idx = rows.findIndex((r) => r.obj && r.obj.id === id);
@@ -161,7 +175,7 @@ export async function updateProposedNoteStatus(archiveDir, id, status) {
 }
 
 export async function deleteProposedNote(archiveDir, id) {
-  return enqueueProposal(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'proposals', async () => {
     const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
     const rows = await readRows(filePath);
     const idx = rows.findIndex((r) => r.obj && r.obj.id === id);

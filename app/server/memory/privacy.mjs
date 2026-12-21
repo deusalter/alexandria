@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
@@ -8,21 +9,13 @@ import {
   readJsonIfExists,
   todayIso,
 } from '../fs-atomic.mjs';
+import { withArchiveLock } from './lock.mjs';
 
 const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
 const OUTBOUND_REL = ['privacy', 'outbound.jsonl'];
-const VALID_SCOPES = new Set(['all:memory', 'all:manuscripts', 'all:notes']);
+const OUTBOUND_COUNTER_REL = ['privacy', '.counters.json'];
+const VALID_SCOPES = new Set(['all:memory', 'all:manuscripts', 'all:notes', 'all:linked-notes', 'all:agent-memory']);
 const MAX_EXCERPT_CHARS = 320;
-
-const privacyQueues = new Map();
-
-function enqueuePrivacy(archiveDir, fn) {
-  const key = path.resolve(archiveDir);
-  const prev = privacyQueues.get(key) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  privacyQueues.set(key, next.catch(() => {}));
-  return next;
-}
 
 function httpError(statusCode, message) {
   const err = new Error(message);
@@ -32,49 +25,262 @@ function httpError(statusCode, message) {
 
 function normalizeRef(raw) {
   if (typeof raw !== 'string') return '';
-  return raw.trim();
+  let s = raw.trim();
+  if (s.startsWith('note:') || s.startsWith('note-folder:')) {
+    const colon = s.indexOf(':');
+    const prefix = s.slice(0, colon + 1);
+    let rel = s.slice(colon + 1).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    if (prefix === 'note-folder:' && (!rel || rel === '.')) rel = '.';
+    s = prefix + rel;
+  }
+  return s;
 }
 
-function inferKindFromRef(ref) {
+function sha256Hex(text) {
+  return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex');
+}
+
+export function inferKindFromRef(ref) {
   if (VALID_SCOPES.has(ref)) return 'scope';
+  if (ref.startsWith('note:')) return 'linked-note';
+  if (ref.startsWith('note-folder:')) return 'note-folder';
   if (ref.startsWith('w-')) return 'work';
   if (ref.startsWith('t-')) return ref.includes(':') ? 'block' : 'text';
   if (ref.startsWith('ms-')) return ref.includes('/') ? 'chapter' : 'manuscript';
   if (ref.startsWith('h-')) return 'memory';
   if (ref.startsWith('a-')) return 'note';
+  if (/^(cl|cx|ag)-[uihr]-\d+$/i.test(ref)) return 'agent-memory';
   return 'item';
 }
 
-function parentRefsOf(ref, meta = {}) {
-  const parents = new Set();
-  if (typeof meta.workId === 'string' && meta.workId.trim()) {
-    parents.add(meta.workId.trim());
+/**
+ * Resolve canonical anchor ref from an anchor object, never letting a bare block number
+ * override or lose `anchor.textId`.
+ */
+export function resolveAnchorRef(anchor) {
+  if (!anchor || typeof anchor !== 'object') return '';
+  if (typeof anchor.ref === 'string' && anchor.ref.trim()) {
+    return normalizeRef(anchor.ref);
   }
-  if (typeof meta.textId === 'string' && meta.textId.trim()) {
-    parents.add(meta.textId.trim());
+  const textId = typeof anchor.textId === 'string' ? anchor.textId.trim() : '';
+  const block = anchor.block !== undefined && anchor.block !== null ? String(anchor.block).trim() : '';
+  if (textId) {
+    if (block) {
+      if (block.startsWith(`${textId}:`) || block.startsWith(`${textId}#`)) return block;
+      return `${textId}:${block}`;
+    }
+    return textId;
   }
-  if (typeof meta.manuscriptId === 'string' && meta.manuscriptId.trim()) {
-    parents.add(meta.manuscriptId.trim());
+  if (block) return block;
+  if (typeof anchor.workId === 'string' && anchor.workId.trim()) return anchor.workId.trim();
+  if (typeof anchor.manuscriptId === 'string' && anchor.manuscriptId.trim()) return anchor.manuscriptId.trim();
+  return '';
+}
+
+/**
+ * Scan the archive on disk to build exact textId -> workId and annotationId -> { workId, textId } maps,
+ * covering preface texts (`t-<slug>-pre-1`), suffixed duplicate IDs (`t-<slug>-3-2`), and custom IDs.
+ */
+export async function loadArchiveExclusionMap(archiveDir) {
+  const textToWork = new Map();
+  const annotationToWork = new Map();
+  const knownWorks = new Set();
+
+  const booksDir = safeResolve(archiveDir, 'books');
+  const bookDirs = await fs.readdir(booksDir, { withFileTypes: true }).catch(() => []);
+  for (const dirent of bookDirs) {
+    if (!dirent.isDirectory()) continue;
+    const dirName = dirent.name;
+    const bookDir = safeResolve(booksDir, dirName);
+    const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
+    const workId = (meta && typeof meta.id === 'string' && meta.id.trim()) ? meta.id.trim() : dirName;
+    knownWorks.add(workId);
+
+    if (meta) {
+      for (const list of [meta.textIds, meta.anchorTexts]) {
+        if (Array.isArray(list)) {
+          for (const tid of list) {
+            if (typeof tid === 'string' && tid.trim()) textToWork.set(tid.trim(), workId);
+          }
+        }
+      }
+      if (Array.isArray(meta.passages)) {
+        for (const p of meta.passages) {
+          if (p && typeof p.id === 'string' && p.id.trim()) textToWork.set(p.id.trim(), workId);
+        }
+      }
+    }
+
+    const textDir = safeResolve(bookDir, 'text');
+    const textFiles = await fs.readdir(textDir).catch(() => []);
+    for (const f of textFiles) {
+      if (!f.endsWith('.json')) continue;
+      const doc = await readJsonIfExists(safeResolve(textDir, f), null);
+      if (doc && typeof doc.id === 'string' && doc.id.trim()) {
+        textToWork.set(doc.id.trim(), workId);
+      }
+    }
   }
 
-  if (typeof ref === 'string' && ref.trim()) {
-    const r = ref.trim();
-    const colonIdx = r.indexOf(':');
-    if (colonIdx > 0) {
-      parents.add(r.slice(0, colonIdx));
-    }
-    const slashIdx = r.indexOf('/');
-    if (slashIdx > 0 && r.startsWith('ms-')) {
-      parents.add(r.slice(0, slashIdx));
-    }
-    // Derive work ID for standard text IDs like t-moby-dick-42 -> w-moby-dick
-    const baseText = colonIdx > 0 ? r.slice(0, colonIdx) : r;
-    const textWorkMatch = /^t-(.+)-\d+$/.exec(baseText);
-    if (textWorkMatch) {
-      parents.add(`w-${textWorkMatch[1]}`);
+  const notesDir = safeResolve(archiveDir, 'notes');
+  const noteFiles = await fs.readdir(notesDir).catch(() => []);
+  for (const f of noteFiles) {
+    if (!f.endsWith('.jsonl')) continue;
+    const fileWorkId = path.basename(f, '.jsonl');
+    const raw = await fs.readFile(safeResolve(notesDir, f), 'utf8').catch(() => '');
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      try {
+        const obj = JSON.parse(line);
+        if (obj && typeof obj.id === 'string') {
+          annotationToWork.set(obj.id, {
+            workId: obj.workId || fileWorkId,
+            textId: obj.textId || null,
+          });
+        }
+      } catch {}
     }
   }
-  return parents;
+
+  return { textToWork, annotationToWork, knownWorks };
+}
+
+/**
+ * Derive candidate work IDs from a text ID string, handling:
+ *   t-<slug>-<n>         -> w-<slug>
+ *   t-<slug>-pre-<n>     -> w-<slug>
+ *   t-<slug>-<n>-<dup>   -> w-<slug>
+ * plus exact archive lookup and excluded-work prefix matching.
+ */
+function deriveWorkIdsFromTextId(textId, archiveMap, excludedWorkIds) {
+  const found = [];
+  const push = (w) => {
+    if (w && !found.includes(w)) found.push(w);
+  };
+
+  if (archiveMap && archiveMap.textToWork && archiveMap.textToWork.has(textId)) {
+    push(archiveMap.textToWork.get(textId));
+  }
+
+  if (textId.startsWith('t-')) {
+    const body = textId.slice(2);
+    // Strip trailing -pre-<n> or -pre-<n>-<n>
+    const preMatch = /^(.+)-pre-\d+(?:-\d+)*$/.exec(body);
+    if (preMatch) push(`w-${preMatch[1]}`);
+    // Strip trailing -<n>-<n> (suffixed duplicate ids from epub.mjs)
+    const dupMatch = /^(.+?)-\d+(?:-\d+)+$/.exec(body);
+    if (dupMatch) push(`w-${dupMatch[1]}`);
+    // Strip single trailing -<n>
+    const numMatch = /^(.+)-\d+$/.exec(body);
+    if (numMatch) push(`w-${numMatch[1]}`);
+
+    // Direct prefix check against any excluded `w-<slug>` work id.
+    if (excludedWorkIds && excludedWorkIds.length > 0) {
+      for (const wid of excludedWorkIds) {
+        if (!wid.startsWith('w-')) continue;
+        const slug = wid.slice(2);
+        if (body === slug || body.startsWith(`${slug}-`)) {
+          push(wid);
+        }
+      }
+    }
+  }
+
+  return found;
+}
+
+/**
+ * Return ordered ancestor refs from MOST specific to LEAST specific for hierarchical
+ * exclusion & allow-override resolution.
+ */
+export function ancestorChainOf(ref, meta = {}, archiveMap = null, excludedWorkIds = []) {
+  const chain = [];
+  const push = (r) => {
+    const clean = normalizeRef(r);
+    if (clean && !chain.includes(clean)) chain.push(clean);
+  };
+
+  const cleanRef = normalizeRef(ref);
+  if (cleanRef) push(cleanRef);
+
+  // Linked notes & folders: note:A/B/C.md -> note-folder:A/B -> note-folder:A -> note-folder:.
+  if (cleanRef.startsWith('note:')) {
+    const rel = cleanRef.slice('note:'.length);
+    const parts = rel.split('/').filter(Boolean);
+    for (let i = parts.length - 1; i >= 1; i--) {
+      push(`note-folder:${parts.slice(0, i).join('/')}`);
+    }
+    push('note-folder:.');
+  } else if (cleanRef.startsWith('note-folder:')) {
+    const rel = cleanRef.slice('note-folder:'.length);
+    if (rel && rel !== '.') {
+      const parts = rel.split('/').filter(Boolean);
+      for (let i = parts.length - 1; i >= 1; i--) {
+        push(`note-folder:${parts.slice(0, i).join('/')}`);
+      }
+      push('note-folder:.');
+    }
+  }
+
+  // Block / footnote -> text -> work
+  const colonIdx = cleanRef.indexOf(':');
+  const baseTextFromRef = (colonIdx > 0 && cleanRef.startsWith('t-')) ? cleanRef.slice(0, colonIdx) : (cleanRef.startsWith('t-') ? cleanRef : '');
+  if (baseTextFromRef && baseTextFromRef !== cleanRef) {
+    push(baseTextFromRef);
+  }
+
+  const metaTextId = typeof meta?.textId === 'string' ? meta.textId.trim() : '';
+  if (metaTextId) {
+    push(metaTextId);
+  }
+
+  // Annotation lookup in archive map
+  if (cleanRef.startsWith('a-') && archiveMap?.annotationToWork?.has(cleanRef)) {
+    const annInfo = archiveMap.annotationToWork.get(cleanRef);
+    if (annInfo.textId) push(annInfo.textId);
+    if (annInfo.workId) push(annInfo.workId);
+  }
+
+  // Manuscript chapter -> manuscript
+  if (cleanRef.startsWith('ms-') && cleanRef.includes('/')) {
+    push(cleanRef.slice(0, cleanRef.indexOf('/')));
+  }
+  if (typeof meta?.manuscriptId === 'string' && meta.manuscriptId.trim()) {
+    push(meta.manuscriptId.trim());
+  }
+
+  // Explicit workId
+  if (typeof meta?.workId === 'string' && meta.workId.trim()) {
+    push(meta.workId.trim());
+  }
+
+  // Map every textId in chain (from ref or meta) to its owning workId(s)
+  for (const tid of [baseTextFromRef, metaTextId]) {
+    if (!tid) continue;
+    for (const wid of deriveWorkIdsFromTextId(tid, archiveMap, excludedWorkIds)) {
+      push(wid);
+    }
+  }
+
+  // Broad scopes (least specific)
+  const kind = (meta && typeof meta.kind === 'string' && meta.kind) || inferKindFromRef(cleanRef);
+  if (kind === 'linked-note' || kind === 'note-folder' || cleanRef.startsWith('note:') || cleanRef.startsWith('note-folder:')) {
+    push('all:linked-notes');
+  }
+  if (kind === 'memory' || cleanRef.startsWith('h-')) {
+    push('all:memory');
+  }
+  if (kind === 'manuscript' || kind === 'chapter' || cleanRef.startsWith('ms-')) {
+    push('all:manuscripts');
+  }
+  if (kind === 'note' || kind === 'annotation' || cleanRef.startsWith('a-')) {
+    push('all:notes');
+  }
+  if (kind === 'agent-memory' || /^(cl|cx|ag)-[uihr]-\d+$/i.test(cleanRef)) {
+    push('all:agent-memory');
+  }
+
+  return chain;
 }
 
 function clipExcerpt(text, maxChars = MAX_EXCERPT_CHARS) {
@@ -83,29 +289,37 @@ function clipExcerpt(text, maxChars = MAX_EXCERPT_CHARS) {
   return s.slice(0, maxChars - 1).trimEnd() + '…';
 }
 
+function normalizeExclusionList(list) {
+  return (Array.isArray(list) ? list : [])
+    .filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
+    .map((x) => {
+      const ref = normalizeRef(x.ref);
+      return {
+        ref,
+        kind: typeof x.kind === 'string' && x.kind ? x.kind : inferKindFromRef(ref),
+        label: typeof x.label === 'string' ? x.label : '',
+        added: typeof x.added === 'string' ? x.added : todayIso(),
+      };
+    });
+}
+
 /**
- * Load all items marked as never to be sent to agents.
+ * Load all items marked as never to be sent to agents, plus any explicit allow overrides.
  */
 export async function getExclusions(archiveDir) {
   const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
   const raw = await readJsonIfExists(filePath, null);
-  const items = Array.isArray(raw?.items)
-    ? raw.items.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
-    : [];
   return {
     version: 1,
     updated: typeof raw?.updated === 'string' ? raw.updated : null,
-    items: items.map((x) => ({
-      ref: x.ref.trim(),
-      kind: typeof x.kind === 'string' && x.kind ? x.kind : inferKindFromRef(x.ref.trim()),
-      label: typeof x.label === 'string' ? x.label : '',
-      added: typeof x.added === 'string' ? x.added : todayIso(),
-    })),
+    items: normalizeExclusionList(raw?.items),
+    allow: normalizeExclusionList(raw?.allow),
   };
 }
 
 /**
- * Mark or unmark a book, text, manuscript, memory, note, or scope as never to be sent.
+ * Mark or unmark a book, text, manuscript, memory, note, linked note/folder, agent memory entry,
+ * or scope as never to be sent.
  */
 export async function setExclusion(archiveDir, rawRef, excluded = true, { label = '', kind = null } = {}) {
   const ref = normalizeRef(rawRef);
@@ -116,9 +330,10 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
     throw httpError(400, 'Invalid ref.');
   }
 
-  return enqueuePrivacy(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'privacy', async () => {
     const current = await getExclusions(archiveDir);
     const items = current.items.filter((x) => x.ref !== ref);
+    const allow = excluded ? current.allow.filter((x) => x.ref !== ref) : current.allow;
     if (excluded) {
       items.push({
         ref,
@@ -132,6 +347,45 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
       version: 1,
       updated: new Date().toISOString(),
       items,
+      allow,
+    };
+    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
+    await atomicWriteJson(filePath, next);
+    return next;
+  });
+}
+
+/**
+ * Explicitly opt a specific ref (such as a subfolder `note-folder:vault/public` or note
+ * `note:vault/public/a.md`) back in, overriding a broader excluded ancestor.
+ */
+export async function setAllowance(archiveDir, rawRef, allowed = true, { label = '', kind = null } = {}) {
+  const ref = normalizeRef(rawRef);
+  if (!ref) {
+    throw httpError(400, 'A non-empty ref is required.');
+  }
+  if (ref.includes('\0') || ref.includes('..') || ref.includes('\\')) {
+    throw httpError(400, 'Invalid ref.');
+  }
+
+  return withArchiveLock(archiveDir, 'privacy', async () => {
+    const current = await getExclusions(archiveDir);
+    const allow = current.allow.filter((x) => x.ref !== ref);
+    const items = allowed ? current.items.filter((x) => x.ref !== ref) : current.items;
+    if (allowed) {
+      allow.push({
+        ref,
+        kind: typeof kind === 'string' && kind.trim() ? kind.trim() : inferKindFromRef(ref),
+        label: typeof label === 'string' ? label.trim() : '',
+        added: todayIso(),
+      });
+    }
+    allow.sort((a, b) => a.ref.localeCompare(b.ref));
+    const next = {
+      version: 1,
+      updated: new Date().toISOString(),
+      items,
+      allow,
     };
     const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
     await atomicWriteJson(filePath, next);
@@ -141,41 +395,92 @@ export async function setExclusion(archiveDir, rawRef, excluded = true, { label 
 
 /**
  * Check whether a ref (and optional parent metadata) is excluded by a loaded exclusion set.
+ * Walks from most-specific ref to least-specific ancestor/scope: the first hit in `allow`
+ * permits it; the first hit in `items` excludes it.
  */
-export function matchExclusion(exclusionsData, ref, meta = {}) {
+export function matchExclusion(exclusionsData, ref, meta = {}, archiveMap = null) {
   const items = Array.isArray(exclusionsData?.items) ? exclusionsData.items : [];
   if (items.length === 0) return null;
 
-  const byRef = new Map(items.map((x) => [x.ref, x]));
-  const cleanRef = normalizeRef(ref);
-  const kind = (meta && typeof meta.kind === 'string' ? meta.kind : '') || inferKindFromRef(cleanRef);
+  const byExcluded = new Map(items.map((x) => [x.ref, x]));
+  const byAllowed = new Map((Array.isArray(exclusionsData?.allow) ? exclusionsData.allow : []).map((x) => [x.ref, x]));
+  const excludedWorkIds = items.filter((x) => x.ref.startsWith('w-')).map((x) => x.ref);
 
-  if (cleanRef && byRef.has(cleanRef)) {
-    return byRef.get(cleanRef);
-  }
-
-  for (const parent of parentRefsOf(cleanRef, meta)) {
-    if (byRef.has(parent)) {
-      return byRef.get(parent);
+  const chain = ancestorChainOf(ref, meta, archiveMap, excludedWorkIds);
+  for (const candidate of chain) {
+    if (byAllowed.has(candidate)) {
+      return null;
+    }
+    if (byExcluded.has(candidate)) {
+      return byExcluded.get(candidate);
     }
   }
 
-  if ((kind === 'memory' || cleanRef.startsWith('h-')) && byRef.has('all:memory')) {
-    return byRef.get('all:memory');
-  }
-  if ((kind === 'manuscript' || kind === 'chapter' || cleanRef.startsWith('ms-')) && byRef.has('all:manuscripts')) {
-    return byRef.get('all:manuscripts');
-  }
-  if ((kind === 'note' || kind === 'annotation' || cleanRef.startsWith('a-')) && byRef.has('all:notes')) {
-    return byRef.get('all:notes');
+  // Fail closed: if any work is excluded, and a text/block ref (`t-...`) exists that did not map
+  // to any known non-excluded work in the archive, do not silently leak it.
+  const cleanRef = normalizeRef(ref);
+  const metaTextId = typeof meta?.textId === 'string' ? meta.textId.trim() : '';
+  const textCandidate = cleanRef.startsWith('t-')
+    ? (cleanRef.includes(':') ? cleanRef.slice(0, cleanRef.indexOf(':')) : cleanRef)
+    : (metaTextId.startsWith('t-') ? metaTextId : '');
+  if (excludedWorkIds.length > 0 && textCandidate && archiveMap && archiveMap.knownWorks.size > 0) {
+    const resolvedWorks = deriveWorkIdsFromTextId(textCandidate, archiveMap, excludedWorkIds);
+    const hasKnownWork = resolvedWorks.some((w) => archiveMap.knownWorks.has(w))
+      || (typeof meta?.workId === 'string' && archiveMap.knownWorks.has(meta.workId));
+    if (!hasKnownWork) {
+      return {
+        ref: textCandidate,
+        kind: 'text',
+        label: textCandidate,
+        reason: `Could not verify owning book for "${textCandidate}" while private books are excluded.`,
+      };
+    }
   }
 
   return null;
 }
 
+/**
+ * Check whether an agent memory entry is excluded — either directly by its id / all:agent-memory,
+ * or indirectly because its target, evidence, or sources cite an excluded book, memory, or note.
+ */
+export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
+  if (!mem || typeof mem !== 'object') return null;
+  const items = Array.isArray(exclusionsData?.items) ? exclusionsData.items : [];
+  if (items.length === 0) return null;
+
+  if (mem.id) {
+    const direct = matchExclusion(exclusionsData, mem.id, { kind: 'agent-memory' }, archiveMap);
+    if (direct) return direct;
+  }
+  if (typeof mem.target === 'string' && mem.target.trim()) {
+    const targetHit = matchExclusion(exclusionsData, mem.target, {}, archiveMap);
+    if (targetHit) return targetHit;
+  }
+  if (Array.isArray(mem.evidence)) {
+    for (const ev of mem.evidence) {
+      if (ev && typeof ev.ref === 'string' && ev.ref.trim()) {
+        const hit = matchExclusion(exclusionsData, ev.ref, {}, archiveMap);
+        if (hit) return hit;
+      }
+    }
+  }
+  if (Array.isArray(mem.sources)) {
+    for (const src of mem.sources) {
+      if (src && typeof src.ref === 'string' && src.ref.trim()) {
+        const hit = matchExclusion(exclusionsData, src.ref, {}, archiveMap);
+        if (hit) return hit;
+      }
+    }
+  }
+  return null;
+}
+
 export async function isExcluded(archiveDir, ref, meta = {}) {
   const exclusions = await getExclusions(archiveDir);
-  return Boolean(matchExclusion(exclusions, ref, meta));
+  if (exclusions.items.length === 0) return false;
+  const archiveMap = await loadArchiveExclusionMap(archiveDir);
+  return Boolean(matchExclusion(exclusions, ref, meta, archiveMap));
 }
 
 /**
@@ -183,23 +488,29 @@ export async function isExcluded(archiveDir, ref, meta = {}) {
  */
 export async function filterOutboundItems(archiveDir, items = []) {
   const exclusions = await getExclusions(archiveDir);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const allowed = [];
   const excluded = [];
 
   for (const item of Array.isArray(items) ? items : []) {
     if (!item || typeof item !== 'object') continue;
-    const hit = matchExclusion(exclusions, item.ref || '', {
-      workId: item.workId,
-      textId: item.textId,
-      manuscriptId: item.manuscriptId,
-      kind: item.kind,
-    });
+    const hit = matchExclusion(
+      exclusions,
+      item.ref || item.textId || '',
+      {
+        workId: item.workId,
+        textId: item.textId,
+        manuscriptId: item.manuscriptId,
+        kind: item.kind,
+      },
+      archiveMap
+    );
     if (hit) {
       excluded.push({
-        ref: item.ref || hit.ref,
+        ref: item.ref || item.textId || hit.ref,
         matchedExclusion: hit.ref,
         title: item.title || hit.label || item.ref || '',
-        reason: `Marked never to be sent (${hit.label || hit.ref}).`,
+        reason: hit.reason || `Marked never to be sent (${hit.label || hit.ref}).`,
       });
     } else {
       allowed.push(item);
@@ -225,57 +536,92 @@ export async function previewOutbound(
   } = {}
 ) {
   const exclusions = await getExclusions(archiveDir);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
   const willSend = [];
   const excluded = [];
   let allowed = true;
   let blockedReason = null;
 
   if (anchor && typeof anchor === 'object') {
-    const anchorRef = normalizeRef(anchor.ref || anchor.block || anchor.textId || anchor.workId || '');
-    const anchorHit = matchExclusion(exclusions, anchorRef, {
-      workId: anchor.workId,
-      textId: anchor.textId,
-      manuscriptId: anchor.manuscriptId,
-      kind: anchor.kind,
-    });
-    if (anchorHit) {
-      allowed = false;
-      const targetName = anchor.title || anchorHit.label || anchorHit.ref;
-      blockedReason = `Marked never to be sent: ${targetName}. Remove it from private items to ask an agent about it.`;
-      excluded.push({
-        ref: anchorRef || anchorHit.ref,
-        matchedExclusion: anchorHit.ref,
-        title: targetName,
-        reason: blockedReason,
-      });
-    } else if (anchorRef || anchor.quote) {
-      const text = String(anchor.quote || '');
+    const anchorRefs = Array.isArray(anchor.refs)
+      ? anchor.refs.map(normalizeRef).filter(Boolean)
+      : [resolveAnchorRef(anchor)].filter(Boolean);
+
+    if (anchorRefs.length > 0) {
+      for (const anchorRef of anchorRefs) {
+        const anchorHit = matchExclusion(
+          exclusions,
+          anchorRef,
+          {
+            workId: anchor.workId,
+            textId: anchor.textId,
+            manuscriptId: anchor.manuscriptId,
+            kind: anchor.kind,
+          },
+          archiveMap
+        );
+        if (anchorHit) {
+          allowed = false;
+          const targetName = anchor.title || anchorHit.label || anchorHit.ref;
+          const reason = anchorHit.reason || `Marked never to be sent: ${targetName}. Remove it from private items to ask an agent about it.`;
+          if (!blockedReason) blockedReason = reason;
+          excluded.push({
+            ref: anchorRef || anchorHit.ref,
+            matchedExclusion: anchorHit.ref,
+            title: targetName,
+            reason,
+          });
+        } else {
+          const text = String(anchor.quote || '');
+          willSend.push({
+            ref: anchorRef || null,
+            workId: anchor.workId || null,
+            kind: anchor.kind || inferKindFromRef(anchorRef),
+            title: anchor.title || anchorRef || 'Anchored passage',
+            text,
+            excerpt: clipExcerpt(text),
+            chars: text.length,
+            sha256: sha256Hex(text),
+            ...(Number.isInteger(anchor.start) ? { start: anchor.start } : {}),
+            ...(Number.isInteger(anchor.end) ? { end: anchor.end } : {}),
+          });
+        }
+      }
+    } else if (anchor.quote) {
+      const text = String(anchor.quote);
       willSend.push({
-        ref: anchorRef || null,
+        ref: null,
         workId: anchor.workId || null,
-        kind: anchor.kind || inferKindFromRef(anchorRef),
-        title: anchor.title || anchorRef || 'Anchored passage',
+        kind: anchor.kind || 'item',
+        title: anchor.title || 'Anchored passage',
+        text,
         excerpt: clipExcerpt(text),
         chars: text.length,
+        sha256: sha256Hex(text),
       });
     }
   }
 
   for (const item of Array.isArray(contextItems) ? contextItems : []) {
     if (!item || typeof item !== 'object') continue;
-    const ref = normalizeRef(item.ref || '');
-    const hit = matchExclusion(exclusions, ref, {
-      workId: item.workId,
-      textId: item.textId,
-      manuscriptId: item.manuscriptId,
-      kind: item.kind,
-    });
+    const ref = normalizeRef(item.ref || item.textId || '');
+    const hit = matchExclusion(
+      exclusions,
+      ref,
+      {
+        workId: item.workId,
+        textId: item.textId,
+        manuscriptId: item.manuscriptId,
+        kind: item.kind,
+      },
+      archiveMap
+    );
     if (hit) {
       excluded.push({
         ref: ref || hit.ref,
         matchedExclusion: hit.ref,
         title: item.title || hit.label || ref,
-        reason: `Marked never to be sent (${hit.label || hit.ref}).`,
+        reason: hit.reason || `Marked never to be sent (${hit.label || hit.ref}).`,
       });
       continue;
     }
@@ -285,21 +631,37 @@ export async function previewOutbound(
       workId: item.workId || null,
       kind: item.kind || inferKindFromRef(ref),
       title: item.title || ref || 'Passage',
+      text: body,
       excerpt: clipExcerpt(body),
       chars: body.length,
+      sha256: sha256Hex(body),
+      ...(Number.isInteger(item.start) ? { start: item.start } : {}),
+      ...(Number.isInteger(item.end) ? { end: item.end } : {}),
     });
   }
 
   for (const mem of Array.isArray(memoryEntries) ? memoryEntries : []) {
     if (!mem || typeof mem !== 'object') continue;
-    const body = String(mem.text || mem.claim || mem.summary || '');
+    const hit = isMemoryEntryExcluded(exclusions, mem, archiveMap);
+    if (hit) {
+      excluded.push({
+        ref: mem.id || hit.ref,
+        matchedExclusion: hit.ref,
+        title: mem.claim || mem.title || mem.id || 'Agent memory',
+        reason: hit.reason || `Agent memory held back because it is marked private or cites ${hit.label || hit.ref}.`,
+      });
+      continue;
+    }
+    const body = String(mem.claim || mem.text || mem.summary || '');
     willSend.push({
       ref: mem.id || null,
       workId: null,
       kind: `agent-memory:${mem.kind || 'entry'}`,
-      title: mem.title || mem.claim || mem.question || mem.id || 'Agent memory',
+      title: mem.claim || mem.title || mem.question || mem.id || 'Agent memory',
+      text: body,
       excerpt: clipExcerpt(body),
       chars: body.length,
+      sha256: sha256Hex(body),
     });
   }
 
@@ -333,6 +695,8 @@ async function readOutboundLines(filePath) {
 
 /**
  * Record an outbound transmission in <archive>/privacy/outbound.jsonl.
+ * Uses cross-process locking and stores the full exact text + SHA-256 digest of every
+ * passage sent so the person can inspect verbatim what left the machine.
  */
 export async function recordOutbound(
   archiveDir,
@@ -346,10 +710,13 @@ export async function recordOutbound(
     promptChars = 0,
   } = {}
 ) {
-  return enqueuePrivacy(archiveDir, async () => {
+  return withArchiveLock(archiveDir, 'privacy', async () => {
     const filePath = safeResolve(archiveDir, ...OUTBOUND_REL);
+    const counterPath = safeResolve(archiveDir, ...OUTBOUND_COUNTER_REL);
     const lines = await readOutboundLines(filePath);
-    let maxNum = 0;
+    const counters = (await readJsonIfExists(counterPath, {})) || {};
+
+    let maxNum = Number.isInteger(counters.outbound) ? counters.outbound : 0;
     for (const line of lines) {
       try {
         const obj = JSON.parse(line);
@@ -361,17 +728,22 @@ export async function recordOutbound(
       } catch {}
     }
 
-    const id = `out-${String(maxNum + 1).padStart(4, '0')}`;
+    const nextNum = maxNum + 1;
+    const id = `out-${String(nextNum).padStart(4, '0')}`;
     const cleanItems = (Array.isArray(items) ? items : []).map((it) => {
-      const text = typeof it.text === 'string' ? it.text : (typeof it.excerpt === 'string' ? it.excerpt : '');
-      const chars = typeof it.chars === 'number' && Number.isFinite(it.chars) ? it.chars : text.length;
+      const fullText = typeof it.text === 'string' ? it.text : (typeof it.excerpt === 'string' ? it.excerpt : '');
+      const chars = typeof it.chars === 'number' && Number.isFinite(it.chars) ? it.chars : fullText.length;
       return {
         ref: it.ref || null,
         ...(it.workId ? { workId: it.workId } : {}),
         kind: it.kind || inferKindFromRef(it.ref || ''),
         title: typeof it.title === 'string' ? it.title : (it.ref || ''),
-        excerpt: clipExcerpt(text),
+        text: fullText,
+        excerpt: clipExcerpt(fullText),
         chars,
+        sha256: typeof it.sha256 === 'string' ? it.sha256 : sha256Hex(fullText),
+        ...(Number.isInteger(it.start) ? { start: it.start } : {}),
+        ...(Number.isInteger(it.end) ? { end: it.end } : {}),
       };
     });
 
@@ -401,6 +773,8 @@ export async function recordOutbound(
     await ensureDir(path.dirname(filePath));
     lines.push(JSON.stringify(record));
     await atomicWriteFile(filePath, lines.join('\n') + '\n', 'utf8');
+    counters.outbound = nextNum;
+    await atomicWriteJson(counterPath, counters);
     return record;
   });
 }

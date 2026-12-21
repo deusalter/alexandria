@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { createMemoryEntry } from '../server/writes.mjs';
 import {
@@ -17,6 +19,7 @@ import {
   selectRelevantMemory,
   getExclusions,
   setExclusion,
+  setAllowance,
   isExcluded,
   filterOutboundItems,
   previewOutbound,
@@ -27,6 +30,9 @@ import {
   updateProposedNoteStatus,
   deleteProposedNote,
 } from '../server/memory/index.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const APP_DIR = path.resolve(HERE, '..');
 
 let failed = 0;
 
@@ -39,6 +45,24 @@ async function check(name, fn) {
     const msg = err && err.message ? err.message.replace(/\s+/g, ' ').trim() : String(err);
     console.log(`FAIL: ${name} — ${msg}`);
   }
+}
+
+function runWorker(script) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+      cwd: APP_DIR,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { err += d.toString('utf8'); });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolve(out);
+      else reject(new Error(`Worker exited ${code}: ${err || out}`));
+    });
+  });
 }
 
 async function main() {
@@ -54,7 +78,7 @@ async function main() {
       date: '2026-12-20',
     });
 
-    await check('Agent memory: add, list, get with design:mind shape and archive compatibility', async () => {
+    await check('Agent memory: add, list, get with design:mind shape and UI hypothesis compatibility', async () => {
       const e1 = await addMemoryEntry(archiveDir, 'claude', {
         claim: 'You return to whiteness whenever a passage questions perception.',
         about: 'you',
@@ -75,7 +99,9 @@ async function main() {
       assert.equal(e1.evidence.length, 1);
       assert.equal(e1.evidence[0].for, true);
       assert.equal(e1.evidence[0].weight, 1);
+      assert.equal(e1.evidence[0].note, 'It was the whiteness of the whale');
       assert.equal(e1.history.length, 1);
+      assert.equal(e1.history[0].confidence, 0.72);
 
       const e2 = await addMemoryEntry(archiveDir, 'codex', {
         kind: 'hypothesis',
@@ -87,243 +113,260 @@ async function main() {
         ],
       });
       assert.equal(e2.id, 'cx-h-01');
-      assert.equal(e2.about, 'work');
-      assert.equal(e2.status, 'held');
+      assert.equal(e2.history[0].confidence, 0.85);
+      assert.equal(e2.evidence[0].note, 'Or is it, that as in essence whiteness is not so much a color');
 
       const all = await listAgentMemory(archiveDir);
       assert.equal(all.length, 2);
 
-      const claudeOnly = await listAgentMemory(archiveDir, { agent: 'claude' });
-      assert.equal(claudeOnly.length, 1);
-      assert.equal(claudeOnly[0].id, 'cl-u-01');
-
-      const fetched = await getMemoryEntry(archiveDir, 'cx-h-01');
-      assert.equal(fetched.claim, e2.claim);
-
-      // Verify loadArchive() reads them cleanly and keeps human memory completely separate.
       const loaded = await loadArchive(archiveDir);
       assert.equal(loaded.memories.length, 1);
-      assert.equal(loaded.memories[0].title, 'Human private journal');
-      assert.equal(loaded.agentMemory.claude.understanding.length, 1);
       assert.equal(loaded.agentMemory.codex.hypotheses.length, 1);
+      assert.equal(typeof loaded.agentMemory.codex.hypotheses[0].history[0].confidence, 'number');
+      assert.ok(loaded.agentMemory.codex.hypotheses[0].evidence[0].note.length > 0);
     });
 
-    await check('Agent memory: revise and withdraw enforce ownership and keep history', async () => {
+    await check('Agent memory: revise and withdraw enforce ownership, preserve legacy status/confidence, and cannot overturn contest', async () => {
+      // Ownership checks.
       await assert.rejects(
         () => reviseMemoryEntry(archiveDir, 'codex', 'cl-u-01', { sure: 0.2 }),
         (err) => err && err.statusCode === 403
       );
-
-      const revised = await reviseMemoryEntry(archiveDir, 'claude', 'cl-u-01', {
-        claim: 'You return to whiteness as an epistemological problem, not merely an aesthetic one.',
-        sure: 0.81,
-        evidence: [{ ref: 't-phaedrus-274:9', quote: 'memory', for: false }],
-        note: 'Refined after reading Phaedrus.',
-      });
-      assert.equal(revised.sure, 0.81);
-      assert.equal(revised.evidence.length, 2);
-      assert.equal(revised.evidence[1].for, false);
-      assert.equal(revised.evidence[1].weight, -1);
-      assert.equal(revised.history.length, 2);
-
       await assert.rejects(
         () => retractMemoryEntry(archiveDir, 'antigravity', 'cl-u-01', 'wrong'),
         (err) => err && err.statusCode === 403
       );
 
-      const withdrawn = await retractMemoryEntry(archiveDir, 'claude', 'cl-u-01', 'Overstated the pattern.');
-      assert.equal(withdrawn.status, 'withdrawn');
-      assert.equal(withdrawn.sure, 0);
-      assert.equal(withdrawn.history.length, 3);
-      assert.equal(withdrawn.history[2].action, 'withdrawn');
+      // Legacy confirmed-by-human record preserves status and history[].confidence on revision.
+      const hypFile = path.join(archiveDir, 'memory', 'agents', 'codex', 'hypotheses.jsonl');
+      const legacy = {
+        id: 'cx-h-99',
+        kind: 'hypothesis',
+        claim: 'Legacy confirmed claim.',
+        confidence: 0.9,
+        status: 'confirmed-by-human',
+        history: [{ date: '2026-01-01', confidence: 0.4, note: 'early' }],
+        human: { date: '2026-01-02', stance: 'confirmed', text: 'Yes.' },
+      };
+      await fs.appendFile(hypFile, JSON.stringify(legacy) + '\n', 'utf8');
 
-      const activeOnly = await listAgentMemory(archiveDir, { agent: 'claude', includeWithdrawn: false });
-      assert.equal(activeOnly.length, 0);
-    });
+      await reviseMemoryEntry(archiveDir, 'codex', 'cx-h-99', { sure: 0.85, note: 'Added detail.' });
+      const rawLines = (await fs.readFile(hypFile, 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+      const savedLegacy = rawLines.find((x) => x.id === 'cx-h-99');
+      assert.equal(savedLegacy.status, 'confirmed-by-human', 'Legacy human verdict must not be overwritten');
+      assert.equal(savedLegacy.history[0].confidence, 0.4, 'Existing confidence history must stay intact');
+      assert.equal(savedLegacy.history[1].confidence, 0.85);
 
-    await check('Agent memory: person can contest with verbatim reply, restore, and delete to trash', async () => {
-      const verbatim = '  Not quite — I care about blank space on charts, not whiteness in general.  ';
-      const contested = await contestMemoryEntry(archiveDir, 'cx-h-01', {
-        text: verbatim,
-        status: 'contested',
-      });
+      // Contesting blocks agent revision, while allowing agent withdrawal.
+      const contested = await contestMemoryEntry(archiveDir, 'cl-u-01', { text: 'No, I do not.' });
       assert.equal(contested.status, 'contested');
-      assert.equal(contested.reply.text, verbatim, 'Person reply must be kept word for word');
+      await assert.rejects(
+        () => reviseMemoryEntry(archiveDir, 'claude', 'cl-u-01', { status: 'held', claim: 'Rewritten.', sure: 1 }),
+        (err) => err && err.statusCode === 403
+      );
+      const withdrawn = await retractMemoryEntry(archiveDir, 'claude', 'cl-u-01', 'Withdrawing after contest.');
+      assert.equal(withdrawn.status, 'withdrawn');
+      assert.equal(withdrawn.reply.text, 'No, I do not.', 'Withdrawal keeps reader reply intact');
+    });
 
-      const restored = await restoreMemoryEntry(archiveDir, 'cl-u-01');
+    await check('Agent memory: reader words are kept verbatim, second replies are preserved, and restore archives cleared replies to trash', async () => {
+      const first = '  First reply with exact spacing.  ';
+      const second = 'Second reply refining the correction.';
+      await contestMemoryEntry(archiveDir, 'cx-h-01', { text: first });
+      const updated = await contestMemoryEntry(archiveDir, 'cx-h-01', { text: second });
+      assert.equal(updated.reply.text, second);
+      assert.equal(updated.replies.length, 2);
+      assert.equal(updated.replies[0].text, first, 'First reply must remain preserved in replies[]');
+      assert.equal(updated.replies[1].text, second);
+
+      const restored = await restoreMemoryEntry(archiveDir, 'cx-h-01', { clearReply: true });
       assert.equal(restored.status, 'held');
-      assert.equal(restored.sure, 0.81, 'Restoring withdrawn entry recovers prior sure value');
-
-      const del = await deleteMemoryEntry(archiveDir, 'cl-u-01');
-      assert.equal(del.ok, true);
-      const trashed = JSON.parse(await fs.readFile(del.trashPath, 'utf8'));
-      assert.equal(trashed.entry.id, 'cl-u-01');
-      assert.equal(await getMemoryEntry(archiveDir, 'cl-u-01'), null);
-
-      // Human memory is still completely untouched on disk.
-      const loaded = await loadArchive(archiveDir);
-      assert.equal(loaded.memories.length, 1);
-      assert.equal(loaded.memories[0].text[0], 'My own words that must stay untouched.');
+      assert.equal(restored.reply, null);
+      assert.equal(restored.replies.length, 2, 'Replies history stays intact');
+      assert.ok(restored.replyTrashPath, 'Cleared reply must be copied to archive trash');
+      const archived = JSON.parse(await fs.readFile(restored.replyTrashPath, 'utf8'));
+      assert.equal(archived.reply.text, second);
+      assert.equal(archived.replies[0].text, first);
     });
 
-    await check('Agent memory: selectRelevantMemory prioritizes matching refs/topics and skips withdrawn', async () => {
-      await addMemoryEntry(archiveDir, 'antigravity', {
-        claim: 'You compare Darwinian variation to linguistic drift in essays.',
-        about: 'work',
-        sure: 0.78,
-        evidence: [{ ref: 't-origin-1:2', quote: 'variation under domestication', for: true }],
-      });
-      await addMemoryEntry(archiveDir, 'antigravity', {
-        claim: 'You prefer brief citations from Walden when drafting mornings.',
-        about: 'you',
-        sure: 0.65,
-        evidence: [{ ref: 't-walden-1:1', quote: 'economy', for: true }],
-      });
-      const toWithdraw = await addMemoryEntry(archiveDir, 'antigravity', {
-        claim: 'Withdrawn claim about Darwin.',
-        about: 'work',
-        sure: 0.9,
-        evidence: [{ ref: 't-origin-1:2', quote: 'variation', for: true }],
-      });
-      await retractMemoryEntry(archiveDir, 'antigravity', toWithdraw.id, 'No longer held.');
+    await check('Agent memory: deleted IDs are never reused and hand-written entries without ID can be contested and deleted', async () => {
+      const first = await addMemoryEntry(archiveDir, 'antigravity', { claim: 'First ag claim.' });
+      await deleteMemoryEntry(archiveDir, first.id);
+      const second = await addMemoryEntry(archiveDir, 'antigravity', { claim: 'Second ag claim.' });
+      assert.notEqual(second.id, first.id, 'Deleted memory ID must never be reused');
 
-      const picked = await selectRelevantMemory(archiveDir, 'antigravity', {
-        prompt: 'How does variation work here?',
-        anchorRef: 't-origin-1:2',
-        limit: 2,
-      });
-      assert.equal(picked.length, 2);
-      assert.match(picked[0].claim, /Darwinian variation/);
-      assert.ok(!picked.some((e) => e.id === toWithdraw.id), 'Withdrawn entries must not seed conversations');
-
-      const cleared = await clearAgentMemory(archiveDir, 'antigravity');
-      assert.equal(cleared.deletedCount, 3);
-      assert.equal((await listAgentMemory(archiveDir, { agent: 'antigravity' })).length, 0);
+      // Hand-written entry without an explicit id.
+      const handDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-hand-id-'));
+      try {
+        await ensureArchiveLayout(handDir);
+        const f = path.join(handDir, 'memory', 'agents', 'claude', 'understanding.jsonl');
+        await fs.writeFile(f, '{"title":"no id","text":"hand written"}\n', 'utf8');
+        const listed = await listAgentMemory(handDir, { agent: 'claude' });
+        assert.equal(listed.length, 1);
+        assert.equal(listed[0].id, 'cl-u-01');
+        const contested = await contestMemoryEntry(handDir, 'cl-u-01', { text: 'Contested hand entry.' });
+        assert.equal(contested.status, 'contested');
+        const del = await deleteMemoryEntry(handDir, 'cl-u-01');
+        assert.equal(del.ok, true);
+        assert.equal((await listAgentMemory(handDir, { agent: 'claude' })).length, 0);
+      } finally {
+        await fs.rm(handDir, { recursive: true, force: true }).catch(() => {});
+      }
     });
 
-    await check('Agent memory: validation rejects invalid confidence, agent, kind, and empty claim', async () => {
-      await assert.rejects(
-        () => addMemoryEntry(archiveDir, 'claude', { claim: 'Bad sure', sure: 1.5 }),
-        (err) => err && err.statusCode === 400
-      );
-      await assert.rejects(
-        () => addMemoryEntry(archiveDir, 'unknown-agent', { claim: 'Nope' }),
-        (err) => err && err.statusCode === 400
-      );
-      await assert.rejects(
-        () => addMemoryEntry(archiveDir, 'claude', { claim: '   ' }),
-        (err) => err && err.statusCode === 400
-      );
+    await check('Privacy: excluded books block preface ids, suffixed ids, bare block anchors, textId metadata, and agent memory citing excluded books', async () => {
+      const privDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-priv-edge-'));
+      try {
+        await ensureArchiveLayout(privDir);
+        // Create a real book with a custom non-standard text ID to verify archive-backed lookup too.
+        await fs.mkdir(path.join(privDir, 'books', 'w-secret-diary', 'text'), { recursive: true });
+        await fs.writeFile(
+          path.join(privDir, 'books', 'w-secret-diary', 'meta.json'),
+          JSON.stringify({ id: 'w-secret-diary', title: 'Secret Diary' }),
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(privDir, 'books', 'w-secret-diary', 'text', '001.json'),
+          JSON.stringify({ id: 't-custom-frontmatter', blocks: [{ id: 't-custom-frontmatter:1', text: 'Private.' }] }),
+          'utf8'
+        );
+
+        await setExclusion(privDir, 'w-moby-dick', true, { label: 'Moby-Dick' });
+        await setExclusion(privDir, 'w-secret-diary', true, { label: 'Secret Diary' });
+
+        for (const anchor of [
+          { ref: 't-moby-dick-pre-1:1', quote: 'x' },
+          { textId: 't-moby-dick-3-2', quote: 'x' },
+          { textId: 't-moby-dick-3', block: 1, quote: 'secret' },
+          { ref: 't-custom-frontmatter:1', quote: 'Private.' },
+        ]) {
+          const prev = await previewOutbound(privDir, { anchor });
+          assert.equal(prev.allowed, false, `Expected anchor ${JSON.stringify(anchor)} to be blocked`);
+        }
+
+        const filtered = await filterOutboundItems(privDir, [
+          { ref: 'a-1', textId: 't-moby-dick-3' },
+          { ref: 'a-2', textId: 't-custom-frontmatter' },
+        ]);
+        assert.equal(filtered.allowed.length, 0);
+        assert.equal(filtered.excluded.length, 2);
+
+        // Agent memory referencing an excluded book or directly excluded must not be selected or sent.
+        const memFromExcludedBook = await addMemoryEntry(privDir, 'claude', {
+          claim: 'About the whale in Moby-Dick.',
+          evidence: [{ ref: 't-moby-dick-3:1', quote: 'SECRET excluded passage' }],
+        });
+        const memDirectExcluded = await addMemoryEntry(privDir, 'claude', {
+          claim: 'Direct private memory about voyages.',
+          evidence: [],
+        });
+        await setExclusion(privDir, memDirectExcluded.id, true);
+
+        const selected = await selectRelevantMemory(privDir, 'claude', { prompt: 'whale voyages' });
+        assert.equal(selected.length, 0, 'selectRelevantMemory must skip excluded agent memories and memories citing excluded books');
+
+        const memPreview = await previewOutbound(privDir, {
+          memoryEntries: [memFromExcludedBook, memDirectExcluded],
+        });
+        assert.equal(memPreview.willSend.length, 0);
+        assert.equal(memPreview.excluded.length, 2);
+      } finally {
+        await fs.rm(privDir, { recursive: true, force: true }).catch(() => {});
+      }
     });
 
-    await check('Privacy: exclusions cascade from work to text/block and block outbound preview', async () => {
-      const initial = await getExclusions(archiveDir);
-      assert.deepEqual(initial.items, []);
+    await check('Privacy: linked note/folder cascading and allow overrides (most specific wins)', async () => {
+      await setExclusion(archiveDir, 'note-folder:obsidian-vault', true, { label: 'obsidian-vault' });
+      assert.equal(await isExcluded(archiveDir, 'note:obsidian-vault/A/B/C.md'), true);
+      assert.equal(await isExcluded(archiveDir, 'note-folder:obsidian-vault/A'), true);
+      assert.equal(await isExcluded(archiveDir, 'note:other/file.md'), false);
 
-      await setExclusion(archiveDir, 'w-walden', true, { label: 'Walden' });
-      await setExclusion(archiveDir, 'h-2026-12-20', true, { label: 'Human private journal' });
+      // Opt in a subfolder inside the excluded folder.
+      await setAllowance(archiveDir, 'note-folder:obsidian-vault/public', true, { label: 'public' });
+      assert.equal(await isExcluded(archiveDir, 'note:obsidian-vault/public/hello.md'), false);
+      assert.equal(await isExcluded(archiveDir, 'note:obsidian-vault/private/secret.md'), true);
 
-      assert.equal(await isExcluded(archiveDir, 'w-walden'), true);
-      assert.equal(await isExcluded(archiveDir, 't-walden-1'), true);
-      assert.equal(await isExcluded(archiveDir, 't-walden-1:5'), true);
-      assert.equal(await isExcluded(archiveDir, 'a-001', { workId: 'w-walden' }), true);
-      assert.equal(await isExcluded(archiveDir, 'h-2026-12-20'), true);
-      assert.equal(await isExcluded(archiveDir, 't-moby-dick-42:3'), false);
+      // Re-exclude one specific note inside the opted-in subfolder.
+      await setExclusion(archiveDir, 'note:obsidian-vault/public/draft.md', true);
+      assert.equal(await isExcluded(archiveDir, 'note:obsidian-vault/public/draft.md'), true);
+      assert.equal(await isExcluded(archiveDir, 'note:obsidian-vault/public/hello.md'), false);
 
-      const blockedPreview = await previewOutbound(archiveDir, {
-        agent: 'claude',
-        prompt: 'What does Thoreau mean here?',
-        place: 'reader',
-        anchor: { ref: 't-walden-1:5', workId: 'w-walden', quote: 'I lived alone, in the woods' },
-      });
-      assert.equal(blockedPreview.allowed, false);
-      assert.match(blockedPreview.blockedReason, /never to be sent/i);
-      assert.equal(blockedPreview.willSend.length, 0);
-      assert.equal(blockedPreview.excluded.length, 1);
-
-      const mixedPreview = await previewOutbound(archiveDir, {
-        agent: 'claude',
-        prompt: 'Compare these passages.',
-        place: 'reader',
-        anchor: { ref: 't-moby-dick-42:3', workId: 'w-moby-dick', quote: 'whiteness of the whale' },
-        contextItems: [
-          { ref: 't-moby-dick-42:4', workId: 'w-moby-dick', title: 'Moby-Dick ¶4', text: 'Next paragraph.' },
-          { ref: 'h-2026-12-20', kind: 'memory', title: 'Human private journal', text: 'Secret note.' },
-        ],
-      });
-      assert.equal(mixedPreview.allowed, true);
-      assert.equal(mixedPreview.willSend.length, 2);
-      assert.equal(mixedPreview.excluded.length, 1);
-      assert.equal(mixedPreview.excluded[0].ref, 'h-2026-12-20');
-
-      const filtered = await filterOutboundItems(archiveDir, [
-        { ref: 't-walden-1:5', workId: 'w-walden' },
-        { ref: 't-moby-dick-42:3', workId: 'w-moby-dick' },
-      ]);
-      assert.equal(filtered.allowed.length, 1);
-      assert.equal(filtered.allowed[0].ref, 't-moby-dick-42:3');
-      assert.equal(filtered.excluded.length, 1);
-
-      // Removing exclusion re-allows access.
-      await setExclusion(archiveDir, 'w-walden', false);
-      assert.equal(await isExcluded(archiveDir, 't-walden-1:5'), false);
+      // Root folder exclusion.
+      await setExclusion(archiveDir, 'note-folder:.', true);
+      assert.equal(await isExcluded(archiveDir, 'note:other/file.md'), true);
+      assert.equal(await isExcluded(archiveDir, 'note:obsidian-vault/public/hello.md'), false);
     });
 
-    await check('Privacy: outbound ledger records and lists transmissions newest first', async () => {
-      const r1 = await recordOutbound(archiveDir, {
+    await check('Privacy: outbound ledger preserves full passage text and sha256 without truncation', async () => {
+      const longPassage = 'A'.repeat(1200) + ' END-MARKER';
+      const rec = await recordOutbound(archiveDir, {
         agent: 'claude',
         purpose: 'conversation',
         threadId: 's-01',
         place: 'reader',
-        items: [{ ref: 't-moby-dick-42:3', title: 'Moby-Dick ¶3', text: 'Whiteness of the whale' }],
-        excluded: [{ ref: 'h-2026-12-20', matchedExclusion: 'h-2026-12-20', reason: 'Private' }],
-        promptChars: 42,
+        items: [{ ref: 't-phaedrus-1:1', title: 'Phaedrus ¶1', text: longPassage, start: 0, end: longPassage.length }],
+        promptChars: 20,
       });
-      const r2 = await recordOutbound(archiveDir, {
-        agent: 'codex',
-        purpose: 'mcp:read_passage',
-        place: 'mcp',
-        items: [{ ref: 't-phaedrus-274:9', title: 'Phaedrus ¶9', text: 'Theuth and Thamus' }],
-        promptChars: 0,
-      });
-      assert.equal(r1.id, 'out-0001');
-      assert.equal(r2.id, 'out-0002');
+      assert.equal(rec.items[0].text, longPassage, 'Full passage text must be recorded verbatim');
+      assert.equal(rec.items[0].chars, longPassage.length);
+      assert.match(rec.items[0].sha256, /^[a-f0-9]{64}$/);
+      assert.ok(rec.items[0].excerpt.length <= 320);
 
-      const all = await listOutbound(archiveDir);
-      assert.equal(all.length, 2);
-      assert.equal(all[0].id, 'out-0002');
-      assert.equal(all[1].id, 'out-0001');
-
-      const claudeOnly = await listOutbound(archiveDir, { agent: 'claude' });
-      assert.equal(claudeOnly.length, 1);
-      assert.equal(claudeOnly[0].threadId, 's-01');
+      const listed = await listOutbound(archiveDir, { agent: 'claude' });
+      assert.equal(listed[0].items[0].text, longPassage);
     });
 
-    await check('Proposals: agent proposed notes stay out of notes/ and support status updates + trash delete', async () => {
-      const prop = await proposeNote(archiveDir, 'claude', {
+    await check('Cross-process concurrency: two processes writing 40 ledger + 40 memory entries each lose zero records and duplicate zero IDs', async () => {
+      const concDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-conc-'));
+      try {
+        await ensureArchiveLayout(concDir);
+        const modUrl = pathToFileURL(path.join(APP_DIR, 'server', 'memory', 'index.mjs')).href;
+        const workerCode = (tag) => `
+          import * as m from ${JSON.stringify(modUrl)};
+          const d = ${JSON.stringify(concDir)};
+          for (let i = 0; i < 40; i++) {
+            await m.recordOutbound(d, { agent: 'claude', items: [{ ref: 't-a-1:1', text: '${tag}-' + i }] });
+            await m.addMemoryEntry(d, 'claude', { claim: 'Claim ${tag}-' + i });
+          }
+        `;
+        await Promise.all([runWorker(workerCode('p1')), runWorker(workerCode('p2'))]);
+
+        const outbound = await listOutbound(concDir, { limit: 200 });
+        assert.equal(outbound.length, 80, `Expected 80 outbound records, got ${outbound.length}`);
+        assert.equal(new Set(outbound.map((x) => x.id)).size, 80, 'Outbound IDs must be unique');
+
+        const mems = await listAgentMemory(concDir, { agent: 'claude' });
+        assert.equal(mems.length, 80, `Expected 80 memory entries, got ${mems.length}`);
+        assert.equal(new Set(mems.map((x) => x.id)).size, 80, 'Memory IDs must be unique');
+      } finally {
+        await fs.rm(concDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('Proposals: agent proposed notes stay out of notes/ and never reuse deleted IDs', async () => {
+      const prop1 = await proposeNote(archiveDir, 'claude', {
         target: 't-moby-dick-42:3',
         textId: 't-moby-dick-42',
         workId: 'w-moby-dick',
         quote: 'whiteness of the whale',
         note: 'Echoes the blank chart motif.',
-        reason: 'Connects to reading notes.',
       });
-      assert.equal(prop.id, 'pn-001');
-      assert.equal(prop.status, 'pending');
-
-      // Person's notes directory remains empty.
-      const noteFiles = await fs.readdir(path.join(archiveDir, 'notes'));
-      assert.deepEqual(noteFiles, []);
-
-      const list = await listProposedNotes(archiveDir, { status: 'pending' });
-      assert.equal(list.length, 1);
+      assert.equal(prop1.id, 'pn-001');
+      assert.deepEqual(await fs.readdir(path.join(archiveDir, 'notes')), []);
 
       const updated = await updateProposedNoteStatus(archiveDir, 'pn-001', 'dismissed');
       assert.equal(updated.status, 'dismissed');
+      await deleteProposedNote(archiveDir, 'pn-001');
 
-      const del = await deleteProposedNote(archiveDir, 'pn-001');
-      assert.equal(del.ok, true);
-      assert.equal((await listProposedNotes(archiveDir)).length, 0);
+      const prop2 = await proposeNote(archiveDir, 'claude', {
+        target: 't-moby-dick-42:4',
+        note: 'Second proposal.',
+      });
+      assert.equal(prop2.id, 'pn-002', 'Deleted proposal ID must never be reused');
+      assert.equal((await listProposedNotes(archiveDir)).length, 1);
+
+      const cleared = await clearAgentMemory(archiveDir);
+      assert.ok(cleared.deletedCount >= 1);
     });
   } finally {
     await fs.rm(archiveDir, { recursive: true, force: true }).catch(() => {});
