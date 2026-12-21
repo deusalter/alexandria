@@ -1,0 +1,184 @@
+{
+  "id": "pixelfield",
+  "title": "Pixelfield",
+  "tagline": "A mind printed at 1:4: zoom is resolution, every tone is a count, and three agents can re-print the plate in their own hands.",
+  "concept": "Ines Varley's mind as a saturated proof sheet. From far there are no nodes, only Bayer-dithered continents whose tone counts real particles, crossed by halftone currents that count the relations between motifs and orthogonal red traces for the bridges. Zooming in does not enlarge; it re-prints at a finer grain (1:4, 1:2, 1:1), developing in Bayer order, until a real passage appears in continuous-tone type. Round three opens on that one idea (a clean far plate and a line that says scroll re-prints it finer) and hands the press to agents: Claude, Codex and Antigravity can re-sort the field into a histogram of itself, re-ink it, change its screen, develop a region like a photograph, lay a mask, gather and part motifs, and frame what they mean, each in a visibly different hand, every change in a press log, signed on the sheet, and one held key from the untouched print.",
+  "technique": "WebGL2 index-colour scene buffers at integer fractions of the device, enlarged by an exact integer and mapped to a 4–6 ink palette in one composite pass, which also does the Bayer develop between levels and a Shift loupe that composites the next finer level inside a disc. Density is splatted once into a 1024² RGBA16F world field and Bayer-8 dithered with a world-anchored matrix. Aggregates are built once per layout: one bundle per pair of motifs, relaxed by force-directed edge bundling (time-sliced at 6 ms a frame) and splatted into the field's third channel, which the field pass prints over the sea as an AM halftone on a constant 16-css-px cell; red bridges are unbundled orthogonal staircases with marching ants, culled to stubs at 1:2. Single edges print only when both ends are on the sheet. Nodes are snapped gl.POINTS whose shape encodes kind and screen encodes provenance; generated records are half-printed. Type on a pixel-grid 2D overlay: titles placed against one occupancy list (chrome, titles, names, motif cores), twelve candidates and three sizes before they give way. Round three: an agent hand on top of the same renderer. Every arrangement is a list of directives derived from scratch on each change (so step back is exact): composition moves particle positions (animated, then the geometry, field and bundles are rebuilt), sort lays all particles out as bottom-aligned columns by year, hand or kind; ink swaps the palette for one of three agent inks; screen switches the field's land threshold between Bayer, line, clustered-dot and diagonal matrices; develop composites the next finer level inside a disc that comes up in twelve Bayer steps; mask thins non-paper ink outside a disc by Bayer threshold. Figures are drawn on the overlay in the agent's colour and pattern and join the title occupancy list.",
+  "renderer": "WebGL2 (instanced splats, points, lines, index-colour FBOs, integer composite; EXT_color_buffer_float, EXT_disjoint_timer_query_webgl2)",
+  "honestyRule": "Every tone is a count: fine dither counts particles, the halftone squares of a current count the real relations between two motifs, a red trace's weight counts its bridges. Every line is a real relation, solid if asserted, dotted at its confidence if inferred. Generated records are half-printed. Dust, its flicker and the dissolves are the only decoration (D removes them; the leaving dust holds steady red for a second, never blinking, since a blink always means recency). An agent may move, re-sort, re-ink, re-screen, develop, mask and frame, but never remove or invent a record; its arrangement is signed on the sheet (ARRANGED BY, in its colour, with one line for every encoding it changed: position, ink, screen, mask, develop, figures), the legend gains a CHANGED BY AN AGENT section, currents and traces are withdrawn while position no longer means motif, and holding O shows the plate exactly as printed.",
+  "nodesDefault": 5000,
+  "nodesTested": 20000,
+  "performance": "Headless Edge via shot.mjs, rAF capped at 240 Hz: 4.16 ms avg / 4.3 ms p95 (240 fps) at far and mid for n=5000, 10000 and 20000, at 1600×1000 and 2560×1440; worst single frame 5.9 ms. Aggregate bundling costs 330 ms (5k), 400 ms (10k), 700 ms (20k) in total, spread over frames in 6 ms slices. The plate is fully developed in 4.0 s (5k), 5.2 s (10k), 8.6 s (20k). Round three, headless Edge at 1440×900 while 5,000 particles re-sort over 2.5 s: 4.2 ms median, 4.5 ms p95, 4.6 ms worst frame; at 20,000 particles 4.2 / 4.5 ms, one 16 ms frame when the re-sort lands and the geometry is rebuilt.",
+  "keys": {
+    "drag / arrows / WASD": "pan",
+    "wheel / + / -": "zoom about the cursor (inertial)",
+    "0 / Home": "reset",
+    "click": "select a node (holds up to 40 of its relations; the rest are listed by kind and destination) or fly to a continent at far zoom",
+    "Enter / double-click": "fall into the page of the selected or hovered particle",
+    "Shift (hold)": "loupe: the plate one grain finer under the pointer",
+    "/": "search and fly",
+    "Esc": "back out (page → search → selection → zoom)",
+    "D": "decoration off/on (leaving dust holds steady red for a second)",
+    "L / ?": "legend, honesty rule and full key list",
+    "C": "ink: proof / night / cyanotype (Prussian blue on cool rag paper)",
+    "A": "ambient",
+    "J": "press log: target locks on open; 1–5 requests (leading with full re-print), Tab changes agent",
+    "Backspace": "step back one agent request (restores plate, camera, zoom, and selection; tells you when nothing remains)",
+    "O (hold)": "the original: the plate exactly as printed before any agent",
+    "K / X (ambient)": "keep or dismiss an agent's proposal",
+    "P": "timing HUD and colophon"
+  },
+  "url": "design/graphs/pixelfield/index.html",
+  "ambientUrl": "design/graphs/pixelfield/index.html?ambient=1",
+  "embedUrl": "index.html?embed=1",
+  "shots": [
+    {
+      "file": "shots/00-hero-2x.png",
+      "caption": "Far, at device scale 2: dithered continents, halftone currents, red bridge traces, and four paper-grounded serif titles."
+    },
+    {
+      "file": "shots/01-far.png",
+      "caption": "Opening plate at 1:4: archival ultramarine and vermilion inks on warm rag paper, airy halftone sea currents, clean masthead with no key hints, and quiet pointer toolbar."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "1:2 after one fast wheel flick: stops cleanly at 1:2 with on-sheet ← 1:4 return control, receded currents, and distinct non-colliding labels."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "1:1 after a second deliberate gesture: motif header, local edges, subtle halftone shelf, and reading glass showing a real passage."
+    },
+    {
+      "file": "shots/04-selected-hub.png",
+      "caption": "The Rime of the Ancient Mariner selected: distinct passage locators (never repeated truncated titles), 40 of its relations drawn, the rest listed by kind and destination."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient at 1:2: chrome hidden, dwelling on motifs with each motif name printed once."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "Decoration off: no dust, flicker or dissolves; everything left is data."
+    },
+    {
+      "file": "shots/07-agent-claude.png",
+      "caption": "Claude's full re-print: vellum ink, clustered-dot screen, developed Whiteness disc, quiet terracotta corner brackets, and a one-line stamp that expands on hover or click."
+    },
+    {
+      "file": "shots/08-agent-antigravity.png",
+      "caption": "Antigravity's full re-print: flare ink, diagonal screen, motif promoted to the centre, developed wide, and a one-line violet stamp."
+    },
+    {
+      "file": "shots/09-agent-log.png",
+      "caption": "Codex sorts by hand in blueprint ink and line screen with proportionally scaled column widths (area = count); the press log locks its target and shifts the plate beside it."
+    },
+    {
+      "file": "shots/10-agent-proposal.png",
+      "caption": "Ambient proposal preview on top of Claude's vellum arrangement: Codex proposes blueprint isolation framed at 1:4; K keeps, X or timeout returns to Claude's arrangement."
+    },
+    {
+      "file": "shots/11-agent-untouched.png",
+      "caption": "The untouched plate at rest (title, 1:4 scale, ? control) for comparison with 07 and 08; hold O shows this at any time."
+    },
+    {
+      "file": "shots/12-night.png",
+      "caption": "NIGHT ink."
+    },
+    {
+      "file": "shots/13-cyanotype-mid.png",
+      "caption": "CYANOTYPE ink at 1:2: Prussian blue and oxide on cool rag paper."
+    },
+    {
+      "file": "shots/14-page.png",
+      "caption": "Enter on The Rime of the Ancient Mariner: the page with its gloss and distinct passage locators."
+    },
+    {
+      "file": "shots/15-loupe.png",
+      "caption": "Holding Shift at far: a disc printed one grain finer under the pointer."
+    },
+    {
+      "file": "shots/embed-900x600.png",
+      "caption": "Embed mode (?embed=1) at 900×600: edge-to-edge drawing with no title block, frame or key bar, keeping the quiet ? control and postMessage agent API."
+    },
+    {
+      "file": "shots/embed-1600x1000.png",
+      "caption": "Embed mode (?embed=1) at 1600×1000: full-bleed plate with readable paper-grounded titles."
+    },
+    {
+      "file": "shots/16-look-intaglio-verdigris.png",
+      "caption": "Claude's whole-image Intaglio Verdigris look: oxidized pine and madder crimson on laid linen, engraved crosshatch screen, and raking letterpress relief."
+    },
+    {
+      "file": "shots/17-look-amber-isobars.png",
+      "caption": "Antigravity's whole-image Amber Nocturne Isobars look: luminous amber ochre and cyan-turquoise bridges on smoked umber, topographic contour isobars, and nocturnal phosphor darkroom plate."
+    }
+  ],
+  "video": "shots/ambient.webm",
+  "directives": [
+    {
+      "verb": "gather",
+      "does": "draw a motif in on its own centre (k = share of its spread kept)"
+    },
+    {
+      "verb": "part",
+      "does": "push the other motifs away from one, so it has room (d = share of the sheet)"
+    },
+    {
+      "verb": "promote",
+      "does": "carry a motif to the centre of the sheet and part the rest"
+    },
+    {
+      "verb": "fold",
+      "does": "fold a motif into a small knot at its place"
+    },
+    {
+      "verb": "sort",
+      "does": "re-sort every particle into columns by year, hand or kind: the plate becomes a histogram made of itself (currents and traces withdrawn)"
+    },
+    {
+      "verb": "ink",
+      "does": "re-ink the plate: vellum, blueprint, flare, verdigris, or amber (proof restores); the legend and the stamp name the new colours"
+    },
+    {
+      "verb": "screen",
+      "does": "change the screen that prints tone: bayer, line, dot, diagonal, crosshatch, or contour; same counts, another grain"
+    },
+    {
+      "verb": "plate",
+      "does": "whole-plate physical or optical finish: none, relief (letterpress emboss on laid paper), or phosphor (nocturnal darkroom vignette and halation)"
+    },
+    {
+      "verb": "develop",
+      "does": "develop a disc one grain finer, coming up in twelve Bayer steps like a print in the tray"
+    },
+    {
+      "verb": "mask",
+      "does": "thin the ink outside a disc to a share (keep); nothing is removed"
+    },
+    {
+      "verb": "frame",
+      "does": "a named frame around a motif or record, in the agent's colour and pattern"
+    },
+    {
+      "verb": "note",
+      "does": "a short annotation beside a motif or record, in the agent's colour"
+    },
+    {
+      "verb": "look",
+      "does": "frame a motif, record or the whole plate at far, mid or near"
+    },
+    {
+      "verb": "tour",
+      "does": "a sequence of looks with holds"
+    },
+    {
+      "verb": "hold",
+      "does": "wait before the next directive"
+    },
+    {
+      "verb": "keep",
+      "does": "save the arrangement and camera as a named view"
+    }
+  ],
+  "agentApi": "window.graph.direct([{agent, verb, target: {motif|record}, params, reason}]) · graph.plan(agent, request, target) · graph.request(request, agent) · graph.list · graph.brief() · graph.back() · graph.revert() · graph.keep(name) · graph.views() · graph.restore(k) · graph.original(on)"
+}

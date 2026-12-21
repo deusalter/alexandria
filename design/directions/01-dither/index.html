@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alexandria — Progressive Proof</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/page.css">
+<link rel="stylesheet" href="css/surfaces.css">
+</head>
+<body class="day booting">
+
+<!-- one-bit alpha thresholds for the pixel face (see fonts README) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="crisp1" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feComponentTransfer><feFuncA type="discrete" tableValues="0 0 1"/></feComponentTransfer>
+  </filter>
+  <filter id="crisp" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feComponentTransfer><feFuncA type="discrete" tableValues="0 1"/></feComponentTransfer>
+  </filter>
+</svg>
+
+<div id="sheet">
+  <!-- slug: top -->
+  <header id="slug" class="bit">
+    <a id="slug-job" href="#sheet" data-st="THE SHEET · ALL EIGHT SIGNATURES · 0 OR ESC">ALEXANDRIA<b>PROOF</b></a>
+    <span id="slug-sig"></span>
+    <span id="slug-st"></span>
+    <span id="slug-date"></span>
+    <a id="reg" href="#discovery" aria-label="Discoveries"></a>
+  </header>
+
+  <!-- collation ladder: left -->
+  <nav id="ladder" class="bit" aria-label="Signatures"></nav>
+
+  <!-- the page: surfaces mount here -->
+  <main id="page"></main>
+
+  <!-- control strip: bottom -->
+  <footer id="strip" class="bit"></footer>
+
+  <i class="crop tl"></i><i class="crop tr"></i><i class="crop bl"></i><i class="crop br"></i>
+</div>
+
+<div id="wipe"></div>
+<div id="fly"></div>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script src="js/screens.js"></script>
+<script src="js/plates.js"></script>
+<script src="js/app.js"></script>
+<script src="js/summon.js"></script>
+<script src="js/reader.js"></script>
+<script src="js/studio.js"></script>
+<script src="js/library.js"></script>
+<script src="js/memory.js"></script>
+<script src="js/agents.js"></script>
+<script src="js/discovery.js"></script>
+<script src="js/graph.js"></script>
+<script src="js/sheet.js"></script>
+<script>PP.boot();</script>
+</body>
+</html>

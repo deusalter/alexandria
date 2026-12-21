@@ -1,0 +1,336 @@
+{
+  "id": "07-gloss",
+  "name": "Glossa",
+  "tagline": "One page, seen at different rings — made of nothing but type, rule, ink and white space.",
+  "premise": "Alexandria is a single page: a small island of primary text held inside nested rings of commentary, after the Vilna Talmud, the Glossa Ordinaria and the Wuxing polychrome editions. Every surface is that page seen from another ring — the reader and studio at the centre, her memory as ring I unwound through time, a glossator's memory as ring II turned inside out, the library as ring IV, the archive as a forme of great letters, each made of the critical signs of its records. Rings breathe, reflow, re-key and fall completely silent; the centre is set live by a Knuth–Plass compositor with real hyphenation and protrusion.",
+  "influences": [
+    "Vilna Talmud (Romm)",
+    "Glossa Ordinaria and Accursius",
+    "Bayle, Dictionnaire historique et critique",
+    "Wuxing polychrome editions",
+    "Jain pañcapāṭha frames",
+    "Eusebian canon tables",
+    "Venetus A and the Alexandrian critical signs",
+    "Arno Schmidt, Zettel's Traum",
+    "David Small, Talmud Project",
+    "Knuth & Plass; Zapf's hz; pdfTeX microtype",
+    "Broodthaers, Un coup de dés … Image"
+  ],
+  "palette": [
+    {
+      "hex": "#F3F0E7",
+      "role": "paper (day)"
+    },
+    {
+      "hex": "#1B1A17",
+      "role": "black: the book, and whoever stands at the centre"
+    },
+    {
+      "hex": "#BFB8A6",
+      "role": "ruling: hairlines, the arcade, silhouettes' frames"
+    },
+    {
+      "hex": "#B8321A",
+      "role": "vermilion: Ines, and only Ines"
+    },
+    {
+      "hex": "#1F4E9C",
+      "role": "lapis: Claude"
+    },
+    {
+      "hex": "#1C6A4A",
+      "role": "malachite: Codex"
+    },
+    {
+      "hex": "#8C6408",
+      "role": "ochre: Antigravity"
+    },
+    {
+      "hex": "#6E6252",
+      "role": "sepia: correspondents"
+    },
+    {
+      "hex": "#171614",
+      "role": "paper (night)"
+    },
+    {
+      "hex": "#CFC8B8",
+      "role": "black (night)"
+    }
+  ],
+  "fonts": [
+    "Newsreader",
+    "Alegreya",
+    "IBM Plex Sans",
+    "IBM Plex Mono",
+    "Bricolage Grotesque",
+    "Literata",
+    "Noto Sans Symbols 2"
+  ],
+  "spatialModel": "Six nested rings around one island of text — 0 text, I her hand, II the glossators, III apparatus, IV the library, V the plain — turned by a dial drawn in rules; every surface is the same page re-made for the ring you stand on, and a gloss can be everted into the centre.",
+  "provenance": "A person is a serif and a machine never is: the book is black serif roman, justified, at the centre; Ines is vermilion Alegreya italic, ragged, always nearest the text; Claude is lapis Plex Sans on the left, Codex malachite Plex Mono on the right, Antigravity ochre condensed Bricolage across the head — five redundant channels (face, ink, place, edge, mark) that never disagree, and colour means attribution and nothing else.",
+  "honestyRule": "Only a rule is a relationship: a solid black hairline was asserted by a person or a book, a dotted rule in an agent's ink was inferred by that agent with gaps that widen with its doubt; a sign at full ink has a real record behind it, a pale one was grown to fill the plain; motion is the only decoration, never draws a line, and H stops it.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "Ring IV: the catalogue flows round the title page of the entry in hand; its initial, a giant italic M, is cut into the column beside it, and each author section opens on its own italic capital."
+    },
+    {
+      "file": "shots/02-library-entry.png",
+      "surface": "library",
+      "caption": "Three entries down: Pale Fire, and the well now holds a P sized to its own ink."
+    },
+    {
+      "file": "shots/03-reader-title-leaf.png",
+      "surface": "reader",
+      "caption": "Moby-Dick 42 in Newsreader 21/30, total-fit justified within strict spacing limits; the chapter numeral fills the white of the left margin at every ring."
+    },
+    {
+      "file": "shots/04-reader-folio-turns.png",
+      "surface": "reader",
+      "caption": "A leaf turns: its folio numeral fills the window for a moment and fades."
+    },
+    {
+      "file": "shots/05-reader-selecting.png",
+      "surface": "reader",
+      "caption": "Words selected on the island; the direction line offers note, underline, summon."
+    },
+    {
+      "file": "shots/06-reader-annotating.png",
+      "surface": "reader",
+      "caption": "She writes in her own hand where the note will stand."
+    },
+    {
+      "file": "shots/07-reader-annotated.png",
+      "surface": "reader",
+      "caption": "The note set in ring I, nearest the text."
+    },
+    {
+      "file": "shots/08-summon-by-hand-asking.png",
+      "surface": "summon",
+      "caption": "@codex summoned by hand from a selection."
+    },
+    {
+      "file": "shots/09-summon-by-hand-composing.png",
+      "surface": "summon",
+      "caption": "Codex composing: the open answer takes ring I and ring II together on its side, at reading size."
+    },
+    {
+      "file": "shots/10-summon-by-hand-answered-open.png",
+      "surface": "summon",
+      "caption": "Codex answered, open and level with her question, ragged monospace at 14.5 px; K keep, C contest, D distribute."
+    },
+    {
+      "file": "shots/11-summon-kept.png",
+      "surface": "summon",
+      "caption": "Kept: the answer locks back up into its small residue in ring II."
+    },
+    {
+      "file": "shots/12-summon.png",
+      "surface": "summon",
+      "caption": "#summon: Claude begins on the polar-bear footnote."
+    },
+    {
+      "file": "shots/13-summon-answered-open.png",
+      "surface": "summon",
+      "caption": "Claude's whole answer, open in the left rings at 15.5 px; her other notes on that side wait."
+    },
+    {
+      "file": "shots/14-summon-contest-her-reason.png",
+      "surface": "summon",
+      "caption": "C opens a reason line in her hand under the gloss; every letter typed there is hers."
+    },
+    {
+      "file": "shots/15-summon-contested.png",
+      "surface": "summon",
+      "caption": "Contested: the gloss stays, with her obelus and her reason against it."
+    },
+    {
+      "file": "shots/16-summon-antigravity-turns-the-corner.png",
+      "surface": "summon",
+      "caption": "Antigravity answers in the brow, and its long answer turns the corner down the outer column, complete."
+    },
+    {
+      "file": "shots/17-reader-night-ring0.png",
+      "surface": "reader",
+      "caption": "Ring 0 at night: every ring silent, only the island."
+    },
+    {
+      "file": "shots/18-reader-night.png",
+      "surface": "reader",
+      "caption": "Ring III at night."
+    },
+    {
+      "file": "shots/19-studio.png",
+      "surface": "studio",
+      "caption": "The Unlit Coast vii in the studio, ragged because it is not set yet; the galley fades out above the apparatus (git history as an apparatus criticus)."
+    },
+    {
+      "file": "shots/20-studio-typing-rings-silent.png",
+      "surface": "studio",
+      "caption": "While she types the rings fall silent."
+    },
+    {
+      "file": "shots/21-studio-summon-open-answer.png",
+      "surface": "studio",
+      "caption": "Claude summoned at the caret: the open answer on the left, complete, her other notes on that side waiting; Antigravity in the brow, Codex on the right."
+    },
+    {
+      "file": "shots/22-studio-night.png",
+      "surface": "studio",
+      "caption": "The studio at night."
+    },
+    {
+      "file": "shots/23-human-memory.png",
+      "surface": "human-memory",
+      "caption": "Ring I unwound: Snow-blind (2019) at the centre, her earlier and later words either side."
+    },
+    {
+      "file": "shots/24-human-memory-chronicle.png",
+      "surface": "human-memory",
+      "caption": "The chronicle of sixteen years at the foot."
+    },
+    {
+      "file": "shots/25-human-memory-letter.png",
+      "surface": "human-memory",
+      "caption": "A letter, in the correspondent's own face."
+    },
+    {
+      "file": "shots/26-human-memory-conversation.png",
+      "surface": "human-memory",
+      "caption": "A preserved argument with Claude, set as a responsory inside her page."
+    },
+    {
+      "file": "shots/27-agent-memory-claude.png",
+      "surface": "agent-memory",
+      "caption": "Claude's memory as a Bayle page: a short article above the waterline, a sea of remarks below; belief as the weight of the type."
+    },
+    {
+      "file": "shots/28-agent-memory-codex.png",
+      "surface": "agent-memory",
+      "caption": "Codex's memory."
+    },
+    {
+      "file": "shots/29-agent-memory-antigravity.png",
+      "surface": "agent-memory",
+      "caption": "Antigravity's memory."
+    },
+    {
+      "file": "shots/30-agent-memory-hypothesis.png",
+      "surface": "agent-memory",
+      "caption": "A Codex hypothesis at the centre: confidence as a ruled measure, witnesses for and against."
+    },
+    {
+      "file": "shots/31-agent-memory-hypothesis-rejected.png",
+      "surface": "agent-memory",
+      "caption": "A rejected hypothesis."
+    },
+    {
+      "file": "shots/32-eversion-mid.png",
+      "surface": "agent-memory",
+      "caption": "Eversion, mid-flight: the clicked gloss grows to the centre at display size while the page shrinks into the ring where the gloss was."
+    },
+    {
+      "file": "shots/33-eversion-landed.png",
+      "surface": "agent-memory",
+      "caption": "Landed: the gloss is now the island of Claude's memory page, the passage it glossed in the ring."
+    },
+    {
+      "file": "shots/34-disputation-writing.png",
+      "surface": "agent-memory",
+      "caption": "A disputation (#dispute/s-10): Codex and Claude write at once, Claude a beat behind, as recorded."
+    },
+    {
+      "file": "shots/35-disputation-seventh-chapters.png",
+      "surface": "agent-memory",
+      "caption": "The gutter between them: =, ≈ and ≠ in display sizes, each tied by a rule to the two clauses it compares; the chapters by length as the lemma, her line in the ledger."
+    },
+    {
+      "file": "shots/36-disputation-objections.png",
+      "surface": "agent-memory",
+      "caption": "The second disputation (#dispute/h-09): two hypotheses about her objections, where they part."
+    },
+    {
+      "file": "shots/37-discovery-kept.png",
+      "surface": "discovery",
+      "caption": "The white on the sheet: five witnesses in parallel columns, slid until the quoted lines share a row."
+    },
+    {
+      "file": "shots/38-discovery-contested.png",
+      "surface": "discovery",
+      "caption": "A contested canon: her obelus and her reason; = opens its disputation."
+    },
+    {
+      "file": "shots/39-discovery-dismissed.png",
+      "surface": "discovery",
+      "caption": "A struck canon: the columns fall apart."
+    },
+    {
+      "file": "shots/40-discovery-new.png",
+      "surface": "discovery",
+      "caption": "A new canon, unread."
+    },
+    {
+      "file": "shots/41-discovery-contesting.png",
+      "surface": "discovery",
+      "caption": "Contesting it with a reason."
+    },
+    {
+      "file": "shots/42-plain-far.png",
+      "surface": "graph",
+      "caption": "The Plain at far: a forme of great letters. Each cluster is set as its own initial (W for Whiteness, S for Salt, A for The Art of Memory …), cut heavy and stretched like wood type to fill a block whose area is its count; its 4,000 records are the sorts that fill the letter, real ones at full ink, grown ones at half. Blocks are imposed so that related clusters stand side by side; hairline bundles only where relations are real."
+    },
+    {
+      "file": "shots/43-plain-mid.png",
+      "surface": "graph",
+      "caption": "Mid (?zoom=mid&focus=m-whiteness): the letters dissolve into their marks — ¶ § † ※ ☞ in five inks, degree as a superior figure — and the rules between clusters appear."
+    },
+    {
+      "file": "shots/44-plain-near.png",
+      "surface": "graph",
+      "caption": "Near: the marks are words. Only real records are named (a passage by its place in its work); a grown page stays a mark."
+    },
+    {
+      "file": "shots/45-plain-from-the-page.png",
+      "surface": "graph",
+      "caption": "Entered from the page (Moby-Dick 42, ring 5): the Plain opens near, on the node of the chapter being read."
+    },
+    {
+      "file": "shots/46-plain-pulled-back.png",
+      "surface": "graph",
+      "caption": "A moment later it pulls back to the whole forme."
+    },
+    {
+      "file": "shots/47-plain-only-what-is-true.png",
+      "surface": "graph",
+      "caption": "H: only what is true; motion stops and only asserted rules are drawn."
+    },
+    {
+      "file": "shots/48-plain-ambient-night.png",
+      "surface": "graph",
+      "caption": "Ambient at night: the eye walks only along real rules and quotes both ends."
+    },
+    {
+      "file": "shots/49-plain-ten-thousand.png",
+      "surface": "graph",
+      "caption": "?n=10000: 27 letters, 35,040 rules, at about 240 fps."
+    },
+    {
+      "file": "shots/50-leap.png",
+      "surface": "library",
+      "caption": "/ leap: one line to anywhere."
+    }
+  ],
+  "keys": "0–5 turn the rings (0 is the text alone), [ ] step, N night, / leap; Esc only cancels. In the reader select words then N note, U underline, @ summon (K keep, C contest with a reason, D distribute; Alt with them inside her manuscript); ← → move through leaves, time, glossators or canons; click a gloss to evert it; = from a contested canon opens its disputation (← → side, O leave it contested); on the Plain drag, wheel, A ambient, H only what is true, O impose by date."
+}

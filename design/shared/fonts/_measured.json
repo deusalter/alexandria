@@ -1,0 +1,150 @@
+{
+ "note": "Measured in design/studies/typography (headless Edge/Chromium 159, Windows 11, 1600x1000, DPR 1) with each face at its recipe: ch = px width of the digit 0; avgChar = px per character of running English text; cpl = average characters per line (ragged right, text-wrap: pretty); columnPx = px width of the text column.",
+ "measured": "2026-12-15",
+ "faces": {
+  "eb-garamond": {
+   "ch": 10.8,
+   "avgChar": 8.51,
+   "cpl": 62,
+   "columnPx": 562
+  },
+  "cormorant-garamond": {
+   "ch": 12,
+   "avgChar": 9.85,
+   "cpl": 57,
+   "columnPx": 584
+  },
+  "crimson-pro": {
+   "ch": 11.38,
+   "avgChar": 8.55,
+   "cpl": 63,
+   "columnPx": 571
+  },
+  "source-serif-4": {
+   "ch": 10,
+   "avgChar": 8.93,
+   "cpl": 62,
+   "columnPx": 590
+  },
+  "literata": {
+   "ch": 11.57,
+   "avgChar": 8.96,
+   "cpl": 59,
+   "columnPx": 562
+  },
+  "newsreader": {
+   "ch": 11.61,
+   "avgChar": 8.45,
+   "cpl": 62,
+   "columnPx": 557
+  },
+  "fraunces": {
+   "ch": 12.51,
+   "avgChar": 8.96,
+   "cpl": 62,
+   "columnPx": 588
+  },
+  "spectral": {
+   "ch": 10.25,
+   "avgChar": 9.06,
+   "cpl": 62,
+   "columnPx": 595
+  },
+  "libre-caslon-text": {
+   "ch": 11.52,
+   "avgChar": 8.74,
+   "cpl": 64,
+   "columnPx": 586
+  },
+  "im-fell-english": {
+   "ch": 10.56,
+   "avgChar": 8.77,
+   "cpl": 61,
+   "columnPx": 560
+  },
+  "im-fell-dw-pica": {
+   "ch": 11.3,
+   "avgChar": 8.21,
+   "cpl": 61,
+   "columnPx": 525
+  },
+  "im-fell-double-pica": {
+   "ch": 11.79,
+   "avgChar": 8.9,
+   "cpl": 58,
+   "columnPx": 537
+  },
+  "im-fell-great-primer": {
+   "ch": 13.39,
+   "avgChar": 9.26,
+   "cpl": 59,
+   "columnPx": 562
+  },
+  "alegreya": {
+   "ch": 11.19,
+   "avgChar": 8.51,
+   "cpl": 62,
+   "columnPx": 560
+  },
+  "gentium-book-plus": {
+   "ch": 9.87,
+   "avgChar": 8.59,
+   "cpl": 62,
+   "columnPx": 563
+  },
+  "junicode": {
+   "ch": 11.31,
+   "avgChar": 8.53,
+   "cpl": 61,
+   "columnPx": 545
+  },
+  "vollkorn": {
+   "ch": 12.42,
+   "avgChar": 8.69,
+   "cpl": 61,
+   "columnPx": 553
+  },
+  "stix-two-text": {
+   "ch": 9.9,
+   "avgChar": 8.46,
+   "cpl": 62,
+   "columnPx": 554
+  },
+  "libertinus-serif": {
+   "ch": 10,
+   "avgChar": 8.85,
+   "cpl": 62,
+   "columnPx": 580
+  },
+  "brygada-1918": {
+   "ch": 11.48,
+   "avgChar": 9.46,
+   "cpl": 62,
+   "columnPx": 618
+  },
+  "charis-sil": {
+   "ch": 10.98,
+   "avgChar": 8.74,
+   "cpl": 64,
+   "columnPx": 582
+  },
+  "roboto-serif": {
+   "ch": 10.36,
+   "avgChar": 9.06,
+   "cpl": 62,
+   "columnPx": 601
+  },
+  "baskervville": {
+   "ch": 10.37,
+   "avgChar": 9.27,
+   "cpl": 61,
+   "columnPx": 591
+  },
+  "old-standard-tt": {
+   "ch": 12.22,
+   "avgChar": 9.1,
+   "cpl": 62,
+   "columnPx": 597
+  }
+ }
+}

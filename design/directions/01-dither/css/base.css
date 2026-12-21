@@ -1,0 +1,150 @@
+/* base.css — inks, the sheet and its slug furniture */
+
+:root { font-synthesis: none; --slug: 30px; --lad: 34px; --bit: 11px; --u: 1px; --dpx: 1px; }
+
+body.day {
+  --paper: #E9E9E3;   /* proof stock */
+  --k: #22232A;       /* K: the book */
+  --h: #2337F0;       /* H: her marks and notes */
+  --hb: #18225C;      /* H: her long text */
+  --m: #FF3B14;       /* machine ink: screens only */
+  --hl: #E4E79A;      /* her highlighter: a low-chroma tint, text on it 12:1 */
+  --q: #62636E;       /* quiet, small press type only */
+  color-scheme: light;
+}
+body.night {
+  --paper: #0F1014;
+  --k: #D4D1C6;
+  --h: #8C9AFF;
+  --hb: #C9CEEE;
+  --m: #FF5A30;
+  --hl: #E8FF42;
+  --q: #8A8B95;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; overflow: hidden; }
+body {
+  background: var(--paper); color: var(--k);
+  font: 400 20px/1.58 "Newsreader", serif;
+  font-kerning: normal; text-rendering: optimizeLegibility;
+  font-variant-numeric: oldstyle-nums; font-variant-ligatures: common-ligatures;
+  -webkit-font-smoothing: antialiased;
+}
+body.booting #sheet { visibility: hidden; }
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+::selection { background: var(--hl); color: #16171c; }
+em, .em { font-style: italic; }
+
+/* ---- the press's face: Departure Mono on its own pixel grid ---- */
+.bit {
+  font: 400 var(--bit)/1 "Departure Mono", monospace; letter-spacing: 0; text-transform: uppercase;
+  font-kerning: none; font-variant-ligatures: none; font-variant-numeric: normal; text-rendering: optimizeSpeed;
+  -webkit-font-smoothing: none;
+}
+.bit2 { font: 400 calc(var(--bit) * 2)/1 "Departure Mono", monospace; letter-spacing: 0; text-transform: uppercase; font-kerning: none; font-variant-numeric: normal; }
+.q { color: var(--q); }
+
+/* ---- machine type: Redaction, graded ---- */
+.rd  { font-family: "Redaction", serif; font-variant-numeric: lining-nums; }
+.g10  { font-family: "Redaction 10", "Redaction", serif; }
+.g20  { font-family: "Redaction 20", "Redaction", serif; }
+.g35  { font-family: "Redaction 35", "Redaction", serif; }
+.g50  { font-family: "Redaction 50", "Redaction", serif; }
+.g70  { font-family: "Redaction 70", "Redaction", serif; }
+.g100 { font-family: "Redaction 100", "Redaction", serif; }
+
+/* ---- screens ---- */
+.scr { display: block; color: var(--m); background: currentColor; }
+.veil { position: absolute; inset: 0; z-index: 50; color: var(--paper); background: currentColor; pointer-events: none; }
+
+/* ---- the sheet ---- */
+#sheet { position: fixed; inset: 0; background: var(--paper); }
+#page { position: absolute; left: var(--lad); right: var(--slug); top: var(--slug); bottom: var(--slug); overflow: hidden; }
+
+/* crop marks at the trim */
+.crop { position: absolute; width: 13px; height: 13px; color: var(--k); pointer-events: none; }
+.crop::before, .crop::after { content: ""; position: absolute; background: currentColor; }
+.crop::before { width: 9px; height: var(--u); }
+.crop::after { width: var(--u); height: 9px; }
+.crop.tl { left: calc(var(--lad) - 13px); top: calc(var(--slug) - 13px); }
+.crop.tl::before { left: 0; bottom: 0; } .crop.tl::after { right: 0; top: 0; }
+.crop.tr { right: calc(var(--slug) - 13px); top: calc(var(--slug) - 13px); }
+.crop.tr::before { right: 0; bottom: 0; } .crop.tr::after { left: 0; top: 0; }
+.crop.bl { left: calc(var(--lad) - 13px); bottom: calc(var(--slug) - 13px); }
+.crop.bl::before { left: 0; top: 0; } .crop.bl::after { right: 0; bottom: 0; }
+.crop.br { right: calc(var(--slug) - 13px); bottom: calc(var(--slug) - 13px); }
+.crop.br::before { right: 0; top: 0; } .crop.br::after { left: 0; bottom: 0; }
+
+/* slug line */
+#slug { position: absolute; left: var(--lad); right: 0; top: 0; height: var(--slug); display: flex; align-items: center; gap: 22px; padding: 0 0 2px 14px; white-space: nowrap; }
+#slug-job b { font-weight: 400; margin-left: 11px; color: var(--paper); background: var(--k); padding: 3px 4px 2px; }
+#slug-sig { color: var(--k); }
+#slug-st { flex: 1; color: var(--q); overflow: hidden; text-overflow: clip; }
+#slug-st.live { color: var(--k); }
+#slug-date { color: var(--q); }
+#reg { position: relative; width: 30px; height: 30px; flex: none; }
+#reg svg { position: absolute; left: 6px; top: 6px; overflow: visible; }
+#reg .ghost { display: none; }
+#reg.out .ghost { display: block; }
+
+/* registration cross, drawn 1-bit */
+.regmark { display: inline-block; vertical-align: middle; overflow: visible; }
+.regmark * { fill: none; stroke: currentColor; stroke-width: 1; shape-rendering: crispEdges; vector-effect: non-scaling-stroke; }
+.regmark .ghost { stroke: var(--m); }
+
+/* collation ladder */
+#ladder { position: absolute; left: 0; top: var(--slug); bottom: var(--slug); width: var(--lad); display: flex; flex-direction: column; padding: 10px 0; }
+#ladder a { flex: 1; position: relative; color: var(--q); min-height: 0; }
+#ladder a i { position: absolute; left: 6px; bottom: 6px; width: 5px; height: var(--u); background: var(--q); }
+#ladder a span { position: absolute; left: 16px; bottom: 6px; transform-origin: 0 100%; transform: rotate(-90deg) translate(0, 100%); white-space: nowrap; }
+#ladder a.on { color: var(--k); }
+#ladder a.on i { background: var(--k); height: 66%; }
+#ladder a:hover { color: var(--k); }
+#ladder a:hover i { background: var(--k); }
+
+/* control strip */
+#strip { position: absolute; left: var(--lad); right: var(--slug); bottom: 0; height: var(--slug); display: flex; align-items: center; gap: 26px; padding: 2px 0 0 14px; white-space: nowrap; }
+#strip .patch { display: flex; align-items: center; gap: 8px; color: var(--k); }
+#strip .patch.off { color: var(--q); }
+#strip .patch.off .ramp { visibility: hidden; }
+#strip .patch.off .lbl { text-decoration: line-through; }
+#strip .ramp { display: flex; gap: 2px; height: 12px; }
+#strip .ramp i { width: 24px; height: 12px; display: block; color: var(--m); background: currentColor; }
+#strip .patch[data-p="k"] .ramp i { width: 50px; color: var(--k); }
+#strip .patch[data-p="h"] .ramp i { width: 50px; color: var(--h); }
+#strip .patch.took .ramp { outline: calc(var(--u) * 2) solid var(--m); outline-offset: 2px; }
+#strip .sp { flex: 1; }
+#strip button { color: var(--q); }
+#strip button:hover, #strip button.on { color: var(--k); }
+#strip .keys { color: var(--q); }
+
+/* trimmed: the furniture is gone, the page is all there is */
+body.trim #slug, body.trim #ladder, body.trim #strip, body.trim .crop { visibility: hidden; }
+#slug, #ladder, #strip { transition: none; }
+
+/* surface-change veil (stepped, never eased) */
+#wipe { position: fixed; left: var(--lad); right: var(--slug); top: var(--slug); bottom: var(--slug); z-index: 90; color: var(--paper); pointer-events: none; display: none; }
+#fly { position: fixed; inset: 0; z-index: 95; pointer-events: none; }
+#fly i { position: absolute; display: block; color: var(--m); background: currentColor; }
+
+/* generic small controls: proof marks, not pills */
+.mark { display: inline-flex; align-items: center; gap: 6px; height: 21px; padding: 0 7px 0 6px; border: var(--u) solid var(--k); color: var(--k); cursor: pointer; user-select: none; }
+.mark:hover, .mark.on { background: var(--k); color: var(--paper); }
+.mark kbd { font: inherit; color: var(--q); }
+.mark:hover kbd, .mark.on kbd { color: var(--paper); }
+.mark.h { border-color: var(--h); color: var(--h); }
+.mark.h:hover { background: var(--h); color: var(--paper); }
+
+.sc { font-variant-caps: all-small-caps; letter-spacing: 0.06em; font-style: normal; }
+[hidden] { display: none !important; }
+/* trim is a true focus state on the page at 1:1: the fore-edge goes, the margins recede to a fifth */
+body.trim .fore, body.trim .fore-win { visibility: hidden; }
+body.trim .r-desk { opacity: 0.25; }
+
+#ladder b { font-weight: 400; }
+#ladder .ls { display: none; }
+@media (max-height: 920px) { #ladder .lf { display: none; } #ladder .ls { display: inline; } }
+@media (max-height: 700px) { #ladder .ls { font-size: 0; } #ladder .ls::first-letter { font-size: var(--bit); } }

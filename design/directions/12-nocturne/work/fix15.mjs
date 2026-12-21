@@ -1,0 +1,13 @@
+import fs from 'fs';
+let f = 'js/agents.js', s = fs.readFileSync(f, 'utf8');
+const rep = (a, b) => { if (!s.includes(a)) throw new Error(a.slice(0, 80)); s = s.split(a).join(b); };
+rep(`clamp, AGENTS, esc } from './core.js';`, `clamp, AGENTS, esc, bus } from './core.js';`);
+rep(`    agents.show('claude');
+  },`, `    agents.show('claude');
+    bus.on('day', () => { if (S.cv) { paint(S.cv, S.g, S.hyp, S.hov); } });
+  },`);
+rep(`    renderUnder();
+  }`, `    renderUnder();
+    bus.emit('relight');
+  }`);
+fs.writeFileSync(f, s);

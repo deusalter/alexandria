@@ -1,0 +1,144 @@
+{
+  "id": "07-gloss",
+  "name": "Glossa",
+  "verdict": "maybe",
+  "mode": "light",
+  "colors": {
+    "ground": {
+      "hex": "#F3F0E7",
+      "source": "design/directions/07-gloss/style.css",
+      "token": "--paper"
+    },
+    "ground-2": {
+      "hex": "#DAD5C7",
+      "source": "design/directions/07-gloss/style.css",
+      "token": "--faint"
+    },
+    "ink": {
+      "hex": "#1B1A17",
+      "source": "design/directions/07-gloss/style.css",
+      "token": "--ink"
+    },
+    "ink-2": {
+      "hex": "#55514A",
+      "source": "design/directions/07-gloss/style.css",
+      "token": "--ink2"
+    },
+    "rule": {
+      "hex": "#BFB8A6",
+      "source": "design/directions/07-gloss/style.css",
+      "token": "--rule"
+    },
+    "accent": {
+      "hex": "#B8321A",
+      "source": "design/directions/07-gloss/style.css",
+      "token": "--h"
+    },
+    "provenance": {
+      "her": {
+        "hex": "#B8321A",
+        "source": "design/directions/07-gloss/style.css",
+        "token": "--h"
+      },
+      "book": {
+        "hex": "#1B1A17",
+        "source": "design/directions/07-gloss/style.css",
+        "token": "--ink"
+      },
+      "claude": {
+        "hex": "#1F4E9C",
+        "source": "design/directions/07-gloss/style.css",
+        "token": "--cl"
+      },
+      "codex": {
+        "hex": "#1C6A4A",
+        "source": "design/directions/07-gloss/style.css",
+        "token": "--cx"
+      },
+      "antigravity": {
+        "hex": "#8C6408",
+        "source": "design/directions/07-gloss/style.css",
+        "token": "--ag"
+      }
+    }
+  },
+  "typography": {
+    "text": {
+      "family": "Newsreader",
+      "file": "design/shared/fonts/newsreader/Newsreader-VF.ttf",
+      "source": "design/directions/07-gloss/style.css (--serif, .f-book)"
+    },
+    "display": {
+      "family": "Newsreader",
+      "file": "design/shared/fonts/newsreader/Newsreader-Italic-VF.ttf",
+      "source": "design/directions/07-gloss/style.css (--serif, .tp-t, .chap-big, .folio-big)"
+    },
+    "label": {
+      "family": "Newsreader",
+      "file": "design/shared/fonts/newsreader/Newsreader-VF.ttf",
+      "source": "design/directions/07-gloss/style.css (--serif, #rh-left, #sig, #direction, .sc)"
+    },
+    "mono": {
+      "family": "IBM Plex Mono",
+      "file": "design/shared/fonts/ibm-plex-mono/ibm-plex-mono-latin-400-normal.woff2",
+      "source": "design/directions/07-gloss/style.css (--f-cx, .f-cx, .hash)"
+    },
+    "her": {
+      "family": "Alegreya",
+      "file": "design/shared/fonts/alegreya/Alegreya-Italic-VF.ttf",
+      "source": "design/directions/07-gloss/style.css (--hand, .f-hand, .f-handtx)"
+    },
+    "claude": {
+      "family": "IBM Plex Sans",
+      "file": "design/shared/fonts/ibm-plex-sans/ibm-plex-sans-latin-standard-normal.woff2",
+      "source": "design/directions/07-gloss/style.css (--f-cl, .f-cl, .f-cltx)"
+    },
+    "codex": {
+      "family": "IBM Plex Mono",
+      "file": "design/shared/fonts/ibm-plex-mono/ibm-plex-mono-latin-400-normal.woff2",
+      "source": "design/directions/07-gloss/style.css (--f-cx, .f-cx, .f-cxtx)"
+    },
+    "antigravity": {
+      "family": "Bricolage Grotesque",
+      "file": "design/shared/fonts/bricolage-grotesque/bricolage-grotesque-latin-standard-normal.woff2",
+      "source": "design/directions/07-gloss/style.css (--f-ag, .f-ag, .f-agtx)"
+    },
+    "correspondent": {
+      "family": "Literata",
+      "file": "design/shared/fonts/literata/Literata-Italic-VF.ttf",
+      "source": "design/directions/07-gloss/style.css (--f-co, .f-co, .f-cotx)"
+    },
+    "symbols": {
+      "family": "Noto Sans Symbols 2",
+      "file": "design/shared/fonts/noto-sans-symbols-2/NotoSansSymbols2-Regular.ttf",
+      "source": "design/directions/07-gloss/style.css (--sym, .sym)"
+    }
+  },
+  "reader": {
+    "fontSize": "1.3125rem (21px)",
+    "lineHeight": "1.875rem (30px, ratio 1.43)",
+    "measure": "608px (58–72ch)",
+    "source": "design/directions/07-gloss/style.css (.f-book) & design/directions/07-gloss/js/page.js (Page.geo)"
+  },
+  "borders": {
+    "character": "Pure hairline typographic rules with zero rounded corners, zero drop shadows, and zero card fills; title pages use a 1px border plus an outer 1px hairline outline offset by 0.45rem, while dotted lines denote Ines's Wuxing emphasis marks and agent inferences.",
+    "weights": [
+      "1px",
+      "1.5px",
+      "2px",
+      "3px (ruled confidence measure bar)"
+    ],
+    "styles": [
+      "solid",
+      "dotted"
+    ],
+    "source": "design/directions/07-gloss/style.css (.waterline, .hair, .tpage, .an, .arc-top, .measure, .dsp-gut)"
+  },
+  "texture": {
+    "kind": "none",
+    "description": "Flat, ungrained warm archival paper (#F3F0E7 day / #171614 night); Glossa explicitly refuses paper grain, surface noise, shadows, and tinted panels so only type, rule, ink colour, and white space remain.",
+    "implementation": "Solid CSS background-color: var(--paper) with zero background-image textures or filters; overlapping marks use mix-blend-mode: multiply (day) / screen (night).",
+    "source": "design/directions/07-gloss/DESIGN.md (§11 Refusals) & design/directions/07-gloss/style.css (:root, body)"
+  },
+  "motion": "Body prose never moves; rings fade in 220 ms on dial turns (600 ms while typing in Studio), navigation transitions draw a 420 ms travelling hairline ghost frame or a 760 ms gloss-to-island eversion swap, and leaf turns flash a 900 ms full-viewport italic folio numeral."
+}

@@ -1,0 +1,1553 @@
+/* ==========================================================================
+   Fair Sheet (08-chart) — Alexandria Theme Pack
+   Admiralty hydrographic chart / fair sheet identity for frozen specimen.html
+   Source: design/directions/08-chart/css/{sheet,plan,sheets}.css
+   ========================================================================== */
+
+:root {
+  font-synthesis: none;
+
+  /* Exact day-chart palette from design/directions/08-chart/css/sheet.css */
+  --paper:       #F3F1E2; /* open water & chart sheet */
+  --paper-2:     #E6E2D0; /* outer margin beyond the neat line */
+  --ink:         #17212B; /* plate black: book words & every firm line */
+  --ink-2:       #3A4650; /* secondary plate ink */
+  --graphite:    #4F5961; /* Ines's pencil: notes, underlines, fixes */
+  --magenta:     #A62F6E; /* Admiralty overprint: agents ONLY */
+  --magenta-ink: #54223F; /* long agent copy: readable magenta-black */
+  --shoal:       #A9D5E2; /* five-fathom shoal tint */
+  --shoal-2:     #D2EAEE; /* twenty-fathom outer shoal tint */
+  --land:        #EDCF86; /* buff land tint */
+  --land-2:      #E2BC66; /* coastal relief / drying height */
+  --drying:      #B9CFA6; /* intertidal green: contested / P.D. */
+  --isob:        #5E9FB5; /* isobaths & water-lines */
+  --hair:        #8D979C; /* rules & graduations ONLY, never body text */
+  --hair-2:      #BCC3C4; /* secondary dividers */
+  --cap:         #59646B; /* captions & chart furniture (5.4:1 on paper) */
+  --light:       #D8A21E; /* lamp yellow */
+
+  /* Exact typography stack from design/directions/08-chart/css/sheet.css */
+  --f-plate:  "STIX Two Text", Georgia, serif;
+  --f-hand:   "Alegreya", Georgia, serif;
+  --f-chart:  "Old Standard TT", Georgia, serif;
+  --f-claude: "IBM Plex Sans", sans-serif;
+  --f-codex:  "Commit Mono", monospace;
+  --f-anti:   "Bricolage Grotesque", sans-serif;
+
+  /* Structural dimensions */
+  --neat: 10px;           /* graduated neatline track width */
+  --gutter-col: 236px;    /* left coast + open-water sounding gutter */
+  --measure: 62ch;        /* ~600–620px comfortable reading measure */
+}
+
+/* ── Base Reset ──────────────────────────────────────────────────────────── */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--paper-2);
+  color: var(--ink);
+  scroll-behavior: smooth;
+}
+
+body.app {
+  margin: 0;
+  padding: 18px 34px 48px;
+  min-height: 100vh;
+  background: var(--paper-2);
+  color: var(--ink);
+  font-family: var(--f-chart);
+  font-size: 15px;
+  line-height: 1.5;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--graphite) 24%, transparent);
+}
+
+:focus-visible {
+  outline: 1px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* ── Top Chart Margin (Site Header outside the Neat Line) ────────────────── */
+.site-header {
+  max-width: 1528px;
+  margin: 0 auto 10px;
+  padding: 0 2px 2px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px 28px;
+}
+
+.brand {
+  font-family: var(--f-chart);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  text-decoration: none;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.brand::before {
+  content: "SHEET 6 · FAIR SHEET — ";
+  color: var(--ink-2);
+  letter-spacing: 0.16em;
+}
+
+.site-nav {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+}
+
+.nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 18px;
+}
+
+.nav-item {
+  display: inline-flex;
+  align-items: baseline;
+}
+
+.nav-item + .nav-item::before {
+  content: "·";
+  margin-right: 18px;
+  color: var(--hair);
+  font-family: var(--f-chart);
+  font-size: 13px;
+}
+
+.nav-link {
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13.5px;
+  line-height: 1.2;
+  color: var(--ink-2);
+  text-decoration: none;
+  padding-bottom: 2px;
+  border-bottom: 1px solid transparent;
+  transition: color 150ms ease, border-color 150ms ease;
+}
+
+.nav-link:hover {
+  color: var(--ink);
+  border-bottom-color: var(--hair);
+}
+
+.nav-link.is-current,
+.nav-link[aria-current="page"] {
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  font-size: 13px;
+  color: var(--ink);
+  border-bottom: 1.2px solid var(--ink);
+}
+
+.nav-link.is-current::before,
+.nav-link[aria-current="page"]::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  background: var(--ink);
+  vertical-align: 0.5px;
+}
+
+.site-header::after {
+  content: "Datum 14 Dec 2026";
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--cap);
+  white-space: nowrap;
+}
+
+/* ── Main Sheet Inside Classic Admiralty Graduated Neat Line ─────────────── */
+.workspace {
+  position: relative;
+  max-width: 1528px;
+  margin: 0 auto;
+  padding: var(--neat);
+  border: 1px solid var(--ink);
+  background-color: var(--paper);
+
+  /* Pure CSS Admiralty double neatline:
+     - 4 corner miter boxes (10x10)
+     - Top & bottom alternating black/white longitude minute bars + hairline ticks
+     - Left & right alternating black/white latitude minute bars + hairline ticks */
+  background-image:
+    linear-gradient(var(--paper-2), var(--paper-2)),
+    linear-gradient(var(--paper-2), var(--paper-2)),
+    linear-gradient(var(--paper-2), var(--paper-2)),
+    linear-gradient(var(--paper-2), var(--paper-2)),
+    repeating-linear-gradient(90deg, var(--ink) 0 64px, transparent 64px 128px),
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(90deg, var(--ink) 0 64px, transparent 64px 128px),
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(180deg, var(--ink) 0 64px, transparent 64px 128px),
+    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 16px),
+    repeating-linear-gradient(180deg, var(--ink) 0 64px, transparent 64px 128px),
+    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 16px);
+
+  background-size:
+    10px 10px,
+    10px 10px,
+    10px 10px,
+    10px 10px,
+    calc(100% - 20px) 4px,
+    calc(100% - 20px) 10px,
+    calc(100% - 20px) 4px,
+    calc(100% - 20px) 10px,
+    4px calc(100% - 20px),
+    10px calc(100% - 20px),
+    4px calc(100% - 20px),
+    10px calc(100% - 20px);
+
+  background-position:
+    0 0,
+    100% 0,
+    0 100%,
+    100% 100%,
+    10px 3px,
+    10px 0,
+    10px calc(100% - 3px),
+    10px 100%,
+    3px 10px,
+    0 10px,
+    calc(100% - 3px) 10px,
+    100% 10px;
+
+  background-repeat: no-repeat;
+}
+
+/* Inner neatline rule enclosing the open-water chart field */
+.workspace::before {
+  content: "";
+  position: absolute;
+  inset: var(--neat);
+  border: 1px solid var(--ink);
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* Bottom chart margin imprint below the neatline */
+.workspace::after {
+  content: "SURVEYED BY I. VARLEY · SOUNDINGS IN YEARS BELOW DATUM · MAGENTA OVERPRINT DENOTES AGENT REPORTS (UNEXAMINED UNLESS FIRM)";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -30px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+  color: var(--cap);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* ── Shared Surface Rules ────────────────────────────────────────────────── */
+.surface {
+  position: relative;
+  background: var(--paper);
+}
+
+.surface + .surface {
+  border-top: 1px solid var(--ink);
+}
+
+.surface-head {
+  margin-bottom: 24px;
+}
+
+.surface-label {
+  margin: 0;
+  font-family: var(--f-chart);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+/* ==========================================================================
+   SURFACE 1 · READER ("THE PLAN")
+   Open water between two procedural-style buff & shoal-blue coasts.
+   Zero texture behind words or gutter numerals; left gutter holds soundings;
+   right margin holds Ines's firm pencil + agents behind broken magenta rules.
+   ========================================================================== */
+.surface.reader {
+  padding: 58px 86px 72px var(--gutter-col);
+  background-color: var(--paper);
+  /* Detailed hydrographic left & right coastlines confined strictly to outer flanks,
+     leaving generous clean #F3F1E2 open water behind every numeral, word, and note */
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='136' height='1500' viewBox='0 0 136 1500' preserveAspectRatio='none'%3E%3Cpath d='M0 0 H108 C104 95 118 175 94 260 C78 320 112 385 128 455 C135 495 104 565 86 635 C72 690 96 765 114 835 C126 885 96 965 82 1035 C70 1095 104 1170 118 1245 C128 1300 98 1395 92 1500 H0 Z' fill='%23D2EAEE'/%3E%3Cpath d='M108 0 C104 95 118 175 94 260 C78 320 112 385 128 455 C135 495 104 565 86 635 C72 690 96 765 114 835 C126 885 96 965 82 1035 C70 1095 104 1170 118 1245 C128 1300 98 1395 92 1500' fill='none' stroke='%235E9FB5' stroke-width='0.95' stroke-dasharray='1.5 3.5'/%3E%3Cpath d='M0 0 H90 C86 92 98 170 76 254 C60 314 92 380 108 450 C114 488 86 558 68 628 C55 682 78 758 96 828 C106 876 78 956 64 1028 C54 1086 86 1164 98 1240 C108 1294 80 1390 74 1500 H0 Z' fill='%23A9D5E2'/%3E%3Cpath d='M90 0 C86 92 98 170 76 254 C60 314 92 380 108 450 C114 488 86 558 68 628 C55 682 78 758 96 828 C106 876 78 956 64 1028 C54 1086 86 1164 98 1240 C108 1294 80 1390 74 1500' fill='none' stroke='%235E9FB5' stroke-width='0.75'/%3E%3Cpath d='M75 0 C71 90 82 168 62 252 C48 310 78 378 92 448 C98 486 72 554 56 624 C44 678 66 754 82 824 C90 872 64 952 52 1024 C43 1082 72 1160 84 1236 C92 1290 66 1388 60 1500' fill='none' stroke='%235E9FB5' stroke-width='0.55' opacity='0.65'/%3E%3Cpath d='M0 0 H66 C62 88 72 166 52 248 C38 306 66 374 80 444 C85 480 60 550 44 620 C33 674 54 750 68 820 C76 868 52 948 40 1020 C31 1078 58 1156 70 1232 C78 1286 54 1386 48 1500 H0 Z' fill='%23EDCF86' stroke='%2317212B' stroke-width='0.95'/%3E%3Cpath d='M62 20 l-9 1 M63 45 l-8 0 M64 72 l-9 -1 M65 98 l-8 1 M66 126 l-9 2 M63 156 l-8 2 M58 188 l-9 2 M52 220 l-8 2 M46 254 l-8 1 M44 288 l-8 -2 M50 322 l-9 -2 M58 356 l-9 -2 M68 390 l-10 -2 M75 424 l-9 -1 M78 456 l-9 1 M74 490 l-8 2 M66 524 l-8 2 M56 560 l-8 2 M48 594 l-8 2 M40 630 l-8 1 M38 666 l-8 -1 M43 702 l-8 -2 M51 738 l-9 -2 M59 774 l-9 -2 M66 810 l-9 -1 M70 846 l-9 1 M66 882 l-8 2 M58 920 l-8 2 M50 958 l-8 2 M42 996 l-8 2 M36 1034 l-7 0 M38 1072 l-8 -1 M44 1110 l-8 -2 M53 1148 l-9 -2 M61 1186 l-9 -2 M68 1224 l-9 -1 M72 1262 l-9 1 M68 1300 l-8 2 M62 1340 l-8 2 M56 1380 l-8 1 M52 1420 l-8 1 M49 1460 l-8 1' fill='none' stroke='%238A6A2A' stroke-width='0.6' opacity='0.64'/%3E%3Cpath d='M74 36 h.01 M78 142 h.01 M66 238 h.01 M88 394 h.01 M92 462 h.01 M62 598 h.01 M78 784 h.01 M82 856 h.01 M54 1014 h.01 M80 1204 h.01 M66 1368 h.01' stroke='%235E9FB5' stroke-width='1.5' stroke-linecap='round' opacity='0.8'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='68' height='1500' viewBox='0 0 68 1500' preserveAspectRatio='none'%3E%3Cpath d='M68 0 H20 C28 115 10 230 30 345 C44 430 22 550 14 660 C6 765 28 890 22 1015 C16 1120 32 1245 20 1370 C14 1425 22 1465 18 1500 H68 Z' fill='%23D2EAEE'/%3E%3Cpath d='M20 0 C28 115 10 230 30 345 C44 430 22 550 14 660 C6 765 28 890 22 1015 C16 1120 32 1245 20 1370 C14 1425 22 1465 18 1500' fill='none' stroke='%235E9FB5' stroke-width='0.95' stroke-dasharray='1.5 3.5'/%3E%3Cpath d='M68 0 H32 C38 115 24 230 40 345 C52 430 34 550 26 660 C20 765 40 890 34 1015 C28 1120 42 1245 32 1370 C28 1425 34 1465 30 1500 H68 Z' fill='%23A9D5E2'/%3E%3Cpath d='M32 0 C38 115 24 230 40 345 C52 430 34 550 26 660 C20 765 40 890 34 1015 C28 1120 42 1245 32 1370 C28 1425 34 1465 30 1500' fill='none' stroke='%235E9FB5' stroke-width='0.75'/%3E%3Cpath d='M68 0 H44 C48 115 38 230 50 345 C58 430 46 550 40 660 C35 765 50 890 46 1015 C42 1120 52 1245 44 1370 C40 1425 46 1465 42 1500 H68 Z' fill='%23EDCF86' stroke='%2317212B' stroke-width='0.95'/%3E%3Cpath d='M48 60 l7 1 M46 140 l7 0 M45 225 l8 -1 M50 315 l7 1 M54 410 l7 0 M48 510 l8 -1 M44 615 l8 1 M42 720 l8 0 M47 830 l8 1 M50 940 l7 -1 M46 1060 l8 0 M48 1180 l8 1 M49 1300 l7 -1 M46 1420 l7 1' fill='none' stroke='%238A6A2A' stroke-width='0.6' opacity='0.6'/%3E%3C/svg%3E");
+  background-position: 0 0, 100% 0;
+  background-size: 120px 100%, 58px 100%;
+  background-repeat: no-repeat;
+}
+
+/* Title block: left-aligned over the prose measure, never centred */
+.reader-head {
+  max-width: var(--measure);
+  margin: 0 0 38px;
+  padding-bottom: 18px;
+}
+
+.reader-work {
+  margin: 0;
+  font-family: var(--f-chart);
+  font-size: 13.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.reader-work::after {
+  content: "";
+  display: block;
+  width: 54px;
+  height: 1px;
+  background: var(--ink);
+  margin: 20px 0 18px;
+}
+
+.reader-chapter {
+  margin: 0 0 8px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 15px;
+  line-height: 1.2;
+  color: var(--ink-2);
+}
+
+.reader-title {
+  margin: 0 0 18px;
+  font-family: var(--f-plate);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 46px;
+  line-height: 1.08;
+  letter-spacing: -0.012em;
+  color: var(--ink);
+}
+
+.reader-head::after {
+  content: "PLATE  STIX Two Text · SOUNDINGS  left gutter · HER PENCIL  firm graphite · LIGHTS  magenta behind a broken rule, unexamined unless firm.";
+  display: block;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--cap);
+}
+
+/* Single outer right margin grid: book measure left, notes stacked right */
+.reader-spread {
+  display: grid;
+  grid-template-columns: minmax(58ch, var(--measure)) minmax(280px, 456px);
+  grid-template-rows: auto 1fr;
+  column-gap: 56px;
+  align-items: start;
+}
+
+.reader-body {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  font-family: var(--f-plate);
+  font-size: 19.5px;
+  line-height: 1.65;
+  color: var(--ink);
+  font-variant-numeric: oldstyle-nums;
+  font-variant-ligatures: common-ligatures;
+  text-align: left;
+  overflow-wrap: break-word;
+}
+
+.reader-body p {
+  position: relative;
+  margin: 0;
+  text-indent: 1.5em;
+}
+
+.reader-body p:first-child {
+  text-indent: 0;
+}
+
+.reader-body p + p {
+  margin-top: 0.3em;
+}
+
+/* Sounding / paragraph station numerals in the calm open-water left gutter */
+.reader-body p[data-block]::before {
+  content: "¶" attr(data-block);
+  position: absolute;
+  left: -62px;
+  top: 0.25em;
+  width: 40px;
+  text-align: right;
+  text-indent: 0;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 14px;
+  line-height: 1.3;
+  color: var(--cap);
+}
+
+/* Block 2 carries Ines's sounding (15 years 10 months below datum) */
+.reader-body p[data-block="2"]::before {
+  content: "15₁₀";
+  color: var(--ink);
+}
+
+/* Blocks 3, 4, 5 carry agent lights: tiny magenta flare in the gutter */
+.reader-body p[data-block="3"]::after,
+.reader-body p[data-block="4"]::after,
+.reader-body p[data-block="5"]::after {
+  content: "";
+  position: absolute;
+  left: -15px;
+  top: 0.44em;
+  width: 11px;
+  height: 11px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='%23A62F6E' transform='rotate(38)' d='M0 -1.2 C1.9 -3.4 1.7 -6.4 0 -7.4 C-1.7 -6.4 -1.9 -3.4 0 -1.2Z'/%3E%3Ccircle fill='%2317212B' r='1.3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Ines's highlight: thin continuous graphite pencil underline, NEVER a tint bar */
+.passage-mark[data-provenance="human"] {
+  background: transparent;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--graphite);
+  text-decoration-thickness: 1.1px;
+  text-underline-offset: 0.24em;
+  text-decoration-skip-ink: none;
+}
+
+/* Agent-referenced spans: exact horizontal broken magenta underlines */
+.passage-ref {
+  padding-bottom: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.passage-ref[data-ref="claude"] {
+  background: repeating-linear-gradient(90deg, var(--magenta) 0 6px, transparent 6px 10px) 0 100% / 100% 1.3px no-repeat;
+}
+
+.passage-ref[data-ref="codex"] {
+  background: repeating-linear-gradient(90deg, var(--magenta) 0 1.6px, transparent 1.6px 4.6px) 0 100% / 100% 1.5px no-repeat;
+}
+
+.passage-ref[data-ref="antigravity"] {
+  background: repeating-linear-gradient(90deg, var(--magenta) 0 7px, transparent 7px 10px, var(--magenta) 10px 11.6px, transparent 11.6px 14.6px) 0 100% / 100% 1.3px no-repeat;
+}
+
+.fn-ref {
+  font-size: 0.72em;
+  vertical-align: 0.34em;
+  line-height: 0;
+  margin-left: 0.06em;
+  color: var(--ink-2);
+}
+
+/* ── Right Margin: Ines's Pencil Notes ───────────────────────────────────── */
+.reader-notes-human {
+  grid-column: 2;
+  grid-row: 1;
+  padding-top: 4.1rem;
+  margin-bottom: 34px;
+}
+
+.note {
+  position: relative;
+  margin: 0;
+}
+
+/* Firm continuous graphite rule for Ines — never broken, never boxed */
+.note-human {
+  padding-left: 16px;
+  border-left: 1.25px solid var(--graphite);
+}
+
+.note-human .note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  margin-bottom: 4px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  line-height: 1.2;
+  color: var(--cap);
+}
+
+.note-human .note-author {
+  font-style: normal;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.note-human .note-loc {
+  color: var(--ink-2);
+  margin-left: auto;
+}
+
+.note-human .note-body {
+  margin: 0;
+  font-family: var(--f-hand);
+  font-style: italic;
+  font-size: 16.5px;
+  line-height: 1.44;
+  color: var(--graphite);
+}
+
+/* ── Right Margin: Agent Glosses ("Showing a Light") ─────────────────────── */
+.reader-notes-agents {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+}
+
+.reader-notes-agents::before {
+  content: "LIGHTS REPORTED ON THIS PLAN";
+  order: 0;
+  font-family: var(--f-chart);
+  font-size: 12.5px;
+  letter-spacing: 0.16em;
+  color: var(--magenta);
+  padding-top: 14px;
+  border-top: 0.7px solid var(--hair-2);
+  margin-bottom: -14px;
+}
+
+/* Arrange agent glosses in chapter latitude order: ¶3 Codex → ¶4 Claude → ¶5 Antigravity */
+.note-agent[data-provenance="codex"]       { order: 1; }
+.note-agent[data-provenance="claude"]      { order: 2; }
+.note-agent[data-provenance="antigravity"] { order: 3; }
+
+/* On full desktop spreads, hang ¶4 and ¶5 at the true latitude of their paragraphs */
+@media (min-width: 1261px) {
+  .note-agent[data-provenance="claude"] {
+    margin-top: 1515px;
+  }
+  .note-agent[data-provenance="antigravity"] {
+    margin-top: 155px;
+  }
+}
+
+/* Zero cards, zero boxes: only each agent's own broken magenta left rule */
+.note-agent {
+  position: relative;
+  padding-left: 18px;
+}
+
+.note-agent::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 1.6px;
+}
+
+/* Exact vertical broken rules from design/directions/08-chart/css/sheet.css */
+.note-agent[data-provenance="claude"]::before {
+  background: repeating-linear-gradient(180deg, var(--magenta) 0 7px, transparent 7px 11px);
+}
+
+.note-agent[data-provenance="codex"]::before {
+  background: repeating-linear-gradient(180deg, var(--magenta) 0 1.7px, transparent 1.7px 5px);
+}
+
+.note-agent[data-provenance="antigravity"]::before {
+  background: repeating-linear-gradient(180deg, var(--magenta) 0 8px, transparent 8px 11px, var(--magenta) 11px 12.6px, transparent 12.6px 15.6px);
+}
+
+.note-agent .note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  margin-bottom: 8px;
+  font-family: var(--f-chart);
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.note-agent .note-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--magenta);
+  font-weight: 400;
+}
+
+/* Admiralty light flare icon beside every agent voice */
+.note-agent .note-author::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='%23A62F6E' transform='rotate(38)' d='M0 -1.2 C1.9 -3.4 1.7 -6.4 0 -7.4 C-1.7 -6.4 -1.9 -3.4 0 -1.2Z'/%3E%3Ccircle fill='%2317212B' r='1.3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* Distinct font + light-character code + rhythm strip per agent */
+.note-agent[data-provenance="claude"] .note-author {
+  font-family: var(--f-claude);
+  font-size: 13.5px;
+}
+.note-agent[data-provenance="claude"] .note-author::after {
+  content: "Oc. 12s";
+  padding-right: 36px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--magenta);
+  /* Oc. 12s rhythm strip: 9 units lit, 3 eclipsed */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='6' viewBox='0 0 36 6'%3E%3Crect x='0' y='1' width='26' height='4' fill='%23A62F6E'/%3E%3C/svg%3E") right center / 30px 6px no-repeat;
+}
+
+.note-agent[data-provenance="codex"] .note-author {
+  font-family: var(--f-codex);
+  font-size: 13px;
+}
+.note-agent[data-provenance="codex"] .note-author::after {
+  content: "Iso. 4s";
+  padding-right: 36px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--magenta);
+  /* Iso. 4s rhythm strip: equal light and dark */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='6' viewBox='0 0 36 6'%3E%3Crect x='0' y='1' width='5' height='4' fill='%23A62F6E'/%3E%3Crect x='12' y='1' width='5' height='4' fill='%23A62F6E'/%3E%3Crect x='24' y='1' width='5' height='4' fill='%23A62F6E'/%3E%3C/svg%3E") right center / 30px 6px no-repeat;
+}
+
+.note-agent[data-provenance="antigravity"] .note-author {
+  font-family: var(--f-anti);
+  font-stretch: 84%;
+  font-size: 14px;
+}
+.note-agent[data-provenance="antigravity"] .note-author::after {
+  content: "Fl(2+1) 15s";
+  padding-right: 36px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--magenta);
+  /* Fl(2+1) 15s rhythm strip: two flashes and a third apart */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='30' height='6' viewBox='0 0 36 6'%3E%3Crect x='0' y='1' width='2.6' height='4' fill='%23A62F6E'/%3E%3Crect x='6' y='1' width='2.6' height='4' fill='%23A62F6E'/%3E%3Crect x='18' y='1' width='2.6' height='4' fill='%23A62F6E'/%3E%3C/svg%3E") right center / 30px 6px no-repeat;
+}
+
+.note-agent .note-loc {
+  font-family: var(--f-chart);
+  font-style: italic;
+  color: var(--cap);
+}
+
+/* Epistemic grammar: Inference vs Fact (zero pill boxes; survives greyscale) */
+.note-agent[data-epistemic="inference"] .note-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--magenta);
+  border-bottom: 1px dotted var(--magenta);
+  padding-bottom: 1px;
+}
+
+/* Dotted hydrographic danger-line ring + rock cross for unexamined inference */
+.note-agent[data-epistemic="inference"] .note-kind::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7 -7 14 14'%3E%3Ccircle r='5.6' fill='none' stroke='%23A62F6E' stroke-width='1.1' stroke-dasharray='1.3 2.1' stroke-linecap='round'/%3E%3Cpath d='M-2.6 0 H2.6 M0 -2.6 V2.6' stroke='%23A62F6E' stroke-width='1.1'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.note-agent[data-epistemic="inference"] .note-kind::after {
+  content: "· P.A.";
+  font-style: italic;
+  color: var(--magenta);
+}
+
+.note-agent[data-epistemic="fact"] .note-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--ink-2);
+  border-bottom: 0.8px solid var(--hair);
+  padding-bottom: 1px;
+}
+
+.note-agent[data-epistemic="fact"] .note-kind::before {
+  content: "Rep. ·";
+  color: var(--magenta);
+}
+
+/* Confidence range scale on inferred notes */
+.note-confidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.confidence-meter {
+  width: 50px;
+  height: 7px;
+  -webkit-appearance: none;
+  appearance: none;
+  border: 1px solid var(--magenta);
+  background: var(--paper);
+  vertical-align: middle;
+}
+
+.confidence-meter::-webkit-meter-bar {
+  background: var(--paper);
+  border: 0;
+  border-radius: 0;
+}
+
+.confidence-meter::-webkit-meter-optimum-value,
+.confidence-meter::-webkit-meter-suboptimum-value {
+  background: repeating-linear-gradient(90deg, var(--magenta) 0 4px, transparent 4px 5.5px);
+  border-radius: 0;
+}
+
+.confidence-value {
+  font-family: var(--f-chart);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--magenta);
+}
+
+/* Agent prose voices — exact faces & metrics from sheet.css */
+.note-agent .note-body {
+  margin: 0;
+  color: var(--magenta-ink);
+}
+
+.note-agent[data-provenance="claude"] .note-body {
+  font-family: var(--f-claude);
+  font-size: 14.5px;
+  line-height: 1.54;
+}
+
+.note-agent[data-provenance="codex"] .note-body {
+  font-family: var(--f-codex);
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+.note-agent[data-provenance="antigravity"] .note-body {
+  font-family: var(--f-anti);
+  font-stretch: 84%;
+  font-size: 14.5px;
+  line-height: 1.52;
+  font-variation-settings: "opsz" 14;
+}
+
+/* ==========================================================================
+   SURFACE 2 · STUDIO ("THE FAIR SHEET")
+   Her own manuscript in Alegreya roman; single coast down the right edge;
+   section profile in left margin; engraved hachure limit where copy ends.
+   ========================================================================== */
+.surface.studio {
+  padding: 58px 86px 68px var(--gutter-col);
+  background-color: var(--paper);
+  background-image:
+    /* Single right-hand buff & shoal coast that gives out past the last written line */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='124' height='640' viewBox='0 0 124 640' preserveAspectRatio='none'%3E%3Cpath d='M124 0 H30 C40 74 18 148 44 228 C64 290 36 376 52 448 C62 496 86 558 124 612 Z' fill='%23D2EAEE'/%3E%3Cpath d='M30 0 C40 74 18 148 44 228 C64 290 36 376 52 448 C62 496 86 558 124 612' fill='none' stroke='%235E9FB5' stroke-width='0.95' stroke-dasharray='1.5 3.5'/%3E%3Cpath d='M124 0 H48 C56 76 38 148 62 228 C78 286 56 372 72 444 C82 488 100 540 124 584 Z' fill='%23A9D5E2'/%3E%3Cpath d='M48 0 C56 76 38 148 62 228 C78 286 56 372 72 444 C82 488 100 540 124 584' fill='none' stroke='%235E9FB5' stroke-width='0.75'/%3E%3Cpath d='M124 0 H70 C76 78 60 150 82 228 C96 282 78 366 92 436 C100 476 110 518 124 552 Z' fill='%23EDCF86' stroke='%2317212B' stroke-width='0.95'/%3E%3Cpath d='M76 26 l8 1 M74 62 l8 0 M70 102 l9 -1 M70 142 l9 1 M78 184 l8 2 M86 226 l8 1 M90 268 l8 -1 M88 312 l8 -1 M86 358 l8 1 M91 404 l8 2 M98 448 l7 2' fill='none' stroke='%238A6A2A' stroke-width='0.6' opacity='0.6'/%3E%3C/svg%3E");
+  background-position: 100% 0;
+  background-size: 118px 100%;
+  background-repeat: no-repeat;
+}
+
+/* Engraved manuscript-section sounding profile in the calm left gutter */
+.surface.studio::before {
+  content: "";
+  position: absolute;
+  left: 42px;
+  top: 64px;
+  width: 118px;
+  height: 440px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='118' height='440' viewBox='0 0 118 440'%3E%3Cline x1='24' y1='10' x2='24' y2='420' stroke='%2317212B' stroke-width='1'/%3E%3Cpath d='M24 30 H62 M24 58 H74 M24 86 H56 M24 114 H82 M24 142 H92 M24 170 H88 M24 198 H46 M24 226 H78 M24 254 H84 M24 282 H68 M24 310 H94 M24 338 H66 M24 366 H34' stroke='%238D979C' stroke-width='0.6'/%3E%3Cpath d='M62 30 C72 44 76 50 74 58 C72 68 56 76 56 86 C56 98 82 104 82 114 C82 126 94 134 92 142 C90 154 90 162 88 170 C85 182 46 188 46 198 C46 210 78 216 78 226 C78 238 86 246 84 254 C82 266 68 272 68 282 C68 294 94 300 94 310 C94 322 66 328 66 338 C66 350 34 356 34 366' fill='none' stroke='%2317212B' stroke-width='0.85'/%3E%3Ccircle cx='62' cy='30' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='74' cy='58' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='56' cy='86' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='82' cy='114' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='92' cy='142' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='88' cy='170' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='24' cy='198' r='3.2' fill='%23F3F1E2' stroke='%234F5961' stroke-width='1.1'/%3E%3Ccircle cx='46' cy='198' r='1.8' fill='%2317212B'/%3E%3Ccircle cx='78' cy='226' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='84' cy='254' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='68' cy='282' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='94' cy='310' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='66' cy='338' r='1.6' fill='%2317212B'/%3E%3Ccircle cx='34' cy='366' r='1.6' fill='%2317212B'/%3E%3Cline x1='24' y1='394' x2='24' y2='420' stroke='%23BCC3C4' stroke-width='0.8' stroke-dasharray='2 3'/%3E%3C/svg%3E") top left / contain no-repeat;
+  opacity: 0.78;
+  pointer-events: none;
+}
+
+.studio-head {
+  max-width: 60ch;
+  margin: 0 0 32px;
+}
+
+.studio-head .surface-label {
+  color: var(--cap);
+  margin-bottom: 10px;
+}
+
+.studio-head .surface-label::after {
+  content: " · SHEET 4 · THE FAIR SHEET";
+  color: var(--ink-2);
+}
+
+.manuscript-title {
+  margin: 0;
+  font-family: var(--f-chart);
+  font-weight: 400;
+  font-size: 14px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.manuscript-title::after {
+  content: "";
+  display: block;
+  width: 54px;
+  height: 1px;
+  background: var(--ink);
+  margin: 18px 0 16px;
+}
+
+.manuscript-chapter {
+  margin: 0 0 10px;
+  font-family: var(--f-hand);
+  font-weight: 400;
+  font-size: 42px;
+  line-height: 1.08;
+  letter-spacing: -0.005em;
+  color: var(--ink);
+}
+
+.word-count {
+  margin: 0;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13.5px;
+  color: var(--cap);
+}
+
+.word-count::before {
+  content: "FAIR COPY · ";
+  font-style: normal;
+  letter-spacing: 0.14em;
+  color: var(--ink);
+}
+
+.studio-body {
+  max-width: 60ch;
+  font-family: var(--f-hand);
+  font-size: 20px;
+  line-height: 1.62;
+  color: var(--ink);
+  font-variant-numeric: oldstyle-nums;
+}
+
+.studio-body p {
+  margin: 0;
+  text-indent: 1.5em;
+}
+
+.studio-body p:first-child {
+  text-indent: 0;
+}
+
+.studio-body p + p {
+  margin-top: 0.35em;
+}
+
+/* Engraved hachured limit-of-survey bar from plan.css (.unsurveyed::before) */
+.studio-body::after {
+  content: "";
+  display: block;
+  margin-top: 32px;
+  height: 6px;
+  border-top: 0.8px solid var(--ink);
+  background: repeating-linear-gradient(-55deg, var(--ink) 0 0.8px, transparent 0.8px 5.5px);
+}
+
+/* ==========================================================================
+   SURFACE 3 · LIBRARY ("SHEET 5 · LIST OF THE LIBRARY")
+   Admiralty List of Lights / chart index tabular register with surveyed gauge
+   and delicate compass-rose graduation arc in the left chart margin.
+   ========================================================================== */
+.surface.library {
+  padding: 54px 86px 60px var(--gutter-col);
+  background-color: var(--paper);
+  /* Delicate partial graduated compass-rose arc & rhumb rays in the left gutter */
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='190' height='360' viewBox='0 0 190 360'%3E%3Ccircle cx='-24' cy='180' r='164' fill='%23D2EAEE' opacity='0.45'/%3E%3Ccircle cx='-24' cy='180' r='164' fill='none' stroke='%235E9FB5' stroke-width='0.75' stroke-dasharray='1.5 3.5'/%3E%3Ccircle cx='-24' cy='180' r='132' fill='none' stroke='%2317212B' stroke-width='0.85'/%3E%3Ccircle cx='-24' cy='180' r='125' fill='none' stroke='%2317212B' stroke-width='0.5'/%3E%3Ccircle cx='-24' cy='180' r='84' fill='none' stroke='%238D979C' stroke-width='0.55' stroke-dasharray='1 4'/%3E%3Cg stroke='%23BCC3C4' stroke-width='0.5'%3E%3Cline x1='-24' y1='180' x2='108' y2='180'/%3E%3Cline x1='-24' y1='180' x2='90' y2='114'/%3E%3Cline x1='-24' y1='180' x2='90' y2='246'/%3E%3Cline x1='-24' y1='180' x2='42' y2='66'/%3E%3Cline x1='-24' y1='180' x2='42' y2='294'/%3E%3C/g%3E%3Cg stroke='%2317212B' stroke-width='0.6'%3E%3Cline x1='101' y1='180' x2='108' y2='180'/%3E%3Cline x1='94' y1='139' x2='101' y2='137'/%3E%3Cline x1='94' y1='221' x2='101' y2='223'/%3E%3Cline x1='78' y1='103' x2='84' y2='99'/%3E%3Cline x1='78' y1='257' x2='84' y2='261'/%3E%3Cline x1='52' y1='75' x2='57' y2='69'/%3E%3Cline x1='52' y1='285' x2='57' y2='291'/%3E%3C/g%3E%3Ccircle cx='34' cy='144' r='2.4' fill='%23F3F1E2' stroke='%2317212B' stroke-width='0.9'/%3E%3Ccircle cx='34' cy='144' r='0.7' fill='%2317212B'/%3E%3Ccircle cx='58' cy='206' r='2.4' fill='%23F3F1E2' stroke='%2317212B' stroke-width='0.9'/%3E%3Ccircle cx='58' cy='206' r='0.7' fill='%2317212B'/%3E%3Ccircle cx='22' cy='232' r='1.6' fill='%2317212B'/%3E%3C/svg%3E");
+  background-position: 0 center;
+  background-size: 186px auto;
+  background-repeat: no-repeat;
+}
+
+.library .surface-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding-bottom: 14px;
+  margin-bottom: 0;
+  border-bottom: 1.2px solid var(--ink);
+}
+
+.library .surface-label {
+  font-size: 17px;
+  letter-spacing: 0.22em;
+}
+
+.library .surface-head::after {
+  content: "SHEET 5 · LIST OF THE LIBRARY — STATION · TITLE · AUTHOR · EDITION · STATUS · SURVEYED";
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--cap);
+}
+
+.library-row {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: station;
+  border-bottom: 1px solid var(--ink);
+}
+
+.work {
+  counter-increment: station;
+  display: grid;
+  grid-template-columns: 44px minmax(240px, 1.5fr) minmax(170px, 1fr) 92px 200px;
+  column-gap: 18px;
+  align-items: baseline;
+  padding: 13px 0;
+  border-bottom: 0.7px solid var(--hair-2);
+}
+
+.work:last-child {
+  border-bottom: 0;
+}
+
+/* Station number + chart symbol (⊙ rereading, ○ reading) */
+.work::before {
+  content: counter(station);
+  font-family: var(--f-chart);
+  font-size: 13.5px;
+  color: var(--cap);
+  font-variant-numeric: tabular-nums;
+}
+
+.work[data-status="rereading"]::before {
+  content: counter(station) " ⊙";
+  color: var(--ink);
+}
+
+.work[data-status="reading"]::before {
+  content: counter(station) " ○";
+}
+
+.work-title {
+  margin: 0;
+  font-family: var(--f-plate);
+  font-weight: 400;
+  font-size: 17.5px;
+  line-height: 1.28;
+  color: var(--ink);
+}
+
+.work-author {
+  margin: 0;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 14.5px;
+  color: var(--ink-2);
+}
+
+.work-year {
+  margin: 0;
+  font-family: var(--f-chart);
+  font-size: 13.5px;
+  color: var(--cap);
+  text-align: right;
+  font-variant-numeric: lining-nums;
+}
+
+.work-reading {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+/* Status abbreviation before the surveyed gauge */
+.work[data-status="rereading"] .work-reading::before {
+  content: "re.";
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.work[data-status="reading"] .work-reading::before {
+  content: "rdg.";
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--cap);
+}
+
+/* Admiralty surveyed/sounded gauge bar */
+.work-meter {
+  width: 96px;
+  height: 7px;
+  -webkit-appearance: none;
+  appearance: none;
+  border: 1px solid var(--ink);
+  background: var(--paper);
+}
+
+.work-meter::-webkit-progress-bar {
+  background: repeating-linear-gradient(90deg, var(--paper) 0 18px, var(--hair-2) 18px 19px);
+}
+
+.work-meter::-webkit-progress-value {
+  background: var(--isob);
+}
+
+.work[data-status="rereading"] .work-meter::-webkit-progress-value {
+  background: var(--ink);
+}
+
+.work-progress {
+  width: 38px;
+  text-align: right;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13.5px;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   SURFACE 4 · MEMORY ("THE LEADLINE" vs "REPORTS")
+   Two separate cartographic regimes kept visibly, structurally apart:
+   Left: Her memory (Leadline) — marigram curve + firm black/graphite only.
+   Right: Agent memory (Reports) — Surveyor's Coast + Chart of Dangers band,
+          pecked magenta for weakened/P.D. vs firm black for confirmed/surveyed.
+   ========================================================================== */
+.surface.memory {
+  padding: 56px 76px 64px 66px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  column-gap: 64px;
+  align-items: start;
+}
+
+.memory-group {
+  position: relative;
+}
+
+.memory-group .surface-head {
+  padding-bottom: 12px;
+  margin-bottom: 24px;
+  border-bottom: 1.2px solid var(--ink);
+}
+
+.memory-group .surface-label {
+  font-size: 16px;
+  letter-spacing: 0.2em;
+}
+
+.memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* ── Left: Her Memory — Sheet 7, The Leadline ────────────────────────────── */
+.memory-human {
+  padding-left: 62px;
+  /* Engraved tidal marigram curve running down the left margin of her leadline */
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='52' height='560' viewBox='0 0 52 560' preserveAspectRatio='none'%3E%3Cpath d='M48 0 L34 26 C26 48 42 74 36 108 C30 144 10 176 16 218 C22 260 40 288 32 332 C24 374 12 414 22 456 C30 492 42 526 38 560 L48 560 Z' fill='%23D2EAEE'/%3E%3Cpath d='M48 0 V560' stroke='%2317212B' stroke-width='0.7'/%3E%3Cpath d='M34 26 C26 48 42 74 36 108 C30 144 10 176 16 218 C22 260 40 288 32 332 C24 374 12 414 22 456 C30 492 42 526 38 560' fill='none' stroke='%2317212B' stroke-width='0.95'/%3E%3Cpath d='M40 22 C35 50 44 82 38 118 C32 152 22 184 26 226 C30 268 42 302 36 346 C30 386 24 426 30 468 C36 504 44 532 42 560' fill='none' stroke='%234F5961' stroke-width='0.6'/%3E%3C/svg%3E") 0 0 / 50px 100% no-repeat;
+}
+
+.memory-human .surface-head::after {
+  content: "Sheet 7 · The Leadline — Surveyed by I. Varley, 2011–2026. Firm line only. Not corrected from reports.";
+  display: block;
+  margin-top: 6px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--cap);
+}
+
+.memory-human .memory-list {
+  position: relative;
+  border-left: 1.2px solid var(--ink);
+  padding-left: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.memory-human .memory-entry {
+  position: relative;
+  padding-bottom: 18px;
+  border-bottom: 0.6px solid var(--hair-2);
+}
+
+.memory-human .memory-entry:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+/* Leadline sounding station circle + tick joining entry to the vertical line */
+.memory-human .memory-entry::before {
+  content: "";
+  position: absolute;
+  left: -28.5px;
+  top: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 1.2px solid var(--ink);
+}
+
+.memory-human .memory-entry::after {
+  content: "";
+  position: absolute;
+  left: -20px;
+  top: 8.5px;
+  width: 14px;
+  height: 1px;
+  background: var(--hair);
+}
+
+.memory-human .memory-date {
+  display: inline-block;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--cap);
+}
+
+.memory-human .memory-entry[data-kind="list"] .memory-date::after {
+  content: " · list";
+  color: var(--ink-2);
+}
+
+.memory-human .memory-entry[data-kind="journal"] .memory-date::after {
+  content: " · jl.";
+  color: var(--ink-2);
+}
+
+.memory-human .memory-title {
+  margin: 3px 0 6px;
+  font-family: var(--f-hand);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 21px;
+  line-height: 1.24;
+  color: var(--ink);
+}
+
+.memory-human .memory-text {
+  margin: 0;
+  font-family: var(--f-hand);
+  font-size: 16.5px;
+  line-height: 1.54;
+  color: var(--ink-2);
+  max-width: 58ch;
+}
+
+/* ── Right: Agent Memory — Sheet 1, Reports (Chart of Dangers) ───────────── */
+.memory-agents {
+  padding: 92px 0 0 38px;
+  border-left: 1px solid var(--ink);
+  /* Organic Surveyor's Coast + Chart of Dangers miniature header band
+     echoing 25-agent-memory-chart-of-dangers.png */
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='520' height='74' viewBox='0 0 520 74' preserveAspectRatio='none'%3E%3Cpath d='M0 74 V44 C64 38 118 48 182 42 C246 36 312 46 378 40 C432 35 478 44 520 39 V74 Z' fill='%23D2EAEE'/%3E%3Cpath d='M0 44 C64 38 118 48 182 42 C246 36 312 46 378 40 C432 35 478 44 520 39' fill='none' stroke='%235E9FB5' stroke-width='0.8' stroke-dasharray='1.5 3.5'/%3E%3Cpath d='M0 74 V51 C64 46 118 55 182 49 C246 44 312 53 378 48 C432 43 478 51 520 47 V74 Z' fill='%23A9D5E2'/%3E%3Cpath d='M0 74 V58 C64 53 118 61 182 56 C246 51 312 59 378 54 C432 50 478 57 520 53 V74 Z' fill='%23EDCF86' stroke='%2317212B' stroke-width='0.9'/%3E%3Cpath d='M104 56 A52 52 0 0 1 168 24 M104 56 A36 36 0 0 1 148 30' fill='none' stroke='%23A62F6E' stroke-width='0.65' stroke-dasharray='2 3' opacity='0.75'/%3E%3Cpath d='M260 55 A52 52 0 0 1 322 22' fill='none' stroke='%23A62F6E' stroke-width='0.65' stroke-dasharray='2 3' opacity='0.5'/%3E%3Ccircle cx='144' cy='24' r='7' fill='%23F3F1E2' fill-opacity='0.7' stroke='%23A62F6E' stroke-width='0.9' stroke-dasharray='1.2 2.2'/%3E%3Cpath d='M141.5 24 H146.5 M144 21.5 V26.5' stroke='%23A62F6E' stroke-width='1'/%3E%3Ccircle cx='286' cy='26' r='6' fill='%23F3F1E2' fill-opacity='0.75' stroke='%2317212B' stroke-width='1'/%3E%3Ccircle cx='286' cy='26' r='1.4' fill='%2317212B'/%3E%3Cpath d='M104 54 C107 49 107 44 104 42 C101 44 101 49 104 54 Z' fill='%23A62F6E' transform='rotate(28 104 55)'/%3E%3Ccircle cx='104' cy='56' r='2' fill='%2317212B'/%3E%3Cpath d='M260 53 C263 48 263 43 260 41 C257 43 257 48 260 53 Z' fill='%23A62F6E' transform='rotate(28 260 54)'/%3E%3Ccircle cx='260' cy='55' r='2' fill='%2317212B'/%3E%3Cpath d='M416 52 C419 47 419 42 416 40 C413 42 413 47 416 52 Z' fill='%23A62F6E' transform='rotate(28 416 53)'/%3E%3Ccircle cx='416' cy='54' r='2' fill='%2317212B'/%3E%3Cline x1='0' y1='73.5' x2='520' y2='73.5' stroke='%2317212B' stroke-width='1'/%3E%3C/svg%3E") 38px 0 / calc(100% - 38px) 74px no-repeat;
+}
+
+.memory-agents .surface-head {
+  margin-top: 6px;
+}
+
+.memory-agents .surface-head::after {
+  content: "Sheet 1 · Reports — Compiled from reports. Unexamined except where shown in firm line.";
+  display: block;
+  margin-top: 6px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--cap);
+}
+
+.memory-agents .memory-list {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+}
+
+.memory-agents .memory-entry {
+  position: relative;
+  padding: 2px 0 4px 20px;
+}
+
+/* Vertical rule per agent + epistemic status */
+.memory-agents .memory-entry::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 1.6px;
+}
+
+/* Claude weakened (P.D.): pecked magenta rule */
+.memory-agents .memory-entry[data-provenance="claude"]::before {
+  background: repeating-linear-gradient(180deg, var(--magenta) 0 7px, transparent 7px 11px);
+}
+
+/* Codex confirmed (surveyed, I.V.): re-drawn in FIRM plate black! */
+.memory-agents .memory-entry[data-status="confirmed"]::before {
+  background: var(--ink);
+  width: 1.5px;
+}
+
+.memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+  font-family: var(--f-chart);
+  font-size: 13px;
+}
+
+.memory-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--magenta);
+}
+
+.memory-author::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='%23A62F6E' transform='rotate(38)' d='M0 -1.2 C1.9 -3.4 1.7 -6.4 0 -7.4 C-1.7 -6.4 -1.9 -3.4 0 -1.2Z'/%3E%3Ccircle fill='%2317212B' r='1.3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.memory-entry[data-provenance="claude"] .memory-author {
+  font-family: var(--f-claude);
+  font-size: 13.5px;
+}
+
+.memory-entry[data-provenance="codex"] .memory-author {
+  font-family: var(--f-codex);
+  font-size: 13px;
+}
+
+.memory-entry[data-status="confirmed"] .memory-author {
+  color: var(--ink);
+}
+
+/* Confirmed hypothesis switches flare to firm fix symbol ⊙ */
+.memory-entry[data-status="confirmed"] .memory-author::before {
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-5 -5 10 10'%3E%3Ccircle r='3.6' fill='none' stroke='%2317212B' stroke-width='1'/%3E%3Ccircle r='1.1' fill='%2317212B'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.memory-agents .memory-date {
+  font-family: var(--f-chart);
+  font-style: italic;
+  color: var(--cap);
+}
+
+/* Hydrographic doubt grades — zero boxes; dotted danger ring vs firm fix underline */
+.memory-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--f-chart);
+  font-style: italic;
+  font-size: 13px;
+}
+
+.memory-entry[data-status="weakened"] .memory-status {
+  color: var(--magenta);
+  border-bottom: 1.5px dotted var(--magenta);
+  padding-bottom: 1px;
+}
+
+.memory-entry[data-status="weakened"] .memory-status::before {
+  content: "";
+  display: inline-block;
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7 -7 14 14'%3E%3Ccircle r='5.6' fill='%23B9CFA6' fill-opacity='0.55' stroke='%23A62F6E' stroke-width='1.1' stroke-dasharray='1.3 2.1' stroke-linecap='round'/%3E%3Cpath d='M-2.6 0 H2.6 M0 -2.6 V2.6' stroke='%23A62F6E' stroke-width='1.1'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+.memory-entry[data-status="weakened"] .memory-status::after {
+  content: "· P.D.";
+  color: var(--magenta);
+}
+
+.memory-entry[data-status="confirmed"] .memory-status {
+  color: var(--ink);
+  border-bottom: 1.1px solid var(--ink);
+  padding-bottom: 1px;
+}
+
+.memory-entry[data-status="confirmed"] .memory-status::before {
+  content: "surveyed, I.V. ·";
+  color: var(--ink);
+}
+
+.memory-confidence {
+  margin-left: auto;
+  font-family: var(--f-chart);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  color: var(--magenta);
+}
+
+.memory-entry[data-status="confirmed"] .memory-confidence {
+  color: var(--ink);
+}
+
+.memory-agents .memory-text {
+  margin: 0;
+  color: var(--magenta-ink);
+}
+
+.memory-entry[data-provenance="claude"] .memory-text {
+  font-family: var(--f-claude);
+  font-size: 14.5px;
+  line-height: 1.54;
+}
+
+.memory-entry[data-provenance="codex"] .memory-text {
+  font-family: var(--f-codex);
+  font-size: 13.5px;
+  line-height: 1.62;
+}
+
+.memory-entry[data-status="confirmed"] .memory-text {
+  color: var(--ink);
+}
+
+/* ==========================================================================
+   SURFACE 5 · GRAPH ("SHEET 2 · THE GENERAL CHART")
+   Empty 16:10 box styled as a blank Admiralty chart frame with neatline ticks
+   and delicate graticule crosshairs — zero fake graph data inside.
+   ========================================================================== */
+.surface.graph-section {
+  padding: 52px 86px 64px var(--gutter-col);
+}
+
+.graph-frame {
+  margin: 0;
+  max-width: 720px;
+}
+
+.graph-slot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  padding: 8px;
+  border: 1px solid var(--ink);
+  background-color: var(--paper);
+
+  /* Graduated mini-neatline bars around the empty chart slot + faint graticule crosses inside */
+  background-image:
+    linear-gradient(var(--paper-2), var(--paper-2)),
+    linear-gradient(var(--paper-2), var(--paper-2)),
+    linear-gradient(var(--paper-2), var(--paper-2)),
+    linear-gradient(var(--paper-2), var(--paper-2)),
+    repeating-linear-gradient(90deg, var(--ink) 0 42px, transparent 42px 84px),
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(90deg, var(--ink) 0 42px, transparent 42px 84px),
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(180deg, var(--ink) 0 42px, transparent 42px 84px),
+    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(180deg, var(--ink) 0 42px, transparent 42px 84px),
+    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 14px),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='100' viewBox='0 0 120 100'%3E%3Cpath d='M60 44 v12 M54 50 h12' stroke='%238D979C' stroke-width='0.8' fill='none'/%3E%3C/svg%3E");
+
+  background-size:
+    8px 8px,
+    8px 8px,
+    8px 8px,
+    8px 8px,
+    calc(100% - 16px) 3px,
+    calc(100% - 16px) 8px,
+    calc(100% - 16px) 3px,
+    calc(100% - 16px) 8px,
+    3px calc(100% - 16px),
+    8px calc(100% - 16px),
+    3px calc(100% - 16px),
+    8px calc(100% - 16px),
+    120px 100px;
+
+  background-position:
+    0 0,
+    100% 0,
+    0 100%,
+    100% 100%,
+    8px 2.5px,
+    8px 0,
+    8px calc(100% - 2.5px),
+    8px 100%,
+    2.5px 8px,
+    0 8px,
+    calc(100% - 2.5px) 8px,
+    100% 8px,
+    center center;
+
+  background-repeat:
+    no-repeat, no-repeat, no-repeat, no-repeat,
+    no-repeat, no-repeat, no-repeat, no-repeat,
+    no-repeat, no-repeat, no-repeat, no-repeat,
+    repeat;
+}
+
+/* Inner neatline rule + delicate graduated compass rose ring hint */
+.graph-slot::before {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border: 0.9px solid var(--ink);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 240 150'%3E%3Ccircle cx='120' cy='75' r='50' fill='none' stroke='%238D979C' stroke-width='0.55' stroke-dasharray='1.5 3.5' opacity='0.65'/%3E%3Ccircle cx='120' cy='75' r='44' fill='none' stroke='%238D979C' stroke-width='0.45' opacity='0.5'/%3E%3Cline x1='120' y1='18' x2='120' y2='132' stroke='%238D979C' stroke-width='0.45' opacity='0.5'/%3E%3Cline x1='63' y1='75' x2='177' y2='75' stroke='%238D979C' stroke-width='0.45' opacity='0.5'/%3E%3C/svg%3E") center / 54% no-repeat;
+  pointer-events: none;
+}
+
+.graph-label {
+  display: flex;
+  align-items: baseline;
+  margin-top: 12px;
+  font-family: var(--f-chart);
+  font-size: 13px;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+
+.graph-label::before {
+  content: "SHEET 2 · THE GENERAL CHART —";
+  margin-right: 0.65em;
+  color: var(--ink-2);
+}
+
+.graph-label::after {
+  content: "Natural scale 1 : 500,000 · unsounded field";
+  margin-left: auto;
+  font-style: italic;
+  text-transform: none;
+  letter-spacing: 0.02em;
+  color: var(--cap);
+}
+
+/* ── Responsive Refinement ───────────────────────────────────────────────── */
+@media (max-width: 1260px) {
+  :root {
+    --gutter-col: 148px;
+  }
+  .surface.reader,
+  .surface.studio,
+  .surface.library,
+  .surface.graph-section {
+    padding-left: var(--gutter-col);
+    padding-right: 48px;
+  }
+  .surface.studio::before {
+    display: none;
+  }
+  .reader-spread {
+    grid-template-columns: minmax(52ch, 60ch) minmax(240px, 1fr);
+    column-gap: 44px;
+  }
+}
+
+@media (max-width: 980px) {
+  body.app {
+    padding: 14px 16px 38px;
+  }
+  .surface.reader,
+  .surface.studio,
+  .surface.library,
+  .surface.graph-section {
+    padding: 40px 28px 44px 72px;
+    background-size: 46px 100%, 24px 100%;
+  }
+  .surface.library {
+    background-image: none;
+  }
+  .reader-spread,
+  .surface.memory {
+    grid-template-columns: 1fr;
+    row-gap: 36px;
+  }
+  .reader-body,
+  .reader-notes-human,
+  .reader-notes-agents {
+    grid-column: 1;
+    grid-row: auto;
+    padding-top: 0;
+  }
+  .memory-agents {
+    border-left: 0;
+    border-top: 1px solid var(--ink);
+    padding-left: 0;
+    padding-top: 90px;
+    background-position: 0 8px;
+    background-size: 100% 74px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  * {
+    transition: none !important;
+  }
+}

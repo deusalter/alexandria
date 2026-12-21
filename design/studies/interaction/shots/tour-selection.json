@@ -1,0 +1,81 @@
+[
+ {
+  "goto": "design/studies/interaction/labs/selection.html?solo=1#verbs"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-selection-verbs.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/selection.html?solo=1#gestures"
+ },
+ {
+  "drag": [
+   [
+    420,
+    330
+   ],
+   [
+    760,
+    332
+   ]
+  ],
+  "ms": 500
+ },
+ {
+  "wait": 600
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-selection-gestures.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/selection.html?solo=1#keys"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "u"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-selection-keys.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/selection.html?solo=1#anchors"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-selection-anchors.png"
+ }
+]

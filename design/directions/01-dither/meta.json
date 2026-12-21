@@ -1,0 +1,257 @@
+{
+  "id": "01-dither",
+  "name": "Progressive Proof",
+  "tagline": "One press sheet: every page is one dithered picture, printed in the ink of whoever resolved it; the books and her hand print solid, the machines only through a screen whose density is their confidence.",
+  "premise": "Alexandria is one press sheet, read along the two axes printers already name: the separation (whose plate put this mark down) and the resolution (how finely it has been resolved). The book and Ines print in continuous tone; Claude, Codex and Antigravity can print only through their own halftone screens, whose density says how sure they are and whose coarseness says how stale or unexamined a thing is. Their answers arrive coarse and develop, and she can pull any plate off the sheet.",
+  "influences": [
+    "Nous Research 1-bit identity",
+    "Bill Atkinson and Susan Kare",
+    "Lucas Pope, Return of the Obra Dinn",
+    "Redaction (Mickel and Young)",
+    "progressive proofs, control strips, registration and overprint",
+    "Risograph two-ink printing",
+    "Muriel Cooper, Information Landscapes",
+    "design/graphs/pixelfield: zoom is resolution",
+    "the Vilna Talmud page"
+  ],
+  "palette": [
+    {
+      "hex": "#E9E9E3",
+      "role": "proof stock (paper, day)"
+    },
+    {
+      "hex": "#22232A",
+      "role": "K: the book's ink, carbon"
+    },
+    {
+      "hex": "#18225C",
+      "role": "H: her long text, blue-black"
+    },
+    {
+      "hex": "#2337F0",
+      "role": "H: her marks and notes, pen blue"
+    },
+    {
+      "hex": "#FF3B14",
+      "role": "machine ink, vermilion, screens only"
+    },
+    {
+      "hex": "#2F1F1B",
+      "role": "machine prose: a warm umber, never the book’s carbon, always underscored in the agent’s screen"
+    },
+    {
+      "hex": "#E4E79A",
+      "role": "her highlighter"
+    },
+    {
+      "hex": "#62636E",
+      "role": "quiet, small press type only"
+    },
+    {
+      "hex": "#0F1014",
+      "role": "paper, night (negative)"
+    }
+  ],
+  "fonts": [
+    "Newsreader",
+    "Literata",
+    "Redaction",
+    "Departure Mono"
+  ],
+  "spatialModel": "A single press sheet with printer's furniture around it: a collation ladder (the eight surfaces) on the left, the slug line and status at the top, a control strip of plate pullers at the bottom, and a registration mark that announces discoveries. The front door imposes all eight surfaces eight-up on that sheet, top row head-down.",
+  "provenance": "Told apart by rendering regime, not hue: the book is solid carbon in Newsreader; her marks are solid or continuous pen blue in Literata; each agent prints only through its own vermilion screen (Claude an AM dot at 45 degrees, Codex a line screen, Antigravity a blue-noise stipple), and its long prose is set in umber with every line underscored in that screen, so it can never be mistaken for the book or for her. Pictures are printed in the ink of whoever resolved them: the library, the reader and studio columns and her memory in her blue; an agent’s picture in vermilion through its own screen.",
+  "honestyRule": "Every mark is a thing and every line a relation in the data; the tone beneath only counts them, and is printed coarser the further you stand back. Solid lines were asserted by a book or by her; broken lines were inferred by an agent, in its screen, at its confidence. A rope of squares counts the lines between two grounds. D lifts the tone.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/00-sheet.png",
+      "surface": "sheet",
+      "caption": "The front door: all eight surfaces imposed eight-up on one press sheet, top row head-down, each thumbnail drawn from the round-two pages."
+    },
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "The shelf is one picture of a coast in pen blue, resolved only as far as she has read; the title is lettered at the same resolution (62%)."
+    },
+    {
+      "file": "shots/02-library-developing.png",
+      "surface": "library",
+      "caption": "Moving along the shelf: the book under the cursor develops, and her shelf note appears in her hand."
+    },
+    {
+      "file": "shots/03-transition-spine-to-column.png",
+      "surface": "library",
+      "caption": "Transition one: Enter carries the spine itself across the window; it lands as the reader’s picture column and develops there."
+    },
+    {
+      "file": "shots/04-reader.png",
+      "surface": "reader",
+      "caption": "Moby-Dick ch. 42, legible on arrival: Newsreader at 29 em, the whale in her blue in the column at left with the chapter’s numeral in bitmap, resolved as far as she has read."
+    },
+    {
+      "file": "shots/05-reader-annotating.png",
+      "surface": "reader",
+      "caption": "Selecting a phrase and pressing N: her note is set in her hand in the left margin, the phrase underlined in her blue."
+    },
+    {
+      "file": "shots/06-reader-night.png",
+      "surface": "reader",
+      "caption": "Night is the negative: bone on near-black; the column reprints in light blue."
+    },
+    {
+      "file": "shots/07-transition-passage-to-cell.png",
+      "surface": "reader",
+      "caption": "Transition two: G reduces the selected words, through the press screen, to a single cell at the middle of the window..."
+    },
+    {
+      "file": "shots/08-transition-chart-opens-on-it.png",
+      "surface": "graph",
+      "caption": "...which is where the chart opens, on that passage’s own mark at ×26, before pulling back to its neighbourhood."
+    },
+    {
+      "file": "shots/09-summon-developing.png",
+      "surface": "summon",
+      "caption": "A Claude summons developing: the answer arrives behind a stepped front in Claude’s AM dot."
+    },
+    {
+      "file": "shots/10-summon-pulled.png",
+      "surface": "summon",
+      "caption": "The long answer in its own printed form: umber, every line underscored in Claude’s screen, a screened edge at left. It cannot be mistaken for the book’s carbon or her blue."
+    },
+    {
+      "file": "shots/11-summon-contested.png",
+      "surface": "summon",
+      "caption": "Contested: her line goes into the agent’s proof in her own hand and stays there."
+    },
+    {
+      "file": "shots/12-reader-answer-survives.png",
+      "surface": "reader",
+      "caption": "After leaving for the library and coming back, the contested answer is reprinted in the margin from the saved state: kept answers survive navigation."
+    },
+    {
+      "file": "shots/13-studio.png",
+      "surface": "studio",
+      "caption": "The Studio: her chapter in blue-black Literata, the coast in her blue in the column with the chapter numeral, the galley of 24 chapters above."
+    },
+    {
+      "file": "shots/14-studio-writing.png",
+      "surface": "studio",
+      "caption": "Writing: smart quotes and ellipses as she types, and everything but the measure falls back (hyperfocus, from the motion studies)."
+    },
+    {
+      "file": "shots/15-studio-summon.png",
+      "surface": "studio",
+      "caption": "@codex at the caret: Codex counts ‘unlit’ and stops at the count, in its line screen."
+    },
+    {
+      "file": "shots/16-studio-night.png",
+      "surface": "studio",
+      "caption": "Night Studio after keeping the gloss."
+    },
+    {
+      "file": "shots/17-human-memory.png",
+      "surface": "human-memory",
+      "caption": "Her memory stands on one continuous-tone shore in her ink, the whole window wide; the entries are prints laid on it. Nothing here is screened."
+    },
+    {
+      "file": "shots/18-human-memory-panning.png",
+      "surface": "human-memory",
+      "caption": "Moving back in time walks west along the same shore: the ground pans with the year while the prints slide."
+    },
+    {
+      "file": "shots/19-agent-memory.png",
+      "surface": "agent-memory",
+      "caption": "Claude’s memory: one picture in vermilion through Claude’s AM dot, its density the mean confidence of all it holds, its cell the median staleness; the name overprinted in carbon."
+    },
+    {
+      "file": "shots/20-agent-memory-codex.png",
+      "surface": "agent-memory",
+      "caption": "Tab to Codex: the same register in its line screen; its picture is a ledger."
+    },
+    {
+      "file": "shots/21-discovery-new.png",
+      "surface": "discovery",
+      "caption": "A new discovery: the claim lettered in vermilion at the resolution of its strength (.72), the witnesses overprinted as one band of separations, still out of register."
+    },
+    {
+      "file": "shots/22-discovery-kept.png",
+      "surface": "discovery",
+      "caption": "A kept discovery: the lettering resolves (.94) and the separations come into register."
+    },
+    {
+      "file": "shots/23-discovery-dismissed.png",
+      "surface": "discovery",
+      "caption": "Dismissed: the ink is taken off; the quotations remain as a blind impression."
+    },
+    {
+      "file": "shots/24-graph-far.png",
+      "surface": "graph",
+      "caption": "The chart far, fitted to the free area of the sheet so nothing is cut: the halftone carries the view at full strength, three separations (book, hers, the machines’) overprinted at a 4-px cell; every ground named, each name set just outside its ground on clear paper, no two names touching; ropes of squares count the lines between grounds; inferred single lines wait until mid."
+    },
+    {
+      "file": "shots/25-graph-mid.png",
+      "surface": "graph",
+      "caption": "Mid zoom: the tone re-prints at a finer cell; ropes carry the relations between grounds with their counts; single lines only for the strongest few per cent with both ends in view."
+    },
+    {
+      "file": "shots/26-graph-near.png",
+      "surface": "graph",
+      "caption": "Near: the tone falls back, things on file print solid and one size up, grown things in a 50% screen, labels in the pixel type with real text only for real things."
+    },
+    {
+      "file": "shots/27-graph-hub-capped.png",
+      "surface": "graph",
+      "caption": "Moby-Dick selected: 418 lines, 40 drawn one from each group (kind × destination) in turn, the rest listed by kind and ground."
+    },
+    {
+      "file": "shots/28-graph-grown-enter.png",
+      "surface": "graph",
+      "caption": "Enter on a grown thing answers at the mark: GROWN · NOTHING TO OPEN."
+    },
+    {
+      "file": "shots/29-graph-ambient.png",
+      "surface": "graph",
+      "caption": "Ambient (?ambient=1&hud=0): the archive accretes year by year, and now and then a real thing speaks its own words beside its mark."
+    },
+    {
+      "file": "shots/30-graph-10000.png",
+      "surface": "graph",
+      "caption": "?n=10000 at mid zoom: 10,000 things and 35,040 relations, still ropes and tone, no felt."
+    },
+    {
+      "file": "shots/31-sheet-progressive.png",
+      "surface": "sheet",
+      "caption": "Progressive proof, fourth pull: her hand alone, across the whole sheet."
+    },
+    {
+      "file": "shots/hero-library@2x.png",
+      "surface": "library",
+      "caption": "Hero at 2x: the shelf as one coast in pen blue, and its lettered title."
+    },
+    {
+      "file": "shots/hero-reader@2x.png",
+      "surface": "reader",
+      "caption": "Hero at 2x: the reader’s column, the whale resolved as far as she has read."
+    },
+    {
+      "file": "shots/hero-agent-memory@2x.png",
+      "surface": "agent-memory",
+      "caption": "Hero at 2x: Claude’s memory as one vermilion proof in its own screen."
+    },
+    {
+      "file": "shots/hero-graph-far@2x.png",
+      "surface": "graph",
+      "caption": "Hero at 2x: the far chart as three overprinted separations at full strength, with the same mass of colour as the shelf."
+    }
+  ],
+  "keys": "1-8 go to the surfaces and 0 to the sheet; V day/night, P progressive proof, T trim, K H CL CX AG pull plates. Reader: select text then @ summon, N note, H highlight, G reduces the passage to its cell on the chart. Summons: Enter keeps (kept answers survive navigation), C contests, X kills. Graph: drag, wheel, click, Enter opens (a grown thing says so), F fits, D lifts the tone, A ambient; URL ?n= ?zoom=far|mid|near ?focus=<id> ?ambient=1 ?hud=0."
+}

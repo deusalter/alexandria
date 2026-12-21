@@ -1,0 +1,130 @@
+/* HABITUS — tokens, the five voices, the ink classes of the morphology engine */
+
+:root {
+  font-synthesis: none;
+  /* bright field: cold lithographic stone */
+  --stone: #dddcd4;
+  --leaf: #efeee8;
+  --ink: #1d1c19;
+  --graphite: #56544e;
+  --pencil: #625f57;         /* the faintest thing still read: 4.6:1 on stone */
+  --hair: #b4b2a8;
+  --hair2: #cfcdc4;
+  --carmine: #d4123a;        /* arterial: the human */
+  --carmine-wash: rgba(212, 18, 58, .16);
+  --blue: #1a3fd0;           /* venous: an agent's inference */
+  --blue-wash: rgba(26, 63, 208, .12);
+  --prussian: #10296f;       /* cyanotype ground (Antigravity) */
+  --cyan-line: #e9eefc;
+  --slip: #f8f7f2;
+  --slip-codex: #f3f3ee;
+  --label: #fbfaf6;
+  --label-edge: #b9b6ab;
+  --ground: var(--leaf);
+  --shadow: rgba(29, 28, 25, .16);
+
+  --book: "Source Serif 4", serif;
+  --human: "Special Elite", "Courier Prime", monospace;  /* her machine: inked, uneven; no agent is ever set in it */
+  --text: "Old Standard TT", serif;                        /* the book on the Leaf */
+  --draft: "Literata", serif;                              /* her manuscript at the Bench */
+  --claude: "IBM Plex Sans", sans-serif;
+  --codex: "Commit Mono", monospace;
+  --antigravity: "Space Grotesk", sans-serif;
+  --plate: "Bodoni Moda", serif;
+}
+
+/* dark field: the ground under a specimen lit from the side */
+.df, [data-field="dark"] {
+  --stone: #07090b;
+  --leaf: #0c0f12;
+  --ink: #d2cec0;
+  --graphite: #9d998c;
+  --pencil: #8a877c;
+  --hair: #4a4a45;
+  --hair2: #2b2c2a;
+  --carmine: #ff4f6e;
+  --carmine-wash: rgba(255, 79, 110, .2);
+  --blue: #7ea2ff;
+  --blue-wash: rgba(126, 162, 255, .16);
+  --prussian: #142f80;
+  --slip: #14181c;
+  --slip-codex: #12161a;
+  --label: #171b20;
+  --label-edge: #000;
+  --ground: var(--leaf);
+  --shadow: rgba(0, 0, 0, .5);
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--stone); color: var(--ink);
+  font: 400 15px/1.5 var(--book); font-kerning: normal; text-rendering: optimizeLegibility;
+  font-optical-sizing: auto; -webkit-font-smoothing: antialiased; overflow: hidden;
+}
+::selection { background: var(--carmine-wash); color: inherit; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+a { color: inherit; text-decoration: none; }
+
+/* ---------- the ink of the engine ---------- */
+svg.morph { overflow: visible; display: block; }
+svg.morph path { fill: none; stroke: var(--ink); vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.morph .mk  { stroke-width: 1; }
+.morph .mkb { stroke-width: 1; stroke: var(--blue); }
+.morph .mh  { stroke-width: .6; }
+.morph .mf  { stroke-width: .5; opacity: .45; }
+.morph .mm  { stroke-width: .55; opacity: .62; }
+.morph .md  { stroke-width: 1.15; stroke-dasharray: .01 3.1; }
+.morph .mdb { stroke-width: 1.2; stroke-dasharray: .01 3.1; stroke: var(--blue); }
+.morph .ms  { stroke-width: .95; }
+.morph .mg  { fill: var(--ground); stroke: none; }
+.morph .mgk { fill: var(--ground); stroke-width: .8; }
+.morph .mgap { stroke: var(--ground); stroke-width: 5; }
+.morph .mi  { fill: var(--ink); stroke: none; }
+.morph .mt  { fill: var(--carmine); fill-opacity: .2; stroke: var(--carmine); stroke-width: .7; }
+.morph .mt2 { fill: var(--carmine); stroke: none; }
+.morph .mb  { fill: var(--blue); fill-opacity: .16; stroke: var(--blue); stroke-width: .7; }
+.morph .mb2 { fill: var(--blue); stroke: none; }
+.morph .mbw { fill: var(--blue); fill-opacity: .2; stroke: none; }
+.morph .mpin { stroke: var(--carmine); stroke-width: 1.2; }
+.morph .mpinh { fill: var(--carmine); stroke: none; }
+.morph.small .ms { stroke-width: .8; }
+.morph.small .mk, .morph.small .mgk { stroke-width: .8; }
+.morph.small .mh { stroke-width: .5; }
+
+/* inking-in: a plate is drawn, not faded */
+@keyframes inkin { from { stroke-dasharray: 0 1; } to { stroke-dasharray: 1 0; } }
+@keyframes fadein { from { opacity: 0; } }
+.morph.draw path.mk, .morph.draw path.mh, .morph.draw path.mf, .morph.draw path.mgk, .morph.draw path.mm {
+  animation: inkin var(--draw, 1100ms) cubic-bezier(.3, .1, .2, 1) both;
+}
+.morph.draw path.ms, .morph.draw path.md, .morph.draw path.mt, .morph.draw path.mt2, .morph.draw path.mb, .morph.draw path.mdb,
+.morph.draw path.mts, .morph.draw path.mbs, .morph.draw path.mto, .morph.draw path.mbo { animation: fadein 500ms var(--draw, 1100ms) both; }
+/* stained tissue: granules and a membrane, as a histologist sees it */
+.morph .mts { stroke: var(--carmine); stroke-width: 1.15; }
+.morph .mbs { stroke: var(--blue); stroke-width: 1.15; }
+.morph .mto { stroke: var(--carmine); stroke-width: .7; }
+.morph .mbo { stroke: var(--blue); stroke-width: .7; }
+.morph .mgk2 { fill: var(--ground); stroke: none; }
+.morph.small .mts, .morph.small .mbs { stroke-width: 1; }
+@media (prefers-reduced-motion: reduce) { .morph.draw path { animation: none !important; } }
+
+/* ---------- small furniture shared by every surface ---------- */
+.cap { font: italic 400 13px/1.35 var(--book); color: var(--graphite); letter-spacing: .005em; }
+.sc { font-variant-caps: all-small-caps; letter-spacing: .07em; }
+.num { font-variant-numeric: oldstyle-nums; }
+.lnum { font-variant-numeric: lining-nums tabular-nums; }
+.date { font: 400 13px/1.3 var(--human); color: var(--graphite); white-space: nowrap; }
+
+/* a passing word from the room: no box, a knock-out line on the stone */
+#note {
+  position: fixed; left: 50%; bottom: 64px; z-index: 90; transform: translate(-50%, 6px); opacity: 0; pointer-events: none;
+  font: italic 400 15px/1.3 var(--book); color: var(--ink); white-space: nowrap;
+  padding: 10px 44px 14px; background: radial-gradient(farthest-side, var(--stone) 64%, transparent);
+  -webkit-text-stroke: 5px var(--stone); paint-order: stroke fill; transition: opacity .25s, transform .25s;
+}
+#note::before { content: ""; position: absolute; left: 44px; right: 44px; top: 3px; border-top: 1px solid var(--carmine); }
+#note.on { opacity: 1; transform: translate(-50%, 0); }
+/* focus: a carmine tick under the thing, not a browser ring */
+:focus { outline: none; }
+:focus-visible { outline: none; box-shadow: 0 2px 0 -0.5px var(--carmine); }

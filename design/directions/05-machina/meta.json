@@ -1,0 +1,319 @@
+{
+  "id": "05-machina",
+  "name": "Paper Engine",
+  "tagline": "The universe of one mind as a combinatorial machine engraved in line, and the interface as its working diagram.",
+  "premise": "Alexandria is an engraved folio of seven plates and one calm leaf. You turn the plates' parts rather than click them: volvelles whose alignment is the query, a 38 × 38 combinatory of her motifs whose empty cells are questions nobody has asked, a memory theatre of places holding her first words, and a star plate under a turning rete. The leaf you read and write on is the aperture of one great engraved wheel that turns as you read. It is Kircher's engine with a conscience: everything a machine inferred is drawn pecked and marked quaestio until she proves it.",
+  "influences": [
+    "Athanasius Kircher, Ars Magna Sciendi (1669): combinatory tables, and the verdicts printed beside them",
+    "Ramon Llull, Ars brevis (1308): rotating wheels, the nine letters B–K; paper volvelles",
+    "Silvester Petra Sancta's hatched tinctures (1638): colour encoded as direction of line",
+    "The scholastic verdicts quaestio, probabile, dubium, disputatum, probatum, refutatum, retractatum",
+    "Giulio Camillo's memory theatre, drawn in plan, and the ars memoriae's loci",
+    "Engraved instrument plates: the prism, the linkage, the orrery, with burin swell and cast shadow",
+    "The astrolabe: a fixed plate under a turning rete",
+    "Kircher's arca musarithmica: a machine that only recombines what was already composed",
+    "Printmakers' numbered states of a plate",
+    "Thomas Browne's quincunx"
+  ],
+  "palette": [
+    {
+      "hex": "#EFECE3",
+      "role": "ground: engraving paper (day)"
+    },
+    {
+      "hex": "#F6F4EC",
+      "role": "leaf: the reading rectangle (day)"
+    },
+    {
+      "hex": "#1A1916",
+      "role": "ink: line and the book's words (day)"
+    },
+    {
+      "hex": "#57534A",
+      "role": "ink-soft: secondary lettering"
+    },
+    {
+      "hex": "#B5B0A2",
+      "role": "hair: hairlines, receded dials"
+    },
+    {
+      "hex": "#B32A1C",
+      "role": "gules: Ines, her hand, the index"
+    },
+    {
+      "hex": "#27528F",
+      "role": "azure: Claude (horizontal hatch)"
+    },
+    {
+      "hex": "#8C6A10",
+      "role": "or: Codex (dots)"
+    },
+    {
+      "hex": "#2B6B4D",
+      "role": "vert: Antigravity (diagonal hatch)"
+    },
+    {
+      "hex": "#0E1012",
+      "role": "night ground: the same plate as a white-line print"
+    },
+    {
+      "hex": "#D8D2C2",
+      "role": "night ink"
+    },
+    {
+      "hex": "#E36A52",
+      "role": "night gules"
+    }
+  ],
+  "fonts": [
+    "Junicode",
+    "IBM Plex Sans",
+    "IBM Plex Mono"
+  ],
+  "spatialModel": "One folio of seven full-window engraved plates (the Theatre, the Loci, the Intelligences, the Table, the Planisphere, and the Leaf and Fair Sheet set as the aperture of one great wheel that turns as she reads), addressed by a quadrant in the bottom-left corner. Plates turn about that corner's pivot.",
+  "provenance": "Petra Sancta's tinctures: the book is plain roman in the column; Ines is gules, italic, in the right margin behind a red rule; correspondents are sable, upright behind a black rule; each agent writes in the left margin under its own hatch band and typeface (Claude horizontal/Plex Sans and the Prism, Codex dots/Plex Mono and the Linkage, Antigravity diagonal/Plex Sans Italic and the Orrery). Every agent assertion is pecked and carries a verdict (Q., Prob., Dub., Disp.) until she marks it Pbt. probatum or Ref. refutatum.",
+  "honestyRule": "A solid line was asserted by a book or by her; a pecked line was only inferred by an agent and stays pecked until she proves it; a stippled star was grown to show the plate at scale and stands for nothing in her archive; anything that moves without her hand belongs to the instrument, is drawn hollow, and stops when she presses '.'.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "The Theatre: 89 spines on one tier over two rings of her motifs."
+    },
+    {
+      "file": "shots/02-library-two-motifs.png",
+      "surface": "library",
+      "caption": "Two rings turned to Whiteness × The blank on the map: what holds both is inked, the rest drops to outline."
+    },
+    {
+      "file": "shots/03-quadrant.png",
+      "surface": "library",
+      "caption": "The quadrant swung out of the corner on its paper ground: seven plates on the outer scale, the plate's lettered objects beside it."
+    },
+    {
+      "file": "shots/04-quadrant-shift-letter.png",
+      "surface": "library",
+      "caption": "Shift+F turns the alidade to the Table; lowercase letters would open the objects printed beside them."
+    },
+    {
+      "file": "shots/05-transition-spine-to-leaf.png",
+      "surface": "reader",
+      "caption": "Transition: a spine squares up and becomes the leaf."
+    },
+    {
+      "file": "shots/06-reader.png",
+      "surface": "reader",
+      "caption": "The Leaf, Moby-Dick ch. 42, set into the face of the great wheel: her notes right in red italic, the wheel's scale cut in red where she wrote."
+    },
+    {
+      "file": "shots/07-reader-selecting.png",
+      "surface": "reader",
+      "caption": "A selection, snapped to whole words, brings the index: mark, note, objection, question, and the three mechanisms."
+    },
+    {
+      "file": "shots/08-reader-annotating.png",
+      "surface": "reader",
+      "caption": "A new note of hers, dated today, hung on a red rule."
+    },
+    {
+      "file": "shots/09-transition-leader-to-table.png",
+      "surface": "discovery",
+      "caption": "Transition: a pecked Quaestio leader carries its quotation off the page into the discovery's diagram."
+    },
+    {
+      "file": "shots/10-discovery-reported.png",
+      "surface": "discovery",
+      "caption": "An unanswered report from Antigravity: every join pecked, her side waiting."
+    },
+    {
+      "file": "shots/11-summon-streaming.png",
+      "surface": "summon",
+      "caption": "@claude answering under its key-line while the Prism's rays run; lettered paragraphs cut their letters into the page as it quotes."
+    },
+    {
+      "file": "shots/12-summon-answered.png",
+      "surface": "summon",
+      "caption": "Answered: lettered keys A and B stand in the text; K keep, ÷ contest, X strike, R reply."
+    },
+    {
+      "file": "shots/13-summon-esc-leaves-it-undecided.png",
+      "surface": "summon",
+      "caption": "Esc opens the quadrant and leaves the answer undecided (Q.); only K keeps."
+    },
+    {
+      "file": "shots/14-transition-kept-to-memory.png",
+      "surface": "summon",
+      "caption": "Transition: kept, the slip folds to its residue and the full answer drops toward Claude's wheel."
+    },
+    {
+      "file": "shots/15-summon-residue.png",
+      "surface": "summon",
+      "caption": "The residue: a signed gloss under forty words, Probatum and dated, its cross-references lettered into the page."
+    },
+    {
+      "file": "shots/16-studio.png",
+      "surface": "studio",
+      "caption": "The Fair Sheet, The Unlit Coast ch. 7, on the same wheel engraved in red and numbered by chapter."
+    },
+    {
+      "file": "shots/17-studio-enter-new-paragraph.png",
+      "surface": "studio",
+      "caption": "Enter makes a new indented paragraph; while she types the margins and the wheel recede (hyperfocus)."
+    },
+    {
+      "file": "shots/18-studio-summoning.png",
+      "surface": "studio",
+      "caption": "A key-line ruled from a sentence she has just written; the dial turned to Codex."
+    },
+    {
+      "file": "shots/19-studio-answer.png",
+      "surface": "studio",
+      "caption": "Codex answers in mono, dotted keys, and counts rather than interprets."
+    },
+    {
+      "file": "shots/20-studio-night.png",
+      "surface": "studio",
+      "caption": "Night: the same plate as a white-line print."
+    },
+    {
+      "file": "shots/21-reader-night.png",
+      "surface": "reader",
+      "caption": "The Leaf and its wheel at night."
+    },
+    {
+      "file": "shots/22-her-memory-loci.png",
+      "surface": "human-memory",
+      "caption": "The Loci: sixteen ruled years of places, each holding her first words; the lead at the snow-blind dictation, read verbatim beside."
+    },
+    {
+      "file": "shots/23-her-memory-loci-moved.png",
+      "surface": "human-memory",
+      "caption": "The lead moved through the places; counts stand as a square-root profile at the foot."
+    },
+    {
+      "file": "shots/24-agent-memory-claude.png",
+      "surface": "agent-memory",
+      "caption": "The Intelligences: Claude's wheel round the Prism; a refuted hypothesis with its gauge, its balance and her refusal."
+    },
+    {
+      "file": "shots/25-agent-memory-codex.png",
+      "surface": "agent-memory",
+      "caption": "Codex's wheel round the Linkage: dotted slots, stepping motion, an understanding with its revisions."
+    },
+    {
+      "file": "shots/26-agent-memory-antigravity.png",
+      "surface": "agent-memory",
+      "caption": "Antigravity's wheel round the Orrery."
+    },
+    {
+      "file": "shots/27-discovery.png",
+      "surface": "discovery",
+      "caption": "The Table: 38 × 38 motifs; d-01 'The white on the sheet', probatum, her words facing the books'."
+    },
+    {
+      "file": "shots/28-discovery-disputatum.png",
+      "surface": "discovery",
+      "caption": "A discovery disputed: Disp., her objection in red, the joins left pecked."
+    },
+    {
+      "file": "shots/29-discovery-correspondents-sable.png",
+      "surface": "discovery",
+      "caption": "A correspondent's letters stand on the books' side behind a sable band, marked WRITTEN TO HER."
+    },
+    {
+      "file": "shots/30-graph.png",
+      "surface": "graph",
+      "caption": "The Planisphere: 5,000 stars by motif and year; tone engraved from density; the red index reads Whiteness."
+    },
+    {
+      "file": "shots/31-graph-turned.png",
+      "surface": "graph",
+      "caption": "The plate turned two sectors under the index."
+    },
+    {
+      "file": "shots/32-graph-middle-chords.png",
+      "surface": "graph",
+      "caption": "Middle zoom: no single lines; relations bundled into chords along the year rings."
+    },
+    {
+      "file": "shots/33-graph-near-clipped.png",
+      "surface": "graph",
+      "caption": "Near zoom: lines drawn only where both ends are in view, stubs where one end leaves the plate."
+    },
+    {
+      "file": "shots/34-graph-hub-bundled.png",
+      "surface": "graph",
+      "caption": "A hub selected: its 40 weightiest lines, the rest as one chord per destination sector, listed by group in the card."
+    },
+    {
+      "file": "shots/35-graph-grown-star-answers.png",
+      "surface": "graph",
+      "caption": "Enter on a stippled, grown star answers what it is and points to its nearest real neighbour."
+    },
+    {
+      "file": "shots/36-graph-horizon-2019.png",
+      "surface": "graph",
+      "caption": "Horizon set to 2019: everything later withdrawn from the plate, the tone recomputed."
+    },
+    {
+      "file": "shots/37-graph-ambient.png",
+      "surface": "graph",
+      "caption": "Ambient: the plate centred, turning by itself; the rete reads only real stars, with a true excerpt."
+    },
+    {
+      "file": "shots/38-graph-night.png",
+      "surface": "graph",
+      "caption": "The Planisphere as a white-line print."
+    },
+    {
+      "file": "shots/39-transition-passage-to-star.png",
+      "surface": "graph",
+      "caption": "Transition: Shift+G from a paragraph opens the plate through an iris and flies to its star."
+    },
+    {
+      "file": "shots/40-graph-near-passage.png",
+      "surface": "graph",
+      "caption": "Near: the paragraph as a star, its fifteen lines, solid and pecked."
+    },
+    {
+      "file": "shots/41-explanation-of-signs.png",
+      "surface": "graph",
+      "caption": "The explanation of the signs: tinctures, mechanisms, lines, and the verdicts after Llull and Kircher."
+    },
+    {
+      "file": "shots/42-graph-10000-mid.png",
+      "surface": "graph",
+      "caption": "?n=10000&zoom=mid: ten thousand stars, chords along the rings, the honesty sentence on the plate."
+    },
+    {
+      "file": "shots/hero-01-reader-wheel@2x.png",
+      "surface": "reader",
+      "caption": "Hero crop (2x): her notes beside the leaf, and the wheel's rim with Llull's letters and the red index."
+    },
+    {
+      "file": "shots/hero-02-the-prism@2x.png",
+      "surface": "agent-memory",
+      "caption": "Hero crop (2x): Claude's Prism, hatched faces and a fan of rays, at the hub of its wheel."
+    },
+    {
+      "file": "shots/hero-03-planisphere-chords@2x.png",
+      "surface": "graph",
+      "caption": "Hero crop (2x): burin tone swelling with density, and relations as chords along the year rings."
+    },
+    {
+      "file": "shots/hero-04-the-loci@2x.png",
+      "surface": "human-memory",
+      "caption": "Hero crop (2x): the Loci, her first words in their places and the lead drawn to the snow-blind entry."
+    }
+  ],
+  "keys": "Esc (or the corner button) swings out the quadrant (arrows turn it, Enter engages, Shift+A–G turns it to a plate, a lowercase letter opens the object printed beside it); N day/night, ? the signs, . stills. On the leaf select text or type @ to summon, then K keep, ÷ contest, X strike, R reply; Esc leaves an answer undecided. In the studio Enter makes a paragraph, Shift+Enter a line break. On the Planisphere drag, wheel, ← → turn the plate, [ ] horizon year, A ambient, Enter on a stippled star asks what it is; URL ?n= ?zoom=far|mid|near ?focus=<id> ?ambient=1 ?hud=0."
+}

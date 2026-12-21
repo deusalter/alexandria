@@ -1,0 +1,24 @@
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+
+# Local archives hold a person's own books, notes and agent replies.
+app/dev-archive/
+app/dist/
+app/tests/stills/
+.env*
+
+# Captures from the design work: about 13 GB, kept on the machine that made them.
+design/**/*.png
+design/**/*.webm
+design/**/*.webp
+design/**/*.jpg
+design/**/*.gif
+design/**/*.mp4
+
+# Working records of the design rounds: large, machine-specific, kept locally.
+design/reviews/
+design/archive/
+design/exhibition/
+design/directions/*/_lab/

@@ -1,0 +1,23 @@
+{
+  "name": "alexandria-design-exploration",
+  "private": true,
+  "type": "module",
+  "description": "Alexandria — visual design exploration (mockups, prototypes, graph experiments). Not production code.",
+  "scripts": {
+    "start": "node design/tools/serve.mjs --open",
+    "serve": "node design/tools/serve.mjs",
+    "shot": "node design/tools/shot.mjs",
+    "manifest": "node design/tools/manifest.mjs"
+  },
+  "devDependencies": {
+    "d3-delaunay": "^6.0.6",
+    "d3-force": "^3.0.1",
+    "d3-quadtree": "^3.0.2",
+    "marked": "^18.4.2",
+    "ogl": "^1.0.11",
+    "playwright-core": "^1.66.0",
+    "regl": "^2.1.1",
+    "simplex-noise": "^4.0.3",
+    "three": "^0.187.0"
+  }
+}

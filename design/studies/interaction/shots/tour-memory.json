@@ -1,0 +1,134 @@
+[
+ {
+  "goto": "design/studies/interaction/labs/memory.html?solo=1#strata"
+ },
+ {
+  "key": "m"
+ },
+ {
+  "key": "m"
+ },
+ {
+  "key": "m"
+ },
+ {
+  "key": "ArrowDown"
+ },
+ {
+  "key": "ArrowDown"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-memory-strata.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/memory.html?solo=1#calendar"
+ },
+ {
+  "key": "o"
+ },
+ {
+  "key": "["
+ },
+ {
+  "key": "["
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-memory-calendar.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/memory.html?solo=1#resonance"
+ },
+ {
+  "key": "t"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-memory-resonance.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/memory.html?solo=1#survey"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "key": "?"
+ },
+ {
+  "wait": 5000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-memory-survey.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/memory.html?solo=1#revisions"
+ },
+ {
+  "key": "3"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "ArrowLeft"
+ },
+ {
+  "key": "w"
+ },
+ {
+  "wait": 3500
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-memory-revisions.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/memory.html?solo=1#audit"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 4500
+ },
+ {
+  "key": "3"
+ },
+ {
+  "key": "r"
+ },
+ {
+  "wait": 4000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-memory-audit.png"
+ }
+]

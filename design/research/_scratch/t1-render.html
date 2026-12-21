@@ -1,0 +1,343 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>t1 — core renderer: texture-driven nodes + bezier edges + bloom + ACES</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style>
+<canvas id="c"></canvas>
+<script src="common.js"></script>
+<script>
+// URL params: ?mix=0..1&zoom=1&dither=0|1|2&bloom=1&n=10000&e=40000&cx=0&cy=0
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => Q.has(k) ? parseFloat(Q.get(k)) : d;
+const canvas = document.getElementById('c');
+const dpr = Math.min(window.devicePixelRatio || 1, 2);
+canvas.width = Math.round(innerWidth * dpr); canvas.height = Math.round(innerHeight * dpr);
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+if (!gl.getExtension('EXT_color_buffer_float')) console.error('EXT_color_buffer_float missing');
+const W = canvas.width, H = canvas.height;
+
+// ---------------- data ----------------
+const N = num('n', 10000), E = num('e', 40000);
+const g = AX.makeTestGraph(N, E);
+let t0 = performance.now();
+const L = AX.communityLayout(g);
+console.log('communityLayout ms', (performance.now() - t0).toFixed(1));
+
+// layout B: radial by year (concentric time), angle by community
+const bx = new Float32Array(N), by = new Float32Array(N);
+{ const rnd = AX.mulberry32(3);
+  for (let i = 0; i < N; i++) { const r = 120 + (g.year[i] - 1850) * 3.2 + rnd() * 3, a = (g.comm[i] + rnd() * 0.92) / g.C * Math.PI * 2; bx[i] = r * Math.cos(a); by[i] = r * Math.sin(a); } }
+
+const TEXW = Math.ceil(Math.sqrt(N));
+const posData = new Float32Array(TEXW * TEXW * 4);
+for (let i = 0; i < N; i++) { posData[i * 4] = L.x[i]; posData[i * 4 + 1] = L.y[i]; posData[i * 4 + 2] = bx[i]; posData[i * 4 + 3] = by[i]; }
+const posTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, posTex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, TEXW, TEXW, 0, gl.RGBA, gl.FLOAT, posData);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+
+// focus texture: one byte per node (0 = dimmed … 255 = emphasised); default 128 = neutral
+const focusData = new Uint8Array(TEXW * TEXW).fill(128);
+const focusTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, focusTex);
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, TEXW, TEXW, 0, gl.RED, gl.UNSIGNED_BYTE, focusData);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+
+// ---------------- shaders ----------------
+const COMMON = `
+vec2 fetchPos(sampler2D pos, int texW, float m, int i){
+  vec4 P = texelFetch(pos, ivec2(i % texW, i / texW), 0);
+  return mix(P.xy, P.zw, m);
+}
+float hash11(float p){ p = fract(p * 0.1031); p *= p + 33.33; p *= p + p; return fract(p); }
+`;
+
+const NODE_VS = `#version 300 es
+precision highp float; precision highp sampler2D;
+layout(location=0) in vec2 aCorner;     // per-vertex quad corner in [-1,1]
+layout(location=1) in vec4 aColor;      // per-instance rgb + intensity (normalised bytes)
+layout(location=2) in vec2 aSizeSeed;   // per-instance radius in px at zoom 1, random seed 0..1
+uniform sampler2D uPos, uFocus; uniform int uTexW;
+uniform float uMix, uZoom, uTime, uTwinkle, uGain;
+uniform vec2 uCenter, uViewport;
+out vec2 vUv; out vec3 vColor; out float vR, vQuadR;
+${COMMON}
+void main(){
+  int id = gl_InstanceID;
+  vec2 world = fetchPos(uPos, uTexW, uMix, id);
+  float focus = texelFetch(uFocus, ivec2(id % uTexW, id / uTexW), 0).r * 2.0;   // 1.0 = neutral
+  float r = aSizeSeed.x * pow(uZoom, 0.5) * mix(0.7, 1.6, clamp(focus - 0.5, 0.0, 1.0));
+  float fade = min(1.0, r * r / 0.5625);       // below 0.75px radius: keep size, lose energy instead
+  r = max(r, 0.75);
+  // decorative twinkle: slow (0.1–0.4 Hz), per-node hashed rate + phase, amplitude-limited
+  float tw = 1.0 + uTwinkle * 0.3 * sin(uTime * (0.6 + 1.9 * hash11(aSizeSeed.y * 91.7)) + 6.2831853 * aSizeSeed.y);
+  vR = r; vQuadR = r * 5.0 + 1.0;
+  vUv = aCorner;
+  vColor = aColor.rgb * aColor.a * fade * tw * focus * uGain;
+  vec2 px = (world - uCenter) * uZoom + aCorner * vQuadR;
+  gl_Position = vec4(px * 2.0 / uViewport, 0.0, 1.0);
+}`;
+const NODE_FS = `#version 300 es
+precision highp float;
+in vec2 vUv; in vec3 vColor; in float vR, vQuadR;
+out vec4 o;
+void main(){
+  float q = length(vUv);
+  if (q > 1.0) discard;
+  float d = q * vQuadR;                               // px from centre
+  float core = clamp(vR - d + 0.5, 0.0, 1.0);          // hard disc, 1px analytic AA
+  float x = d / (vR * 1.8);
+  float halo = 0.10 * exp(-x * x) * (1.0 - smoothstep(0.7, 1.0, q)); // gaussian skirt, windowed to the quad
+  o = vec4(vColor * (core + halo), 1.0);               // premultiplied; blend ONE, ONE
+}`;
+
+const SEG = 16; // bezier segments per edge
+const EDGE_VS = `#version 300 es
+precision highp float; precision highp sampler2D; precision highp int;
+layout(location=0) in vec2 aTS;         // per-vertex: t along the edge (0..1), side (-1 | +1)
+layout(location=1) in uvec2 aEnds;      // per-instance: source index, target index
+layout(location=2) in vec4 aEdge;       // per-instance: width px, curvature, phase 0..1, type
+layout(location=3) in vec4 aColor;      // per-instance rgb + intensity
+uniform sampler2D uPos, uFocus; uniform int uTexW;
+uniform float uMix, uZoom;
+uniform vec2 uCenter, uViewport;
+out float vAcross, vHalf, vT, vLen, vPhase, vType; out vec3 vColor;
+${COMMON}
+void main(){
+  int ia = int(aEnds.x), ib = int(aEnds.y);
+  vec2 A = (fetchPos(uPos, uTexW, uMix, ia) - uCenter) * uZoom;     // px, origin = screen centre
+  vec2 B = (fetchPos(uPos, uTexW, uMix, ib) - uCenter) * uZoom;
+  float fa = texelFetch(uFocus, ivec2(ia % uTexW, ia / uTexW), 0).r * 2.0;
+  float fb = texelFetch(uFocus, ivec2(ib % uTexW, ib / uTexW), 0).r * 2.0;
+  vec2 AB = B - A; float len = length(AB);
+  vec2 perp = len > 1e-4 ? vec2(-AB.y, AB.x) / len : vec2(0.0, 1.0);
+  vec2 C = 0.5 * (A + B) + perp * len * aEdge.y;                    // quadratic control point
+  float t = aTS.x, it = 1.0 - t;
+  vec2 p   = it * it * A + 2.0 * it * t * C + t * t * B;
+  vec2 tan = 2.0 * it * (C - A) + 2.0 * t * (B - C);
+  float tl = length(tan);
+  vec2 n = tl > 1e-5 ? vec2(-tan.y, tan.x) / tl : perp;
+  float w = aEdge.x * clamp(pow(uZoom, 0.35), 0.6, 2.5);
+  float fade = min(1.0, w);                 // sub-pixel width → keep 1px, scale energy (kills moire/shimmer)
+  w = max(w, 1.0);
+  float halfW = 0.5 * w;
+  p += n * aTS.y * (halfW + 1.0);           // +1px fringe for the AA ramp
+  vAcross = aTS.y * (halfW + 1.0); vHalf = halfW; vT = t; vLen = len; vPhase = aEdge.z; vType = aEdge.w;
+  vColor = aColor.rgb * aColor.a * fade * min(fa, fb);      // an edge is only as focused as its dimmer end
+  gl_Position = vec4(p * 2.0 / uViewport, 0.0, 1.0);
+}`;
+const EDGE_FS = `#version 300 es
+precision highp float;
+in float vAcross, vHalf, vT, vLen, vPhase, vType; in vec3 vColor;
+uniform float uTime, uFlow, uGain;
+out vec4 o;
+void main(){
+  float a = clamp(vHalf + 0.5 - abs(vAcross), 0.0, 1.0);            // analytic AA across the line
+  // edge-type encoding (static, learnable): type 1 = dashed, 12px period in screen space
+  if (vType > 0.5 && vType < 1.5) a *= step(0.45, fract(vT * vLen / 12.0));
+  // relational flow: ONE pulse per edge, always source → target, constant px speed, comet tail behind the head
+  float cycle = max(vLen, 60.0) + 240.0;                              // px travelled per loop (adds a rest gap)
+  float head  = fract(uTime * 45.0 / cycle + vPhase) * cycle;         // px along the edge
+  float back  = head - vT * vLen;                                     // distance behind the head
+  float pulse = back > 0.0 ? exp(-back / 28.0) : 0.0;
+  vec3 c = vColor * a * (0.55 * uGain + uFlow * 3.0 * pulse * sqrt(uGain));
+  o = vec4(c, 1.0);
+}`;
+
+const BG_FS = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform vec2 uCenter, uViewport; uniform float uZoom, uTime;
+float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1, 0)), f.x), mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p){ float a = 0.5, s = 0.0; mat2 R = mat2(0.8, -0.6, 0.6, 0.8);
+  for (int i = 0; i < 5; i++){ s += a * vnoise(p); p = R * p * 2.03 + 17.0; a *= 0.5; } return s; }
+void main(){
+  vec2 px = (vUv - 0.5) * uViewport;
+  // parallax: the backdrop follows the camera at 25% speed and zooms with a damped exponent → reads as "far away"
+  vec2 p = (px / pow(uZoom, 0.25) + uCenter * 0.25) / 900.0;
+  vec2 warp = vec2(fbm(p * 1.3 + uTime * 0.004), fbm(p * 1.3 + 7.7 - uTime * 0.003));
+  float n = fbm(p * 2.0 + 1.6 * warp);
+  float m = smoothstep(0.35, 0.85, n);
+  vec3 col = mix(vec3(0.004, 0.006, 0.012), vec3(0.020, 0.030, 0.060), m) + vec3(0.030, 0.012, 0.020) * smoothstep(0.55, 0.95, fbm(p * 3.1 - warp));
+  float vig = smoothstep(1.25, 0.25, length((vUv - 0.5) * vec2(uViewport.x / uViewport.y, 1.0)));
+  o = vec4(col * mix(0.35, 1.0, vig), 1.0);       // peak ≈ 0.08 linear: an order of magnitude under node cores
+}`;
+
+const DOWN_FS = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uSrc; uniform vec2 uTexel; uniform float uThreshold, uKnee;   // threshold only on the first pass
+void main(){
+  vec2 t = uTexel;
+  vec3 a = texture(uSrc, vUv + t * vec2(-2.0,  2.0)).rgb, b = texture(uSrc, vUv + t * vec2(0.0,  2.0)).rgb, c = texture(uSrc, vUv + t * vec2(2.0,  2.0)).rgb;
+  vec3 d = texture(uSrc, vUv + t * vec2(-2.0,  0.0)).rgb, e = texture(uSrc, vUv).rgb,                        f = texture(uSrc, vUv + t * vec2(2.0,  0.0)).rgb;
+  vec3 g = texture(uSrc, vUv + t * vec2(-2.0, -2.0)).rgb, h = texture(uSrc, vUv + t * vec2(0.0, -2.0)).rgb, i = texture(uSrc, vUv + t * vec2(2.0, -2.0)).rgb;
+  vec3 j = texture(uSrc, vUv + t * vec2(-1.0,  1.0)).rgb, k = texture(uSrc, vUv + t * vec2(1.0,  1.0)).rgb;
+  vec3 l = texture(uSrc, vUv + t * vec2(-1.0, -1.0)).rgb, m = texture(uSrc, vUv + t * vec2(1.0, -1.0)).rgb;
+  vec3 s = e * 0.125 + (a + c + g + i) * 0.03125 + (b + d + f + h) * 0.0625 + (j + k + l + m) * 0.125;
+  if (uThreshold > 0.0) {                              // soft-knee bright pass
+    float br = max(s.r, max(s.g, s.b));
+    float soft = clamp(br - uThreshold + uKnee, 0.0, 2.0 * uKnee); soft = soft * soft / (4.0 * uKnee + 1e-4);
+    s *= max(soft, br - uThreshold) / max(br, 1e-4);
+  }
+  o = vec4(max(s, 0.0), 1.0);
+}`;
+const UP_FS = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uSrc; uniform vec2 uTexel; uniform float uRadius;
+void main(){
+  vec2 t = uTexel * uRadius;
+  vec3 s = texture(uSrc, vUv).rgb * 4.0;
+  s += (texture(uSrc, vUv + vec2(t.x, 0.0)).rgb + texture(uSrc, vUv - vec2(t.x, 0.0)).rgb + texture(uSrc, vUv + vec2(0.0, t.y)).rgb + texture(uSrc, vUv - vec2(0.0, t.y)).rgb) * 2.0;
+  s += texture(uSrc, vUv + t).rgb + texture(uSrc, vUv - t).rgb + texture(uSrc, vUv + vec2(t.x, -t.y)).rgb + texture(uSrc, vUv + vec2(-t.x, t.y)).rgb;
+  o = vec4(s / 16.0, 1.0);                             // drawn with blend ONE, ONE onto the next-larger mip
+}`;
+const FINAL_FS = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uScene, uBloom; uniform float uBloomAmt, uExposure; uniform int uDither; uniform float uPixel;
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }   // Narkowicz 2015 fit
+float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }            // Jimenez 2014
+float bayer8(ivec2 p){ int x = p.x & 7, y = p.y & 7, v = 0;
+  for (int b = 0; b < 3; b++) v = (v << 2) | ((((x ^ y) >> b) & 1) << 1) | ((y >> b) & 1);
+  return (float(v) + 0.5) / 64.0; }
+void main(){
+  vec2 uv = vUv; vec2 cell = gl_FragCoord.xy;
+  if (uDither > 0) {                                   // pixelate: snap sampling to uPixel×uPixel blocks
+    cell = floor(gl_FragCoord.xy / uPixel);
+    uv = (cell + 0.5) * uPixel / vec2(textureSize(uScene, 0));
+  }
+  vec3 c = texture(uScene, uv).rgb + texture(uBloom, uv).rgb * uBloomAmt;
+  c = aces(c * uExposure);
+  c = pow(c, vec3(1.0 / 2.2));
+  if (uDither == 1) {                                  // 1-bit ordered dither, two inks
+    float l = smoothstep(0.10, 0.85, dot(c, vec3(0.2126, 0.7152, 0.0722)));   // set black/white points BEFORE quantising
+    c = mix(vec3(0.035, 0.03, 0.06), vec3(0.96, 0.93, 0.84), step(bayer8(ivec2(cell)), l));
+  } else if (uDither == 2) {                           // 3 levels per channel, ordered
+    float th = bayer8(ivec2(cell)) - 0.5;
+    c = floor(c * 2.0 + 0.5 + th) / 2.0;
+  } else {
+    c += (ign(gl_FragCoord.xy) - 0.5) / 255.0;         // de-band the dark gradients
+  }
+  o = vec4(c, 1.0);
+}`;
+
+const pNode = AX.program(gl, NODE_VS, NODE_FS, 'node');
+const pEdge = AX.program(gl, EDGE_VS, EDGE_FS, 'edge');
+const pBg = AX.program(gl, AX.FS_TRI, BG_FS, 'bg');
+const pDown = AX.program(gl, AX.FS_TRI, DOWN_FS, 'down');
+const pUp = AX.program(gl, AX.FS_TRI, UP_FS, 'up');
+const pFinal = AX.program(gl, AX.FS_TRI, FINAL_FS, 'final');
+
+// ---------------- geometry ----------------
+const palette = Array.from({ length: g.C }, (_, c) => { // warm/cool alternating hues, modest saturation
+  const h = (c * 0.61803) % 1, s = 0.55, l = 0.62;
+  const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); };
+  return [f(0), f(8), f(4)];
+});
+// nodes
+const nodeVAO = gl.createVertexArray(); gl.bindVertexArray(nodeVAO);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const nCol = new Uint8Array(N * 4), nSS = new Float32Array(N * 2);
+{ const rnd = AX.mulberry32(11);
+  for (let i = 0; i < N; i++) { const p = palette[g.comm[i]];
+    nCol[i * 4] = p[0] * 255; nCol[i * 4 + 1] = p[1] * 255; nCol[i * 4 + 2] = p[2] * 255; nCol[i * 4 + 3] = 150 + Math.min(105, g.degree[i] * 2);
+    nSS[i * 2] = 1.1 + Math.sqrt(g.degree[i]) * 0.38; nSS[i * 2 + 1] = rnd(); } }
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, nCol, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.UNSIGNED_BYTE, true, 0, 0); gl.vertexAttribDivisor(1, 1);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, nSS, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(2, 1);
+// edges
+const edgeVAO = gl.createVertexArray(); gl.bindVertexArray(edgeVAO);
+const strip = new Float32Array((SEG + 1) * 4);
+for (let s = 0; s <= SEG; s++) { strip[s * 4] = s / SEG; strip[s * 4 + 1] = -1; strip[s * 4 + 2] = s / SEG; strip[s * 4 + 3] = 1; }
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, strip, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const ends = new Uint32Array(E * 2), eAttr = new Float32Array(E * 4), eCol = new Uint8Array(E * 4);
+{ const rnd = AX.mulberry32(5);
+  for (let e = 0; e < E; e++) {
+    ends[e * 2] = g.src[e]; ends[e * 2 + 1] = g.dst[e];
+    const intra = g.comm[g.src[e]] === g.comm[g.dst[e]];
+    eAttr[e * 4] = intra ? 0.7 : 1.0; eAttr[e * 4 + 1] = (intra ? 0.12 : 0.22) * (e & 1 ? 1 : -1); eAttr[e * 4 + 2] = rnd(); eAttr[e * 4 + 3] = g.etype[e];
+    const p = palette[g.comm[g.src[e]]];
+    eCol[e * 4] = p[0] * 255; eCol[e * 4 + 1] = p[1] * 255; eCol[e * 4 + 2] = p[2] * 255; eCol[e * 4 + 3] = intra ? 16 : 30;
+  } }
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, ends, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(1); gl.vertexAttribIPointer(1, 2, gl.UNSIGNED_INT, 0, 0); gl.vertexAttribDivisor(1, 1);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, eAttr, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(2, 1);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, eCol, gl.STATIC_DRAW);
+gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.UNSIGNED_BYTE, true, 0, 0); gl.vertexAttribDivisor(3, 1);
+gl.bindVertexArray(null);
+const triVAO = gl.createVertexArray();
+
+// ---------------- render targets ----------------
+const scene = AX.target(gl, W, H, gl.RGBA16F);
+const MIPS = 6, mips = [];
+for (let i = 0, w = W, h = H; i < MIPS; i++) { w = Math.max(2, w >> 1); h = Math.max(2, h >> 1); mips.push(AX.target(gl, w, h, gl.RGBA16F)); }
+
+// ---------------- frame ----------------
+const cam = { x: num('cx', 0), y: num('cy', 0), zoom: num('zoom', 0.62) * dpr };
+const dither = num('dither', 0), bloomAmt = num('bloom', 1), mixFixed = Q.has('mix') ? num('mix', 0) : null;
+function bindTex(unit, tex, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); }
+function camUniforms(u) { gl.uniform2f(u.uCenter, cam.x, cam.y); gl.uniform2f(u.uViewport, W, H); gl.uniform1f(u.uZoom, cam.zoom); }
+
+function frame(ms) {
+  const time = ms / 1000;
+  const m = mixFixed ?? (0.5 - 0.5 * Math.cos(time * 0.5));     // ease in/out between the two layouts
+  const gain = Math.min(1, Math.max(0.05, cam.zoom / (2.5 * dpr)));   // density-aware gain: light per pixel grows ~1/zoom when zooming out
+  // 1. scene → HDR target
+  gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo); gl.viewport(0, 0, W, H);
+  gl.disable(gl.BLEND);
+  gl.bindVertexArray(triVAO);
+  gl.useProgram(pBg.p); camUniforms(pBg.u); gl.uniform1f(pBg.u.uTime, time); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(pEdge.p); camUniforms(pEdge.u);
+  bindTex(0, posTex, pEdge.u.uPos); bindTex(1, focusTex, pEdge.u.uFocus);
+  gl.uniform1i(pEdge.u.uTexW, TEXW); gl.uniform1f(pEdge.u.uMix, m); gl.uniform1f(pEdge.u.uTime, time); gl.uniform1f(pEdge.u.uFlow, 1); gl.uniform1f(pEdge.u.uGain, gain);
+  gl.bindVertexArray(edgeVAO); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG + 1) * 2, E);
+  gl.useProgram(pNode.p); camUniforms(pNode.u);
+  bindTex(0, posTex, pNode.u.uPos); bindTex(1, focusTex, pNode.u.uFocus);
+  gl.uniform1i(pNode.u.uTexW, TEXW); gl.uniform1f(pNode.u.uMix, m); gl.uniform1f(pNode.u.uTime, time); gl.uniform1f(pNode.u.uTwinkle, 1);
+  gl.uniform1f(pNode.u.uGain, Math.sqrt(gain));
+  gl.bindVertexArray(nodeVAO); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
+  // 2. bloom: down chain …
+  gl.bindVertexArray(triVAO); gl.disable(gl.BLEND);
+  gl.useProgram(pDown.p);
+  let src = scene;
+  for (let i = 0; i < MIPS; i++) {
+    const dst = mips[i]; gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo); gl.viewport(0, 0, dst.w, dst.h);
+    bindTex(0, src.tex, pDown.u.uSrc); gl.uniform2f(pDown.u.uTexel, 1 / src.w, 1 / src.h);
+    gl.uniform1f(pDown.u.uThreshold, i === 0 ? 0.35 : 0); gl.uniform1f(pDown.u.uKnee, 0.25);
+    gl.drawArrays(gl.TRIANGLES, 0, 3); src = dst;
+  }
+  // … then up chain, accumulating additively
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(pUp.p); gl.uniform1f(pUp.u.uRadius, 1.0);
+  for (let i = MIPS - 1; i > 0; i--) {
+    const s = mips[i], dst = mips[i - 1]; gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo); gl.viewport(0, 0, dst.w, dst.h);
+    bindTex(0, s.tex, pUp.u.uSrc); gl.uniform2f(pUp.u.uTexel, 1 / s.w, 1 / s.h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  // 3. composite + tonemap + dither → canvas
+  gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+  gl.useProgram(pFinal.p); bindTex(0, scene.tex, pFinal.u.uScene); bindTex(1, mips[0].tex, pFinal.u.uBloom);
+  gl.uniform1f(pFinal.u.uBloomAmt, 0.5 * bloomAmt); gl.uniform1f(pFinal.u.uExposure, 1.0);
+  gl.uniform1i(pFinal.u.uDither, dither); gl.uniform1f(pFinal.u.uPixel, num('px', 3) * dpr);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// GPU cost: N frames bracketed by gl.finish()
+const px1 = new Uint8Array(4);
+function sync() { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px1); }
+function bench(frames = 100) { sync(); const t = performance.now(); for (let i = 0; i < frames; i++) frame(1000 + i * 16); sync(); return (performance.now() - t) / frames; }
+frame(0);
+console.log(`bench: ${bench().toFixed(2)} ms/frame at ${W}x${H}, N=${N} E=${E} SEG=${SEG}, glError=${gl.getError()}`);
+console.log('renderer:', (() => { const e = gl.getExtension('WEBGL_debug_renderer_info'); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : 'n/a'; })());
+function loop(ms) { frame(ms); requestAnimationFrame(loop); }
+requestAnimationFrame(loop);
+window.__cam = cam;
+</script>

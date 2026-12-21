@@ -1,0 +1,69 @@
+{
+  "id": "loom",
+  "title": "The Concordance Loom",
+  "tagline": "The archive of Ines Varley, woven: 2011 to the fell.",
+  "concept": "Every book, manuscript, motif and notebook is a warp carrying its passages as knots in order; every real relationship is a dyed weft. Far off, the archive hangs as a tapestry whose brocade blocks are the counts of relations by kind; region-to-region relations are couched cords; up close the single threads have twist, sheen and shadow, and a held knot pulls its forty strongest threads taut. Enter falls into the page.",
+  "technique": "Raw WebGL2, all instanced. Layout aggregates relations per warp x row x dye into a summary-weave texture (and 4x4 blocks) that the ground shader brocades in weft-faced 5/1 at far and mid, dissolving into per-cell kind structures near; region-pair cords carry inter-region passes as two-ply couched cords with stub clipping and DOM-lettered tips. Per-pixel over/under via gl_FragDepth heights, Kajiya-Kay thread shading, 4x MSAA HDR with alpha-to-coverage, and a post pass for crossing AO, raking-light shadow march, drape (fold lighting, silk sheen, a hem that swings at far), light pool and ACES. The page leaf uses the paper study (design/studies/shaders) as its ground. Layout: linear-arrangement cluster order, barycentric warps, rows by neighbour averaging, quantile equalisation and isotonic regression; van Wijk fly-to.",
+  "renderer": "WebGL2",
+  "honestyRule": "Every dyed thread is a relation in the archive and every solid knot a record; hollow undyed loops are generated; the plain ground weave, fringe and light are decoration. Reserved for data: every dyed weft, every block of brocade (its fullness is its count), every cord (thickness is its count; gold or silver couching if it carries bridges), every knot, every dyed span of a warp. Decoration: the undyed ground weave, fringe, reed and shuttle, the drape and sheen of the hung cloth, thread slack and sway, fibre and ply texture, the raking light and pool, grain. D removes all of it.",
+  "nodesDefault": 5000,
+  "nodesTested": 12000,
+  "performance": "RTX 6000 Ada, Chromium/ANGLE D3D11, 4x MSAA, uncapped rAF. 5k: far 237 fps (GPU 2.1 ms) and mid 238 fps (GPU 2.9 ms) at 1600x1000; near 188 fps (GPU 4.6 ms) at 2560x1440. 10k: far 163 fps (GPU 6.4 ms) and mid 240 fps (GPU 3.3 ms) at 2560x1440; near 238 fps (GPU 3.5 ms) at 1600x1000. Worst p95 frame 12.3 ms. ?n=20000 clamps to 12,000 and says so. Measured with EXT_disjoint_timer_query_webgl2 (P HUD) and shot.mjs --fps.",
+  "keys": {
+    "drag / wheel": "pan, zoom about cursor (inertial; ceiling at fit x 36)",
+    "arrows / WASD": "pan",
+    "+ / -": "zoom",
+    "0 / Home": "whole cloth",
+    "/": "find a thread",
+    "click": "hold a knot: its 40 strongest threads pull taut",
+    "Enter / double-click": "fall into the page (generated knots say what they are)",
+    "Esc": "back out: page, label, selection, whole cloth",
+    "D": "decoration",
+    "A": "ambient",
+    "L": "legend (weaving draft)",
+    "P": "timing HUD",
+    "T": "tilt",
+    "G": "linen ground"
+  },
+  "url": "index.html",
+  "ambientUrl": "index.html?ambient=1",
+  "shots": [
+    {
+      "file": "shots/01-far.png",
+      "caption": "The archive hung as a tapestry: regions in slanted roman heads, the heading band of book-to-book relations at the top, brocade blocks whose fullness is the count of relations by kind, folds in the raking light and a scalloped hem at the fell (2026)."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "Mid zoom, the summary weave: each block brocaded in its two leading dyes, regions as running heads, region-to-region cords cut to stubs lettered with where they go and how many they carry."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "Near: single wefts woven over and under with twist and sheen, only where both ends are on screen; a silver bridge crossing on the diagonal; real knots solid, generated knots hollow loops."
+    },
+    {
+      "file": "shots/04-selected.png",
+      "caption": "A journal entry held: its threads pulled taut (ikat for the agents' inferences, gold for bridges), and the sewn label lettering each relation with direction, other end, hand and confidence."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient weaves the archive year by year: the shuttle at the fell lays one real echo (2016, hers) and the caption quotes it, with bare warp still to weave below the reed."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "Decoration off at mid: no ground picks, drape, light or grain; only brocade, cords, warps and knots remain."
+    },
+    {
+      "file": "shots/07-page.png",
+      "caption": "Enter: the label opens into a leaf on the paper study's ground, the journal entry set in IM Fell DW Pica with all its threads below."
+    },
+    {
+      "file": "shots/08-generated-page.png",
+      "caption": "Enter on a generated knot: the leaf says there is no page behind it, why it exists, and the real records it is tied to."
+    },
+    {
+      "file": "shots/hero.png",
+      "caption": "Hero still: the hung cloth at 2x."
+    }
+  ],
+  "video": "shots/ambient.webm"
+}

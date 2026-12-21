@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Mordant — Alexandria, the infernal method</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/plate.css">
+<link rel="stylesheet" href="css/surfaces.css">
+</head>
+<body class="day" data-face="reader">
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- under-bitten: the ground creeps into the counters. Three depths of failure. -->
+  <filter id="bite1" x="-2%" y="-10%" width="104%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="3" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -6 4.9" result="m"/><feComposite in="SourceGraphic" in2="m" operator="in"/></filter>
+  <filter id="bite2" x="-2%" y="-10%" width="104%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="5" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -6 4.4" result="m"/><feComposite in="SourceGraphic" in2="m" operator="in"/></filter>
+  <filter id="bite3" x="-2%" y="-10%" width="104%" height="120%"><feTurbulence type="fractalNoise" baseFrequency="0.7" numOctaves="2" seed="8" result="n"/><feColorMatrix in="n" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -6 4.02" result="m"/><feComposite in="SourceGraphic" in2="m" operator="in"/></filter>
+</svg>
+
+<div id="world">
+  <section class="surface" id="s-graph"></section>
+  <section class="surface" id="s-discovery"></section>
+  <section class="surface" id="s-library"></section>
+  <section class="surface" id="s-plate"></section>
+  <section class="surface" id="s-agents"></section>
+  <section class="surface" id="s-memory"></section>
+</div>
+
+<nav id="sprig" aria-label="The plant"></nav>
+<div id="whereami" aria-live="polite"></div>
+<aside id="key" aria-label="Key to the processes"></aside>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script src="js/wash.js"></script>
+<script src="js/grow.js"></script>
+<script src="js/app.js"></script>
+<script src="js/relief.js"></script>
+<script src="js/threshold.js"></script>
+<script src="js/summon.js"></script>
+<script src="js/reader.js"></script>
+<script src="js/studio.js"></script>
+<script src="js/library.js"></script>
+<script src="js/memory.js"></script>
+<script src="js/agents.js"></script>
+<script src="js/discovery.js"></script>
+<script src="js/graph.js"></script>
+<script src="js/key.js"></script>
+<script>MX.boot();</script>
+</body>
+</html>

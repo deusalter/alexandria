@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plasmodium — Alexandria</title>
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<style>
+  :root {
+    font-synthesis: none;
+    --ink: #e9dfc4; --ink-dim: rgba(233, 223, 196, 0.62); --ink-faint: rgba(233, 223, 196, 0.54);
+    --sulphur: #f0b52a; --paper: #ece4cf; --paper-ink: #2b2418;
+    --serif: "EB Garamond", "Cormorant Garamond", Georgia, serif;
+    --display: "Cormorant Garamond", "EB Garamond", serif;
+    --mono: "IBM Plex Mono", ui-monospace, monospace;
+  }
+  html, body { margin: 0; height: 100%; background: #030303; overflow: hidden; color: var(--ink); font-family: var(--serif); font-kerning: normal; text-rendering: optimizeLegibility; }
+  canvas#gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: crosshair; touch-action: none; }
+  #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .colony { position: absolute; left: 0; top: 0; text-align: center; white-space: nowrap; will-change: transform, opacity; transition: opacity 0.5s; }
+  .colony .cname { font-family: var(--display); font-style: italic; font-weight: 500; font-size: 21px; letter-spacing: 0.01em; color: #f4ecd6;
+    text-shadow: 0 0 6px rgba(0,0,0,0.95), 0 0 18px rgba(0,0,0,0.8), 0 1px 2px #000; }
+  .colony .csub { font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: rgba(236, 222, 186, 0.62); margin-top: 1px; text-shadow: 0 0 5px #000, 0 0 10px #000; }
+  .nlabel { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 13px; line-height: 16px; color: rgba(240, 230, 204, 0.9); opacity: 0; transition: opacity 0.25s;
+    text-shadow: 0 0 3px #000, 0 0 7px rgba(0,0,0,0.9), 0 1px 1px #000; will-change: transform; }
+  .nlabel.on { opacity: 1; }
+  .nlabel.big { font-size: 15px; font-style: italic; color: #fbf0d0; }
+  .nlabel.syn { color: rgba(225, 215, 190, 0.66); }
+  .nlabel[data-t="motif"] { font-family: var(--display); font-size: 17px; font-weight: 600; font-style: italic; color: #ffe9a8; }
+  .nlabel.hover { color: #fff6dc; font-size: 15px; z-index: 3; }
+  body.skeleton .nlabel { text-shadow: 0 0 3px #000, 0 0 6px #000; }
+
+  /* the plate label: a specimen label in the corner, not a toolbar */
+  #title { position: fixed; left: 28px; top: 24px; pointer-events: none; }
+  #title h1 { margin: 0; font-family: var(--display); font-style: italic; font-weight: 500; font-size: 30px; letter-spacing: 0.005em; color: #f3e9cf; line-height: 1; }
+  #title h1 em { font-style: normal; font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-faint); vertical-align: 0.5em; margin-left: 10px; }
+  #title .ln { font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-dim); margin-top: 8px; }
+  #title .ln + .ln { margin-top: 3px; color: var(--ink-faint); }
+  #keys { position: fixed; right: 28px; bottom: 22px; font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; color: var(--ink-faint); text-align: right; pointer-events: none; line-height: 1.7; }
+  #keys b { color: var(--ink-dim); font-weight: 500; }
+  #keys #deco-state { color: var(--sulphur); }
+  #scale { position: fixed; left: 28px; bottom: 26px; pointer-events: none; font-family: var(--mono); font-size: 13px; letter-spacing: 0.1em; color: var(--ink-dim); }
+  #scale .bar { height: 5px; border: 1px solid rgba(236, 226, 200, 0.7); border-top: none; margin-bottom: 5px; transition: width 0.12s linear; }
+  #hud { position: fixed; left: 28px; bottom: 112px; white-space: pre; font-family: var(--mono); font-size: 13px; line-height: 1.6; color: #cfe3c0; opacity: 0; pointer-events: none; }
+  #hud.on { opacity: 0.85; }
+
+  /* the specimen slip — what an opened body actually is */
+  #slip { position: fixed; right: 30px; top: 26px; width: 420px; max-height: calc(100vh - 110px); overflow: auto; background: var(--paper); color: var(--paper-ink);
+    padding: 18px 22px 16px; box-shadow: 0 10px 40px rgba(0,0,0,0.55), 0 1px 0 rgba(255,255,255,0.3) inset; transform: translateY(-8px); opacity: 0; pointer-events: none; transition: opacity 0.35s, transform 0.35s;
+    background-image: repeating-linear-gradient(0deg, rgba(60,45,20,0.035) 0 1px, transparent 1px 26px); }
+  #slip.on { opacity: 1; transform: none; pointer-events: auto; }
+  #slip .row { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: #6c5e44; border-bottom: 1px solid #b9ab8a; padding-bottom: 6px; }
+  #slip h2 { font-family: var(--serif); font-weight: 500; font-size: 21px; line-height: 1.2; margin: 10px 0 8px; color: #1f1a12; }
+  #slip-text { font-family: "Alegreya", var(--serif); font-size: 15px; line-height: 1.5; white-space: pre-wrap; hanging-punctuation: first; color: #2e2619; margin: 0 0 10px; }
+  #slip-text.syn { font-style: italic; color: #665a43; }
+  #slip-meta { font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; color: #6c5e44; border-top: 1px solid #b9ab8a; padding-top: 7px; }
+  #slip ul { list-style: none; padding: 0; margin: 10px 0 0; font-size: 13px; }
+  #slip li { display: grid; grid-template-columns: 150px 14px 1fr; gap: 4px; padding: 2px 0; cursor: pointer; align-items: baseline; }
+  #slip li:hover .rn { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; }
+  #slip li.more { display: block; font-style: italic; color: #665a43; cursor: default; }
+  #slip .rk { font-family: var(--mono); font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: #73530f; }
+  #slip .rk.inf { color: #555; } #slip .rk.inf.claude { color: #b0304d; } #slip .rk.inf.codex { color: #2f5fc4; } #slip .rk.inf.antigravity { color: #1d6a44; }
+  #slip .rk.br { color: #6b3510; }
+  #slip .ra { color: #76694f; font-size: 13px; }
+  #slip .rn { color: #2a2318; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  /* search: a single typeset line, like writing on the dish lid */
+  #search { position: fixed; left: 50%; top: 22%; transform: translateX(-50%); width: 520px; opacity: 0; pointer-events: none; transition: opacity 0.2s; }
+  #search.on { opacity: 1; pointer-events: auto; }
+  #search::before { content: ""; position: fixed; left: 50%; top: 40%; width: 1500px; height: 1100px; transform: translate(-50%, -50%); z-index: -1; pointer-events: none;
+    background: radial-gradient(closest-side, rgba(3,3,2,0.9), rgba(3,3,2,0.75) 45%, rgba(3,3,2,0) 100%); }
+  body.searching .nlabel, body.searching .colony { opacity: 0 !important; }
+  #search label { display: block; font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-faint); margin-bottom: 6px; }
+  #search input { width: 100%; box-sizing: border-box; background: transparent; border: none; border-bottom: 1px solid rgba(240, 181, 42, 0.6); color: #fff3d6; font-family: var(--display); font-style: italic; font-size: 34px; padding: 4px 0 6px; outline: none; text-shadow: 0 0 12px #000; }
+  #search ul { list-style: none; margin: 10px 0 0; padding: 0; }
+  #search li { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; font-size: 17px; color: var(--ink-dim); cursor: pointer; text-shadow: 0 0 8px #000, 0 0 3px #000; }
+  #search li.sel { color: #fff3d6; } #search li.sel .sl::before { content: "▸ "; color: var(--sulphur); }
+  #search .st { font-family: var(--mono); font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-faint); white-space: nowrap; }
+
+  /* legend: a key of drawn marks */
+  #legend { position: fixed; left: 28px; top: 120px; width: 330px; padding: 16px 18px 12px; background: rgba(6, 6, 5, 0.86); border: 1px solid rgba(236, 226, 200, 0.16);
+    opacity: 0; pointer-events: none; transition: opacity 0.3s; backdrop-filter: blur(2px); }
+  #legend.on { opacity: 1; pointer-events: auto; }
+  #legend { max-height: calc(100vh - 150px); overflow: auto; box-sizing: border-box; scrollbar-width: thin; scrollbar-color: rgba(236,226,200,0.25) transparent; }
+  body:has(#legend.on) #rule { opacity: 0; }
+  #legend h3 { margin: 0 0 4px; font-family: var(--display); font-style: italic; font-weight: 500; font-size: 20px; color: #f3e9cf; }
+  #legend .rule { font-size: 13px; line-height: 1.45; color: var(--ink-dim); margin: 0 0 10px; }
+  #legend .mk { display: flex; gap: 12px; align-items: center; padding: 3px 0; }
+  #legend canvas { flex: none; }
+  #legend .mt { font-size: 13px; line-height: 1.25; color: var(--ink-dim); }
+  #legend .mt b { font-weight: 500; color: var(--ink); margin-right: 6px; }
+
+  /* growth: the loading moment, told as an observation */
+  #growth { position: fixed; left: 28px; bottom: 62px; text-align: left; opacity: 0; transition: opacity 1.2s; pointer-events: none; }
+  #growth.on { opacity: 1; }
+  #growth .gt { font-family: var(--display); font-style: italic; font-size: 19px; color: #f3e9cf; text-shadow: 0 0 10px #000; }
+  #growth .gn { font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-dim); margin-top: 4px; }
+
+  /* ambient captions */
+  #caption { position: fixed; left: 8vw; bottom: 11vh; max-width: 560px; opacity: 0; transition: opacity 2.2s ease; pointer-events: none; }
+  #caption.on { opacity: 1; }
+  #caption .cm { font-family: "Source Serif 4", var(--serif); font-size: 21px; line-height: 1.5; color: #f1e6c8; text-shadow: 0 0 14px #000, 0 0 4px #000; hanging-punctuation: first; }
+  #caption.name .cm { font-family: var(--display); font-style: italic; font-size: 44px; line-height: 1.1; color: #fbefcf; }
+  #caption .cs { font-family: var(--mono); font-size: 13px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-dim); margin-top: 10px; text-shadow: 0 0 8px #000; }
+  #caption.name .cs { font-family: var(--serif); font-style: italic; text-transform: none; letter-spacing: 0; font-size: 16px; max-width: 460px; line-height: 1.4; }
+
+  #rule { max-width: 330px; margin: 12px 0 0; font-family: var(--serif); font-style: italic; font-size: 13px; line-height: 1.4; color: rgba(233, 223, 196, 0.74); text-shadow: 0 0 8px #000; }
+  #rule b { font-family: var(--mono); font-style: normal; font-size: 13px; color: var(--sulphur); font-weight: 500; }
+
+  /* the leaf: falling into a body opens its page — the record itself, set for reading */
+  #leaf { position: fixed; inset: 0; z-index: 20; overflow: auto; background: #0a0b08; color: #ece2c4; clip-path: circle(0px at 50% 50%); visibility: hidden;
+    background-image: radial-gradient(ellipse 80% 60% at 30% 20%, rgba(70, 64, 34, 0.22), transparent 70%); }
+  #leaf.on { visibility: visible; }
+  #leaf .lf-col { max-width: 32em; margin: 13vh auto 16vh; padding: 0 28px; font-family: "Alegreya", var(--serif); font-size: 20px; line-height: 1.55; }
+  #leaf .lf-row { display: flex; justify-content: space-between; font-family: var(--mono); font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: #b9ad8c; border-bottom: 1px solid rgba(236, 226, 196, 0.22); padding-bottom: 8px; }
+  #leaf .lf-title { font-family: var(--display); font-style: italic; font-weight: 500; font-size: 46px; line-height: 1.08; margin: 22px 0 8px; color: #f6ecd2; }
+  #leaf .lf-by { font-family: var(--mono); font-size: 13px; letter-spacing: 0.04em; color: #b9ad8c; margin-bottom: 30px; }
+  #leaf .lf-body p { margin: 0 0 0.9em; hanging-punctuation: first; hyphens: auto; }
+  #leaf .lf-body p.ctx { color: #b0a78e; }
+  #leaf .lf-body p.ctx::before { content: "¶ "; color: #6f684f; }
+  #leaf .lf-body p.syn { font-style: italic; color: #c9bf9f; }
+  #leaf .lf-body .quote { border-left: 2px solid rgba(240, 181, 42, 0.55); padding-left: 18px; color: #f3e8c9; }
+  #leaf .lf-notes { margin-top: 26px; }
+  #leaf .lf-notes .nt { font-size: 17px; line-height: 1.5; margin: 0 0 14px; color: #ddd2b2; }
+  #leaf .lf-notes .nt b { font-family: var(--mono); font-weight: 500; font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; display: block; color: #b9ad8c; }
+  #leaf .lf-notes .nt.claude b { color: #e2768c; } #leaf .lf-notes .nt.codex b { color: #86a6f0; } #leaf .lf-notes .nt.antigravity b { color: #74d09f; }
+  #leaf .lf-h { font-family: var(--display); font-style: italic; font-weight: 500; font-size: 26px; margin: 42px 0 10px; color: #f3e9cf; border-top: 1px solid rgba(236, 226, 196, 0.22); padding-top: 18px; }
+  #leaf .lf-rel { list-style: none; padding: 0; margin: 0; font-size: 17px; line-height: 1.45; }
+  #leaf .lf-rel li { display: grid; grid-template-columns: 2.2em 9.5em 1.2em 1fr; gap: 6px; padding: 3px 0; cursor: pointer; }
+  #leaf .lf-rel li .lt { font-family: var(--display); font-style: italic; color: #f0b52a; }
+  #leaf .lf-rel li .kd { font-family: var(--mono); font-size: 13px; letter-spacing: 0.04em; color: #c7a75c; padding-top: 2px; }
+  #leaf .lf-rel li .kd.inf.claude { color: #e2768c; } #leaf .lf-rel li .kd.inf.codex { color: #86a6f0; } #leaf .lf-rel li .kd.inf.antigravity { color: #74d09f; } #leaf .lf-rel li .kd.br { color: #e08a4a; }
+  #leaf .lf-rel li .ar { color: #8d8468; }
+  #leaf .lf-rel li .nm.syn { color: #a59d84; font-style: italic; }
+  #leaf .lf-rel li:hover .nm { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+  #leaf .lf-rel li.grp { display: block; cursor: default; font-size: 15px; color: #b9ad8c; font-style: italic; }
+  #leaf .lf-foot { margin-top: 40px; font-family: var(--mono); font-size: 13px; color: #9c937b; }
+  #leaf .lf-foot b { color: #f0b52a; font-weight: 500; }
+  #slip .enter { font-family: var(--mono); font-size: 13px; letter-spacing: 0.1em; color: #6c5e44; margin-top: 8px; }
+  #slip .enter b { color: #73530f; font-weight: 600; }
+  #slip li.grp { display: block; font-size: 13px; color: #5b4f3a; cursor: default; }
+  #slip li.grp .gk { font-family: var(--mono); font-size: 13px; letter-spacing: 0.06em; text-transform: uppercase; color: #73530f; }
+  #slip.answer #slip-text { animation: answer 1.4s ease; }
+  @keyframes answer { 0% { background: rgba(240, 181, 42, 0.0); } 20% { background: rgba(240, 181, 42, 0.35); } 100% { background: rgba(240, 181, 42, 0.0); } }
+  #years { position: fixed; right: 6vw; top: 9vh; text-align: right; opacity: 0; transition: opacity 1.2s; pointer-events: none; }
+  #years.on { opacity: 1; }
+  #years .yy { font-family: var(--display); font-style: italic; font-weight: 500; font-size: 88px; line-height: 1; color: #fbefcf; text-shadow: 0 0 20px #000; font-variant-numeric: oldstyle-nums; }
+  #years .ys { font-family: var(--serif); font-style: italic; font-size: 17px; color: rgba(241, 230, 200, 0.82); margin-top: 6px; text-shadow: 0 0 10px #000; }
+  @media (prefers-reduced-motion: reduce) { #leaf { transition: none !important; } }
+
+  #fail { position: fixed; inset: 0; display: none; place-items: center; text-align: center; }
+  #fail.on { display: grid; }
+  #fail h2 { font-family: var(--display); font-style: italic; font-weight: 500; font-size: 30px; margin: 0 0 8px; }
+  #fail p { font-size: 15px; color: var(--ink-dim); }
+  #loading { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); font-family: var(--display); font-style: italic; font-size: 20px; color: var(--ink-dim); transition: opacity 0.6s; pointer-events: none; }
+  body.ready #loading { opacity: 0; }
+
+  body.ambient #title, body.ambient #keys, body.ambient #scale, body.ambient #hud, body.ambient #legend, body.ambient #slip, body.ambient #search, body.ambient #growth, body.ambient .nlabel, body.ambient #rule { opacity: 0 !important; transition: opacity 1.2s; }
+  body.ambient canvas#gl { cursor: none; }
+  body:not(.ambient) #caption { opacity: 0 !important; }
+  body.nohud #hud { display: none; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="labels"></div>
+<div id="loading">preparing the plate</div>
+
+<div id="title">
+  <h1>Plasmodium <em>Alexandria · graph</em></h1>
+  <div class="ln" id="plate-no"></div>
+  <div class="ln" id="plate-inoc"></div>
+  <p id="rule">Every vein runs from one named body to another and is as thick as the relations it carries; the organism adds no branch points. Fringe, sheen, breathing and growth are only its life: <b>D</b> takes them away.</p>
+</div>
+<div id="hud"></div>
+
+<div id="scale"><div class="bar"></div><div class="lab"></div></div>
+<div id="keys">
+  <b>/</b> seek &nbsp; <b>L</b> key &nbsp; <b>D</b> <span id="deco-state">living</span> &nbsp; <b>A</b> ambient &nbsp; <b>P</b> timing<br>
+  drag · wheel · click a body to open it · <b>Esc</b> back · <b>0</b> whole plate
+</div>
+
+<div id="growth"><div class="gt">inoculated; the organism is finding its food</div><div class="gn"></div></div>
+
+<aside id="slip" aria-live="polite">
+  <div class="row"><span id="slip-cat"></span><span id="slip-kind"></span></div>
+  <h2 id="slip-title"></h2>
+  <p id="slip-text"></p>
+  <div id="slip-meta"></div>
+  <ul id="slip-rel"></ul>
+</aside>
+
+<div id="search"><label>seek a name on the plate</label><input type="text" spellcheck="false" autocomplete="off" placeholder="Whiteness, Phaedrus, a date…"><ul></ul></div>
+
+<aside id="legend">
+  <h3>Key to the plate</h3>
+  <p class="rule">Every vein runs from one named body to another, through other named bodies, and is as thick as the relations it carries. Branch points are the routing's, not the archive's: where veins meet there is always a body, never an invented knot. The fringe, the shimmer, the breathing, the wet light and the growth are the organism's life, not data; press <b>D</b> and only the skeleton remains.</p>
+  <div class="marks"></div>
+</aside>
+
+<section id="leaf" aria-hidden="true"><div class="lf-col">
+  <div class="lf-row"><span class="lf-cat"></span><span class="lf-kind"></span></div>
+  <h1 class="lf-title"></h1>
+  <div class="lf-by"></div>
+  <div class="lf-body"></div>
+  <div class="lf-notes"></div>
+  <h2 class="lf-h">Its relations, lettered</h2>
+  <ol class="lf-rel"></ol>
+  <div class="lf-foot"><b>Esc</b> rise back to the plate</div>
+</div></section>
+
+<div id="years"><div class="yy"></div><div class="ys"></div></div>
+<div id="caption"><div class="cm"></div><div class="cs"></div></div>
+<div id="fail"><div><h2></h2><p></p></div></div>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

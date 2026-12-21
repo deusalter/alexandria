@@ -1,0 +1,317 @@
+{
+  "id": "02-tafel",
+  "name": "Habitus",
+  "tagline": "Every book, chapter and note has a body grown from its real structure; every reading of it is a signed slip pinned beside it.",
+  "premise": "Alexandria as an atlas of plates seen through one instrument: you navigate by changing the objective, from the 5,000-body Haul at ×1 through the Cabinet, the Leaf and the Bench to a single slip at ×100. Each specimen's symmetry, shell, spines and tissue are computed from its record, so Ines learns a chapter by its silhouette. Agents' interpretations are determination slips pinned beside the specimen, never on it, and everything inferred is drawn dotted.",
+  "influences": [
+    "Ernst Haeckel, Kunstformen der Natur and the Challenger Radiolaria plates",
+    "Herbarium determination slips (det., conf., !)",
+    "Santiago Ramón y Cajal's single-line drawings",
+    "Anna Atkins's cyanotypes",
+    "Karl Blossfeldt's frontal magnifications",
+    "Maria Sibylla Merian's life-cycle plates",
+    "Anatomical injection preparations",
+    "The microscope nosepiece and stage micrometer"
+  ],
+  "palette": [
+    {
+      "hex": "#DDDCD4",
+      "role": "stone: plate ground (bright field)"
+    },
+    {
+      "hex": "#EFEEE8",
+      "role": "leaf: the reading page"
+    },
+    {
+      "hex": "#1D1C19",
+      "role": "ink: book text and observed lines"
+    },
+    {
+      "hex": "#56544E",
+      "role": "graphite: secondary text"
+    },
+    {
+      "hex": "#B4B2A8",
+      "role": "hairline"
+    },
+    {
+      "hex": "#D4123A",
+      "role": "carmine: Ines's hand, recent tissue"
+    },
+    {
+      "hex": "#1A3FD0",
+      "role": "blue: agent inference"
+    },
+    {
+      "hex": "#10296F",
+      "role": "Prussian: Antigravity's cyanotype slip"
+    },
+    {
+      "hex": "#07090B",
+      "role": "dark field ground (Haul, agent memory)"
+    },
+    {
+      "hex": "#D2CEC0",
+      "role": "silica: lines in dark field"
+    },
+    {
+      "hex": "#FF4F6E",
+      "role": "fluorescent carmine (dark field)"
+    },
+    {
+      "hex": "#7EA2FF",
+      "role": "fluorescent blue (dark field)"
+    }
+  ],
+  "fonts": [
+    "Old Standard TT",
+    "Literata",
+    "Special Elite",
+    "Source Serif 4",
+    "Bodoni Moda",
+    "IBM Plex Sans",
+    "Commit Mono",
+    "Space Grotesk"
+  ],
+  "spatialModel": "One instrument with a stage scale: the objective (keys 1–8) moves from the Haul (×1, the whole corpus on one slide), to the Cabinet (×4, a symmetric plate of works), the Leaf and the Bench (×40, reading and writing with the chapter's polyp chain in the gutter), the Slip (×100, one determination), the Core (her memory as a time-ordered core sample), the Dark field (agent memory) and the Lieferung (plates the agents issue unasked).",
+  "provenance": "The book is set in Old Standard TT on the Leaf. Ines writes her notes in Special Elite, an inked and uneven typewriter face that no agent ever uses, and drafts at the Bench in Literata. A correspondent is book italic under a recd. rule. Each agent pins its own label of cut paper with a visible pin and no box: Claude in IBM Plex Sans with a hatched edge and a scissor cut, Codex in Commit Mono with a torn edge and a perforation it carries everywhere (in agent memory too), and Antigravity in Space Grotesk on a Prussian cyanotype with a clipped corner. Shape, type and edge tell them apart in greyscale before colour does.",
+  "honestyRule": "What is drawn is held; what is stippled is only named. A solid fibre was asserted by a book or by her, a dotted one was inferred by an agent and its dots thin with its confidence. Nothing out of focus is data, and S removes it.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "The Cabinet: 89 works as computed bodies on one symmetric plate, the most written-in at the axis."
+    },
+    {
+      "file": "shots/02-specimen-inking.png",
+      "surface": "library",
+      "caption": "Cabinet to plate, 380 ms in: the figure lifted from its drawer and being inked in at plate size."
+    },
+    {
+      "file": "shots/03-specimen.png",
+      "surface": "library",
+      "caption": "Moby-Dick taken up: the inked plate, its kin, and the determination on the facing leaf."
+    },
+    {
+      "file": "shots/04-reader.png",
+      "surface": "reader",
+      "caption": "The Leaf: ch. 42 in Old Standard on paper laid over the stone, her notes typed in Special Elite, a Codex label pinned over the paper edge."
+    },
+    {
+      "file": "shots/05-reader-forceps.png",
+      "surface": "reader",
+      "caption": "Forceps on a selection: label, mark or summon."
+    },
+    {
+      "file": "shots/06-reader-annotated.png",
+      "surface": "reader",
+      "caption": "Her new label set beside the line it names."
+    },
+    {
+      "file": "shots/07-reader-night.png",
+      "surface": "reader",
+      "caption": "The Leaf in dark field."
+    },
+    {
+      "file": "shots/08-summon-streaming.png",
+      "surface": "summon",
+      "caption": "Claude summoned to the polar bear footnote; its label is being typed."
+    },
+    {
+      "file": "shots/09-summon-answered.png",
+      "surface": "summon",
+      "caption": "The answer on a cut-paper label with a pin and a hatched edge, her question typed at its head."
+    },
+    {
+      "file": "shots/10-summon-kept-travelling.png",
+      "surface": "summon",
+      "caption": "K keeps it: the label is cut down to its gloss and a copy travels to the Dark field station."
+    },
+    {
+      "file": "shots/11-gloss-arrived-in-agent-memory.png",
+      "surface": "agent-memory",
+      "caption": "7 opens Claude’s dark field on the item just kept."
+    },
+    {
+      "file": "shots/12-reader-kept-label-stays.png",
+      "surface": "reader",
+      "caption": "Back on the Leaf after visiting agent memory: the kept label is still pinned at the footnote."
+    },
+    {
+      "file": "shots/13-studio.png",
+      "surface": "studio",
+      "caption": "The Bench: her chapter 7 drafted in Literata; the colony of the novel above her notes."
+    },
+    {
+      "file": "shots/14-studio-typing-margin-holds.png",
+      "surface": "studio",
+      "caption": "While she types the margin holds still and dims; it settles 1.6 s after she stops."
+    },
+    {
+      "file": "shots/15-studio-summon-codex.png",
+      "surface": "studio",
+      "caption": "Codex summoned from inside the draft."
+    },
+    {
+      "file": "shots/16-studio-codex-answered.png",
+      "surface": "studio",
+      "caption": "Codex answers from the version history on its torn, perforated label."
+    },
+    {
+      "file": "shots/17-studio-night.png",
+      "surface": "studio",
+      "caption": "The Bench in dark field."
+    },
+    {
+      "file": "shots/18-studio-night-typescript.png",
+      "surface": "studio",
+      "caption": "F: the chapter as her machine would set it, in Special Elite."
+    },
+    {
+      "file": "shots/19-studio-colony.png",
+      "surface": "studio",
+      "caption": "The whole novel as a siphonophore colony, one polyp per chapter."
+    },
+    {
+      "file": "shots/20-human-memory.png",
+      "surface": "human-memory",
+      "caption": "The Core: sixteen years of her memory as a core sample."
+    },
+    {
+      "file": "shots/21-human-memory-conversation.png",
+      "surface": "human-memory",
+      "caption": "One remembered conversation, opened."
+    },
+    {
+      "file": "shots/22-agent-memory-codex.png",
+      "surface": "agent-memory",
+      "caption": "Codex’s memory in dark field, its leaf carrying the Codex perforation."
+    },
+    {
+      "file": "shots/23-agent-memory-antigravity.png",
+      "surface": "agent-memory",
+      "caption": "Antigravity’s memory."
+    },
+    {
+      "file": "shots/24-agent-memory-claude.png",
+      "surface": "agent-memory",
+      "caption": "Claude’s memory: a hypothesis she rejected, its spines snapped where evidence was against."
+    },
+    {
+      "file": "shots/25-discovery.png",
+      "surface": "discovery",
+      "caption": "A Lieferung plate: five witnesses in their own faces (the correspondent under a recd. rule), the reconstruction dotted."
+    },
+    {
+      "file": "shots/26-discovery-observed-only.png",
+      "surface": "discovery",
+      "caption": "I removes the reconstruction: only what was observed remains."
+    },
+    {
+      "file": "shots/27-discovery-contested.png",
+      "surface": "discovery",
+      "caption": "Ines contests the plate in her own hand."
+    },
+    {
+      "file": "shots/28-discovery-d05.png",
+      "surface": "discovery",
+      "caption": "Another plate in the series."
+    },
+    {
+      "file": "shots/29-graph.png",
+      "surface": "graph",
+      "caption": "The Haul, far: colonies of bodies around Whiteness, joined by fibre tracts whose thickness counts their real relations."
+    },
+    {
+      "file": "shots/30-graph-rise-from-ch42.png",
+      "surface": "graph",
+      "caption": "The rise: leaving ch. 42, the objective starts on its body and pulls back."
+    },
+    {
+      "file": "shots/31-graph-mid.png",
+      "surface": "graph",
+      "caption": "?zoom=mid: bodies drawn at legible size, no halo, single threads only where both ends are in view."
+    },
+    {
+      "file": "shots/32-graph-near.png",
+      "surface": "graph",
+      "caption": "?zoom=near: the Whiteness colony; held bodies drawn, named ones stippled."
+    },
+    {
+      "file": "shots/33-graph-taken-up.png",
+      "surface": "graph",
+      "caption": "Moby-Dick taken up: 40 of 365 threads drawn, grouped by kind and colony, the rest counted."
+    },
+    {
+      "file": "shots/34-graph-enter-on-a-name.png",
+      "surface": "graph",
+      "caption": "Enter on a body that is only named answers, then takes up its heaviest held neighbour."
+    },
+    {
+      "file": "shots/35-graph-falling-into-the-page.png",
+      "surface": "graph",
+      "caption": "Enter on ch. 42: the objective falls into the body, chrome withdrawn."
+    },
+    {
+      "file": "shots/36-graph-fallen-onto-the-leaf.png",
+      "surface": "reader",
+      "caption": "…and lands on the Leaf of ch. 42."
+    },
+    {
+      "file": "shots/37-graph-observed-only.png",
+      "surface": "graph",
+      "caption": "I hides every inferred thread and tract."
+    },
+    {
+      "file": "shots/38-graph-ambient.png",
+      "surface": "graph",
+      "caption": "?ambient=1&hud=0: the survey rests on a colony and sets a real line from it beside the body."
+    },
+    {
+      "file": "shots/39-graph-bright-field.png",
+      "surface": "graph",
+      "caption": "The Haul in bright field."
+    },
+    {
+      "file": "shots/40-keys.png",
+      "surface": "graph",
+      "caption": "The keys sheet."
+    },
+    {
+      "file": "shots/transition-inking-sheet.png",
+      "surface": "library",
+      "caption": "Six frames of the Cabinet-to-plate transition, 0 to 900 ms."
+    },
+    {
+      "file": "shots/hero-cabinet@2x.png",
+      "surface": "library",
+      "caption": "Hero, 2x: the Cabinet plate."
+    },
+    {
+      "file": "shots/hero-summon@2x.png",
+      "surface": "summon",
+      "caption": "Hero, 2x: a Claude label pinned beside Melville’s footnote and her notes."
+    },
+    {
+      "file": "shots/hero-haul-mid@2x.png",
+      "surface": "graph",
+      "caption": "Hero, 2x: the Haul at middle zoom, made of its bodies."
+    },
+    {
+      "file": "shots/hero-haul-near@2x.png",
+      "surface": "graph",
+      "caption": "Hero, 2x: the Whiteness colony after rising from ch. 42."
+    }
+  ],
+  "keys": "Keys 1–8 change the objective between the eight stations, D changes the illumination, Esc steps out (and replaces the history entry), ? shows every key. On the Leaf and the Bench, select text for the forceps, @ summons an agent, K keeps the open answer and J or Shift+J moves between notes; F sets the Bench as typescript. In the Haul you drag and wheel, click to take a body up, Enter falls into its page, I hides the inferences, A is the survey. URL options: ?n=, ?zoom=far|mid|near, ?focus=<id>, ?ambient=1, ?hud=0."
+}

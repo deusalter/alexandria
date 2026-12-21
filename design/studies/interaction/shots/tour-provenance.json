@@ -1,0 +1,191 @@
+[
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#control"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-control.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#typeface"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-typeface.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#ink"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-ink.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#position"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-position.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#texture"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-texture.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#process"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-process.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#notation"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-notation.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#resolution"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-resolution.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/provenance.html?solo=1#rhythm"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-provenance-rhythm.png"
+ }
+]

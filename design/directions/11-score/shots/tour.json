@@ -1,0 +1,280 @@
+[
+ { "goto": "design/directions/11-score/index.html#library"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/01-library.png"
+ },
+ { "key": "s"
+ },
+ { "wait": 500
+ },
+ { "shot": "design/directions/11-score/shots/01b-library-by-family.png"
+ },
+ { "goto": "design/directions/11-score/index.html#reader"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/02-reader.png"
+ },
+ { "goto": "design/directions/11-score/index.html#reader?at=t-moby-dick-42:19"
+ },
+ { "wait": 1800
+ },
+ { "eval": "(()=>{const p=document.querySelector('[data-block=\"t-moby-dick-42:19\"]');const t=p.textContent;const q='no shadow of tree or twig';const i=t.indexOf(q);const w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let n,pos=0;const r=document.createRange();while(n=w.nextNode()){const L=n.nodeValue.length;if(i>=pos&&i<pos+L){r.setStart(n,i-pos);r.setEnd(n,i-pos+q.length);break}pos+=L}const s=getSelection();s.removeAllRanges();s.addRange(r);p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));return i})()"
+ },
+ { "wait": 300
+ },
+ { "type": "The plateau again. No tree, no twig, no", "into": ".composer input"
+ },
+ { "wait": 200
+ },
+ { "shot": "design/directions/11-score/shots/03-reader-annotating.png"
+ },
+ { "type": " scale.", "into": ".composer input"
+ },
+ { "key": "Enter"
+ },
+ { "wait": 700
+ },
+ { "shot": "design/directions/11-score/shots/03b-reader-her-note-signed.png"
+ },
+ { "goto": "design/directions/11-score/index.html#summon"
+ },
+ { "wait": 3400
+ },
+ { "shot": "design/directions/11-score/shots/04-summon.png"
+ },
+ { "goto": "design/directions/11-score/index.html#summon?done=1"
+ },
+ { "wait": 2200
+ },
+ { "shot": "design/directions/11-score/shots/04b-summon-answered.png"
+ },
+ { "goto": "design/directions/11-score/index.html#reader?at=t-moby-dick-42:19"
+ },
+ { "wait": 1800
+ },
+ { "eval": "(()=>{const p=document.querySelector('[data-block=\"t-moby-dick-42:19\"]');const t=p.textContent;const q='no shadow of tree or twig';const i=t.indexOf(q);const w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let n,pos=0;const r=document.createRange();while(n=w.nextNode()){const L=n.nodeValue.length;if(i>=pos&&i<pos+L){r.setStart(n,i-pos);r.setEnd(n,i-pos+q.length);break}pos+=L}const s=getSelection();s.removeAllRanges();s.addRange(r);p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true}));return i})()"
+ },
+ { "wait": 300
+ },
+ { "type": "@codex @antigravity how often, and what else?", "into": ".composer input"
+ },
+ { "key": "Enter"
+ },
+ { "wait": 3200
+ },
+ { "shot": "design/directions/11-score/shots/05-summon-divisi.png"
+ },
+ { "goto": "design/directions/11-score/index.html#reader?at=t-moby-dick-42:24&dyn=tutti"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/06-reader-tutti.png"
+ },
+ { "goto": "design/directions/11-score/index.html#reader?at=t-moby-dick-42:24&dyn=tacet"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/06b-reader-tacet.png"
+ },
+ { "goto": "design/directions/11-score/index.html?lights=down#reader?at=t-moby-dick-42:19"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/07-reader-night.png"
+ },
+ { "goto": "design/directions/11-score/index.html?lights=up#reader?text=t-phaedrus-274"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/07b-reader-phaedrus.png"
+ },
+ { "goto": "design/directions/11-score/index.html#studio"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/08-studio.png"
+ },
+ { "goto": "design/directions/11-score/index.html#studio?at=19"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/08b-studio-sources.png"
+ },
+ { "goto": "design/directions/11-score/index.html?lights=down#studio?at=19"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/09-studio-night.png"
+ },
+ { "goto": "design/directions/11-score/index.html?lights=up#human-memory"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/10-her-memory.png"
+ },
+ { "goto": "design/directions/11-score/index.html#agent-memory?agent=claude"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/11-agent-memory-claude.png"
+ },
+ { "goto": "design/directions/11-score/index.html#agent-memory?agent=codex"
+ },
+ { "wait": 1500
+ },
+ { "shot": "design/directions/11-score/shots/11b-agent-memory-codex.png"
+ },
+ { "goto": "design/directions/11-score/index.html#agent-memory?agent=antigravity"
+ },
+ { "wait": 1500
+ },
+ { "shot": "design/directions/11-score/shots/11c-agent-memory-antigravity.png"
+ },
+ { "goto": "design/directions/11-score/index.html#discovery?id=d-01"
+ },
+ { "wait": 1800
+ },
+ { "shot": "design/directions/11-score/shots/12-discovery-kept.png"
+ },
+ { "goto": "design/directions/11-score/index.html#discovery?id=d-05"
+ },
+ { "wait": 1500
+ },
+ { "shot": "design/directions/11-score/shots/12b-discovery-contested.png"
+ },
+ { "goto": "design/directions/11-score/index.html#discovery?id=d-17"
+ },
+ { "wait": 1500
+ },
+ { "shot": "design/directions/11-score/shots/12c-discovery-dismissed.png"
+ },
+ { "goto": "design/directions/11-score/index.html#discovery?id=d-30"
+ },
+ { "wait": 1500
+ },
+ { "shot": "design/directions/11-score/shots/12d-discovery-unresolved.png"
+ },
+ { "click": "[data-act=dismissed]"
+ },
+ { "type": "No. The pencil was never an instrument of deletion; it was the only honest one.", "into": ".her-in"
+ },
+ { "key": "Enter"
+ },
+ { "wait": 500
+ },
+ { "shot": "design/directions/11-score/shots/12e-discovery-her-answer.png"
+ },
+ { "goto": "design/directions/11-score/index.html#graph"
+ },
+ { "wait": 2600
+ },
+ { "shot": "design/directions/11-score/shots/13-graph-far.png"
+ },
+ { "goto": "design/directions/11-score/index.html#graph?zoom=mid&instant=1&y=2019"
+ },
+ { "wait": 2200
+ },
+ { "shot": "design/directions/11-score/shots/13b-graph-mid.png"
+ },
+ { "goto": "design/directions/11-score/index.html#graph?zoom=near&instant=1&y=2019.5&x=6"
+ },
+ { "wait": 2200
+ },
+ { "shot": "design/directions/11-score/shots/13c-graph-near.png"
+ },
+ { "goto": "design/directions/11-score/index.html#reader?at=t-moby-dick-42:19"
+ },
+ { "wait": 1800
+ },
+ { "key": "g"
+ },
+ { "wait": 2600
+ },
+ { "shot": "design/directions/11-score/shots/13d-graph-entered-from-reader.png"
+ },
+ { "goto": "design/directions/11-score/index.html#graph?focus=w-moby-dick&zoom=mid"
+ },
+ { "wait": 2600
+ },
+ { "shot": "design/directions/11-score/shots/13e-graph-hub.png"
+ },
+ { "goto": "design/directions/11-score/index.html#graph?id=n-01211&zoom=mid"
+ },
+ { "wait": 2400
+ },
+ { "key": "Enter"
+ },
+ { "wait": 1600
+ },
+ { "shot": "design/directions/11-score/shots/13f-graph-generated-answers.png"
+ },
+ { "goto": "design/directions/11-score/index.html#graph?ambient=1&play=2019.0"
+ },
+ { "wait": 8200
+ },
+ { "shot": "design/directions/11-score/shots/13g-graph-ambient-caption.png"
+ },
+ { "goto": "design/directions/11-score/index.html#graph?ambient=1&play=2025.08"
+ },
+ { "wait": 1500
+ },
+ { "shot": "design/directions/11-score/shots/13j-graph-ambient-entry.png"
+ },
+ { "goto": "design/directions/11-score/index.html?lights=down#graph?n=10000"
+ },
+ { "wait": 3200
+ },
+ { "shot": "design/directions/11-score/shots/13h-graph-night-10000.png"
+ },
+ { "goto": "design/directions/11-score/index.html?lights=up#graph?hud=0&zoom=mid&instant=1&y=2016"
+ },
+ { "wait": 2400
+ },
+ { "shot": "design/directions/11-score/shots/13i-graph-hud0.png"
+ },
+ { "goto": "design/directions/11-score/index.html#library"
+ },
+ { "wait": 1800
+ },
+ { "key": "d"
+ },
+ { "wait": 330
+ },
+ { "shot": "design/directions/11-score/shots/14-travel-midway.png"
+ },
+ { "wait": 900
+ },
+ { "goto": "design/directions/11-score/index.html#library"
+ },
+ { "wait": 1800
+ },
+ { "eval": "document.querySelector('.libinfo .openit').click()"
+ },
+ { "wait": 260
+ },
+ { "shot": "design/directions/11-score/shots/14b-attacca-library-to-reader.png"
+ },
+ { "wait": 1400
+ },
+ { "goto": "design/directions/11-score/index.html#graph?focus=t-moby-dick-42:19"
+ },
+ { "wait": 2600
+ },
+ { "key": "Enter"
+ },
+ { "wait": 300
+ },
+ { "shot": "design/directions/11-score/shots/14c-graph-falls-into-page.png"
+ },
+ { "wait": 1600
+ },
+ { "eval": "location.hash"
+ },
+ { "goto": "design/directions/11-score/index.html#library"
+ },
+ { "wait": 800
+ }
+]

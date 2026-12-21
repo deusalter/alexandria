@@ -1,0 +1,1 @@
+[{"goto":"design/directions/12-nocturne/index.html#discovery","waitAfter":2500},{"key":"d"},{"wait":1500},{"eval":"performance.now()"},{"shot":"design/directions/12-nocturne/work/day-discovery.png"},{"goto":"design/directions/12-nocturne/index.html#graph","waitAfter":2500},{"eval":"performance.now()"},{"shot":"design/directions/12-nocturne/work/day-graph.png"}]

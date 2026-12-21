@@ -1,0 +1,8 @@
+[{"wait":3000},
+ {"eval":"(()=>{const G=MX.Graph;let b=-1;for(let i=0;i<G.g.nodes.length;i++)if(!G.real[i]&&G.T.adjOffsets[i+1]-G.T.adjOffsets[i]>6){b=i;break}G.pinTo(b);return [b,G.g.nodes[b].label]})()"},{"wait":1800},
+ {"key":"Enter"},{"wait":300},{"shot":"design/directions/04-illuminated/work/r2/g-grown.png"},
+ {"eval":"document.querySelector('.gc-a').textContent"},
+ {"key":"Enter"},{"wait":1500},{"eval":"[MX.Graph.pin, MX.Graph.real[MX.Graph.pin], location.hash]"},
+ {"key":"Enter"},{"wait":2200},{"eval":"location.hash"},
+ {"key":"g"},{"wait":2500},{"eval":"[MX.Graph.pin, MX.Graph.g.nodes[MX.Graph.pin]&&MX.Graph.g.nodes[MX.Graph.pin].ref]"},{"shot":"design/directions/04-illuminated/work/r2/g-fromreader.png"}
+]

@@ -1,0 +1,6 @@
+[
+ {"shot":"design/directions/08-chart/work/s1.png"},
+ {"wait":3500},{"shot":"design/directions/08-chart/work/s2.png"},
+ {"key":"Escape"},{"wait":2500},{"shot":"design/directions/08-chart/work/s3.png"},
+ {"key":"Enter"},{"wait":1400},{"shot":"design/directions/08-chart/work/s4.png"}
+]

@@ -1,0 +1,343 @@
+{
+  "id": "10-chroma",
+  "name": "Dispersion",
+  "tagline": "The archive as emitted light: hue is whose voice, chroma is attention, the texture is which machine; luminance belongs only to the letters.",
+  "premise": "Alexandria is not paper. It is light split by a prism into voices: Ines in vermilion, Claude in cerulean, Codex in viridian, Antigravity in magenta, and every surface is a position on one spectrum you walk along. Saturated colour is the ground, computed texture (error diffusion, Bayer order, reaction-diffusion, halftone) says which machine and how sure, and all of it is held at the ground's lightness so that body text keeps 11 to 12:1 contrast through hours of reading and writing.",
+  "influences": [
+    "Josef Albers, Interaction of Color",
+    "James Turrell, Ganzfeld pieces",
+    "Melville, \"The Whiteness of the Whale\" (white as the concrete of all colours)",
+    "Low-pressure sodium light",
+    "Bill Atkinson's error diffusion and Bayer ordered dither",
+    "Gray-Scott reaction-diffusion",
+    "Chromatic aberration and three-colour registration in print",
+    "Astronomers' red light for dark adaptation"
+  ],
+  "palette": [
+    {
+      "hex": "#F6E17B",
+      "role": "Sodium: reader ground by day"
+    },
+    {
+      "hex": "#201F3A",
+      "role": "Indigo ink on sodium (12.1:1)"
+    },
+    {
+      "hex": "#1C0A5F",
+      "role": "Indigo: reader ground by night"
+    },
+    {
+      "hex": "#E6DDB8",
+      "role": "Bone ink on indigo (12.2:1)"
+    },
+    {
+      "hex": "#FFCDB0",
+      "role": "Coral: studio by day"
+    },
+    {
+      "hex": "#3D050A",
+      "role": "Astronomer's red: studio by night"
+    },
+    {
+      "hex": "#70170C",
+      "role": "Vermilion: human memory ground"
+    },
+    {
+      "hex": "#A61E00",
+      "role": "Ines's ink on light grounds"
+    },
+    {
+      "hex": "#005D91",
+      "role": "Claude Code, cerulean ink"
+    },
+    {
+      "hex": "#006826",
+      "role": "Codex, viridian ink"
+    },
+    {
+      "hex": "#9C0082",
+      "role": "Antigravity, magenta ink"
+    },
+    {
+      "hex": "#8CD5FF",
+      "role": "Claude memory ground"
+    },
+    {
+      "hex": "#87EC98",
+      "role": "Codex memory ground"
+    },
+    {
+      "hex": "#F7A5DF",
+      "role": "Antigravity memory ground"
+    },
+    {
+      "hex": "#0C0D14",
+      "role": "Discovery ground, where lights add to white"
+    },
+    {
+      "hex": "#0E0038",
+      "role": "Graph: the archive at night"
+    },
+    {
+      "hex": "#FF2A12",
+      "role": "Separation R (15° screen): discovery titles out of register"
+    },
+    {
+      "hex": "#18FF3A",
+      "role": "Separation G (75° screen)"
+    },
+    {
+      "hex": "#2A3CFF",
+      "role": "Separation B (45° screen)"
+    }
+  ],
+  "fonts": [
+    "Roboto Serif",
+    "Martian Mono",
+    "Bitcount Prop Single",
+    "Redaction 35",
+    "Redaction 20"
+  ],
+  "spatialModel": "One continuous spectrum, the band across the top of every surface: library, memory, studio, reader, summon, Codex, Claude, Antigravity, discovery, graph. Moving between places glides the ground through OKLab along it; keys 1 to 8 and [ ] walk it.",
+  "provenance": "Each voice is a hue, a typeface and a process: the book has no hue, Ines is continuous vermilion in italic, Claude is error-diffused cerulean in condensed serif, Codex is Bayer-ordered viridian in mono, Antigravity is reaction-diffused magenta in wide italic, and correspondents are amber halftone. Face and process carry it in greyscale.",
+  "honestyRule": "Whatever is crisp was written down by someone; whatever is dithered was grown or guessed, and asserts nothing. A real record is a solid square and a generated one is stippled; a bundle’s solid core counts real relations and its stippled sheath the generated ones; the light is atmosphere (A removes it).",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "The library as a phosphor spectrogram: 89 books (rows, sorted by the hue of their light) by fifteen years (columns). Every dated act of attention lights a cell and decays over months; her light is vermilion, and the agents’ cerulean, viridian and magenta arrive at the right from 2025."
+    },
+    {
+      "file": "shots/02-library-another-row.png",
+      "surface": "library",
+      "caption": "Arrow keys move through the rows. The selected book’s row is marked with crisp ticks, and its caption (author, acquisition, her line about it) changes above."
+    },
+    {
+      "file": "shots/03-library-to-reader-veil.png",
+      "surface": "library",
+      "caption": "Opening a book: its row of light grows in eight steps until it is the page, in the reader’s light. Esc or a click puts it back."
+    },
+    {
+      "file": "shots/04-reader.png",
+      "surface": "reader",
+      "caption": "The reader by day: sodium leaf and a 640 px column. The side fields are an Atkinson-diffused picture of the chapter’s attention, row by row; the red band is where she marked most."
+    },
+    {
+      "file": "shots/05-reader-selection-call.png",
+      "surface": "reader",
+      "caption": "A phrase selected: mark it, or call a voice to that exact span."
+    },
+    {
+      "file": "shots/06-reader-claude-developing.png",
+      "surface": "reader",
+      "caption": "Claude called: the field at that height turns cerulean while the answer develops in Claude’s own diffusion, coarse to fine."
+    },
+    {
+      "file": "shots/07-reader-claude-answer.png",
+      "surface": "reader",
+      "caption": "Claude’s answer has no box. The light under its words is shaped by its lines, falls off in diffusion to the left, and runs out to the right until it is the cerulean field."
+    },
+    {
+      "file": "shots/08-reader-kept-travelling.png",
+      "surface": "reader",
+      "caption": "Kept (K): the answer folds to a gloss and travels, as one pixel of cerulean, to Claude’s place on the band."
+    },
+    {
+      "file": "shots/09-summon.png",
+      "surface": "summon",
+      "caption": "The recorded summons replaying beside Melville’s footnote: the field at the answer’s height has already turned cerulean while the words stream in."
+    },
+    {
+      "file": "shots/10-summon-night.png",
+      "surface": "summon",
+      "caption": "The same answer at night: indigo leaf, bone ink. The agent’s light is held at the ground’s lightness, so it shows as hue, not brightness."
+    },
+    {
+      "file": "shots/11-reader-luma-only.png",
+      "surface": "reader",
+      "caption": "Luminance only (L): with the hue removed, the fields and the agent light all but vanish and the text keeps its contrast. Luminance belongs to the letters."
+    },
+    {
+      "file": "shots/12-passage-to-node.png",
+      "surface": "reader",
+      "caption": "G: the paragraph at the reading line is quantised down by octaves to a single cell on its way to the graph."
+    },
+    {
+      "file": "shots/15-graph-far-territories-and-bundles.png",
+      "surface": "graph",
+      "caption": "Far, the true overview: each of 26 territories is printed in the voice that holds it (one voice per cell at full chroma, never an average), so Salt is Antigravity’s magenta, The footnote Claude’s cerulean, Fog and white-out Codex’s viridian, Lighthouses hers, and Whiteness an overprint of hers and Codex’s. The 22 strongest bundles run as strands in their asserting voices’ colours, with a stippled sheath for generated relations, behind the territories. Every territory is named, and the key sits on ground the field leaves calm."
+    },
+    {
+      "file": "shots/13-graph-arrives-on-the-passage.png",
+      "surface": "graph",
+      "caption": "The graph opens on that passage, close up (zoom 9), with the cell landing on its node."
+    },
+    {
+      "file": "shots/14-graph-pulls-back.png",
+      "surface": "graph",
+      "caption": "A moment later it pulls back to mid zoom, keeping the passage marked, so you see where it sits."
+    },
+    {
+      "file": "shots/16-graph-mid.png",
+      "surface": "graph",
+      "caption": "Mid: works and motifs labelled; the territories keep their voices’ plates, and only the strongest bundles that leave a territory in view are drawn."
+    },
+    {
+      "file": "shots/17-graph-near-single-relations.png",
+      "surface": "graph",
+      "caption": "Near: marks and single relations, drawn only when both ends are in view (at most 320, real ones first), over each thing’s own glow in its voices’ colours. Real records are solid squares; generated ones are stippled."
+    },
+    {
+      "file": "shots/18-graph-hub-forty-of-282.png",
+      "surface": "graph",
+      "caption": "The Whiteness motif selected: 282 relations, 40 drawn round-robin across kind → territory groups, with every group listed and its count."
+    },
+    {
+      "file": "shots/19-graph-generated-answers.png",
+      "surface": "graph",
+      "caption": "Enter on a generated node answers: what it is, that no one wrote it, and the nearest real record (a second Enter goes there)."
+    },
+    {
+      "file": "shots/20-graph-falls-into-a-page.png",
+      "surface": "graph",
+      "caption": "Enter on a real record: the mark grows to the window in eight steps, in the destination page’s light (here a journal entry, so human memory’s vermilion)."
+    },
+    {
+      "file": "shots/21-graph-ambient-10000.png",
+      "surface": "graph",
+      "caption": "?n=10000&ambient=1: the key withdraws and the camera drifts to a real record, with a quiet verbatim caption and its source."
+    },
+    {
+      "file": "shots/22-studio.png",
+      "surface": "studio",
+      "caption": "The studio: coral leaf. The 24 chapters are full-height bands of continuous light; reach is words, and warmth is how recently and how much she worked."
+    },
+    {
+      "file": "shots/23-studio-at-hint.png",
+      "surface": "studio",
+      "caption": "Typing @cla inside her own paragraph offers Claude."
+    },
+    {
+      "file": "shots/24-studio-claude-developing.png",
+      "surface": "studio",
+      "caption": "The call in the studio develops in Claude’s diffusion beside the paragraph."
+    },
+    {
+      "file": "shots/25-studio-claude-answer.png",
+      "surface": "studio",
+      "caption": "The studio answer: the light follows its lines and fades in diffusion. It has no field to join on this side, so it is still a soft cloud (see Round two, Still weak)."
+    },
+    {
+      "file": "shots/26-studio-night.png",
+      "surface": "studio",
+      "caption": "The studio at night: astronomer’s red, with the answer folded to a gloss."
+    },
+    {
+      "file": "shots/27-human-memory.png",
+      "surface": "human-memory",
+      "caption": "Human memory: sixteen years as one exposure across the whole window. Each entry is a full-height column of continuous light; letters she received are amber halftone, and conversations carry the agent’s grain. The letters stand on calm ground."
+    },
+    {
+      "file": "shots/28-human-memory-peek.png",
+      "surface": "human-memory",
+      "caption": "Hover anywhere the exposure shows: the column under the pointer names its entry."
+    },
+    {
+      "file": "shots/29-human-memory-next.png",
+      "surface": "human-memory",
+      "caption": "Arrow keys through time: a letter from Tobias, shown verbatim."
+    },
+    {
+      "file": "shots/30-agent-claude.png",
+      "surface": "agent-memory",
+      "caption": "Claude’s memory as a confidence–time plane. Each claim is a streak in diffusion: height is confidence, levels are confidence, cell size is staleness. Her verdicts are solid vermilion; the rejected claim ends at her bar."
+    },
+    {
+      "file": "shots/31-agent-codex.png",
+      "surface": "agent-memory",
+      "caption": "Codex in Bayer order: most of its claims are high, long and confirmed by her. The selected claim’s evidence and her reply stand at the top right."
+    },
+    {
+      "file": "shots/32-agent-antigravity-rejected.png",
+      "surface": "agent-memory",
+      "caption": "Antigravity in reaction-diffusion: many claims rejected by her (vermilion crosses), one abandoned and fallen to 1-bit. A rejected claim is selected."
+    },
+    {
+      "file": "shots/33-discovery-new.png",
+      "surface": "discovery",
+      "caption": "A new discovery on the light table. Its title is three halftone separations out of register by the doubt (13 px, 3.9 px screen). Beams from the five connected passages converge beneath it, and the thirty are registration targets on the right."
+    },
+    {
+      "file": "shots/34-discovery-dragging-into-register.png",
+      "surface": "discovery",
+      "caption": "Dragging the title closes the separations; at register it becomes crisp white type, and that act is keeping it."
+    },
+    {
+      "file": "shots/35-discovery-next.png",
+      "surface": "discovery",
+      "caption": "A kept discovery (Codex, The Bellman’s map): in register, white light, with her reply."
+    },
+    {
+      "file": "shots/36-discovery-later.png",
+      "surface": "discovery",
+      "caption": "Another kept discovery: crisp title; the beams’ colours are the voices of the passages that light it."
+    },
+    {
+      "file": "shots/37-human-memory-night.png",
+      "surface": "human-memory",
+      "caption": "Human memory with night on: the same exposure (this place has one dark ground by design)."
+    },
+    {
+      "file": "shots/hero-1-summon@2x.png",
+      "surface": "summon",
+      "caption": "Hero: an agent answers in the ground itself, beside the passage it was called to."
+    },
+    {
+      "file": "shots/hero-2-discovery@2x.png",
+      "surface": "discovery",
+      "caption": "Hero: the light table, with the title out of register in real halftone separation."
+    },
+    {
+      "file": "shots/hero-3-graph-far@2x.png",
+      "surface": "graph",
+      "caption": "Hero: the archive at night, far: territories printed in the voices that hold them, and the strongest bundles in light behind them."
+    },
+    {
+      "file": "shots/hero-4-graph-near@2x.png",
+      "surface": "graph",
+      "caption": "Hero: near zoom, solid real marks and stippled generated ones, with single relations, over glow in the voices’ colours."
+    },
+    {
+      "file": "shots/hero-5-library@2x.png",
+      "surface": "library",
+      "caption": "Hero: 89 books by fifteen years of attention."
+    },
+    {
+      "file": "shots/hero-6-human-memory@2x.png",
+      "surface": "human-memory",
+      "caption": "Hero: sixteen years of her own light around a calm page."
+    },
+    {
+      "file": "shots/hero-7-agent-codex@2x.png",
+      "surface": "agent-memory",
+      "caption": "Hero: Codex’s claims over time, in Bayer order."
+    },
+    {
+      "file": "shots/hero-8-reader-luma@2x.png",
+      "surface": "reader",
+      "caption": "Hero: the luminance-only proof. Without hue, only the letters remain strong."
+    }
+  ],
+  "keys": "1 to 8 go to places on the band, [ ] step along it, N night, L luminance only. In the reader, select text then M/C/X/A to mark or call a voice, K/X/Esc/D to keep, contest, fold or dismiss, and G to see the passage in the graph. In the studio type @claude plus a question and press Enter. Drag a discovery's title into register to keep it.",
+  "round": 2
+}

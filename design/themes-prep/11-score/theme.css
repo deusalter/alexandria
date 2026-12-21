@@ -1,0 +1,1613 @@
+/* ==========================================================================
+   TACET (11-score) — Portable Theme for Alexandria Specimen
+   Engraved vertical full score on cool score paper (#dde2e3).
+   Time runs downward; parts stand side by side (Ines left, Book center,
+   Claude / Codex / Antigravity right). No cards, no gridlines, no axes.
+   ========================================================================== */
+
+:root {
+  font-synthesis: none;
+
+  /* Typography — exact faces from design/directions/11-score/css/tacet.css */
+  --f-book: "Newsreader", Georgia, serif;
+  --f-ines: "Alegreya", Georgia, serif;
+  --f-claude: "Source Serif 4", Georgia, serif;
+  --f-codex: "IBM Plex Mono", monospace;
+  --f-ag: "Bricolage Grotesque", sans-serif;
+  --f-corr: "Spectral", Georgia, serif;
+  --f-eng: "Bodoni Moda", Georgia, serif;
+  --f-label: "IBM Plex Sans", sans-serif;
+
+  /* House lights up (default): cool score paper & coloured engraving inks */
+  --ground: #dde2e3;
+  --ground-2: #d2d8da;
+  --ground-3: #c6cdd0;
+  --page: #e9ecec;
+  --ink: #121419;
+  --ink-2: #2c3038;
+  --mute: #484e57;
+  --faint: #8d959b;
+  --rule: #a9b1b5;
+  --rule-2: #c0c7ca;
+
+  /* Provenance mark inks & accessible text inks (5.3:1 – 6.8:1 on #dde2e3) */
+  --ines: #d23417;
+  --ines-t: #a8260d;
+  --claude: #eaa50a;
+  --claude-t: #7a5100;
+  --codex: #2443cf;
+  --codex-t: #1f3bb8;
+  --ag: #00876a;
+  --ag-t: #006450;
+  --corr: #5b5244;
+  --corr-t: #4d4538;
+  --sel: rgba(210, 52, 23, 0.22);
+
+  /* Motion tempers from tacet.css */
+  --settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --depart: cubic-bezier(0.5, 0, 0.9, 0.4);
+  --crit: cubic-bezier(0.33, 1, 0.68, 1);
+  --over: cubic-bezier(0.34, 1.56, 0.64, 1);
+
+  /* Score geometry */
+  --spine-w: 164px;
+  --measure: 632px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--ground);
+  color: var(--ink);
+  color-scheme: light;
+}
+
+body.app {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--ground);
+  color: var(--ink);
+  font-family: var(--f-label);
+  font-size: 14px;
+  line-height: 1.5;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  display: grid;
+  grid-template-columns: var(--spine-w) minmax(0, 1fr);
+}
+
+::selection {
+  background: var(--sel);
+}
+
+:focus-visible {
+  outline: 2px solid var(--ines);
+  outline-offset: 2px;
+}
+
+a {
+  color: inherit;
+}
+
+/* ==========================================================================
+   1. REHEARSAL SPINE (Left vertical score navigation — floats on score paper)
+   ========================================================================== */
+
+.site-header {
+  position: relative;
+  padding: 24px 12px 48px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  background: var(--ground);
+}
+
+/* Continuous vertical staff line running down the rehearsal spine */
+.site-header::before {
+  content: "";
+  position: absolute;
+  left: 35px;
+  top: 78px;
+  bottom: 56px;
+  width: 2px;
+  background: var(--ink);
+}
+
+/* Final double bar at the foot of the rehearsal spine */
+.site-header::after {
+  content: "";
+  position: absolute;
+  left: 24px;
+  bottom: 48px;
+  width: 24px;
+  height: 2px;
+  background: var(--ink);
+  box-shadow: 0 5px 0 0 var(--ink);
+}
+
+.brand {
+  display: block;
+  text-decoration: none;
+  font: italic 500 22px/1.1 var(--f-eng);
+  color: var(--ink);
+  letter-spacing: -0.01em;
+  padding: 0 0 14px 4px;
+  margin-bottom: 24px;
+  border-bottom: 2px solid var(--ink);
+  box-shadow: 0 5px 0 -2px var(--ground), 0 6px 0 -2px var(--ink);
+  position: relative;
+  z-index: 2;
+}
+
+.site-nav {
+  position: sticky;
+  top: 24px;
+  z-index: 2;
+}
+
+.nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.nav-item {
+  margin: 0;
+  padding: 0;
+}
+
+.nav-link {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  text-decoration: none;
+  font: 400 13px/1.2 var(--f-label);
+  color: var(--mute);
+  transition: color 0.2s ease;
+}
+
+/* Boxed rehearsal letters A–G centered on the vertical staff line */
+.nav-link::before {
+  content: "A";
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  background: var(--ground);
+  border: 2px solid var(--ink);
+  font: 700 16px/1 var(--f-eng);
+  color: var(--ink);
+  transition: transform 0.35s var(--settle), background-color 0.2s ease, color 0.2s ease;
+}
+
+.nav-link[data-surface="library"]::before      { content: "A"; }
+.nav-link[data-surface="reader"]::before       { content: "B"; }
+.nav-link[data-surface="studio"]::before       { content: "C"; }
+.nav-link[data-surface="agents"]::before       { content: "B′"; font-size: 14px; }
+.nav-link[data-surface="human-memory"]::before { content: "D"; }
+.nav-link[data-surface="agent-memory"]::before { content: "E"; }
+.nav-link[data-surface="discovery"]::before    { content: "F"; }
+.nav-link[data-surface="graph"]::before        { content: "G"; }
+
+.nav-link:hover {
+  color: var(--ink);
+}
+
+.nav-link:hover::before {
+  transform: scale(1.08);
+}
+
+.nav-link.is-current,
+.nav-link[aria-current="page"] {
+  color: var(--ink);
+  font-family: var(--f-eng);
+  font-style: italic;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.nav-link.is-current::before,
+.nav-link[aria-current="page"]::before {
+  background: var(--ink);
+  color: var(--ground);
+  transform: scale(1.16);
+}
+
+.nav-link.is-current::after,
+.nav-link[aria-current="page"]::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  background: var(--ines);
+}
+
+/* ==========================================================================
+   2. WORKSPACE & SHARED SCORE FURNITURE
+   ========================================================================== */
+
+.workspace {
+  padding: 20px 36px 88px 24px;
+  max-width: 1440px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.surface {
+  position: relative;
+  padding-top: 44px;
+  margin-bottom: 60px;
+}
+
+.surface:first-child {
+  padding-top: 0;
+}
+
+/* Clean engraved system-break hairline between surfaces (double bars reserved for finality) */
+.surface + .surface::before {
+  content: "";
+  display: block;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--rule);
+}
+
+.surface-head {
+  margin: 0 0 28px;
+}
+
+.surface-label {
+  margin: 0;
+  font: italic 700 15px/1.2 var(--f-eng);
+  color: var(--ink-2);
+  letter-spacing: 0.01em;
+}
+
+/* ==========================================================================
+   3. READER SURFACE — 3-COLUMN ORCHESTRAL REDUCTION
+      Left: Ines (vermilion roll & legato bar)
+      Center: Book (Newsreader, boxed bar numbers + 3px system brackets)
+      Right: Agents (Cl / Cx / Ag bands + slur / staccato / glissando)
+   ========================================================================== */
+
+.reader {
+  padding-top: 4px;
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) var(--measure) minmax(328px, 1.18fr);
+}
+
+/* Performance directions strip across top of Reader */
+.reader::before {
+  content: "B · The Reader — the chapter, read downward; the book and its parts";
+  grid-column: 1 / -1;
+  display: block;
+  font: italic 400 15px/1.2 var(--f-eng);
+  color: var(--ink-2);
+  padding-bottom: 14px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* Dynamic mode indicator on top-right of performance directions — only "reduction" underlined */
+.reader::after {
+  content: "tacet   reduction   tutti";
+  position: absolute;
+  top: 4px;
+  right: 0;
+  font: italic 400 15px/1.2 var(--f-eng);
+  color: var(--mute);
+  white-space: pre;
+  letter-spacing: 0.01em;
+  padding-bottom: 5px;
+  background-image: linear-gradient(var(--ines), var(--ines));
+  background-size: 62px 2px;
+  background-position: calc(50% + 4px) bottom;
+  background-repeat: no-repeat;
+}
+
+/* Reader header aligned to the pixel with column 2 (.reader-body) */
+.reader-head {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  margin: 0 0 36px;
+  padding: 0 10px 0 46px;
+}
+
+.reader-chapter {
+  order: 1;
+  margin: 0 0 10px;
+  font: italic 400 15px/1.3 var(--f-eng);
+  color: var(--ink-2);
+}
+
+.reader-chapter::before {
+  content: "Lento · ";
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.reader-title {
+  order: 2;
+  margin: 0 0 10px;
+  font: italic 400 44px/1.05 var(--f-eng);
+  color: var(--ink);
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+}
+
+.reader-work {
+  order: 3;
+  margin: 0;
+  text-align: right;
+  font: italic 400 14px/1.3 var(--f-eng);
+  color: var(--ink-2);
+}
+
+.reader-work::before {
+  content: "Herman Melville · ";
+  font-family: var(--f-label);
+  font-style: normal;
+  font-size: 13px;
+  color: var(--mute);
+}
+
+/* 3-Column Score System: Ines (L) | Book (C) | Agents (R) */
+.reader-spread {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) var(--measure) minmax(328px, 1.18fr);
+  column-gap: 0;
+  align-items: start;
+  position: relative;
+  padding-top: 34px;
+}
+
+/* Column part headings at the top of the score */
+.reader-notes-human::before {
+  content: "Ines   ’11  ’16  ’26";
+  position: absolute;
+  top: -28px;
+  right: 12px;
+  font: italic 400 13.5px/1 var(--f-ines);
+  color: var(--ines-t);
+  letter-spacing: 0.03em;
+  white-space: pre;
+}
+
+.reader-body::before {
+  content: "the book";
+  position: absolute;
+  top: -28px;
+  left: calc(50% + 18px);
+  transform: translateX(-50%);
+  font: italic 400 14px/1 var(--f-book);
+  color: var(--ink-2);
+}
+
+.reader-notes-agents::before {
+  content: "Cl   Cx   Ag";
+  position: absolute;
+  top: -28px;
+  left: 20px;
+  font: 600 13px/1 var(--f-label);
+  color: var(--ink-2);
+  letter-spacing: 0.04em;
+  white-space: pre;
+}
+
+/* --- LEFT PART: Ines's vermilion roll & legato notes --- */
+.reader-notes-human {
+  grid-column: 1;
+  position: relative;
+  align-self: stretch;
+  padding: 0 98px 20px 0;
+  /* Vermilion field behind her roll + dotted year guides + 2px inner edge */
+  background-image:
+    linear-gradient(var(--ines), var(--ines)),
+    linear-gradient(rgba(210, 52, 23, 0.58), rgba(210, 52, 23, 0.58)),
+    repeating-linear-gradient(
+      to right,
+      transparent 0 17px,
+      rgba(141, 149, 155, 0.35) 17px 18px
+    ),
+    linear-gradient(rgba(210, 52, 23, 0.08), rgba(210, 52, 23, 0.08));
+  background-size:
+    78px 4px,
+    2px calc(100% - 4px),
+    74px calc(100% - 4px),
+    78px calc(100% - 4px);
+  background-position:
+    right 10px top 0,
+    right 10px top 4px,
+    right 12px top 4px,
+    right 10px top 4px;
+  background-repeat: no-repeat;
+}
+
+.note {
+  margin: 0;
+  position: relative;
+}
+
+/* Aligned beside ¶2 highlight */
+.note-human {
+  margin-top: 158px;
+  padding-right: 12px;
+  text-align: right;
+}
+
+/* Ines's crisp 4px vermilion legato articulation bar inside the vermilion roll */
+.note-human::after {
+  content: "";
+  position: absolute;
+  right: -76px;
+  top: 2px;
+  bottom: -26px;
+  width: 4px;
+  background: var(--ines);
+}
+
+/* Horizontal tenuto/legato entry cap at top of Ines's mark */
+.note-human::before {
+  content: "";
+  position: absolute;
+  right: -81px;
+  top: 2px;
+  width: 14px;
+  height: 2px;
+  background: var(--ines);
+}
+
+.note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 8px;
+  margin-bottom: 6px;
+  font: 400 13px/1.25 var(--f-label);
+  color: var(--mute);
+}
+
+.note-human .note-meta {
+  justify-content: flex-end;
+}
+
+.note-author {
+  font-weight: 600;
+}
+
+.note-human .note-author {
+  font-family: var(--f-ines);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--ines-t);
+}
+
+.note-date {
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-loc {
+  font: 700 13px/1 var(--f-eng);
+  color: var(--ink-2);
+  border: 1.5px solid var(--rule);
+  padding: 1px 5px;
+}
+
+.note-body {
+  margin: 0;
+  color: var(--ink);
+}
+
+.note-human .note-body {
+  font: italic 400 16px/1.44 var(--f-ines);
+  color: var(--ink);
+}
+
+/* --- CENTER PART: The Book (Newsreader, quiet cool score paper) --- */
+.reader-body {
+  grid-column: 2;
+  position: relative;
+  padding: 6px 10px 10px 46px;
+  background: transparent;
+  font-family: var(--f-book);
+  font-weight: 450;
+  font-size: 20px;
+  line-height: 1.62;
+  font-variant-numeric: oldstyle-nums;
+  font-variant-ligatures: common-ligatures;
+  font-optical-sizing: auto;
+  color: var(--ink);
+  hanging-punctuation: first;
+}
+
+.reader-body p {
+  position: relative;
+  margin: 0 0 0.42em;
+  text-indent: 1.3em;
+  text-wrap: pretty;
+}
+
+.reader-body p[data-block="1"] {
+  text-indent: 0;
+}
+
+/* Boxed rehearsal/bar numbers in the gutter (1–5) */
+.reader-body p[data-block]::before {
+  content: attr(data-block);
+  position: absolute;
+  left: -44px;
+  top: 4px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  background: var(--ground);
+  border: 2px solid var(--ink);
+  font: 700 14px/1 var(--f-eng);
+  color: var(--ink);
+  text-indent: 0;
+}
+
+/* Engraved 3px mitered system bracket binding each paragraph bar */
+.reader-body p[data-block]::after {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 29px;
+  bottom: 4px;
+  width: 7px;
+  border-left: 3px solid var(--ink);
+  border-top: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+}
+
+/* Inline marks in the prose — calm, no noisy highlight boxes */
+.passage-mark[data-provenance="human"] {
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(210, 52, 23, 0.72);
+  text-decoration-thickness: 1.8px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: auto;
+}
+
+.passage-ref {
+  text-decoration-line: underline;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: auto;
+}
+
+.passage-ref[data-ref="claude"] {
+  text-decoration-style: solid;
+  text-decoration-color: rgba(190, 128, 0, 0.78);
+  text-decoration-thickness: 1.8px;
+}
+
+.passage-ref[data-ref="codex"] {
+  text-decoration-style: dotted;
+  text-decoration-color: rgba(36, 67, 207, 0.8);
+  text-decoration-thickness: 2px;
+}
+
+.passage-ref[data-ref="antigravity"] {
+  text-decoration-style: wavy;
+  text-decoration-color: rgba(0, 135, 106, 0.78);
+  text-decoration-thickness: 1.4px;
+}
+
+.fn-ref {
+  font: 600 13px/0 var(--f-eng);
+  color: var(--ink-2);
+  vertical-align: 0.45em;
+  padding-left: 2px;
+}
+
+/* --- RIGHT PART: The three agents' coloured vertical bands & notes --- */
+.reader-notes-agents {
+  grid-column: 3;
+  position: relative;
+  align-self: stretch;
+  padding: 0 0 16px 104px;
+  display: flex;
+  flex-direction: column;
+  /* Three coloured vertical bands (Cl cadmium, Cx ultramarine, Ag viridian)
+     with solid 4px top caps — exact geometry of js/score.js */
+  background-image:
+    linear-gradient(var(--claude), var(--claude)),
+    linear-gradient(var(--codex), var(--codex)),
+    linear-gradient(var(--ag), var(--ag)),
+    linear-gradient(rgba(234, 165, 10, 0.16), rgba(234, 165, 10, 0.16)),
+    linear-gradient(rgba(36, 67, 207, 0.14), rgba(36, 67, 207, 0.14)),
+    linear-gradient(rgba(0, 135, 106, 0.14), rgba(0, 135, 106, 0.14));
+  background-size:
+    14px 4px,
+    14px 4px,
+    14px 4px,
+    14px calc(100% - 4px),
+    14px calc(100% - 4px),
+    14px calc(100% - 4px);
+  background-position:
+    20px 0,
+    42px 0,
+    64px 0,
+    20px 4px,
+    42px 4px,
+    64px 4px;
+  background-repeat: no-repeat;
+}
+
+.note-agent {
+  position: relative;
+  padding-left: 16px;
+}
+
+/* System bracket on the left of each agent note (no card boxes) */
+.note-agent::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 7px;
+  border-style: solid;
+  border-width: 2px 0 2px 5px;
+}
+
+/* Articulation marks drawn inside each agent's own coloured band */
+.note-agent::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  width: 14px;
+  background-repeat: no-repeat;
+  background-size: 14px 100%;
+  pointer-events: none;
+}
+
+/* CODEX (¶3) — IBM Plex Mono, ultramarine staccato dots, recorded fact */
+.note-agent[data-provenance="codex"] {
+  order: 1;
+  margin-top: 368px;
+}
+
+.note-agent[data-provenance="codex"]::before {
+  border-color: var(--codex);
+}
+
+.note-agent[data-provenance="codex"]::after {
+  left: -62px;
+  background-repeat: repeat-y;
+  background-size: 14px 10px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 10'%3E%3Ccircle cx='7' cy='5' r='2.4' fill='%232443cf'/%3E%3C/svg%3E");
+}
+
+.note-agent[data-provenance="codex"] .note-author {
+  font-family: var(--f-codex);
+  font-size: 13px;
+  color: var(--codex-t);
+}
+
+.note-agent[data-provenance="codex"] .note-body {
+  font: 400 13px/1.6 var(--f-codex);
+  letter-spacing: -0.01em;
+}
+
+/* CLAUDE CODE (¶4) — Source Serif 4, cadmium slur arc, inference (0.80) */
+.note-agent[data-provenance="claude"] {
+  order: 2;
+  margin-top: 1160px;
+}
+
+.note-agent[data-provenance="claude"]::before {
+  border-color: var(--claude);
+  border-left-style: dashed;
+  border-left-width: 4px;
+}
+
+.note-agent[data-provenance="claude"]::after {
+  left: -84px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 120' preserveAspectRatio='none'%3E%3Cpath d='M3 2 C13 24, 13 96, 3 118' fill='none' stroke='%23eaa50a' stroke-width='2.8' stroke-linecap='round'/%3E%3Cpath d='M3 2 C10 24, 10 96, 3 118' fill='none' stroke='%237a5100' stroke-width='1' stroke-opacity='0.7'/%3E%3C/svg%3E");
+}
+
+.note-agent[data-provenance="claude"] .note-author {
+  font-family: var(--f-claude);
+  color: var(--claude-t);
+}
+
+.note-agent[data-provenance="claude"] .note-body {
+  font: 400 14.5px/1.52 var(--f-claude);
+}
+
+/* ANTIGRAVITY (¶5) — Bricolage Grotesque, viridian glissando wave, research fact */
+.note-agent[data-provenance="antigravity"] {
+  order: 3;
+  margin-top: 108px;
+}
+
+.note-agent[data-provenance="antigravity"]::before {
+  border-color: var(--ag);
+}
+
+.note-agent[data-provenance="antigravity"]::after {
+  left: -40px;
+  background-repeat: repeat-y;
+  background-size: 14px 18px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 18'%3E%3Cpath d='M7 0 C12.5 4.5, 1.5 13.5, 7 18' fill='none' stroke='%2300876a' stroke-width='2.3' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+.note-agent[data-provenance="antigravity"] .note-author {
+  font-family: var(--f-ag);
+  font-weight: 600;
+  color: var(--ag-t);
+}
+
+.note-agent[data-provenance="antigravity"] .note-body {
+  font: 400 14.5px/1.48 var(--f-ag);
+  font-stretch: 94%;
+}
+
+/* --- EPISTEMIC GRAMMAR: Inference (hairpin dynamic) vs Fact (solid barline) --- */
+
+.note-kind {
+  font: 500 13px/1 var(--f-label);
+  color: var(--ink-2);
+}
+
+.note[data-epistemic="inference"] .note-kind {
+  font-family: var(--f-eng);
+  font-style: italic;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--claude-t);
+}
+
+.note[data-epistemic="fact"] .note-meta {
+  padding-bottom: 5px;
+  border-bottom: 2px solid var(--ink-2);
+}
+
+.note[data-epistemic="inference"] .note-meta {
+  padding-bottom: 6px;
+  border-bottom: 1.5px dotted var(--claude-t);
+}
+
+.note-confidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+}
+
+/* Musical crescendo hairpin wedge for confidence meter (survives greyscale!) */
+.confidence-meter {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 66px;
+  height: 13px;
+  border: 0;
+  background: rgba(18, 20, 25, 0.2);
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+  vertical-align: middle;
+}
+
+.confidence-meter::-webkit-meter-bar {
+  background: rgba(18, 20, 25, 0.2);
+  border: 0;
+}
+
+.confidence-meter::-webkit-meter-optimum-value {
+  background: var(--claude);
+}
+
+.confidence-meter::-moz-meter-bar {
+  background: var(--claude);
+}
+
+.confidence-value {
+  font: 700 15px/1 var(--f-eng);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   4. STUDIO SURFACE — Lighter leaf (#e9ecec) ruled in 6px vermilion
+      Aligned with the Reader's center axis, flanked by quiet part bands
+   ========================================================================== */
+
+.studio {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) var(--measure) minmax(328px, 1.18fr);
+  column-gap: 0;
+  padding-top: 44px;
+}
+
+.studio::after {
+  content: "C · The Studio — her part, being written";
+  grid-column: 1 / -1;
+  grid-row: 1;
+  font: italic 400 15px/1.2 var(--f-eng);
+  color: var(--ink-2);
+  padding-bottom: 14px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.studio-head,
+.studio-body {
+  grid-column: 2;
+  background: var(--page);
+  margin-left: -14px;
+  margin-right: -14px;
+  padding-left: 60px;
+  padding-right: 24px;
+  position: relative;
+}
+
+.studio-head {
+  grid-row: 2;
+  margin: 0;
+  padding-top: 34px;
+  padding-bottom: 24px;
+  border-top: 6px solid var(--ines);
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    "label count"
+    "title title"
+    "chapter chapter";
+  align-items: baseline;
+  row-gap: 8px;
+}
+
+.studio-head .surface-label {
+  grid-area: label;
+  font: italic 400 15px/1.2 var(--f-eng);
+  color: var(--ines-t);
+}
+
+.studio-head .surface-label::before {
+  content: "Tempo giusto · ";
+  color: var(--ink-2);
+}
+
+.word-count {
+  grid-area: count;
+  margin: 0;
+  font: 400 13px/1.2 var(--f-label);
+  color: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+
+.manuscript-title {
+  grid-area: title;
+  margin: 4px 0 0;
+  font: italic 400 40px/1.08 var(--f-ines);
+  color: var(--ink);
+}
+
+.manuscript-chapter {
+  grid-area: chapter;
+  margin: 2px 0 0;
+  text-align: right;
+  font: italic 400 15px/1.3 var(--f-eng);
+  color: var(--ink-2);
+}
+
+.studio-body {
+  grid-row: 3;
+  padding-top: 4px;
+  padding-bottom: 40px;
+  border-bottom: 2px solid var(--rule);
+  font-family: var(--f-ines);
+  font-weight: 400;
+  font-size: 20px;
+  line-height: 1.58;
+  font-variant-numeric: oldstyle-nums;
+  color: var(--ink);
+  counter-reset: studio-bar;
+}
+
+/* Quiet vermilion revision roll flanking the left of the Studio leaf (aligned with Reader's roll) */
+.studio-body::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -88px;
+  width: 78px;
+  background-image:
+    linear-gradient(var(--ines), var(--ines)),
+    linear-gradient(rgba(210, 52, 23, 0.5), rgba(210, 52, 23, 0.5)),
+    repeating-linear-gradient(
+      to right,
+      transparent 0 12px,
+      rgba(141, 149, 155, 0.32) 12px 13px
+    ),
+    linear-gradient(rgba(210, 52, 23, 0.075), rgba(210, 52, 23, 0.075));
+  background-size:
+    78px 4px,
+    2px calc(100% - 4px),
+    74px calc(100% - 4px),
+    78px calc(100% - 4px);
+  background-position:
+    0 0,
+    right 0 top 4px,
+    0 4px,
+    0 4px;
+  background-repeat: no-repeat;
+}
+
+/* Quiet agent bands flanking the right of the Studio leaf (aligned with Reader's Cl/Cx/Ag bands) */
+.studio-body::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -82px;
+  width: 62px;
+  background-image:
+    linear-gradient(var(--claude), var(--claude)),
+    linear-gradient(var(--codex), var(--codex)),
+    linear-gradient(var(--ag), var(--ag)),
+    linear-gradient(rgba(234, 165, 10, 0.14), rgba(234, 165, 10, 0.14)),
+    linear-gradient(rgba(36, 67, 207, 0.12), rgba(36, 67, 207, 0.12)),
+    linear-gradient(rgba(0, 135, 106, 0.12), rgba(0, 135, 106, 0.12));
+  background-size:
+    14px 4px,
+    14px 4px,
+    14px 4px,
+    14px calc(100% - 4px),
+    14px calc(100% - 4px),
+    14px calc(100% - 4px);
+  background-position:
+    0 0,
+    22px 0,
+    44px 0,
+    0 4px,
+    22px 4px,
+    44px 4px;
+  background-repeat: no-repeat;
+}
+
+.studio-body p {
+  position: relative;
+  margin: 0 0 0.45em;
+  text-indent: 1.3em;
+  text-wrap: pretty;
+  counter-increment: studio-bar;
+}
+
+.studio-body p:first-child {
+  text-indent: 0;
+}
+
+/* Vermilion boxed bar numbers on the Studio leaf */
+.studio-body p::before {
+  content: counter(studio-bar);
+  position: absolute;
+  left: -42px;
+  top: 4px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 4px;
+  display: grid;
+  place-items: center;
+  background: var(--page);
+  border: 2px solid var(--ines);
+  font: 700 14px/1 var(--f-eng);
+  color: var(--ines-t);
+  text-indent: 0;
+}
+
+/* Vermilion 3px system brackets on the Studio leaf */
+.studio-body p::after {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: 29px;
+  bottom: 4px;
+  width: 7px;
+  border-left: 3px solid var(--ines);
+  border-top: 2px solid var(--ines);
+  border-bottom: 2px solid var(--ines);
+}
+
+/* ==========================================================================
+   5. LIBRARY SURFACE — Repertoire full score (6 parts, no cards, no gridlines)
+   ========================================================================== */
+
+.library .surface-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 12px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.library .surface-label::before {
+  content: "A · ";
+  color: var(--ink);
+}
+
+.library .surface-label::after {
+  content: " — every book a part; measure fill shows reading progress";
+  font-weight: 400;
+  color: var(--mute);
+}
+
+/* Orchestral family bracket above the repertoire & final double barline below */
+.library-row {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 20px 0 28px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 20px;
+  position: relative;
+  border-top: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  box-shadow: 0 6px 0 0 var(--ground), 0 12px 0 0 var(--ink);
+}
+
+.library-row::before,
+.library-row::after {
+  content: "";
+  position: absolute;
+  top: -2px;
+  width: 2px;
+  height: 10px;
+  background: var(--ink);
+}
+
+.library-row::before { left: 0; }
+.library-row::after  { right: 0; }
+
+.work {
+  position: relative;
+  padding: 16px 6px 4px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-left: 2px solid var(--ink);
+}
+
+/* Spine/entry emphasis for rereading vs active reading */
+.work[data-status="rereading"] {
+  border-left: 4px solid var(--ines);
+}
+
+/* Entry stroke at the top of each book part (first note in the score) */
+.work::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 0;
+  width: 14px;
+  height: 3px;
+  background: var(--ink);
+}
+
+.work[data-status="rereading"]::before {
+  left: -9px;
+  background: var(--ines);
+}
+
+.work-year {
+  order: 1;
+  margin: 0;
+  align-self: flex-start;
+  padding: 2px 6px;
+  border: 1.5px solid var(--ink);
+  font: 700 13px/1 var(--f-eng);
+  color: var(--ink);
+  background: var(--ground);
+}
+
+.work-title {
+  order: 2;
+  margin: 6px 0 0;
+  font: italic 400 20px/1.18 var(--f-eng);
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.work-author {
+  order: 3;
+  margin: 0;
+  font: 400 13px/1.35 var(--f-label);
+  color: var(--ink-2);
+}
+
+.work-reading {
+  order: 4;
+  margin-top: auto;
+  padding-top: 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Progress meter rendered as an engraved measure bar (vermilion when rereading) */
+.work-meter {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: 1;
+  height: 7px;
+  border: 1px solid var(--ink);
+  background: var(--ground-2);
+}
+
+.work-meter::-webkit-progress-bar {
+  background: var(--ground-2);
+}
+
+.work-meter::-webkit-progress-value {
+  background: var(--ink);
+}
+
+.work[data-status="rereading"] .work-meter::-webkit-progress-value {
+  background: var(--ines);
+}
+
+.work-meter::-moz-progress-bar {
+  background: var(--ink);
+}
+
+.work[data-status="rereading"] .work-meter::-moz-progress-bar {
+  background: var(--ines);
+}
+
+.work-progress {
+  font: 700 13.5px/1 var(--f-eng);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Double bar glyph on completed/rereading works; open continuation on reading */
+.work[data-status="rereading"] .work-progress::after {
+  content: " ‖";
+  color: var(--ines-t);
+  font-weight: 700;
+}
+
+.work[data-status="reading"] .work-progress::after {
+  content: " ·";
+  color: var(--mute);
+}
+
+/* ==========================================================================
+   6. MEMORY SURFACE — Human continuous line (LEFT) vs Agent dynamics (RIGHT)
+      Separated by an engraved vertical double barline (no cards)
+   ========================================================================== */
+
+.memory {
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(0, 1fr);
+  column-gap: 44px;
+  align-items: start;
+  padding-top: 48px;
+}
+
+.memory-group .surface-head {
+  margin: 0 0 22px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.memory-human .surface-label::before {
+  content: "D · ";
+  color: var(--ines-t);
+}
+
+.memory-human .surface-label::after {
+  content: " — verbatim notes; no dynamics, only words";
+  font-weight: 400;
+  color: var(--mute);
+}
+
+.memory-agents .surface-label::before {
+  content: "E · ";
+  color: var(--ink);
+}
+
+.memory-agents .surface-label::after {
+  content: " — hypotheses written in dynamics";
+  font-weight: 400;
+  color: var(--mute);
+}
+
+.memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* Left: Ines's continuous vermilion legato line */
+.memory-human .memory-list {
+  position: relative;
+  padding-left: 28px;
+  border-left: 4px solid var(--ines);
+  background: linear-gradient(to right, rgba(210, 52, 23, 0.065) 0 18px, transparent 18px);
+}
+
+.memory-human .memory-entry {
+  position: relative;
+  padding-bottom: 20px;
+  border-bottom: 1px solid var(--rule-2);
+}
+
+.memory-human .memory-entry:last-child {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+/* Legato entry cap connecting each memory to Ines's continuous line */
+.memory-human .memory-entry::before {
+  content: "";
+  position: absolute;
+  left: -32px;
+  top: 10px;
+  width: 16px;
+  height: 2px;
+  background: var(--ines);
+}
+
+.memory-human .memory-date {
+  display: inline-block;
+  padding: 2px 7px;
+  margin-bottom: 6px;
+  border: 1.5px solid var(--ink);
+  font: 700 13px/1 var(--f-eng);
+  color: var(--ink);
+  background: var(--ground);
+}
+
+.memory-human .memory-title {
+  margin: 2px 0 8px;
+  font: italic 400 24px/1.15 var(--f-ines);
+  color: var(--ink);
+}
+
+.memory-human .memory-text {
+  margin: 0;
+  max-width: 60ch;
+  font: 400 17px/1.58 var(--f-ines);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--ink);
+}
+
+/* Right: Agent Memory — clearly separated by an engraved double barline, no card boxes */
+.memory-agents {
+  position: relative;
+  padding: 0 0 24px 36px;
+  border-left: 2px solid var(--ink);
+  box-shadow: -6px 0 0 0 var(--ground), -12px 0 0 0 var(--ink);
+  background: linear-gradient(to bottom, transparent 0 46px, rgba(234, 165, 10, 0.045) 46px 100%);
+}
+
+.memory-agents .memory-list {
+  gap: 36px;
+  padding-top: 6px;
+}
+
+/* System-bracketed agent hypothesis (zero card background!) */
+.memory-agents .memory-entry {
+  position: relative;
+  padding: 4px 16px 6px 22px;
+}
+
+.memory-agents .memory-entry::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 8px;
+  border-style: solid;
+  border-width: 2.5px 0 2.5px 6px;
+}
+
+.memory-agents .memory-entry[data-provenance="claude"]::before {
+  border-color: var(--claude);
+  border-left-style: dashed;
+  border-left-width: 5px;
+}
+
+.memory-agents .memory-entry[data-provenance="codex"]::before {
+  border-color: var(--codex);
+}
+
+/* Confirmed by her: Ines's vermilion countersign bar at right */
+.memory-agents .memory-entry[data-status="confirmed"]::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 4px;
+  background: var(--ines);
+}
+
+.memory-meta {
+  display: grid;
+  grid-template-columns: auto auto 1fr auto;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--rule);
+  position: relative;
+}
+
+.memory-author {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.memory-entry[data-provenance="claude"] .memory-author {
+  font-family: var(--f-claude);
+  color: var(--claude-t);
+}
+
+.memory-entry[data-provenance="codex"] .memory-author {
+  font-family: var(--f-codex);
+  font-size: 13.5px;
+  color: var(--codex-t);
+}
+
+.memory-agents .memory-date {
+  font: 400 13px/1 var(--f-label);
+  color: var(--mute);
+}
+
+.memory-status {
+  justify-self: end;
+  font: italic 600 14px/1 var(--f-eng);
+  color: var(--ink-2);
+  padding-right: 4px;
+}
+
+.memory-entry[data-status="weakened"] .memory-status::before {
+  content: "diminuendo · ";
+  font-weight: 400;
+  color: var(--claude-t);
+}
+
+.memory-entry[data-status="confirmed"] .memory-status::before {
+  content: "countersigned · ";
+  font-weight: 400;
+  color: var(--ines-t);
+}
+
+.memory-confidence {
+  font: 700 32px/0.9 var(--f-eng);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Engraved hairpin dynamic bar under the metadata row */
+.memory-meta::after {
+  content: "";
+  grid-column: 1 / -1;
+  display: block;
+  height: 12px;
+  margin-top: 2px;
+}
+
+/* Weakened (0.40): diminuendo hairpin tapering right */
+.memory-entry[data-status="weakened"] .memory-meta::after {
+  width: 58%;
+  background: var(--claude);
+  opacity: 0.88;
+  clip-path: polygon(0 0, 100% 45%, 100% 55%, 0 100%);
+}
+
+/* Confirmed (0.93): crescendo hairpin swelling right into Ines's vermilion countersign */
+.memory-entry[data-status="confirmed"] .memory-meta::after {
+  width: 93%;
+  background: var(--codex);
+  opacity: 0.88;
+  clip-path: polygon(0 45%, 100% 0, 100% 100%, 0 55%);
+}
+
+.memory-agents .memory-text {
+  margin: 0;
+  color: var(--ink);
+}
+
+.memory-entry[data-provenance="claude"] .memory-text {
+  font: 400 16px/1.55 var(--f-claude);
+}
+
+.memory-entry[data-provenance="codex"] .memory-text {
+  font: 400 14px/1.6 var(--f-codex);
+  letter-spacing: -0.01em;
+}
+
+/* ==========================================================================
+   7. GRAPH SECTION — Empty 16:10 box styled as an engraved multi-bar rest
+   ========================================================================== */
+
+.graph-section {
+  padding-top: 48px;
+  margin-bottom: 0;
+}
+
+.graph-frame {
+  margin: 0 auto;
+  max-width: 760px;
+}
+
+.graph-slot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background-color: var(--ground);
+  /* Subtle vertical part-stream guides — NO horizontal gridlines or axes */
+  background-image: repeating-linear-gradient(
+    to right,
+    transparent 0 46px,
+    rgba(18, 20, 25, 0.045) 46px 54px,
+    transparent 54px 86px
+  );
+  border-top: 2px solid var(--ink);
+  border-bottom: 2px solid var(--ink);
+  box-shadow: 0 6px 0 0 var(--ground), 0 12px 0 0 var(--ink);
+}
+
+/* Boxed rehearsal letter G at top-left of the blank score frame */
+.graph-slot::before {
+  content: "G";
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--ink);
+  background: var(--ground);
+  font: 700 16px/1 var(--f-eng);
+  color: var(--ink);
+}
+
+/* Centered engraved multi-bar rest (thick bar between two vertical stems) */
+.graph-slot::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 68px;
+  height: 30px;
+  transform: translate(-50%, -50%);
+  border-left: 2.5px solid var(--ink);
+  border-right: 2.5px solid var(--ink);
+  background: linear-gradient(
+    to bottom,
+    transparent 0 9px,
+    var(--ink) 9px 21px,
+    transparent 21px 30px
+  );
+}
+
+.graph-label {
+  margin-top: 22px;
+  font: italic 400 15px/1.3 var(--f-eng);
+  color: var(--ink);
+}
+
+.graph-label::before {
+  content: "G · ";
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.graph-label::after {
+  content: " — twenty-five motif streams · tacet";
+  color: var(--mute);
+  font-weight: 400;
+}
+
+/* ==========================================================================
+   8. RESPONSIVE FALLBACK (keeps reading column intact down to 1280px)
+   ========================================================================== */
+
+@media (max-width: 1360px) {
+  :root {
+    --spine-w: 144px;
+    --measure: 608px;
+  }
+  .workspace {
+    padding: 18px 20px 64px 16px;
+  }
+  .reader,
+  .reader-spread,
+  .studio {
+    grid-template-columns: minmax(200px, 1fr) var(--measure) minmax(260px, 1.12fr);
+  }
+  .library-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1080px) {
+  body.app {
+    grid-template-columns: 1fr;
+  }
+  .site-header {
+    border-bottom: 2px solid var(--ink);
+    padding: 14px 20px;
+  }
+  .site-header::before,
+  .site-header::after {
+    display: none;
+  }
+  .brand {
+    border-bottom: 0;
+    box-shadow: none;
+    margin-bottom: 10px;
+    padding: 0;
+  }
+  .nav-list {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 10px 16px;
+  }
+  .reader,
+  .reader-spread,
+  .studio,
+  .memory {
+    grid-template-columns: 1fr;
+    row-gap: 24px;
+  }
+  .reader-head,
+  .reader-notes-human,
+  .reader-body,
+  .reader-notes-agents,
+  .studio-head,
+  .studio-body {
+    grid-column: 1;
+    padding-left: 0;
+    padding-right: 0;
+  }
+  .note-human,
+  .note-agent[data-provenance="codex"],
+  .note-agent[data-provenance="claude"],
+  .note-agent[data-provenance="antigravity"] {
+    margin-top: 0;
+  }
+  .studio-body::before,
+  .studio-body::after {
+    display: none;
+  }
+  .memory-agents {
+    border-left: 0;
+    box-shadow: none;
+    padding-left: 0;
+    padding-top: 28px;
+    border-top: 2px solid var(--ink);
+  }
+}

@@ -1,0 +1,65 @@
+[
+ {
+  "goto": "design/studies/interaction/labs/discovery.html?solo=1#synopsis"
+ },
+ {
+  "key": "5"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-discovery-synopsis.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/discovery.html?solo=1#triptych"
+ },
+ {
+  "key": "w"
+ },
+ {
+  "wait": 1400
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-discovery-triptych.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/discovery.html?solo=1#interval"
+ },
+ {
+  "key": "v"
+ },
+ {
+  "wait": 4000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-discovery-interval.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/discovery.html?solo=1#trail"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "key": "x"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-discovery-trail.png"
+ }
+]

@@ -1,0 +1,5 @@
+[{"goto":"design/directions/12-nocturne/index.html#reader","waitAfter":2500},{"shot":"design/directions/12-nocturne/work/w-reader.png"},
+{"goto":"design/directions/12-nocturne/index.html#library","waitAfter":2500},{"shot":"design/directions/12-nocturne/work/w-library.png"},
+{"goto":"design/directions/12-nocturne/index.html#discovery","waitAfter":2500},{"shot":"design/directions/12-nocturne/work/w-discovery.png"},
+{"goto":"design/directions/12-nocturne/index.html#agent-memory","waitAfter":2500},{"shot":"design/directions/12-nocturne/work/w-agent-memory.png"},
+{"goto":"design/directions/12-nocturne/index.html?zoom=far#graph","waitAfter":3000},{"shot":"design/directions/12-nocturne/work/w-graph.png"}]

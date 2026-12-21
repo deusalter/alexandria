@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alexandria · interaction laboratories</title>
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="lab.css">
+<style>
+  body { overflow: auto; }
+  .ix { max-width: 1240px; margin: 0 auto; padding: 64px 48px 120px; }
+  .ix-top { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; color: var(--ink-3); font-variant-caps: all-small-caps; letter-spacing: .1em; }
+  .ix-top .verb { font-variant-caps: all-small-caps; }
+  .ix h1 { font: 500 48px/1.05 var(--serif); letter-spacing: -.015em; margin: 26px 0 16px; }
+  .ix-lede { font-size: 20px; line-height: 1.55; max-width: 64ch; color: var(--ink-2); text-wrap: pretty; }
+  .ix-lede + .ix-lede { margin-top: 10px; }
+  .ix-rule { margin: 26px 0 0; font-size: 15px; color: var(--ink-2); display: flex; gap: 22px; flex-wrap: wrap; }
+  .ix-toc { display: flex; flex-wrap: wrap; gap: 4px 22px; margin: 34px 0 0; padding: 14px 0; border-top: 2px solid var(--ink); border-bottom: 1px solid var(--rule); font-size: 16px; }
+  .ix-toc a { text-decoration: none; color: var(--ink-2); }
+  .ix-toc a:hover, .ix-toc a:focus-visible { color: var(--ink); }
+  .ix-toc b { font-weight: 500; color: var(--ink-3); margin-right: .35em; font-variant-numeric: oldstyle-nums; }
+  .lab-e { display: grid; grid-template-columns: 90px 1fr; column-gap: 24px; padding: 44px 0 40px; border-bottom: 1px solid var(--rule); }
+  .lab-e:focus-within { outline: none; }
+  .lab-e .L { font: 300 72px/1 var(--serif); color: var(--ink-3); }
+  .lab-e h2 { font: 500 30px/1.15 var(--serif); margin: 4px 0 8px; letter-spacing: -.008em; }
+  .lab-e h2 a { text-decoration: none; }
+  .lab-e h2 a:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: .18em; }
+  .lab-e .q { font-style: italic; font-size: 18.5px; line-height: 1.45; color: var(--ink-2); max-width: 70ch; text-wrap: pretty; }
+  .lab-e .rec { margin-top: 12px; font-size: 16.5px; line-height: 1.5; max-width: 76ch; text-wrap: pretty; }
+  .lab-e .rec span { font-variant-caps: all-small-caps; letter-spacing: .08em; color: var(--ink-3); margin-right: .4em; }
+  .plates { grid-column: 2; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 22px 18px; margin-top: 24px; }
+  .plate { text-decoration: none; display: block; }
+  .plate .im { aspect-ratio: 16 / 10; overflow: hidden; border: 1px solid var(--rule); background: var(--paper-2); }
+  .plate img { width: 100%; height: 100%; object-fit: cover; object-position: top left; display: block; transition: opacity .2s; }
+  .night .plate img { opacity: .82; }
+  .plate:hover .im, .plate:focus-visible .im { border-color: var(--ink-2); }
+  .plate .cap { margin-top: 7px; font-size: 14.5px; line-height: 1.3; color: var(--ink-2); }
+  .plate .cap i { color: var(--ink-3); margin-right: .3em; font-variant-numeric: oldstyle-nums; }
+  .plate:hover .cap { color: var(--ink); }
+  .ix-foot { margin-top: 48px; font-size: 15px; color: var(--ink-3); line-height: 1.6; max-width: 76ch; }
+  .ix-foot a { color: var(--ink-2); }
+  kbd { font-size: 12px; }
+</style>
+</head>
+<body>
+<main class="ix">
+  <div class="ix-top"><span>Alexandria · design studies</span><span><button class="verb" data-mode="paper">paper</button> · <button class="verb" data-mode="night">night</button></span></div>
+  <h1>Interaction laboratories</h1>
+  <p class="ix-lede">Seven questions about how a person reads, writes and remembers alongside three agents, each answered several competing ways on the archive’s own material: her notes on <i>Moby-Dick</i>, her unfinished novels, fifteen years of journals, and what Claude, Codex and Antigravity have come to believe about her.</p>
+  <p class="ix-lede">Every model works: it takes the keyboard, replays real agent behaviour, and ends in a verdict table that says what it is good for and when it breaks. Choose a plate to open that model alone, or a title to open the lab with its comparison.</p>
+  <div class="ix-rule"><span class="ink-human" id="rule-h"></span><span id="rule-a"></span></div>
+  <nav class="ix-toc" id="toc" aria-label="Laboratories"></nav>
+  <div id="labs"></div>
+  <p class="ix-foot">Findings, the recommended model for each lab, cross-cutting principles and open questions are in <a href="README.md">README.md</a>. Inside a lab: <kbd>Alt</kbd> + digit switches model, <kbd>Alt</kbd> <kbd>N</kbd> turns the night on, <i>?solo=1</i> hides the frame. Here, <kbd>1</kbd>–<kbd>7</kbd> jumps to a lab.</p>
+</main>
+<script src="/design/shared/corpus.all.js"></script>
+<script type="module">
+  import { sigil, esc, roman } from './lab.js';
+  const root = document.documentElement;
+  if (sessionStorage.getItem('alx-night') === '1') root.classList.add('night');
+  const setNight = (on) => { root.classList.toggle('night', on); sessionStorage.setItem('alx-night', on ? '1' : '0'); document.querySelectorAll('[data-mode]').forEach((b) => b.setAttribute('aria-pressed', (b.dataset.mode === 'night') === on)); };
+  document.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => setNight(b.dataset.mode === 'night')));
+  setNight(root.classList.contains('night'));
+  document.getElementById('rule-h').innerHTML = `${sigil('human')} her record: solid, dated, verbatim`;
+  document.getElementById('rule-a').innerHTML = `<span class="ink-claude">${sigil('claude')}</span> <span class="ink-codex">${sigil('codex')}</span> <span class="ink-antigravity">${sigil('antigravity')}</span> an agent’s word: hollow, signed, revisable`;
+  const meta = await (await fetch('meta.json')).json();
+  document.getElementById('toc').innerHTML = meta.studies.map((s, i) => `<a href="#${s.id}"><b>${s.title.slice(0, 1)}</b>${esc(s.title.slice(3))}</a>`).join('');
+  document.getElementById('labs').innerHTML = meta.studies.map((s) => `
+    <section class="lab-e" id="${s.id}">
+      <div class="L">${s.title.slice(0, 1)}</div>
+      <div>
+        <h2><a href="labs/${s.id}.html">${esc(s.title.slice(3))}</a></h2>
+        <p class="q">${esc(s.question)}</p>
+        <p class="rec"><span>recommended</span>${esc(s.verdict)}</p>
+      </div>
+      <div class="plates">${s.variants.map((v, i) => `<a class="plate" href="${v.url}"><div class="im"><img src="${v.shot}" alt="${esc(v.title)}" loading="lazy"></div><div class="cap"><i>${roman(i + 1)}</i>${esc(v.title)}</div></a>`).join('')}</div>
+    </section>`).join('');
+  if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+  window.addEventListener('keydown', (e) => {
+    if (e.altKey && e.code === 'KeyN') { e.preventDefault(); setNight(!root.classList.contains('night')); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const i = +e.key; if (i >= 1 && i <= meta.studies.length) { location.hash = meta.studies[i - 1].id; }
+  });
+</script>
+</body>
+</html>

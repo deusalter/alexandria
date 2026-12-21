@@ -1,0 +1,63 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>t5 — three.js r187 WebGPURenderer + TSL compute</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block}</style>
+<script type="importmap">{ "imports": {
+  "three": "/design/shared/vendor/three.webgpu.js",
+  "three/webgpu": "/design/shared/vendor/three.webgpu.js",
+  "three/tsl": "/design/shared/vendor/three.tsl.js" } }</script>
+<script type="module">
+import * as THREE from 'three/webgpu';
+import { Fn, instancedArray, instanceIndex, uniform, float, vec3, vec4, sin, cos, hash, time, length, uv, smoothstep, mix } from 'three/tsl';
+
+const N = 10000;
+const renderer = new THREE.WebGPURenderer({ antialias: false, forceWebGL: new URLSearchParams(location.search).has('webgl') });
+renderer.setSize(innerWidth, innerHeight); document.body.appendChild(renderer.domElement);
+await renderer.init();
+console.log('backend:', renderer.backend.isWebGPUBackend ? 'WebGPU' : 'WebGL2 fallback', 'three r' + THREE.REVISION);
+
+// storage buffers (read-write in compute, readable from materials)
+const home = new Float32Array(N * 3);
+for (let i = 0; i < N; i++) { const r = 60 * Math.sqrt((i + 0.5) / N), a = i * 2.39996323; home[i * 3] = r * Math.cos(a); home[i * 3 + 1] = r * Math.sin(a); }
+const homeBuf = instancedArray(home, 'vec3');        // layout "truth"
+const posBuf = instancedArray(N, 'vec3');            // displayed position
+const velBuf = instancedArray(N, 'vec3');
+
+const stiffness = uniform(4.0), damping = uniform(0.9), dt = uniform(1 / 60);
+
+const init = Fn(() => {
+  const p = posBuf.element(instanceIndex);
+  p.assign(vec3(hash(instanceIndex).sub(0.5).mul(300), hash(instanceIndex.add(7)).sub(0.5).mul(300), 0));
+  velBuf.element(instanceIndex).assign(vec3(0));
+})().compute(N);
+
+// murmuration-ish: spring toward the true position + a swirling decorative force
+const update = Fn(() => {
+  const p = posBuf.element(instanceIndex), v = velBuf.element(instanceIndex), h = homeBuf.element(instanceIndex);
+  const swirl = vec3(sin(p.y.mul(0.05).add(time)), cos(p.x.mul(0.05).sub(time)), 0).mul(6.0);
+  const acc = h.sub(p).mul(stiffness).add(swirl);
+  v.assign(v.add(acc.mul(dt)).mul(damping));
+  p.addAssign(v.mul(dt));
+})().compute(N);
+
+const material = new THREE.SpriteNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
+material.positionNode = posBuf.toAttribute();
+material.scaleNode = float(1.4);
+const d = length(uv().sub(0.5)).mul(2.0);
+material.colorNode = vec4(mix(vec3(1.0, 0.8, 0.5), vec3(0.4, 0.7, 1.0), hash(instanceIndex)), 1.0);
+material.opacityNode = smoothstep(1.0, 0.2, d);
+const sprites = new THREE.Sprite(material); sprites.count = N; sprites.frustumCulled = false;
+
+const scene = new THREE.Scene(); scene.add(sprites);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 2000); camera.position.set(0, 0, 160);
+
+renderer.compute(init);
+const t0 = performance.now();
+for (let i = 0; i < 200; i++) renderer.compute(update);
+renderer.render(scene, camera);
+if (renderer.backend.isWebGPUBackend) await renderer.backend.device.queue.onSubmittedWorkDone();
+console.log(`200 TSL compute steps + render: ${(performance.now() - t0).toFixed(1)} ms`);
+const arr = new Float32Array(await renderer.getArrayBufferAsync(posBuf.value));
+console.log('readback floats', arr.length, 'p0', arr[0].toFixed(2), arr[1].toFixed(2), 'home0', home[0].toFixed(2), home[1].toFixed(2));
+renderer.setAnimationLoop(() => { renderer.compute(update); renderer.render(scene, camera); });
+</script>

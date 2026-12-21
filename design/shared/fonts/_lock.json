@@ -1,0 +1,2873 @@
+{
+ "eb-garamond": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/octaviopardo/EBGaramond12",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "EBGaramond-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/EBGaramond%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "EBGaramond-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/ebgaramond/EBGaramond-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "cormorant-garamond": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/CatharsisFonts/Cormorant",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "CormorantGaramond-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/cormorantgaramond/CormorantGaramond%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "CormorantGaramond-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/cormorantgaramond/CormorantGaramond-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "source-serif-4": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/adobe-fonts/source-serif",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "SourceSerif4-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/sourceserif4/SourceSerif4%5Bopsz%2Cwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "SourceSerif4-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/sourceserif4/SourceSerif4-Italic%5Bopsz%2Cwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "newsreader": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/productiontype/Newsreader",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Newsreader-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/Newsreader%5Bopsz%2Cwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Newsreader-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/newsreader/Newsreader-Italic%5Bopsz%2Cwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "literata": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/googlefonts/literata",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Literata-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/literata/Literata%5Bopsz%2Cwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Literata-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/literata/Literata-Italic%5Bopsz%2Cwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "im-fell-english-sc": {
+  "licence": "OFL-1.1",
+  "version": "v16",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "im-fell-english-sc-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-english-sc@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "im-fell-english": {
+  "licence": "OFL-1.1",
+  "version": "v14",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "im-fell-english-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-english@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "im-fell-english-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-english@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "fraunces": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/undercasetype/Fraunces",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Fraunces-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/fraunces/Fraunces%5BSOFT%2CWONK%2Copsz%2Cwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Fraunces-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/fraunces/Fraunces-Italic%5BSOFT%2CWONK%2Copsz%2Cwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "im-fell-dw-pica-sc": {
+  "licence": "OFL-1.1",
+  "version": "v21",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "im-fell-dw-pica-sc-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-dw-pica-sc@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "im-fell-dw-pica": {
+  "licence": "OFL-1.1",
+  "version": "v16",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "im-fell-dw-pica-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-dw-pica@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "im-fell-dw-pica-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-dw-pica@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "crimson-pro": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/Fonthausen/CrimsonPro",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "CrimsonPro-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/crimsonpro/CrimsonPro%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "CrimsonPro-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/crimsonpro/CrimsonPro-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "im-fell-double-pica": {
+  "licence": "OFL-1.1",
+  "version": "v14",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "im-fell-double-pica-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-double-pica@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "im-fell-double-pica-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-double-pica@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "alegreya": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/huertatipografica/Alegreya",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Alegreya-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/alegreya/Alegreya%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Alegreya-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/alegreya/Alegreya-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "im-fell-great-primer": {
+  "licence": "OFL-1.1",
+  "version": "v21",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "im-fell-great-primer-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-great-primer@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "im-fell-great-primer-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/im-fell-great-primer@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "junicode": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/psb1558/Junicode-font",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "JunicodeVF-Roman.woff2",
+    "url": "https://raw.githubusercontent.com/psb1558/Junicode-font/master/webfiles/JunicodeVF-Roman.woff2",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "JunicodeVF-Italic.woff2",
+    "url": "https://raw.githubusercontent.com/psb1558/Junicode-font/master/webfiles/JunicodeVF-Italic.woff2",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "spectral": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/productiontype/Spectral",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Spectral-Light.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-Light.ttf",
+    "style": "normal",
+    "weight": 300,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Spectral-Regular.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-Regular.ttf",
+    "style": "normal",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Spectral-Medium.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-Medium.ttf",
+    "style": "normal",
+    "weight": 500,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Spectral-SemiBold.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-SemiBold.ttf",
+    "style": "normal",
+    "weight": 600,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Spectral-Bold.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-Bold.ttf",
+    "style": "normal",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Spectral-LightItalic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-LightItalic.ttf",
+    "style": "italic",
+    "weight": 300,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Spectral-Italic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-Italic.ttf",
+    "style": "italic",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Spectral-MediumItalic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-MediumItalic.ttf",
+    "style": "italic",
+    "weight": 500,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Spectral-BoldItalic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/spectral/Spectral-BoldItalic.ttf",
+    "style": "italic",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "charis-sil": {
+  "licence": "OFL-1.1",
+  "upstream": "https://software.sil.org/charis/",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "CharisSIL-Regular.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/charissil/CharisSIL-Regular.ttf",
+    "style": "normal",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "CharisSIL-Bold.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/charissil/CharisSIL-Bold.ttf",
+    "style": "normal",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "CharisSIL-Italic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/charissil/CharisSIL-Italic.ttf",
+    "style": "italic",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "CharisSIL-BoldItalic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/charissil/CharisSIL-BoldItalic.ttf",
+    "style": "italic",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "vollkorn": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/FAlthausen/Vollkorn-Typeface",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Vollkorn-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/vollkorn/Vollkorn%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Vollkorn-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/vollkorn/Vollkorn-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "brygada-1918": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/kosmynkab/Brygada-1918",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Brygada1918-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/brygada1918/Brygada1918%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Brygada1918-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/brygada1918/Brygada1918-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "gentium-book-plus": {
+  "licence": "OFL-1.1",
+  "upstream": "https://software.sil.org/gentium/",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "GentiumBookPlus-Regular.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/gentiumbookplus/GentiumBookPlus-Regular.ttf",
+    "style": "normal",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "GentiumBookPlus-Bold.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/gentiumbookplus/GentiumBookPlus-Bold.ttf",
+    "style": "normal",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "GentiumBookPlus-Italic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/gentiumbookplus/GentiumBookPlus-Italic.ttf",
+    "style": "italic",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "GentiumBookPlus-BoldItalic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/gentiumbookplus/GentiumBookPlus-BoldItalic.ttf",
+    "style": "italic",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "stix-two-text": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/stipub/stixfonts",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "STIXTwoText-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/stixtwotext/STIXTwoText%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "STIXTwoText-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/stixtwotext/STIXTwoText-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "instrument-serif": {
+  "licence": "OFL-1.1",
+  "version": "v5",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "instrument-serif-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/instrument-serif@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "instrument-serif-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/instrument-serif@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "instrument-serif-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/instrument-serif@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "instrument-serif-latin-ext-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/instrument-serif@5.3.1/latin-ext-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "gloock": {
+  "licence": "OFL-1.1",
+  "version": "v8",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "gloock-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/gloock@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "gloock-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/gloock@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "bodoni-moda": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/indestructible-type/Bodoni",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "BodoniModa-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bodonimoda/BodoniModa%5Bopsz%2Cwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "BodoniModa-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/bodonimoda/BodoniModa-Italic%5Bopsz%2Cwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "baskervville": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/anrt-type/ANRT-Baskervville",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Baskervville-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/baskervville/Baskervville%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Baskervville-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/baskervville/Baskervville-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "cinzel": {
+  "licence": "OFL-1.1",
+  "version": "v26",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "cinzel-latin-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/cinzel:vf@5.3.1/latin-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "cinzel-latin-ext-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/cinzel:vf@5.3.1/latin-ext-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "uncial-antiqua": {
+  "licence": "OFL-1.1",
+  "version": "v22",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "uncial-antiqua-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/uncial-antiqua@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "uncial-antiqua-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/uncial-antiqua@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "space-grotesk": {
+  "licence": "OFL-1.1",
+  "version": "v22",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "space-grotesk-latin-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-grotesk:vf@5.3.1/latin-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "space-grotesk-latin-ext-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-grotesk:vf@5.3.1/latin-ext-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "bricolage-grotesque": {
+  "licence": "OFL-1.1",
+  "version": "v10",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "bricolage-grotesque-latin-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/bricolage-grotesque:vf@5.3.2/latin-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "bricolage-grotesque-latin-ext-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/bricolage-grotesque:vf@5.3.2/latin-ext-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "playfair": {
+  "licence": "OFL-1.1",
+  "version": "v10",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "playfair-latin-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/playfair:vf@5.3.1/latin-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "playfair-latin-ext-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/playfair:vf@5.3.1/latin-ext-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "playfair-latin-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/playfair:vf@5.3.1/latin-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "playfair-latin-ext-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/playfair:vf@5.3.1/latin-ext-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "archivo": {
+  "licence": "OFL-1.1",
+  "version": "v25",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "archivo-latin-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/archivo:vf@5.3.1/latin-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "archivo-latin-ext-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/archivo:vf@5.3.1/latin-ext-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "archivo-latin-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/archivo:vf@5.3.1/latin-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "archivo-latin-ext-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/archivo:vf@5.3.1/latin-ext-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "ibm-plex-sans": {
+  "licence": "OFL-1.1",
+  "version": "v23",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "ibm-plex-sans-latin-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-sans:vf@5.3.1/latin-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "ibm-plex-sans-latin-ext-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-sans:vf@5.3.1/latin-ext-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "ibm-plex-sans-latin-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-sans:vf@5.3.1/latin-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "ibm-plex-sans-latin-ext-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-sans:vf@5.3.1/latin-ext-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "inter": {
+  "licence": "OFL-1.1",
+  "version": "v21",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "inter-latin-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/inter:vf@5.3.2/latin-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "inter-latin-ext-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/inter:vf@5.3.2/latin-ext-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "inter-latin-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/inter:vf@5.3.2/latin-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "inter-latin-ext-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/inter:vf@5.3.2/latin-ext-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "anybody": {
+  "licence": "OFL-1.1",
+  "version": "v13",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "anybody-latin-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/anybody:vf@5.3.1/latin-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "anybody-latin-ext-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/anybody:vf@5.3.1/latin-ext-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "anybody-latin-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/anybody:vf@5.3.1/latin-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "anybody-latin-ext-standard-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/anybody:vf@5.3.1/latin-ext-standard-italic.woff2",
+    "style": "italic",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "ibm-plex-mono": {
+  "licence": "OFL-1.1",
+  "version": "v23",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "ibm-plex-mono-latin-300-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-300-normal.woff2",
+    "style": "normal",
+    "weight": 300,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "ibm-plex-mono-latin-ext-300-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-ext-300-normal.woff2",
+    "style": "normal",
+    "weight": 300,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "ibm-plex-mono-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "ibm-plex-mono-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "ibm-plex-mono-latin-500-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-500-normal.woff2",
+    "style": "normal",
+    "weight": 500,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "ibm-plex-mono-latin-ext-500-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-ext-500-normal.woff2",
+    "style": "normal",
+    "weight": 500,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "ibm-plex-mono-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "ibm-plex-mono-latin-ext-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-ext-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "ibm-plex-mono-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "ibm-plex-mono-latin-ext-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/ibm-plex-mono@5.3.2/latin-ext-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "big-shoulders": {
+  "licence": "OFL-1.1",
+  "version": "v4",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "big-shoulders-latin-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/big-shoulders:vf@5.3.1/latin-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "big-shoulders-latin-ext-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/big-shoulders:vf@5.3.1/latin-ext-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "jetbrains-mono": {
+  "licence": "OFL-1.1",
+  "version": "v24",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "jetbrains-mono-latin-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jetbrains-mono:vf@5.3.1/latin-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "jetbrains-mono-latin-ext-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jetbrains-mono:vf@5.3.1/latin-ext-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "jetbrains-mono-latin-wght-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jetbrains-mono:vf@5.3.1/latin-wght-italic.woff2",
+    "style": "italic",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "jetbrains-mono-latin-ext-wght-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jetbrains-mono:vf@5.3.1/latin-ext-wght-italic.woff2",
+    "style": "italic",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "commit-mono": {
+  "licence": "OFL-1.1",
+  "version": "v1.132",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/eigilnikolajsen/commit-mono",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "commit-mono-latin-300-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/commit-mono@5.3.1/latin-300-normal.woff2",
+    "style": "normal",
+    "weight": 300,
+    "subset": "latin",
+    "unicodeRange": null
+   },
+   {
+    "file": "commit-mono-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/commit-mono@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": null
+   },
+   {
+    "file": "commit-mono-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/commit-mono@5.3.1/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": null
+   },
+   {
+    "file": "commit-mono-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/commit-mono@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "martian-mono": {
+  "licence": "OFL-1.1",
+  "version": "v6",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "martian-mono-latin-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/martian-mono:vf@5.3.1/latin-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "martian-mono-latin-ext-standard-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/martian-mono:vf@5.3.1/latin-ext-standard-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "departure-mono": {
+  "licence": "OFL-1.1",
+  "version": "v1.500",
+  "npmVersion": "5.2.2",
+  "upstream": "https://github.com/rektdeckard/departure-mono",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "departure-mono-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/departure-mono@5.2.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "roboto-serif": {
+  "licence": "OFL-1.1",
+  "version": "v18",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "roboto-serif-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/roboto-serif:vf@5.3.2/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "roboto-serif-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/roboto-serif:vf@5.3.2/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "roboto-serif-latin-full-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/roboto-serif:vf@5.3.2/latin-full-italic.woff2",
+    "style": "italic",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "roboto-serif-latin-ext-full-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/roboto-serif:vf@5.3.2/latin-ext-full-italic.woff2",
+    "style": "italic",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "libertinus-serif": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/alerque/libertinus",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "LibertinusSerif-Regular.otf",
+    "url": "https://mirrors.ctan.org/fonts/libertinus-fonts/otf/LibertinusSerif-Regular.otf",
+    "style": "normal",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "LibertinusSerif-Semibold.otf",
+    "url": "https://mirrors.ctan.org/fonts/libertinus-fonts/otf/LibertinusSerif-Semibold.otf",
+    "style": "normal",
+    "weight": 600,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "LibertinusSerif-Bold.otf",
+    "url": "https://mirrors.ctan.org/fonts/libertinus-fonts/otf/LibertinusSerif-Bold.otf",
+    "style": "normal",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "LibertinusSerif-Italic.otf",
+    "url": "https://mirrors.ctan.org/fonts/libertinus-fonts/otf/LibertinusSerif-Italic.otf",
+    "style": "italic",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "LibertinusSerif-BoldItalic.otf",
+    "url": "https://mirrors.ctan.org/fonts/libertinus-fonts/otf/LibertinusSerif-BoldItalic.otf",
+    "style": "italic",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "space-mono": {
+  "licence": "OFL-1.1",
+  "version": "v17",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "space-mono-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-mono@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "space-mono-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-mono@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "space-mono-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-mono@5.3.1/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "space-mono-latin-ext-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-mono@5.3.1/latin-ext-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "space-mono-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-mono@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "space-mono-latin-ext-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-mono@5.3.1/latin-ext-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "space-mono-latin-700-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-mono@5.3.1/latin-700-italic.woff2",
+    "style": "italic",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "space-mono-latin-ext-700-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/space-mono@5.3.1/latin-ext-700-italic.woff2",
+    "style": "italic",
+    "weight": 700,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "redaction": {
+  "licence": "OFL-1.1",
+  "version": "v1",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "redaction-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction@5.3.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction@5.3.2/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction@5.3.2/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "xanh-mono": {
+  "licence": "OFL-1.1",
+  "version": "v19",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "xanh-mono-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/xanh-mono@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "xanh-mono-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/xanh-mono@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "xanh-mono-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/xanh-mono@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "xanh-mono-latin-ext-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/xanh-mono@5.3.1/latin-ext-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "redaction-50": {
+  "licence": "OFL-1.1",
+  "version": "v1",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "redaction-50-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-50@5.3.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-50-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-50@5.3.2/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-50-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-50@5.3.2/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "redaction-20": {
+  "licence": "OFL-1.1",
+  "version": "v1",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "redaction-20-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-20@5.3.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-20-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-20@5.3.2/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-20-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-20@5.3.2/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "redaction-35": {
+  "licence": "OFL-1.1",
+  "version": "v1",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "redaction-35-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-35@5.3.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-35-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-35@5.3.2/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-35-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-35@5.3.2/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "redaction-10": {
+  "licence": "OFL-1.1",
+  "version": "v1",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "redaction-10-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-10@5.3.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-10-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-10@5.3.2/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-10-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-10@5.3.2/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "vt323": {
+  "licence": "OFL-1.1",
+  "version": "v18",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "vt323-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/vt323@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "vt323-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/vt323@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "redaction-70": {
+  "licence": "OFL-1.1",
+  "version": "v1",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "redaction-70-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-70@5.3.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-70-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-70@5.3.2/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-70-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-70@5.3.2/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "pixelify-sans": {
+  "licence": "OFL-1.1",
+  "version": "v3",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "pixelify-sans-latin-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/pixelify-sans:vf@5.3.1/latin-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "pixelify-sans-latin-ext-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/pixelify-sans:vf@5.3.1/latin-ext-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "jersey-15": {
+  "licence": "OFL-1.1",
+  "version": "v4",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "jersey-15-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jersey-15@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "jersey-10": {
+  "licence": "OFL-1.1",
+  "version": "v4",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "jersey-10-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jersey-10@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "redaction-100": {
+  "licence": "OFL-1.1",
+  "version": "v1",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "redaction-100-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-100@5.3.2/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-100-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-100@5.3.2/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "redaction-100-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/redaction-100@5.3.2/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "jacquard-12": {
+  "licence": "OFL-1.1",
+  "version": "v8",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "jacquard-12-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jacquard-12@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "jersey-20": {
+  "licence": "OFL-1.1",
+  "version": "v4",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "jersey-20-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jersey-20@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "jersey-25": {
+  "licence": "OFL-1.1",
+  "version": "v4",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "jersey-25-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jersey-25@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "jacquard-24": {
+  "licence": "OFL-1.1",
+  "version": "v4",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "jacquard-24-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jacquard-24@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "jacquarda-bastarda-9": {
+  "licence": "OFL-1.1",
+  "version": "v6",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "jacquarda-bastarda-9-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/jacquarda-bastarda-9@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "silkscreen": {
+  "licence": "OFL-1.1",
+  "version": "v6",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "silkscreen-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/silkscreen@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "silkscreen-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/silkscreen@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "silkscreen-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/silkscreen@5.3.1/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "silkscreen-latin-ext-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/silkscreen@5.3.1/latin-ext-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "tiny5": {
+  "licence": "OFL-1.1",
+  "version": "v4",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "tiny5-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/tiny5:vf@5.3.2/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "tiny5-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/tiny5:vf@5.3.2/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "bitcount-single": {
+  "licence": "OFL-1.1",
+  "version": "v3",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "bitcount-single-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/bitcount-single:vf@5.3.1/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "bitcount-single-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/bitcount-single:vf@5.3.1/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "bitcount-prop-single": {
+  "licence": "OFL-1.1",
+  "version": "v3",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "bitcount-prop-single-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/bitcount-prop-single:vf@5.3.1/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "bitcount-prop-single-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/bitcount-prop-single:vf@5.3.1/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "sixtyfour": {
+  "licence": "OFL-1.1",
+  "version": "v3",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "sixtyfour-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/sixtyfour:vf@5.3.1/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "sixtyfour-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/sixtyfour:vf@5.3.1/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "unifrakturcook": {
+  "licence": "OFL-1.1",
+  "upstream": "http://unifraktur.sourceforge.net/cook.html",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "UnifrakturCook-Bold.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/unifrakturcook/UnifrakturCook-Bold.ttf",
+    "style": "normal",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "unifrakturmaguntia": {
+  "licence": "OFL-1.1",
+  "upstream": "http://unifraktur.sourceforge.net/maguntia.html",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "UnifrakturMaguntia-Book.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/unifrakturmaguntia/UnifrakturMaguntia-Book.ttf",
+    "style": "normal",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "bitcount-grid-double": {
+  "licence": "OFL-1.1",
+  "version": "v3",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "bitcount-grid-double-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/bitcount-grid-double:vf@5.3.1/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "bitcount-grid-double-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/bitcount-grid-double:vf@5.3.1/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "doto": {
+  "licence": "OFL-1.1",
+  "version": "v3",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "doto-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/doto:vf@5.3.1/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "doto-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/doto:vf@5.3.1/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "reenie-beanie": {
+  "licence": "OFL-1.1",
+  "version": "v22",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "reenie-beanie-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/reenie-beanie@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "handjet": {
+  "licence": "OFL-1.1",
+  "version": "v23",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "handjet-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/handjet:vf@5.3.2/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "handjet-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/handjet:vf@5.3.2/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C4,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "zeyada": {
+  "licence": "OFL-1.1",
+  "version": "v22",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "zeyada-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/zeyada@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "zeyada-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/zeyada@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "homemade-apple": {
+  "licence": "Apache-2.0",
+  "version": "v24",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "homemade-apple-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/homemade-apple@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "la-belle-aurore": {
+  "licence": "OFL-1.1",
+  "version": "v23",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "la-belle-aurore-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/la-belle-aurore@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "la-belle-aurore-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/la-belle-aurore@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "meddon": {
+  "licence": "OFL-1.1",
+  "version": "v27",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "meddon-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/meddon@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "meddon-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/meddon@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "pinyon-script": {
+  "licence": "OFL-1.1",
+  "version": "v24",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "pinyon-script-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/pinyon-script@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "pinyon-script-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/pinyon-script@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "petit-formal-script": {
+  "licence": "OFL-1.1",
+  "version": "v19",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "petit-formal-script-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/petit-formal-script@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "petit-formal-script-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/petit-formal-script@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "grenze-gotisch": {
+  "licence": "OFL-1.1",
+  "version": "v20",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "grenze-gotisch-latin-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/grenze-gotisch:vf@5.3.1/latin-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "grenze-gotisch-latin-ext-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/grenze-gotisch:vf@5.3.1/latin-ext-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "geist-pixel": {
+  "licence": "OFL-1.1",
+  "version": "v1",
+  "npmVersion": "5.3.2",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "geist-pixel-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/geist-pixel:vf@5.3.2/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "geist-pixel-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/geist-pixel:vf@5.3.2/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "noto-sans-symbols": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/notofonts/symbols",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "NotoSansSymbols-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssymbols/NotoSansSymbols%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "noto-sans-symbols-2": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/notofonts/symbols",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "NotoSansSymbols2-Regular.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosanssymbols2/NotoSansSymbols2-Regular.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "noto-music": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/notofonts/music",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "NotoMusic-Regular.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notomusic/NotoMusic-Regular.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "almendra": {
+  "licence": "OFL-1.1",
+  "version": "v28",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "almendra-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/almendra@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "almendra-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/almendra@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "almendra-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/almendra@5.3.1/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "almendra-latin-ext-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/almendra@5.3.1/latin-ext-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "almendra-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/almendra@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "almendra-latin-ext-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/almendra@5.3.1/latin-ext-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "almendra-latin-700-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/almendra@5.3.1/latin-700-italic.woff2",
+    "style": "italic",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "almendra-latin-ext-700-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/almendra@5.3.1/latin-ext-700-italic.woff2",
+    "style": "italic",
+    "weight": 700,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "noto-sans-math": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/notofonts/math",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "NotoSansMath-Regular.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/notosansmath/NotoSansMath-Regular.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "caveat": {
+  "licence": "OFL-1.1",
+  "version": "v23",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "caveat-latin-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/caveat:vf@5.3.1/latin-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "caveat-latin-ext-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/caveat:vf@5.3.1/latin-ext-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "noto-sans-ogham": {
+  "licence": "OFL-1.1",
+  "version": "v18",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "noto-sans-ogham-ogham-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-ogham@5.3.1/ogham-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "ogham",
+    "unicodeRange": "U+1680-169C"
+   },
+   {
+    "file": "noto-sans-ogham-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-ogham@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "texturina": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/Omnibus-Type/Texturina",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Texturina-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/texturina/Texturina%5Bopsz%2Cwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "Texturina-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/texturina/Texturina-Italic%5Bopsz%2Cwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "gfs-didot": {
+  "licence": "OFL-1.1",
+  "version": "v18",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "gfs-didot-greek-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/gfs-didot@5.3.1/greek-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "greek",
+    "unicodeRange": "U+0370-0377,U+037A-037F,U+0384-038A,U+038C,U+038E-03A1,U+03A3-03FF"
+   },
+   {
+    "file": "gfs-didot-greek-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/gfs-didot@5.3.1/greek-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "greek-ext",
+    "unicodeRange": "U+1F00-1FFF"
+   },
+   {
+    "file": "gfs-didot-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/gfs-didot@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "noto-sans-runic": {
+  "licence": "OFL-1.1",
+  "version": "v18",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "noto-sans-runic-runic-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-runic@5.3.1/runic-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "runic",
+    "unicodeRange": "U+16A0-16F8"
+   },
+   {
+    "file": "noto-sans-runic-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-runic@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "frank-ruhl-libre": {
+  "licence": "OFL-1.1",
+  "version": "v23",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "frank-ruhl-libre-hebrew-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/frank-ruhl-libre:vf@5.3.1/hebrew-wght-normal.woff2",
+    "style": "normal",
+    "subset": "hebrew",
+    "variable": true,
+    "unicodeRange": "U+0307-0308,U+0590-05FF,U+200C-2010,U+20AA,U+25CC,U+FB1D-FB4F"
+   },
+   {
+    "file": "frank-ruhl-libre-latin-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/frank-ruhl-libre:vf@5.3.1/latin-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "frank-ruhl-libre-latin-ext-wght-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/frank-ruhl-libre:vf@5.3.1/latin-ext-wght-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "noto-sans-linear-b": {
+  "licence": "OFL-1.1",
+  "version": "v18",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "noto-sans-linear-b-linear-b-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-linear-b@5.3.1/linear-b-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "linear-b",
+    "unicodeRange": "U+10000-100FF,U+10100-10102,U+10107-10133,U+10137-1013F"
+   },
+   {
+    "file": "noto-sans-linear-b-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-linear-b@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "climate-crisis": {
+  "licence": "OFL-1.1",
+  "version": "v15",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "climate-crisis-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/climate-crisis:vf@5.3.1/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "climate-crisis-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/climate-crisis:vf@5.3.1/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "flow-circular": {
+  "licence": "OFL-1.1",
+  "version": "v15",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "flow-circular-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/flow-circular@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "flow-block": {
+  "licence": "OFL-1.1",
+  "version": "v15",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "flow-block-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/flow-block@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "noto-sans-glagolitic": {
+  "licence": "OFL-1.1",
+  "version": "v19",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "noto-sans-glagolitic-glagolitic-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-glagolitic@5.3.1/glagolitic-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "glagolitic",
+    "unicodeRange": "U+0303,U+0305,U+0484,U+0487,U+0589,U+10FB,U+205A,U+2C00-2C5F,U+2E43,U+A66F,U+1E000-1E006,U+1E008-1E018,U+1E01B-1E021,U+1E023-1E024,U+1E026-1E02A"
+   },
+   {
+    "file": "noto-sans-glagolitic-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/noto-sans-glagolitic@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "linefont": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/dy/linefont",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Linefont-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/linefont/Linefont%5Bwdth%2Cwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "nabla": {
+  "licence": "OFL-1.1",
+  "version": "v17",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "nabla-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/nabla:vf@5.3.1/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "nabla-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/nabla:vf@5.3.1/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "kablammo": {
+  "licence": "OFL-1.1",
+  "version": "v4",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "kablammo-latin-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/kablammo:vf@5.3.1/latin-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin",
+    "variable": true,
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "kablammo-latin-ext-full-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/kablammo:vf@5.3.1/latin-ext-full-normal.woff2",
+    "style": "normal",
+    "subset": "latin-ext",
+    "variable": true,
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "libre-caslon-text": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/impallari/Libre-Caslon-Text",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "LibreCaslonText-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/librecaslontext/LibreCaslonText%5Bwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "LibreCaslonText-Italic-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/librecaslontext/LibreCaslonText-Italic%5Bwght%5D.ttf",
+    "style": "italic",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "wavefont": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/dy/wavefont",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "Wavefont-VF.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/wavefont/Wavefont%5BROND%2CYELA%2Cwght%5D.ttf",
+    "style": "normal",
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ },
+ "special-elite": {
+  "licence": "Apache-2.0",
+  "version": "v20",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "special-elite-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/special-elite@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   }
+  ]
+ },
+ "courier-prime": {
+  "licence": "OFL-1.1",
+  "version": "v11",
+  "npmVersion": "5.3.1",
+  "upstream": "https://github.com/google/fonts",
+  "via": "fontsource",
+  "files": [
+   {
+    "file": "courier-prime-latin-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/courier-prime@5.3.1/latin-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "courier-prime-latin-ext-400-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/courier-prime@5.3.1/latin-ext-400-normal.woff2",
+    "style": "normal",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "courier-prime-latin-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/courier-prime@5.3.1/latin-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "courier-prime-latin-ext-700-normal.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/courier-prime@5.3.1/latin-ext-700-normal.woff2",
+    "style": "normal",
+    "weight": 700,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "courier-prime-latin-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/courier-prime@5.3.1/latin-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "courier-prime-latin-ext-400-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/courier-prime@5.3.1/latin-ext-400-italic.woff2",
+    "style": "italic",
+    "weight": 400,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   },
+   {
+    "file": "courier-prime-latin-700-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/courier-prime@5.3.1/latin-700-italic.woff2",
+    "style": "italic",
+    "weight": 700,
+    "subset": "latin",
+    "unicodeRange": "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD"
+   },
+   {
+    "file": "courier-prime-latin-ext-700-italic.woff2",
+    "url": "https://cdn.jsdelivr.net/fontsource/fonts/courier-prime@5.3.1/latin-ext-700-italic.woff2",
+    "style": "italic",
+    "weight": 700,
+    "subset": "latin-ext",
+    "unicodeRange": "U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF"
+   }
+  ]
+ },
+ "old-standard-tt": {
+  "licence": "OFL-1.1",
+  "upstream": "https://github.com/akryukov/oldstand",
+  "via": "upstream",
+  "files": [
+   {
+    "file": "OldStandard-Regular.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/oldstandardtt/OldStandard-Regular.ttf",
+    "style": "normal",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "OldStandard-Bold.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/oldstandardtt/OldStandard-Bold.ttf",
+    "style": "normal",
+    "weight": 700,
+    "subset": "full",
+    "unicodeRange": null
+   },
+   {
+    "file": "OldStandard-Italic.ttf",
+    "url": "https://raw.githubusercontent.com/google/fonts/main/ofl/oldstandardtt/OldStandard-Italic.ttf",
+    "style": "italic",
+    "weight": 400,
+    "subset": "full",
+    "unicodeRange": null
+   }
+  ]
+ }
+}

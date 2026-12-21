@@ -1,0 +1,10 @@
+[
+ {"shot":"design/directions/04-illuminated/work/c/reader.png"},
+ {"goto":"design/directions/04-illuminated/index.html#library"},{"wait":1800},{"shot":"design/directions/04-illuminated/work/c/library.png"},
+ {"goto":"design/directions/04-illuminated/index.html#studio"},{"wait":1800},{"shot":"design/directions/04-illuminated/work/c/studio.png"},
+ {"goto":"design/directions/04-illuminated/index.html#summon"},{"wait":9000},{"shot":"design/directions/04-illuminated/work/c/summon.png"},
+ {"goto":"design/directions/04-illuminated/index.html#human-memory"},{"wait":1800},{"shot":"design/directions/04-illuminated/work/c/hm.png"},
+ {"goto":"design/directions/04-illuminated/index.html#agent-memory"},{"wait":1800},{"shot":"design/directions/04-illuminated/work/c/am.png"},
+ {"goto":"design/directions/04-illuminated/index.html#discovery"},{"wait":1800},{"shot":"design/directions/04-illuminated/work/c/disc.png"},
+ {"goto":"design/directions/04-illuminated/index.html#graph"},{"wait":1800},{"shot":"design/directions/04-illuminated/work/c/graph.png"}
+]

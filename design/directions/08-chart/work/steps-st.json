@@ -1,0 +1,5 @@
+[
+ {"eval":"FS.studio.demo('claude') && 1"},{"wait":500},{"shot":"design/directions/08-chart/work/st2.png"},
+ {"key":"Enter"},{"wait":4200},{"shot":"design/directions/08-chart/work/st3.png"},
+ {"key":"Escape"},{"wait":600},{"key":"n"},{"wait":500},{"shot":"design/directions/08-chart/work/st4.png"}
+]

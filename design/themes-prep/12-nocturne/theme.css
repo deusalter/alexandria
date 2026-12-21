@@ -1,0 +1,1552 @@
+/* ==========================================================================
+   Alexandria Theme Pack: 12-nocturne — Lucubration
+   Work by lamplight: one continuous night in which the only light is attention.
+   Ground: indigo-dyed mezzotint plate (#10132E) raked by warm lamplight;
+   blocks of words lie in lamp-black cast shadows (#15120E) so body prose stays
+   calm, flat, and glare-free. Voices are told apart by kind of light, face,
+   and greyscale-safe geometric seals.
+   ========================================================================== */
+
+:root {
+  font-synthesis: none;
+  color-scheme: dark;
+
+  /* Core nocturnal palette — verbatim from design/directions/12-nocturne/css/base.css & meta.json */
+  --plate-indigo: #10132E;
+  --far: #0A0C11;
+  --ground: #15120E;
+  --shadow-cap: #272727;
+
+  /* Inks */
+  --book: #D3CAB7;
+  --book-2: #B4AC9B;
+  --dim: #A39B8A;
+  --faint: #9C9483;
+  --hair: rgba(211, 202, 183, .14);
+
+  /* Provenance voices */
+  --ines: #E0CFAE;
+  --flame: #E9A95B;
+  --corr: #CFC2A6;
+  --claude: #B7C3D3;
+  --codex: #CBC6DC;
+  --anti: #A2C8B5;
+  --latent: #9A958C;
+  --occult: #B4472F;
+  --occult-t: #E0805F;
+  --underlight: rgba(233, 169, 91, .22);
+
+  /* Blackbody afterglow stops (1300 K -> 4200 K, computed via js/core.js afterglow()) */
+  --ember-2011: #CF5A2C;
+  --ember-2013: #D86836;
+  --ember-2019: #E59650;
+  --ember-2026a: #EDC78E;
+  --ember-2026b: #F4DDB7;
+
+  /* Typography compensation for light-on-dark halation */
+  --book-wght: 360;
+  --ines-grad: -30;
+  --ease: cubic-bezier(.65, 0, .35, 1);
+
+  /* Rocked mezzotint plate burr texture in sRGB space (centered at 0.50 so soft-light never washes out #10132E indigo) */
+  --mezzotint-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220' viewBox='0 0 220 220'%3E%3Cfilter id='b' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23b)'/%3E%3C/svg%3E");
+
+  /* Greyscale-safe provenance seals (exact SVG geometry from js/core.js seal()) */
+  --seal-flame: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Cpath d='M7 1 C8.2 4.9 11.7 6.7 11.2 9.3 C10.7 11.9 8.8 13 7 13 C5.2 13 3.3 11.9 2.8 9.3 C2.3 6.7 5.8 4.9 7 1 Z' fill='%23E9A95B'/%3E%3C/svg%3E");
+  --seal-claude-80: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.5' fill='none' stroke='%23B7C3D3' stroke-opacity='0.44' stroke-width='1.1'/%3E%3Cpath d='M8 1.5 A6.5 6.5 0 0 1 8 14.5 A3.9 6.5 0 0 1 8 1.5 Z' fill='%23B7C3D3'/%3E%3C/svg%3E");
+  --seal-claude-40: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6.5' fill='none' stroke='%23B7C3D3' stroke-opacity='0.44' stroke-width='1.1'/%3E%3Cpath d='M8 1.5 A6.5 6.5 0 0 1 8 14.5 A1.3 6.5 0 0 0 8 1.5 Z' fill='%23B7C3D3'/%3E%3C/svg%3E");
+  --seal-codex-5: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Crect x='1' y='2.6' width='14' height='10.8' fill='none' stroke='%23CBC6DC' stroke-opacity='0.48' stroke-width='1'/%3E%3Cline x1='3.2' x2='3.2' y1='4.3' y2='11.7' stroke='%23CBC6DC' stroke-width='1.35'/%3E%3Cline x1='5.6' x2='5.6' y1='4.3' y2='11.7' stroke='%23CBC6DC' stroke-width='1.35'/%3E%3Cline x1='8' x2='8' y1='4.3' y2='11.7' stroke='%23CBC6DC' stroke-width='1.35'/%3E%3Cline x1='10.4' x2='10.4' y1='4.3' y2='11.7' stroke='%23CBC6DC' stroke-width='1.35'/%3E%3Cline x1='12.8' x2='12.8' y1='4.3' y2='11.7' stroke='%23CBC6DC' stroke-width='1.35'/%3E%3C/svg%3E");
+  --seal-anti-9: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 16 16'%3E%3Cg fill='%23A2C8B5'%3E%3Ccircle cx='8' cy='8' r='1.2'/%3E%3Ccircle cx='3.8' cy='5.5' r='1.2'/%3E%3Ccircle cx='12.2' cy='5.9' r='1.2'/%3E%3Ccircle cx='6.3' cy='11.8' r='1.2'/%3E%3Ccircle cx='10.5' cy='11.4' r='1.2'/%3E%3Ccircle cx='3.4' cy='10.1' r='1.2'/%3E%3Ccircle cx='8.4' cy='3.4' r='1.2'/%3E%3Ccircle cx='12.8' cy='9.5' r='1.2'/%3E%3Ccircle cx='5.7' cy='3.6' r='1.2'/%3E%3C/g%3E%3C/svg%3E");
+  --seal-book: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14'%3E%3Crect x='3.4' y='3.4' width='7.2' height='7.2' fill='none' stroke='%23A39B8A' stroke-width='1'/%3E%3C/svg%3E");
+}
+
+/* ---------- Reset & Base Dyed Indigo Plate ---------- */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--plate-indigo);
+  scroll-behavior: smooth;
+}
+
+body.app {
+  position: relative;
+  margin: 0;
+  min-height: 100vh;
+  color: var(--book);
+  font-family: "Literata", serif;
+  font-weight: var(--book-wght);
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  font-variation-settings: "opsz" 16;
+
+  /* Indigo-dyed mezzotint plate (the Blue Qur'an ground, #10132E in shadow) */
+  background-color: var(--plate-indigo);
+  background-image:
+    radial-gradient(ellipse 46% 18% at 94% 4%, rgba(226, 166, 106, .34) 0%, rgba(164, 108, 58, .16) 44%, transparent 76%),
+    radial-gradient(ellipse 52% 28% at 6% 10%, rgba(30, 38, 86, .42), transparent 72%),
+    linear-gradient(180deg, #10132E 0%, #0E1128 42%, #0F122B 74%, #0B0D1D 100%);
+  overflow-x: hidden;
+}
+
+/* Subtle continuous mezzotint plate burr across the entire viewport (including behind header) */
+body.app::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--mezzotint-grain);
+  background-size: 220px 220px;
+  mix-blend-mode: soft-light;
+  opacity: .38;
+}
+
+::selection {
+  background: rgba(233, 169, 91, .28);
+  color: inherit;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* ---------- Site Header (Quiet Floating Night Furniture, continuous with the indigo plate) ---------- */
+.site-header {
+  position: relative;
+  z-index: 10;
+  isolation: isolate;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 32px;
+  width: 100%;
+  padding: 28px max(56px, calc((100% - 1248px) / 2)) 20px;
+  background-color: var(--plate-indigo);
+  background-image:
+    radial-gradient(ellipse 48% 220% at 95% 110%, rgba(226, 164, 102, .44) 0%, rgba(174, 114, 62, .24) 36%, transparent 74%);
+}
+
+.site-header::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--mezzotint-grain);
+  background-size: 220px 220px;
+  mix-blend-mode: soft-light;
+  opacity: .55;
+}
+
+.site-header > * {
+  position: relative;
+  z-index: 2;
+}
+
+.site-header::after {
+  content: "";
+  position: absolute;
+  left: max(56px, calc((100% - 1248px) / 2));
+  right: max(56px, calc((100% - 1248px) / 2));
+  bottom: 0;
+  height: 1px;
+  z-index: 2;
+  background: linear-gradient(90deg, transparent, rgba(211, 202, 183, .14) 18%, rgba(233, 169, 91, .24) 55%, rgba(211, 202, 183, .10) 88%, transparent);
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "Cormorant Garamond", serif;
+  font-weight: 500;
+  font-size: 26px;
+  letter-spacing: .01em;
+  line-height: 1;
+  color: var(--book);
+  flex: none;
+}
+
+.brand::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  background: var(--seal-flame) center / contain no-repeat;
+  opacity: .92;
+}
+
+.site-nav {
+  display: flex;
+  align-items: center;
+}
+
+.nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 26px;
+}
+
+.nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: oldstyle-nums;
+  letter-spacing: .10em;
+  font-size: 14px;
+  font-weight: 420;
+  color: var(--faint);
+  padding: 4px 2px 6px;
+  transition: color .3s var(--ease);
+}
+
+.nav-link:hover {
+  color: var(--book);
+}
+
+.nav-link.is-current,
+.nav-link[aria-current="page"] {
+  color: var(--ines);
+}
+
+/* Night-chart lit dot + flame halo on the active surface */
+.nav-link.is-current::before,
+.nav-link[aria-current="page"]::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--flame);
+  box-shadow: 0 0 10px 3px rgba(233, 169, 91, .60);
+}
+
+.nav-link.is-current::after,
+.nav-link[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--flame) 30%, var(--flame) 70%, transparent);
+  opacity: .75;
+}
+
+/* ---------- Workspace & Full-Bleed Lit Night Regions ---------- */
+.workspace {
+  position: relative;
+  z-index: 1;
+}
+
+.surface {
+  position: relative;
+  width: 100%;
+  padding: 88px 56px 104px;
+  isolation: isolate;
+  background-color: var(--plate-indigo);
+}
+
+/* sRGB-centered mezzotint burr catching each surface's raking light over real #10132E indigo, strictly UNDER all dark cast-shadow reading wells */
+.surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image: var(--mezzotint-grain);
+  background-size: 220px 220px;
+  mix-blend-mode: soft-light;
+  opacity: .55;
+}
+
+/* Whisper-faint regional falloff separation between surfaces (no box borders) */
+.surface + .surface::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 6%;
+  right: 6%;
+  height: 1px;
+  z-index: 1;
+  background: linear-gradient(90deg, transparent, rgba(211, 202, 183, .08) 25%, rgba(211, 202, 183, .13) 50%, rgba(211, 202, 183, .08) 75%, transparent);
+}
+
+.surface-label {
+  margin: 0;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: oldstyle-nums;
+  letter-spacing: .12em;
+  font-size: 13.5px;
+  font-weight: 420;
+  color: var(--dim);
+}
+
+/* ==========================================================================
+   1. READER — The Desk (lamp behind right shoulder, single outer right margin)
+   ========================================================================== */
+.reader {
+  padding-top: 64px;
+  padding-bottom: 112px;
+  /* Full-bleed warm raking desk lamp across the right mezzotint plate + subtle dust motes in the beam (mirrors 02-reader.png) */
+  background-image:
+    radial-gradient(1.2px 1.2px at 84% 11%, rgba(255, 228, 182, .68), transparent),
+    radial-gradient(1px 1px at 91% 18%, rgba(255, 222, 174, .52), transparent),
+    radial-gradient(1.5px 1.5px at 78% 23%, rgba(255, 218, 168, .48), transparent),
+    radial-gradient(1px 1px at 94% 30%, rgba(255, 222, 174, .46), transparent),
+    radial-gradient(1.2px 1.2px at 87% 38%, rgba(255, 216, 162, .40), transparent),
+    radial-gradient(1px 1px at 80% 7%, rgba(255, 228, 188, .58), transparent),
+    radial-gradient(1.2px 1.2px at 96% 13%, rgba(255, 220, 170, .42), transparent),
+    radial-gradient(ellipse 52% 66% at 95% 12%, rgba(226, 164, 102, .56) 0%, rgba(174, 114, 62, .34) 30%, rgba(88, 56, 38, .15) 56%, transparent 80%),
+    radial-gradient(ellipse 34% 40% at 10% 90%, rgba(164, 104, 54, .22) 0%, transparent 72%);
+}
+
+.reader-head {
+  position: relative;
+  z-index: 2;
+  max-width: 1200px;
+  margin: 0 auto 56px;
+  padding-left: 44px;
+}
+
+.reader-work {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: oldstyle-nums;
+  letter-spacing: .11em;
+  font-size: 13.5px;
+  font-weight: 420;
+  color: var(--dim);
+}
+
+.reader-work::before {
+  content: "";
+  width: 11px;
+  height: 11px;
+  background: var(--seal-book) center / contain no-repeat;
+  opacity: .85;
+}
+
+.reader-chapter {
+  margin: 22px 0 0;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: oldstyle-nums;
+  letter-spacing: .10em;
+  font-size: 13.5px;
+  font-weight: 420;
+  color: var(--book-2);
+}
+
+.reader-title {
+  margin: 8px 0 0 -2px;
+  max-width: 12.5em;
+  font-family: "Cormorant Garamond", serif;
+  font-weight: 500;
+  font-size: 64px;
+  line-height: 1.04;
+  letter-spacing: -.005em;
+  color: #DFD7C6;
+  text-wrap: balance;
+}
+
+/* Single outer right margin layout:
+   Col 1 = book measure (~65ch actual prose inside 44px horizontal padding = 740px)
+   Col 2 = right margin (Ines + agents) */
+.reader-spread {
+  position: relative;
+  z-index: 2;
+  max-width: 1200px;
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(0, 740px) minmax(320px, 380px);
+  grid-template-rows: auto 1fr;
+  column-gap: 72px;
+  row-gap: 44px;
+  align-items: start;
+}
+
+/* Book reading column inside a deeply feathered lamp-black cast shadow
+   (quiet flat #15120E well behind prose; soft umbra melting into indigo left, cast cleanly against lit right plate) */
+.reader-body {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  position: relative;
+  padding: 36px 44px 44px;
+  background: var(--ground);
+  border-radius: 20px;
+  box-shadow:
+    0 0 32px 18px var(--ground),
+    -26px 16px 64px 36px rgba(15, 13, 12, .92),
+    -64px 28px 104px 48px rgba(10, 12, 26, .80),
+    10px -2px 30px 8px rgba(21, 18, 14, .82);
+
+  font-family: "Literata", serif;
+  font-weight: var(--book-wght);
+  font-size: 19.5px;
+  line-height: 1.66;
+  color: var(--book);
+  font-variation-settings: "opsz" 20;
+  font-feature-settings: "onum", "pnum", "kern", "liga";
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  text-wrap: pretty;
+}
+
+.reader-body p[data-block] {
+  margin: 0;
+  text-indent: 1.45em;
+}
+
+.reader-body p[data-block="1"] {
+  text-indent: 0;
+}
+
+/* Signature Lucubration book opening: first line in true small caps */
+.reader-body p[data-block="1"]::first-line {
+  font-variant-caps: all-small-caps;
+  letter-spacing: .05em;
+}
+
+.reader-body p[data-block] + p[data-block] {
+  margin-top: .20em;
+}
+
+/* Ines's highlight: underlit from below the baseline, never a neon highlight bar */
+.passage-mark[data-provenance="human"] {
+  background-color: transparent;
+  background-image: linear-gradient(to top, rgba(233, 169, 91, .24) 0, rgba(233, 169, 91, .24) .48em, transparent .92em);
+  color: #EFE5D1;
+  padding: 0 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Anchored agent spans: kind-of-light underlines (greyscale-safe: solid vs dashed vs dotted) */
+.passage-ref[data-ref="claude"] {
+  text-decoration: underline 1.5px var(--claude);
+  text-underline-offset: .25em;
+  text-decoration-skip-ink: auto;
+  background-image: linear-gradient(to top, rgba(183, 195, 211, .11) 0, transparent .85em);
+}
+
+.passage-ref[data-ref="codex"] {
+  text-decoration: underline dashed 1.5px var(--codex);
+  text-underline-offset: .25em;
+  text-decoration-skip-ink: auto;
+  background-image: linear-gradient(to top, rgba(203, 198, 220, .10) 0, transparent .8em);
+}
+
+.passage-ref[data-ref="antigravity"] {
+  text-decoration: underline dotted 1.8px var(--anti);
+  text-underline-offset: .26em;
+  text-decoration-skip-ink: auto;
+  background-image: linear-gradient(to top, rgba(162, 200, 181, .11) 0, transparent .85em);
+}
+
+.fn-ref {
+  font-size: .78em;
+  color: var(--dim);
+  margin-left: 1px;
+  vertical-align: .35em;
+}
+
+/* ---------- Right Margin Columns ---------- */
+.reader-notes-human {
+  grid-column: 2;
+  grid-row: 1;
+  margin-top: 96px; /* Aligns beside paragraph 2 */
+}
+
+.reader-notes-agents {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 92px;
+  margin-top: 120px; /* Distributes glosses down alongside ¶3–¶5 */
+}
+
+.note {
+  position: relative;
+  padding: 18px 22px 20px;
+}
+
+.note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin-bottom: 8px;
+}
+
+.note-author,
+.note-date,
+.note-loc,
+.note-kind,
+.confidence-value {
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .09em;
+  font-size: 13px;
+  font-weight: 420;
+  line-height: 1.3;
+}
+
+.note-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.note-loc {
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--faint);
+}
+
+.note-body {
+  margin: 0;
+}
+
+/* ----- Voice 1: INES — Emitted Flame (Roboto Serif, GRAD -30, teardrop seal, ember date) ----- */
+.note-human[data-provenance="human"] {
+  background: var(--ground);
+  border-radius: 12px;
+  /* Stepped lamp-black cast shadow against the raked golden right plate */
+  box-shadow:
+    0 0 22px 12px var(--ground),
+    -18px 16px 42px 16px rgba(13, 11, 9, .92),
+    -36px 24px 66px 20px rgba(12, 11, 14, .65);
+}
+
+/* Fine warm ray connecting ¶2 to her note */
+.note-human::before {
+  content: "";
+  position: absolute;
+  left: -58px;
+  top: 24px;
+  width: 40px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(233, 169, 91, .45), rgba(233, 169, 91, .10));
+}
+
+.note-human .note-author {
+  color: var(--ines);
+}
+
+.note-human .note-author::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  flex: none;
+  background: var(--seal-flame) center / contain no-repeat;
+}
+
+/* 23 Jan 2011 -> deep blackbody ember */
+.note-human .note-date {
+  color: var(--ember-2011);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.note-human .note-body {
+  font-family: "Roboto Serif", serif;
+  font-weight: 400;
+  font-variation-settings: "GRAD" var(--ines-grad), "opsz" 14, "wdth" 100;
+  font-size: 15.5px;
+  line-height: 1.56;
+  color: var(--ines);
+}
+
+/* ----- Voice 2: CLAUDE CODE — Reflected Moonlight (Newsreader italic, 0.80 gibbous moon, soft pressed-leaf shadow, inference) ----- */
+.note-agent[data-provenance="claude"] {
+  background: #12151F;
+  border-radius: 28px;
+  /* Soft pressed-leaf shadow + silver-blue moonlight corona (closest-side fade guarantees zero clipping seam) */
+  box-shadow:
+    0 0 24px 12px #12151F,
+    -16px 22px 54px 20px rgba(8, 10, 20, .94),
+    28px -22px 84px 26px rgba(194, 210, 232, .24);
+}
+
+.note-agent[data-provenance="claude"]::before {
+  content: "";
+  position: absolute;
+  inset: -82px -96px -72px -60px;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(closest-side at 62% 38%, rgba(204, 218, 238, .32) 0%, rgba(146, 168, 204, .14) 48%, transparent 100%);
+}
+
+.note-agent[data-provenance="claude"] .note-author {
+  color: var(--claude);
+}
+
+.note-agent[data-provenance="claude"] .note-author::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: var(--seal-claude-80) center / contain no-repeat;
+}
+
+.note-agent[data-provenance="claude"] .note-body {
+  font-family: "Newsreader", serif;
+  font-style: italic;
+  font-weight: 420;
+  font-variation-settings: "opsz" 16;
+  font-size: 16.5px;
+  line-height: 1.56;
+  color: var(--claude);
+}
+
+/* Epistemic grammar: Inference vs Fact (dotted rule + confidence meter + italic label vs solid boxed fact) */
+.note-agent[data-epistemic="inference"] .note-kind {
+  color: var(--claude);
+  font-style: italic;
+  border-bottom: 1px dotted rgba(183, 195, 211, .58);
+  padding-bottom: 1px;
+}
+
+.note-confidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-left: auto;
+}
+
+.confidence-meter {
+  width: 44px;
+  height: 5px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: rgba(183, 195, 211, .16);
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid rgba(183, 195, 211, .28);
+}
+
+.confidence-meter::-webkit-meter-bar {
+  background: rgba(183, 195, 211, .14);
+  border: 0;
+  border-radius: 3px;
+}
+
+.confidence-meter::-webkit-meter-optimum-value,
+.confidence-meter::-webkit-meter-suboptimum-value {
+  background: linear-gradient(90deg, rgba(183, 195, 211, .55), var(--claude));
+  border-radius: 2px;
+}
+
+.confidence-value {
+  color: var(--book-2);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+/* ----- Voice 3: CODEX — Transmitted Slit Light (Commit Mono, 5-slit seal, hard shutter shadow + chromatic slit blades, Recorded fact) ----- */
+.note-agent[data-provenance="codex"] {
+  background: #14131B;
+  border-radius: 1px;
+  border-left: 2px solid rgba(203, 198, 220, .70);
+  /* Short, hard square-cornered shutter shadow (contrasts directly with Claude's soft leaf shadow) */
+  box-shadow:
+    -7px 7px 12px 2px rgba(7, 7, 13, .96),
+    0 0 0 1px rgba(203, 198, 220, .14);
+}
+
+/* Hard narrow shuttered slit blade above Codex with red/blue spectral dispersion (mirrors 02e-reader-codex-answered.png) */
+.note-agent[data-provenance="codex"]::before {
+  content: "";
+  position: absolute;
+  left: -46px;
+  right: -72px;
+  top: -18px;
+  height: 9px;
+  pointer-events: none;
+  transform: rotate(-1.6deg);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(236, 130, 122, .56) 18%,
+    rgba(242, 240, 252, .95) 48%,
+    rgba(132, 166, 246, .54) 80%,
+    transparent 100%
+  );
+  filter: blur(.45px);
+  opacity: .92;
+}
+
+/* Second narrow transmitted slit blade below Codex */
+.note-agent[data-provenance="codex"]::after {
+  content: "";
+  position: absolute;
+  left: -22px;
+  right: -54px;
+  bottom: -15px;
+  height: 4px;
+  pointer-events: none;
+  transform: rotate(-1.2deg);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(236, 130, 122, .38) 20%,
+    rgba(228, 226, 248, .80) 50%,
+    rgba(132, 166, 246, .38) 82%,
+    transparent 100%
+  );
+  opacity: .78;
+}
+
+.note-agent[data-provenance="codex"] .note-author {
+  color: var(--codex);
+}
+
+.note-agent[data-provenance="codex"] .note-author::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: var(--seal-codex-5) center / contain no-repeat;
+}
+
+.note-agent[data-provenance="codex"] .note-kind {
+  color: var(--codex);
+  margin-left: auto;
+  font-family: "Commit Mono", monospace;
+  font-variant-caps: normal;
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: .10em;
+  padding: 2px 7px;
+  border: 1px solid rgba(203, 198, 220, .38);
+}
+
+.note-agent[data-provenance="codex"] .note-body {
+  font-family: "Commit Mono", monospace;
+  font-weight: 400;
+  font-size: 13.5px;
+  line-height: 1.66;
+  letter-spacing: -.01em;
+  color: var(--codex);
+}
+
+/* ----- Voice 4: ANTIGRAVITY — Phosphorescent Sea-Grain (Archivo wdth 108, 9-dot stipple seal, faint phosphor halo) ----- */
+.note-agent[data-provenance="antigravity"] {
+  background: #101715;
+  border-radius: 16px;
+  /* Near-contact shadow + faint sea-phosphor glow */
+  box-shadow:
+    0 0 18px 8px #101715,
+    0 0 42px 14px rgba(102, 206, 158, .16);
+}
+
+.note-agent[data-provenance="antigravity"]::before {
+  content: "";
+  position: absolute;
+  inset: -44px -52px;
+  z-index: -1;
+  pointer-events: none;
+  background-image:
+    radial-gradient(1.5px 1.5px at 14% 22%, rgba(162, 200, 181, .75), transparent),
+    radial-gradient(1.2px 1.2px at 86% 18%, rgba(162, 200, 181, .65), transparent),
+    radial-gradient(1.6px 1.6px at 90% 74%, rgba(162, 200, 181, .70), transparent),
+    radial-gradient(1.3px 1.3px at 10% 78%, rgba(162, 200, 181, .62), transparent),
+    radial-gradient(1.2px 1.2px at 44% 10%, rgba(162, 200, 181, .55), transparent),
+    radial-gradient(1.4px 1.4px at 66% 90%, rgba(162, 200, 181, .65), transparent),
+    radial-gradient(1.2px 1.2px at 26% 88%, rgba(162, 200, 181, .52), transparent),
+    radial-gradient(1.3px 1.3px at 92% 44%, rgba(162, 200, 181, .58), transparent),
+    radial-gradient(closest-side at 50% 50%, rgba(92, 196, 148, .22) 0%, rgba(72, 168, 126, .08) 56%, transparent 100%);
+}
+
+.note-agent[data-provenance="antigravity"] .note-author {
+  color: var(--anti);
+}
+
+.note-agent[data-provenance="antigravity"] .note-author::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: var(--seal-anti-9) center / contain no-repeat;
+}
+
+.note-agent[data-provenance="antigravity"] .note-kind {
+  color: var(--anti);
+  margin-left: auto;
+  border-bottom: 1px solid rgba(162, 200, 181, .38);
+  padding-bottom: 1px;
+}
+
+.note-agent[data-provenance="antigravity"] .note-body {
+  font-family: "Archivo", sans-serif;
+  font-weight: 380;
+  font-variation-settings: "wdth" 108;
+  font-size: 14.5px;
+  line-height: 1.58;
+  color: var(--anti);
+}
+
+/* ==========================================================================
+   2. STUDIO — Her Own Flame (left-margin flame light, Roboto Serif GRAD -30)
+   ========================================================================== */
+.studio {
+  padding-top: 88px;
+  padding-bottom: 100px;
+  /* Her own flame stands in the left margin; the right side falls off into deep indigo (mirrors 03-studio.png) */
+  background-image:
+    radial-gradient(ellipse 46% 68% at 18% 54%, rgba(232, 152, 68, .44) 0%, rgba(162, 92, 38, .22) 36%, rgba(44, 28, 28, .08) 64%, transparent 82%);
+}
+
+.studio-head {
+  position: relative;
+  z-index: 2;
+  max-width: 740px;
+  margin: 0 auto 44px;
+  padding: 0 44px;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: auto auto auto;
+  align-items: baseline;
+  column-gap: 24px;
+}
+
+.studio-head .surface-label {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.manuscript-chapter {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 18px 0 0;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .10em;
+  font-size: 13.5px;
+  color: var(--book-2);
+}
+
+.manuscript-title {
+  grid-column: 1;
+  grid-row: 3;
+  margin: 8px 0 0 -2px;
+  font-family: "Roboto Serif", serif;
+  font-weight: 300;
+  font-size: 50px;
+  line-height: 1.08;
+  letter-spacing: -.012em;
+  font-variation-settings: "opsz" 72, "GRAD" var(--ines-grad), "wdth" 92;
+  color: var(--ines);
+}
+
+.word-count {
+  grid-column: 2;
+  grid-row: 3;
+  margin: 0;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: .09em;
+  font-size: 13.5px;
+  color: var(--book-2);
+  white-space: nowrap;
+}
+
+.studio-body {
+  position: relative;
+  z-index: 2;
+  max-width: 740px;
+  margin: 0 auto;
+  padding: 36px 44px 42px;
+  background: var(--ground);
+  border-radius: 20px;
+  /* Soft feathered shadow well falling away from her left-margin flame into quiet indigo */
+  box-shadow:
+    0 0 34px 18px var(--ground),
+    36px 14px 76px 32px rgba(10, 11, 24, .86),
+    -14px 6px 30px 10px rgba(18, 14, 10, .88);
+
+  font-family: "Roboto Serif", serif;
+  font-weight: 400;
+  font-variation-settings: "GRAD" var(--ines-grad), "opsz" 20, "wdth" 100;
+  font-size: 19.5px;
+  line-height: 1.70;
+  color: var(--ines);
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  text-wrap: pretty;
+}
+
+/* Her flame mark standing in the left margin beside the manuscript */
+.studio-body::before {
+  content: "";
+  position: absolute;
+  left: -48px;
+  top: 46px;
+  width: 17px;
+  height: 17px;
+  background: var(--seal-flame) center / contain no-repeat;
+  filter: drop-shadow(0 0 14px rgba(233, 169, 91, .86));
+}
+
+.studio-body p {
+  margin: 0;
+  text-indent: 1.4em;
+}
+
+.studio-body p:first-child {
+  text-indent: 0;
+}
+
+.studio-body p + p {
+  margin-top: .28em;
+}
+
+/* ==========================================================================
+   3. LIBRARY — The Stacks, at Night (dimly lit spines catching raking lamp)
+   ========================================================================== */
+.library {
+  padding-top: 88px;
+  padding-bottom: 108px;
+  /* Central raking desk lamp pool across the stacks (mirrors 01-library.png) */
+  background-image:
+    radial-gradient(ellipse 52% 78% at 50% 44%, rgba(232, 164, 94, .54) 0%, rgba(158, 102, 54, .26) 38%, rgba(44, 34, 48, .10) 68%, transparent 84%);
+}
+
+.library .surface-head {
+  position: relative;
+  z-index: 2;
+  max-width: 1200px;
+  margin: 0 auto 38px;
+}
+
+.library .surface-label {
+  font-family: "Cormorant Garamond", serif;
+  font-variant-caps: normal;
+  letter-spacing: -.005em;
+  font-size: 48px;
+  font-weight: 500;
+  line-height: 1.05;
+  color: var(--book);
+}
+
+.library .surface-label::before {
+  content: "THE STACKS · AT NIGHT";
+  display: block;
+  margin-bottom: 6px;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+  font-size: 13px;
+  font-weight: 420;
+  color: var(--dim);
+}
+
+.library-row {
+  position: relative;
+  z-index: 2;
+  list-style: none;
+  margin: 0 auto;
+  padding: 0 0 20px;
+  max-width: 1200px;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 5px;
+  align-items: end;
+}
+
+/* Glowing shelf edge beneath all six spines, brightest directly under the central lamp */
+.library-row::after {
+  content: "";
+  position: absolute;
+  left: -28px;
+  right: -28px;
+  bottom: 12px;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    rgba(96, 82, 68, .18) 0%,
+    rgba(204, 152, 98, .70) 30%,
+    rgba(244, 192, 124, .98) 50%,
+    rgba(204, 152, 98, .70) 70%,
+    rgba(96, 82, 68, .18) 100%
+  );
+}
+
+/* Each book as a tall, cylindrically shaded spine/volume standing shoulder-to-shoulder on the shelf */
+.work {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 20px 15px 16px;
+  min-height: 244px;
+  border-radius: 2px 2px 0 0;
+  border-top: 1px solid rgba(255, 236, 200, .24);
+  box-shadow:
+    inset 1px 0 0 rgba(255, 240, 214, .09),
+    inset -12px 0 20px rgba(6, 7, 14, .58),
+    0 18px 32px -6px rgba(6, 6, 12, .90);
+}
+
+/* Individual cloth/leather spine hues + varying book heights + raking Lambert cylindrical lighting */
+.work:nth-child(1) {
+  min-height: 262px;
+  /* Moby-Dick: slate-grey cloth catching outer left penumbra */
+  background: linear-gradient(90deg, #1a1e28 0%, #2a2f3d 34%, #373c4a 64%, #1c1f29 100%);
+}
+.work:nth-child(2) {
+  min-height: 238px;
+  /* Urn-Burial: deep oxblood leather warming toward the lamp */
+  background: linear-gradient(90deg, #241419 0%, #442229 38%, #502931 60%, #211318 100%);
+}
+.work:nth-child(3) {
+  min-height: 274px;
+  /* Inferno: directly under the lamp — Venetian crimson-rust */
+  background: linear-gradient(90deg, #2d1513 0%, #5c2a21 40%, #6a3226 58%, #281412 100%);
+  border-top-color: rgba(255, 238, 204, .46);
+}
+.work:nth-child(4) {
+  min-height: 248px;
+  /* Emerson Essays: directly under the lamp — warm aged ochre-umber */
+  background: linear-gradient(90deg, #292115 0%, #524226 42%, #604d2c 58%, #241d13 100%);
+  border-top-color: rgba(255, 238, 204, .46);
+}
+.work:nth-child(5) {
+  min-height: 256px;
+  /* Montaigne: deep Prussian slate-indigo cloth */
+  background: linear-gradient(90deg, #151c28 0%, #26364b 42%, #2c3e56 56%, #141a24 100%);
+}
+.work:nth-child(6) {
+  min-height: 278px;
+  /* Anatomy of Melancholy: tall folio in dark pine-charcoal */
+  background: linear-gradient(90deg, #131c1b 0%, #21302c 38%, #273834 56%, #111918 100%);
+}
+
+/* Afterglow ember hairline beneath each spine on the shelf edge */
+.work::after {
+  content: "";
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: -14px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--ember-2019);
+  opacity: .90;
+}
+
+.work[data-status="rereading"]::after {
+  background: var(--flame);
+  box-shadow: 0 0 8px rgba(233, 169, 91, .62);
+}
+
+.work[data-progress="22"]::after {
+  background: var(--ember-2013);
+  opacity: .80;
+}
+
+.work-title {
+  margin: 0 0 10px;
+  font-family: "Cormorant Garamond", serif;
+  font-weight: 500;
+  font-size: 20px;
+  line-height: 1.15;
+  color: #F0E8D8;
+  text-wrap: balance;
+}
+
+.work-author {
+  margin: 0;
+  font-family: "Literata", serif;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: var(--book);
+}
+
+.work-year {
+  margin: 4px 0 auto;
+  font-family: "Literata", serif;
+  font-variant-numeric: oldstyle-nums;
+  font-size: 13px;
+  color: var(--dim);
+}
+
+.work-reading {
+  margin-top: 22px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(211, 202, 183, .14);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.work-meter {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 3px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  border-radius: 2px;
+  background: rgba(211, 202, 183, .14);
+  overflow: hidden;
+}
+
+.work-meter::-webkit-progress-bar {
+  background: rgba(211, 202, 183, .14);
+  border-radius: 2px;
+}
+
+.work-meter::-webkit-progress-value {
+  background: var(--book);
+  border-radius: 2px;
+}
+
+.work[data-status="rereading"] .work-meter::-webkit-progress-value {
+  background: var(--flame);
+}
+
+.work-progress {
+  font-family: "Commit Mono", monospace;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--book-2);
+  flex: none;
+}
+
+/* ==========================================================================
+   4. MEMORY — Long Exposure (Her Memory) visibly apart from Borrowed Light (Agent Memory)
+   ========================================================================== */
+.memory {
+  padding-top: 88px;
+  padding-bottom: 104px;
+  padding-inline: max(56px, calc((100% - 1200px) / 2));
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, .92fr);
+  gap: 96px; /* Wide nocturnal indigo gulf separating human from agent stores */
+  align-items: start;
+  /* Contrasting lights on the full-bleed plate: warm ember long-exposure left, cold moonlight right */
+  background-image:
+    radial-gradient(ellipse 40% 70% at 16% 52%, rgba(216, 134, 62, .28) 0%, rgba(132, 70, 34, .12) 44%, transparent 76%),
+    radial-gradient(ellipse 38% 66% at 86% 48%, rgba(164, 186, 228, .26) 0%, rgba(78, 94, 138, .11) 46%, transparent 76%);
+}
+
+.memory-group {
+  position: relative;
+  z-index: 2;
+}
+
+.memory-group .surface-head {
+  margin-bottom: 32px;
+}
+
+.memory-group .surface-label {
+  font-family: "Cormorant Garamond", serif;
+  font-variant-caps: normal;
+  font-size: 42px;
+  font-weight: 500;
+  line-height: 1.06;
+  letter-spacing: -.005em;
+  color: var(--book);
+}
+
+.memory-human .surface-label::before {
+  content: "LONG EXPOSURE · HER OWN FLAME";
+  display: block;
+  margin-bottom: 6px;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+  font-size: 13px;
+  font-weight: 420;
+  color: var(--flame);
+}
+
+.memory-agents .surface-label::before {
+  content: "BORROWED LIGHT · NOT HERS";
+  display: block;
+  margin-bottom: 6px;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .12em;
+  font-size: 13px;
+  font-weight: 420;
+  color: var(--claude);
+}
+
+.memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+
+/* ----- Human Memory: Long-exposure trail cooling from 2013 ember to 2026 warm incandescent ----- */
+.memory-human .memory-list {
+  position: relative;
+  padding-left: 36px;
+}
+
+.memory-human .memory-list::before {
+  content: "";
+  position: absolute;
+  left: 8px;
+  top: 20px;
+  bottom: 20px;
+  width: 2px;
+  background: linear-gradient(
+    to bottom,
+    var(--ember-2013) 0%,
+    var(--ember-2019) 34%,
+    var(--ember-2026a) 72%,
+    var(--ember-2026b) 100%
+  );
+  box-shadow: 0 0 12px rgba(233, 169, 91, .38);
+}
+
+.memory-human .memory-entry {
+  position: relative;
+  padding: 20px 26px 22px;
+  background: var(--ground);
+  border-radius: 14px;
+  box-shadow:
+    0 0 22px 10px var(--ground),
+    14px 12px 38px 10px rgba(8, 8, 16, .88);
+}
+
+/* Glowing bead on the long-exposure trail (colour temperature = age) */
+.memory-human .memory-entry::before {
+  content: "";
+  position: absolute;
+  left: -33px;
+  top: 25px;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--flame);
+  border: 2px solid #0d0b09;
+  box-shadow: 0 0 12px 2px rgba(233, 169, 91, .55);
+}
+
+.memory-human .memory-entry:nth-child(1)::before {
+  background: var(--ember-2013);
+  box-shadow: 0 0 10px 1px rgba(216, 104, 54, .58);
+}
+.memory-human .memory-entry:nth-child(2)::before {
+  background: var(--ember-2019);
+  box-shadow: 0 0 11px 2px rgba(229, 150, 80, .58);
+}
+.memory-human .memory-entry:nth-child(3)::before {
+  background: var(--ember-2026a);
+  box-shadow: 0 0 12px 2px rgba(237, 199, 142, .62);
+}
+.memory-human .memory-entry:nth-child(4)::before {
+  background: var(--ember-2026b);
+  box-shadow: 0 0 14px 3px rgba(244, 221, 183, .70);
+}
+
+.memory-human .memory-date {
+  display: inline-block;
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: .10em;
+  font-size: 13px;
+  color: var(--flame);
+}
+
+.memory-human .memory-entry:nth-child(1) .memory-date { color: var(--ember-2013); }
+.memory-human .memory-entry:nth-child(2) .memory-date { color: var(--ember-2019); }
+.memory-human .memory-entry:nth-child(3) .memory-date { color: var(--ember-2026a); }
+.memory-human .memory-entry:nth-child(4) .memory-date { color: var(--ember-2026b); }
+
+.memory-title {
+  margin: 6px 0 10px;
+  font-family: "Roboto Serif", serif;
+  font-weight: 300;
+  font-size: 22px;
+  line-height: 1.18;
+  font-variation-settings: "opsz" 32, "GRAD" var(--ines-grad);
+  color: var(--ines);
+}
+
+.memory-human .memory-text {
+  margin: 0;
+  font-family: "Roboto Serif", serif;
+  font-weight: 400;
+  font-variation-settings: "GRAD" var(--ines-grad), "opsz" 16;
+  font-size: 16.5px;
+  line-height: 1.62;
+  color: var(--ines);
+}
+
+/* ----- Agent Memory: Separate Borrowed-Light Exposure Store (no box border, separated by dark indigo gulf) ----- */
+.memory-agents {
+  padding-top: 8px;
+}
+
+.memory-agents .memory-list {
+  gap: 44px;
+}
+
+.memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+
+.memory-author,
+.memory-agents .memory-date,
+.memory-status,
+.memory-confidence {
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .09em;
+  font-size: 13px;
+  font-weight: 420;
+}
+
+.memory-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.memory-agents .memory-date {
+  color: var(--faint);
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.memory-confidence {
+  margin-left: auto;
+  font-variant-numeric: lining-nums tabular-nums;
+  color: var(--book-2);
+}
+
+.memory-agents .memory-text {
+  margin: 0;
+}
+
+/* Claude hypothesis (0.40, Weakened — 40% crescent moon, soft moonlit shadow) */
+.memory-agents .memory-entry[data-provenance="claude"] {
+  position: relative;
+  padding: 22px 24px 24px;
+  background: #12151F;
+  border-radius: 26px;
+  box-shadow:
+    0 0 22px 10px #12151F,
+    -12px 18px 44px 14px rgba(8, 10, 18, .92),
+    24px -18px 64px 18px rgba(183, 195, 211, .22);
+}
+
+.memory-agents .memory-entry[data-provenance="claude"] .memory-author {
+  color: var(--claude);
+}
+
+.memory-agents .memory-entry[data-provenance="claude"] .memory-author::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: var(--seal-claude-40) center / contain no-repeat;
+}
+
+.memory-agents .memory-entry[data-status="weakened"] .memory-status {
+  color: var(--dim);
+  font-style: italic;
+  border-bottom: 1px dotted rgba(183, 195, 211, .48);
+}
+
+.memory-agents .memory-entry[data-provenance="claude"] .memory-text {
+  font-family: "Newsreader", serif;
+  font-style: italic;
+  font-weight: 420;
+  font-variation-settings: "opsz" 16;
+  font-size: 17px;
+  line-height: 1.56;
+  color: var(--claude);
+}
+
+/* Codex hypothesis (0.93, Confirmed — kindled by Ines's flame, hard shuttered slit light) */
+.memory-agents .memory-entry[data-provenance="codex"] {
+  position: relative;
+  padding: 22px 24px 24px;
+  background: #14131B;
+  border-radius: 1px;
+  border-left: 2px solid var(--flame);
+  box-shadow:
+    -7px 7px 14px 2px rgba(7, 7, 13, .96),
+    0 0 0 1px rgba(203, 198, 220, .14);
+}
+
+.memory-agents .memory-entry[data-provenance="codex"]::before {
+  content: "";
+  position: absolute;
+  left: -24px;
+  right: -32px;
+  top: -13px;
+  height: 7px;
+  pointer-events: none;
+  transform: rotate(-1.2deg);
+  background: linear-gradient(
+    to bottom,
+    transparent 0%,
+    rgba(236, 130, 122, .48) 18%,
+    rgba(240, 238, 250, .88) 48%,
+    rgba(132, 166, 246, .48) 80%,
+    transparent 100%
+  );
+  filter: blur(.4px);
+  opacity: .84;
+}
+
+.memory-agents .memory-entry[data-provenance="codex"] .memory-author {
+  color: var(--codex);
+}
+
+.memory-agents .memory-entry[data-provenance="codex"] .memory-author::before {
+  content: "";
+  width: 15px;
+  height: 15px;
+  flex: none;
+  background: var(--seal-codex-5) center / contain no-repeat;
+  /* Kindled rim: her flame touches the agent's seal */
+  outline: 1px solid var(--flame);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.memory-agents .memory-entry[data-status="confirmed"] .memory-status {
+  color: var(--flame);
+}
+
+.memory-agents .memory-entry[data-provenance="codex"] .memory-text {
+  font-family: "Commit Mono", monospace;
+  font-weight: 400;
+  font-size: 13.8px;
+  line-height: 1.66;
+  letter-spacing: -.01em;
+  color: var(--codex);
+}
+
+/* ==========================================================================
+   5. GRAPH — The Open Night (empty 16:10 dark-room optical aperture awaiting rays)
+   ========================================================================== */
+.graph-section {
+  padding-top: 72px;
+  padding-bottom: 112px;
+  background-color: #0D1026;
+}
+
+.graph-frame {
+  position: relative;
+  z-index: 2;
+  margin: 0 auto;
+  width: min(100%, 760px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.graph-slot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 4px;
+  /* Unlit deep indigo optical dark-room aperture with a quiet central lamp glow awaiting rays */
+  background-color: #090C1C;
+  background-image:
+    radial-gradient(ellipse 46% 48% at 50% 48%, rgba(208, 146, 80, .24) 0%, rgba(44, 42, 78, .36) 42%, rgba(12, 15, 38, .92) 78%, #070916 100%),
+    /* Delicate optical lens ring & dark-room axes */
+    radial-gradient(circle at 50% 50%, transparent 32%, rgba(211, 202, 183, .09) 32.3%, transparent 32.6%),
+    linear-gradient(90deg, transparent calc(50% - .5px), rgba(211, 202, 183, .06) 50%, transparent calc(50% + .5px)),
+    linear-gradient(0deg, transparent calc(50% - .5px), rgba(211, 202, 183, .06) 50%, transparent calc(50% + .5px));
+  box-shadow:
+    inset 0 0 0 1px rgba(211, 202, 183, .18),
+    inset 0 0 76px rgba(6, 7, 16, .86),
+    0 24px 68px rgba(5, 6, 14, .85);
+}
+
+/* Faint corner optical registration ticks */
+.graph-slot::before {
+  content: "";
+  position: absolute;
+  inset: 16px;
+  pointer-events: none;
+  background:
+    linear-gradient(rgba(211, 202, 183, .28), rgba(211, 202, 183, .28)) top left / 14px 1px no-repeat,
+    linear-gradient(rgba(211, 202, 183, .28), rgba(211, 202, 183, .28)) top left / 1px 14px no-repeat,
+    linear-gradient(rgba(211, 202, 183, .28), rgba(211, 202, 183, .28)) top right / 14px 1px no-repeat,
+    linear-gradient(rgba(211, 202, 183, .28), rgba(211, 202, 183, .28)) top right / 1px 14px no-repeat,
+    linear-gradient(rgba(211, 202, 183, .28), rgba(211, 202, 183, .28)) bottom left / 14px 1px no-repeat,
+    linear-gradient(rgba(211, 202, 183, .28), rgba(211, 202, 183, .28)) bottom left / 1px 14px no-repeat,
+    linear-gradient(rgba(211, 202, 183, .28), rgba(211, 202, 183, .28)) bottom right / 14px 1px no-repeat,
+    linear-gradient(rgba(211, 202, 183, .28), rgba(211, 202, 183, .28)) bottom right / 1px 14px no-repeat;
+}
+
+.graph-label {
+  font-family: "Literata", serif;
+  font-variant-caps: all-small-caps;
+  letter-spacing: .16em;
+  font-size: 13px;
+  font-weight: 420;
+  color: var(--dim);
+}
+
+/* ---------- Reduced Motion & Responsive Safety ---------- */
+@media (max-width: 1180px) {
+  .reader-spread {
+    grid-template-columns: 1fr;
+    gap: 44px;
+  }
+  .reader-body {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .reader-notes-human {
+    grid-column: 1;
+    grid-row: 2;
+    margin-top: 0;
+  }
+  .reader-notes-agents {
+    grid-column: 1;
+    grid-row: 3;
+    margin-top: 0;
+    gap: 48px;
+  }
+  .library-row {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    row-gap: 36px;
+  }
+  .memory {
+    grid-template-columns: 1fr;
+    gap: 56px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: .15s !important;
+    animation-duration: .15s !important;
+  }
+}

@@ -1,0 +1,182 @@
+/* Mordant — the plate: reader (the impression), studio (the working proof), the summons */
+
+#s-plate .face { position: absolute; inset: 0; background: var(--sheet); transition: transform .9s cubic-bezier(.62, .02, .16, 1); }
+#s-plate .face-reader { z-index: 2; transform-origin: 0% 0%; }
+#s-plate .face-studio { z-index: 1; }
+body[data-face="studio"] #s-plate .face-reader { transform: translate(-3%, -104%) rotate(-2.2deg); pointer-events: none; }
+
+.r-scroller { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; outline: none; }
+.r-scroller::-webkit-scrollbar { display: none; }
+.r-sheet { position: relative; min-height: 100%; }
+.r-plate { position: relative; width: calc(var(--col) + 2 * var(--marg) + 2 * var(--gap)); margin: 0 auto; top: 40px; padding: 66px 0 150px; }
+
+/* ---- head ---- */
+.r-head { position: relative; width: var(--col); margin: 0 auto 58px; min-height: 126px; }
+.r-work { position: absolute; right: calc(100% + var(--gap) + 18px); top: 5px; width: 250px; text-align: right; font: italic 400 14.5px/21px "Libre Caslon Text", serif; color: var(--muted); }
+.r-work span { display: block; }
+.r-work .au { color: var(--type); font-style: normal; font-size: 13px; letter-spacing: .09em; text-transform: uppercase; }
+.r-work .wt { color: var(--type); font-size: 16px; line-height: 23px; }
+.r-work .ed { font-size: 13px; line-height: 19px; margin-top: 4px; }
+.r-work:hover .wt { color: var(--earth); }
+.r-title .lab { font: 400 15px/1 "IM Fell DW Pica SC", serif; letter-spacing: .14em; color: var(--muted); margin: 6px 0 14px; }
+.r-title h1 { margin: 0 0 0 -3px; font: italic 400 62px/1.02 "IM Fell Double Pica", serif; --rl-ink: var(--type); color: var(--type); text-wrap: balance; letter-spacing: -.005em; }
+
+/* ---- the column: the book, set ---- */
+.r-col { position: relative; width: var(--col); margin: 0 auto; font: 400 18.5px/30px "Libre Caslon Text", serif; color: var(--type); font-variant-numeric: oldstyle-nums; font-variant-ligatures: common-ligatures; text-wrap: pretty; }
+.r-col p { margin: 0; text-indent: 1.4em; position: relative; }
+.r-col > p:first-child, .r-col .fn + p, .r-col .fn p, .r-col .stanza + p { text-indent: 0; }
+.r-col > p[data-n]::before, .r-col .stanza .vl[data-n]::before { content: attr(data-n); position: absolute; left: -44px; width: 30px; text-align: right; text-indent: 0; font: italic 400 13px/30px "Libre Caslon Text", serif; color: var(--faint); font-variant-numeric: oldstyle-nums; }
+.r-col .q { cursor: default; }
+.r-col .fn { margin: 15px 0 15px 1.4em; padding-top: 13px; position: relative; font-size: 15.5px; line-height: 24px; color: color-mix(in srgb, var(--type) 88%, var(--plate)); }
+.r-col .fn::before { content: none; }
+.r-col .fn p[data-mk]::before { content: attr(data-mk); position: absolute; left: -15px; }
+.r-col .fn p + p { text-indent: 1.4em; }
+.r-col .speech { text-indent: 0; margin-bottom: 9px; }
+.r-col .spk { font: 400 15.5px/30px "IM Fell DW Pica SC", serif; letter-spacing: .08em; margin-right: 4px; }
+.r-col .stanza { margin: 0 0 15px 2.2em; position: relative; }
+.r-col .vl { display: block; position: relative; padding-left: 1.6em; text-indent: -1.6em; }
+.r-col .stanza .vl[data-n]::before { left: -66px; text-indent: 0; }
+.r-col.form-prose .stanza { margin: 14px 0 14px 3em; font-style: italic; }
+
+.r-foot { width: var(--col); margin: 70px auto 0; font: italic 400 13.5px/21px "Libre Caslon Text", serif; color: var(--muted); }
+.r-others { margin-top: 10px; }
+.r-others span { font-family: "Alegreya", serif; font-size: 14.5px; margin-right: 12px; color: var(--earth); }
+.r-others a { margin-right: 16px; color: var(--type); white-space: nowrap; }
+.r-others a:hover { color: var(--earth); }
+
+/* ---- her margin: relief ---- */
+.r-notes, .r-glosses { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.note { position: absolute; font: italic 400 15.5px/21px "Alegreya", serif; color: var(--umber); transition: opacity .25s; }
+.note.off { display: none; }
+.note .nd { font: 400 13px/17px "Alegreya", serif; font-variant-caps: all-small-caps; letter-spacing: .07em; color: var(--muted); font-variant-numeric: oldstyle-nums; }
+.note .nd b { font: italic 700 15px/1 "Alegreya", serif; font-variant-caps: normal; letter-spacing: 0; margin-right: 3px; }
+.note .nt i { font-style: normal; }
+.note .nl { display: block; font: 400 13.5px/19px "Alegreya", serif; color: var(--earth); margin-top: 1px; }
+.note .nl::before { content: "☞ "; font-family: "Noto Sans Symbols 2", "Alegreya", serif; font-size: 13px; }
+.note .nl:hover { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.r-notes:has(.note.on) .note:not(.on) { opacity: .42; }
+.note.editing .nt { min-height: 21px; outline: none; border-bottom: 1px dotted var(--earth); caret-color: var(--earth); }
+.note .hint { font: italic 400 13px/18px "Alegreya", serif; color: var(--muted); }
+.cp { position: absolute; white-space: nowrap; text-shadow: 0 0 3px var(--plate), 0 0 3px var(--plate), 0 0 6px var(--plate); font: 400 13px/1 "Alegreya", serif; font-variant-caps: all-small-caps; letter-spacing: .06em; color: var(--muted); font-variant-numeric: oldstyle-nums; }
+.cp b { font: italic 700 19px/1 "Alegreya", serif; font-variant-caps: normal; margin-right: 1px; }
+.cp:hover, .cp.on { color: var(--umber); } .cp.on { text-decoration: underline; text-underline-offset: 4px; }
+
+/* ---- their margin: bitten ---- */
+.gloss { position: absolute; font-size: 15px; line-height: 22px; color: var(--knock); }
+.gloss.ag-codex { font-size: 13.5px; line-height: 21px; }
+.gloss.ag-antigravity { font-size: 14.5px; line-height: 21.5px; }
+.gloss .gh { font-style: italic; opacity: .78; margin-bottom: 2px; }
+.gloss.ag-codex .gh, .gloss.ag-antigravity .gh { font-style: normal; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 3px; }
+.gloss .gs { margin-top: 7px; font-size: 13px; line-height: 16px; color: var(--knock-dim); }
+.gloss .gs a, .gloss .gx { border-bottom: 1px dotted currentColor; }
+.gloss .gs a:hover, .gloss .gx:hover { color: var(--knock); }
+.gloss .gxs { margin-top: 5px; font-size: 13px; line-height: 17px; }
+.gloss .gx { display: inline-block; margin-right: 10px; } .gloss .gx::before { content: "· · "; letter-spacing: -1px; }
+.gloss.st-burnished { color: color-mix(in srgb, var(--g) 70%, var(--plate)); }
+.gloss.st-burnished .gt { text-decoration: line-through; text-decoration-thickness: 1px; opacity: .55; }
+.gloss .contra { margin: 12px -8px -6px; padding: 9px 11px 10px; background: var(--plate); font: italic 400 15px/20px "Alegreya", serif; }
+.gloss .contra::before { content: "contrary — "; font-style: normal; font-variant-caps: all-small-caps; letter-spacing: .07em; font-size: 13px; color: var(--earth); }
+.r-glosses.summoning .gloss, .r-glosses.summoning .dbud, .s-marg.summoning .gloss, .s-marg.summoning .dbud { opacity: 0; pointer-events: none; }
+body.summoning #sprig { opacity: 0; pointer-events: none; }
+.dbud { position: absolute; width: 30px; height: 44px; }
+.dbud span { position: absolute; right: 34px; top: 6px; width: 210px; text-align: right; font: italic 400 13.5px/18px "Alegreya", serif; color: var(--muted); opacity: 0; transition: opacity .2s; pointer-events: none; }
+.dbud:hover span, .dbud:focus-visible span { opacity: 1; }
+.r-over { position: absolute; left: 0; pointer-events: none; display: none; z-index: 3; }
+
+/* ---- selection marks ---- */
+.r-sel { position: absolute; left: 0; width: 0; height: 0; display: none; z-index: 5; }
+.r-sel.show { display: block; }
+.r-sel button { position: absolute; top: 0; white-space: nowrap; font: italic 400 15px/26px "Alegreya", serif; color: var(--earth); }
+.r-sel .sm-sum { transform: translateX(-100%); color: var(--muted); }
+.r-sel .sm-sum i { display: inline-block; width: 11px; height: 11px; background: var(--g); margin-right: 2px; vertical-align: -1px; }
+.r-sel .sm-sum i.ag-antigravity { border-radius: 60% 40% 55% 45%; } .r-sel .sm-sum i.ag-claude { border-radius: 1px; }
+.r-sel button:hover { color: var(--umber); }
+
+/* ---- the summons ---- */
+.summon { position: absolute; z-index: 6; }
+.summon canvas.pour { position: absolute; pointer-events: none; }
+.summon .wall { position: relative; display: flex; align-items: baseline; gap: 0; padding: 0 0 8px 2px; font: 400 19px/28px "Alegreya", serif; color: var(--umber); }
+.summon .wall .ask { flex: 1; outline: none; min-height: 28px; caret-color: var(--earth); white-space: pre-wrap; }
+.summon .wall .ask .h { font-weight: 700; color: var(--g, var(--earth)); }
+.summon .wall::after { content: ""; position: absolute; left: 0; right: 0; bottom: 2px; border-bottom: 2px dotted var(--earth); opacity: .7; }
+.summon .who { display: flex; gap: 16px; padding: 4px 2px 0; font: italic 400 14px/20px "Alegreya", serif; color: var(--muted); }
+.summon .who button i { display: inline-block; width: 12px; height: 12px; background: var(--g); margin-right: 5px; vertical-align: -1px; }
+.summon .who button.ag-antigravity i { border-radius: 60% 40% 55% 45%; }
+.summon .who button { font: inherit; opacity: .6; } .summon .who button.on { opacity: 1; color: var(--umber); text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
+.summon .who .hint { margin-left: auto; }
+.summon.poured .who { visibility: hidden; height: 0; padding: 0; }
+.summon .bath { position: relative; margin-top: 18px; padding: 20px 22px 16px; color: var(--knock); font-size: 16px; line-height: 24px; }
+.summon .bath.ag-codex { font-size: 14.2px; line-height: 23px; }
+.summon .bath.ag-antigravity { font-size: 15.6px; line-height: 23.5px; }
+.summon .bath p { margin: 0 0 9px; }
+.summon .bath .w { opacity: 0; }
+.summon .bath .w.in { animation: bite .5s ease-out both; }
+@keyframes bite { 0% { opacity: 0; filter: blur(1.6px); } 55% { opacity: .55; filter: blur(.4px); } 100% { opacity: 1; filter: none; } }
+.summon .bath .sig { margin-top: 12px; font-size: 13px; line-height: 17px; color: var(--knock-dim); }
+.summon .bath .acts { margin-top: 8px; display: flex; gap: 18px; font-size: 13px; }
+.summon .bath .acts button { font: inherit; color: var(--knock); border-bottom: 1px dotted currentColor; padding-bottom: 1px; opacity: .88; }
+.summon .bath .acts button:hover { opacity: 1; border-bottom-style: solid; }
+.summon .bath .acts kbd { color: inherit; opacity: .7; margin-left: 3px; }
+.summon .slip { position: relative; margin: 10px 0 10px 34px; padding: 7px 0 7px 14px; font: 400 17px/24px "Alegreya", serif; color: var(--umber); border-left: 2px solid var(--earth); }
+.summon .slip .ask2 { outline: none; min-height: 24px; caret-color: var(--earth); }
+.summon .slip .ask2:empty::before { content: attr(data-ph); color: var(--faint); font-style: italic; }
+.summon .bath.small { padding: 14px 18px 12px; margin-left: 0; }
+.summon .refuse { font: italic 400 15px/21px "Alegreya", serif; color: var(--varnish); padding: 8px 2px; }
+
+/* ================= the studio: the working proof ================= */
+.s-scroller { position: absolute; inset: 0; overflow-y: auto; overflow-x: hidden; scrollbar-width: none; outline: none; }
+.s-scroller::-webkit-scrollbar { display: none; }
+.s-sheet { position: relative; min-height: 100%; }
+.s-plate { --scol: 560px; position: relative; width: calc(var(--scol) + 2 * var(--marg) + 2 * var(--gap) + 26px); margin: 0 auto; top: 40px; padding: 66px 0 170px; }
+.s-head { position: relative; width: var(--scol); margin: 0 auto 54px; min-height: 130px; }
+.s-ms { position: absolute; right: calc(100% + var(--gap) + 18px); top: 4px; width: 250px; text-align: right; font: italic 400 15px/21px "Alegreya", serif; color: var(--muted); }
+.s-ms .mt { display: block; font: italic 700 19px/24px "Alegreya", serif; color: var(--umber); }
+.s-ms .pt { display: block; }
+.s-ms .sw { display: block; margin-top: 8px; font-size: 13.5px; }
+.s-ms .sw a { display: block; } .s-ms .sw a:hover { color: var(--earth); }
+.s-head .lab { font: 400 15px/1 "Alegreya", serif; font-variant-caps: all-small-caps; letter-spacing: .12em; color: var(--muted); margin: 6px 0 12px; font-variant-numeric: oldstyle-nums; }
+.s-head h1 { margin: 0 0 0 -2px; font: italic 400 60px/1.0 "IM Fell Double Pica", serif; --rl-ink: var(--umber); color: var(--umber); letter-spacing: -.012em; text-wrap: balance; }
+.s-head .sum { margin-top: 16px; font: italic 400 15.5px/22px "Alegreya", serif; color: var(--muted); max-width: 470px; }
+
+.s-col { position: relative; width: var(--scol); margin: 0 auto; font: 400 21px/31.5px "Alegreya", serif; color: var(--umber); font-variant-numeric: oldstyle-nums; font-variant-ligatures: common-ligatures; outline: none; caret-color: var(--earth); text-wrap: pretty; }
+.s-col p { margin: 0; text-indent: 1.35em; position: relative; }
+.s-col p:first-child, .s-col p.dlg + p.dlg, .s-col p.flush { text-indent: 0; }
+.s-col p.dlg { text-indent: 0; }
+.s-col p.brk { text-indent: 0; color: var(--muted); font-style: italic; }
+.s-col .ghost { color: color-mix(in srgb, var(--umber) 38%, var(--plate)); text-decoration: underline dotted var(--g); text-decoration-thickness: 2px; text-underline-offset: 5px; }
+.s-col .wound { display: inline-block; width: 15px; height: 12px; margin: 0 2px; vertical-align: -1px; background: linear-gradient(115deg, transparent 42%, var(--earth) 43%, var(--earth) 50%, transparent 51%) , linear-gradient(115deg, transparent 22%, var(--earth) 23%, var(--earth) 30%, transparent 31%); opacity: .7; cursor: pointer; }
+.s-foot { width: var(--scol); margin: 60px auto 0; font: italic 400 14.5px/21px "Alegreya", serif; color: var(--muted); }
+
+.s-marg { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+.state { position: absolute; font: italic 400 15px/20px "Alegreya", serif; color: var(--umber); }
+.state .sd { font: 400 13px/17px "Alegreya", serif; font-variant-caps: all-small-caps; letter-spacing: .07em; color: var(--muted); font-variant-numeric: oldstyle-nums; }
+.state .sd b { font: italic 700 15px/1 "Alegreya", serif; font-variant-caps: normal; color: var(--earth); margin-right: 4px; letter-spacing: 0; }
+.state .sh { font: 400 13px/16px "Commit Mono", monospace; font-style: normal; color: var(--muted); letter-spacing: -.02em; }
+.state.xr { color: var(--earth); cursor: pointer; } .state.xr:hover { text-decoration: underline; text-underline-offset: 3px; }
+.vgut { position: absolute; width: 22px; cursor: pointer; }
+.vgut::after { content: attr(data-tip); position: absolute; right: 26px; top: 2px; white-space: nowrap; font: italic 400 13px/18px "Alegreya", serif; color: var(--varnish); opacity: 0; pointer-events: none; transition: opacity .15s; }
+.vgut:hover::after { opacity: 1; }
+.bitebar { position: absolute; font: italic 400 14.5px/20px "Alegreya", serif; color: var(--muted); text-align: right; }
+.bitebar b { display: block; font-style: normal; font-weight: 400; color: var(--g); }
+.bitebar button { font: inherit; color: var(--umber); margin-left: 12px; border-bottom: 1px dotted currentColor; }
+.bitebar button:hover { color: var(--earth); }
+.bitebar button.vn { color: var(--varnish); }
+.chaps { position: absolute; right: 12px; top: 50%; width: 62px; z-index: 3; }
+.chaps a { position: absolute; right: 0; height: 12px; display: block; }
+.chaps a i { display: block; height: 5px; margin-top: 3px; background: var(--earth); opacity: .8; }
+.chaps a.st-drafted i { background: repeating-linear-gradient(90deg, var(--earth) 0 3px, transparent 3px 5px); }
+.chaps a.st-stalled i { background: none; outline: 1px solid var(--varnish); outline-offset: -1px; }
+.chaps a.st-unwritten i { background: none; outline: 1px dotted var(--muted); outline-offset: -1px; }
+.chaps a.on i { background: var(--umber); height: 7px; margin-top: 1px; }
+.chaps a span { position: absolute; right: calc(100% + 10px); top: -6px; white-space: nowrap; font: italic 400 14px/20px "Alegreya", serif; color: var(--umber); opacity: 0; pointer-events: none; background: var(--sheet); padding: 0 6px; }
+.chaps a:hover span, .chaps a.on span { opacity: 1; } .chaps a.on span { color: var(--earth); }
+.chaps:hover a.on:not(:hover) span { opacity: 0; }
+.chaps .pl { position: absolute; left: 0; font: 400 13px/14px "Alegreya", serif; font-variant-caps: all-small-caps; letter-spacing: .08em; color: var(--muted); white-space: nowrap; transform-origin: 0 0; transform: rotate(90deg) translate(0, -100%); }
+.cps { position: absolute; display: flex; flex-wrap: wrap; gap: 2px 14px; z-index: 2; }
+.cps .cp { position: static; }
+/* a larger leaf for a larger window: the measure keeps its 63 characters */
+@media (min-width: 2200px) {
+  :root { --col: 680px; }
+  .r-col { font-size: 21.5px; line-height: 35px; }
+  .r-col > p[data-n]::before, .r-col .stanza .vl[data-n]::before { line-height: 35px; }
+}

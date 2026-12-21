@@ -1,0 +1,2 @@
+[{"goto":"design/directions/12-nocturne/index.html?n=10000&zoom=near&focus=t-moby-dick-42:26#graph","waitAfter":4000},{"eval":"document.querySelector('.gr-zoom').textContent + ' | ' + document.querySelector('.gr-info').textContent.slice(0,60)"},{"shot":"design/directions/12-nocturne/work/par1.png"},
+{"goto":"design/directions/12-nocturne/index.html?n=10000&ambient=1&hud=0#graph","waitAfter":14000},{"eval":"document.querySelector('.gr-zoom').textContent + ' | ' + document.body.className"},{"shot":"design/directions/12-nocturne/work/par2.png"}]

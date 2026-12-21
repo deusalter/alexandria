@@ -1,0 +1,160 @@
+{
+  "id": "shaders",
+  "title": "Materials — procedural shader studies",
+  "studies": [
+    {
+      "id": "paper",
+      "title": "Paper",
+      "note": "Laid, wove and litho-stone paper with fibres, foxing and deckle: the reading ground; stock says whose page it is.",
+      "url": "index.html?solo=paper",
+      "shot": "shots/paper.png"
+    },
+    {
+      "id": "vellum",
+      "title": "Vellum",
+      "note": "Calfskin with follicle rows, veins, cockle and horn: the ground of Human Memory, or a Black Hours night page.",
+      "url": "index.html?solo=vellum",
+      "shot": "shots/vellum.png"
+    },
+    {
+      "id": "chart",
+      "title": "Chart ocean",
+      "note": "A height field drawn as a hydrographic chart (contours, water-lining, shoal stipple, slope hachures): ground for the graph.",
+      "url": "index.html?solo=chart",
+      "shot": "shots/chart.png"
+    },
+    {
+      "id": "caustics",
+      "title": "Deep water",
+      "note": "Ray-density caustics from a moving sea surface, with a calm pool for reading: the graph's ambient sea state.",
+      "url": "index.html?solo=caustics",
+      "shot": "shots/caustics.png"
+    },
+    {
+      "id": "nebula",
+      "title": "Night ground",
+      "note": "Ochre and teal gas on blue-black with three magnitudes of decorative star: the dark ground behind a star-plate graph.",
+      "url": "index.html?solo=nebula",
+      "shot": "shots/nebula.png"
+    },
+    {
+      "id": "ink",
+      "title": "Ink",
+      "note": "Real glyphs bled through paper fibres, wet sheen under the pointer, iron-gall browning with age: the person's own hand.",
+      "url": "index.html?solo=ink",
+      "shot": "shots/ink.png"
+    },
+    {
+      "id": "impression",
+      "title": "Relief & white-line",
+      "note": "Letterpress relief beside acid-bitten white-line, with asphaltum stop-out: the provenance grammar of person vs agent.",
+      "url": "index.html?solo=impression",
+      "shot": "shots/impression.png"
+    },
+    {
+      "id": "engraving",
+      "title": "Burin hatching",
+      "note": "One-ink burin hatching that swells, follows form and cross-hatches into shadow: plates, frontispieces, depth as density.",
+      "url": "index.html?solo=engraving",
+      "shot": "shots/engraving.png"
+    },
+    {
+      "id": "rubbing",
+      "title": "Stone rubbing",
+      "note": "A tamped stone rubbing, white letters in a black ground with pits, cracks and folds: verbatim quotation.",
+      "url": "index.html?solo=rubbing",
+      "shot": "shots/rubbing.png"
+    },
+    {
+      "id": "goldleaf",
+      "title": "Gold leaf",
+      "note": "Crinkled, burnished leaf over red bole, glinting only under the pointer: the act of sealing, which only a person does.",
+      "url": "index.html?solo=goldleaf",
+      "shot": "shots/goldleaf.png"
+    },
+    {
+      "id": "cyanotype",
+      "title": "Cyanotype",
+      "note": "A sun-print of any mask with brushed edge and bronzing: material that entered by direct contact.",
+      "url": "index.html?solo=cyanotype",
+      "shot": "shots/cyanotype.png"
+    },
+    {
+      "id": "riso",
+      "title": "Overprint",
+      "note": "Three misregistered spot-ink screens multiplying in linear light: two voices on one sheet, overprint as shared authorship.",
+      "url": "index.html?solo=riso",
+      "shot": "shots/riso.png"
+    },
+    {
+      "id": "dither",
+      "title": "Dither screens",
+      "note": "Seven 1-bit screens over one image, plus a side-by-side sampler: the rendering regime for agent-made or quoted images.",
+      "url": "index.html?solo=dither",
+      "shot": "shots/dither.png"
+    },
+    {
+      "id": "signatures",
+      "title": "Agent signatures",
+      "note": "One screen per agent (Bayer, ruled line, blue-noise) with coverage = stated confidence: provenance legible in one ink.",
+      "url": "index.html?solo=signatures",
+      "shot": "shots/signatures.png"
+    },
+    {
+      "id": "moire",
+      "title": "Interference",
+      "note": "Two gratings whose beat draws a figure nobody drew: discovery, or two agents contesting a claim.",
+      "url": "index.html?solo=moire",
+      "shot": "shots/moire.png"
+    },
+    {
+      "id": "derez",
+      "title": "Memory de-rez",
+      "note": "An unexamined agent memory losing resolution in octaves and tone in levels; attention develops it back.",
+      "url": "index.html?solo=derez",
+      "shot": "shots/derez.png"
+    },
+    {
+      "id": "marbling",
+      "title": "Marbling",
+      "note": "Exact, invertible ebru (stones, gel-git, nonpareil, French curl), seeded per work: endpapers and thresholds.",
+      "url": "index.html?solo=marbling",
+      "shot": "shots/marbling.png"
+    },
+    {
+      "id": "watercolour",
+      "title": "Watercolour wash",
+      "note": "A paintable wet-on-wet wash with edge darkening, granulation and blooms: a highlight that dries into a stain.",
+      "url": "index.html?solo=watercolour",
+      "shot": "shots/watercolour.png"
+    },
+    {
+      "id": "reaction",
+      "title": "Growing illumination",
+      "note": "Gray-Scott growth from the initial letter that cannot enter the text block: a discovery illuminating its margin.",
+      "url": "index.html?solo=reaction",
+      "shot": "shots/reaction.png"
+    },
+    {
+      "id": "physarum",
+      "title": "Mycelial margin",
+      "note": "Slime-mould agents growing from the fore-edge toward the reader's annotations: an agent's attention made visible.",
+      "url": "index.html?solo=physarum",
+      "shot": "shots/physarum.png"
+    },
+    {
+      "id": "bioluminescence",
+      "title": "Bioluminescence",
+      "note": "Dark water whose plankton flash where the pointer shears it, tire and recover: agent presence without a spinner.",
+      "url": "index.html?solo=bioluminescence",
+      "shot": "shots/bioluminescence.png"
+    },
+    {
+      "id": "radiolarian",
+      "title": "Radiolarian",
+      "note": "Dark-field silica skeletons on a true spherical Fibonacci lattice, with diatoms and a plate of seven: node form-grammar.",
+      "url": "index.html?solo=radiolarian",
+      "shot": "shots/radiolarian.png"
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+[
+ {"goto":"design/directions/12-nocturne/index.html#library","waitAfter":2500},
+ {"key":"Enter"},{"wait":220},
+ {"shot":"design/directions/12-nocturne/work/tr1-flip.png"},
+ {"wait":1500},
+ {"shot":"design/directions/12-nocturne/work/tr2-reader.png"},
+ {"eval":"(()=>{const p=document.querySelector('[data-block=\"t-moby-dick-42:26\"]');p.scrollIntoView({block:'start'});return 'ok'})()"},{"wait":500},
+ {"key":"8"},{"wait":700},
+ {"shot":"design/directions/12-nocturne/work/tr3-graph-close.png"},
+ {"wait":2000},
+ {"shot":"design/directions/12-nocturne/work/tr4-graph-pulled.png"},
+ {"key":"Enter"},{"wait":300},
+ {"shot":"design/directions/12-nocturne/work/tr5-fall.png"},
+ {"wait":1500},
+ {"shot":"design/directions/12-nocturne/work/tr6-fallen.png"},
+ {"eval":"location.hash"}
+]

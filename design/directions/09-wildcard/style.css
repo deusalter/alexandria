@@ -1,0 +1,180 @@
+*{box-sizing:border-box}
+:root{font-synthesis:none;font-kerning:normal;text-rendering:optimizeLegibility;--edge:clamp(38px,2.7vw,62px);--strip:clamp(86px,6.6vw,150px)}
+body{--ground:#f3f4f1;--ink:#1c2030;--muted:#555a68;--human:#ad174e;--claude:#096554;--codex:#214ac1;--antigravity:#7737a7;--correspondent:#8a5a00;--book:#1c2030;--soft:#d6d7d8;--sun:#e88800;
+  --book-face:'Crimson Pro',serif;--her-face:'Vollkorn',serif;--agent-face:Archivo,sans-serif;--label:'Crimson Pro',serif;
+  margin:0;background:var(--ground);color:var(--ink);font:400 17px/1.35 var(--book-face);overflow:hidden}
+body.night{--ground:#1e1d2b;--ink:#d8d6d2;--muted:#b1afbc;--human:#ff92b2;--claude:#69dab8;--codex:#a1bbff;--antigravity:#dcabff;--correspondent:#f0c26a;--book:#d8d6d2;--soft:#47445b}
+button,input,textarea{color:inherit;background:none;border:0;font:inherit;padding:0;text-align:inherit;text-transform:inherit;letter-spacing:inherit}
+[hidden]{display:none!important}
+button{cursor:pointer}
+button:focus-visible,input:focus-visible{outline:2px dashed currentColor;outline-offset:4px}
+h1,h2,h3,p{margin:0}
+main{position:fixed;inset:0 var(--edge) 0 0;overflow:auto;scrollbar-width:none}
+.human{color:var(--human)}.claude{color:var(--claude)}.codex{color:var(--codex)}.antigravity{color:var(--antigravity)}.correspondent{color:var(--correspondent)}.book{color:var(--book)}
+.woven{font:400 48px/1.05 'Jacquard 24';letter-spacing:0;text-wrap:balance}
+.sign{display:inline-flex;align-items:center;gap:.55em;font:600 14px/1.3 var(--label);letter-spacing:.07em;text-transform:uppercase}
+.stitch{width:24px;height:20px;flex:none;vertical-align:middle}
+kbd{display:inline-block;font:700 13px/1 var(--label);letter-spacing:.05em;padding:3px 2px 4px;border-bottom:2px dashed currentColor;margin-right:.75em;min-width:1.6em;text-align:center;color:var(--ink)}
+.muted{color:var(--muted)}
+
+/* ——— The selvedge: the woven edge of every surface, carrying the maker's legend and the way between rooms */
+.selvedge{position:fixed;right:0;top:0;bottom:0;width:var(--edge);z-index:7;background:var(--ground)}
+.selvedge canvas{position:absolute;inset:0;width:100%;height:100%}
+.selvedge .maker,.selvedge .sec{position:absolute;left:0;right:0;height:calc(100% / 9);top:calc((var(--i,-1) + 1) * 100% / 9)}
+.selvedge .maker{top:0;display:grid;place-items:center;pointer-events:none}
+.selvedge .maker span,.selvedge .legend{writing-mode:vertical-rl;font:400 24px/1 'Jacquard 24';color:#1c2030;background:#f5ead4;padding:8px 3px;box-shadow:0 0 0 1px #d2c5bb}
+.selvedge .sec{display:grid;place-items:center}
+.selvedge .sec:before{content:"";position:absolute;inset:0;background:var(--ground);opacity:.68;transition:opacity .25s}
+.selvedge .sec:hover:before,.selvedge .sec.on:before,.selvedge.open .sec:before{opacity:0}
+.selvedge .legend{position:relative;opacity:0;transition:opacity .2s;white-space:nowrap;max-height:100%;overflow:hidden}
+.selvedge .sec.on .legend{opacity:1}
+.selvedge .tag{position:absolute;right:calc(100% + 10px);top:50%;translate:0 -50%;display:flex;align-items:center;gap:8px;white-space:nowrap;
+  font:600 14px/1 var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--ink);background:var(--ground);padding:8px 10px;opacity:0;pointer-events:none;transition:opacity .15s}
+.selvedge .tag kbd{margin:0}
+.selvedge .sec:hover .tag,.selvedge.open .tag,.selvedge .sec:focus-visible .tag{opacity:1}
+.night .selvedge{background:var(--ground)}
+.loose{position:fixed;right:calc(var(--edge) - 6px);top:calc(7.5 * 100vh / 9 - 28px);z-index:6}
+.loose:hover{transform:translateX(-6px)}
+
+/* ——— The direction line: the verbs for this state, printed once */
+.directions{position:fixed;z-index:5;display:flex;flex-direction:column;gap:6px;font:600 13.5px/1 var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.directions button{display:flex;align-items:center;min-height:32px}
+.directions button:hover{color:var(--ink)}
+.directions kbd{min-width:2.6em}
+[data-route=reader] .directions,[data-route=summon] .directions,[data-route=studio] .directions{left:calc(var(--strip) + 26px);bottom:24px}
+
+/* ——— Reader and studio */
+.page{width:27em;margin:0 auto;position:relative;left:calc(var(--strip) / 2 - var(--edge) / 2 - 2vw);padding:38px 0 62vh;font:400 clamp(22px,1.44vw,26px)/1.55 var(--book-face);color:var(--book)}
+.runhead{display:flex;justify-content:space-between;align-items:baseline;font:600 14px/1.3 var(--label);letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+.runhead button{display:inline-flex;gap:.5em;align-items:baseline;min-height:32px}
+.runhead button:hover{color:var(--ink)}
+.runhead i{font-style:normal;font-size:12px}
+.runhead b{font-weight:600}
+.opening{margin:clamp(52px,8vh,120px) 0 1.5em}
+.folio{font:600 14px/1 var(--label);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:18px}
+.page h1.woven{font-size:48px;line-height:1.08;max-width:12em}
+article{outline:none;font-variant-numeric:oldstyle-nums;font-variant-ligatures:common-ligatures;hanging-punctuation:first last;caret-color:var(--human)}
+article p{white-space:pre-wrap;text-wrap:pretty}
+article p+p{text-indent:1.42em}
+article .speech,article .stanza,article .foot,article h3{margin-top:1em;text-indent:0}
+article h3{font:600 14px/1 var(--label);letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-top:2.6em}
+article .foot{font-size:.93em;line-height:1.6}
+.night article{font-weight:440;letter-spacing:.003em}
+::selection,::highlight(anchor){background:color-mix(in srgb,var(--human) 18%,transparent);color:inherit}
+mark{cursor:pointer;color:inherit;background:none;text-decoration:underline solid color-mix(in srgb,var(--human) 64%,transparent) 1.4px;text-underline-offset:.21em}
+mark:hover{background:color-mix(in srgb,var(--human) 9%,transparent)}
+::highlight(tied){text-decoration:underline 1.4px var(--human);text-underline-offset:.21em}
+::highlight(claude){text-decoration:underline 2px double var(--claude)}
+::highlight(codex){text-decoration:underline 2px double var(--codex)}
+::highlight(antigravity){text-decoration:underline 2px double var(--antigravity)}
+[data-visit=claude] ::highlight(visit){text-decoration:underline 2.5px solid var(--claude);background:color-mix(in srgb,var(--claude) 9%,transparent)}
+[data-visit=codex] ::highlight(visit){text-decoration:underline 2.5px solid var(--codex);background:color-mix(in srgb,var(--codex) 9%,transparent)}
+[data-visit=antigravity] ::highlight(visit){text-decoration:underline 2.5px solid var(--antigravity);background:color-mix(in srgb,var(--antigravity) 9%,transparent)}
+
+/* The draft: her words in her face. The ends fray into the room: it is not yet a book. */
+.draft{font:400 clamp(20px,1.3vw,24px)/1.62 var(--her-face);width:28.6em;color:var(--ink)}
+.draft .folio{color:var(--human)}
+.draft h1.woven{color:var(--human)}
+.draft article p+p{margin-top:.15em}
+.fray{height:60px;margin-top:30px;background:repeating-linear-gradient(90deg,var(--human) 0 1px,transparent 1px 7px);mask:linear-gradient(#000,transparent);opacity:.5}
+
+/* The strip: the chapter as a warp, receding while she reads */
+.strip{position:fixed;left:0;top:0;height:100vh;width:var(--strip);cursor:grab;touch-action:none;z-index:3;filter:saturate(.58) brightness(1.04);transition:filter .17s,opacity .17s,translate .32s cubic-bezier(.16,1,.3,1)}
+.strip:hover,.strip.held,.night .strip{filter:none}
+.strip.held{cursor:grabbing}
+.strip canvas{position:absolute;left:0;top:0;width:100%;pointer-events:none}
+.strip .warp{height:100%}
+.strip .bind{height:40px;width:calc(100% + 16px);left:-8px;will-change:transform;filter:drop-shadow(0 2px 3px #0003)}
+.strip .raws{position:absolute;inset:0;pointer-events:none}
+.strip .raws i{position:absolute;left:0;right:0;background:repeating-linear-gradient(90deg,#f5ead4 0 3px,#d2c5bb 3px 4px,#fffdf7 4px 8px);opacity:.92}
+.typing .strip,.typing .margin,.typing .directions,.typing .selvedge{opacity:.22;transition:opacity .17s}
+.strip,.margin,.directions,.selvedge{transition:opacity 2.7s cubic-bezier(.45,0,.55,1),filter .17s,translate .32s}
+
+/* Focus: draw everything aside, toward the wall */
+.silent .strip{translate:calc(-1 * var(--strip) - 20px) 0}
+.silent .margin,.silent .directions,.silent .loose,.silent .runhead{opacity:0;pointer-events:none;transition:opacity .2s}
+.silent .selvedge{translate:100% 0;transition:translate .3s}
+.silent mark{text-decoration:none}
+body.silent:after{content:"Esc  returns the room";position:fixed;right:28px;bottom:22px;color:var(--muted);font:600 13px var(--label);letter-spacing:.08em;text-transform:uppercase;pointer-events:none}
+
+/* Margin: her notes in her face, agents' glosses in theirs, tied at the height of their words */
+.margin{position:absolute;top:0;left:calc(100% + 4.2vw);width:min(18vw,330px)}
+.memo{position:absolute;left:0;width:100%;display:block}
+.memo .who,.visit .who{display:flex;align-items:center;gap:8px;font:600 13px/1.2 var(--label);letter-spacing:.08em;text-transform:uppercase}
+.memo time{color:var(--muted);margin-left:4px;letter-spacing:.04em}
+.memo .said{display:block;margin-top:5px;font:italic 400 18px/1.32 var(--her-face);text-wrap:pretty;overflow-wrap:anywhere}
+.memo:not(.human) .said{font:450 15.5px/1.45 var(--agent-face);font-variation-settings:'wdth' 90;font-style:normal}
+.memo .why{display:flex;gap:6px;align-items:baseline;margin-top:6px;font:italic 400 16px/1.3 var(--her-face);color:var(--human)}
+.memo .why .stitch{width:18px;height:14px;translate:0 2px}
+.memo .endmark{width:30px;height:14px;margin-top:6px}
+.memo:hover .said{text-decoration:underline 1px;text-underline-offset:4px}
+.asking .margin,.asking .loose{opacity:0;pointer-events:none;transition:opacity .2s}
+.past .runhead{opacity:1}
+
+/* The needle at the end of a selection: nothing opens without asking */
+.needle{position:absolute;z-index:4;display:flex;gap:2px;font:600 13px/1 var(--label);letter-spacing:.08em;text-transform:uppercase;animation:needle .18s ease-out}
+.needle button{display:flex;align-items:center;gap:6px;padding:7px 9px;background:var(--ground);color:var(--ink);box-shadow:0 0 0 1px var(--soft)}
+.needle button:first-child{color:var(--ground);background:var(--ink)}
+.needle .stitch{width:18px;height:15px}
+@keyframes needle{from{opacity:0;translate:0 -4px}}
+
+/* A visit: no panel. Words set beside a thread that runs from the passage down the margin. */
+.weft{position:absolute;left:0;top:0;width:100%;height:100%;overflow:visible;pointer-events:none;z-index:2}
+.weft .thread{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.weft .thread.human{color:var(--human)}.weft .thread.claude{color:var(--claude)}.weft .thread.codex{color:var(--codex)}.weft .thread.antigravity{color:var(--antigravity)}
+.weft use{color:inherit}
+.weft use.human{color:var(--human)}.weft use.claude{color:var(--claude)}.weft use.codex{color:var(--codex)}.weft use.antigravity{color:var(--antigravity)}
+.visit{position:absolute;z-index:3;left:calc(100% + 4.2vw + 6px);width:min(24vw,390px);animation:arrive .32s cubic-bezier(.16,1,.3,1)}
+.visit.left{left:auto;right:calc(100% + 4.2vw);}
+@keyframes arrive{from{opacity:0;translate:10px 0}}
+.visit .quoted{font:italic 400 17px/1.35 var(--book-face);color:var(--muted);margin-bottom:10px;max-height:6.8em;overflow:hidden}
+.visit textarea{width:100%;field-sizing:content;min-height:2.7em;max-height:30vh;resize:none;outline:none;padding:6px 0 8px;border-bottom:1.5px solid var(--human);color:var(--human);font:italic 400 20px/1.35 var(--her-face)}
+.visit textarea::placeholder{color:color-mix(in srgb,var(--human) 62%,var(--ground))}
+.visit .voices{display:flex;flex-wrap:wrap;gap:4px 14px;margin:12px 0 6px;font:500 15px/1 var(--agent-face)}
+.visit .voices button{display:flex;align-items:center;gap:6px;min-height:32px}
+.visit .voices button:nth-child(1){color:var(--claude)}.visit .voices button:nth-child(2){color:var(--codex)}.visit .voices button:nth-child(3){color:var(--antigravity)}
+.visit .voices .stitch{width:20px;height:16px}
+.acts{display:flex;flex-wrap:wrap;gap:4px 18px;font:600 13px/1 var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.act{display:inline-flex;align-items:center;min-height:34px;gap:2px}
+.act:hover{color:var(--ink)}
+.act .endmark{width:26px;height:12px;margin-right:6px}
+.visit .asked{display:flex;gap:8px;align-items:baseline;font:italic 400 19px/1.32 var(--her-face);color:var(--human);margin-bottom:10px}
+.visit .asked .stitch{translate:0 4px;flex:none}
+.visit .recorded{font:600 13px/1.5 var(--label);letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:12px}
+.visit .recorded .who{display:inline-flex;margin-right:6px}
+.visit.claude .recorded .who{color:var(--claude)}.visit.codex .recorded .who{color:var(--codex)}.visit.antigravity .recorded .who{color:var(--antigravity)}
+.visit .reply{font:420 clamp(15.5px,1.02vw,18px)/1.5 var(--agent-face);font-variation-settings:'wdth' 90;text-wrap:pretty}
+.visit.claude .reply{color:var(--claude)}.visit.codex .reply{color:var(--codex)}.visit.antigravity .reply{color:var(--antigravity)}
+.night .visit .reply{color:var(--ink)}
+.visit .reply p+p{margin-top:.7em}
+.visit .reply w{opacity:0;transition:opacity .25s}
+.visit .reply w.in{opacity:1}
+.visit .reply w+w:before{content:" "}
+.visit .tail{margin-top:16px}
+.visit.claude .tail .endmark{color:var(--claude)}.visit.codex .tail .endmark{color:var(--codex)}.visit.antigravity .tail .endmark{color:var(--antigravity)}
+.reason{display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--human)}
+.reason input{flex:1;outline:none;border-bottom:1.5px solid var(--human);padding:6px 0;font:italic 400 19px var(--her-face);color:var(--human)}
+.reason input::placeholder{color:color-mix(in srgb,var(--human) 62%,var(--ground))}
+.flight{position:fixed;pointer-events:none;font:italic 400 22px/1.25 var(--book-face);z-index:8;color:var(--ink)}
+.ghost{transform-origin:0 0}
+
+/* Leaves: the occasional list, drawn out of the selvedge like a page of a sample book */
+dialog{position:fixed;inset:0 var(--edge) 0 auto;margin:0;height:100vh;max-height:100vh;width:min(640px,46vw);color:var(--ink);background:var(--ground);border:none;padding:54px 50px 60px;overflow:auto;box-shadow:-1px 0 0 var(--soft)}
+dialog[open]{animation:leaf .3s cubic-bezier(.16,1,.3,1)}
+@keyframes leaf{from{translate:40px 0;opacity:0}}
+dialog::backdrop{background:color-mix(in srgb,var(--ground) 55%,transparent)}
+.close{position:absolute;top:22px;right:24px;color:var(--muted)}
+.leaf h2.woven{margin-bottom:26px}
+.leaf h3{font:600 14px/1.3 var(--label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:26px 0 12px}
+.leaf p,.leaf .ref{font:400 20px/1.42 var(--book-face);white-space:pre-wrap;margin:10px 0}
+.leaf p.human{font:italic 400 20px/1.4 var(--her-face)}
+.leaf strong{display:block;font:600 13px var(--label);letter-spacing:.08em;color:var(--human);margin:22px 0 6px}
+.leaf details{font-size:18px;padding:8px 0}.leaf summary{cursor:pointer}
+.leaf details p{font:420 16px/1.5 var(--agent-face)}
+.ref{display:block;text-align:left;color:var(--muted);min-height:30px}
+.ref i{font-style:normal;margin-left:.35em}
+.ref:hover{color:var(--ink)}
+@media(max-width:1500px){.page{left:calc(var(--strip) / 2 - var(--edge) / 2 - 6.5vw)}.margin{left:calc(100% + 2.8vw);width:19vw}.visit{left:calc(100% + 2.8vw + 6px);width:27vw}}
+@media(min-width:2000px){.margin{left:calc(100% + 5vw);width:380px}.visit{left:calc(100% + 5vw + 6px);width:400px}.memo .said{font-size:21px}.memo:not(.human) .said{font-size:17px}
+  .page h1.woven{font-size:72px}.directions{font-size:15px}.runhead,.folio{font-size:15px}}
+@media(prefers-reduced-motion:reduce){*,*:before{animation:none!important;transition:none!important}}

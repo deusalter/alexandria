@@ -1,0 +1,11 @@
+[
+ {"key":"n"},{"wait":800},{"shot":"design/directions/04-illuminated/work/c/reader-n.png"},
+ {"key":"s"},{"wait":2200},{"shot":"design/directions/04-illuminated/work/c/studio-n.png"},
+ {"key":"n"},{"wait":400},
+ {"goto":"design/directions/04-illuminated/index.html#discovery/d-17"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/c/d17.png"},
+ {"goto":"design/directions/04-illuminated/index.html#discovery/d-16"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/c/d16.png"},
+ {"goto":"design/directions/04-illuminated/index.html#discovery/d-28"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/c/d28.png"},
+ {"goto":"design/directions/04-illuminated/index.html#agent-memory/codex"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/c/am-codex.png"},
+ {"goto":"design/directions/04-illuminated/index.html#agent-memory/antigravity"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/c/am-ag.png"},
+ {"goto":"design/directions/04-illuminated/index.html#human-memory/h-2025-11-02"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/c/hm-conv.png"}
+]

@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Alexandria — Zwischenraum</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="css/room.css">
+<link rel="stylesheet" href="css/table.css">
+<link rel="stylesheet" href="css/panels.css">
+<link rel="stylesheet" href="css/negative.css">
+<link rel="stylesheet" href="css/atlas.css">
+  <link rel="stylesheet" href="css/round2.css">
+</head>
+<body data-lamp="lamp">
+
+<!-- photographic filters: enlargement grain, soft focus, chalk -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="f-enlarge" x="-5%" y="-5%" width="110%" height="110%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.85" numOctaves="2" seed="7" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="3.2" xChannelSelector="R" yChannelSelector="G" result="d"/>
+    <feGaussianBlur in="d" stdDeviation="0.55"/>
+  </filter>
+  <filter id="f-chalk" x="-5%" y="-10%" width="110%" height="120%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="1.1" numOctaves="2" seed="3" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="1.6" xChannelSelector="R" yChannelSelector="G" result="d"/>
+    <feComposite in="d" in2="n" operator="arithmetic" k1="1.35" k2="0.15" k3="0" k4="0"/>
+  </filter>
+  <filter id="f-pencil" x="-5%" y="-30%" width="110%" height="160%">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="11" result="n"/>
+    <feDisplacementMap in="SourceGraphic" in2="n" scale="1.1" xChannelSelector="R" yChannelSelector="G"/>
+  </filter>
+</svg>
+
+<main id="room"><section id="view"></section></main>
+<div id="lamp" aria-hidden="true"></div>
+<div id="contact" hidden></div>
+<div id="fly" aria-hidden="true"></div>
+<footer id="rebate"></footer>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script src="js/core.js"></script>
+<script src="js/plates.js"></script>
+<script src="js/shelf.js"></script>
+<script src="js/table.js"></script>
+<script src="js/summon.js"></script>
+<script src="js/panel.js"></script>
+<script src="js/library.js"></script>
+<script src="js/memory.js"></script>
+<script src="js/agents.js"></script>
+<script src="js/graph.js"></script>
+<script src="js/contact.js"></script>
+<script src="js/boot.js"></script>
+</body>
+</html>

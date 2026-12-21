@@ -1,0 +1,1292 @@
+/* Selvedge (09-wildcard) — portable CSS theme for Alexandria frozen specimen
+   Sources: design/directions/09-wildcard/{style.css, room.css, silk.js, app.js, room.js, reader.js}
+   No remote URLs; all fonts loaded via design/shared/fonts/fonts.css. */
+
+:root {
+  --ground: #f3f4f1;
+  --ground-linen: #f1efe8;
+  --label-paper: #f5ead4;
+  --label-edge: #d2c5bb;
+  --ink: #1c2030;
+  --muted: #555a68;
+  --soft: #d6d7d8;
+  --sun: #e88800;
+  --sun-bright: #ffbe0a;
+  --human: #ad174e;
+  --book: #1c2030;
+  --claude: #096554;
+  --codex: #214ac1;
+  --antigravity: #7737a7;
+  --correspondent: #8a5a00;
+  --edge: 54px;
+  --strip: 96px;
+
+  --book-face: "Crimson Pro", Georgia, serif;
+  --her-face: "Vollkorn", Georgia, serif;
+  --agent-face: "Archivo", system-ui, sans-serif;
+  --woven-face: "Jacquard 24", serif;
+  --label-face: "Crimson Pro", Georgia, serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-synthesis: none;
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  background: var(--ground);
+}
+
+body.app {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--ground);
+  color: var(--ink);
+  font: 400 18px/1.5 var(--book-face);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--edge);
+}
+
+h1, h2, h3, p, ol, ul, figure, figcaption {
+  margin: 0;
+}
+
+/* ── The Selvedge: woven right-edge navigation band ───────────────────────── */
+.site-header {
+  grid-column: 2;
+  grid-row: 1;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  border-left: 2px solid var(--ink);
+  background:
+    repeating-linear-gradient(
+      90deg,
+      #ece7dd 0 3px,
+      #d6cec2 3px 4px,
+      #f6f2e9 4px 8px,
+      #e2dbd0 8px 10px
+    );
+  z-index: 6;
+}
+
+.brand {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  height: 124px;
+  flex: none;
+  text-decoration: none;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      #e8dfd0 0 3px,
+      #d2c5bb 3px 4px,
+      #f5ead4 4px 8px,
+      #fffdf7 8px 10px
+    );
+  border-bottom: 2px solid var(--label-paper);
+  writing-mode: vertical-rl;
+  font: 400 24px/1 var(--woven-face);
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.brand::before {
+  content: "";
+  position: absolute;
+  inset: 12px 8px;
+  background: var(--label-paper);
+  box-shadow: 0 0 0 1px var(--label-edge);
+  z-index: -1;
+}
+
+.site-nav {
+  flex: none;
+}
+
+.nav-list {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.nav-item {
+  position: relative;
+  height: 108px;
+  border-top: 2px solid var(--label-paper);
+}
+
+.nav-link {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  padding: 8px 0;
+  text-decoration: none;
+  writing-mode: vertical-rl;
+  font: 600 10.5px/1 var(--label-face);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink);
+  white-space: nowrap;
+  transition: color 0.18s ease;
+}
+
+/* Veil inactive woven sections like style.css:27 (.sec:before opacity .68) */
+.nav-link::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--ground);
+  opacity: 0.72;
+  transition: opacity 0.22s ease;
+  z-index: -1;
+}
+
+.nav-link:hover::before,
+.nav-link:focus-visible::before,
+.nav-link.is-current::before {
+  opacity: 0;
+}
+
+/* Exact warp-faced section dyes from app.js:9-10 */
+.nav-link[data-surface="library"] {
+  background: repeating-linear-gradient(
+    90deg,
+    #1023a9 0 4px, #5f1893 4px 8px, #e88800 8px 12px,
+    #00664e 12px 16px, #0066c2 16px 20px, #d92116 20px 24px,
+    #2d4fe6 24px 28px, #9a4dea 28px 32px, #ffbe0a 32px 36px,
+    #00a46c 36px 40px, #249df3 40px 44px, #fc4d23 44px 48px,
+    #7d93fd 48px 54px
+  );
+}
+
+.nav-link[data-surface="reader"] {
+  background: repeating-linear-gradient(
+    90deg,
+    #0a0a21 0 4px, #1a1940 4px 9px, #282865 9px 14px,
+    #10174d 14px 19px, #2d4fe6 19px 23px, #1a1940 23px 29px,
+    #7473a7 29px 33px, #0a0a21 33px 38px, #282865 38px 44px,
+    #1023a9 44px 49px, #1a1940 49px 54px
+  );
+}
+
+.nav-link[data-surface="studio"] {
+  background: repeating-linear-gradient(
+    90deg,
+    #530d34 0 4px, #ae064b 4px 10px, #ea1c62 10px 16px,
+    #ff6290 16px 20px, #ae064b 20px 26px, #530d34 26px 31px,
+    #ea1c62 31px 38px, #ff6290 38px 43px, #ae064b 43px 54px
+  );
+}
+
+.nav-link[data-surface="agents"] {
+  background: repeating-linear-gradient(
+    90deg,
+    #1a1940 0 5px, #00664e 5px 11px, #282865 11px 16px,
+    #1023a9 16px 22px, #1a1940 22px 27px, #5f1893 27px 34px,
+    #00a46c 34px 40px, #2d4fe6 40px 46px, #9a4dea 46px 54px
+  );
+}
+
+.nav-link[data-surface="human-memory"] {
+  background: repeating-linear-gradient(
+    90deg,
+    #ae064b 0 6px, #ea1c62 6px 12px, #8a8c98 12px 17px,
+    #ff6290 17px 23px, #ae064b 23px 30px, #c4c5cc 30px 35px,
+    #ea1c62 35px 42px, #530d34 42px 48px, #ae064b 48px 54px
+  );
+}
+
+.nav-link[data-surface="agent-memory"] {
+  background: repeating-linear-gradient(
+    90deg,
+    #00664e 0 6px, #00a46c 6px 11px, #1023a9 11px 18px,
+    #2d4fe6 18px 24px, #5f1893 24px 31px, #9a4dea 31px 37px,
+    #00664e 37px 43px, #214ac1 43px 49px, #7737a7 49px 54px
+  );
+}
+
+.nav-link[data-surface="discovery"] {
+  background: repeating-linear-gradient(
+    90deg,
+    #ae064b 0 5px, #1a1940 5px 11px, #00664e 11px 17px,
+    #8a8c98 17px 23px, #1023a9 23px 29px, #ea1c62 29px 35px,
+    #00a46c 35px 41px, #2d4fe6 41px 48px, #530d34 48px 54px
+  );
+}
+
+/* Loose discovery thread poking from the selvedge (app.js:85) */
+.nav-link[data-surface="discovery"]::after {
+  content: "";
+  position: absolute;
+  right: calc(100% - 2px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 60px;
+  height: 46px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 74 56' fill='none' stroke-width='2.8' stroke-linecap='round'%3E%3Cpath stroke='%233554f4' d='M74 30C51 34 24 -5 16 12S52 65 62 37'/%3E%3Cpath stroke='%23fc5027' d='M74 26C64 31 52 -9 38 10S28 62 46 49S51 26 70 24'/%3E%3Cpath stroke='%23d22a68' d='M74 34C40 48 71 0 59 8S23 44 3 41'/%3E%3C/svg%3E") no-repeat right center / contain;
+}
+
+.nav-link[data-surface="graph"] {
+  background: repeating-linear-gradient(
+    90deg,
+    #1023a9 0 5px, #ea1c62 5px 10px, #e88800 10px 15px,
+    #00a46c 15px 20px, #9a4dea 20px 25px, #fc4d23 25px 30px,
+    #249df3 30px 35px, #2d4fe6 35px 41px, #ae064b 41px 47px,
+    #ffbe0a 47px 54px
+  );
+}
+
+/* Active section: woven cream Jacquard 24 label at full dye strength */
+.nav-link.is-current {
+  font: 400 22px/1 var(--woven-face);
+  text-transform: none;
+  letter-spacing: 0.01em;
+  color: var(--ink);
+}
+
+.nav-link.is-current::after {
+  content: "";
+  position: absolute;
+  inset: 16px 10px;
+  background: var(--label-paper);
+  box-shadow: 0 0 0 1px var(--label-edge);
+  z-index: -1;
+}
+
+.nav-link:focus-visible {
+  outline: 2px dashed var(--ink);
+  outline-offset: -3px;
+}
+
+/* ── Main workspace ───────────────────────────────────────────────────────── */
+.workspace {
+  grid-column: 1;
+  grid-row: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.surface {
+  position: relative;
+}
+
+.surface-label {
+  font: 600 13px/1.2 var(--label-face);
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* ── Provenance stitch icon helpers (app.js:13-20 exact SVG paths) ────────── */
+.reader-work::before,
+.note-author::before,
+.memory-author::before,
+.memory-human .surface-label::before,
+.graph-label::before {
+  content: "";
+  display: inline-block;
+  width: 22px;
+  height: 16px;
+  flex: none;
+  vertical-align: -2px;
+  margin-right: 7px;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+
+/* Book: two straight parallel plies */
+.reader-work::before,
+.graph-label::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 8H24 M0 13H24' fill='none' stroke='%23000' stroke-width='2.35'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 8H24 M0 13H24' fill='none' stroke='%23000' stroke-width='2.35'/%3E%3C/svg%3E");
+}
+
+/* Ines (human): crossing thread */
+.note-human .note-author::before,
+.memory-human .surface-label::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M1 5C8 5 17 19 23 15 M1 15C8 19 17 1 23 5' fill='none' stroke='%23000' stroke-width='2.35' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M1 5C8 5 17 19 23 15 M1 15C8 19 17 1 23 5' fill='none' stroke='%23000' stroke-width='2.35' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+/* Claude Code: loop back on itself */
+[data-provenance="claude"] .note-author::before,
+[data-provenance="claude"] .memory-author::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 15C11 15 18 9 15 5S5 5 9 10Q14 16 24 15' fill='none' stroke='%23000' stroke-width='2.35' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 15C11 15 18 9 15 5S5 5 9 10Q14 16 24 15' fill='none' stroke='%23000' stroke-width='2.35' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+/* Codex: square step */
+[data-provenance="codex"] .note-author::before,
+[data-provenance="codex"] .memory-author::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 14H5V6H12V14H19V6H24' fill='none' stroke='%23000' stroke-width='2.35' stroke-linejoin='miter'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 14H5V6H12V14H19V6H24' fill='none' stroke='%23000' stroke-width='2.35' stroke-linejoin='miter'/%3E%3C/svg%3E");
+}
+
+/* Antigravity: zigzag */
+[data-provenance="antigravity"] .note-author::before,
+[data-provenance="antigravity"] .memory-author::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 15L6 5 12 15 18 5 24 15' fill='none' stroke='%23000' stroke-width='2.35' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 15L6 5 12 15 18 5 24 15' fill='none' stroke='%23000' stroke-width='2.35' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+/* ── 1. Reader surface ────────────────────────────────────────────────────── */
+.reader {
+  padding: 36px 52px 72px calc(var(--strip) + 72px);
+  display: grid;
+  grid-template-columns: minmax(0, 62ch) minmax(295px, 350px);
+  column-gap: 64px;
+  justify-content: center;
+}
+
+/* Left indigo chapter warp strip with crisp weft picks & marigold binding (02-reader.png) */
+.reader::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--strip);
+  background:
+    /* Marigold binding wrap near top (where she is) */
+    linear-gradient(
+      180deg,
+      transparent 0 26px,
+      #1c2030 26px 28px,
+      #984114 28px 31px,
+      #e88800 31px 38px,
+      #ffdf5a 38px 42px,
+      #ffbe0a 42px 49px,
+      #984114 49px 52px,
+      #1c2030 52px 54px,
+      transparent 54px
+    ),
+    /* Fine horizontal weft picks for marginal notes: raspberry (¶2), codex lapis (¶3), claude leaf (¶4), antigravity violet (¶5) */
+    linear-gradient(
+      180deg,
+      transparent 0 22%,
+      rgba(28, 32, 48, 0.5) 22% 22.15%,
+      rgba(173, 23, 78, 0.96) 22.15% 22.45%,
+      rgba(255, 98, 144, 0.9) 22.45% 22.65%,
+      transparent 22.65% 68%,
+      rgba(28, 32, 48, 0.45) 68% 68.15%,
+      rgba(33, 74, 193, 0.96) 68.15% 68.45%,
+      rgba(125, 147, 253, 0.9) 68.45% 68.65%,
+      transparent 68.65% 81%,
+      rgba(28, 32, 48, 0.45) 81% 81.15%,
+      rgba(9, 101, 84, 0.96) 81.15% 81.45%,
+      rgba(112, 214, 167, 0.9) 81.45% 81.65%,
+      transparent 81.65% 91%,
+      rgba(28, 32, 48, 0.45) 91% 91.15%,
+      rgba(119, 55, 167, 0.96) 91.15% 91.45%,
+      rgba(195, 149, 252, 0.9) 91.45% 91.65%,
+      transparent 91.65%
+    ),
+    /* Subtle vertical shadow & sheen modulation */
+    linear-gradient(
+      90deg,
+      rgba(10, 10, 33, 0.25) 0%,
+      rgba(255, 255, 255, 0.14) 22%,
+      rgba(10, 10, 33, 0.18) 48%,
+      rgba(212, 226, 255, 0.16) 72%,
+      rgba(10, 10, 33, 0.34) 100%
+    ),
+    /* Lapis & ink vertical silk filaments */
+    repeating-linear-gradient(
+      90deg,
+      #0a0a21 0 3px,
+      #1023a9 3px 8px,
+      #2d4fe6 8px 13px,
+      #7d93fd 13px 15px,
+      #10174d 15px 21px,
+      #282865 21px 26px,
+      #1023a9 26px 32px,
+      #0a0a21 32px 35px,
+      #2d4fe6 35px 41px,
+      #7473a7 41px 43px,
+      #1a1940 43px 49px
+    );
+  filter: saturate(0.66) brightness(1.04);
+  box-shadow: inset -4px 0 0 #1c2030;
+}
+
+.reader-head {
+  grid-column: 1;
+  margin-bottom: 30px;
+}
+
+.reader-work {
+  display: inline-flex;
+  align-items: center;
+  font: 600 13.5px/1.3 var(--label-face);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.reader-chapter {
+  margin-top: 38px;
+  font: 600 13.5px/1 var(--label-face);
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.reader-title {
+  margin-top: 14px;
+  font: 400 48px/1.08 var(--woven-face);
+  color: var(--ink);
+  letter-spacing: 0;
+  max-width: 14em;
+}
+
+.reader-spread {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  grid-template-rows: auto 1fr;
+  align-items: start;
+}
+
+/* Book prose: calm, quiet daylight field, zero fibre behind text */
+.reader-body {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  font: 400 20.5px/1.6 var(--book-face);
+  color: var(--book);
+  font-variant-numeric: oldstyle-nums;
+  font-variant-ligatures: common-ligatures;
+  hanging-punctuation: first last;
+  max-width: 62ch;
+}
+
+.reader-body p {
+  text-wrap: pretty;
+}
+
+.reader-body p + p {
+  text-indent: 1.42em;
+}
+
+/* Passage marks: distinct by underline geometry (survives greyscale) & dye, no highlighter blocks */
+.passage-mark[data-provenance="human"] {
+  background: none;
+  color: inherit;
+  text-decoration: underline solid color-mix(in srgb, var(--human) 74%, transparent) 1.6px;
+  text-underline-offset: 0.22em;
+}
+
+.passage-ref[data-ref="claude"] {
+  text-decoration: underline double var(--claude) 1.7px;
+  text-underline-offset: 0.22em;
+  background: color-mix(in srgb, var(--claude) 7%, transparent);
+}
+
+.passage-ref[data-ref="codex"] {
+  text-decoration: underline dashed var(--codex) 1.7px;
+  text-underline-offset: 0.22em;
+  background: color-mix(in srgb, var(--codex) 6%, transparent);
+}
+
+.passage-ref[data-ref="antigravity"] {
+  text-decoration: underline wavy var(--antigravity) 1.4px;
+  text-underline-offset: 0.22em;
+  background: color-mix(in srgb, var(--antigravity) 6%, transparent);
+}
+
+.fn-ref {
+  font-size: 0.72em;
+  line-height: 0;
+  color: var(--muted);
+  padding-left: 0.08em;
+}
+
+/* Single right outer margin: human note at ¶2, agent glosses anchored beside ¶3–¶5 */
+.reader-notes-human {
+  grid-column: 2;
+  grid-row: 1;
+  margin-top: 72px;
+}
+
+.reader-notes-agents {
+  grid-column: 2;
+  grid-row: 2;
+  align-self: end;
+  padding-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+}
+
+.note {
+  position: relative;
+}
+
+.note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  font: 600 12.5px/1.25 var(--label-face);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.note-author {
+  display: inline-flex;
+  align-items: center;
+}
+
+.note-date,
+.note-loc {
+  color: var(--muted);
+  font-variant-numeric: oldstyle-nums;
+}
+
+/* Human marginal note: raspberry crossing, italic Vollkorn, no box */
+.note-human {
+  color: var(--human);
+  padding-left: 22px;
+}
+
+.note-human::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 12px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='24' viewBox='0 0 12 24' fill='none'%3E%3Cpath d='M3 0C9 6 9 6 3 12C9 18 9 18 3 24M9 0C3 6 3 6 9 12C3 18 3 18 9 24' stroke='%23ad174e' stroke-width='1.2' opacity='0.55'/%3E%3C/svg%3E") repeat-y left top;
+}
+
+.note-human .note-body {
+  margin-top: 6px;
+  font: italic 400 17.5px/1.38 var(--her-face);
+  color: var(--human);
+  text-wrap: pretty;
+}
+
+/* Agent marginal glosses: vertical stitch-thread spine distinguishing BOTH voice & inference-vs-fact */
+.note-agent {
+  padding-left: 24px;
+}
+
+.note-agent[data-provenance="claude"] {
+  color: var(--claude);
+}
+
+.note-agent[data-provenance="codex"] {
+  color: var(--codex);
+}
+
+.note-agent[data-provenance="antigravity"] {
+  color: var(--antigravity);
+}
+
+/* Claude Code (Inference, 0.80): slack, broken dashed undulating green thread */
+.note-agent[data-provenance="claude"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 14px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='28' viewBox='0 0 14 28' fill='none'%3E%3Cpath d='M7 0 C11 6 11 10 7 14 C3 18 3 22 7 28' stroke='%23096554' stroke-width='1.85' stroke-dasharray='5 4' stroke-linecap='round'/%3E%3C/svg%3E") repeat-y left top;
+}
+
+/* Codex (Recorded fact): taut, continuous vertical square-step thread */
+.note-agent[data-provenance="codex"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 14px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='20' viewBox='0 0 14 20' fill='none'%3E%3Cpath d='M5 0 V5 H10 V12 H5 V20' stroke='%23214ac1' stroke-width='1.9' stroke-linejoin='miter'/%3E%3C/svg%3E") repeat-y left top;
+}
+
+/* Antigravity (Research fact): taut, continuous vertical zigzag thread */
+.note-agent[data-provenance="antigravity"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 14px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='18' viewBox='0 0 14 18' fill='none'%3E%3Cpath d='M4 0 L10 4.5 L4 9 L10 13.5 L4 18' stroke='%237737a7' stroke-width='1.85' stroke-linejoin='round'/%3E%3C/svg%3E") repeat-y left top;
+}
+
+/* Epistemic label: dashed running-stitch underline for Inference; solid underline for Recorded/Research fact */
+.note-kind {
+  padding-bottom: 1px;
+  letter-spacing: 0.09em;
+}
+
+.note-agent[data-epistemic="inference"] .note-kind {
+  border-bottom: 1.5px dashed currentColor;
+}
+
+.note-agent[data-epistemic="fact"] .note-kind {
+  border-bottom: 2px solid currentColor;
+}
+
+/* Confidence tension meter (slack vs taut filament) */
+.note-confidence {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.confidence-meter {
+  width: 52px;
+  height: 7px;
+  appearance: none;
+  background: transparent;
+}
+
+.confidence-meter::-webkit-meter-bar {
+  background: repeating-linear-gradient(90deg, var(--soft) 0 4px, transparent 4px 7px);
+  border: 0;
+  border-radius: 0;
+  height: 5px;
+}
+
+.confidence-meter::-webkit-meter-optimum-value {
+  background: linear-gradient(90deg, var(--claude) 0 86%, var(--sun) 86% 100%);
+  border-radius: 0;
+}
+
+.confidence-value {
+  font: 600 12.5px/1 var(--label-face);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.note-agent .note-body {
+  margin-top: 7px;
+  font: 430 15.2px/1.48 var(--agent-face);
+  font-variation-settings: "wdth" 90;
+  text-wrap: pretty;
+}
+
+/* ── 2. Studio surface: Ines's manuscript in Vollkorn + frayed raspberry hem ─ */
+.studio {
+  padding: 64px 52px 76px calc(var(--strip) + 72px);
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+  display: grid;
+  grid-template-columns: minmax(0, 62ch) minmax(295px, 350px);
+  column-gap: 64px;
+  justify-content: center;
+}
+
+/* Left raspberry warp strip with raw linen uncommitted band + marigold binding (11-studio.png) */
+.studio::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 0;
+  width: var(--strip);
+  background:
+    /* Marigold binding near top */
+    linear-gradient(
+      180deg,
+      transparent 0 26px,
+      #1c2030 26px 28px,
+      #984114 28px 31px,
+      #e88800 31px 38px,
+      #ffdf5a 38px 42px,
+      #ffbe0a 42px 48px,
+      #984114 48px 51px,
+      #1c2030 51px 53px,
+      transparent 53px
+    ),
+    /* Undyed raw linen threads band marking uncommitted draft lines (style.css:89) */
+    repeating-linear-gradient(
+      90deg,
+      #f5ead4 0 3px,
+      #d2c5bb 3px 4px,
+      #fffdf7 4px 8px
+    ) 0 60% / 100% 56px no-repeat,
+    /* Subtle vertical sheen */
+    linear-gradient(
+      90deg,
+      rgba(83, 13, 52, 0.25) 0%,
+      rgba(255, 190, 208, 0.16) 28%,
+      rgba(83, 13, 52, 0.2) 56%,
+      rgba(255, 190, 208, 0.14) 78%,
+      rgba(28, 32, 48, 0.3) 100%
+    ),
+    /* Rose/raspberry silk warp filaments */
+    repeating-linear-gradient(
+      90deg,
+      #530d34 0 3px,
+      #ae064b 3px 9px,
+      #ea1c62 9px 14px,
+      #ff6290 14px 16px,
+      #530d34 16px 20px,
+      #ae064b 20px 27px,
+      #ea1c62 27px 32px,
+      #530d34 32px 35px,
+      #ae064b 35px 42px,
+      #ff6290 42px 44px,
+      #530d34 44px 48px
+    );
+  filter: saturate(0.72) brightness(1.03);
+  box-shadow: inset -4px 0 0 #1c2030;
+}
+
+.studio-head {
+  grid-column: 1;
+  max-width: 57ch;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  margin-bottom: 26px;
+}
+
+.studio-head .surface-label {
+  grid-column: 1;
+  grid-row: 1;
+}
+
+.word-count {
+  grid-column: 2;
+  grid-row: 1;
+  font: 600 13px/1.2 var(--label-face);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-variant-numeric: oldstyle-nums;
+}
+
+.manuscript-chapter {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin-top: 32px;
+  font: 600 13.5px/1 var(--label-face);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--human);
+}
+
+.manuscript-title {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  margin-top: 12px;
+  font: 400 46px/1.08 var(--woven-face);
+  color: var(--human);
+}
+
+.studio-body {
+  grid-column: 1;
+  font: 400 19px/1.64 var(--her-face);
+  color: var(--ink);
+  max-width: 57ch;
+}
+
+.studio-body p {
+  text-wrap: pretty;
+}
+
+.studio-body p + p {
+  text-indent: 1.42em;
+  margin-top: 0.2em;
+}
+
+/* Frayed warp hem below unfinished draft (style.css:79) */
+.studio-body::after {
+  content: "";
+  display: block;
+  height: 52px;
+  margin-top: 28px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--human) 0 1.4px,
+    transparent 1.4px 7px
+  );
+  -webkit-mask-image: linear-gradient(#000, transparent);
+  mask-image: linear-gradient(#000, transparent);
+  opacity: 0.56;
+}
+
+/* ── 3. Library: Hanging multi-filament dyed-silk hanks from an iron rod ──── */
+.library {
+  padding: 60px 64px 72px;
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+}
+
+.library .surface-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 24px;
+}
+
+.library .surface-label {
+  font: 400 42px/1 var(--woven-face);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+
+.library-row {
+  list-style: none;
+  padding: 0 14px;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+  border-top: 3.5px solid var(--ink);
+}
+
+/* Textured iron rod top highlight (room.css:9) */
+.library-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -3.5px;
+  height: 3.5px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--ink) 0 9px,
+    #4a4e60 9px 11px
+  );
+}
+
+.work {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding-top: 0;
+}
+
+/* Voluminous multi-filament hanging dyed-silk skein suspended from the rod (01-library.png) */
+.work::before {
+  content: "";
+  display: block;
+  width: 152px;
+  height: var(--hank-h, 250px);
+  background-repeat: no-repeat;
+  background-position: center top;
+  background-size: 100% 100%;
+}
+
+/* 1. Moby-Dick: lapis novel, rereading (4 dark ink head wraps + marigold chosen dash) */
+.work:nth-child(1) {
+  --hank-h: 268px;
+}
+.work:nth-child(1)::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 280' fill='none'%3E%3Cg stroke-linecap='round'%3E%3Cpath d='M38 0 C32 76 34 148 38 198 C42 248 58 268 80 268 C102 268 118 248 122 198 C126 148 128 76 122 0' stroke='%2310174d' stroke-width='11' opacity='0.72'/%3E%3Cpath d='M48 0 C40 78 120 126 120 196 C120 246 103 266 80 266 C57 266 40 246 40 196 C40 126 120 78 112 0' stroke='%231023a9' stroke-width='12'/%3E%3Cpath d='M43 0 C38 74 44 134 45 196 C46 244 61 264 80 264 C99 264 114 244 115 196 C116 134 122 74 117 0' stroke='%232d4fe6' stroke-width='6.5' opacity='0.88'/%3E%3Cpath d='M56 0 C50 76 112 124 112 194 C112 240 97 261 80 261 C63 261 48 240 48 194 C48 124 110 76 104 0' stroke='%232d4fe6' stroke-width='7'/%3E%3Cpath d='M46 0 C41 76 116 125 116 196 C116 244 100 264 80 264 C60 264 44 244 44 196 C44 125 119 76 114 0' stroke='%237d93fd' stroke-width='2.4'/%3E%3Cpath d='M64 0 C60 72 106 120 105 192 C104 236 93 256 80 256 C67 256 56 236 55 192 C54 120 100 72 96 0' stroke='%23d4e2ff' stroke-width='1.5' opacity='0.85'/%3E%3Cpath d='M33 0 C26 84 128 132 127 201 C126 254 107 274 80 274 C53 274 34 254 33 201 C32 132 134 84 127 0' stroke='%231023a9' stroke-width='1.4' opacity='0.6'/%3E%3Cpath d='M52 0 C52 68 58 132 54 194 C50 238 64 258 80 258 C96 258 110 238 106 194 C102 132 108 68 108 0' stroke='%237d93fd' stroke-width='1.3' opacity='0.75'/%3E%3Cpath d='M30 22 Q80 27 130 22 M31 34 Q80 39 129 34 M32 46 Q80 51 128 46 M34 58 Q80 63 126 58' stroke='%231c2030' stroke-width='4.8'/%3E%3Cpath d='M30 22 Q80 27 130 22 M31 34 Q80 39 129 34 M32 46 Q80 51 128 46 M34 58 Q80 63 126 58' stroke='%237473a7' stroke-width='1.1' opacity='0.6'/%3E%3C/g%3E%3C/svg%3E");
+}
+.work:nth-child(1) .work-reading::after {
+  content: "";
+  display: block;
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-50%);
+  width: 28px;
+  height: 3px;
+  background: var(--sun);
+}
+
+/* 2. Urn-Burial: sun marigold essays, rereading (head wraps) */
+.work:nth-child(2) {
+  --hank-h: 236px;
+}
+.work:nth-child(2)::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 250' fill='none'%3E%3Cg stroke-linecap='round'%3E%3Cpath d='M40 0 C35 66 36 128 40 174 C44 218 59 238 80 238 C101 238 116 218 120 174 C124 128 125 66 120 0' stroke='%23984114' stroke-width='10' opacity='0.72'/%3E%3Cpath d='M50 0 C42 68 118 110 118 172 C118 216 102 236 80 236 C58 236 42 216 42 172 C42 110 118 68 110 0' stroke='%23e88800' stroke-width='11.5'/%3E%3Cpath d='M45 0 C40 64 46 118 47 172 C48 214 62 234 80 234 C98 234 112 214 113 172 C114 118 120 64 115 0' stroke='%23ffbe0a' stroke-width='6' opacity='0.88'/%3E%3Cpath d='M58 0 C52 66 110 108 110 170 C110 211 96 231 80 231 C64 231 50 211 50 170 C50 108 108 66 102 0' stroke='%23ffdf5a' stroke-width='6.5'/%3E%3Cpath d='M48 0 C43 66 114 109 114 173 C114 215 99 234 80 234 C61 234 46 215 46 173 C46 109 117 66 112 0' stroke='%23fff5c1' stroke-width='2.2'/%3E%3Cpath d='M36 0 C28 74 126 114 125 177 C124 223 106 243 80 243 C54 243 36 223 35 177 C34 114 132 74 124 0' stroke='%23e88800' stroke-width='1.3' opacity='0.62'/%3E%3Cpath d='M33 20 Q80 25 127 20 M34 31 Q80 36 126 31 M35 42 Q80 47 125 42 M36 53 Q80 58 124 53 M38 64 Q80 69 122 64' stroke='%231c2030' stroke-width='4.2'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* 3. The Divine Comedy: Inferno — violet poetry, reading 34% (marigold tie at 34%) */
+.work:nth-child(3) {
+  --hank-h: 256px;
+}
+.work:nth-child(3)::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 270' fill='none'%3E%3Cline x1='80' y1='0' x2='80' y2='22' stroke='%231c2030' stroke-width='2.2'/%3E%3Cg stroke-linecap='round'%3E%3Cpath d='M48 24 C44 12 116 12 112 24 C118 88 120 136 118 190 C116 236 102 256 80 256 C58 256 44 236 42 190 C40 136 42 88 48 24 Z' stroke='%232b0c43' stroke-width='10' opacity='0.74'/%3E%3Cpath d='M52 22 C44 82 116 122 116 188 C116 234 100 253 80 253 C60 253 44 234 44 188 C44 122 116 82 108 22' stroke='%235f1893' stroke-width='11'/%3E%3Cpath d='M50 22 C45 80 50 130 49 189 C48 232 62 252 80 252 C98 252 112 232 111 189 C110 130 115 80 110 22' stroke='%239a4dea' stroke-width='5.8' opacity='0.88'/%3E%3Cpath d='M60 22 C54 78 108 118 108 186 C108 228 94 247 80 247 C66 247 52 228 52 186 C52 118 106 78 100 22' stroke='%239a4dea' stroke-width='6.2'/%3E%3Cpath d='M53 24 C47 80 113 121 113 189 C113 233 98 252 80 252 C62 252 47 233 47 189 C47 121 113 80 107 24' stroke='%23c395fc' stroke-width='2.1'/%3E%3Cpath d='M64 24 C61 76 100 116 99 184 C98 224 90 242 80 242 C70 242 62 224 61 184 C60 116 99 76 96 24' stroke='%23efd6ff' stroke-width='1.4' opacity='0.85'/%3E%3Cpath d='M42 26 C32 90 124 128 123 194 C122 242 105 261 80 261 C55 261 38 242 37 194 C36 128 128 90 118 26' stroke='%235f1893' stroke-width='1.2' opacity='0.6'/%3E%3Cpath d='M40 102 Q80 110 120 102' stroke='%23984114' stroke-width='10'/%3E%3Cpath d='M40 102 Q80 110 120 102' stroke='%23ffbe0a' stroke-width='6'/%3E%3Cpath d='M42 101 Q80 109 118 101' stroke='%23fff5c1' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* 4. Essays: First Series (Emerson) — leaf emerald, reading 70% (marigold tie at 70%) */
+.work:nth-child(4) {
+  --hank-h: 274px;
+}
+.work:nth-child(4)::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 288' fill='none'%3E%3Cg stroke-linecap='round'%3E%3Cpath d='M40 0 C34 80 36 150 40 204 C44 254 59 274 80 274 C101 274 116 254 120 204 C124 150 126 80 120 0' stroke='%23002728' stroke-width='10.5' opacity='0.74'/%3E%3Cpath d='M49 0 C41 84 118 130 118 202 C118 250 102 271 80 271 C58 271 42 250 42 202 C42 130 119 84 111 0' stroke='%2300664e' stroke-width='11.5'/%3E%3Cpath d='M45 0 C40 80 46 140 47 202 C48 248 62 269 80 269 C98 269 112 248 113 202 C114 140 120 80 115 0' stroke='%2300a46c' stroke-width='6' opacity='0.88'/%3E%3Cpath d='M58 0 C52 80 110 126 110 200 C110 246 95 266 80 266 C65 266 50 246 50 200 C50 126 108 80 102 0' stroke='%2300a46c' stroke-width='6.5'/%3E%3Cpath d='M48 0 C43 82 114 129 114 203 C114 251 99 270 80 270 C61 270 46 251 46 203 C46 129 117 82 112 0' stroke='%2370d6a7' stroke-width='2.2'/%3E%3Cpath d='M64 0 C61 80 100 124 99 198 C98 242 90 260 80 260 C70 260 62 242 61 198 C60 124 99 80 96 0' stroke='%23d6ffce' stroke-width='1.4' opacity='0.82'/%3E%3Cpath d='M35 0 C27 92 126 136 125 208 C124 260 106 279 80 279 C54 279 36 260 35 208 C34 136 133 92 125 0' stroke='%2300664e' stroke-width='1.3' opacity='0.6'/%3E%3Cpath d='M36 198 Q80 206 124 198' stroke='%23984114' stroke-width='10'/%3E%3Cpath d='M36 198 Q80 206 124 198' stroke='%23ffbe0a' stroke-width='6'/%3E%3Cpath d='M38 197 Q80 205 122 197' stroke='%23fff5c1' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* 5. Montaigne, Essays — scarlet silk, reading 52% (marigold tie at 52%) */
+.work:nth-child(5) {
+  --hank-h: 282px;
+}
+.work:nth-child(5)::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 296' fill='none'%3E%3Cg stroke-linecap='round'%3E%3Cpath d='M39 0 C33 84 35 154 39 210 C43 262 59 282 80 282 C101 282 117 262 121 210 C125 154 127 84 121 0' stroke='%236c100b' stroke-width='11' opacity='0.74'/%3E%3Cpath d='M48 0 C40 86 120 134 120 208 C120 258 103 279 80 279 C57 279 40 258 40 208 C40 134 120 86 112 0' stroke='%23d92116' stroke-width='12'/%3E%3Cpath d='M44 0 C39 82 45 144 46 208 C47 256 61 277 80 277 C99 277 113 256 114 208 C115 144 121 82 116 0' stroke='%23fc4d23' stroke-width='6.4' opacity='0.88'/%3E%3Cpath d='M57 0 C51 82 111 130 111 206 C111 254 96 274 80 274 C64 274 49 254 49 206 C49 130 109 82 103 0' stroke='%23fc4d23' stroke-width='6.8'/%3E%3Cpath d='M47 0 C42 83 116 133 116 209 C116 259 100 278 80 278 C60 278 44 259 44 209 C44 133 118 83 113 0' stroke='%23ff9153' stroke-width='2.3'/%3E%3Cpath d='M63 0 C60 80 101 128 100 204 C99 250 90 268 80 268 C70 268 61 250 60 204 C59 128 100 80 97 0' stroke='%23ffd59b' stroke-width='1.5' opacity='0.85'/%3E%3Cpath d='M34 0 C26 92 128 140 127 214 C126 268 107 288 80 288 C53 288 34 268 33 214 C32 140 134 92 126 0' stroke='%23d92116' stroke-width='1.3' opacity='0.6'/%3E%3Cpath d='M37 154 Q80 162 123 154' stroke='%23984114' stroke-width='10'/%3E%3Cpath d='M37 154 Q80 162 123 154' stroke='%23ffbe0a' stroke-width='6'/%3E%3Cpath d='M39 153 Q80 161 121 153' stroke='%23fff5c1' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+/* 6. The Anatomy of Melancholy — azur silk, reading 22% (marigold tie at 22%) */
+.work:nth-child(6) {
+  --hank-h: 262px;
+}
+.work:nth-child(6)::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 160 276' fill='none'%3E%3Cline x1='80' y1='0' x2='80' y2='24' stroke='%231c2030' stroke-width='2.2'/%3E%3Cg stroke-linecap='round'%3E%3Cpath d='M46 26 C42 14 118 14 114 26 C120 92 122 140 120 196 C118 242 103 262 80 262 C57 262 42 242 40 196 C38 140 40 92 46 26 Z' stroke='%2300254b' stroke-width='10' opacity='0.74'/%3E%3Cpath d='M51 24 C43 86 117 126 117 194 C117 240 101 259 80 259 C59 259 43 240 43 194 C43 126 117 86 109 24' stroke='%230066c2' stroke-width='11'/%3E%3Cpath d='M48 24 C43 84 48 134 47 195 C46 238 61 258 80 258 C99 258 114 238 113 195 C112 134 117 84 112 24' stroke='%23249df3' stroke-width='6' opacity='0.88'/%3E%3Cpath d='M59 24 C53 82 108 122 108 192 C108 234 94 253 80 253 C66 253 52 234 52 192 C52 122 107 82 101 24' stroke='%23249df3' stroke-width='6.4'/%3E%3Cpath d='M51 26 C45 84 114 125 114 195 C114 239 99 258 80 258 C61 258 46 239 46 195 C46 125 115 84 109 26' stroke='%2369e2f5' stroke-width='2.1'/%3E%3Cpath d='M64 26 C61 80 100 120 99 190 C98 230 90 248 80 248 C70 248 62 230 61 190 C60 120 99 80 96 26' stroke='%23e5ffff' stroke-width='1.4' opacity='0.85'/%3E%3Cpath d='M40 28 C30 92 126 132 125 200 C124 248 106 267 80 267 C54 267 36 248 35 200 C34 132 130 92 120 28' stroke='%230066c2' stroke-width='1.2' opacity='0.6'/%3E%3Cpath d='M39 78 Q80 86 121 78' stroke='%23984114' stroke-width='10'/%3E%3Cpath d='M39 78 Q80 86 121 78' stroke='%23ffbe0a' stroke-width='6'/%3E%3Cpath d='M41 77 Q80 85 119 77' stroke='%23fff5c1' stroke-width='1.8'/%3E%3C/g%3E%3C/svg%3E");
+}
+
+.work-title {
+  margin-top: 14px;
+  font: 600 16.5px/1.22 var(--book-face);
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.work-author {
+  margin-top: 4px;
+  font: 400 14px/1.25 var(--book-face);
+  color: var(--muted);
+}
+
+.work-year {
+  margin-top: 2px;
+  font: 600 11.5px/1.2 var(--label-face);
+  letter-spacing: 0.09em;
+  color: var(--muted);
+  font-variant-numeric: oldstyle-nums;
+}
+
+.work-reading {
+  position: relative;
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.work-meter {
+  width: 64px;
+  height: 4px;
+  appearance: none;
+  border: 0;
+  background: var(--soft);
+}
+
+.work-meter::-webkit-progress-bar {
+  background: var(--soft);
+}
+
+.work[data-status="reading"] .work-meter::-webkit-progress-value {
+  background: var(--sun);
+}
+
+.work[data-status="rereading"] .work-meter::-webkit-progress-value {
+  background: var(--ink);
+}
+
+.work-progress {
+  font: 600 12px/1 var(--label-face);
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── 4. Memory strip: Her fringe vs. Agent tension threads (visibly apart) ── */
+.memory {
+  padding: 56px 64px 64px;
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
+}
+
+/* Human memory: archival raspberry fringe on daylight ground (13-human-memory.png) */
+.memory-human .surface-head {
+  margin-bottom: 22px;
+}
+
+.memory-human .surface-label {
+  display: inline-flex;
+  align-items: center;
+  font: 400 38px/1 var(--woven-face);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--human);
+}
+
+.memory-human .surface-label::before {
+  width: 28px;
+  height: 20px;
+  margin-right: 12px;
+}
+
+.memory-human .memory-list {
+  list-style: none;
+  padding: 0;
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 28px;
+  align-items: start;
+  border-top: 2.5px solid var(--human);
+  /* Continuous delicate silk fringe along the top bar behind the four pulled-out drops */
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='44' viewBox='0 0 96 44' fill='none'%3E%3Cline x1='8' y1='0' x2='8' y2='28' stroke='%23ea1c62' stroke-width='2.2' opacity='0.34'/%3E%3Cline x1='20' y1='0' x2='20' y2='38' stroke='%23ae064b' stroke-width='2.2' opacity='0.3'/%3E%3Cline x1='32' y1='0' x2='32' y2='22' stroke='%23e88800' stroke-width='2' opacity='0.32'/%3E%3Cline x1='44' y1='0' x2='44' y2='34' stroke='%23ea1c62' stroke-width='2.2' opacity='0.3'/%3E%3Cline x1='56' y1='0' x2='56' y2='26' stroke='%23ae064b' stroke-width='2.2' opacity='0.34'/%3E%3Cline x1='68' y1='0' x2='68' y2='40' stroke='%23ea1c62' stroke-width='2.2' opacity='0.28'/%3E%3Cline x1='80' y1='0' x2='80' y2='30' stroke='%23ae064b' stroke-width='2.2' opacity='0.32'/%3E%3Cline x1='90' y1='0' x2='90' y2='20' stroke='%23e88800' stroke-width='2' opacity='0.3'/%3E%3C/svg%3E") repeat-x left top;
+}
+
+.memory-human .memory-entry {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding-top: 0;
+}
+
+/* Pulled-out dyed silk drop with greyscale-distinct end shape (room.js:112-117) */
+.memory-human .memory-entry::before {
+  content: "";
+  display: block;
+  width: 30px;
+  height: var(--drop-h, 66px);
+  margin-bottom: 12px;
+  background-repeat: no-repeat;
+  background-position: left top;
+  background-size: 30px 100%;
+}
+
+/* Knot end for list / reading-log */
+.memory-human .memory-entry[data-kind="list"] {
+  --drop-h: 62px;
+}
+.memory-human .memory-entry[data-kind="list"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 68' fill='none'%3E%3Cpath d='M10 0 V46 M15 0 V48 M20 0 V46' stroke='%23ae064b' stroke-width='2.6'/%3E%3Cpath d='M15 0 V48' stroke='%23ff6290' stroke-width='1.2'/%3E%3Ccircle cx='15' cy='54' r='7' stroke='%23ad174e' stroke-width='2.8' fill='%23f3f4f1'/%3E%3Cpath d='M10 54 Q15 48 20 54 Q15 60 10 54 Z' fill='%23ea1c62'/%3E%3C/svg%3E");
+}
+
+/* Clean cut end for journal entries (varying drop lengths; marigold tie on 2019 featured drop) */
+.memory-human .memory-entry[data-kind="journal"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 78' fill='none'%3E%3Cpath d='M10 0 V68 M15 0 V68 M20 0 V68' stroke='%23ae064b' stroke-width='2.6'/%3E%3Cpath d='M15 0 V68' stroke='%23ff6290' stroke-width='1.2'/%3E%3Cline x1='5' y1='70' x2='25' y2='70' stroke='%23ad174e' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+.memory-human .memory-entry:nth-child(2) {
+  --drop-h: 76px;
+}
+.memory-human .memory-entry:nth-child(2)::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 30 82' fill='none'%3E%3Cpath d='M10 0 V72 M15 0 V72 M20 0 V72' stroke='%23d92116' stroke-width='2.8'/%3E%3Cpath d='M15 0 V72' stroke='%23ff9153' stroke-width='1.3'/%3E%3Cpath d='M5 54 Q15 58 25 54' stroke='%23984114' stroke-width='6.5' stroke-linecap='round'/%3E%3Cpath d='M5 54 Q15 58 25 54' stroke='%23ffbe0a' stroke-width='3.6' stroke-linecap='round'/%3E%3Cline x1='5' y1='74' x2='25' y2='74' stroke='%23ad174e' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+.memory-human .memory-entry:nth-child(3) { --drop-h: 70px; }
+.memory-human .memory-entry:nth-child(4) { --drop-h: 64px; }
+
+.memory-human .memory-date {
+  font: 600 12.5px/1.2 var(--label-face);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--human);
+  font-variant-numeric: oldstyle-nums;
+}
+
+.memory-human .memory-title {
+  margin-top: 6px;
+  font: 500 20px/1.2 var(--her-face);
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.memory-human .memory-text {
+  margin-top: 8px;
+  font: 400 15.5px/1.58 var(--her-face);
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+/* Agent memory: separated linen tension bay with multi-filament slung catenaries (14-agent-memory.png) */
+.memory-agents {
+  padding: 36px 44px 44px;
+  background:
+    repeating-linear-gradient(0deg, rgb(28 32 48 / 0.035) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, rgb(28 32 48 / 0.03) 0 1px, transparent 1px 5px),
+    var(--ground-linen);
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 45%, transparent);
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 45%, transparent);
+}
+
+.memory-agents .surface-head {
+  margin-bottom: 20px;
+}
+
+.memory-agents .surface-label {
+  font: 400 34px/1 var(--woven-face);
+  text-transform: none;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+
+.memory-agents .memory-list {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 52px;
+  align-items: start;
+}
+
+.memory-agents .memory-entry {
+  display: flex;
+  flex-direction: column;
+}
+
+.memory-agents .memory-entry[data-provenance="claude"] {
+  color: var(--claude);
+}
+
+.memory-agents .memory-entry[data-provenance="codex"] {
+  color: var(--codex);
+}
+
+/* Slung multi-filament catenary confidence & settlement thread (14-agent-memory.png) */
+.memory-agents .memory-entry::before {
+  content: "";
+  display: block;
+  width: 100%;
+  height: 90px;
+  margin-bottom: 12px;
+  background-repeat: no-repeat;
+  background-position: left center;
+  background-size: 100% 90px;
+}
+
+/* Claude Code (0.40, Weakened): deeply sagging multi-filament dashed green catenary + marigold core + raspberry kink */
+.memory-agents .memory-entry[data-status="weakened"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 92' preserveAspectRatio='none' fill='none'%3E%3Cpath d='M8 10 Q190 138 372 10' stroke='%23002728' stroke-width='11' stroke-dasharray='16 7' opacity='0.22'/%3E%3Cpath d='M8 10 Q190 130 372 10' stroke='%2300664e' stroke-width='6' stroke-dasharray='12 6' opacity='0.52'/%3E%3Cpath d='M8 10 Q190 124 372 10' stroke='%2300a46c' stroke-width='2.6' stroke-dasharray='9 5' stroke-linecap='round'/%3E%3Cpath d='M8 10 Q190 118 372 10' stroke='%2370d6a7' stroke-width='1.1' stroke-dasharray='7 6' opacity='0.85'/%3E%3Cpath d='M8 10 Q190 127 372 10' stroke='%23e88800' stroke-width='1.6' stroke-dasharray='8 7' opacity='0.9'/%3E%3Cpath d='M8 10 Q186 144 372 10' stroke='%23096554' stroke-width='0.9' opacity='0.4'/%3E%3Cpath d='M173 68 L182 55 L190 80 L198 55 L207 68' stroke='%23ad174e' stroke-width='2.9' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='8' cy='10' r='4.5' fill='%231c2030'/%3E%3Ccircle cx='372' cy='10' r='4.5' fill='%231c2030'/%3E%3C/svg%3E");
+}
+
+/* Codex (0.93, Confirmed): pulled-taut continuous lapis silk bundle + marigold sheen + raspberry confirmation knot */
+.memory-agents .memory-entry[data-status="confirmed"]::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 380 92' preserveAspectRatio='none' fill='none'%3E%3Cpath d='M8 20 Q190 32 372 20' stroke='%2310174d' stroke-width='11' opacity='0.24'/%3E%3Cpath d='M8 20 Q190 30 372 20' stroke='%231023a9' stroke-width='6' opacity='0.64'/%3E%3Cpath d='M8 20 Q190 28 372 20' stroke='%232d4fe6' stroke-width='2.8' stroke-linecap='round'/%3E%3Cpath d='M8 20 Q190 26 372 20' stroke='%237d93fd' stroke-width='1.2' opacity='0.9'/%3E%3Cpath d='M8 20 Q190 29 372 20' stroke='%23ffbe0a' stroke-width='1.6' opacity='0.92'/%3E%3Cpath d='M8 20 Q190 36 372 20' stroke='%23214ac1' stroke-width='0.9' opacity='0.38'/%3E%3Cpath d='M173 25 H184 C184 12 199 12 196 25 S180 36 188 25 201 25 209 25' stroke='%23ad174e' stroke-width='3' stroke-linecap='round'/%3E%3Ccircle cx='8' cy='20' r='4.5' fill='%231c2030'/%3E%3Ccircle cx='372' cy='20' r='4.5' fill='%231c2030'/%3E%3C/svg%3E");
+}
+
+.memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  font: 600 12.5px/1.2 var(--label-face);
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+
+.memory-author {
+  display: inline-flex;
+  align-items: center;
+}
+
+.memory-agents .memory-date {
+  color: var(--muted);
+  font-variant-numeric: oldstyle-nums;
+}
+
+.memory-status {
+  padding-bottom: 1px;
+}
+
+.memory-entry[data-status="weakened"] .memory-status {
+  border-bottom: 1.5px dashed currentColor;
+}
+
+.memory-entry[data-status="confirmed"] .memory-status {
+  color: var(--human);
+  border-bottom: 2px solid var(--human);
+}
+
+.memory-confidence {
+  margin-left: auto;
+  font: 600 15px/1 var(--book-face);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.memory-agents .memory-text {
+  margin-top: 12px;
+  font: 430 18.5px/1.38 var(--agent-face);
+  font-variation-settings: "wdth" 88;
+  letter-spacing: -0.008em;
+  text-wrap: pretty;
+}
+
+/* ── 5. Graph embed frame: Loom rod, warp ticks, undressed linen weave ────── */
+.graph-section {
+  padding: 56px 64px 76px;
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+}
+
+.graph-frame {
+  max-width: 720px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.graph-slot {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-top: 4px solid var(--ink);
+  border-left: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--ink) 22%, transparent);
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 45%, transparent);
+  background:
+    /* Subtle iron-rod highlight along top border */
+    repeating-linear-gradient(
+      90deg,
+      rgba(28, 32, 48, 0.85) 0 9px,
+      rgba(74, 78, 96, 0.65) 9px 11px
+    ) 0 0 / 100% 2px no-repeat,
+    /* Warp-thread / hook ticks hanging down from the loom rod */
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 28px,
+      rgba(28, 32, 48, 0.5) 28px 29.5px
+    ) 0 2px / 100% 10px no-repeat,
+    /* Exact undressed linen weave from room.css:135 */
+    repeating-linear-gradient(0deg, rgb(28 32 48 / 0.045) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, rgb(28 32 48 / 0.04) 0 1px, transparent 1px 5px),
+    var(--ground-linen);
+}
+
+.graph-label {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  font: 400 30px/1 var(--woven-face);
+  color: var(--ink);
+  letter-spacing: 0.01em;
+}
+
+.graph-label::before {
+  width: 24px;
+  height: 18px;
+  margin-right: 10px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

@@ -1,0 +1,140 @@
+<!doctype html><html><head><meta charset="utf-8"><title>tile test</title>
+<style>
+:root{--paper:#F4F1E8;--ink:#272B3B;--ultra:#1A2BD9}
+body{margin:12px;background:var(--paper);color:var(--ink);font:12px/1.3 ui-monospace,Consolas,monospace}
+.row{display:flex;gap:10px;margin-bottom:10px;align-items:flex-start}
+/* tintable 1-bit texture: the tile is an alpha mask, the colour is currentColor */
+.tex{background:currentColor;-webkit-mask:var(--tile) 0 0/var(--tile-size) var(--tile-size);mask:var(--tile) 0 0/var(--tile-size) var(--tile-size);image-rendering:pixelated}
+.t8{--tile:var(--bayer-8)}.t16{--tile:var(--bayer-16)}.t32{--tile:var(--bayer-32)}.t48{--tile:var(--bayer-48)}
+.sw{width:60px;height:40px}
+.conic{background:repeating-conic-gradient(currentColor 0% 25%,#0000 0% 50%) 0 0/2px 2px}
+.svgf{width:320px;height:60px;background:linear-gradient(90deg,#000,#fff);filter:url(#dither1bit)}
+.svgc{width:320px;height:60px;background:linear-gradient(90deg,#14182B,#FF4B1F 50%,#F4F1E8);filter:url(#dither1bit)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="dither1bit" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB" primitiveUnits="userSpaceOnUse">
+    <feColorMatrix type="saturate" values="0" result="grey"/>
+    <feImage id="bayerImg" x="0" y="0" width="8" height="8" preserveAspectRatio="none" result="tile"/>
+    <feTile in="tile" result="bayer"/>
+    <feComposite in="grey" in2="bayer" operator="arithmetic" k1="0" k2="1" k3="1" k4="-0.5"/>
+    <feComponentTransfer>
+      <feFuncR type="discrete" tableValues="0 1"/><feFuncG type="discrete" tableValues="0 1"/><feFuncB type="discrete" tableValues="0 1"/>
+    </feComponentTransfer>
+  </filter>
+</svg>
+<div class="row" id="a">
+  <div class="sw tex t8"></div><div class="sw tex t16"></div><div class="sw tex t32"></div><div class="sw tex t48"></div>
+  <div class="sw tex t16" style="color:var(--ultra)"></div><div class="sw conic"></div>
+</div>
+<div class="row" id="c"><div id="glow" style="width:240px;height:120px"></div><div id="ramp" style="width:240px;height:40px;color:#1A2BD9"></div><div class="plate" style="position:relative;width:150px;height:70px;background:var(--paper);border:1px solid;padding:6px;box-sizing:border-box">plate<i class="shadow"></i></div></div>
+<style>.plate .shadow{position:absolute;inset:8px -8px -8px 8px;z-index:-1;background:currentColor;-webkit-mask:var(--bayer-32) 0 0/var(--tile-size) var(--tile-size);mask:var(--bayer-32) 0 0/var(--tile-size) var(--tile-size)}
+.scan{position:relative;width:120px;height:70px;background:#1A2BD9}.scan::after{content:"";position:absolute;inset:0;pointer-events:none;background:linear-gradient(#0000 50%,rgb(0 0 0/.25) 0) 0 0/100% calc(2*var(--dpx))}</style>
+<div class="row"><div class="scan"></div></div>
+<div class="row" id="b"><div class="svgf"></div><div class="svgc"></div></div>
+<script type="module">
+function bayer(n){let m=[[0]];for(let i=0;i<n;i++){const s=m.length,r=Array.from({length:s*2},()=>new Array(s*2));for(let y=0;y<s;y++)for(let x=0;x<s;x++){const v=4*m[y][x];r[y][x]=v;r[y][x+s]=v+2;r[y+s][x]=v+3;r[y+s][x+s]=v+1;}m=r;}return m;}
+// Install device-pixel-exact Bayer tiles as CSS custom properties. cell = dither cell in DEVICE px.
+function installDitherTiles(cell = 2, root = document.documentElement) {
+  const dpr = window.devicePixelRatio || 1, m = bayer(3), S = 8 * cell;
+  const c = Object.assign(document.createElement('canvas'), { width: S, height: S }), x = c.getContext('2d');
+  for (let level = 0; level <= 64; level++) {               // level/64 = ink coverage
+    x.clearRect(0, 0, S, S); x.fillStyle = '#000';
+    for (let py = 0; py < 8; py++) for (let px = 0; px < 8; px++)
+      if (m[py][px] < level) x.fillRect(px * cell, py * cell, cell, cell);
+    root.style.setProperty(`--bayer-${level}`, `url(${c.toDataURL()})`);
+  }
+  root.style.setProperty('--tile-size', `${S / dpr}px`);
+  // threshold map for the SVG filter (grey = threshold), also at device resolution
+  for (let py = 0; py < 8; py++) for (let px = 0; px < 8; px++) {
+    const g = Math.round((m[py][px] + 0.5) / 64 * 255); x.fillStyle = `rgb(${g},${g},${g})`; x.fillRect(px * cell, py * cell, cell, cell);
+  }
+  const img = document.getElementById('bayerImg');
+  if (img) { img.setAttribute('href', c.toDataURL()); img.setAttribute('width', S / dpr); img.setAttribute('height', S / dpr); }
+}
+installDitherTiles(2);
+document.documentElement.style.setProperty('--dpx', 1/(window.devicePixelRatio||1)+'px');
+// Any scalar field -> crisp 1-bit background. fn(u, v) returns ink coverage 0..1 (u, v in 0..1).
+function ditherField(el, fn, { cell = 2, ink = getComputedStyle(el).color } = {}) {
+  const dpr = window.devicePixelRatio || 1, m = bayer(3);
+  const cols = Math.round(el.clientWidth * dpr / cell), rows = Math.round(el.clientHeight * dpr / cell);
+  const c = Object.assign(document.createElement('canvas'), { width: cols, height: rows });
+  const x = c.getContext('2d'); x.fillStyle = ink;
+  for (let py = 0; py < rows; py++) for (let px = 0; px < cols; px++)
+    if (fn((px + 0.5) / cols, (py + 0.5) / rows) > (m[py & 7][px & 7] + 0.5) / 64) x.fillRect(px, py, 1, 1);
+  el.style.background = `url(${c.toDataURL()}) 0 0 / ${cols * cell / dpr}px ${rows * cell / dpr}px no-repeat`;
+  el.style.imageRendering = 'pixelated';
+}
+ditherField(document.getElementById('glow'), (u, v) => Math.max(0, 1 - Math.hypot(u - 0.5, (v - 0.5) * 0.5) * 2.2) ** 2, { ink: '#FF4B1F' });
+ditherField(document.getElementById('ramp'), (u) => u);
+// ---- remaining cookbook snippets ----
+function installFilterTile(cell = 2) {
+  const dpr = window.devicePixelRatio || 1, m = bayer(3), S = 8 * cell;
+  const c = Object.assign(document.createElement('canvas'), { width: S, height: S }), x = c.getContext('2d');
+  for (let py = 0; py < 8; py++) for (let px = 0; px < 8; px++) {
+    const g = Math.round((m[py][px] + 0.5) / 64 * 255);
+    x.fillStyle = `rgb(${g},${g},${g})`; x.fillRect(px * cell, py * cell, cell, cell);
+  }
+  const img = document.getElementById('bayerImg');
+  img.setAttribute('href', c.toDataURL());
+  img.setAttribute('width', S / dpr); img.setAttribute('height', S / dpr);
+}
+installFilterTile(2);
+function bitSize(targetCssPx, grid = 11) {
+  const dpr = window.devicePixelRatio || 1;
+  const n = Math.max(1, Math.round(targetCssPx * dpr / grid));
+  return grid * n / dpr;
+}
+function onDprChange(cb) {
+  const arm = () => matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+    .addEventListener('change', () => { cb(window.devicePixelRatio); arm(); }, { once: true });
+  arm();
+}
+onDprChange(() => installDitherTiles(2));
+function ditherTo(el, from, to, ms = 320, fps = 12) {
+  const frames = Math.max(1, Math.round(ms / 1000 * fps)); let i = 0;
+  const id = setInterval(() => {
+    const level = Math.round(from + (to - from) * (++i / frames));
+    el.style.setProperty('--tile', `var(--bayer-${level})`);
+    if (i >= frames) clearInterval(id);
+  }, 1000 / fps);
+}
+const first = document.querySelector('#a .tex'); ditherTo(first, 8, 56);
+setTimeout(() => console.log('ditherTo end tile:', first.style.getPropertyValue('--tile')), 500);
+// canvas sizing + palette-lookup shader
+const canvas = document.createElement('canvas'); canvas.style.cssText = 'width:200px;height:60px;display:block'; document.body.append(canvas);
+function draw() {
+  const gl = canvas.getContext('webgl2', { antialias: false });
+  const sh = (t, src) => { const x = gl.createShader(t); gl.shaderSource(x, src); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(x)); return x; };
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nin vec2 p; void main(){ gl_Position = vec4(p, 0., 1.); }'));
+  gl.attachShader(p, sh(gl.FRAGMENT_SHADER, `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uCell; uniform vec3 uPal[4]; out vec4 o;
+float bayer8(ivec2 p) { int v = 0; for (int i = 0; i < 3; i++) { v = (v << 2) | (((p.x ^ p.y) & 1) << 1) | (p.y & 1); p >>= 1; } return (float(v) + 0.5) / 64.0; }
+void main() {
+  vec2 cell = floor(gl_FragCoord.xy / uCell);
+  float L = (cell.x + 0.5) * uCell / uRes.x;
+  float t = bayer8(ivec2(cell) & 7);
+  int idx = int(floor(L * 3.0 + t));
+  o = vec4(uPal[idx], 1.0);
+}`));
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); gl.useProgram(p);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1,3,-1,-1,3]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  gl.uniform2f(gl.getUniformLocation(p, 'uRes'), canvas.width, canvas.height); gl.uniform1f(gl.getUniformLocation(p, 'uCell'), 2);
+  gl.uniform3fv(gl.getUniformLocation(p, 'uPal'), [0.06,0.22,0.06, 0.19,0.38,0.19, 0.55,0.67,0.06, 0.61,0.74,0.06]);
+  gl.viewport(0, 0, canvas.width, canvas.height); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  console.log('canvas', canvas.width, canvas.height, 'glerr', gl.getError());
+}
+const ro = new ResizeObserver(([e]) => {
+  const css = e.contentBoxSize[0], dev = e.devicePixelContentBoxSize?.[0], dpr = window.devicePixelRatio || 1;
+  const w = Math.round(css.inlineSize * dpr), h = Math.round(css.blockSize * dpr);
+  console.log('device box', dev && dev.inlineSize, dev && dev.blockSize, 'css*dpr', w, h);
+  canvas.width  = dev && Math.abs(dev.inlineSize - w) <= 1 ? dev.inlineSize : w;
+  canvas.height = dev && Math.abs(dev.blockSize  - h) <= 1 ? dev.blockSize  : h;
+  draw();
+});
+try { ro.observe(canvas, { box: 'device-pixel-content-box' }); } catch { ro.observe(canvas); }
+console.log('bitSize(13)=', bitSize(13), 'bitSize(11)=', bitSize(11), 'bitSize(24)=', bitSize(24));
+console.log('ok', devicePixelRatio);
+</script></body></html>

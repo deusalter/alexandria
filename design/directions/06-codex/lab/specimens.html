@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>specimen lab</title>
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<style>
+:root{--paper:#f4f1e6;--ink:#24232b;--graphite:#5b5966;--blue:#2438c8;--rose:#cf2f72;--viridian:#0a8a66;--orange:#e8741a;--sepia:#8a6238;--yolk:#f3cd2b;--cerulean:#39a3dc;--lilac:#b4a2d8;--leaf:#57ab48;--tomato:#e2452b;--pink:#f0a5a0}
+html.night{--paper:#17151c;--ink:#d3ccbd;--graphite:#9d98a8;--blue:#8d9cff;--rose:#ff7db0;--viridian:#48d3a3;--orange:#ffa955;--sepia:#c9a070;--yolk:#f2d24a;--cerulean:#6cc4f2;--lilac:#8d7cc0;--leaf:#8fd67c;--tomato:#ff7358;--pink:#ffb9b2}
+body{margin:0;background:var(--paper);color:var(--ink);padding:24px 30px;font:italic 13px "Bodoni Moda",serif}
+.g{display:grid;grid-template-columns:repeat(var(--n,8),1fr);gap:6px 10px}
+.g div{text-align:center}
+canvas{display:block;margin:0 auto}
+</style></head><body>
+<script src="/design/shared/corpus.all.js"></script>
+<script src="../js/util.js"></script><script src="../js/asemic.js"></script><script src="../js/pencil.js"></script><script src="../js/specimens.js"></script>
+<div class="g" id="g"></div>
+<script>
+if(location.hash==='#night')document.documentElement.classList.add('night');
+const g=document.getElementById('g');
+ALEXANDRIA.motifs.forEach((m,i)=>{const d=document.createElement('div');d.append(LG.Spec.motifCanvas(m.id,+(new URLSearchParams(location.search).get("s")||180),{frac: i%9===8?0.45:1, outline:i%13===12}));d.append(m.name);g.append(d);});
+</script></body></html>

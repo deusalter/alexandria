@@ -1,0 +1,15 @@
+[
+ {"eval":"(()=>{const p=document.querySelector('[data-block=\"t-moby-dick-42:26\"]');p.scrollIntoView({block:'center'});return p.textContent.slice(0,40)})()"},
+ {"wait":600},
+ {"eval":"(()=>{const p=document.querySelector('[data-block=\"t-moby-dick-42:26\"]');const w=document.createTreeWalker(p,NodeFilter.SHOW_TEXT);let n;while(n=w.nextNode()){const i=n.textContent.indexOf('Is it that by its indefiniteness');if(i>=0){const r=document.createRange();r.setStart(n,i);r.setEnd(n,i+100);const s=getSelection();s.removeAllRanges();s.addRange(r);const b=r.getBoundingClientRect();p.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,clientX:b.left,clientY:b.bottom}));return 'ok'}}return 'nf'})()"},
+ {"wait":400},
+ {"shot":"design/directions/12-nocturne/work/t-stand.png"},
+ {"key":"x"},
+ {"wait":300},
+ {"type":"how many times does he say it?","into":".st-in"},
+ {"key":"Enter"},
+ {"wait":2500},
+ {"shot":"design/directions/12-nocturne/work/t-codex.png"},
+ {"wait":5000},
+ {"shot":"design/directions/12-nocturne/work/t-codex2.png"}
+]

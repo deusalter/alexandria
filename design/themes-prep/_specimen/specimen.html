@@ -1,0 +1,246 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alexandria — Specimen</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../../shared/fonts/fonts.css">
+  <link id="theme-css" rel="stylesheet">
+  <script>
+    (function () {
+      var link = document.getElementById('theme-css');
+      function applyTheme(id) {
+        if (id && /^[0-9a-z-]+$/i.test(id)) {
+          link.setAttribute('href', '../' + id + '/theme.css');
+          document.documentElement.dataset.theme = id;
+        } else {
+          link.removeAttribute('href');
+          delete document.documentElement.dataset.theme;
+        }
+      }
+      var initial = new URLSearchParams(location.search).get('theme');
+      if (initial) applyTheme(initial);
+      window.addEventListener('message', function (e) {
+        if (e.data && e.data.type === 'alexandria-theme') applyTheme(e.data.theme);
+      });
+    })();
+  </script>
+</head>
+<body class="app">
+  <header class="site-header">
+    <a class="brand" href="#reader">Alexandria</a>
+    <nav class="site-nav" aria-label="Primary">
+      <ul class="nav-list">
+        <li class="nav-item"><a class="nav-link" href="#library" data-surface="library">Library</a></li>
+        <li class="nav-item"><a class="nav-link is-current" href="#reader" data-surface="reader" aria-current="page">Reader</a></li>
+        <li class="nav-item"><a class="nav-link" href="#studio" data-surface="studio">Studio</a></li>
+        <li class="nav-item"><a class="nav-link" href="#agents" data-surface="agents">Agents</a></li>
+        <li class="nav-item"><a class="nav-link" href="#her-memory" data-surface="human-memory">Her memory</a></li>
+        <li class="nav-item"><a class="nav-link" href="#agent-memory" data-surface="agent-memory">Agent memory</a></li>
+        <li class="nav-item"><a class="nav-link" href="#graph" data-surface="discovery">Discovery</a></li>
+        <li class="nav-item"><a class="nav-link" href="#graph" data-surface="graph">Graph</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="workspace">
+    <section class="surface reader" id="reader" aria-label="Reader">
+      <header class="reader-head">
+        <p class="reader-work" data-provenance="book">Moby-Dick</p>
+        <p class="reader-chapter">Chapter 42</p>
+        <h1 class="reader-title">The Whiteness of the Whale</h1>
+      </header>
+      <div class="reader-spread">
+        <aside class="reader-notes-human" data-provenance="human" aria-label="Her notes">
+          <article class="note note-human" data-provenance="human" data-epistemic="note" data-target="2">
+            <header class="note-meta">
+              <span class="note-author">Ines</span>
+              <time class="note-date" datetime="2011-01-23">23 Jan 2011</time>
+              <span class="note-loc">¶2</span>
+            </header>
+            <p class="note-body">Start here. Everything else in the book is weather.</p>
+          </article>
+        </aside>
+
+        <article class="reader-body" data-provenance="book">
+          <p data-block="1">What the white whale was to Ahab, has been hinted; what, at times, he was to me, as yet remains unsaid.</p>
+          <p data-block="2">Aside from those more obvious considerations touching Moby Dick, which could not but occasionally awaken in any man’s soul some alarm, there was another thought, or rather vague, nameless horror concerning him, which at times by its intensity completely overpowered all the rest; and yet so mystical and well nigh ineffable was it, that I almost despair of putting it in a comprehensible form. <mark class="passage-mark" data-provenance="human">It was the whiteness of the whale that above all things appalled me.</mark> But how can I hope to explain myself here; and yet, in some dim, random way, explain myself I must, else all these chapters might be naught.</p>
+          <p data-block="3">Though in many natural objects, whiteness refiningly enhances beauty, as if imparting some special virtue of its own, as in marbles, japonicas, and pearls; and though various nations have in some way recognised a certain royal preeminence in this hue; even the barbaric, grand old kings of Pegu placing the title “Lord of the White Elephants” above all their other magniloquent ascriptions of dominion; and the modern kings of Siam unfurling the same snow-white quadruped in the royal standard; and the Hanoverian flag bearing the one figure of a snow-white charger; and the great Austrian Empire, Cæsarian, heir to overlording Rome, having for the imperial colour the same imperial hue; and though this pre-eminence in it applies to the human race itself, giving the white man ideal mastership over every dusky tribe; and though, besides, all this, whiteness has been even made significant of gladness, for among the Romans a white stone marked a joyful day; and though in other mortal sympathies and symbolizings, this same hue is made the emblem of many touching, noble things—the innocence of brides, the benignity of age; though among the Red Men of America the giving of the white belt of wampum was the deepest pledge of honor; though in many climes, whiteness typifies the majesty of Justice in the ermine of the Judge, and contributes to the daily state of kings and queens drawn by milk-white steeds; though even in the higher mysteries of the most august religions it has been made the symbol of the divine spotlessness and power; by the Persian fire worshippers, the white forked flame being held the holiest on the altar; and in the Greek mythologies, Great Jove himself being made incarnate in a snow-white bull; and though to the noble Iroquois, the midwinter sacrifice of the sacred White Dog was by far the holiest festival of their theology, that spotless, faithful creature being held the purest envoy they could send to the Great Spirit with the annual tidings of their own fidelity; and though directly from the Latin word for white, all Christian priests derive the name of one part of their sacred vesture, the alb or tunic, worn beneath the cassock; and though among the holy pomps of the Romish faith, white is specially employed in the celebration of the Passion of our Lord; though in the Vision of St. John, white robes are given to the redeemed, and the four-and-twenty elders stand clothed in white before the great white throne, and the Holy One that sitteth there white like wool; yet for all these accumulated associations, with whatever is sweet, and honorable, and sublime, <span class="passage-ref" data-ref="codex">there yet lurks an elusive something in the innermost idea of this hue</span>, which strikes more of panic to the soul than that redness which affrights in blood.</p>
+          <p data-block="4">This elusive quality it is, which causes the thought of whiteness, when divorced from more kindly associations, and coupled with any object terrible in itself, to heighten that terror to the furthest bounds. Witness the white bear of the poles, and the white shark of the tropics; what but their smooth, flaky whiteness makes them the transcendent horrors they are? That ghastly whiteness it is which imparts such an abhorrent mildness, even more loathsome than terrific, to the dumb gloating of their aspect. So that not the fierce-fanged tiger in his heraldic coat can so stagger courage as the <span class="passage-ref" data-ref="claude">white-shrouded bear or shark</span>.<sup class="fn-ref">*</sup></p>
+          <p data-block="5">Bethink thee of the albatross, whence come those <span class="passage-ref" data-ref="antigravity">clouds of spiritual wonderment and pale dread</span>, in which that white phantom sails in all imaginations? Not Coleridge first threw that spell; but God’s great, unflattering laureate, Nature.<sup class="fn-ref">*</sup></p>
+        </article>
+
+        <aside class="reader-notes-agents" id="agents" aria-label="Agent glosses">
+          <article class="note note-agent" data-provenance="claude" data-epistemic="inference" data-confidence="0.80" data-target="4">
+            <header class="note-meta">
+              <span class="note-author">Claude Code</span>
+              <span class="note-loc">¶4</span>
+              <span class="note-kind">Inference</span>
+              <span class="note-confidence"><meter class="confidence-meter" min="0" max="1" value="0.80">0.80</meter><span class="confidence-value">0.80</span></span>
+            </header>
+            <p class="note-body">Ishmael needs the polar-bear footnote because the chapter’s claim is weakest exactly here. It states the best objection below the line and overrules it by fiat: a concession made where it costs least.</p>
+          </article>
+
+          <article class="note note-agent" data-provenance="codex" data-epistemic="fact" data-target="3">
+            <header class="note-meta">
+              <span class="note-author">Codex</span>
+              <span class="note-loc">¶3</span>
+              <span class="note-kind">Recorded</span>
+            </header>
+            <p class="note-body">Block 3 is a single sentence of 467 words. It contains “though” twelve times and eighteen semicolons, and its main clause does not begin until word 426.</p>
+          </article>
+
+          <article class="note note-agent" data-provenance="antigravity" data-epistemic="fact" data-target="5">
+            <header class="note-meta">
+              <span class="note-author">Antigravity</span>
+              <span class="note-loc">¶5</span>
+              <span class="note-kind">Research</span>
+            </header>
+            <p class="note-body">In a homogeneous lit field observers report a fog-like space of indefinite depth; with prolonged viewing, colour fades towards neutral. Polar white-out is the same condition out of doors, with real ground at an unknown distance.</p>
+          </article>
+        </aside>
+      </div>
+    </section>
+
+    <section class="surface studio" id="studio" aria-label="Studio">
+      <header class="surface-head studio-head">
+        <p class="surface-label">Studio</p>
+        <h2 class="manuscript-title">The Unlit Coast</h2>
+        <p class="manuscript-chapter">The White on the Sheet</p>
+        <p class="word-count">1,678 words</p>
+      </header>
+      <article class="studio-body" data-provenance="human">
+        <p>The paper had come from Maidstone in a tin tube, and since Oban it had lived under the bunk with the spare lead-lines, where the damp could reach it least. Double elephant, forty inches by twenty-seven. Garrow had stretched it himself on the first dry day in the sound, sponging the back, pasting the margins to the board, and watching it for an afternoon as it tightened and gave back the light of the skylight like a drumhead. Nobody aboard the <em>Kittiwake</em> was allowed to put a mug down on the chart table after that. Leask, who had surveyed with three commanders and feared none of them, took off his cap when he came below to look at it.</p>
+        <p>By the second week of July the east side of Trosay was in ink. It ran down the right of the sheet from the Rubha in the north to the two skerries off the landing place, every point fixed from the theodolite stations, every figure in the water a depth he had himself called for and heard called back. He liked that side. He could put a finger on any inch of it and say what he had been standing on when he drew it, and what the weather was.</p>
+        <p>The rest was pencil, and west of the ridge there was not even that. The island on his sheet stopped at its own spine. Beyond it the paper went on, clean, to the place where the border would be, and it was a great deal of paper. He had not noticed how much until the ink went on the other side and gave it something to be compared with.</p>
+      </article>
+    </section>
+
+    <section class="surface library" id="library" aria-label="Library">
+      <header class="surface-head">
+        <h2 class="surface-label">Library</h2>
+      </header>
+      <ol class="library-row">
+        <li class="work" data-provenance="book" data-status="rereading" data-progress="100">
+          <h3 class="work-title">Moby-Dick; or, The Whale</h3>
+          <p class="work-author">Herman Melville</p>
+          <p class="work-year">1851</p>
+          <div class="work-reading">
+            <progress class="work-meter" value="100" max="100">100%</progress>
+            <span class="work-progress">100%</span>
+          </div>
+        </li>
+        <li class="work" data-provenance="book" data-status="rereading" data-progress="100">
+          <h3 class="work-title">Hydriotaphia, Urn-Burial</h3>
+          <p class="work-author">Sir Thomas Browne</p>
+          <p class="work-year">1658</p>
+          <div class="work-reading">
+            <progress class="work-meter" value="100" max="100">100%</progress>
+            <span class="work-progress">100%</span>
+          </div>
+        </li>
+        <li class="work" data-provenance="book" data-status="reading" data-progress="34">
+          <h3 class="work-title">The Divine Comedy: Inferno</h3>
+          <p class="work-author">Dante Alighieri</p>
+          <p class="work-year">c. 1308–20</p>
+          <div class="work-reading">
+            <progress class="work-meter" value="34" max="100">34%</progress>
+            <span class="work-progress">34%</span>
+          </div>
+        </li>
+        <li class="work" data-provenance="book" data-status="reading" data-progress="70">
+          <h3 class="work-title">Essays: First Series</h3>
+          <p class="work-author">Ralph Waldo Emerson</p>
+          <p class="work-year">1841</p>
+          <div class="work-reading">
+            <progress class="work-meter" value="70" max="100">70%</progress>
+            <span class="work-progress">70%</span>
+          </div>
+        </li>
+        <li class="work" data-provenance="book" data-status="reading" data-progress="52">
+          <h3 class="work-title">Essays</h3>
+          <p class="work-author">Michel de Montaigne</p>
+          <p class="work-year">1580–95</p>
+          <div class="work-reading">
+            <progress class="work-meter" value="52" max="100">52%</progress>
+            <span class="work-progress">52%</span>
+          </div>
+        </li>
+        <li class="work" data-provenance="book" data-status="reading" data-progress="22">
+          <h3 class="work-title">The Anatomy of Melancholy</h3>
+          <p class="work-author">Robert Burton</p>
+          <p class="work-year">1621</p>
+          <div class="work-reading">
+            <progress class="work-meter" value="22" max="100">22%</progress>
+            <span class="work-progress">22%</span>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <section class="surface memory" id="memory" aria-label="Memory">
+      <div class="memory-group memory-human" id="her-memory" data-provenance="human">
+        <header class="surface-head">
+          <h2 class="surface-label">Her memory</h2>
+        </header>
+        <ol class="memory-list">
+          <li class="memory-entry" data-provenance="human" data-kind="list">
+            <time class="memory-date" datetime="2013-01-13">13 Jan 2013</time>
+            <h3 class="memory-title">Whites, at work</h3>
+            <p class="memory-text">4. A correction pasted over. White with something under it. Hold it to the window and the old coast shows through. Four is the one that frightens me.</p>
+          </li>
+          <li class="memory-entry" data-provenance="human" data-kind="journal">
+            <time class="memory-date" datetime="2019-03-17">17 Mar 2019</time>
+            <h3 class="memory-title">Snow-blind (dictated)</h3>
+            <p class="memory-text">It did not feel empty. That’s the thing. It felt like too much. As if everything was being shown at once and the eye had no way to refuse any of it.</p>
+          </li>
+          <li class="memory-entry" data-provenance="human" data-kind="journal">
+            <time class="memory-date" datetime="2026-08-14">14 Aug 2026</time>
+            <h3 class="memory-title">The gap in the register</h3>
+            <p class="memory-text">It is unbroken. Every week of term from September 1974 to July 2007 there is at least one entry, even if it is only a replacement atlas. Except once: nothing between 2 November and 23 November 1980. I was born on the fourth. I am the only gap in the record.</p>
+          </li>
+          <li class="memory-entry" data-provenance="human" data-kind="journal">
+            <time class="memory-date" datetime="2026-12-04">4 Dec 2026</time>
+            <h3 class="memory-title">The bracket</h3>
+            <p class="memory-text">Put the bracketed note back into twenty-one. It is not a chapter; it is me standing in the doorway of one. But the three versions with the page filled in were false, and the two with it left empty were clever, and I would rather have an honest hole. Garrow would mark it. P.D.</p>
+          </li>
+        </ol>
+      </div>
+
+      <div class="memory-group memory-agents" id="agent-memory">
+        <header class="surface-head">
+          <h2 class="surface-label">Agent memory</h2>
+        </header>
+        <ol class="memory-list">
+          <li class="memory-entry" data-provenance="claude" data-epistemic="inference" data-confidence="0.40" data-status="weakened">
+            <header class="memory-meta">
+              <span class="memory-author">Claude Code</span>
+              <time class="memory-date" datetime="2026-06-14">14 Jun 2026</time>
+              <span class="memory-status">Weakened</span>
+              <span class="memory-confidence">0.40</span>
+            </header>
+            <p class="memory-text">Her marginal objections fall mainly on authors at the moment they offer consolation.</p>
+          </li>
+          <li class="memory-entry" data-provenance="codex" data-epistemic="inference" data-confidence="0.93" data-status="confirmed">
+            <header class="memory-meta">
+              <span class="memory-author">Codex</span>
+              <time class="memory-date" datetime="2025-06-21">21 Jun 2025</time>
+              <span class="memory-status">Confirmed</span>
+              <span class="memory-confidence">0.93</span>
+            </header>
+            <p class="memory-text">Gaps of more than 60 days in the datum commit history begin within seven days of one of three recurring dates.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="surface graph-section" id="graph" aria-label="Graph">
+      <figure class="graph-frame">
+        <div class="graph-slot" role="img" aria-label="Graph"></div>
+        <figcaption class="graph-label">graph</figcaption>
+      </figure>
+    </section>
+  </main>
+</body>
+</html>

@@ -1,0 +1,13 @@
+[
+ {"eval":"(()=>{const ps=[...document.querySelectorAll('.st-col p')];const p=ps.find(x=>x.textContent.startsWith('It made things worse'));if(!p)return 'nf '+ps.length;p.scrollIntoView({block:'center'});const r=document.createRange();r.selectNodeContents(p);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);p.closest('.st-col').focus();return 'ok '+ps.indexOf(p)})()"},
+ {"wait":300},
+ {"eval":"(()=>{const s=getSelection();const r=s.getRangeAt(0);r.insertNode(document.createTextNode(' @claude is this paragraph earning its place or am I explaining'));r.collapse(false);s.removeAllRanges();const p=document.querySelector('.st-col p.cur')||[...document.querySelectorAll('.st-col p')].find(x=>x.textContent.includes('@claude'));const r2=document.createRange();r2.selectNodeContents(p);r2.collapse(false);s.addRange(r2);return p.textContent.slice(-60)})()"},
+ {"key":"Enter"},
+ {"wait":3500},
+ {"shot":"design/directions/12-nocturne/work/t-st1.png"},
+ {"wait":4000},
+ {"shot":"design/directions/12-nocturne/work/t-st2.png"},
+ {"key":"k"},
+ {"wait":1600},
+ {"shot":"design/directions/12-nocturne/work/t-st3.png"}
+]

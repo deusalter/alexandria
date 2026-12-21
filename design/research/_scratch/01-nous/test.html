@@ -1,0 +1,209 @@
+<!doctype html><html><head><meta charset="utf-8"><title>dither snippet test</title>
+<style>
+:root{--paper:#F4F1E8;--ink:#272B3B;--ultra:#1A2BD9}
+body{margin:16px;background:var(--paper);color:var(--ink);font:13px/1.4 ui-monospace,Consolas,monospace}
+.row{display:flex;gap:16px;flex-wrap:wrap;margin-bottom:16px;align-items:flex-start}
+figure{margin:0} figcaption{margin-top:4px}
+canvas{display:block}
+/* CSS-only densities; --dpx = one device pixel in CSS px (set from JS) */
+.d50{background:repeating-conic-gradient(currentColor 0% 25%,#0000 0% 50%) 0 0/calc(2*var(--dpx)*var(--k,1)) calc(2*var(--dpx)*var(--k,1))}
+.d25{background:conic-gradient(currentColor 25%,#0000 0) 0 0/calc(2*var(--dpx)*var(--k,1)) calc(2*var(--dpx)*var(--k,1))}
+.d75{background:conic-gradient(#0000 25%,currentColor 0) 0 0/calc(2*var(--dpx)*var(--k,1)) calc(2*var(--dpx)*var(--k,1))}
+.d12{background:conic-gradient(currentColor 25%,#0000 0) 0 0/calc(4*var(--dpx)*var(--k,1)) calc(4*var(--dpx)*var(--k,1));background-size:calc(4*var(--dpx)*var(--k,1)) calc(4*var(--dpx)*var(--k,1))}
+.sw{width:96px;height:64px;color:var(--ink);border:1px solid var(--ink)}
+/* dithered drop shadow */
+.card{position:relative;width:180px;height:90px;background:var(--paper);border:1px solid var(--ink);margin:0 14px 14px 0;padding:8px;box-sizing:border-box}
+.card::after{content:"";position:absolute;inset:8px -8px -8px 8px;z-index:-1;color:var(--ink)}
+.card.s50::after{background:repeating-conic-gradient(currentColor 0% 25%,#0000 0% 50%) 0 0/calc(2*var(--dpx)*2) calc(2*var(--dpx)*2)}
+/* dithered gradient: tile-threshold mask stack */
+.fade{width:320px;height:64px;color:var(--ultra);background:var(--bayer-ramp);image-rendering:pixelated}
+.svgf{width:320px;height:120px;background:linear-gradient(90deg,#000,#fff);filter:url(#dither1bit)}
+.svgn{width:320px;height:120px;background:var(--ultra)}
+.svgn>div{width:100%;height:100%;background:linear-gradient(90deg,#0000,#fff);filter:url(#grainThreshold)}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="dither1bit" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feColorMatrix type="saturate" values="0" result="grey"/>
+    <feImage id="bayerImg" x="0" y="0" width="16" height="16" preserveAspectRatio="none" result="tile" style="image-rendering:pixelated"/>
+    <feTile in="tile" result="bayer"/>
+    <feComposite in="grey" in2="bayer" operator="arithmetic" k1="0" k2="1" k3="1" k4="-0.5"/>
+    <feComponentTransfer>
+      <feFuncR type="discrete" tableValues="0 1"/><feFuncG type="discrete" tableValues="0 1"/><feFuncB type="discrete" tableValues="0 1"/>
+    </feComponentTransfer>
+  </filter>
+  <filter id="grainThreshold" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="7" stitchTiles="stitch" result="n"/>
+    <feColorMatrix in="n" type="luminanceToAlpha" result="na"/>
+    <feComposite in="SourceAlpha" in2="na" operator="arithmetic" k1="0" k2="1" k3="1" k4="-0.5"/>
+    <feComponentTransfer><feFuncA type="discrete" tableValues="0 1"/></feComponentTransfer>
+    <feComposite in="SourceGraphic" operator="in"/>
+  </filter>
+</svg>
+<div class="row" id="gl"></div>
+<div class="row">
+  <figure><div class="sw d12"></div><figcaption>12.5%</figcaption></figure>
+  <figure><div class="sw d25"></div><figcaption>25%</figcaption></figure>
+  <figure><div class="sw d50"></div><figcaption>50%</figcaption></figure>
+  <figure><div class="sw d75"></div><figcaption>75%</figcaption></figure>
+  <figure><div class="sw d50" style="--k:2"></div><figcaption>50% k=2</figcaption></figure>
+  <figure><div class="card s50">dither shadow</div></figure>
+  <figure><div class="fade" id="fade"></div><figcaption>CSS dithered gradient (generated tile strip)</figcaption></figure>
+</div>
+<div class="row">
+  <figure><div class="svgf"></div><figcaption>SVG filter: Bayer threshold</figcaption></figure>
+  <figure><div class="svgn"><div></div></div><figcaption>SVG filter: turbulence alpha threshold</figcaption></figure>
+  <figure><canvas id="atk" width="160" height="60" style="width:480px;height:180px;image-rendering:pixelated"></canvas><figcaption>Canvas2D Atkinson 160x60 @3x pixelated</figcaption></figure>
+</div>
+<script type="module">
+const dpr = window.devicePixelRatio || 1;
+document.documentElement.style.setProperty('--dpx', (1 / dpr) + 'px');
+
+function bayer(n){let m=[[0]];for(let i=0;i<n;i++){const s=m.length,r=Array.from({length:s*2},()=>new Array(s*2));for(let y=0;y<s;y++)for(let x=0;x<s;x++){const v=4*m[y][x];r[y][x]=v;r[y][x+s]=v+2;r[y+s][x]=v+3;r[y+s][x+s]=v+1;}m=r;}return m;}
+function blueNoise(n=64,sigma=1.9,seed=1){const N=n*n,rank=new Float32Array(N).fill(-1),energy=new Float32Array(N);let s=seed>>>0;const rnd=()=>(s=(s*1664525+1013904223)>>>0)/2**32;for(let i=0;i<N;i++)energy[i]=rnd()*1e-6;const R=Math.ceil(sigma*4),kern=[];for(let dy=-R;dy<=R;dy++)for(let dx=-R;dx<=R;dx++)kern.push([dx,dy,Math.exp(-(dx*dx+dy*dy)/(2*sigma*sigma))]);let next=Math.floor(rnd()*N);for(let r=0;r<N;r++){rank[next]=r/N;const px=next%n,py=(next/n)|0;for(const[dx,dy,k]of kern)energy[((py+dy+n)%n)*n+((px+dx+n)%n)]+=k;let best=Infinity;for(let i=0;i<N;i++)if(rank[i]<0&&energy[i]<best){best=energy[i];next=i;}}return rank;}
+
+// Bayer tile as PNG data URL (for SVG feImage / CSS)
+function bayerTileURL(n=3){const m=bayer(n),s=m.length,c=Object.assign(document.createElement('canvas'),{width:s,height:s}),x=c.getContext('2d'),d=x.createImageData(s,s);
+  m.flat().forEach((v,i)=>{const g=Math.round((v+0.5)/(s*s)*255);d.data.set([g,g,g,255],i*4);});x.putImageData(d,0,0);return c.toDataURL();}
+{ // device-pixel-exact threshold tile (a scaled 8x8 tile gets smoothed by feImage and ruins the ramp)
+  const cell=2,S=8*cell,m=bayer(3),c=Object.assign(document.createElement('canvas'),{width:S,height:S}),x=c.getContext('2d');
+  for(let py=0;py<8;py++)for(let px=0;px<8;px++){const g=Math.round((m[py][px]+0.5)/64*255);x.fillStyle=`rgb(${g},${g},${g})`;x.fillRect(px*cell,py*cell,cell,cell);}
+  const im=document.getElementById('bayerImg');im.setAttribute('href',c.toDataURL());im.setAttribute('width',S/dpr);im.setAttribute('height',S/dpr); }
+
+// Dithered ramp as a background image, exact in device pixels
+function ditherRamp(el, {cell = 2, ink = '#1A2BD9', from = 0, to = 1} = {}) {
+  const m = bayer(3), dpr = window.devicePixelRatio || 1;
+  const cols = Math.round(el.clientWidth * dpr / cell);
+  const c = Object.assign(document.createElement('canvas'), { width: cols, height: 8 });
+  const x = c.getContext('2d'), d = x.createImageData(cols, 8);
+  const rgb = [1, 3, 5].map(i => parseInt(ink.slice(i, i + 2), 16));
+  for (let py = 0; py < 8; py++) for (let px = 0; px < cols; px++) {
+    const level = from + (to - from) * (px + 0.5) / cols;
+    d.data.set([...rgb, level > (m[py][px & 7] + 0.5) / 64 ? 255 : 0], (py * cols + px) * 4);
+  }
+  x.putImageData(d, 0, 0);
+  el.style.background = `url(${c.toDataURL()}) 0 0 / ${cols * cell / dpr}px ${8 * cell / dpr}px repeat-y`;
+  el.style.imageRendering = 'pixelated';
+}
+ditherRamp(document.getElementById('fade'));
+// source picture
+function makeSource(w,h){const c=Object.assign(document.createElement('canvas'),{width:w,height:h}),x=c.getContext('2d');
+  const g=x.createLinearGradient(0,0,w,0);g.addColorStop(0,'#000');g.addColorStop(1,'#fff');x.fillStyle=g;x.fillRect(0,0,w,h);
+  const r=x.createRadialGradient(w*.62,h*.45,2,w*.68,h*.55,h*.42);r.addColorStop(0,'#fff');r.addColorStop(.7,'#555');r.addColorStop(1,'#000');
+  x.fillStyle=r;x.beginPath();x.arc(w*.68,h*.55,h*.4,0,7);x.fill();x.fillStyle='#fff';x.font='bold '+(h*.3)+'px Georgia';x.fillText('Aa',w*.06,h*.6);return c;}
+
+const VERT=`#version 300 es
+in vec2 p; void main(){ gl_Position=vec4(p,0.,1.); }`;
+const COMMON=`#version 300 es
+precision highp float;
+uniform sampler2D uTex;   // source image or rendered scene
+uniform sampler2D uBlue;  // 64x64 tiling blue-noise threshold map (R8, NEAREST, REPEAT)
+uniform vec2  uRes;       // drawing-buffer size, device px
+uniform float uCell;      // dither cell size in device px: integer >= 1
+uniform vec2  uPan;       // content offset in device px (integers) - anchors the pattern to content
+uniform float uLevels;    // 2.0 = 1-bit, 4.0 = four tones
+uniform vec3  uInk, uPaper;
+out vec4 o;
+float bayer8(ivec2 p){
+  int v = 0;
+  for (int i = 0; i < 3; i++) { v = (v << 2) | (((p.x ^ p.y) & 1) << 1) | (p.y & 1); p >>= 1; }
+  return (float(v) + 0.5) / 64.0;
+}
+vec3 toLinear(vec3 c){ return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c)); }
+float luma(vec2 uv){ return dot(toLinear(texture(uTex, uv).rgb), vec3(0.2126, 0.7152, 0.0722)); }
+`;
+const FRAG_BAYER=COMMON+`
+void main(){
+  vec2 cell = floor((gl_FragCoord.xy - uPan) / uCell);
+  vec2 uv   = ((cell + 0.5) * uCell + uPan) / uRes;
+  float t   = bayer8(ivec2(cell) & 7);
+  float q   = floor(luma(uv) * (uLevels - 1.0) + t) / (uLevels - 1.0);
+  o = vec4(mix(uInk, uPaper, q), 1.0);
+}`;
+const FRAG_BLUE=COMMON+`
+void main(){
+  vec2 cell = floor((gl_FragCoord.xy - uPan) / uCell);
+  vec2 uv   = ((cell + 0.5) * uCell + uPan) / uRes;
+  float t   = texelFetch(uBlue, ivec2(cell) & 63, 0).r * (255.0 / 256.0) + (0.5 / 256.0);
+  float q   = floor(luma(uv) * (uLevels - 1.0) + t) / (uLevels - 1.0);
+  o = vec4(mix(uInk, uPaper, q), 1.0);
+}`;
+const FRAG_HALFTONE=COMMON+`
+uniform float uAngle;
+void main(){
+  float s = sin(uAngle), c = cos(uAngle);
+  vec2 g  = mat2(c, -s, s, c) * (gl_FragCoord.xy - uPan) / uCell;
+  vec2 f  = fract(g) - 0.5;
+  vec2 centre = (transpose(mat2(c, -s, s, c)) * (floor(g) + 0.5)) * uCell + uPan;
+  float L = luma(centre / uRes);
+  float r = sqrt((1.0 - L) / 3.14159265);
+  float d = length(f), aa = 0.75 / uCell;
+  float ink = 1.0 - smoothstep(r - aa, r + aa, d);
+  o = vec4(mix(uPaper, uInk, ink), 1.0);
+}`;
+const FRAG_LINES=COMMON+`
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  float row = floor((gl_FragCoord.y - uPan.y) / uCell);
+  float L = luma(vec2(uv.x, ((row + 0.5) * uCell + uPan.y) / uRes.y));
+  float f = fract((gl_FragCoord.y - uPan.y) / uCell);
+  float lit = step(f, L);                 // the lit share of every period equals the luminance
+  o = vec4(mix(uInk, uPaper, lit), 1.0);
+}`;
+// GLSL ES 1.00 (WebGL1) variant: float-only Bayer
+const V1=`attribute vec2 p; void main(){ gl_Position=vec4(p,0.,1.); }`;
+const F1=`precision highp float;
+uniform sampler2D uTex; uniform vec2 uRes; uniform float uCell; uniform vec3 uInk, uPaper;
+float bayer2(vec2 a){ a = floor(a); return fract(a.x / 2.0 + a.y * a.y * 0.75); }
+#define bayer4(a) (bayer2(0.5 * (a)) * 0.25 + bayer2(a))
+#define bayer8(a) (bayer4(0.5 * (a)) * 0.25 + bayer2(a))
+void main(){
+  vec2 cell = floor(gl_FragCoord.xy / uCell);
+  vec3 c = texture2D(uTex, (cell + 0.5) * uCell / uRes).rgb;
+  float L = dot(pow(c, vec3(2.2)), vec3(0.2126, 0.7152, 0.0722));
+  float t = bayer8(cell) + 1.0 / 128.0;
+  gl_FragColor = vec4(mix(uInk, uPaper, step(t, L)), 1.0);
+}`;
+
+function run(label, frag, opts={}, v1=false){
+  const cssW=300, cssH=150, W=Math.round(cssW*dpr), H=Math.round(cssH*dpr);
+  const cv=Object.assign(document.createElement('canvas'),{width:W,height:H}); cv.style.cssText=`width:${W/dpr}px;height:${H/dpr}px`;
+  const fig=document.createElement('figure'); fig.append(cv, Object.assign(document.createElement('figcaption'),{textContent:label})); document.getElementById('gl').append(fig);
+  const gl=cv.getContext(v1?'webgl':'webgl2',{antialias:false}); if(!gl) throw new Error('no gl for '+label);
+  const sh=(t,s)=>{const x=gl.createShader(t);gl.shaderSource(x,s);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(label+': '+gl.getShaderInfoLog(x));return x;};
+  const pr=gl.createProgram();gl.attachShader(pr,sh(gl.VERTEX_SHADER,v1?V1:VERT));gl.attachShader(pr,sh(gl.FRAGMENT_SHADER,frag));gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS))throw new Error(label+': '+gl.getProgramInfoLog(pr));gl.useProgram(pr);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const loc=gl.getAttribLocation(pr,'p');gl.enableVertexAttribArray(loc);gl.vertexAttribPointer(loc,2,gl.FLOAT,false,0,0);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,true);
+  gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,makeSource(W,H));
+  for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.LINEAR);
+  for(const k of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,k,gl.CLAMP_TO_EDGE);
+  if(!v1){const bn=blueNoise(64);gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false);gl.pixelStorei(gl.UNPACK_ALIGNMENT,1);gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.R8,64,64,0,gl.RED,gl.UNSIGNED_BYTE,Uint8Array.from(bn,v=>Math.floor(v*256)));
+    for(const k of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,k,gl.NEAREST);}
+  const U=(n)=>gl.getUniformLocation(pr,n);
+  gl.uniform1i(U('uTex'),0); if(!v1) gl.uniform1i(U('uBlue'),1);
+  gl.uniform2f(U('uRes'),W,H);gl.uniform1f(U('uCell'),opts.cell??2);gl.uniform2f(U('uPan'),opts.pan?.[0]??0,opts.pan?.[1]??0);
+  gl.uniform1f(U('uLevels'),opts.levels??2);gl.uniform1f(U('uAngle'),opts.angle??0.2618);
+  const hex=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
+  gl.uniform3f(U('uInk'),...hex(opts.ink??'#272B3B'));gl.uniform3f(U('uPaper'),...hex(opts.paper??'#F4F1E8'));
+  gl.viewport(0,0,W,H);gl.drawArrays(gl.TRIANGLES,0,3);
+  const e=gl.getError(); if(e) throw new Error(label+' gl error '+e);
+}
+run('Bayer 8x8, 1-bit, cell 2', FRAG_BAYER);
+run('Bayer, 4 levels, cell 3, pan(5,3)', FRAG_BAYER, {levels:4, cell:3, pan:[5,3], ink:'#1A2BD9'});
+run('Blue noise 64, 1-bit, cell 2', FRAG_BLUE);
+run('Halftone 15deg, cell 7', FRAG_HALFTONE, {cell:7, ink:'#1A2BD9'});
+run('Line screen, cell 4 (night)', FRAG_LINES, {cell:4, ink:'#101312', paper:'#D4CDB9'});
+run('WebGL1 float Bayer, cell 2', F1, {}, true);
+
+// Canvas 2D Atkinson
+const KERNELS={atkinson:{div:8,k:[[1,0,1],[2,0,1],[-1,1,1],[0,1,1],[1,1,1],[0,2,1]]}};
+function errorDiffuse(lum,w,h,kernel=KERNELS.atkinson,serpentine=true){const buf=Float32Array.from(lum),out=new Uint8Array(w*h);for(let y=0;y<h;y++){const rev=serpentine&&(y&1),dx=rev?-1:1;for(let x=rev?w-1:0;x>=0&&x<w;x+=dx){const i=y*w+x,on=buf[i]>=0.5?1:0,err=(buf[i]-on)/kernel.div;out[i]=on;for(const[kx,ky,kw]of kernel.k){const xx=x+kx*dx,yy=y+ky;if(xx>=0&&xx<w&&yy<h)buf[yy*w+xx]+=err*kw;}}}return out;}
+{const cv=document.getElementById('atk'),w=cv.width,h=cv.height,src=makeSource(w,h).getContext('2d').getImageData(0,0,w,h).data;
+ const toLin=c=>{c/=255;return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4;};
+ const lum=new Float32Array(w*h);for(let i=0;i<w*h;i++)lum[i]=0.2126*toLin(src[i*4])+0.7152*toLin(src[i*4+1])+0.0722*toLin(src[i*4+2]);
+ const bits=errorDiffuse(lum,w,h),x=cv.getContext('2d'),d=x.createImageData(w,h);
+ for(let i=0;i<w*h;i++)d.data.set(bits[i]?[0xF4,0xF1,0xE8,255]:[0x27,0x2B,0x3B,255],i*4);x.putImageData(d,0,0);}
+console.log('OK dpr',dpr);
+</script></body></html>

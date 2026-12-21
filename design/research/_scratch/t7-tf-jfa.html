@@ -1,0 +1,166 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>t7 — transform-feedback murmuration (curl noise) / jump-flood Voronoi cloisonné</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style>
+<canvas id="c"></canvas>
+<script src="common.js"></script>
+<script>
+const Q = new URLSearchParams(location.search); const num = (k, d) => Q.has(k) ? parseFloat(Q.get(k)) : d; const mode = Q.get('mode') || 'tf';
+const canvas = document.getElementById('c'); canvas.width = innerWidth; canvas.height = innerHeight; const W = canvas.width, H = canvas.height;
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false }); gl.getExtension('EXT_color_buffer_float');
+const N = 10000, g = AX.makeTestGraph(N, 40000), L = AX.communityLayout(g);
+const zoom = num('zoom', 0.62);
+function bind(unit, t, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(loc, unit); }
+const palette = Array.from({ length: g.C }, (_, c) => { const h = (c * 0.61803) % 1, s = 0.5, l = 0.5;
+  const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)]; });
+
+if (mode === 'tf') {
+  const UPDATE_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aState;     // xy = position, zw = velocity
+layout(location=1) in vec2 aHome;      // the node's TRUE layout position
+uniform float uDt, uTime, uSpring, uFlow, uDamp;
+out vec4 vState;
+float hash21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash21(i), hash21(i + vec2(1, 0)), f.x), mix(hash21(i + vec2(0, 1)), hash21(i + vec2(1, 1)), f.x), f.y); }
+float psi(vec2 p){ return vnoise(p) + 0.5 * vnoise(p * 2.07 + 11.3); }                 // stream function
+vec2 curl(vec2 p){ const float e = 0.05;                                               // divergence-free: v = (dψ/dy, −dψ/dx)
+  return vec2(psi(p + vec2(0.0, e)) - psi(p - vec2(0.0, e)), psi(p - vec2(e, 0.0)) - psi(p + vec2(e, 0.0))) / (2.0 * e); }
+void main(){
+  vec2 p = aState.xy, v = aState.zw;
+  vec2 acc = (aHome - p) * uSpring + curl(p * 0.006 + vec2(uTime * 0.03, 0.0)) * uFlow;
+  v = (v + acc * uDt) * uDamp;
+  vState = vec4(p + v * uDt, v);
+}`;
+  const NOP_FS = `#version 300 es
+precision highp float; out vec4 o; void main(){ o = vec4(0.0); }`;
+  const DRAW_VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aCorner; layout(location=1) in vec4 aState; layout(location=2) in vec2 aHome;
+uniform vec2 uViewport; uniform float uZoom;
+out vec2 vUv; out float vStray;
+void main(){ vUv = aCorner;
+  vStray = length(aState.xy - aHome);                       // how far decoration has pulled the node from the truth
+  float stretch = 1.0 + min(length(aState.zw) * 0.02, 2.0);  // velocity streak
+  vec2 dir = length(aState.zw) > 1e-3 ? normalize(aState.zw) : vec2(1.0, 0.0);
+  vec2 off = dir * aCorner.x * 2.2 * stretch + vec2(-dir.y, dir.x) * aCorner.y * 2.2;
+  gl_Position = vec4((aState.xy * uZoom + off) * 2.0 / uViewport, 0.0, 1.0); }`;
+  const DRAW_FS = `#version 300 es
+precision highp float; in vec2 vUv; in float vStray; out vec4 o;
+void main(){ float a = exp(-dot(vUv, vUv) * 3.0); o = vec4(mix(vec3(1.0, 0.85, 0.6), vec3(0.4, 0.6, 1.0), clamp(vStray / 30.0, 0.0, 1.0)) * a * 0.6, 1.0); }`;
+  function build(vs, fs, varyings) {
+    const mk = (t, s) => { const sh = gl.createShader(t); gl.shaderSource(sh, s); gl.compileShader(sh); if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(sh)); return sh; };
+    const p = gl.createProgram(); gl.attachShader(p, mk(gl.VERTEX_SHADER, vs)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fs));
+    if (varyings) gl.transformFeedbackVaryings(p, varyings, gl.SEPARATE_ATTRIBS);     // must precede linkProgram
+    gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) console.error(gl.getProgramInfoLog(p)); return p;
+  }
+  const pUpdate = build(UPDATE_VS, NOP_FS, ['vState']), pDraw = build(DRAW_VS, DRAW_FS);
+  const U = (p, n) => gl.getUniformLocation(p, n);
+  const state0 = new Float32Array(N * 4), home = new Float32Array(N * 2);
+  for (let i = 0; i < N; i++) { home[i * 2] = L.x[i]; home[i * 2 + 1] = L.y[i]; state0[i * 4] = L.x[i]; state0[i * 4 + 1] = L.y[i]; }
+  const homeBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, homeBuf); gl.bufferData(gl.ARRAY_BUFFER, home, gl.STATIC_DRAW);
+  const quad = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  const buf = [0, 1].map(() => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, state0, gl.DYNAMIC_COPY); return b; });
+  const updVAO = buf.map((b) => { const v = gl.createVertexArray(); gl.bindVertexArray(v);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, homeBuf); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 0, 0); return v; });
+  const drawVAO = buf.map((b) => { const v = gl.createVertexArray(); gl.bindVertexArray(v);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(1, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, homeBuf); gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 0, 0); gl.vertexAttribDivisor(2, 1); return v; });
+  gl.bindVertexArray(null); gl.bindBuffer(gl.ARRAY_BUFFER, null);
+  const tf = gl.createTransformFeedback();
+  let cur = 0, time = 0;
+  function step(dt) {
+    time += dt; gl.useProgram(pUpdate);
+    gl.uniform1f(U(pUpdate, 'uDt'), dt); gl.uniform1f(U(pUpdate, 'uTime'), time); gl.uniform1f(U(pUpdate, 'uSpring'), num('spring', 3));
+    gl.uniform1f(U(pUpdate, 'uFlow'), num('flow', 60)); gl.uniform1f(U(pUpdate, 'uDamp'), 0.94);
+    gl.bindVertexArray(updVAO[cur]);
+    gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, tf); gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, buf[1 - cur]);
+    gl.enable(gl.RASTERIZER_DISCARD); gl.beginTransformFeedback(gl.POINTS); gl.drawArrays(gl.POINTS, 0, N); gl.endTransformFeedback(); gl.disable(gl.RASTERIZER_DISCARD);
+    gl.bindBufferBase(gl.TRANSFORM_FEEDBACK_BUFFER, 0, null); gl.bindTransformFeedback(gl.TRANSFORM_FEEDBACK, null); gl.bindVertexArray(null);
+    cur = 1 - cur;
+  }
+  function draw() {
+    gl.viewport(0, 0, W, H); gl.clearColor(0.01, 0.012, 0.02, 1); gl.clear(gl.COLOR_BUFFER_BIT); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    gl.useProgram(pDraw); gl.uniform2f(U(pDraw, 'uViewport'), W, H); gl.uniform1f(U(pDraw, 'uZoom'), zoom);
+    gl.bindVertexArray(drawVAO[cur]); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
+  }
+  for (let i = 0; i < 300; i++) step(1 / 60);
+  const out = new Float32Array(8); gl.bindBuffer(gl.ARRAY_BUFFER, buf[cur]); gl.getBufferSubData(gl.ARRAY_BUFFER, 0, out); gl.bindBuffer(gl.ARRAY_BUFFER, null);   // a TF destination must not stay bound to ARRAY_BUFFER
+  console.log(`TF ok: node0 at ${out[0].toFixed(1)},${out[1].toFixed(1)} home ${home[0].toFixed(1)},${home[1].toFixed(1)} glError=${gl.getError()}`);
+  (function loop() { step(1 / 60); draw(); requestAnimationFrame(loop); })();
+}
+
+if (mode === 'jfa') {
+  const TEXW = Math.ceil(Math.sqrt(N));
+  const colData = new Uint8Array(TEXW * TEXW * 4); for (let i = 0; i < N; i++) { const p = palette[g.comm[i]]; colData[i * 4] = p[0] * 255; colData[i * 4 + 1] = p[1] * 255; colData[i * 4 + 2] = p[2] * 255; colData[i * 4 + 3] = g.comm[i]; }
+  const colTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, colTex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, TEXW, TEXW, 0, gl.RGBA, gl.UNSIGNED_BYTE, colData);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  const SEED_VS = `#version 300 es
+precision highp float; layout(location=0) in vec2 aPos; uniform vec2 uViewport; uniform float uZoom; flat out float vId;
+void main(){ vId = float(gl_VertexID + 1); gl_Position = vec4(aPos * uZoom * 2.0 / uViewport, 0.0, 1.0); gl_PointSize = 1.0; }`;
+  const SEED_FS = `#version 300 es
+precision highp float; flat in float vId; out vec4 o; void main(){ o = vec4(gl_FragCoord.xy, vId, 1.0); }   // store the seed's own pixel + id`;
+  const JFA_FS = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uSrc; uniform int uStep; out vec4 o;
+void main(){
+  ivec2 size = textureSize(uSrc, 0), p = ivec2(gl_FragCoord.xy);
+  vec4 best = vec4(0.0); float bd = 1e20;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    ivec2 q = p + ivec2(x, y) * uStep;
+    if (q.x < 0 || q.y < 0 || q.x >= size.x || q.y >= size.y) continue;
+    vec4 s = texelFetch(uSrc, q, 0);
+    if (s.z < 0.5) continue;                                 // empty (ids start at 1)
+    float d = distance(s.xy, gl_FragCoord.xy);
+    if (d < bd) { bd = d; best = s; }
+  }
+  o = best;
+}`;
+  const GLASS_FS = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uVor, uCol; uniform int uTexW; in vec2 vUv; out vec4 o;
+vec4 nodeColor(float id){ int i = int(id) - 1; return texelFetch(uCol, ivec2(i % uTexW, i / uTexW), 0); }
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy);
+  vec4 c = texelFetch(uVor, p, 0);
+  if (c.z < 0.5) { o = vec4(0.0, 0.0, 0.0, 1.0); return; }
+  vec4 me = nodeColor(c.z);
+  float cell = 0.0, came = 0.0;                              // cell boundary / community boundary within 1–2 px
+  for (int k = 0; k < 4; k++) {
+    ivec2 d = ivec2(k == 0 ? 1 : k == 1 ? -1 : 0, k == 2 ? 1 : k == 3 ? -1 : 0);
+    vec4 n1 = texelFetch(uVor, p + d, 0), n2 = texelFetch(uVor, p + d * 2, 0);
+    if (n1.z != c.z) cell = 1.0;
+    if (n2.z > 0.5 && nodeColor(n2.z).a != me.a) came = 1.0;
+  }
+  float dist = distance(c.xy, gl_FragCoord.xy);
+  vec3 glass = me.rgb * (0.55 + 0.45 * exp(-dist * 0.08)) * smoothstep(60.0, 20.0, dist);   // brighter toward the seed; fades far from any node
+  glass = mix(glass, glass * 0.55, cell);                    // thin cames between passages
+  glass = mix(glass, vec3(0.03, 0.028, 0.025), came);        // heavy lead between communities
+  o = vec4(pow(glass, vec3(1.0 / 2.2)), 1.0);
+}`;
+  const pSeed = AX.program(gl, SEED_VS, SEED_FS, 'seed'), pJfa = AX.program(gl, AX.FS_TRI, JFA_FS, 'jfa'), pGlass = AX.program(gl, AX.FS_TRI, GLASS_FS, 'glass');
+  let A = AX.target(gl, W, H, gl.RGBA32F, gl.NEAREST), B = AX.target(gl, W, H, gl.RGBA32F, gl.NEAREST);
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao); const xy = new Float32Array(N * 2); for (let i = 0; i < N; i++) { xy[i * 2] = L.x[i]; xy[i * 2 + 1] = L.y[i]; }
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, xy, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const triVAO = gl.createVertexArray();
+  function voronoi() {
+    gl.disable(gl.BLEND); gl.viewport(0, 0, W, H);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, A.fbo); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(pSeed.p); gl.uniform2f(pSeed.u.uViewport, W, H); gl.uniform1f(pSeed.u.uZoom, zoom); gl.bindVertexArray(vao); gl.drawArrays(gl.POINTS, 0, N);
+    gl.useProgram(pJfa.p); gl.bindVertexArray(triVAO);
+    let passes = 0;
+    for (let step = 1 << Math.ceil(Math.log2(Math.max(W, H)) - 1); step >= 1; step >>= 1) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, B.fbo); bind(0, A.tex, pJfa.u.uSrc); gl.uniform1i(pJfa.u.uStep, step); gl.drawArrays(gl.TRIANGLES, 0, 3); [A, B] = [B, A]; passes++;
+    }
+    return passes;
+  }
+  const px = new Float32Array(4); const sync = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, A.fbo); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px); };
+  let passes = voronoi(); sync(); const t0 = performance.now(); for (let i = 0; i < 20; i++) voronoi(); sync();
+  console.log(`JFA ${W}x${H}: ${passes} passes, ${((performance.now() - t0) / 20).toFixed(2)} ms per full Voronoi; corner pixel → seed ${px[0]},${px[1]} id ${px[2]}; glError=${gl.getError()}`);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(pGlass.p); bind(0, A.tex, pGlass.u.uVor); bind(1, colTex, pGlass.u.uCol); gl.uniform1i(pGlass.u.uTexW, TEXW);
+  gl.bindVertexArray(triVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+</script>

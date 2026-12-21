@@ -1,0 +1,58 @@
+{
+  "id": "mycelium",
+  "title": "Plasmodium",
+  "tagline": "The archive as a slime mould grown over a petri dish: every vein runs from one named body to another.",
+  "concept": "A black agar plate where every book, passage, note and memory is food, and a Physarum transport network grows out from Moby-Dick to reach them all. Veins run only along the archive's own relations, meet only at real bodies, and are as thick as the relations they carry. It opens on an empty plate, grows, then keeps breathing, re-foraging colonies and replaying its own growth year by year from 2011.",
+  "technique": "WebGL2. Routing is edge-path bundling over the archive's own edges (no invented junctions): within a colony each relation is drawn directly or rides a short chain of other real relations (Dijkstra, cost length², detour at most 2.2x); between colonies one artery per colony pair joins the two best-connected real bodies, and other pairs ride a Gabriel + MST backbone of arteries when it is at most 2x longer. Bodies are laid out hierarchically (centre hub, sub-hubs on a ring, members in sunflower discs) and relaxed lightly. About 255k Physarum agents (509k at 10k bodies) live in RGBA32F ping-pong textures, each bound to one segment of a real route and steering only inside that corridor; they deposit into a 3072² RGBA16F trail field with tent diffusion and decay; a tethered fringe grows outward and dies before touching any body. Re-foraging erases withdrawn corridors from the field before they regrow. Rendering: a height-normal field material, instanced tubes (thinned to threads except the lit route when a body is open), true node-to-node chords on hover, SDF bodies with a morphology per type (synthetic bodies are hollow grey casts), five-mip bloom and a filmic composite. A clip-path leaf opens from the body's screen position for reading. A frame-time governor steps down quality tiers (sim rate and resolution) after two slow seconds. Labels are DOM, decluttered on one occupancy grid that includes the chrome.",
+  "renderer": "webgl2",
+  "honestyRule": "Every vein runs from one named body to another and is as thick as the relations it carries; the organism adds no branch points. Fringe, sheen, breathing and growth are only its life, and D takes them away.",
+  "nodesDefault": 5000,
+  "nodesTested": 20000,
+  "performance": "Measured with window.__plate.bench (200 sim steps and 60 renders bracketed by gl.readPixels syncs) on an RTX 6000 Ada desktop in headless Chromium, not a laptop. At 5k: sim 1.05 ms/step + render 1.30 ms at 1600×1000; 0.75 + 1.39 ms at 2560×1440. At 10k: 1.37 + 1.71 ms at 1600×1000; 0.74 + 1.30 ms at 2560×1440. The tour's rAF loop holds the 240 Hz headless cap (avg 4.16 ms, p95 4.3 ms). World build (layout + bundling): about 0.4 s at 5k, 1.35 s at 10k, 5.5–7 s at 20k. The GPU timer query is unavailable in the capture browser. Quality tiers drop automatically under 40 fps, or are forced with ?tier=1|2.",
+  "keys": "drag/wheel pan-zoom · arrows W S Q E pan · +/- zoom · 0/Home whole plate · click open slip · Enter fall into the opened body's page · Esc rise / back · / seek · D decoration · L key · Y replay the years · A ambient · P timing",
+  "url": "index.html",
+  "ambientUrl": "index.html?ambient=1",
+  "shots": [
+    {
+      "file": "shots/01-far.png",
+      "caption": "The plate: colonies named outward, joined by golden arteries that run from one real hub body to another; single long relations step back to a whisper at this distance."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "Whiteness at mid zoom: veins meet only at bodies, most visibly at its motifs (the colourless all-colour, bone-white, the white whale), with voids between; there are no invented knots."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "Near Moby-Dick ch. 42: each tube runs body to body. Real records are solid; synthetic bodies are hollow grey casts."
+    },
+    {
+      "file": "shots/04-selected.png",
+      "caption": "Moby-Dick opened: 40 of its 365 relations lit (one of each kind and colony first), the rest grouped in the slip; every other route thins to a thread."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient: Whiteness re-forages, withdrawing to its centre and finding its food again along the same relations."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "D: decoration off. The same veins, widths and hierarchy, flat; bridges are drawn the same way in both modes."
+    },
+    {
+      "file": "shots/07-far-10k.png",
+      "caption": "Ten thousand bodies, 35,040 relations, half a million agents."
+    },
+    {
+      "file": "shots/08-leaf.png",
+      "caption": "Enter on Moby-Dick falls into its page: the record, its annotations, and its relations lettered a, b, c."
+    },
+    {
+      "file": "shots/09-years.png",
+      "caption": "Y replays the years: in 2016, 1,128 of 5,000 bodies had entered the archive, and only their relations have grown."
+    },
+    {
+      "file": "shots/hero.png",
+      "caption": "The plate at 2× scale."
+    }
+  ],
+  "video": "shots/ambient.webm"
+}

@@ -1,0 +1,342 @@
+[
+ {
+  "wait": 1200
+ },
+ {
+  "eval": "(()=>{if(!(document.body.dataset.route===\"library\"&&document.querySelectorAll(\".hank\").length>20))throw Error(\"Unexpected state: document.body.dataset.route==='library'&&document.querySelectorAll('.hank').length>20\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/01-library.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 1400
+ },
+ {
+  "eval": "(()=>{if(!(document.body.dataset.route===\"reader\"&&document.querySelector(\"article\")))throw Error(\"Unexpected state: document.body.dataset.route==='reader'&&document.querySelector('article')\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/02-reader.png"
+ },
+ {
+  "eval": "(()=>{const p=document.querySelector('[data-id=\"t-moby-dick-42:2\"]');p.scrollIntoView({block:\"center\"});const w=document.createTreeWalker(p,4);const t=w.nextNode();const r=new Range();r.setStart(t,0);r.setEnd(t,60);getSelection().removeAllRanges();getSelection().addRange(r);document.querySelector(\"article\").dispatchEvent(new MouseEvent(\"mouseup\",{bubbles:true}));return t.data.slice(0,60)})()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "(()=>{if(!(document.querySelector(\".needle\")))throw Error(\"Unexpected state: document.querySelector('.needle')\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/03-reader-annotating.png"
+ },
+ {
+  "click": ".needle [data-act=compose]"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "type": "claude is the whale the subject here?",
+  "into": ".visit textarea",
+  "delay": 12
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/04-summon-compose.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "eval": "(()=>{if(!(/No recorded reading/.test(document.querySelector(\".visit .recorded\").textContent)))throw Error(\"Unexpected state: /No recorded reading/.test(document.querySelector('.visit .recorded').textContent)\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/05-no-recorded-reading.png"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "wait": 700
+ },
+ {
+  "eval": "(()=>{const p=document.querySelector('[data-id=\"t-moby-dick-42:fn1\"]');p.scrollIntoView({block:\"center\"});const w=document.createTreeWalker(p,4);const t=w.nextNode();const r=new Range();r.setStart(t,0);r.setEnd(t,40);getSelection().removeAllRanges();getSelection().addRange(r);document.querySelector(\"article\").dispatchEvent(new MouseEvent(\"mouseup\",{bubbles:true}));return t.data.slice(0,40)})()"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "key": "@"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "type": "claude why the bear?",
+  "delay": 12
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 7000
+ },
+ {
+  "eval": "(()=>{if(!(/Recorded reading/.test(document.querySelector(\".visit .recorded\").textContent)))throw Error(\"Unexpected state: /Recorded reading/.test(document.querySelector('.visit .recorded').textContent)\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/06-summon.png"
+ },
+ {
+  "key": "c"
+ },
+ {
+  "wait": 600
+ },
+ {
+  "type": "The bear is a joke at his own expense.",
+  "into": ".visit .reason input",
+  "delay": 12
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/07-contest-reason.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 1400
+ },
+ {
+  "eval": "(()=>{if(!(!document.querySelector(\".visit\")&&[...document.querySelectorAll(\".memo\")].some(m=>/joke at his own expense/.test(m.textContent))))throw Error(\"Unexpected state: !document.querySelector('.visit')&&[...document.querySelectorAll('.memo')].some(m=>/joke at his own expense/.test(m.textContent))\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/08-contested-gloss.png"
+ },
+ {
+  "key": "f"
+ },
+ {
+  "wait": 700
+ },
+ {
+  "eval": "(()=>{if(!(document.body.classList.contains(\"silent\")))throw Error(\"Unexpected state: document.body.classList.contains('silent')\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/09-focus.png"
+ },
+ {
+  "key": "f"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/10-reader-night.png"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "key": "3"
+ },
+ {
+  "wait": 1600
+ },
+ {
+  "eval": "(()=>{if(!(document.body.dataset.route===\"studio\"))throw Error(\"Unexpected state: document.body.dataset.route==='studio'\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/11-studio.png"
+ },
+ {
+  "eval": "(()=>{const p=[...document.querySelectorAll(\"article p\")][2];const r=new Range();r.selectNodeContents(p);r.collapse(false);getSelection().removeAllRanges();getSelection().addRange(r);p.focus();return true})()"
+ },
+ {
+  "type": " He said \"it -- was... there\" and left.",
+  "delay": 20
+ },
+ {
+  "wait": 200
+ },
+ {
+  "eval": "(()=>{if(!(/“it – was… there”/.test([...document.querySelectorAll(\"article p\")][2].textContent)))throw Error(\"Unexpected state: /“it – was… there”/.test([...document.querySelectorAll('article p')][2].textContent)\");return true})()"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "key": "n"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/12-studio-night.png"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "key": "5"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "eval": "(()=>{if(!(document.body.dataset.route===\"human-memory\"))throw Error(\"Unexpected state: document.body.dataset.route==='human-memory'\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/13-human-memory.png"
+ },
+ {
+  "key": "6"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/14-agent-memory.png"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/15-agent-memory-next.png"
+ },
+ {
+  "key": "7"
+ },
+ {
+  "wait": 2000
+ },
+ {
+  "eval": "(()=>{if(!(document.body.dataset.route===\"discovery\"))throw Error(\"Unexpected state: document.body.dataset.route==='discovery'\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/16-discovery.png"
+ },
+ {
+  "key": "ArrowDown"
+ },
+ {
+  "key": "ArrowDown"
+ },
+ {
+  "wait": 600
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/17-discovery-lifted.png"
+ },
+ {
+  "key": "c"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/18-discovery-kink.png"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "key": "g"
+ },
+ {
+  "wait": 2600
+ },
+ {
+  "eval": "(()=>{if(!(document.body.dataset.route===\"graph\"))throw Error(\"Unexpected state: document.body.dataset.route==='graph'\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/19-graph-from-discovery.png"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "key": "0"
+ },
+ {
+  "wait": 2500
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/20-graph.png"
+ },
+ {
+  "goto": "design/directions/09-wildcard/index.html?zoom=mid#graph",
+  "waitAfter": 3000
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/21-graph-cords.png"
+ },
+ {
+  "goto": "design/directions/09-wildcard/index.html?zoom=near&focus=w-moby-dick#graph",
+  "waitAfter": 3500
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/22-graph-stitches.png"
+ },
+ {
+  "click": "[data-act=follow].grown"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 200
+ },
+ {
+  "eval": "(()=>{if(!(document.querySelector(\".grown\")&&location.hash===\"#graph\"))throw Error(\"Unexpected state: document.querySelector('.grown')&&location.hash==='#graph'\");return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/23-graph-grown.png"
+ },
+ {
+  "key": "d"
+ },
+ {
+  "wait": 1200
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/24-graph-undressed.png"
+ },
+ {
+  "goto": "design/directions/09-wildcard/index.html?ambient=1&hud=0#graph",
+  "waitAfter": 4200
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/25-graph-ambient.png"
+ },
+ {
+  "goto": "design/directions/09-wildcard/index.html?n=10000#graph",
+  "waitAfter": 3500
+ },
+ {
+  "fps": 2000
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/26-graph-10000.png"
+ }
+]

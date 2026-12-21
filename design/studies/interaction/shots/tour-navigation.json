@@ -1,0 +1,77 @@
+[
+ {
+  "goto": "design/studies/interaction/labs/navigation.html?solo=1#leap"
+ },
+ {
+  "key": "Shift+Enter"
+ },
+ {
+  "wait": 7000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-navigation-leap.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/navigation.html?solo=1#bearings"
+ },
+ {
+  "key": "Shift+Enter"
+ },
+ {
+  "wait": 7000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-navigation-bearings.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/navigation.html?solo=1#rings"
+ },
+ {
+  "key": "Shift+Enter"
+ },
+ {
+  "wait": 7000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-navigation-rings.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/navigation.html?solo=1#strip"
+ },
+ {
+  "key": "Shift+Enter"
+ },
+ {
+  "wait": 7000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-navigation-strip.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/navigation.html?solo=1#command"
+ },
+ {
+  "key": "Shift+Enter"
+ },
+ {
+  "wait": 7000
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-navigation-command.png"
+ }
+]

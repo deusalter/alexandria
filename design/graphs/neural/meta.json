@@ -1,0 +1,33 @@
+{
+  "id": "neural",
+  "title": "Textura de una mente",
+  "tagline": "The reading mind of Ines Varley as a Cajal plate: a stained section whose every fibre grows from one cell to a real other, with a few great cells towering over fine tissue.",
+  "concept": "A histology plate of about 1899: each of her motifs is a nucleus of tissue, every relation is a fibre that grows from one soma and ends in a bouton on another, and fibres between nuclei gather into fascicles across the white matter, with the rare discoveries as golden commissures. The three largest nuclei are each ruled by a great cell (Moby-Dick, Salt, Existence doubtful) whose single trunk rises into a branching crown, as in Cajal's pyramidal and Purkinje plates; the rest is fine tissue. Between section and figure a nucleus opens into sub-nuclei (lobes) grown round its own most-connected works, joined by small lobe fascicles, and a declared Golgi impregnation stains only the great cells, the bundles and one arbour in eight, so the middle level reads as structure rather than a blot. Near it is a lettered monograph figure. You open on the cell you last read and pull back; Enter on a held cell falls into its page; in ambient mode a carmine impulse travels along real fibres from cell to cell with captions that quote what it reached.",
+  "technique": "Raw WebGL2, no libraries. The CPU builds the layout (nuclei packed as bands round a great cell, rosettes round a hub, or plain discs; lobes by contains-edges and intra-nucleus degree with neighbour-majority smoothing), recursively split dendritic arbours (great cells as one trunk that peels near targets off as bowed twigs), lobe fascicles, and white-matter tracts routed over a Delaunay junction graph with traffic-reinforced Dijkstra; projecting axons first gather at their lobe's rim and bow round the cells to the nucleus port. Every fibre is resampled into an RGBA32F sample texture (2.0M samples at 10k) drawn by one attribute-less drawArrays with texelFetch, miter joins, and subtractive absorbance blending. Bundle tone is normalised per depth; great-cell fibres are black where they run together and fine where a twig goes alone. A per-edge rank in the edge texture drives the Golgi stain uniform; an R8 edge-focus texture draws at most 40 fibres of a held hub in carmine and quietens the rest; the ambient impulse is a second pass over the one travelling edge with ordinary alpha so it shows inside black bundles. Laid-paper chain and laid lines borrowed from the shader studies' paper.js; the page transition is a clip-path inset from the leaf plus a FLIP of the title, after motion study 06.",
+  "renderer": "webgl2",
+  "honestyRule": "Every fibre that ends on a cell is a real relation: inked where a book or Ines made it, pencilled where an agent inferred it, more broken the less it is sure. The rest is the draughtsman's hand; D takes it away. (Printed on the plate under the title.)",
+  "nodesDefault": 5000,
+  "nodesTested": 10000,
+  "performance": "GPU time by EXT_disjoint_timer_query, headless Edge on RTX 6000 Ada (rAF capped at 240 Hz): 5k (833k samples, build ~1.1 s in browser) — 3.5 ms far / 3.2 ms mid at 1600x1000, 3.6 / 3.3 ms at 2560x1440, 240 fps; 10k (2.0M samples, build ~2.1 s) — 6.6 / 5.0 ms at 1600x1000, 10.7 / 5.6 ms at 2560x1440, 146–204 fps. Vertex-bound by sample count; the great-cell arbours and lobe gathering added about 25% more samples than round one.",
+  "keys": "drag/wheel pan & zoom · arrows, W/S, Q/E pan · +/- zoom · 0/Home whole section · / seek · click select · Enter open the held cell's page · Esc back · D decoration (with a carmine flash of what leaves) · L explanation · N dark field · A ambient · G regrow · P timing",
+  "url": "index.html",
+  "ambientUrl": "index.html?ambient=1",
+  "shots": [
+    { "file": "shots/01-far.png", "caption": "The whole section at 5,000 cells: twenty-five nuclei, three of them ruled by great cells (A Moby-Dick, D Salt, E Existence doubtful) whose trunks rise into crowns; the honesty rule under the title." },
+    { "file": "shots/02-mid.png", "caption": "The middle level, inside Whiteness: the nucleus opened into lobes named for their works (lob. Whiteness, lob. Arthur Gordon Pym…), Golgi-stained so only the great cell, the bundles and one arbour in eight take the ink; the stain is declared bottom left." },
+    { "file": "shots/03-near.png", "caption": "A monograph figure round her snow-blind journal: single somata by type, boutons on real targets, an agent's pencilled inferences dotted by confidence." },
+    { "file": "shots/04-selected.png", "caption": "Moby-Dick held: 365 fibres, 40 drawn in carmine and grouped by kind and lobe in the leaf, the rest listed; Enter opens the page." },
+    { "file": "shots/05-ambient.png", "caption": "Ambient: the impulse has travelled a real fibre inside Whiteness and the caption says which relation it followed and where it arrived." },
+    { "file": "shots/06-decoration-off.png", "caption": "The near figure with D: spines, growth cones, laid paper and wet ink gone; every line left ends on a real cell." },
+    { "file": "shots/07-dark-field.png", "caption": "Dark field: the same section in silver and gold on black." },
+    { "file": "shots/08-far-10k.png", "caption": "Ten thousand cells, 35,040 fibres, 27 nuclei; Whiteness's great cell stands in the middle." },
+    { "file": "shots/09-whiteness-lobes.png", "caption": "Seeking the nucleus Whiteness frames it whole: the great cell's trunk and crown, its six lobes and their names." },
+    { "file": "shots/10-far-1440.png", "caption": "The whole section at 1440x900." },
+    { "file": "shots/11-mid-2560.png", "caption": "The middle level at 2560x1440." },
+    { "file": "shots/12-d-flash.png", "caption": "Pressing D: for a second what is about to leave (spines, cones, the laid sheet) shows in carmine, then goes." },
+    { "file": "shots/13-page.png", "caption": "Enter on a real record: the leaf opens out into her journal page; Esc returns to the plate." },
+    { "file": "shots/14-intro.png", "caption": "Opening: the plate starts on the record she read last and pulls back to the section as the stain grows." },
+    { "file": "shots/hero-far@2x.png", "caption": "The whole plate at 2x." }
+  ],
+  "video": "shots/ambient.webm"
+}

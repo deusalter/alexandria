@@ -1,0 +1,351 @@
+{
+  "id": "08-chart",
+  "name": "Fair Sheet",
+  "tagline": "Nothing is filed; everything has a bearing, a depth and a stated degree of doubt.",
+  "premise": "Alexandria is the surveyor's own working chart of one mind: what she has measured herself is drawn in firm line, what the three agents report is pecked, overprinted in chart magenta and dated, and nothing an agent says becomes firm until she re-draws it. Every thing in the archive has a bearing from where she is, a depth (time below today's datum, written as a sounding) and a grade of doubt in the hydrographer's own abbreviations: Rep., P.A., P.D., E.D.",
+  "influences": [
+    "Admiralty charts and Chart 5011 (symbols and abbreviations)",
+    "The magenta overprint",
+    "Notices to Mariners",
+    "The Admiralty List of Lights and light characters",
+    "The three-point fix and the cocked hat",
+    "Marshall Islands stick charts (mattang, meddo)",
+    "Portolan rhumb networks",
+    "Tabula Peutingeriana",
+    "Minard and Marey",
+    "Tide gauges and Kelvin's tide predictor",
+    "Herbarium determination slips",
+    "Heaven's Vault"
+  ],
+  "palette": [
+    {
+      "hex": "#F3F1E2",
+      "role": "chart paper (day): open water and the page"
+    },
+    {
+      "hex": "#17212B",
+      "role": "plate black: the book's words and every firm line"
+    },
+    {
+      "hex": "#4F5961",
+      "role": "graphite: her pencil, notes, courses, fixes"
+    },
+    {
+      "hex": "#A62F6E",
+      "role": "chart magenta: added by an agent, and nothing else"
+    },
+    {
+      "hex": "#A9D5E2",
+      "role": "shoal blue: dense water near land and banks"
+    },
+    {
+      "hex": "#D2EAEE",
+      "role": "shoal blue, outer tint"
+    },
+    {
+      "hex": "#EDCF86",
+      "role": "land buff: ground she has surveyed, coasts round the page"
+    },
+    {
+      "hex": "#B9CFA6",
+      "role": "drying green: contested (the cocked hat of a P.D. fix)"
+    },
+    {
+      "hex": "#5E9FB5",
+      "role": "isobaths and water-lines"
+    },
+    {
+      "hex": "#59646B",
+      "role": "caption grey: chart furniture that is read (5.4:1)"
+    },
+    {
+      "hex": "#8D979C",
+      "role": "hairline grey: graduations and rules only, never text"
+    },
+    {
+      "hex": "#D8A21E",
+      "role": "light: the lamps of the three lights"
+    },
+    {
+      "hex": "#0A1822",
+      "role": "night chart paper"
+    },
+    {
+      "hex": "#174A5E",
+      "role": "night shoal"
+    },
+    {
+      "hex": "#F2C14E",
+      "role": "night light: flares flashing their characters"
+    }
+  ],
+  "fonts": [
+    "STIX Two Text",
+    "Alegreya",
+    "Old Standard TT",
+    "IBM Plex Sans",
+    "Commit Mono",
+    "Bricolage Grotesque"
+  ],
+  "spatialModel": "One chart sheet in a graduated neat line, divided into seven plans in a fixed geography of provenance: agents to the north (Reports, the General Chart, Cross-bearings), her working latitude in the middle (Fair Sheet studio, Index library, Plan reader), her own dated past running underneath (the Leadline). Moving between surfaces slides the sheet in its true direction.",
+  "provenance": "The book is upright STIX Two Text on the plate; Ines is Alegreya (italic in pencil) in firm continuous line; each agent is a sans or mono face in magenta behind its own broken rule (Claude pecked, Codex dotted, Antigravity dash-dot), whose rhythm is also its light character and the cadence its answer streams in.",
+  "honestyRule": "Everything ruled is real, everything stippled is water, and a hollow sounding was grown, not taken: every line is a relationship in the data or a contour computed from it (firm if asserted, pecked magenta if inferred, gaps widening as confidence falls), soundings filled in to make up 5,000 or 10,000 are drawn hollow and say so when entered, and the only free motion is the drifting stipple of the tidal stream, which is labelled decoration and stopped with t.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "The Index: 89 works at computed bearings and distances from Moby-Dick on a rose of her 38 motifs, isobaths from the density of her marks, buff land in the corners of the sheet; the List of the Library beside it."
+    },
+    {
+      "file": "shots/02-library-bearing.png",
+      "surface": "library",
+      "caption": "A station selected: its bearing ruled from where she is."
+    },
+    {
+      "file": "shots/03-library-retaken-position.png",
+      "surface": "library",
+      "caption": "Position taken at Walden: every bearing in the library recomputed."
+    },
+    {
+      "file": "shots/04-reader-at-sea.png",
+      "surface": "reader",
+      "caption": "The Plan, round two: Moby-Dick 42 set in STIX Two Text at 65 characters a line, on open water between two coasts; the left coast puts out headlands at the latitudes where her marks crowd."
+    },
+    {
+      "file": "shots/05-reader-annotating.png",
+      "surface": "reader",
+      "caption": "Selection drops a lead: underline, sound, show a light, find on the chart."
+    },
+    {
+      "file": "shots/06-summon-asking.png",
+      "surface": "summon",
+      "caption": "@codex typed in pencil; the three lights offered by their characters."
+    },
+    {
+      "file": "shots/07-summon-streaming-codex.png",
+      "surface": "summon",
+      "caption": "Codex reporting in its own rhythm (Iso. 4s), dotted rule, magenta-black mono; no box round it."
+    },
+    {
+      "file": "shots/08-summon-reported-in-view.png",
+      "surface": "summon",
+      "caption": "Report complete and scrolled into view (it no longer arrives below the fold), awaiting her verdict: chart it, contest, strike off."
+    },
+    {
+      "file": "shots/09-summon-charted-residue.png",
+      "surface": "summon",
+      "caption": "Charted: folded to a short gloss with its bearings and the notice of what went to Codex's memory."
+    },
+    {
+      "file": "shots/10-reader-night.png",
+      "surface": "reader",
+      "caption": "The night chart: land and shoals darkened, the page still open water."
+    },
+    {
+      "file": "shots/11-reader-night-margin-struck.png",
+      "surface": "reader",
+      "caption": "m strikes the right margin: only soundings and the coasts remain, for hours of reading."
+    },
+    {
+      "file": "shots/12-summon-claude.png",
+      "surface": "summon",
+      "caption": "#summon: Claude Code answering a question about the polar-bear footnote, pecked rule, Oc. 12s."
+    },
+    {
+      "file": "shots/13-reader-a-swell-reported.png",
+      "surface": "discovery",
+      "caption": "A discovery announces itself without a badge: a knot of crossing swells in the outer margin, beside its station."
+    },
+    {
+      "file": "shots/14-discovery-match-cut.png",
+      "surface": "discovery",
+      "caption": "Transition, mid-flight: the sheet has slid north and her words, on a knocked-out plate, are travelling to their station."
+    },
+    {
+      "file": "shots/15-discovery-reported.png",
+      "surface": "discovery",
+      "caption": "Cross-bearings: five lines of position from stations that are now small buff islands sized by provenance; the cocked hat drawn at its true size."
+    },
+    {
+      "file": "shots/16-discovery-contested.png",
+      "surface": "discovery",
+      "caption": "Contested: graded P.D., the hat tinted drying green, her objection in pencil beside it."
+    },
+    {
+      "file": "shots/17-discovery-kept.png",
+      "surface": "discovery",
+      "caption": "d-01 The white on the sheet, charted by I.V."
+    },
+    {
+      "file": "shots/18-discovery-struck-off.png",
+      "surface": "discovery",
+      "caption": "Struck off (E.D.): the lines never meet; kept in the notices."
+    },
+    {
+      "file": "shots/19-studio.png",
+      "surface": "studio",
+      "caption": "The Fair Sheet: The Unlit Coast ch. 7 in Alegreya, editable, a coast down the right that gives out past the last written line; the manuscript as a section in the gutter."
+    },
+    {
+      "file": "shots/20-studio-at-after-a-space.png",
+      "surface": "studio",
+      "caption": "The round-one bug, fixed: @ typed after a space opens the lights on the sentence before the caret, with no error, and the question is not written into her manuscript."
+    },
+    {
+      "file": "shots/21-studio-summon-antigravity.png",
+      "surface": "summon",
+      "caption": "@antigravity at a sentence in her manuscript, still streaming; dash-dot rule, Fl(2+1) 15s."
+    },
+    {
+      "file": "shots/22-studio-night.png",
+      "surface": "studio",
+      "caption": "Studio, night chart, with Antigravity's charted residue."
+    },
+    {
+      "file": "shots/23-human-memory.png",
+      "surface": "human-memory",
+      "caption": "The Leadline: 93 entries hung at their depths, a marigram of her reading and journal tides, the snow-blind entry of 2019."
+    },
+    {
+      "file": "shots/24-human-memory-letter-night.png",
+      "surface": "human-memory",
+      "caption": "Tobias's letter, 'no bottom', at night; correspondents in Old Standard, agents only laid beside, never on."
+    },
+    {
+      "file": "shots/25-agent-memory-chart-of-dangers.png",
+      "surface": "agent-memory",
+      "caption": "Reports as a chart of dangers: three lights on the surveyor's coast; Claude's sector, where range is stated confidence and bearing is when it reported; each danger drawn at the size of its doubt, open ones pecked magenta, surveyed ones firm, struck ones as wrecks."
+    },
+    {
+      "file": "shots/26-agent-memory-codex-surveyed.png",
+      "surface": "agent-memory",
+      "caption": "A Codex hypothesis she confirmed: re-drawn in firm black with her initials; Notices to Mariners below."
+    },
+    {
+      "file": "shots/27-agent-memory-antigravity-night-lights.png",
+      "surface": "agent-memory",
+      "caption": "Antigravity's sheet at night: the lamps flash their characters, and Antigravity's sector of dangers is out over the water."
+    },
+    {
+      "file": "shots/28-agent-memory-notice-to-mariners.png",
+      "surface": "agent-memory",
+      "caption": "What it believes of you: Claude's beliefs about the surveyor, each with its basis and what the light does because of it; true, correct it, or extinguish; the Notice to Mariners on the right."
+    },
+    {
+      "file": "shots/29-agent-memory-belief-corrected.png",
+      "surface": "agent-memory",
+      "caption": "A belief extinguished and another put in her own words; the light answers, the notice is lettered in the top margin, and the corrections of the sitting are logged."
+    },
+    {
+      "file": "shots/30-reader-to-chart-pulling-back.png",
+      "surface": "graph",
+      "caption": "Transition, mid-flight: leaving the Plan for the General Chart, the chart opens at the sounding of the paragraph she was reading, deep in, as the sheet slides."
+    },
+    {
+      "file": "shots/31-chart-entered-from-the-page.png",
+      "surface": "graph",
+      "caption": "...and pulls back (860 ms) to the bank around it: the page is now one sounding among its neighbours."
+    },
+    {
+      "file": "shots/32-graph-general-chart-far.png",
+      "surface": "graph",
+      "caption": "Far, the home view: the land fitted to the free water, clear of the cartouche, the survey and the scale; only the strongest bundles between banks drawn, thickness the count of lines. Border figures keep to the border."
+    },
+    {
+      "file": "shots/32n-graph-general-chart-far-night.png",
+      "surface": "graph",
+      "caption": "The same far view on the night chart: the banks lit by their soundings, the lights glowing."
+    },
+    {
+      "file": "shots/33-graph-mid-bundles.png",
+      "surface": "graph",
+      "caption": "Mid: bundles per pair of banks, labelled with their counts; the held bank's figures (soundings, least depth) set at 13px under its name."
+    },
+    {
+      "file": "shots/34-graph-near-ruled-lines.png",
+      "surface": "graph",
+      "caption": "Near: soundings as numerals (upright book, italic hers, magenta agents); individual lines only where both ends are on the sheet."
+    },
+    {
+      "file": "shots/35-graph-survey-of-2018.png",
+      "surface": "graph",
+      "caption": "Re-surveyed as of 2018: the field is re-splatted and the banks shrink to what she had then."
+    },
+    {
+      "file": "shots/36-graph-hub-forty-lines.png",
+      "surface": "graph",
+      "caption": "A hub, Moby-Dick, 365 lines: forty ruled, chosen round-robin by kind, the chart veiled behind them; the panel lists them grouped by kind with bearings and says how many more."
+    },
+    {
+      "file": "shots/37-graph-falling-into-the-page.png",
+      "surface": "graph",
+      "caption": "Transition, mid-flight: Enter on a real sounding dives into it..."
+    },
+    {
+      "file": "shots/38-reader-after-the-fall.png",
+      "surface": "reader",
+      "caption": "...and the page comes up out of it: the Plan at Moby-Dick 42, without a slide."
+    },
+    {
+      "file": "shots/39-graph-enter-on-grown-sounding.png",
+      "surface": "graph",
+      "caption": "Enter on a hollow, grown sounding answers: a notice says there is no page under it."
+    },
+    {
+      "file": "shots/40-graph-ambient-night-quotation.png",
+      "surface": "graph",
+      "caption": "Ambient at night, frame removed: the lights glow on the banks, and the log carries a real quotation from the bank passed abeam, with its source."
+    },
+    {
+      "file": "shots/41-graph-ten-thousand.png",
+      "surface": "graph",
+      "caption": "?n=10000: ten thousand soundings and 35,040 lines in 27 banks, at full frame rate."
+    },
+    {
+      "file": "shots/42-setting-a-course.png",
+      "surface": "library",
+      "caption": "Setting a course (/): everything that answers, with bearing, depth and whose it is."
+    },
+    {
+      "file": "shots/43-course-set.png",
+      "surface": "studio",
+      "caption": "Course set to the essay Snow-Blind."
+    },
+    {
+      "file": "shots/hero-01-reader-at-sea@2x.png",
+      "surface": "reader",
+      "caption": "Hero: the Plan at sea, buff coasts and headlands where she marked, the words on clean water."
+    },
+    {
+      "file": "shots/hero-02-chart-of-dangers-night@2x.png",
+      "surface": "agent-memory",
+      "caption": "Hero: the chart of dangers at night, lights flashing on the surveyor's coast."
+    },
+    {
+      "file": "shots/hero-03-general-chart-night@2x.png",
+      "surface": "graph",
+      "caption": "Hero: the night General Chart at mid scale, lights glowing on the banks."
+    },
+    {
+      "file": "shots/hero-04-notice-to-mariners@2x.png",
+      "surface": "agent-memory",
+      "caption": "Hero: the Notice to Mariners, what each light believes of the surveyor."
+    },
+    {
+      "file": "shots/hero-05-general-chart-far-night@2x.png",
+      "surface": "graph",
+      "caption": "Hero: the whole General Chart at night, far."
+    }
+  ],
+  "keys": "Alt+arrows slide to adjoining sheets, 1–7 jump to a sheet, / sets a course, n toggles the night chart. Select text in the Reader for the lead (u underline, s sound, @ show a light, k find on the chart); type @ in the Studio; Enter / c / x are chart it / contest / strike off; on Reports, y / c / r are true / correct it / extinguish for a belief; on the General Chart drag and wheel, Enter on a sounding opens its page (or says it was grown), [ ] re-survey by year, t stops the tidal stream, a is ambient. URL: ?n=, ?zoom=far|mid|near, ?focus=<id>, ?ambient=1, ?hud=0, ?still."
+}

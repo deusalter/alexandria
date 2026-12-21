@@ -1,0 +1,12 @@
+[
+ {"wait": 500},
+ {"shot": "design/directions/08-chart/work/a1.png"},
+ {"eval": "location.hash='#agent-memory/codex/cx-h-01'"},
+ {"wait": 500},
+ {"shot": "design/directions/08-chart/work/a2.png"},
+ {"eval": "location.hash='#agent-memory/antigravity/ag-r-01'"},
+ {"wait": 400},
+ {"key": "n"},
+ {"wait": 300},
+ {"shot": "design/directions/08-chart/work/a3.png"}
+]

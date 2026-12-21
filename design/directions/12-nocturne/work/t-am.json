@@ -1,0 +1,8 @@
+[
+ {"goto":"design/directions/12-nocturne/index.html#agent-memory","waitAfter":2800},
+ {"shot":"design/directions/12-nocturne/work/am1.png"},
+ {"key":"x"},{"wait":1200},
+ {"shot":"design/directions/12-nocturne/work/am2.png"},
+ {"key":"a"},{"wait":1200},
+ {"shot":"design/directions/12-nocturne/work/am3.png"}
+]

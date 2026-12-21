@@ -1,0 +1,15 @@
+[
+ {"wait": 500},
+ {"shot": "design/directions/08-chart/work/m1.png"},
+ {"eval": "location.hash='#human-memory/h-2025-11-02'"},
+ {"wait": 500},
+ {"shot": "design/directions/08-chart/work/m2.png"},
+ {"eval": "location.hash='#human-memory/h-2019-04-07'"},
+ {"wait": 400},
+ {"shot": "design/directions/08-chart/work/m3.png"},
+ {"eval": "location.hash='#human-memory/h-2015-08-22'"},
+ {"wait": 400},
+ {"key": "n"},
+ {"wait": 300},
+ {"shot": "design/directions/08-chart/work/m4.png"}
+]

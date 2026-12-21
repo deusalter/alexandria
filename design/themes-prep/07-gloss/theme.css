@@ -1,0 +1,1128 @@
+/* GLOSSA (07-gloss) — Portable Theme Pack for Alexandria Specimen
+   Pure Swiss-Talmudic typography: only type, hairline rule, ink colour, and white space.
+   Refusals honored: zero boxes, zero cards, zero rounded corners, zero shadows, zero paper grain.
+   Provenance law: a person is a serif; a machine never is. Colour means attribution and nothing else. */
+
+:root {
+  --paper: #F3F0E7;
+  --faint: #DAD5C7;
+  --rule: #BFB8A6;
+  --ghost: #A9A394;
+  --folio: #7D776B;
+  --pale: #736D60;
+  --ink2: #55514A;
+  --ink: #1B1A17;
+
+  /* Wuxing attribution inks — attribution only, never state */
+  --h: #B8321A;       /* Ines — vermilion */
+  --cl: #1F4E9C;      /* Claude — lapis */
+  --cx: #1C6A4A;      /* Codex — malachite */
+  --ag: #8C6408;      /* Antigravity — ochre */
+  --co: #6E6252;      /* correspondents — sepia */
+
+  /* Loaded inks when a voice stands at the centre */
+  --h-deep: #2A1A15;
+  --cl-deep: #171E2C;
+  --cx-deep: #15211B;
+  --ag-deep: #241E11;
+
+  /* Vendored families from design/shared/fonts/fonts.css */
+  --serif: "Newsreader", Georgia, serif;
+  --hand: "Alegreya", Georgia, serif;
+  --f-cl: "IBM Plex Sans", sans-serif;
+  --f-cx: "IBM Plex Mono", monospace;
+  --f-ag: "Bricolage Grotesque", sans-serif;
+  --sym: "Noto Sans Symbols 2", "Noto Sans Symbols", serif;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html {
+  font-size: 16px;
+  font-synthesis: none;
+  background: var(--paper);
+}
+
+body.app {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--serif);
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  font-variant-ligatures: common-ligatures;
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--h) 20%, transparent);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+/* ── Running head (.site-header) ─────────────────────────────────────────── */
+.site-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2rem;
+  padding: 1.5rem 2.25rem 1.35rem;
+  border-bottom: 1px solid var(--faint);
+}
+
+.brand {
+  flex: none;
+  font: 500 0.9375rem/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.16em;
+  color: var(--ink);
+}
+
+.site-nav {
+  flex: 1 1 auto;
+  display: flex;
+  justify-content: center;
+}
+
+.nav-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.5rem 1.65rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.nav-link {
+  display: inline-block;
+  font: 400 0.875rem/1.2 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.13em;
+  color: var(--ink2);
+  padding-bottom: 0.2rem;
+  border-bottom: 1px solid transparent;
+  transition: color 0.18s, border-color 0.18s;
+}
+
+.nav-link:hover {
+  color: var(--ink);
+  border-bottom-color: var(--rule);
+}
+
+.nav-link.is-current,
+.nav-link[aria-current="page"] {
+  color: var(--ink);
+  font-weight: 500;
+  border-bottom: 1px solid var(--ink);
+}
+
+/* Glossa's concentric nested-rule ring dial on the far right of the running head */
+.site-header::after {
+  content: "";
+  flex: none;
+  width: 3.4rem;
+  height: 2rem;
+  border: 1px solid var(--ink2);
+  outline: 1px solid var(--rule);
+  outline-offset: 4px;
+  background:
+    linear-gradient(var(--ink), var(--ink)) center / 0.85rem 0.42rem no-repeat,
+    linear-gradient(var(--ink), var(--ink)) center 0.35rem / 2.25rem 1px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) center calc(100% - 0.35rem) / 2.25rem 1px no-repeat,
+    linear-gradient(var(--ink), var(--ink)) 0.55rem center / 1px 1.25rem no-repeat,
+    linear-gradient(var(--ink), var(--ink)) calc(100% - 0.55rem) center / 1px 1.25rem no-repeat;
+}
+
+/* ── Main sheet & section cadence ────────────────────────────────────────── */
+.workspace {
+  width: 100%;
+  padding: 0 2.25rem 5.5rem;
+}
+
+.surface {
+  position: relative;
+  max-width: 74rem;
+  margin: 4.5rem auto 0;
+  padding-top: 3.75rem;
+  border-top: 1px solid var(--rule);
+}
+
+.surface.reader {
+  max-width: none;
+  margin-top: 0;
+  padding-top: 2.75rem;
+  border-top: none;
+}
+
+.surface-head {
+  margin-bottom: 2rem;
+}
+
+.surface-label {
+  margin: 0;
+  font: 500 0.8125rem/1.2 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.18em;
+  color: var(--ink2);
+}
+
+/* ── 1. READER — Talmudic Ring Spread ────────────────────────────────────── */
+.reader-head {
+  max-width: 38rem;
+  margin: 0 auto 3.25rem;
+  text-align: center;
+}
+
+.reader-work {
+  margin: 0 0 0.7rem;
+  font: 400 0.8125rem/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.18em;
+  color: var(--pale);
+}
+
+.reader-chapter {
+  margin: 0;
+  font: 400 0.8125rem/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.22em;
+  color: var(--ink2);
+  font-variant-numeric: oldstyle-nums;
+}
+
+.reader-title {
+  margin: 0.5rem 0 0;
+  font: 300 2.375rem/2.875rem var(--serif);
+  font-variation-settings: "opsz" 60;
+  letter-spacing: 0.005em;
+  color: var(--ink);
+}
+
+/* Symmetric 5-column Talmudic ring grid:
+   Col 1: Ring II Left (Claude — outer left margin)
+   Col 2: Ring I Left (Ines — nearest the text)
+   Col 3: Ring 0 Island (The Book — dead centered, 608px / ~62ch)
+   Col 4: Ring I Right (breathing room so agents stand further out than Ines)
+   Col 5: Ring II Right (Codex & Antigravity — outer right commentary) */
+.reader-spread {
+  display: grid;
+  grid-template-columns: minmax(13.5rem, 1fr) 10.5rem minmax(58ch, 39rem) 10.5rem minmax(13.5rem, 1fr);
+  grid-template-rows: auto auto auto;
+  column-gap: 1.75rem;
+  align-items: start;
+}
+
+/* Ring 0 — The Book Island: black Newsreader roman, justified, centered */
+.reader-body {
+  grid-column: 3;
+  grid-row: 1 / 4;
+  font: 400 1.25rem/1.6 var(--serif);
+  font-variation-settings: "opsz" 16;
+  font-variant-numeric: oldstyle-nums;
+  color: var(--ink);
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+}
+
+.reader-body p[data-block] {
+  position: relative;
+  margin: 0;
+  text-indent: 1.5em;
+}
+
+.reader-body p[data-block="1"] {
+  text-indent: 0;
+}
+
+/* Ring III apparatus: hanging section numerals in the left gutter */
+.reader-body p[data-block]::before {
+  content: attr(data-block);
+  position: absolute;
+  right: calc(100% + 0.85rem);
+  top: 0.05rem;
+  font: 400 0.8125rem/2rem var(--serif);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  color: var(--pale);
+  text-indent: 0;
+}
+
+/* Footnote asterisks */
+.fn-ref {
+  font-weight: 600;
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: super;
+  margin-left: 0.06em;
+  color: var(--ink);
+}
+
+/* Ines's passage mark: Wuxing emphasis dots in vermilion, zero highlight box */
+.passage-mark[data-provenance="human"] {
+  background: none;
+  color: inherit;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, var(--h) 82%, transparent);
+  text-decoration-thickness: 0.095em;
+  text-underline-offset: 0.28em;
+  text-decoration-skip-ink: none;
+}
+
+.passage-mark[data-provenance="human"]::after {
+  content: "a";
+  position: relative;
+  top: -0.44em;
+  padding-left: 0.1em;
+  font: italic 500 0.68em/0 var(--hand);
+  color: var(--h);
+  text-decoration: none;
+  display: inline-block;
+  text-indent: 0;
+}
+
+/* Agent passage anchors: hairline underlines & keyed superscripts in each voice's face & ink */
+.passage-ref {
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.28em;
+}
+
+.passage-ref[data-ref="codex"] {
+  text-decoration: underline solid color-mix(in srgb, var(--cx) 68%, transparent) 1px;
+}
+
+.passage-ref[data-ref="codex"]::after {
+  content: "1";
+  position: relative;
+  top: -0.44em;
+  padding-left: 0.08em;
+  font: 500 0.6em/0 var(--f-cx);
+  color: var(--cx);
+  text-decoration: none;
+  display: inline-block;
+  text-indent: 0;
+}
+
+.passage-ref[data-ref="claude"] {
+  /* Dotted underline marks an inferred claim — survives greyscale */
+  text-decoration: underline dotted color-mix(in srgb, var(--cl) 84%, transparent) 1.5px;
+}
+
+.passage-ref[data-ref="claude"]::after {
+  content: "2";
+  position: relative;
+  top: -0.44em;
+  padding-left: 0.08em;
+  font: 500 0.62em/0 var(--f-cl);
+  color: var(--cl);
+  text-decoration: none;
+  display: inline-block;
+  text-indent: 0;
+}
+
+.passage-ref[data-ref="antigravity"] {
+  text-decoration: underline solid color-mix(in srgb, var(--ag) 72%, transparent) 1px;
+}
+
+.passage-ref[data-ref="antigravity"]::after {
+  content: "3";
+  position: relative;
+  top: -0.44em;
+  padding-left: 0.08em;
+  font: 600 0.62em/0 var(--f-ag);
+  font-stretch: 86%;
+  color: var(--ag);
+  text-decoration: none;
+  display: inline-block;
+  text-indent: 0;
+}
+
+/* Ring I — Her hand: vermilion Alegreya italic, ragged, nearest the text */
+.reader-notes-human {
+  grid-column: 2;
+  grid-row: 1;
+  align-self: start;
+  padding-top: 12.6rem;
+}
+
+.note {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+
+.note-body {
+  margin: 0;
+}
+
+.note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.5rem;
+  margin-bottom: 0.35rem;
+}
+
+.note-human {
+  font: italic 400 1rem/1.38 var(--hand);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--h);
+  text-align: left;
+  padding-left: 1.05rem;
+}
+
+.note-human::before {
+  content: "a";
+  position: absolute;
+  left: 0;
+  top: 0;
+  font: italic 500 0.9375rem/1.35 var(--hand);
+  color: var(--h);
+}
+
+.note-human .note-meta {
+  font-style: normal;
+  font-size: 0.8125rem;
+  line-height: 1.25;
+  margin-bottom: 0.25rem;
+}
+
+.note-human .note-author {
+  font-family: var(--hand);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.08em;
+  font-weight: 500;
+  color: var(--h);
+}
+
+.note-human .note-loc {
+  font-family: var(--serif);
+  color: var(--ink2);
+  font-variant-numeric: oldstyle-nums;
+}
+
+.note-human .note-date {
+  font-family: var(--hand);
+  font-style: normal;
+  font-size: 0.8125rem;
+  letter-spacing: 0.02em;
+  color: color-mix(in srgb, var(--h) 74%, var(--paper));
+  font-variant-numeric: oldstyle-nums;
+}
+
+/* Ring II — The Glossators: display: contents places each agent in its own margin */
+.reader-notes-agents {
+  display: contents;
+}
+
+.note-agent {
+  padding-top: 0.6rem;
+  padding-left: 1.2rem;
+}
+
+/* Epistemic grammar: solid hairline = recorded fact / research; dotted hairline = inference */
+.note-agent[data-epistemic="fact"] {
+  border-top: 1px solid color-mix(in srgb, currentColor 60%, transparent);
+}
+
+.note-agent[data-epistemic="inference"] {
+  border-top: 1.5px dotted currentColor;
+}
+
+.note-agent .note-meta {
+  font-size: 0.8125rem;
+  line-height: 1.28;
+  margin-bottom: 0.45rem;
+}
+
+.note-agent .note-author {
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.note-agent .note-loc {
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+
+.note-agent .note-kind {
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.9em;
+  opacity: 0.92;
+}
+
+/* Alexandrian critical signs distinguishing epistemic kind even in greyscale */
+.note-agent[data-epistemic="inference"] .note-kind::before {
+  content: "÷ ";
+  font-family: var(--serif);
+  font-size: 1.15em;
+  font-weight: 600;
+}
+
+.note-agent[data-provenance="codex"][data-epistemic="fact"] .note-kind::before {
+  content: "§ ";
+  font-family: var(--serif);
+  font-size: 1.05em;
+}
+
+.note-agent[data-provenance="antigravity"][data-epistemic="fact"] .note-kind::before {
+  content: "‖ ";
+  font-family: var(--serif);
+  font-size: 1.05em;
+}
+
+/* Claude — Ring II Left outer margin, lapis IBM Plex Sans, justified */
+.note-agent[data-provenance="claude"] {
+  grid-column: 1;
+  grid-row: 2 / 4;
+  align-self: end;
+  margin-bottom: 7.75rem;
+  font: 400 0.875rem/1.46 var(--f-cl);
+  color: var(--cl);
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+}
+
+.note-agent[data-provenance="claude"]::before {
+  content: "2";
+  position: absolute;
+  left: 0;
+  top: 0.58rem;
+  font: 600 0.8125rem/1.28 var(--f-cl);
+  font-variant-numeric: tabular-nums;
+  color: var(--cl);
+}
+
+.note-agent[data-provenance="claude"] .note-author::before {
+  content: "Cl. ";
+  font-weight: 700;
+}
+
+/* Codex — Ring II Right outer margin, malachite IBM Plex Mono, aligned with ¶3 */
+.note-agent[data-provenance="codex"] {
+  grid-column: 4 / 6;
+  grid-row: 1 / 3;
+  align-self: start;
+  margin-left: 4.5rem;
+  margin-top: 22rem;
+  font: 400 0.8125rem/1.5 var(--f-cx);
+  letter-spacing: -0.01em;
+  color: var(--cx);
+  text-align: left;
+}
+
+.note-agent[data-provenance="codex"]::before {
+  content: "1";
+  position: absolute;
+  left: 0;
+  top: 0.58rem;
+  font: 700 0.8125rem/1.28 var(--f-cx);
+  color: var(--cx);
+}
+
+.note-agent[data-provenance="codex"] .note-author::before {
+  content: "Cx. ";
+  font-weight: 700;
+}
+
+/* Antigravity — Ring II Right outer margin (lower), ochre Bricolage Grotesque condensed */
+.note-agent[data-provenance="antigravity"] {
+  grid-column: 4 / 6;
+  grid-row: 3;
+  align-self: end;
+  margin-left: 4.5rem;
+  margin-bottom: 0;
+  font: 400 0.875rem/1.44 var(--f-ag);
+  font-stretch: 84%;
+  font-variation-settings: "opsz" 14;
+  letter-spacing: -0.005em;
+  color: var(--ag);
+  text-align: justify;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+}
+
+.note-agent[data-provenance="antigravity"]::before {
+  content: "3";
+  position: absolute;
+  left: 0;
+  top: 0.58rem;
+  font: 700 0.84375rem/1.28 var(--f-ag);
+  font-stretch: 84%;
+  color: var(--ag);
+}
+
+.note-agent[data-provenance="antigravity"] .note-author::before {
+  content: "Ag. ";
+  font-weight: 700;
+}
+
+/* Confidence ruled measure inside inferred gloss (full-column hairline rule + fill) */
+.note-confidence {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.2rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.confidence-meter {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: 1 1 auto;
+  height: 3px;
+  border: 0;
+  background: var(--rule);
+  vertical-align: middle;
+}
+
+.confidence-meter::-webkit-meter-bar {
+  background: var(--rule);
+  border: 0;
+  height: 3px;
+}
+
+.confidence-meter::-webkit-meter-optimum-value,
+.confidence-meter::-webkit-meter-suboptimum-value,
+.confidence-meter::-webkit-meter-even-less-good-value {
+  background: currentColor;
+}
+
+.confidence-value {
+  flex: none;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+.confidence-value::before {
+  content: "c. ";
+  font-weight: 400;
+  opacity: 0.78;
+}
+
+/* ── 2. STUDIO — Her Manuscript at the Centre (Ragged Alegreya) ──────────── */
+.studio-head,
+.studio-body {
+  max-width: 39rem;
+  margin-inline: auto;
+}
+
+.studio-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas:
+    "label count"
+    "ms    count"
+    "chap  chap";
+  align-items: baseline;
+  gap: 0.25rem 1.5rem;
+  padding-bottom: 1.5rem;
+  margin-bottom: 1.75rem;
+  border-bottom: 1px solid var(--faint);
+}
+
+.studio-head .surface-label {
+  grid-area: label;
+  font-family: var(--hand);
+  color: var(--h);
+  font-weight: 500;
+  letter-spacing: 0.16em;
+}
+
+.manuscript-title {
+  grid-area: ms;
+  margin: 0.15rem 0 0;
+  font: 500 0.875rem/1.2 var(--hand);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.16em;
+  color: var(--h);
+}
+
+.manuscript-chapter {
+  grid-area: chap;
+  margin: 0.45rem 0 0;
+  font: 400 2.1875rem/2.65rem var(--hand);
+  letter-spacing: -0.005em;
+  color: var(--h-deep);
+}
+
+.word-count {
+  grid-area: count;
+  margin: 0;
+  font: 400 0.8125rem/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  letter-spacing: 0.12em;
+  color: var(--pale);
+}
+
+/* Ragged is alive: her manuscript is never justified */
+.studio-body {
+  font: 400 1.25rem/1.62 var(--hand);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--h-deep);
+  text-align: left;
+}
+
+.studio-body p {
+  margin: 0;
+  text-indent: 1.5em;
+}
+
+.studio-body p:first-child {
+  text-indent: 0;
+}
+
+.studio-body em {
+  font-style: italic;
+}
+
+/* ── 3. LIBRARY — Typographic Catalogue Ledger (Zero Boxes) ──────────────── */
+.library .surface-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 1.25rem;
+}
+
+.library .surface-head::after {
+  content: "ring iv · catalogue ledger";
+  font: italic 400 0.875rem/1 var(--serif);
+  color: var(--pale);
+}
+
+.library-row {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--ink2);
+  border-bottom: 1px solid var(--ink2);
+  counter-reset: work;
+}
+
+.work {
+  counter-increment: work;
+  display: grid;
+  grid-template-columns: 2.25rem minmax(11.5rem, 1.05fr) minmax(16rem, 1.8fr) 6rem 6.5rem 9.5rem;
+  align-items: baseline;
+  gap: 1.25rem;
+  padding: 0.9rem 0;
+  border-top: 1px solid var(--faint);
+}
+
+.work:first-child {
+  border-top: none;
+}
+
+.work::before {
+  content: counter(work, lower-roman);
+  font: 400 0.8125rem/1 var(--serif);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  color: var(--pale);
+  text-align: right;
+  padding-right: 0.35rem;
+}
+
+.work-author {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+  font: 400 0.9375rem/1.35 var(--serif);
+  letter-spacing: 0.025em;
+  color: var(--ink);
+}
+
+.work-title {
+  grid-column: 3;
+  grid-row: 1;
+  margin: 0;
+  font: italic 400 1.09375rem/1.35 var(--serif);
+  color: var(--ink);
+}
+
+.work-year {
+  grid-column: 4;
+  grid-row: 1;
+  margin: 0;
+  font: 400 0.875rem/1.35 var(--serif);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  color: var(--ink2);
+  text-align: right;
+}
+
+.work::after {
+  content: attr(data-status);
+  grid-column: 5;
+  grid-row: 1;
+  font: 400 0.8125rem/1.35 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.12em;
+  color: var(--pale);
+  text-align: right;
+}
+
+.work[data-status="rereading"]::after {
+  color: var(--ink);
+}
+
+.work-reading {
+  grid-column: 6;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.65rem;
+}
+
+/* Ruled reading measure: black ink for books (Wuxing rule) */
+.work-meter {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 5.5rem;
+  height: 3px;
+  border: 0;
+  background: var(--faint);
+}
+
+.work-meter::-webkit-progress-bar {
+  background: var(--faint);
+  border: 0;
+}
+
+.work-meter::-webkit-progress-value {
+  background: var(--ink);
+}
+
+.work-progress {
+  min-width: 2.6rem;
+  font: 400 0.875rem/1 var(--serif);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  color: var(--ink2);
+  text-align: right;
+}
+
+/* ── 4. MEMORY — Sharp Split Between Her Hand (Serif) & Agents (Sans/Mono) ─ */
+.memory {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr);
+  gap: 0;
+  align-items: stretch;
+}
+
+.memory-group {
+  min-width: 0;
+}
+
+.memory-human {
+  padding-right: 3.25rem;
+}
+
+.memory-agents {
+  padding-left: 3.25rem;
+  border-left: 1px solid var(--rule);
+}
+
+.memory-human .surface-head {
+  padding-bottom: 0.75rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--h);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.memory-human .surface-head::after {
+  content: "ring i · never re-set";
+  font: italic 400 0.875rem/1 var(--hand);
+  color: var(--h);
+}
+
+.memory-human .surface-label {
+  font-family: var(--hand);
+  font-weight: 500;
+  color: var(--h);
+}
+
+.memory-agents .surface-head {
+  padding-bottom: 0.75rem;
+  margin-bottom: 1.5rem;
+  border-bottom: 1px solid var(--ink2);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.memory-agents .surface-head::after {
+  content: "ring ii · weight is belief";
+  font: italic 400 0.875rem/1 var(--serif);
+  color: var(--pale);
+}
+
+.memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* Human memory entries: vermilion dates, Alegreya roman body, ragged right */
+.memory-human .memory-list {
+  border-bottom: 1px solid var(--ink2);
+  padding-bottom: 0.25rem;
+}
+
+.memory-human .memory-entry {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  grid-template-areas:
+    "date title"
+    "kind text";
+  column-gap: 1.4rem;
+  row-gap: 0.3rem;
+  padding: 1.15rem 0;
+  border-top: 1px solid var(--faint);
+}
+
+.memory-human .memory-entry:first-child {
+  border-top: none;
+  padding-top: 0.25rem;
+}
+
+.memory-human .memory-entry::after {
+  content: attr(data-kind);
+  grid-area: kind;
+  font: 400 0.8125rem/1.4 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.12em;
+  color: var(--pale);
+  text-align: right;
+  padding-top: 0.1rem;
+}
+
+.memory-human .memory-date {
+  grid-area: date;
+  font: 400 0.875rem/1.45 var(--hand);
+  font-variant-numeric: oldstyle-nums tabular-nums;
+  color: var(--h);
+  text-align: right;
+  padding-top: 0.08rem;
+}
+
+.memory-human .memory-title {
+  grid-area: title;
+  margin: 0;
+  font: 500 1.21875rem/1.35 var(--hand);
+  color: var(--h-deep);
+}
+
+.memory-human .memory-text {
+  grid-area: text;
+  margin: 0;
+  font: 400 1.0625rem/1.58 var(--hand);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--h-deep);
+  text-align: left;
+}
+
+/* Agent memory entries: Bayle hypotheses — sans/mono only, weight encodes confidence */
+.memory-agents .memory-entry {
+  position: relative;
+  padding: 0.95rem 0 1.5rem 2rem;
+}
+
+.memory-agents .memory-entry + .memory-entry {
+  margin-top: 1.5rem;
+}
+
+.memory-agents .memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.7rem;
+  margin-bottom: 0.85rem;
+  padding-bottom: 0.55rem;
+  font-size: 0.8125rem;
+  line-height: 1.3;
+}
+
+.memory-agents .memory-author {
+  font-weight: 600;
+}
+
+.memory-agents .memory-date {
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-agents .memory-status {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 0.84em;
+  opacity: 0.88;
+}
+
+.memory-agents .memory-confidence {
+  margin-left: auto;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.memory-agents .memory-confidence::before {
+  content: "c. ";
+  font-weight: 400;
+  opacity: 0.78;
+}
+
+.memory-agents .memory-text {
+  margin: 0;
+}
+
+/* Claude weakened hypothesis (0.40): lapis IBM Plex Sans, LIGHT weight 300, dotted rule, minus sign */
+.memory-agents .memory-entry[data-provenance="claude"] {
+  font-family: var(--f-cl);
+  color: var(--cl);
+  border-top: 1.5px dotted var(--cl);
+}
+
+.memory-agents .memory-entry[data-provenance="claude"] .memory-author::before {
+  content: "Cl. ";
+  font-weight: 700;
+}
+
+.memory-agents .memory-entry[data-status="weakened"]::before {
+  content: "−";
+  position: absolute;
+  left: 0.2rem;
+  top: 0.82rem;
+  font: 500 1.15rem/1 var(--f-cl);
+  color: var(--cl);
+}
+
+.memory-agents .memory-entry[data-confidence="0.40"] .memory-meta {
+  background:
+    linear-gradient(to right, var(--cl) 0 40%, var(--rule) 40% 100%) left bottom / 100% 2px no-repeat;
+}
+
+.memory-agents .memory-entry[data-confidence="0.40"] .memory-text {
+  font: 300 0.96875rem/1.55 var(--f-cl);
+  color: var(--cl-deep);
+  text-align: justify;
+  hyphens: auto;
+}
+
+/* Codex confirmed hypothesis (0.93): malachite IBM Plex Mono, BOLD weight 700, solid rule, I.V. countersignature */
+.memory-agents .memory-entry[data-provenance="codex"] {
+  font-family: var(--f-cx);
+  color: var(--cx);
+  border-top: 1.5px solid var(--cx);
+}
+
+.memory-agents .memory-entry[data-provenance="codex"] .memory-author::before {
+  content: "Cx. ";
+  font-weight: 700;
+}
+
+.memory-agents .memory-entry[data-status="confirmed"]::before {
+  content: "I.V.";
+  position: absolute;
+  left: 0;
+  top: 0.95rem;
+  font: 600 0.78rem/1 var(--hand);
+  font-variant-caps: normal;
+  letter-spacing: 0.04em;
+  color: var(--h);
+}
+
+.memory-agents .memory-entry[data-confidence="0.93"] .memory-meta {
+  background:
+    linear-gradient(to right, var(--cx) 0 93%, var(--rule) 93% 100%) left bottom / 100% 3px no-repeat;
+}
+
+.memory-agents .memory-entry[data-confidence="0.93"] .memory-text {
+  font: 700 0.90625rem/1.58 var(--f-cx);
+  letter-spacing: -0.015em;
+  color: var(--cx-deep);
+  text-align: left;
+}
+
+/* ── 5. GRAPH — Ring V Empty Frame in Double-Hairline Chase ──────────────── */
+.graph-frame {
+  max-width: 52rem;
+  margin: 0 auto;
+  padding: 0;
+}
+
+.graph-slot {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  background: var(--paper);
+  border: 1px solid var(--ink2);
+  outline: 1px solid var(--faint);
+  outline-offset: 0.45rem;
+}
+
+.graph-label {
+  margin-top: 1.15rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font: 500 0.8125rem/1.2 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.18em;
+  color: var(--ink2);
+}
+
+.graph-label::after {
+  content: "ring v · solid asserted · dotted inferred";
+  font: italic 400 0.875rem/1.2 var(--serif);
+  font-variant-caps: normal;
+  letter-spacing: 0.01em;
+  color: var(--pale);
+}
+
+/* ── Responsive safety for narrower viewports ────────────────────────────── */
+@media (max-width: 1280px) {
+  .reader-spread {
+    grid-template-columns: minmax(11rem, 1fr) minmax(52ch, 60ch) minmax(11rem, 1fr);
+  }
+  .reader-notes-human {
+    grid-column: 1;
+    grid-row: 1;
+    padding-top: 4rem;
+  }
+  .reader-body {
+    grid-column: 2;
+    grid-row: 1 / 4;
+  }
+  .note-agent[data-provenance="claude"] {
+    grid-column: 1;
+    grid-row: 2 / 4;
+    margin-bottom: 3rem;
+  }
+  .note-agent[data-provenance="codex"] {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    margin-left: 0;
+    margin-top: 18rem;
+  }
+  .note-agent[data-provenance="antigravity"] {
+    grid-column: 3;
+    grid-row: 3;
+    margin-left: 0;
+  }
+}

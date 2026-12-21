@@ -1,0 +1,222 @@
+{
+  "id": "motion",
+  "title": "Motion studies: how things move in a house of reading",
+  "studies": [
+    {
+      "id": "passage-node",
+      "title": "Passage → node",
+      "question": "When a sentence is sent to the graph, what travels?",
+      "answer": "The selected glyphs fly as one rigid word-shape to become the node’s label, while the graph opens as an iris around them and the page only dims.",
+      "url": "index.html?solo=passage-node",
+      "video": "shots/passage-node.webm",
+      "frames": [
+        "shots/passage-node-1.png",
+        "shots/passage-node-2.png",
+        "shots/passage-node-3.png",
+        "shots/passage-node-4.png",
+        "shots/passage-node-5.png",
+        "shots/passage-node-6.png",
+        "shots/passage-node-7.png",
+        "shots/passage-node-8.png"
+      ]
+    },
+    {
+      "id": "summons",
+      "title": "The summons — three arrivals",
+      "question": "How does each agent arrive at the exact place it was called, without a panel?",
+      "answer": "Each agent arrives in its own temperament: Claude reads at reading pace on a critical spring, Codex measures in quantised steps, and Antigravity swings distant things in on a loose spring.",
+      "url": "index.html?solo=summons",
+      "video": "shots/summons.webm",
+      "frames": [
+        "shots/summons-1.png",
+        "shots/summons-2.png",
+        "shots/summons-3.png",
+        "shots/summons-4.png",
+        "shots/summons-5.png",
+        "shots/summons-6.png",
+        "shots/summons-7.png",
+        "shots/summons-8.png"
+      ]
+    },
+    {
+      "id": "answer",
+      "title": "The answer forming",
+      "question": "What can replace token-by-token typing, so that a reader can follow an answer while it is still arriving?",
+      "answer": "Decide the layout before the ink arrives and never show a half-made word; marks-then-letters lets the reveal run at reading pace however bursty the stream.",
+      "url": "index.html?solo=answer",
+      "video": "shots/answer.webm",
+      "frames": [
+        "shots/answer-1.png",
+        "shots/answer-2.png",
+        "shots/answer-3.png",
+        "shots/answer-4.png",
+        "shots/answer-5.png",
+        "shots/answer-6.png",
+        "shots/answer-7.png",
+        "shots/answer-8.png"
+      ]
+    },
+    {
+      "id": "residue",
+      "title": "Residue",
+      "question": "When an exchange ends, what stays on the page, what leaves, and where does it go?",
+      "answer": "A copy of the answer flies into Claude’s memory as two slips, and the answer on the page folds into a gloss of under forty words.",
+      "url": "index.html?solo=residue",
+      "video": "shots/residue.webm",
+      "frames": [
+        "shots/residue-1.png",
+        "shots/residue-2.png",
+        "shots/residue-3.png",
+        "shots/residue-4.png",
+        "shots/residue-5.png",
+        "shots/residue-6.png",
+        "shots/residue-7.png",
+        "shots/residue-8.png"
+      ]
+    },
+    {
+      "id": "discovery",
+      "title": "A discovery announces itself",
+      "question": "How does a connection between three distant things make itself known without a badge, a toast or a notification?",
+      "answer": "Three distant quotations brighten in phase and then tighten into one dated line, which keeping stiffens, contesting kinks and dismissing lets go slack.",
+      "url": "index.html?solo=discovery",
+      "video": "shots/discovery.webm",
+      "frames": [
+        "shots/discovery-1.png",
+        "shots/discovery-2.png",
+        "shots/discovery-3.png",
+        "shots/discovery-4.png",
+        "shots/discovery-5.png",
+        "shots/discovery-6.png",
+        "shots/discovery-7.png",
+        "shots/discovery-8.png"
+      ]
+    },
+    {
+      "id": "opening",
+      "title": "Opening a book",
+      "question": "How does a book go from the shelf to the reader without a fake page-turn?",
+      "answer": "Something the shelf already has becomes something the page needs: the spine’s edge becomes the margin, the title becomes the first line, or the gap becomes the page.",
+      "url": "index.html?solo=opening",
+      "video": "shots/opening.webm",
+      "frames": [
+        "shots/opening-1.png",
+        "shots/opening-2.png",
+        "shots/opening-3.png",
+        "shots/opening-4.png",
+        "shots/opening-5.png",
+        "shots/opening-6.png",
+        "shots/opening-7.png",
+        "shots/opening-8.png"
+      ]
+    },
+    {
+      "id": "advancing",
+      "title": "Turning and advancing",
+      "question": "How does long text move forward, and where does the eye land afterwards?",
+      "answer": "Every advance gives the eye one thing to follow and lands it on the first unread word.",
+      "url": "index.html?solo=advancing",
+      "video": "shots/advancing.webm",
+      "frames": [
+        "shots/advancing-1.png",
+        "shots/advancing-2.png",
+        "shots/advancing-3.png",
+        "shots/advancing-4.png",
+        "shots/advancing-5.png",
+        "shots/advancing-6.png",
+        "shots/advancing-7.png",
+        "shots/advancing-8.png"
+      ]
+    },
+    {
+      "id": "hyperfocus",
+      "title": "Hyperfocus",
+      "question": "When writing begins, how does everything that is not the sentence recede, and how does it come back when she stops?",
+      "answer": "The world recedes from the outside in within 170 ms of the first key, and after a 1.2 s grace it returns from the inside out, more slowly than it left.",
+      "url": "index.html?solo=hyperfocus",
+      "video": "shots/hyperfocus.webm",
+      "frames": [
+        "shots/hyperfocus-1.png",
+        "shots/hyperfocus-2.png",
+        "shots/hyperfocus-3.png",
+        "shots/hyperfocus-4.png",
+        "shots/hyperfocus-5.png",
+        "shots/hyperfocus-6.png",
+        "shots/hyperfocus-7.png",
+        "shots/hyperfocus-8.png"
+      ]
+    },
+    {
+      "id": "provenance",
+      "title": "Whose words?",
+      "question": "How can a mixed page show, at a keystroke, which words belong to the book, to Ines and to each agent?",
+      "answer": "Holding Alt leaves the book’s text still and sorts every other word into its owner’s column, and letting go recombines the page faster than it came apart.",
+      "url": "index.html?solo=provenance",
+      "video": "shots/provenance.webm",
+      "frames": [
+        "shots/provenance-1.png",
+        "shots/provenance-2.png",
+        "shots/provenance-3.png",
+        "shots/provenance-4.png",
+        "shots/provenance-5.png",
+        "shots/provenance-6.png",
+        "shots/provenance-7.png",
+        "shots/provenance-8.png"
+      ]
+    },
+    {
+      "id": "strata",
+      "title": "Time travel in human memory",
+      "question": "What does it feel like to travel fifteen years down through her archive and arrive at one day?",
+      "answer": "Years lie as strata; the column compresses with the speed of the dive and splits along a fissure where the dated entry surfaces.",
+      "url": "index.html?solo=strata",
+      "video": "shots/strata.webm",
+      "frames": [
+        "shots/strata-1.png",
+        "shots/strata-2.png",
+        "shots/strata-3.png",
+        "shots/strata-4.png",
+        "shots/strata-5.png",
+        "shots/strata-6.png",
+        "shots/strata-7.png",
+        "shots/strata-8.png"
+      ]
+    },
+    {
+      "id": "semantic-zoom",
+      "title": "Semantic zoom choreography",
+      "question": "As the graph zooms from fields to works to passages, how do labels hand over without popping or jittering?",
+      "answer": "Labels never scale with the camera: each scale owns its own place and fade window, and the windows overlap so that names hand over rather than pop.",
+      "url": "index.html?solo=semantic-zoom",
+      "video": "shots/semantic-zoom.webm",
+      "frames": [
+        "shots/semantic-zoom-1.png",
+        "shots/semantic-zoom-2.png",
+        "shots/semantic-zoom-3.png",
+        "shots/semantic-zoom-4.png",
+        "shots/semantic-zoom-5.png",
+        "shots/semantic-zoom-6.png",
+        "shots/semantic-zoom-7.png",
+        "shots/semantic-zoom-8.png"
+      ]
+    },
+    {
+      "id": "annotation",
+      "title": "Annotation",
+      "question": "How does a marginal note get made, and how do notes share a crowded margin?",
+      "answer": "The selection condenses to an underline, then an anchor, a leader and a typed note, while the margin makes room on critically damped springs.",
+      "url": "index.html?solo=annotation",
+      "video": "shots/annotation.webm",
+      "frames": [
+        "shots/annotation-1.png",
+        "shots/annotation-2.png",
+        "shots/annotation-3.png",
+        "shots/annotation-4.png",
+        "shots/annotation-5.png",
+        "shots/annotation-6.png",
+        "shots/annotation-7.png",
+        "shots/annotation-8.png"
+      ]
+    }
+  ]
+}

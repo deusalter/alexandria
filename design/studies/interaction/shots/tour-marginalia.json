@@ -1,0 +1,98 @@
+[
+ {
+  "goto": "design/studies/interaction/labs/marginalia.html?solo=1#keyed"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-marginalia-keyed.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/marginalia.html?solo=1#signs"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-marginalia-signs.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/marginalia.html?solo=1#frame"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-marginalia-frame.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/marginalia.html?solo=1#iceberg"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-marginalia-iceberg.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/marginalia.html?solo=1#interlinear"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-marginalia-interlinear.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/marginalia.html?solo=1#drift"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-marginalia-drift.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/marginalia.html?solo=1#slips"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 800
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-marginalia-slips.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/marginalia.html?solo=1#dots"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-marginalia-dots.png"
+ }
+]

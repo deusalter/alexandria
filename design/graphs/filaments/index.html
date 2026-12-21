@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Filaments — the archive as large-scale structure</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="paper booting">
+<canvas id="plate"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div id="reticle" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+<!-- plate furniture -->
+<div id="chrome">
+  <div class="rule"></div>
+  <header id="head">
+    <div class="plate-no">Pl. <span id="pl-no">XXV</span></div>
+    <h1>Filaments<em>, or the archive as large-scale structure</em></h1>
+    <div class="meta" id="meta"></div>
+  </header>
+  <div id="zoomband" class="mono"><span data-z="far">far</span><i></i><span data-z="mid">mid</span><i></i><span data-z="near">near</span></div>
+  <p id="honest-line"></p>
+  <div id="hint">drag to turn · wheel toward · <b>←→↑↓</b> travel · <b>Enter</b> open · <b>/</b> seek · <b>L</b> key · <b>D</b> decoration · <b>A</b> ambient · <b>I</b> night</div>
+  <div id="gnomon"><canvas id="gn" width="96" height="96"></canvas><div class="mono" id="gn-text"></div></div>
+</div>
+
+<aside id="legend" hidden>
+  <h2>Key to the plate</h2>
+  <div class="lg-sec">The web</div>
+  <ul>
+    <li><canvas data-sample="knot"></canvas><span><b>knots</b> are subjects; an object’s distance from the core is its year, 2011 at the heart, 2026 at the rim</span></li>
+    <li><canvas data-sample="ribbon"></canvas><span><b>filaments</b> carry every relation between two subjects, one fibre per relation, as wide as its count</span></li>
+    <li><canvas data-sample="void"></canvas><span><b>voids</b> open where subjects never meet; each is named by two that do not</span></li>
+  </ul>
+  <div class="lg-sec">Fibres are inked by whose they are</div>
+  <ul id="lg-inks"></ul>
+  <div class="lg-sec">Near enough to read, threads show their kind</div>
+  <ul>
+    <li><canvas data-sample="solid"></canvas><span>contains · wrote</span></li>
+    <li><canvas data-sample="double"></canvas><span>cites — a double hairline</span></li>
+    <li><canvas data-sample="ticks"></canvas><span>annotates — ticked</span></li>
+    <li><canvas data-sample="dots"></canvas><span>recalls — dotted</span></li>
+    <li><canvas data-sample="longdash"></canvas><span>drafts — long dashes</span></li>
+    <li><canvas data-sample="fine"></canvas><span>echoes — the finest hair</span></li>
+    <li><canvas data-sample="dash"></canvas><span>inferred — broken in proportion to its doubt</span></li>
+    <li><canvas data-sample="bead"></canvas><span>a bead runs from source to target</span></li>
+    <li><canvas data-sample="bridge"></canvas><span>bridges — an arc thrown across a void, the only red</span></li>
+  </ul>
+  <div class="lg-sec">Objects</div>
+  <ul>
+    <li><canvas data-sample="real"></canvas><span>a real record: a pressed mark with a seal ring</span></li>
+    <li><canvas data-sample="gen"></canvas><span>a generated record: an open ring, lighter, its name in italic</span></li>
+  </ul>
+  <ul class="glyphs" id="lg-glyphs"></ul>
+  <p class="honesty" id="honesty"></p>
+</aside>
+
+<aside id="slip" hidden>
+  <div class="slip-kind mono" id="slip-kind"></div>
+  <h2 id="slip-title"></h2>
+  <div class="slip-meta mono" id="slip-meta"></div>
+  <div class="slip-text" id="slip-text"></div>
+  <div class="slip-rel" id="slip-rel"></div>
+  <div class="slip-foot mono"><b>Enter</b> falls into its page · click a relation to travel along it · <b>Esc</b> lets go</div>
+</aside>
+
+<div id="tip" class="mono" hidden></div>
+
+<!-- falling into a page: the record's leaf, printed inside a plate-mark -->
+<div id="page" hidden>
+  <div class="leaf">
+    <div class="platemark">
+      <div class="pg-head mono" id="pg-kind"></div>
+      <h2 id="pg-title"></h2>
+      <div class="pg-meta mono" id="pg-meta"></div>
+      <div class="pg-text" id="pg-text"></div>
+      <div class="pg-src" id="pg-src"></div>
+    </div>
+    <aside class="pg-rel" id="pg-rel"></aside>
+    <div class="pg-foot mono">Esc returns you to the knot you fell from</div>
+  </div>
+</div>
+
+<div id="seek" hidden>
+  <label class="mono" for="seek-in">Seek</label>
+  <input id="seek-in" autocomplete="off" spellcheck="false" placeholder="a passage, a memory, a motif…">
+  <ol id="seek-out"></ol>
+</div>
+
+<div id="caption" aria-live="polite"><div class="cap-k"></div><div class="cap-t"></div><div class="cap-s"></div></div>
+
+<pre id="hud" class="mono" hidden></pre>
+
+<div id="boot">
+  <div class="boot-t">The archive is condensing</div>
+  <div class="boot-s mono" id="boot-s">reading the graph</div>
+</div>
+<div id="fail" hidden><p>This plate needs WebGL2 with float render targets (EXT_color_buffer_float). Your browser offered neither.</p></div>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+/* C. provenance lab */
+.pv-wrap { position: absolute; inset: 0; display: grid; grid-template-columns: minmax(0, 1fr) 380px; }
+.pv-stage { position: relative; overflow: auto; padding: 34px 40px 60px; }
+.pv-panel { border-left: 1px solid var(--rule-2); padding: 26px 30px; overflow: auto; font-size: 15px; line-height: 1.45; }
+.carries { margin: 4px 0 12px; }
+.small { font-size: 13.5px; color: var(--ink-2); }
+.pv-page { width: max-content; margin: 0 auto; }
+.pv-std { display: grid; grid-template-columns: 590px 330px; column-gap: 56px; }
+.pv-book .folio { margin-bottom: 16px; }
+.bk { font-size: 20px; line-height: 1.58; text-wrap: pretty; }
+.pv-notes { padding-top: 40px; }
+.pn-note { font-size: 15.5px; line-height: 1.45; margin-bottom: 16px; color: var(--ink); position: relative; }
+.psig { font-size: 13px; color: var(--ink-3); margin-left: 6px; font-variant-caps: all-small-caps; letter-spacing: .05em; }
+.outlined { outline: 2px dashed var(--ink); outline-offset: 5px; }
+.bq.outlined { outline-offset: 2px; }
+.shutter { position: absolute; inset: 0; background: var(--paper); display: grid; place-items: center; z-index: 5; }
+.shutter .ask { text-align: center; font-size: 22px; }
+.shutter .opts { margin-top: 16px; font-size: 18px; display: flex; gap: 22px; justify-content: center; }
+.k { display: inline-block; min-width: 1.2em; font-variant-numeric: lining-nums; color: var(--ink-3); }
+.legend-row { display: grid; gap: 6px; }
+.lg-i { display: flex; align-items: baseline; gap: 8px; }
+.lg-s .pn-note { margin: 0; display: inline-block; }
+table.score { border-collapse: collapse; width: 100%; margin-top: 10px; font-size: 13px; font-variant-numeric: lining-nums tabular-nums; }
+table.score th { font-weight: 400; color: var(--ink-3); font-variant-caps: all-small-caps; letter-spacing: .05em; text-align: center; padding: 2px; border-bottom: 1px solid var(--rule); }
+table.score td { text-align: center; padding: 3px 2px; border-bottom: 1px solid var(--rule-2); }
+table.score td:first-child { text-align: left; white-space: nowrap; }
+table.score tr.cur td { background: var(--wash); font-weight: 600; }
+table.score td.hi { color: var(--codex); font-weight: 600; } table.score td.lo { color: var(--human); }
+.last { min-height: 2.6em; margin: 6px 0; }
+
+/* position zones */
+.pv-pos { display: grid; grid-template-columns: 250px 590px 250px; grid-template-areas: "t t t" "l b r" "x x x"; gap: 20px 34px; }
+.pv-pos .z-top { grid-area: t; column-count: 3; column-gap: 30px; border-bottom: 1px solid var(--rule); padding-bottom: 6px; }
+.pv-pos .z-left { grid-area: l; padding-top: 40px; } .pv-pos .pv-book { grid-area: b; } .pv-pos .z-right { grid-area: r; padding-top: 40px; }
+.pv-pos .z-bot { grid-area: x; border-top: 1px solid var(--rule); padding-top: 12px; column-count: 2; column-gap: 30px; }
+.pv-pos .pn-note { break-inside: avoid; }
+
+/* control */
+.sys-control .pa { text-decoration: underline 1px var(--ink-3); text-underline-offset: .2em; }
+
+/* typeface */
+.sys-typeface .pa { text-decoration: underline 1px var(--ink-3); text-underline-offset: .2em; }
+.sys-typeface .v-human { font-family: "Alegreya", serif; font-style: italic; font-size: 17px; line-height: 1.38; }
+.sys-typeface .v-claude { font-family: "IBM Plex Sans", sans-serif; font-size: 14.5px; }
+.sys-typeface .v-codex { font-family: "IBM Plex Mono", monospace; font-size: 13.5px; line-height: 1.5; }
+.sys-typeface .v-antigravity { font-family: "Bodoni Moda", serif; font-size: 15.5px; font-optical-sizing: auto; }
+
+/* ink */
+.sys-ink .v-human { color: var(--human); } .sys-ink .v-claude { color: var(--claude); } .sys-ink .v-codex { color: var(--codex); } .sys-ink .v-antigravity { color: var(--antigravity); }
+.sys-ink .pa { text-decoration: underline 2px; text-underline-offset: .2em; }
+.sys-ink .pa.a-human { text-decoration-color: var(--human); } .sys-ink .pa.a-claude { text-decoration-color: var(--claude); }
+.sys-ink .pa.a-codex { text-decoration-color: var(--codex); } .sys-ink .pa.a-antigravity { text-decoration-color: var(--antigravity); }
+
+/* position: no other cue */
+.sys-position .pa { text-decoration: underline 1px var(--ink-3); text-underline-offset: .2em; }
+
+/* texture */
+.sys-texture { --t: rgba(39, 36, 32, .2); --t2: rgba(39, 36, 32, .3); }
+.night .sys-texture { --t: rgba(205, 198, 182, .2); --t2: rgba(205, 198, 182, .3); }
+.sys-texture .pn-note:not(.v-book), .sys-texture .pa { padding: 5px 9px; }
+.sys-texture .pa { padding: 1px 0; }
+.sys-texture .v-human, .sys-texture .a-human { background: repeating-linear-gradient(45deg, var(--t) 0 1px, transparent 1px 6px); }
+.sys-texture .v-claude, .sys-texture .a-claude { background: radial-gradient(var(--t2) 1px, transparent 1.4px) 0 0 / 6px 6px; }
+.sys-texture .v-codex, .sys-texture .a-codex { background: repeating-linear-gradient(0deg, var(--t) 0 1px, transparent 1px 5px); }
+.sys-texture .v-antigravity, .sys-texture .a-antigravity { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='6'%3E%3Cpath d='M0 3 Q3 0 6 3 T12 3' fill='none' stroke='%23888' stroke-opacity='.45'/%3E%3C/svg%3E") 0 0 / 12px 6px; }
+.sys-texture .lg-s .pn-note { padding: 2px 8px; }
+
+/* process */
+.sys-process .v-human, .sys-process .a-human { color: color-mix(in srgb, var(--ink) 58%, var(--paper)); text-shadow: 0 0 .7px color-mix(in srgb, var(--ink) 40%, transparent); }
+.sys-process .v-claude { background: var(--ink); color: var(--paper); padding: 6px 10px; }
+.sys-process .a-claude { background: var(--ink); color: var(--paper); }
+.sys-process .v-codex, .sys-process .a-codex { color: transparent; -webkit-text-stroke: .7px var(--ink); font-weight: 600; }
+.sys-process .v-antigravity, .sys-process .a-antigravity { color: var(--paper); text-shadow: -1px -1px 0 color-mix(in srgb, var(--ink) 45%, transparent), 1px 1px 0 rgba(255, 255, 255, .6); }
+.night .sys-process .v-antigravity, .night .sys-process .a-antigravity { text-shadow: -1px -1px 0 rgba(0, 0, 0, .7), 1px 1px 0 color-mix(in srgb, var(--ink) 55%, transparent); }
+
+/* notation */
+.sys-notation .pn-note:not(.v-book) { padding-left: 12px; }
+.sys-notation .v-human { border-left: 2px solid var(--ink); } .sys-notation .v-human .lead::before { content: "— "; }
+.sys-notation .v-claude { border-left: 2px dotted var(--ink); } .sys-notation .v-claude .lead::before { content: "◦ "; }
+.sys-notation .v-codex { border-left: 5px double var(--ink); } .sys-notation .v-codex .lead::before { content: "# "; }
+.sys-notation .v-antigravity { background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='8'%3E%3Cpath d='M2 0 Q4 2 2 4 T2 8' fill='none' stroke='%23555' stroke-width='1.2'/%3E%3C/svg%3E") left top / 4px 8px repeat-y; } .sys-notation .v-antigravity .lead::before { content: "~ "; }
+.sys-notation .pa { text-decoration-line: underline; text-decoration-color: var(--ink-2); text-underline-offset: .2em; text-decoration-thickness: 1.4px; }
+.sys-notation .a-claude { text-decoration-style: dotted; text-decoration-thickness: 2px; } .sys-notation .a-codex { text-decoration-style: double; }
+.sys-notation .a-antigravity { text-decoration-style: wavy; text-decoration-thickness: 1px; }
+
+/* resolution */
+.sys-resolution .v-human { font-style: italic; }
+.sys-resolution .v-claude { font-family: "Redaction 10", serif; font-size: 16px; }
+.sys-resolution .v-codex { font-family: "Redaction 35", serif; font-size: 16px; }
+.sys-resolution .v-antigravity { font-family: "Redaction 70", serif; font-size: 16px; }
+.sys-resolution .pa { text-decoration: underline 1px var(--ink-3); text-underline-offset: .2em; }
+
+/* rhythm */
+.sys-rhythm .pa { text-decoration: underline 1px var(--ink-3); text-underline-offset: .2em; }
+.sys-rhythm .v-human { max-width: 20ch; line-height: 1.2; }
+.sys-rhythm .v-claude { line-height: 2.05; max-width: 34ch; }
+.sys-rhythm .v-codex { text-align: justify; line-height: 1.28; max-width: 29ch; font-variant-numeric: lining-nums tabular-nums; }
+.sys-rhythm .v-antigravity { letter-spacing: .07em; word-spacing: .22em; padding-left: 1.6em; text-indent: -1.6em; line-height: 1.6; }
+.sys-rhythm .lg-s .pn-note { max-width: none; }

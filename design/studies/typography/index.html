@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alexandria · Type pantry — specimen &amp; reading-comfort lab</title>
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="specimen.css">
+</head>
+<body>
+
+<!-- 1-bit thresholds for pixel type: Chromium on Windows smears glyph edges horizontally at DPR 1; these snap alpha to 0 or 1.
+     #crisp (threshold 1/2) for sizes of two or more screen pixels per font pixel; #crisp1 (threshold 2/3) for 1:1 sizes,
+     where the smear from two neighbouring one-pixel stems would otherwise fill the gap between them. -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <filter id="crisp" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feComponentTransfer><feFuncA type="discrete" tableValues="0 1"/></feComponentTransfer>
+  </filter>
+  <filter id="crisp1" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
+    <feComponentTransfer><feFuncA type="discrete" tableValues="0 0 1"/></feComponentTransfer>
+  </filter>
+</svg>
+
+<header class="mast">
+  <a class="mast-title" href="#top"><span class="mast-a">Alexandria</span> <span class="mast-b">Type pantry</span></a>
+  <nav class="mast-nav" id="nav">
+    <a href="#bench"><i>i</i> Bench</a>
+    <a href="#sheet"><i>ii</i> Every text face</a>
+    <a href="#wall"><i>iii</i> Display wall</a>
+    <a href="#pairings"><i>iv</i> Pairings</a>
+    <a href="#micro"><i>v</i> Micro-typography</a>
+    <a href="#pixel"><i>vi</i> Pixel grid</a>
+    <a href="#index"><i>vii</i> Index</a>
+  </nav>
+  <div class="mast-audit" id="audit">checking faces…</div>
+</header>
+
+<main id="top">
+
+<section class="intro" id="intro">
+  <p class="eyebrow">design / studies / typography</p>
+  <h1>A specimen book,<br><em>and a bench for reading on.</em></h1>
+  <div class="intro-cols">
+    <p>Alexandria is an instrument for reading and writing for hours. Everything ornamental about it can be argued over; the comfort of the page at its centre cannot. This lab holds the <span id="n-fam">—</span> open-licensed families vendored in <code>/design/shared/fonts</code>, sets the same passage of Melville in every text face at a size, leading and measure tuned for that face alone, and shows what current Chromium will and will not do for fine typography.</p>
+    <p>Nothing here is fetched from the network. Each recipe on the bench is the one printed in the pantry’s <code>README.md</code> and stored in <code>fonts.json</code>; if you change a slider you are departing from it, and the page tells you by how much. The sentence to keep in mind is on the right.</p>
+    <blockquote>The page at the centre is a place of rest.</blockquote>
+  </div>
+</section>
+
+<section class="sec" id="bench">
+  <header class="sec-head">
+    <span class="num">i</span>
+    <h2>The reading bench</h2>
+    <p class="lede">One face, or two side by side, at their tuned recipes. The deltas on the left move both leaves together, so the comparison stays fair. Try the long sentence: four hundred and seventy words without a full stop is the honest test of a measure.</p>
+  </header>
+  <div class="bench">
+    <aside class="controls" id="controls"></aside>
+    <div class="desk" id="desk"></div>
+  </div>
+</section>
+
+<section class="sec" id="sheet">
+  <header class="sec-head">
+    <span class="num">ii</span>
+    <h2>Every text face</h2>
+    <p class="lede">The whole case, each at its own recipe, sharing the theme chosen on the bench. Grades: <b>A</b> read all day · <b>B</b> an evening · <b>C</b> a chapter · <b>D</b> a page. The figure after the arrow is the measured average of characters per line — the number that matters, not the <code>ch</code> value that produced it.</p>
+  </header>
+  <div class="sheet" id="sheet-grid"></div>
+</section>
+
+<section class="sec" id="wall">
+  <header class="sec-head">
+    <span class="num">iii</span>
+    <h2>The display wall</h2>
+    <p class="lede">Everything that is not for paragraphs: display serifs, sans, mono, pixel and dot-matrix faces at exact grid sizes, blackletter, hands for the margin, symbols and scripts, and the oddities. Variable axes are shown moving.</p>
+  </header>
+  <div id="wall-body"></div>
+</section>
+
+<section class="sec" id="pairings">
+  <header class="sec-head">
+    <span class="num">iv</span>
+    <h2>Twelve pairings</h2>
+    <p class="lede">Body, display, a hand for the margin and a label face, with a palette — each set as a small book page at true size. They are seeds, not skins: take the relationship, not the costume.</p>
+  </header>
+  <div class="pairings" id="pairings-grid"></div>
+</section>
+
+<section class="sec" id="micro">
+  <header class="sec-head">
+    <span class="num">v</span>
+    <h2>Micro-typography in Chromium</h2>
+    <p class="lede">What the engine in front of you actually does. Each chip is computed at load with <code>CSS.supports()</code> in this browser (<span id="ua">—</span>); the examples beside them are live, so a screenshot is the proof.</p>
+  </header>
+  <div class="micro" id="micro-body"></div>
+</section>
+
+<section class="sec" id="pixel">
+  <header class="sec-head">
+    <span class="num">vi</span>
+    <h2>The pixel grid</h2>
+    <p class="lede">A pixel font is exact only when its font-size is a whole multiple of its grid — and several of these grids are not the number in the name. Each row: on-grid, on-grid through a 1-bit alpha threshold (<code>#crisp</code>, or <code>#crisp1</code> at one screen pixel per font pixel), and deliberately off-grid. Grids were measured from the outlines.</p>
+  </header>
+  <div class="pixel" id="pixel-body"></div>
+</section>
+
+<section class="sec" id="index">
+  <header class="sec-head">
+    <span class="num">vii</span>
+    <h2>Index of the pantry</h2>
+    <p class="lede">Every family, its licence, axes and notable OpenType features as read back from the files on disk, with a live load check.</p>
+  </header>
+  <div id="index-body"></div>
+</section>
+
+</main>
+
+<footer class="colophon">
+  <p>Set in Newsreader, Source Serif 4 and IBM Plex Mono from the pantry it describes. Passage: Herman Melville, <i>Moby-Dick; or, The Whale</i> (1851), chapter 42, from the Project Gutenberg text. No network at runtime.</p>
+</footer>
+
+<script type="module" src="specimen.js"></script>
+</body>
+</html>

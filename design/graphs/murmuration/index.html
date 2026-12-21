@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Murmuration — the archive at dusk</title>
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<style>
+/* Type: Spectral for everything read (a screen face drawn for long reading, not the set's Source Serif);
+   Instrument Serif for the plate's titles and flock names; Caveat for her own hand. Nothing read is under 11px. */
+:root { font-synthesis: none; --ui-scale: 1; --ink: #1d1b1a; --ink2: #4a4542; --paper: #eee7db; --rubric: #a63a17; --gen: #66615c;
+  --h-claude: #8b3a17; --h-codex: #0f5157; --h-antigravity: #5c2d66; --h-book: #2b2826; --h-human: #241a14; }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #b9b2b0; color: var(--ink); font-kerning: normal; text-rendering: optimizeLegibility; }
+canvas#gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+#labels, #captions { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+
+/* node labels: the names written under a photograph's figures; the hand that made the record sets the letter */
+.lab { position: absolute; left: 0; top: 0; white-space: nowrap; font: 400 calc(13.5px * var(--ui-scale))/1.25 "Spectral", serif;
+  color: #201d1b; opacity: 0; transition: opacity .45s ease; will-change: transform;
+  paint-order: stroke fill; -webkit-text-stroke: 3.4px rgba(236,228,218,.84);
+  text-shadow: 0 0 2px rgba(238,229,216,.98), 0 0 6px rgba(238,229,216,.78); }
+.lab.on { opacity: .96; }
+.lab.hub { font-size: calc(15px * var(--ui-scale)); }
+.lab.t-work, .lab.t-author { font-style: italic; font-size: calc(14px * var(--ui-scale)); }
+.lab.t-work.hub, .lab.t-author.hub { font-size: calc(16px * var(--ui-scale)); }
+.lab.t-motif { font: 600 calc(15px * var(--ui-scale))/1.2 "Spectral", serif; font-variant-caps: all-small-caps; letter-spacing: .09em; }
+.lab.p-claude, .lab.p-codex, .lab.p-antigravity { font-style: italic; }
+.lab.p-claude { color: var(--h-claude); } .lab.p-codex { color: var(--h-codex); } .lab.p-antigravity { color: var(--h-antigravity); }
+.lab.p-human { font: 500 calc(19px * var(--ui-scale))/1.08 "Caveat", cursive; letter-spacing: 0; color: var(--h-human); }
+.lab.gen { color: var(--gen); }
+.lab.foc { font-weight: 600; opacity: 1; }
+.lab.p-human.foc { font-weight: 700; }
+.bnum { position: absolute; left: 0; top: 0; white-space: nowrap; font: italic 400 max(11.5px, calc(13px * var(--ui-scale)))/1 "Spectral", serif; color: #3a3633; opacity: 0; transition: opacity .5s;
+  paint-order: stroke fill; -webkit-text-stroke: 3px rgba(238,229,216,.85);
+  text-shadow: 0 0 3px rgba(238,229,216,.95), 0 0 8px rgba(238,229,216,.7); }
+.bnum.on { opacity: .92; }
+
+/* flock captions */
+.cap { position: absolute; left: 0; top: 0; white-space: nowrap; opacity: 1; will-change: transform; --s: 1; }
+.cap i, .cap b { width: max-content; opacity: 0; }
+.lead { position: absolute; left: 0; top: 0; height: 1px; transform-origin: 0 50%; background: rgba(30,27,26,.55); opacity: 0; pointer-events: none; }
+body.night .lead { background: rgba(246,238,224,.6); }
+.cap i { display: block; font: italic 400 calc(21px * var(--s) * var(--ui-scale))/1.04 "Instrument Serif", serif; color: rgba(22,19,18,.97); letter-spacing: .005em;
+  paint-order: stroke fill; -webkit-text-stroke: 2.2px rgba(244,236,226,.46);
+  text-shadow: 0 0 2px rgba(246,238,226,.95), 0 0 7px rgba(246,238,226,.80), 0 0 14px rgba(246,238,226,.44); transition: font-size .35s ease; }
+.cap.folded i { font-size: calc(17.5px * var(--s) * var(--ui-scale)); color: rgba(34,29,28,.88); }
+.cap i .ag-g { font: 600 max(11px, calc(10.5px * var(--ui-scale)))/1 "Spectral", serif; font-style: normal; letter-spacing: .04em; vertical-align: 0.36em; margin-left: 4px; -webkit-text-stroke: 0; }
+.cap b { display: block; margin-top: 4px; font: 400 max(11.5px, calc(13px * var(--ui-scale)))/1.25 "Spectral", serif; font-variant-numeric: oldstyle-nums; color: #3c3734;
+  text-shadow: 0 0 3px rgba(246,238,226,.94), 0 0 8px rgba(246,238,226,.68); }
+.cap.on-dark i { color: rgba(252,245,232,.97); -webkit-text-stroke: 2.2px rgba(10,12,24,.58); text-shadow: 0 0 2px rgba(10,12,24,.96), 0 0 8px rgba(10,12,24,.82), 0 0 16px rgba(10,12,24,.52); }
+.cap.on-dark.folded i { color: rgba(242,234,220,.90); }
+.cap.on-dark b { color: rgba(246,238,224,.94); text-shadow: 0 0 3px rgba(10,12,24,.92), 0 0 9px rgba(10,12,24,.68); }
+.cap.on-dark .h-claude { color: #f0b48e; } .cap.on-dark .h-codex { color: #9fd6d6; } .cap.on-dark .h-antigravity { color: #dcb2e6; }
+
+/* the shore: her years, west to east */
+#years { position: fixed; left: 0; right: 0; bottom: 64px; height: 26px; pointer-events: none; opacity: 0; }
+#years > span { position: absolute; left: 0; bottom: 0; font: 400 max(11.5px, calc(13px * var(--ui-scale)))/1 "Spectral", serif; font-variant-numeric: oldstyle-nums lining-nums; color: rgba(255,247,234,.9);
+  text-shadow: 0 0 6px rgba(18,16,20,.55); will-change: transform; }
+#years > span::before { content: ''; position: absolute; left: 50%; bottom: calc(15px * var(--ui-scale) + 2px); width: 1px; height: 6px; background: rgba(255,247,234,.6); }
+
+/* the agents' hand: the shore admits an arrangement; captions are signed; the score keeps the record */
+#years > span { transition: opacity .4s; }
+#years.off > span { opacity: .22; }
+#rulernote { position: absolute; left: 0; right: 0; top: 24px; display: flex; justify-content: space-between; align-items: baseline; padding: 0 30px; font: 400 max(11.5px, calc(13px * var(--ui-scale)))/1.3 "Spectral", serif; color: #2a1f1c; }
+#rulernote .t { flex: 1; text-align: center; font-style: italic; }
+#rulernote .lo, #rulernote .hi { font-variant-numeric: oldstyle-nums; }
+#rulernote .lo::before { content: '← '; } #rulernote .hi::after { content: ' →'; }
+#rulernote kbd { font: 600 13px "Spectral", serif; }
+.cap b .by { font-style: italic; }
+.h-owner { color: #2a2522; }
+#notation { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+body.nodeco #notation, body.paged #notation { display: none; }
+#score { position: fixed; right: 30px; bottom: 52px; width: 430px; max-height: 46vh; display: flex; flex-direction: column; overflow: hidden; padding: 12px 18px 10px; background: rgba(238,231,219,.94); border-top: 1px solid rgba(29,27,26,.55);
+  font: 400 13px/1.45 "Spectral", serif; color: var(--ink); opacity: 0; pointer-events: none; transition: opacity .3s, padding .25s, width .25s; }
+#score.on { opacity: 1; pointer-events: auto; }
+#score.collapsed { width: auto; max-width: calc(100vw - 60px); max-height: none; padding: 6px 14px; cursor: pointer; background: rgba(238,231,219,.86); }
+#score.collapsed > :not(.stamp) { display: none; }
+#score:not(.collapsed) > .stamp { display: none; }
+#score .stamp { display: flex; align-items: baseline; gap: 8px; white-space: nowrap; font: italic 400 13.5px/1.3 "Spectral", serif; color: var(--ink); }
+#score .stamp .s-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; align-self: center; background: var(--ink2); }
+#score .stamp .s-act { font-style: normal; color: var(--ink2); font-size: 12.5px; }
+#score .stamp button { background: none; border: 0; padding: 0; font: 400 12.5px/1.3 "Spectral", serif; color: var(--ink2); cursor: pointer; }
+#score .stamp button:hover { color: var(--ink); text-decoration: underline; text-decoration-thickness: .5px; }
+#score.wide { top: 24px; bottom: 52px; max-height: none; width: min(640px, calc(100vw - 48px)); } #score.wide ol { flex: 0 1 auto; max-height: 17vh; } #score.wide pre { flex: 1 1 auto; min-height: 160px; max-height: none; font-size: 10.5px; line-height: 1.28; }
+#score h4 { margin: 0 0 6px; flex: none; font: italic 400 20px/1.1 "Instrument Serif", serif; }
+#score ol { list-style: none; margin: 0; padding: 0 6px 0 0; flex: 0 1 auto; max-height: 28vh; overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(29,27,26,.4) rgba(29,27,26,.08); }
+#score li { margin: 3px 0; padding-left: 24px; text-indent: -24px; }
+#score li .n { display: inline-block; width: 24px; text-indent: 0; font-variant-numeric: oldstyle-nums; color: var(--ink2); }
+#score li .v { font-variant-caps: all-small-caps; letter-spacing: .06em; font-size: 14px; color: var(--ink2); }
+#score li q { display: block; font-style: italic; quotes: '“' '”'; }
+#score li.off { opacity: .42; }
+#score li.ref { color: var(--ink2); }
+#score .kept { margin-top: 6px; flex: none; color: var(--ink2); } #score .kept a { cursor: pointer; text-decoration: underline; text-decoration-thickness: .5px; margin-right: 8px; }
+#score .keys { margin-top: 6px; flex: none; font-size: 12.2px; white-space: nowrap; color: var(--ink2); } #score kbd { font: 600 12.5px "Spectral", serif; color: var(--ink); }
+#score pre { margin: 8px 0 0; max-height: 30vh; overflow-y: auto; padding: 6px 8px 4px 0; font: 400 11px/1.34 ui-monospace, Consolas, monospace; white-space: pre-wrap; color: #2e2a27; border-top: 1px solid rgba(29,27,26,.2); scrollbar-width: thin; scrollbar-color: rgba(29,27,26,.42) rgba(29,27,26,.08); }
+#score .scrollhint { flex: none; padding-top: 4px; text-align: right; font: italic 400 12px/1.2 "Spectral", serif; color: var(--ink2); border-top: 1px solid rgba(29,27,26,.14); display: none; }
+#score .scrollhint.on { display: block; }
+#score ol::-webkit-scrollbar, #score pre::-webkit-scrollbar, #legend::-webkit-scrollbar, #detail::-webkit-scrollbar { width: 6px; }
+#score ol::-webkit-scrollbar-track, #score pre::-webkit-scrollbar-track, #legend::-webkit-scrollbar-track, #detail::-webkit-scrollbar-track { background: rgba(29,27,26,.07); }
+#score ol::-webkit-scrollbar-thumb, #score pre::-webkit-scrollbar-thumb, #legend::-webkit-scrollbar-thumb, #detail::-webkit-scrollbar-thumb { background: rgba(29,27,26,.38); border-radius: 3px; }
+#conduct { position: fixed; left: 50%; top: 24%; transform: translateX(-50%); width: min(580px, calc(100vw - 48px)); padding: 16px 22px 14px; background: rgba(238,231,219,.95); border-top: 1px solid rgba(29,27,26,.55); box-shadow: 0 10px 30px rgba(18,16,20,.14); opacity: 0; pointer-events: none; transition: opacity .25s; }
+#conduct.on { opacity: 1; pointer-events: auto; }
+#conduct label { display: block; font: italic 400 14px/1.2 "Spectral", serif; color: var(--ink2); margin-bottom: 6px; }
+#conduct input { width: 100%; border: 0; border-bottom: 1px solid rgba(24,21,20,.45); background: transparent; outline: none; padding: 4px 0 6px; font: italic 400 28px/1.1 "Instrument Serif", serif; color: var(--ink); }
+#conduct ol { list-style: none; margin: 10px 0 0; padding: 0; }
+#conduct li { font: 400 15.5px/1.7 "Spectral", serif; color: var(--ink); }
+#conduct li span { font-style: italic; } #conduct li.on::before { content: '→ '; color: var(--rubric); }
+#proposal { position: fixed; left: 7vw; bottom: 5vh; width: 380px; padding: 14px 20px 12px; background: rgba(238,231,219,.9); border-top: 1px solid rgba(29,27,26,.55); opacity: 0; transition: opacity 1.2s; pointer-events: none; }
+#proposal.on { opacity: 1; }
+#proposal .who { font: italic 400 22px/1 "Instrument Serif", serif; }
+#proposal p { margin: 6px 0 8px; font: italic 400 16px/1.45 "Spectral", serif; }
+#proposal b { font: 400 13px/1.3 "Spectral", serif; color: var(--ink2); } #proposal kbd { font: 600 13px "Spectral", serif; color: var(--ink); }
+body.ambient #score { opacity: 0 !important; }
+body.night #rulernote { color: rgba(255,247,234,.95); text-shadow: 0 0 6px rgba(10,12,24,.9), 0 0 12px rgba(10,12,24,.65); }
+
+/* colophon, top left: only the title at rest; persistent agent mark underneath whenever an arrangement is active */
+#colophon { position: fixed; left: 34px; top: 26px; pointer-events: none; transition: opacity .8s; }
+#colophon h1 { margin: 0; font: italic 400 calc(38px * var(--ui-scale))/1 "Instrument Serif", serif; letter-spacing: -.005em; color: rgba(24,21,20,.92); }
+#arr-mark { position: fixed; left: 34px; top: calc(28px + 42px * var(--ui-scale)); padding-left: 9px; border-left: 2px solid var(--ink2); font: italic 400 max(12px, calc(13.5px * var(--ui-scale)))/1.35 "Spectral", serif; color: #2a2522;
+  text-shadow: 0 0 4px rgba(238,229,216,.95), 0 0 10px rgba(238,229,216,.7); opacity: 0; pointer-events: none; transition: opacity .35s; }
+#arr-mark.on { opacity: 1; pointer-events: auto; }
+#arr-mark .u-btn { background: none; border: 0; padding: 0; margin: 0; font: 400 max(11.5px, calc(13px * var(--ui-scale)))/1.3 "Spectral", serif; color: inherit; cursor: pointer; text-shadow: inherit; }
+#arr-mark .u-btn:hover { text-decoration: underline; text-decoration-thickness: .5px; }
+#arr-mark kbd { font: 600 max(11.5px, calc(13px * var(--ui-scale))) "Spectral", serif; }
+#hints { position: fixed; right: 30px; bottom: 20px; font: 400 max(11.5px, calc(13px * var(--ui-scale)))/1.5 "Spectral", serif; color: rgba(255,247,234,.95); text-align: right; pointer-events: auto; transition: opacity .8s; text-shadow: 0 0 6px rgba(18,16,20,.6); }
+#helpbtn { background: none; border: 0; padding: 2px 4px; font: inherit; color: inherit; cursor: pointer; text-shadow: inherit; opacity: .88; }
+#helpbtn:hover { opacity: 1; text-decoration: underline; text-decoration-thickness: .5px; }
+#colophon::before, #hints::before { content: ""; opacity: 0; transition: opacity .6s; position: absolute; inset: -30px -50px -30px -50px; z-index: -1; pointer-events: none;
+  background: radial-gradient(closest-side, rgba(226,218,214,.5), rgba(226,218,214,.26) 60%, rgba(226,218,214,0)); }
+body.close #colophon::before, body.close #hints::before { opacity: 1; }
+#hints::before { background: radial-gradient(closest-side, rgba(40,36,44,.34), rgba(40,36,44,0)); }
+body.night #colophon::before { background: radial-gradient(closest-side, rgba(14,14,22,.5), rgba(14,14,22,0)); }
+body.nodeco #hints::before { display: none; }
+#hints kbd { font: 600 13px "Spectral", serif; color: #fffaf0; }
+
+/* the opened node: a printed caption slip, with its relations leaf */
+#detail { position: fixed; left: 30px; bottom: 26px; width: min(500px, calc(100vw - 48px)); max-height: calc(100vh - 140px); overflow: auto; padding: 18px 26px 16px; scrollbar-width: thin; scrollbar-color: rgba(29,27,26,.38) rgba(29,27,26,.08);
+  background: rgba(238,231,219,.95); border-top: 1px solid rgba(29,27,26,.55); opacity: 0; transform: translateY(8px); transition: opacity .3s cubic-bezier(.16,1,.3,1), transform .3s cubic-bezier(.16,1,.3,1); pointer-events: none; }
+#detail.on { opacity: 1; transform: none; pointer-events: auto; }
+.kick { font: 400 13px/1.45 "Spectral", serif; font-variant-numeric: oldstyle-nums; color: var(--ink2); }
+.h-human { font-family: "Caveat", cursive; font-size: 1.3em; line-height: 1; color: var(--h-human); }
+.h-claude { font-style: italic; color: var(--h-claude); } .h-codex { font-style: italic; color: var(--h-codex); } .h-antigravity { font-style: italic; color: var(--h-antigravity); }
+.h-book { color: var(--h-book); }
+#detail h2 { margin: 8px 0 10px; font: italic 400 28px/1.1 "Instrument Serif", serif; }
+#detail h2.gen, #page h1.gen { color: var(--gen); }
+#detail .body p { margin: 0 0 .6em; font: 400 16px/1.55 "Spectral", serif; font-variant-numeric: oldstyle-nums; hanging-punctuation: first; text-wrap: pretty; max-width: 62ch; }
+#detail .body p.syn { font-style: italic; color: var(--ink2); }
+.leafh { margin-top: 12px; padding-top: 9px; border-top: 1px solid rgba(29,27,26,.22); font: italic 400 15px/1.4 "Spectral", serif; color: var(--ink); }
+.leaf { margin-top: 4px; }
+.leaf .grp { margin: 9px 0 2px; font: 400 13px/1.35 "Spectral", serif; color: var(--ink2); }
+.leaf .grp .k { font-variant-caps: all-small-caps; letter-spacing: .07em; font-size: 15px; color: var(--ink); padding-right: 2px; }
+.leaf .grp .k-inferred, .leaf .grp .k-bridges { color: var(--rubric); }
+.leaf .grp .n { float: right; font-variant-numeric: oldstyle-nums; }
+.leaf ol { list-style: none; margin: 0; padding: 0; }
+.leaf li { font: 400 14px/1.45 "Spectral", serif; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.leaf li.has-why { white-space: normal; overflow: visible; }
+.leaf li .why { display: block; margin: 1px 0 4px 15px; font: italic 400 12.5px/1.35 "Spectral", serif; color: var(--ink2); white-space: normal; }
+.leaf li.gen .to { color: var(--gen); }
+.leaf li .dir { color: var(--ink2); }
+.leaf li .who { font-size: 13px; color: var(--ink2); margin-left: 4px; }
+.leaf li .who.h-human { font-size: 17px; }
+.leaf li.more { font-style: italic; color: var(--ink2); font-size: 13px; }
+.open { margin-top: 12px; font: 400 13px/1.4 "Spectral", serif; color: var(--ink2); }
+.open.sticky { position: sticky; bottom: -16px; margin: 12px -26px -16px; padding: 10px 26px 12px; background: rgba(238,231,219,.98); border-top: 1px solid rgba(29,27,26,.16); }
+.open-btn { background: none; border: 0; padding: 0; margin-right: 4px; font: 600 13.5px/1.4 "Spectral", serif; color: var(--rubric); cursor: pointer; text-decoration: underline; text-decoration-thickness: .5px; text-underline-offset: 2px; }
+.open-btn:hover { color: var(--ink); }
+.open kbd, .back kbd { font: 600 13px "Spectral", serif; color: var(--ink); }
+
+/* the page: falling into a record. Paper ground, the text at a reading measure, the relations in the margin */
+#page { position: fixed; inset: 0; background: #f0e9dd; color: var(--ink); overflow: auto; display: none; padding: 9vh 6vw 12vh; z-index: 5;
+  grid-template-columns: minmax(250px, 330px) minmax(0, 36em); column-gap: 6vw; justify-content: center; align-items: start; }
+#page.on { display: grid; }
+#page .leafcol { position: sticky; top: 0; padding-top: 6px; border-top: 1px solid rgba(29,27,26,.5); }
+#page .leafcol .leaf li { white-space: normal; }
+#page article { border-top: 1px solid rgba(29,27,26,.5); padding-top: 6px; }
+#page h1 { margin: 14px 0 26px; font: italic 400 46px/1.05 "Instrument Serif", serif; letter-spacing: -.005em; transform-origin: 0 0; }
+#page .text p { margin: 0 0 1em; font: 400 19px/1.62 "Spectral", serif; font-variant-numeric: oldstyle-nums; hanging-punctuation: first; text-wrap: pretty; max-width: 34em; }
+#page .text p.syn { font-style: italic; color: var(--ink2); }
+#page .src { margin-top: 22px; font: italic 400 14px/1.4 "Spectral", serif; color: var(--ink2); }
+#page .back { margin-top: 40px; font: 400 13px/1.4 "Spectral", serif; color: var(--ink2); }
+body.paged #colophon, body.paged #arr-mark, body.paged #hints, body.paged #legend, body.paged #labels, body.paged #captions, body.paged #years, body.paged #ambcap, body.paged #score { opacity: 0 !important; pointer-events: none !important; }
+
+/* legend */
+#legend { position: fixed; right: 30px; top: 26px; width: min(390px, calc(100vw - 40px)); max-height: calc(100vh - 52px); overflow-y: auto; padding: 16px 22px 14px; background: rgba(238,231,219,.96); border-top: 1px solid rgba(29,27,26,.55); scrollbar-width: thin; scrollbar-color: rgba(29,27,26,.38) rgba(29,27,26,.08);
+  opacity: 0; transform: translateY(-6px); transition: opacity .3s cubic-bezier(.16,1,.3,1), transform .3s cubic-bezier(.16,1,.3,1); pointer-events: none; }
+#legend.on { opacity: 1; transform: none; pointer-events: auto; }
+#legend h3 { margin: 0 0 6px; font: italic 400 24px/1 "Instrument Serif", serif; }
+#legend .stats { font: 400 13px/1.4 "Spectral", serif; font-variant-numeric: oldstyle-nums; color: var(--ink2); margin: 0 0 8px; }
+#legend .rule { font: italic 400 14px/1.45 "Spectral", serif; margin: 0 0 8px; }
+#legend .enc { font: 400 13px/1.45 "Spectral", serif; margin: 0 0 6px; color: var(--ink2); }
+#legend .klist { font: 400 13px/1.55 "Spectral", serif; color: var(--ink2); margin: 2px 0 0; }
+#legend .klist kbd { font: 600 13px "Spectral", serif; color: var(--ink); }
+#legend .sec { font: 400 15px/1.3 "Spectral", serif; font-variant-caps: all-small-caps; letter-spacing: .08em; color: var(--ink2); margin: 10px 0 3px; }
+#legend .row { display: flex; align-items: center; gap: 12px; font: 400 13px/1.3 "Spectral", serif; margin: 2px 0; }
+#legend canvas { width: 64px; height: 18px; flex: none; }
+
+/* search: one typeset line on a translucent paper slip so results stay crisp over the birds */
+#search { position: fixed; left: 50%; top: 26%; transform: translateX(-50%); width: min(560px, calc(100vw - 48px)); padding: 16px 22px 14px; background: rgba(238,231,219,.95); border-top: 1px solid rgba(29,27,26,.55); box-shadow: 0 10px 30px rgba(18,16,20,.14); opacity: 0; pointer-events: none; transition: opacity .25s; }
+#search.on { opacity: 1; pointer-events: auto; }
+#search label { display: block; font: italic 400 14px/1.2 "Spectral", serif; color: var(--ink2); margin-bottom: 6px; }
+#search input { width: 100%; border: 0; border-bottom: 1px solid rgba(24,21,20,.45); background: transparent; outline: none; padding: 4px 0 6px;
+  font: italic 400 32px/1.1 "Instrument Serif", serif; color: var(--ink); caret-color: var(--rubric); }
+#search ol { list-style: none; margin: 10px 0 0; padding: 0; }
+#search li { font: 400 15.5px/1.7 "Spectral", serif; color: var(--ink); }
+#search li span { font: italic 400 13px/1 "Spectral", serif; color: var(--ink2); margin-left: 8px; }
+#search li.on { color: var(--ink); font-weight: 500; } #search li.on::before { content: '→ '; color: var(--rubric); }
+
+#hud { position: fixed; right: 30px; top: 26px; font: 400 13px/1.5 "Spectral", serif; font-variant-numeric: tabular-nums lining-nums; color: rgba(24,21,20,.9); text-align: right; display: none; pointer-events: none; text-shadow: 0 0 6px rgba(238,229,216,.8); }
+#hud.on { display: block; }
+#legend.on ~ #hud.on { top: auto; bottom: 90px; right: 430px; }
+#toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); font: italic 400 16px/1 "Spectral", serif; color: rgba(255,248,236,.97);
+  text-shadow: 0 0 8px rgba(18,16,20,.6); opacity: 0; transition: opacity .5s; pointer-events: none; white-space: nowrap; }
+#toast.on { opacity: 1; }
+
+/* ambient captions: a flock's name and a fact, or a real quotation */
+#ambcap { position: fixed; left: 7vw; bottom: 6.5vh; max-width: 40em; opacity: 0; transition: opacity 2.2s ease; pointer-events: none; }
+#ambcap.on { opacity: 1; }
+#ambcap.pos-tl, #ambcap.pos-tr { bottom: auto; top: 9vh; } #ambcap.pos-tr, #ambcap.pos-br { left: auto; right: 7vw; text-align: right; }
+#ambcap.pos-tr p, #ambcap.pos-br p { margin-left: auto; }
+#ambcap i { display: block; font: italic 400 52px/1 "Instrument Serif", serif; color: rgba(24,21,20,.9); text-shadow: 0 0 16px rgba(240,228,214,.55); }
+#ambcap p { margin: 0; max-width: 30em; font: italic 400 22px/1.5 "Spectral", serif; color: rgba(24,21,20,.92); text-wrap: pretty; hanging-punctuation: first;
+  text-shadow: 0 0 3px rgba(240,230,218,.95), 0 0 14px rgba(240,230,218,.65); }
+#ambcap b { display: block; margin-top: 12px; font: 400 15px/1.4 "Spectral", serif; font-variant-numeric: oldstyle-nums; color: rgba(24,21,20,.85);
+  text-shadow: 0 0 4px rgba(240,230,218,.95), 0 0 10px rgba(240,230,218,.6); }
+
+/* at dusk the foot of the sky is bright, so the key line and the years are in ink; lamplight returns with the night */
+body:not(.night) #hints, body:not(.night) #hints kbd, body:not(.night) #years, body:not(.night) #years * { color: #2a1f1c; text-shadow: 0 0 3px rgba(255,240,206,.9), 0 0 8px rgba(255,240,206,.6); }
+body:not(.night) #hints::before { background: radial-gradient(closest-side, rgba(244,232,212,.6), rgba(244,232,212,0)); }
+/* night: the chrome turns to lamplight on dark */
+body.night .lab { color: #f3e9d8; -webkit-text-stroke: 3.4px rgba(10,13,24,.88); text-shadow: 0 0 3px rgba(10,10,16,.95), 0 0 7px rgba(10,10,16,.7); }
+body.night .lab.p-claude { color: #f0b48e; } body.night .lab.p-codex { color: #9fd6d6; } body.night .lab.p-antigravity { color: #dcb2e6; }
+body.night .lab.p-human { color: #fff3dc; } body.night .lab.gen { color: #b9b2aa; }
+body.night .bnum { color: #e8dfd0; -webkit-text-stroke: 3px rgba(10,13,24,.88); text-shadow: 0 0 4px rgba(10,10,16,.9); }
+body.night .cap i, body.night #ambcap i, body.night #colophon h1, body.dark-top #colophon h1 { color: rgba(252,245,232,.97); text-shadow: 0 0 2px rgba(10,12,24,.95), 0 0 10px rgba(10,12,24,.75); }
+body.night .cap.folded i { color: rgba(242,234,220,.90); }
+body.night .cap b, body.night #ambcap b, body.night #ambcap p { color: rgba(246,238,224,.94); text-shadow: 0 0 4px rgba(10,10,16,.9), 0 0 10px rgba(10,10,16,.5); }
+body.night #arr-mark, body.dark-top #arr-mark { color: rgba(246,238,224,.94); text-shadow: 0 0 4px rgba(10,10,16,.9), 0 0 10px rgba(10,10,16,.6); }
+body.dark-top #arr-mark .h-claude { color: #f0b48e; } body.dark-top #arr-mark .h-codex { color: #9fd6d6; } body.dark-top #arr-mark .h-antigravity { color: #dcb2e6; }
+body.dark-top #colophon::before { background: radial-gradient(closest-side, rgba(14,14,22,.5), rgba(14,14,22,0)); }
+body.night .h-claude { color: #f0b48e; } body.night .h-codex { color: #9fd6d6; } body.night .h-antigravity { color: #dcb2e6; }
+/* paper panels keep full dark ink contrast even when the sky is in night/blue-hour mode */
+body.night #score .h-claude, body.night #detail .h-claude, body.night #legend .h-claude, body.night #conduct .h-claude, body.night #search .h-claude, body.night #proposal .h-claude, body.night #page .h-claude { color: var(--h-claude); }
+body.night #score .h-codex, body.night #detail .h-codex, body.night #legend .h-codex, body.night #conduct .h-codex, body.night #search .h-codex, body.night #proposal .h-codex, body.night #page .h-codex { color: var(--h-codex); }
+body.night #score .h-antigravity, body.night #detail .h-antigravity, body.night #legend .h-antigravity, body.night #conduct .h-antigravity, body.night #search .h-antigravity, body.night #proposal .h-antigravity, body.night #page .h-antigravity { color: var(--h-antigravity); }
+
+body.ambient #colophon, body.ambient #hints, body.ambient #detail, body.ambient #legend, body.ambient #hud, body.ambient #toast { opacity: 0 !important; pointer-events: none !important; }
+body.ambient { cursor: none; }
+body.nohud #hints { display: none; }
+body.nodeco #arr-mark { opacity: 0 !important; pointer-events: none !important; }
+body.nodeco .lab { -webkit-text-stroke: 4px #e6e3dd; text-shadow: none; }
+body.nodeco .bnum { -webkit-text-stroke: 3.5px #e6e3dd; text-shadow: none; }
+body.nodeco .cap i { -webkit-text-stroke: 4.5px #e6e3dd; text-shadow: none; }
+body.nodeco .cap b { -webkit-text-stroke: 3px #e6e3dd; text-shadow: none; }
+body.nodeco #hints, body.nodeco #toast, body.nodeco #years span { color: rgba(24,21,20,.85); text-shadow: none; }
+body.nodeco #years > span::before { background: rgba(24,21,20,.5); }
+body.nodeco #hints kbd { color: var(--ink); }
+/* embed mode (?embed=1): edge-to-edge drawing, no title block or key hints; agent mark and all controls still work */
+body.embed #colophon, body.embed #hints { display: none !important; }
+body.embed #arr-mark { left: 20px; top: 16px; }
+body.embed #score { right: 18px; bottom: 20px; }
+body.embed #score.wide { top: 18px; bottom: 20px; right: 18px; }
+/* hosted mode (?embed=1&hosted=1): inside the app shell; no graph chrome of our own — only the picture, labels and in-picture marks */
+body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #score, body.hosted #conduct, body.hosted #proposal, body.hosted #toast { display: none !important; }
+@media (max-width: 1050px) {
+  #score { width: min(360px, calc(100vw - 32px)); right: 16px; bottom: 44px; }
+  #score.wide { top: 16px; bottom: 44px; right: 16px; width: min(500px, calc(100vw - 32px)); }
+  #detail { left: 16px; bottom: 16px; width: min(410px, calc(100vw - 32px)); max-height: calc(100vh - 64px); }
+  #legend { right: 16px; top: 16px; max-height: calc(100vh - 32px); }
+  #proposal { left: 16px; bottom: 16px; width: min(340px, calc(100vw - 32px)); }
+}
+#fail { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: #d9cfc2; font: italic 400 24px/1.4 "Instrument Serif", serif; text-align: center; padding: 40px; }
+#fail.on { display: flex; }
+@media (prefers-reduced-motion: reduce) { #detail, #legend, .lab, .cap, #ambcap { transition-duration: .15s !important; } }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="notation"></canvas>
+<div id="captions"></div>
+<div id="labels"></div>
+<div id="years"></div>
+<div id="colophon"><h1>Murmuration</h1></div>
+<div id="arr-mark" aria-live="polite"></div>
+<div id="hints"><button id="helpbtn" type="button" title="Legend &amp; keys (L or ?)"><kbd>L</kbd> legend</button></div>
+<div id="detail"></div>
+<div id="page"></div>
+<div id="legend">
+  <h3>How to read the sky</h3>
+  <p class="stats">The archive of Ines Varley, at dusk over the Forth · <span id="count"></span></p>
+  <p class="rule">A bird in flight is only a likeness; a bird that has landed stands where the archive puts it, and only landed birds are joined by lines. <b>D</b> removes all that flies.</p>
+  <p class="enc">Flocks lie by her years in them, earlier to the west; the agents’ flocks fly higher. A tight flock is densely bound within; a stretched one leans toward the flock it shares most with; a restless one is recent. Hover a flock for its bird count and to bring it down.</p>
+  <div class="sec">In flight</div>
+  <div class="row"><canvas data-m="flock"></canvas><span><b>a dark flock is one theme in the archive</b> (e.g. <i>Whiteness</i>): its records flying together with faint followers; dark folds are where the flock banks edge-on</span></div>
+  <div class="row"><canvas data-m="bird"></canvas>a record of the archive</div>
+  <div class="row"><canvas data-m="gbird"></canvas>a generated stand-in: paler, smaller</div>
+  <div class="row"><canvas data-m="follow"></canvas>a follower: lends the flock its mass</div>
+  <div class="row"><canvas data-m="stream"></canvas><span>relations crossing between flocks: <span id="streamrate">birds for each relation</span></span></div>
+  <div class="row"><canvas data-m="lead"></canvas>a hairline ties a name to its flock when the name cannot sit against it; it is not a relation</div>
+  <div class="sec">Arranged by an agent</div>
+  <div class="row"><canvas data-m="track"></canvas>a figure an agent drew the flocks into, named and signed in its colour</div>
+  <div class="row"><canvas data-m="placed"></canvas><span>a coloured glyph (<i>C</i>, <i>Cx</i>, <i>Ag</i>) marks arranged flocks; hover for details; folded flocks recede into mist</span></div>
+  <div class="row"><canvas data-m="shore"></canvas><span>the shore notes when flocks stand off her years or were moved aside; <b>U</b> shows the sky untouched</span></div>
+  <div class="enc">An arrangement moves only what flies. A landed bird always goes home: the roosts stand where the archive puts them.</div>
+  <div class="sec">Landed: the true layout</div>
+  <div class="row"><canvas data-m="roost"></canvas>a roost: a hub and the records around it, oldest nearest</div>
+  <div class="row"><canvas data-m="node"></canvas>passage, note, memory, scene; size is degree</div>
+  <div class="row"><canvas data-m="gen"></canvas>a generated stand-in, in grey</div>
+  <div class="row"><canvas data-m="hub"></canvas>work, author or motif</div>
+  <div class="row"><canvas data-m="hyp"></canvas>an agent’s hypothesis or discovery</div>
+  <div class="row"><canvas data-m="prov"></canvas>book · her hand · Claude · Codex · Antigravity</div>
+  <div class="sec">Relations</div>
+  <div class="row"><canvas data-m="bundle"></canvas>a band between roosts or flocks; width is the count</div>
+  <div class="row"><canvas data-m="k-contains"></canvas>contains</div>
+  <div class="row"><canvas data-m="k-wrote"></canvas>wrote</div>
+  <div class="row"><canvas data-m="k-echoes"></canvas>echoes</div>
+  <div class="row"><canvas data-m="k-annotates"></canvas>annotates</div>
+  <div class="row"><canvas data-m="k-cites"></canvas>cites</div>
+  <div class="row"><canvas data-m="k-recalls"></canvas>recalls</div>
+  <div class="row"><canvas data-m="k-drafts"></canvas>drafts</div>
+  <div class="row"><canvas data-m="inf"></canvas>inferred by an agent, confident</div>
+  <div class="row"><canvas data-m="inf2"></canvas>inferred, unsure: the dots thin out</div>
+  <div class="row"><canvas data-m="bridge"></canvas>a bridge: a long-range discovery</div>
+  <div class="sec">Keys</div>
+  <p class="klist">
+    drag / scroll · arrows / WASD pan · <kbd>+</kbd> <kbd>-</kbd> zoom · <kbd>0</kbd> fit<br>
+    hover a flock to land it · click a landed bird · <kbd>↵</kbd> open page<br>
+    <kbd>space</kbd> hold landed · <kbd>/</kbd> find · <kbd>esc</kbd> close or reset<br>
+    <kbd>C</kbd> ask an agent · <kbd>S</kbd> score · <kbd>[</kbd> <kbd>]</kbd> step · <kbd>U</kbd> untouched · <kbd>Z</kbd> revert · <kbd>K</kbd> keep · <kbd>J</kbd> JSON · <kbd>I</kbd> agent reads<br>
+    <kbd>D</kbd> decoration · <kbd>L</kbd> / <kbd>?</kbd> legend · <kbd>A</kbd> ambient · <kbd>P</kbd> timing
+  </p>
+</div>
+<div id="score"></div>
+<div id="conduct"><label>Ask an agent to arrange the sky</label><input type="text" spellcheck="false" autocomplete="off" placeholder="@claude gather"><ol></ol></div>
+<div id="proposal"></div>
+<div id="search"><label>Find a bird</label><input type="text" spellcheck="false" autocomplete="off"><ol></ol></div>
+<div id="hud"></div>
+<div id="toast"></div>
+<div id="ambcap"></div>
+<div id="fail">This sky needs WebGL2 with floating-point render targets,<br>which this browser did not offer.</div>
+<script src="/design/shared/corpus.all.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

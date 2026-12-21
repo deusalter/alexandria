@@ -1,0 +1,9 @@
+[{"wait":400},
+ {"eval":"(()=>{const p=document.querySelectorAll('.prose.ms p')[3];const ed=document.querySelector('.prose.ms');ed.focus();const r=document.createRange();r.selectNodeContents(p);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);p.scrollIntoView({block:'center'});return p.textContent.slice(-40)})()"},
+ {"type":" @cla"},{"wait":200},{"shot":"design/directions/10-chroma/lab/st0.png"},
+ {"key":"Tab"},{"type":"is this paragraph earning its place or am I explaining"},{"key":"Enter"},{"wait":6500},
+ {"shot":"design/directions/10-chroma/lab/st1.png"},
+ {"key":"Escape"},{"wait":300},{"eval":"document.activeElement.blur()"},
+ {"eval":"(()=>{const p=document.querySelectorAll('.prose.ms p')[6];const ed=document.querySelector('.prose.ms');ed.focus();const r=document.createRange();r.selectNodeContents(p);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);return 1})()"},
+ {"type":" @codex"},{"key":"Enter"},{"wait":4000},{"shot":"design/directions/10-chroma/lab/st2.png"}
+]

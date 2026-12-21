@@ -1,0 +1,314 @@
+{
+  "id": "03-atlas",
+  "name": "Zwischenraum",
+  "tagline": "Nothing is ever joined by a line: what stands next to what, and how far apart, is the thought.",
+  "premise": "Alexandria as Warburg's picture-atlas: a dark room with a black cloth panel on which photographs of passages are pinned, and a lit table on which one leaf is read or written. Distance, alignment, scale and adjacency are the stored claims, the gap between two prints can be written into, and every re-pinning is kept as a dated plate state. The agents work in negative: their words are film, which she alone can fix, contest or strike in red chinagraph.",
+  "influences": [
+    "Aby Warburg, Bilderatlas Mnemosyne (1924–29)",
+    "The KBW and the law of the good neighbour",
+    "Gertrud Bing's panel headings",
+    "Darkroom practice: develop, stop, fix; step wedges; notch codes; contact sheets",
+    "Walter Benjamin's convolutes; Chris Marker, Immemory",
+    "Marcel Broodthaers, Un coup de dés jamais n'abolira le hasard. Image",
+    "VIKI and spatial hypertext",
+    "Herbarium determination slips"
+  ],
+  "palette": [
+    {
+      "hex": "#0e0e0d",
+      "role": "panel cloth: black hessian"
+    },
+    {
+      "hex": "#060606",
+      "role": "the room beyond the board"
+    },
+    {
+      "hex": "#ebe5d6",
+      "role": "print paper under the lamp; the book's leaf"
+    },
+    {
+      "hex": "#d5ccb8",
+      "role": "mat board: the book's prints are matted"
+    },
+    {
+      "hex": "#e4d8b8",
+      "role": "her buff leaf and slips: bare, unmounted"
+    },
+    {
+      "hex": "#cdd1cd",
+      "role": "a correspondent's letter paper"
+    },
+    {
+      "hex": "#1e1c19",
+      "role": "ink"
+    },
+    {
+      "hex": "#5a5a57",
+      "role": "graphite: her pencil in the margin"
+    },
+    {
+      "hex": "#030303",
+      "role": "film base: everything an agent says"
+    },
+    {
+      "hex": "#dfe0dc",
+      "role": "opal of the light box (the agents' memory)"
+    },
+    {
+      "hex": "#d8d5cb",
+      "role": "chalk on the cloth: her hand in the interval"
+    },
+    {
+      "hex": "#c9432a",
+      "role": "chinagraph red: her decisions, and nothing else"
+    }
+  ],
+  "fonts": [
+    "Brygada 1918",
+    "Alegreya",
+    "Reenie Beanie",
+    "Xanh Mono",
+    "Spectral",
+    "Commit Mono",
+    "Bricolage Grotesque",
+    "Instrument Serif",
+    "IBM Plex Sans",
+    "Special Elite"
+  ],
+  "spatialModel": "A dark room with bounded black cloth panels (Tafeln, 200 × 150 cm, numbered, never infinite) and one lit table (Tisch) with a leaf and a cloth beside it for film; a contact sheet of every plate under ;; the whole archive as Tafel A, a wall of 25 boards of 5,000 small prints that re-pin into three arrangements.",
+  "provenance": "The book is a matted positive set in Brygada; she is bare buff paper in Alegreya, italic graphite in the margin and chalk on the cloth; a correspondent is grey letter paper in Xanh Mono; an agent is always a black negative with its own notch code (Claude a V, Codex two squares, Antigravity three half-rounds) and its own face, legible in greyscale.",
+  "honestyRule": "No line is ever drawn: a relation is light and distance only. Hold a print and exactly its real neighbours stay developed and the boards they sit on are lit by their count; a sharp print is a real record and a soft grey proof was grown; an agent's inference is always a negative and thinner the less sure it is; whatever moves by itself (grain, the lamp's drift) is decoration that . stills.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "Tafel B: thirteen shelf runs photographed as prints, no sort order; Moby-Dick held with its two neighbours and the reason they stand there."
+    },
+    {
+      "file": "shots/02-reader.png",
+      "surface": "reader",
+      "caption": "Tisch T¹: Moby-Dick ch. 42 in a 600 px column under the lamp, her dated pencil in the margin, the neighbours it was taken from on the left."
+    },
+    {
+      "file": "shots/03-reader-annotating.png",
+      "surface": "reader",
+      "caption": "A new pencil note, dated today, set level with the span it answers."
+    },
+    {
+      "file": "shots/04-summon-composing.png",
+      "surface": "summon",
+      "caption": "Summoning by hand: a selection, @codex, the question on a buff slip pinned in the interval."
+    },
+    {
+      "file": "shots/05-summon-codex-developing.png",
+      "surface": "summon",
+      "caption": "Codex's answer developing on a strip of film laid across the interval from the page: base tint, edge printing, its notch cut in the corner, its time in the developer counting."
+    },
+    {
+      "file": "shots/06-summon-fixed.png",
+      "surface": "summon",
+      "caption": "Fixed: the long answer put away; a short gloss strip, edge-printed and notched, left on the cloth. It is still there after you leave and come back."
+    },
+    {
+      "file": "shots/07-summon.png",
+      "surface": "summon",
+      "caption": "The summon route: Claude's answer in progress on the polar-bear footnote."
+    },
+    {
+      "file": "shots/08-summon-studio-claude-contested.png",
+      "surface": "summon",
+      "caption": "Contested: her reply on buff pinned onto Claude's strip, and his second answer exposed on the same strip as a new frame."
+    },
+    {
+      "file": "shots/09-reader-night.png",
+      "surface": "reader",
+      "caption": "Night: dark leaf, bone ink, the margin unchanged."
+    },
+    {
+      "file": "shots/10-reader-day-phaedrus.png",
+      "surface": "reader",
+      "caption": "Daylight on Phaedrus 274b–277a: pale board, bright leaf; film stays black."
+    },
+    {
+      "file": "shots/11-studio.png",
+      "surface": "studio",
+      "caption": "Tisch T²: The Unlit Coast ch. 7, her own bare buff leaf, editable, with the journal slip that bears on it."
+    },
+    {
+      "file": "shots/12-studio-summon-antigravity.png",
+      "surface": "studio",
+      "caption": "She writes a sentence and summons Antigravity on it; the answer develops in the interval, off her page."
+    },
+    {
+      "file": "shots/13-studio-night-datum.png",
+      "surface": "studio",
+      "caption": "Datum ch. 3 at night."
+    },
+    {
+      "file": "shots/14-human-memory.png",
+      "surface": "human-memory",
+      "caption": "Tafel C: her memory as contact strips, one a year; gaps are silence. The 2019 snow-blind entry open verbatim."
+    },
+    {
+      "file": "shots/15-human-memory-motif-conversation.png",
+      "surface": "human-memory",
+      "caption": "A motif (whiteness) shows where it sleeps and where it returns; a conversation entry open."
+    },
+    {
+      "file": "shots/16-agent-memory.png",
+      "surface": "agent-memory",
+      "caption": "File N: Claude's hypotheses as sheet film on a light box, height by density, a red ring where she confirmed, a cross where she rejected."
+    },
+    {
+      "file": "shots/17-agent-memory-codex.png",
+      "surface": "agent-memory",
+      "caption": "Codex's file, one hypothesis held: its confidence history and the evidence for and against."
+    },
+    {
+      "file": "shots/18-agent-memory-antigravity.png",
+      "surface": "agent-memory",
+      "caption": "Antigravity's file: more misses, a punched negative, the list of where it misled her."
+    },
+    {
+      "file": "shots/19-discovery.png",
+      "surface": "discovery",
+      "caption": "Tafel 1, 'The white on the sheet': photographed page fragments, an enlargement, a chart, her chalk in the intervals; kept, in red."
+    },
+    {
+      "file": "shots/20-discovery-repinned.png",
+      "surface": "discovery",
+      "caption": "She drags a print: a new dated plate state is made, the old one kept."
+    },
+    {
+      "file": "shots/21-discovery-first-state.png",
+      "surface": "discovery",
+      "caption": "The same Tafel as Claude first pinned it."
+    },
+    {
+      "file": "shots/22-discovery-latent.png",
+      "surface": "discovery",
+      "caption": "A new discovery opens as an interval: the plate is still latent, and the gap between its two principal prints is open for her to write in first."
+    },
+    {
+      "file": "shots/23-discovery-developed.png",
+      "surface": "discovery",
+      "caption": "What she chalked in the gap is kept as the first state of her own; then the agent's plate develops in the order of its argument."
+    },
+    {
+      "file": "shots/24-discovery-contested.png",
+      "surface": "discovery",
+      "caption": "Contested: her objection on buff pinned onto the board, a red question mark on the number."
+    },
+    {
+      "file": "shots/25-discovery-dismissed.png",
+      "surface": "discovery",
+      "caption": "Dismissed: everything unpinned, the cloth keeps its pinholes and her one line of reason."
+    },
+    {
+      "file": "shots/26-graph.png",
+      "surface": "graph",
+      "caption": "Tafel A as a montage: 5,000 prints on 25 boards, sized by how much they are joined to; the hubs are procedural photographs (spines, enlargements, the white-out), the rest show the true lineation of their text."
+    },
+    {
+      "file": "shots/27-graph-held.png",
+      "surface": "graph",
+      "caption": "A discovery held: its forty strongest neighbours stay developed, the rest half-lit; the boards it is joined to are lit, with their counts. No line is drawn."
+    },
+    {
+      "file": "shots/28-graph-wanderstrasse.png",
+      "surface": "graph",
+      "caption": "Arrangement II, Wanderstraße: each motif a strip from 2011, its dormancies left empty."
+    },
+    {
+      "file": "shots/29-graph-descent.png",
+      "surface": "graph",
+      "caption": "Arrangement III, Descent: a column per voice, a band per problem."
+    },
+    {
+      "file": "shots/30-graph-ambient.png",
+      "surface": "graph",
+      "caption": "Ambient: the chrome withdraws and the camera moves board to board, holding a real hub."
+    },
+    {
+      "file": "shots/31-contact-sheet.png",
+      "surface": "discovery",
+      "caption": "; (semicolon): the contact sheet of every plate, chinagraph marks on kept, contested and dismissed, undeveloped frames blank."
+    },
+    {
+      "file": "shots/32-discovery-interval.png",
+      "surface": "discovery",
+      "caption": "Before the plate develops, she writes in the interval: chalk between the two prints it pairs."
+    },
+    {
+      "file": "shots/33-reader-double-projection.png",
+      "surface": "reader",
+      "caption": "Double projection: a cf. in her margin lays the Bell Rock leaf beside Moby-Dick; two leaves under two lamps, the rest of the table dark."
+    },
+    {
+      "file": "shots/34-reader-hyperfocus.png",
+      "surface": "reader",
+      "caption": "F, hyperfocus: everything off the paper goes black in 170 ms, and comes back over 2.7 s after a 1.2 s grace."
+    },
+    {
+      "file": "shots/35-graph-rising-from-the-page.png",
+      "surface": "graph",
+      "caption": "Shift+A from the reader: the wall opens inside the print of the passage you were reading, and pulls back."
+    },
+    {
+      "file": "shots/36-graph-held-from-the-page.png",
+      "surface": "graph",
+      "caption": "Landed: ch. 42 held, its neighbours developed, the boards it reaches lit and counted."
+    },
+    {
+      "file": "shots/37-graph-board-lit.png",
+      "surface": "graph",
+      "caption": "Hovering a board lights every other board by the number of relations between them: the aggregate, shown as light."
+    },
+    {
+      "file": "shots/38-graph-near-montage.png",
+      "surface": "graph",
+      "caption": "Near: the hub photograph, spines of the book and its neighbours, and prints whose bars are the real line lengths of their text; grown prints stay soft grey proofs."
+    },
+    {
+      "file": "shots/39-graph-falling-into-the-page.png",
+      "surface": "graph",
+      "caption": "Enter on a held print: the camera falls into it."
+    },
+    {
+      "file": "shots/40-copied-leaf.png",
+      "surface": "reader",
+      "caption": "...and the print becomes the leaf: Frankenstein, which has no anchor text, laid on the table as the passages she copied out."
+    },
+    {
+      "file": "shots/41-graph-ambient-caption.png",
+      "surface": "graph",
+      "caption": "Ambient says something true: a board, the hub held, and one real quotation from what is developed, attributed."
+    },
+    {
+      "file": "shots/hero-01-discovery-plate@2x.png",
+      "surface": "discovery",
+      "caption": "Hero, 2×: Tafel 1's prints and chalk at full resolution: the procedural silver plates."
+    },
+    {
+      "file": "shots/hero-02-light-box-codex@2x.png",
+      "surface": "agent-memory",
+      "caption": "Hero, 2×: Codex's negatives on the light box, the step wedge as the scale of confidence."
+    },
+    {
+      "file": "shots/hero-03-reader-margin@2x.png",
+      "surface": "reader",
+      "caption": "Hero, 2×: the reader's page and dated margin under the lamp."
+    }
+  ],
+  "keys": "; (semicolon) shows the contact sheet everywhere (Space too, except on the table, where Space pages), L cycles night/lamp/day, Shift+A B C N T M D jump between surfaces (Shift+A from a leaf opens the wall on that leaf); select text then Enter to pencil a note or @ to summon an agent (K fix, C contest, X discard); F hyperfocus; on a Tafel drag prints to re-pin, click a gap to chalk into it, [ ] for plate states, Enter on a new plate to write in its interval; on the wall click to hold a print, Enter falls into it, 1 2 3 for arrangements, O ambient, . stills the room."
+}

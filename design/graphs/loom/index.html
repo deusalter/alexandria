@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The Concordance Loom — Alexandria</title>
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<style>
+  :root {
+    font-synthesis: none;
+    --bg: #100e0c; --ink: #e7dcc4; --ink2: #9c917e; --ink3: #6c6356; --rule: #3a322a;
+    --madder: #b8442c; --indigo: #3f66ad; --weld: #d9b23c; --cochineal: #b52a5a; --gold: #d4a54a;
+    --label: #e9e0cb; --labelInk: #2a221b;
+  }
+  body[data-ground="linen"] { --bg: #e7e0d1; --ink: #2a231d; --ink2: #6f6455; --ink3: #9a8f7c; --rule: #c9bea6; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--ink); }
+  body { font-family: "EB Garamond", serif; font-kerning: normal; text-rendering: optimizeLegibility; font-variant-numeric: oldstyle-nums; }
+  canvas#gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; cursor: crosshair; touch-action: none; }
+  #fail[hidden] { display: none; }
+  #fail { position: fixed; inset: 0; display: grid; place-items: center; font: italic 20px "EB Garamond"; color: var(--ink); }
+
+  /* ---------- the masthead: a small woven name tape, top left ---------- */
+  #scrim { position: fixed; left: 0; bottom: 0; width: 820px; height: 215px; pointer-events: none; transition: opacity 1.2s;
+    background: radial-gradient(ellipse 100% 100% at 0 100%, color-mix(in srgb, var(--bg) 95%, transparent) 0, color-mix(in srgb, var(--bg) 92%, transparent) 72%, transparent 100%); }
+  #scrimR { position: fixed; right: 0; bottom: 0; width: 520px; height: 70px; pointer-events: none; background: radial-gradient(ellipse 100% 100% at 100% 100%, color-mix(in srgb, var(--bg) 90%, transparent) 0, transparent 100%); }
+  body.ambient #scrimR { opacity: 0; }
+  body.ambient #scrim { opacity: 0; }
+  #mast { position: fixed; left: 28px; bottom: 44px; pointer-events: none; transition: opacity 1.2s; }
+  #mast .t { font-family: "IM Fell English SC", serif; font-size: 19px; letter-spacing: 0.14em; color: var(--ink); }
+  #mast .s { font-family: "EB Garamond"; font-style: italic; font-size: 14px; color: var(--ink2); margin-top: 2px; letter-spacing: 0.01em; }
+  #mast .s b { font-weight: 400; font-style: normal; font-family: "IBM Plex Mono"; font-size: 10.5px; letter-spacing: 0.06em; color: var(--ink3); margin-left: 6px; }
+  #mast .r { font: italic 13.5px/1.35 "EB Garamond"; color: var(--ink2); margin-top: 6px; max-width: 520px; }
+  #keys { position: fixed; left: 28px; bottom: 18px; font: italic 13.5px "EB Garamond"; color: var(--ink3); pointer-events: none; letter-spacing: 0.01em; transition: opacity 1.2s; }
+  #keys kbd { font: 500 10.5px "IBM Plex Mono"; font-style: normal; color: var(--ink2); border-bottom: 1px solid var(--rule); padding: 0 2px; margin-right: 3px; }
+  #keys span { margin-right: 14px; }
+  #decoState { position: fixed; right: 28px; bottom: 40px; font: italic 14px "EB Garamond"; color: var(--gold); pointer-events: none; }
+  #count { position: fixed; right: 28px; bottom: 20px; font: 10.5px "IBM Plex Mono"; letter-spacing: 0.08em; color: var(--ink3); pointer-events: none; text-transform: uppercase; transition: opacity 1.2s; }
+
+  /* ---------- labels ---------- */
+  #labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  #labels > div { position: absolute; left: 0; top: 0; will-change: transform; }
+  .band { transition: opacity .5s; }
+  /* region names: the roman of the label set, in small capitals, slanted like the heads of a ledger's columns */
+  .band .bn { display: block; position: absolute; left: 0; bottom: 0; white-space: nowrap; transform-origin: 0 100%;
+    transform: translate(-4px, 0) rotate(-42deg); font: 500 15px/1 "EB Garamond"; font-variant: small-caps; letter-spacing: 0.07em; color: var(--ink); font-variant-numeric: lining-nums; }
+  .band .bn::before { content: ""; display: inline-block; width: 18px; height: 1px; background: var(--ink3); vertical-align: middle; margin-right: 6px; }
+  body[data-ground="dark"] .band .bn { color: #eadfc6; text-shadow: 0 0 6px rgba(0,0,0,.7); }
+  .bandf { transition: opacity .4s; }
+  .bandf span { display: block; transform: translateX(-50%); white-space: nowrap; font: 500 17px/1 "EB Garamond"; font-variant: small-caps; letter-spacing: .1em; color: var(--ink);
+    padding: 5px 14px 6px; background: color-mix(in srgb, var(--bg) 82%, transparent); border-bottom: 1px solid var(--rule); }
+  .stub { white-space: nowrap; font: italic 13.5px/18px "EB Garamond"; color: var(--ink); opacity: 0; transition: opacity .35s; padding: 0 4px;
+    background: color-mix(in srgb, var(--bg) 78%, transparent); }
+  .stub.on { opacity: var(--a, 1); }
+  .wl { white-space: nowrap; transform-origin: 0 0; font: 12.5px/1 "EB Garamond"; color: var(--ink2); opacity: 0; transition: opacity .45s; margin-top: -6px; }
+  .wl.on { opacity: var(--a, 1); }
+  .wl[data-kind="ms"] { color: #8fb0e8; font-style: italic; }
+  body[data-ground="linen"] .wl[data-kind="ms"] { color: #2f4f85; }
+  .wl[data-kind="motif"] { font-variant: small-caps; letter-spacing: 0.08em; color: var(--ink); font-size: 13.5px; }
+  .wl[data-kind="nb"], .wl[data-kind="agent"] { font-style: italic; color: var(--ink3); }
+  .year { font: 11px "IBM Plex Mono"; letter-spacing: 0.04em; color: var(--ink3); width: 44px; margin-left: -50px; text-align: right; margin-top: -7px; transition: opacity .3s; }
+  .nl { white-space: nowrap; font: 13.5px/18px "EB Garamond"; color: var(--ink); opacity: 0; transition: opacity .4s; padding: 0 3px;
+    text-shadow: 0 0 3px var(--bg), 0 0 6px var(--bg), 0 0 10px var(--bg); }
+  .nl.on { opacity: 0.92; }
+  .nl.sel { color: var(--gold); }
+  .nl[data-prov="claude"] { color: #e9a184; } .nl[data-prov="codex"] { color: #7ec4b2; } .nl[data-prov="antigravity"] { color: #b996d6; }
+  body[data-ground="linen"] .nl[data-prov="claude"] { color: #a8442a; } body[data-ground="linen"] .nl[data-prov="codex"] { color: #24715f; } body[data-ground="linen"] .nl[data-prov="antigravity"] { color: #64378a; }
+
+  /* ---------- hover line ---------- */
+  #tip { position: fixed; left: 50%; bottom: 52px; transform: translateX(-50%); text-align: center; pointer-events: none; opacity: 0; transition: opacity .25s; max-width: 70vw; }
+  #tip.on { opacity: 1; }
+  #tip b { display: block; font-weight: 400; font-size: 17px; color: var(--ink); text-shadow: 0 0 8px var(--bg), 0 0 14px var(--bg); }
+  #tip i { display: block; font-size: 13px; color: var(--ink2); margin-top: 1px; text-shadow: 0 0 8px var(--bg); }
+
+  /* ---------- the sewn-in label ---------- */
+  #card { position: fixed; left: 0; top: 0; width: 360px; padding: 20px 24px 16px; color: #2a221b; opacity: 0; pointer-events: none; transition: opacity .45s;
+    background:
+      repeating-linear-gradient(0deg, rgba(120,100,70,.07) 0 1px, transparent 1px 3px),
+      repeating-linear-gradient(90deg, rgba(120,100,70,.06) 0 1px, transparent 1px 3px),
+      linear-gradient(170deg, #efe7d4, #e4d9c0);
+    box-shadow: 0 1px 0 rgba(255,255,255,.4) inset, 0 14px 30px rgba(0,0,0,.45), 0 2px 4px rgba(0,0,0,.3);
+    clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); }
+  #card.on { opacity: 1; pointer-events: auto; }
+  #card .stitch { position: absolute; inset: 7px; border: 1.5px dashed rgba(150,40,40,.55); pointer-events: none; clip-path: inherit; }
+  #card[data-prov="human"] .stitch { border-color: rgba(176,130,40,.8); }
+  #card[data-prov="claude"] .stitch { border-color: rgba(206,104,70,.8); }
+  #card[data-prov="codex"] .stitch { border-color: rgba(46,130,110,.8); }
+  #card[data-prov="antigravity"] .stitch { border-color: rgba(120,76,160,.8); }
+  #card[data-prov="book"] .stitch { border-color: rgba(90,80,64,.55); }
+  #card .kicker { font: 11px "IBM Plex Mono"; letter-spacing: .06em; text-transform: uppercase; color: #6d5f4d; }
+  #card .fib, #search .fib { display: inline-block; width: 16px; height: 5px; border-radius: 3px; background: var(--c); margin-right: 7px; vertical-align: middle; box-shadow: inset 0 -1px 0 rgba(0,0,0,.25); }
+  #card h2 { font: 400 21px/1.2 "EB Garamond"; margin: 8px 0 10px; color: #1f1914; }
+  #card blockquote { margin: 0 0 8px; font: italic 16px/1.48 "EB Garamond"; color: #2e261e; white-space: pre-line; hanging-punctuation: first; }
+  #card .src { font: 13px/1.35 "EB Garamond"; color: #6a5d4c; margin: 0 0 2px; }
+  #card .syn { font: italic 14px/1.4 "EB Garamond"; color: #6a5d4c; margin: 0 0 6px; }
+  #card .threads { font: 13.5px/1.35 "EB Garamond"; color: #3d332a; margin: 10px 0 2px; border-top: 1px solid rgba(80,60,40,.18); padding-top: 6px; max-height: 380px; overflow: hidden; }
+  #card .rk { margin: 6px 0 1px; font: 500 12.5px "EB Garamond"; font-variant: small-caps; letter-spacing: .06em; color: #3a3027; display: flex; align-items: center; gap: 6px; }
+  #card .rk .sw { width: 18px; height: 5px; border-radius: 2px; margin: 0; }
+  #card .rkc { font: 11px "IBM Plex Mono"; color: #6d5f4d; }
+  #card .rki { font: italic 12.5px "EB Garamond"; font-variant: normal; letter-spacing: 0; color: #6d5f4d; }
+  #card .rl { display: flex; gap: 6px; align-items: baseline; padding-left: 24px; white-space: nowrap; overflow: hidden; }
+  #card .rl .ar { color: #8a7a62; width: 12px; flex: none; }
+  #card .rl .ot { overflow: hidden; text-overflow: ellipsis; }
+  #card .rl .ot.gen { color: #8a7c69; font-style: italic; }
+  #card .rl .hand { font: italic 12.5px "EB Garamond"; color: #8b5a2b; flex: none; }
+  #card .rl .hand.h { color: #8a6a1e; font-style: normal; font-variant: small-caps; }
+  #card .rl .hand[data-p="claude"] { color: #a4472a; } #card .rl .hand[data-p="codex"] { color: #1f6e5c; } #card .rl .hand[data-p="antigravity"] { color: #63378a; }
+  #card .rl.more { color: #7a6c58; font-style: italic; }
+  #card .enter { font: italic 12.5px "EB Garamond"; color: #7a6c58; margin: 6px 0 0; }
+  #card .enter kbd { font: 500 10px "IBM Plex Mono"; font-style: normal; border-bottom: 1px solid #b8a888; padding: 0 2px; margin-right: 3px; color: #4a3f33; }
+  #card .sw { display: inline-block; width: 12px; height: 4px; background: var(--c); margin-right: 4px; vertical-align: middle; }
+  #card .where { font: italic 12.5px "EB Garamond"; color: #7a6c58; margin: 2px 0 0; }
+
+  /* ---------- legend: a weaving draft ---------- */
+  #legend { position: fixed; right: 26px; top: 62px; width: 330px; padding: 16px 18px 12px; background: color-mix(in srgb, var(--bg) 88%, transparent);
+    border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); opacity: 0; pointer-events: none; transition: opacity .4s; }
+  #legend.on { opacity: 1; pointer-events: auto; }
+  #legend h3 { font: 400 12px "IM Fell English SC"; letter-spacing: .16em; color: var(--ink2); margin: 10px 0 6px; }
+  #legend h3:first-child { margin-top: 0; }
+  #legend ul { list-style: none; margin: 0; padding: 0; }
+  #legend li { display: grid; grid-template-columns: 34px 92px 1fr; align-items: center; gap: 0 8px; font-size: 12.5px; line-height: 1.25; margin: 3px 0; }
+  #legend .swatch { width: 30px; height: 6px; background: var(--c); border-radius: 3px; box-shadow: inset 0 -1.5px 0 rgba(0,0,0,.3), inset 0 1px 0 rgba(255,255,255,.25);
+    background-image: repeating-linear-gradient(110deg, rgba(255,255,255,.14) 0 2px, transparent 2px 4px); }
+  #legend .swatch.ikat { -webkit-mask: linear-gradient(90deg, #000 0 30%, transparent 42% 52%, #000 64% 100%); mask: linear-gradient(90deg, #000 0 30%, transparent 42% 52%, #000 64% 100%); }
+  #legend .swatch.gold { height: 8px; background-image: repeating-linear-gradient(60deg, rgba(255,240,200,.5) 0 1.5px, rgba(90,60,10,.3) 1.5px 3px); }
+  #legend .swatch.blk { height: 10px; border-radius: 1px; background-image: repeating-linear-gradient(0deg, rgba(0,0,0,.25) 0 1px, transparent 1px 2.5px), linear-gradient(90deg, var(--c) 0 50%, #3b5e98 50%); }
+  #legend .swatch.hollow { background: transparent; box-shadow: inset 0 0 0 2px var(--c); }
+  #legend .swatch.knot { width: 9px; height: 9px; border-radius: 50%; margin-left: 10px; }
+  #legend .nm { font-style: italic; color: var(--ink); }
+  #legend .nt { color: var(--ink2); font-size: 12px; }
+  #legend p { font-size: 12.5px; line-height: 1.4; color: var(--ink2); margin: 6px 0; }
+  #legend p.rule { color: var(--ink); font-style: italic; }
+  #legend .stats { font: 10px/1.5 "IBM Plex Mono"; color: var(--ink3); letter-spacing: .03em; }
+
+  /* ---------- search: a lookup in the concordance ---------- */
+  #search { position: fixed; left: 50%; top: 18%; transform: translateX(-50%); width: 480px; opacity: 0; pointer-events: none; transition: opacity .25s; }
+  #search.on { opacity: 1; pointer-events: auto; }
+  #search label { display: block; font: 400 12px "IM Fell English SC"; letter-spacing: .16em; color: var(--ink2); margin-bottom: 4px; }
+  #search input { width: 100%; box-sizing: border-box; background: transparent; border: 0; border-bottom: 1px solid var(--ink2); color: var(--ink); font: italic 24px "EB Garamond"; padding: 4px 0 6px; outline: none; caret-color: var(--gold); }
+  #search ol { list-style: none; padding: 0; margin: 8px 0 0; background: color-mix(in srgb, var(--bg) 85%, transparent); }
+  #search li { display: flex; align-items: baseline; gap: 6px; padding: 5px 2px; font-size: 16px; color: var(--ink2); cursor: pointer; border-bottom: 1px solid color-mix(in srgb, var(--rule) 50%, transparent); }
+  #search li.on { color: var(--ink); }
+  #search li.on .t { text-decoration: underline; text-decoration-color: var(--gold); text-underline-offset: 3px; }
+  #search li .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #search li .m { font: 10.5px "IBM Plex Mono"; color: var(--ink3); text-transform: uppercase; letter-spacing: .06em; }
+
+  /* ---------- HUD ---------- */
+  #hud { position: fixed; right: 28px; bottom: 44px; font: 10.5px/1.5 "IBM Plex Mono"; color: var(--ink2); white-space: pre; text-align: right; opacity: 0; pointer-events: none; }
+  #hud.on { opacity: 1; }
+
+  /* ---------- ambient ---------- */
+  #caption { position: fixed; left: 50%; bottom: 7vh; transform: translateX(-50%); width: min(820px, 76vw); text-align: center; opacity: 0; transition: opacity 1.6s ease; pointer-events: none;
+    padding: 26px 40px 22px; background: radial-gradient(ellipse 62% 70% at 50% 55%, color-mix(in srgb, var(--bg) 88%, transparent) 30%, transparent 100%); }
+  #caption .ck { font: 500 15px "EB Garamond"; font-variant: small-caps; letter-spacing: .1em; color: var(--ink2); }
+  #caption .ck .sw { display: inline-block; width: 22px; height: 5px; border-radius: 3px; background: var(--c); vertical-align: middle; margin-right: 9px; }
+  #caption.on { opacity: 1; }
+  #caption .cn { font: 500 30px/1.1 "EB Garamond"; font-variant: small-caps; letter-spacing: .1em; color: var(--ink); text-shadow: 0 0 18px var(--bg), 0 0 30px var(--bg); }
+  #caption .cq { font: italic 23px/1.45 "EB Garamond"; color: var(--ink); margin-top: 10px; text-shadow: 0 0 10px var(--bg), 0 0 22px var(--bg), 0 0 40px var(--bg); }
+  #caption .cs { font: italic 15px "EB Garamond"; letter-spacing: .01em; color: var(--ink2); margin-top: 10px; text-shadow: 0 0 10px var(--bg); }
+  body.ambient #mast, body.ambient #keys, body.ambient #count, body.ambient #legend, body.ambient #hud, body.ambient #tip, body.ambient #card, body.ambient .wl, body.ambient .nl, body.ambient .year, body.ambient .bandf, body.ambient .stub { opacity: 0 !important; }
+  body.ambient canvas#gl { cursor: none; }
+
+  /* ---------- the page: the sewn label opens into a leaf (paper study as the ground) ---------- */
+  #page { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
+  #page .veil { position: absolute; inset: 0; background: color-mix(in srgb, var(--bg) 70%, transparent); opacity: 0; transition: opacity .5s; }
+  #page.on { pointer-events: auto; }
+  #page.on .veil { opacity: 1; }
+  #page .leaf { position: absolute; left: 50%; top: 50%; width: min(760px, 88vw); height: min(86vh, 980px); transform-origin: 0 0; color: #261f18;
+    box-shadow: 0 30px 70px rgba(0,0,0,.55), 0 3px 8px rgba(0,0,0,.35); overflow: hidden; visibility: hidden; background: #efe7d4; }
+  #page.on .leaf { visibility: visible; }
+  #page canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #page article { position: absolute; inset: 0; overflow-y: auto; padding: 58px 74px 64px; opacity: 0; transition: opacity .28s; scrollbar-width: thin; scrollbar-color: #b8a888 transparent; }
+  #page.text article { opacity: 1; }
+  #page .pk { font: 11.5px "IBM Plex Mono"; letter-spacing: .07em; text-transform: uppercase; color: #5f5240; }
+  #page .pk .fib { display: inline-block; width: 18px; height: 5px; border-radius: 3px; background: var(--c); margin-right: 8px; vertical-align: middle; }
+  #page h1 { font: 400 34px/1.15 "EB Garamond"; margin: 14px 0 6px; color: #1c1611; max-width: 30ch; }
+  #page .ps { font: italic 16px/1.4 "EB Garamond"; color: #5f5240; margin: 0 0 26px; }
+  #page .body { font: 19px/1.62 "IM Fell DW Pica", "EB Garamond", serif; color: #231c15; max-width: 34em; white-space: pre-line; hanging-punctuation: first; margin: 0 0 18px; }
+  #page .body.gen { font-style: italic; color: #4f4436; }
+  #page h4 { font: 500 14px "EB Garamond"; font-variant: small-caps; letter-spacing: .1em; color: #4f4436; margin: 30px 0 6px; border-top: 1px solid rgba(80,60,40,.22); padding-top: 12px; }
+  #page .rels { font: 15.5px/1.5 "EB Garamond"; color: #2e261e; columns: 2 300px; column-gap: 36px; }
+  #page .rk { break-after: avoid; margin: 10px 0 2px; font: 500 13.5px "EB Garamond"; font-variant: small-caps; letter-spacing: .06em; display: flex; align-items: center; gap: 7px; color: #3a3027; }
+  #page .rk .sw { width: 20px; height: 5px; border-radius: 2px; background: var(--c); }
+  #page .rkc { font: 11px "IBM Plex Mono"; color: #5f5240; }
+  #page .rki { font: italic 13.5px "EB Garamond"; font-variant: normal; letter-spacing: 0; color: #5f5240; }
+  #page .rl { display: flex; gap: 7px; align-items: baseline; padding-left: 27px; break-inside: avoid; }
+  #page .rl .ar { color: #7a6a52; width: 12px; flex: none; }
+  #page .rl .ot.gen { color: #6c604f; font-style: italic; }
+  #page .rl .hand { font: italic 13.5px "EB Garamond"; color: #7b4f22; flex: none; }
+  #page .rl .hand.h { color: #765a14; font-style: normal; font-variant: small-caps; }
+  #page .rl .hand[data-p="claude"] { color: #9a3f23; } #page .rl .hand[data-p="codex"] { color: #1b6252; } #page .rl .hand[data-p="antigravity"] { color: #5a3180; }
+  #page .rl.more { color: #5f5240; font-style: italic; }
+  #page .pf { font: italic 13.5px "EB Garamond"; color: #5f5240; margin-top: 28px; }
+  #page .pf kbd { font: 500 10.5px "IBM Plex Mono"; font-style: normal; border-bottom: 1px solid #a89878; padding: 0 2px; margin-right: 3px; color: #3d3329; }
+  body.paging #card { opacity: 0 !important; }
+  body:not(.ready) #mast { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="fail" hidden>This loom needs WebGL2.</div>
+<div id="labels"></div>
+<div id="scrim"></div><div id="scrimR"></div>
+<div id="mast"><div class="t">The Concordance Loom</div><div class="s">the archive of Ines Varley, woven — 2011 to the fell <b id="count"></b></div><div class="r">Every dyed thread is a relation in the archive and every solid knot a record; hollow undyed loops are generated; the plain ground weave, fringe and light are decoration.</div></div>
+<div id="keys"><span><kbd>/</kbd>find a thread</span><span><kbd>L</kbd>the draft</span><span><kbd>D</kbd>decoration</span><span><kbd>A</kbd>ambient</span><span><kbd>T</kbd>tilt</span><span><kbd>G</kbd>linen ground</span><span><kbd>P</kbd>timing</span></div>
+<div id="decoState"></div>
+<div id="tip"></div>
+<div id="card"></div>
+<div id="legend">
+  <h3>Wefts — every dyed thread is a real relation</h3>
+  <ul class="wefts"></ul>
+  <h3>Knots — every knot is a thing in the archive</h3>
+  <ul class="knots"></ul>
+  <h3>Warps</h3>
+  <p>Each warp is a book, a manuscript, a motif cord or a notebook, its knots in reading or date order; it is dyed where it carries something. Rows are aligned like a canon table: related passages are pulled level, and the cloth grows down toward today.</p>
+  <p>Single wefts are woven only close up, when both their ends are on screen, and for the knot you hold (at most forty, grouped by kind and place; the label lists the rest).</p>
+  <p class="rule">Reserved for data: every dyed weft, float and brocade, every knot, every dyed warp. Decoration: the undyed ground weave, fringe, reed and shuttle, the drape and sheen of the hung cloth, thread slack and sway, fibre and ply texture, the moving raking light and pool, grain. <kbd>D</kbd> removes all of it.</p>
+  <div class="stats"></div>
+</div>
+<div id="search"><label>find a thread</label><input spellcheck="false" autocomplete="off" placeholder="Whiteness, Moby-Dick, snow-blind…"><ol></ol></div>
+<pre id="hud"></pre>
+<div id="caption"></div>
+<div id="page"><div class="veil"></div><div class="leaf"><canvas></canvas><article></article></div></div>
+<script src="/design/shared/corpus.all.js"></script>
+<script type="module" src="./loom.js"></script>
+</body>
+</html>

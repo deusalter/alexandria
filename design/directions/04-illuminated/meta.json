@@ -1,0 +1,299 @@
+{
+  "id": "04-illuminated",
+  "name": "Mordant",
+  "tagline": "Provenance is printing process, and the page is alive.",
+  "premise": "Alexandria as one sheet of damp wove paper and one living plant. Whose words these are is told by how they were printed: the book is set in type, Ines stands in relief in earth ink, and each agent is bitten white-line into its own toned ground. Everything she has read, marked and remembered grows, procedurally and differently on every page, in the margins the text leaves over, and is coloured afterwards in hand-laid watercolour that says only when.",
+  "influences": [
+    "William Blake's relief-etched, hand-coloured illuminated books (text as what survives the acid; colour a second, per-copy pass)",
+    "Printmaking processes: relief, aquatint, ruled machine grounds, spit-bite, stop-out varnish, states of a plate, counterproofs, step-wedge test strips",
+    "Wuxing polychrome commentary editions (one colour means exactly one thing)",
+    "Vilna Talmud and tripāṭha page architecture (position is identity)",
+    "The Venetus A Iliad (only small signs at the line-ends while reading)",
+    "Grafting manuals and wet-on-wet watercolour (backruns, granulation, the dried hard edge)"
+  ],
+  "palette": [
+    {
+      "hex": "#F7F6F1",
+      "role": "sheet (white wove), day"
+    },
+    {
+      "hex": "#F2F0E8",
+      "role": "plate tone inside the plate-mark"
+    },
+    {
+      "hex": "#1F1B17",
+      "role": "type: the book's ink"
+    },
+    {
+      "hex": "#3B2416",
+      "role": "umber: her long text (relief)"
+    },
+    {
+      "hex": "#4A2412",
+      "role": "dark earth: her marks, the key-line, every vine"
+    },
+    {
+      "hex": "#1F3F66",
+      "role": "Prussian: Claude's aquatint ground"
+    },
+    {
+      "hex": "#213F33",
+      "role": "green-black: Codex's ruled ground"
+    },
+    {
+      "hex": "#6A2147",
+      "role": "madder-black: Antigravity's spit-bite ground"
+    },
+    {
+      "hex": "#C98A06",
+      "role": "gamboge: copy A, her highlight"
+    },
+    {
+      "hex": "#D4351A",
+      "role": "vermilion: copy B, the focus ring"
+    },
+    {
+      "hex": "#9A4416",
+      "role": "burnt sienna: copy C"
+    },
+    {
+      "hex": "#E2700C",
+      "role": "cadmium orange: copy D"
+    },
+    {
+      "hex": "#73531F",
+      "role": "raw umber: copy E"
+    },
+    {
+      "hex": "#B9791A",
+      "role": "varnish amber: stop-out, the permission wall"
+    },
+    {
+      "hex": "#6E5A43",
+      "role": "muted: secondary italic"
+    },
+    {
+      "hex": "#130F0D",
+      "role": "night: the bench under the copper plate"
+    },
+    {
+      "hex": "#D6CDBC",
+      "role": "night: bone-copper type"
+    }
+  ],
+  "fonts": [
+    "Libre Caslon Text",
+    "IM Fell Double Pica",
+    "IM Fell DW Pica SC",
+    "Alegreya",
+    "Brygada 1918",
+    "Commit Mono",
+    "Bricolage Grotesque"
+  ],
+  "spatialModel": "One sheet with regions printed into it and one plant running through all of them: the Plate (reader and writing studio, two sheets on one bench) at the centre; the Bed (library) to its left past her grown margin; the Baths (agent memory) to its right past the bitten margin; the Roots (human memory) below; Grafts (discovery) above; the Plant (graph) above that. Navigation is walking the sheet.",
+  "provenance": "Process tells who: the book is letterpress in the column; Ines is relief, earth ink directly on paper, always on the right; each agent is knocked out white-line from its own ground on the left (Claude fine-grain aquatint, Codex ruled machine ground, Antigravity a blotted spit-bite), so polarity alone separates human from machine in greyscale, and texture and face separate the agents; colour only ever says when.",
+  "honestyRule": "A stem is drawn only where real lines run, as thick as the lines it carries; the colour under it is only the year. Every asserted relation is routed along the stems and counted into their thickness year by year; agents' inferences never join a stem and are bitten dotted lines in the agent's ink; real records are inked marks, grown ones blind impressions; the washes can be lifted with W.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "The bed at the bare URL: spines in order of planting, relief-printed heading, full-strength pigments on a white wove."
+    },
+    {
+      "file": "shots/02-threshold-marble.png",
+      "surface": "library",
+      "caption": "Threshold: opening a book drops and combs its spine colour and the copy pigments into a marbled endpaper that fills the window (held mid-way for the still)."
+    },
+    {
+      "file": "shots/03-reader.png",
+      "surface": "reader",
+      "caption": "Moby-Dick ch. 42: the calm column, her readings hanging down the right as vines, copy legend under the crown, nothing crossing her notes."
+    },
+    {
+      "file": "shots/04-reader-selecting.png",
+      "surface": "reader",
+      "caption": "Selecting: a note on the right, a summons on the left; nothing else."
+    },
+    {
+      "file": "shots/05-reader-annotating.png",
+      "surface": "reader",
+      "caption": "Writing a note: her hand, in the margin, at the height of the line."
+    },
+    {
+      "file": "shots/06-reader-note-grown.png",
+      "surface": "reader",
+      "caption": "The note set: a bough grows to the line-end; the highlight is gamboge, never an agent colour."
+    },
+    {
+      "file": "shots/07-reader-interline.png",
+      "surface": "reader",
+      "caption": "The interline, invited (I): tendrils grow in the ragged line-ends."
+    },
+    {
+      "file": "shots/08-reader-night.png",
+      "surface": "reader",
+      "caption": "Night: the sheet turns over to the copper plate."
+    },
+    {
+      "file": "shots/09-summon-claude.png",
+      "surface": "summon",
+      "caption": "The bite: Claude answering on the polar-bear footnote; the slab grows down from the anchored line as words are bitten in, on a burnished, even ground."
+    },
+    {
+      "file": "shots/10-summon-kept.png",
+      "surface": "summon",
+      "caption": "Kept (K): the plate shrinks to its signed gloss."
+    },
+    {
+      "file": "shots/11-summon-codex-by-hand.png",
+      "surface": "summon",
+      "caption": "By hand: @codex typed into the wax wall; its ruling only in the border band, the words on an even ground."
+    },
+    {
+      "file": "shots/12-summon-burnished.png",
+      "surface": "summon",
+      "caption": "Burnished out (X): scraped back to a ghost; erasure stays legible."
+    },
+    {
+      "file": "shots/13-studio.png",
+      "surface": "studio",
+      "caption": "The working proof: The Unlit Coast in her relief, states of the plate on one vine."
+    },
+    {
+      "file": "shots/14-studio-contested-both-stand.png",
+      "surface": "studio",
+      "caption": "Contested in the studio: Claude's gloss and her contrary (\"No, it is kind.\") stand together beside the line."
+    },
+    {
+      "file": "shots/15-studio-night.png",
+      "surface": "studio",
+      "caption": "The studio at night."
+    },
+    {
+      "file": "shots/16-threshold-wash-to-the-baths.png",
+      "surface": "agent-memory",
+      "caption": "Threshold: walking right into the baths, a wet front of the three agents' grounds fills the window, then dries back in islands (held mid-way)."
+    },
+    {
+      "file": "shots/17-human-memory.png",
+      "surface": "human-memory",
+      "caption": "The roots: sixteen years as one rhizome; the open entry under permanent stop-out."
+    },
+    {
+      "file": "shots/18-human-memory-conversation.png",
+      "surface": "human-memory",
+      "caption": "A preserved argument with Claude, under her varnish."
+    },
+    {
+      "file": "shots/19-agent-memory-claude.png",
+      "surface": "agent-memory",
+      "caption": "The baths, Claude: no list; suppositions set as a broadside at the size and depth of bite their confidence earns, on a burnished ground; her slips laid on in relief."
+    },
+    {
+      "file": "shots/20-agent-memory-codex.png",
+      "surface": "agent-memory",
+      "caption": "Codex's tray: ruled hard edge, ruling only at the margin."
+    },
+    {
+      "file": "shots/21-agent-memory-antigravity-run-in.png",
+      "surface": "agent-memory",
+      "caption": "Antigravity's blotted tray: under-bitten rejected claims; what it understands and what it has read set as run-in prose."
+    },
+    {
+      "file": "shots/22-discovery-kept.png",
+      "surface": "discovery",
+      "caption": "A graft, kept and varnished."
+    },
+    {
+      "file": "shots/23-discovery-new.png",
+      "surface": "discovery",
+      "caption": "A graft in bud, unopened."
+    },
+    {
+      "file": "shots/24-discovery-contesting.png",
+      "surface": "discovery",
+      "caption": "Contesting: her contrary in relief facing the thesis."
+    },
+    {
+      "file": "shots/25-discovery-pruned.png",
+      "surface": "discovery",
+      "caption": "Pruned: the cuts left showing."
+    },
+    {
+      "file": "shots/26-graph-far.png",
+      "surface": "graph",
+      "caption": "The plant, far, at the default 4,200: every rosette cut into petals by year (gamboge, vermilion, sienna, orange, umber, A to E), petal length by how much she wrote back; her marks are leaves in their year's pigment, agents' growths their own glyphs; stems curve and taper, as thick as the real lines they carry."
+    },
+    {
+      "file": "shots/27-graph-mid.png",
+      "surface": "graph",
+      "caption": "Mid: inside Whiteness, petals by year, branches and stalks of real lines, labels set out around the rosette to the side each thing lies."
+    },
+    {
+      "file": "shots/28-graph-held-grouped.png",
+      "surface": "graph",
+      "caption": "Held: Moby-Dick's 307 lines, at most 40 drawn: individually within its rosette, one bundle per kind to others; the card lists every group."
+    },
+    {
+      "file": "shots/29-graph-grown-enter.png",
+      "surface": "graph",
+      "caption": "Enter on a grown thing (a blind impression): \"grown, not a page\", and the nearest real thing it touches."
+    },
+    {
+      "file": "shots/30-graph-grown-enter-again.png",
+      "surface": "graph",
+      "caption": "Enter again: carried along real lines to that nearest real record."
+    },
+    {
+      "file": "shots/31-graph-entered-from-the-page.png",
+      "surface": "graph",
+      "caption": "G from the reader: the plant opens on the paragraph being read and pulls back to the whole plant with it held, never stranded on one rosette."
+    },
+    {
+      "file": "shots/32-graph-ambient-caption.png",
+      "surface": "graph",
+      "caption": "Ambient (Z): a slow survey, one rosette at a time, captioned with something real from it; it never regrows."
+    },
+    {
+      "file": "shots/33-graph-washes-lifted.png",
+      "surface": "graph",
+      "caption": "W: every wash lifted; what remains is fact."
+    },
+    {
+      "file": "shots/34-graph-10000.png",
+      "surface": "graph",
+      "caption": "?n=10000&zoom=far: ten thousand things as one flowering plant, 240 fps at 2560x1440."
+    },
+    {
+      "file": "shots/35-key.png",
+      "surface": "reader",
+      "caption": "The key to the processes (?), relief-printed."
+    },
+    {
+      "file": "shots/36-hero-reader-2x.png",
+      "surface": "reader",
+      "caption": "2x: the impression: crowns, vines, the calm column."
+    },
+    {
+      "file": "shots/37-hero-summon-burnished-ground-2x.png",
+      "surface": "summon",
+      "caption": "2x: Claude's answer white-line on a burnished, even ground; the aquatint texture only at the bitten edge."
+    },
+    {
+      "file": "shots/38-hero-plant-2x.png",
+      "surface": "graph",
+      "caption": "2x: ?zoom=mid&focus=Salt: year petals, leaves where she marked, inked real marks and blind grown ones; the motif and the rosette named once."
+    }
+  ],
+  "keys": "Letters jump between regions (L R S M A D G), Alt+arrows walk the sheet, Tab lifts the reader off the studio; select text then Enter (note) or @ (summon); K keeps, C contests, X burnishes, Esc closes without keeping; I invites growth into the interline, N night, W lifts every wash, ? the key; j/k next/previous everywhere; G from any page opens the plant on what you were reading; in the plant drag, wheel, +/-, arrows, 0 whole plant, click to hold, Enter to fall into the page (on a grown thing, Enter twice to reach the nearest real one), Y regrows, Z leaves it growing. URL: ?n= ?zoom=far|mid|near ?focus=<id|motif> ?ambient=1 ?hud=0."
+}

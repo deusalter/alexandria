@@ -1,0 +1,314 @@
+{
+  "id": "interaction",
+  "title": "Interaction laboratories: competing answers on real material",
+  "studies": [
+    {
+      "id": "marginalia",
+      "title": "A. Marginalia",
+      "question": "Twenty-one of her notes over fifteen years and eleven agent glosses on one chapter of Moby-Dick: how should four hands live around a text that must still be read for hours?",
+      "variants": [
+        {
+          "id": "keyed",
+          "title": "Keyed sidenotes",
+          "url": "labs/marginalia.html?solo=1#keyed",
+          "shot": "shots/marginalia-keyed.png"
+        },
+        {
+          "id": "signs",
+          "title": "Sign, lemma, scholion",
+          "url": "labs/marginalia.html?solo=1#signs",
+          "shot": "shots/marginalia-signs.png"
+        },
+        {
+          "id": "frame",
+          "title": "The nested frame",
+          "url": "labs/marginalia.html?solo=1#frame",
+          "shot": "shots/marginalia-frame.png"
+        },
+        {
+          "id": "iceberg",
+          "title": "The iceberg",
+          "url": "labs/marginalia.html?solo=1#iceberg",
+          "shot": "shots/marginalia-iceberg.png"
+        },
+        {
+          "id": "interlinear",
+          "title": "Interlinear & eyebrow",
+          "url": "labs/marginalia.html?solo=1#interlinear",
+          "shot": "shots/marginalia-interlinear.png"
+        },
+        {
+          "id": "drift",
+          "title": "Drifting columns",
+          "url": "labs/marginalia.html?solo=1#drift",
+          "shot": "shots/marginalia-drift.png"
+        },
+        {
+          "id": "slips",
+          "title": "Accreting slips",
+          "url": "labs/marginalia.html?solo=1#slips",
+          "shot": "shots/marginalia-slips.png"
+        },
+        {
+          "id": "dots",
+          "title": "Positional dots",
+          "url": "labs/marginalia.html?solo=1#dots",
+          "shot": "shots/marginalia-dots.png"
+        }
+      ],
+      "verdict": "Keyed sidenotes as the reading default, because a numeral is cheap to skip and exact to follow; accreting slips on demand where a passage has a history of readings."
+    },
+    {
+      "id": "summoning",
+      "title": "B. Summoning",
+      "question": "How does a person call an agent to a particular place in a text, and receive its answer there, without a chat panel, bubbles or a thread?",
+      "variants": [
+        {
+          "id": "inline",
+          "title": "Inline @mention",
+          "url": "labs/summoning.html?solo=1#inline",
+          "shot": "shots/summoning-inline.png"
+        },
+        {
+          "id": "select",
+          "title": "Select, then call",
+          "url": "labs/summoning.html?solo=1#select",
+          "shot": "shots/summoning-select.png"
+        },
+        {
+          "id": "margin-call",
+          "title": "The margin call",
+          "url": "labs/summoning.html?solo=1#margin-call",
+          "shot": "shots/summoning-margin-call.png"
+        },
+        {
+          "id": "lettered",
+          "title": "Lettered keys",
+          "url": "labs/summoning.html?solo=1#lettered",
+          "shot": "shots/summoning-lettered.png"
+        },
+        {
+          "id": "disputation",
+          "title": "The disputation",
+          "url": "labs/summoning.html?solo=1#disputation",
+          "shot": "shots/summoning-disputation.png"
+        },
+        {
+          "id": "commission",
+          "title": "The standing commission",
+          "url": "labs/summoning.html?solo=1#commission",
+          "shot": "shots/summoning-commission.png"
+        }
+      ],
+      "verdict": "Select, then call: the selection is the address, so scope is exact, and the answer lands below the line where a reader expects learned matter; inline @mention is its form in the Writing Studio."
+    },
+    {
+      "id": "provenance",
+      "title": "C. Provenance",
+      "question": "Whose words are these: the book’s, hers, or an agent’s, and which agent? Nine provenance systems on one page, tested in greyscale and under simulated colour-vision deficiency.",
+      "variants": [
+        {
+          "id": "control",
+          "title": "Control: none",
+          "url": "labs/provenance.html?solo=1#control",
+          "shot": "shots/provenance-control.png"
+        },
+        {
+          "id": "typeface",
+          "title": "By typeface",
+          "url": "labs/provenance.html?solo=1#typeface",
+          "shot": "shots/provenance-typeface.png"
+        },
+        {
+          "id": "ink",
+          "title": "By ink",
+          "url": "labs/provenance.html?solo=1#ink",
+          "shot": "shots/provenance-ink.png"
+        },
+        {
+          "id": "position",
+          "title": "By position",
+          "url": "labs/provenance.html?solo=1#position",
+          "shot": "shots/provenance-position.png"
+        },
+        {
+          "id": "texture",
+          "title": "By texture",
+          "url": "labs/provenance.html?solo=1#texture",
+          "shot": "shots/provenance-texture.png"
+        },
+        {
+          "id": "process",
+          "title": "By printing process",
+          "url": "labs/provenance.html?solo=1#process",
+          "shot": "shots/provenance-process.png"
+        },
+        {
+          "id": "notation",
+          "title": "By line & notation",
+          "url": "labs/provenance.html?solo=1#notation",
+          "shot": "shots/provenance-notation.png"
+        },
+        {
+          "id": "resolution",
+          "title": "By resolution",
+          "url": "labs/provenance.html?solo=1#resolution",
+          "shot": "shots/provenance-resolution.png"
+        },
+        {
+          "id": "rhythm",
+          "title": "By rhythm",
+          "url": "labs/provenance.html?solo=1#rhythm",
+          "shot": "shots/provenance-rhythm.png"
+        }
+      ],
+      "verdict": "Position, doubled by ink: place is identity under every filter, and ink is the fastest channel at normal vision; neither is ever the only one."
+    },
+    {
+      "id": "navigation",
+      "title": "D. Navigation",
+      "question": "How does she move through a whole archive (89 books, 3 manuscripts, 15 years of memory, 30 discoveries) without a sidebar, a tab or a tree, and what does it cost in keys?",
+      "variants": [
+        {
+          "id": "leap",
+          "title": "Leap",
+          "url": "labs/navigation.html?solo=1#leap",
+          "shot": "shots/navigation-leap.png"
+        },
+        {
+          "id": "bearings",
+          "title": "Bearings",
+          "url": "labs/navigation.html?solo=1#bearings",
+          "shot": "shots/navigation-bearings.png"
+        },
+        {
+          "id": "rings",
+          "title": "Rings",
+          "url": "labs/navigation.html?solo=1#rings",
+          "shot": "shots/navigation-rings.png"
+        },
+        {
+          "id": "strip",
+          "title": "The strip",
+          "url": "labs/navigation.html?solo=1#strip",
+          "shot": "shots/navigation-strip.png"
+        },
+        {
+          "id": "command",
+          "title": "Command line in the page",
+          "url": "labs/navigation.html?solo=1#command",
+          "shot": "shots/navigation-command.png"
+        }
+      ],
+      "verdict": "The command line in the page: 5 keys and about 4.1 s for every task, the only flat cost of the five; bearings beside it for following links (2–3 keys)."
+    },
+    {
+      "id": "selection",
+      "title": "E. Selection & annotation",
+      "question": "What does it cost her to put a mark on a sentence, how does she say which kind of mark, and what happens to the mark when the sentence changes underneath it?",
+      "variants": [
+        {
+          "id": "verbs",
+          "title": "Verbs in the margin",
+          "url": "labs/selection.html?solo=1#verbs",
+          "shot": "shots/selection-verbs.png"
+        },
+        {
+          "id": "gestures",
+          "title": "A drawn vocabulary",
+          "url": "labs/selection.html?solo=1#gestures",
+          "shot": "shots/selection-gestures.png"
+        },
+        {
+          "id": "keys",
+          "title": "The keyboard alone",
+          "url": "labs/selection.html?solo=1#keys",
+          "shot": "shots/selection-keys.png"
+        },
+        {
+          "id": "anchors",
+          "title": "Anchors through revision",
+          "url": "labs/selection.html?solo=1#anchors",
+          "shot": "shots/selection-anchors.png"
+        }
+      ],
+      "verdict": "Verbs in the margin over native selection, with the keyboard’s sentence and clause units as the accelerator; anchors by edit-tracking with a quote-and-context fallback and an orphan shelf."
+    },
+    {
+      "id": "discovery",
+      "title": "F. Discovery",
+      "question": "When an agent finds a connection across her archive, how is it put in front of her so that she can judge it, and answer it in words, rather than merely accept it?",
+      "variants": [
+        {
+          "id": "synopsis",
+          "title": "Aligned synopsis",
+          "url": "labs/discovery.html?solo=1#synopsis",
+          "shot": "shots/discovery-synopsis.png"
+        },
+        {
+          "id": "triptych",
+          "title": "Triptych",
+          "url": "labs/discovery.html?solo=1#triptych",
+          "shot": "shots/discovery-triptych.png"
+        },
+        {
+          "id": "interval",
+          "title": "The interval",
+          "url": "labs/discovery.html?solo=1#interval",
+          "shot": "shots/discovery-interval.png"
+        },
+        {
+          "id": "trail",
+          "title": "The trail",
+          "url": "labs/discovery.html?solo=1#trail",
+          "shot": "shots/discovery-trail.png"
+        }
+      ],
+      "verdict": "The interval for new discoveries, because it is the only model in which she writes her own reading before the agent’s is shown; the trail when she wants to contest one step."
+    },
+    {
+      "id": "memory",
+      "title": "G. Memory",
+      "question": "How are fifteen years of her memory, and the agents’ memory of her, each made visible and usable without ever being mistaken for one another?",
+      "variants": [
+        {
+          "id": "strata",
+          "title": "Strata and core",
+          "url": "labs/memory.html?solo=1#strata",
+          "shot": "shots/memory-strata.png"
+        },
+        {
+          "id": "calendar",
+          "title": "Calendar as texture",
+          "url": "labs/memory.html?solo=1#calendar",
+          "shot": "shots/memory-calendar.png"
+        },
+        {
+          "id": "resonance",
+          "title": "On this day: resonance",
+          "url": "labs/memory.html?solo=1#resonance",
+          "shot": "shots/memory-resonance.png"
+        },
+        {
+          "id": "survey",
+          "title": "Hypotheses, re-surveyed",
+          "url": "labs/memory.html?solo=1#survey",
+          "shot": "shots/memory-survey.png"
+        },
+        {
+          "id": "revisions",
+          "title": "Understanding, with its revisions",
+          "url": "labs/memory.html?solo=1#revisions",
+          "shot": "shots/memory-revisions.png"
+        },
+        {
+          "id": "audit",
+          "title": "What do you believe about me?",
+          "url": "labs/memory.html?solo=1#audit",
+          "shot": "shots/memory-audit.png"
+        }
+      ],
+      "verdict": "Resonance for her memory (a printed rule brings back the past that bears on today’s page); the audit for theirs (every belief about her with how it was learned and what it makes the agent do, correctable and revocable)."
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+[
+ {"wait": 600},
+ {"shot": "design/directions/08-chart/work/d1.png"},
+ {"eval": "location.hash='#discovery/d-05'"},
+ {"wait": 500},
+ {"shot": "design/directions/08-chart/work/d2.png"},
+ {"eval": "location.hash='#discovery/d-17'"},
+ {"wait": 400},
+ {"shot": "design/directions/08-chart/work/d3.png"},
+ {"eval": "location.hash='#discovery/d-28'"},
+ {"wait": 400},
+ {"key": "n"},
+ {"wait": 300},
+ {"shot": "design/directions/08-chart/work/d4.png"}
+]

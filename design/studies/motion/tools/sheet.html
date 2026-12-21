@@ -1,0 +1,9 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>sheet</title><link rel="icon" href="data:,">
+<style>
+body{margin:0;background:#0b0b0a;color:#9a9284;font:11px "Consolas",monospace;display:grid;grid-template-columns:repeat(4,1fr);gap:6px;padding:6px}
+figure{margin:0;position:relative} img{width:100%;display:block} figcaption{position:absolute;left:4px;top:2px;color:#e6553a;background:rgba(0,0,0,.6);padding:0 4px}
+</style></head><body><script>
+const q=new URLSearchParams(location.search); const id=q.get('id'); const n=+q.get('n'); const times=(q.get('times')||'').split(',');
+for(let i=1;i<=n;i++){const f=document.createElement('figure');f.innerHTML=`<img src="../shots/${id}-${i}.png?${Date.now()}"><figcaption>${i} · ${times[i-1]}ms</figcaption>`;document.body.appendChild(f);}
+</script></body></html>

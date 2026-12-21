@@ -1,0 +1,593 @@
+[
+ {
+  "goto": "design/directions/07-gloss/index.html#library"
+ },
+ {
+  "wait": 2400
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/01-library.png"
+ },
+ {
+  "move": [
+   640,
+   520
+  ]
+ },
+ {
+  "key": "ArrowDown"
+ },
+ {
+  "key": "ArrowDown"
+ },
+ {
+  "key": "ArrowDown"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/02-library-entry.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#reader/t-moby-dick-42/1"
+ },
+ {
+  "wait": 2200
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/03-reader-title-leaf.png"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 120
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/04-reader-folio-turns.png"
+ },
+ {
+  "wait": 1200
+ },
+ {
+  "key": "ArrowLeft"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "drag": [
+   [
+    655,
+    680
+   ],
+   [
+    905,
+    680
+   ]
+  ],
+  "ms": 400
+ },
+ {
+  "wait": 300
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/05-reader-selecting.png"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "type": "Pearls, japonicas, marbles: the list is all shine. He trusts nothing that glows.",
+  "into": ".composer"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/06-reader-annotating.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "move": [
+   1560,
+   300
+  ]
+ },
+ {
+  "wait": 700
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/07-reader-annotated.png"
+ },
+ {
+  "drag": [
+   [
+    505,
+    808
+   ],
+   [
+    690,
+    808
+   ]
+  ],
+  "ms": 400
+ },
+ {
+  "wait": 250
+ },
+ {
+  "key": "@"
+ },
+ {
+  "wait": 250
+ },
+ {
+  "type": "codex how often does Melville list white things?",
+  "into": ".composer"
+ },
+ {
+  "wait": 250
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/08-summon-by-hand-asking.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "move": [
+   1560,
+   300
+  ]
+ },
+ {
+  "wait": 5200
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/09-summon-by-hand-composing.png"
+ },
+ {
+  "wait": 14000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/10-summon-by-hand-answered-open.png"
+ },
+ {
+  "key": "k"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/11-summon-kept.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#summon"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/12-summon.png"
+ },
+ {
+  "wait": 22000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/13-summon-answered-open.png"
+ },
+ {
+  "key": "c"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "type": "He is not consoling anyone. He is changing the subject."
+ },
+ {
+  "wait": 300
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/14-summon-contest-her-reason.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/15-summon-contested.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#summon/s-09/fast"
+ },
+ {
+  "wait": 5000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/16-summon-antigravity-turns-the-corner.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#reader/t-moby-dick-42/1"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "key": "n"
+ },
+ {
+  "key": "0"
+ },
+ {
+  "wait": 600
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/17-reader-night-ring0.png"
+ },
+ {
+  "key": "3"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/18-reader-night.png"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#studio"
+ },
+ {
+  "wait": 2000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/19-studio.png"
+ },
+ {
+  "clickAt": [
+   856,
+   782
+  ]
+ },
+ {
+  "type": " He did not draw it."
+ },
+ {
+  "wait": 400
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/20-studio-typing-rings-silent.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#studio/ms-unlit/07/summon"
+ },
+ {
+  "wait": 14000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/21-studio-summon-open-answer.png"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "wait": 600
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/22-studio-night.png"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#human-memory"
+ },
+ {
+  "wait": 2000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/23-human-memory.png"
+ },
+ {
+  "move": [
+   1440,
+   880
+  ]
+ },
+ {
+  "wait": 300
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/24-human-memory-chronicle.png"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 1200
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/25-human-memory-letter.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#human-memory/h-2025-11-02"
+ },
+ {
+  "wait": 2000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/26-human-memory-conversation.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#agent-memory/claude"
+ },
+ {
+  "wait": 2200
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/27-agent-memory-claude.png"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/28-agent-memory-codex.png"
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/29-agent-memory-antigravity.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#agent-memory/codex/cx-h-02"
+ },
+ {
+  "wait": 2000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/30-agent-memory-hypothesis.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#agent-memory/claude/cl-h-03"
+ },
+ {
+  "wait": 2000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/31-agent-memory-hypothesis-rejected.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#summon/s-01/fast"
+ },
+ {
+  "wait": 6000
+ },
+ {
+  "key": "k"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "eval": "(()=>{const g=[...document.querySelectorAll('.gl')].find(x=>x.getBoundingClientRect().width>0);if(!g)return 'none';const l=g.querySelector('.ln');l.dispatchEvent(new MouseEvent('click',{bubbles:true}));return g.className})()"
+ },
+ {
+  "wait": 330
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/32-eversion-mid.png"
+ },
+ {
+  "wait": 1400
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/33-eversion-landed.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#dispute/s-10"
+ },
+ {
+  "wait": 3200
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/34-disputation-writing.png"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/35-disputation-seventh-chapters.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#dispute/h-09"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/36-disputation-objections.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#discovery"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/37-discovery-kept.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#discovery/d-05"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/38-discovery-contested.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#discovery/d-17"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/39-discovery-dismissed.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#discovery/d-28"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/40-discovery-new.png"
+ },
+ {
+  "key": "c"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "type": "Tobias said it, not Melville. Show me where Melville does.",
+  "into": ".composer"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 1200
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/41-discovery-contesting.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#graph"
+ },
+ {
+  "wait": 4500
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/42-plain-far.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html?zoom=mid&focus=m-whiteness#graph"
+ },
+ {
+  "wait": 4500
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/43-plain-mid.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html?zoom=near&focus=m-whiteness#graph"
+ },
+ {
+  "wait": 4500
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/44-plain-near.png"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#reader/t-moby-dick-42/1"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "key": "5"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/45-plain-from-the-page.png"
+ },
+ {
+  "wait": 3200
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/46-plain-pulled-back.png"
+ },
+ {
+  "key": "h"
+ },
+ {
+  "wait": 600
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/47-plain-only-what-is-true.png"
+ },
+ {
+  "key": "h"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "key": "a"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/48-plain-ambient-night.png"
+ },
+ {
+  "key": "a"
+ },
+ {
+  "key": "n"
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html?n=10000#graph"
+ },
+ {
+  "wait": 5000
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/49-plain-ten-thousand.png"
+ },
+ {
+  "fps": 2000
+ },
+ {
+  "goto": "design/directions/07-gloss/index.html#library"
+ },
+ {
+  "wait": 2000
+ },
+ {
+  "key": "/"
+ },
+ {
+  "type": "snow",
+  "into": "#leap-in"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "shot": "design/directions/07-gloss/shots/50-leap.png"
+ }
+]

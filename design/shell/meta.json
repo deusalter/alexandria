@@ -1,0 +1,707 @@
+{
+  "id": "shell",
+  "title": "Alexandria — one shell, many themes",
+  "tagline": "One Alexandria to find your way in; the identities are themes over it.",
+  "premise": "Seven places in one plain row, the same keys and the same Back everywhere; her words always on the right and the agents’ on the left. Mordant, Zwischenraum and Progressive Proof are themes over this one skeleton, held to a written contract, and the agents may rearrange it only within that contract, with every change named, reversible and refused when it breaks the rules.",
+  "keys": "1–7 places · Alt+← back to where you were · @ ask an agent (Tab changes agent) · N note · K keep, C contest, X strike · [ ] previous/next · / find · T theme · D day/night · H agents’ hand · hold U as it was · (in the Graph, 1–7, Alt+←, ?, H and U still work) · ? help · Esc close",
+  "entry": "index.html",
+  "themes": [
+    "mordant",
+    "zwischenraum",
+    "proof",
+    "habitus",
+    "engine",
+    "legenda",
+    "glossa",
+    "fairsheet",
+    "selvedge",
+    "tacet",
+    "lucubration"
+  ],
+  "shots": [
+    {
+      "file": "shots/mordant-01-library.png",
+      "theme": "mordant",
+      "surface": "library",
+      "caption": "Mordant · Library. Spines grow from the bed, year labels below; the selected book and an Open button underneath."
+    },
+    {
+      "file": "shots/mordant-02-reader.png",
+      "theme": "mordant",
+      "surface": "reader",
+      "caption": "Mordant · Reader. Moby-Dick ch. 42: her notes in relief on the right at their lines, agents on bitten grounds on the left."
+    },
+    {
+      "file": "shots/mordant-03-studio.png",
+      "theme": "mordant",
+      "surface": "studio",
+      "caption": "Mordant · Studio. Her manuscript, editable, with the chapter list on the right and an earlier summons on the left."
+    },
+    {
+      "file": "shots/mordant-04-summon.png",
+      "theme": "mordant",
+      "surface": "summon",
+      "caption": "Mordant · Summon. Claude Code answers beside the asked passage, on its own stippled ground, with keep, contest and strike."
+    },
+    {
+      "file": "shots/mordant-05-human-memory.png",
+      "theme": "mordant",
+      "surface": "human-memory",
+      "caption": "Mordant · Her memory. One of her entries, verbatim, with where it appears in the books."
+    },
+    {
+      "file": "shots/mordant-06-agent-memory.png",
+      "theme": "mordant",
+      "surface": "agent-memory",
+      "caption": "Mordant · Agents’ memory. An index of what Claude Code holds; one claim open in a reading column, her reply on the right."
+    },
+    {
+      "file": "shots/mordant-07-discovery.png",
+      "theme": "mordant",
+      "surface": "discovery",
+      "caption": "Mordant · Discoveries. A discovery: the agents’ inference, the passages it rests on, and her verdict."
+    },
+    {
+      "file": "shots/mordant-08-graph.png",
+      "theme": "mordant",
+      "surface": "graph",
+      "caption": "Mordant · Graph. Mordant’s own plant, embedded with its own navigation hidden."
+    },
+    {
+      "file": "shots/zwischenraum-01-library.png",
+      "theme": "zwischenraum",
+      "surface": "library",
+      "caption": "Zwischenraum · Library. Runs pinned in two rows that fit the wall; no sideways scroll."
+    },
+    {
+      "file": "shots/zwischenraum-02-reader.png",
+      "theme": "zwischenraum",
+      "surface": "reader",
+      "caption": "Zwischenraum · Reader. A pinned leaf under the lamp; agents on film strips to the left."
+    },
+    {
+      "file": "shots/zwischenraum-03-studio.png",
+      "theme": "zwischenraum",
+      "surface": "studio",
+      "caption": "Zwischenraum · Studio. Her manuscript as a pinned leaf."
+    },
+    {
+      "file": "shots/zwischenraum-04-summon.png",
+      "theme": "zwischenraum",
+      "surface": "summon",
+      "caption": "Zwischenraum · Summon. An agent’s answer on a film strip beside the asked passage."
+    },
+    {
+      "file": "shots/zwischenraum-05-human-memory.png",
+      "theme": "zwischenraum",
+      "surface": "human-memory",
+      "caption": "Zwischenraum · Her memory. Her entry as a lamp-lit print."
+    },
+    {
+      "file": "shots/zwischenraum-06-agent-memory.png",
+      "theme": "zwischenraum",
+      "surface": "agent-memory",
+      "caption": "Zwischenraum · Agents’ memory. Codex’s claim as a lit print; her reply on a slip of her leaf beside it."
+    },
+    {
+      "file": "shots/zwischenraum-07-discovery.png",
+      "theme": "zwischenraum",
+      "surface": "discovery",
+      "caption": "Zwischenraum · Discoveries. A discovery as a print on the wall."
+    },
+    {
+      "file": "shots/zwischenraum-08-graph.png",
+      "theme": "zwischenraum",
+      "surface": "graph",
+      "caption": "Zwischenraum · Graph. The Atlas wall, embedded."
+    },
+    {
+      "file": "shots/proof-01-library.png",
+      "theme": "proof",
+      "surface": "library",
+      "caption": "Progressive Proof · Library. The galley: every book a readable row, its dithered bar long by pages, dense by progress."
+    },
+    {
+      "file": "shots/proof-02-reader.png",
+      "theme": "proof",
+      "surface": "reader",
+      "caption": "Progressive Proof · Reader. Proof stock and pen blue; machine marks in vermilion screens on the left."
+    },
+    {
+      "file": "shots/proof-03-studio.png",
+      "theme": "proof",
+      "surface": "studio",
+      "caption": "Progressive Proof · Studio. Her manuscript; the fore-edge resolves as she goes."
+    },
+    {
+      "file": "shots/proof-04-summon.png",
+      "theme": "proof",
+      "surface": "summon",
+      "caption": "Progressive Proof · Summon. An agent’s answer under a vermilion screen beside the asked passage."
+    },
+    {
+      "file": "shots/proof-05-human-memory.png",
+      "theme": "proof",
+      "surface": "human-memory",
+      "caption": "Progressive Proof · Her memory. Her entry, verbatim."
+    },
+    {
+      "file": "shots/proof-06-agent-memory.png",
+      "theme": "proof",
+      "surface": "agent-memory",
+      "caption": "Progressive Proof · Agents’ memory. Antigravity’s weakened claim, confidence and its history; her four-word reply on the right."
+    },
+    {
+      "file": "shots/proof-07-discovery.png",
+      "theme": "proof",
+      "surface": "discovery",
+      "caption": "Progressive Proof · Discoveries. A discovery with the inferred mark."
+    },
+    {
+      "file": "shots/proof-08-graph.png",
+      "theme": "proof",
+      "surface": "graph",
+      "caption": "Progressive Proof · Graph. The pixelfield graph, embedded with ?embed=1."
+    },
+    {
+      "file": "shots/switcher-01-theme-menu.png",
+      "surface": "switcher",
+      "caption": "The theme switcher: three products, one skeleton. The choice is instant and remembered."
+    },
+    {
+      "file": "shots/agent-01-claude-night-reading.png",
+      "surface": "agents",
+      "caption": "Claude Code retuned the page for night within bounds; the stamp names it."
+    },
+    {
+      "file": "shots/agent-02-antigravity-notes-beside-refusal-logged.png",
+      "surface": "agents",
+      "caption": "Antigravity tried to move her notes left and was refused; its two allowed changes are logged."
+    },
+    {
+      "file": "shots/agent-03-as-it-was-held-U.png",
+      "surface": "agents",
+      "caption": "Holding U shows the interface as it was before any agent touched it."
+    },
+    {
+      "file": "shots/agent-04-codex-make-it-better-theme-chosen.png",
+      "surface": "agents",
+      "caption": "Codex answered “make this look better” by switching theme; the theme name carries its mark."
+    },
+    {
+      "file": "shots/mordant-09-reader-night.png",
+      "theme": "mordant",
+      "surface": "reader",
+      "caption": "Mordant at night: the copper plate on a dark bench, the text column its wiped face."
+    },
+    {
+      "file": "shots/graph-celestial-claude.png",
+      "surface": "graph",
+      "caption": "Uranographia embedded; Claude Code’s answer to “Make this the subject” applied inside it and logged in the slim hand."
+    },
+    {
+      "file": "shots/graph-celestial-held-U-as-it-was.png",
+      "surface": "graph",
+      "caption": "Holding U reaches the graph: Uranographia shows its plate before any agent."
+    },
+    {
+      "file": "shots/graph-cloisonne-codex.png",
+      "surface": "graph",
+      "caption": "Cloisonné, Codex: noon light on Whiteness, framed. The graph signs it; the shell logs it."
+    },
+    {
+      "file": "shots/graph-murmuration-claude.png",
+      "surface": "graph",
+      "caption": "Murmuration, Claude Code: distant flocks folded, Shipwreck gilded at late dusk, the score on the sky."
+    },
+    {
+      "file": "shots/graph-pixelfield-codex.png",
+      "surface": "graph",
+      "caption": "Pixelfield, Codex: the rest thinned, Whiteness’s three bridges framed and counted."
+    },
+    {
+      "file": "shots/graph-planet-antigravity-refusal-logged.png",
+      "surface": "graph",
+      "caption": "Planet, Antigravity: its arrangement applied; “raise” refused by the planet in its own words, in the shell’s log."
+    },
+    {
+      "file": "shots/graph-loading-calm.png",
+      "surface": "graph",
+      "caption": "The first open of a graph: its name on the ground, nothing else, until it is drawn."
+    },
+    {
+      "file": "shots/engine-01-library.png",
+      "theme": "engine",
+      "surface": "library",
+      "caption": "Paper Engine · Library."
+    },
+    {
+      "file": "shots/engine-02-reader.png",
+      "theme": "engine",
+      "surface": "reader",
+      "caption": "Paper Engine · Reader."
+    },
+    {
+      "file": "shots/engine-03-studio.png",
+      "theme": "engine",
+      "surface": "studio",
+      "caption": "Paper Engine · Studio."
+    },
+    {
+      "file": "shots/engine-04-human-memory.png",
+      "theme": "engine",
+      "surface": "human-memory",
+      "caption": "Paper Engine · Her memory."
+    },
+    {
+      "file": "shots/engine-05-agent-memory.png",
+      "theme": "engine",
+      "surface": "agent-memory",
+      "caption": "Paper Engine · Agents’ memory."
+    },
+    {
+      "file": "shots/engine-06-discovery.png",
+      "theme": "engine",
+      "surface": "discovery",
+      "caption": "Paper Engine · Discoveries."
+    },
+    {
+      "file": "shots/engine-07-graph.png",
+      "theme": "engine",
+      "surface": "graph",
+      "caption": "Paper Engine · Graph."
+    },
+    {
+      "file": "shots/engine-08-reader-night.png",
+      "theme": "engine",
+      "surface": "reader",
+      "caption": "Paper Engine · Reader, night."
+    },
+    {
+      "file": "shots/engine-09-reader-1280.png",
+      "theme": "engine",
+      "surface": "reader",
+      "caption": "Paper Engine · Reader at 1280 × 800."
+    },
+    {
+      "file": "shots/fairsheet-01-library.png",
+      "theme": "fairsheet",
+      "surface": "library",
+      "caption": "Fair Sheet · Library."
+    },
+    {
+      "file": "shots/fairsheet-02-reader.png",
+      "theme": "fairsheet",
+      "surface": "reader",
+      "caption": "Fair Sheet · Reader."
+    },
+    {
+      "file": "shots/fairsheet-03-studio.png",
+      "theme": "fairsheet",
+      "surface": "studio",
+      "caption": "Fair Sheet · Studio."
+    },
+    {
+      "file": "shots/fairsheet-04-human-memory.png",
+      "theme": "fairsheet",
+      "surface": "human-memory",
+      "caption": "Fair Sheet · Her memory."
+    },
+    {
+      "file": "shots/fairsheet-05-agent-memory.png",
+      "theme": "fairsheet",
+      "surface": "agent-memory",
+      "caption": "Fair Sheet · Agents’ memory."
+    },
+    {
+      "file": "shots/fairsheet-06-discovery.png",
+      "theme": "fairsheet",
+      "surface": "discovery",
+      "caption": "Fair Sheet · Discoveries."
+    },
+    {
+      "file": "shots/fairsheet-07-graph.png",
+      "theme": "fairsheet",
+      "surface": "graph",
+      "caption": "Fair Sheet · Graph."
+    },
+    {
+      "file": "shots/fairsheet-08-reader-night.png",
+      "theme": "fairsheet",
+      "surface": "reader",
+      "caption": "Fair Sheet · Reader, night."
+    },
+    {
+      "file": "shots/fairsheet-09-reader-1280.png",
+      "theme": "fairsheet",
+      "surface": "reader",
+      "caption": "Fair Sheet · Reader at 1280 × 800."
+    },
+    {
+      "file": "shots/glossa-01-library.png",
+      "theme": "glossa",
+      "surface": "library",
+      "caption": "Glossa · Library."
+    },
+    {
+      "file": "shots/glossa-02-reader.png",
+      "theme": "glossa",
+      "surface": "reader",
+      "caption": "Glossa · Reader."
+    },
+    {
+      "file": "shots/glossa-03-studio.png",
+      "theme": "glossa",
+      "surface": "studio",
+      "caption": "Glossa · Studio."
+    },
+    {
+      "file": "shots/glossa-04-human-memory.png",
+      "theme": "glossa",
+      "surface": "human-memory",
+      "caption": "Glossa · Her memory."
+    },
+    {
+      "file": "shots/glossa-05-agent-memory.png",
+      "theme": "glossa",
+      "surface": "agent-memory",
+      "caption": "Glossa · Agents’ memory."
+    },
+    {
+      "file": "shots/glossa-06-discovery.png",
+      "theme": "glossa",
+      "surface": "discovery",
+      "caption": "Glossa · Discoveries."
+    },
+    {
+      "file": "shots/glossa-07-graph.png",
+      "theme": "glossa",
+      "surface": "graph",
+      "caption": "Glossa · Graph."
+    },
+    {
+      "file": "shots/glossa-08-reader-night.png",
+      "theme": "glossa",
+      "surface": "reader",
+      "caption": "Glossa · Reader, night."
+    },
+    {
+      "file": "shots/glossa-09-reader-1280.png",
+      "theme": "glossa",
+      "surface": "reader",
+      "caption": "Glossa · Reader at 1280 × 800."
+    },
+    {
+      "file": "shots/graph-celestial-hosted.png",
+      "theme": "mordant",
+      "surface": "graph",
+      "caption": "Graph · celestial hosted: an agent's arrangement, none of the graph's own chrome; the stamp in the head row."
+    },
+    {
+      "file": "shots/graph-cloisonne-hosted.png",
+      "theme": "mordant",
+      "surface": "graph",
+      "caption": "Graph · cloisonne hosted: an agent's arrangement, none of the graph's own chrome; the stamp in the head row."
+    },
+    {
+      "file": "shots/graph-murmuration-hosted.png",
+      "theme": "mordant",
+      "surface": "graph",
+      "caption": "Graph · murmuration hosted: an agent's arrangement, none of the graph's own chrome; the stamp in the head row."
+    },
+    {
+      "file": "shots/graph-pixelfield-hosted.png",
+      "theme": "mordant",
+      "surface": "graph",
+      "caption": "Graph · pixelfield hosted: an agent's arrangement, none of the graph's own chrome; the stamp in the head row."
+    },
+    {
+      "file": "shots/graph-planet-hosted.png",
+      "theme": "mordant",
+      "surface": "graph",
+      "caption": "Graph · planet hosted: an agent's arrangement, none of the graph's own chrome; the stamp in the head row."
+    },
+    {
+      "file": "shots/habitus-01-library.png",
+      "theme": "habitus",
+      "surface": "library",
+      "caption": "Habitus · Library."
+    },
+    {
+      "file": "shots/habitus-02-reader.png",
+      "theme": "habitus",
+      "surface": "reader",
+      "caption": "Habitus · Reader."
+    },
+    {
+      "file": "shots/habitus-03-studio.png",
+      "theme": "habitus",
+      "surface": "studio",
+      "caption": "Habitus · Studio."
+    },
+    {
+      "file": "shots/habitus-04-human-memory.png",
+      "theme": "habitus",
+      "surface": "human-memory",
+      "caption": "Habitus · Her memory."
+    },
+    {
+      "file": "shots/habitus-05-agent-memory.png",
+      "theme": "habitus",
+      "surface": "agent-memory",
+      "caption": "Habitus · Agents’ memory."
+    },
+    {
+      "file": "shots/habitus-06-discovery.png",
+      "theme": "habitus",
+      "surface": "discovery",
+      "caption": "Habitus · Discoveries."
+    },
+    {
+      "file": "shots/habitus-07-graph.png",
+      "theme": "habitus",
+      "surface": "graph",
+      "caption": "Habitus · Graph."
+    },
+    {
+      "file": "shots/habitus-08-reader-night.png",
+      "theme": "habitus",
+      "surface": "reader",
+      "caption": "Habitus · Reader, night."
+    },
+    {
+      "file": "shots/habitus-09-reader-1280.png",
+      "theme": "habitus",
+      "surface": "reader",
+      "caption": "Habitus · Reader at 1280 × 800."
+    },
+    {
+      "file": "shots/legenda-01-library.png",
+      "theme": "legenda",
+      "surface": "library",
+      "caption": "Legenda · Library."
+    },
+    {
+      "file": "shots/legenda-02-reader.png",
+      "theme": "legenda",
+      "surface": "reader",
+      "caption": "Legenda · Reader."
+    },
+    {
+      "file": "shots/legenda-03-studio.png",
+      "theme": "legenda",
+      "surface": "studio",
+      "caption": "Legenda · Studio."
+    },
+    {
+      "file": "shots/legenda-04-human-memory.png",
+      "theme": "legenda",
+      "surface": "human-memory",
+      "caption": "Legenda · Her memory."
+    },
+    {
+      "file": "shots/legenda-05-agent-memory.png",
+      "theme": "legenda",
+      "surface": "agent-memory",
+      "caption": "Legenda · Agents’ memory."
+    },
+    {
+      "file": "shots/legenda-06-discovery.png",
+      "theme": "legenda",
+      "surface": "discovery",
+      "caption": "Legenda · Discoveries."
+    },
+    {
+      "file": "shots/legenda-07-graph.png",
+      "theme": "legenda",
+      "surface": "graph",
+      "caption": "Legenda · Graph."
+    },
+    {
+      "file": "shots/legenda-08-reader-night.png",
+      "theme": "legenda",
+      "surface": "reader",
+      "caption": "Legenda · Reader, night."
+    },
+    {
+      "file": "shots/legenda-09-reader-1280.png",
+      "theme": "legenda",
+      "surface": "reader",
+      "caption": "Legenda · Reader at 1280 × 800."
+    },
+    {
+      "file": "shots/lucubration-01-library.png",
+      "theme": "lucubration",
+      "surface": "library",
+      "caption": "Lucubration · Library."
+    },
+    {
+      "file": "shots/lucubration-02-reader.png",
+      "theme": "lucubration",
+      "surface": "reader",
+      "caption": "Lucubration · Reader."
+    },
+    {
+      "file": "shots/lucubration-03-studio.png",
+      "theme": "lucubration",
+      "surface": "studio",
+      "caption": "Lucubration · Studio."
+    },
+    {
+      "file": "shots/lucubration-04-human-memory.png",
+      "theme": "lucubration",
+      "surface": "human-memory",
+      "caption": "Lucubration · Her memory."
+    },
+    {
+      "file": "shots/lucubration-05-agent-memory.png",
+      "theme": "lucubration",
+      "surface": "agent-memory",
+      "caption": "Lucubration · Agents’ memory."
+    },
+    {
+      "file": "shots/lucubration-06-discovery.png",
+      "theme": "lucubration",
+      "surface": "discovery",
+      "caption": "Lucubration · Discoveries."
+    },
+    {
+      "file": "shots/lucubration-07-graph.png",
+      "theme": "lucubration",
+      "surface": "graph",
+      "caption": "Lucubration · Graph."
+    },
+    {
+      "file": "shots/lucubration-08-reader-day.png",
+      "theme": "lucubration",
+      "surface": "reader",
+      "caption": "Lucubration · Reader, day."
+    },
+    {
+      "file": "shots/lucubration-09-reader-1280.png",
+      "theme": "lucubration",
+      "surface": "reader",
+      "caption": "Lucubration · Reader at 1280 × 800."
+    },
+    {
+      "file": "shots/selvedge-01-library.png",
+      "theme": "selvedge",
+      "surface": "library",
+      "caption": "Selvedge · Library."
+    },
+    {
+      "file": "shots/selvedge-02-reader.png",
+      "theme": "selvedge",
+      "surface": "reader",
+      "caption": "Selvedge · Reader."
+    },
+    {
+      "file": "shots/selvedge-03-studio.png",
+      "theme": "selvedge",
+      "surface": "studio",
+      "caption": "Selvedge · Studio."
+    },
+    {
+      "file": "shots/selvedge-04-human-memory.png",
+      "theme": "selvedge",
+      "surface": "human-memory",
+      "caption": "Selvedge · Her memory."
+    },
+    {
+      "file": "shots/selvedge-05-agent-memory.png",
+      "theme": "selvedge",
+      "surface": "agent-memory",
+      "caption": "Selvedge · Agents’ memory."
+    },
+    {
+      "file": "shots/selvedge-06-discovery.png",
+      "theme": "selvedge",
+      "surface": "discovery",
+      "caption": "Selvedge · Discoveries."
+    },
+    {
+      "file": "shots/selvedge-07-graph.png",
+      "theme": "selvedge",
+      "surface": "graph",
+      "caption": "Selvedge · Graph."
+    },
+    {
+      "file": "shots/selvedge-08-reader-night.png",
+      "theme": "selvedge",
+      "surface": "reader",
+      "caption": "Selvedge · Reader, night."
+    },
+    {
+      "file": "shots/selvedge-09-reader-1280.png",
+      "theme": "selvedge",
+      "surface": "reader",
+      "caption": "Selvedge · Reader at 1280 × 800."
+    },
+    {
+      "file": "shots/switcher-02-all-eleven.png",
+      "theme": "mordant",
+      "surface": "library",
+      "caption": "The Theme menu as the porters left it (before the third pass)."
+    },
+    {
+      "file": "shots/switcher-03-menu.png",
+      "theme": "mordant",
+      "surface": "library",
+      "caption": "The Theme menu: eleven themes, name and swatch, at 1280 × 800."
+    },
+    {
+      "file": "shots/tacet-01-library.png",
+      "theme": "tacet",
+      "surface": "library",
+      "caption": "TACET · Library."
+    },
+    {
+      "file": "shots/tacet-02-reader.png",
+      "theme": "tacet",
+      "surface": "reader",
+      "caption": "TACET · Reader."
+    },
+    {
+      "file": "shots/tacet-03-studio.png",
+      "theme": "tacet",
+      "surface": "studio",
+      "caption": "TACET · Studio."
+    },
+    {
+      "file": "shots/tacet-04-human-memory.png",
+      "theme": "tacet",
+      "surface": "human-memory",
+      "caption": "TACET · Her memory."
+    },
+    {
+      "file": "shots/tacet-05-agent-memory.png",
+      "theme": "tacet",
+      "surface": "agent-memory",
+      "caption": "TACET · Agents’ memory."
+    },
+    {
+      "file": "shots/tacet-06-discovery.png",
+      "theme": "tacet",
+      "surface": "discovery",
+      "caption": "TACET · Discoveries."
+    },
+    {
+      "file": "shots/tacet-07-graph.png",
+      "theme": "tacet",
+      "surface": "graph",
+      "caption": "TACET · Graph."
+    },
+    {
+      "file": "shots/tacet-08-reader-night.png",
+      "theme": "tacet",
+      "surface": "reader",
+      "caption": "TACET · Reader, night."
+    },
+    {
+      "file": "shots/tacet-09-reader-1280.png",
+      "theme": "tacet",
+      "surface": "reader",
+      "caption": "TACET · Reader at 1280 × 800."
+    }
+  ]
+}

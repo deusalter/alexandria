@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Textura de una mente — Alexandria</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<style>
+:root {
+  --paper: #f1e8d5; --paper2: #f6efdf; --ink: #1d1714; --ink2: #3a2c24; --sepia: #5a321b; --faint: #5f5141;
+  --carmine: #b0171d; --gold: #a86b1f; --rule: rgba(40, 28, 20, .55);
+  --serif: "Old Standard TT", "Libertinus Serif", serif; --sc: "IM Fell English SC", "Old Standard TT", serif; --pencil: "Reenie Beanie", cursive;
+  font-synthesis: none;
+}
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--serif); font-kerning: normal; text-rendering: optimizeLegibility; }
+canvas#gl { position: fixed; inset: 0; display: block; touch-action: none; }
+.chrome { transition: opacity .9s ease; }
+body.ambient .chrome { opacity: 0; pointer-events: none; }
+
+/* ---- the plate: ruled border, title, plate number, caption */
+#margins { position: fixed; inset: 0; pointer-events: none; background: linear-gradient(var(--paper) 0, var(--paper) 40px, transparent 100px, transparent calc(100% - 150px), var(--paper) calc(100% - 64px)); }
+body.ambient #margins { opacity: 0; }
+#frame { position: fixed; inset: 14px; border: 1px solid var(--rule); pointer-events: none; }
+#frame::after { content: ""; position: absolute; inset: 4px; border: .5px solid rgba(40, 28, 20, .3); }
+#title { position: fixed; left: 34px; top: 26px; pointer-events: none; }
+#title::before { content: ""; position: absolute; inset: -20px -46px -14px -30px; background: var(--paper); opacity: .88; filter: blur(10px); z-index: -1; border-radius: 30px; }
+body.ambient #title::before { opacity: 0; }
+body.ambient #stain { display: none; }
+#title .t1 { font-family: var(--sc); font-size: 15px; letter-spacing: .2em; color: var(--ink2); }
+#title .t2 { font-style: italic; font-size: 13px; color: var(--faint); margin-top: 2px; }
+#title .t3 { font-size: 13px; color: var(--sepia); margin-top: 3px; max-width: min(820px, 62vw); line-height: 1.4; }
+#title .t3 b { font-weight: 400; font-variant: small-caps; letter-spacing: .06em; color: var(--ink); }
+#stain { position: fixed; left: 34px; bottom: 26px; max-width: min(720px, 52vw); font-size: 13px; line-height: 1.45; font-style: italic; color: var(--ink2); pointer-events: none; opacity: 0; }
+#lobes { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.lobe { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 13px; color: var(--sepia); will-change: transform; -webkit-text-stroke: 3.5px var(--paper); paint-order: stroke fill; }
+.lobe .ab { font-variant: small-caps; letter-spacing: .08em; }
+.lobe .t { font-style: italic; }
+#plate-no { position: fixed; right: 36px; top: 22px; font-size: 26px; letter-spacing: .04em; color: var(--ink2); pointer-events: none; }
+#caption { position: fixed; left: 34px; bottom: 26px; max-width: min(760px, 56vw); font-size: 13px; line-height: 1.45; color: var(--ink2); pointer-events: none; hyphens: auto; }
+#caption b { font-weight: 400; font-variant: small-caps; letter-spacing: .06em; }
+#caption-key { font-style: italic; color: var(--sepia); margin-top: 3px; }
+#caption-key i { font-style: normal; font-variant: normal; color: var(--ink); }
+#keys { position: fixed; right: 36px; bottom: 26px; font-size: 13px; color: var(--faint); font-style: italic; pointer-events: none; text-align: right; line-height: 1.5; }
+#keys span { font-style: normal; font-variant: small-caps; letter-spacing: .08em; color: var(--ink2); }
+
+/* ---- labels */
+#labels, #clusters { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+.lb { position: absolute; left: 0; top: 0; white-space: nowrap; font-size: 13px; line-height: 18px; font-style: italic; color: var(--ink); opacity: 0; transition: opacity .35s ease;
+  -webkit-text-stroke: 3.5px var(--paper); paint-order: stroke fill; text-shadow: 0 0 6px var(--paper); will-change: transform; }
+.lb.on { opacity: 1; }
+.lb .lt { font-size: 14px; color: var(--ink); margin-right: 4px; font-style: italic; }
+.lb.human { color: var(--sepia); font-style: normal; }
+.lb.sc { font-style: normal; font-variant: small-caps; letter-spacing: .05em; }
+.lb.agent span { font-family: var(--pencil); font-style: normal; font-size: 17px; color: #5e5a63; }
+.lb.agent.p2 span { color: #5b4870; } .lb.agent.p3 span { color: #3d5677; } .lb.agent.p4 span { color: #7f4a52; }
+.cname { position: absolute; left: 0; top: 0; font-family: var(--sc); letter-spacing: .2em; color: var(--ink2); white-space: nowrap; will-change: transform;
+  -webkit-text-stroke: 4px var(--paper); paint-order: stroke fill; text-shadow: 0 0 8px var(--paper); }
+
+/* ---- detail: a leaf of the monograph */
+#detail { position: fixed; right: 34px; top: 66px; bottom: 76px; width: 400px; opacity: 0; transform: translateX(14px); transition: opacity .35s ease, transform .35s ease; }
+#detail.on { opacity: 1; transform: none; }
+#detail .leaf { height: 100%; box-sizing: border-box; overflow: auto; background: var(--paper2); border: 1px solid var(--rule); outline: .5px solid rgba(40,28,20,.25); outline-offset: -5px; padding: 22px 26px 18px; scrollbar-width: thin; scrollbar-color: #b9a88c transparent; }
+#detail .fig { font-variant: small-caps; letter-spacing: .08em; font-size: 13px; color: var(--faint); }
+#detail h2 { font-weight: 400; font-style: italic; font-size: 25px; line-height: 1.15; margin: 8px 0 4px; }
+#detail h2.agent { font-family: var(--pencil); font-style: normal; font-size: 30px; color: #5b4870; }
+#detail .kind { font-size: 13px; color: var(--sepia); font-style: italic; border-bottom: .5px solid var(--rule); padding-bottom: 10px; margin-bottom: 12px; }
+#detail .body { font-size: 15px; line-height: 1.55; }
+#detail .body p { margin: 0 0 .7em; }
+#detail blockquote { margin: 0 0 .7em; padding: 0; font-size: 15px; }
+#detail .hand { color: var(--sepia); font-style: italic; }
+#detail .src { font-size: 13px; color: var(--faint); font-variant: small-caps; letter-spacing: .05em; }
+#detail .synthetic { font-style: italic; color: var(--faint); }
+#detail .rel { margin-top: 14px; border-top: .5px solid var(--rule); padding-top: 10px; }
+#detail .rh { font-variant: small-caps; letter-spacing: .07em; font-size: 13px; color: var(--ink2); margin-bottom: 6px; }
+#detail ul { list-style: none; padding: 0; margin: 0; font-size: 13px; line-height: 1.5; }
+#detail li { cursor: pointer; padding: 1px 0; }
+#detail li:hover .nm { color: var(--carmine); }
+#detail li i { color: var(--ink); }
+#detail li .how { color: var(--faint); font-style: italic; }
+#detail .more, #detail .close { font-size: 13px; color: var(--faint); font-style: italic; }
+#detail .close { margin-top: 12px; text-align: right; }
+#detail li.gh { cursor: default; font-variant: small-caps; letter-spacing: .05em; color: var(--sepia); padding-top: 7px; }
+#detail .open { margin: 10px 0 2px; font-size: 13px; font-style: italic; color: var(--carmine); cursor: pointer; }
+#detail .open::before { content: "\21B5\2009"; font-style: normal; }
+#detail .open.gen { color: var(--faint); }
+#detail details.rest { margin-top: 8px; font-size: 13px; line-height: 1.5; }
+#detail details.rest summary { cursor: pointer; font-style: italic; color: var(--faint); }
+#detail details.rest p { margin: 6px 0; color: var(--ink2); }
+#detail details.rest .nm { cursor: pointer; }
+#detail details.rest .nm:hover { color: var(--carmine); }
+
+/* ---- the page: a cell's record, opened full (leaving the plate by falling into it) */
+#page { position: fixed; inset: 0; z-index: 6; overflow: auto; background: var(--paper2); scrollbar-width: thin; }
+#page[hidden] { display: none; }
+#page .sheet { min-height: 100%; box-sizing: border-box; padding: 9vh 0 12vh; border: 1px solid var(--rule); outline: .5px solid rgba(40,28,20,.25); outline-offset: -7px; }
+#page .col { width: min(36em, 86vw); margin: 0 auto; font-size: 19px; line-height: 1.62; }
+#page .fig { font-variant: small-caps; letter-spacing: .1em; font-size: 14px; color: var(--sepia); }
+#page h1 { font-weight: 400; font-style: italic; font-size: 40px; line-height: 1.12; margin: 10px 0 8px; }
+#page h1.agent { font-family: var(--pencil); font-style: normal; color: #5b4870; }
+#page .kind { font-size: 15px; font-style: italic; color: var(--sepia); border-bottom: .5px solid var(--rule); padding-bottom: 16px; margin-bottom: 26px; }
+#page .body p, #page .body blockquote { margin: 0 0 .9em; }
+#page .hand { color: var(--sepia); font-style: italic; }
+#page .src { font-size: 15px; color: var(--faint); font-variant: small-caps; letter-spacing: .05em; }
+#page .fibres { margin-top: 34px; border-top: .5px solid var(--rule); padding-top: 12px; font-size: 15px; }
+#page .fibres .rh { font-variant: small-caps; letter-spacing: .08em; color: var(--ink2); margin-bottom: 6px; }
+#page .fibres ul { list-style: none; padding: 0; margin: 0; }
+#page .fibres .how { color: var(--faint); font-style: italic; }
+#page .foot { margin-top: 30px; font-size: 14px; font-style: italic; color: var(--faint); text-align: right; }
+
+/* ---- legend: explanation of the plate */
+#legend { position: fixed; left: 34px; top: 76px; width: 390px; max-height: calc(100vh - 170px); overflow: auto; background: var(--paper2); border: 1px solid var(--rule); outline: .5px solid rgba(40,28,20,.25); outline-offset: -5px;
+  padding: 18px 22px 14px; opacity: 0; pointer-events: none; transform: translateX(-10px); transition: opacity .35s, transform .35s; scrollbar-width: thin; }
+#legend.on { opacity: 1; pointer-events: auto; transform: none; }
+#legend h3 { font-weight: 400; font-variant: small-caps; letter-spacing: .12em; font-size: 14px; margin: 0 0 2px; }
+#legend .cnt { font-size: 13px; color: var(--faint); font-style: italic; margin-bottom: 10px; }
+#legend .rule { font-size: 13px; line-height: 1.45; font-style: italic; color: var(--sepia); border-left: 1.5px solid var(--carmine); padding-left: 9px; margin: 6px 0 12px; }
+#legend table { border-collapse: collapse; width: 100%; font-size: 13px; line-height: 1.3; }
+#legend td { padding: 3px 0; vertical-align: middle; }
+#legend td:first-child { width: 92px; }
+#legend .sec { font-variant: small-caps; letter-spacing: .1em; font-size: 13px; color: var(--ink2); padding-top: 9px; border-bottom: .5px solid rgba(40,28,20,.25); }
+#legend .dec td { color: var(--faint); font-style: italic; }
+#legend svg { display: block; overflow: visible; }
+
+/* ---- search */
+#search { position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); width: 460px; text-align: left; }
+#search .ln { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--ink2); padding: 0 2px 3px; background: linear-gradient(transparent, var(--paper) 30%); }
+#search label { font-variant: small-caps; letter-spacing: .1em; font-size: 13px; color: var(--sepia); white-space: nowrap; }
+#search input { flex: 1; border: 0; background: transparent; font: italic 19px var(--serif); color: var(--ink); outline: none; padding: 0; }
+#results { list-style: none; margin: 0 0 6px; padding: 6px 0 0; position: absolute; bottom: 100%; left: 0; right: 0; font-size: 14px; background: rgba(246, 239, 223, .96); }
+#results li { padding: 3px 8px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: italic; }
+#results li .how { color: var(--faint); font-size: 13px; }
+#results li .sc { font-style: normal; font-variant: small-caps; letter-spacing: .08em; }
+#results li.sel { background: rgba(176, 23, 29, .07); box-shadow: inset 2px 0 0 var(--carmine); }
+
+/* ---- ambient captions, flash, HUD, loading */
+#ambient-caption { position: fixed; left: 50%; bottom: 11vh; transform: translateX(-50%); max-width: 640px; padding: 34px 70px; text-align: center;
+  background: radial-gradient(closest-side, var(--paper) 0%, var(--paper) 78%, transparent 100%); opacity: 0; transition: opacity 1.1s ease; pointer-events: none;
+  -webkit-text-stroke: 3px var(--paper); paint-order: stroke fill;
+  text-shadow: 0 0 4px var(--paper), 0 0 10px var(--paper), 0 0 18px var(--paper); }
+#ambient-caption .sm { color: var(--ink2) !important; }
+#ambient-caption.on { opacity: 1; }
+#ambient-caption .pl { font-size: 15px; letter-spacing: .14em; color: var(--sepia); }
+#ambient-caption .nm { font-family: var(--sc); font-size: 30px; letter-spacing: .14em; margin-top: 2px; }
+#ambient-caption .sm { font-style: italic; color: var(--faint); font-size: 14px; margin-top: 3px; }
+#ambient-caption .rl { font-style: italic; font-size: 17px; line-height: 1.45; color: var(--ink); margin-top: 4px; }
+#ambient-caption .rl em { font-style: normal; }
+#ambient-caption .q { font-style: italic; font-size: 21px; line-height: 1.45; color: var(--ink); }
+#ambient-caption .who { font-size: 13px; color: var(--sepia); margin-top: 8px; font-variant: small-caps; letter-spacing: .07em; }
+#flash { position: fixed; left: 50%; top: 26px; transform: translateX(-50%); font-style: italic; font-size: 14px; color: var(--sepia); opacity: 0; transition: opacity .5s; pointer-events: none; }
+#flash.on { opacity: 1; }
+#hud { position: fixed; right: 36px; top: 62px; font: 13px/1.5 "IBM Plex Mono", monospace; color: var(--ink2); text-align: right; background: rgba(246,239,223,.85); padding: 3px 6px; pointer-events: none; }
+#loading { position: fixed; inset: 0; display: grid; place-items: center; background: var(--paper); transition: opacity 1.4s ease; z-index: 10; pointer-events: none; }
+#loading.gone { opacity: 0; }
+#loading .t1 { font-family: var(--sc); font-size: 30px; letter-spacing: .22em; text-align: center; color: var(--ink2); }
+#loading .t2 { font-style: italic; font-size: 15px; text-align: center; color: var(--faint); margin-top: 8px; }
+#nogl[hidden], #hud[hidden], #detail[hidden], #search[hidden] { display: none; }
+#nogl { position: fixed; inset: 0; display: grid; place-items: center; font-style: italic; font-size: 18px; color: var(--sepia); }
+
+/* ---- dark field */
+body.dark { --paper: #0f0c0a; --paper2: #16120f; --ink: #efe3c8; --ink2: #dccfb2; --sepia: #d9b077; --faint: #b3a58c; --rule: rgba(230, 210, 170, .4); background: #0f0c0a; }
+body.dark .lb.agent span { color: #b9b0c8 !important; }
+body.dark #frame::after { border-color: rgba(230, 210, 170, .2); }
+body.dark #results { background: rgba(22, 18, 15, .96); }
+body.dark #hud { background: rgba(22, 18, 15, .85); }
+body.dark #legend svg .ink { stroke: #efe3c8; } body.dark #legend svg .inkf { fill: #efe3c8; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="clusters" class="chrome-soft"></div>
+<div id="lobes"></div>
+<div id="labels"></div>
+
+<div id="margins" class="chrome"></div>
+<div id="frame" class="chrome"></div>
+<div id="title" class="chrome"><div class="t1">Textura de una mente</div><div class="t2">Alexandria — the reading mind of Ines Varley, as a histological plate</div><div class="t3" id="rule">Every fibre that ends on a cell is a real relation: inked where a book or Ines made it, pencilled where an agent inferred it, more broken the less it is sure. The rest is the draughtsman’s hand; <b>d</b> takes it away.</div></div>
+<div id="plate-no" class="chrome">Lám. I</div>
+<div id="caption" class="chrome"><div id="caption-main"></div><div id="caption-key"></div></div>
+<div id="stain" class="chrome"></div>
+<div id="keys" class="chrome"><span>l</span> explanation · <span>/</span> seek a cell · <span>d</span> decoration · <span>n</span> dark field · <span>a</span> ambient · <span>g</span> regrow · <span>p</span> timing · <span>↵</span> open a held cell</div>
+<div id="hud" class="chrome" hidden></div>
+<div id="flash"></div>
+
+<div id="legend" class="chrome">
+  <h3>Explanation of the plate</h3>
+  <div class="cnt" id="legend-counts"></div>
+  <div class="rule">Every fibre that leaves one cell and ends in a bouton on another is a real relation. Ink: a book or Ines asserted it. Pencil: an agent inferred it — the more broken the line, the lower its confidence. Tone and wash are where the cells are. Everything else is the draughtsman’s hand, and <b>D</b> takes it away.</div>
+  <table>
+    <tr><td colspan="2" class="sec">Fibres — relations</td></tr>
+    <tr><td><svg width="84" height="12"><path class="ink" d="M2 6 C 30 2, 55 10, 78 6" stroke="#1d1714" stroke-width="1.6" fill="none"/><circle class="inkf" cx="80" cy="6" r="2.4" fill="#1d1714"/></svg></td><td>asserted by a book (black reaction); the bouton marks the target</td></tr>
+    <tr><td><svg width="84" height="12"><path d="M2 6 C 30 2, 55 10, 78 6" stroke="#5a321b" stroke-width="1.6" fill="none"/><circle cx="80" cy="6" r="2.4" fill="#5a321b"/></svg></td><td>made by Ines (iron-gall sepia)</td></tr>
+    <tr><td><svg width="84" height="12"><path class="ink" d="M2 6 L 78 6" stroke="#1d1714" stroke-width="2.4" fill="none"/></svg></td><td><i>contains, wrote</i> — heavy</td></tr>
+    <tr><td><svg width="84" height="12"><path class="ink" d="M2 6 L 78 6" stroke="#1d1714" stroke-width="1" fill="none"/></svg></td><td><i>cites, annotates</i> — fine</td></tr>
+    <tr><td><svg width="84" height="12"><path d="M2 6 L 78 6" stroke="#5a321b" stroke-width="1.1" fill="none"/><g fill="#5a321b"><ellipse cx="10" cy="6" rx="2.2" ry="1.7"/><ellipse cx="24" cy="6" rx="2.2" ry="1.7"/><ellipse cx="38" cy="6" rx="2.2" ry="1.7"/><ellipse cx="52" cy="6" rx="2.2" ry="1.7"/><ellipse cx="66" cy="6" rx="2.2" ry="1.7"/></g></svg></td><td><i>echoes, recalls, drafts</i> — varicose, beaded</td></tr>
+    <tr><td><svg width="84" height="12"><path d="M2 6 L 78 6" stroke="#6d6774" stroke-width="1.3" stroke-dasharray="7 1" fill="none"/></svg></td><td>inferred by an agent, confidence 0.9 (pencil, tinted by the agent)</td></tr>
+    <tr><td><svg width="84" height="12"><path d="M2 6 L 78 6" stroke="#6d6774" stroke-width="1.3" stroke-dasharray="2 6" fill="none"/></svg></td><td>inferred, confidence 0.3 — doubt breaks the line</td></tr>
+    <tr><td><svg width="84" height="14"><path d="M2 12 C 26 -2, 58 -2, 82 12" stroke="#a86b1f" stroke-width="3" fill="none"/></svg></td><td><i>bridges</i> — a commissure, a discovery across nuclei (golden stain)</td></tr>
+    <tr><td><svg width="84" height="14"><g stroke="#1d1714" class="ink" stroke-width=".8" fill="none"><path d="M2 3 C 30 3, 50 6, 82 6"/><path d="M2 6 C 30 6, 50 7, 82 7"/><path d="M2 9 C 30 9, 50 8, 82 8"/><path d="M2 12 C 30 12, 50 9, 82 9"/></g></svg></td><td>a fascicle: fibres to the same place run side by side; thickness is their number</td></tr>
+    <tr><td><svg width="84" height="12"><path d="M2 6 C 30 2, 55 10, 78 6" stroke="#b0171d" stroke-width="2" fill="none"/><circle cx="80" cy="6" r="2.4" fill="#b0171d"/></svg></td><td>carmine: the fibres of the cell you hold</td></tr>
+    <tr><td colspan="2" class="sec">Cells — what a thing is</td></tr>
+    <tr><td><svg width="84" height="22"><g class="inkf" fill="#1d1714"><path d="M6 18 L12 4 L18 18 Z"/><circle cx="32" cy="12" r="5"/><circle cx="50" cy="12" r="3"/><path d="M66 12 l3 -7 l1.5 6 l6 1 l-6 1.5 l-1.5 6 l-3 -6 l-6 -1.5 z"/></g></svg></td><td>pyramidal: a work · round: a motif · granule: a passage · stellate: a note</td></tr>
+    <tr><td><svg width="84" height="22"><g class="inkf" fill="#1d1714"><ellipse cx="12" cy="12" rx="9" ry="3.6"/><path d="M28 12 a5 5 0 1 0 10 0 a5 5 0 1 0 -10 0 M38 12 L46 12" stroke="#1d1714" stroke-width="2"/><circle cx="58" cy="12" r="5" fill="none" stroke="#1d1714" stroke-width="2.6"/></g><circle cx="76" cy="12" r="5" fill="none" stroke="#6b5a80" stroke-width="1.4"/></svg></td><td>bipolar: a memory · unipolar: a scene · ring: a character · ghost: a hypothesis</td></tr>
+    <tr><td><svg width="84" height="22"><circle cx="12" cy="12" r="6" fill="#6b4a86" opacity=".8"/><circle cx="32" cy="12" r="6" fill="#30528f" opacity=".8"/><circle cx="52" cy="12" r="6" fill="#b44a58" opacity=".8"/></svg></td><td>counterstained cells are the agents’ own: Claude (violet), Codex (blue), Antigravity (eosin)</td></tr>
+    <tr><td><svg width="84" height="24"><g class="inkf" fill="#1d1714"><circle cx="16" cy="13" r="8"/><path d="M20 9 L36 3 L37 6 L22 12 Z"/></g></svg></td><td>a great hub (among the most connected 0.6%, and never fewer than 36 relations), drawn as a Purkinje cell</td></tr>
+    <tr><td><svg width="84" height="22"><g class="inkf" fill="#1d1714"><circle cx="14" cy="11" r="7"/></g><circle cx="14" cy="11" r="3" fill="#e9dcc0"/><circle cx="14.6" cy="10.6" r="1.1" fill="#1d1714"/><circle class="inkf" cx="40" cy="11" r="7" fill="#1d1714" opacity=".74"/></svg></td><td>a cell with a pale nucleus and a dark nucleolus is a real record, with words behind it; a solid, paler cell was generated to fill out the tissue and has none</td></tr>
+    <tr><td colspan="2" class="sec">Ground — where things are</td></tr>
+    <tr><td><svg width="84" height="16"><g stroke="#1d1714" class="ink" fill="none"><path d="M2 8 C 30 4, 55 12, 82 8" stroke-width="1.4"/><path d="M2 4 C 30 0, 55 8, 82 4" stroke-width=".7" opacity=".25"/><path d="M2 12 C 30 8, 55 16, 82 12" stroke-width=".7" opacity=".25"/></g></svg></td><td>Golgi impregnation: between section and figure, one arbour in eight takes the stain (with every great cell, each nucleus’s chief cell and every bundle); the rest stay as tone, and the plate says how many</td></tr>
+    <tr><td><svg width="84" height="18"><g fill="#3a2c24"><circle cx="5" cy="5" r=".9"/><circle cx="11" cy="12" r=".9"/><circle cx="17" cy="4" r=".9"/><circle cx="22" cy="10" r=".9"/><circle cx="28" cy="15" r=".9"/><circle cx="31" cy="6" r=".9"/><circle cx="38" cy="11" r=".9"/><circle cx="46" cy="5" r=".9"/><circle cx="55" cy="13" r=".9"/><circle cx="66" cy="7" r=".9"/><circle cx="79" cy="12" r=".9"/></g></svg></td><td>stippled tone: how densely cells lie (data)</td></tr>
+    <tr><td><svg width="84" height="18"><rect x="2" y="3" width="78" height="12" fill="#e3cfa6" stroke="#c9a873" stroke-width="1"/></svg></td><td>ochre wash with its dried rim: the extent of a nucleus (data)</td></tr>
+    <tr><td colspan="2" style="font-size:13px;color:var(--faint);padding-top:4px">A nucleus is one cluster, named for her motif. A large nucleus opens into lobes (<i>lob.</i>), one round each work or hub its cells are bound to by real relations; within a lobe, depth is the kind of thing (hubs deepest, then works, the granular layer of passages, scenes, memories, notes, and the agents’ material at the rim). In the three largest nuclei the first hub is drawn as a great cell, and its crown of dendrites carries its real relations to every lobe. Nearness is not relation: only fibres are.</td></tr>
+    <tr><td colspan="2" class="sec">Decoration — not data, removed by D</td></tr>
+    <tr class="dec"><td><svg width="84" height="20"><g stroke="#5f5141" stroke-width=".7"><line x1="40" y1="10" x2="40" y2="2"/><line x1="40" y1="10" x2="47" y2="5"/><line x1="40" y1="10" x2="33" y2="16"/></g><circle cx="40" cy="10" r="4" fill="#5f5141"/></svg></td><td>short spines on a soma that end nowhere</td></tr>
+    <tr class="dec"><td><svg width="84" height="20"><path d="M2 10 L 60 10" stroke="#1d1714" stroke-width="1.4"/><path d="M60 10 l12 -6 M60 10 l13 0 M60 10 l12 6" stroke="#1d1714" stroke-width=".7"/><circle cx="62" cy="10" r="3.2" fill="#1d1714"/></svg></td><td>growth cones, the inking of fibres, wet-ink darkening, re-inking over pencil in ambient mode</td></tr>
+    <tr class="dec"><td></td><td>the laid sheet (chain and laid lines), paper grain and mottling, wash granulation. Pressing D shows them leaving, in carmine, for a second</td></tr>
+  </table>
+</div>
+
+<div id="detail" class="chrome" hidden></div>
+<div id="search" class="chrome" hidden><ul id="results"></ul><div class="ln"><label>Seek a cell</label><input type="text" spellcheck="false" autocomplete="off" aria-label="Seek a cell"></div></div>
+<div id="ambient-caption"></div>
+<div id="page" hidden></div>
+<div id="loading"><div><div class="t1">Textura de una mente</div><div class="t2">cutting the section · impregnating with silver</div></div></div>
+<div id="nogl" hidden>This plate needs WebGL2, which this browser could not provide.</div>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script type="module" src="./js/main.js"></script>
+</body>
+</html>

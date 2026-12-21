@@ -1,0 +1,229 @@
+{
+  "id": "09-wildcard",
+  "name": "Selvedge",
+  "tagline": "Pull one length of silk aside to read.",
+  "premise": "Alexandria hangs from a rod in lengths of dyed silk, and the cloth is the interface: a woven selvedge is the navigation, each hank says in its length, weight, wraps and slip what the book has been to her, the chapter recedes to a narrow warp whose weft picks are the notes, and an agent answers by running its own thread under her words and down the margin.",
+  "influences": [
+    "Sheila Hicks",
+    "Lenore Tawney",
+    "Anni Albers",
+    "Selvedge legends and dyers' sample books",
+    "William Morris at Merton Abbey",
+    "Pillone fore-edges",
+    "Canon Cat"
+  ],
+  "palette": [
+    {
+      "hex": "#F3F4F1",
+      "role": "Daylight"
+    },
+    {
+      "hex": "#1C2030",
+      "role": "Book ink"
+    },
+    {
+      "hex": "#1E1D2B",
+      "role": "Night"
+    },
+    {
+      "hex": "#D8D6D2",
+      "role": "Pearl ink"
+    },
+    {
+      "hex": "#AD174E",
+      "role": "Ines"
+    },
+    {
+      "hex": "#096554",
+      "role": "Claude Code"
+    },
+    {
+      "hex": "#214AC1",
+      "role": "Codex"
+    },
+    {
+      "hex": "#7737A7",
+      "role": "Antigravity"
+    },
+    {
+      "hex": "#8A5A00",
+      "role": "Correspondents"
+    },
+    {
+      "hex": "#E88800",
+      "role": "Marigold binding: where she is"
+    }
+  ],
+  "fonts": [
+    "Jacquard 24",
+    "Crimson Pro",
+    "Vollkorn",
+    "Archivo"
+  ],
+  "spatialModel": "One continuous rod of hanks in the order she acquired them; down a hank is the length of the book, and in reading the hank narrows to a warp strip where top to bottom is the chapter. A woven selvedge down the right edge holds the eight surfaces as dyed sections.",
+  "provenance": "Two straight plies sign the book, a raspberry crossing signs Ines in Vollkorn, a brown fold signs correspondents, and the agents speak in narrowed Archivo with their own stitches: a green loop for Claude Code, a blue step for Codex, a violet zigzag for Antigravity. The same signs finish the ends of her memory fringe and the strands of a discovery knot, so they read in greyscale.",
+  "honestyRule": "Every cord, knot and thread here is a counted relation, as thick as its count, slack by the share an agent only inferred and gold-wrapped where she made a bridge; the silk of a hank is only where its records hang, and D takes it down.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "The rod of hanks in acquisition order. Moby-Dick is chosen: four wraps for four readings, heavy with her notes, with her flyleaf note and the dye legend below."
+    },
+    {
+      "file": "shots/02-reader.png",
+      "surface": "reader",
+      "caption": "Chapter 42 after drawing the hank aside. The hank has narrowed to a desaturated warp strip whose weft picks are the notes, with the marigold binding at her place."
+    },
+    {
+      "file": "shots/03-reader-annotating.png",
+      "surface": "reader",
+      "caption": "A selection ends in the needle: summon or note. Nothing opens until she asks."
+    },
+    {
+      "file": "shots/04-summon-compose.png",
+      "surface": "reader",
+      "caption": "The compose leaf in the right margin at the height of the words. The column has not moved."
+    },
+    {
+      "file": "shots/05-no-recorded-reading.png",
+      "surface": "reader",
+      "caption": "Claude Code holds no reading of this paragraph and says so. Her question can be kept as an unanswered note to it."
+    },
+    {
+      "file": "shots/06-summon.png",
+      "surface": "summon",
+      "caption": "A recorded reading of the polar-bear footnote, dated, saying which question it answered. Claude's thread runs from the words and down the margin with a stitch at each paragraph."
+    },
+    {
+      "file": "shots/28-hero-summon.png",
+      "surface": "summon",
+      "caption": "Claude Code's thread at double resolution, running from the footnote into the margin and down beside its reading."
+    },
+    {
+      "file": "shots/07-contest-reason.png",
+      "surface": "reader",
+      "caption": "Kink · say why. The thread kinks at the words and her reason is written in her hand before the objection is kept."
+    },
+    {
+      "file": "shots/08-contested-gloss.png",
+      "surface": "reader",
+      "caption": "The kept gloss in the margin, with her reason and the kink mark beneath it."
+    },
+    {
+      "file": "shots/09-focus.png",
+      "surface": "reader",
+      "caption": "Draw aside: the strip, selvedge and margin leave, and the column stays exactly where it was."
+    },
+    {
+      "file": "shots/10-reader-night.png",
+      "surface": "reader",
+      "caption": "The same footnotes at night."
+    },
+    {
+      "file": "shots/11-studio.png",
+      "surface": "studio",
+      "caption": "The Unlit Coast, chapter 7, in the Studio. Her manuscript is set in Vollkorn and the strip is her own raspberry hank."
+    },
+    {
+      "file": "shots/12-studio-night.png",
+      "surface": "studio",
+      "caption": "The Studio at night after a typed sentence. Smart quotes and dashes were set as she typed, and the undyed band on the strip marks the paragraph changed since the last commit."
+    },
+    {
+      "file": "shots/13-human-memory.png",
+      "surface": "human-memory",
+      "caption": "Her memory as a fringe of dated drops. The end of each drop says what kind of record it is. The snow-blind entry of March 2019 is drawn out and kept as written."
+    },
+    {
+      "file": "shots/14-agent-memory.png",
+      "surface": "agent-memory",
+      "caption": "Claude Code's hypotheses as nine slung threads. This one was rejected by Ines, and the thread's slack is its doubt over each revision."
+    },
+    {
+      "file": "shots/15-agent-memory-next.png",
+      "surface": "agent-memory",
+      "caption": "A hypothesis Ines confirmed: the thread drawn up from 45 to 90 between two dated revisions."
+    },
+    {
+      "file": "shots/16-discovery.png",
+      "surface": "discovery",
+      "caption": "A discovery as a knot drawn tight at 94 in a hundred, with every witness quote set along its strand, signed by whose words it is."
+    },
+    {
+      "file": "shots/17-discovery-lifted.png",
+      "surface": "discovery",
+      "caption": "Lifting the snow-blind journal strand: it comes to the front of the knot at full strength."
+    },
+    {
+      "file": "shots/18-discovery-kink.png",
+      "surface": "discovery",
+      "caption": "Kink · say why on a discovery: the knot kinks and the field waits for her reason."
+    },
+    {
+      "file": "shots/20-graph.png",
+      "surface": "graph",
+      "caption": "The room from far: 24 hanks of the library's own silk on one rod, each as long as the records it holds, every one named on a tag. Each of the 30 strongest relations between motifs is a cord spliced from the two hanks' dyes and knotted, as thick as its count, lower where more of it was only inferred, gold-wrapped where she made the bridge."
+    },
+    {
+      "file": "shots/30-hero-room.png",
+      "surface": "graph",
+      "caption": "The room at double resolution: the rod, the named hanks, and the knotted cords between them."
+    },
+    {
+      "file": "shots/21-graph-cords.png",
+      "surface": "graph",
+      "caption": "The hanks, closer: records stitched on their hank, earlier higher, books on the left leg and what was written about them on the right. Thirty more cords join in; single threads are drawn only for what is hovered or held."
+    },
+    {
+      "file": "shots/22-graph-stitches.png",
+      "surface": "graph",
+      "caption": "Stitches: Moby-Dick chosen. Each record is an embroidered stitch, its form whose hand and its size and setting what kind. 40 of its 271 threads are drawn along the silk, grouped by kind and hank, and the rest counted."
+    },
+    {
+      "file": "shots/24-graph-undressed.png",
+      "surface": "graph",
+      "caption": "D takes the silk down: embroidery with words on linen, real stitches worked solid and grown ones only tacked."
+    },
+    {
+      "file": "shots/19-graph-from-discovery.png",
+      "surface": "graph",
+      "caption": "The graph opens on the stitch of the discovery she was reading and pulls back. Its threads run down the leg of the hank, along a cord and up into the other hank, instead of straight across."
+    },
+    {
+      "file": "shots/23-graph-grown.png",
+      "surface": "graph",
+      "caption": "Enter on a tacked stitch answers: grown, not a record, with no page behind it."
+    },
+    {
+      "file": "shots/25-graph-ambient.png",
+      "surface": "graph",
+      "caption": "Ambient drift along the rod with the band withdrawn and a caption quoting a real note."
+    },
+    {
+      "file": "shots/26-graph-10000.png",
+      "surface": "graph",
+      "caption": "10,000 records on 27 hanks, all named, still thirty cords at the far view."
+    },
+    {
+      "file": "shots/27-hero-reader.png",
+      "surface": "reader",
+      "caption": "Chapter 42 at double resolution: the woven title and Crimson Pro on daylight beside the indigo warp."
+    },
+    {
+      "file": "shots/29-hero-hanks.png",
+      "surface": "library",
+      "caption": "Hanks at double resolution: wraps for readings, a marigold tie where she stopped, and length for pages."
+    }
+  ],
+  "keys": "1–8 or the selvedge sections change surface, and M unrolls the selvedge. In the library use ←→ along the rod, / to find, and Enter to draw a book aside. In the reader select words and use the needle or @ to summon; K ties off, C kinks and asks why, and Esc lets go. N is night, F draws aside, and G finds the place in the graph. In the graph use D for hangings, A for drift, 0 for the whole room, +/− to zoom, and Enter to fall into the page."
+}

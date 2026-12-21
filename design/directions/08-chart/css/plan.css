@@ -1,0 +1,270 @@
+/* plan.css — the reading plan and the fair sheet: the two places where she spends hours.
+   Layout: soundings gutter · the measure · her pencil / reports · outer margin.  Nothing is centred. */
+
+.plan {
+  --gut: 262px; --meas: 616px; --gap: 58px; --marg: 448px; --fs: 21px; --lh: 34px;
+  position: relative; min-height: 100%; padding: 70px 0 30vh;
+}
+@media (max-width: 1500px) { .plan { --gut: 190px; --meas: 588px; --fs: 20px; --lh: 32.5px; --gap: 48px; --marg: 380px; } }
+@media (min-width: 2100px) { .plan { --gut: 640px; --meas: 680px; --gap: 80px; --marg: 560px; --fs: 23px; --lh: 37px; } }
+/* the studio: her own hand (Alegreya), a narrower measure, the plate face is not hers */
+.plan.fair { --meas: 588px; }
+@media (max-width: 1500px) { .plan.fair { --meas: 562px; } }
+@media (min-width: 2100px) { .plan.fair { --meas: 648px; } }
+/* the sea the plan is printed on: coasts, shoal tints and isobaths, kept clear of the words */
+.plan .sea { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.sea .tint1 { fill: var(--shoal-2); } .sea .tint2 { fill: var(--shoal); }
+.sea .iso { fill: none; stroke: var(--isob); stroke-width: .6; }
+.sea .iso.dot { stroke-dasharray: 1 3; stroke-linecap: round; stroke-width: .9; }
+.sea .dl { font: italic 12px var(--f-chart); fill: var(--isob); }
+.sea .snd-f { font: italic 14px var(--f-chart); fill: var(--ink-2); opacity: .75; }
+.sea .cn { font: italic 15px var(--f-chart); letter-spacing: .2em; fill: var(--ink-2); }
+
+.plan .title-block, .plan .text, .plan .colophon { margin-left: calc(var(--gut) + 18px); width: var(--meas); }
+.plan .gutter { position: absolute; left: 0; top: 0; width: var(--gut); height: 0; }
+.plan .margin { position: absolute; top: 0; left: calc(var(--gut) + 18px + var(--meas) + var(--gap)); width: var(--marg); height: 0; }
+.plan .outer  { position: absolute; top: 0; left: calc(var(--gut) + 18px + var(--meas) + var(--gap) + var(--marg) + 26px); width: 104px; height: 0; }
+.plan .leaders { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.leaders .ld   { fill: none; stroke: var(--graphite); stroke-width: .6; opacity: .75; }
+.leaders .ld-a { fill: none; stroke: var(--magenta); stroke-width: .6; stroke-dasharray: 3 3; opacity: .8; }
+
+/* ── title block: the plate's own words in the plate's face; everything about them in chart lettering ── */
+.title-block { padding-bottom: 46px; }
+.tb-work { color: var(--ink); }
+.tb-auth { margin-top: 5px; font-size: 13.5px; }
+.tb-rule { width: 54px; border-top: 1px solid var(--ink); margin: 26px 0 22px; }
+.tb-label { font: italic 15px/1 var(--f-chart); color: var(--ink-2); margin-bottom: 10px; }
+.tb-title { font: italic 400 48px/1.08 var(--f-plate); letter-spacing: -.012em; margin: 0 0 26px; color: var(--ink); text-wrap: balance; }
+.fair .tb-title { font: 400 50px/1.04 var(--f-hand); letter-spacing: -.005em; }
+.title-block .notes { margin: 0; max-width: 560px; }
+.title-block .notes i { color: var(--ink); }
+.tb-plans { margin-top: 8px !important; }
+.tb-plans .lnk { font-size: 13px; }
+.tb-former { font: italic 13.5px/1 var(--f-chart); color: var(--cap); margin: -16px 0 24px; }
+.tb-former s { text-decoration-thickness: .7px; }
+
+/* ── the measure ── */
+.text {
+  font-size: var(--fs); line-height: var(--lh); color: var(--ink);
+  font-variant-numeric: oldstyle-nums; font-variant-ligatures: common-ligatures; hyphens: manual;
+  text-align: left; overflow-wrap: break-word;
+}
+.text.plate { font-family: var(--f-plate); font-weight: 400; font-optical-sizing: auto; }
+.text.hand  { font-family: var(--f-hand); font-weight: 400; font-size: calc(var(--fs) + 1px); }
+:root[data-cond="night"] .text.plate { font-weight: 420; letter-spacing: .003em; }
+:root[data-cond="night"] .text.hand  { letter-spacing: .004em; }
+.text p { margin: 0; text-indent: 1.5em; text-wrap: pretty; }
+.text p:first-child, .text .fn + p, .text .fn p:first-child, .text p.speech, .text .stanza + p { text-indent: 0; }
+.text p.hang { text-indent: calc(1.5em - .42em); }
+.text p:first-child.hang, .text p.speech.hang { text-indent: -.42em; }
+.text .i, .text em { font-style: italic; }
+.text .fnm { font-size: .7em; vertical-align: .32em; line-height: 0; margin-left: .06em; }
+
+/* dialogue and verse */
+.text[data-form="dialogue"] p.speech { margin-bottom: calc(var(--lh) * .38); }
+.text .spk { font-variant-caps: all-small-caps; letter-spacing: .06em; font-size: 1.02em; }
+.text .stanza { margin: calc(var(--lh) * .5) 0; padding-left: 1.5em; position: relative; }
+.text[data-form="verse"] .stanza { padding-left: 2.4em; margin: 0 0 calc(var(--lh) * .5); }
+.text .vl { position: relative; padding-left: 1.2em; text-indent: -1.2em; }
+.text .vl[data-ln]::before { content: attr(data-ln); position: absolute; left: -2.4em; width: 1.6em; text-align: right; text-indent: 0; font: italic .62em/var(--lh) var(--f-chart); color: var(--cap); }
+
+/* the note below the line */
+.text .fn { display: block; margin: calc(var(--lh) * .55) 0 calc(var(--lh) * .7) 0; padding: calc(var(--lh) * .42) 0 0 1.5em; position: relative; font-size: .86em; line-height: 1.58; color: var(--ink); }
+.text .fn::before { content: ""; position: absolute; left: 1.5em; top: 0; width: 72px; border-top: .7px solid var(--ink); }
+.text .fn p { text-indent: 1.4em; }
+.text .fn p:first-child .fnm { margin-right: .22em; }
+
+/* her pencil in the text: one thin graphite line. Never a tint. */
+.text .mk { text-decoration: underline; text-decoration-color: var(--graphite); text-decoration-thickness: .9px; text-underline-offset: .24em; text-decoration-skip-ink: none; }
+.text .mk.hot, .text .hot { text-decoration-color: var(--ink); text-decoration-thickness: 1.5px; }
+.text .mk-objection { text-decoration-style: double; text-decoration-thickness: .8px; }
+.text [class*="ul-"].hot { background-size: 100% 2px; }
+
+/* ── the gutter: soundings ── */
+.gutter .grow { position: absolute; right: 0; display: flex; align-items: center; justify-content: flex-end; gap: 13px; padding-right: 2px; white-space: nowrap; }
+.gutter .sd { display: inline-flex; align-items: baseline; opacity: .92; }
+.gutter .sd .snd { font-size: 15.5px; }
+.gutter .sd.fl { align-self: center; }
+.gutter .sd.hot .snd, .gutter .sd:hover .snd { text-decoration: underline; text-decoration-thickness: .7px; text-underline-offset: 3px; }
+.gutter .sd.hot, .gutter .sd:hover { opacity: 1; }
+
+/* ── the margin: her pencil ── */
+.margin > *, .outer > * { position: absolute; left: 0; right: 0; }
+.note { padding-left: 0; }
+.note-h { display: flex; align-items: baseline; gap: 0; margin-bottom: 1px; height: 15px; }
+.note-h .snd { font-size: 13px; color: var(--ink-2); }
+.note-h .q { font-size: 10.5px; }
+.note-h .dt { font: italic 13px/1 var(--f-chart); color: var(--cap); letter-spacing: .02em; margin-left: 9px; }
+.hers, p.hers { font: italic 16px/1.4 var(--f-hand); color: var(--graphite); margin: 0; text-indent: 0; }
+.note.hot .hers { color: var(--ink); }
+.note .hers em { font-style: normal; }
+.xrefs { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 5px; }
+.reply-in { display: block; min-height: 1.4em; font: italic 16px/1.4 var(--f-hand); color: var(--graphite); outline: none; border-bottom: .7px solid var(--graphite); padding-bottom: 2px; caret-color: var(--graphite); }
+.reply-in:empty::before { content: attr(data-ph); color: var(--cap); }
+
+/* ── reports: one line, until asked ── */
+.rep-h { display: flex; align-items: baseline; gap: 8px; width: 100%; text-align: left; }
+.rep-h .flare { align-self: center; flex: 0 0 15px; margin-left: -3px; }
+.rep-h .rep-t { font-size: calc(var(--afs) - 1px); line-height: 1.3; color: var(--magenta-ink); border-bottom: .6px dotted var(--magenta); flex: 0 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rep-h .conf { font: 13px/1 var(--f-chart); color: var(--cap); letter-spacing: .04em; margin-left: auto; }
+.rep-b { display: none; position: relative; padding: 6px 0 4px 16px; margin: 7px 0 4px 4px; }
+.rep.open .rep-b { display: block; }
+.rep-b p { margin: 5px 0 0; }
+.rep-b .light-name { display: block; }
+
+/* ── a summons: a log in the margin ── */
+.summons { padding: 0 0 2px 0; }
+.summons > .rule-v { display: none; }
+.summons .ask { margin-bottom: 7px; }
+.summons .ask-in, .summons .ask-said { font: italic 17px/1.38 var(--f-hand); color: var(--graphite); outline: none; }
+.summons .ask-in { display: block; border-bottom: .8px solid var(--graphite); padding-bottom: 3px; caret-color: var(--graphite); }
+.summons .ask-said { display: block; }
+.summons .offer { display: flex; gap: 22px; margin: 9px 0 2px; }
+.summons .offer:empty { display: none; }
+.summons .offer .lt { display: inline-flex; align-items: center; gap: 7px; opacity: .38; transition: opacity .15s; }
+.summons .offer .lt.on, .summons .offer .lt:hover { opacity: 1; }
+.summons .head { display: flex; align-items: center; gap: 9px; margin: 2px 0 2px -3px; }
+.summons .head:empty { display: none; }
+.summons .head .grade { margin-left: auto; }
+.summons .report, .summons .logx { position: relative; }
+.summons .report { padding-left: 17px; margin-left: 4px; background-repeat: repeat-y; background-size: 1.4px auto; background-position: 0 0; }
+.summons[data-agent="claude"] .report      { background-image: repeating-linear-gradient(180deg, var(--magenta) 0 7px, transparent 7px 11px); }
+.summons[data-agent="codex"] .report       { background-image: repeating-linear-gradient(180deg, var(--magenta) 0 1.6px, transparent 1.6px 5px); }
+.summons[data-agent="antigravity"] .report { background-image: repeating-linear-gradient(180deg, var(--magenta) 0 8px, transparent 8px 11px, var(--magenta) 11px 12.6px, transparent 12.6px 15.6px); }
+.summons .report p { margin: 0 0 .62em; }
+.summons .report p:first-child { margin-top: 6px; }
+.summons .report p:last-child { margin-bottom: 4px; }
+.summons .report:empty { min-height: 0; }
+.summons .logx { margin-top: 9px; }
+.summons .logx:empty, .summons .reply:empty, .summons .verbs:empty, .summons .residue:empty { display: none; }
+.summons .logx .hers { margin: 7px 0 5px; }
+.summons .logx .theirs { padding-left: 17px; margin-left: 4px; background: repeating-linear-gradient(180deg, var(--magenta) 0 7px, transparent 7px 11px) 0 0 / 1.4px auto repeat-y; }
+.summons .logx .theirs[data-agent="codex"] { background-image: repeating-linear-gradient(180deg, var(--magenta) 0 1.6px, transparent 1.6px 5px); }
+.summons .logx .theirs[data-agent="antigravity"] { background-image: repeating-linear-gradient(180deg, var(--magenta) 0 8px, transparent 8px 11px, var(--magenta) 11px 12.6px, transparent 12.6px 15.6px); }
+.summons .logx .theirs .light-name { display: block; margin: 2px 0 3px; }
+.summons .logx .theirs p { margin: 0 0 4px; }
+.summons .reply { margin-top: 10px; }
+.summons .res-head { display: flex; align-items: center; gap: 8px; margin-left: -3px; width: calc(100% + 3px); }
+.summons .res-head .light-name { margin-left: auto; opacity: .85; }
+.summons .gloss { margin: 4px 0 0; padding-left: 17px; margin-left: 4px; }
+.summons[data-agent="claude"] .gloss      { background: repeating-linear-gradient(180deg, var(--magenta) 0 7px, transparent 7px 11px) 0 0 / 1.4px auto repeat-y; }
+.summons[data-agent="codex"] .gloss       { background: repeating-linear-gradient(180deg, var(--magenta) 0 1.6px, transparent 1.6px 5px) 0 0 / 1.4px auto repeat-y; }
+.summons[data-agent="antigravity"] .gloss { background: repeating-linear-gradient(180deg, var(--magenta) 0 8px, transparent 8px 11px, var(--magenta) 11px 12.6px, transparent 12.6px 15.6px) 0 0 / 1.4px auto repeat-y; }
+.summons .residue .xrefs { margin: 7px 0 0 21px; }
+.summons .objection { margin: 8px 0 0 21px; border-left: 1px solid var(--graphite); padding-left: 12px; }
+.summons .objection .sig { font-size: 13px; color: var(--cap); }
+.summons .struck-line { margin: 0; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.summons .struck-line s { text-decoration-color: var(--graphite); text-decoration-thickness: 1px; }
+/* what shows in each state */
+.summons[data-state="charted"] > .ask, .summons[data-state="charted"] > .head, .summons[data-state="charted"] > .report, .summons[data-state="charted"] > .logx,
+.summons[data-state="contested"] > .ask, .summons[data-state="contested"] > .head, .summons[data-state="contested"] > .report, .summons[data-state="contested"] > .logx,
+.summons[data-state="struck"] > .ask, .summons[data-state="struck"] > .head, .summons[data-state="struck"] > .report, .summons[data-state="struck"] > .logx { display: none; }
+.summons.open[data-state="charted"] > .ask, .summons.open[data-state="charted"] > .report, .summons.open[data-state="charted"] > .logx,
+.summons.open[data-state="contested"] > .ask, .summons.open[data-state="contested"] > .report, .summons.open[data-state="contested"] > .logx { display: block; margin-top: 8px; }
+.summons.open[data-state="charted"] > .ask { margin-top: 12px; }
+.summons:not([data-state="reported"]) > .reply, .summons:not([data-state="reported"]) > .verbs { display: none; }
+.summons:not([data-state="charted"]):not([data-state="contested"]):not([data-state="struck"]) > .residue { display: none; }
+
+/* ── the outer margin: where a discovery is first reported ── */
+.swell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; }
+.swell .knot { display: block; margin: -22px 0 2px -4px; }
+.swell .knot circle { fill: none; stroke: var(--magenta); stroke-width: .55; }
+.swell .sw-t { font: italic 13px/1.25 var(--f-chart); color: var(--ink-2); }
+.swell.st-new .sw-t { color: var(--magenta); }
+.swell .sym { width: 11px; height: 11px; overflow: visible; }
+.swell .sym * { fill: none; stroke: var(--ink); stroke-width: .9; }
+.swell:hover .sw-t { color: var(--ink); text-decoration: underline; text-decoration-thickness: .6px; text-underline-offset: 2px; }
+
+/* ── the section in the title margin ── */
+.section { overflow: visible; }
+.section .surf { stroke: var(--ink); stroke-width: 1; }
+.section .tk { stroke: var(--ink); stroke-width: .6; }
+.section .iso { stroke: var(--hair-2); stroke-width: .5; stroke-dasharray: 1 3; }
+.section .ax { font: 10.5px var(--f-chart); fill: var(--ink-2); }
+.section .cap { font: italic 13px var(--f-chart); fill: var(--cap); }
+.section .bed { fill: none; stroke: var(--ink); stroke-width: .8; }
+.section .hch { stroke: var(--ink); stroke-width: .5; }
+.section .cast { cursor: pointer; }
+.section .cast line { stroke: var(--graphite); stroke-width: .6; }
+.section .cast circle { fill: var(--ink); }
+.section .cast:hover line { stroke: var(--ink); stroke-width: 1.1; }
+.section .flr { fill: var(--magenta); }
+
+/* ── the lead: three verbs beside a selection ── */
+.lead { position: absolute; z-index: 5; display: flex; gap: 18px; padding: 6px 12px 7px; background: var(--paper); border: .7px solid var(--ink); }
+.lead[hidden] { display: none; }
+.lead::after { content: ""; position: absolute; left: 14px; bottom: -7px; width: 1px; height: 7px; background: var(--ink); }
+.lead button { font: italic 13.5px/1 var(--f-chart); color: var(--ink); }
+.lead button:hover { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: .6px; }
+.lead kbd { font: 400 13px/1 var(--f-chart); color: var(--cap); margin-left: 5px; }
+
+.colophon { margin-top: 70px; padding-top: 14px; position: relative; color: var(--cap); }
+.colophon::before { content: ""; position: absolute; left: 0; top: 0; width: 54px; border-top: 1px solid var(--ink); }
+
+/* m: the margin is struck; only the soundings remain */
+.plan.no-margin .margin, .plan.no-margin .outer, .plan.no-margin .leaders { visibility: hidden; }
+.section-fig { margin: 0; }
+.section-fig figcaption { font-size: 13px; line-height: 1.4; color: var(--cap); margin: 2px 0 0 26px; max-width: 400px; }
+
+/* ───────────────────────── the fair sheet (studio) ───────────────────────── */
+.plan.fair .text { outline: none; caret-color: var(--ink); }
+.plan.fair .text p { text-indent: 1.5em; }
+.plan.fair .text p:first-child { text-indent: 0; }
+.plan.fair .text p.dlg { text-indent: 1.5em; }
+.plan.fair .text.partial p:last-child::after { content: ""; }
+.unsurveyed { margin-left: calc(var(--gut) + 18px); width: var(--meas); margin-top: 34px; padding-top: 12px; position: relative; display: flex; flex-direction: column; gap: 4px; }
+.unsurveyed[hidden] { display: none; }
+.unsurveyed::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 5px;
+  background: repeating-linear-gradient(-55deg, var(--ink) 0 .7px, transparent .7px 5px); border-top: .7px solid var(--ink); }
+.unsurveyed .hers { margin-top: 10px; font-size: 17px; }
+
+/* the manuscript as a section, standing in the gutter while the copy scrolls */
+.ms-side { position: absolute; left: 22px; top: 62px; width: calc(250px - 62px); pointer-events: none; transition: opacity .6s; }
+@media (max-width: 1500px) { .ms-side { left: 14px; width: 152px; } }
+@media (min-width: 2100px) { .ms-side { left: 180px; width: 300px; } }
+.ms-side > * { pointer-events: auto; }
+body.quiet .ms-side { opacity: .35; }
+.sec-cap .ital, .tide-box .ital { font-size: 13px; color: var(--cap); margin-top: 2px; }
+.ms-section { display: block; margin-top: 4px; overflow: visible; }
+.ms-section .surf { stroke: var(--ink); stroke-width: 1; }
+.ms-section .pt { font: italic 10.5px var(--f-chart); fill: var(--ink-2); }
+.ms-section .row { cursor: pointer; }
+.ms-section .row .n { font: 10.5px var(--f-chart); fill: var(--ink-2); }
+.ms-section .row .cast { stroke: var(--hair); stroke-width: .5; }
+.ms-section .row circle { fill: var(--ink); }
+.ms-section .row .sv { font: italic 13px var(--f-chart); fill: var(--ink-2); }
+.ms-section .row .sv.blank { fill: var(--hair-2); }
+.ms-section .row .stq { font-size: 10.5px; fill: var(--cap); }
+.ms-section .row:hover .cast { stroke: var(--ink); }
+.ms-section .row:hover .n, .ms-section .row:hover .sv { fill: var(--ink); }
+.ms-section .row.cur .n { fill: var(--ink); font-weight: 700; }
+.ms-section .row.cur .cast { stroke: var(--ink); stroke-width: 1.1; }
+.ms-section .row.cur .sv { fill: var(--ink); }
+.ms-section .fixc { fill: var(--paper) !important; stroke: var(--graphite); stroke-width: 1; }
+.ms-section .bed { fill: none; stroke: var(--ink); stroke-width: .8; }
+.ms-section .hch { stroke: var(--ink); stroke-width: .45; }
+.ms-section .infer { cursor: pointer; }
+.ms-section .infer path { fill: none; stroke: var(--magenta); stroke-width: .9; }
+.ms-section .infer .flr { fill: var(--magenta); stroke: none; }
+.ms-section .infer text { font: italic 13px var(--f-chart); fill: var(--magenta); }
+.tide-box { margin-top: 22px; }
+.tide-svg { display: block; overflow: visible; margin-top: 2px; }
+.tide-svg .surf { stroke: var(--ink); stroke-width: .8; }
+.tide-svg .surf2 { stroke: var(--hair-2); stroke-width: .6; }
+.tide-svg .tk { stroke: var(--ink); stroke-width: .5; }
+.tide-svg .ax { font: 10.5px var(--f-chart); fill: var(--ink-2); }
+.tide-svg .tide { fill: none; stroke: var(--ink); stroke-width: .9; }
+.tide-svg .hw { font: italic 10.5px var(--f-chart); fill: var(--ink-2); }
+.tide-svg .sit { fill: none; stroke: var(--graphite); stroke-width: 1; }
+.tide-box .sit-cap { margin-top: -2px; }
+
+/* small corrections: the repository's commits, where a chart prints its notices */
+.corrections .ital { font-size: 13px; color: var(--cap); margin: 2px 0 9px; }
+.corr { display: grid; grid-template-columns: 30px 58px 26px 1fr; gap: 0 8px; align-items: baseline; padding: 2.5px 0; opacity: .62; }
+.corr.on { opacity: 1; }
+.corr .yr { font: 13px/1 var(--f-chart); color: var(--ink-2); }
+.corr .hash { font: 13px/1 var(--f-codex); color: var(--ink-2); letter-spacing: -.01em; }
+.corr .snd { font-size: 13px; text-align: right; }
+.corr .hers { font-size: 14.5px; line-height: 1.3; }
+.note.backs .xrefs { margin-top: 2px; }
+.ms-section .pt, .ms-section .infer text, .ms-section .row .sv { paint-order: stroke; stroke: var(--paper); stroke-width: 3.5px; stroke-linejoin: round; }

@@ -1,0 +1,537 @@
+[
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "wait": 1200
+ },
+ {
+  "shot": "design/directions/06-codex/shots/01-library.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 260
+ },
+ {
+  "shot": "design/directions/06-codex/shots/02-library-to-reader.png"
+ },
+ {
+  "wait": 1600
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/03-reader.png"
+ },
+ {
+  "drag": [
+   [
+    748,
+    703
+   ],
+   [
+    990,
+    703
+   ]
+  ],
+  "ms": 500
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/directions/06-codex/shots/04-reader-selecting.png"
+ },
+ {
+  "key": "o"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "type": "Not whiteness: the idea of it. He is describing a word."
+ },
+ {
+  "wait": 500
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/05-reader-annotating.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "eval": "LG.leaf.scrollTop=1400"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "eval": "LG.go(\"library\")"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "key": "Alt+ArrowLeft"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/06-reader-position-kept.png"
+ },
+ {
+  "eval": "LG.go(\"reader/t-inferno-1\")"
+ },
+ {
+  "wait": 2400
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "eval": "LG.leaf.scrollTop=1850"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/06-codex/shots/07-reader-unread-resolving.png"
+ },
+ {
+  "eval": "LG.go(\"summon\")"
+ },
+ {
+  "wait": 2400
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/08-summon-asking.png"
+ },
+ {
+  "wait": 20000
+ },
+ {
+  "shot": "design/directions/06-codex/shots/09-summon-answered.png"
+ },
+ {
+  "eval": "LG.go(\"studio\")"
+ },
+ {
+  "wait": 2600
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/10-studio.png"
+ },
+ {
+  "eval": "LG.go(\"human-memory\")"
+ },
+ {
+  "wait": 2600
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/11-human-memory.png"
+ },
+ {
+  "eval": "LG.go(\"agent-memory/claude\")"
+ },
+ {
+  "wait": 2600
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/12-agent-memory-claude.png"
+ },
+ {
+  "eval": "LG.go(\"agent-memory/codex\")"
+ },
+ {
+  "wait": 2600
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/13-agent-memory-codex.png"
+ },
+ {
+  "eval": "LG.go(\"discovery\")"
+ },
+ {
+  "wait": 3200
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/14-discovery-kept.png"
+ },
+ {
+  "eval": "LG.go(\"discovery/d-28\")"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/15-discovery-unread.png"
+ },
+ {
+  "key": "a"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "key": "b"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "key": "c"
+ },
+ {
+  "wait": 1400
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/16-discovery-examining.png"
+ },
+ {
+  "eval": "LG.go(\"graph\")"
+ },
+ {
+  "wait": 3400
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "key": "0"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "shot": "design/directions/06-codex/shots/17-graph-far.png"
+ },
+ {
+  "eval": "(()=>{const d=LG.graphDebug;const c=d.g.clusters[0];d.fly(c.wx+120,c.wy,0.4*1.95,true);})()"
+ },
+ {
+  "wait": 1400
+ },
+ {
+  "shot": "design/directions/06-codex/shots/18-graph-between.png"
+ },
+ {
+  "eval": "(()=>{const d=LG.graphDebug;const c=d.g.clusters[0];d.fly(c.wx+40,c.wy-60,0.4*3.4,true);})()"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "shot": "design/directions/06-codex/shots/19-graph-middle.png"
+ },
+ {
+  "eval": "(()=>{const d=LG.graphDebug;const n=d.g.byId['m-whiteness'];d.fly(n.wx+60,n.wy+40,0.4*4.6,true);})()"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "shot": "design/directions/06-codex/shots/20-graph-deciphering.png"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "shot": "design/directions/06-codex/shots/21-graph-near.png"
+ },
+ {
+  "eval": "(()=>{const d=LG.graphDebug;const n=d.g.byId['w-moby-dick'];d.select(n.index,false);d.fly(n.wx,n.wy,0.4*3.4,true);})()"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "shot": "design/directions/06-codex/shots/22-graph-hub.png"
+ },
+ {
+  "eval": "(()=>{const d=LG.graphDebug;const i=d.g.nodes.findIndex(n=>!n.real&&n.weight>0.4);d.select(i,true);})()"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 700
+ },
+ {
+  "shot": "design/directions/06-codex/shots/23-graph-grown-answers.png"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "key": "0"
+ },
+ {
+  "wait": 1600
+ },
+ {
+  "key": "k"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "eval": "(()=>{const d=LG.graphDebug;const i=d.g.clusters.findIndex(c=>c.name==='Salt');d.st.hoverField=i;d.showField(i);})()"
+ },
+ {
+  "wait": 700
+ },
+ {
+  "shot": "design/directions/06-codex/shots/24-graph-key-and-card.png"
+ },
+ {
+  "eval": "(()=>{const d=LG.graphDebug;d.st.hoverField=-1;d.showField(-1);})()"
+ },
+ {
+  "key": "k"
+ },
+ {
+  "wait": 600
+ },
+ {
+  "key": "a"
+ },
+ {
+  "wait": 8600
+ },
+ {
+  "shot": "design/directions/06-codex/shots/25-graph-ambient-quote.png"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "eval": "LG.go(\"reader/t-moby-dick-42\")"
+ },
+ {
+  "wait": 2600
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "key": "j"
+ },
+ {
+  "key": "j"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "key": "g"
+ },
+ {
+  "wait": 380
+ },
+ {
+  "shot": "design/directions/06-codex/shots/26-reader-to-graph.png"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "shot": "design/directions/06-codex/shots/27-reader-to-graph-landed.png"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "wait": 1600
+ },
+ {
+  "shot": "design/directions/06-codex/shots/28-graph-escape-to-reader.png"
+ },
+ {
+  "key": "?"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/06-codex/shots/29-key.png"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "eval": "LG.leaf.scrollTop=900"
+ },
+ {
+  "wait": 400
+ },
+ {
+  "eval": "LG.toggleNight(true)"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "shot": "design/directions/06-codex/shots/30-night-lamp.png"
+ },
+ {
+  "wait": 1400
+ },
+ {
+  "shot": "design/directions/06-codex/shots/31-reader-night.png"
+ },
+ {
+  "eval": "LG.go(\"studio\")"
+ },
+ {
+  "wait": 2800
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "shot": "design/directions/06-codex/shots/32-studio-night.png"
+ },
+ {
+  "eval": "LG.go(\"graph\")"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "key": "0"
+ },
+ {
+  "wait": 1600
+ },
+ {
+  "shot": "design/directions/06-codex/shots/33-graph-night.png"
+ },
+ {
+  "eval": "LG.toggleNight(false)"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "goto": "design/directions/06-codex/index.html#library"
+ },
+ {
+  "wait": 3000
+ },
+ {
+  "eval": "document.querySelector('.tray').scrollIntoView({block:'center'})"
+ },
+ {
+  "move": [
+   1590,
+   990
+  ]
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/directions/06-codex/shots/34-library-corpus-libri.png"
+ }
+]

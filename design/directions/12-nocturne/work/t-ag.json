@@ -1,0 +1,8 @@
+[
+ {"goto":"design/directions/12-nocturne/index.html#summon","waitAfter":3000},
+ {"shot":"design/directions/12-nocturne/work/ag1.png"},
+ {"wait":6000},
+ {"eval":"(()=>{const f=document.querySelector('.answer.open .ans-voice:last-child');f&&f.scrollIntoView({block:'center'});return !!f})()"},
+ {"wait":900},
+ {"shot":"design/directions/12-nocturne/work/ag2.png"}
+]

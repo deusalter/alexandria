@@ -1,0 +1,884 @@
+{
+  "id": "t-inferno-1",
+  "workId": "w-divine-comedy",
+  "title": "Inferno, Canto I",
+  "label": "Canto I",
+  "form": "verse",
+  "author": "Dante Alighieri",
+  "translator": "Henry Wadsworth Longfellow",
+  "source": {
+    "name": "Project Gutenberg",
+    "ebook": 1001,
+    "url": "https://www.gutenberg.org/ebooks/1001"
+  },
+  "words": 1089,
+  "blocks": [
+    {
+      "id": "t-inferno-1:1",
+      "n": 1,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 1,
+          "text": "Midway upon the journey of our life"
+        },
+        {
+          "n": 2,
+          "text": "I found myself within a forest dark,"
+        },
+        {
+          "n": 3,
+          "text": "For the straightforward pathway had been lost."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:2",
+      "n": 2,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 4,
+          "text": "Ah me! how hard a thing it is to say"
+        },
+        {
+          "n": 5,
+          "text": "What was this forest savage, rough, and stern,"
+        },
+        {
+          "n": 6,
+          "text": "Which in the very thought renews the fear."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:3",
+      "n": 3,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 7,
+          "text": "So bitter is it, death is little more;"
+        },
+        {
+          "n": 8,
+          "text": "But of the good to treat, which there I found,"
+        },
+        {
+          "n": 9,
+          "text": "Speak will I of the other things I saw there."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:4",
+      "n": 4,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 10,
+          "text": "I cannot well repeat how there I entered,"
+        },
+        {
+          "n": 11,
+          "text": "So full was I of slumber at the moment"
+        },
+        {
+          "n": 12,
+          "text": "In which I had abandoned the true way."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:5",
+      "n": 5,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 13,
+          "text": "But after I had reached a mountain’s foot,"
+        },
+        {
+          "n": 14,
+          "text": "At that point where the valley terminated,"
+        },
+        {
+          "n": 15,
+          "text": "Which had with consternation pierced my heart,"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:6",
+      "n": 6,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 16,
+          "text": "Upward I looked, and I beheld its shoulders,"
+        },
+        {
+          "n": 17,
+          "text": "Vested already with that planet’s rays"
+        },
+        {
+          "n": 18,
+          "text": "Which leadeth others right by every road."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:7",
+      "n": 7,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 19,
+          "text": "Then was the fear a little quieted"
+        },
+        {
+          "n": 20,
+          "text": "That in my heart’s lake had endured throughout"
+        },
+        {
+          "n": 21,
+          "text": "The night, which I had passed so piteously."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:8",
+      "n": 8,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 22,
+          "text": "And even as he, who, with distressful breath,"
+        },
+        {
+          "n": 23,
+          "text": "Forth issued from the sea upon the shore,"
+        },
+        {
+          "n": 24,
+          "text": "Turns to the water perilous and gazes;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:9",
+      "n": 9,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 25,
+          "text": "So did my soul, that still was fleeing onward,"
+        },
+        {
+          "n": 26,
+          "text": "Turn itself back to re-behold the pass"
+        },
+        {
+          "n": 27,
+          "text": "Which never yet a living person left."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:10",
+      "n": 10,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 28,
+          "text": "After my weary body I had rested,"
+        },
+        {
+          "n": 29,
+          "text": "The way resumed I on the desert slope,"
+        },
+        {
+          "n": 30,
+          "text": "So that the firm foot ever was the lower."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:11",
+      "n": 11,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 31,
+          "text": "And lo! almost where the ascent began,"
+        },
+        {
+          "n": 32,
+          "text": "A panther light and swift exceedingly,"
+        },
+        {
+          "n": 33,
+          "text": "Which with a spotted skin was covered o’er!"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:12",
+      "n": 12,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 34,
+          "text": "And never moved she from before my face,"
+        },
+        {
+          "n": 35,
+          "text": "Nay, rather did impede so much my way,"
+        },
+        {
+          "n": 36,
+          "text": "That many times I to return had turned."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:13",
+      "n": 13,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 37,
+          "text": "The time was the beginning of the morning,"
+        },
+        {
+          "n": 38,
+          "text": "And up the sun was mounting with those stars"
+        },
+        {
+          "n": 39,
+          "text": "That with him were, what time the Love Divine"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:14",
+      "n": 14,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 40,
+          "text": "At first in motion set those beauteous things;"
+        },
+        {
+          "n": 41,
+          "text": "So were to me occasion of good hope,"
+        },
+        {
+          "n": 42,
+          "text": "The variegated skin of that wild beast,"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:15",
+      "n": 15,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 43,
+          "text": "The hour of time, and the delicious season;"
+        },
+        {
+          "n": 44,
+          "text": "But not so much, that did not give me fear"
+        },
+        {
+          "n": 45,
+          "text": "A lion’s aspect which appeared to me."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:16",
+      "n": 16,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 46,
+          "text": "He seemed as if against me he were coming"
+        },
+        {
+          "n": 47,
+          "text": "With head uplifted, and with ravenous hunger,"
+        },
+        {
+          "n": 48,
+          "text": "So that it seemed the air was afraid of him;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:17",
+      "n": 17,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 49,
+          "text": "And a she-wolf, that with all hungerings"
+        },
+        {
+          "n": 50,
+          "text": "Seemed to be laden in her meagreness,"
+        },
+        {
+          "n": 51,
+          "text": "And many folk has caused to live forlorn!"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:18",
+      "n": 18,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 52,
+          "text": "She brought upon me so much heaviness,"
+        },
+        {
+          "n": 53,
+          "text": "With the affright that from her aspect came,"
+        },
+        {
+          "n": 54,
+          "text": "That I the hope relinquished of the height."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:19",
+      "n": 19,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 55,
+          "text": "And as he is who willingly acquires,"
+        },
+        {
+          "n": 56,
+          "text": "And the time comes that causes him to lose,"
+        },
+        {
+          "n": 57,
+          "text": "Who weeps in all his thoughts and is despondent,"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:20",
+      "n": 20,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 58,
+          "text": "E’en such made me that beast withouten peace,"
+        },
+        {
+          "n": 59,
+          "text": "Which, coming on against me by degrees"
+        },
+        {
+          "n": 60,
+          "text": "Thrust me back thither where the sun is silent."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:21",
+      "n": 21,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 61,
+          "text": "While I was rushing downward to the lowland,"
+        },
+        {
+          "n": 62,
+          "text": "Before mine eyes did one present himself,"
+        },
+        {
+          "n": 63,
+          "text": "Who seemed from long-continued silence hoarse."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:22",
+      "n": 22,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 64,
+          "text": "When I beheld him in the desert vast,"
+        },
+        {
+          "n": 65,
+          "text": "“Have pity on me,” unto him I cried,"
+        },
+        {
+          "n": 66,
+          "text": "“Whiche’er thou art, or shade or real man!”"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:23",
+      "n": 23,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 67,
+          "text": "He answered me: “Not man; man once I was,"
+        },
+        {
+          "n": 68,
+          "text": "And both my parents were of Lombardy,"
+        },
+        {
+          "n": 69,
+          "text": "And Mantuans by country both of them."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:24",
+      "n": 24,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 70,
+          "text": "‘Sub Julio’ was I born, though it was late,"
+        },
+        {
+          "n": 71,
+          "text": "And lived at Rome under the good Augustus,"
+        },
+        {
+          "n": 72,
+          "text": "During the time of false and lying gods."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:25",
+      "n": 25,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 73,
+          "text": "A poet was I, and I sang that just"
+        },
+        {
+          "n": 74,
+          "text": "Son of Anchises, who came forth from Troy,"
+        },
+        {
+          "n": 75,
+          "text": "After that Ilion the superb was burned."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:26",
+      "n": 26,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 76,
+          "text": "But thou, why goest thou back to such annoyance?"
+        },
+        {
+          "n": 77,
+          "text": "Why climb’st thou not the Mount Delectable,"
+        },
+        {
+          "n": 78,
+          "text": "Which is the source and cause of every joy?”"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:27",
+      "n": 27,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 79,
+          "text": "“Now, art thou that Virgilius and that fountain"
+        },
+        {
+          "n": 80,
+          "text": "Which spreads abroad so wide a river of speech?”"
+        },
+        {
+          "n": 81,
+          "text": "I made response to him with bashful forehead."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:28",
+      "n": 28,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 82,
+          "text": "“O, of the other poets honour and light,"
+        },
+        {
+          "n": 83,
+          "text": "Avail me the long study and great love"
+        },
+        {
+          "n": 84,
+          "text": "That have impelled me to explore thy volume!"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:29",
+      "n": 29,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 85,
+          "text": "Thou art my master, and my author thou,"
+        },
+        {
+          "n": 86,
+          "text": "Thou art alone the one from whom I took"
+        },
+        {
+          "n": 87,
+          "text": "The beautiful style that has done honour to me."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:30",
+      "n": 30,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 88,
+          "text": "Behold the beast, for which I have turned back;"
+        },
+        {
+          "n": 89,
+          "text": "Do thou protect me from her, famous Sage,"
+        },
+        {
+          "n": 90,
+          "text": "For she doth make my veins and pulses tremble.”"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:31",
+      "n": 31,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 91,
+          "text": "“Thee it behoves to take another road,”"
+        },
+        {
+          "n": 92,
+          "text": "Responded he, when he beheld me weeping,"
+        },
+        {
+          "n": 93,
+          "text": "“If from this savage place thou wouldst escape;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:32",
+      "n": 32,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 94,
+          "text": "Because this beast, at which thou criest out,"
+        },
+        {
+          "n": 95,
+          "text": "Suffers not any one to pass her way,"
+        },
+        {
+          "n": 96,
+          "text": "But so doth harass him, that she destroys him;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:33",
+      "n": 33,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 97,
+          "text": "And has a nature so malign and ruthless,"
+        },
+        {
+          "n": 98,
+          "text": "That never doth she glut her greedy will,"
+        },
+        {
+          "n": 99,
+          "text": "And after food is hungrier than before."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:34",
+      "n": 34,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 100,
+          "text": "Many the animals with whom she weds,"
+        },
+        {
+          "n": 101,
+          "text": "And more they shall be still, until the Greyhound"
+        },
+        {
+          "n": 102,
+          "text": "Comes, who shall make her perish in her pain."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:35",
+      "n": 35,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 103,
+          "text": "He shall not feed on either earth or pelf,"
+        },
+        {
+          "n": 104,
+          "text": "But upon wisdom, and on love and virtue;"
+        },
+        {
+          "n": 105,
+          "text": "’Twixt Feltro and Feltro shall his nation be;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:36",
+      "n": 36,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 106,
+          "text": "Of that low Italy shall he be the saviour,"
+        },
+        {
+          "n": 107,
+          "text": "On whose account the maid Camilla died,"
+        },
+        {
+          "n": 108,
+          "text": "Euryalus, Turnus, Nisus, of their wounds;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:37",
+      "n": 37,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 109,
+          "text": "Through every city shall he hunt her down,"
+        },
+        {
+          "n": 110,
+          "text": "Until he shall have driven her back to Hell,"
+        },
+        {
+          "n": 111,
+          "text": "There from whence envy first did let her loose."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:38",
+      "n": 38,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 112,
+          "text": "Therefore I think and judge it for thy best"
+        },
+        {
+          "n": 113,
+          "text": "Thou follow me, and I will be thy guide,"
+        },
+        {
+          "n": 114,
+          "text": "And lead thee hence through the eternal place,"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:39",
+      "n": 39,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 115,
+          "text": "Where thou shalt hear the desperate lamentations,"
+        },
+        {
+          "n": 116,
+          "text": "Shalt see the ancient spirits disconsolate,"
+        },
+        {
+          "n": 117,
+          "text": "Who cry out each one for the second death;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:40",
+      "n": 40,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 118,
+          "text": "And thou shalt see those who contented are"
+        },
+        {
+          "n": 119,
+          "text": "Within the fire, because they hope to come,"
+        },
+        {
+          "n": 120,
+          "text": "Whene’er it may be, to the blessed people;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:41",
+      "n": 41,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 121,
+          "text": "To whom, then, if thou wishest to ascend,"
+        },
+        {
+          "n": 122,
+          "text": "A soul shall be for that than I more worthy;"
+        },
+        {
+          "n": 123,
+          "text": "With her at my departure I will leave thee;"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:42",
+      "n": 42,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 124,
+          "text": "Because that Emperor, who reigns above,"
+        },
+        {
+          "n": 125,
+          "text": "In that I was rebellious to his law,"
+        },
+        {
+          "n": 126,
+          "text": "Wills that through me none come into his city."
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:43",
+      "n": 43,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 127,
+          "text": "He governs everywhere, and there he reigns;"
+        },
+        {
+          "n": 128,
+          "text": "There is his city and his lofty throne;"
+        },
+        {
+          "n": 129,
+          "text": "O happy he whom thereto he elects!”"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:44",
+      "n": 44,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 130,
+          "text": "And I to him: “Poet, I thee entreat,"
+        },
+        {
+          "n": 131,
+          "text": "By that same God whom thou didst never know,"
+        },
+        {
+          "n": 132,
+          "text": "So that I may escape this woe and worse,"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:45",
+      "n": 45,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 133,
+          "text": "Thou wouldst conduct me there where thou hast said,"
+        },
+        {
+          "n": 134,
+          "text": "That I may see the portal of Saint Peter,"
+        },
+        {
+          "n": 135,
+          "text": "And those thou makest so disconsolate.”"
+        }
+      ]
+    },
+    {
+      "id": "t-inferno-1:46",
+      "n": 46,
+      "type": "stanza",
+      "lines": [
+        {
+          "n": 136,
+          "text": "Then he moved on, and I behind him followed."
+        }
+      ]
+    }
+  ],
+  "footnotes": []
+}

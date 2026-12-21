@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tacet — Alexandria</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="css/tacet.css">
+<script src="/design/shared/corpus.all.js"></script>
+</head>
+<body class="day">
+<!-- The rehearsal spine: the whole of Alexandria as one long score, read downward. Each letter is a place in it. -->
+<nav id="spine" aria-label="rehearsal marks: places in the score">
+  <div class="spine-staff"></div>
+  <div id="marks"></div>
+  <div class="spine-cursor" aria-hidden="true"></div>
+  <span class="wordmark">Alexandria</span>
+</nav>
+<!-- Performance directions: the only chrome, set like the words a composer writes over a system. -->
+<div id="directions">
+  <span id="axis" class="axis-note"></span>
+  <span id="dyn" class="dyn" hidden>
+    <button data-dyn="tacet" title="1 — the book alone">tacet</button>
+    <button data-dyn="reduction" title="2 — what sounds at the cue">reduction</button>
+    <button data-dyn="tutti" title="3 — every part written out">tutti</button>
+  </span>
+  <button id="lights" class="lights" title="H — house lights">house lights <b>up</b></button>
+</div>
+<main id="stage">
+  <section class="surface" id="s-library" data-route="library"></section>
+  <section class="surface" id="s-reader" data-route="reader"></section>
+  <section class="surface" id="s-studio" data-route="studio"></section>
+  <section class="surface" id="s-human-memory" data-route="human-memory"></section>
+  <section class="surface" id="s-agent-memory" data-route="agent-memory"></section>
+  <section class="surface" id="s-discovery" data-route="discovery"></section>
+  <section class="surface" id="s-graph" data-route="graph"></section>
+</main>
+<div id="travel" aria-hidden="true"></div>
+<div id="attacca" aria-hidden="true"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,130 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>t3 — WebGPU compute force layout (raw WGSL)</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style>
+<canvas id="c"></canvas>
+<script src="common.js"></script>
+<script type="module">
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => Q.has(k) ? parseFloat(Q.get(k)) : d;
+const N = num('n', 10000), E = num('e', 40000), STEPS = num('steps', 600);
+
+async function main() {
+  if (!navigator.gpu) { console.error('WebGPU unavailable: navigator.gpu is undefined'); return; }
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) { console.error('WebGPU unavailable: no adapter'); return; }
+  const device = await adapter.requestDevice();
+  device.lost.then((info) => console.warn('device lost:', info.reason, info.message));
+  device.addEventListener('uncapturederror', (e) => console.error('WebGPU error:', e.error.message));
+  const canvas = document.getElementById('c'); canvas.width = innerWidth; canvas.height = innerHeight;
+  const ctx = canvas.getContext('webgpu'); const format = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device, format, alphaMode: 'opaque' });
+
+  const g = AX.makeTestGraph(N, E);
+  // state: vec4f per node (xy = position, zw = velocity), two buffers ping-ponged
+  const init = new Float32Array(N * 4); const rnd = AX.mulberry32(1);
+  for (let i = 0; i < N; i++) { const r = 400 * Math.sqrt(rnd()), a = rnd() * 6.2831853; init[i * 4] = r * Math.cos(a); init[i * 4 + 1] = r * Math.sin(a); }
+  const mkState = () => device.createBuffer({ size: init.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+  const state = [mkState(), mkState()]; device.queue.writeBuffer(state[0], 0, init);
+  // CSR adjacency
+  const deg = new Uint32Array(N); for (let e = 0; e < E; e++) { deg[g.src[e]]++; deg[g.dst[e]]++; }
+  const adj = new Uint32Array(N * 2); let o = 0; for (let i = 0; i < N; i++) { adj[i * 2] = o; adj[i * 2 + 1] = deg[i]; o += deg[i]; }
+  const nbr = new Uint32Array(2 * E), fill = new Uint32Array(N);
+  for (let e = 0; e < E; e++) { const a = g.src[e], b = g.dst[e]; nbr[adj[a * 2] + fill[a]++] = b; nbr[adj[b * 2] + fill[b]++] = a; }
+  const mkBuf = (data, usage) => { const b = device.createBuffer({ size: data.byteLength, usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; };
+  const adjBuf = mkBuf(adj, GPUBufferUsage.STORAGE), nbrBuf = mkBuf(nbr, GPUBufferUsage.STORAGE);
+  const params = new Float32Array([4, 0.6, 6, 0.08, 0.82, 0.12, 60, N]); // repel, spring, rest, gravity, damp, dt, maxSpeed, count
+  const paramBuf = mkBuf(params, GPUBufferUsage.UNIFORM);
+
+  const simWGSL = /* wgsl */`
+struct Params { repel: f32, spring: f32, rest: f32, gravity: f32, damp: f32, dt: f32, maxSpeed: f32, count: f32 };
+@group(0) @binding(0) var<uniform> P: Params;
+@group(0) @binding(1) var<storage, read> src: array<vec4f>;
+@group(0) @binding(2) var<storage, read_write> dst: array<vec4f>;
+@group(0) @binding(3) var<storage, read> adj: array<vec2u>;      // (offset, degree)
+@group(0) @binding(4) var<storage, read> nbr: array<u32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let i = gid.x;
+  let n = u32(P.count);
+  if (i >= n) { return; }
+  let s = src[i];
+  let p = s.xy;
+  var f = vec2f(0.0);
+  for (var j = 0u; j < n; j++) {                        // all-pairs repulsion, softened 1/r
+    let d = p - src[j].xy;
+    f += d * (P.repel / (dot(d, d) + 9.0));
+  }
+  let a = adj[i];
+  let k = P.spring / sqrt(max(f32(a.y), 1.0));
+  for (var e = 0u; e < a.y; e++) {                      // springs: no degree cap needed here
+    let d = src[nbr[a.x + e]].xy - p;
+    let l = length(d) + 1e-4;
+    f += d / l * (l - P.rest) * k;
+  }
+  f -= p * P.gravity;
+  var v = (s.zw + f * P.dt) * P.damp;
+  let sp = length(v);
+  if (sp > P.maxSpeed) { v *= P.maxSpeed / sp; }
+  dst[i] = vec4f(p + v * P.dt, v);
+}`;
+  const simModule = device.createShaderModule({ code: simWGSL });
+  const info = await simModule.getCompilationInfo();
+  for (const m of info.messages) (m.type === 'error' ? console.error : console.warn)(`WGSL ${m.type} ${m.lineNum}:${m.linePos} ${m.message}`);
+  const simPipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: simModule, entryPoint: 'main' } });
+  const simBind = [0, 1].map((k) => device.createBindGroup({ layout: simPipe.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: paramBuf } }, { binding: 1, resource: { buffer: state[k] } }, { binding: 2, resource: { buffer: state[1 - k] } },
+    { binding: 3, resource: { buffer: adjBuf } }, { binding: 4, resource: { buffer: nbrBuf } }] }));
+
+  const drawWGSL = /* wgsl */`
+struct View { viewport: vec2f, zoom: f32, pad: f32 };
+@group(0) @binding(0) var<uniform> V: View;
+@group(0) @binding(1) var<storage, read> state: array<vec4f>;
+struct VSOut { @builtin(position) pos: vec4f, @location(0) uv: vec2f };
+@vertex fn vs(@builtin(vertex_index) vi: u32, @builtin(instance_index) ii: u32) -> VSOut {
+  let corner = vec2f(f32(vi & 1u), f32((vi >> 1u) & 1u)) * 2.0 - 1.0;   // triangle-strip quad
+  let px = state[ii].xy * V.zoom + corner * 3.0;
+  var o: VSOut; o.pos = vec4f(px * 2.0 / V.viewport, 0.0, 1.0); o.uv = corner; return o;
+}
+@fragment fn fs(i: VSOut) -> @location(0) vec4f {
+  let a = exp(-dot(i.uv, i.uv) * 3.0);
+  return vec4f(vec3f(0.9, 0.75, 0.5) * a * 0.5, 1.0);
+}`;
+  const drawModule = device.createShaderModule({ code: drawWGSL });
+  const drawPipe = device.createRenderPipeline({ layout: 'auto',
+    vertex: { module: drawModule, entryPoint: 'vs' },
+    fragment: { module: drawModule, entryPoint: 'fs', targets: [{ format, blend: { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } } }] },
+    primitive: { topology: 'triangle-strip' } });
+  const viewBuf = mkBuf(new Float32Array([canvas.width, canvas.height, num('zoom', 0.55), 0]), GPUBufferUsage.UNIFORM);
+  const drawBind = [0, 1].map((k) => device.createBindGroup({ layout: drawPipe.getBindGroupLayout(0), entries: [
+    { binding: 0, resource: { buffer: viewBuf } }, { binding: 1, resource: { buffer: state[k] } }] }));
+
+  let cur = 0;
+  function step(enc) {
+    const pass = enc.beginComputePass(); pass.setPipeline(simPipe); pass.setBindGroup(0, simBind[cur]);
+    pass.dispatchWorkgroups(Math.ceil(N / 64)); pass.end(); cur = 1 - cur;
+  }
+  function draw(enc) {
+    const pass = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), clearValue: { r: 0.01, g: 0.012, b: 0.02, a: 1 }, loadOp: 'clear', storeOp: 'store' }] });
+    pass.setPipeline(drawPipe); pass.setBindGroup(0, drawBind[cur]); pass.draw(4, N); pass.end();
+  }
+  // timing: batch of steps, then wait for the queue
+  { const enc = device.createCommandEncoder(); step(enc); device.queue.submit([enc.finish()]); await device.queue.onSubmittedWorkDone(); }
+  const t0 = performance.now();
+  for (let b = 0; b < STEPS / 20; b++) { const enc = device.createCommandEncoder(); for (let i = 0; i < 20; i++) step(enc); device.queue.submit([enc.finish()]); }
+  await device.queue.onSubmittedWorkDone();
+  const dt = performance.now() - t0;
+  // readback (mapAsync) of the full state
+  const read = device.createBuffer({ size: init.byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+  const t1 = performance.now();
+  { const enc = device.createCommandEncoder(); enc.copyBufferToBuffer(state[cur], 0, read, 0, init.byteLength); device.queue.submit([enc.finish()]); }
+  await read.mapAsync(GPUMapMode.READ); const out = new Float32Array(read.getMappedRange().slice(0)); read.unmap();
+  let bad = 0; for (let i = 0; i < out.length; i++) if (!isFinite(out[i])) bad++;
+  console.log(`WebGPU sim N=${N} E=${E}: ${STEPS} steps in ${dt.toFixed(0)} ms = ${(dt / STEPS).toFixed(3)} ms/step; readback ${(performance.now() - t1).toFixed(1)} ms; non-finite=${bad}; p0=${out[0].toFixed(1)},${out[1].toFixed(1)}`);
+  console.log('adapter:', adapter.info ? `${adapter.info.vendor} ${adapter.info.architecture} ${adapter.info.description}` : 'n/a');
+  function frame() { const enc = device.createCommandEncoder(); step(enc); draw(enc); device.queue.submit([enc.finish()]); requestAnimationFrame(frame); }
+  requestAnimationFrame(frame);
+}
+main().catch((e) => console.error('main failed', e.message));
+</script>

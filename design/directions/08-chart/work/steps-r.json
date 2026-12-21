@@ -1,0 +1,5 @@
+[
+ {"eval":"document.querySelector('#v-reader .scroll').scrollTop=1650"},{"wait":300},{"shot":"design/directions/08-chart/work/r2.png"},
+ {"eval":"document.querySelector('#v-reader .scroll').scrollTop=document.querySelector('#v-reader .scroll').scrollHeight-1500"},{"wait":300},{"shot":"design/directions/08-chart/work/r3.png"},
+ {"key":"n"},{"wait":300},{"shot":"design/directions/08-chart/work/r4.png"}
+]

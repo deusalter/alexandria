@@ -1,0 +1,175 @@
+{
+  "id": "celestial",
+  "title": "Uranographia — a celestial atlas of one mind",
+  "tagline": "Fifteen years of one person's archive engraved as the fixed stars of a turning sky, which three agents may redraw, each in its own ink, and none may move a star.",
+  "concept": "Ines Varley's archive is set on a true celestial sphere: Whiteness at the pole, the other motifs as constellations along an ecliptic in the order they entered her notes, so the densest band of stars is also the path of her years. The stars (records) and their relations are fixed. Figures, names, the order of the zodiac, the plate's ink and light, what is above the horizon are drawn: by the record's own engraver, or by an agent. Claude Code, Codex and Antigravity each chart the same sky differently (a fine engraved double-line serpent through her real records by date on warm candlelit night; a crisp double-rule surveyor's triangulation frame with philological atlas names on cyanotype paper; a translucent twin-tailed comet streaming toward its strongest neighbour), and each emendation is entered in the errata, in its own ink and seal.",
+  "technique": "Raw WebGL2, one RGBA16F additive target (light at night, Beer–Lambert ink density on the chart) with bloom + ACES or paper composite, plus a smooth GPU-snapshotted night↔chart cross-dissolve. Nodes are unit vectors on the sphere; azimuthal-equidistant ↔ gnomonic projection; quaternion camera with velocity-capped wheel easing. Figures: capsule skeletons rasterised to an R16F atlas, iso-contoured and hatched in the fragment shader; agent figures are engraved as fine copperplate linework behind labels (Claude's tapering double-line serpent, Codex's double-rule triangulation frame, Antigravity's analytical spherical translucent comet veil + copperplate striae). Per-constellation and per-kind gains are uniform arrays read by the star and edge shaders, with 20k faint-star & density thinning so dense clusters stay crisp. A single unified spatial occupancy pass declutters constellation titles (per-glyph arc boxes), agent margin notes, compass tags, star names, asterism tags, Bayer letters, years, and declinations in strict priority order. All directives go through one executor (js/hand.js), exposed as window.graph and over postMessage (including hosted mode ?embed=1&hosted=1).",
+  "renderer": "WebGL2 (raw, instanced, RGBA16F float targets)",
+  "honestyRule": "Three layers, never confused. The record: every line from star to star is a relation in her archive, star colour is whose words, magnitude is how much of the archive touches it, place on the ecliptic is her years; no agent can change these (a directive that tries is refused and the refusal is logged). The agent's reading: inferred relations, dotted, with their confidence. The agent's arrangement: figures, names, order, ink, light, horizon. These are always drawn in the agent's ink with its seal, a broken outer burin, an 'EMENDED BY …' rim and a corner cartouche at every power, so a still of any part says whose hand it is. U shows the plate as the record has it, instantly; revert takes every arrangement off; D still lifts all decoration.",
+  "nodesDefault": 5000,
+  "nodesTested": 20000,
+  "performance": "Headless Edge, ANGLE/D3D11, RTX 6000 Ada; rAF 240 Hz headless, so we report JS work per frame and GPU timer-query time. 1600×1000: 5k 1.45 ms JS, 0.4–2.9 ms GPU; 10k 1.5 ms JS far, 2.2 ms mid; 20k 2.0 ms JS far, 2.8 ms mid; frame interval 4.2 ms (p95 4.3). Layout once: 0.2 s at 5k, 0.37 s at 10k, 0.75 s at 20k. Round three (rAF in headless Edge, 1600×1000): 5k idle 238 fps p95 4.3 ms, drag 223/4.5, wheel 179/12.5, during an agent's recompose 181/12.5; 20k idle 226/8.2, drag 221/8.3, wheel 147/16.7, recompose 163/12.4.",
+  "keys": "drag turn · wheel or +/- power · arrows pan · click open a star · Enter fall into its page · / seek · Esc back · 0/Home whole plate · D decoration · L legend · T night/chart · V chart/dome · G sky/globe · [ ] epoch · A ambient · U the record, unarranged (instant) · B what the agent is given · E errata · Backspace step back · K / X keep or set aside a proposal · Commission chip (bottom right, expands on hover)",
+  "url": "index.html",
+  "embedUrl": "index.html?embed=1",
+  "ambientUrl": "index.html?ambient=1",
+  "shots": [
+    {
+      "file": "shots/01-far.png",
+      "caption": "Naked eye, 1600×1000, untouched: centred plate with eight pale nebular washes (decoration, lifted by D), title top left, quiet L legend trigger top right, and a single-word Commission chip bottom right that expands on hover."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "Opera glass held on Whiteness: unified label collision pass keeps constellation title, compass card lozenges, star names, asterisms, and Bayer letters completely clear of one another."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "Telescope in Snow and ice: every star that fits is named cleanly without overlap; generated stars stippled, real records solid."
+    },
+    {
+      "file": "shots/04-selected.png",
+      "caption": "A star held in the eyepiece: The Odyssey, its real text and its 53 companions grouped by relation kind."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient, opening act: a real discovery falls as a meteor between constellations and is named with its sigil before the tour glides into opera-glass visits."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "D on the same Whiteness view: figures, glints, dust removed; what remains is data, including the asterisms dashed in their dominant relation kind and cleanly decluttered."
+    },
+    {
+      "file": "shots/07-agent-claude-redraws-salt.png",
+      "caption": "Claude Code redraws Salt: fine engraved tapering double-line amber serpent with cross-ticks and open lozenge stations on warm candlelit night, renamed “Bible (KJV)” with Claude’s sigil seal, errata auto-collapsed to a one-line stamp."
+    },
+    {
+      "file": "shots/08-agent-antigravity-redraws-salt.png",
+      "caption": "The same view, Antigravity: Salt as a translucent twin-tailed comet (pearl-rose coma, cool straight ion ray, curved rose dust plume) anchored at α, renamed “the Datum Plane” with zero label collisions and violet-stars refusal noted in the one-line stamp."
+    },
+    {
+      "file": "shots/09-agent-untouched-salt.png",
+      "caption": "The same view as 07 after U: the plate as the record has it, the agent’s figure, name and note gone at once, one quiet line in the bottom left; U returns it."
+    },
+    {
+      "file": "shots/10-agent-codex-recomposes-errata.png",
+      "caption": "Codex recomposes the plate: engraved cyanotype chart (cross-dissolved from night), zodiac reordered by size, the four smallest constellations folded below the horizon; Errata opened on demand with E."
+    },
+    {
+      "file": "shots/11-agent-proposal-in-ambient.png",
+      "caption": "Ambient with unasked initiative: Claude Code’s proposal surfaced directly at opera-glass zoom where its agent-tagged asterisms are clearly visible before pressing K or X."
+    },
+    {
+      "file": "shots/12-agent-codex-redraws-salt-brief.png",
+      "caption": "B: live agent brief beside Errata over Codex’s cyanotype double-rule surveyor’s triangulation frame and philological atlas name for Salt."
+    },
+    {
+      "file": "shots/13-far-1440.png",
+      "caption": "Far view at 1440×900, centred and untouched."
+    },
+    {
+      "file": "shots/14-far-2560.png",
+      "caption": "Far view at 2560×1440, centred and untouched, with viewport-scaled plate typography and controls."
+    },
+    {
+      "file": "shots/hero-far@2x.png",
+      "caption": "The centred plate at 2× (3200×2000)."
+    },
+    {
+      "file": "shots/embed-900x600.png",
+      "caption": "Embed mode (?embed=1) at 900×600: edge-to-edge centred plate, no title block, quiet L button and hover-expanded Commission chip."
+    },
+    {
+      "file": "shots/embed-1600x1000.png",
+      "caption": "Embed mode (?embed=1) at 1600×1000: edge-to-edge centred plate, no title block, full interactive controls."
+    },
+    {
+      "file": "shots/15-look-claude-vellum-folio.png",
+      "caption": "Whole-image look by Claude Code — Cellarius Vellum Folio: warm laid vellum paper, copperplate plate-mark bevel, sepia-umber engraving, vermilion-gilt rim, and gentle echoes emphasis."
+    },
+    {
+      "file": "shots/16-look-antigravity-boreal-twilight.png",
+      "caption": "Whole-image look by Antigravity — Boreal Twilight Planisphere: obsidian-teal astronomical dusk, translucent emerald aurora veil, horizon airglow, oxidized silver-verdigris rim, and stereographic astrolabe projection."
+    }
+  ],
+  "video": "shots/ambient.webm",
+  "arrangeUrl": "index.html?arrange=claude:redraw:salt   (agent:request:target, comma-separated; requests redraw, light, name, years, recompose)",
+  "proposalUrl": "index.html?ambient=1&propose=1",
+  "directives": [
+    {
+      "verb": "order",
+      "kind": "composition",
+      "does": "reorders the zodiac (by her years, by size, or by kinship); the ecliptic’s lettering changes to say so"
+    },
+    {
+      "verb": "promote",
+      "kind": "composition",
+      "does": "lifts one constellation (and any named companions) and lets the rest recede; nothing is hidden"
+    },
+    {
+      "verb": "fold",
+      "kind": "composition",
+      "does": "folds constellations below the horizon of attention: dimmed to a trace, never deleted, and counted on the plate"
+    },
+    {
+      "verb": "ink",
+      "kind": "appearance",
+      "does": "sets the plate’s condition (night or chart) and the tint of its sky; star colours are provenance and are refused"
+    },
+    {
+      "verb": "light",
+      "kind": "appearance",
+      "does": "sets exposure and bloom of the night plate; asking to recolour stars is refused"
+    },
+    {
+      "verb": "weight",
+      "kind": "appearance",
+      "does": "gives one kind of relation more weight and lets the others recede; the line language is kept"
+    },
+    {
+      "verb": "redraw",
+      "kind": "figures",
+      "does": "grows a new figure for a constellation from the agent’s own choice of its stars, in the agent’s ink and burin"
+    },
+    {
+      "verb": "rename",
+      "kind": "figures",
+      "does": "gives a constellation or an asterism the agent’s name for it; the record’s name stays beneath"
+    },
+    {
+      "verb": "annotate",
+      "kind": "figures",
+      "does": "writes a note in the margin of the plate, pinned to a star or constellation"
+    },
+    {
+      "verb": "frame",
+      "kind": "camera",
+      "does": "points the instrument: the whole plate, the opera glass on a constellation, or the telescope on a star"
+    },
+    {
+      "verb": "epoch",
+      "kind": "time",
+      "does": "sets the plate to a year (the sky fills to what she had written by then)"
+    },
+    {
+      "verb": "horizon",
+      "kind": "camera",
+      "does": "stands the viewer under the dome over Leith, turned so the target has risen"
+    },
+    {
+      "verb": "pause",
+      "kind": "time",
+      "does": "holds the plate still for a number of seconds (tempo)"
+    },
+    {
+      "verb": "keep",
+      "kind": "keeping",
+      "does": "keeps the current arrangement as a named view the owner can return to"
+    },
+    {
+      "verb": "revert",
+      "kind": "keeping",
+      "does": "takes every arrangement off the plate"
+    }
+  ],
+  "api": "window.graph: direct(list, opts), plan(agent, request, target), ask(agent, request, target), requests, verbs, describe(), log(), stepTo(k), stepBack(), revert(), pristine(on), propose(agent, target), keep(), busy()"
+}

@@ -1,0 +1,1777 @@
+/* ==========================================================================
+   PAPER ENGINE — Direction 05 (05-machina)
+   Portable Theme Pack for Alexandria Specimen
+   Engraved copperplate volvelle & Petra Sancta tincture grammar.
+   Zero grey fills. Zero drop shadows. Zero paper grain. Tone is line.
+   ========================================================================== */
+
+:root {
+  --paper: #EFECE3;
+  --leaf: #F6F4EC;
+  --ink: #1A1916;
+  --soft: #57534A;
+  --hair: #B5B0A2;
+  --faint: #D9D5C8;
+
+  --gules: #B32A1C;
+  --gules-text: #9A2417;
+  --azure: #27528F;
+  --or: #8C6A10;
+  --vert: #2B6B4D;
+
+  --serif: "Junicode", "EB Garamond", Georgia, serif;
+  --sans: "IBM Plex Sans", sans-serif;
+  --mono: "IBM Plex Mono", monospace;
+
+  --text-wght: 430;
+  --leaf-w: 1272px;
+
+  color-scheme: light;
+  font-synthesis: none;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  scroll-behavior: smooth;
+}
+
+body.app {
+  margin: 0;
+  background: var(--paper);
+  color: var(--ink);
+  font: var(--text-wght) 16px/1.5 var(--serif);
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  font-variant-ligatures: common-ligatures;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--gules) 20%, transparent);
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+a:focus-visible {
+  outline: 1px solid var(--gules);
+  outline-offset: 3px;
+}
+
+/* ==========================================================================
+   1. ENGRAVED INSTRUMENT INDEX BAR (.site-header)
+   ========================================================================== */
+
+.site-header {
+  position: relative;
+  z-index: 20;
+  background: var(--paper);
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  padding: 0 36px;
+  min-height: 58px;
+}
+
+/* Graduated copperplate degree-tick scale beneath the index bar */
+.site-header::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -8px;
+  height: 7px;
+  border-bottom: 0.6px solid var(--ink);
+  background-color: var(--paper);
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      var(--ink) 0 0.8px,
+      transparent 0.8px 50px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      var(--soft) 0 0.6px,
+      transparent 0.6px 10px
+    );
+  background-size: 100% 7px, 100% 3.5px;
+  background-position: 0 0, 0 0;
+  background-repeat: no-repeat;
+  pointer-events: none;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font: 500 18.5px/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.28em;
+  color: var(--ink);
+  padding: 14px 22px 14px 0;
+  border-right: 0.6px solid var(--hair);
+}
+
+/* Miniature engraved corner-quadrant emblem beside the wordmark */
+.brand::before {
+  content: "";
+  display: inline-block;
+  width: 21px;
+  height: 21px;
+  flex: none;
+  border-left: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  border-top-right-radius: 100%;
+  background:
+    radial-gradient(circle at 0 100%, transparent 0 13.5px, var(--ink) 13.5px 14.5px, transparent 14.5px 17.5px, var(--soft) 17.5px 18.2px, transparent 18.2px),
+    linear-gradient(-38deg, transparent 0 46%, var(--gules) 46% 54%, transparent 54%);
+}
+
+.site-nav {
+  display: flex;
+  align-items: stretch;
+  flex: 1;
+  justify-content: flex-end;
+}
+
+.nav-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+}
+
+.nav-item {
+  display: flex;
+  align-items: stretch;
+  border-left: 0.6px solid var(--hair);
+}
+
+.nav-item:last-child {
+  border-right: 0.6px solid var(--hair);
+}
+
+.nav-link {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 16px;
+  font: 500 13.5px/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.14em;
+  color: var(--soft);
+  transition: color 0.18s ease;
+}
+
+.nav-link::before {
+  font: 400 10px/1 var(--mono);
+  font-variant-caps: normal;
+  letter-spacing: 0.04em;
+  color: var(--hair);
+  margin-right: 6px;
+}
+
+.nav-link[data-surface="library"]::before      { content: "A"; }
+.nav-link[data-surface="reader"]::before       { content: "B"; }
+.nav-link[data-surface="studio"]::before       { content: "C"; }
+.nav-link[data-surface="agents"]::before       { content: "@"; }
+.nav-link[data-surface="human-memory"]::before { content: "D"; }
+.nav-link[data-surface="agent-memory"]::before { content: "E"; }
+.nav-link[data-surface="discovery"]::before    { content: "F"; }
+.nav-link[data-surface="graph"]::before        { content: "G"; }
+
+.nav-link:hover {
+  color: var(--ink);
+}
+
+.nav-link:hover::before {
+  color: var(--gules);
+}
+
+.nav-link.is-current,
+.nav-link[aria-current="page"] {
+  color: var(--gules-text);
+  background: var(--leaf);
+  border-top: 2px solid var(--gules);
+  border-bottom: 2px solid var(--gules);
+  margin-top: -1px;
+  margin-bottom: -1px;
+}
+
+.nav-link.is-current::before,
+.nav-link[aria-current="page"]::before {
+  color: var(--gules);
+  font-weight: 500;
+}
+
+/* Small red plumb-tick on active plate extending cleanly across the graduated scale */
+.nav-link.is-current::after,
+.nav-link[aria-current="page"]::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  width: 2px;
+  height: 8px;
+  transform: translateX(-50%);
+  background: var(--gules);
+}
+
+/* ==========================================================================
+   2. WORKSPACE & SURFACE THRESHOLDS
+   ========================================================================== */
+
+.workspace {
+  display: block;
+  width: 100%;
+  padding-top: 8px;
+}
+
+.surface {
+  position: relative;
+  width: 100%;
+  border-bottom: 1px solid var(--ink);
+}
+
+/* ==========================================================================
+   3. THE LEAF — READER (.reader) & STUDIO (.studio)
+      Calm #F6F4EC reading aperture set inside an engraved copperplate wheel
+      whose burin-ticked rims peek out at both left and right edges.
+      Zero texture ever enters the leaf behind prose.
+   ========================================================================== */
+
+.reader,
+.studio {
+  background: var(--paper);
+  overflow: hidden;
+  padding: 0;
+}
+
+/* Huge concentric engraved wheel centered behind the leaf aperture.
+   Only its left and right crescents show outside the 1272px #F6F4EC leaf.
+   The horizontal equator index line is baked into ::before at exact 50% y. */
+.reader::before,
+.studio::before,
+.reader::after,
+.studio::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 1620px;
+  height: 1620px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Reader wheel: concentric rings + horizontal equator index (black left, gules right) */
+.reader::before {
+  background:
+    /* Equator index line: ink on left crescent, gules red on right crescent */
+    linear-gradient(
+      90deg,
+      var(--ink) 0 18%,
+      transparent 18% 82%,
+      var(--gules) 82% 100%
+    ) 0 50% / 100% 1.4px no-repeat,
+    /* Concentric engraved scale circles & double rim */
+    radial-gradient(
+      closest-side,
+      transparent 0 77.6%,
+      var(--ink) 77.6% 77.82%,
+      transparent 77.82% 78.3%,
+      var(--hair) 78.3% 78.46%,
+      transparent 78.46% 83.2%,
+      var(--ink) 83.2% 83.42%,
+      transparent 83.42% 83.85%,
+      var(--hair) 83.85% 84.0%,
+      transparent 84.0% 90.3%,
+      var(--ink) 90.3% 90.52%,
+      transparent 90.52% 92.6%,
+      var(--hair) 92.6% 92.76%,
+      transparent 92.76% 94.3%,
+      var(--ink) 94.3% 94.64%,
+      transparent 94.64% 95.05%,
+      var(--hair) 95.05% 95.22%,
+      transparent 95.22% 100%
+    );
+}
+
+/* Reader wheel: radial degree ticks, Llullian sector rules & burin rays */
+.reader::after {
+  background:
+    repeating-conic-gradient(
+      from 0deg,
+      var(--ink) 0deg 0.15deg,
+      transparent 0.15deg 1deg
+    ),
+    repeating-conic-gradient(
+      from 0deg,
+      var(--ink) 0deg 0.25deg,
+      transparent 0.25deg 5deg
+    ),
+    repeating-conic-gradient(
+      from 0deg,
+      rgba(26, 25, 22, 0.65) 0deg 0.14deg,
+      transparent 0.14deg 0.5deg,
+      rgba(26, 25, 22, 0.65) 0.5deg 0.64deg,
+      transparent 0.64deg 6deg
+    );
+  -webkit-mask-image:
+    radial-gradient(
+      closest-side,
+      transparent 0 77.8%,
+      rgba(0, 0, 0, 0.4) 77.8% 83.2%,
+      transparent 83.2% 88.6%,
+      rgba(0, 0, 0, 0.78) 88.6% 90.3%,
+      transparent 90.3% 92.7%,
+      rgba(0, 0, 0, 0.7) 92.7% 94.3%,
+      transparent 94.3% 95.35%,
+      rgba(0, 0, 0, 0.78) 95.35% 97.6%,
+      rgba(0, 0, 0, 0.38) 97.6% 100%
+    );
+  mask-image:
+    radial-gradient(
+      closest-side,
+      transparent 0 77.8%,
+      rgba(0, 0, 0, 0.4) 77.8% 83.2%,
+      transparent 83.2% 88.6%,
+      rgba(0, 0, 0, 0.78) 88.6% 90.3%,
+      transparent 90.3% 92.7%,
+      rgba(0, 0, 0, 0.7) 92.7% 94.3%,
+      transparent 94.3% 95.35%,
+      rgba(0, 0, 0, 0.78) 95.35% 97.6%,
+      rgba(0, 0, 0, 0.38) 97.6% 100%
+    );
+}
+
+/* Studio wheel: engraved in Ines's gules red (black index on right, red on left) */
+.studio::before {
+  background:
+    linear-gradient(
+      90deg,
+      var(--gules-text) 0 18%,
+      transparent 18% 82%,
+      var(--ink) 82% 100%
+    ) 0 50% / 100% 1.4px no-repeat,
+    radial-gradient(
+      closest-side,
+      transparent 0 77.6%,
+      var(--gules-text) 77.6% 77.82%,
+      transparent 77.82% 78.3%,
+      color-mix(in srgb, var(--gules) 42%, transparent) 78.3% 78.48%,
+      transparent 78.48% 83.2%,
+      var(--gules-text) 83.2% 83.42%,
+      transparent 83.42% 90.3%,
+      var(--gules-text) 90.3% 90.52%,
+      transparent 90.52% 92.6%,
+      color-mix(in srgb, var(--gules) 45%, transparent) 92.6% 92.78%,
+      transparent 92.78% 94.3%,
+      var(--gules-text) 94.3% 94.64%,
+      transparent 94.64% 100%
+    );
+}
+
+.studio::after {
+  background:
+    repeating-conic-gradient(
+      from 0deg,
+      var(--gules-text) 0deg 0.15deg,
+      transparent 0.15deg 1deg
+    ),
+    repeating-conic-gradient(
+      from 0deg,
+      var(--gules-text) 0deg 0.25deg,
+      transparent 0.25deg 5deg
+    );
+  -webkit-mask-image:
+    radial-gradient(
+      closest-side,
+      transparent 0 77.8%,
+      rgba(0, 0, 0, 0.36) 77.8% 83.2%,
+      transparent 83.2% 88.6%,
+      rgba(0, 0, 0, 0.7) 88.6% 90.3%,
+      transparent 90.3% 92.7%,
+      rgba(0, 0, 0, 0.62) 92.7% 94.3%,
+      transparent 94.3% 95.35%,
+      rgba(0, 0, 0, 0.7) 95.35% 97.6%,
+      rgba(0, 0, 0, 0.32) 97.6% 100%
+    );
+  mask-image:
+    radial-gradient(
+      closest-side,
+      transparent 0 77.8%,
+      rgba(0, 0, 0, 0.36) 77.8% 83.2%,
+      transparent 83.2% 88.6%,
+      rgba(0, 0, 0, 0.7) 88.6% 90.3%,
+      transparent 90.3% 92.7%,
+      rgba(0, 0, 0, 0.62) 92.7% 94.3%,
+      transparent 94.3% 95.35%,
+      rgba(0, 0, 0, 0.7) 95.35% 97.6%,
+      rgba(0, 0, 0, 0.32) 97.6% 100%
+    );
+}
+
+/* Unified calm #F6F4EC leaf aperture slicing cleanly through the engraved wheel */
+.reader-head,
+.reader-spread,
+.studio-head,
+.studio-body {
+  position: relative;
+  z-index: 1;
+  width: min(var(--leaf-w), calc(100% - 40px));
+  margin: 0 auto;
+  background: var(--leaf);
+  border-left: 1.2px solid var(--ink);
+  border-right: 1.2px solid var(--ink);
+  /* Crisp engraved double plate-mark lines (0px blur, never a drop shadow) */
+  box-shadow:
+    -4px 0 0 0 var(--paper),
+    -4.8px 0 0 0 var(--ink);
+}
+
+/* Engraved vertical hatch cast-shadow strip along right aperture edge (light from upper left) */
+.reader-head::after,
+.reader-spread::after,
+.studio-head::after,
+.studio-body::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: -13px;
+  width: 12px;
+  background-color: var(--paper);
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      var(--ink) 0 0.65px,
+      transparent 0.65px 1.85px
+    );
+  border-right: 0.6px solid var(--ink);
+  pointer-events: none;
+}
+
+.studio-head,
+.studio-body {
+  border-left-color: var(--gules-text);
+  border-right-color: var(--gules-text);
+  box-shadow:
+    -4px 0 0 0 var(--paper),
+    -4.8px 0 0 0 var(--gules-text);
+}
+
+.studio-head::after,
+.studio-body::after {
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      var(--gules-text) 0 0.65px,
+      transparent 0.65px 1.85px
+    );
+  border-right-color: var(--gules-text);
+}
+
+/* ==========================================================================
+   4. READER HEADER & FLIPPED 3-COLUMN SPREAD
+      Left margin: Agents (292px) | Center: Book prose (560px ≈ 62ch) | Right margin: Ines (264px)
+   ========================================================================== */
+
+.reader-head {
+  display: grid;
+  grid-template-columns: 292px 560px 264px;
+  justify-content: center;
+  column-gap: 44px;
+  padding: 58px 20px 32px;
+}
+
+.reader-work,
+.reader-chapter,
+.reader-title {
+  grid-column: 2;
+  margin: 0;
+}
+
+.reader-work {
+  font: 500 13.5px/1.2 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.16em;
+  color: var(--soft);
+  padding-bottom: 9px;
+  border-bottom: 0.6px solid var(--hair);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.reader-work::after {
+  content: "PLATE B · THE LEAF";
+  font: 400 10px/1 var(--mono);
+  font-variant-caps: normal;
+  letter-spacing: 0.08em;
+  color: var(--soft);
+}
+
+.reader-chapter {
+  margin-top: 24px;
+  font: 500 14.5px/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.18em;
+  color: var(--ink);
+}
+
+.reader-title {
+  margin-top: 10px;
+  font: italic 400 45px/1.05 var(--serif);
+  letter-spacing: -0.008em;
+  color: var(--ink);
+}
+
+.reader-spread {
+  display: grid;
+  grid-template-columns: 292px 560px 264px;
+  justify-content: center;
+  column-gap: 44px;
+  align-items: start;
+  padding: 4px 20px 76px;
+}
+
+/* Flipped margin geometry: Agents LEFT, Book CENTER, Ines RIGHT */
+.reader-notes-agents {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  padding-top: 108px;
+}
+
+.reader-body {
+  grid-column: 2;
+  grid-row: 1;
+  font: var(--text-wght) 20px/1.6 var(--serif);
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  font-variant-ligatures: common-ligatures;
+  color: var(--ink);
+  background: var(--leaf);
+}
+
+.reader-notes-human {
+  grid-column: 3;
+  grid-row: 1;
+  padding-top: 94px;
+}
+
+/* Book paragraphs: first flush, subsequent indented 1.4em, mono gutter ¶ numbers */
+.reader-body p[data-block] {
+  position: relative;
+  margin: 0;
+  text-wrap: pretty;
+  hanging-punctuation: first;
+}
+
+.reader-body p[data-block="1"] {
+  text-indent: 0;
+}
+
+.reader-body p[data-block] + p[data-block] {
+  text-indent: 1.4em;
+}
+
+.reader-body p[data-block]::before {
+  content: attr(data-block);
+  position: absolute;
+  left: -30px;
+  top: 0.62em;
+  width: 18px;
+  text-align: right;
+  text-indent: 0;
+  font: 400 10px/1 var(--mono);
+  font-variant-numeric: normal;
+  color: var(--hair);
+}
+
+.reader-body p[data-block="5"]::before {
+  color: var(--soft);
+}
+
+.fn-ref {
+  font-size: 0.7em;
+  line-height: 0;
+  margin-left: 1px;
+  color: var(--soft);
+}
+
+/* Ines's passage mark: solid gules underline, NEVER a yellow highlight box */
+.passage-mark[data-provenance="human"] {
+  background: transparent;
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: var(--gules);
+  text-decoration-thickness: 1.35px;
+  text-underline-offset: 0.22em;
+  text-decoration-skip-ink: none;
+}
+
+/* Agent passage references: pecked (dashed) tinctured underline + Llullian cut key */
+.passage-ref {
+  background-repeat: repeat-x;
+  background-position: 0 calc(100% - 0.04em);
+  background-size: 8.2px 1.25px;
+  padding-bottom: 0.08em;
+}
+
+.passage-ref[data-ref="codex"] {
+  background-image: linear-gradient(90deg, var(--or) 0 5px, transparent 5px);
+}
+
+.passage-ref[data-ref="claude"] {
+  background-image: linear-gradient(90deg, var(--azure) 0 5px, transparent 5px);
+}
+
+.passage-ref[data-ref="antigravity"] {
+  background-image: linear-gradient(90deg, var(--vert) 0 5px, transparent 5px);
+}
+
+/* Engraved lettered keys cut into the prose where agents quote it */
+.passage-ref::after {
+  display: inline-block;
+  vertical-align: 0.52em;
+  margin-left: 3px;
+  font-size: 10px;
+  line-height: 1;
+  font-weight: 600;
+  text-indent: 0;
+}
+
+.passage-ref[data-ref="codex"]::after {
+  content: "A";
+  font-family: var(--mono);
+  color: var(--or);
+  border: 1px dotted var(--or);
+  border-radius: 50%;
+  padding: 1.5px 3.5px;
+}
+
+.passage-ref[data-ref="claude"]::after {
+  content: "B";
+  font-family: var(--sans);
+  color: var(--azure);
+  border-top: 1px solid var(--azure);
+  border-bottom: 1px solid var(--azure);
+  padding: 1.5px 3px;
+}
+
+.passage-ref[data-ref="antigravity"]::after {
+  content: "C";
+  font-family: var(--sans);
+  font-style: italic;
+  color: var(--vert);
+  border-left: 1px solid var(--vert);
+  border-right: 1px solid var(--vert);
+  padding: 1px 3px;
+  transform: skewX(-14deg);
+}
+
+/* ----- RIGHT MARGIN: Ines (gules, solid pale rule, Junicode italic) ----- */
+
+.note-human {
+  border-left: 1.4px solid var(--gules-text);
+  padding: 1px 0 3px 14px;
+  color: var(--gules-text);
+}
+
+.note-human .note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  margin-bottom: 4px;
+}
+
+.note-human .note-author {
+  font: 600 13px/1.2 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.14em;
+  color: var(--gules-text);
+}
+
+.note-human .note-date {
+  font: 500 12px/1.2 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.08em;
+  color: var(--gules-text);
+  opacity: 0.85;
+}
+
+.note-human .note-loc {
+  margin-left: auto;
+  font: 400 10.5px/1 var(--mono);
+  font-variant-numeric: normal;
+  color: var(--gules-text);
+  opacity: 0.85;
+}
+
+.note-human .note-body {
+  margin: 0;
+  font: italic var(--text-wght) 17px/1.44 var(--serif);
+  color: var(--gules-text);
+  text-wrap: pretty;
+}
+
+/* ----- LEFT MARGIN: Agents (Petra Sancta hatch bands, voice faces, pecked inference vs solid fact) ----- */
+
+.note-agent {
+  --c: var(--ink);
+  position: relative;
+  padding-left: 13px;
+  padding-bottom: 13px;
+}
+
+.note-agent[data-provenance="claude"]      { --c: var(--azure); }
+.note-agent[data-provenance="codex"]       { --c: var(--or); }
+.note-agent[data-provenance="antigravity"] { --c: var(--vert); }
+
+/* Petra Sancta heraldic hatch band across top of every agent note (survives greyscale cleanly) */
+.note-agent::before {
+  content: "";
+  display: block;
+  height: 8px;
+  margin-left: -13px;
+  margin-bottom: 10px;
+  background: var(--c);
+}
+
+/* Claude · azure · horizontal level lines */
+.note-agent[data-provenance="claude"]::before {
+  -webkit-mask: repeating-linear-gradient(0deg, #000 0 1.25px, transparent 1.25px 3.1px);
+  mask: repeating-linear-gradient(0deg, #000 0 1.25px, transparent 1.25px 3.1px);
+}
+
+/* Codex · or · stippled dots */
+.note-agent[data-provenance="codex"]::before {
+  height: 9px;
+  -webkit-mask:
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 0 0 / 5px 8.5px,
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 2.5px 4.25px / 5px 8.5px;
+  mask:
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 0 0 / 5px 8.5px,
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 2.5px 4.25px / 5px 8.5px;
+}
+
+/* Antigravity · vert · 45-degree diagonals */
+.note-agent[data-provenance="antigravity"]::before {
+  -webkit-mask: repeating-linear-gradient(-45deg, #000 0 1.2px, transparent 1.2px 3.8px);
+  mask: repeating-linear-gradient(-45deg, #000 0 1.2px, transparent 1.2px 3.8px);
+}
+
+/* EPISTEMIC GRAMMAR (survives greyscale):
+   Inference -> PECKED (dashed) left + bottom rules + dashed Q. verdict tag + hatched confidence gauge
+   Fact      -> SOLID left + solid thin bottom rule, solid-underlined factual label, no gauge */
+.note-agent[data-epistemic="inference"] {
+  border-left: 1.8px dashed var(--c);
+  border-bottom: 1.2px dashed var(--c);
+}
+
+.note-agent[data-epistemic="fact"] {
+  border-left: 1.8px solid var(--c);
+  border-bottom: 0.8px solid var(--hair);
+}
+
+.note-agent .note-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  margin-bottom: 8px;
+}
+
+.note-agent .note-author {
+  font: 600 14px/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.14em;
+  color: var(--c);
+}
+
+.note-agent .note-loc {
+  font: 400 10.5px/1 var(--mono);
+  font-variant-numeric: normal;
+  color: var(--soft);
+}
+
+.note-agent .note-kind {
+  margin-left: auto;
+  font: 400 10px/1.2 var(--mono);
+  font-variant-numeric: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--c);
+}
+
+.note-agent[data-epistemic="inference"] .note-kind {
+  border: 1px dashed var(--c);
+  padding: 2px 6px;
+}
+
+.note-agent[data-epistemic="inference"] .note-kind::before {
+  content: "Q. · ";
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0.02em;
+}
+
+.note-agent[data-epistemic="fact"] .note-kind {
+  border-bottom: 1.2px solid var(--c);
+  padding: 1px 0;
+  color: var(--soft);
+}
+
+/* Hatched confidence gauge row on inferred notes */
+.note-confidence {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 0.6px dashed var(--hair);
+}
+
+.note-confidence::before {
+  content: "CONF.";
+  font: 400 9.5px/1 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--soft);
+}
+
+.confidence-meter {
+  flex: 1;
+  height: 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 1px solid var(--c);
+}
+
+.confidence-meter::-webkit-meter-bar {
+  background: var(--leaf);
+  border: 0;
+  border-radius: 0;
+}
+
+.confidence-meter::-webkit-meter-optimum-value,
+.confidence-meter::-webkit-meter-suboptimum-value {
+  background: repeating-linear-gradient(
+    0deg,
+    var(--azure) 0 1.2px,
+    transparent 1.2px 2.6px
+  );
+  border-right: 1.4px solid var(--azure);
+}
+
+.confidence-value {
+  font: 500 11px/1 var(--mono);
+  font-variant-numeric: normal;
+  color: var(--c);
+}
+
+.note-agent .note-body {
+  margin: 0;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+/* Distinct typeface per agent (repeats what the Petra Sancta hatch declares) */
+.note-agent[data-provenance="claude"] .note-body {
+  font: 400 14px/1.52 var(--sans);
+}
+
+.note-agent[data-provenance="codex"] .note-body {
+  font: 400 13px/1.54 var(--mono);
+  letter-spacing: -0.015em;
+  font-variant-numeric: normal;
+}
+
+.note-agent[data-provenance="antigravity"] .note-body {
+  font: italic 400 14px/1.52 var(--sans);
+}
+
+/* ==========================================================================
+   5. STUDIO — PLATE C · THE FAIR SHEET (.studio)
+   ========================================================================== */
+
+.studio-head {
+  display: grid;
+  grid-template-columns: 292px 560px 264px;
+  justify-content: center;
+  column-gap: 44px;
+  padding: 58px 20px 0;
+}
+
+.studio-head > * {
+  grid-column: 2;
+  margin: 0;
+  padding-left: 24px;
+  border-left: 1.3px solid var(--gules);
+}
+
+.studio-head .surface-label {
+  font: 600 13px/1.2 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.16em;
+  color: var(--gules-text);
+  padding-bottom: 9px;
+  border-bottom: 0.6px solid color-mix(in srgb, var(--gules) 38%, transparent);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.studio-head .surface-label::after {
+  content: "PLATE C · THE FAIR SHEET";
+  font: 400 10px/1 var(--mono);
+  font-variant-caps: normal;
+  letter-spacing: 0.08em;
+  color: var(--soft);
+}
+
+.manuscript-title {
+  padding-top: 22px;
+  font: italic 400 44px/1.05 var(--serif);
+  letter-spacing: -0.006em;
+  color: var(--ink);
+}
+
+.manuscript-chapter {
+  padding-top: 8px;
+  font: 500 15px/1.2 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.16em;
+  color: var(--soft);
+}
+
+.word-count {
+  padding-top: 12px;
+  padding-bottom: 30px;
+  font: 400 11px/1.4 var(--mono);
+  font-variant-numeric: normal;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--soft);
+}
+
+.word-count::before {
+  content: "STATE IX · ";
+  color: var(--gules-text);
+}
+
+.studio-body {
+  display: grid;
+  grid-template-columns: 292px 560px 264px;
+  justify-content: center;
+  column-gap: 44px;
+  padding: 0 20px 76px;
+  font: var(--text-wght) 20px/1.6 var(--serif);
+  color: var(--ink);
+}
+
+/* Continuous unbroken solid red pale rule down the left edge of all her prose */
+.studio-body p {
+  grid-column: 2;
+  margin: 0;
+  padding-left: 24px;
+  border-left: 1.3px solid var(--gules);
+  text-wrap: pretty;
+}
+
+.studio-body p:first-child {
+  text-indent: 0;
+}
+
+.studio-body p + p {
+  text-indent: 1.4em;
+}
+
+.studio-body em {
+  font-style: italic;
+}
+
+/* ==========================================================================
+   6. LIBRARY — PLATE A · THE THEATRE (.library)
+      Engraved half-wheel header ornament & six combinatorial spine plates
+   ========================================================================== */
+
+.library {
+  position: relative;
+  background: var(--paper);
+  padding: 68px 48px 82px;
+  overflow: hidden;
+}
+
+/* Engraved concentric Theatre half-wheel rising from the bottom center behind the tier */
+.library::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -740px;
+  width: 1520px;
+  height: 1520px;
+  transform: translateX(-50%);
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(
+      closest-side,
+      transparent 0 60%,
+      var(--hair) 60% 60.2%,
+      transparent 60.2% 72%,
+      var(--ink) 72% 72.18%,
+      transparent 72.18% 72.7%,
+      var(--hair) 72.7% 72.88%,
+      transparent 72.88% 83.5%,
+      var(--ink) 83.5% 83.7%,
+      transparent 83.7% 84.3%,
+      var(--hair) 84.3% 84.48%,
+      transparent 84.48% 96%,
+      var(--ink) 96% 96.22%,
+      transparent 96.22% 100%
+    ),
+    repeating-conic-gradient(
+      from -90deg,
+      rgba(26, 25, 22, 0.28) 0deg 0.14deg,
+      transparent 0.14deg 6deg
+    );
+  opacity: 0.52;
+  -webkit-mask-image:
+    radial-gradient(closest-side, transparent 0 60%, #000 60% 96.5%, transparent 96.5%);
+  mask-image:
+    radial-gradient(closest-side, transparent 0 60%, #000 60% 96.5%, transparent 96.5%);
+}
+
+.library > .surface-head {
+  position: relative;
+  z-index: 1;
+  max-width: 1320px;
+  margin: 0 auto 38px;
+  text-align: center;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--ink);
+}
+
+.library > .surface-head .surface-label {
+  margin: 0;
+  font: 500 32px/1.1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.36em;
+  color: var(--ink);
+}
+
+.library > .surface-head .surface-label::before {
+  content: "PLATE A · THE THEATRE";
+  display: block;
+  margin-bottom: 8px;
+  font: 400 10.5px/1 var(--mono);
+  font-variant-caps: normal;
+  letter-spacing: 0.16em;
+  color: var(--soft);
+}
+
+.library-row {
+  position: relative;
+  z-index: 1;
+  list-style: none;
+  margin: 0 auto;
+  padding: 12px 0 18px;
+  max-width: 1320px;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.work {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  background: var(--leaf);
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--hair);
+  outline-offset: 3px;
+  padding: 0 14px 14px;
+}
+
+/* Gentle Camillo amphitheatre tier elevation across the six spine plates */
+.work:nth-child(1),
+.work:nth-child(6) {
+  transform: translateY(10px);
+}
+
+.work:nth-child(2),
+.work:nth-child(5) {
+  transform: translateY(3px);
+}
+
+.work:nth-child(3),
+.work:nth-child(4) {
+  transform: translateY(-4px);
+}
+
+/* Engraved horizontal cloth-tone hatching band flush at the top of each spine plate */
+.work::before {
+  content: "";
+  order: -2;
+  display: block;
+  height: 20px;
+  margin: 0 -14px 12px;
+  border-bottom: 0.8px solid var(--ink);
+  background: repeating-linear-gradient(
+    0deg,
+    var(--ink) 0 0.7px,
+    transparent 0.7px 3.6px
+  );
+}
+
+/* Rereading works carry denser cloth hatching + red plumb line beneath the band */
+.work[data-status="rereading"]::before {
+  background: repeating-linear-gradient(
+    0deg,
+    var(--ink) 0 0.85px,
+    transparent 0.85px 2.5px
+  );
+  border-bottom: 1.6px solid var(--gules);
+}
+
+/* Status register stamp cleanly INSIDE the plate below the hatch band */
+.work::after {
+  content: attr(data-status);
+  order: -1;
+  align-self: flex-start;
+  margin-bottom: 7px;
+  font: 400 9.5px/1 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--soft);
+}
+
+.work[data-status="rereading"]::after {
+  color: var(--gules-text);
+  font-weight: 500;
+}
+
+.work-title {
+  margin: 0 0 8px;
+  font: 500 18px/1.22 var(--serif);
+  color: var(--ink);
+  text-wrap: balance;
+}
+
+.work-author {
+  margin: 0 0 4px;
+  font: italic 430 15px/1.3 var(--serif);
+  color: var(--soft);
+}
+
+.work-year {
+  margin: 0 0 18px;
+  font: 400 10.5px/1.2 var(--mono);
+  font-variant-numeric: normal;
+  color: var(--soft);
+}
+
+.work-reading {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 0.6px solid var(--hair);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Red thread reading progress bar (echoing bk-p across the spines in library.js) */
+.work-meter {
+  flex: 1;
+  height: 5px;
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: 0.6px solid var(--hair);
+}
+
+.work-meter::-webkit-progress-bar {
+  background: var(--paper);
+}
+
+.work-meter::-webkit-progress-value {
+  background: var(--gules);
+}
+
+.work-progress {
+  font: 400 10.5px/1 var(--mono);
+  font-variant-numeric: normal;
+  color: var(--soft);
+}
+
+.work[data-progress="100"] .work-progress {
+  color: var(--gules-text);
+  font-weight: 500;
+}
+
+/* ==========================================================================
+   7. MEMORY — PLATE D · THE LOCI (HER MEMORY) vs PLATE E · THE INTELLIGENCES
+      Visibly apart in form, line grammar, and framing:
+      Hers: ruled, level, rectangular ledger rows behind solid gules pale rule.
+      Theirs: double-ruled wheel-register plate with Petra Sancta hatch bands,
+      pecked rules, voice faces, hatched confidence gauges, and scholastic verdicts.
+   ========================================================================== */
+
+.memory {
+  background: var(--paper);
+  padding: 68px max(48px, calc((100% - 1320px) / 2)) 78px;
+  display: grid;
+  grid-template-columns: minmax(0, 1.48fr) minmax(370px, 1fr);
+  gap: 52px;
+  align-items: start;
+}
+
+.memory-group > .surface-head {
+  margin: 0 0 22px;
+  padding-bottom: 12px;
+  border-bottom: 1.2px solid var(--ink);
+}
+
+.memory-group > .surface-head .surface-label {
+  margin: 0;
+  font: italic 500 34px/1.08 var(--serif);
+  color: var(--ink);
+}
+
+/* --- Plate D: Her memory (The Loci) --- */
+
+.memory-human > .surface-head .surface-label::before {
+  content: "PLATE D · THE LOCI · DATED, VERBATIM, LEVEL";
+  display: block;
+  margin-bottom: 7px;
+  font: 400 10px/1 var(--mono);
+  font-style: normal;
+  letter-spacing: 0.14em;
+  color: var(--gules-text);
+}
+
+.memory-human .memory-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  background: var(--leaf);
+}
+
+.memory-human .memory-entry {
+  display: grid;
+  grid-template-columns: 122px 1fr;
+  border-bottom: 0.6px solid var(--hair);
+}
+
+.memory-human .memory-entry:last-child {
+  border-bottom: 0;
+}
+
+/* Alternating engraved left border scale ticks on Loci rows (from memory.js) */
+.memory-human .memory-entry .memory-date {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  padding: 16px 16px 16px 14px;
+  text-align: right;
+  font: 500 12.5px/1.3 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.06em;
+  color: var(--soft);
+  border-right: 1.4px solid var(--gules-text);
+  position: relative;
+}
+
+.memory-human .memory-entry:nth-child(odd) .memory-date {
+  background-image: repeating-linear-gradient(
+    0deg,
+    var(--ink) 0 0.65px,
+    transparent 0.65px 2.6px
+  );
+  background-size: 6px 100%;
+  background-position: left top;
+  background-repeat: no-repeat;
+}
+
+.memory-human .memory-entry .memory-date::after {
+  content: attr(datetime);
+  display: block;
+  margin-top: 4px;
+  font: 400 9.5px/1 var(--mono);
+  font-variant-caps: normal;
+  font-variant-numeric: normal;
+  letter-spacing: 0.02em;
+  color: var(--hair);
+}
+
+.memory-human .memory-title {
+  grid-column: 2;
+  margin: 0;
+  padding: 15px 22px 4px 18px;
+  font: italic 500 20.5px/1.22 var(--serif);
+  color: var(--gules-text);
+}
+
+.memory-human .memory-text {
+  grid-column: 2;
+  margin: 0;
+  padding: 0 22px 16px 18px;
+  font: var(--text-wght) 17px/1.55 var(--serif);
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+/* --- Plate E: Agent memory (The Intelligences) --- */
+
+.memory-agents {
+  position: relative;
+  background: var(--leaf);
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 4px;
+  padding: 24px 26px 26px;
+  overflow: hidden;
+}
+
+/* Engraved concentric wheel-quadrant tucked cleanly in top-right header corner */
+.memory-agents::before {
+  content: "";
+  position: absolute;
+  top: -96px;
+  right: -96px;
+  width: 184px;
+  height: 184px;
+  border-radius: 50%;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      closest-side,
+      transparent 0 42%,
+      var(--hair) 42% 43.2%,
+      transparent 43.2% 68%,
+      var(--ink) 68% 69.2%,
+      transparent 69.2% 88%,
+      var(--ink) 88% 89.2%,
+      transparent 89.2% 96%,
+      var(--hair) 96% 97.2%,
+      transparent 97.2%
+    ),
+    repeating-conic-gradient(
+      from 0deg,
+      var(--soft) 0deg 0.8deg,
+      transparent 0.8deg 15deg
+    );
+  opacity: 0.45;
+  -webkit-mask-image: radial-gradient(closest-side, transparent 0 42%, #000 42% 97.2%, transparent 97.2%);
+  mask-image: radial-gradient(closest-side, transparent 0 42%, #000 42% 97.2%, transparent 97.2%);
+}
+
+.memory-agents > .surface-head {
+  position: relative;
+  z-index: 1;
+}
+
+.memory-agents > .surface-head .surface-label::before {
+  content: "PLATE E · THE INTELLIGENCES · REVISABLE, PECKED";
+  display: block;
+  margin-bottom: 7px;
+  font: 400 10px/1 var(--mono);
+  font-style: normal;
+  letter-spacing: 0.12em;
+  color: var(--soft);
+}
+
+.memory-agents .memory-list {
+  position: relative;
+  z-index: 1;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.memory-agents .memory-entry {
+  --c: var(--ink);
+  position: relative;
+  padding: 0 0 18px 14px;
+  border-left: 1.8px dashed var(--c);
+  border-bottom: 1.2px dashed var(--hair);
+}
+
+.memory-agents .memory-entry:last-child {
+  border-bottom: 0;
+  padding-bottom: 4px;
+}
+
+.memory-agents .memory-entry[data-provenance="claude"] { --c: var(--azure); }
+.memory-agents .memory-entry[data-provenance="codex"]  { --c: var(--or); }
+
+/* Petra Sancta hatch band at top of each agent memory slot */
+.memory-agents .memory-entry::before {
+  content: "";
+  display: block;
+  height: 8px;
+  margin-left: -14px;
+  margin-bottom: 10px;
+  background: var(--c);
+}
+
+.memory-agents .memory-entry[data-provenance="claude"]::before {
+  -webkit-mask: repeating-linear-gradient(0deg, #000 0 1.25px, transparent 1.25px 3.1px);
+  mask: repeating-linear-gradient(0deg, #000 0 1.25px, transparent 1.25px 3.1px);
+}
+
+.memory-agents .memory-entry[data-provenance="codex"]::before {
+  height: 9px;
+  -webkit-mask:
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 0 0 / 5px 8.5px,
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 2.5px 4.25px / 5px 8.5px;
+  mask:
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 0 0 / 5px 8.5px,
+    radial-gradient(circle, #000 1.15px, transparent 1.45px) 2.5px 4.25px / 5px 8.5px;
+}
+
+.memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin-bottom: 10px;
+}
+
+.memory-author {
+  font: 600 14px/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.14em;
+  color: var(--c);
+}
+
+.memory-agents .memory-date {
+  font: 400 10.5px/1 var(--mono);
+  font-variant-numeric: normal;
+  color: var(--soft);
+}
+
+.memory-status {
+  margin-left: auto;
+  font: 400 10px/1.2 var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  padding: 2px 6px;
+}
+
+.memory-entry[data-status="weakened"] .memory-status {
+  border: 1px dashed var(--c);
+  color: var(--soft);
+}
+
+.memory-entry[data-status="weakened"] .memory-status::before {
+  content: "Dub. · ";
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 600;
+  text-transform: none;
+  color: var(--c);
+}
+
+.memory-entry[data-status="confirmed"] .memory-status {
+  border: 1px solid var(--gules-text);
+  color: var(--gules-text);
+}
+
+.memory-entry[data-status="confirmed"] .memory-status::before {
+  content: "Pbt. · ";
+  font-family: var(--serif);
+  font-style: italic;
+  font-weight: 600;
+  text-transform: none;
+  color: var(--gules-text);
+}
+
+/* Hatched confidence gauge bar: GAUGE [===---] 0.40 */
+.memory-confidence {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font: 500 11px/1 var(--mono);
+  font-variant-numeric: normal;
+  color: var(--c);
+  padding-top: 7px;
+  border-top: 0.6px dashed var(--hair);
+}
+
+.memory-confidence::before {
+  content: "GAUGE";
+  order: -2;
+  font: 400 9.5px/1 var(--mono);
+  letter-spacing: 0.08em;
+  color: var(--soft);
+}
+
+.memory-confidence::after {
+  content: "";
+  order: -1;
+  flex: 1;
+  height: 10px;
+  border: 1px solid var(--c);
+  background-repeat: no-repeat;
+}
+
+/* Claude 0.40 horizontal-hatched confidence bar */
+.memory-entry[data-provenance="claude"][data-confidence="0.40"] .memory-confidence::after {
+  background-image:
+    linear-gradient(90deg, transparent calc(40% - 1.2px), var(--azure) calc(40% - 1.2px) 40%, transparent 40%),
+    repeating-linear-gradient(0deg, var(--azure) 0 1.2px, transparent 1.2px 2.6px);
+  background-size: 100% 100%, 40% 100%;
+}
+
+/* Codex 0.93 stippled-dot confidence bar */
+.memory-entry[data-provenance="codex"][data-confidence="0.93"] .memory-confidence::after {
+  background-image:
+    linear-gradient(90deg, transparent 0 93%, var(--leaf) 93% 100%),
+    linear-gradient(90deg, transparent calc(93% - 1.4px), var(--or) calc(93% - 1.4px) 93%, transparent 93%),
+    radial-gradient(circle, var(--or) 0.95px, transparent 1.3px);
+  background-size: 100% 100%, 100% 100%, 4.2px 4.2px;
+  background-repeat: no-repeat, no-repeat, repeat;
+}
+
+.memory-agents .memory-text {
+  margin: 0;
+  color: var(--ink);
+  text-wrap: pretty;
+}
+
+.memory-agents .memory-entry[data-provenance="claude"] .memory-text {
+  font: 400 14px/1.54 var(--sans);
+}
+
+.memory-agents .memory-entry[data-provenance="codex"] .memory-text {
+  font: 400 13px/1.56 var(--mono);
+  letter-spacing: -0.015em;
+  font-variant-numeric: normal;
+}
+
+/* ==========================================================================
+   8. GRAPH — PLATE G · THE PLANISPHERE (.graph-section)
+      Empty 16:10 box framed as an engraved copperplate star-plate / reticle.
+   ========================================================================== */
+
+.graph-section {
+  background: var(--paper);
+  padding: 68px 48px 84px;
+  border-bottom: 0;
+}
+
+.graph-frame {
+  margin: 0 auto;
+  max-width: 760px;
+  background: var(--leaf);
+  border: 1px solid var(--ink);
+  outline: 0.6px solid var(--ink);
+  outline-offset: 4px;
+  padding: 16px 16px 14px;
+}
+
+.graph-slot {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 0.8px solid var(--ink);
+  background-color: var(--paper);
+  /* Engraved polar star-plate centered at (62%, 50%), mirroring graph.js CXF=1012/1600 */
+  background-image:
+    /* Clean paper pole disc + red pole eyelet */
+    radial-gradient(circle at 62% 50%, var(--paper) 0 4px, var(--gules) 4px 5.2px, var(--paper) 5.2px 18px, var(--ink) 18px 19px, transparent 19px),
+    /* West-margin separator hairline + clean paper panel on the left 22% */
+    linear-gradient(90deg, var(--paper) 0 22%, var(--hair) 22% calc(22% + 0.8px), transparent calc(22% + 0.8px)),
+    /* Concentric year circles and double limb ring */
+    radial-gradient(
+      circle at 62% 50%,
+      transparent 0 56px,
+      rgba(26, 25, 22, 0.24) 56px 56.8px,
+      transparent 56.8px 104px,
+      rgba(26, 25, 22, 0.28) 104px 104.8px,
+      transparent 104.8px 152px,
+      rgba(26, 25, 22, 0.36) 152px 153px,
+      transparent 153px 198px,
+      rgba(26, 25, 22, 0.26) 198px 198.8px,
+      transparent 198.8px 231px,
+      var(--ink) 231px 232.3px,
+      transparent 232.3px 241px,
+      var(--ink) 241px 242.3px,
+      transparent 242.3px 246px,
+      var(--soft) 246px 246.8px,
+      var(--paper) 246.8px
+    ),
+    /* Sparse 15-degree motif sector hairlines spanning pole-to-limb only */
+    repeating-conic-gradient(
+      from -90deg at 62% 50%,
+      rgba(26, 25, 22, 0.24) 0deg 0.4deg,
+      transparent 0.4deg 15deg
+    );
+}
+
+/* Graduated limb degree ticks strictly on the outer limb ring (231px–252px) */
+.graph-slot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background:
+    repeating-conic-gradient(
+      from 0deg at 62% 50%,
+      var(--ink) 0deg 0.45deg,
+      transparent 0.45deg 15deg
+    ),
+    repeating-conic-gradient(
+      from 0deg at 62% 50%,
+      rgba(26, 25, 22, 0.65) 0deg 0.24deg,
+      transparent 0.24deg 2.5deg
+    );
+  -webkit-mask-image:
+    radial-gradient(
+      circle at 62% 50%,
+      transparent 0 231px,
+      rgba(0, 0, 0, 0.85) 231px 241.5px,
+      transparent 241.5px 245.5px,
+      rgba(0, 0, 0, 0.72) 245.5px 253px,
+      transparent 253px
+    );
+  mask-image:
+    radial-gradient(
+      circle at 62% 50%,
+      transparent 0 231px,
+      rgba(0, 0, 0, 0.85) 231px 241.5px,
+      transparent 241.5px 245.5px,
+      rgba(0, 0, 0, 0.72) 245.5px 253px,
+      transparent 253px
+    );
+}
+
+/* Fixed red west-radius index rule + plumb bead stopping cleanly at the pole eyelet */
+.graph-slot::after {
+  content: "";
+  position: absolute;
+  left: 15%;
+  right: calc(38% + 4.5px);
+  top: 50%;
+  height: 10px;
+  transform: translateY(-50%);
+  background:
+    radial-gradient(circle at 6px 50%, var(--gules) 0 3.6px, transparent 4px),
+    linear-gradient(180deg, transparent 4.3px, var(--gules) 4.3px 5.7px, transparent 5.7px);
+  pointer-events: none;
+}
+
+.graph-label {
+  margin-top: 12px;
+  padding-top: 9px;
+  border-top: 0.6px solid var(--hair);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font: 500 13px/1 var(--serif);
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.2em;
+  color: var(--ink);
+}
+
+.graph-label::before {
+  content: "PLATE G · THE PLANISPHERE";
+  font: 400 10px/1 var(--mono);
+  font-variant-caps: normal;
+  letter-spacing: 0.1em;
+  color: var(--soft);
+}
+
+.graph-label::after {
+  content: "SOLID: ASSERTED · PECKED: INFERRED";
+  font: 400 9.5px/1 var(--mono);
+  font-variant-caps: normal;
+  letter-spacing: 0.06em;
+  color: var(--soft);
+}
+
+/* ==========================================================================
+   9. RESPONSIVE SAFETY (narrow viewports)
+   ========================================================================== */
+
+@media (max-width: 1200px) {
+  .reader-head,
+  .reader-spread,
+  .studio-head,
+  .studio-body {
+    grid-template-columns: 1fr;
+    padding-left: 28px;
+    padding-right: 28px;
+  }
+
+  .reader-work,
+  .reader-chapter,
+  .reader-title,
+  .reader-body,
+  .reader-notes-human,
+  .reader-notes-agents,
+  .studio-head > *,
+  .studio-body p {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .reader-notes-agents,
+  .reader-notes-human {
+    padding-top: 24px;
+  }
+
+  .library-row {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .work:nth-child(n) {
+    transform: none;
+  }
+
+  .memory {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 1ms !important;
+    animation-duration: 1ms !important;
+  }
+}

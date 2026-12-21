@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Materials — procedural grounds, inks and thresholds for Alexandria</title>
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="gallery.css">
+<script>
+  // set the theme before first paint
+  (function () {
+    var q = new URLSearchParams(location.search), t = q.get('theme');
+    try { t = t || localStorage.getItem('alx-materials-theme'); } catch (e) {}
+    if (!t) t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    document.documentElement.dataset.theme = t;
+    if (q.get('solo')) document.documentElement.classList.add('solo');
+  })();
+</script>
+</head>
+<body>
+<main id="wall" aria-label="Wall of materials">
+  <header class="mast">
+    <div class="mast-l">
+      <p class="eyebrow"><span>Alexandria</span><span>Studies</span><span>Shaders</span></p>
+      <h1>Materials</h1>
+      <p class="stand">A pattern-book of procedural grounds, inks and thresholds. Nothing on this page is a picture: every plate is computed in the GPU while you look at it, from a seed and a handful of numbers, and each one has a job to do in the library.</p>
+    </div>
+    <div class="mast-r">
+      <nav id="toc" aria-label="Contents"></nav>
+      <div class="mast-tools">
+        <button id="theme" type="button" aria-label="Switch between day and night"><i></i><span>Day</span><span>Night</span></button>
+        <p class="hint">Click a plate to open it. <kbd>←</kbd><kbd>→</kbd> step, <kbd>F</kbd> freeze, <kbd>H</kbd> hide the panel, <kbd>R</kbd> reseed, <kbd>Esc</kbd> return.</p>
+      </div>
+    </div>
+  </header>
+  <section id="plates" class="plates"></section>
+  <footer class="colophon">
+    <p>WebGL2 · GLSL ES 3.00 · no dependencies · <a href="README.md">README</a> · runtime: <code>runtime.js</code> · studies: <code>studies/*.js</code></p>
+    <p id="caps"></p>
+  </footer>
+</main>
+
+<section id="stage" hidden aria-label="Study">
+  <canvas id="stage-canvas"></canvas>
+  <div id="demo" hidden></div>
+  <aside id="panel"></aside>
+  <button id="reveal" type="button" hidden>panel</button>
+</section>
+
+<script type="module" src="gallery.js"></script>
+</body>
+</html>

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en" data-cond="day">
+<head>
+<meta charset="utf-8">
+<title>Fair Sheet — Alexandria, direction 08</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="css/sheet.css">
+<link rel="stylesheet" href="css/plan.css">
+<link rel="stylesheet" href="css/sheets.css">
+</head>
+<body>
+
+<div id="frame">
+  <!-- the field: the part of the one sheet that lies under the frame -->
+  <div id="field">
+    <section class="view" id="v-agent-memory" data-sheet="agent-memory"></section>
+    <section class="view" id="v-graph" data-sheet="graph"></section>
+    <section class="view" id="v-discovery" data-sheet="discovery"></section>
+    <section class="view" id="v-studio" data-sheet="studio"></section>
+    <section class="view" id="v-library" data-sheet="library"></section>
+    <section class="view" id="v-reader" data-sheet="reader"></section>
+    <section class="view" id="v-human-memory" data-sheet="human-memory"></section>
+  </div>
+
+  <!-- the neat line: graduated border, drawn in js/app.js -->
+  <svg id="border" aria-hidden="true"></svg>
+
+  <!-- chart margins: what a chart prints outside its neat line -->
+  <div class="mg mg-top">
+    <span id="mg-sheet" class="mg-sheet"></span>
+    <button id="adj-n" class="adj"></button>
+    <span id="mg-pos" class="mg-pos"></span>
+  </div>
+  <button id="adj-w" class="adj mg-side mg-left"></button>
+  <button id="adj-e" class="adj mg-side mg-right"></button>
+  <div class="mg mg-bottom">
+    <svg id="index" class="index" aria-label="Index of sheets"></svg>
+    <div id="routelog" class="routelog" aria-label="Route log"></div>
+    <button id="adj-s" class="adj"></button>
+    <div class="mg-datum">
+      <button id="btn-course" class="lnk" title="Set a course  ( / )">set a course</button>
+      <span class="sep"></span>
+      <button id="btn-cond" class="lnk" title="Day chart / night chart  ( n )"></button>
+      <span class="sep"></span>
+      <span class="datum">Datum 14 Dec 2026</span>
+    </div>
+  </div>
+</div>
+
+<!-- setting a course -->
+<div id="course" hidden>
+  <svg id="course-rose"></svg>
+  <div class="course-panel">
+    <div class="course-head">Course to</div>
+    <input id="course-in" type="text" spellcheck="false" autocomplete="off" aria-label="Course to">
+    <ol id="course-list"></ol>
+    <div class="course-foot">bearings from where you are · soundings in years and months below datum · <i>enter</i> sets the course · <i>esc</i> heaves to</div>
+  </div>
+</div>
+
+<!-- things that travel between sheets -->
+<div id="fly"></div>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script src="js/engrave.js"></script>
+<script src="js/app.js"></script>
+<script src="js/summon.js"></script>
+<script src="js/reader.js"></script>
+<script src="js/studio.js"></script>
+<script src="js/library.js"></script>
+<script src="js/memory.js"></script>
+<script src="js/agents.js"></script>
+<script src="js/discovery.js"></script>
+<script src="js/graph.js"></script>
+<script>FS.start();</script>
+</body>
+</html>

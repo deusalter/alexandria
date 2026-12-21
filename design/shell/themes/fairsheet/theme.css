@@ -1,0 +1,1600 @@
+/* Fair Sheet (from 08-chart): Admiralty hydrographic survey sheet.
+   Flat open-water paper inside a graduated double neat line; book in upright STIX Two Text;
+   her notes in firm graphite Alegreya on the right; agents in Admiralty magenta behind broken
+   rules on the left (pecked Claude, dotted Codex, dash-dot Antigravity). */
+
+/* Unscoped Theme menu swatch (required by contract) */
+
+/* ── Tokens: Day chart ───────────────────────────────────────────────────── */
+html[data-theme=fairsheet] {
+  font-synthesis: none;
+  /* Core contract colour tokens (literal #RRGGBB for ground, leaf, ink, ink-her) */
+  --ground: #E6E2D0;
+  --ground-2: #DDD8C2;
+  --leaf: #F3F1E2;
+  --ink: #17212B;
+  --ink-soft: #4E5860;
+  --rule: #8D979C;
+  --accent: #256278;
+  --ground-ink: #17212B;
+  --ground-soft: #4E5860;
+  --ink-her: #2B343B;
+  --p-her: #4F5961;
+  --p-book: #17212B;
+  --p-correspondent: #344452;
+  --p-claude: #A62F6E;
+  --p-codex: #A62F6E;
+  --p-antigravity: #A62F6E;
+  --g-claude: #A62F6E;
+  --g-codex: #A62F6E;
+  --g-antigravity: #A62F6E;
+  --on-agent: #54223F;
+  --hl: transparent;
+  --head-bg: #E6E2D0;
+  --head-ink: #17212B;
+
+  /* Chart-specific hydrographic tints */
+  --fs-shoal: #A9D5E2;
+  --fs-shoal2: #D2EAEE;
+  --fs-land: #EDCF86;
+  --fs-land2: #E2BC66;
+  --fs-drying: #B9CFA6;
+  --fs-isob: #5E9FB5;
+  --fs-hair2: #BCC3C4;
+  --fs-lamp: #D8A21E;
+  --fs-hach: #8A6A2A;
+
+  /* Type roles (all from design/shared/fonts/) */
+  --f-text: "STIX Two Text", Georgia, serif;
+  --f-her: "Alegreya", Georgia, serif;
+  --f-display: "STIX Two Text", Georgia, serif;
+  --f-label: "Old Standard TT", Georgia, serif;
+  --f-mono: "Commit Mono", monospace;
+  --f-claude: "IBM Plex Sans", sans-serif;
+  --f-codex: "Commit Mono", monospace;
+  --f-antigravity: "Bricolage Grotesque", sans-serif;
+  --label-size: 12.5px;
+  --label-case: none;
+  --label-track: .02em;
+
+  /* Measure & rhythm */
+  --text-size: 19.5px;
+  --leading: 1.62;
+  --measure: 72ch;
+  --margin-w: 290px;
+  --gutter: 48px;
+  --title-size: 46px;
+  --title-weight: 400;
+  --title-style: italic;
+  --rule-w: 1px;
+  --rule-style: solid;
+  --dur: 200ms;
+  --ease: cubic-bezier(.25, .6, .2, 1);
+  /* Agents' memory (Reports) room tokens: cool Admiralty plotting table + double-ruled Notice Plate */
+  --fs-am-head: #D6E3EA;
+  --fs-am-idx: #C9DCE5;
+  --fs-am-room: #D8E5EC;
+  --fs-am-plate: #FBF8F6;
+  --fs-am-rule: #8EAAB8;
+  --fs-am-grid: rgba(37, 98, 120, .14);
+  --fs-am-ink: #3E172E;
+  --fs-am-accent: #8F1E5B;
+  --fs-am-soft: #3D4E59;
+  --fs-am-sel: #B4CEDB;
+}
+
+/* ── Tokens: Night chart ─────────────────────────────────────────────────── */
+html[data-theme=fairsheet][data-light=night] {
+  --ground: #0B151D;
+  --ground-2: #081016;
+  --leaf: #101D27;
+  --ink: #D4CEBC;
+  --ink-soft: #96A4AA;
+  --rule: #3D4E57;
+  --accent: #5EA6BF;
+  --ground-ink: #D4CEBC;
+  --ground-soft: #96A4AA;
+  --ink-her: #B7C2C7;
+  --p-her: #8FA0A8;
+  --p-book: #D4CEBC;
+  --p-correspondent: #B2B8AA;
+  --p-claude: #D478A8;
+  --p-codex: #D478A8;
+  --p-antigravity: #D478A8;
+  --g-claude: #D478A8;
+  --g-codex: #D478A8;
+  --g-antigravity: #D478A8;
+  --on-agent: #DFB7CB;
+  --hl: transparent;
+  --head-bg: #0B151D;
+  --head-ink: #D4CEBC;
+
+  --fs-shoal: #174A5E;
+  --fs-shoal2: #11303E;
+  --fs-land: #383220;
+  --fs-land2: #4E4429;
+  --fs-drying: #22382E;
+  --fs-isob: #498EA8;
+  --fs-hair2: #2B3B44;
+  --fs-lamp: #F2C14E;
+  --fs-hach: #8A7648;
+
+  /* Agents' memory (Reports) night room: Admiralty red-lamp claret chartroom + Notice Plate */
+  --fs-am-head: #1C0F19;
+  --fs-am-idx: #180C15;
+  --fs-am-room: #150A12;
+  --fs-am-plate: #241320;
+  --fs-am-rule: #57334B;
+  --fs-am-grid: rgba(235, 140, 190, .11);
+  --fs-am-ink: #F0E6EA;
+  --fs-am-accent: #EB8CBE;
+  --fs-am-soft: #C6A9B8;
+  --fs-am-sel: #361B2E;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme=fairsheet] { --dur: 0ms; }
+}
+
+@media (max-width: 1460px) {
+  html[data-theme=fairsheet] {
+    --margin-w: 214px;
+    --gutter: 28px;
+    --measure: 72ch;
+  }
+}
+
+/* ── Outer chart margin & viewport framing inside the Admiralty neat line ── */
+html[data-theme=fairsheet] body {
+  background: var(--ground);
+  color: var(--ink);
+  --soft: var(--ink-soft);
+}
+
+/* Stay strictly inside the 1px inner neatline border (68..69 top, 18..19 L/R/B) */
+html[data-theme=fairsheet]:not([data-surface=graph]) #main {
+  top: 69px;
+  left: 19px;
+  right: 19px;
+  bottom: 19px;
+  overflow: hidden;
+}
+/* Reader & Studio scrollers inset 13px clear of the top and bottom neatline so half-scrolled lines never touch the frame */
+html[data-theme=fairsheet][data-surface=reader] #main,
+html[data-theme=fairsheet][data-surface=studio] #main {
+  top: 82px;
+  bottom: 32px;
+  left: 20px;
+  right: 20px;
+}
+
+html[data-theme=fairsheet] ::selection {
+  background: color-mix(in srgb, var(--p-her) 26%, transparent);
+}
+
+/* ── Top navigation strip (#head) in outer chart margin ─────────────────── */
+html[data-theme=fairsheet] #head {
+  background: var(--head-bg);
+  color: var(--head-ink);
+  border-bottom: 1px solid var(--fs-hair2);
+}
+html[data-theme=fairsheet] .head-row {
+  padding: 0 18px;
+  gap: 20px;
+}
+html[data-theme=fairsheet] .wordmark {
+  font-family: var(--f-label);
+  font-style: normal;
+  font-size: 13.5px;
+  letter-spacing: .2em;
+  text-transform: uppercase;
+  color: var(--head-ink);
+}
+html[data-theme=fairsheet] .place {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 13.5px;
+  padding: 0 10px;
+  color: var(--ground-soft);
+  opacity: 1;
+}
+html[data-theme=fairsheet] .place .n {
+  font-family: var(--f-label);
+  font-style: normal;
+  font-size: 10.5px;
+  letter-spacing: .04em;
+  opacity: 1;
+}
+html[data-theme=fairsheet] .place:hover {
+  color: var(--head-ink);
+  opacity: 1;
+}
+html[data-theme=fairsheet] .place.here {
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  font-size: 12px;
+  color: var(--head-ink);
+  opacity: 1;
+}
+html[data-theme=fairsheet] .place.here::after {
+  height: 2px;
+  background: var(--ink);
+  bottom: 0;
+  left: 8px;
+  right: 8px;
+}
+html[data-theme=fairsheet] .tool {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 13px;
+  color: var(--head-ink);
+  padding: 6px 9px;
+}
+html[data-theme=fairsheet] #head #back:disabled {
+  opacity: 1;
+  color: var(--ground-soft);
+}
+html[data-theme=fairsheet] #head #back:disabled .k {
+  color: var(--ground-soft);
+}
+html[data-theme=fairsheet] .tool .k {
+  font-style: normal;
+  font-family: var(--f-label);
+  color: var(--accent);
+}
+html[data-theme=fairsheet] .tool .lbl {
+  font-style: normal;
+  text-transform: uppercase;
+  font-size: 10.5px;
+  letter-spacing: .1em;
+  opacity: 1;
+  color: var(--ground-soft);
+}
+html[data-theme=fairsheet] #theme-name[data-chosen-by]:not([data-chosen-by=""]) {
+  text-decoration: underline dashed var(--p-claude);
+  text-underline-offset: 4px;
+}
+html[data-theme=fairsheet] #theme-name[data-chosen-by]:not([data-chosen-by=""])::after {
+  color: var(--p-claude);
+}
+
+/* ── Place headings & labels ─────────────────────────────────────────────── */
+html[data-theme=fairsheet] .label {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: var(--label-size);
+  color: var(--ink-soft);
+}
+html[data-theme=fairsheet] .where {
+  padding: calc(18px * var(--ax-scale, 1)) calc(32px * var(--ax-scale, 1)) 0;
+  gap: calc(20px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .place-title {
+  font-family: var(--f-label);
+  font-style: normal;
+  font-weight: 400;
+  font-size: calc(26px * var(--ax-scale, 1));
+  letter-spacing: .18em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+html[data-theme=fairsheet] .place-title .ep {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 13.5px;
+  letter-spacing: .04em;
+  text-transform: none;
+  color: var(--ink-soft);
+  margin-left: 14px;
+}
+
+/* ── Ornament slot: pure-CSS Admiralty double neat line & outer flanks ───── */
+.fs-neatline {
+  position: fixed;
+  top: 58px;
+  left: 8px;
+  right: 8px;
+  bottom: 8px;
+  border: 1px solid var(--ink);
+  background-color: var(--leaf);
+  /* Four miter corners + alternating minute bars + 16px hairline ticks on all 4 edges */
+  background-image:
+    linear-gradient(var(--ground), var(--ground)),
+    linear-gradient(var(--ground), var(--ground)),
+    linear-gradient(var(--ground), var(--ground)),
+    linear-gradient(var(--ground), var(--ground)),
+    repeating-linear-gradient(90deg, var(--ink) 0 56px, transparent 56px 112px),
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(90deg, var(--ink) 0 56px, transparent 56px 112px),
+    repeating-linear-gradient(90deg, var(--ink) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(180deg, var(--ink) 0 56px, transparent 56px 112px),
+    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(180deg, var(--ink) 0 56px, transparent 56px 112px),
+    repeating-linear-gradient(180deg, var(--ink) 0 1px, transparent 1px 14px);
+  background-size:
+    9px 9px,
+    9px 9px,
+    9px 9px,
+    9px 9px,
+    calc(100% - 18px) 3px,
+    calc(100% - 18px) 9px,
+    calc(100% - 18px) 3px,
+    calc(100% - 18px) 9px,
+    3px calc(100% - 18px),
+    9px calc(100% - 18px),
+    3px calc(100% - 18px),
+    9px calc(100% - 18px);
+  background-position:
+    0 0,
+    100% 0,
+    0 100%,
+    100% 100%,
+    9px 3px,
+    9px 0,
+    9px calc(100% - 3px),
+    9px 100%,
+    3px 9px,
+    0 9px,
+    calc(100% - 3px) 9px,
+    100% 9px;
+  background-repeat: no-repeat;
+  overflow: hidden;
+  pointer-events: none;
+}
+.fs-neatline::after {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border: 1px solid var(--ink);
+  pointer-events: none;
+}
+
+.fs-coast {
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  height: calc(100% - 20px);
+  pointer-events: none;
+}
+.fs-coast-l { left: 10px; width: calc(96px * var(--ax-scale, 1)); }
+.fs-coast-r { right: 10px; width: calc(48px * var(--ax-scale, 1)); }
+@media (max-width: 1460px) {
+  .fs-coast-l { width: 28px; }
+  .fs-coast-r { width: 16px; }
+}
+@media (max-width: 1180px) {
+  .fs-coast { display: none; }
+}
+.fs-coast .c-sh2 { fill: var(--fs-shoal2); }
+.fs-coast .c-sh1 { fill: var(--fs-shoal); }
+.fs-coast .c-iso { fill: none; stroke: var(--fs-isob); stroke-width: .85; }
+.fs-coast .c-iso.dot { stroke-dasharray: 1.5 3.5; stroke-linecap: round; }
+.fs-coast .c-land { fill: var(--fs-land); stroke: var(--ink); stroke-width: .95; }
+.fs-coast .c-hach { fill: none; stroke: var(--fs-hach); stroke-width: .6; opacity: .6; }
+.fs-coast .c-stip { stroke: var(--fs-isob); stroke-width: 1.5; stroke-linecap: round; opacity: .8; }
+
+/* ── Library: The Index (motif compass rose + sounding table) ──────────── */
+html[data-theme=fairsheet] .page.library {
+  --fs-lib-pad: max(calc(28px * var(--ax-scale, 1)), calc((100% - 1340px * var(--ax-scale, 1)) / 2 + 24px));
+}
+html[data-theme=fairsheet] .page.library .lib-top {
+  padding-left: var(--fs-lib-pad);
+  padding-right: var(--fs-lib-pad);
+  padding-bottom: calc(6px * var(--ax-scale, 1));
+  border-bottom: 1px solid var(--fs-hair2);
+}
+html[data-theme=fairsheet] .page.library .lib-top .where {
+  padding-left: 0;
+  padding-right: 0;
+}
+html[data-theme=fairsheet] .find {
+  font: italic calc(15px * var(--ax-scale, 1)) var(--f-her);
+  color: var(--ink);
+  border-bottom: 1px solid var(--p-her);
+  width: calc(240px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .sorts {
+  font: italic calc(13px * var(--ax-scale, 1)) var(--f-label);
+  color: var(--ink-soft);
+  gap: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .sort {
+  font-family: var(--f-label);
+  color: var(--ink);
+}
+html[data-theme=fairsheet] .sort.on {
+  border-bottom-color: var(--ink);
+  font-style: normal;
+}
+html[data-theme=fairsheet] .shelf {
+  margin: 0;
+}
+html[data-theme=fairsheet] .lib-detail {
+  height: auto;
+  min-height: calc(158px * var(--ax-scale, 1));
+  padding: calc(14px * var(--ax-scale, 1)) var(--fs-lib-pad) calc(14px * var(--ax-scale, 1));
+  grid-template-columns: minmax(220px, 1.05fr) minmax(240px, 1.25fr) minmax(190px, calc(310px * var(--ax-scale, 1)));
+  gap: calc(32px * var(--ax-scale, 1));
+  background: var(--leaf);
+  border-top: 1px solid var(--ink);
+  align-items: start;
+}
+html[data-theme=fairsheet] .lib-detail .label {
+  font-size: calc(var(--label-size) * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .ld-title {
+  font-family: var(--f-text);
+  font-style: italic;
+  font-size: calc(27px * var(--ax-scale, 1));
+  margin: calc(4px * var(--ax-scale, 1)) 0 calc(6px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .ld-note p {
+  font-size: calc(15.5px * var(--ax-scale, 1));
+  line-height: 1.44;
+  margin: calc(4px * var(--ax-scale, 1)) 0 calc(6px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .open-btn {
+  background: var(--ink);
+  color: var(--leaf);
+  font: 400 calc(13px * var(--ax-scale, 1)) var(--f-label);
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  padding: calc(10px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1));
+  margin-bottom: calc(8px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .open-btn:hover {
+  background: var(--accent);
+  color: var(--leaf);
+  filter: none;
+}
+html[data-theme=fairsheet][data-light=night] .open-btn {
+  background: var(--accent);
+  color: #0B151D;
+}
+html[data-theme=fairsheet][data-light=night] .open-btn:hover {
+  background: var(--ink);
+  color: #0B151D;
+}
+html[data-theme=fairsheet] .ms-link .mt {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 15px;
+  color: var(--ink-her);
+}
+
+/* Slot: .fs-index — cap width proportionally with --ax-scale so 2560x1440 stays balanced */
+.fs-index {
+  --s: var(--ax-scale, 1);
+  position: absolute;
+  inset: 0;
+  max-width: calc(1340px * var(--s));
+  margin: 0 auto;
+  display: grid;
+  grid-template-columns: minmax(320px, 1fr) minmax(440px, min(55%, calc(640px * var(--s))));
+  gap: calc(22px * var(--s));
+  padding: calc(8px * var(--s)) calc(24px * var(--s)) calc(8px * var(--s)) calc(20px * var(--s));
+  overflow: hidden;
+}
+@media (max-width: 1120px) {
+  .fs-index {
+    grid-template-columns: minmax(290px, 42%) minmax(0, 1fr);
+    gap: 14px;
+    padding: 8px 18px 8px 14px;
+  }
+}
+.fs-rose-wrap {
+  position: relative;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.fs-rose {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+  display: block;
+}
+.fs-rose .r-land { fill: var(--fs-land); stroke: var(--ink); stroke-width: .85; }
+.fs-rose .r-sh2 { fill: var(--fs-shoal2); }
+.fs-rose .r-sh1 { fill: var(--fs-shoal); }
+.fs-rose .r-iso { fill: none; stroke: var(--fs-isob); stroke-width: .6; }
+.fs-rose .r-rh { stroke: var(--fs-hair2); stroke-width: .55; transition: stroke var(--dur), stroke-width var(--dur); }
+.fs-rose .r-rh.lit { stroke: var(--accent); stroke-width: 1.35; }
+.fs-rose .r-ring { fill: none; stroke: var(--rule); stroke-width: .5; stroke-dasharray: 1.5 4; }
+.fs-rose .r-rim { fill: none; stroke: var(--ink); stroke-width: .95; }
+.fs-rose .r-rim2 { fill: none; stroke: var(--ink); stroke-width: .55; }
+.fs-rose .r-tk { stroke: var(--ink); stroke-width: .55; }
+.fs-rose .r-mot { font: italic 15px "Old Standard TT", serif; fill: var(--ink-soft); transition: fill var(--dur); }
+.fs-rose .r-mot.lit { fill: var(--ink); font-weight: 700; }
+.fs-rose .r-brg { stroke: var(--p-her); stroke-width: 1.25; }
+.fs-rose .r-fix { fill: none; stroke: var(--ink); stroke-width: 1.25; }
+.fs-rose .r-stn { cursor: pointer; }
+.fs-rose .r-stn .hit { fill: transparent; }
+.fs-rose .r-stn .mk { fill: var(--ink); }
+.fs-rose .r-stn .mk-s { fill: var(--leaf); stroke: var(--ink); stroke-width: .9; }
+.fs-rose .r-stn.ms .mk-s { fill: var(--fs-land); stroke: var(--ink); stroke-width: 1.1; }
+.fs-rose .r-stn .r-lab { font: 15px "Old Standard TT", serif; fill: var(--ink); paint-order: stroke; stroke: var(--leaf); stroke-width: 4px; stroke-linejoin: round; opacity: 0; pointer-events: none; }
+.fs-rose .r-stn:hover .r-lab, .fs-rose .r-stn.on .r-lab { opacity: 1; font-weight: 700; }
+.fs-rose .r-stn.on .mk-s, .fs-rose .r-stn.on .mk { fill: var(--accent); stroke: var(--ink); stroke-width: 1.2; }
+.fs-rose .r-stn.dim { opacity: .16; }
+.fs-rose .r-stn.on { opacity: 1; }
+
+/* On a large monitor the index is set larger with --ax-scale; long titles and names wrap, never cut. */
+.fs-list-wrap {
+  --s: var(--ax-scale, 1);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-left: 1px solid var(--fs-hair2);
+  padding-left: 20px;
+}
+.fs-list-head, .fs-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.45fr) minmax(110px, 1fr) calc(66px * var(--s)) calc(62px * var(--s));
+  column-gap: calc(14px * var(--s));
+  align-items: center;
+}
+.fs-list-head {
+  font: italic calc(12px * var(--s))/1 "Old Standard TT", serif;
+  color: var(--ink-soft);
+  padding: calc(4px * var(--s)) 8px calc(7px * var(--s));
+  border-bottom: 1px solid var(--ink);
+  flex: none;
+}
+.fs-list-head span:nth-child(3), .fs-list-head span:nth-child(4) { text-align: right; }
+.fs-list-body {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-bottom: 10px;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 10px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 10px), transparent 100%);
+}
+.fs-row {
+  width: 100%;
+  text-align: left;
+  padding: calc(5px * var(--s)) 8px;
+  border-bottom: .6px solid var(--fs-hair2);
+  color: var(--ink);
+  transition: background var(--dur);
+}
+.fs-row:hover {
+  background: color-mix(in srgb, var(--fs-shoal2) 55%, transparent);
+}
+.fs-row.on {
+  background: color-mix(in srgb, var(--fs-shoal) 44%, transparent);
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--ink);
+  margin-top: -1px;
+  opacity: 1;
+}
+.fs-row.dim { opacity: .2; }
+.fs-row.on.dim { opacity: 1; }
+.fs-row .fn {
+  font: calc(11.5px * var(--s))/1 "Old Standard TT", serif;
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+.fs-row.on .fn { color: var(--ink); font-weight: 700; }
+.fs-row .ft {
+  font: calc(14.5px * var(--s))/1.25 "STIX Two Text", serif;
+  color: var(--ink);
+}
+.fs-row.ms {
+  box-shadow: inset 3px 0 0 var(--fs-land2);
+}
+.fs-row.ms-end {
+  border-bottom: 3px double var(--ink);
+}
+.fs-row.ms .ft {
+  font-family: "Alegreya", serif;
+  font-style: italic;
+  color: var(--ink-her);
+}
+.fs-row .fa {
+  font: italic calc(12.5px * var(--s))/1.2 "Old Standard TT", serif;
+  color: var(--ink-soft);
+}
+.fs-row .fy {
+  font: calc(12px * var(--s))/1 "Old Standard TT", serif;
+  color: var(--ink-soft);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fs-row .fs-surv {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.fs-bar {
+  width: calc(48px * var(--s, 1));
+  height: calc(6px * var(--s, 1));
+  border: .7px solid var(--ink);
+  background: var(--leaf);
+  position: relative;
+  flex: none;
+}
+.fs-bar i {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--ink);
+}
+.fs-row.ms .fs-bar i { background: var(--accent); }
+
+/* ── Reader & Studio: The Plan & The Fair Sheet ─────────────────────────── */
+html[data-theme=fairsheet] .reading-body {
+  padding-top: 20px;
+}
+html[data-theme=fairsheet] .column {
+  background: var(--leaf);
+  font-family: var(--f-text);
+  font-variant-numeric: oldstyle-nums;
+  padding: 0 4px;
+}
+html[data-theme=fairsheet][data-light=night] .column {
+  letter-spacing: .003em;
+}
+html[data-theme=fairsheet] .text-head {
+  margin-bottom: 34px;
+  padding-bottom: 14px;
+}
+html[data-theme=fairsheet] .running {
+  font-style: normal;
+  font-size: 12px;
+  letter-spacing: .16em;
+  text-transform: uppercase;
+  color: var(--ink);
+  margin-bottom: 0;
+}
+html[data-theme=fairsheet] .running::after {
+  content: "";
+  display: block;
+  width: 52px;
+  height: 1px;
+  background: var(--ink);
+  margin: 16px 0 14px;
+}
+html[data-theme=fairsheet] .chap {
+  font-style: italic;
+  font-size: 14px;
+  color: var(--ink-soft);
+  margin-bottom: 6px;
+}
+html[data-theme=fairsheet] .text-title {
+  font-family: var(--f-text);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 44px;
+  line-height: 1.08;
+  letter-spacing: -.012em;
+  margin: 0 0 14px;
+}
+html[data-theme=fairsheet] .studio .text-title {
+  font-family: var(--f-her);
+  font-style: normal;
+}
+html[data-theme=fairsheet] .pn {
+  font: italic 12.5px var(--f-label);
+  color: var(--ink-soft);
+  opacity: 1;
+  left: -2.1em;
+  width: 1.6em;
+  background: var(--leaf);
+  padding: 0 2px;
+}
+html[data-theme=fairsheet] .desk a {
+  font-family: var(--f-label);
+  font-style: italic;
+  border-bottom: .7px solid var(--rule);
+  color: var(--ink-soft);
+}
+html[data-theme=fairsheet] .desk a:hover,
+html[data-theme=fairsheet] .desk a.on {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+html[data-theme=fairsheet] .manuscript {
+  font-family: var(--f-her);
+  color: var(--ink);
+}
+html[data-theme=fairsheet] .studio .column {
+  caret-color: var(--ink);
+}
+html[data-theme=fairsheet] .fn-head {
+  border-top: 1px solid var(--ink);
+  width: 72px;
+}
+html[data-theme=fairsheet] .end {
+  padding-top: 14px;
+  position: relative;
+}
+html[data-theme=fairsheet] .end::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 52px;
+  border-top: 1px solid var(--ink);
+}
+
+/* ── Her marks (RIGHT): firm continuous graphite pencil, ZERO tint box ───── */
+html[data-theme=fairsheet] mark.hl {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  text-decoration: underline;
+  text-decoration-color: var(--p-her);
+  text-decoration-thickness: 1.1px;
+  text-underline-offset: .24em;
+  text-decoration-skip-ink: none;
+}
+html[data-theme=fairsheet] mark.hl.k-objection {
+  text-decoration-style: double;
+  text-decoration-thickness: .95px;
+}
+html[data-theme=fairsheet] mark.hl.k-crossref {
+  text-decoration-color: var(--accent);
+}
+html[data-theme=fairsheet] mark.hl.k-question {
+  text-decoration-thickness: 1.4px;
+}
+html[data-theme=fairsheet] mark.hl.lit,
+html[data-theme=fairsheet] .flash {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+}
+
+html[data-theme=fairsheet] .note {
+  padding-left: 14px;
+  border-left: 1.25px solid var(--p-her);
+}
+html[data-theme=fairsheet] .note .nd {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+html[data-theme=fairsheet] .note .nt {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 15.5px;
+  line-height: 1.42;
+  color: var(--ink-her);
+}
+html[data-theme=fairsheet] .note.inline {
+  border-left: 1.4px solid var(--p-her);
+  padding-left: 14px;
+}
+html[data-theme=fairsheet] .xref {
+  font: italic 12.5px var(--f-label);
+  color: var(--ink);
+  border-bottom: .7px solid var(--fs-hair2);
+}
+html[data-theme=fairsheet] .xref:hover {
+  border-bottom-color: var(--ink);
+}
+html[data-theme=fairsheet] .xref .xp {
+  font-style: normal;
+  font-size: 10.5px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+html[data-theme=fairsheet] .tether.her {
+  stroke: var(--p-her);
+  stroke-width: .9;
+  stroke-dasharray: none;
+  opacity: .72;
+}
+html[data-theme=fairsheet] .chapters {
+  border-left: 1px solid var(--ink);
+  padding-left: 14px;
+}
+html[data-theme=fairsheet] .chl {
+  font-family: var(--f-her);
+  font-size: 14px;
+  color: var(--ink);
+}
+html[data-theme=fairsheet] .chl .cn {
+  font-family: var(--f-label);
+  font-style: italic;
+}
+html[data-theme=fairsheet] .chl.st-unwritten,
+html[data-theme=fairsheet] .chl.st-stalled {
+  opacity: 1;
+  font-style: italic;
+  color: var(--ink-soft);
+}
+html[data-theme=fairsheet] .chl.on {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration-color: var(--ink);
+}
+
+/* ── Correspondent voice: Old Standard TT with double rule ───────────────── */
+html[data-theme=fairsheet] .mk-correspondent {
+  font-family: var(--f-label);
+  color: var(--p-correspondent);
+}
+html[data-theme=fairsheet] .turn.mk-correspondent {
+  border-top: 3px double var(--rule);
+  padding-top: 10px;
+}
+
+/* ── Agents (LEFT & across all surfaces): unboxed Admiralty magenta behind broken rules ── */
+html[data-theme=fairsheet] .mk-agent {
+  background: transparent;
+  color: var(--on-agent);
+  padding: 4px 2px 4px 16px;
+}
+html[data-theme=fairsheet] .mk-agent:not(.margin > *) {
+  position: relative;
+}
+html[data-theme=fairsheet] .mk-agent::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 3px;
+  bottom: 3px;
+  width: 1.6px;
+}
+/* Claude Code: pecked rule (Oc. 12s) + IBM Plex Sans */
+html[data-theme=fairsheet] .mk-agent[data-agent=claude] {
+  font-family: var(--f-claude);
+  font-size: 14px;
+  line-height: 1.5;
+}
+html[data-theme=fairsheet] .mk-agent[data-agent=claude]::before {
+  background: repeating-linear-gradient(180deg, var(--p-claude) 0 7px, transparent 7px 11px);
+}
+/* Codex: dotted rule (Iso. 4s) + Commit Mono */
+html[data-theme=fairsheet] .mk-agent[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-size: 12.8px;
+  line-height: 1.56;
+}
+html[data-theme=fairsheet] .mk-agent[data-agent=codex]::before {
+  background: repeating-linear-gradient(180deg, var(--p-codex) 0 1.8px, transparent 1.8px 5px);
+}
+/* Antigravity: dash-dot rule + Bricolage Grotesque (normal width, never condensed) */
+html[data-theme=fairsheet] .mk-agent[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-size: 14.2px;
+  line-height: 1.48;
+}
+html[data-theme=fairsheet] .mk-agent[data-agent=antigravity]::before {
+  background: repeating-linear-gradient(180deg, var(--p-antigravity) 0 8px, transparent 8px 11px, var(--p-antigravity) 11px 12.8px, transparent 12.8px 15.8px);
+}
+
+html[data-theme=fairsheet] .mk-agent .label,
+html[data-theme=fairsheet] .mk-agent .mk-name {
+  color: var(--p-claude);
+  opacity: 1;
+}
+html[data-theme=fairsheet] .mk-agent .who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 12px;
+  color: var(--p-claude);
+}
+/* Distinct hydrographic beacon mark per agent in every agent header */
+html[data-theme=fairsheet] .mk-agent .who::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='%23A62F6E' transform='rotate(38)' d='M0 -1.2 C1.9 -3.4 1.7 -6.4 0 -7.4 C-1.7 -6.4 -1.9 -3.4 0 -1.2Z'/%3E%3Ccircle fill='%2317212B' r='1.3'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+html[data-theme=fairsheet] .mk-agent[data-agent=codex] .who::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='none' stroke='%23A62F6E' stroke-width='1.3' d='M0 -5.6 L5.2 0 L0 5.6 L-5.2 0 Z'/%3E%3Ccircle fill='%2317212B' r='1.4'/%3E%3C/svg%3E");
+}
+html[data-theme=fairsheet] .mk-agent[data-agent=antigravity] .who::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='%23A62F6E' transform='rotate(24)' d='M0 -1.2 C1.5 -3.1 1.4 -5.8 0 -6.8 C-1.4 -5.8 -1.5 -3.1 0 -1.2Z'/%3E%3Cpath fill='%23A62F6E' transform='rotate(-32)' d='M0 -1.2 C1.3 -2.7 1.2 -5.0 0 -5.9 C-1.2 -5.0 -1.3 -2.7 0 -1.2Z'/%3E%3Ccircle fill='%2317212B' r='1.3'/%3E%3C/svg%3E");
+}
+html[data-theme=fairsheet][data-light=night] .mk-agent .who::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='%23D478A8' transform='rotate(38)' d='M0 -1.2 C1.9 -3.4 1.7 -6.4 0 -7.4 C-1.7 -6.4 -1.9 -3.4 0 -1.2Z'/%3E%3Ccircle fill='%23F2C14E' r='1.4'/%3E%3C/svg%3E");
+}
+html[data-theme=fairsheet][data-light=night] .mk-agent[data-agent=codex] .who::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='none' stroke='%23D478A8' stroke-width='1.3' d='M0 -5.6 L5.2 0 L0 5.6 L-5.2 0 Z'/%3E%3Ccircle fill='%23F2C14E' r='1.5'/%3E%3C/svg%3E");
+}
+html[data-theme=fairsheet][data-light=night] .mk-agent[data-agent=antigravity] .who::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7.5 -7.5 15 15'%3E%3Cpath fill='%23D478A8' transform='rotate(24)' d='M0 -1.2 C1.5 -3.1 1.4 -5.8 0 -6.8 C-1.4 -5.8 -1.5 -3.1 0 -1.2Z'/%3E%3Cpath fill='%23D478A8' transform='rotate(-32)' d='M0 -1.2 C1.3 -2.7 1.2 -5.0 0 -5.9 C-1.2 -5.0 -1.3 -2.7 0 -1.2Z'/%3E%3Ccircle fill='%23F2C14E' r='1.4'/%3E%3C/svg%3E");
+}
+html[data-theme=fairsheet] .mk-agent .who .mk-name {
+  font-style: normal;
+  font-weight: 500;
+}
+
+/* Dotted hydrographic danger-line ring + plain English "inferred" on inferred marks */
+html[data-theme=fairsheet] .mk-agent.mk-inferred .who::after {
+  content: "inferred";
+  display: inline-flex;
+  align-items: center;
+  padding-left: 16px;
+  margin-left: 4px;
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 11.5px;
+  color: var(--p-claude);
+  border-bottom: 1px dotted var(--p-claude);
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7 -7 14 14'%3E%3Ccircle r='5.4' fill='none' stroke='%23A62F6E' stroke-width='1.15' stroke-dasharray='1.3 2.1' stroke-linecap='round'/%3E%3Cpath d='M-2.5 0 H2.5 M0 -2.5 V2.5' stroke='%23A62F6E' stroke-width='1.1'/%3E%3C/svg%3E") left center / 13px 13px no-repeat;
+}
+html[data-theme=fairsheet] .thesis.mk-agent.mk-inferred .who::after {
+  content: "";
+  width: 13px;
+  height: 13px;
+  padding-left: 0;
+  border-bottom: 0;
+}
+html[data-theme=fairsheet][data-light=night] .mk-agent.mk-inferred .who::after {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-7 -7 14 14'%3E%3Ccircle r='5.4' fill='none' stroke='%23D478A8' stroke-width='1.15' stroke-dasharray='1.3 2.1' stroke-linecap='round'/%3E%3Cpath d='M-2.5 0 H2.5 M0 -2.5 V2.5' stroke='%23D478A8' stroke-width='1.1'/%3E%3C/svg%3E");
+}
+html[data-theme=fairsheet] .gloss .gt {
+  font-weight: 500;
+  color: var(--on-agent);
+  margin-bottom: 3px;
+}
+html[data-theme=fairsheet] .gloss .gf {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+
+/* Agent tethers: broken magenta matching each agent's rule */
+html[data-theme=fairsheet] .tether.agent {
+  stroke: var(--p-claude);
+  stroke-width: 1.15;
+  opacity: .82;
+}
+html[data-theme=fairsheet] .tether.a-claude {
+  stroke-dasharray: 6 3.5;
+  stroke-linecap: butt;
+}
+html[data-theme=fairsheet] .tether.a-codex {
+  stroke-dasharray: 1.5 3.5;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+}
+html[data-theme=fairsheet] .tether.a-antigravity {
+  stroke-dasharray: 7 3 1.5 3;
+  stroke-linecap: butt;
+}
+
+/* Asked span in text: horizontal broken magenta rule */
+html[data-theme=fairsheet] .asked {
+  text-decoration: none;
+  padding-bottom: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+html[data-theme=fairsheet] .asked[data-agent=claude] {
+  background: repeating-linear-gradient(90deg, var(--p-claude) 0 6px, transparent 6px 10px) 0 100% / 100% 1.3px no-repeat;
+}
+html[data-theme=fairsheet] .asked[data-agent=codex] {
+  background: repeating-linear-gradient(90deg, var(--p-codex) 0 1.6px, transparent 1.6px 4.6px) 0 100% / 100% 1.5px no-repeat;
+}
+html[data-theme=fairsheet] .asked[data-agent=antigravity] {
+  background: repeating-linear-gradient(90deg, var(--p-antigravity) 0 7px, transparent 7px 10px, var(--p-antigravity) 10px 11.6px, transparent 11.6px 14.6px) 0 100% / 100% 1.3px no-repeat;
+}
+html[data-theme=fairsheet] .summon.composer {
+  background: var(--leaf);
+  border: 0;
+  border-left: 1.4px solid var(--p-her);
+  padding: 8px 10px 10px 14px;
+  font-family: var(--f-label);
+}
+html[data-theme=fairsheet] .ask-input {
+  font-family: var(--f-her);
+  font-style: italic;
+  border-bottom-color: var(--p-her);
+}
+html[data-theme=fairsheet] .her-reply,
+html[data-theme=fairsheet] .contest {
+  background: transparent;
+  border-left: 1.25px solid var(--p-her);
+  padding: 4px 0 4px 12px;
+  color: var(--ink-her);
+}
+html[data-theme=fairsheet] .summon.answer .asked-q {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=fairsheet] .selbar {
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  font-family: var(--f-label);
+  font-style: italic;
+}
+html[data-theme=fairsheet] .selbar button:hover {
+  background: color-mix(in srgb, var(--fs-shoal) 45%, transparent);
+}
+
+/* ── Confidence meter: graduated Admiralty range strip ──────────────────── */
+html[data-theme=fairsheet] .conf .bar {
+  width: 72px;
+  height: 7px;
+  border: 1px solid var(--p-claude);
+  background: var(--leaf);
+}
+html[data-theme=fairsheet] .conf .bar i {
+  background: repeating-linear-gradient(90deg, var(--p-claude) 0 4px, transparent 4px 5.5px);
+  opacity: 1;
+}
+html[data-theme=fairsheet] .conf .cn {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--p-claude);
+}
+
+/* ── Reader & Studio furniture slot: vertical bathymetric sounding strip ── */
+.fs-section-wrap {
+  position: fixed;
+  right: 40px;
+  top: 84px;
+  bottom: 34px;
+  width: 54px;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+  z-index: 2;
+}
+.fs-sec-top {
+  display: flex;
+  justify-content: space-between;
+  font: italic 10px/1 "Old Standard TT", serif;
+  color: var(--ink-soft);
+  padding: 0 6px 4px 0;
+  flex: none;
+}
+.fs-sec-bot {
+  font: italic 10.5px/1 "Old Standard TT", serif;
+  color: var(--accent);
+  text-align: right;
+  padding: 4px 4px 0 0;
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.fs-section {
+  width: 100%;
+  flex: 1 1 0;
+  min-height: 0;
+  display: block;
+  overflow: hidden;
+}
+.fs-section .s-axis { stroke: var(--ink); stroke-width: .9; }
+.fs-section .s-iso { stroke: var(--fs-hair2); stroke-width: .55; stroke-dasharray: 1.5 3.5; }
+.fs-section .s-fill { fill: var(--fs-shoal2); opacity: .7; }
+.fs-section .s-bed { fill: none; stroke: var(--ink); stroke-width: .85; }
+.fs-section .s-hach { stroke: var(--ink); stroke-width: .5; opacity: .55; }
+.fs-section .s-cast { stroke: var(--p-her); stroke-width: .65; }
+.fs-section .s-dot { fill: var(--ink); }
+.fs-section .s-dot-cur { fill: var(--leaf); stroke: var(--ink); stroke-width: 1.2; }
+.fs-section .s-flr { fill: var(--p-claude); }
+.fs-section .s-ax { font: italic 9.5px "Old Standard TT", serif; fill: var(--ink-soft); }
+.fs-section .s-cur { stroke: var(--accent); stroke-width: 1.1; }
+.fs-section .s-tri { fill: var(--accent); }
+.fs-section .s-pct { font: italic 10px "Old Standard TT", serif; fill: var(--accent); }
+
+/* ── Her memory (Leadline), Agents' memory (Reports), Discoveries (Notices) ── */
+html[data-theme=fairsheet] .mem-split {
+  --s: var(--ax-scale, 1);
+  margin-top: calc(14px * var(--s));
+  margin-bottom: 12px;
+  border-top: 1px solid var(--ink);
+  border-bottom: 1px solid var(--fs-hair2);
+  grid-template-columns: calc(350px * var(--s)) 1fr;
+}
+@media (max-width: 1460px) {
+  html[data-theme=fairsheet] .mem-split {
+    grid-template-columns: 300px 1fr;
+  }
+}
+html[data-theme=fairsheet] .mem-index,
+html[data-theme=fairsheet] .disc-list {
+  border-right: 1px solid var(--ink);
+  padding-top: 0;
+  background-color: var(--leaf);
+}
+/* Agents' memory: unmistakably distinct hydrographic plotting room (cool slate in day, red-lamp claret in night) */
+html[data-theme=fairsheet] .page.agents {
+  background: var(--fs-am-head);
+  color: var(--fs-am-ink);
+  --soft: var(--fs-am-soft);
+  --rule: var(--fs-am-rule);
+}
+html[data-theme=fairsheet] .page.agents .where {
+  padding-bottom: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .page.agents .place-title {
+  color: var(--fs-am-ink);
+}
+html[data-theme=fairsheet] .page.agents .mem-split {
+  margin-top: 0;
+  margin-bottom: 12px;
+  border-top: 2px solid var(--fs-am-accent);
+  border-bottom: 1px solid var(--fs-am-rule);
+  background: var(--fs-am-room);
+}
+html[data-theme=fairsheet] .page.agents .mem-index {
+  border-right: 1.5px solid var(--fs-am-accent);
+  background-color: var(--fs-am-idx);
+}
+html[data-theme=fairsheet] .page.agents .mem-pane {
+  background-color: var(--fs-am-room);
+  /* Subtle Mercator plotting graticule strictly in the outer table surround — never behind body text */
+  background-image:
+    linear-gradient(to right, var(--fs-am-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--fs-am-grid) 1px, transparent 1px);
+  background-size: 64px 64px;
+  padding: calc(24px * var(--ax-scale, 1)) calc(36px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .page.agents .am-entry {
+  max-width: calc(var(--measure) + 8ch);
+  background: var(--fs-am-plate);
+  color: var(--fs-am-ink);
+  --soft: var(--fs-am-soft);
+  border: 1px solid var(--fs-am-accent);
+  box-shadow: inset 0 0 0 3px var(--fs-am-plate), inset 0 0 0 4px color-mix(in srgb, var(--fs-am-accent) 42%, transparent);
+  padding: 26px 34px 32px;
+}
+html[data-theme=fairsheet] .page.agents .am-entry .label {
+  color: var(--fs-am-soft);
+}
+html[data-theme=fairsheet] .page.agents .am-entry .xref {
+  color: var(--fs-am-ink);
+  border-bottom-color: var(--fs-am-rule);
+}
+html[data-theme=fairsheet] .page.agents .am-entry .xref:hover {
+  border-bottom-color: var(--fs-am-accent);
+}
+html[data-theme=fairsheet] .page.agents .am-hist li,
+html[data-theme=fairsheet] .page.agents .am-ev li,
+html[data-theme=fairsheet] .page.agents .am-src li {
+  border-top-color: var(--fs-am-rule);
+}
+html[data-theme=fairsheet] .page.agents .conf .bar {
+  border-color: var(--fs-am-accent);
+  background: var(--fs-am-plate);
+}
+html[data-theme=fairsheet] .page.agents .conf .bar i {
+  background: repeating-linear-gradient(90deg, var(--fs-am-accent) 0 4px, transparent 4px 5.5px);
+}
+html[data-theme=fairsheet] .page.agents .conf .cn {
+  color: var(--fs-am-accent);
+}
+html[data-theme=fairsheet] .modes,
+html[data-theme=fairsheet] .agent-switch {
+  font: italic calc(13.5px * var(--ax-scale, 1)) var(--f-label);
+  gap: calc(22px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .modes a,
+html[data-theme=fairsheet] .agent-switch a {
+  opacity: 1;
+}
+html[data-theme=fairsheet] .modes a:not(.on) {
+  color: var(--ink-soft);
+}
+html[data-theme=fairsheet] .modes a.on,
+html[data-theme=fairsheet] .agent-switch a.on {
+  font-style: normal;
+  border-bottom-color: var(--ink);
+}
+html[data-theme=fairsheet] .agent-switch .as {
+  font-size: calc(15px * var(--ax-scale, 1));
+  color: var(--fs-am-accent);
+}
+html[data-theme=fairsheet] .agent-switch .as:not(.on) {
+  color: var(--fs-am-ink);
+}
+html[data-theme=fairsheet] .agent-switch .as.on {
+  border-bottom-color: var(--fs-am-accent);
+  font-weight: 600;
+}
+html[data-theme=fairsheet] .yr {
+  font: italic calc(16px * var(--ax-scale, 1)) var(--f-label);
+  color: var(--ink);
+  padding: calc(12px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(4px * var(--ax-scale, 1)) calc(28px * var(--ax-scale, 1));
+  border-bottom: .7px solid var(--fs-hair2);
+}
+html[data-theme=fairsheet] .page.agents .yr.am-g {
+  margin-top: 0;
+  font: 600 calc(11.5px * var(--ax-scale, 1)) var(--f-label);
+  text-transform: uppercase;
+  letter-spacing: .14em;
+  color: var(--fs-am-accent);
+  background-color: var(--fs-am-idx);
+  padding-top: calc(14px * var(--ax-scale, 1));
+  padding-bottom: calc(5px * var(--ax-scale, 1));
+  border-bottom: 1px solid color-mix(in srgb, var(--fs-am-accent) 60%, transparent);
+}
+html[data-theme=fairsheet] .mi {
+  grid-template-columns: calc(58px * var(--ax-scale, 1)) 1fr;
+  padding: calc(6px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(28px * var(--ax-scale, 1));
+  border-bottom: .5px solid color-mix(in srgb, var(--fs-hair2) 55%, transparent);
+  position: relative;
+}
+html[data-theme=fairsheet] .mi .md {
+  font-size: calc(var(--label-size) * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .mi .mk {
+  font-size: calc(11px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .mi .mt {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: calc(14.5px * var(--ax-scale, 1));
+  color: var(--ink-her);
+}
+html[data-theme=fairsheet] .agents .mi {
+  grid-template-columns: calc(46px * var(--ax-scale, 1)) 1fr;
+  border-bottom-color: color-mix(in srgb, var(--fs-am-rule) 65%, transparent);
+}
+html[data-theme=fairsheet] .agents .mi:hover {
+  background: color-mix(in srgb, var(--fs-am-sel) 55%, transparent);
+}
+html[data-theme=fairsheet] .agents .mi .md,
+html[data-theme=fairsheet] .agents .mi .mk {
+  color: var(--fs-am-soft);
+}
+html[data-theme=fairsheet] .agents .mi .mt {
+  font-family: var(--f-claude);
+  font-style: normal;
+  font-size: calc(13px * var(--ax-scale, 1));
+  color: var(--fs-am-ink);
+}
+html[data-theme=fairsheet] .agents[data-agent=codex] .mi .mt {
+  font-family: var(--f-codex);
+  font-size: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .agents[data-agent=antigravity] .mi .mt {
+  font-family: var(--f-antigravity);
+  font-size: calc(13.2px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .am-mi.st-refuted,
+html[data-theme=fairsheet] .am-mi.st-abandoned,
+html[data-theme=fairsheet] .am-mi.st-withdrawn {
+  opacity: 1;
+}
+html[data-theme=fairsheet] .am-mi.st-refuted .mt,
+html[data-theme=fairsheet] .am-mi.st-abandoned .mt,
+html[data-theme=fairsheet] .am-mi.st-withdrawn .mt {
+  color: var(--fs-am-soft);
+  text-decoration: line-through;
+}
+html[data-theme=fairsheet] .mi.on,
+html[data-theme=fairsheet] .dl.on {
+  background: color-mix(in srgb, var(--fs-shoal) 40%, transparent);
+}
+html[data-theme=fairsheet] .page.her .mi.on {
+  box-shadow: inset 3px 0 0 var(--p-her);
+}
+html[data-theme=fairsheet] .page.agents .mi.on {
+  background: var(--fs-am-sel);
+}
+html[data-theme=fairsheet] .page.agents .mi.on::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 3px;
+  background: repeating-linear-gradient(180deg, var(--fs-am-accent) 0 7px, transparent 7px 11px);
+}
+html[data-theme=fairsheet] .page.agents[data-agent=codex] .mi.on::before {
+  background: repeating-linear-gradient(180deg, var(--fs-am-accent) 0 2px, transparent 2px 5px);
+}
+html[data-theme=fairsheet] .page.agents[data-agent=antigravity] .mi.on::before {
+  background: repeating-linear-gradient(180deg, var(--fs-am-accent) 0 8px, transparent 8px 11px, var(--fs-am-accent) 11px 12.8px, transparent 12.8px 15.8px);
+}
+html[data-theme=fairsheet] .mem-pane {
+  padding: calc(24px * var(--ax-scale, 1)) calc(36px * var(--ax-scale, 1)) calc(72px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .mem-pane > .entry,
+html[data-theme=fairsheet] .mem-pane > .fs-coast-strip {
+  zoom: var(--ax-scale, 1);
+}
+html[data-theme=fairsheet] .entry-title {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 34px;
+  color: var(--ink);
+}
+html[data-theme=fairsheet] .agents .entry-title {
+  font-family: var(--f-text);
+  font-style: normal;
+  font-size: 30px;
+  color: var(--fs-am-ink);
+}
+html[data-theme=fairsheet] .am-badge.mk-agent {
+  padding: 2px 8px 2px 14px;
+  font-size: 13px;
+  color: var(--fs-am-accent);
+}
+html[data-theme=fairsheet] .am-voice {
+  position: relative;
+  border-left: 0;
+  padding-left: 18px;
+  margin-left: 0;
+  color: var(--fs-am-ink);
+}
+html[data-theme=fairsheet] .am-voice::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 1.8px;
+}
+html[data-theme=fairsheet] .am-voice[data-agent=claude]::before {
+  background: repeating-linear-gradient(180deg, var(--fs-am-accent) 0 7px, transparent 7px 11px);
+}
+html[data-theme=fairsheet] .am-voice[data-agent=codex]::before {
+  background: repeating-linear-gradient(180deg, var(--fs-am-accent) 0 1.8px, transparent 1.8px 5px);
+}
+html[data-theme=fairsheet] .am-voice[data-agent=antigravity]::before {
+  background: repeating-linear-gradient(180deg, var(--fs-am-accent) 0 8px, transparent 8px 11px, var(--fs-am-accent) 11px 12.8px, transparent 12.8px 15.8px);
+}
+html[data-theme=fairsheet] .am-her {
+  background: var(--leaf);
+  color: var(--ink-her);
+  border-left: 2px solid var(--p-her);
+  padding: 10px 14px;
+  font-style: italic;
+}
+html[data-theme=fairsheet] .am-her .label {
+  color: var(--ink-soft);
+}
+
+/* Leadline marigram accent (Her memory) */
+.fs-marigram {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  padding: calc(10px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1)) calc(8px * var(--ax-scale, 1)) calc(28px * var(--ax-scale, 1));
+  border-bottom: 1px solid var(--ink);
+  background: var(--leaf);
+}
+.fs-marigram svg {
+  width: 100%;
+  height: calc(34px * var(--ax-scale, 1));
+  display: block;
+}
+.fs-marigram .mg-fill { fill: var(--fs-shoal2); }
+.fs-marigram .mg-line { fill: none; stroke: var(--ink); stroke-width: .9; }
+.fs-marigram .mg-axis { stroke: var(--ink); stroke-width: .7; }
+.fs-mg-yrs {
+  display: flex;
+  justify-content: space-between;
+  margin-top: calc(3px * var(--ax-scale, 1));
+  font: italic calc(11.5px * var(--ax-scale, 1))/1 var(--f-label);
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Surveyor's Coast header strip (Agents' memory) */
+.fs-coast-strip {
+  max-width: calc(var(--measure) + 8ch);
+  margin: 0 auto 18px;
+  border: 1px solid var(--fs-am-accent);
+  background: var(--fs-am-plate);
+}
+.fs-coast-strip svg {
+  width: 100%;
+  height: 112px;
+  display: block;
+}
+.fs-coast-strip .sc-sh2 { fill: var(--fs-shoal2); }
+.fs-coast-strip .sc-sh1 { fill: var(--fs-shoal); }
+.fs-coast-strip .sc-land { fill: var(--fs-land); stroke: var(--ink); stroke-width: .9; }
+html[data-theme=fairsheet][data-light=night] .fs-coast-strip .sc-sh2 { fill: #2E1828; }
+html[data-theme=fairsheet][data-light=night] .fs-coast-strip .sc-sh1 { fill: #3E2136; }
+html[data-theme=fairsheet][data-light=night] .fs-coast-strip .sc-land { fill: #3B2822; stroke: var(--fs-am-accent); }
+.fs-coast-strip .sc-arc { fill: none; stroke: var(--fs-am-accent); stroke-width: .65; stroke-dasharray: 2 3.5; opacity: .65; }
+.fs-coast-strip .sc-ring { fill: color-mix(in srgb, var(--fs-am-plate) 55%, transparent); stroke: var(--fs-am-accent); stroke-width: 1; stroke-dasharray: 1.3 2.1; }
+.fs-coast-strip .sc-ring.firm { stroke: var(--fs-am-ink); stroke-dasharray: none; }
+.fs-coast-strip .sc-cross { stroke: var(--fs-am-accent); stroke-width: 1; }
+.fs-coast-strip .sc-cross.firm { stroke: var(--fs-am-ink); }
+.fs-coast-strip .sc-wreck { stroke: var(--fs-am-soft); stroke-width: 1; }
+.fs-coast-strip .sc-tw { fill: var(--fs-am-plate); stroke: var(--ink); stroke-width: .9; }
+.fs-coast-strip .sc-fl { fill: var(--fs-am-accent); opacity: .5; }
+.fs-coast-strip .sc-fl.on { fill: var(--fs-lamp); opacity: 1; }
+.fs-coast-strip .sc-nm { font: 14px "Old Standard TT", serif; fill: var(--ink); }
+html[data-theme=fairsheet][data-light=night] .fs-coast-strip .sc-nm { fill: var(--fs-am-ink); }
+.fs-coast-strip .sc-stn { cursor: pointer; }
+.fs-coast-strip .sc-stn:hover .sc-nm { text-decoration: underline; }
+.fs-coast-strip .sc-stn.on .sc-nm { font-weight: 700; }
+.fs-coast-strip .sc-hit { fill: transparent; }
+.fs-coast-strip .sc-ch { font: italic 10px "Old Standard TT", serif; fill: var(--fs-am-accent); }
+
+/* Discoveries: Notice-to-Mariners rules & Cross-bearings fix */
+html[data-theme=fairsheet] .dl-h {
+  padding: calc(12px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(4px * var(--ax-scale, 1)) calc(28px * var(--ax-scale, 1));
+  border-bottom: .7px solid var(--ink);
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: .12em;
+  font-size: calc(11px * var(--ax-scale, 1));
+  color: var(--ink);
+}
+html[data-theme=fairsheet] .dl {
+  padding: calc(6px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(28px * var(--ax-scale, 1));
+  border-bottom: .5px solid var(--fs-hair2);
+}
+html[data-theme=fairsheet] .dl .dt {
+  font-family: var(--f-text);
+  font-size: calc(14.5px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .dl .label {
+  font-size: calc(var(--label-size) * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .dl.st-dismissed .dt {
+  opacity: 1;
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+html[data-theme=fairsheet] .disc-pane {
+  padding: calc(24px * var(--ax-scale, 1)) calc(40px * var(--ax-scale, 1)) calc(72px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .disc {
+  margin: 0 auto;
+  zoom: var(--ax-scale, 1);
+}
+html[data-theme=fairsheet] .disc-title {
+  font-family: var(--f-text);
+  font-style: italic;
+  font-size: 36px;
+}
+html[data-theme=fairsheet] .thesis {
+  padding: 6px 0 8px 18px;
+  font-size: 16.5px;
+  margin-bottom: 22px;
+}
+html[data-theme=fairsheet] .explain {
+  padding: 6px 0 8px 18px;
+  font-size: 14.5px;
+  margin-bottom: 20px;
+}
+html[data-theme=fairsheet] .nodes {
+  border-top: 1px solid var(--ink);
+  padding-top: 18px;
+}
+html[data-theme=fairsheet] .node {
+  border-top: .6px solid var(--fs-hair2);
+  padding-top: 8px;
+}
+html[data-theme=fairsheet] .her-verdict {
+  border-top: 1px solid var(--p-her);
+  border-left: 1.25px solid var(--p-her);
+  padding: 8px 0 8px 14px;
+  font-style: italic;
+}
+html[data-theme=fairsheet] .verdicts .vb {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 13.5px;
+  border: 0;
+  border-bottom: 1px solid var(--p-her);
+  padding: 4px 2px;
+  margin-right: 14px;
+  color: var(--ink);
+}
+html[data-theme=fairsheet] .verdicts .vb:hover {
+  border-bottom-color: var(--ink);
+  color: var(--accent);
+}
+.fs-fix-box {
+  margin: 0 auto 20px;
+  max-width: 560px;
+  border: .8px solid var(--ink);
+  background: var(--leaf);
+  padding: 8px 14px;
+}
+.fs-fix-box svg {
+  width: 100%;
+  height: 172px;
+  display: block;
+}
+.fs-fix-box .fx-axis { stroke: var(--fs-hair2); stroke-width: .6; stroke-dasharray: 2 4; }
+.fs-fix-box .fx-ring { fill: none; stroke: var(--ink); stroke-width: .85; }
+.fs-fix-box .fx-tk { stroke: var(--ink); stroke-width: .55; }
+.fs-fix-box .fx-sh { fill: var(--fs-shoal2); }
+.fs-fix-box .fx-lop { stroke: var(--p-claude); stroke-width: .95; stroke-dasharray: 5 3; }
+.fs-fix-box .fx-lop.firm { stroke: var(--ink); stroke-dasharray: none; }
+.fs-fix-box .fx-lop.gone { stroke: var(--rule); stroke-dasharray: 1.5 3.5; }
+.fs-fix-box .fx-hat { fill: color-mix(in srgb, var(--fs-shoal) 42%, transparent); stroke: var(--p-claude); stroke-width: 1.1; }
+.fs-fix-box .fx-hat.kept { fill: color-mix(in srgb, var(--leaf) 80%, transparent); stroke: var(--ink); }
+.fs-fix-box .fx-hat.contested { fill: color-mix(in srgb, var(--fs-drying) 75%, transparent); stroke: var(--p-claude); stroke-dasharray: 1.6 2.4; }
+.fs-fix-box .fx-hat.dismissed { fill: none; stroke: var(--rule); stroke-dasharray: 1.5 3.5; }
+.fs-fix-box .fx-isl { fill: var(--fs-land); stroke: var(--ink); stroke-width: .8; }
+.fs-fix-box .fx-lbl { font: italic 15px "Old Standard TT", serif; fill: var(--ink); }
+
+/* ── Arranged-by stamp, Hand panel, Help, Menus, Toast ──────────────────── */
+html[data-theme=fairsheet] .reading-body[data-arranged-by]::before {
+  font-family: var(--f-label);
+  font-style: italic;
+  text-transform: none;
+  letter-spacing: .04em;
+  color: var(--p-claude);
+  border: 1px dashed var(--p-claude);
+  background: var(--leaf);
+}
+html[data-theme=fairsheet] #stamp {
+  font-family: var(--f-label);
+  font-style: italic;
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1.4px dashed var(--p-claude);
+  left: 26px;
+  bottom: 26px;
+}
+html[data-theme=fairsheet] #stamp b {
+  font-style: normal;
+  color: var(--p-claude);
+}
+html[data-theme=fairsheet] .menu,
+html[data-theme=fairsheet] #hand,
+html[data-theme=fairsheet] #keys {
+  background: var(--leaf);
+  border-color: var(--ink);
+  font-family: var(--f-label);
+}
+html[data-theme=fairsheet] .theme-opt .tn small,
+html[data-theme=fairsheet] #theme-menu .light-opt small,
+html[data-theme=fairsheet] #graph-menu small.of {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=fairsheet] #hand .he {
+  border-left: 2px dashed var(--p-claude);
+}
+html[data-theme=fairsheet] #hand .he[data-agent=codex] {
+  border-left-style: dotted;
+}
+html[data-theme=fairsheet] #hand .he.st-stepped-back,
+html[data-theme=fairsheet] #hand .he.st-superseded,
+html[data-theme=fairsheet] #hand .he.st-silent,
+html[data-theme=fairsheet] #hand .he.st-left {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=fairsheet] #hand .he.st-stepped-back .hs,
+html[data-theme=fairsheet] #hand .he.st-superseded .hs {
+  text-decoration: line-through;
+}
+html[data-theme=fairsheet] #toast {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-label);
+  font-style: italic;
+}
+
+/* ── Graph bar ───────────────────────────────────────────────────────────── */
+html[data-theme=fairsheet] .graph-bar {
+  background: var(--ground);
+  border-bottom: 1px solid var(--ink);
+  padding-right: calc(32px * var(--ax-scale, 1));
+}
+html[data-theme=fairsheet] .graph-btn {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: calc(15px * var(--ax-scale, 1));
+  color: var(--ink);
+}

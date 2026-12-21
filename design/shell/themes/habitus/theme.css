@@ -1,0 +1,1870 @@
+/* Habitus (from 02-tafel): cold lithographic stone, inset reading leaf, computed specimen bodies,
+   cut-paper determination slips pinned across the leaf edge, bright field vs dark field. */
+
+/* Unscoped swatch for the Theme menu (required by contract) */
+
+/* ==========================================================================
+   TOKENS — BRIGHT FIELD (DAY) & DARK FIELD (NIGHT)
+   Literal #RRGGBB hex for --ground, --leaf, --ink, --ink-her (hand.js hex2rgb).
+   ========================================================================== */
+html[data-theme=habitus] {
+  font-synthesis: none;
+  --ground: #DDDCD4;
+  --ground-2: #D1CFC6;
+  --leaf: #EFEEE8;
+  --ink: #1D1C19;
+  --ink-soft: #56544E;
+  --ground-ink: #1D1C19;
+  --ground-soft: #56544E;
+  --rule: #B4B2A8;
+  --hair2: #CFCDC4;
+  --accent: #BC0E32;
+
+  /* Provenance voices */
+  --p-book: #1D1C19;
+  --p-her: #BC0E32;
+  --ink-her: #1D1C19;
+  --p-correspondent: #56544E;
+  --p-claude: #1A3FD0;
+  --p-codex: #1A3FD0;
+  --p-antigravity: #10296F;
+
+  /* Agent slip grounds */
+  --g-claude: #FBFAF6;
+  --g-codex: #F6F6F1;
+  --g-antigravity: #10296F;
+  --on-agent: #1D1C19;
+  --hb-slip-edge: #B9B6AB;
+  --hb-cyan-ink: #E9EEFC;
+  --hb-carmine-wash: rgba(188, 14, 50, 0.14);
+  --hb-blue-wash: rgba(26, 63, 208, 0.10);
+
+  /* Highlights & head */
+  --hl: transparent;
+  --head-bg: #DDDCD4;
+  --head-ink: #1D1C19;
+
+  /* Typography (all from design/shared/fonts/) */
+  --f-text: "Old Standard TT", serif;
+  --f-her: "Special Elite", "Courier Prime", monospace;
+  --f-draft: "Literata", serif;
+  --f-display: "Bodoni Moda", serif;
+  --f-label: "Source Serif 4", serif;
+  --f-mono: "Commit Mono", monospace;
+  --f-claude: "IBM Plex Sans", sans-serif;
+  --f-codex: "Commit Mono", monospace;
+  --f-antigravity: "Space Grotesk", sans-serif;
+  --label-size: 13px;
+  --label-case: none;
+  --label-track: 0.01em;
+
+  /* Measure & rhythm (within contract limits: 17-24px, 1.45-1.8, 56-72ch) */
+  --text-size: 19.5px;
+  --leading: 1.58;
+  --measure: 66ch;
+  --title-size: 56px;
+  --title-weight: 400;
+  --title-style: normal;
+
+  /* Line & motion */
+  --rule-w: 1px;
+  --rule-style: solid;
+  --dur: 200ms;
+  --ease: cubic-bezier(.25, .6, .2, 1);
+}
+
+html[data-theme=habitus][data-light=night] {
+  --ground: #07090B;
+  --ground-2: #0C0F12;
+  --leaf: #0C0F12;
+  --ink: #D2CEC0;
+  --ink-soft: #9D998C;
+  --ground-ink: #D2CEC0;
+  --ground-soft: #9D998C;
+  --rule: #3A3B38;
+  --hair2: #242628;
+  --accent: #FF4F6E;
+
+  --p-book: #D2CEC0;
+  --p-her: #FF4F6E;
+  --ink-her: #D2CEC0;
+  --p-correspondent: #9D998C;
+  --p-claude: #7EA2FF;
+  --p-codex: #7EA2FF;
+  --p-antigravity: #7EA2FF;
+
+  --g-claude: #15191F;
+  --g-codex: #12161B;
+  --g-antigravity: #142F80;
+  --on-agent: #D2CEC0;
+  --hb-slip-edge: #000000;
+  --hb-cyan-ink: #E9EEFC;
+  --hb-carmine-wash: rgba(255, 79, 110, 0.20);
+  --hb-blue-wash: rgba(126, 162, 255, 0.16);
+
+  --head-bg: #07090B;
+  --head-ink: #D2CEC0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme=habitus] { --dur: 0ms; }
+}
+
+html[data-theme=habitus] ::selection {
+  background: var(--hb-carmine-wash);
+  color: inherit;
+}
+
+/* ==========================================================================
+   HEAD — STAGE MICROMETER TOP STRIP (order & keys preserved by skeleton)
+   ========================================================================== */
+html[data-theme=habitus] #head {
+  background:
+    repeating-linear-gradient(to right, var(--ink-soft) 0 1px, transparent 1px 40px) 28px 100% / calc(100% - 56px) 7px no-repeat,
+    repeating-linear-gradient(to right, var(--rule) 0 1px, transparent 1px 8px) 28px 100% / calc(100% - 56px) 4px no-repeat,
+    var(--head-bg);
+  border-bottom: 1px solid var(--ink);
+}
+html[data-theme=habitus] .wordmark {
+  font-family: var(--f-display);
+  font-size: 23px;
+  letter-spacing: -0.015em;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+html[data-theme=habitus] .wordmark::before {
+  content: "";
+  width: 13px;
+  height: 13px;
+  border: 1px solid var(--head-ink);
+  border-radius: 50%;
+  background: linear-gradient(to right, transparent 50%, var(--head-ink) 50%);
+  flex: none;
+}
+html[data-theme=habitus][data-light=night] .wordmark::before {
+  background: linear-gradient(to right, var(--head-ink) 50%, transparent 50%);
+}
+html[data-theme=habitus] .place {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 14.5px;
+  color: var(--ground-soft);
+  opacity: 1;
+  padding: 0 11px 4px;
+}
+html[data-theme=habitus] .place .n {
+  font-family: var(--f-label);
+  font-style: normal;
+  font-variant-numeric: oldstyle-nums;
+  font-size: 11.5px;
+  opacity: 0.72;
+}
+html[data-theme=habitus] .place:hover {
+  color: var(--head-ink);
+}
+html[data-theme=habitus] .place.here {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--head-ink);
+}
+html[data-theme=habitus] .place.here .n {
+  color: var(--accent);
+  opacity: 1;
+}
+html[data-theme=habitus] .place.here::after {
+  content: "";
+  left: 50%;
+  right: auto;
+  bottom: -1px;
+  width: 2px;
+  height: 11px;
+  transform: translateX(-50%);
+  background: var(--accent);
+}
+html[data-theme=habitus] .place.here::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: 9px;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid var(--accent);
+}
+html[data-theme=habitus] .tool {
+  font-family: var(--f-label);
+  font-size: 13.5px;
+  color: var(--head-ink);
+  padding: 6px 9px;
+}
+html[data-theme=habitus] .tool .lbl {
+  font-style: italic;
+  color: var(--ground-soft);
+  opacity: 1;
+}
+html[data-theme=habitus] #head #back:disabled {
+  opacity: 1;
+  color: var(--ground-soft);
+}
+html[data-theme=habitus] #head #back:disabled .k {
+  color: var(--ground-soft);
+}
+@media (max-width: 1400px) {
+  html[data-theme=habitus] .head-row { gap: 14px; padding: 0 14px 0 18px; }
+  html[data-theme=habitus] .wordmark { font-size: 19px; gap: 7px; }
+  html[data-theme=habitus] .wordmark::before { width: 11px; height: 11px; }
+  html[data-theme=habitus] .place { font-size: 13px; padding: 0 7px 4px; }
+  html[data-theme=habitus] .tool { font-size: 12.5px; padding: 6px 6px; }
+}
+html[data-theme=habitus] .label {
+  font-style: italic;
+  font-variant-numeric: oldstyle-nums;
+}
+html[data-theme=habitus] .place-title {
+  font-family: var(--f-display);
+  letter-spacing: -0.018em;
+}
+html[data-theme=habitus] .place-title .ep {
+  font-family: var(--f-label);
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.11em;
+  font-size: 13.5px;
+  color: var(--ground-soft);
+  border-left: 1px solid var(--rule);
+  padding-left: 12px;
+}
+
+/* ==========================================================================
+   MORPHOLOGY ENGINE SVG INK CLASSES (shared across Cabinet, Chain, Core, Dark)
+   ========================================================================== */
+.hb-morph { overflow: visible; display: block; }
+.hb-morph path { fill: none; stroke: currentColor; vector-effect: non-scaling-stroke; stroke-linejoin: round; stroke-linecap: round; }
+.hb-morph .mk  { stroke-width: 1.05; }
+.hb-morph .mkb { stroke-width: 1.05; stroke: var(--p-claude); }
+.hb-morph .mh  { stroke-width: 0.6; }
+.hb-morph .mf  { stroke-width: 0.5; opacity: 0.48; }
+.hb-morph .md  { stroke-width: 1.1; stroke-dasharray: 0.01 3; }
+.hb-morph .mdb { stroke-width: 1.15; stroke-dasharray: 0.01 3; stroke: var(--p-claude); }
+.hb-morph .ms  { stroke-width: 0.9; }
+.hb-morph .mg  { fill: var(--hb-occlude, var(--ground)); stroke: none; }
+.hb-morph .mgk { fill: var(--hb-occlude, var(--ground)); stroke-width: 0.85; }
+.hb-morph .mgap { stroke: var(--hb-occlude, var(--ground)); stroke-width: 4; }
+.hb-morph .mi  { fill: currentColor; stroke: none; }
+.hb-morph .mt  { fill: var(--p-her); fill-opacity: 0.22; stroke: var(--p-her); stroke-width: 0.7; }
+.hb-morph .mt2 { fill: var(--p-her); stroke: none; }
+.hb-morph .mb  { fill: var(--p-claude); fill-opacity: 0.18; stroke: var(--p-claude); stroke-width: 0.7; }
+.hb-morph .mb2 { fill: var(--p-claude); stroke: none; }
+.hb-morph .mpin { stroke: var(--p-her); stroke-width: 1.3; }
+.hb-morph .mpinh { fill: var(--p-her); stroke: none; }
+
+/* ==========================================================================
+   ORNAMENT — OUTER EDGE STAGE-MICROMETER TICKS (never behind reading column)
+   ========================================================================== */
+.hb-edge-ticks {
+  position: fixed;
+  top: 52px;
+  bottom: 0;
+  width: 9px;
+  pointer-events: none;
+  opacity: 0.55;
+}
+.hb-edge-ticks.left {
+  left: 0;
+  background:
+    repeating-linear-gradient(to bottom, var(--ink-soft) 0 1px, transparent 1px 50px) 0 0 / 9px 100% no-repeat,
+    repeating-linear-gradient(to bottom, var(--rule) 0 1px, transparent 1px 10px) 0 0 / 5px 100% no-repeat;
+}
+.hb-edge-ticks.right {
+  right: 0;
+  background:
+    repeating-linear-gradient(to bottom, var(--ink-soft) 0 1px, transparent 1px 50px) 100% 0 / 9px 100% no-repeat,
+    repeating-linear-gradient(to bottom, var(--rule) 0 1px, transparent 1px 10px) 100% 0 / 5px 100% no-repeat;
+}
+
+/* ==========================================================================
+   LIBRARY — THE CABINET (computed specimen silhouettes + Erklärung strip)
+   ========================================================================== */
+html[data-theme=habitus] .find {
+  font-family: var(--f-her);
+  font-size: 14px;
+  color: var(--ground-ink);
+  border-bottom: 1px solid var(--ground-ink);
+}
+html[data-theme=habitus] .find::placeholder {
+  color: var(--ground-soft);
+}
+html[data-theme=habitus] .sorts {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 13.5px;
+  color: var(--ground-soft);
+}
+html[data-theme=habitus] .sort {
+  color: var(--ground-ink);
+  font-style: italic;
+  border-bottom: 1.5px solid transparent;
+}
+html[data-theme=habitus] .sort.on {
+  font-style: normal;
+  font-weight: 600;
+  border-bottom-color: var(--accent);
+}
+
+html[data-theme=habitus] .page.library .where {
+  padding-top: 20px;
+}
+html[data-theme=habitus] .page.library .place-title {
+  font-size: 48px;
+}
+html[data-theme=habitus] .page.library .shelf {
+  margin-top: 10px;
+}
+.hb-cabinet {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 8px 48px 10px;
+}
+.hb-cabinet-in {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  zoom: var(--hb-s, 1);
+}
+/* Central bilateral lithographic axis hairline */
+.hb-cabinet-in::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: var(--hair2);
+  pointer-events: none;
+}
+
+/* Top band: her three manuscripts as siphonophore colonies */
+.hb-colonies {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px 18px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--rule);
+  position: relative;
+  z-index: 1;
+}
+.hb-spec {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 8px 7px 7px;
+  color: var(--ground-ink);
+  border: 1px solid transparent;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), opacity var(--dur);
+  --hb-occlude: var(--ground);
+}
+.hb-spec:hover {
+  background: color-mix(in srgb, var(--leaf) 68%, transparent);
+  border-color: var(--rule);
+}
+.hb-spec.on {
+  background: var(--leaf);
+  border-color: var(--accent);
+  box-shadow: inset 0 2px 0 var(--accent);
+  color: var(--ink);
+  --hb-occlude: var(--leaf);
+  z-index: 2;
+}
+.hb-spec.dim {
+  opacity: 0.16;
+}
+.hb-spec-num {
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  font: 400 10.5px/1 var(--f-label);
+  font-variant-numeric: oldstyle-nums;
+  color: var(--ground-soft);
+}
+.hb-spec.on .hb-spec-num {
+  color: var(--accent);
+  font-weight: 600;
+}
+.hb-spec-body {
+  display: grid;
+  place-items: center;
+  width: 68px;
+  height: 64px;
+  margin-bottom: 4px;
+}
+.hb-spec-body svg {
+  max-width: 68px;
+  max-height: 64px;
+}
+.hb-spec.mine {
+  flex-direction: row;
+  text-align: left;
+  gap: 12px;
+  padding: 6px 12px 6px 24px;
+}
+.hb-spec.mine .hb-spec-body {
+  width: 140px;
+  height: 46px;
+  margin-bottom: 0;
+  flex: none;
+}
+.hb-spec.mine .hb-spec-body svg {
+  max-width: 140px;
+  max-height: 46px;
+}
+.hb-spec-txt {
+  min-width: 0;
+  width: 100%;
+}
+/* a long title wraps onto a third line rather than being cut */
+.hb-spec-title {
+  display: block;
+  font: italic 400 12px/1.22 var(--f-label);
+  color: inherit;
+}
+.hb-spec.mine .hb-spec-title {
+  font-family: var(--f-draft);
+  font-style: normal;
+  font-size: 13.5px;
+}
+.hb-spec-sub {
+  display: block;
+  margin-top: 2px;
+  font: 400 10.5px/1.18 var(--f-label);
+  color: var(--ground-soft);
+}
+.hb-spec.on .hb-spec-sub {
+  color: var(--ink-soft);
+}
+.hb-spec.mine .hb-spec-sub {
+  font-family: var(--f-her);
+  color: var(--p-her);
+}
+
+/* Main plate grid of 89 works */
+.hb-plate-grid {
+  display: grid;
+  grid-template-columns: repeat(var(--hb-cols, 10), minmax(0, 1fr));
+  gap: 5px 7px;
+  position: relative;
+  z-index: 1;
+}
+.hb-spec.hb-off {
+  display: none;
+}
+
+/* Lithographic plate pagination footer (shown when all 89 works don't fit on one screen) */
+.hb-pager {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 5px;
+  border-top: 1px solid var(--hair2);
+  position: relative;
+  z-index: 2;
+}
+.hb-pager[hidden] {
+  display: none;
+}
+.hb-pg {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 9px;
+  font: 400 13px/1 var(--f-label);
+  font-variant-numeric: oldstyle-nums;
+  letter-spacing: 0.04em;
+  color: var(--ground-ink);
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.hb-pg:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--leaf) 68%, transparent);
+  border-color: var(--rule);
+}
+.hb-pg.on {
+  background: var(--leaf);
+  color: var(--ink);
+  font-weight: 600;
+  border-color: var(--rule);
+  border-bottom-color: var(--accent);
+}
+.hb-pg:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.hb-pg.has-match::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+/* Large monitors (1920 and 2560): compact plate cells + optimal column count from fit() so all 92
+   specimens stand together without scrolling and grow smoothly toward --ax-scale. */
+.hb-big .hb-colonies {
+  gap: 6px 12px;
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+}
+.hb-big .hb-spec.mine {
+  padding: 3px 10px 3px 22px;
+  gap: 10px;
+}
+.hb-big .hb-spec.mine .hb-spec-body {
+  width: 118px;
+  height: 36px;
+}
+.hb-big .hb-spec.mine .hb-spec-body svg {
+  max-width: 118px;
+  max-height: 36px;
+}
+.hb-big .hb-spec.mine .hb-spec-title {
+  font-size: 12.5px;
+}
+.hb-big .hb-plate-grid {
+  grid-template-columns: repeat(var(--hb-cols, 15), minmax(0, 1fr));
+  gap: 2px 3px;
+}
+.hb-big .hb-spec {
+  padding: 4px 3px 3px;
+}
+.hb-big .hb-spec-num {
+  left: 3px;
+  top: 2px;
+  font-size: 10px;
+}
+.hb-big .hb-spec-body {
+  width: 48px;
+  height: 44px;
+  margin-bottom: 2px;
+}
+.hb-big .hb-spec-body svg {
+  max-width: 48px;
+  max-height: 44px;
+}
+.hb-big .hb-spec-title {
+  font-size: 10.5px;
+  line-height: 1.14;
+}
+.hb-big .hb-spec-sub {
+  margin-top: 1px;
+  font-size: 10px;
+  line-height: 1.12;
+}
+@media (max-width: 1360px) {
+  .hb-cabinet { padding: 6px 32px 8px; }
+  .hb-plate-grid { gap: 4px 5px; }
+  .hb-spec.mine .hb-spec-body { width: 104px; height: 40px; }
+  .hb-spec.mine .hb-spec-body svg { max-width: 104px; max-height: 40px; }
+}
+@media (max-height: 820px) {
+  html[data-theme=habitus] .page.library .where { padding-top: 14px; }
+  html[data-theme=habitus] .page.library .place-title { font-size: 44px; }
+  html[data-theme=habitus] .page.library .shelf { margin-top: 6px; }
+  .hb-colonies { margin-bottom: 6px; padding-bottom: 6px; }
+  .hb-spec { padding: 5px 5px 4px; }
+  .hb-spec-body { width: 56px; height: 52px; margin-bottom: 3px; }
+  .hb-spec-body svg { max-width: 56px; max-height: 52px; }
+  .hb-pager { margin-top: 4px; padding-top: 4px; }
+}
+@media (max-height: 740px) {
+  .hb-spec.mine { padding: 4px 10px 4px 22px; }
+  .hb-spec.mine .hb-spec-body { width: 96px; height: 34px; }
+  .hb-spec.mine .hb-spec-body svg { max-width: 96px; max-height: 34px; }
+  .hb-spec-body { width: 48px; height: 44px; margin-bottom: 2px; }
+  .hb-spec-body svg { max-width: 48px; max-height: 44px; }
+  .hb-spec-title { font-size: 11.5px; line-height: 1.18; }
+}
+
+/* Library detail (Erklärung strip) */
+html[data-theme=habitus] .lib-detail {
+  background: var(--leaf);
+  border-top: 1px solid var(--ink);
+  height: 196px;
+  padding: 14px 48px 16px;
+}
+@media (max-height: 820px) {
+  html[data-theme=habitus] .lib-detail {
+    height: 186px;
+    padding: 12px 36px 12px;
+  }
+  html[data-theme=habitus] .ld-title {
+    font-size: 28px;
+  }
+  html[data-theme=habitus] .ld-note p {
+    font-size: 13px;
+    line-height: 1.44;
+  }
+}
+@media (min-width: 2200px) {
+  html[data-theme=habitus] .lib-detail {
+    height: 208px;
+    padding: 18px 56px 18px;
+  }
+}
+html[data-theme=habitus] .ld-title {
+  font-family: var(--f-display);
+  font-size: 34px;
+  letter-spacing: -0.015em;
+}
+html[data-theme=habitus] .ld-note p {
+  font-family: var(--f-her);
+  font-size: 14px;
+  line-height: 1.52;
+  color: var(--ink-her);
+}
+html[data-theme=habitus] .open-btn {
+  background: var(--ink);
+  color: var(--leaf);
+  border-left: 4px solid var(--accent);
+  font: 600 14.5px var(--f-label);
+  padding: 12px 16px;
+}
+html[data-theme=habitus] .open-btn:hover {
+  background: var(--accent);
+  color: #FFFFFF;
+}
+html[data-theme=habitus][data-light=night] .open-btn:hover {
+  color: #07090B;
+}
+html[data-theme=habitus] .ms-link .mt {
+  font-family: var(--f-draft);
+  font-style: italic;
+  font-size: 15.5px;
+}
+html[data-theme=habitus] .ms-link.on .mt {
+  text-decoration-color: var(--accent);
+  color: var(--accent);
+}
+/* Her three manuscripts already stand as colonies at the head of the cabinet,
+   with title and word count: the strip does not list them a second time. */
+html[data-theme=habitus] .lib-detail .ld-open > .label,
+html[data-theme=habitus] .lib-detail .ld-open > .ms-link {
+  display: none;
+}
+
+/* ==========================================================================
+   READER (LEAF) & STUDIO (BENCH) — INSET LEAF + CHAETOCEROS POLYP CHAIN
+   ========================================================================== */
+html[data-theme=habitus] .reading-body {
+  padding-top: 44px;
+}
+@media (min-width: 1121px) and (max-width: 1500px) {
+  html[data-theme=habitus] .reading-body {
+    --gutter: 48px;
+  }
+}
+html[data-theme=habitus] .column {
+  background: transparent;
+  font-family: var(--f-text);
+  font-variant-numeric: oldstyle-nums;
+  letter-spacing: 0.004em;
+}
+/* First paragraph flush with small-caps lead line, true to 02-tafel */
+html[data-theme=habitus] .reader .text-head + .blk::first-line {
+  text-transform: uppercase;
+  font-size: 0.84em;
+  letter-spacing: 0.07em;
+}
+html[data-theme=habitus] .text-head {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--ink);
+  margin-bottom: 34px;
+}
+html[data-theme=habitus] .running {
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.09em;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+html[data-theme=habitus] .chap {
+  font-family: var(--f-display);
+  font-style: normal;
+  font-size: 20px;
+  color: var(--ink-soft);
+  margin-bottom: 4px;
+}
+html[data-theme=habitus] .text-title {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-weight: 400;
+  font-size: 40px;
+  line-height: 1.1;
+  margin: 0 0 12px;
+}
+html[data-theme=habitus] .pn {
+  font-family: var(--f-label);
+  font-style: normal;
+  font-variant-numeric: oldstyle-nums;
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  opacity: 1;
+  border-right: 1px solid var(--hair2);
+  padding-right: 6px;
+  left: -2.4em;
+  width: 1.85em;
+}
+@media (max-width: 1120px) {
+  html[data-theme=habitus] .pn {
+    left: -2.15em;
+    width: 1.65em;
+    padding-right: 5px;
+  }
+}
+html[data-theme=habitus] .desk a {
+  font-style: italic;
+  color: var(--ink-soft);
+  border-bottom-color: var(--hair2);
+}
+html[data-theme=habitus] .desk a:hover,
+html[data-theme=habitus] .desk a.on {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+html[data-theme=habitus] .fn-head {
+  border-top: 1px solid var(--ink);
+  width: 110px;
+}
+
+/* Studio (Bench): Literata for her draft prose — calibrated to hold 60-75 cpl alongside Reader */
+html[data-theme=habitus] .studio .manuscript {
+  font-family: var(--f-draft);
+  font-size: calc(var(--text-size) * 0.93);
+  color: var(--ink);
+  line-height: 1.62;
+}
+html[data-theme=habitus] .studio .chapters {
+  font-family: var(--f-label);
+}
+html[data-theme=habitus] .studio .chl {
+  font-family: var(--f-label);
+  font-size: 14px;
+  border-bottom: 1px solid var(--hair2);
+  padding: 4px 0;
+}
+html[data-theme=habitus] .studio .chl.on {
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+  border-bottom-color: var(--accent);
+}
+html[data-theme=habitus] .studio .chl.on .cn {
+  color: var(--accent);
+}
+html[data-theme=habitus] .studio .chl.st-unwritten,
+html[data-theme=habitus] .studio .chl.st-stalled {
+  opacity: 1;
+}
+html[data-theme=habitus] .studio .chl.st-unwritten {
+  color: var(--ink-soft);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+html[data-theme=habitus] .studio .chl.st-stalled {
+  color: var(--ink-soft);
+}
+html[data-theme=habitus] .studio .chl.st-stalled .label {
+  color: var(--accent);
+}
+
+/* Inset flat reading leaf backing behind .column + .margin.right */
+.hb-leaf {
+  position: absolute;
+  background: var(--leaf);
+  border-left: 1px solid var(--hair2);
+  border-right: 1px solid var(--hair2);
+  box-shadow: 0 1px 0 var(--hair2), 0 -1px 0 var(--hair2);
+  pointer-events: none;
+}
+
+/* Chaetoceros vertical polyp chain along outside right edge */
+.hb-chain {
+  position: fixed;
+  right: 12px;
+  top: 74px;
+  width: 36px;
+  pointer-events: none;
+  overflow: visible;
+  z-index: 2;
+}
+@media (max-width: 1400px) {
+  .hb-chain { right: 6px; width: 28px; }
+  .hb-chain text { font-size: 10px; }
+}
+.hb-chain .cb {
+  fill: var(--leaf);
+  stroke: var(--ground-ink);
+  stroke-width: 1;
+}
+.hb-chain .cell.on .cb {
+  fill: var(--hb-carmine-wash);
+  stroke: var(--p-her);
+  stroke-width: 1.4;
+}
+.hb-chain .seta {
+  stroke: var(--p-her);
+  stroke-width: 0.95;
+  fill: none;
+  stroke-linecap: round;
+}
+.hb-chain .bud {
+  fill: var(--leaf);
+  stroke: var(--p-claude);
+  stroke-width: 1.2;
+  stroke-dasharray: 0.01 2.4;
+  stroke-linecap: round;
+}
+.hb-chain .stalk {
+  stroke: var(--p-claude);
+  stroke-width: 0.85;
+  stroke-dasharray: 0.01 2.2;
+  stroke-linecap: round;
+}
+.hb-chain text {
+  font: 400 10.5px/1 var(--f-label);
+  font-variant-numeric: oldstyle-nums;
+  fill: var(--ground-soft);
+  text-anchor: end;
+}
+@media (max-width: 1260px) {
+  .hb-chain { display: none; }
+}
+
+/* ==========================================================================
+   MARKS — HIGHLIGHTS, HER NOTES (RIGHT), TETHERS, CONFIDENCE METER
+   ========================================================================== */
+html[data-theme=habitus] mark.hl {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--p-her) 55%, transparent);
+  text-decoration-thickness: 1.25px;
+  text-underline-offset: 4px;
+  text-decoration-skip-ink: none;
+}
+html[data-theme=habitus] mark.hl.k-note {
+  text-decoration-thickness: 1.6px;
+  text-decoration-color: color-mix(in srgb, var(--p-her) 72%, transparent);
+}
+html[data-theme=habitus] mark.hl.k-crossref {
+  text-decoration-style: double;
+  text-decoration-color: color-mix(in srgb, var(--p-her) 65%, transparent);
+}
+html[data-theme=habitus] mark.hl.k-objection {
+  text-decoration-style: wavy;
+  text-decoration-color: var(--p-her);
+}
+html[data-theme=habitus] mark.hl.k-question {
+  text-decoration-style: dotted;
+  text-decoration-thickness: 1.6px;
+  text-decoration-color: var(--p-her);
+}
+html[data-theme=habitus] mark.hl.lit {
+  outline: 0;
+  text-decoration-color: var(--p-her);
+  text-decoration-thickness: 2.2px;
+  background: var(--hb-carmine-wash);
+}
+html[data-theme=habitus] .flash {
+  outline: 0;
+  box-shadow: -12px 0 0 -10px var(--p-her);
+}
+
+/* Her notes (RIGHT margin — never swapped!): Special Elite directly on the leaf */
+html[data-theme=habitus] .note {
+  font-family: var(--f-her);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--ink-her);
+}
+html[data-theme=habitus] .note .nd {
+  font-family: var(--f-her);
+  font-style: normal;
+  font-size: 12px;
+  color: var(--p-her);
+  margin-bottom: 3px;
+}
+html[data-theme=habitus] .note .nt {
+  font-family: var(--f-her);
+  font-style: normal;
+  color: var(--ink-her);
+}
+html[data-theme=habitus] .note.k-objection,
+html[data-theme=habitus] .note.k-question {
+  border-left: 1.5px solid var(--p-her);
+  padding-left: 10px;
+}
+html[data-theme=habitus] .note.inline {
+  border-left: 2px solid var(--p-her);
+  padding: 4px 0 4px 12px;
+}
+html[data-theme=habitus] .xref {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  border-bottom: 1px solid var(--rule);
+}
+html[data-theme=habitus] .xref:hover {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+}
+
+/* Tethers: solid carmine for hers, dotted blue for agents */
+html[data-theme=habitus] .tether.her {
+  stroke: var(--p-her);
+  stroke-width: 0.9;
+  opacity: 0.65;
+}
+html[data-theme=habitus] .tether.agent {
+  stroke-dasharray: 0.01 3.6;
+  stroke-linecap: round;
+  stroke-width: 1.5;
+  opacity: 0.85;
+}
+
+/* Confidence meter: dotted track + crisp solid bar segment */
+html[data-theme=habitus] .conf {
+  gap: 10px;
+  margin: 8px 0 4px;
+}
+html[data-theme=habitus] .conf .bar {
+  width: 120px;
+  height: 7px;
+  background: radial-gradient(circle, currentColor 0.9px, transparent 1.15px) 0 50% / 5px 5px repeat-x;
+}
+html[data-theme=habitus] .conf .bar i {
+  top: 2px;
+  bottom: 2px;
+  opacity: 1;
+  background: var(--p-claude);
+}
+html[data-theme=habitus] .mk-agent[data-agent=antigravity] .conf .bar i {
+  background: var(--hb-cyan-ink);
+}
+html[data-theme=habitus] .conf .cn {
+  font-family: var(--f-mono);
+  font-style: normal;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   AGENTS — CUT-PAPER DETERMINATION SLIPS (LEFT MARGIN, NEVER SWAPPED!)
+   Distinct shape, face, edge band & ground that survive greyscale.
+   ========================================================================== */
+html[data-theme=habitus] .margin.left > .gloss,
+html[data-theme=habitus] .margin.left > .summon {
+  /* Stay cleanly inside .margin.left so slips clear .pn at every width; .hb-leaf extends behind their right edge. */
+  left: 8px;
+  right: 0;
+}
+@media (max-width: 1500px) {
+  html[data-theme=habitus] .margin.left > .gloss,
+  html[data-theme=habitus] .margin.left > .summon {
+    left: 0;
+    right: 0;
+  }
+}
+@media (max-width: 1120px) {
+  html[data-theme=habitus] .summon.composer {
+    padding: 10px 11px;
+  }
+  html[data-theme=habitus] .margin.left > .gloss.mk-agent,
+  html[data-theme=habitus] .margin.left > .summon.mk-agent {
+    padding: 16px 10px 11px 16px;
+    overflow-wrap: break-word;
+  }
+  html[data-theme=habitus] .margin.left > .gloss.mk-agent[data-agent=codex],
+  html[data-theme=habitus] .margin.left > .summon.mk-agent[data-agent=codex] {
+    padding-top: 19px;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  html[data-theme=habitus] .margin.left > .mk-agent.mk-inferred .gx,
+  html[data-theme=habitus] .margin.left > .mk-agent.mk-inferred .ans-body {
+    padding-left: 7px;
+  }
+  html[data-theme=habitus] .margin.left > .gloss .who::before,
+  html[data-theme=habitus] .margin.left > .summon.answer .who::before {
+    left: -9px;
+    top: -10px;
+    width: 7px;
+    height: 7px;
+  }
+}
+
+html[data-theme=habitus] .mk-agent {
+  isolation: isolate;
+  color: var(--on-agent);
+  background: transparent;
+}
+html[data-theme=habitus] .mk-agent:not(.margin > *) {
+  position: relative;
+}
+html[data-theme=habitus] .gloss.mk-agent,
+html[data-theme=habitus] .summon.mk-agent,
+html[data-theme=habitus] .thesis.mk-agent,
+html[data-theme=habitus] .explain.mk-agent,
+html[data-theme=habitus] .turn.mk-agent {
+  padding: 20px 16px 13px 24px;
+}
+html[data-theme=habitus] .node blockquote.mk-agent {
+  padding: 12px 14px 12px 20px;
+}
+
+/* Paper edge shadow (::before) and cut-paper stock (::after) */
+html[data-theme=habitus] .gloss.mk-agent::before,
+html[data-theme=habitus] .gloss.mk-agent::after,
+html[data-theme=habitus] .summon.mk-agent::before,
+html[data-theme=habitus] .summon.mk-agent::after,
+html[data-theme=habitus] .thesis.mk-agent::before,
+html[data-theme=habitus] .thesis.mk-agent::after,
+html[data-theme=habitus] .explain.mk-agent::before,
+html[data-theme=habitus] .explain.mk-agent::after,
+html[data-theme=habitus] .turn.mk-agent::before,
+html[data-theme=habitus] .turn.mk-agent::after,
+html[data-theme=habitus] .node blockquote.mk-agent::before,
+html[data-theme=habitus] .node blockquote.mk-agent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  clip-path: var(--hb-cut);
+}
+html[data-theme=habitus] .mk-agent::before {
+  z-index: -2;
+  background: var(--hb-slip-edge);
+  transform: translate(1px, 1.8px);
+}
+html[data-theme=habitus] .mk-agent::after {
+  z-index: -1;
+  background: var(--ag);
+}
+
+/* Visible steel pin head on pinned slips */
+html[data-theme=habitus] .gloss .who,
+html[data-theme=habitus] .summon.answer .who,
+html[data-theme=habitus] .thesis .who,
+html[data-theme=habitus] .explain .who,
+html[data-theme=habitus] .turn.mk-agent .who {
+  position: relative;
+  padding-bottom: 6px;
+  margin-bottom: 7px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+  font-style: normal;
+  font-size: 12.5px;
+}
+html[data-theme=habitus] .gloss .who::before,
+html[data-theme=habitus] .summon.answer .who::before,
+html[data-theme=habitus] .thesis .who::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: -13px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 34% 32%, #B5B2A8 0 1.4px, #3A3935 2.6px, #121110 5px);
+}
+
+/* --- Claude Code: IBM Plex Sans, scissor-cut polygon, diagonal blue hatched edge band --- */
+html[data-theme=habitus] .mk-agent[data-agent=claude] {
+  font-family: var(--f-claude);
+  font-size: 13.5px;
+  line-height: 1.5;
+  --hb-cut: polygon(2px 2px, 54% 0.5px, 100% 1.8px, calc(100% - 2px) calc(100% - 1.5px), 39% 100%, 0 calc(100% - 2px));
+}
+html[data-theme=habitus] .mk-agent[data-agent=claude]::after {
+  background:
+    repeating-linear-gradient(135deg, var(--p-claude) 0 1px, transparent 1px 4px) 0 0 / 8px 100% no-repeat,
+    var(--g-claude);
+}
+
+/* --- Codex: Commit Mono, torn serrated top edge, punched vertical perforation --- */
+html[data-theme=habitus] .mk-agent[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-size: 12.5px;
+  line-height: 1.58;
+  --hb-cut: polygon(
+    0% 3.5px, 3.3% 0px, 6.6% 3.5px, 10% 0px, 13.3% 3.5px, 16.6% 0px,
+    20% 3.5px, 23.3% 0px, 26.6% 3.5px, 30% 0px, 33.3% 3.5px, 36.6% 0px,
+    40% 3.5px, 43.3% 0px, 46.6% 3.5px, 50% 0px, 53.3% 3.5px, 56.6% 0px,
+    60% 3.5px, 63.3% 0px, 66.6% 3.5px, 70% 0px, 73.3% 3.5px, 76.6% 0px,
+    80% 3.5px, 83.3% 0px, 86.6% 3.5px, 90% 0px, 93.3% 3.5px, 96.6% 0px,
+    100% 3.5px, calc(100% - 1px) calc(100% - 1px), 1.5px 100%
+  );
+}
+html[data-theme=habitus] .gloss.mk-agent[data-agent=codex],
+html[data-theme=habitus] .summon.mk-agent[data-agent=codex],
+html[data-theme=habitus] .thesis.mk-agent[data-agent=codex],
+html[data-theme=habitus] .explain.mk-agent[data-agent=codex],
+html[data-theme=habitus] .turn.mk-agent[data-agent=codex] {
+  padding-top: 23px;
+}
+html[data-theme=habitus] .mk-agent[data-agent=codex]::after {
+  background:
+    radial-gradient(circle, var(--p-codex) 0.95px, transparent 1.3px) 3px 0 / 5px 5px repeat-y,
+    var(--g-codex);
+}
+
+/* --- Antigravity: Space Grotesk, clipped corner, Prussian cyanotype with high-contrast light ink --- */
+html[data-theme=habitus] .mk-agent[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-size: 13.5px;
+  line-height: 1.5;
+  color: var(--hb-cyan-ink);
+  --hb-slip-edge: #07143B;
+  --hb-cut: polygon(1px 1px, calc(100% - 16px) 0px, 100% 16px, calc(100% - 1px) 100%, 0px calc(100% - 1px));
+}
+html[data-theme=habitus] .mk-agent[data-agent=antigravity]::after {
+  background: var(--g-antigravity);
+}
+html[data-theme=habitus] .mk-agent[data-agent=antigravity] .who::before {
+  background: radial-gradient(circle at 34% 32%, #FFFFFF 0 1.4px, #C9D3EE 2.6px, #8796C4 5px);
+}
+html[data-theme=habitus] .mk-agent[data-agent=antigravity] .label,
+html[data-theme=habitus] .mk-agent[data-agent=antigravity] .mk-name {
+  color: var(--hb-cyan-ink);
+  opacity: 0.9;
+}
+html[data-theme=habitus] .mk-agent[data-agent=antigravity] .asked-q {
+  color: #FFFFFF;
+  border-left-color: #FF7D95;
+}
+html[data-theme=habitus] .mk-agent[data-agent=antigravity] .vb {
+  border-color: rgba(233, 238, 252, 0.55);
+  color: #FFFFFF;
+}
+
+/* Dotted = inferred vs solid = recorded */
+html[data-theme=habitus] .mk-agent.mk-inferred .who {
+  border-bottom: 1.5px dotted var(--p-claude);
+}
+html[data-theme=habitus] .mk-agent[data-agent=antigravity].mk-inferred .who {
+  border-bottom: 1.5px dotted rgba(233, 238, 252, 0.65);
+}
+html[data-theme=habitus] .mk-agent.mk-inferred .gx,
+html[data-theme=habitus] .mk-agent.mk-inferred .ans-body,
+html[data-theme=habitus] .thesis.mk-agent.mk-inferred p {
+  padding-left: 10px;
+  border-left: 1.5px dotted color-mix(in srgb, var(--p-claude) 65%, transparent);
+}
+html[data-theme=habitus] .mk-agent[data-agent=antigravity].mk-inferred .gx,
+html[data-theme=habitus] .mk-agent[data-agent=antigravity].mk-inferred .ans-body,
+html[data-theme=habitus] .thesis.mk-agent[data-agent=antigravity].mk-inferred p {
+  border-left-color: rgba(233, 238, 252, 0.6);
+}
+html[data-theme=habitus] .summon.answer .asked-q {
+  opacity: 1;
+}
+html[data-theme=habitus] .mk-agent .label {
+  opacity: 1;
+}
+html[data-theme=habitus] .mk-agent .gt {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+html[data-theme=habitus] .mk-agent .gf {
+  margin-top: 8px;
+  padding-top: 5px;
+  border-top: 1px dotted color-mix(in srgb, currentColor 35%, transparent);
+  font-family: var(--f-label);
+  font-style: italic;
+}
+
+/* Summon composer & her contraries */
+html[data-theme=habitus] .summon.composer {
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-left: 3px solid var(--accent);
+  font-family: var(--f-her);
+  padding: 14px 16px;
+}
+html[data-theme=habitus] .ask-input {
+  font-family: var(--f-her);
+  font-size: 13.5px;
+}
+html[data-theme=habitus] .asked-q {
+  font-family: var(--f-her);
+  font-style: normal;
+  font-size: 12.5px;
+  padding-left: 9px;
+  border-left: 1.5px solid var(--p-her);
+  margin: 4px 0 9px;
+}
+html[data-theme=habitus] .contest,
+html[data-theme=habitus] .her-reply {
+  background: var(--leaf);
+  color: var(--ink-her);
+  border-left: 2px solid var(--p-her);
+  font-family: var(--f-her);
+  font-size: 13px;
+}
+html[data-theme=habitus] .selbar {
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  box-shadow: 2px 3px 0 color-mix(in srgb, var(--ink) 18%, transparent);
+  font-family: var(--f-her);
+  font-size: 12.5px;
+}
+html[data-theme=habitus] .selbar button:hover {
+  background: var(--ink);
+  color: var(--leaf);
+}
+
+/* ==========================================================================
+   HER MEMORY — THE CORE (Bright-field core-sample sheet + carmine index)
+   ========================================================================== */
+html[data-theme=habitus] .modes a,
+html[data-theme=habitus] .agent-switch a {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 15px;
+  color: var(--ground-soft);
+  opacity: 1;
+}
+html[data-theme=habitus] .modes a.on,
+html[data-theme=habitus] .agent-switch a.on {
+  font-style: normal;
+  font-weight: 600;
+  color: var(--ground-ink);
+  border-bottom-color: var(--accent);
+}
+html[data-theme=habitus] .mem-split {
+  border-top: 1px solid var(--ink);
+}
+html[data-theme=habitus] .mem-index {
+  border-right: 1px solid var(--ink);
+  background: var(--ground);
+}
+html[data-theme=habitus] .yr,
+html[data-theme=habitus] .am-index .am-g {
+  font-family: var(--f-display);
+  font-weight: 400;
+  font-size: 21px;
+  color: var(--ground-ink);
+  border-top: 1px solid var(--hair2);
+  margin-top: 0;
+  padding-top: 14px;
+  padding-bottom: 5px;
+}
+html[data-theme=habitus] .yr:first-child,
+html[data-theme=habitus] .am-index .am-g:first-child {
+  border-top: 0;
+  padding-top: 8px;
+}
+html[data-theme=habitus] .mi {
+  font-family: var(--f-label);
+  color: var(--ground-ink);
+  border-left: 3px solid transparent;
+}
+html[data-theme=habitus] .mi .md {
+  font-family: var(--f-her);
+  font-style: normal;
+  font-size: 11.5px;
+  color: var(--ground-soft);
+}
+html[data-theme=habitus] .mi:hover {
+  background: color-mix(in srgb, var(--leaf) 55%, transparent);
+}
+html[data-theme=habitus] .mi.on {
+  background: var(--leaf);
+  color: var(--ink);
+  border-left-color: var(--accent);
+  font-weight: 600;
+}
+html[data-theme=habitus] .mi.on .md {
+  color: var(--accent);
+}
+
+/* Inset specimen core entry sheet */
+html[data-theme=habitus] .page.memory.her .entry {
+  background: var(--leaf);
+  border: 1px solid var(--ink);
+  border-top: 3px solid var(--accent);
+  border-left: 4px solid var(--accent);
+  padding: 36px 50px 48px;
+  position: relative;
+}
+/* Night Her memory: warm lamp-lit mahogany-sepia herbarium cabinet so it remains an unmistakably
+   different room from the ice-cold obsidian optical dark field of Agents' memory even at night. */
+html[data-theme=habitus][data-light=night] .page.memory.her {
+  --ground: #2D211B;
+  --ground-2: #241A15;
+  --leaf: #3A2B22;
+  --ink: #F5EDE0;
+  --ink-her: #F5EDE0;
+  --ink-soft: #D6C4AE;
+  --ground-ink: #F5EDE0;
+  --ground-soft: #D4C1AA;
+  --p-correspondent: #DECBA8;
+  --accent: #FF788E;
+  --p-her: #FF788E;
+  --rule: #6B5344;
+  --hair2: #523F33;
+  background: var(--ground);
+  color: var(--ground-ink);
+  --soft: var(--ground-soft);
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .where {
+  background: linear-gradient(to bottom, #261B16, #2D211B);
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .place-title {
+  color: #F7EFE2;
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .mem-index {
+  background: #241A15;
+  border-right-color: #6B5344;
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .yr {
+  color: #E5C38F;
+  border-top-color: #4A382D;
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .mi:hover {
+  background: rgba(245, 237, 224, 0.08);
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .mi.on {
+  background: #3A2B22;
+  color: #F7EFE2;
+  border-left-color: #FF788E;
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .mi.on .md {
+  color: #FF8DA0;
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .mem-split {
+  border-top-color: #6B5344;
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .mem-pane {
+  background:
+    repeating-linear-gradient(to bottom, transparent 0 47px, rgba(229, 195, 143, 0.05) 47px 48px),
+    radial-gradient(ellipse 72% 60% at 50% 18%, #473428 0%, #2D211B 68%, #241A15 100%);
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .entry {
+  background: #3A2B22;
+  color: #F5EDE0;
+  border-color: #755B4A;
+  border-top: 3px solid #E5C38F;
+  border-left: 4px solid #FF788E;
+  box-shadow:
+    0 14px 36px rgba(10, 5, 2, 0.45),
+    inset 0 0 0 6px #3A2B22,
+    inset 0 0 0 7px rgba(229, 195, 143, 0.2);
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .hb-entry-fig {
+  --hb-occlude: #3A2B22;
+  color: #E5C38F;
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .xref {
+  color: #D6C4AE;
+  border-bottom-color: #755B4A;
+}
+html[data-theme=habitus][data-light=night] .page.memory.her .xref:hover {
+  color: #F7EFE2;
+  border-bottom-color: #FF788E;
+}
+html[data-theme=habitus] .page.memory.her .entry-title {
+  font-family: var(--f-her);
+  font-size: 28px;
+  line-height: 1.24;
+  margin: 10px 0 8px;
+}
+html[data-theme=habitus] .page.memory.her .prov-line {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hair2);
+  font-family: var(--f-her);
+  font-style: normal;
+  font-size: 12.5px;
+}
+html[data-theme=habitus] .page.memory.her .entry-text.mk-her p,
+html[data-theme=habitus] .page.memory.her .turn.mk-her p {
+  font-family: var(--f-her);
+  font-size: 16.5px;
+  line-height: 1.68;
+}
+html[data-theme=habitus] .page.memory.her .entry-text.mk-correspondent p,
+html[data-theme=habitus] .page.memory.her .turn.mk-correspondent p {
+  font-family: var(--f-label);
+  font-style: italic;
+  color: var(--p-correspondent);
+}
+html[data-theme=habitus] .page.memory.her .turn.mk-correspondent {
+  border-top: 1px solid var(--rule);
+  padding-top: 8px;
+}
+html[data-theme=habitus] .page.memory.her .turn.mk-her {
+  border-left: 2px solid var(--p-her);
+  padding-left: 14px;
+}
+html[data-theme=habitus] .hn blockquote {
+  font-family: var(--f-text);
+  border-left: 2px solid var(--rule);
+  padding-left: 14px;
+}
+html[data-theme=habitus] .hn p.mk-her {
+  font-family: var(--f-her);
+  font-style: normal;
+  font-size: 14.5px;
+  padding-left: 14px;
+  border-left: 2px solid var(--p-her);
+}
+
+/* Decorated specimen figure inside Core / Dark field headers */
+.hb-entry-fig {
+  float: right;
+  width: 92px;
+  height: 92px;
+  margin: 0 0 12px 20px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  --hb-occlude: var(--leaf);
+}
+.hb-entry-fig svg {
+  max-width: 92px;
+  max-height: 92px;
+}
+
+/* ==========================================================================
+   AGENTS' MEMORY — THE DARK FIELD (Fixed #07090B plate, #D2CEC0 silica lines)
+   Local tokens inside .page.memory.agents leave html baseTokens intact!
+   ========================================================================== */
+html[data-theme=habitus] .page.memory.agents {
+  --ground: #07090B;
+  --ground-2: #0C0F12;
+  --leaf: #0C0F12;
+  --ink: #D2CEC0;
+  --ink-soft: #9D998C;
+  --ground-ink: #D2CEC0;
+  --ground-soft: #9D998C;
+  --rule: #3A3B38;
+  --hair2: #242628;
+  --accent: #FF4F6E;
+  --p-her: #FF4F6E;
+  --ink-her: #D2CEC0;
+  --p-claude: #7EA2FF;
+  --p-codex: #7EA2FF;
+  --p-antigravity: #7EA2FF;
+  --g-claude: #15191F;
+  --g-codex: #12161B;
+  --g-antigravity: #142F80;
+  --on-agent: #D2CEC0;
+  --hb-slip-edge: #000000;
+  background: var(--ground);
+  color: var(--ground-ink);
+  --soft: var(--ground-soft);
+}
+html[data-theme=habitus] .page.memory.agents .place-title {
+  color: #D2CEC0;
+}
+html[data-theme=habitus] .page.memory.agents .place-title .ep {
+  color: #9D998C;
+  border-left-color: #3A3B38;
+}
+html[data-theme=habitus] .page.memory.agents .agent-switch a {
+  color: #9D998C;
+}
+html[data-theme=habitus] .page.memory.agents .agent-switch a.on,
+html[data-theme=habitus] .page.memory.agents .agent-switch a:hover {
+  color: #D2CEC0;
+  border-bottom-color: #7EA2FF;
+}
+html[data-theme=habitus] .page.memory.agents .mem-split {
+  border-top-color: #3A3B38;
+}
+html[data-theme=habitus] .page.memory.agents .mem-index {
+  background: #07090B;
+  border-right-color: #3A3B38;
+}
+html[data-theme=habitus] .page.memory.agents .yr {
+  color: #7EA2FF;
+  border-top-color: #242628;
+}
+html[data-theme=habitus] .page.memory.agents .mi {
+  color: #D2CEC0;
+}
+html[data-theme=habitus] .page.memory.agents .am-mi.st-refuted,
+html[data-theme=habitus] .page.memory.agents .am-mi.st-abandoned,
+html[data-theme=habitus] .page.memory.agents .am-mi.st-withdrawn {
+  opacity: 1;
+  color: #9D998C;
+}
+html[data-theme=habitus] .page.memory.agents .am-mi.st-refuted .mt,
+html[data-theme=habitus] .page.memory.agents .am-mi.st-abandoned .mt,
+html[data-theme=habitus] .page.memory.agents .am-mi.st-withdrawn .mt {
+  font-style: italic;
+}
+html[data-theme=habitus] .page.memory.agents .mi .md {
+  font-family: var(--f-mono);
+  color: #7EA2FF;
+}
+html[data-theme=habitus] .page.memory.agents .mi:hover {
+  background: rgba(126, 162, 255, 0.08);
+}
+html[data-theme=habitus] .page.memory.agents .mi.on {
+  background: #0C0F12;
+  color: #D2CEC0;
+  border-left-color: #7EA2FF;
+}
+html[data-theme=habitus] .page.memory.agents .mem-pane {
+  background:
+    radial-gradient(circle 280px at 50% 42%, transparent 278px, rgba(126, 162, 255, 0.12) 279px, transparent 280px),
+    radial-gradient(circle 420px at 50% 42%, transparent 418px, rgba(126, 162, 255, 0.08) 419px, transparent 420px),
+    radial-gradient(ellipse 56% 52% at 46% 36%, #0E1624 0%, #06090F 72%, #04060A 100%);
+}
+html[data-theme=habitus] .page.memory.agents .am-entry {
+  background: #0A0E15;
+  color: #D2CEC0;
+  border: 1px solid #2A3A54;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  padding: 34px 44px 46px;
+}
+/* Distinct physical stock per agent in Dark Field (not colour alone):
+   Claude Code: diagonal hatched left band; Codex: punched vertical perforation;
+   Antigravity: clipped Prussian-cyanotype plate. */
+html[data-theme=habitus] .page.memory.agents[data-agent=claude] .am-entry {
+  padding-left: 52px;
+  background:
+    repeating-linear-gradient(135deg, #7EA2FF 0 1px, transparent 1px 5px) 0 0 / 12px 100% no-repeat,
+    #0C0F12;
+}
+html[data-theme=habitus] .page.memory.agents[data-agent=codex] .am-entry {
+  padding-left: 52px;
+  background:
+    radial-gradient(circle, #7EA2FF 1.1px, transparent 1.5px) 18px 0 / 6px 7px repeat-y,
+    #0C0F12;
+}
+html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-entry {
+  background:
+    linear-gradient(225deg, #07090B 0 19px, #7EA2FF 19px 20.5px, transparent 20.5px),
+    #0A1940;
+  border-color: #2B4A99;
+  color: #E6ECFA;
+  --ink: #E6ECFA;
+  --ink-soft: #B4C6EE;
+  --soft: #B4C6EE;
+  --hb-occlude: #0A1940;
+}
+html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-title {
+  color: #E6ECFA;
+}
+html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .hb-entry-fig {
+  --hb-occlude: #0A1940;
+}
+html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-hist li,
+html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-ev li,
+html[data-theme=habitus] .page.memory.agents[data-agent=antigravity] .am-src li {
+  border-top-color: #1F3978;
+}
+html[data-theme=habitus] .page.memory.agents .am-title {
+  color: #D2CEC0;
+  font-family: var(--f-display);
+  font-size: 32px;
+  line-height: 1.16;
+}
+html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent {
+  padding: 4px 12px 4px 18px;
+  border: 1px solid #3A3B38;
+  font-size: 12.5px;
+  position: relative;
+}
+html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent::before {
+  display: none;
+}
+html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  clip-path: none;
+}
+html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent[data-agent=antigravity] {
+  padding: 4px 16px 4px 12px;
+  border-color: #7EA2FF;
+}
+html[data-theme=habitus] .page.memory.agents .am-badge.mk-agent[data-agent=antigravity]::after {
+  clip-path: polygon(0 0, calc(100% - 9px) 0, 100% 9px, 100% 100%, 0 100%);
+}
+html[data-theme=habitus] .page.memory.agents .am-voice {
+  border-left: 2px solid #7EA2FF;
+  margin-left: 0;
+  padding-left: 18px;
+}
+html[data-theme=habitus] .page.memory.agents .am-voice[data-agent=codex] {
+  border-left-style: dotted;
+  border-left-width: 2.5px;
+}
+html[data-theme=habitus] .page.memory.agents .am-voice[data-agent=antigravity] {
+  border-left: 3px double #9BB8FF;
+}
+html[data-theme=habitus] .page.memory.agents .am-voice.mk-inferred {
+  border-left: 2px dotted #7EA2FF;
+}
+html[data-theme=habitus] .page.memory.agents .conf {
+  color: #7EA2FF;
+}
+html[data-theme=habitus] .page.memory.agents .am-status {
+  color: #FF4F6E;
+}
+html[data-theme=habitus] .page.memory.agents .am-hist li,
+html[data-theme=habitus] .page.memory.agents .am-ev li,
+html[data-theme=habitus] .page.memory.agents .am-src li {
+  border-top-color: #242628;
+}
+html[data-theme=habitus] .page.memory.agents .am-her {
+  background: #0C0F12;
+  color: #D2CEC0;
+  border: 1px solid #3A3B38;
+  border-left: 3px solid #FF4F6E;
+  padding: 12px 14px;
+  font-family: var(--f-her);
+  font-size: 13.5px;
+}
+html[data-theme=habitus] .page.memory.agents .xref {
+  color: #9D998C;
+  border-bottom-color: #3A3B38;
+}
+html[data-theme=habitus] .page.memory.agents .xref:hover {
+  color: #D2CEC0;
+  border-bottom-color: #FF4F6E;
+}
+
+/* ==========================================================================
+   DISCOVERIES — LIEFERUNG (Specimen-plate fascicle dossier)
+   ========================================================================== */
+html[data-theme=habitus] .disc-list {
+  border-right: 1px solid var(--ink);
+  background: var(--ground);
+}
+html[data-theme=habitus] .dl-h {
+  font-style: normal;
+  font-variant-caps: all-small-caps;
+  letter-spacing: 0.1em;
+  color: var(--ground-ink);
+  border-top: 1px solid var(--hair2);
+  margin-top: 0;
+  padding-top: 14px;
+  padding-bottom: 5px;
+}
+html[data-theme=habitus] .dl-h:first-child {
+  border-top: 0;
+  padding-top: 8px;
+}
+html[data-theme=habitus] .dl {
+  color: var(--ground-ink);
+  border-left: 3px solid transparent;
+}
+html[data-theme=habitus] .dl .dt {
+  font-family: var(--f-label);
+}
+html[data-theme=habitus] .dl.st-new {
+  border-left: 2px dotted var(--p-claude);
+}
+html[data-theme=habitus] .dl:hover {
+  background: color-mix(in srgb, var(--leaf) 55%, transparent);
+}
+html[data-theme=habitus] .dl.on {
+  background: var(--leaf);
+  color: var(--ink);
+  border-left: 3px solid var(--accent);
+}
+html[data-theme=habitus] .dl.st-dismissed .dt {
+  opacity: 1;
+  color: var(--ground-soft);
+  text-decoration: line-through;
+  text-decoration-color: var(--accent);
+}
+html[data-theme=habitus] .disc {
+  background: var(--leaf);
+  border: 1px solid var(--ink);
+  padding: 34px 44px 44px;
+}
+html[data-theme=habitus] .disc-title {
+  font-family: var(--f-display);
+  font-size: 42px;
+  letter-spacing: -0.015em;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--ink);
+  margin-bottom: 24px;
+}
+html[data-theme=habitus] .thesis.mk-agent {
+  font-size: 16.5px;
+  line-height: 1.5;
+  margin-bottom: 26px;
+}
+html[data-theme=habitus] .node {
+  border-top: 1.5px dotted var(--p-claude);
+  padding-top: 10px;
+}
+html[data-theme=habitus] .node blockquote.mk-book {
+  font-family: var(--f-text);
+  font-size: 16px;
+}
+html[data-theme=habitus] .node blockquote.mk-her {
+  font-family: var(--f-her);
+  font-size: 14px;
+  border-left: 2px solid var(--p-her);
+  padding-left: 10px;
+}
+html[data-theme=habitus] .node blockquote.mk-correspondent {
+  font-family: var(--f-label);
+  font-style: italic;
+  border-top: 1px solid var(--rule);
+  padding-top: 6px;
+}
+html[data-theme=habitus] .her-verdict {
+  border: 1.5px solid var(--p-her);
+  padding: 12px 16px;
+  font-family: var(--f-her);
+}
+html[data-theme=habitus] .her-verdict p {
+  font-size: 14.5px;
+}
+html[data-theme=habitus] .verdicts .vb {
+  font-family: var(--f-her);
+  font-size: 13px;
+  border: 1px solid var(--ink);
+  color: var(--ink);
+  padding: 7px 14px;
+}
+html[data-theme=habitus] .verdicts .vb:hover {
+  background: var(--ink);
+  color: var(--leaf);
+}
+
+/* ==========================================================================
+   GRAPH PLACE — THE HAUL BAR & CHOOSER
+   ========================================================================== */
+html[data-theme=habitus] .graph-bar {
+  background: var(--ground);
+  border-bottom: 1px solid var(--ink);
+  align-items: center;
+}
+html[data-theme=habitus] .graph-bar .where {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+html[data-theme=habitus] .graph-btn {
+  font-family: var(--f-label);
+  font-style: italic;
+  font-size: 15px;
+  color: var(--ground-ink);
+  background: var(--leaf);
+  border: 1px solid var(--rule);
+  border-bottom: 1.5px solid var(--ink);
+  padding: 5px 12px;
+  transition: border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+html[data-theme=habitus] .graph-btn:hover {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+html[data-theme=habitus] .graph-stage {
+  border-top: 0;
+}
+
+/* ==========================================================================
+   LARGE MONITORS (1920 and 2560): scale memory & discovery split panes
+   ========================================================================== */
+@media (min-width: 1601px) {
+  html[data-theme=habitus] .mem-split {
+    grid-template-columns: calc(360px * var(--ax-scale, 1)) 1fr;
+  }
+  html[data-theme=habitus] .mem-index .yr,
+  html[data-theme=habitus] .disc-list .dl-h {
+    font-size: calc(18px * min(var(--ax-scale, 1), 1.3));
+  }
+  html[data-theme=habitus] .mem-index .mi,
+  html[data-theme=habitus] .disc-list .dl {
+    font-size: calc(14.5px * min(var(--ax-scale, 1), 1.25));
+  }
+  html[data-theme=habitus] .page.memory.her .entry,
+  html[data-theme=habitus] .page.memory.agents .am-entry,
+  html[data-theme=habitus] .page.discovery .disc {
+    zoom: min(var(--ax-scale, 1), 1.32);
+  }
+  html[data-theme=habitus] .page.discovery .disc {
+    margin: 0 auto;
+  }
+}
+
+/* ==========================================================================
+   OVERLAYS, MENUS, STAMP, TOAST (all >= 4.5:1 day and night)
+   ========================================================================== */
+html[data-theme=habitus] .menu,
+html[data-theme=habitus] #hand,
+html[data-theme=habitus] #keys,
+html[data-theme=habitus] .find-results {
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+}
+html[data-theme=habitus] #theme-menu .tn small,
+html[data-theme=habitus] #theme-menu .light-opt small,
+html[data-theme=habitus] #graph-menu .tn small,
+html[data-theme=habitus] #graph-menu small.of {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=habitus] .he.st-stepped-back,
+html[data-theme=habitus] .he.st-superseded,
+html[data-theme=habitus] .he.st-silent,
+html[data-theme=habitus] .he.st-left {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=habitus] #stamp {
+  background: var(--leaf);
+  color: var(--ink);
+  border: 1.5px dotted var(--p-claude);
+  font-family: var(--f-her);
+  font-size: 12.5px;
+}
+html[data-theme=habitus] #stamp[data-agent=antigravity] {
+  border-color: var(--p-antigravity);
+}
+html[data-theme=habitus] #toast {
+  background: var(--ink);
+  color: var(--leaf);
+  border-top: 2px solid var(--accent);
+  font-family: var(--f-label);
+  font-style: italic;
+}
+html[data-theme=habitus] .reading-body[data-arranged-by]::before {
+  font-family: var(--f-her);
+  border: 1px dotted var(--accent);
+  background: var(--leaf);
+}

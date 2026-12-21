@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en" data-theme="day">
+<head>
+<meta charset="utf-8">
+<title>Paper Engine — Alexandria, direction 05</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/leaf.css">
+<link rel="stylesheet" href="css/plates.css">
+</head>
+<body class="booting">
+
+<!-- The folio: seven plates and the leaf. One is shown at a time; they change by turning about the corner pivot. -->
+<main id="folio">
+  <section class="plate" id="p-library" data-plate="library" aria-label="Library — the Theatre"></section>
+  <section class="plate" id="p-reader" data-plate="reader" aria-label="Reader — the Leaf"></section>
+  <section class="plate" id="p-studio" data-plate="studio" aria-label="Studio — the Fair Sheet"></section>
+  <section class="plate" id="p-human-memory" data-plate="human-memory" aria-label="Her memory — the Soundings"></section>
+  <section class="plate" id="p-agent-memory" data-plate="agent-memory" aria-label="Their memories — the Intelligences"></section>
+  <section class="plate" id="p-discovery" data-plate="discovery" aria-label="Discoveries — the Table"></section>
+  <section class="plate" id="p-graph" data-plate="graph" aria-label="Graph — the Planisphere"></section>
+</main>
+
+<div id="iris" aria-hidden="true"></div>
+<div id="carry" aria-hidden="true"></div>
+
+<!-- The quadrant: navigation lives in the one place a circle fits a rectangle. -->
+<nav id="quadrant" aria-label="Quadrant"></nav>
+
+<!-- The explanation: every engraved plate carries its key. -->
+<aside id="legend" aria-label="Explanation of the signs"></aside>
+
+<div id="pressmark"></div>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script src="js/engrave.js"></script>
+<script src="js/app.js"></script>
+<script src="js/leaf.js"></script>
+<script src="js/reader.js"></script>
+<script src="js/studio.js"></script>
+<script src="js/library.js"></script>
+<script src="js/memory.js"></script>
+<script src="js/agents.js"></script>
+<script src="js/discovery.js"></script>
+<script src="js/graph.js"></script>
+<script>PE.boot();</script>
+</body>
+</html>

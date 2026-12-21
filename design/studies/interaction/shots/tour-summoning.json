@@ -1,0 +1,74 @@
+[
+ {
+  "goto": "design/studies/interaction/labs/summoning.html?solo=1&speed=3#inline"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-summoning-inline.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/summoning.html?solo=1&speed=3#select"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-summoning-select.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/summoning.html?solo=1&speed=3#margin-call"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-summoning-margin-call.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/summoning.html?solo=1&speed=3#lettered"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-summoning-lettered.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/summoning.html?solo=1&speed=3#disputation"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-summoning-disputation.png"
+ },
+ {
+  "goto": "design/studies/interaction/labs/summoning.html?solo=1&speed=3#commission"
+ },
+ {
+  "wait": 6000
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 800
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 800
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "shot": "design/studies/interaction/shots/tour-summoning-commission.png"
+ }
+]

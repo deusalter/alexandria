@@ -1,0 +1,5 @@
+[{"wait":3500},{"shot":"design/directions/04-illuminated/work/r2/g-far.png"},
+ {"eval":"MX.Graph.tcam={x:MX.Graph.clusters[MX.Graph.root].x,y:MX.Graph.clusters[MX.Graph.root].y,z:MX.Graph.fit*3}"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/r2/g-mid.png"},
+ {"eval":"MX.Graph.tcam={x:MX.Graph.clusters[MX.Graph.root].x,y:MX.Graph.clusters[MX.Graph.root].y,z:MX.Graph.fit*9}"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/r2/g-near.png"},
+ {"eval":"(()=>{const G=MX.Graph;let b=0;for(let i=0;i<G.g.nodes.length;i++)if(G.real[i]&&G.T.nodeWeight[i]>G.T.nodeWeight[b])b=i;G.pinTo(b);return [b,G.g.nodes[b].label,G.hiDeg,G.hiCount]})()"},{"wait":2500},{"shot":"design/directions/04-illuminated/work/r2/g-sel.png"},
+ {"eval":"[MX.Graph.frames, MX.Graph.segs.length, MX.Graph.nReal, MX.Graph.g.nodes.length]"}]

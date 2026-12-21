@@ -1,0 +1,182 @@
+{
+  "id": "08-chart",
+  "name": "Fair Sheet",
+  "verdict": "keep",
+  "mode": "light",
+  "colors": {
+    "ground": {
+      "hex": "#F3F1E2",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--paper"
+    },
+    "ground-2": {
+      "hex": "#E6E2D0",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--paper-2"
+    },
+    "ink": {
+      "hex": "#17212B",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--ink"
+    },
+    "ink-2": {
+      "hex": "#3A4650",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--ink-2"
+    },
+    "caption": {
+      "hex": "#59646B",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--cap"
+    },
+    "rule": {
+      "hex": "#8D979C",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--hair"
+    },
+    "rule-2": {
+      "hex": "#BCC3C4",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--hair-2"
+    },
+    "accent": {
+      "hex": "#5E9FB5",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--isob"
+    },
+    "shoal": {
+      "hex": "#A9D5E2",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--shoal"
+    },
+    "shoal-2": {
+      "hex": "#D2EAEE",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--shoal-2"
+    },
+    "land": {
+      "hex": "#EDCF86",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--land"
+    },
+    "land-2": {
+      "hex": "#E2BC66",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--land-2"
+    },
+    "drying": {
+      "hex": "#B9CFA6",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--drying"
+    },
+    "agent-ink": {
+      "hex": "#54223F",
+      "source": "design/directions/08-chart/css/sheet.css",
+      "token": "--magenta-ink"
+    },
+    "provenance": {
+      "her": {
+        "hex": "#4F5961",
+        "source": "design/directions/08-chart/css/sheet.css",
+        "token": "--graphite"
+      },
+      "book": {
+        "hex": "#17212B",
+        "source": "design/directions/08-chart/css/sheet.css",
+        "token": "--ink"
+      },
+      "claude": {
+        "hex": "#A62F6E",
+        "source": "design/directions/08-chart/css/sheet.css",
+        "token": "--magenta"
+      },
+      "codex": {
+        "hex": "#A62F6E",
+        "source": "design/directions/08-chart/css/sheet.css",
+        "token": "--magenta"
+      },
+      "antigravity": {
+        "hex": "#A62F6E",
+        "source": "design/directions/08-chart/css/sheet.css",
+        "token": "--magenta"
+      }
+    }
+  },
+  "typography": {
+    "text": {
+      "family": "STIX Two Text",
+      "file": "design/shared/fonts/stix-two-text/STIXTwoText-VF.ttf",
+      "source": "design/directions/08-chart/css/sheet.css (--f-plate)"
+    },
+    "display": {
+      "family": "STIX Two Text",
+      "file": "design/shared/fonts/stix-two-text/STIXTwoText-Italic-VF.ttf",
+      "source": "design/directions/08-chart/css/plan.css (.tb-title)"
+    },
+    "label": {
+      "family": "Old Standard TT",
+      "file": "design/shared/fonts/old-standard-tt/OldStandard-Regular.ttf",
+      "source": "design/directions/08-chart/css/sheet.css (--f-chart)"
+    },
+    "label-italic": {
+      "family": "Old Standard TT",
+      "file": "design/shared/fonts/old-standard-tt/OldStandard-Italic.ttf",
+      "source": "design/directions/08-chart/css/sheet.css (.ital, .snd, .grade)"
+    },
+    "mono": {
+      "family": "Commit Mono",
+      "file": "design/shared/fonts/commit-mono/commit-mono-latin-400-normal.woff2",
+      "source": "design/directions/08-chart/css/sheet.css (--f-codex)"
+    },
+    "her": {
+      "family": "Alegreya",
+      "file": "design/shared/fonts/alegreya/Alegreya-VF.ttf",
+      "source": "design/directions/08-chart/css/sheet.css (--f-hand)"
+    },
+    "her-pencil": {
+      "family": "Alegreya",
+      "file": "design/shared/fonts/alegreya/Alegreya-Italic-VF.ttf",
+      "source": "design/directions/08-chart/css/plan.css (.hers)"
+    },
+    "claude": {
+      "family": "IBM Plex Sans",
+      "file": "design/shared/fonts/ibm-plex-sans/ibm-plex-sans-latin-standard-normal.woff2",
+      "source": "design/directions/08-chart/css/sheet.css (--f-claude)"
+    },
+    "codex": {
+      "family": "Commit Mono",
+      "file": "design/shared/fonts/commit-mono/commit-mono-latin-400-normal.woff2",
+      "source": "design/directions/08-chart/css/sheet.css (--f-codex)"
+    },
+    "antigravity": {
+      "family": "Bricolage Grotesque",
+      "file": "design/shared/fonts/bricolage-grotesque/bricolage-grotesque-latin-standard-normal.woff2",
+      "source": "design/directions/08-chart/css/sheet.css (--f-anti)"
+    }
+  },
+  "reader": {
+    "fontSize": "21px",
+    "lineHeight": "1.619",
+    "measure": "616px (~65ch)",
+    "source": "design/directions/08-chart/css/plan.css (.plan: --fs: 21px, --lh: 34px, --meas: 616px)"
+  },
+  "borders": {
+    "character": "Engraved Admiralty neat line and strict provenance rules: zero rounded corners, zero drop shadows, zero boxes around agent glosses. Firm continuous ink or graphite rules belong exclusively to the book and Ines; broken magenta rules (pecked, dotted, dash-dot) belong exclusively to agents.",
+    "weights": ["0.5px", "0.6px", "0.7px", "0.8px", "1px", "1.4px"],
+    "styles": {
+      "neatline": "Double rule (1px outer, 0.6px inner) framing an 8px graduated latitude/longitude track with alternating solid plate-black minute bars and hair tick divisions",
+      "human": "Firm continuous 1px graphite (#4F5961) or plate-black (#17212B) rule and 0.9px graphite underline",
+      "claude": "Pecked magenta 1.4px rule (7px ink, 4px gap vertical; 6px ink, 4px gap horizontal)",
+      "codex": "Dotted magenta 1.4px rule (1.6px ink, 3.4px gap vertical; 1.5px ink, 3px gap horizontal)",
+      "antigravity": "Dash-dot magenta 1.4px rule (8px dash, 3px gap, 1.6px dot, 3px gap vertical; 7px, 3px, 1.5px, 3px horizontal)"
+    },
+    "source": "design/directions/08-chart/css/sheet.css (#border, .rule-v, .ul-claude, .ul-codex, .ul-antigravity) and design/directions/08-chart/css/plan.css (.mk, .unsurveyed)"
+  },
+  "texture": {
+    "kind": "procedural-hydrographic-engraving",
+    "description": "Flat warm-white chart paper (#F3F1E2) with zero paper grain, parchment noise, or shadow behind text. Cartographic colour and texture appear strictly outside the prose column as flat buff land (#EDCF86), two-step shoal blue bands (#D2EAEE, #A9D5E2), blue isobath/water-lines (#5E9FB5), inland hachures, drying stipple, and graduated neatline bars.",
+    "implementation": "Procedural SVG marching-squares isolines, Chaikin coastlines, hachures, and stipple via E.coast / E.isolines / E.hachures in js/engrave.js and WebGL2 GPU density splat + fragment-shader contours in js/graph.js; pure CSS repeating-linear-gradient neatline tracks, coastal flank bands, broken provenance rules, and hachure dividers in theme.css.",
+    "source": "design/directions/08-chart/js/engrave.js, design/directions/08-chart/js/reader.js (drawSea), design/directions/08-chart/js/graph.js (FS_SEA), design/directions/08-chart/css/sheet.css"
+  },
+  "motion": "One chart sheet slides 620ms (cubic-bezier(.62,.02,.2,1)) in the true compass direction of the adjoining sheet while bearing lines rule outward, agent lights stream in their light-character rhythms, and open-water tidal stipple drifts gently—with zero motion in the reading measure and direct cuts under prefers-reduced-motion."
+}

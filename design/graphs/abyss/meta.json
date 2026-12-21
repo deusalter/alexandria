@@ -1,0 +1,61 @@
+{
+  "id": "abyss",
+  "title": "Abyss",
+  "tagline": "The archive as a water column: each colony is a siphonophore grown from its own real chains, hung at the depth of its age, and light travels only along real chains.",
+  "concept": "Each colony is a colonial creature whose body plan is grown from its data: the float is its heaviest record, the coiled stems are depth-limited walks along its real chains, the bell is the float's small neighbours, and leaf records cluster as cormidia along the stems. Colonies hang in real darkness at the depth of their mean year of entry (older deeper, a ruler on the left), and coil more the longer they span. Between colonies a faint current stands for all real chains between them, its thickness their number; single chains appear only when both ends are in view or while light is passing. Touching an organism makes it flash and the light runs hop by hop only along its real chains. Zooming is a descent from the column to a microscope field with the record's real text, and Enter falls into the record's page.",
+  "technique": "Raw WebGL2 with HDR RGBA16F targets: instanced procedural organisms (per-type fragment-shader morphologies, lit nucleus for real records and empty glass for generated ones, depth fog by age), instanced Bezier edge strips with sag and an analytic current shared by GLSL and JS, spanning-tree stems always drawn, colony-pair current bundles, in-view-only single chains, and travelling flash pulses from a capped CPU BFS over real adjacency. A quarter-resolution scatter pass and a 13-tap multi-mip bloom with soft saturation feed a hue-preserving ACES composite. The deterministic layout grows each colony as a multi-arm clothoid siphonophore from its float along a round-robin depth-limited DFS of real intra-colony edges, then places colonies by ordinal mean year (depth) and relatedness.",
+  "renderer": "webgl2",
+  "honestyRule": "Every organism is a record and every thread between two of them is a real relation; light moves only along those threads, outward from an organism you touched or one a caption is quoting — what drifts, sways or twinkles on its own is decoration, and D withdraws it.",
+  "nodesDefault": 5000,
+  "nodesTested": 12000,
+  "performance": "Headless Edge, dpr 1, GPU timer queries (avg / p95): 5k far 1600x1000 gpu 2.3 / 5.1 ms, js 0.23 ms; 5k mid 0.9 / 3.2; 5k near 0.5 / 3.8; 5k far 2560x1440 0.9 / 5.0; 10k far 1.1 / 3.0; 10k mid 1.9 / 4.6; 10k far 2560x1440 1.5 / 2.8; 10k ambient 1.9 / 3.8; 12k far 4.8 / 6.0. Layout 0.07-0.1 s at 5k, 0.15-0.24 s at 10k. ?n= above 12000 is clamped with a visible note.",
+  "keys": {
+    "drag / wheel": "inertial pan, zoom about cursor",
+    "click": "select: fly to, open specimen, hold neighbourhood",
+    "hover": "flash along real chains (at most 40 from a great hub), light the true neighbourhood",
+    "arrows, W/S, Q/E": "pan",
+    "+ / -": "zoom",
+    "0 / Home": "reset to the whole column",
+    "/": "seek and fly",
+    "[ ]": "step through real neighbours of the selection",
+    "Enter": "descend to specimen magnification; at specimen magnification, fall into the record's page (Enter or Esc returns)",
+    "Esc": "close / deselect / back out",
+    "D": "decoration on/off",
+    "L": "legend",
+    "P": "performance HUD",
+    "A": "ambient drift"
+  },
+  "url": "index.html",
+  "ambientUrl": "index.html?ambient=1",
+  "shots": [
+    {
+      "file": "shots/01-far.png",
+      "caption": "Far: the water column. Each colony is a siphonophore grown from its own real chains — float, coiled stems, cormidia — hung at the depth of its mean year (ruler, left). Faint currents between colonies stand for all the real chains between them; there is darkness between."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "Mid: the Whiteness colony. Moby-Dick and the Whiteness medusa at the float, its stems coiling out to the sub-colonies; only stem chains are drawn until both ends of a chain are in view."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "Near: the microscope field around Walden, 'Conclusion'. Real records carry a lit nucleus; generated filler is empty glass."
+    },
+    {
+      "file": "shots/04-selected.png",
+      "caption": "Selected hub: Whiteness has 265 real chains; 40 are drawn, one per kind and destination colony in turn, and the card lists what was not drawn by kind and colony."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient: a real quote from 'The unmapped', in her own hand; that organism's light runs out along its real chains."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "Decoration withdrawn (D): no snow, glow, sway or twinkles. What remains is organisms, their stems and the currents between colonies."
+    },
+    {
+      "file": "shots/hero-far@2x.png",
+      "caption": "Hero still at 2x: the far view without chrome."
+    }
+  ],
+  "video": "shots/ambient.webm"
+}

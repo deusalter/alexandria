@@ -1,0 +1,256 @@
+[
+ {
+  "wait": 4200
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-01-far.png"
+ },
+ {
+  "move": [
+   780,
+   470
+  ]
+ },
+ {
+  "wait": 700
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-02-hover-massif.png"
+ },
+ {
+  "wheel": [
+   0,
+   -500
+  ],
+  "at": [
+   780,
+   500
+  ]
+ },
+ {
+  "wait": 500
+ },
+ {
+  "wheel": [
+   0,
+   -500
+  ],
+  "at": [
+   780,
+   500
+  ]
+ },
+ {
+  "wait": 1600
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-03-wheel-mid.png"
+ },
+ {
+  "drag": [
+   [
+    900,
+    520
+   ],
+   [
+    700,
+    420
+   ]
+  ],
+  "ms": 600
+ },
+ {
+  "wait": 1400
+ },
+ {
+  "key": "ArrowRight"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "wheel": [
+   0,
+   -900
+  ],
+  "at": [
+   800,
+   500
+  ]
+ },
+ {
+  "wait": 500
+ },
+ {
+  "wheel": [
+   0,
+   -900
+  ],
+  "at": [
+   800,
+   500
+  ]
+ },
+ {
+  "wait": 500
+ },
+ {
+  "wheel": [
+   0,
+   -900
+  ],
+  "at": [
+   800,
+   500
+  ]
+ },
+ {
+  "wait": 500
+ },
+ {
+  "wheel": [
+   0,
+   -900
+  ],
+  "at": [
+   800,
+   500
+  ]
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-04-zoom-ceiling.png"
+ },
+ {
+  "eval": "(()=>{const S=__relief.S,W=__relief.W;let b=-1,bd=1e9;for(let i=0;i<W.N;i++){if(!W.real[i]||W.head[i]===i)continue;const d=Math.hypot(W.x[i]-S.cx,W.y[i]-S.cy);if(d<bd){bd=d;b=i;}}window.__tb=b;S.cx=W.x[b];S.cy=W.y[b];S.vx=S.vy=0;S.anchor=null;S.fly=null;return JSON.stringify({rel:S.rel.toFixed(2),node:W.g.nodes[b].label,at:[Math.round(S.vcx),Math.round(S.vcy)]})})()"
+ },
+ {
+  "wait": 1800
+ },
+ {
+  "eval": "(()=>{const R=__relief,b=window.__tb;const p=R.recP(b);const cv=document.querySelector(\"canvas\");cv.dispatchEvent(new PointerEvent(\"pointermove\",{clientX:p[0],clientY:p[1],bubbles:true,pointerType:\"mouse\"}));return JSON.stringify({x:Math.round(p[0]),y:Math.round(p[1])})})()"
+ },
+ {
+  "wait": 800
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-05-hover.png"
+ },
+ {
+  "key": "/"
+ },
+ {
+  "wait": 300
+ },
+ {
+  "type": "Snow-blind",
+  "into": "#search input"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-06-search.png"
+ },
+ {
+  "key": "Enter"
+ },
+ {
+  "wait": 4200
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-07-selected.png"
+ },
+ {
+  "key": "Escape"
+ },
+ {
+  "wait": 500
+ },
+ {
+  "key": "l"
+ },
+ {
+  "wait": 700
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-08-legend.png"
+ },
+ {
+  "key": "l"
+ },
+ {
+  "key": "d"
+ },
+ {
+  "wait": 900
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-09-decoration-off.png"
+ },
+ {
+  "key": "d"
+ },
+ {
+  "key": "0"
+ },
+ {
+  "wait": 3500
+ },
+ {
+  "key": "p"
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-10-timing.png"
+ },
+ {
+  "key": "p"
+ },
+ {
+  "key": "y"
+ },
+ {
+  "wait": 6000
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-11-years.png"
+ },
+ {
+  "wait": 17000
+ },
+ {
+  "key": "a"
+ },
+ {
+  "wait": 9000
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-12-ambient.png"
+ },
+ {
+  "move": [
+   500,
+   500
+  ]
+ },
+ {
+  "wait": 200
+ },
+ {
+  "move": [
+   520,
+   510
+  ]
+ },
+ {
+  "wait": 1500
+ },
+ {
+  "shot": "design/graphs/relief/shots/tour-13-returned.png"
+ }
+]

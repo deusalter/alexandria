@@ -1,0 +1,127 @@
+{
+  "id": "09-wildcard",
+  "name": "Selvedge",
+  "verdict": "maybe",
+  "mode": "light",
+  "colors": {
+    "ground": {
+      "hex": "#F3F4F1",
+      "source": "design/directions/09-wildcard/style.css:3",
+      "token": "--ground"
+    },
+    "ground-2": {
+      "hex": "#F1EFE8",
+      "source": "design/directions/09-wildcard/room.css:135",
+      "token": "[data-level=near] #weave (linen ground)"
+    },
+    "ink": {
+      "hex": "#1C2030",
+      "source": "design/directions/09-wildcard/style.css:3",
+      "token": "--ink"
+    },
+    "ink-2": {
+      "hex": "#555A68",
+      "source": "design/directions/09-wildcard/style.css:3",
+      "token": "--muted"
+    },
+    "rule": {
+      "hex": "#D6D7D8",
+      "source": "design/directions/09-wildcard/style.css:3",
+      "token": "--soft"
+    },
+    "accent": {
+      "hex": "#E88800",
+      "source": "design/directions/09-wildcard/style.css:3",
+      "token": "--sun"
+    },
+    "provenance": {
+      "her": {
+        "hex": "#AD174E",
+        "source": "design/directions/09-wildcard/style.css:3",
+        "token": "--human"
+      },
+      "book": {
+        "hex": "#1C2030",
+        "source": "design/directions/09-wildcard/style.css:3",
+        "token": "--book"
+      },
+      "claude": {
+        "hex": "#096554",
+        "source": "design/directions/09-wildcard/style.css:3",
+        "token": "--claude"
+      },
+      "codex": {
+        "hex": "#214AC1",
+        "source": "design/directions/09-wildcard/style.css:3",
+        "token": "--codex"
+      },
+      "antigravity": {
+        "hex": "#7737A7",
+        "source": "design/directions/09-wildcard/style.css:3",
+        "token": "--antigravity"
+      }
+    }
+  },
+  "typography": {
+    "text": {
+      "family": "Crimson Pro",
+      "file": "design/shared/fonts/crimson-pro/CrimsonPro-VF.ttf",
+      "source": "design/directions/09-wildcard/style.css:4 (--book-face)"
+    },
+    "display": {
+      "family": "Jacquard 24",
+      "file": "design/shared/fonts/jacquard-24/jacquard-24-latin-400-normal.woff2",
+      "source": "design/directions/09-wildcard/style.css:14 (.woven)"
+    },
+    "label": {
+      "family": "Crimson Pro",
+      "file": "design/shared/fonts/crimson-pro/CrimsonPro-VF.ttf",
+      "source": "design/directions/09-wildcard/style.css:4 (--label)"
+    },
+    "mono": {
+      "family": null,
+      "file": null,
+      "source": "design/directions/09-wildcard/style.css:4 (no monospace face; figures use Crimson Pro oldstyle-nums)"
+    },
+    "her": {
+      "family": "Vollkorn",
+      "file": "design/shared/fonts/vollkorn/Vollkorn-VF.ttf",
+      "source": "design/directions/09-wildcard/style.css:4 (--her-face)"
+    },
+    "agents": {
+      "family": "Archivo",
+      "file": "design/shared/fonts/archivo/archivo-latin-standard-normal.woff2",
+      "source": "design/directions/09-wildcard/style.css:4 (--agent-face, font-variation-settings 'wdth' 90)"
+    }
+  },
+  "reader": {
+    "fontSize": "clamp(22px, 1.44vw, 26px)",
+    "lineHeight": 1.55,
+    "measure": "27em",
+    "source": "design/directions/09-wildcard/style.css:47 (.page)"
+  },
+  "borders": {
+    "character": "No boxes or card borders; edges are iron rods, dashed running-stitch hems, double-underlined passage anchors, and SVG thread stitches (book two-ply, human crossing, Claude loop, Codex square-step, Antigravity zigzag, knot, and kink) that survive greyscale.",
+    "weights": [
+      "1px",
+      "1.5px",
+      "2px",
+      "2.25px",
+      "3px"
+    ],
+    "styles": [
+      "solid",
+      "dashed",
+      "double",
+      "svg-stitch"
+    ],
+    "source": "design/directions/09-wildcard/style.css:17,64-72,123; design/directions/09-wildcard/room.css:8-9,138; design/directions/09-wildcard/app.js:13-20"
+  },
+  "texture": {
+    "kind": "Dyed silk filaments, woven warp-faced selvedge, frayed warp hem, and subtle cross-hatched linen weave",
+    "description": "Long-form reading sits on calm flat daylight (#F3F4F1) with zero texture under prose; tactile silk colour lives in the right-edge woven selvedge, the left chapter warp strip with horizontal weft picks and marigold binding, hanging dyed-silk hanks, frayed raspberry warp ends beneath drafts, and a 4px x 5px linen weave (#F1EFE8) behind embroidered stitches.",
+    "implementation": "Canvas 2D multi-filament bezier strands (silk.js) in the prototype; pure CSS repeating-linear-gradient silk warps, masked frayed-thread hems, linen cross-hatch gradients, and inline SVG stitch patterns in theme.css.",
+    "source": "design/directions/09-wildcard/silk.js:28-160; design/directions/09-wildcard/style.css:79,89; design/directions/09-wildcard/room.css:9,27,135"
+  },
+  "motion": "Direct pulls on the rod, chapter warp strip, or memory fringe track the pointer immediately, while hank-to-strip carries, thread tautening/kinking, and releases ease over 240-720ms on cubic-bezier(0.16, 1, 0.3, 1) with no autonomous motion over reading text and full prefers-reduced-motion suppression."
+}

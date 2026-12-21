@@ -1,0 +1,49 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>asemic lab</title>
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<style>
+:root{--ink:#24232b;--graphite:#5b5966;--blue:#2438c8;--rose:#cf2f72;--viridian:#0a8a66;--orange:#d9620f;--sepia:#7a5230}
+body{margin:0;background:#f4f1e6;color:var(--ink);font:400 20px/1.58 "Source Serif 4",serif;padding:30px 40px}
+h2{font:500 11px/1 "Bodoni Moda",serif;letter-spacing:.2em;text-transform:uppercase;margin:26px 0 8px;color:var(--graphite)}
+svg.asemic path, svg.ag path{fill:currentColor;stroke:currentColor;stroke-linejoin:round}
+.row{display:flex;gap:40px;flex-wrap:wrap}
+.col{width:560px}
+.alpha span{display:inline-block;text-align:center;margin:0 6px 4px 0;font:11px "IBM Plex Mono";color:#999}
+.alpha svg{display:block}
+.aw{position:relative}
+.aw>svg.ag{position:absolute;left:0;width:1px;height:1px;overflow:visible;pointer-events:none;opacity:0}
+.aw.v{color:transparent}
+.aw.v>svg.ag{opacity:1}
+.archive{color:var(--graphite)} .claude{color:var(--rose)} .codex{color:var(--viridian)} .antigravity{color:var(--orange)}
+.p .aw>svg.ag{color:var(--hc)}
+p{margin:0}
+</style></head><body>
+<script src="/design/shared/corpus.all.js"></script>
+<script src="../js/util.js"></script><script src="../js/asemic.js"></script>
+<div id="out"></div>
+<script>
+const out=document.getElementById('out');
+const T=ALEXANDRIA.get('t-moby-dick-42').blocks[1].text.slice(0,520);
+const cols={archive:'var(--graphite)',claude:'var(--rose)',codex:'var(--viridian)',antigravity:'var(--orange)'};
+document.fonts.load('400 20px "Source Serif 4"').then(()=>{
+for(const h of ['archive','claude','codex','antigravity']){
+  const sec=document.createElement('div');
+  sec.innerHTML='<h2>'+h+'</h2>';
+  const alpha=document.createElement('div');alpha.className='alpha '+h;
+  for(const ch of 'abcdefghijklmnopqrstuvwxyz'){const s=document.createElement('span');s.append(LG.Asemic.svgLine(h,ch,44));s.append(ch);alpha.append(s);}
+  for(const ch of ['A','B','C','D','The','Whale.']){const s=document.createElement('span');s.append(LG.Asemic.svgLine(h,ch,44));s.append(ch);alpha.append(s);}
+  sec.append(alpha);
+  const row=document.createElement('div');row.className='row';
+  const c1=document.createElement('div');c1.className='col p';c1.style.setProperty('--hc',cols[h]);
+  const p=document.createElement('p');p.textContent=T;c1.append(p);row.append(c1);
+  const c2=document.createElement('div');c2.className='col '+h;
+  for(const sz of [28,20,15,11]){c2.append(LG.Asemic.svgBlock(h,T.slice(0,sz<16?330:200),sz,540,{leading:1.5}));}
+  row.append(c2);
+  sec.append(row);out.append(sec);
+  LG.Asemic.veil(p,h);
+}
+const n=document.createElement('div');n.innerHTML='<h2>fathom numerals</h2>';n.style.color='#5b5966';
+for(const v of [0,1,2,3,5,6,7,12,35,36,37,42,100,216,1296,2026]){const s=document.createElement('span');s.style.cssText='display:inline-block;margin-right:22px;font:11px IBM Plex Mono;text-align:center';const g=LG.Asemic.numeral(v,22);g.style.display='block';g.style.stroke='currentColor';s.append(g);s.append(v);n.append(s);}
+out.append(n);
+});
+</script></body></html>

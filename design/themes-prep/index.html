@@ -1,0 +1,607 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Alexandria — Theme Prep</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../shared/fonts/fonts.css">
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    :root {
+      --bg: #16171a;
+      --surface: #1f2126;
+      --surface-2: #282b32;
+      --border: #323640;
+      --ink: #ebe8e1;
+      --muted: #9a9da6;
+      --keep-bg: #203329;
+      --keep-ink: #8cd4a8;
+      --maybe-bg: #362e1e;
+      --maybe-ink: #e4c17a;
+      --active: #ebe8e1;
+      --active-ink: #16171a;
+    }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: "IBM Plex Sans", sans-serif;
+      font-size: 13px;
+      overflow: hidden;
+    }
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+
+    .topbar {
+      height: 48px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      white-space: nowrap;
+    }
+    .title {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .sep {
+      width: 1px;
+      height: 18px;
+      background: var(--border);
+    }
+    .view-toggle {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .view-btn {
+      border: 0;
+      background: transparent;
+      padding: 4px 10px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .view-btn.is-active {
+      background: var(--active);
+      color: var(--active-ink);
+      font-weight: 500;
+    }
+
+    .picker {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      overflow-x: auto;
+    }
+    .theme-btn {
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--muted);
+      padding: 4px 9px;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+    .theme-btn:hover { color: var(--ink); border-color: #525866; }
+    .theme-btn.is-active {
+      background: var(--active);
+      color: var(--active-ink);
+      border-color: var(--active);
+      font-weight: 500;
+    }
+
+    .main {
+      height: calc(100vh - 48px);
+      position: relative;
+    }
+
+    /* Scrollable comparison view (Phase 1 specimens + Phase 2 shell ports) */
+    .compare-view {
+      height: 100%;
+      overflow-y: auto;
+      padding: 18px 20px 44px;
+    }
+    .compare-view[hidden] { display: none; }
+
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      margin: 0 0 12px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    .sec-head.phase2-head {
+      margin-top: 32px;
+    }
+    .sec-h {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .sec-links {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .sec-links a:hover { color: var(--ink); text-decoration: underline; }
+
+    /* Phase 1: 4×2 specimen grid */
+    .grid-view {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .tile {
+      display: flex;
+      flex-direction: column;
+      min-height: 0;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .tile-shot {
+      position: relative;
+      aspect-ratio: 16 / 10;
+      width: 100%;
+      border: 0;
+      padding: 0;
+      background: #111214;
+      overflow: hidden;
+      display: block;
+    }
+    .tile-shot img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: top center;
+      display: block;
+    }
+    .tile-shot:hover img {
+      opacity: 0.94;
+    }
+    .tile-foot {
+      flex: 0 0 auto;
+      padding: 8px 10px 9px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .tile-row1 {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+    .tile-name {
+      font-weight: 600;
+      font-size: 13px;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+    .badge {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 10px;
+      line-height: 1;
+      padding: 3px 5px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+    .badge-keep { background: var(--keep-bg); color: var(--keep-ink); }
+    .badge-maybe { background: var(--maybe-bg); color: var(--maybe-ink); }
+    .port-verdict {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .live-btn {
+      margin-left: auto;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--ink);
+      font-size: 11px;
+      padding: 2px 8px;
+      white-space: nowrap;
+    }
+    .live-btn:hover { background: var(--active); color: var(--active-ink); border-color: var(--active); }
+
+    .tile-links {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 10.5px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .tile-links a:hover { color: var(--ink); text-decoration: underline; }
+    .tile-id { margin-left: auto; opacity: 0.65; }
+
+    /* Phase 2: Switcher banner + 8 ported themes */
+    .switcher-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      margin-bottom: 20px;
+    }
+    .card-bar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--border);
+    }
+    .card-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink);
+    }
+    .card-meta {
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .card-links {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .card-links a:hover { color: var(--ink); text-decoration: underline; }
+    .switcher-img {
+      display: block;
+      width: 100%;
+      background: #111214;
+    }
+    .switcher-img img {
+      display: block;
+      width: 100%;
+      max-height: 620px;
+      object-fit: contain;
+      object-position: top center;
+    }
+
+    .port-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+    .shot-grid {
+      padding: 10px 12px 12px;
+      display: grid;
+      grid-template-columns: repeat(9, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 1440px) {
+      .shot-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    }
+    .shot-tile {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      overflow: hidden;
+    }
+    .shot-tile:hover { border-color: #6b7280; }
+    .shot-tile img {
+      display: block;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+      object-position: top center;
+      background: #111214;
+    }
+    .shot-lbl {
+      padding: 4px 6px;
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      border-top: 1px solid var(--border);
+    }
+
+    /* Live view */
+    .live-view {
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+    }
+    .live-view[hidden] { display: none; }
+    .live-meta {
+      height: 36px;
+      padding: 0 16px;
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: var(--surface-2);
+      border-bottom: 1px solid var(--border);
+      font-family: "IBM Plex Mono", monospace;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .live-meta strong {
+      font-family: "IBM Plex Sans", sans-serif;
+      font-size: 12px;
+      color: var(--ink);
+    }
+    .live-meta a:hover { color: var(--ink); text-decoration: underline; }
+    .live-meta .spacer { margin-left: auto; }
+    #live-frame {
+      flex: 1 1 auto;
+      width: 100%;
+      border: 0;
+      background: #ffffff;
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="title">Alexandria · Theme Prep</span>
+      <span class="sep" aria-hidden="true"></span>
+      <div class="view-toggle" role="tablist" aria-label="View">
+        <button class="view-btn is-active" type="button" data-view="grid" role="tab" aria-selected="true">Grid</button>
+        <button class="view-btn" type="button" data-view="live" role="tab" aria-selected="false">Live</button>
+      </div>
+    </div>
+    <nav class="picker" aria-label="Themes" id="theme-picker"></nav>
+  </header>
+
+  <main class="main">
+    <section class="compare-view" id="compare-view" aria-label="Comparisons">
+      <div class="sec-head">
+        <h2 class="sec-h">Phase 1 — Frozen Specimen Packs</h2>
+        <div class="sec-links">
+          <a href="REPORT.md" target="_blank">REPORT.md</a>
+          <a href="_specimen/specimen.html" target="_blank">specimen.html</a>
+          <a href="_specimen/README.md" target="_blank">README.md</a>
+        </div>
+      </div>
+      <div class="grid-view" id="grid-view" aria-label="All specimen themes"></div>
+
+      <div class="sec-head phase2-head">
+        <h2 class="sec-h">Phase 2 — Shell Ports (design/shell/)</h2>
+        <div class="sec-links">
+          <a href="../shell/index.html" target="_blank">Open shell</a>
+          <a href="CONTRACT-GAPS.md" target="_blank">CONTRACT-GAPS.md</a>
+          <a href="REPORT.md" target="_blank">REPORT.md</a>
+        </div>
+      </div>
+
+      <article class="switcher-card">
+        <div class="card-bar">
+          <span class="card-title">Theme menu — all 11 themes</span>
+          <span class="card-meta">switcher-02-all-eleven.png</span>
+          <div class="card-links">
+            <a href="../shell/shots/switcher-02-all-eleven.png" target="_blank">Full size</a>
+            <a href="../shell/index.html" target="_blank">Open shell</a>
+          </div>
+        </div>
+        <a class="switcher-img" href="../shell/shots/switcher-02-all-eleven.png" target="_blank">
+          <img src="../shell/shots/switcher-02-all-eleven.png" alt="Open Theme menu listing all 11 themes" decoding="sync">
+        </a>
+      </article>
+
+      <div id="ports-view" aria-label="Ported shell themes"></div>
+    </section>
+
+    <section class="live-view" id="live-view" aria-label="Live specimen" hidden>
+      <div class="live-meta" id="live-meta"></div>
+      <iframe id="live-frame" title="Live specimen" src="_specimen/specimen.html?theme=02-tafel"></iframe>
+    </section>
+  </main>
+
+  <script>
+    const THEMES = [
+      { id: '02-tafel', shellId: 'habitus', name: 'Habitus', owner: 'keep', port: 'ports with loss', cond: 'day', graph: 'haul' },
+      { id: '05-machina', shellId: 'engine', name: 'Paper Engine', owner: 'keep', port: 'ports with loss', cond: 'day', graph: 'engine-planisphere' },
+      { id: '06-codex', shellId: 'legenda', name: 'Legenda', owner: 'keep', port: 'ports with loss', cond: 'day', graph: 'legenda-bestiary' },
+      { id: '08-chart', shellId: 'fairsheet', name: 'Fair Sheet', owner: 'keep', port: 'ports with loss', cond: 'day', graph: 'fairsheet-chart' },
+      { id: '11-score', shellId: 'tacet', name: 'TACET', owner: 'keep', port: 'ports with loss', cond: 'day', graph: 'tacet-score' },
+      { id: '12-nocturne', shellId: 'lucubration', name: 'Lucubration', owner: 'keep', port: 'ports with loss', cond: 'night', graph: 'lucubration-night' },
+      { id: '07-gloss', shellId: 'glossa', name: 'Glossa', owner: 'maybe', port: 'ports with loss', cond: 'day', graph: 'glossa-plain' },
+      { id: '09-wildcard', shellId: 'selvedge', name: 'Selvedge', owner: 'maybe', port: 'ports with loss', cond: 'day', graph: 'selvedge-room' },
+    ];
+
+    const picker = document.getElementById('theme-picker');
+    const compareView = document.getElementById('compare-view');
+    const gridView = document.getElementById('grid-view');
+    const portsView = document.getElementById('ports-view');
+    const liveView = document.getElementById('live-view');
+    const liveMeta = document.getElementById('live-meta');
+    const liveFrame = document.getElementById('live-frame');
+    let currentTheme = THEMES[0].id;
+    let currentView = 'grid';
+
+    function setView(view) {
+      currentView = view;
+      compareView.hidden = view !== 'grid';
+      liveView.hidden = view !== 'live';
+      document.querySelectorAll('.view-btn').forEach(btn => {
+        const active = btn.dataset.view === view;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+      });
+    }
+
+    function swapFrameStylesheet(themeId) {
+      const val = themeId === 'unstyled' ? null : themeId;
+      try {
+        liveFrame.contentWindow.postMessage({ type: 'alexandria-theme', theme: val }, '*');
+      } catch (e) {}
+      try {
+        const doc = liveFrame.contentDocument;
+        const link = doc && doc.getElementById('theme-css');
+        if (link) {
+          if (val) {
+            link.setAttribute('href', '../' + val + '/theme.css');
+            doc.documentElement.dataset.theme = val;
+          } else {
+            link.removeAttribute('href');
+            delete doc.documentElement.dataset.theme;
+          }
+        }
+      } catch (e) {}
+    }
+
+    function renderMeta(themeId) {
+      if (themeId === 'unstyled') {
+        liveMeta.innerHTML = '<strong>Unstyled specimen</strong><span class="spacer"></span><a href="_specimen/specimen.html" target="_blank">Standalone</a><a href="_specimen/README.md" target="_blank">README.md</a>';
+        return;
+      }
+      const t = THEMES.find(x => x.id === themeId) || THEMES[0];
+      liveMeta.innerHTML = `
+        <strong>${t.name}</strong>
+        <span class="badge badge-${t.owner}">${t.owner}</span>
+        <span>${t.port}</span>
+        <span class="spacer"></span>
+        <a href="_specimen/specimen.html?theme=${t.id}" target="_blank">Standalone</a>
+        <a href="${t.id}/look.json" target="_blank">look.json</a>
+        <a href="${t.id}/theme.css" target="_blank">theme.css</a>
+        <a href="${t.id}/slots.md" target="_blank">slots.md</a>
+        <a href="${t.id}/PORTING.md" target="_blank">PORTING.md</a>
+        <a href="${t.id}/specimen.png" target="_blank">png</a>
+        <a href="../directions/${t.id}/index.html" target="_blank">Original</a>
+      `;
+    }
+
+    function selectTheme(themeId, switchToLive = false) {
+      currentTheme = themeId;
+      document.querySelectorAll('.theme-btn').forEach(btn => {
+        btn.classList.toggle('is-active', btn.dataset.theme === themeId);
+      });
+      swapFrameStylesheet(themeId);
+      renderMeta(themeId);
+      if (switchToLive) setView('live');
+    }
+
+    // Build picker buttons
+    THEMES.forEach(t => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'theme-btn' + (t.id === currentTheme ? ' is-active' : '');
+      btn.dataset.theme = t.id;
+      btn.textContent = t.name;
+      btn.addEventListener('click', () => selectTheme(t.id, true));
+      picker.appendChild(btn);
+    });
+    const rawBtn = document.createElement('button');
+    rawBtn.type = 'button';
+    rawBtn.className = 'theme-btn';
+    rawBtn.dataset.theme = 'unstyled';
+    rawBtn.textContent = 'Unstyled';
+    rawBtn.addEventListener('click', () => selectTheme('unstyled', true));
+    picker.appendChild(rawBtn);
+
+    // Build Phase 1 4×2 grid
+    THEMES.forEach(t => {
+      const card = document.createElement('article');
+      card.className = 'tile';
+      card.innerHTML = `
+        <button class="tile-shot" type="button" aria-label="Open ${t.name} live">
+          <img src="${t.id}/specimen.png" alt="${t.name} specimen" decoding="sync">
+        </button>
+        <div class="tile-foot">
+          <div class="tile-row1">
+            <span class="tile-name">${t.name}</span>
+            <span class="badge badge-${t.owner}">${t.owner}</span>
+            <span class="port-verdict">${t.port}</span>
+            <button class="live-btn" type="button">Live</button>
+          </div>
+          <div class="tile-links">
+            <a href="${t.id}/look.json" target="_blank">look.json</a>
+            <a href="${t.id}/theme.css" target="_blank">theme.css</a>
+            <a href="${t.id}/slots.md" target="_blank">slots.md</a>
+            <a href="${t.id}/PORTING.md" target="_blank">PORTING.md</a>
+            <a href="${t.id}/specimen.png" target="_blank">png</a>
+            <span class="tile-id">${t.id}</span>
+          </div>
+        </div>
+      `;
+      card.querySelector('.tile-shot').addEventListener('click', () => selectTheme(t.id, true));
+      card.querySelector('.live-btn').addEventListener('click', () => selectTheme(t.id, true));
+      gridView.appendChild(card);
+    });
+
+    // Build Phase 2 shell ports section
+    THEMES.forEach(t => {
+      const isNight = t.cond === 'night';
+      const altSlug = isNight ? '08-reader-day' : '08-reader-night';
+      const altLabel = isNight ? 'Day' : 'Night';
+      const openHref = isNight
+        ? `../shell/index.html?theme=${t.shellId}&light=night`
+        : `../shell/index.html?theme=${t.shellId}`;
+      const shots = [
+        ['01-library', 'Library'],
+        ['02-reader', 'Reader'],
+        ['03-studio', 'Studio'],
+        ['04-human-memory', 'Her memory'],
+        ['05-agent-memory', "Agents' memory"],
+        ['06-discovery', 'Discoveries'],
+        ['07-graph', 'Graph'],
+        [altSlug, altLabel],
+        ['09-reader-1280', '1280×800'],
+      ];
+      const card = document.createElement('article');
+      card.className = 'port-card';
+      card.innerHTML = `
+        <div class="card-bar">
+          <span class="card-title">${t.name}</span>
+          <span class="badge badge-${t.owner}">${t.owner}</span>
+          <span class="card-meta">${t.shellId} · ${t.id} · ${t.graph}</span>
+          <div class="card-links">
+            <a href="${openHref}" target="_blank">Open</a>
+            <a href="../shell/themes/${t.shellId}/theme.css" target="_blank">theme.css</a>
+            <a href="../shell/themes/${t.shellId}/theme.js" target="_blank">theme.js</a>
+          </div>
+        </div>
+        <div class="shot-grid">
+          ${shots.map(([slug, lbl]) => `
+            <a class="shot-tile" href="../shell/shots/${t.shellId}-${slug}.png" target="_blank" title="${t.name} — ${lbl}">
+              <img src="../shell/shots/${t.shellId}-${slug}.png" alt="${t.name} ${lbl}" decoding="sync">
+              <span class="shot-lbl">${lbl}</span>
+            </a>
+          `).join('')}
+        </div>
+      `;
+      portsView.appendChild(card);
+    });
+
+    document.querySelectorAll('.view-btn').forEach(btn => {
+      btn.addEventListener('click', () => setView(btn.dataset.view));
+    });
+
+    liveFrame.addEventListener('load', () => {
+      swapFrameStylesheet(currentTheme);
+    });
+
+    renderMeta(currentTheme);
+  </script>
+</body>
+</html>

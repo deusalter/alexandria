@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Intelligent UI — Alexandria</title>
+  <link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+  <link rel="stylesheet" href="./style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23141413'/%3E%3Crect x='5' y='5' width='6' height='6' fill='%23eae6de'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <a class="back-link" href="../index.html">← Gallery</a>
+      <span class="topbar-sep" aria-hidden="true">·</span>
+      <span class="topbar-title">Intelligent UI</span>
+    </div>
+
+    <nav class="graph-tabs" id="graph-tabs" role="tablist" aria-label="Graphs"></nav>
+
+    <div class="topbar-right">
+      <a class="app-link" href="../shell/index.html?theme=mordant&amp;nohint#graph">Open in app ↗</a>
+    </div>
+  </header>
+
+  <main class="page">
+    <section class="workspace" id="stage-top" aria-label="Live graph stage">
+      <div class="stage-col">
+        <div class="stage" id="stage" data-state="loading">
+          <div class="stage-veil" id="stage-veil" aria-hidden="true">
+            <span class="stage-veil-label" id="stage-veil-label">Loading…</span>
+          </div>
+        </div>
+
+        <div class="colophon">
+          <div class="mark" id="signed-mark" aria-live="polite">
+            <span class="mark-status">Untouched</span>
+          </div>
+
+          <div class="colophon-acts">
+            <button
+              type="button"
+              class="ctrl-btn"
+              id="btn-compare"
+              data-act="compare"
+              aria-pressed="false"
+              disabled
+            >
+              <span>Hold to compare</span>
+              <kbd>U</kbd>
+            </button>
+            <button
+              type="button"
+              class="ctrl-btn"
+              id="btn-step-back"
+              data-act="step-back"
+              disabled
+            >
+              <span>Step back</span>
+              <kbd>⌫</kbd>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <aside class="rail" aria-label="Graph arrangements">
+        <div class="rail-head">
+          <h1 class="rail-title" id="rail-title"></h1>
+          <button
+            type="button"
+            class="untouched-btn is-active"
+            id="btn-untouched"
+            data-act="untouched"
+            aria-pressed="true"
+          >
+            <span>Untouched</span>
+          </button>
+        </div>
+
+        <div class="rail-agents" id="rail-agents"></div>
+
+        <div class="rail-foot">
+          <button type="button" class="all-graphs-btn" id="btn-all-graphs" data-act="scroll-plates">
+            <span>All five graphs</span>
+            <span aria-hidden="true">↓</span>
+          </button>
+        </div>
+      </aside>
+    </section>
+
+    <section class="plates" id="plates" aria-labelledby="plates-heading">
+      <header class="plates-head">
+        <span class="plates-kicker">Plates</span>
+        <h2 class="plates-title" id="plates-heading">Five graphs, three hands</h2>
+      </header>
+      <div class="plates-list" id="plates-list"></div>
+    </section>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

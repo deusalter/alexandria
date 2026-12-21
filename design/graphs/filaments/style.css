@@ -1,0 +1,206 @@
+/* Filaments — round two. Everything meant to be read is ≥ 13 px and ≥ 4.5:1 against its ground;
+   pure rules and furniture use --ink-3. */
+:root {
+  font-synthesis: none;
+  --ink: #241c16;
+  --ink-2: rgba(36, 28, 22, .76);     /* ≈ 6.0:1 on the sheet */
+  --ink-3: rgba(36, 28, 22, .36);     /* rules only */
+  --ground: #ece5d4;
+  --halo: rgba(236, 229, 212, .94);
+  --rubric: #a3301f;
+  --slip: #f2ecdf;
+  --madder: #74284f; --verdigris: #155f52; --graphite: #3b4046;
+}
+body.night {
+  --ink: #e6dfd0;
+  --ink-2: rgba(230, 223, 208, .78);
+  --ink-3: rgba(230, 223, 208, .3);
+  --ground: #100e0c;
+  --halo: rgba(16, 14, 12, .92);
+  --rubric: #ff7a52;
+  --slip: #17140f;
+  --madder: #e3a9c4; --verdigris: #8fd8c1; --graphite: #b4c3d2;
+}
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--ground); color: var(--ink); }
+body { font-kerning: normal; text-rendering: optimizeLegibility; cursor: default; }
+canvas#plate { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; }
+.mono { font-family: "IBM Plex Mono", monospace; font-size: 11px; letter-spacing: .1em; text-transform: uppercase; }
+.meta-t { font: 13px/1.5 "Newsreader", serif; font-variation-settings: "opsz" 13; letter-spacing: .01em; }
+
+/* ---------- labels: type set over the plate, never blurred by its depth ---------- */
+#labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+#labels span {
+  position: absolute; left: 0; top: 0; white-space: nowrap; opacity: 0; transition: opacity .45s ease;
+  will-change: transform, opacity; transform-origin: 0 50%;
+  font-family: "Newsreader", serif; font-size: 13.5px; font-variation-settings: "opsz" 13; color: var(--ink);
+  text-shadow: 0 0 2px var(--halo), 0 0 5px var(--halo), 0 0 9px var(--halo);
+}
+#labels span.hub { font-size: 15px; font-weight: 500; }
+#labels span.real::after { content: ""; display: inline-block; width: 4px; height: 4px; margin-left: 6px; vertical-align: 2px; background: currentColor; transform: rotate(45deg); }
+#labels span.gen { font-style: italic; color: var(--ink-2); }
+/* provenance as handwriting: an agent's records are set in a tinted italic, Ines's and the books' in roman */
+#labels span.agent { font-style: italic; }
+#labels span.p-claude { color: var(--madder); }
+#labels span.p-codex { color: var(--graphite); }
+#labels span.p-antigravity { color: var(--verdigris); }
+#labels span.sel { color: var(--rubric); }
+#labels span.cluster {
+  font-family: "Cormorant Garamond", serif; font-style: italic; font-weight: 600; font-size: 22px; letter-spacing: .015em;
+  transform-origin: 50% 50%; color: var(--ink); text-align: center;
+}
+#labels span.cluster small, #labels span.void small {
+  display: block; text-align: center; font: italic 13px/1.4 "Newsreader", serif; letter-spacing: .01em; color: var(--ink-2);
+  max-height: 0; opacity: 0; transition: opacity .6s, max-height .6s; overflow: hidden;
+}
+body.zmid #labels span.cluster small { max-height: 20px; opacity: 1; }
+#labels span.void {
+  font: italic 500 18px/1.2 "Cormorant Garamond", serif; color: var(--ink-2); text-align: center; letter-spacing: .02em;
+}
+#labels span.void small { max-height: 20px; opacity: 1; }
+
+/* ---------- plate furniture ---------- */
+#chrome { position: fixed; inset: 0; pointer-events: none; transition: opacity 1.2s ease; }
+body.ambient #chrome, body.ambient #legend, body.ambient #slip, body.ambient #hud, body.ambient #tip { opacity: 0; }
+body.paged #chrome { opacity: 0; }
+.rule { position: absolute; inset: 14px; border: 1px solid var(--ink-3); }
+.rule::after { content: ""; position: absolute; inset: 3px; border: .5px solid var(--ink-3); opacity: .6; }
+#head { position: absolute; left: 34px; top: 28px; right: 34px; display: flex; align-items: baseline; gap: 18px; }
+#head .plate-no { font: italic 500 16px "Cormorant Garamond", serif; color: var(--ink-2); }
+#head h1 { margin: 0; font: 500 23px/1 "Cormorant Garamond", serif; letter-spacing: .01em; }
+#head h1 em { font-style: italic; font-weight: 400; color: var(--ink-2); }
+#head .meta { margin-left: auto; font: 13px/1.5 "Newsreader", serif; color: var(--ink-2); text-align: right; }
+#head .meta .warn { color: var(--rubric); }
+#zoomband { position: absolute; left: max(50%, 760px); bottom: 25px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; color: var(--ink-2); font: italic 14px "Cormorant Garamond", serif; letter-spacing: .06em; }
+#zoomband i { display: block; width: 28px; height: 1px; background: var(--ink-3); }
+#zoomband span { transition: color .6s; }
+#zoomband span.on { color: var(--ink); font-style: normal; }
+#honest-line { position: absolute; left: 34px; bottom: 50px; margin: 0; max-width: min(640px, 46vw); font: italic 13px/1.45 "Newsreader", serif; color: var(--ink-2); }
+#hint { position: absolute; left: 34px; bottom: 25px; color: var(--ink-2); font: 13px/1.4 "Newsreader", serif; max-width: min(44vw, 660px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#hint b { color: var(--ink); font-weight: 600; font-family: "Newsreader", serif; }
+#gnomon { position: absolute; right: 30px; bottom: 22px; display: flex; align-items: flex-end; gap: 6px; }
+#gnomon canvas { width: 48px; height: 48px; }
+#gn-text { color: var(--ink-2); font: 13px/1.35 "Newsreader", serif; text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- filament tooltip: plain lettering on the plate, no box ---------- */
+#tip { position: fixed; left: 0; top: 0; pointer-events: none; max-width: 360px; text-transform: none; letter-spacing: 0;
+  text-shadow: 0 0 3px var(--halo), 0 0 8px var(--halo), 0 0 14px var(--halo); }
+#tip b { display: block; font: italic 600 18px/1.2 "Cormorant Garamond", serif; }
+#tip span { display: block; font: 13px/1.4 "Newsreader", serif; color: var(--ink-2); }
+#tip[hidden] { display: none; }
+
+/* ---------- legend ---------- */
+#legend {
+  position: fixed; left: 34px; bottom: 84px; width: 380px; max-height: calc(100vh - 170px); overflow: auto; padding: 16px 18px 14px; background: var(--slip);
+  border: 1px solid var(--ink-3); color: var(--ink); font: 13px/1.4 "Newsreader", serif;
+}
+#legend h2 { margin: 0 0 6px; font: italic 500 21px "Cormorant Garamond", serif; }
+#legend .lg-sec { margin: 12px 0 5px; font: italic 600 15px "Cormorant Garamond", serif; color: var(--ink-2); }
+#legend ul { list-style: none; margin: 0; padding: 0; }
+#legend li { display: flex; align-items: center; gap: 10px; margin: 3px 0; }
+#legend li canvas { width: 46px; height: 14px; flex: none; }
+#legend ul.glyphs { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 10px; }
+#legend ul.glyphs li canvas { width: 16px; height: 16px; }
+#legend .honesty { margin: 12px 0 6px; font: italic 14px/1.4 "Newsreader", serif; }
+#legend .lg-foot { margin: 0; color: var(--ink-2); }
+
+/* ---------- specimen slip (detail) ---------- */
+#slip {
+  position: fixed; right: 34px; top: 74px; width: 380px; max-height: calc(100vh - 150px); overflow: auto;
+  padding: 18px 22px 16px; background: var(--slip); border: 1px solid var(--ink-3); color: var(--ink);
+  scrollbar-width: thin;
+}
+#slip::before { content: ""; position: absolute; left: 6px; top: 6px; right: 6px; bottom: 6px; border: .5px solid var(--ink-3); pointer-events: none; opacity: .5; }
+body.paged #slip { opacity: 0; transition: opacity .3s; }
+.slip-kind { color: var(--ink-2); display: flex; align-items: center; gap: 8px; font: italic 13px "Newsreader", serif; }
+.slip-kind .sw { display: inline-block; width: 22px; height: 2px; }
+#slip h2 { margin: 8px 0 6px; font: italic 500 26px/1.08 "Cormorant Garamond", serif; }
+.slip-meta { color: var(--ink-2); font: 13px/1.5 "Newsreader", serif; }
+.slip-text { margin: 14px 0 6px; font: 15px/1.55 "Newsreader", serif; font-variation-settings: "opsz" 14; hanging-punctuation: first; }
+.slip-text p { margin: 0 0 .6em; }
+.slip-text .src { font: italic 13px/1.5 "Newsreader", serif; color: var(--ink-2); }
+.slip-text .none { font-style: italic; color: var(--ink-2); }
+.slip-text .none.pulse { animation: answer 1.2s ease; }
+@keyframes answer { 0% { color: var(--rubric); } 100% { color: var(--ink-2); } }
+.slip-rel { margin-top: 12px; border-top: 1px solid var(--ink-3); padding-top: 6px; }
+.slip-rel .cap { font: italic 13px/1.4 "Newsreader", serif; color: var(--rubric); text-transform: none; letter-spacing: 0; margin: 6px 0; }
+.slip-rel .k, .pg-rel .k { font: italic 600 15px "Cormorant Garamond", serif; color: var(--ink-2); margin: 10px 0 3px; }
+.slip-rel a, .pg-rel a { display: grid; grid-template-columns: 92px 1fr; column-gap: 8px; font: 13.5px/1.35 "Newsreader", serif; color: var(--ink); text-decoration: none; padding: 1px 0; cursor: pointer; }
+.slip-rel a .rk, .pg-rel a .rk { grid-row: span 2; font: italic 13px/1.35 "Newsreader", serif; color: var(--ink-2); white-space: nowrap; }
+.slip-rel a .rh, .pg-rel a .rh { grid-column: 2; font: italic 13px/1.3 "Newsreader", serif; color: var(--ink-2); }
+.slip-rel a.gen, .pg-rel a.gen { font-style: italic; color: var(--ink-2); }
+.slip-rel a:hover, .pg-rel a:hover { color: var(--rubric); }
+.slip-rel .more, .pg-rel .more { font: italic 13px/1.4 "Newsreader", serif; text-transform: none; letter-spacing: 0; color: var(--ink-2); margin: 2px 0 0 100px; }
+.slip-foot { margin-top: 12px; color: var(--ink-2); font: 13px/1.4 "Newsreader", serif; text-transform: none; letter-spacing: 0; }
+
+/* ---------- the page a knot opens into ---------- */
+#page { position: fixed; inset: 0; z-index: 20; background: var(--ground); overflow: auto;
+  clip-path: circle(0px at var(--ox, 50%) var(--oy, 50%)); transition: clip-path .72s cubic-bezier(.6, .02, .25, 1); }
+#page.open { clip-path: circle(150vmax at var(--ox, 50%) var(--oy, 50%)); }
+#page[hidden] { display: none; }
+@media (prefers-reduced-motion: reduce) {
+  #page { clip-path: none; opacity: 0; transition: opacity .2s; }
+  #page.open { clip-path: none; opacity: 1; }
+}
+#page .leaf { display: grid; grid-template-columns: minmax(0, 37em) 300px; gap: 56px; justify-content: center; padding: 9vh 6vw 12vh; }
+#page .platemark {
+  position: relative; padding: 46px 52px 40px; color: var(--ink);
+  box-shadow: inset 0 0 0 1px rgba(36, 28, 22, .22), inset 2px 2px 0 rgba(255, 255, 255, .5), inset -2px -2px 0 rgba(36, 28, 22, .06);
+  border-radius: 3px;
+  opacity: 0; transform: translateY(14px); transition: opacity .5s .3s, transform .6s .25s cubic-bezier(.2, .7, .2, 1);
+}
+body.night #page .platemark { box-shadow: inset 0 0 0 1px rgba(230, 223, 208, .2), inset 2px 2px 0 rgba(255, 255, 255, .04); }
+#page.open .platemark { opacity: 1; transform: none; }
+.pg-head { font: italic 14px "Newsreader", serif; color: var(--ink-2); text-transform: none; letter-spacing: .01em; }
+#page h2 { margin: 10px 0 8px; font: italic 500 40px/1.05 "Cormorant Garamond", serif; letter-spacing: -.005em; }
+.pg-meta { font: 13px/1.5 "Newsreader", serif; color: var(--ink-2); text-transform: none; letter-spacing: .01em; margin-bottom: 26px; }
+/* the leaf's text face: Libre Caslon Text, 17.5/28 on a 37em plate — about 64 characters a line */
+.pg-text { font: 17.5px/1.62 "Libre Caslon Text", serif; hanging-punctuation: first; }
+.pg-text p { margin: 0; text-indent: 1.4em; }
+.pg-text p:first-child { text-indent: 0; }
+.pg-text p:first-child::first-letter { font: 500 3.1em/.8 "Cormorant Garamond", serif; float: left; margin: .06em .08em 0 0; color: var(--rubric); }
+.pg-src { margin-top: 24px; font: italic 13px/1.5 "Newsreader", serif; color: var(--ink-2); }
+.pg-rel { opacity: 0; transition: opacity .5s .45s; padding-top: 52px; }
+#page.open .pg-rel { opacity: 1; }
+.pg-foot { grid-column: 1 / -1; color: var(--ink-2); font: italic 13px "Newsreader", serif; text-transform: none; letter-spacing: 0; text-align: center; }
+@media (max-width: 1100px) { #page .leaf { grid-template-columns: minmax(0, 37em); } }
+
+/* ---------- seek ---------- */
+#seek { position: fixed; left: 50%; top: 22vh; transform: translateX(-50%); width: 480px; padding: 14px 18px 10px; background: var(--slip); border: 1px solid var(--ink-3); }
+#seek label { display: block; color: var(--ink-2); margin-bottom: 4px; font: italic 15px "Cormorant Garamond", serif; text-transform: none; letter-spacing: .02em; }
+#seek input { width: 100%; box-sizing: border-box; border: 0; border-bottom: 1px solid var(--ink-3); background: transparent; color: var(--ink); font: italic 22px "Cormorant Garamond", serif; padding: 2px 0 6px; outline: none; }
+#seek ol { list-style: none; margin: 8px 0 0; padding: 0; }
+#seek li { display: flex; gap: 10px; align-items: baseline; padding: 3px 0; font: 14px/1.3 "Newsreader", serif; cursor: pointer; }
+#seek li .t { flex: none; width: 96px; font: italic 13px "Newsreader", serif; color: var(--ink-2); }
+#seek li.on { color: var(--rubric); }
+
+/* ---------- ambient captions ---------- */
+#caption { position: fixed; left: 7vw; bottom: 11vh; max-width: 580px; opacity: 0; transition: opacity 1.6s ease; pointer-events: none; }
+#caption.on { opacity: 1; }
+#caption .cap-k { color: var(--ink-2); margin-bottom: 8px; font: italic 16px "Newsreader", serif; letter-spacing: .01em; text-shadow: 0 0 8px var(--halo); }
+#caption .cap-t { font: italic 400 32px/1.2 "Cormorant Garamond", serif; text-shadow: 0 0 12px var(--halo), 0 0 3px var(--halo); }
+#caption .cap-t.quote { font: italic 20px/1.5 "Newsreader", serif; }
+#caption .cap-s { margin-top: 10px; color: var(--ink-2); font: 13px/1.45 "Newsreader", serif; text-shadow: 0 0 8px var(--halo); }
+#caption .cap-s.gloss { font: italic 17px/1.45 "Newsreader", serif; max-width: 480px; }
+
+/* ---------- HUD, boot, failure ---------- */
+#hud { position: fixed; right: 34px; top: 64px; margin: 0; padding: 8px 10px; background: var(--slip); border: 1px solid var(--ink-3); color: var(--ink); text-transform: none; letter-spacing: .02em; line-height: 1.5; font-size: 12px; }
+#boot { position: fixed; left: 50%; bottom: 16vh; transform: translateX(-50%); text-align: center; transition: opacity 1.4s ease; pointer-events: none; }
+#boot .boot-t { font: italic 400 26px "Cormorant Garamond", serif; color: var(--ink); text-shadow: 0 0 10px var(--halo); }
+#boot .boot-s { margin-top: 8px; color: var(--ink-2); font: 13px "Newsreader", serif; text-transform: none; letter-spacing: .01em; }
+body:not(.booting) #boot { opacity: 0; }
+#fail { position: fixed; inset: 0; display: grid; place-items: center; font: italic 20px "Cormorant Garamond", serif; }
+#fail[hidden], #legend[hidden], #slip[hidden], #seek[hidden], #hud[hidden] { display: none; }
+
+/* reticle: marks the object that is held (UI, not data) */
+#reticle { position: fixed; left: 0; top: 0; width: 30px; height: 30px; margin: -15px 0 0 -15px; border: 1px solid var(--rubric); border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .4s; }
+#reticle.on { opacity: .85; }
+#reticle.hover { border-style: dotted; border-color: var(--ink-2); }
+#reticle i { position: absolute; background: currentColor; color: var(--rubric); }
+#reticle.hover i { color: var(--ink-2); }
+#reticle i:nth-child(1) { left: 14px; top: -7px; width: 1px; height: 6px; }
+#reticle i:nth-child(2) { left: 14px; bottom: -7px; width: 1px; height: 6px; }
+#reticle i:nth-child(3) { top: 14px; left: -7px; height: 1px; width: 6px; }
+#reticle i:nth-child(4) { top: 14px; right: -7px; height: 1px; width: 6px; }
+body.ambient #reticle { opacity: 0; }
+/* ambient: the plate speaks through subject names, voids, hubs and the caption */
+body.ambient #labels > :not(.cluster):not(.hub):not(.void) { opacity: 0 !important; }

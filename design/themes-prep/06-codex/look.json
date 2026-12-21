@@ -1,0 +1,147 @@
+{
+  "id": "06-codex",
+  "name": "Legenda",
+  "verdict": "keep",
+  "mode": "light",
+  "colors": {
+    "ground": {
+      "hex": "#f3f3ee",
+      "source": "design/directions/06-codex/css/style.css",
+      "token": "--paper"
+    },
+    "ground-2": {
+      "hex": "#e9e9e2",
+      "source": "design/directions/06-codex/css/style.css",
+      "token": "--paper-2"
+    },
+    "ink": {
+      "hex": "#24232b",
+      "source": "design/directions/06-codex/css/style.css",
+      "token": "--ink"
+    },
+    "ink-2": {
+      "hex": "#5b5966",
+      "source": "design/directions/06-codex/css/style.css",
+      "token": "--graphite"
+    },
+    "rule": {
+      "hex": "#c8c8bf",
+      "source": "design/directions/06-codex/css/style.css",
+      "token": "--rule"
+    },
+    "accent": {
+      "hex": "#2438c8",
+      "source": "design/directions/06-codex/css/style.css",
+      "token": "--blue"
+    },
+    "provenance": {
+      "her": {
+        "hex": "#2438c8",
+        "source": "design/directions/06-codex/css/style.css",
+        "token": "--blue"
+      },
+      "book": {
+        "hex": "#24232b",
+        "source": "design/directions/06-codex/css/style.css",
+        "token": "--ink"
+      },
+      "claude": {
+        "hex": "#cf2f72",
+        "source": "design/directions/06-codex/css/style.css",
+        "token": "--rose"
+      },
+      "codex": {
+        "hex": "#0a8a66",
+        "source": "design/directions/06-codex/css/style.css",
+        "token": "--viridian"
+      },
+      "antigravity": {
+        "hex": "#d9620f",
+        "source": "design/directions/06-codex/css/style.css",
+        "token": "--orange"
+      }
+    }
+  },
+  "typography": {
+    "text": {
+      "family": "Junicode",
+      "file": "design/shared/fonts/junicode/JunicodeVF-Roman.woff2",
+      "source": "design/directions/06-codex/css/style.css (--f-book)"
+    },
+    "display": {
+      "family": "Bodoni Moda",
+      "file": "design/shared/fonts/bodoni-moda/BodoniModa-Italic-VF.ttf",
+      "source": "design/directions/06-codex/css/style.css (--f-app)"
+    },
+    "label": {
+      "family": "Bodoni Moda",
+      "file": "design/shared/fonts/bodoni-moda/BodoniModa-VF.ttf",
+      "source": "design/directions/06-codex/css/style.css (--f-app, .caps)"
+    },
+    "mono": {
+      "family": "IBM Plex Mono",
+      "file": "design/shared/fonts/ibm-plex-mono/ibm-plex-mono-latin-400-normal.woff2",
+      "source": "design/directions/06-codex/css/style.css (--f-codex)"
+    },
+    "her-body": {
+      "family": "Alegreya",
+      "file": "design/shared/fonts/alegreya/Alegreya-VF.ttf",
+      "source": "design/directions/06-codex/css/style.css (--f-hers)"
+    },
+    "her-hand": {
+      "family": "Zeyada",
+      "file": "design/shared/fonts/zeyada/zeyada-latin-400-normal.woff2",
+      "source": "design/directions/06-codex/css/style.css (--f-hand)"
+    },
+    "claude": {
+      "family": "Anybody",
+      "file": "design/shared/fonts/anybody/anybody-latin-standard-normal.woff2",
+      "source": "design/directions/06-codex/css/style.css (--f-claude)"
+    },
+    "codex": {
+      "family": "IBM Plex Mono",
+      "file": "design/shared/fonts/ibm-plex-mono/ibm-plex-mono-latin-400-normal.woff2",
+      "source": "design/directions/06-codex/css/style.css (--f-codex)"
+    },
+    "antigravity": {
+      "family": "Bricolage Grotesque",
+      "file": "design/shared/fonts/bricolage-grotesque/bricolage-grotesque-latin-standard-normal.woff2",
+      "source": "design/directions/06-codex/css/style.css (--f-anti)"
+    },
+    "correspondent": {
+      "family": "La Belle Aurore",
+      "file": "design/shared/fonts/la-belle-aurore/la-belle-aurore-latin-400-normal.woff2",
+      "source": "design/directions/06-codex/css/style.css (--f-letter)"
+    }
+  },
+  "reader": {
+    "fontSize": "21.5px",
+    "lineHeight": 1.55,
+    "measure": "596px (~64-70ch)",
+    "source": "design/directions/06-codex/css/style.css (.textleaf --w-text, .reading)"
+  },
+  "borders": {
+    "character": "Flat architectural hairline rules, double vertical ledger rules, and hand-specific vertical SVG ductus strokes; explicitly refuses rounded cards, drop shadows, and boxed agent answers.",
+    "weights": [
+      "1px",
+      "1.5px",
+      "2px",
+      "2.5px"
+    ],
+    "styles": [
+      "solid",
+      "dotted",
+      "dashed",
+      "double-vertical-ledger",
+      "svg-ductus-stroke"
+    ],
+    "source": "design/directions/06-codex/css/style.css, design/directions/06-codex/css/plates.css, design/directions/06-codex/js/margin.js"
+  },
+  "texture": {
+    "kind": "paper-tooth-on-pencil-marks-only",
+    "description": "Cool salt-pan white ground with no texture behind body prose; procedural paper tooth appears strictly inside coloured-pencil hatching, underline tiles, and fore-edge bleed marks, paired with a soft inner-gutter fold shade.",
+    "implementation": "256x256 bilinear noise tooth canvas applied via destination-out in LG.Pencil.sheet (js/pencil.js), canvas-to-dataURL pencil stroke tiles in LG.makeTiles (js/app.js), CSS repeating-linear-gradient page-edge lines (#edge .lines), and linear-gradient gutter shade (.textleaf::before).",
+    "source": "design/directions/06-codex/js/pencil.js, design/directions/06-codex/js/app.js, design/directions/06-codex/css/style.css"
+  },
+  "motion": "Motion is strictly semantic: asemic script resolves word-by-word into type at 20-60 words/s (or writes at 12 words/s) to mark decipherment, pencil hatching wipes over outlines in 400-900ms, leaves turn horizontally in 260ms with 620ms View Transitions carrying plates and headwords, and prose columns remain stationary while prefers-reduced-motion disables travel and animations."
+}

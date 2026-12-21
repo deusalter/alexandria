@@ -1,0 +1,361 @@
+/* Mordant (from 04-illuminated): damp wove paper; the book in type, her words in relief earth ink,
+   each agent knocked out of its own bitten ground. */
+html[data-theme=mordant] {
+  --ground: #F3EDDD; --ground-2: #EEE5CE; --leaf: #F3EDDD; --ink: #24201C; --ink-soft: #6e5e4c; --rule: #d8ccb2; --accent: #A93E19;
+  --ground-ink: #24201C; --ground-soft: #6e5e4c;
+  --ink-her: #3B2416; --p-her: #A93E19; --p-book: #24201C; --p-correspondent: #4D5C6B;
+  --p-claude: #274764; --p-codex: #27483B; --p-antigravity: #7E2A40;
+  --g-claude: #274764; --g-codex: #27483B; --g-antigravity: #7E2A40; --on-agent: #EEE5CE;
+  --hl: rgba(224, 169, 46, .38); --head-bg: transparent; --head-ink: #24201C;
+  --f-text: "Libre Caslon Text", serif; --f-her: "Alegreya", serif; --f-display: "IM Fell Double Pica", serif;
+  --f-label: "Alegreya", serif; --f-mono: "Commit Mono", monospace;
+  --f-claude: "Brygada 1918", serif; --f-codex: "Commit Mono", monospace; --f-antigravity: "Bricolage Grotesque", sans-serif;
+  --label-size: 13.5px; --text-size: 18.5px; --leading: 1.62; --measure: 64ch;
+  --title-size: 64px; --title-style: italic;
+  --dur: 420ms; --ease: cubic-bezier(.3, .6, .1, 1);
+}
+html[data-theme=mordant][data-light=night] {
+  --ground: #100C0A; --ground-2: #1C1512; --leaf: #1C1512; --ink: #D8C8AC; --ink-soft: #9a8a74; --rule: #3a2e26; --accent: #E9A36B;
+  --ground-ink: #D8C8AC; --ground-soft: #9a8a74;
+  --ink-her: #E9A36B; --p-her: #E9A36B; --p-book: #D8C8AC; --p-correspondent: #8FA0B2;
+  --p-claude: #8fb0d0; --p-codex: #8fc0a6; --p-antigravity: #d6909f;
+  /* at night each agent's bitten ground is its own ink, deep (Prussian, green-black, madder), the letters pale */
+  --g-claude: #22384f; --g-codex: #1f362c; --g-antigravity: #4a2030; --on-agent: #E6DCC8;
+  --hl: rgba(201, 138, 34, .30); --head-ink: #D8C8AC;
+}
+html[data-theme=mordant] body {
+  background-color: var(--ground);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .38 0 0 0 0 .28 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+html[data-theme=mordant] #head { border-bottom: 0; background: linear-gradient(var(--ground), color-mix(in srgb, var(--ground) 92%, transparent)); }
+html[data-theme=mordant] #head::after { content: ""; position: absolute; left: 28px; right: 28px; bottom: 0; height: 1px; background: var(--ink); opacity: .55; }
+html[data-theme=mordant] .wordmark { font-family: "IM Fell Double Pica"; font-style: italic; font-size: 24px; }
+html[data-theme=mordant] .place { font-family: "Alegreya"; font-style: italic; font-size: 16.5px; }
+html[data-theme=mordant] .place .n { font-family: "Alegreya"; font-style: normal; font-variant: small-caps; font-size: 12px; }
+html[data-theme=mordant] .place.here::after { height: 2px; background: var(--accent); bottom: 8px; }
+html[data-theme=mordant] .tool { font-family: "Alegreya"; font-style: italic; font-size: 15px; }
+html[data-theme=mordant] .tool .lbl { opacity: .82; }
+html[data-theme=mordant] .label { font-style: italic; }
+html[data-theme=mordant] .place-title { letter-spacing: -.015em; }
+html[data-theme=mordant] .text-title { font-size: 58px; }
+html[data-theme=mordant] .column { background: transparent; }
+/* Studio sets her manuscript in Alegreya (narrower than Caslon), so measure in Alegreya's own ch to hold 60-75 cpl. */
+html[data-theme=mordant] .page.studio .reading-body { font-family: var(--f-her); }
+/* Keep paragraph numbers inside the narrow 1024 px gutter and at full --ink-soft contrast. */
+html[data-theme=mordant] .pn { opacity: 1; left: -2em; width: 1.6em; }
+/* Stalled / unwritten chapters keep >= 4.5:1 contrast while staying distinct by italic style. */
+html[data-theme=mordant] .chl.st-stalled, html[data-theme=mordant] .chl.st-unwritten { opacity: 1; font-style: italic; }
+html[data-theme=mordant] .reading-body::after { /* the plate-mark: a bitten edge pressed into the sheet around the text */
+  content: ""; position: absolute; z-index: -1; top: 0; bottom: -60px; left: calc(50% - var(--measure) / 2 - var(--gutter) - var(--margin-w) - 22px); right: calc(50% - var(--measure) / 2 - var(--gutter) - var(--margin-w) - 22px);
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 50%, transparent), 1px 1px 0 color-mix(in srgb, var(--ink) 8%, transparent); background: color-mix(in srgb, var(--ground-2) 55%, transparent); }
+/* Night is the plate itself: a copper plate inked and wiped, lying on the dark bench. The text column
+   is the plate's face, brushed and faintly lit from the left; the bench around it falls away. */
+html[data-theme=mordant][data-light=night] body { background-image: none; }
+html[data-theme=mordant][data-light=night] .reading-body::after {
+  background:
+    radial-gradient(120% 70% at 30% 18%, rgba(233, 163, 107, .07), transparent 60%),
+    repeating-linear-gradient(0deg, rgba(255, 236, 210, .018) 0 1px, transparent 1px 3px),
+    #1C1512;
+  border: 1.5px solid #6d4a33; box-shadow: 0 0 0 5px #100C0A, 0 0 0 6px rgba(109, 74, 51, .45), 0 30px 80px rgba(0, 0, 0, .55); }
+html[data-theme=mordant][data-light=night] .text-title { color: #E8DCC4; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
+html[data-theme=mordant][data-light=night] .para, html[data-theme=mordant][data-light=night] .column { color: #DDCDB1; }
+html[data-theme=mordant][data-light=night] mark.hl { background: linear-gradient(176deg, transparent 6%, rgba(201, 138, 34, .26) 10%, rgba(201, 138, 34, .26) 88%, transparent 94%); color: #F0E2C6; }
+html[data-theme=mordant][data-light=night] .mk-agent::before { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
+html[data-theme=mordant][data-light=night] #head { background: linear-gradient(#100C0A, rgba(16, 12, 10, .92)); }
+html[data-theme=mordant][data-light=night] #head::after { background: #6d4a33; opacity: .9; }
+html[data-theme=mordant] mark.hl { background: linear-gradient(176deg, transparent 6%, var(--hl) 10%, var(--hl) 88%, transparent 94%); }
+html[data-theme=mordant] mark.hl.k-objection { background: linear-gradient(176deg, transparent 6%, rgba(184, 50, 74, .25) 10%, rgba(184, 50, 74, .25) 90%, transparent); }
+html[data-theme=mordant] .note .nt { font-size: 15.5px; }
+html[data-theme=mordant] .note .nd { font-variant: small-caps; font-style: normal; color: var(--p-her); }
+html[data-theme=mordant] .tether.her { stroke: #3B2416; stroke-width: 1.3; opacity: .7; }
+html[data-theme=mordant][data-light=night] .tether.her { stroke: var(--p-her); }
+
+/* agents: white-line letters knocked out of a bitten ground. Polarity tells who at a squint. */
+html[data-theme=mordant] .mk-agent { color: var(--on-agent); background: transparent; isolation: isolate; }
+html[data-theme=mordant] .mk-agent:not(.margin > *) { position: relative; }
+html[data-theme=mordant] .mk-agent::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--ag); filter: url(#edge-rough); }
+html[data-theme=mordant] .mk-agent[data-agent=claude]::before { background-image: radial-gradient(color-mix(in srgb, #fff 9%, transparent) .7px, transparent 1px); background-size: 4px 4px; }
+html[data-theme=mordant] .mk-agent[data-agent=codex]::before { background-image: repeating-linear-gradient(0deg, color-mix(in srgb, #fff 7%, transparent) 0 1px, transparent 1px 4px); }
+html[data-theme=mordant] .mk-agent[data-agent=antigravity]::before { filter: url(#edge-blot); inset: -4px; }
+html[data-theme=mordant] .mk-agent .label, html[data-theme=mordant] .mk-agent .mk-name { color: inherit; }
+html[data-theme=mordant] .mk-agent.mk-inferred::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: 4px; border-bottom: 1px dotted color-mix(in srgb, var(--on-agent) 60%, transparent); }
+html[data-theme=mordant] .gloss .gt { font-weight: 500; }
+html[data-theme=mordant] .mk-agent[data-agent=codex] { font-size: 13px; }
+html[data-theme=mordant] .agent-intro, html[data-theme=mordant] .am-item, html[data-theme=mordant] .thesis, html[data-theme=mordant] .explain, html[data-theme=mordant] .turn.mk-agent { margin-left: 4px; }
+html[data-theme=mordant] .agents .am-h { font-style: italic; }
+html[data-theme=mordant] .her-reply, html[data-theme=mordant] .contest { background: var(--ground); color: var(--ink-her); }
+html[data-theme=mordant] .summon.composer { background: var(--ground); border: 0; border-left: 2px solid var(--p-her); font-family: "Alegreya"; }
+html[data-theme=mordant] .open-btn { background: #3B2416; color: #F3EDDD; font-family: "Alegreya"; font-style: italic; font-size: 18px; font-weight: 500; }
+html[data-theme=mordant][data-light=night] .open-btn { background: #E9A36B; color: #1C1512; }
+html[data-theme=mordant] .lib-detail { background: transparent; border-top: 1px solid var(--ink); }
+html[data-theme=mordant] .ld-title { font-family: "IM Fell Double Pica"; font-style: italic; font-size: 40px; }
+html[data-theme=mordant] .yr { font-family: "IM Fell Double Pica"; font-style: italic; font-weight: 400; font-size: 22px; color: var(--accent); }
+html[data-theme=mordant] .entry-title, html[data-theme=mordant] .disc-title { font-style: italic; }
+html[data-theme=mordant] #stamp { font-family: "Alegreya"; font-style: italic; font-size: 14.5px; background: var(--ground); }
+html[data-theme=mordant] .menu, html[data-theme=mordant] #keys, html[data-theme=mordant] #hand { background: var(--ground); }
+
+/* On a large monitor (--ax-scale up to 1.5) the library grows with the window: title, tools and the strip below. */
+html[data-theme=mordant] .page.library { --title-size: calc(64px * var(--ax-scale, 1)); --label-size: calc(13.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.library .lib-top { padding-right: calc(56px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.library .find { width: calc(280px * var(--ax-scale, 1)); font-size: calc(15px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.library .sorts { font-size: calc(13.5px * var(--ax-scale, 1)); gap: calc(12px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .lib-detail { height: calc(232px * var(--ax-scale, 1)); gap: calc(48px * var(--ax-scale, 1)); padding: calc(22px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) calc(24px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .lib-detail .ld-book { min-height: 0; max-height: 100%; overflow-y: auto; }
+html[data-theme=mordant] .lib-detail .ld-title { font-size: calc(36px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .lib-detail .ld-note p { font-size: calc(17px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .lib-detail .open-btn { font-size: calc(18px * var(--ax-scale, 1)); padding: calc(13px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .lib-detail .ms-link .mt { font-size: calc(17px * var(--ax-scale, 1)); }
+@media (max-width: 1150px) {
+  html[data-theme=mordant] .lib-detail { gap: 28px; padding: 16px 32px 18px; }
+  html[data-theme=mordant] .lib-detail .ld-title { font-size: 30px; }
+  html[data-theme=mordant] .lib-detail .ld-note p { font-size: 16px; line-height: 1.44; }
+}
+
+/* Her memory, Agents' memory, Discoveries and Graph: contrast on muted/inactive items, clear distinction
+   between her paper and the agents' baths, and proportional scaling on large monitors (--ax-scale > 1). */
+html[data-theme=mordant] .modes a, html[data-theme=mordant] .agent-switch a { opacity: .88; }
+html[data-theme=mordant] .modes a.on, html[data-theme=mordant] .agent-switch a.on { opacity: 1; }
+html[data-theme=mordant] .mi.on .label, html[data-theme=mordant] .dl.on .label { color: var(--ink); }
+html[data-theme=mordant] .dl.st-dismissed .dt { opacity: 1; color: var(--ink-soft); }
+html[data-theme=mordant] .am-mi.st-refuted, html[data-theme=mordant] .am-mi.st-abandoned, html[data-theme=mordant] .am-mi.st-withdrawn { opacity: 1; }
+html[data-theme=mordant] .am-mi.st-refuted .mt, html[data-theme=mordant] .am-mi.st-abandoned .mt, html[data-theme=mordant] .am-mi.st-withdrawn .mt { text-decoration: line-through; color: var(--ink-soft); }
+
+/* Agents' memory ("the baths"): each agent's etched mordant trough (white-line knocked out of its bitten ground)
+   around a mineral bath basin holding a plate-marked proof sheet — unmistakably separate from Her memory by day and night. */
+html[data-theme=mordant] .page.memory.agents {
+  --ag-cur: var(--p-claude);
+  --am-bath: #213D56; --am-trough: #1B3247; --am-trough-on: #2B4E6E; --am-trough-border: #3B5F80;
+  --am-head-ink: #F3EDDD; --am-head-soft: #C5D6E6;
+  --am-trough-ink: #EEE5CE; --am-trough-soft: #B7CBE0; --am-trough-head: #D2E2F2;
+  --am-basin: #C9D6E0; --am-plate: #F1F5F8; --am-plate-ink: #182430; --am-plate-soft: #465A6E;
+  --am-plate-rule: #C2D0DC; --am-plate-border: #8DA6BC; --am-plate-bevel: rgba(39, 71, 100, .28);
+  --am-basin-tex: radial-gradient(rgba(27, 50, 71, .12) .8px, transparent 1px);
+  --am-basin-tex-size: 5px 5px;
+  --am-trough-tex: radial-gradient(rgba(255, 255, 255, .07) .7px, transparent 1px);
+  --am-trough-tex-size: 4px 4px;
+  background-color: var(--am-basin);
+}
+html[data-theme=mordant] .page.memory.agents[data-agent=codex] {
+  --ag-cur: var(--p-codex);
+  --am-bath: #1F3C31; --am-trough: #183127; --am-trough-on: #284F3F; --am-trough-border: #3A6453;
+  --am-head-ink: #F3EDDD; --am-head-soft: #BED8CB;
+  --am-trough-ink: #EEE5CE; --am-trough-soft: #B4D2C3; --am-trough-head: #CDE5D9;
+  --am-basin: #C7D6CE; --am-plate: #EFF5F1; --am-plate-ink: #162620; --am-plate-soft: #3F5D50;
+  --am-plate-rule: #BDD0C6; --am-plate-border: #86A698; --am-plate-bevel: rgba(39, 72, 59, .28);
+  --am-basin-tex: repeating-linear-gradient(0deg, rgba(24, 49, 39, .065) 0 1px, transparent 1px 5px);
+  --am-basin-tex-size: auto;
+  --am-trough-tex: repeating-linear-gradient(0deg, rgba(255, 255, 255, .055) 0 1px, transparent 1px 4px);
+  --am-trough-tex-size: auto;
+}
+html[data-theme=mordant] .page.memory.agents[data-agent=antigravity] {
+  --ag-cur: var(--p-antigravity);
+  --am-bath: #5E1F30; --am-trough: #4D1827; --am-trough-on: #72263B; --am-trough-border: #8F4258;
+  --am-head-ink: #F3EDDD; --am-head-soft: #E8C3CD;
+  --am-trough-ink: #EEE5CE; --am-trough-soft: #E4BDC8; --am-trough-head: #F2D5DD;
+  --am-basin: #DECBD1; --am-plate: #F8F0F2; --am-plate-ink: #2B161C; --am-plate-soft: #6E4350;
+  --am-plate-rule: #D6BCC4; --am-plate-border: #B48493; --am-plate-bevel: rgba(126, 42, 64, .28);
+  --am-basin-tex: radial-gradient(120% 75% at 85% 18%, rgba(126, 42, 64, .11), transparent 62%), radial-gradient(85% 65% at 15% 88%, rgba(126, 42, 64, .08), transparent 60%);
+  --am-basin-tex-size: auto;
+  --am-trough-tex: radial-gradient(140% 50% at 50% 0%, rgba(255, 224, 232, .06), transparent 65%);
+  --am-trough-tex-size: auto;
+}
+html[data-theme=mordant][data-light=night] .page.memory.agents {
+  --ag-cur: #8fb0d0;
+  --am-bath: #13263A; --am-trough: #0E1E2E; --am-trough-on: #1C3652; --am-trough-border: #4D7499;
+  --am-head-ink: #EDF3F8; --am-head-soft: #A6C2DD;
+  --am-trough-ink: #E2ECF5; --am-trough-soft: #9AB7D4; --am-trough-head: #9DC1E3;
+  --am-basin: #091420; --am-plate: #152A40; --am-plate-ink: #EAF1F7; --am-plate-soft: #A7C3DD;
+  --am-plate-rule: #2D4D6E; --am-plate-border: #527CA3; --am-plate-bevel: rgba(143, 176, 208, .38);
+  --am-basin-tex: radial-gradient(115% 70% at 26% 12%, rgba(143, 176, 208, .16), transparent 62%), radial-gradient(rgba(180, 212, 242, .07) .8px, transparent 1px);
+  --am-basin-tex-size: auto, 6px 6px;
+  --am-trough-tex: radial-gradient(rgba(180, 212, 242, .06) .7px, transparent 1px);
+  --am-trough-tex-size: 5px 5px;
+}
+html[data-theme=mordant][data-light=night] .page.memory.agents[data-agent=codex] {
+  --ag-cur: #8fc0a6;
+  --am-bath: #112820; --am-trough: #0D2019; --am-trough-on: #1A3A2E; --am-trough-border: #4B806B;
+  --am-head-ink: #EAF4EF; --am-head-soft: #A1CCB6;
+  --am-trough-ink: #E0EFE7; --am-trough-soft: #98C3AD; --am-trough-head: #9AD0B4;
+  --am-basin: #081611; --am-plate: #132B23; --am-plate-ink: #E7F3ED; --am-plate-soft: #A1CBB5;
+  --am-plate-rule: #295143; --am-plate-border: #4E856F; --am-plate-bevel: rgba(143, 192, 166, .38);
+  --am-basin-tex: radial-gradient(115% 70% at 26% 12%, rgba(143, 192, 166, .15), transparent 62%), repeating-linear-gradient(0deg, rgba(180, 232, 205, .045) 0 1px, transparent 1px 5px);
+  --am-basin-tex-size: auto;
+  --am-trough-tex: repeating-linear-gradient(0deg, rgba(180, 232, 205, .045) 0 1px, transparent 1px 4px);
+  --am-trough-tex-size: auto;
+}
+html[data-theme=mordant][data-light=night] .page.memory.agents[data-agent=antigravity] {
+  --ag-cur: #e29dab;
+  --am-bath: #331320; --am-trough: #270F19; --am-trough-on: #471C2E; --am-trough-border: #8E4A62;
+  --am-head-ink: #F8ECEF; --am-head-soft: #E3B4C0;
+  --am-trough-ink: #F4E5E9; --am-trough-soft: #DAA7B4; --am-trough-head: #E9B3C1;
+  --am-basin: #1A0A11; --am-plate: #391625; --am-plate-ink: #F7EBF0; --am-plate-soft: #E3B4C2;
+  --am-plate-rule: #642E42; --am-plate-border: #964E66; --am-plate-bevel: rgba(226, 157, 171, .38);
+  --am-basin-tex: radial-gradient(115% 70% at 26% 12%, rgba(226, 157, 171, .16), transparent 62%), radial-gradient(90% 70% at 85% 88%, rgba(226, 157, 171, .09), transparent 62%);
+  --am-basin-tex-size: auto;
+  --am-trough-tex: radial-gradient(140% 50% at 50% 0%, rgba(242, 190, 204, .06), transparent 65%);
+  --am-trough-tex-size: auto;
+}
+html[data-theme=mordant] .page.memory.agents .where {
+  background-color: var(--am-bath);
+  background-image: var(--am-trough-tex);
+  background-size: var(--am-trough-tex-size);
+  color: var(--am-head-ink);
+  padding: calc(24px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) calc(18px * var(--ax-scale, 1));
+  border-bottom: 1.5px solid var(--am-trough-border);
+}
+html[data-theme=mordant] .page.memory.agents .place-title { color: var(--am-head-ink); }
+html[data-theme=mordant] .page.memory.agents .agent-switch .as.mk-name[data-agent=claude] { color: #BDD5EB; }
+html[data-theme=mordant] .page.memory.agents .agent-switch .as.mk-name[data-agent=codex] { color: #B8DEC9; }
+html[data-theme=mordant] .page.memory.agents .agent-switch .as.mk-name[data-agent=antigravity] { color: #F0C2CE; }
+html[data-theme=mordant] .page.memory.agents .agent-switch .as.mk-name.on,
+html[data-theme=mordant] .page.memory.agents .agent-switch .as.mk-name:hover { color: var(--am-head-ink); }
+html[data-theme=mordant] .page.memory.agents .agent-switch .as.mk-name.on { border-bottom-color: var(--am-head-ink); }
+html[data-theme=mordant] .page.memory.agents .list-arranged { color: var(--am-head-ink); border-color: var(--am-head-soft); }
+html[data-theme=mordant] .page.memory.agents .mem-split { margin-top: 0; border-top: 0; }
+html[data-theme=mordant] .page.memory.agents .am-index {
+  background-color: var(--am-trough);
+  background-image: var(--am-trough-tex);
+  background-size: var(--am-trough-tex-size);
+  color: var(--am-trough-ink);
+  --ink: var(--am-trough-ink); --ink-soft: var(--am-trough-soft); --soft: var(--am-trough-soft);
+  border-right: 1.5px solid var(--am-trough-border);
+}
+html[data-theme=mordant] .page.memory.agents .am-index .am-g {
+  color: var(--am-trough-head);
+  background-image: var(--am-trough-tex);
+  background-size: var(--am-trough-tex-size);
+  font-family: var(--f-label); font-style: normal; font-weight: 600;
+  font-size: calc(12.5px * var(--ax-scale, 1)); letter-spacing: .09em; text-transform: uppercase;
+  border-bottom: 1px solid color-mix(in srgb, var(--am-trough-border) 48%, transparent);
+  padding-bottom: 5px;
+}
+html[data-theme=mordant] .page.memory.agents .am-index .mi { color: var(--am-trough-ink); }
+html[data-theme=mordant] .page.memory.agents .am-index .mi:hover { background: color-mix(in srgb, var(--am-trough-ink) 9%, transparent); }
+html[data-theme=mordant] .page.memory.agents .am-index .mi.on {
+  background: var(--am-trough-on);
+  box-shadow: inset 3px 0 0 var(--am-head-ink);
+}
+html[data-theme=mordant] .page.memory.agents .am-index .mi.on .label { color: var(--am-trough-head); }
+html[data-theme=mordant] .page.memory.agents .am-mi.st-refuted .mt,
+html[data-theme=mordant] .page.memory.agents .am-mi.st-abandoned .mt,
+html[data-theme=mordant] .page.memory.agents .am-mi.st-withdrawn .mt { color: var(--am-trough-soft); }
+html[data-theme=mordant] .page.memory.agents .mem-pane {
+  background-color: var(--am-basin);
+  background-image: var(--am-basin-tex);
+  background-size: var(--am-basin-tex-size);
+  box-shadow: inset 12px 0 28px -18px rgba(0, 0, 0, .35);
+}
+html[data-theme=mordant] .page.memory.agents .am-entry {
+  max-width: calc((var(--measure) + 6ch) * var(--ax-scale, 1));
+  background: var(--am-plate);
+  color: var(--am-plate-ink);
+  --ink: var(--am-plate-ink); --ink-soft: var(--am-plate-soft); --soft: var(--am-plate-soft); --rule: var(--am-plate-rule);
+  padding: calc(32px * var(--ax-scale, 1)) calc(40px * var(--ax-scale, 1)) calc(38px * var(--ax-scale, 1));
+  border: 1px solid var(--am-plate-border);
+  border-top: 4px solid var(--ag-cur);
+  box-shadow: 0 0 0 5px var(--am-basin), 0 0 0 6px var(--am-plate-bevel), 0 16px 42px rgba(0, 0, 0, .16);
+}
+html[data-theme=mordant][data-light=night] .page.memory.agents .am-entry {
+  border-width: 1.5px;
+  border-top: 3.5px solid var(--ag-cur);
+  box-shadow: 0 0 0 5px var(--am-basin), 0 0 0 6px var(--am-plate-bevel), 0 26px 68px rgba(0, 0, 0, .55);
+}
+html[data-theme=mordant] .page.memory.agents .am-title { font-style: normal; color: var(--am-plate-ink); }
+html[data-theme=mordant] .page.memory.agents .am-voice { border-left-color: var(--ag-cur); }
+html[data-theme=mordant] .page.memory.agents .conf .bar { color: var(--ag-cur); }
+html[data-theme=mordant] .page.memory.agents .xref { color: var(--am-plate-ink); border-bottom-color: var(--am-plate-border); }
+html[data-theme=mordant] .page.memory.agents .xref:hover { border-bottom-color: var(--ag-cur); }
+html[data-theme=mordant][data-light=night] .page.memory.agents .am-badge.mk-agent[data-agent=claude] { --ag: #0B1928; }
+html[data-theme=mordant][data-light=night] .page.memory.agents .am-badge.mk-agent[data-agent=codex] { --ag: #0A1B15; }
+html[data-theme=mordant][data-light=night] .page.memory.agents .am-badge.mk-agent[data-agent=antigravity] { --ag: #220B14; }
+html[data-theme=mordant][data-light=night] .page.memory.agents .am-badge.mk-agent::before { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ag-cur) 52%, transparent); }
+html[data-theme=mordant] .page.memory.agents .am-her {
+  left: calc(100% + 22px * var(--ax-scale, 1));
+  width: calc(200px * var(--ax-scale, 1));
+  background: #F3EDDD; color: #3B2416; --soft: #6e5e4c;
+  border-left: 3px solid #A93E19;
+  padding: calc(12px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1));
+  box-shadow: 0 4px 14px rgba(24, 36, 48, .14);
+}
+html[data-theme=mordant][data-light=night] .page.memory.agents .am-her {
+  background: #1C1512; color: #E9A36B; --soft: #C2AD92;
+  border: 1px solid #4A3528; border-left: 3px solid #E9A36B;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .5);
+}
+@media (max-width: 1500px) {
+  html[data-theme=mordant] .page.memory.agents .am-her { position: static; left: auto; width: auto; margin-top: 26px; }
+}
+@media (max-width: 1150px) {
+  html[data-theme=mordant] .page.memory.agents .where { padding: 20px 28px 16px; }
+  html[data-theme=mordant] .page.memory.agents .mem-split { grid-template-columns: 300px 1fr; }
+  html[data-theme=mordant] .page.memory.agents .am-index .am-g,
+  html[data-theme=mordant] .page.memory.agents .am-index .mi { padding-left: 28px; padding-right: 16px; }
+  html[data-theme=mordant] .page.memory.agents .mem-pane { padding: 24px 24px 64px; }
+  html[data-theme=mordant] .page.memory.agents .am-entry { padding: 24px 32px 30px; }
+  html[data-theme=mordant] .page.memory.agents .am-voice { margin-left: -16px; padding-left: 14px; }
+}
+
+/* Large-monitor scaling (1920 / 2560; --ax-scale is 1 up to 1600 so smaller windows are unchanged). */
+html[data-theme=mordant] .page.memory, html[data-theme=mordant] .page.discovery { --title-size: calc(64px * var(--ax-scale, 1)); --label-size: calc(13.5px * var(--ax-scale, 1)); --text-size: calc(18.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .modes, html[data-theme=mordant] .page.memory .agent-switch { font-size: calc(14px * var(--ax-scale, 1)); gap: calc(22px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .agent-switch .as { font-size: calc(17px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .mem-split, html[data-theme=mordant] .page.discovery .mem-split { grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr; }
+html[data-theme=mordant] .page.memory .yr { font-size: calc(22px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .mi { grid-template-columns: calc(58px * var(--ax-scale, 1)) 1fr; font-size: calc(14.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .mi .mk { font-size: calc(10.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .mem-pane { padding: calc(34px * var(--ax-scale, 1)) calc(36px * var(--ax-scale, 1)) calc(80px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .entry { max-width: calc((var(--measure) + 4ch) * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .entry-title { font-size: calc(40px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .hn blockquote, html[data-theme=mordant] .page.memory .hn p { font-size: calc(17px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .go, html[data-theme=mordant] .page.memory .xref, html[data-theme=mordant] .page.discovery .xref { font-size: calc(12.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .xref .xp, html[data-theme=mordant] .page.discovery .xref .xp { font-size: calc(10.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .conf .cn, html[data-theme=mordant] .page.discovery .conf .cn { font-size: calc(11px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .am-badge { font-size: calc(13px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .am-hist, html[data-theme=mordant] .page.memory .am-ev, html[data-theme=mordant] .page.memory .am-src { font-size: calc(15px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.memory .am-her { left: calc(100% + 26px * var(--ax-scale, 1)); width: calc(205px * var(--ax-scale, 1)); font-size: calc(15.5px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .dl .dt { font-size: calc(15px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .disc-pane { padding: calc(30px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1)) calc(90px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .disc { max-width: calc(980px * var(--ax-scale, 1)); margin: 0 auto; }
+html[data-theme=mordant] .page.discovery .disc-title { font-size: calc(44px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .thesis { font-size: calc(19px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .node blockquote { font-size: calc(16px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .explain { font-size: calc(15px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .her-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.discovery .verdicts .vb { font-size: calc(14px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.graph { --title-size: calc(64px * var(--ax-scale, 1)); }
+html[data-theme=mordant] .page.graph .graph-btn { font-size: calc(15px * var(--ax-scale, 1)); }
+
+/* the bed */
+.m-bed { position: absolute; inset: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; }
+/* the end paddings are as wide as the cut edges, so the first and last spines can always come clear of them */
+.m-bed-row { position: relative; height: 100%; display: flex; align-items: flex-end; padding: 0 calc(100px * var(--ax-scale, 1)) calc(46px * var(--ax-scale, 1)); gap: calc(3px * var(--ax-scale, 1)); width: max-content; }
+.m-spine { position: relative; flex: none; display: flex; justify-content: center; align-items: center; color: #F3EDDD; font: calc(13px * var(--ax-scale, 1)) "Libre Caslon Text"; cursor: pointer; transition: transform var(--dur) var(--ease), opacity var(--dur); padding: 10px 0; overflow: hidden; }
+/* the title set horizontally and turned, so an apostrophe stays in the line ("Swann’s Way"); the shelf fits
+   each title whole (one line, two lines, a little smaller, a taller or wider spine), never with an ellipsis */
+.m-spine span { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(90deg); white-space: nowrap; line-height: 1.14; text-align: center; text-wrap: balance; hyphens: none; }
+.m-spine::after { content: ""; position: absolute; inset: 0; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.6' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .22 0'/%3E%3C/filter%3E%3Crect width='60' height='60' filter='url(%23n)'/%3E%3C/svg%3E"); mix-blend-mode: multiply; pointer-events: none; }
+.m-spine.light { color: #24201C; }
+.m-spine.on { transform: translateY(-14px); outline: 2px solid var(--accent); outline-offset: 2px; }
+.m-spine.dim { opacity: .2; }
+.m-spine svg.grow { position: absolute; }
+.m-growth { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; }
+.m-ground { position: absolute; left: 0; right: 0; bottom: calc(45px * var(--ax-scale, 1)); height: 1.5px; background: #3B2416; }
+.m-stem { stroke: #3B2416; }
+html[data-light=night] .m-stem { stroke: #9c7d5c; }
+.m-year { position: absolute; bottom: calc(20px * var(--ax-scale, 1)); font: italic calc(13px * var(--ax-scale, 1)) "Alegreya"; color: var(--ink-soft); transform: translateX(-50%); }
+/* the cut edges of the bed: a fade, and how many more lie beyond */
+html[data-theme=mordant] .m-more { position: absolute; top: 0; bottom: 0; width: calc(100px * var(--ax-scale, 1)); z-index: 2; border: 0; padding: 0 calc(14px * var(--ax-scale, 1)) calc(12px * var(--ax-scale, 1)); cursor: pointer; display: flex; align-items: flex-end; font: italic calc(15px * var(--ax-scale, 1)) "Alegreya"; color: var(--ink); white-space: nowrap; }
+html[data-theme=mordant] .m-more[hidden] { display: none; }
+html[data-theme=mordant] .m-more.r { right: 0; justify-content: flex-end; background: linear-gradient(to right, transparent, var(--ground) 62%); }
+html[data-theme=mordant] .m-more.l { left: 0; justify-content: flex-start; background: linear-gradient(to left, transparent, var(--ground) 62%); }
+html[data-theme=mordant] .m-more:hover { color: var(--accent); }
+html[data-light=night] .m-ground { background: var(--ink-soft); }
+
+/* furniture: the vine */
+.m-vine { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+/* the vine climbs in the bitten edge of the plate, so it stands above the plate rather than behind it (at night the plate is opaque) */
+html[data-theme=mordant] .furniture { z-index: 2; pointer-events: none; }
+/* the menus' small words (a graph's theme, "default", the condition names) stay at 4.5:1 or better */
+html[data-theme=mordant] #graph-menu small, html[data-theme=mordant] #theme-menu small { opacity: .85; }
+/* by day the madder of her note dates is bitten a shade deeper, so the small capitals read at 4.5:1 */
+html[data-theme=mordant]:not([data-light=night]) .note .nd, html[data-theme=mordant]:not([data-light=night]) #keys th { color: #A93E19; }

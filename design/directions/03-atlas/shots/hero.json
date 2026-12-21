@@ -1,0 +1,6 @@
+[{"goto":"design/directions/03-atlas/index.html#discovery"},{"wait":2500},
+ {"shot":"design/directions/03-atlas/shots/hero-01-discovery-plate@2x.png","selector":".disc .boardwrap"},
+ {"goto":"design/directions/03-atlas/index.html#agent-memory"},{"wait":1500},{"key":"2"},{"wait":1500},
+ {"shot":"design/directions/03-atlas/shots/hero-02-light-box-codex@2x.png","selector":".neg .boardwrap"},
+ {"goto":"design/directions/03-atlas/index.html#reader?lamp=lamp"},{"wait":2000},
+ {"shot":"design/directions/03-atlas/shots/hero-03-reader-margin@2x.png"}]

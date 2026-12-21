@@ -1,0 +1,126 @@
+{
+  "id": "05-machina",
+  "name": "Paper Engine",
+  "verdict": "keep",
+  "mode": "light",
+  "colors": {
+    "ground": {
+      "hex": "#EFECE3",
+      "source": "design/directions/05-machina/css/style.css",
+      "token": "--paper"
+    },
+    "ground-2": {
+      "hex": "#F6F4EC",
+      "source": "design/directions/05-machina/css/style.css",
+      "token": "--leaf"
+    },
+    "ink": {
+      "hex": "#1A1916",
+      "source": "design/directions/05-machina/css/style.css",
+      "token": "--ink"
+    },
+    "ink-2": {
+      "hex": "#57534A",
+      "source": "design/directions/05-machina/css/style.css",
+      "token": "--soft"
+    },
+    "rule": {
+      "hex": "#B5B0A2",
+      "source": "design/directions/05-machina/css/style.css",
+      "token": "--hair"
+    },
+    "accent": {
+      "hex": "#B32A1C",
+      "source": "design/directions/05-machina/css/style.css",
+      "token": "--gules"
+    },
+    "provenance": {
+      "her": {
+        "hex": "#B32A1C",
+        "source": "design/directions/05-machina/css/style.css (and #9a2417 via --gules-text in css/leaf.css for readable marginalia)",
+        "token": "--gules"
+      },
+      "book": {
+        "hex": "#1A1916",
+        "source": "design/directions/05-machina/css/style.css",
+        "token": "--ink"
+      },
+      "claude": {
+        "hex": "#27528F",
+        "source": "design/directions/05-machina/css/style.css",
+        "token": "--azure"
+      },
+      "codex": {
+        "hex": "#8C6A10",
+        "source": "design/directions/05-machina/css/style.css",
+        "token": "--or"
+      },
+      "antigravity": {
+        "hex": "#2B6B4D",
+        "source": "design/directions/05-machina/css/style.css",
+        "token": "--vert"
+      }
+    }
+  },
+  "typography": {
+    "text": {
+      "family": "Junicode",
+      "file": "design/shared/fonts/junicode/JunicodeVF-Roman.woff2",
+      "source": "design/directions/05-machina/css/style.css (--serif) & css/leaf.css (.lf-body)"
+    },
+    "display": {
+      "family": "Junicode",
+      "file": "design/shared/fonts/junicode/JunicodeVF-Italic.woff2",
+      "source": "design/directions/05-machina/css/leaf.css (.lf-head h1) & css/style.css (.plate-title)"
+    },
+    "label": {
+      "family": "Junicode",
+      "file": "design/shared/fonts/junicode/JunicodeVF-Roman.woff2",
+      "source": "design/directions/05-machina/css/style.css (.plate-no, .sc, .lt)"
+    },
+    "mono": {
+      "family": "IBM Plex Mono",
+      "file": "design/shared/fonts/ibm-plex-mono/ibm-plex-mono-latin-400-normal.woff2",
+      "source": "design/directions/05-machina/css/style.css (--mono, .rd, .readout)"
+    },
+    "her": {
+      "family": "Junicode",
+      "file": "design/shared/fonts/junicode/JunicodeVF-Italic.woff2",
+      "source": "design/directions/05-machina/css/leaf.css (.note .n-text, italic gules)"
+    },
+    "claude": {
+      "family": "IBM Plex Sans",
+      "file": "design/shared/fonts/ibm-plex-sans/ibm-plex-sans-latin-standard-normal.woff2",
+      "source": "design/directions/05-machina/css/style.css (--sans, .v-claude)"
+    },
+    "codex": {
+      "family": "IBM Plex Mono",
+      "file": "design/shared/fonts/ibm-plex-mono/ibm-plex-mono-latin-400-normal.woff2",
+      "source": "design/directions/05-machina/css/style.css (--mono, .v-codex)"
+    },
+    "antigravity": {
+      "family": "IBM Plex Sans",
+      "file": "design/shared/fonts/ibm-plex-sans/ibm-plex-sans-latin-standard-italic.woff2",
+      "source": "design/directions/05-machina/css/style.css (--sans, .v-antigravity)"
+    }
+  },
+  "reader": {
+    "fontSize": "21.5px",
+    "lineHeight": "1.5",
+    "measure": "560px (~62ch)",
+    "source": "design/directions/05-machina/css/leaf.css (.col, .lf-body; --text-wght: 430 in css/style.css)"
+  },
+  "borders": {
+    "character": "Copperplate linework in three weights (0.6px hairline, 1px ink line, burin swell) with double-ruled frames (3px outline-offset) and strict solid-vs-pecked epistemic line grammar; no grey fills or drop shadows.",
+    "weights": ["0.6px", "1px", "1.4px"],
+    "styles": ["solid", "dashed (pecked 5 3.2)", "double-ruled (border + 3px offset outline)"],
+    "source": "design/directions/05-machina/css/style.css (.ln, .pk, #legend, #q-objects) & css/leaf.css (.m.hu, .m.pk, .lf-wheel)"
+  },
+  "texture": {
+    "kind": "engraved-line-hatching",
+    "description": "Zero paper grain, foxing, vignettes, or grey fills; all tone is built strictly from engraved lines and Silvester Petra Sancta's heraldic hatching (gules vertical pale, azure horizontal lines, or stippled dots, vert 45-degree diagonals), with concentric burin-ticked wheel rims framing the quiet reading aperture.",
+    "implementation": "CSS masked gradient and inline-SVG-tile hatch bands (.band.b-claude, .band.b-codex, .band.b-antigravity, .band.b-ines), programmatic SVG hatching (js/engrave.js), and a WebGL2 octave-blended burin hatching shader (HATCH_FS in js/graph.js).",
+    "source": "design/directions/05-machina/css/style.css (lines 44-49), js/engrave.js (tinctFill, rectHatch, arcHatch, radialHatch), js/graph.js (HATCH_FS), DESIGN.md (§2, §10, §13)"
+  },
+  "motion": "Paper-volvelle rotational inertia settling against under-damped spring detents (E.Rotor click), corner-pivot plate turns, per-agent mechanical emblem rhythms (continuous prism rays, stepped linkage escapement, eccentric orrery), and '.' to still all autonomous motion."
+}

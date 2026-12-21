@@ -1,0 +1,153 @@
+{
+  "id": "cloisonne",
+  "title": "Cloisonné — the archive as a leaded window",
+  "tagline": "A leaded window lit by the hour, weather, and room lamp, where every agent’s hand is set in its own foil.",
+  "concept": "Each record is one pane of an exact power diagram. Its size is its relations and its colour is its motif, so motifs read as blooms of related colour; only gold seams in the lead are relations. Light is what makes this instrument unique: sun, cathedral shafts, rain-washed north skylight, dawn mist, and a warm interior room lamp at night pass through or reflect off the glass and lead bevels, all pure decoration that D puts out. Close up, panes read as real antique stained glass and H-came lead (fine hand-blown striae, suspended kiln seeds, fluted reeds, ice-glass crackle, pewter milling tool marks). Agents restore the window like conservators — re-leading whole blooms, refiring into quiet or architectural grisaille, plating panes over, shifting hour/weather/lamp, setting a backlit lantern, or inlaying a refined figure — animating in a visible glazier’s sweep. Every restoration stays distinguishable: foil instead of lead (Claude copper, Codex tin, Antigravity verdigris), a lozenge in each pane and on every cartouche, a single-line plaque naming the hand, legend notes for any changed encoding, a conservation record that collapses to the plaque after inactivity, and O to show the untouched glass.",
+  "technique": "Raw WebGL2. Layout, exact power diagram (half-plane clipping) and lead network are computed in a persistent module worker; an agent’s re-leading runs there too while the main thread immediately previews foil lighting and chalk bloom guides, then sweeps the new glass radially into place over ~1.2 s with a glowing soldering frontier. Per-pixel convex-polygon SDF glass from an RGBA32F edge texture, an RGBA8 arrangement texture per pane (agent, plating, lantern, foil weight), hour/weather/lamp/lantern uniforms (clear, diagonal cathedral sun-shafts with velvet shade, organic slanted rain-washed north skylight, overcast/mist, warm room lamp, radial lantern halo), close-up antique glass craft and H-came tool marks, foil cames and lozenges in the glass shader, and a travelling glint in the instanced seam shader. RGBA16F HDR, Beer-Lambert pot glass with a saturation-weighted soft knee and neutral moonstone opal for Whiteness, bloom and ACES. Crisp engraved pewter bloom nameplates soldered into the leading (no soft halos; sharp rectangular seam/bloom cutouts) with pixel-measured DOM collision avoidance and automatic two-line wrapping; tight smoked-glass backings behind pane inscriptions. Supports ?embed=1 (compact edge-to-edge) and ?embed=1&hosted=1 (chromeless shell mode) with the unified postMessage bridge (graph.direct → {type, ok, applied, refused:[{index, verb, reason}]} and graph.control for revert, untouched, stepBack, legend).",
+  "renderer": "WebGL2 (raw; full-screen SDF glass + instanced seams; RGBA16F bloom + ACES)",
+  "honestyRule": "Only gold is relation. Gold is solid where a book or Ines made the link, beaded for an echo, and broken where an agent inferred it. Cells and lead are placement and the light is decoration (D puts it out). An agent’s work is a restoration and is always marked: foil instead of lead in that agent’s metal, a lozenge in each pane, a plaque naming the hand, and a note in the key for every encoding it changed. Area is never changed (promote is refused), and nothing is ever deleted. O shows the untouched window and Revert restores it.",
+  "nodesDefault": 5000,
+  "nodesTested": 20000,
+  "performance": "Headless Edge, ANGLE/D3D11, rAF capped at 240 Hz; the machine was shared with other agents. Time to glass: 1.7 s at 5k, 8.6-9.1 s at 20k (worker). While an agent re-leads the window (in the worker: 1.2 s at 5k, 5.9 s at 20k), the frame interval stays 4.2 ms p50 / 4.4 ms p95 at both sizes (217 fps average at 5k, 233 at 20k). There is one 95-125 ms frame when the new glass is uploaded, hidden under the dimming. GPU per frame at far zoom: 1.9 ms at 5k and 2.5 ms at 20k @2560x1440. Reduced-motion probe: idle 0, Home 120 ms vs 1600 ms 0 (a cut).",
+  "keys": "drag/wheel pan & zoom · arrows pan · + − zoom · 0/Home whole window · / find · click hold a pane · Enter open its page · Esc back · R conservation record (ask an agent, step back, keep, revert, JSON, what the agent is given) · O as it was (untouched) · H hour of the light (Shift+H back) · D decoration · T relight by year · A ambient · L key · P timing · console: graph.direct([...]), graph.context(), graph.requests(agent), graph.propose(agent)",
+  "url": "index.html",
+  "ambientUrl": "index.html?ambient=1",
+  "embedUrl": "index.html?embed=1",
+  "shots": [
+    {
+      "file": "shots/01-far.png",
+      "caption": "The window at 16:30, lit from behind by the afternoon sun, in its stone. Twenty-five motif blooms named on crisp engraved pewter tablets soldered into the leading."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "Whiteness opens at noon: opal pot glass, lots round Moby-Dick, and lot-to-lot cables along the lead."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "Near in The Blank on the Map at 10:00: close-up antique glass (fine hand-blown striae, suspended kiln seeds, burnished H-came lead) with crisp titles and quotations set on tight smoked-glass backings."
+    },
+    {
+      "file": "shots/04-selected.png",
+      "caption": "The Voyage of the Beagle held: 40 of 51 relations laid in gold, inferred ones in broken white gold."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient: the camera has come to rest in a real record, whose text is set in its glass. The hour advances as it plays."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "D: the light goes out and the glass is flat enamel, now muted rather than a loud rainbow. Every colour, line and stud left is data."
+    },
+    {
+      "file": "shots/07-agent-claude-gather.png",
+      "caption": "“Gather what belongs with Whiteness”, as Claude does it: three related blooms re-leaded toward it under two dramatic diagonal shafts of afternoon cathedral sunlight with deep quiet shade between them (Whiteness stays luminous pearl-white), a refined copper double-rule outline, and a cartouche clear of all pewter nameplates."
+    },
+    {
+      "file": "shots/08-agent-antigravity-gather.png",
+      "caption": "The same request from Antigravity: seven blooms pulled in and outlined in refined verdigris, the rest folded behind luminous twilight plating, lit at night by an interior warm room lamp and a backlit moonstone lantern behind Whiteness."
+    },
+    {
+      "file": "shots/15-agent-codex-gather.png",
+      "caption": "The same request from Codex: all 25 blooms re-leaded in relation-count order under a cool rain-washed north skylight with organic wind-slanted rain rivulets glistening across the glass, lower-ranked blooms hushed into storm slate, and the top five blooms bright in clear studio light."
+    },
+    {
+      "file": "shots/09-agent-record.png",
+      "caption": "The conservation record: Codex silvers unrelated blooms into architectural grisaille under calm north overcast light (keeping Whiteness and its two closest blooms in full glass), Claude marks Salt in copper, and Antigravity’s promote request is refused. The cartouche stays clear of both the record panel and bloom names."
+    },
+    {
+      "file": "shots/10-agent-proposal-ambient.png",
+      "caption": "Unasked initiative in ambient: Claude proposes drawing the figure of the character record currently in view, with Keep and Dismiss, over close-up antique glass."
+    },
+    {
+      "file": "shots/11-agent-untouched.png",
+      "caption": "O after Antigravity’s arrangement: the window as the glazier made it, with a compact single-line plaque."
+    },
+    {
+      "file": "shots/12-night.png",
+      "caption": "23:12: no sun comes through. The window is seen by the room’s lamp reflected off its bevels, and the gold holds the light."
+    },
+    {
+      "file": "shots/13-glazing.png",
+      "caption": "Loading (round two): the cartoon hands over to cut, leaded, unglazed glass, which glazes in the order the archive was made."
+    },
+    {
+      "file": "shots/14-cartoon-20k.png",
+      "caption": "20,000 records (round two): the glazier’s cartoon, drawn from the worker while it lays the window out."
+    },
+    {
+      "file": "shots/16-look-kiln.png",
+      "caption": "Annealing kiln look (Antigravity): radiant furnace hearth beneath molten pooled jewel glaze, dark basalt kiln-bed, forged blackbody-glowing metal cloisons, and gleaming 24k gold relation wires."
+    },
+    {
+      "file": "shots/17-look-clerestory.png",
+      "caption": "Sunlit clerestory crown-glass look (Codex): bright frosted limestone crown-glass quarries with spun rings, stark backlit wrought-lead bloom armature, chromatic bevel caustics, and lead-cased gold relation seams."
+    },
+    {
+      "file": "shots/hero-far@2x.png",
+      "caption": "The window at 2x (3200x2000), afternoon."
+    },
+    {
+      "file": "shots/embed-900x600.png",
+      "caption": "Embed mode (?embed=1) at 900×600: edge-to-edge glass with no stone frame or title, bloom names scaled to fit, quiet L key control and compact year slider."
+    },
+    {
+      "file": "shots/embed-1600x1000.png",
+      "caption": "Embed mode (?embed=1) at 1600×1000: full-bleed window ready for an app shell iframe, keeping all interactions, agent plaque, and postMessage directives."
+    }
+  ],
+  "video": "shots/ambient.webm",
+  "directives": [
+    {
+      "verb": "gather",
+      "does": "Re-lead the window so the blooms most related to the target are drawn toward it (count, strength). Whole blooms move and no area changes. The key says nearness is now that agent’s."
+    },
+    {
+      "verb": "order",
+      "does": "Re-lead all blooms into reading order: by relations to the target, by the year the motif entered her notes, by size or by name. The key says place now means that order."
+    },
+    {
+      "verb": "fold",
+      "does": "Plate glass over: the target, or with rest:true everything but the target. Nothing is removed, and O shows it."
+    },
+    {
+      "verb": "refire",
+      "does": "Refire the enamel in another palette, optionally except a target: quiet (families kept, a third of the saturation), grisaille (architectural silver-slate wash preserving subtle hue memory), year (colour means year of entry) or provenance (colour means maker). The key says what colour means now."
+    },
+    {
+      "verb": "light",
+      "does": "Set the hour, weather or craft medium behind the glass (clear, shafts, rain, overcast, mist, nightlamp, kiln, clerestory), room lamp intensity, and a backlit lantern behind the target that dims the rest. This is decoration, and the lantern or whole-window medium is declared on the plaque."
+    },
+    {
+      "verb": "inlay",
+      "does": "Inlay a figure across the target’s panes: a double rule in the agent’s foil with a cartouche naming it and the agent. It is never gold and never on the lead."
+    },
+    {
+      "verb": "annotate",
+      "does": "Set a small cartouche with a note beside one record."
+    },
+    {
+      "verb": "frame",
+      "does": "Move the camera to the target. Under reduced motion this is a cut."
+    },
+    {
+      "verb": "tour",
+      "does": "Visit the target’s real records in year order, holding each with its words, while the year scale follows."
+    },
+    {
+      "verb": "time",
+      "does": "Set or sweep the year scale."
+    },
+    {
+      "verb": "keep",
+      "does": "Keep the current arrangement as a named view, stored in this browser."
+    },
+    {
+      "verb": "restore",
+      "does": "Restore a kept view by replaying its directives."
+    },
+    {
+      "verb": "promote",
+      "does": "Refused, with the reason in the record: a pane’s area is its number of relations, so enlarging it would lie. Resize, relate/link, delete/remove and move are refused the same way."
+    }
+  ]
+}

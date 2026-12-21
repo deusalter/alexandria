@@ -1,0 +1,46 @@
+[
+ {
+  "goto": "design/directions/09-wildcard/index.html#reader",
+  "waitAfter": 2000
+ },
+ {
+  "eval": "(()=>{let c=document.getElementById(\"crop\");if(!c){document.body.insertAdjacentHTML(\"beforeend\",'<div id=\"crop\" style=\"pointer-events:none;position:fixed\"></div>');c=document.getElementById(\"crop\")}Object.assign(c.style,{left:\"0px\",top:\"0px\",width:\"1180px\",height:\"700px\"});return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/27-hero-reader.png",
+  "selector": "#crop"
+ },
+ {
+  "goto": "design/directions/09-wildcard/index.html#summon",
+  "waitAfter": 7500
+ },
+ {
+  "eval": "(()=>{let c=document.getElementById(\"crop\");if(!c){document.body.insertAdjacentHTML(\"beforeend\",'<div id=\"crop\" style=\"pointer-events:none;position:fixed\"></div>');c=document.getElementById(\"crop\")}Object.assign(c.style,{left:\"440px\",top:\"140px\",width:\"1120px\",height:\"760px\"});return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/28-hero-summon.png",
+  "selector": "#crop"
+ },
+ {
+  "goto": "design/directions/09-wildcard/index.html#library",
+  "waitAfter": 2500
+ },
+ {
+  "eval": "(()=>{let c=document.getElementById(\"crop\");if(!c){document.body.insertAdjacentHTML(\"beforeend\",'<div id=\"crop\" style=\"pointer-events:none;position:fixed\"></div>');c=document.getElementById(\"crop\")}Object.assign(c.style,{left:\"380px\",top:\"0px\",width:\"700px\",height:\"470px\"});return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/29-hero-hanks.png",
+  "selector": "#crop"
+ },
+ {
+  "goto": "design/directions/09-wildcard/index.html?zoom=far#graph",
+  "waitAfter": 3500
+ },
+ {
+  "eval": "(()=>{let c=document.getElementById(\"crop\");if(!c){document.body.insertAdjacentHTML(\"beforeend\",'<div id=\"crop\" style=\"pointer-events:none;position:fixed\"></div>');c=document.getElementById(\"crop\")}Object.assign(c.style,{left:\"0px\",top:\"20px\",width:\"1000px\",height:\"700px\"});return true})()"
+ },
+ {
+  "shot": "design/directions/09-wildcard/shots/30-hero-room.png",
+  "selector": "#crop"
+ }
+]

@@ -1,0 +1,136 @@
+{
+  "id": "12-nocturne",
+  "name": "Lucubration",
+  "verdict": "keep",
+  "mode": "dark",
+  "colors": {
+    "ground": {
+      "hex": "#10132E",
+      "source": "design/directions/12-nocturne/DESIGN.md#L130 (rendered in js/ground.js#L51 as dye vec3(0.062, 0.074, 0.180); meta.json#L17 lists #101330; css/base.css#L5 --far is #0A0C11)",
+      "token": "indigo dye (ground.js dye / --far)"
+    },
+    "ground-2": {
+      "hex": "#15120E",
+      "source": "design/directions/12-nocturne/css/base.css#L4",
+      "token": "--ground"
+    },
+    "ink": {
+      "hex": "#D3CAB7",
+      "source": "design/directions/12-nocturne/css/base.css#L6",
+      "token": "--book"
+    },
+    "ink-2": {
+      "hex": "#B4AC9B",
+      "source": "design/directions/12-nocturne/css/base.css#L7",
+      "token": "--book-2"
+    },
+    "rule": {
+      "hex": "#D3CAB7",
+      "cssValue": "rgba(211, 202, 183, .14)",
+      "source": "design/directions/12-nocturne/css/base.css#L10",
+      "token": "--hair"
+    },
+    "accent": {
+      "hex": "#E9A95B",
+      "source": "design/directions/12-nocturne/css/base.css#L12",
+      "token": "--flame"
+    },
+    "provenance": {
+      "her": {
+        "hex": "#E0CFAE",
+        "markHex": "#E9A95B",
+        "source": "design/directions/12-nocturne/css/base.css#L11-L12",
+        "token": "--ines (--flame for seal and marks)"
+      },
+      "book": {
+        "hex": "#D3CAB7",
+        "source": "design/directions/12-nocturne/css/base.css#L6",
+        "token": "--book"
+      },
+      "claude": {
+        "hex": "#B7C3D3",
+        "source": "design/directions/12-nocturne/css/base.css#L14",
+        "token": "--claude"
+      },
+      "codex": {
+        "hex": "#CBC6DC",
+        "source": "design/directions/12-nocturne/css/base.css#L15",
+        "token": "--codex"
+      },
+      "antigravity": {
+        "hex": "#A2C8B5",
+        "source": "design/directions/12-nocturne/css/base.css#L16",
+        "token": "--anti"
+      }
+    }
+  },
+  "typography": {
+    "text": {
+      "family": "Literata",
+      "file": "design/shared/fonts/literata/Literata-VF.ttf",
+      "source": "design/directions/12-nocturne/css/base.css#L54,L72 (wght 360, opsz 20, oldstyle-nums)"
+    },
+    "display": {
+      "family": "Cormorant Garamond",
+      "file": "design/shared/fonts/cormorant-garamond/CormorantGaramond-VF.ttf",
+      "source": "design/directions/12-nocturne/css/base.css#L81 (wght 500, used >= 40px)"
+    },
+    "label": {
+      "family": "Literata",
+      "file": "design/shared/fonts/literata/Literata-VF.ttf",
+      "source": "design/directions/12-nocturne/css/base.css#L80 (.sc: all-small-caps, 13px, letter-spacing .09em, wght 420)"
+    },
+    "mono": {
+      "family": "Commit Mono",
+      "file": "design/shared/fonts/commit-mono/commit-mono-latin-400-normal.woff2",
+      "source": "design/directions/12-nocturne/css/base.css#L76,L110"
+    },
+    "her": {
+      "family": "Roboto Serif",
+      "file": "design/shared/fonts/roboto-serif/roboto-serif-latin-full-normal.woff2",
+      "source": "design/directions/12-nocturne/css/base.css#L73 (.v-ines: wght 400, GRAD -30, opsz 16-20)"
+    },
+    "claude": {
+      "family": "Newsreader",
+      "file": "design/shared/fonts/newsreader/Newsreader-Italic-VF.ttf",
+      "source": "design/directions/12-nocturne/css/base.css#L75 (.v-claude: italic, wght 420, opsz 16)"
+    },
+    "codex": {
+      "family": "Commit Mono",
+      "file": "design/shared/fonts/commit-mono/commit-mono-latin-400-normal.woff2",
+      "source": "design/directions/12-nocturne/css/base.css#L76 (.v-codex: wght 400, letter-spacing -.01em)"
+    },
+    "antigravity": {
+      "family": "Archivo",
+      "file": "design/shared/fonts/archivo/archivo-latin-standard-normal.woff2",
+      "source": "design/directions/12-nocturne/css/base.css#L77 (.v-anti: wght 380, wdth 108)"
+    }
+  },
+  "reader": {
+    "fontSize": "21px",
+    "lineHeight": 1.62,
+    "measure": "33em (~64ch)",
+    "source": "design/directions/12-nocturne/css/reader.css#L2,L13 and design/directions/12-nocturne/js/reader.js#L12-L13 (23px above 2200px viewport)"
+  },
+  "borders": {
+    "character": "No card or panel borders; surfaces end by raking-light falloff and cast-shadow penumbra, reserving thin hairlines strictly for footnote rules, shelf edges, keycap underlines, and verdict outlines.",
+    "weights": [
+      "0px (regions, reading wells, and marginalia)",
+      "1px (hairlines, footnote rules, kindled seal outline, occultation ring)",
+      "1.5px (lit shelf edge, afterglow spine bars, dotted question/phosphor underlines)"
+    ],
+    "styles": [
+      "none (cast-shadow falloff)",
+      "solid (hairlines, shelf rule, Claude/Codex anchor underlines)",
+      "dotted (Antigravity anchor underline, question mark underline)"
+    ],
+    "source": "design/directions/12-nocturne/DESIGN.md#L13,L158,L167; design/directions/12-nocturne/css/base.css#L10,L110; design/directions/12-nocturne/css/reader.css#L32,L38-L46,L109"
+  },
+  "texture": {
+    "kind": "indigo-dyed rocked mezzotint plate with raking light and burnished cast-shadow text wells",
+    "description": "A rocked mezzotint plate dyed indigo (#10132E) with broad cockle and three-direction fine burr grain raked into warm ochre relief by the desk lamp (Purkinje warm-to-cold shift), while every block of words lies inside a smooth, flat lamp-black cast shadow (#15120E, capped at Y <= 0.020 / #272727) so no texture fights body text.",
+    "implementation": "Prototype renders the plate in a single WebGL2 fragment shader (js/ground.js, using design/studies/shaders/common.glsl.js) masked by DOM-derived multi-step cast shadows (js/app.js updateWells) plus a 240-mote 2D dust canvas (#dust); theme.css reproduces it statically via sRGB-centered inline SVG feTurbulence grain blended with soft-light over radial raking-light gradients and opaque flat #15120E shadow wells behind text.",
+    "source": "design/directions/12-nocturne/js/ground.js#L16-L126; design/directions/12-nocturne/js/app.js#L15-L189"
+  },
+  "motion": "The lamp carries between fixed night regions in their true compass direction (440-820 ms ease-in-out, light arriving slightly ahead of content), dust drifts gently only inside lit beams, taken spines FLIP-open into the reading column, and agent answers arrive in their distinct light signatures while body prose and active reading pools remain completely still (150 ms cross-fade under prefers-reduced-motion)."
+}

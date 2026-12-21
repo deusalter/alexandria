@@ -1,0 +1,180 @@
+:root{--rod:59vh}
+@media(max-height:960px){:root{--rod:54vh}.bookDetail{margin-top:-14px}}
+@media(min-height:1300px){:root{--rod:52vh}}
+/* ——— Library: one continuous rod, every book hung in the order she acquired it */
+.library{position:absolute;inset:0}
+.rod{position:absolute;left:0;right:0;top:0;height:var(--rod);padding-top:30px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none;cursor:grab}
+.rod.pulling{cursor:grabbing}
+.track{position:relative;height:100%;width:calc(var(--n) * var(--col) + 30vw);--col:clamp(118px,8.9vw,220px);border-top:3px solid var(--ink)}
+.track:before{content:"";position:absolute;left:0;right:0;top:-3px;height:3px;background:repeating-linear-gradient(90deg,var(--ink) 0 9px,#4a4e60 9px 11px)}
+.year{position:absolute;top:-24px;left:calc(var(--i) * var(--col) + 6vw - 4px);font:600 13px/1 var(--label);letter-spacing:.1em;color:var(--muted);border-left:1px solid var(--soft);padding:2px 0 40px 6px;pointer-events:none}
+.hank{position:absolute;top:0;height:100%;left:calc(var(--i) * var(--col) + 6vw - var(--col) * .08);width:calc(var(--col) * 1.16);text-align:center}
+.hank canvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;transition:translate .26s cubic-bezier(.16,1,.3,1)}
+.hank span{position:absolute;top:calc(var(--end) + 14px);left:8%;right:8%;font:400 16px/1.2 var(--book-face);color:var(--ink);text-wrap:balance;transition:translate .26s}
+.hank.chosen span{font-weight:600}
+.hank.chosen span:after{content:"";display:block;width:26px;height:3px;margin:8px auto 0;background:var(--sun)}
+.hank.dim{opacity:.18}
+.bookDetail{position:absolute;left:6vw;right:calc(var(--edge) + 5vw);top:calc(var(--rod) + 78px);display:grid;grid-template-columns:55% 41%;gap:4%;align-items:start}
+.bookDetail .woven{font-size:clamp(44px,min(calc(9.5vw - var(--len) * .12vw),10vh),120px);line-height:1;color:var(--ink);text-wrap:balance}
+.ticket{margin-top:14px;font:600 14px/1.3 var(--label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.reads{margin-top:8px;font:400 18px/1.4 var(--book-face);color:var(--ink)}
+.hers p{margin:10px 0 14px;font:italic 400 clamp(20px,1.42vw,28px)/1.3 var(--her-face);color:var(--human);text-wrap:pretty}
+.draw{display:flex;align-items:center;min-height:34px;font:600 14px/1 var(--label);letter-spacing:.08em;text-transform:uppercase}
+.draw:hover{color:var(--human)}
+.dyecard{position:absolute;left:6vw;right:calc(var(--edge) + 5vw);bottom:22px;display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font:400 15px/1.3 var(--book-face);color:var(--muted)}
+.dyecard .label{font:600 13px var(--label);letter-spacing:.1em;text-transform:uppercase;color:var(--ink)}
+.swatch{display:inline-flex;align-items:center;gap:7px}
+.swatch i{width:30px;height:9px;background:repeating-linear-gradient(90deg,var(--a) 0 2px,var(--b) 2px 4px,var(--c) 4px 5px)}
+.dyecard .rule{flex-basis:100%;max-width:1040px}
+[data-route=library] .directions{left:6vw;top:calc(var(--rod) + 18px);flex-direction:row;gap:26px;align-items:center}
+.find input{width:220px;font:italic 400 17px var(--book-face);text-transform:none;letter-spacing:0;border-bottom:1px solid var(--soft);padding:6px 0;outline:none;color:var(--ink)}
+
+/* ——— Her memory */
+.memory{padding-bottom:12vh}
+.fringe{width:80vw;margin-left:3.5vw;height:28vh;position:relative;display:flex}
+.fringe canvas{inset:0;position:absolute;height:100%;width:100%;pointer-events:none}
+.fringe button{height:100%;position:relative;flex:1}
+.fringe span{position:absolute;top:103%;left:0;font:600 13px var(--label);letter-spacing:.08em;color:var(--muted);transform:translateX(-30%)}
+.fringe button:hover:before{content:"";position:absolute;left:15%;width:70%;top:var(--drop);height:3px;background:var(--ink)}
+.fringeKey{margin:5vh 0 0 3.5vw;width:80vw;display:flex;flex-wrap:wrap;align-items:center;gap:6px 22px;font:400 16px/1.3 var(--book-face);color:var(--muted)}
+.fringeKey span{display:inline-flex;align-items:center;gap:6px;color:var(--ink)}
+.fringeKey svg{width:12px;height:22px}
+.fringeKey em{color:var(--human);font-family:var(--her-face)}
+.record{margin:6vh auto 15vh;width:min(80vw,1630px);display:grid;grid-template-columns:30% 1fr;gap:6%;position:relative;left:-2vw}
+.record .side{position:sticky;top:6vh;align-self:start}
+.record .tape{font-size:clamp(96px,8.6vw,192px);line-height:.85;color:var(--human)}
+.record .day{margin-top:14px;font:600 15px/1.3 var(--label);letter-spacing:.1em;text-transform:uppercase}
+.record .place{margin-top:12px;font:italic 400 19px/1.3 var(--book-face)}
+.record .source{margin:6px 0 3vh;font:400 16px/1.4 var(--book-face);color:var(--muted);max-width:24em}
+.record .links{margin-top:2vh}
+.record .entry h3{font:500 clamp(32px,2.6vw,54px)/1.08 var(--her-face);margin:12px 0 3vh;text-wrap:balance}
+.record article{font:400 clamp(20px,1.3vw,24px)/1.6 var(--her-face);max-width:30em}
+.record article.voice-correspondent{font-family:var(--book-face);font-size:clamp(21px,1.38vw,25px);color:var(--ink)}
+.record article p{margin-bottom:.85em;text-indent:0}
+.record article .sign{display:flex;margin-bottom:4px}
+.record article :is(.claude,.codex,.antigravity){font:420 clamp(16.5px,1.1vw,20px)/1.5 var(--agent-face);font-variation-settings:'wdth' 90}
+.record article .human{font-style:italic}
+.recordNotes .memo{position:static;margin-bottom:18px}
+[data-route=human-memory] .directions{right:calc(var(--edge) + 28px);bottom:24px}
+.asking .record .side>*:not(.recordNotes){opacity:.12}
+
+/* ——— Their memory */
+.agents{margin:5vh 0 8vh 6vw;width:calc(100vw - var(--edge) - 12vw);--a:var(--claude)}
+.agents.codex{--a:var(--codex)}.agents.antigravity{--a:var(--antigravity)}
+.agentNames{display:flex;align-items:center;gap:3vw}
+.agentNames button{display:flex;align-items:center;gap:10px;font:500 21px/1 var(--agent-face);color:var(--muted);min-height:40px}
+.agentNames button.claude.active,.agentNames button.claude:hover{color:var(--claude)}
+.agentNames button.codex.active,.agentNames button.codex:hover{color:var(--codex)}
+.agentNames button.antigravity.active,.agentNames button.antigravity:hover{color:var(--antigravity)}
+.agentNames .active .stitch{width:44px;height:34px}
+.agentNames .what{margin-left:auto;font:italic 400 18px var(--book-face);color:var(--muted)}
+.hyps{display:flex;gap:10px;margin:4vh 0 3vh;align-items:flex-start}
+.hyps button{width:80px;color:var(--a);opacity:.5;min-height:44px}
+.hyps button:hover{opacity:.85}
+.hyps button[aria-selected=true]{opacity:1}
+.hyps svg{width:80px;overflow:visible;fill:none;stroke:currentColor;stroke-width:2}
+.hyps svg circle{fill:var(--ink);stroke:none}
+.hyps svg .human{stroke:var(--human);stroke-width:2.4}
+.hyps svg.on path:first-child{stroke-width:3.4}
+.claim{display:grid;grid-template-columns:1fr 24%;gap:5%;align-items:start}
+.claim h2{font:430 clamp(36px,3.1vw,72px)/1.12 var(--agent-face);font-variation-settings:'wdth' 88;letter-spacing:-.012em;color:var(--a);text-wrap:pretty}
+.claim h2.long{font-size:clamp(32px,2.7vw,62px);text-wrap:balance}
+.settled{display:flex;gap:10px;align-items:baseline;font:italic 400 21px/1.3 var(--her-face);color:var(--a);padding-top:10px}
+.settled.human{color:var(--human)}
+.settled .stitch{translate:0 4px}
+.tension{height:28vh;width:calc(100% + 12vw);position:relative;margin:3vh -6vw 2vh}
+.tension canvas{position:absolute;inset:0;width:100%;height:100%}
+.tension button{position:absolute;transform:translate(-50%,-104%);font:600 13px/1.25 var(--label);letter-spacing:.06em;text-transform:uppercase;text-align:center;background:var(--ground);padding:2px 5px}
+.tension strong{display:block;font:400 22px/1 var(--book-face);letter-spacing:0;margin-top:2px}
+.case{display:grid;grid-template-columns:56% 38%;gap:6%}
+.case h3{font:600 13px var(--label);letter-spacing:.1em;text-transform:uppercase;color:var(--muted);margin:0 0 1.4vh}
+.case .sign{margin-bottom:1vh}
+.case button{display:block;margin:0 0 10px 72px;font:420 clamp(16.5px,1.1vw,21px)/1.4 var(--agent-face);font-variation-settings:'wdth' 92;color:var(--a);min-height:30px}
+.case button i{font-style:normal;margin-left:.3em}
+.case b{display:inline-block;width:72px;margin-left:-72px;font:600 13px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.case p.human{font:italic 400 clamp(20px,1.42vw,27px)/1.3 var(--her-face)}
+.case p:not(.human){font:420 clamp(16.5px,1.15vw,22px)/1.45 var(--agent-face)}
+[data-route=agent-memory] .directions{right:calc(var(--edge) + 28px);bottom:24px;flex-direction:row;gap:22px}
+
+/* ——— Discoveries: the knot */
+.discovery canvas.knot{position:fixed;top:0;left:0;width:31vw;height:100vh}
+.witnesses{position:fixed;top:0;left:31vw;width:29vw;height:100vh}
+.witness{position:absolute;left:0;right:0;transform:translateY(-50%);display:flex;flex-direction:column;gap:4px;padding:6px 0 6px 12px;opacity:1;transition:opacity .2s}
+.witness:hover,.witness.lifted{opacity:1}
+.witness .src{display:flex;align-items:center;gap:8px;font:600 13px/1.2 var(--label);letter-spacing:.07em;text-transform:uppercase;color:var(--ink)}
+.witness .q{font:400 clamp(17px,1.14vw,22px)/1.3 var(--book-face);color:var(--ink);text-wrap:pretty}
+.witness.human .q{font-family:var(--her-face);font-style:italic;color:var(--human)}
+.witness.correspondent .q{color:var(--correspondent)}
+.witness .role{font:italic 400 15px/1.3 var(--book-face);color:var(--muted)}
+.witness.lifted .q{font-size:clamp(20px,1.4vw,27px)}
+.witness.lifted .src .stitch{width:34px;height:26px}
+.unpick{position:absolute;left:63vw;right:calc(var(--edge) + 3.5vw);top:6vh;padding-bottom:10vh}
+.knots{display:flex;flex-wrap:wrap;gap:2px;margin-bottom:5vh}
+.knots button{width:28px;height:34px;display:grid;place-items:center}
+.knots svg{width:24px;height:26px;fill:none;stroke:var(--muted);stroke-width:1.8}
+.knots svg.kept{stroke:var(--ink)}.knots svg.new{stroke:var(--human)}
+.knots svg.on{stroke:var(--human);stroke-width:2.6}
+.knots button:hover svg{stroke:var(--ink)}
+.unpick .woven{font-size:clamp(48px,4.4vw,96px)}
+.by{display:flex;align-items:center;gap:8px;margin:2.4vh 0 1.2vh;font:600 13.5px/1.3 var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.thesis{font:420 clamp(18px,1.25vw,25px)/1.42 var(--agent-face);font-variation-settings:'wdth' 92;text-wrap:pretty}
+.strength{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin:2vh 0 3vh;font:400 17px/1.4 var(--book-face);color:var(--muted)}
+.strength .stitch{translate:0 5px;width:20px}
+.strength button{font:600 13px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--ink)}
+.decision{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;font:600 13.5px/1 var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted);border-top:1px solid var(--soft);padding-top:14px}
+.decision .state{display:flex;align-items:center;gap:8px;font:italic 400 21px var(--her-face);text-transform:none;letter-spacing:0;margin-right:auto}
+.verdict{margin-top:3vh}
+.verdict p{margin-top:8px;font:italic 400 clamp(19px,1.35vw,26px)/1.3 var(--her-face)}
+[data-route=discovery] .directions{left:63vw;bottom:22px;flex-direction:row;gap:20px}
+
+/* ——— The whole cloth */
+#weave,#letters{position:fixed;left:0;top:0;width:calc(100% - var(--edge));height:calc(100% - var(--band));background:var(--ground);cursor:grab}
+#letters{pointer-events:none;background:transparent}
+[data-route=graph]{--band:158px;--ink:#1c2030;--ground:#f3f4f1;--muted:#555a68;--human:#ad174e;--claude:#096554;--codex:#214ac1;--antigravity:#7737a7}
+/* Close in, or with the hangings down, the ground is linen: the stitches are embroidered on it. */
+[data-level=near] #weave,.undressed #weave{background:repeating-linear-gradient(0deg,rgb(28 32 48/.045) 0 1px,transparent 1px 4px),repeating-linear-gradient(90deg,rgb(28 32 48/.04) 0 1px,transparent 1px 5px),#f1efe8}
+/* The band below the cloth: the room's own label, key and rule, on paper of their own, behind a running-stitch hem. */
+.band{position:fixed;left:0;right:var(--edge);bottom:0;height:var(--band);display:grid;grid-template-columns:minmax(230px,.75fr) minmax(0,2.2fr) auto;gap:2.6vw;align-items:start;padding:16px 2.4vw 0;
+  background:var(--ground);border-top:1.5px dashed color-mix(in srgb,var(--ink) 40%,transparent)}
+.graphHead h2{font-size:40px;line-height:1}
+.graphHead p{margin-top:8px;font:italic 400 16px/1.3 var(--book-face);color:var(--ink)}
+.bandKey{display:flex;flex-direction:column;gap:10px}
+.honesty{max-width:760px;font:400 16px/1.38 var(--book-face);color:var(--ink)}
+.honesty .stitch{margin-right:6px}
+.threadKey{display:flex;flex-wrap:wrap;gap:4px 16px;font:600 13px/1.3 var(--label);letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.threadKey span{display:inline-flex;align-items:center;gap:6px}
+.threadKey svg{width:30px;height:14px;flex:none}.threadKey svg[viewBox^='0 0 44']{width:40px}
+.threadKey .stitch{width:22px;height:16px}
+.threadKey i{width:22px;height:2.5px}
+.threadKey i.inf{background:repeating-linear-gradient(90deg,var(--claude) 0 5px,transparent 5px 9px)}
+.threadKey i.gold{background:#c48a00;height:4px}
+.threadKey b{width:10px;height:10px;border-radius:50%;border:2.4px solid var(--muted)}
+.threadKey b.real{background:var(--ink);border-color:var(--ink)}
+[data-route=graph] .band .directions{position:static;display:grid;grid-template-columns:auto auto;gap:2px 18px}
+.inspect{position:fixed;right:calc(var(--edge) + 2.4vw);top:12vh;width:380px;max-height:calc(88vh - var(--band) - 40px);overflow:auto;scrollbar-width:thin;background:color-mix(in srgb,var(--ground) 92%,transparent);padding:8px 14px 14px;box-shadow:0 0 0 12px color-mix(in srgb,var(--ground) 92%,transparent)}
+.inspect .kindline{display:flex;align-items:center;gap:8px;font:600 13px/1.3 var(--label);letter-spacing:.07em;text-transform:uppercase;color:var(--muted)}
+.inspect h3{font:400 24px/1.1 'Jacquard 24';margin:10px 0 8px}
+.inspect .excerpt{font:400 17px/1.4 var(--book-face)}
+.inspect .excerpt.human{font-family:var(--her-face);font-style:italic}
+.inspect .excerpt:is(.claude,.codex,.antigravity){font:420 15.5px/1.45 var(--agent-face)}
+.inspect .grown{display:flex;gap:10px;font:italic 400 17px/1.35 var(--book-face);color:var(--ink)}
+.inspect .grown b{flex:none;width:12px;height:12px;border-radius:50%;border:2.4px solid var(--muted);margin-top:5px}
+.inspect .count{margin:12px 0 4px;font:600 13px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.inspect .group{margin-top:10px}
+.inspect .group .k{display:flex;align-items:center;gap:8px;font:600 13px/1.3 var(--label);letter-spacing:.05em;text-transform:uppercase;color:var(--ink)}
+.inspect .group i{width:18px;height:3px;flex:none}
+.inspect .group i.inferred{background:repeating-linear-gradient(90deg,var(--claude) 0 4px,transparent 4px 7px)}
+.inspect .group button{display:block;padding:4px 0 4px 26px;font:400 16px/1.3 var(--book-face);text-align:left}
+.inspect .group button.grown{color:var(--muted);font-style:italic}
+.inspect .group button:hover{text-decoration:underline}
+.caption{position:fixed;left:50%;bottom:6vh;translate:-50% 0;max-width:760px;text-align:center;opacity:0;transition:opacity 1.4s;pointer-events:none;
+  background:color-mix(in srgb,var(--ground) 86%,transparent);padding:14px 22px}
+.caption.on{animation:caption 6.6s ease-in-out forwards}
+@keyframes caption{0%{opacity:0}18%{opacity:1}80%{opacity:1}100%{opacity:0}}
+.caption .q{display:block;font:italic 400 24px/1.3 var(--book-face);color:var(--ink)}
+.caption .src{display:inline-flex;align-items:center;gap:8px;margin-top:8px;font:600 13px var(--label);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.ambient :is(.band,.inspect),.nohud :is(.band,.selvedge,.loose){display:none}
+.ambient .selvedge{opacity:.0;pointer-events:none}
+.ambient main,.nohud main{right:0}
+.ambient #weave,.ambient #letters,.nohud #weave,.nohud #letters{right:0;width:100%;height:100%}
+@media(min-width:2000px){[data-route=graph]{--band:190px}.graphHead h2{font-size:56px}.honesty,.graphHead p{font-size:19px}}

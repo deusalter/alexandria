@@ -1,0 +1,15 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>bodies lab</title>
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="../css/style.css">
+<style>body{overflow:auto;padding:20px 30px}.g{display:grid;grid-template-columns:repeat(3,1fr);gap:8px 20px}.g div{font:italic 13px "Bodoni Moda";color:var(--graphite)}</style></head><body>
+<script src="/design/shared/corpus.all.js"></script>
+<script src="../js/util.js"></script><script src="../js/asemic.js"></script><script src="../js/pencil.js"></script><script src="../js/specimens.js"></script><script src="../js/bodies.js"></script>
+<script>window.LG.surfaces={};</script><script src="../js/library.js"></script>
+<div class="g" id="g"></div>
+<script>
+if(location.hash==='#night')document.documentElement.classList.add('night');
+const g=document.getElementById('g'), A=ALEXANDRIA, seen={};
+const pick=A.works.filter(w=>{const k=LG.genusOf(w).id; seen[k]=(seen[k]||0)+1; return seen[k]<=(new URLSearchParams(location.search).get('n')||1) || w.id==='w-moby-dick';});
+pick.forEach(w=>{const d=document.createElement('div');d.append(LG.Bodies.draw(w,480,300));d.append(w.short+' · '+w.kind+' · '+w.pages+'pp · '+w.status+' '+Math.round(w.progress*100)+'%');g.append(d);});
+</script></body></html>

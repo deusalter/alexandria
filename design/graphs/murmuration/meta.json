@@ -1,0 +1,175 @@
+{
+  "id": "murmuration",
+  "title": "Murmuration",
+  "tagline": "Ines Varley's archive as flocks of starlings over the Forth at dusk, mirrored in the water: each flock flies where her years and the agents' share put it, comes down to roost on its true places when you look closer, and can be given a figure by an agent, always signed.",
+  "concept": "Every thematic cluster is a murmuration and every node one starling, over the Firth of Forth at dusk. A flock is a body, not a blot: about 110,000 followers give each flock its mass, with depth, a dense core and dark bands of banking birds that sweep through it, and the water below carries its reflection. Flocks carry measured properties: west to east by the mean year of her and the agents' records, higher the larger the agents' share, tighter the more densely bound, stretched toward their strongest tie, restless when recent. The birds that cross between flocks are real relations. Hover, hold Space or zoom and a flock lands in roosts, sunflowers round its hubs, oldest nearest. Round three gives the agents a hand, and the hand is choreography: an agent can draw flocks into one body, a rank or an arc, part, order, promote and fold them, send a strand of birds along real relations, change the hour and the weather, and set the tempo. Every directive is recorded in a score that can be stepped, kept as a view or reverted. Arrangement moves only what flies: a landed bird always goes home.",
+  "technique": "WebGL2. Roosts by capacity-limited multi-source BFS, laid out as phyllotaxis sunflowers circle-packed by year and agent share. A GPU ping-pong RGBA32F simulation (fixed 1/120 s step, about 125,000 particles at 5k) holds every bird on a damped spring to mix(flight target, home, settle). Each flock's flight target is a sculptural 3-D crescent/S-ribbon sheet with wind-coupled curl lobes, tapered wispy tips, feathered outer rim birds, travelling compression waves, and grazing edge-on darkening against lacy face-on veils; per-flock depth planes add atmospheric perspective (including sumi-e sea-haar mist) and sunward/aurora rim wing-glints. Arranged flocks carry their birds rigidly by a per-frame offset. Birds, bands and relations accumulate as Beer-Lambert absorbance with an emission channel, composited over a single-scattering Rayleigh/Mie/ozone sky with crepuscular dusk rays, aurora borealis curtains, two-layer directionally backlit twilight clouds, drifting sea-haar, three receding Fife hill ridges, twinkling shore lights with a distant headland beacon, and the firth as a rippled Fresnel mirror with a golden sun-path and elongated flock reflections. Each agent carries its own whole-image atmospheric moods (Claude velvet afterglow & silver sea-haar, Codex frost clarity, Antigravity blue-hour squall & Firth aurora). The agents' hand is js/choreo.js: a declarative directive vocabulary, a state folded from the log so stepping is exact, per-agent springs, and a 2-D notation overlay with caption-clearing knockout gaps and haloed titles.",
+  "renderer": "webgl2",
+  "honestyRule": "A bird in flight is only a likeness; a bird that has landed stands where the archive puts it, and only landed birds are joined by lines. An agent's arrangement moves only what flies and is always signed: the score collapses after 3.5 s to a one-line stamp naming the active agent; figures draw a fine signed notation track with an agent glyph (C, Cx, Ag) and readable halo above the birds; primary arranged flocks carry a quiet coloured glyph (counts and details on hover) while folded flocks recede into mist with readable names; and the shore notes once when flocks stand off her years or are reordered. Streams an agent sends are real relations, with counts on hover. Inferred relations keep their dotted mark. U shows the sky untouched, instantly; Z reverts everything (including camera and selection); D removes all decoration.",
+  "nodesDefault": 5000,
+  "nodesTested": 20000,
+  "performance": "Headless Edge/ANGLE-D3D11, 1600x1000, Round 3E: 5k 238.6 fps panning & zooming (p50 4.2 ms, p95 4.3 ms, worst 8.4 ms); 20k 208.1 fps panning & zooming (p50 4.2 ms, p95 4.3 ms, worst 29.2 ms). Reduced motion (prefers-reduced-motion / ?rm=1): 0.00% of pixels change over 1 s of idle.",
+  "keys": "drag/wheel zoom · arrows/WASD pan · 0/Home fit · hover a flock to see counts and land it · click a landed bird · Enter open its page · Space hold · / search · C ask an agent to arrange · S fold/open score · [ ] step through the score · U untouched · Z revert · K keep · J JSON · I what the agent reads · Esc · D decoration · L or ? legend · A ambient · P timing. Console: graph.direct([...]), graph.request('claude','gather','Whiteness'), graph.describe(). Embed postMessage: { type: 'graph.direct', list } -> { type: 'graph.directed', ok, applied, refused }; { type: 'graph.control', op: 'revert'|'untouched'|'stepBack'|'legend' } -> { type: 'graph.controlled', op, ok }. URL: ?n= ?zoom= ?focus= ?ambient=1 ?embed=1 ?hosted=1 ?hour= ?hud=0 ?deco=0 ?rm=1 ?cloud=",
+  "url": "index.html",
+  "ambientUrl": "index.html?ambient=1",
+  "embedUrl": "index.html?embed=1",
+  "shots": [
+    {
+      "file": "shots/01-far.png",
+      "caption": "Far, untouched: twenty-five sculptural murmuration ribbons with layered depth, backlit dusk wing-glints, two-layer twilight clouds, three Fife ridges, and a shimmering Firth reflection. At rest only the title, flock names, shore years, and 'L legend' appear."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "Mid: Whiteness has landed as roosts named for their hubs (Moby-Dick, the Rime, Pym, White-Jacket, her own list of white things), with bands between roosts whose width is the count of relations."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "Near: inside Whiteness, the roosts' spokes and short relations, each kind with its own line; her hand in pencil script, the agents in tinted italics, generated stand-ins in grey."
+    },
+    {
+      "file": "shots/04-selected.png",
+      "caption": "Selected hub: Moby-Dick's relations, at most 40 drawn on the sky, grouped by kind and destination in the slip's relation leaf; the rest are listed."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient: Shipwreck has come down to its roosts, framed generously in the upper right; the quotation from Inferno I sits cleanly over the golden water below the shoreline."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "Decoration off (D): no sky, no flight, no arrangement; every flock landed in its roosts on flat paper."
+    },
+    {
+      "file": "shots/07-agent-claude-gather.png",
+      "caption": "@claude, “gather what belongs with Whiteness”: Claude brings velvet rose-ember afterglow, draws Whiteness and its closest ties into one body with a fine broken contour and readable haloed title, and after 5 s collapses the score to a single bottom-right stamp."
+    },
+    {
+      "file": "shots/08-agent-codex-gather.png",
+      "caption": "@codex, the same request: Codex shifts the sky to frost-clear winter twilight over a glassy firth and sets Whiteness and its five strongest ties in a cleared rank corridor (Lighthouses and Islands parted well clear of the hairline track)."
+    },
+    {
+      "file": "shots/09-agent-score.png",
+      "caption": "@antigravity, the same request: blue-hour squall with parted storm clouds, twinkling Fife shore lights, gilded arcing Whiteness, and the live 'what the agent reads' pane open on demand (I)."
+    },
+    {
+      "file": "shots/10-agent-proposal.png",
+      "caption": "A proposal in ambient: unasked, Antigravity offers a blue-hour arc with one short reason; K keeps it, Esc lets it go."
+    },
+    {
+      "file": "shots/11-agent-untouched.png",
+      "caption": "U, from Claude's arrangement in 07: the sky exactly as it stood before any agent, at the same camera, in one frame, with the one-line stamp noting 'Showing untouched sky'."
+    },
+    {
+      "file": "shots/12-night.png",
+      "caption": "Ambient, fifty-two minutes into the hour: after dark the real records glow like little windows and reflect softly across the dark water alongside distant Fife harbour lights; generated stand-ins do not."
+    },
+    {
+      "file": "shots/13-look-claude-haar.png",
+      "caption": "@claude, whole-image look “Silver Sea-Haar” (haar): pale pearl-silver coastal mist rolls up the Forth, dissolving the Fife hills into sumi-e ridges over a still pewter mirror while flocks drift at hushed tempo, with zero drawn figures."
+    },
+    {
+      "file": "shots/14-look-antigravity-aurora.png",
+      "caption": "@antigravity, whole-image look “Firth Borealis” (aurora): winter solstice emerald and violet northern lights ripple over Fife and mirror across the windswept Forth while brisk flocks and long-range real relation streams cross the starry sky."
+    },
+    {
+      "file": "shots/hero@2x.png",
+      "caption": "Hero still at 2x: the untouched far view at dusk over the Firth of Forth."
+    },
+    {
+      "file": "shots/embed-900x600.png",
+      "caption": "Embed mode (?embed=1) at 900x600: edge-to-edge drawing with no title block or key hints; all interaction, agent marks and postMessage directives remain active."
+    },
+    {
+      "file": "shots/embed-1600x1000.png",
+      "caption": "Embed mode (?embed=1) at 1600x1000: edge-to-edge sky filling the frame cleanly."
+    }
+  ],
+  "video": "shots/ambient.webm",
+  "directives": [
+    {
+      "verb": "gather",
+      "does": "Draws several flocks into one figure (one body, rank, arc or ring) around one of them; flocks in the way are parted."
+    },
+    {
+      "verb": "part",
+      "does": "Moves flocks away from one flock by a factor, opening the sky around it."
+    },
+    {
+      "verb": "order",
+      "does": "Lays every flock west to east by another measure (birds, agents’ share, tightness, restlessness, ties to a flock). The shore is relabelled and signed."
+    },
+    {
+      "verb": "promote",
+      "does": "Brings a flock forward: a larger body, larger birds, as if nearer."
+    },
+    {
+      "verb": "fold",
+      "does": "Folds flocks away: thinned, dimmed and smaller. Their records are untouched."
+    },
+    {
+      "verb": "land",
+      "does": "Brings a flock down to its roosts, which always stand where the archive puts them."
+    },
+    {
+      "verb": "home",
+      "does": "Returns flocks to their own place on the axes, undoing what was done to them."
+    },
+    {
+      "verb": "light",
+      "does": "Sets the sun’s depth below the hills: dusk, late dusk, the blue hour, night."
+    },
+    {
+      "verb": "weather",
+      "does": "Sets the stratus, the haze over the far shore and the wind on the water."
+    },
+    {
+      "verb": "gild",
+      "does": "Lets the last light catch a flock’s wings."
+    },
+    {
+      "verb": "weight",
+      "does": "Thickens or thins a flock’s followers (its mass, not its records)."
+    },
+    {
+      "verb": "stream",
+      "does": "Sends a strand of birds between two flocks, one bird per real relation; refused where too few relations exist."
+    },
+    {
+      "verb": "name",
+      "does": "Draws a figure’s track round a group of flocks and names it, in the agent’s hand."
+    },
+    {
+      "verb": "note",
+      "does": "Writes a short marginal note against a flock, signed."
+    },
+    {
+      "verb": "frame",
+      "does": "Frames the camera on flocks (or the whole sky)."
+    },
+    {
+      "verb": "tempo",
+      "does": "Sets how fast the flocks’ figures unfold (0.25–2)."
+    },
+    {
+      "verb": "hold",
+      "does": "A rest in the sequence, in seconds."
+    },
+    {
+      "verb": "keep",
+      "does": "Keeps the arrangement so far as a named view the owner can return to."
+    },
+    {
+      "verb": "revert",
+      "does": "Returns the sky to how it stood before any agent touched it."
+    }
+  ],
+  "requests": [
+    "gather what belongs with <flock> (any flock)",
+    "make <flock> the evening's subject (any flock)",
+    "show how <flock> reaches the rest (any flock)",
+    "clear the sky for <flock> (any flock)",
+    "set the sky in another order",
+    "let the night come",
+    "let the sea-haar roll in",
+    "bring the northern lights"
+  ]
+}

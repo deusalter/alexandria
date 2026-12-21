@@ -1,0 +1,10 @@
+[
+ {"goto":"design/directions/12-nocturne/index.html#discovery","waitAfter":2800},
+ {"shot":"design/directions/12-nocturne/work/dc1.png"},
+ {"key":"ArrowRight"},{"wait":1600},
+ {"key":"o"},{"wait":1600},
+ {"shot":"design/directions/12-nocturne/work/dc2.png"},
+ {"goto":"design/directions/12-nocturne/index.html#discovery","waitAfter":1500},
+ {"eval":"(()=>{LUC.go('discovery',{id:'d-30'});return 1})()"},{"wait":1800},
+ {"shot":"design/directions/12-nocturne/work/dc3.png"}
+]

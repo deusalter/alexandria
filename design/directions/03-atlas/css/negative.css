@@ -1,0 +1,117 @@
+/* =====================================================================
+   N — the negative file. The only surface in the room lit from below:
+   a light box. Negatives are read against it. Density is confidence:
+   a sure reading is dense film and stands out dark; a doubtful one is thin
+   and the light comes through it. Her marks are chinagraph, red.
+   ===================================================================== */
+.neg { position: absolute; inset: 0; }
+.neg .board {
+  background: #dfe0dc;
+  background-image:
+    radial-gradient(120% 95% at 50% 46%, rgba(255,255,252,.75) 0%, rgba(255,255,250,.18) 55%, rgba(120,122,118,.28) 100%),
+    repeating-linear-gradient(90deg, rgba(0,0,0,.022) 0 1px, transparent 1px 3px),
+    var(--grain-fine);
+  background-size: 100% 100%, 3px 100%, 128px 128px;
+  box-shadow: 0 0 0 1px #000, 0 0 0 9px #141413, 0 0 0 10px #2a2926, 0 18px 40px -8px rgba(0,0,0,.9);
+  color: #1c1d1e;
+}
+.neg .board::before { display: none; }
+/* the diffuser's tubes, seen faintly through the opal glass */
+.neg .board::after { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: repeating-linear-gradient(0deg, rgba(255,255,255,0) 0 15%, rgba(255,255,255,.22) 16.5%, rgba(255,255,255,0) 18%, rgba(255,255,255,0) 33.3%); mix-blend-mode: soft-light; }
+.neg .batten { display: none; }
+body[data-lamp="day"] .neg .board { box-shadow: 0 0 0 1px #6f6b62, 0 0 0 9px #8b877c, 0 0 0 10px #6f6b62, 0 14px 30px -10px rgba(40,36,28,.5); }
+
+/* the step wedge: what each height means */
+.neg .wedge { position: absolute; left: 22px; width: 26px; display: flex; flex-direction: column; box-shadow: 0 0 0 1px rgba(0,0,0,.4); }
+.neg .wedge i { flex: 1; position: relative; background: #08090a; }
+.neg .wedge i span { position: absolute; left: 32px; top: 50%; transform: translateY(-50%); font: 400 10px/1 var(--f-typed); color: #4b4d4f; opacity: 1; }
+.neg .wedge i { opacity: 1 !important; }
+.neg .furn { color: #55585a; }
+.neg .wl { position: absolute; left: 22px; font-size: 13px; color: #3e4042; }
+.neg .tax { position: absolute; left: 0; right: 0; top: 22px; height: 12px; }
+.neg .tax span { position: absolute; font-size: 13px; letter-spacing: .14em; color: #66696b; white-space: nowrap; }
+.neg .tax span::before { content: ""; position: absolute; left: -3px; top: 13px; width: 1px; height: 6px; background: #8d9092; }
+.neg .rl { position: absolute; font-size: 13px; color: #4a4d4f; }
+
+/* a sheet of film on the box. --d: density 0.2..1 */
+.film.hneg, .film.ineg, .film.uneg { cursor: pointer; }
+.neg .film { --film: rgb(9 10 11 / calc(var(--d, .8) * 100%)); border-color: rgb(40 42 45 / calc(var(--d, .8) * 100%)); background: var(--film); }
+.neg .film.hneg { position: absolute; overflow: hidden; display: flex; flex-direction: column;
+  box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform .2s, box-shadow .2s; }
+.neg .film.hneg:hover { transform: translateY(-2px); box-shadow: 0 6px 10px rgba(0,0,0,.25); z-index: 4; }
+.neg .film.hneg .frebate { height: 18px; line-height: 18px; font-size: 13px; padding: 0 7px; gap: 6px; color: color-mix(in srgb, var(--tone) calc(var(--d) * 70%), transparent); }
+.neg .film.hneg .frebate b { color: color-mix(in srgb, var(--tone) calc(var(--d) * 100%), #9a9c9e); }
+.neg .film.hneg .frebate .dn { font-variant-numeric: tabular-nums; letter-spacing: .06em; }
+.neg .film.hneg p { margin: 2px 8px 0; font-size: 13px; line-height: 14.5px; color: color-mix(in srgb, var(--tone) calc(18% + var(--d) * 82%), #6a6c6e);
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.neg .film.hneg[data-agent="codex"] p { font-size: 13px; line-height: 14px; }
+.neg .film.hneg[data-agent="claude"] p { font-style: italic; font-size: 13px; }
+.neg .film.hneg.sel { outline: 2px solid #0b0c0d; outline-offset: 3px; z-index: 5; }
+/* killed by the agent itself: a punched hole, the light coming through */
+.neg .punch { position: absolute; right: 12px; bottom: 10px; width: 17px; height: 17px; border-radius: 50%; background: #e9eae6; box-shadow: inset 1px 1px 2px rgba(0,0,0,.45); }
+/* her marks, in chinagraph */
+.neg .cross { position: absolute; inset: 4px; width: calc(100% - 8px); height: calc(100% - 8px); pointer-events: none; overflow: visible; }
+.neg .cross path { fill: none; stroke: var(--red); stroke-width: 2.4; stroke-linecap: round; vector-effect: non-scaling-stroke; opacity: .9; filter: url(#f-pencil); }
+.neg .ring { position: absolute; inset: -7px -9px; border: 2.4px solid var(--red); border-radius: 48% 52% 46% 54% / 55% 46% 54% 45%; transform: rotate(-2.5deg); pointer-events: none; opacity: .9; filter: url(#f-pencil); }
+.neg .film.hneg:has(.ring) { overflow: visible; }
+/* where it stood before: the film was moved; a faint rectangle is left on the glass, dated */
+.neg .ghosts { position: absolute; inset: 0; pointer-events: none; }
+.neg .ghost { position: absolute; border: 1px dashed rgba(20,22,24,.5); background: rgba(9,10,11,.05); }
+.neg .ghost span { position: absolute; left: 4px; top: 3px; font-size: 8.5px; color: #3c3f42; white-space: nowrap; }
+.neg .ghost.drift { border-style: dotted; }
+/* readings: smaller frames along the foot */
+.neg .film.ineg { position: absolute; padding: 6px 7px; display: flex; flex-direction: column; justify-content: space-between; }
+.neg .film.ineg p { margin: 0; font-size: 13px; line-height: 12.4px; color: color-mix(in srgb, var(--tone) calc(18% + var(--d) * 82%), #6a6c6e);
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.neg .film.ineg[data-agent="codex"] p { font-size: 13px; }
+.neg .film.ineg .dens { margin: 0; }
+.neg .film.ineg .dens i { width: 3px; height: 5px; }
+.neg .film.ineg.sel { outline: 2px solid #0b0c0d; outline-offset: 2px; }
+.neg .urow { position: absolute; display: flex; flex-wrap: wrap; gap: 6px 6px; }
+.neg .film.uneg { padding: 3px 8px 3px; --d: .9; font-size: 13px; line-height: 1.35; color: var(--tone); max-width: 260px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.neg .film.uneg[data-agent="codex"] { font-size: 13px; }
+.neg .urow[data-tight="1"] .film.uneg { max-width: 200px; }
+.neg .urow[data-tight="2"] .film.uneg { max-width: 160px; }
+.neg .urow[data-tight="3"] .film.uneg { max-width: 128px; padding: 2px 6px; }
+.neg .urow[data-tight="4"] .film.uneg { max-width: 104px; padding: 1px 5px; font-size: 13px; }
+.neg .film.uneg.sel { outline: 2px solid #0b0c0d; outline-offset: 2px; }
+
+/* notebook */
+.atabs { display: flex; flex-direction: column; gap: 4px; flex: none; width: 100%; }
+.film.atab { display: block; cursor: pointer; opacity: .5; border-bottom: 0; width: 72%; transition: width .2s, opacity .2s; }
+.film.atab .frebate { font-size: 13px; }
+.film.atab:hover { opacity: .85; }
+.film.atab.on { opacity: 1; width: 100%; }
+.npage h2 { margin: 8px 15px 0 !important; }
+.npage h3 { margin: 16px 15px 4px; font: 500 13px/1.5 var(--f-furn); font-stretch: 75%; letter-spacing: .18em; text-transform: uppercase; color: color-mix(in srgb, var(--tone) 55%, #000); }
+.npage .ulist, .npage .hist, .npage .finds { list-style: none; margin: 4px 0 12px; padding: 0 15px; }
+.npage .ulist li { display: grid; grid-template-columns: 62px 1fr; gap: 8px; padding: 3px 0; cursor: pointer; font-size: 13px; line-height: 1.38; color: color-mix(in srgb, var(--tone) 80%, #000); }
+.npage .ulist li:hover { color: var(--tone); }
+.npage .k { font: 400 13px/1.7 var(--f-typed); color: color-mix(in srgb, var(--tone) 55%, #000); }
+.npage .hist { margin-top: 12px; border-top: 1px solid var(--film-edge); padding-top: 9px; }
+.npage .hist li { display: grid; grid-template-columns: 62px 38px 1fr; gap: 6px; padding: 3px 0; font-size: 13px; line-height: 1.42; color: color-mix(in srgb, var(--tone) 82%, #000); }
+.npage .hist li .c { font: 400 13px/1.6 var(--f-typed); color: var(--tone); }
+.npage .hist.rev li { grid-template-columns: 62px 1fr; }
+.npage .finds li { padding: 3px 0 3px 14px; text-indent: -14px; font-size: 13px; line-height: 1.45; color: color-mix(in srgb, var(--tone) 82%, #000); }
+.npage .finds li::before { content: "— "; opacity: .5; }
+.npage .evid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 10px 15px 14px; border-top: 1px solid var(--film-edge); margin-top: 4px; }
+.npage .evid.one { grid-template-columns: 1fr; }
+.npage .evid .hd { display: block; margin-bottom: 6px; color: color-mix(in srgb, var(--tone) 60%, #000); }
+.npage .evid .against .hd { color: color-mix(in srgb, var(--tone) 45%, #000); }
+.npage .ev { display: block; padding: 5px 0 6px; border-top: 1px dotted var(--film-edge); cursor: pointer; }
+.npage .ev .furn { display: block; font-size: 13px; color: color-mix(in srgb, var(--tone) 50%, #000); }
+.npage .ev .n { display: block; margin-top: 2px; font-size: 13px; line-height: 1.4; color: color-mix(in srgb, var(--tone) 85%, #000); }
+.npage .ev:hover .n { color: var(--tone); }
+.npage[data-agent="codex"] .ev .n, .npage[data-agent="codex"] .hist li, .npage[data-agent="codex"] .ulist li { font-size: 13px; }
+
+.negfoot .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; flex: 1 1 0; max-width: 560px; padding-top: 3px; font: 400 13px/1.3 var(--f-typed); color: var(--furn); }
+.negfoot .lg { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.negfoot i.k { position: relative; display: inline-block; width: 22px; height: 14px; border: 0; background: #0a0b0c; box-shadow: 0 0 0 3px #dfe0dc; margin: 0 3px; }
+.negfoot i.k.thin { background: rgba(10,11,12,.28); }
+.negfoot i.k.x::after { content: ""; position: absolute; left: 1px; right: 1px; top: 6px; border-top: 2px solid var(--red); transform: rotate(-28deg); }
+.negfoot i.k.o::after { content: ""; position: absolute; inset: -4px -5px; border: 1.6px solid var(--red); border-radius: 50%; }
+.negfoot i.k.p::after { content: ""; position: absolute; right: 3px; top: 3px; width: 7px; height: 7px; border-radius: 50%; background: #dfe0dc; }
+.neg .wedge i span { left: auto; right: 32px; }
+.neg .wedge { left: 46px; }
+.neg .wl { left: 20px; }

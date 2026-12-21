@@ -1,0 +1,229 @@
+/* Zwischenraum — the room: tokens, cloth, lamp conditions, rebate, the shared grammar of prints and film. */
+
+:root {
+  font-synthesis: none;
+  /* cloth and room */
+  --room: #060606;
+  --cloth: #0e0e0d;
+  --hessian: var(--hessian-dark);
+  --batten: #1d1b18;
+  /* paper */
+  --paper: #ebe5d6;
+  --paper-edge: #dcd5c3;
+  --mat: #d5ccb8;
+  --mat-hi: #f3eee1;
+  --mat-lo: #a59d8a;
+  --buff: #e4d8b8;
+  --card: #d3c193;
+  --letter: #cdd1cd;
+  --ink: #1e1c19;
+  --ink-soft: #4b4740;
+  --graphite: #56554f;
+  --graphite-faint: rgba(70, 69, 64, .42);
+  /* on cloth */
+  --chalk: #d8d5cb;
+  --furn: #8d897d;          /* furniture lettering on cloth */
+  --furn-dim: #5a574f;
+  --pin: #a9adb0;
+  --red: #c9432a;            /* chinagraph: her decisions, nothing else */
+  /* film */
+  --film: #131416;
+  --film-edge: #3a3c3f;
+  --cl: #dcd7e2;             /* Claude: selenium */
+  --cx: #cfdde4;             /* Codex: cyan */
+  --ag: #e6d9b6;             /* Antigravity: gold */
+  /* silver */
+  --silver-hi: #e4e0d6;
+  --silver-mid: #8c8a84;
+  --silver-lo: #2a2927;
+  /* faces: one per voice */
+  --f-book: "Brygada 1918", "Source Serif 4", serif;
+  --f-ines: "Alegreya", "Source Serif 4", serif;
+  --f-hand: "Reenie Beanie", cursive;
+  --f-corr: "Xanh Mono", "Courier Prime", monospace;
+  --f-cl: "Spectral", serif;
+  --f-cx: "Commit Mono", "IBM Plex Mono", monospace;
+  --f-ag: "Bricolage Grotesque", "IBM Plex Sans", sans-serif;
+  --f-title: "Instrument Serif", "Brygada 1918", serif;
+  --f-furn: "IBM Plex Sans", sans-serif;
+  --f-typed: "Special Elite", "Courier Prime", monospace;
+  --rebate-h: 26px;
+}
+body[data-lamp="day"] {
+  --room: #b9b5aa;
+  --cloth: #cbc7bd;
+  --hessian: var(--hessian-light);
+  --batten: #9d988c;
+  --paper: #f5f1e7;
+  --paper-edge: #e6e0d2;
+  --mat: #e1dac8;
+  --mat-hi: #fbf8f0;
+  --mat-lo: #b3ab99;
+  --buff: #efe5c9;
+  --card: #e0d0a4;
+  --chalk: #2a2926;
+  --furn: #55524a;
+  --furn-dim: #86827a;
+  --pin: #6f7376;
+}
+body[data-lamp="night"] {
+  --paper: #1a1917;
+  --paper-edge: #141312;
+  --mat: #24221f;
+  --mat-hi: #33302b;
+  --mat-lo: #0e0d0c;
+  --buff: #201d17;
+  --card: #2c271c;
+  --letter: #1c1e1e;
+  --ink: #cbc4b4;
+  --ink-soft: #9a9485;
+  --graphite: #a39d8e;
+  --graphite-faint: rgba(163, 157, 142, .4);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  background: var(--room);
+  color: var(--chalk);
+  font-family: var(--f-furn);
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  transition: background-color .5s;
+}
+a { color: inherit; text-decoration: none; }
+button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
+::selection { background: rgba(201, 67, 42, .22); }
+kbd { font: inherit; }
+
+/* ---------- the room and the cloth ---------- */
+#room { position: fixed; inset: 0 0 var(--rebate-h) 0; overflow: hidden; background: var(--room); }
+#view { position: absolute; inset: 0; transition: opacity .16s linear; transform-origin: 0 0; }
+body.dark-between #view { opacity: 0; }
+.cloth-bg {
+  background-color: var(--cloth);
+  background-image: var(--hessian);
+  background-size: 384px 384px;
+}
+/* the lamp: a falloff of light on whatever lies under it. Not a glow: it only ever darkens. */
+#lamp {
+  position: fixed; inset: 0 0 var(--rebate-h) 0; pointer-events: none; z-index: 40;
+  background: radial-gradient(125% 100% at 46% 44%, rgba(0,0,0,0) 46%, rgba(0,0,0,.27) 100%);
+  mix-blend-mode: multiply;
+}
+body[data-lamp="day"] #lamp { background: radial-gradient(130% 110% at 40% 30%, rgba(0,0,0,0) 50%, rgba(40,36,28,.16) 100%); }
+body[data-view="graph"] #lamp { display: none; }
+
+/* ---------- the rebate ---------- */
+#rebate {
+  position: fixed; left: 0; right: 0; bottom: 0; height: var(--rebate-h); z-index: 60;
+  display: flex; align-items: center; gap: 18px; padding: 0 14px;
+  background: #020202; border-top: 1px solid #1a1a19;
+  font: 500 13px/1.1 var(--f-furn); font-stretch: 75%; letter-spacing: .14em; text-transform: uppercase;
+  color: #77736a; white-space: nowrap; user-select: none;
+}
+#rebate .mark { color: #a9a495; letter-spacing: .3em; }
+#rebate .where { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; color: #8f8b80; }
+#rebate .where b { font-weight: 500; color: #d2cdbf; }
+#rebate .where i { font-style: normal; color: var(--red); }
+#rebate .frames { display: flex; align-items: center; gap: 2px; }
+#rebate .fr { display: inline-block; min-width: 17px; padding: 6px 3px 5px; text-align: center; color: #8a867b; letter-spacing: .04em; position: relative; }
+#rebate .fr:hover { color: #f0ebdd; }
+#rebate .fr.on { color: #f0ebdd; }
+#rebate .fr.on::before { content: ""; position: absolute; left: 50%; top: 0; width: 0; height: 0; margin-left: -3px; border: 3px solid transparent; border-top: 4px solid var(--red); }
+#rebate .gap { width: 14px; height: 9px; border-left: 1px solid #2c2b29; margin-left: 12px; }
+#rebate .tafeln { display: flex; gap: 0; }
+#rebate .fr.t { min-width: 15px; font-size: 13px; padding-left: 1px; padding-right: 1px; color: #6d6a61; }
+/* her marks on the frames: ringed = kept, ? = contested, struck = dismissed, hollow = undeveloped */
+#rebate .fr.t.s-kept { color: #8f8b80; }
+#rebate .fr.t.s-contested { color: #8f8b80; }
+#rebate .fr.t.s-contested::after { content: "?"; position: absolute; right: -2px; top: 2px; font-size: 9px; color: #8f8b80; }
+#rebate .fr.t.s-dismissed { color: #403e3a; text-decoration: line-through; }
+#rebate .fr.t.s-new { color: #020202; -webkit-text-stroke: .7px #cfcabb; }
+#rebate .sheet { letter-spacing: .14em; color: #8f8b80; }
+#rebate .sheet:hover { color: #f0ebdd; }
+#rebate .sheet kbd { margin-left: 7px; padding: 1px 4px; border: 1px solid #33322f; color: #a9a495; }
+#rebate .wedge { display: flex; border: 1px solid #33322f; }
+#rebate .wedge button { width: 13px; height: 11px; }
+#rebate .wedge button[data-l="night"] { background: #0b0b0a; }
+#rebate .wedge button[data-l="lamp"] { background: #6f6c64; }
+#rebate .wedge button[data-l="day"] { background: #e6e1d3; }
+#rebate .wedge button.on { box-shadow: 0 -4px 0 -1px var(--red); }
+
+/* ---------- flying prints ---------- */
+#fly { position: fixed; inset: 0; pointer-events: none; z-index: 80; }
+.flier { position: absolute; transform-origin: 0 0; will-change: transform; overflow: hidden; }
+
+/* ---------- furniture lettering ---------- */
+.furn { font: 500 13px/1.35 var(--f-furn); font-stretch: 75%; letter-spacing: .13em; text-transform: uppercase; color: var(--furn); }
+.typed { font: 400 13px/1.45 var(--f-typed); letter-spacing: .02em; }
+.chalk { font: 400 25px/1.02 var(--f-hand); color: var(--chalk); opacity: .86; filter: url(#f-chalk); }
+body[data-lamp="day"] .chalk { filter: none; opacity: .8; }
+
+/* ---------- film: the agents' material. Always a negative. ---------- */
+.film {
+  position: relative; background: var(--film); color: var(--tone);
+  border: 1px solid var(--film-edge); border-top: 0;
+  --tone: var(--cl);
+}
+.film[data-agent="claude"] { --tone: var(--cl); font-family: var(--f-cl); font-weight: 500; }
+.film[data-agent="codex"] { --tone: var(--cx); font-family: var(--f-cx); }
+.film[data-agent="antigravity"] { --tone: var(--ag); font-family: var(--f-ag); font-weight: 400; }
+/* the rebate of a sheet of film, with its notch code cut into the top edge */
+.film .frebate {
+  display: flex; align-items: flex-start; gap: 9px; height: 21px; padding: 0 10px 0 10px;
+  border-top: 1px solid var(--film-edge); position: relative;
+  font: 500 13px/21px var(--f-furn); font-stretch: 75%; letter-spacing: .16em; text-transform: uppercase; color: color-mix(in srgb, var(--tone) 62%, #000);
+  white-space: nowrap;
+}
+.film .frebate .notch { flex: none; margin-top: -1px; }
+.film .frebate .sp { flex: 1; }
+.film .frebate b { font-weight: 500; color: var(--tone); }
+svg.notch { display: inline-block; vertical-align: top; overflow: visible; }
+
+/* a notch shown as a sign on its own (legend, lists): drawn as film with the bite taken out */
+.notch-sign { display: inline-block; height: 10px; padding: 0 3px 0 3px; background: #000; border: 1px solid #3a3936; border-top: 0; line-height: 0; vertical-align: -1px; }
+
+
+/* ---------- prints: the shared grammar ---------- */
+.print { position: relative; margin: 0; color: var(--ink); }
+.print .sheet { position: relative; overflow: hidden; background: var(--silver-hi); }
+/* grain lies over every print; it is the photograph */
+.print .sheet::after, .grainy::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: var(--grain); background-size: 128px 128px; mix-blend-mode: overlay; opacity: .5;
+}
+.print .sheet::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 2;
+  background: radial-gradient(110% 110% at 42% 40%, rgba(0,0,0,0) 45%, rgba(0,0,0,.26) 100%);
+}
+/* matted: another's text */
+.print.matted { padding: var(--matw, 9px); background: var(--mat); box-shadow: 0 0 0 1px rgba(0,0,0,.5), 1px 2px 0 rgba(0,0,0,.7); }
+.print.matted .sheet { box-shadow: 0 0 0 1px var(--mat-lo), -1px -1px 0 1px var(--mat-hi) inset; outline: 1px solid rgba(255,255,255,.35); outline-offset: 0; }
+/* bare: her own */
+.print.bare { box-shadow: 1px 2px 0 rgba(0,0,0,.7); }
+.print.bare .sheet { background: var(--buff); }
+.print.letter .sheet { background: var(--letter); }
+.print.letter .sheet .crease { position: absolute; left: 0; right: 0; top: 52%; height: 2px; background: linear-gradient(rgba(255,255,255,.5), rgba(0,0,0,.16)); z-index: 1; }
+/* the pin */
+.pinhead { position: absolute; width: 7px; height: 7px; border-radius: 50%; z-index: 5;
+  background: radial-gradient(circle at 35% 30%, #f4f6f7 0 18%, var(--pin) 34%, #5b5f62 80%); box-shadow: 1.5px 2.5px 1px rgba(0,0,0,.55); }
+/* numbering slip */
+.numslip { position: absolute; z-index: 6; min-width: 21px; padding: 3px 5px 1px; background: #e9e5d9; color: #161514; font: 400 13px/1.1 var(--f-typed); text-align: center; box-shadow: 1px 1.5px 0 rgba(0,0,0,.6); }
+.numslip.own { background: var(--card); }
+
+/* developing: how things appear */
+@keyframes develop { 0% { opacity: 0; filter: contrast(.4) brightness(1.5); } 55% { opacity: .78; filter: contrast(.75) brightness(1.12); } 100% { opacity: 1; filter: none; } }
+@keyframes develop-film { 0% { opacity: 0; } 60% { opacity: .55; } 100% { opacity: 1; } }
+.developing { animation: develop .7s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .developing { animation-duration: .01s; } }
+svg.notch .bite { fill: var(--cloth-under, var(--cloth)); stroke: none; }
+svg.notch .cut { fill: none; stroke: var(--film-edge); stroke-width: 1; }
+/* the exposure: a passage photographed before it travels to a panel */
+.flash { position: absolute; background: #fffdf6; mix-blend-mode: screen; animation: flash .6s ease-out both; pointer-events: none; }
+@keyframes flash { 0% { opacity: 0; } 12% { opacity: .95; } 100% { opacity: 0; } }
+.carry-quote { width: 100%; height: 100%; padding: 4px 6px; background: var(--paper); color: var(--ink); font: 400 15px/1.4 var(--f-book); overflow: hidden; }
+.carry-quote.ines { background: var(--buff); font-family: var(--f-ines); }
+.carry-spine { background: linear-gradient(90deg, #6e6b64, #d8d2c2 30%, #bcb6a6 80%, #55524c); }

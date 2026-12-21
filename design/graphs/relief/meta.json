@@ -1,0 +1,62 @@
+{
+  "id": "relief",
+  "title": "Relief",
+  "tagline": "The archive as a landscape cut through like rock: every height is a count of records, every layer the year it was laid down, every route a set of real relations crossing at a real pass.",
+  "concept": "The corpus is surveyed as terrain, and the terrain is cut like rock. Elevation is computed from the data: every record raises the ground by 1 + ½·relations^0.62, smoothed at three scales (a league, a furlong and a chain). The strata are the years. For every massif we know how high its summit stood at the end of each year from 2011 to 2026, so any ground takes the colour of the year its massif first rose that high. The colours run from oxblood (2011, at the foot of every slope) to bone (2026, on the youngest crowns), so a steep face can be read as a history. The light is Imhof's: warm where the sun falls and violet in shade, with no green anywhere. The sea is Tharp's ink-blue floor, lined with depth. Motifs are massifs whose spot heights are their real record counts. Relations between massifs are aggregated into indigo routes that cross at the lowest pass on the way. The camera leans as it comes closer, so mid and near become a landscape with a horizon. Near, steep ground carries Lehmann-style rock strokes, and each real record's own first sentence is set along the contour it lives on. In ambient mode the land rises year by year while the lakes stay drained. The water comes in last, because the lakes are the basins of the land as it stands now. Each year's caption names the layer that year laid down. A traveller then walks real routes.",
+  "technique": "Raw WebGL2 (EXT_color_buffer_float). Records are splatted on the GPU as year-weighted gaussians at three scales, then composited to e = sqrt(H/Href). That elevation displaces a 512-cell mesh over the sheet. When the eye leans, a second fine mesh is drawn over the ground in front of the target, with polygon offset, so shores and ridges never show the coarse triangles. A sea ring runs out to the horizon, and a sky is drawn behind it. The fragment shader samples elevation with a 16-tap cubic B-spline for analytic gradients. It finds the stratum by comparing e with sixteen year thresholds per cell, packed into four RGBA16F textures. Those thresholds are each massif's summit height by year, blended by its ground share (squared league-blurred weights), and computing them takes about 55 ms at 5k. The shader then draws Imhof light, cut-paper risers and ink strata lines, form lines at four intervals cross-faded by on-screen spacing, rock strokes (one dash per grid cell down the fall line, so no stripe pattern can swim), Tharp water-lining, distance haze and grain. The camera is a 40° perspective. It leans from flat at far to about 56° at mid and about 68° near, and it never goes inside a hill. Lines and marks are projected on the CPU, depth-tested against the land, and clipped at the near plane. Labels are DOM, placed with an occupancy grid. Every 0.12 s the land is re-rendered at quarter size and read back. Each label then takes ink or light from the 10th and 90th percentile luminance of the ground under its box, and among its candidate places it prefers one where that choice reaches 4.5:1. Where neither ink nor light does (mid-tone strata), the label gets a tight halo of the opposite tone. Relations of a held record that leave the sheet are gathered by destination massif into chips at the neatline. Lakes come from a CPU priority-flood. Routes are Dijkstra paths on a cost grid.",
+  "renderer": "webgl2",
+  "honestyRule": "Every height is a count of records and every layer of rock the year they were laid down; every line that ends on a mark is a relation someone made. The moving light, the grain, the air and the traveller are the surveyor’s hand, and D takes them away.",
+  "nodesDefault": 5000,
+  "nodesTested": 20000,
+  "performance": "Headless Chromium on a 240 Hz display, dpr 1, measured with the P HUD and a 3 s rAF sample. At 5k, 10k and 20k, far and near, frames are pinned to the 4.17 ms vsync (p95 4.2 to 4.3 ms). GPU timer at 1600x1000: 10k is 0.4 ms far and 1.3 ms near; 20k is 1.3 ms far and 1.1 ms near. Build time in the browser is 1.0 to 1.2 s at 5k (strata 52 to 60 ms), 1.1 s at 10k and 1.6 s at 20k; round one was 1.0 to 1.45 s at 5k. ?n above 20000 is capped, and the page says so.",
+  "keys": {
+    "drag / wheel": "inertial pan; zoom about the cursor, limited so you cannot overshoot into empty sea",
+    "click": "far: walk into a massif; a record: open its field book; a route: fly to its pass",
+    "hover": "massif, route or record tooltips; a held record lights its drawn relations",
+    "arrows": "pan",
+    "+ / -": "zoom",
+    "0 / Home": "the whole sheet",
+    "/": "find a record, work or massif and fly to it",
+    "Enter": "open the hovered record",
+    "Esc": "close search / deselect / close legend / back to the whole sheet",
+    "D": "decoration on/off (grain, haze, moving sun, glint, traveller)",
+    "L": "legend",
+    "P": "timing HUD (frame times and GPU timer query)",
+    "A": "ambient",
+    "Y": "replay the years 2011 to 2026",
+    "year scrubber": "the Years column in the right margin: drag to see the land as it stood in any year"
+  },
+  "url": "index.html",
+  "ambientUrl": "index.html?ambient=1",
+  "shots": [
+    {
+      "file": "shots/01-far.png",
+      "caption": "Far, seen from straight above: 25 massifs with their real record counts. The strata run from oxblood 2011 at every foot to bone 2026 on the youngest crowns, with violet shade on the summits. Indigo routes cross the passes, and the sea is ink blue. The title, honesty line and Years column sit in the paper margin."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "Mid, on Whiteness, with the camera leaning: the works are summits with their counts (Moby-Dick 413, Rime of the Ancient Mariner 149), and the massif's name is set across its ground. Pass counts sit on the routes, and lakes lie between the massifs."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "Near, at the snow-blind journal of 17 Mar 2019, looking toward a horizon over a lake. Rock strokes cover the steep faces. Real records carry their own sentences along their contours (Dante: “Because that Emperor, who reigns above…”), and generated records say so."
+    },
+    {
+      "file": "shots/04-selected.png",
+      "caption": "Selected: the snow-blind journal in its field book, with its real text and 26 relations grouped by kind. A chip at the top edge names Fathers, where its relations leave the sheet."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient, after the years: the traveller walks the real route from Whiteness toward Existence doubtful (24 relations make this road). The walked road is drawn strongest and the others are dimmed."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "Decoration off (D), at the same view as 02: no grain, haze or moving light. Every layer, contour, mark and line is where it was."
+    },
+    {
+      "file": "shots/hero-far@2x.png",
+      "caption": "Hero still at 2x: the whole sheet in its margin."
+    }
+  ],
+  "video": "shots/ambient.webm"
+}

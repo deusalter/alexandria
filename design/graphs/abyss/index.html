@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Abyss — the Alexandria water column</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/design/shared/fonts/fonts.css">
+<link rel="stylesheet" href="abyss.css">
+</head>
+<body>
+<canvas id="gl"></canvas>
+
+<!-- labels live above the water, below the chrome -->
+<div id="labels" aria-hidden="true"></div>
+<div id="clusterLabels" aria-hidden="true"></div>
+
+<!-- the reticle around a held specimen -->
+<svg id="reticle" width="0" height="0" aria-hidden="true"></svg>
+
+<header id="plate">
+  <div class="station">Station <span id="stationNo">—</span></div>
+  <h1>Abyss</h1>
+  <div class="sub">the Alexandria water column</div>
+  <div class="clamp" id="clampMsg"></div>
+</header>
+
+<div id="ruler" aria-hidden="true"><div class="r-cap">depth<br>mean year<br>of entry</div></div>
+<p id="ruleLine"></p>
+
+<div id="gauge" aria-hidden="true">
+  <div class="g-row"><span class="g-k">mag</span><span id="gMag">×1</span></div>
+  <div class="g-row"><span class="g-k">field</span><span id="gField">bloom</span></div>
+  <div class="g-row"><span class="g-k">organisms</span><span id="gN">—</span></div>
+  <div class="g-row"><span class="g-k">chains</span><span id="gE">—</span></div>
+  <div id="scalebar"><i></i><span id="scaleTxt"></span></div>
+</div>
+
+<div id="hints">
+  <span><b>/</b> find</span><span><b>L</b> legend</span><span><b>D</b> decoration</span><span><b>A</b> drift</span><span><b>P</b> frame time</span>
+</div>
+
+<div id="decoFlag">decoration withdrawn · what remains is data</div>
+
+<aside id="specimen" hidden>
+  <div class="sp-no"></div>
+  <div class="sp-kind"></div>
+  <h2 class="sp-title"></h2>
+  <blockquote class="sp-text"></blockquote>
+  <div class="sp-prov"></div>
+  <div class="sp-rel"></div>
+</aside>
+
+<div id="search" hidden>
+  <label for="q">seek</label>
+  <input id="q" autocomplete="off" spellcheck="false" placeholder="a motif, a book, a passage, a year…">
+  <ol id="qres"></ol>
+</div>
+
+<aside id="legend" hidden>
+  <h3>Key to the water</h3>
+  <p class="rule" id="ruleText"></p>
+  <div class="lg-grid" id="lgGrid"></div>
+</aside>
+
+<article id="leaf" hidden>
+  <div class="lf-in">
+    <div class="lf-kicker"></div>
+    <h1 class="lf-title"></h1>
+    <div class="lf-meta"></div>
+    <div class="lf-body"></div>
+    <h2 class="lf-h">its real chains</h2>
+    <ol class="lf-rel"></ol>
+    <div class="lf-foot">Esc, or Enter again, returns you to the water</div>
+  </div>
+</article>
+
+<div id="caption" aria-live="polite"><div class="c-a"></div><div class="c-b"></div></div>
+
+<div id="loading">
+  <div class="l-title">Abyss</div>
+  <div class="l-sub">the archive is rising into the light</div>
+  <div class="l-year" id="lYear">2011</div>
+</div>
+
+<pre id="hud" hidden></pre>
+<div id="fail" hidden></div>
+
+<script src="/design/shared/corpus.all.js"></script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

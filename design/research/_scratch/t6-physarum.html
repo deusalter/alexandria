@@ -1,0 +1,132 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>t6 — physarum transport network fed by the real edges</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{width:100vw;height:100vh;display:block}</style>
+<canvas id="c"></canvas>
+<script src="common.js"></script>
+<script>
+const Q = new URLSearchParams(location.search); const num = (k, d) => Q.has(k) ? parseFloat(Q.get(k)) : d;
+const canvas = document.getElementById('c'); canvas.width = innerWidth; canvas.height = innerHeight;
+const W = canvas.width, H = canvas.height;
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+if (!gl.getExtension('EXT_color_buffer_float')) console.error('no EXT_color_buffer_float');
+const N = num('n', 3000), E = num('e', 6000), g = AX.makeTestGraph(N, E, 24), L = AX.communityLayout(g, { spacing: 14 });
+let ext = 0; for (let i = 0; i < N; i++) ext = Math.max(ext, Math.abs(L.x[i]), Math.abs(L.y[i]));
+const sx = 0.92 / ext * (H / W), sy = 0.92 / ext;                 // world → clip
+
+const AW = 512, AH = 256;                                         // 131 072 agents
+const TW = W, TH = H;                                             // trail field resolution
+function tex(internal, format, type, w, h, data, filter) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) console.error('FBO incomplete');
+  return { tex: t, fbo: f, w, h };
+}
+// agents start ON the real edges (random edge, random t) so the network grows out of true relationships
+const a0 = new Float32Array(AW * AH * 4); const rnd = AX.mulberry32(4);
+for (let i = 0; i < AW * AH; i++) { const e = Math.floor(rnd() * E), t = rnd(), a = g.src[e], b = g.dst[e];
+  const x = (L.x[a] + (L.x[b] - L.x[a]) * t) * sx, y = (L.y[a] + (L.y[b] - L.y[a]) * t) * sy;
+  a0[i * 4] = x * 0.5 + 0.5; a0[i * 4 + 1] = y * 0.5 + 0.5; a0[i * 4 + 2] = rnd() * 6.2831853; a0[i * 4 + 3] = rnd(); }
+const spawn = tex(gl.RGBA32F, gl.RGBA, gl.FLOAT, AW, AH, a0, gl.NEAREST);
+let agA = tex(gl.RGBA32F, gl.RGBA, gl.FLOAT, AW, AH, a0, gl.NEAREST), agB = tex(gl.RGBA32F, gl.RGBA, gl.FLOAT, AW, AH, null, gl.NEAREST);
+let trA = tex(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, TW, TH, null, gl.LINEAR), trB = tex(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, TW, TH, null, gl.LINEAR);
+const food = tex(gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, TW, TH, null, gl.LINEAR);
+
+const AGENT_FS = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uAgents, uTrail, uFood, uSpawn;
+uniform vec2 uRes; uniform float uSA, uRA, uSO, uSS, uFoodW, uTime, uGate;
+out vec4 o;
+float hash12(vec2 p){ vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float sense(vec2 p, float a){
+  vec2 q = p + vec2(cos(a), sin(a)) * uSO / uRes;
+  float f = texture(uFood, q).r, t = texture(uTrail, q).r;
+  return mix(t + uFoodW * f, min(f, 1.0) * (1.0 + t), uGate);       // gated: trail only counts where a real edge exists
+}
+void main(){
+  vec4 a = texelFetch(uAgents, ivec2(gl_FragCoord.xy), 0);            // xy = position 0..1, z = heading, w = seed
+  float F = sense(a.xy, a.z), Lf = sense(a.xy, a.z + uSA), Rt = sense(a.xy, a.z - uSA);
+  float r = hash12(gl_FragCoord.xy + fract(uTime) * 91.7 + a.w);
+  float h = a.z;
+  if (F > Lf && F > Rt) { /* keep heading */ }
+  else if (F < Lf && F < Rt) h += (r < 0.5 ? uRA : -uRA);
+  else if (Lf > Rt) h += uRA;
+  else if (Rt > Lf) h -= uRA;
+  vec2 p = a.xy + vec2(cos(h), sin(h)) * uSS / uRes;
+  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) { p = clamp(p, 0.0, 1.0); h += 3.14159265; }   // bounce
+  o = vec4(p, h, a.w);
+  // honesty gate: an agent that has wandered off every real edge is returned to its birth point on an edge
+  if (uGate > 0.5 && max(F, max(Lf, Rt)) < 0.02 && texture(uFood, a.xy).r < 0.02) o = texelFetch(uSpawn, ivec2(gl_FragCoord.xy), 0);
+}`;
+const DEPOSIT_VS = `#version 300 es
+precision highp float; precision highp sampler2D;
+uniform sampler2D uAgents; uniform int uAW;
+void main(){ vec4 a = texelFetch(uAgents, ivec2(gl_VertexID % uAW, gl_VertexID / uAW), 0);
+  gl_Position = vec4(a.xy * 2.0 - 1.0, 0.0, 1.0); gl_PointSize = 1.0; }`;
+const DEPOSIT_FS = `#version 300 es
+precision highp float; uniform float uDeposit; out vec4 o; void main(){ o = vec4(uDeposit); }`;
+const DIFFUSE_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uTrail; uniform float uDecay; in vec2 vUv; out vec4 o;
+void main(){ vec2 t = 1.0 / vec2(textureSize(uTrail, 0)); float s = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) s += texture(uTrail, vUv + vec2(x, y) * t).r;
+  o = vec4(min(s / 9.0 * uDecay, 8.0)); }`;
+const LINE_VS = `#version 300 es
+layout(location=0) in vec2 aPos; uniform vec2 uScale; void main(){ gl_Position = vec4(aPos * uScale, 0.0, 1.0); gl_PointSize = 3.0; }`;
+const FLAT_FS = `#version 300 es
+precision highp float; uniform vec4 uColor; out vec4 o; void main(){ o = uColor; }`;
+const SHOW_FS = `#version 300 es
+precision highp float; uniform sampler2D uTrail, uFood; uniform float uShowFood; in vec2 vUv; out vec4 o;
+void main(){
+  float t = texture(uTrail, vUv).r, f = texture(uFood, vUv).r;
+  float v = 1.0 - exp(-t * 0.55);
+  vec3 c = mix(vec3(0.02, 0.025, 0.03), vec3(0.95, 0.80, 0.42), pow(v, 1.4));          // ochre plasmodium on near-black
+  c = mix(c, vec3(0.45, 0.85, 0.95), uShowFood * min(f, 1.0) * 0.55);                    // truth layer: real edges in a reserved cyan
+  o = vec4(pow(c, vec3(1.0 / 2.2)), 1.0);
+}`;
+const pAgent = AX.program(gl, AX.FS_TRI, AGENT_FS, 'agent'), pDep = AX.program(gl, DEPOSIT_VS, DEPOSIT_FS, 'deposit'),
+  pDiff = AX.program(gl, AX.FS_TRI, DIFFUSE_FS, 'diffuse'), pLine = AX.program(gl, LINE_VS, FLAT_FS, 'line'), pShow = AX.program(gl, AX.FS_TRI, SHOW_FS, 'show');
+const triVAO = gl.createVertexArray();
+// food: rasterise real edges once (re-rasterise on camera/layout change)
+const lineVAO = gl.createVertexArray(); gl.bindVertexArray(lineVAO);
+const lv = new Float32Array(E * 4); for (let e = 0; e < E; e++) { lv[e * 4] = L.x[g.src[e]]; lv[e * 4 + 1] = L.y[g.src[e]]; lv[e * 4 + 2] = L.x[g.dst[e]]; lv[e * 4 + 3] = L.y[g.dst[e]]; }
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, lv, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindVertexArray(null);
+gl.bindFramebuffer(gl.FRAMEBUFFER, food.fbo); gl.viewport(0, 0, TW, TH); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+gl.useProgram(pLine.p); gl.uniform2f(pLine.u.uScale, sx, sy); gl.uniform4f(pLine.u.uColor, 0.6, 0.6, 0.6, 0.6);
+gl.bindVertexArray(lineVAO); gl.drawArrays(gl.LINES, 0, E * 2);
+for (const t of [trA, trB]) { gl.bindFramebuffer(gl.FRAMEBUFFER, t.fbo); gl.clear(gl.COLOR_BUFFER_BIT); }
+
+function bind(unit, t, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(loc, unit); }
+let tick = 0;
+function step() {
+  // 1. sense + turn + move
+  gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, agB.fbo); gl.viewport(0, 0, AW, AH);
+  gl.useProgram(pAgent.p); let u = pAgent.u; bind(0, agA.tex, u.uAgents); bind(1, trA.tex, u.uTrail); bind(2, food.tex, u.uFood);
+  gl.uniform2f(u.uRes, TW, TH); gl.uniform1f(u.uSA, num('sa', 22.5) * Math.PI / 180); gl.uniform1f(u.uRA, num('ra', 45) * Math.PI / 180);
+  gl.uniform1f(u.uSO, num('so', 9)); gl.uniform1f(u.uSS, num('ss', 1)); gl.uniform1f(u.uFoodW, num('food', 6)); gl.uniform1f(u.uTime, tick++ * 0.618); gl.uniform1f(u.uGate, num("gate", 1)); bind(3, spawn.tex, u.uSpawn);
+  gl.bindVertexArray(triVAO); gl.drawArrays(gl.TRIANGLES, 0, 3); [agA, agB] = [agB, agA];
+  // 2. deposit
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.bindFramebuffer(gl.FRAMEBUFFER, trA.fbo); gl.viewport(0, 0, TW, TH);
+  gl.useProgram(pDep.p); bind(0, agA.tex, pDep.u.uAgents); gl.uniform1i(pDep.u.uAW, AW); gl.uniform1f(pDep.u.uDeposit, num('dep', 0.25));
+  gl.drawArrays(gl.POINTS, 0, AW * AH);
+  // 3. diffuse + decay
+  gl.disable(gl.BLEND); gl.bindFramebuffer(gl.FRAMEBUFFER, trB.fbo);
+  gl.useProgram(pDiff.p); bind(0, trA.tex, pDiff.u.uTrail); gl.uniform1f(pDiff.u.uDecay, num('decay', 0.9));
+  gl.drawArrays(gl.TRIANGLES, 0, 3); [trA, trB] = [trB, trA];
+}
+function show() {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND);
+  gl.useProgram(pShow.p); bind(0, trA.tex, pShow.u.uTrail); bind(1, food.tex, pShow.u.uFood); gl.uniform1f(pShow.u.uShowFood, num('truth', 1));
+  gl.bindVertexArray(triVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+const px = new Float32Array(4);
+const sync = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, agA.fbo); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px); };
+step(); sync(); const t0 = performance.now(); const WARM = num('warm', 400);
+for (let i = 0; i < WARM; i++) step(); sync();
+console.log(`physarum: ${AW * AH} agents, ${TW}x${TH} field, ${((performance.now() - t0) / WARM).toFixed(3)} ms/step, glError=${gl.getError()}`);
+(function loop() { step(); step(); show(); requestAnimationFrame(loop); })();
+</script>

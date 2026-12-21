@@ -1,0 +1,1750 @@
+/* Selvedge (from 09-wildcard): dyed-silk hanks, stitched threads and tension lines.
+   Calm daylight cloth behind the book; colour and craft live in the hanks, warp strip,
+   selvedge edge, and greyscale-safe provenance stitches. */
+
+/* Unscoped swatch rule required by the theme menu */
+
+/* ── Tokens: daylight (default) ──────────────────────────────────────────── */
+html[data-theme=selvedge] {
+  /* Literal #RRGGBB hex for --ground, --leaf, --ink, --ink-her (hand.js arithmetic) */
+  --ground: #F3F4F1;
+  --ground-2: #EAE8E0;
+  --leaf: #F3F4F1;
+  --ink: #1C2030;
+  --ink-soft: #555A68;
+  --ground-ink: #1C2030;
+  --ground-soft: #555A68;
+  --rule: #D6D7D8;
+  --accent: #E88800;
+  --accent-ink: #9A5200;
+  --focus: #9A5200;
+
+  /* Provenance voices */
+  --p-book: #1C2030;
+  --p-her: #AD174E;
+  --ink-her: #7A183B;
+  --p-correspondent: #7D5000;
+  --p-claude: #096554;
+  --p-codex: #214AC1;
+  --p-antigravity: #7737A7;
+  --g-claude: #096554;
+  --g-codex: #214AC1;
+  --g-antigravity: #7737A7;
+  --on-agent: #F3F4F1;
+
+  --hl: transparent;
+  --head-bg: #F3F4F1;
+  --head-ink: #1C2030;
+  --sv-paper: #F5EAD4;
+  --sv-paper-edge: #D2C5BB;
+  --sv-warp-w: 44px;
+
+  /* Four-voice typography (all non-condensed; blackletter strictly for titles) */
+  --f-text: "Crimson Pro", Georgia, serif;
+  --f-her: "Vollkorn", Georgia, serif;
+  --f-display: "Jacquard 24", serif;
+  --f-label: "Crimson Pro", Georgia, serif;
+  --f-mono: "Commit Mono", monospace;
+  --f-claude: "IBM Plex Sans", system-ui, sans-serif;
+  --f-codex: "IBM Plex Mono", "Commit Mono", monospace;
+  --f-antigravity: "Archivo", system-ui, sans-serif;
+
+  --label-size: 12px;
+  --label-case: uppercase;
+  --label-track: .09em;
+
+  /* Measure & rhythm (within contract limits) */
+  --text-size: 20px;
+  --leading: 1.58;
+  --measure: 62ch;
+  --margin-w: 290px;
+  --gutter: 48px;
+  --title-size: 50px;
+  --title-weight: 400;
+  --title-style: normal;
+
+  --rule-w: 1px;
+  --rule-style: dashed;
+  --dur: 280ms;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+
+  font-synthesis: none;
+}
+
+/* ── Tokens: loom dusk (night) ───────────────────────────────────────────── */
+html[data-theme=selvedge][data-light=night] {
+  --ground: #1E1D2B;
+  --ground-2: #252335;
+  --leaf: #1E1D2B;
+  --ink: #D8D6D2;
+  --ink-soft: #A9A7B8;
+  --ground-ink: #D8D6D2;
+  --ground-soft: #A9A7B8;
+  --rule: #3D3A50;
+  --accent: #F2A429;
+  --accent-ink: #F2A429;
+  --focus: #F2A429;
+
+  --p-book: #D8D6D2;
+  --p-her: #FF85AA;
+  --ink-her: #FF9AB8;
+  --p-correspondent: #F0C26A;
+  --p-claude: #69DAB8;
+  --p-codex: #A1BBFF;
+  --p-antigravity: #DCABFF;
+  --g-claude: #69DAB8;
+  --g-codex: #A1BBFF;
+  --g-antigravity: #DCABFF;
+  --on-agent: #191825;
+
+  --head-bg: #171622;
+  --head-ink: #D8D6D2;
+  --sv-paper: #28253A;
+  --sv-paper-edge: #4B4666;
+}
+
+@media (max-width: 1500px) {
+  html[data-theme=selvedge] {
+    --margin-w: 244px;
+    --gutter: 38px;
+    --sv-warp-w: 26px;
+  }
+}
+@media (max-width: 1160px) {
+  html[data-theme=selvedge] {
+    --sv-warp-w: 14px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme=selvedge] { --dur: 0ms; }
+  html[data-theme=selvedge] *,
+  html[data-theme=selvedge] *::before,
+  html[data-theme=selvedge] *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+
+/* ── Body & base ─────────────────────────────────────────────────────────── */
+html[data-theme=selvedge] body {
+  background: var(--ground);
+  color: var(--ground-ink);
+}
+html[data-theme=selvedge] .label {
+  font-weight: 600;
+  font-variant-numeric: oldstyle-nums;
+}
+html[data-theme=selvedge] .k {
+  font-family: var(--f-label);
+  font-weight: 700;
+  font-size: .92em;
+  color: var(--accent-ink);
+  border-bottom: 1.5px dashed currentColor;
+  padding-bottom: 1px;
+}
+
+/* ── Top navigation: woven selvedge header band (never moved or reordered) ─ */
+html[data-theme=selvedge] #head {
+  background: var(--head-bg);
+  border-bottom: 1px dashed color-mix(in srgb, var(--ink) 38%, transparent);
+}
+html[data-theme=selvedge] #head::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 4px;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    90deg,
+    #1023a9 0 10px, #2d4fe6 10px 18px,
+    #ae064b 18px 28px, #ea1c62 28px 34px,
+    #e88800 34px 44px, #ffbe0a 44px 50px,
+    #00664e 50px 60px, #00a46c 60px 66px,
+    #5f1893 66px 76px, #9a4dea 76px 82px,
+    #d92116 82px 92px, #0066c2 92px 102px
+  );
+  opacity: .88;
+}
+html[data-theme=selvedge][data-light=night] #head::before {
+  opacity: .72;
+}
+html[data-theme=selvedge] .head-row {
+  padding: 4px 20px 0 22px;
+  gap: 18px;
+}
+html[data-theme=selvedge] .wordmark {
+  font-family: var(--f-display);
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: .01em;
+  color: var(--ink);
+  background: var(--sv-paper);
+  padding: 4px 10px 3px;
+  border: 1px solid var(--sv-paper-edge);
+}
+html[data-theme=selvedge] .places {
+  gap: 2px;
+}
+html[data-theme=selvedge] .place {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: 12.5px;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: 0 10px;
+  opacity: .74;
+}
+html[data-theme=selvedge] .place .n {
+  font-family: var(--f-label);
+  font-weight: 700;
+  font-size: 11px;
+  color: var(--accent-ink);
+  opacity: .85;
+}
+html[data-theme=selvedge] .place:hover,
+html[data-theme=selvedge] .place.here {
+  opacity: 1;
+  color: var(--head-ink);
+}
+html[data-theme=selvedge] .place.here::after {
+  height: 3px;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  background: linear-gradient(90deg, var(--p-her) 0 18%, var(--accent) 18% 100%);
+}
+html[data-theme=selvedge] .head-tools {
+  gap: 2px;
+}
+html[data-theme=selvedge] .tool {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  padding: 6px 8px;
+}
+@media (max-width: 1400px) {
+  html[data-theme=selvedge] .head-row { gap: 10px; padding: 4px 14px 0 16px; }
+  html[data-theme=selvedge] .place { padding: 0 7px; font-size: 11.5px; letter-spacing: .05em; }
+  html[data-theme=selvedge] .tool { padding: 6px 6px; font-size: 11.5px; }
+  html[data-theme=selvedge] .wordmark { font-size: 21px; padding: 3px 8px; }
+}
+/* Head & panel contrast: keep disabled Back, labels, menu subtext, and accent text >= 4.5:1 day & night */
+html[data-theme=selvedge] #head #back:disabled {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=selvedge] #head #back:disabled .k {
+  color: var(--ink-soft);
+  border-bottom-color: var(--rule);
+}
+html[data-theme=selvedge] .tool .lbl {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=selvedge] .theme-opt .tn small,
+html[data-theme=selvedge] #theme-menu .light-opt small,
+html[data-theme=selvedge] #graph-menu small.of {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=selvedge] .fnref,
+html[data-theme=selvedge] .fnmark,
+html[data-theme=selvedge] .he .hw,
+html[data-theme=selvedge] #graph-menu .arr,
+html[data-theme=selvedge] .cat-row.on,
+html[data-theme=selvedge] .err {
+  color: var(--accent-ink);
+}
+html[data-theme=selvedge] .he.st-stepped-back,
+html[data-theme=selvedge] .he.st-superseded,
+html[data-theme=selvedge] .he.st-silent,
+html[data-theme=selvedge] .he.st-left {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+
+/* ── Place titles (Jacquard 24 mixed case, crisp and unclipped, scaled on large monitors) ── */
+html[data-theme=selvedge] .where {
+  padding: calc(24px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1)) 0;
+  gap: calc(22px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .place-title {
+  font-family: var(--f-display);
+  font-size: calc(var(--title-size) * var(--ax-scale, 1));
+  line-height: 1.04;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ink);
+}
+html[data-theme=selvedge] .place-title .ep {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: 12px;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  margin-left: 14px;
+  padding-left: 14px;
+  border-left: 1.5px dashed color-mix(in srgb, var(--ink) 35%, transparent);
+}
+@media (max-width: 1400px) {
+  html[data-theme=selvedge] .where { padding: 20px 36px 0; }
+  html[data-theme=selvedge] .place-title { font-size: 44px; }
+}
+
+/* ── Menus, Help, Hand, Stamp, Toast ─────────────────────────────────────── */
+html[data-theme=selvedge] .menu,
+html[data-theme=selvedge] .find-results,
+html[data-theme=selvedge] #keys,
+html[data-theme=selvedge] #hand {
+  background: var(--leaf);
+  border-color: var(--ink);
+  box-shadow: inset 0 3px 0 0 var(--accent);
+}
+html[data-theme=selvedge] .menu-foot,
+html[data-theme=selvedge] #keys td,
+html[data-theme=selvedge] .req {
+  border-color: var(--rule);
+  border-style: dashed;
+}
+html[data-theme=selvedge] #keys h2,
+html[data-theme=selvedge] .hand-head h2 {
+  font-family: var(--f-display);
+  font-size: 28px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+html[data-theme=selvedge] #keys th {
+  font-family: var(--f-label);
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+html[data-theme=selvedge] #stamp {
+  background: var(--sv-paper);
+  color: var(--ink);
+  font-family: var(--f-label);
+  font-size: 13px;
+  border: 1.5px dashed var(--p-claude);
+  padding: 8px 14px;
+}
+html[data-theme=selvedge] #stamp[data-agent=codex] { border-color: var(--p-codex); }
+html[data-theme=selvedge] #stamp[data-agent=antigravity] { border-color: var(--p-antigravity); }
+html[data-theme=selvedge] .reading-body[data-arranged-by]::before {
+  font-family: var(--f-label);
+  font-weight: 600;
+  letter-spacing: .09em;
+  background: var(--sv-paper);
+  color: var(--ink);
+  border: 1.5px dashed var(--accent);
+  padding: 3px 9px;
+}
+html[data-theme=selvedge] #toast {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-label);
+  letter-spacing: .04em;
+  border-top: 3px solid var(--accent);
+}
+
+/* ── Provenance stitch icons (greyscale-safe exact Selvedge silhouettes) ─── */
+html[data-theme=selvedge] .mk-her > .nd::before,
+html[data-theme=selvedge] .mk-agent > .who::before,
+html[data-theme=selvedge] .am-badge.mk-agent::before,
+html[data-theme=selvedge] .agent-switch .as::before,
+html[data-theme=selvedge] .ask-a.mk-name::before,
+html[data-theme=selvedge] .page.her .prov-line::before {
+  content: "";
+  display: inline-block;
+  width: 20px;
+  height: 14px;
+  vertical-align: -2px;
+  margin-right: 6px;
+  background-color: currentColor;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+}
+/* Crossing stitch: Ines */
+html[data-theme=selvedge] .mk-her > .nd::before,
+html[data-theme=selvedge] .page.her .prov-line::before {
+  background-color: var(--p-her);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M1 5C8 5 17 19 23 15 M1 15C8 19 17 1 23 5' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M1 5C8 5 17 19 23 15 M1 15C8 19 17 1 23 5' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+/* Loop stitch: Claude Code */
+html[data-theme=selvedge] .mk-agent[data-agent=claude] > .who::before,
+html[data-theme=selvedge] .am-badge[data-agent=claude]::before,
+html[data-theme=selvedge] .as[data-agent=claude]::before,
+html[data-theme=selvedge] .ask-a[data-agent=claude]::before {
+  background-color: var(--p-claude);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 15C11 15 18 9 15 5S5 5 9 10Q14 16 24 15' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 15C11 15 18 9 15 5S5 5 9 10Q14 16 24 15' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+/* Square-step stitch: Codex */
+html[data-theme=selvedge] .mk-agent[data-agent=codex] > .who::before,
+html[data-theme=selvedge] .am-badge[data-agent=codex]::before,
+html[data-theme=selvedge] .as[data-agent=codex]::before,
+html[data-theme=selvedge] .ask-a[data-agent=codex]::before {
+  background-color: var(--p-codex);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 14H5V6H12V14H19V6H24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linejoin='miter'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 14H5V6H12V14H19V6H24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linejoin='miter'/%3E%3C/svg%3E");
+}
+/* Zig-zag stitch: Antigravity */
+html[data-theme=selvedge] .mk-agent[data-agent=antigravity] > .who::before,
+html[data-theme=selvedge] .am-badge[data-agent=antigravity]::before,
+html[data-theme=selvedge] .as[data-agent=antigravity]::before,
+html[data-theme=selvedge] .ask-a[data-agent=antigravity]::before {
+  background-color: var(--p-antigravity);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 15L6 5 12 15 18 5 24 15' fill='none' stroke='%23000' stroke-width='2.4' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Cpath d='M0 15L6 5 12 15 18 5 24 15' fill='none' stroke='%23000' stroke-width='2.4' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+/* ── Reading page: calm flat cloth, never textured under prose ───────────── */
+html[data-theme=selvedge] .page.reading {
+  padding-bottom: 120px;
+  margin-left: var(--sv-warp-w);
+  margin-right: calc(10px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .page.studio {
+  --measure: 68ch;
+}
+@media (max-width: 1160px) {
+  html[data-theme=selvedge] .page.studio {
+    --text-size: 19px;
+    --measure: 64ch;
+  }
+}
+html[data-theme=selvedge] .reading-body {
+  padding-top: 42px;
+}
+html[data-theme=selvedge] .column {
+  background: var(--leaf);
+  color: var(--ink);
+  font-family: var(--f-text);
+  font-variant-numeric: oldstyle-nums;
+  font-variant-ligatures: common-ligatures;
+}
+html[data-theme=selvedge][data-light=night] .column {
+  font-weight: 430;
+}
+html[data-theme=selvedge] .text-head {
+  margin-bottom: 34px;
+}
+html[data-theme=selvedge] .text-title {
+  font-family: var(--f-display);
+  font-size: 48px;
+  line-height: 1.06;
+  letter-spacing: 0;
+  color: var(--ink);
+}
+html[data-theme=selvedge] .pn {
+  font-family: var(--f-label);
+  font-size: 11px;
+  left: -2.4em;
+  color: var(--ink-soft);
+  opacity: 1;
+}
+html[data-theme=selvedge] .desk a {
+  border-bottom: 1px dashed var(--rule);
+}
+html[data-theme=selvedge] .desk a:hover,
+html[data-theme=selvedge] .desk a.on {
+  border-bottom-color: var(--accent);
+  border-bottom-style: solid;
+}
+
+/* Highlights: crisp textile under-threads (survive greyscale) */
+html[data-theme=selvedge] mark.hl {
+  background: none;
+  color: inherit;
+  text-decoration: underline solid color-mix(in srgb, var(--p-her) 76%, transparent) 1.6px;
+  text-underline-offset: .22em;
+}
+html[data-theme=selvedge] mark.hl.k-crossref {
+  text-decoration-style: double;
+  text-decoration-color: var(--accent-ink);
+  text-decoration-thickness: 1.6px;
+}
+html[data-theme=selvedge] mark.hl.k-objection {
+  text-decoration-style: wavy;
+  text-decoration-color: var(--p-her);
+  text-decoration-thickness: 1.5px;
+}
+html[data-theme=selvedge] mark.hl.k-question {
+  text-decoration-style: dashed;
+  text-decoration-color: var(--p-her);
+  text-decoration-thickness: 1.6px;
+}
+html[data-theme=selvedge] mark.hl.lit {
+  background: color-mix(in srgb, var(--p-her) 11%, transparent);
+  outline: 1.5px dashed var(--p-her);
+  outline-offset: 2px;
+}
+html[data-theme=selvedge] .asked {
+  text-decoration: underline double 2px;
+  text-underline-offset: .24em;
+}
+html[data-theme=selvedge] .was-asked {
+  box-shadow: -8px 0 0 -6px var(--p-claude);
+}
+
+/* Tethers: hers solid raspberry, agents dotted/dashed */
+html[data-theme=selvedge] .tether.her {
+  stroke: var(--p-her);
+  stroke-width: 1.35;
+  opacity: .62;
+}
+html[data-theme=selvedge] .tether.agent {
+  stroke-width: 1.75;
+  stroke-dasharray: 2.5 4.5;
+  stroke-linecap: round;
+  opacity: .85;
+}
+
+/* ── Her notes (RIGHT margin — position is identity) ─────────────────────── */
+html[data-theme=selvedge] .note {
+  padding-left: 18px;
+  position: relative;
+}
+html[data-theme=selvedge] .margin.right .note {
+  position: absolute;
+}
+html[data-theme=selvedge] .note::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 10px;
+  background-color: var(--p-her);
+  opacity: .6;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='22' viewBox='0 0 10 22'%3E%3Cpath d='M2 0C8 5.5 8 5.5 2 11C8 16.5 8 16.5 2 22M8 0C2 5.5 2 5.5 8 11C2 16.5 2 16.5 8 22' fill='none' stroke='%23000' stroke-width='1.35'/%3E%3C/svg%3E") repeat-y left top;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='22' viewBox='0 0 10 22'%3E%3Cpath d='M2 0C8 5.5 8 5.5 2 11C8 16.5 8 16.5 2 22M8 0C2 5.5 2 5.5 8 11C2 16.5 2 16.5 8 22' fill='none' stroke='%23000' stroke-width='1.35'/%3E%3C/svg%3E") repeat-y left top;
+}
+html[data-theme=selvedge] .note .nd {
+  color: var(--p-her);
+  margin-bottom: 4px;
+}
+html[data-theme=selvedge] .note .nt {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: 15.5px;
+  line-height: 1.42;
+  color: var(--ink-her);
+}
+html[data-theme=selvedge] .note.inline {
+  position: relative;
+  border-left: 0;
+  padding-left: 20px;
+}
+html[data-theme=selvedge] .note-input {
+  border: 0;
+  border-bottom: 1.5px solid var(--p-her);
+  padding: 6px 2px;
+  font-family: var(--f-her);
+  color: var(--ink-her);
+}
+
+/* ── Studio: drafting cloth in Vollkorn + raspberry Jacquard title + frayed hem */
+html[data-theme=selvedge] .studio .text-title,
+html[data-theme=selvedge] .studio .chap {
+  color: var(--p-her);
+}
+html[data-theme=selvedge] .studio .manuscript {
+  font-family: var(--f-her);
+  color: var(--ink);
+  caret-color: var(--p-her);
+}
+html[data-theme=selvedge] .studio .manuscript::after {
+  content: "";
+  display: block;
+  height: 54px;
+  margin-top: 28px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--p-her) 0 1.4px,
+    transparent 1.4px 7px
+  );
+  -webkit-mask-image: linear-gradient(#000, transparent);
+  mask-image: linear-gradient(#000, transparent);
+  opacity: .56;
+}
+html[data-theme=selvedge] .studio .chapters {
+  padding-left: 14px;
+  border-left: 1.5px dashed color-mix(in srgb, var(--p-her) 45%, transparent);
+}
+html[data-theme=selvedge] .studio .chl {
+  color: var(--ink);
+}
+html[data-theme=selvedge] .studio .chl.st-stalled,
+html[data-theme=selvedge] .studio .chl.st-unwritten {
+  opacity: 1;
+  color: var(--ink-soft);
+  font-style: italic;
+}
+html[data-theme=selvedge] .studio .chl.on {
+  color: var(--ink-her);
+  text-decoration-color: var(--accent);
+}
+
+/* ── Agents (LEFT margin & everywhere): UNBOXED, distinct non-condensed voices, SVG stitch edge */
+html[data-theme=selvedge] .mk-agent {
+  background: transparent;
+  color: var(--p-claude);
+  font-family: var(--f-claude);
+  padding: 4px 4px 8px 20px;
+}
+html[data-theme=selvedge] .mk-agent:not(.margin > *) {
+  position: relative;
+}
+html[data-theme=selvedge] .mk-agent[data-agent=codex] {
+  color: var(--p-codex);
+  font-family: var(--f-codex);
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme=selvedge] .mk-agent[data-agent=antigravity] {
+  color: var(--p-antigravity);
+  font-family: var(--f-antigravity);
+}
+/* Vertical greyscale-safe SVG stitch borders on every agent block (except inline badges) */
+html[data-theme=selvedge] .mk-agent:not(.am-badge)::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 12px;
+  background-color: currentColor;
+  -webkit-mask-repeat: repeat-y;
+  -webkit-mask-position: left top;
+  mask-repeat: repeat-y;
+  mask-position: left top;
+}
+/* Claude: looping / undulating vertical thread */
+html[data-theme=selvedge] .mk-agent[data-agent=claude]:not(.am-badge)::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='26' viewBox='0 0 12 26'%3E%3Cpath d='M6 0 C10 5.5 10 9.5 6 13 C2 16.5 2 20.5 6 26' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='26' viewBox='0 0 12 26'%3E%3Cpath d='M6 0 C10 5.5 10 9.5 6 13 C2 16.5 2 20.5 6 26' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+/* Claude inferred: broken/dashed looping stitch */
+html[data-theme=selvedge] .mk-agent.mk-inferred[data-agent=claude]:not(.am-badge)::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='26' viewBox='0 0 12 26'%3E%3Cpath d='M6 0 C10 5.5 10 9.5 6 13 C2 16.5 2 20.5 6 26' fill='none' stroke='%23000' stroke-width='1.9' stroke-dasharray='5 4' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='26' viewBox='0 0 12 26'%3E%3Cpath d='M6 0 C10 5.5 10 9.5 6 13 C2 16.5 2 20.5 6 26' fill='none' stroke='%23000' stroke-width='1.9' stroke-dasharray='5 4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+/* Codex: square-step vertical stitch */
+html[data-theme=selvedge] .mk-agent[data-agent=codex]:not(.am-badge)::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='20' viewBox='0 0 12 20'%3E%3Cpath d='M4 0 V5 H9 V12 H4 V20' fill='none' stroke='%23000' stroke-width='1.9' stroke-linejoin='miter'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='20' viewBox='0 0 12 20'%3E%3Cpath d='M4 0 V5 H9 V12 H4 V20' fill='none' stroke='%23000' stroke-width='1.9' stroke-linejoin='miter'/%3E%3C/svg%3E");
+}
+html[data-theme=selvedge] .mk-agent.mk-inferred[data-agent=codex]:not(.am-badge)::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='20' viewBox='0 0 12 20'%3E%3Cpath d='M4 0 V5 H9 V12 H4 V20' fill='none' stroke='%23000' stroke-width='1.9' stroke-dasharray='4 3.5' stroke-linejoin='miter'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='20' viewBox='0 0 12 20'%3E%3Cpath d='M4 0 V5 H9 V12 H4 V20' fill='none' stroke='%23000' stroke-width='1.9' stroke-dasharray='4 3.5' stroke-linejoin='miter'/%3E%3C/svg%3E");
+}
+/* Antigravity: zig-zag vertical stitch */
+html[data-theme=selvedge] .mk-agent[data-agent=antigravity]:not(.am-badge)::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+html[data-theme=selvedge] .mk-agent.mk-inferred[data-agent=antigravity]:not(.am-badge)::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-dasharray='4 3.5' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-dasharray='4 3.5' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+/* Inferred running-stitch underline on the epistemic header */
+html[data-theme=selvedge] .mk-agent.mk-inferred > .who {
+  display: inline-block;
+  padding-bottom: 2px;
+  border-bottom: 1.5px dashed currentColor;
+  margin-bottom: 6px;
+}
+html[data-theme=selvedge] .mk-agent .label {
+  color: currentColor;
+  opacity: 1;
+}
+html[data-theme=selvedge] .mk-agent .gt {
+  font-weight: 600;
+  font-size: 14.5px;
+  line-height: 1.32;
+}
+html[data-theme=selvedge] .gloss,
+html[data-theme=selvedge] .summon {
+  font-size: 14px;
+  line-height: 1.48;
+}
+html[data-theme=selvedge] .gloss[data-agent=codex],
+html[data-theme=selvedge] .summon[data-agent=codex] {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+html[data-theme=selvedge] .gloss[data-agent=codex] .gt {
+  font-size: 13px;
+}
+html[data-theme=selvedge] .summon.composer {
+  background: var(--sv-paper);
+  color: var(--ink);
+  border: 1px dashed var(--ink);
+  padding: 12px 14px;
+}
+html[data-theme=selvedge] .contest,
+html[data-theme=selvedge] .her-reply {
+  background: transparent;
+  border-left: 2px solid var(--p-her);
+  padding: 6px 10px;
+  color: var(--ink-her);
+  font-family: var(--f-her);
+  font-style: italic;
+}
+html[data-theme=selvedge] .vb {
+  font-family: var(--f-label);
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  border: 1px dashed currentColor;
+  padding: 5px 10px;
+}
+html[data-theme=selvedge] .vb:hover {
+  border-style: solid;
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+html[data-theme=selvedge] .selbar {
+  background: var(--ink);
+  color: var(--leaf);
+  border-bottom: 2px solid var(--accent);
+}
+
+/* ── Confidence meter: catenary tension curve (decorated in theme.js) ────── */
+html[data-theme=selvedge] .conf {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 6px;
+}
+html[data-theme=selvedge] .conf .bar {
+  width: 136px;
+  height: 28px;
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+}
+html[data-theme=selvedge] .conf .bar.sv-cat-wide {
+  width: 260px;
+  height: 60px;
+}
+html[data-theme=selvedge] .conf .bar svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+}
+html[data-theme=selvedge] .conf .cn {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: 12.5px;
+  letter-spacing: .07em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Library detail bar & tools (scaled with --ax-scale; zero title/note clamping) ── */
+html[data-theme=selvedge] .page.library .where {
+  padding-top: calc(14px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .page.library .lib-top {
+  padding-right: calc(52px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .page.library .lib-tools {
+  gap: calc(28px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .page.library .shelf {
+  margin-top: calc(6px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .find {
+  font-family: var(--f-text);
+  font-style: italic;
+  width: calc(280px * var(--ax-scale, 1));
+  font-size: calc(17px * var(--ax-scale, 1));
+  border-bottom: 1.5px dashed var(--ink-soft);
+}
+html[data-theme=selvedge] .find:focus {
+  border-bottom-style: solid;
+  border-bottom-color: var(--ink);
+}
+html[data-theme=selvedge] .sorts {
+  font-family: var(--f-label);
+  font-size: calc(12.5px * var(--ax-scale, 1));
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  gap: calc(12px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .sort.on {
+  border-bottom: 2px solid var(--accent);
+  color: var(--ink);
+}
+html[data-theme=selvedge] .lib-detail {
+  background: var(--leaf);
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 38%, transparent);
+  height: calc(196px * var(--ax-scale, 1));
+  grid-template-columns: 1.25fr 1.4fr minmax(calc(220px * var(--ax-scale, 1)), .72fr);
+  padding: calc(14px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1));
+  gap: calc(36px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .lib-detail .label {
+  font-size: calc(var(--label-size) * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .ld-title {
+  font-family: var(--f-display);
+  font-size: calc(30px * var(--ax-scale, 1));
+  line-height: 1.06;
+  color: var(--ink);
+  margin: calc(4px * var(--ax-scale, 1)) 0 calc(5px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .ld-note p {
+  font-family: var(--f-her);
+  font-style: italic;
+  font-size: calc(15.5px * var(--ax-scale, 1));
+  line-height: 1.4;
+  color: var(--ink-her);
+  margin: calc(4px * var(--ax-scale, 1)) 0 calc(5px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .open-btn {
+  background: var(--ink);
+  color: var(--leaf);
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: calc(14px * var(--ax-scale, 1));
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  padding: calc(12px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1));
+  border-left: calc(4px * var(--ax-scale, 1)) solid var(--accent);
+  margin-bottom: calc(10px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .open-btn .k {
+  color: #FFBE0A;
+  opacity: 1;
+  border-bottom-color: #FFBE0A;
+  margin-left: 6px;
+  white-space: nowrap;
+}
+html[data-theme=selvedge][data-light=night] .open-btn {
+  background: var(--accent);
+  color: #191825;
+  border-left-color: var(--p-her);
+}
+html[data-theme=selvedge][data-light=night] .open-btn .k {
+  color: #191825;
+  opacity: 1;
+  border-bottom-color: #191825;
+}
+html[data-theme=selvedge] .ms-link .mt {
+  font-family: var(--f-her);
+  color: var(--ink-her);
+  font-size: calc(16px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .ms-link.on .mt {
+  text-decoration: underline 2px var(--accent);
+  text-underline-offset: 3px;
+}
+@media (max-width: 1420px) {
+  html[data-theme=selvedge] .page.library .where { padding: 4px 26px 0; }
+  html[data-theme=selvedge] .page.library .lib-top { padding-right: 26px; }
+  html[data-theme=selvedge] .page.library .place-title { font-size: 36px; }
+  html[data-theme=selvedge] .page.library .lib-tools { padding-bottom: 2px; gap: 18px; }
+  html[data-theme=selvedge] .page.library .find { width: 220px; padding: 4px 2px; font-size: 15.5px; }
+  html[data-theme=selvedge] .page.library .shelf { margin-top: 2px; }
+  html[data-theme=selvedge] .lib-detail { padding: 10px 26px; gap: 22px; height: 146px; }
+  html[data-theme=selvedge] .ld-title { font-size: 22px; margin: 2px 0 3px; }
+  html[data-theme=selvedge] .ld-note p { font-size: 14px; line-height: 1.34; margin: 2px 0 4px; }
+  html[data-theme=selvedge] .open-btn { padding: 10px 14px; font-size: 13px; margin-bottom: 4px; }
+}
+@media (max-width: 1120px) {
+  html[data-theme=selvedge] .page.library .find { width: 170px; }
+  html[data-theme=selvedge] .page.library .lib-tools { gap: 14px; }
+  html[data-theme=selvedge] .lib-detail { height: 148px; padding: 9px 22px; gap: 18px; }
+  html[data-theme=selvedge] .ld-title { font-size: 20px; }
+  html[data-theme=selvedge] .ld-note p { font-size: 13.5px; line-height: 1.32; }
+}
+
+/* ── Shelf slot: Multi-rod room of dyed-silk Canvas 2D hanks ─────────────── */
+html[data-theme=selvedge] .sv-room {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0 calc(var(--sv-pad-r, 44px) + calc(10px * var(--ax-scale, 1))) 0 var(--sv-pad-l, 44px);
+  overflow: hidden;
+  user-select: none;
+}
+html[data-theme=selvedge] .sv-bay {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+}
+html[data-theme=selvedge] .sv-bay[hidden] {
+  display: none;
+}
+html[data-theme=selvedge] .sv-bay-rods {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+}
+html[data-theme=selvedge] .sv-rod-block {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+}
+html[data-theme=selvedge] .sv-rod-ticks {
+  position: relative;
+  height: calc(16px * var(--ax-scale, 1));
+  flex: none;
+  pointer-events: none;
+}
+html[data-theme=selvedge] .sv-room.is-compact .sv-rod-ticks {
+  height: 14px;
+}
+html[data-theme=selvedge] .sv-rod-tick {
+  position: absolute;
+  top: 0;
+  font: 600 calc(11px * var(--ax-scale, 1))/1 var(--f-label);
+  letter-spacing: .09em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  border-left: 1px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+  padding: 1px 0 calc(4px * var(--ax-scale, 1)) calc(5px * var(--ax-scale, 1));
+  white-space: nowrap;
+  font-variant-numeric: oldstyle-nums;
+}
+html[data-theme=selvedge] .sv-rod-tick.mine {
+  color: var(--p-her);
+  border-left-color: color-mix(in srgb, var(--p-her) 65%, transparent);
+}
+html[data-theme=selvedge] .sv-rod-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+html[data-theme=selvedge] .sv-iron-rod {
+  position: absolute;
+  left: -8px;
+  right: -8px;
+  top: calc(var(--sv-rod-y, 10px) - calc(2px * var(--ax-scale, 1)));
+  height: calc(3.5px * var(--ax-scale, 1));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ink) 74%, var(--leaf)) 0%,
+    var(--ink) 45%,
+    color-mix(in srgb, var(--ink) 88%, #000) 100%
+  );
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .14);
+  pointer-events: none;
+  z-index: 1;
+}
+html[data-theme=selvedge][data-light=night] .sv-iron-rod {
+  background: linear-gradient(180deg, #6A6784 0%, #3E3B54 55%, #161522 100%);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .45);
+}
+html[data-theme=selvedge] .sv-rod-row {
+  position: relative;
+  height: 100%;
+  display: grid;
+  align-items: stretch;
+  z-index: 2;
+}
+html[data-theme=selvedge] .sv-hank {
+  position: relative;
+  height: 100%;
+  padding: 0;
+  cursor: pointer;
+  overflow: visible;
+  transition: opacity var(--dur) var(--ease);
+}
+html[data-theme=selvedge] .sv-hank.works-start::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: calc(var(--sv-rod-y, 10px) - 6px);
+  height: calc(var(--sv-hank-h, 128px) - 4px);
+  width: 0;
+  border-left: 1px dashed color-mix(in srgb, var(--p-her) 44%, transparent);
+  pointer-events: none;
+}
+html[data-theme=selvedge] .sv-skein-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--sv-hank-h, 128px);
+  display: block;
+  pointer-events: none;
+  transition: transform var(--dur) var(--ease);
+}
+html[data-theme=selvedge] .sv-hank-canvas {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  display: block;
+  pointer-events: none;
+}
+html[data-theme=selvedge] .sv-hank:hover {
+  z-index: 5;
+}
+html[data-theme=selvedge] .sv-hank:hover .sv-skein-box {
+  transform: translateY(2px);
+}
+html[data-theme=selvedge] .sv-plumb {
+  position: absolute;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-0.5px);
+  background: repeating-linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--ink) 28%, transparent) 0 2px,
+    transparent 2px 4.5px
+  );
+  pointer-events: none;
+  z-index: 1;
+}
+html[data-theme=selvedge] .sv-hank.mine .sv-plumb {
+  background: repeating-linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--p-her) 44%, transparent) 0 2px,
+    transparent 2px 4.5px
+  );
+}
+html[data-theme=selvedge] .sv-hank-title {
+  position: absolute;
+  left: 50%;
+  transform: translateX(calc(-50% + var(--sv-dx, 0px)));
+  width: max-content;
+  max-width: var(--sv-title-w, 112px);
+  font: 400 calc(12px * var(--ax-scale, 1))/1.14 var(--f-text);
+  color: var(--ink);
+  text-align: center;
+  text-wrap: balance;
+  padding: 1px 3px 1px;
+  z-index: 2;
+  pointer-events: none;
+}
+html[data-theme=selvedge] .sv-room.is-compact .sv-hank-title,
+html[data-theme=selvedge] .sv-room.is-paged .sv-hank-title {
+  font-size: 11.5px;
+  line-height: 1.12;
+}
+html[data-theme=selvedge] .sv-hank.edge-l .sv-hank-title {
+  left: -4px;
+  transform: translateX(var(--sv-dx, 0px));
+  max-width: var(--sv-edge-title-w, 84px);
+  text-align: left;
+}
+html[data-theme=selvedge] .sv-hank.edge-r .sv-hank-title {
+  left: auto;
+  right: -4px;
+  transform: translateX(var(--sv-dx, 0px));
+  max-width: var(--sv-edge-title-w, 84px);
+  text-align: right;
+}
+html[data-theme=selvedge] .sv-hank.mine .sv-hank-title {
+  font-family: var(--f-her);
+  font-style: italic;
+  color: var(--ink-her);
+}
+html[data-theme=selvedge] .sv-hank:hover .sv-hank-title {
+  font-weight: 600;
+  color: var(--ink);
+  background: color-mix(in srgb, var(--leaf) 92%, transparent);
+  z-index: 7;
+}
+html[data-theme=selvedge] .sv-hank:hover .sv-plumb {
+  background: var(--accent);
+}
+/* Unmistakable .on selection: warm woven cloth band + marigold rod clasp + stitched title tag */
+html[data-theme=selvedge] .sv-hank.on {
+  z-index: 6;
+}
+html[data-theme=selvedge] .sv-hank.on .sv-skein-box {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 18%, var(--sv-paper)) 0%,
+    color-mix(in srgb, var(--accent) 10%, transparent) 100%
+  );
+  box-shadow: inset 1px 0 0 color-mix(in srgb, var(--accent) 52%, transparent),
+              inset -1px 0 0 color-mix(in srgb, var(--accent) 52%, transparent);
+}
+html[data-theme=selvedge][data-light=night] .sv-hank.on .sv-skein-box {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 22%, var(--sv-paper)) 0%,
+    color-mix(in srgb, var(--accent) 11%, transparent) 100%
+  );
+}
+html[data-theme=selvedge] .sv-hank.on::after {
+  content: "";
+  position: absolute;
+  top: calc(var(--sv-rod-y, 10px) - calc(5px * var(--ax-scale, 1)));
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(26px * var(--ax-scale, 1));
+  height: calc(7px * var(--ax-scale, 1));
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--ink);
+  z-index: 8;
+  pointer-events: none;
+}
+html[data-theme=selvedge] .sv-hank.on .sv-plumb {
+  width: 2px;
+  transform: translateX(-1px);
+  background: var(--accent);
+}
+html[data-theme=selvedge] .sv-hank.on .sv-hank-title {
+  font-weight: 700;
+  color: var(--ink);
+  background: var(--sv-paper);
+  border-bottom: 2px solid var(--accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .12);
+  z-index: 8;
+}
+html[data-theme=selvedge] .sv-hank.mine.on .sv-hank-title {
+  color: var(--ink-her);
+}
+html[data-theme=selvedge] .sv-hank.dim:not(.on) {
+  opacity: .14;
+  filter: saturate(.18);
+}
+html[data-theme=selvedge] .sv-hank.dim:not(.on) .sv-hank-title {
+  opacity: .5;
+}
+/* Paged bay edge arrows (right/left ends of the rods where the eye lands) */
+html[data-theme=selvedge] .sv-edge-turn {
+  flex: none;
+  width: 58px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 4px;
+  color: var(--ink);
+  font-family: var(--f-label);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+html[data-theme=selvedge] .sv-edge-next {
+  margin-left: 8px;
+  border-left: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--sv-paper) 75%, transparent) 100%);
+}
+html[data-theme=selvedge] .sv-edge-prev {
+  margin-right: 8px;
+  border-right: 1.5px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+  background: linear-gradient(270deg, transparent 0%, color-mix(in srgb, var(--sv-paper) 75%, transparent) 100%);
+}
+html[data-theme=selvedge] .sv-edge-turn:hover {
+  background: var(--sv-paper);
+  color: var(--accent-ink);
+}
+html[data-theme=selvedge] .sv-edge-arr {
+  font-size: 26px;
+  line-height: 1;
+  color: var(--accent-ink);
+}
+html[data-theme=selvedge] .sv-edge-txt {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  text-align: center;
+  line-height: 1.25;
+}
+/* Paged bay switcher bar (only shown at narrower/shorter viewports like 1024×720) */
+html[data-theme=selvedge] .sv-bay-bar {
+  flex: none;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  padding-bottom: 2px;
+}
+html[data-theme=selvedge] .sv-bay-btn {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 10px;
+  font-family: var(--f-label);
+  font-size: 12.5px;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  border-bottom: 2px solid transparent;
+  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+}
+html[data-theme=selvedge] .sv-bay-btn:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+html[data-theme=selvedge] .sv-bay-btn.on {
+  color: var(--ink);
+  border-bottom-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+html[data-theme=selvedge] .sv-bay-num {
+  font-weight: 700;
+  color: var(--accent-ink);
+}
+html[data-theme=selvedge] .sv-bay-dot {
+  display: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+html[data-theme=selvedge] .sv-bay-btn.has-hit .sv-bay-dot {
+  display: inline-block;
+}
+
+/* ── Ornament slot: left chapter warp strip + silent right selvedge edge ── */
+.sv-orn-selvedge {
+  position: fixed;
+  right: 0;
+  top: 52px;
+  bottom: 0;
+  width: calc(10px * var(--ax-scale, 1));
+  pointer-events: none;
+  border-left: 1px solid color-mix(in srgb, var(--ink) 28%, transparent);
+  background:
+    repeating-linear-gradient(
+      0deg,
+      rgba(255, 255, 255, .14) 0 1px,
+      transparent 1px 4px
+    ),
+    linear-gradient(90deg, #d2c5bb, #f5ead4 40%, #d2c5bb);
+  opacity: .72;
+}
+html[data-theme=selvedge][data-light=night] .sv-orn-selvedge {
+  background: linear-gradient(90deg, #26243a, #3c3950 40%, #26243a);
+  opacity: .8;
+  border-left-color: rgba(216, 214, 210, .2);
+}
+.sv-orn-warp {
+  position: fixed;
+  left: 0;
+  top: 52px;
+  bottom: 0;
+  width: var(--sv-warp-w);
+  pointer-events: none;
+  box-shadow: inset -3px 0 0 var(--ink);
+  filter: saturate(.72) brightness(1.03);
+}
+html[data-theme=selvedge][data-light=night] .sv-orn-warp {
+  filter: saturate(.92) brightness(.88);
+  box-shadow: inset -3px 0 0 #0a0a18;
+}
+.sv-orn-warp.warp-reader {
+  background:
+    linear-gradient(
+      90deg,
+      rgba(10, 10, 33, .28) 0%,
+      rgba(255, 255, 255, .14) 24%,
+      rgba(10, 10, 33, .16) 52%,
+      rgba(212, 226, 255, .14) 76%,
+      rgba(10, 10, 33, .34) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      #0a0a21 0 3px,
+      #1023a9 3px 8px,
+      #2d4fe6 8px 13px,
+      #7d93fd 13px 15px,
+      #10174d 15px 21px,
+      #282865 21px 26px,
+      #1023a9 26px 32px,
+      #0a0a21 32px 35px,
+      #2d4fe6 35px 41px,
+      #7473a7 41px 44px
+    );
+}
+.sv-orn-warp.warp-studio {
+  background:
+    repeating-linear-gradient(
+      90deg,
+      #f5ead4 0 3px,
+      #d2c5bb 3px 4px,
+      #fffdf7 4px 8px
+    ) 0 58% / 100% 42px no-repeat,
+    linear-gradient(
+      90deg,
+      rgba(83, 13, 52, .25) 0%,
+      rgba(255, 190, 208, .15) 28%,
+      rgba(83, 13, 52, .18) 58%,
+      rgba(255, 190, 208, .14) 80%,
+      rgba(28, 32, 48, .3) 100%
+    ),
+    repeating-linear-gradient(
+      90deg,
+      #530d34 0 3px,
+      #ae064b 3px 9px,
+      #ea1c62 9px 14px,
+      #ff6290 14px 16px,
+      #530d34 16px 21px,
+      #ae064b 21px 28px,
+      #ea1c62 28px 34px,
+      #530d34 34px 38px,
+      #ae064b 38px 44px
+    );
+}
+
+/* ── Furniture slot: weft picks & sliding marigold shuttle on the warp ───── */
+.sv-loom-rail {
+  position: fixed;
+  left: 0;
+  top: 52px;
+  bottom: 0;
+  width: var(--sv-warp-w);
+  pointer-events: none;
+  z-index: 2;
+  overflow: visible;
+}
+.sv-weft-pick {
+  position: absolute;
+  left: 0;
+  right: -4px;
+  height: 3px;
+  background: linear-gradient(180deg, rgba(28, 32, 48, .48) 0 1px, var(--pick-col, #E88800) 1px 3px);
+}
+.sv-loom-rail.sv-rail-her { left: auto; right: 0; width: 10px; }
+.sv-rail-her .sv-weft-pick { left: -6px; right: 0; }
+.sv-weft-pick.pick-her {
+  --pick-col: #EA1C62;
+  box-shadow: 0 1px 0 rgba(255, 190, 10, .65);
+}
+.sv-weft-pick.pick-claude { --pick-col: #00A46C; }
+.sv-weft-pick.pick-codex { --pick-col: #4C76FF; }
+.sv-weft-pick.pick-antigravity { --pick-col: #B26EFF; }
+.sv-shuttle {
+  position: absolute;
+  left: -2px;
+  width: calc(var(--sv-warp-w) + 10px);
+  height: 22px;
+  top: 10px;
+  will-change: transform;
+  transition: transform 90ms linear;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, .28));
+}
+
+/* ── Shared split-view scaling & contrast (Her memory, Agents' memory, Discoveries) ── */
+html[data-theme=selvedge] .page.memory .mem-split,
+html[data-theme=selvedge] .page.discovery .mem-split {
+  grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr;
+}
+html[data-theme=selvedge] .modes a,
+html[data-theme=selvedge] .agent-switch a {
+  opacity: 1;
+}
+html[data-theme=selvedge] .mi {
+  grid-template-columns: calc(60px * var(--ax-scale, 1)) 1fr;
+  padding: calc(6px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1));
+  font-size: calc(14.5px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .mi .md {
+  font-size: calc(11.5px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .mi .mk {
+  font-size: calc(11px * var(--ax-scale, 1));
+}
+/* Fix Her notes in books list rows that omit .md (prevent .mt colliding with .mk) */
+html[data-theme=selvedge] .mi:not(:has(.md)) {
+  grid-template-columns: 1fr auto;
+  column-gap: 14px;
+  align-items: baseline;
+}
+html[data-theme=selvedge] .mi:not(:has(.md)) .mt {
+  grid-column: 1;
+}
+html[data-theme=selvedge] .mi:not(:has(.md)) .mk {
+  grid-column: 2;
+  white-space: nowrap;
+}
+/* Large monitors: scale entry/discovery reading panes cleanly while keeping 62–70 cpl */
+html[data-theme=selvedge] .mem-pane > .entry,
+html[data-theme=selvedge] .disc-pane > .disc {
+  zoom: var(--ax-scale, 1);
+}
+
+/* ── Her memory: raspberry fringe divider, Vollkorn years & prose ────────── */
+html[data-theme=selvedge] .page.her .modes {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: calc(13px * var(--ax-scale, 1));
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+html[data-theme=selvedge] .page.her .modes a:hover {
+  color: var(--ink);
+}
+html[data-theme=selvedge] .page.her .modes a.on {
+  border-bottom-color: var(--p-her);
+  color: var(--ink-her);
+}
+html[data-theme=selvedge] .page.her .mem-split {
+  border-top: 2.5px solid var(--p-her);
+  position: relative;
+  grid-template-rows: 22px minmax(0, 1fr);
+}
+html[data-theme=selvedge] .sv-fringe-bar {
+  grid-column: 1 / -1;
+  position: relative;
+  height: 22px;
+  pointer-events: none;
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='22' viewBox='0 0 96 22' fill='none'%3E%3Cline x1='8' y1='0' x2='8' y2='15' stroke='%23ea1c62' stroke-width='2' opacity='0.5'/%3E%3Cline x1='20' y1='0' x2='20' y2='20' stroke='%23ae064b' stroke-width='2' opacity='0.44'/%3E%3Cline x1='32' y1='0' x2='32' y2='12' stroke='%23e88800' stroke-width='1.8' opacity='0.5'/%3E%3Cline x1='44' y1='0' x2='44' y2='18' stroke='%23ea1c62' stroke-width='2' opacity='0.44'/%3E%3Cline x1='56' y1='0' x2='56' y2='13' stroke='%23ae064b' stroke-width='2' opacity='0.48'/%3E%3Cline x1='68' y1='0' x2='68' y2='21' stroke='%23ea1c62' stroke-width='2' opacity='0.4'/%3E%3Cline x1='80' y1='0' x2='80' y2='16' stroke='%23ae064b' stroke-width='2' opacity='0.46'/%3E%3Cline x1='90' y1='0' x2='90' y2='11' stroke='%23e88800' stroke-width='1.8' opacity='0.48'/%3E%3C/svg%3E") repeat-x left top,
+    var(--leaf);
+  border-bottom: 1px dashed color-mix(in srgb, var(--ink) 14%, transparent);
+}
+html[data-theme=selvedge] .page.her .mem-index {
+  background: var(--ground);
+  padding-top: 6px;
+  border-right: 1px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+}
+html[data-theme=selvedge] .page.her .mem-pane {
+  padding-top: 24px;
+  background: var(--leaf);
+}
+html[data-theme=selvedge] .page.her .yr {
+  font-family: var(--f-her);
+  font-weight: 700;
+  font-size: calc(16px * var(--ax-scale, 1));
+  letter-spacing: .04em;
+  color: var(--p-her);
+  background-color: var(--list-ground, var(--ground));
+  border-bottom: 1px dashed color-mix(in srgb, var(--p-her) 28%, transparent);
+  padding: calc(12px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(5px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .page.her .mi.on {
+  background: color-mix(in srgb, var(--p-her) 10%, transparent);
+  border-left: 3px solid var(--p-her);
+}
+html[data-theme=selvedge] .entry-title {
+  font-family: var(--f-display);
+  font-size: 42px;
+  line-height: 1.06;
+  color: var(--ink);
+}
+html[data-theme=selvedge] .page.her .entry-text.mk-her p {
+  font-family: var(--f-her);
+  color: var(--ink);
+}
+html[data-theme=selvedge] .page.her .entry-text.mk-correspondent p {
+  font-family: var(--f-text);
+  color: var(--p-correspondent);
+}
+html[data-theme=selvedge] .hn {
+  padding-left: 16px;
+  border-left: 1.5px dashed color-mix(in srgb, var(--p-her) 45%, transparent);
+}
+html[data-theme=selvedge] .hn p.mk-her {
+  font-family: var(--f-her);
+  color: var(--ink-her);
+}
+
+/* ── Agents' memory: linen tension bay & stitched catenary voice ─────────── */
+html[data-theme=selvedge] .page.agents .agent-switch .as {
+  font-family: var(--f-claude);
+  font-size: calc(15.5px * var(--ax-scale, 1));
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  padding-bottom: 4px;
+}
+html[data-theme=selvedge] .page.agents .agent-switch .as[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-size: calc(14px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .page.agents .agent-switch .as[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+}
+html[data-theme=selvedge] .page.agents .mem-split {
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 40%, transparent);
+}
+html[data-theme=selvedge] .page.agents .mem-index {
+  background: var(--ground);
+  border-right: 1px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+}
+html[data-theme=selvedge] .page.agents .yr.am-g {
+  font-family: var(--f-claude);
+  font-weight: 700;
+  font-size: calc(11.5px * var(--ax-scale, 1));
+  letter-spacing: .12em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background-color: var(--list-ground, var(--ground));
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 26%, transparent);
+  margin-top: 0;
+  padding: calc(14px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .page.agents[data-agent=claude] .mi.on {
+  background: color-mix(in srgb, var(--p-claude) 11%, transparent);
+  border-left: 3px solid var(--p-claude);
+}
+html[data-theme=selvedge] .page.agents[data-agent=codex] .mi.on {
+  background: color-mix(in srgb, var(--p-codex) 11%, transparent);
+  border-left: 3px solid var(--p-codex);
+}
+html[data-theme=selvedge] .page.agents[data-agent=antigravity] .mi.on {
+  background: color-mix(in srgb, var(--p-antigravity) 11%, transparent);
+  border-left: 3px solid var(--p-antigravity);
+}
+html[data-theme=selvedge] .am-mi.st-refuted,
+html[data-theme=selvedge] .am-mi.st-abandoned,
+html[data-theme=selvedge] .am-mi.st-withdrawn {
+  opacity: 1;
+  color: var(--ink-soft);
+}
+html[data-theme=selvedge] .am-mi.st-refuted .mt,
+html[data-theme=selvedge] .am-mi.st-abandoned .mt,
+html[data-theme=selvedge] .am-mi.st-withdrawn .mt {
+  text-decoration: line-through;
+}
+html[data-theme=selvedge] .page.agents .mem-pane {
+  background:
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--ink) 4%, transparent) 0 1px, transparent 1px 4px),
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 3.5%, transparent) 0 1px, transparent 1px 5px),
+    var(--ground-2);
+}
+html[data-theme=selvedge] .am-entry {
+  background: var(--leaf);
+  padding: 28px 34px 36px;
+  border-top: 2.5px solid var(--p-claude);
+  border-bottom: 1.5px dashed color-mix(in srgb, var(--ink) 35%, transparent);
+}
+html[data-theme=selvedge] .am-entry[data-agent=codex] { border-top-color: var(--p-codex); }
+html[data-theme=selvedge] .am-entry[data-agent=antigravity] { border-top-color: var(--p-antigravity); }
+html[data-theme=selvedge] .am-title {
+  font-family: var(--f-claude);
+  font-weight: 600;
+  font-size: 30px;
+  line-height: 1.2;
+  letter-spacing: -.01em;
+  color: var(--p-claude);
+}
+html[data-theme=selvedge] .am-title[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-size: 25px;
+  line-height: 1.28;
+  color: var(--p-codex);
+}
+html[data-theme=selvedge] .am-title[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  color: var(--p-antigravity);
+}
+html[data-theme=selvedge] .am-badge.mk-agent {
+  padding: 3px 10px 3px 6px;
+  border-bottom: 1.5px dashed currentColor;
+  font-weight: 600;
+  font-size: 13px;
+}
+html[data-theme=selvedge] .am-voice {
+  position: relative;
+  font-family: var(--f-claude);
+  font-size: 17.5px;
+  line-height: 1.58;
+  border-left: 0;
+  margin-left: 0;
+  padding-left: 22px;
+  color: var(--ink);
+}
+html[data-theme=selvedge] .am-voice[data-agent=codex] {
+  font-family: var(--f-codex);
+  font-size: 15.5px;
+  line-height: 1.62;
+  font-variant-numeric: tabular-nums;
+}
+html[data-theme=selvedge] .am-voice[data-agent=antigravity] {
+  font-family: var(--f-antigravity);
+  font-size: 17.5px;
+  line-height: 1.58;
+}
+/* Stitch edge on agent running voice in Agents' memory (solid for asserted, broken for inferred) */
+html[data-theme=selvedge] .am-voice::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: 12px;
+  background-color: var(--p-claude);
+  -webkit-mask-repeat: repeat-y;
+  -webkit-mask-position: left top;
+  mask-repeat: repeat-y;
+  mask-position: left top;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='26' viewBox='0 0 12 26'%3E%3Cpath d='M6 0 C10 5.5 10 9.5 6 13 C2 16.5 2 20.5 6 26' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='26' viewBox='0 0 12 26'%3E%3Cpath d='M6 0 C10 5.5 10 9.5 6 13 C2 16.5 2 20.5 6 26' fill='none' stroke='%23000' stroke-width='1.9' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+html[data-theme=selvedge] .am-voice.mk-inferred::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='26' viewBox='0 0 12 26'%3E%3Cpath d='M6 0 C10 5.5 10 9.5 6 13 C2 16.5 2 20.5 6 26' fill='none' stroke='%23000' stroke-width='1.9' stroke-dasharray='5 4' stroke-linecap='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='26' viewBox='0 0 12 26'%3E%3Cpath d='M6 0 C10 5.5 10 9.5 6 13 C2 16.5 2 20.5 6 26' fill='none' stroke='%23000' stroke-width='1.9' stroke-dasharray='5 4' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+html[data-theme=selvedge] .am-voice[data-agent=codex]::before {
+  background-color: var(--p-codex);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='20' viewBox='0 0 12 20'%3E%3Cpath d='M4 0 V5 H9 V12 H4 V20' fill='none' stroke='%23000' stroke-width='1.9' stroke-linejoin='miter'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='20' viewBox='0 0 12 20'%3E%3Cpath d='M4 0 V5 H9 V12 H4 V20' fill='none' stroke='%23000' stroke-width='1.9' stroke-linejoin='miter'/%3E%3C/svg%3E");
+}
+html[data-theme=selvedge] .am-voice.mk-inferred[data-agent=codex]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='20' viewBox='0 0 12 20'%3E%3Cpath d='M4 0 V5 H9 V12 H4 V20' fill='none' stroke='%23000' stroke-width='1.9' stroke-dasharray='4 3.5' stroke-linejoin='miter'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='20' viewBox='0 0 12 20'%3E%3Cpath d='M4 0 V5 H9 V12 H4 V20' fill='none' stroke='%23000' stroke-width='1.9' stroke-dasharray='4 3.5' stroke-linejoin='miter'/%3E%3C/svg%3E");
+}
+html[data-theme=selvedge] .am-voice[data-agent=antigravity]::before {
+  background-color: var(--p-antigravity);
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+html[data-theme=selvedge] .am-voice.mk-inferred[data-agent=antigravity]::before {
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-dasharray='4 3.5' stroke-linejoin='round'/%3E%3C/svg%3E");
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='18' viewBox='0 0 12 18'%3E%3Cpath d='M3 0 L9 4.5 L3 9 L9 13.5 L3 18' fill='none' stroke='%23000' stroke-width='1.85' stroke-dasharray='4 3.5' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+html[data-theme=selvedge] .am-her {
+  left: calc(100% + 28px);
+  width: 232px;
+  background: var(--leaf);
+  border-left: 2px solid var(--p-her);
+  padding: 10px 14px;
+  font-style: italic;
+}
+
+/* ── Discoveries: knotted ribbon cards & status glyphs ───────────────────── */
+html[data-theme=selvedge] .page.discovery .mem-split {
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 38%, transparent);
+}
+html[data-theme=selvedge] .disc-list {
+  background: var(--ground);
+  border-right: 1px dashed color-mix(in srgb, var(--ink) 32%, transparent);
+}
+html[data-theme=selvedge] .disc-list .dl-h {
+  background-color: var(--list-ground, var(--ground));
+  font-size: calc(var(--label-size) * var(--ax-scale, 1));
+  font-weight: 700;
+  color: var(--ink-soft);
+  border-bottom: 1px dashed color-mix(in srgb, var(--ink) 22%, transparent);
+  padding: calc(12px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(5px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .dl {
+  position: relative;
+  padding: calc(6px * var(--ax-scale, 1)) calc(22px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .dl .dt {
+  font-size: calc(15px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .dl .label {
+  font-size: calc(var(--label-size) * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .dl.st-dismissed .dt {
+  opacity: 1;
+  color: var(--ink-soft);
+  text-decoration: line-through;
+}
+html[data-theme=selvedge] .dl .sv-knot-ico {
+  position: absolute;
+  left: calc(20px * var(--ax-scale, 1));
+  top: calc(9px * var(--ax-scale, 1));
+  width: calc(26px * var(--ax-scale, 1));
+  height: calc(22px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .dl.on {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-left: 3px solid var(--accent);
+}
+html[data-theme=selvedge] .disc-title {
+  font-family: var(--f-display);
+  font-size: 44px;
+  line-height: 1.05;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+html[data-theme=selvedge] .disc-title .sv-knot-hero {
+  width: 44px;
+  height: 36px;
+  flex: none;
+}
+html[data-theme=selvedge] .thesis {
+  font-size: 18px;
+  line-height: 1.46;
+  margin-bottom: 24px;
+}
+html[data-theme=selvedge] .nodes {
+  gap: 20px 26px;
+}
+html[data-theme=selvedge] .node {
+  position: relative;
+  padding: 14px 16px 14px 18px;
+  background: var(--leaf);
+  border-top: 3px solid var(--p-book);
+  border-bottom: 1px dashed var(--rule);
+}
+html[data-theme=selvedge] .node::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -3px;
+  width: 34px;
+  height: 3px;
+  background: var(--accent);
+}
+html[data-theme=selvedge] .node.prov-human {
+  border-top-color: var(--p-her);
+}
+html[data-theme=selvedge] .node.prov-correspondent {
+  border-top-color: var(--p-correspondent);
+}
+html[data-theme=selvedge] .node.prov-claude { border-top-color: var(--p-claude); }
+html[data-theme=selvedge] .node.prov-codex { border-top-color: var(--p-codex); }
+html[data-theme=selvedge] .node.prov-antigravity { border-top-color: var(--p-antigravity); }
+html[data-theme=selvedge] .node blockquote.mk-her {
+  font-family: var(--f-her);
+  font-style: italic;
+  color: var(--ink-her);
+}
+html[data-theme=selvedge] .node blockquote.mk-book {
+  font-family: var(--f-text);
+  color: var(--ink);
+}
+html[data-theme=selvedge] .node blockquote.mk-correspondent {
+  font-family: var(--f-text);
+  color: var(--p-correspondent);
+}
+html[data-theme=selvedge] .her-verdict {
+  border-top: 2px solid var(--p-her);
+  font-family: var(--f-her);
+  font-style: italic;
+}
+
+/* ── Graph place ─────────────────────────────────────────────────────────── */
+html[data-theme=selvedge] .graph-bar .place-title {
+  font-size: calc(36px * var(--ax-scale, 1));
+}
+html[data-theme=selvedge] .graph-btn {
+  font-family: var(--f-label);
+  font-weight: 600;
+  font-size: calc(13px * var(--ax-scale, 1));
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  border-bottom: 1.5px dashed var(--ink);
+}
+html[data-theme=selvedge] .graph-stage {
+  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 40%, transparent);
+}

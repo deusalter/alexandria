@@ -1,0 +1,97 @@
+{
+  "id": "ornament",
+  "title": "Ornament computed from structure",
+  "studies": [
+    {
+      "id": "radiolaria",
+      "title": "I. Radiolaria — A skeleton for every book",
+      "note": "All 89 works as siliceous skeletons: kind → body plan, motifs → symmetry, times read → shells, annotations → lattice, age → spines.",
+      "url": "index.html?solo=radiolaria",
+      "shot": "shots/radiolaria.png"
+    },
+    {
+      "id": "siphonophore",
+      "title": "II. Siphonophora — A manuscript as a colony",
+      "note": "Each manuscript as a colonial organism: chapters as zooids in order, word count → size, status → form, agent summons → budded zooids.",
+      "url": "index.html?solo=siphonophore",
+      "shot": "shots/siphonophore.png"
+    },
+    {
+      "id": "constellation",
+      "title": "III. Constellations — A motif as a figure in the atlas",
+      "note": "A motif as a star-atlas figure: works, chapters, memories and discoveries as stars by year and provenance; an engraved sea-serpent along the spanning tree.",
+      "url": "index.html?solo=constellation",
+      "shot": "shots/constellation.png"
+    },
+    {
+      "id": "vine",
+      "title": "IV. Vines — Growth that knows where the words are",
+      "note": "Space-colonisation vines that grow round a real page without entering it, flowering exactly where she annotated or summoned an agent.",
+      "url": "index.html?solo=vine",
+      "shot": "shots/vine.png"
+    },
+    {
+      "id": "asemic",
+      "title": "V. Asemic hands — Four scripts that can be deciphered",
+      "note": "Four deterministic asemic hands (Claude, Codex, Antigravity, the archive) with a resolve parameter that morphs each letter into legible script.",
+      "url": "index.html?solo=asemic",
+      "shot": "shots/asemic.png"
+    },
+    {
+      "id": "sigil",
+      "title": "VI. Seals & devices — Whose words these are",
+      "note": "Seals for the three agents and Ines, distinguishable by silhouette at 16 px; an interlaced ex-libris rosette for every work.",
+      "url": "index.html?solo=sigil",
+      "shot": "shots/sigil.png"
+    },
+    {
+      "id": "volvelle",
+      "title": "VII. Ars combinatoria — A wheel of the thirty-eight motifs",
+      "note": "A Llull wheel of the 38 motifs with draggable rings and the combination table of what joins each pair.",
+      "url": "index.html?solo=volvelle",
+      "shot": "shots/volvelle.png"
+    },
+    {
+      "id": "fleuron",
+      "title": "VIII. Fleurons & initials — One unit, mirrored into everything",
+      "note": "One seeded arabesque sort mirrored into flowers, bands, borders, headpieces and tailpieces; constructed initials with white-vine grounds.",
+      "url": "index.html?solo=fleuron",
+      "shot": "shots/fleuron.png"
+    },
+    {
+      "id": "chart",
+      "title": "IX. Chart language — Soundings of the archive",
+      "note": "The archive as a sea chart: isobaths from a density field, soundings, compass rose and rhumb lines, a tidal curve of real dates.",
+      "url": "index.html?solo=chart",
+      "shot": "shots/chart.png"
+    },
+    {
+      "id": "hatching",
+      "title": "X. Burin work — Shading by line alone",
+      "note": "Burin work: a vessel lathed from a text or manuscript, shaded only by swelling cut lines that follow the form.",
+      "url": "index.html?solo=hatching",
+      "shot": "shots/hatching.png"
+    },
+    {
+      "id": "manicule",
+      "title": "XI. The marginal hand — Manicules, renvois and the alphabet of annotation",
+      "note": "Manicules, renvois and a notation alphabet for annotation kinds in pen, engraved and pixel styles, legible at 32 px.",
+      "url": "index.html?solo=manicule",
+      "shot": "shots/manicule.png"
+    },
+    {
+      "id": "neuron",
+      "title": "XII. Histology of a thought — Graph neighbourhoods after Cajal",
+      "note": "Cajal-style neurons grown from graph neighbourhoods: soma = node, arbour toward its real references, axon to its backlinks.",
+      "url": "index.html?solo=neuron",
+      "shot": "shots/neuron.png"
+    },
+    {
+      "id": "strata",
+      "title": "XIII. Strata — A section through the archive",
+      "note": "A geological section through the dated archive: years as strata, kinds as lithologies, repo silences as faults, discoveries as dikes.",
+      "url": "index.html?solo=strata",
+      "shot": "shots/strata.png"
+    }
+  ]
+}

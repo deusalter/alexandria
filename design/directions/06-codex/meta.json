@@ -1,0 +1,290 @@
+{
+  "id": "06-codex",
+  "name": "Legenda",
+  "tagline": "An encyclopedia of one mind, in which nothing unread can be read.",
+  "premise": "Alexandria is an encyclopedia of one mind, compiled by a meticulous naturalist from elsewhere. Anything she has not yet read, sealed or too far away is written in a generated asemic hand (one for the archive, one per agent) that resolves into language as she reads it; everything is drawn first in graphite and coloured in pencil only as far as it has been read.",
+  "influences": [
+    "Luigi Serafini, Codex Seraphinianus (deadpan apparatus, rigorous invented notation)",
+    "Xu Bing, Book from the Sky",
+    "The Voynich manuscript",
+    "Herbarium determination slips",
+    "Haeckel’s plates and facing leaves",
+    "Franco Maria Ricci’s Bodoni editions",
+    "Werner’s Nomenclature of Colours",
+    "Peterson and Collins field guides",
+    "Heaven’s Vault"
+  ],
+  "palette": [
+    {
+      "hex": "#f3f3ee",
+      "role": "salt-pan white: paper"
+    },
+    {
+      "hex": "#24232b",
+      "role": "lamp black: the book’s words"
+    },
+    {
+      "hex": "#5b5966",
+      "role": "graphite: apparatus, outlines, the archive hand"
+    },
+    {
+      "hex": "#2438c8",
+      "role": "Admiralty blue: Ines, ink"
+    },
+    {
+      "hex": "#cf2f72",
+      "role": "rose madder: Claude (siglum and rule only; its words are graphite)"
+    },
+    {
+      "hex": "#0a8a66",
+      "role": "viridian: Codex"
+    },
+    {
+      "hex": "#d9620f",
+      "role": "cadmium orange: Antigravity"
+    },
+    {
+      "hex": "#7a5230",
+      "role": "sepia: letters she received"
+    },
+    {
+      "hex": "#f3cd2b",
+      "role": "yolk: highlight band, undeciphered leaves"
+    },
+    {
+      "hex": "#39a3dc",
+      "role": "cerulean: illustration only"
+    },
+    {
+      "hex": "#b4a2d8",
+      "role": "lilac: illustration shadows"
+    },
+    {
+      "hex": "#57ab48",
+      "role": "leaf: illustration only"
+    },
+    {
+      "hex": "#e2452b",
+      "role": "tomato: illustration, contested"
+    },
+    {
+      "hex": "#17151c",
+      "role": "carta nera: night paper"
+    },
+    {
+      "hex": "#3a2731",
+      "role": "aubergine ink: an agent’s own words in its chapter"
+    }
+  ],
+  "fonts": [
+    "Junicode",
+    "Alegreya",
+    "Zeyada",
+    "Bodoni Moda",
+    "Anybody",
+    "IBM Plex Mono",
+    "Bricolage Grotesque",
+    "La Belle Aurore"
+  ],
+  "spatialModel": "One very large encyclopedia lying open: the window is the leaf, with a running head (book numeral, guide words, folio in base-36 fathom numerals) and a fore-edge whose bleed marks open its seven books. The reading leaf has architecture: her ink margin on the inner side behind a fine rule and the gutter’s shade, the text column, and the outer margin for the agents’ pencil slips and the book’s own drawn body. The graph is the fold-out plate: far off, a double spread from an encyclopedia of an unknown world, each field a body counted from its records, with its key alongside.",
+  "provenance": "The book is print in Junicode; Ines is wet ink, her first words in her hand (Zeyada) and the rest in Alegreya italic, in her own inner margin; each agent is coloured pencil on a tipped-in slip in the outer margin, its words in graphite in its own face (Claude a narrow monoline Anybody, Codex Plex Mono, Antigravity Bricolage), its colour only on its asemic siglum and ductus rule. Unread agent words, and any text past where she has read, stay in their hand until she reads them, once.",
+  "honestyRule": "Every field is a body counted from its records; each kind of part counts one thing, and nothing is drawn for ornament. Ink is what a person or a book asserted, dotted pencil is what an agent inferred, and a hollow part or a pale mark was grown to fill the sheet and opens nothing.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "Plate I: the library, standing, drawn at 0.46 px to the millimetre so that Moby-Dick’s body, Piscis fabularis, a fish folded from a chart, has 640 px of the entry; under the shelves the first row of Corpus libri already shows every kind of body"
+    },
+    {
+      "file": "shots/02-library-to-reader.png",
+      "surface": "reader",
+      "caption": "Opening the book, caught mid-flight: the fish and the title are carried from the library entry into the reader while the shelves fade"
+    },
+    {
+      "file": "shots/03-reader.png",
+      "surface": "reader",
+      "caption": "Moby-Dick ch. 42 on the rebuilt leaf: her ink margin inside a fine rule, Junicode at 70 characters, the fish in the outer margin, a Codex slip in graphite with only its siglum and rule in viridian"
+    },
+    {
+      "file": "shots/04-reader-selecting.png",
+      "surface": "reader",
+      "caption": "A selection in ¶3 raises the label below the line: band, note, object, ask"
+    },
+    {
+      "file": "shots/05-reader-annotating.png",
+      "surface": "reader",
+      "caption": "An objection: a zigzag under the words and her note in the inner margin, being written"
+    },
+    {
+      "file": "shots/06-reader-position-kept.png",
+      "surface": "reader",
+      "caption": "Back from the library with Alt+←: the reader opens where she left it, halfway down the chapter"
+    },
+    {
+      "file": "shots/07-reader-unread-resolving.png",
+      "surface": "reader",
+      "caption": "Inferno, Canto I, past where she stopped: “Here her reading stops”, and the lines below still in the archive’s hand, being read into type as she reaches them"
+    },
+    {
+      "file": "shots/08-summon-asking.png",
+      "surface": "summon",
+      "caption": "The studio as Claude is summoned: her question in her margin, the slip already laid out at its anchor, the other glosses moved below it"
+    },
+    {
+      "file": "shots/09-summon-answered.png",
+      "surface": "summon",
+      "caption": "Claude’s answer written: narrow monoline type in graphite, resolved from its picket-minim script, rose only on the siglum and the rule"
+    },
+    {
+      "file": "shots/10-studio.png",
+      "surface": "studio",
+      "caption": "Book III: her manuscript in Alegreya at 560px; commits and journal notes in her margin, an unread Codex slip in its hand at a quarter strength"
+    },
+    {
+      "file": "shots/11-human-memory.png",
+      "surface": "human-memory",
+      "caption": "Book IV: sixteen years of her ledger, ink only, never asemic"
+    },
+    {
+      "file": "shots/12-agent-memory-claude.png",
+      "surface": "agent-memory",
+      "caption": "Book V, Claude: its own account in dark aubergine ink at 600px, only the name in rose; hypotheses as flowers coloured to their confidence"
+    },
+    {
+      "file": "shots/13-agent-memory-codex.png",
+      "surface": "agent-memory",
+      "caption": "Book V, Codex: the same plate in another hand, its grid-cell script and Plex Mono"
+    },
+    {
+      "file": "shots/14-discovery-kept.png",
+      "surface": "discovery",
+      "caption": "Book VI: d-01 kept, a five-scion graft bound into the book"
+    },
+    {
+      "file": "shots/15-discovery-unread.png",
+      "surface": "discovery",
+      "caption": "A new graft in outline, every caption still in Antigravity’s run-on hand"
+    },
+    {
+      "file": "shots/16-discovery-examining.png",
+      "surface": "discovery",
+      "caption": "Examining scions a–c: each is coloured in and its caption resolves"
+    },
+    {
+      "file": "shots/17-graph-far.png",
+      "surface": "graph",
+      "caption": "Plate VII far, the key folded and the plate grown into the sheet: each of 25 fields is a body counted from its records (Leviathan albus for Whiteness, medusae, pods, wheels, segmented bodies, roots, sea-fans, sea-lilies), joined by ducts as thick as the relations they share"
+    },
+    {
+      "file": "shots/18-graph-between.png",
+      "surface": "graph",
+      "caption": "Between ×1.6 and ×2.3: each body gives way to its records, the marks and hatching coming up beneath it before any work is lettered"
+    },
+    {
+      "file": "shots/19-graph-middle.png",
+      "surface": "graph",
+      "caption": "Middle distance: works and figures in the archive’s hand, the heaviest already read into type; light things are specks"
+    },
+    {
+      "file": "shots/20-graph-deciphering.png",
+      "surface": "graph",
+      "caption": "Coming near Whiteness: labels deciphering, a blue pencil front passing along “the white whale” with type behind it and script ahead"
+    },
+    {
+      "file": "shots/21-graph-near.png",
+      "surface": "graph",
+      "caption": "Near: passages and notes legible in their own faces, single relations only between things lettered and both in view"
+    },
+    {
+      "file": "shots/22-graph-hub.png",
+      "surface": "graph",
+      "caption": "Moby-Dick chosen: 40 of its 365 relations drawn, a few from each kind and field, and the card listing every group with its count"
+    },
+    {
+      "file": "shots/23-graph-grown-answers.png",
+      "surface": "graph",
+      "caption": "Enter on a grown (hollow) mark: the card answers that no page stands behind it and names the nearest real thing it touches"
+    },
+    {
+      "file": "shots/24-graph-key-and-card.png",
+      "surface": "graph",
+      "caption": "The key unfolded beside the plate (the anatomy of a field: what every part counts) and Salt’s card: Medusa salina, 553 things, every count with how many are the archive’s own, and the fields it is joined to"
+    },
+    {
+      "file": "shots/25-graph-ambient-quote.png",
+      "surface": "graph",
+      "caption": "Ambient, a decipherment performed: the camera has come near one real graft, its name read into type and its relations drawn, and its own thesis quoted below"
+    },
+    {
+      "file": "shots/26-reader-to-graph.png",
+      "surface": "graph",
+      "caption": "A paragraph becomes a node: Moby-Dick ¶3, still in the archive’s hand, shrinking into its place on the plate"
+    },
+    {
+      "file": "shots/27-reader-to-graph-landed.png",
+      "surface": "graph",
+      "caption": "Landed and pulled back: the paragraph’s node chosen, its relations drawn and listed"
+    },
+    {
+      "file": "shots/28-graph-escape-to-reader.png",
+      "surface": "reader",
+      "caption": "Esc on the plate returns to the paragraph it came from"
+    },
+    {
+      "file": "shots/29-key.png",
+      "surface": "reader",
+      "caption": "The Key: every hand, mark and line on one leaf"
+    },
+    {
+      "file": "shots/30-night-lamp.png",
+      "surface": "reader",
+      "caption": "Night is a lamp: a circle of the night leaf opening from the switch, the text not moving under it"
+    },
+    {
+      "file": "shots/31-reader-night.png",
+      "surface": "reader",
+      "caption": "The reader by night, in the same place and the same measure"
+    },
+    {
+      "file": "shots/32-studio-night.png",
+      "surface": "studio",
+      "caption": "The studio by night"
+    },
+    {
+      "file": "shots/33-graph-night.png",
+      "surface": "graph",
+      "caption": "The folding plate by night: the bodies redrawn in night pencil on carta nera"
+    },
+    {
+      "file": "shots/34-library-corpus-libri.png",
+      "surface": "library",
+      "caption": "Corpus libri under the shelves: all 89 books as their own bodies, two columns to a genus, coloured in as far as she has read; Moby-Dick chosen, its plate beside"
+    },
+    {
+      "file": "shots/35-hero-reader-x2.png",
+      "surface": "reader",
+      "caption": "Detail at 2×: her notes, each led by a few words in her hand and continued in Alegreya italic, beside the Junicode column with its band and underline"
+    },
+    {
+      "file": "shots/36-hero-fish-x2.png",
+      "surface": "library",
+      "caption": "Detail at 2×: Piscis fabularis at its new size in the library entry: the fold lines, the window of leaves, the scales of her notes, the blue stitches of notes carried into the archive"
+    },
+    {
+      "file": "shots/37-hero-graph-x2.png",
+      "surface": "graph",
+      "caption": "Detail at 2×: Leviathan albus, Whiteness at a distance: left white, its sails her figures, its vertebrae her novel’s scenes, graphite cells and ink organs for passages and works, a beard of agents’ dotted tendrils with grafts budding on it; ducts with ink walls and rings join it to its neighbours"
+    }
+  ],
+  "keys": "1–7 open the books by their numerals, 8 a summons, ? the Key, N night, Esc close; in a text select words then u/n/o/@, j/k paragraphs, g sends a paragraph to the folding plate; on a graft a–f examine and k/c/x keep, contest, dismiss; on the plate drag and wheel, D decoration, L names, A ambient, 0 whole sheet."
+}

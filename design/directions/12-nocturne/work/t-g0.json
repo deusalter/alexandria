@@ -1,0 +1,6 @@
+[
+ {"goto":"design/directions/12-nocturne/index.html#graph","waitAfter":3000},
+ {"eval":"(()=>JSON.stringify({ref:LUC.lastRef, sel:document.querySelector('.gr-info').textContent.slice(0,40)}))()"},
+ {"eval":"LUC_graph.zoom('mid')"},{"wait":1500},
+ {"eval":"document.querySelector('.gr-zoom').textContent"}
+]

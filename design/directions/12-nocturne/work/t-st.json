@@ -1,0 +1,14 @@
+[
+ {"goto":"design/directions/12-nocturne/index.html#studio","waitAfter":2500},
+ {"shot":"design/directions/12-nocturne/work/st--studio.png"},
+ {"eval":"(()=>{const ps=[...document.querySelectorAll('.st-col p')];const p=ps.find(x=>x.textContent.startsWith('It made things worse'));p.scrollIntoView({block:'center'});p.closest('.st-col').focus();const r=document.createRange();r.selectNodeContents(p);r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);return 'ok'})()"},
+ {"type":" @claude is this paragraph earning its place or am I explaining","delay":40},
+ {"wait":300},
+ {"shot":"design/directions/12-nocturne/work/st-b-studio-typing-mention.png"},
+ {"key":"Enter"},
+ {"wait":9500},
+ {"shot":"design/directions/12-nocturne/work/st-c-studio-claude-answers.png"},
+ {"key":"k"},
+ {"wait":2000},
+ {"shot":"design/directions/12-nocturne/work/st-d-studio-kept-gloss.png"}
+]

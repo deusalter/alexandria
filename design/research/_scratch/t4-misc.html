@@ -1,0 +1,280 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>t4 — 3D DoF/fog, density isolines, ID picking, label declutter, quadtree, worker d3-force</title>
+<style>
+html,body{margin:0;height:100%;background:#05060a;overflow:hidden;font:12px/1.2 Georgia,serif}
+canvas{position:absolute;inset:0;width:100vw;height:100vh;display:block}
+#labels{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#labels span{position:absolute;left:0;top:0;white-space:nowrap;color:#e9e2cf;opacity:0;transition:opacity .25s;will-change:transform,opacity;text-shadow:0 0 4px #000}
+#labels span.on{opacity:.92}
+</style>
+<canvas id="c"></canvas><div id="labels"></div>
+<script src="/design/shared/vendor/d3-dispatch.min.js"></script>
+<script src="/design/shared/vendor/d3-quadtree.min.js"></script>
+<script src="common.js"></script>
+<script>
+const Q = new URLSearchParams(location.search);
+const num = (k, d) => Q.has(k) ? parseFloat(Q.get(k)) : d;
+const mode = Q.get('mode') || '3d';
+const canvas = document.getElementById('c'); canvas.width = innerWidth; canvas.height = innerHeight;
+const W = canvas.width, H = canvas.height;
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false });
+gl.getExtension('EXT_color_buffer_float');
+const N = 10000, E = 40000, g = AX.makeTestGraph(N, E), L = AX.communityLayout(g);
+const palette = Array.from({ length: g.C }, (_, c) => { const h = (c * 0.61803) % 1, s = 0.55, l = 0.62;
+  const f = (n) => { const k = (n + h * 12) % 12, a = s * Math.min(l, 1 - l); return l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); }; return [f(0), f(8), f(4)]; });
+const col = new Uint8Array(N * 4); for (let i = 0; i < N; i++) { const p = palette[g.comm[i]]; col[i * 4] = p[0] * 255; col[i * 4 + 1] = p[1] * 255; col[i * 4 + 2] = p[2] * 255; col[i * 4 + 3] = 255; }
+function instanced(attrs) { // [{loc,size,type,norm,data,int}]
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  for (const a of attrs) { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, a.data, gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(a.loc); gl.vertexAttribPointer(a.loc, a.size, a.type, !!a.norm, 0, 0); gl.vertexAttribDivisor(a.loc, 1); }
+  gl.bindVertexArray(null); return vao;
+}
+const triVAO = gl.createVertexArray();
+function bind(unit, tex, loc) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit); }
+
+// =================================================================================================
+if (mode === '3d') {
+  // lift the 2D layout: z = time (publication year) → strata
+  const pos = new Float32Array(N * 3); const rnd = AX.mulberry32(9);
+  for (let i = 0; i < N; i++) { pos[i * 3] = L.x[i]; pos[i * 3 + 1] = (g.year[i] - 1938) * 5 + (rnd() - 0.5) * 14; pos[i * 3 + 2] = L.y[i]; }
+  const vao = instanced([{ loc: 1, size: 3, type: gl.FLOAT, data: pos }, { loc: 2, size: 4, type: gl.UNSIGNED_BYTE, norm: true, data: col }]);
+  const VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aCorner;
+layout(location=1) in vec3 aPos;
+layout(location=2) in vec4 aColor;
+uniform mat4 uView, uProj; uniform vec2 uViewport;
+uniform float uSize, uFocus, uAperture, uMaxCoc, uFog;
+out vec2 vUv; out vec3 vColor; out float vBlur;
+void main(){
+  vec4 v = uView * vec4(aPos, 1.0);
+  float depth = max(-v.z, 1e-3);                              // distance along the view axis
+  float pxPerUnit = uProj[1][1] * 0.5 * uViewport.y / depth;  // world unit → px at this depth
+  float r   = max(uSize * pxPerUnit, 0.6);                    // in-focus radius, px
+  float coc = min(uAperture * abs(depth - uFocus) / depth, uMaxCoc);   // circle of confusion radius, px
+  float R   = r + coc;
+  vBlur = coc / R;
+  float energy = (r * r) / (R * R);                           // same light spread over a bigger disc
+  float fog = exp(-uFog * depth);
+  vColor = aColor.rgb * energy * fog * min(1.0, uSize * pxPerUnit / 0.6);
+  vUv = aCorner;
+  vec4 clip = uProj * v;
+  clip.xy += aCorner * (R + 1.0) * 2.0 / uViewport * clip.w;  // expand in screen space
+  gl_Position = clip;
+}`;
+  const FS = `#version 300 es
+precision highp float;
+in vec2 vUv; in vec3 vColor; in float vBlur; out vec4 o;
+void main(){
+  float q = length(vUv); if (q > 1.0) discard;
+  float sharp = exp(-q * q * 4.0) * 2.2;                                    // in focus: gaussian core
+  float bokeh = smoothstep(1.0, 0.9, q) * (0.75 + 0.5 * smoothstep(0.6, 0.95, q));  // out of focus: flat disc, bright rim
+  o = vec4(vColor * mix(sharp, bokeh, smoothstep(0.15, 0.6, vBlur)), 1.0);
+}`;
+  const prog = AX.program(gl, VS, FS, 'dof');
+  // minimal column-major mat4 helpers
+  const perspective = (fovy, aspect, near, far) => { const f = 1 / Math.tan(fovy / 2), nf = 1 / (near - far);
+    return new Float32Array([f / aspect, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0]); };
+  const lookAt = (e, c, up) => { let zx = e[0] - c[0], zy = e[1] - c[1], zz = e[2] - c[2]; let l = Math.hypot(zx, zy, zz); zx /= l; zy /= l; zz /= l;
+    let xx = up[1] * zz - up[2] * zy, xy = up[2] * zx - up[0] * zz, xz = up[0] * zy - up[1] * zx; l = Math.hypot(xx, xy, xz); xx /= l; xy /= l; xz /= l;
+    const yx = zy * xz - zz * xy, yy = zz * xx - zx * xz, yz = zx * xy - zy * xx;
+    return new Float32Array([xx, yx, zx, 0, xy, yy, zy, 0, xz, yz, zz, 0, -(xx * e[0] + xy * e[1] + xz * e[2]), -(yx * e[0] + yy * e[1] + yz * e[2]), -(zx * e[0] + zy * e[1] + zz * e[2]), 1]); };
+  const orbit = { yaw: 0.6, pitch: 0.28, dist: 900, target: [0, 0, 0] };
+  function frame(ms) {
+    orbit.yaw = 0.6 + ms * 0.00005;
+    const cp = Math.cos(orbit.pitch), eye = [orbit.target[0] + orbit.dist * cp * Math.sin(orbit.yaw), orbit.target[1] + orbit.dist * Math.sin(orbit.pitch), orbit.target[2] + orbit.dist * cp * Math.cos(orbit.yaw)];
+    gl.viewport(0, 0, W, H); gl.clearColor(0.006, 0.008, 0.014, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.disable(gl.DEPTH_TEST);   // additive: order-independent, no sorting, no depth
+    gl.useProgram(prog.p); const u = prog.u;
+    gl.uniformMatrix4fv(u.uView, false, lookAt(eye, orbit.target, [0, 1, 0])); gl.uniformMatrix4fv(u.uProj, false, perspective(0.7, W / H, 1, 5000));
+    gl.uniform2f(u.uViewport, W, H); gl.uniform1f(u.uSize, 1.6); gl.uniform1f(u.uFocus, orbit.dist * 0.8);
+    gl.uniform1f(u.uAperture, 26); gl.uniform1f(u.uMaxCoc, 28); gl.uniform1f(u.uFog, 0.0006);
+    gl.bindVertexArray(vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N);
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
+// =================================================================================================
+if (mode === 'density' || mode === 'pick' || mode === 'labels') {
+  const cam = { x: num('cx', 0), y: num('cy', 0), zoom: num('zoom', 0.62) };
+  const xy = new Float32Array(N * 2); for (let i = 0; i < N; i++) { xy[i * 2] = L.x[i]; xy[i * 2 + 1] = L.y[i]; }
+  const vao = instanced([{ loc: 1, size: 2, type: gl.FLOAT, data: xy }, { loc: 2, size: 4, type: gl.UNSIGNED_BYTE, norm: true, data: col }]);
+  const VS = `#version 300 es
+precision highp float;
+layout(location=0) in vec2 aCorner; layout(location=1) in vec2 aPos; layout(location=2) in vec4 aColor;
+uniform vec2 uCenter, uViewport; uniform float uZoom, uRadiusPx;
+out vec2 vUv; out vec3 vColor; flat out int vId;
+void main(){ vUv = aCorner; vColor = aColor.rgb; vId = gl_InstanceID + 1;
+  gl_Position = vec4(((aPos - uCenter) * uZoom + aCorner * uRadiusPx) * 2.0 / uViewport, 0.0, 1.0); }`;
+  const SPLAT_FS = `#version 300 es
+precision highp float; in vec2 vUv; in vec3 vColor; out vec4 o;
+void main(){ float w = exp(-dot(vUv, vUv) * 4.5); o = vec4(vColor * w, w); }   // rgb = colour-weighted, a = density`;
+  const DOT_FS = `#version 300 es
+precision highp float; in vec2 vUv; in vec3 vColor; out vec4 o;
+void main(){ float q = length(vUv); if (q > 1.0) discard; o = vec4(vColor * smoothstep(1.0, 0.6, q), 1.0); }`;
+  const ID_FS = `#version 300 es
+precision highp float; in vec2 vUv; flat in int vId; out vec4 o;
+void main(){ if (dot(vUv, vUv) > 1.0) discard;
+  o = vec4(float(vId & 255), float((vId >> 8) & 255), float((vId >> 16) & 255), 255.0) / 255.0; }`;
+  const FIELD_FS = `#version 300 es
+precision highp float; in vec2 vUv; out vec4 o;
+uniform sampler2D uField; uniform float uLevels, uGain;
+void main(){
+  vec4 f = texture(uField, vUv);
+  float d = f.a * uGain;                                   // smooth scalar density
+  vec3 hue = f.rgb / max(f.a, 1e-4);                       // density-weighted mean community colour
+  float v = sqrt(d) * uLevels;                             // sqrt: more contour steps in sparse areas
+  float band = floor(v) / uLevels;                         // hypsometric tint steps
+  float line = 1.0 - smoothstep(0.0, 1.5, abs(fract(v - 0.5) - 0.5) / max(fwidth(v), 1e-5));   // ~1.5px isolines at integer v
+  float index = step(4.5, mod(floor(v + 0.5), 5.0));       // every 5th contour is an index contour
+  vec3 c = hue * (0.05 + 0.30 * band) * smoothstep(0.0, 1.0, v);
+  c += hue * line * (0.25 + 0.5 * index) * step(0.5, v);
+  o = vec4(c, 1.0);
+}`;
+  const pSplat = AX.program(gl, VS, SPLAT_FS, 'splat'), pDot = AX.program(gl, VS, DOT_FS, 'dot'), pId = AX.program(gl, VS, ID_FS, 'id'), pField = AX.program(gl, AX.FS_TRI, FIELD_FS, 'field');
+  const field = AX.target(gl, W >> 2, H >> 2, gl.RGBA16F);
+  const idT = AX.target(gl, W, H, gl.RGBA8, gl.NEAREST);
+  function drawNodes(p, radiusPx) { gl.useProgram(p.p); gl.uniform2f(p.u.uCenter, cam.x, cam.y); gl.uniform2f(p.u.uViewport, W, H); gl.uniform1f(p.u.uZoom, cam.zoom); gl.uniform1f(p.u.uRadiusPx, radiusPx);
+    gl.bindVertexArray(vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, N); }
+  function render() {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, field.fbo); gl.viewport(0, 0, field.w, field.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+    drawNodes(pSplat, 46);                                   // uViewport is in full-res px: the same NDC maths lands in the low-res target
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND);
+    gl.useProgram(pField.p); bind(0, field.tex, pField.u.uField); gl.uniform1f(pField.u.uLevels, 9); gl.uniform1f(pField.u.uGain, 0.05);
+    gl.bindVertexArray(triVAO); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); drawNodes(pDot, mode === 'density' ? 1.2 : 2.5);
+  }
+  render();
+
+  // ---------- ID-buffer picking ----------
+  function renderIds() { gl.bindFramebuffer(gl.FRAMEBUFFER, idT.fbo); gl.viewport(0, 0, W, H); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.BLEND); drawNodes(pId, 5); }
+  const px = new Uint8Array(4);
+  function pickSync(sx, sy) {                                // sx, sy in CSS px from top-left
+    gl.bindFramebuffer(gl.FRAMEBUFFER, idT.fbo); gl.readPixels(sx, H - 1 - sy, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    return (px[0] | (px[1] << 8) | (px[2] << 16)) - 1;       // −1 = nothing
+  }
+  const pbo = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo); gl.bufferData(gl.PIXEL_PACK_BUFFER, 4, gl.STREAM_READ); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+  function pickAsync(sx, sy) {                               // no pipeline stall: PBO + fence, resolves 1–3 frames later
+    return new Promise((resolve) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, idT.fbo); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo);
+      gl.readPixels(sx, H - 1 - sy, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
+      const poll = () => {
+        const s = gl.clientWaitSync(sync, 0, 0);
+        if (s === gl.TIMEOUT_EXPIRED) return requestAnimationFrame(poll);
+        gl.deleteSync(sync);
+        if (s === gl.WAIT_FAILED) return resolve(-1);
+        const out = new Uint8Array(4); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pbo); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, out); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        resolve((out[0] | (out[1] << 8) | (out[2] << 16)) - 1);
+      };
+      poll();
+    });
+  }
+  const toScreen = (i) => [W / 2 + (L.x[i] - cam.x) * cam.zoom, H / 2 - (L.y[i] - cam.y) * cam.zoom];
+  const toWorld = (sx, sy) => [cam.x + (sx - W / 2) / cam.zoom, cam.y - (sy - H / 2) / cam.zoom];
+
+  if (mode === 'pick') {
+    renderIds();
+    // quadtree picking for comparison
+    let t = performance.now();
+    const ids = Array.from({ length: N }, (_, i) => i);
+    const qt = d3.quadtree(ids, (i) => L.x[i], (i) => L.y[i]);
+    const buildMs = performance.now() - t;
+    let okSync = 0, okTree = 0; const probes = [];
+    for (let k = 0; k < 200; k++) { const i = (k * 4999) % N; const [sx, sy] = toScreen(i); if (sx > 5 && sy > 5 && sx < W - 5 && sy < H - 5) probes.push([i, Math.round(sx), Math.round(sy)]); }
+    t = performance.now(); const got = probes.map(([, sx, sy]) => pickSync(sx, sy)); const syncMs = (performance.now() - t) / probes.length;
+    t = performance.now(); const gotT = probes.map(([, sx, sy]) => { const [wx, wy] = toWorld(sx, sy); return qt.find(wx, wy, 6 / cam.zoom) ?? -1; }); const treeMs = (performance.now() - t) / probes.length;
+    // a pick is "right" if it returns the probe node or any node within 5px of the probe point (overlap)
+    const near = (a, [i, sx, sy]) => { if (a < 0) return false; const [ax, ay] = toScreen(a); return Math.hypot(ax - sx, ay - sy) <= 5.5; };
+    probes.forEach((p, k) => { if (near(got[k], p)) okSync++; if (near(gotT[k], p)) okTree++; });
+    console.log(`ID-buffer pick: ${okSync}/${probes.length} correct, ${syncMs.toFixed(3)} ms per sync readPixels`);
+    console.log(`quadtree: build ${buildMs.toFixed(1)} ms, ${okTree}/${probes.length} correct, ${(treeMs * 1000).toFixed(1)} µs per find`);
+    pickAsync(probes[0][1], probes[0][2]).then((id) => console.log('async pick →', id, 'expected near', probes[0][0], near(id, probes[0])));
+    render();
+  }
+
+  // ---------- label declutter ----------
+  if (mode === 'labels') {
+    const names = ['whiteness', 'the blank map', 'snow-blindness', 'Ishmael', 'leviathan', 'the unpainted', 'marginal gloss', 'cetology', 'the doubloon', 'atlas of the interior', 'a letter never sent', 'salt and memory'];
+    const label = (i) => names[i % names.length] + ' ' + i;
+    const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => g.degree[b] - g.degree[a]);   // static priority order, computed once
+    const widthCache = new Float32Array(N); const meas = document.createElement('canvas').getContext('2d'); meas.font = '12px Georgia';
+    const host = document.getElementById('labels'), pool = [], shown = new Map();   // id → span
+    function declutter({ max = 200, cell = 48, pad = 3, h = 14 } = {}) {
+      const gw = Math.ceil(W / cell) + 1, gh = Math.ceil(H / cell) + 1, grid = new Array(gw * gh);
+      const acc = [];                                         // accepted: [id, x0, y0, x1, y1]
+      const tryPlace = (i) => {
+        const [sx, sy] = toScreen(i);
+        if (sx < -50 || sy < 0 || sx > W || sy > H) return;
+        const w = widthCache[i] || (widthCache[i] = meas.measureText(label(i)).width);
+        const x0 = sx + 6 - pad, y0 = sy - h / 2 - pad, x1 = sx + 6 + w + pad, y1 = sy + h / 2 + pad;
+        const c0 = Math.max(0, Math.floor(x0 / cell)), c1 = Math.min(gw - 1, Math.floor(x1 / cell)), r0 = Math.max(0, Math.floor(y0 / cell)), r1 = Math.min(gh - 1, Math.floor(y1 / cell));
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) { const list = grid[r * gw + c]; if (!list) continue;
+          for (const k of list) { const a = acc[k]; if (x0 < a[3] && x1 > a[1] && y0 < a[4] && y1 > a[2]) return; } }
+        const k = acc.push([i, x0, y0, x1, y1]) - 1;
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) (grid[r * gw + c] ||= []).push(k);
+      };
+      for (const i of shown.keys()) tryPlace(i);             // hysteresis: labels already on screen keep their claim first
+      for (const i of order) { if (acc.length >= max) break; if (!shown.has(i)) tryPlace(i); }
+      return acc;
+    }
+    function applyLabels(acc) {
+      const keep = new Set(acc.map((a) => a[0]));
+      for (const [i, el] of shown) if (!keep.has(i)) { el.classList.remove('on'); shown.delete(i); pool.push(el); }
+      for (const a of acc) { let el = shown.get(a[0]);
+        if (!el) { el = pool.pop() || host.appendChild(document.createElement('span')); el.textContent = label(a[0]); shown.set(a[0], el); requestAnimationFrame(() => el.classList.add('on')); }
+        el.style.transform = `translate3d(${Math.round(a[1] + 3)}px, ${Math.round(a[2] + 3)}px, 0)`; }
+    }
+    let t = performance.now(); let acc = declutter(); const first = performance.now() - t;
+    applyLabels(acc);
+    t = performance.now(); for (let k = 0; k < 20; k++) acc = declutter(); const again = (performance.now() - t) / 20;
+    let overlaps = 0; for (let a = 0; a < acc.length; a++) for (let b = a + 1; b < acc.length; b++) { const A = acc[a], B = acc[b]; if (A[1] < B[3] && A[3] > B[1] && A[2] < B[4] && A[4] > B[2]) overlaps++; }
+    console.log(`declutter: ${acc.length} labels placed, first pass ${first.toFixed(2)} ms (measures text), steady ${again.toFixed(2)} ms, overlaps=${overlaps}`);
+    // camera move: how many labels survive a small pan (stability check)
+    const before = new Set(acc.map((a) => a[0])); cam.x += 12 / cam.zoom; const acc2 = declutter(); applyLabels(acc2);
+    console.log(`after 12px pan: ${acc2.filter((a) => before.has(a[0])).length}/${acc2.length} labels kept`);
+    render();
+  }
+}
+
+// =================================================================================================
+if (mode === 'worker') {
+  const src = `
+importScripts('/design/shared/vendor/d3-dispatch.min.js', '/design/shared/vendor/d3-quadtree.min.js', '/design/shared/vendor/d3-timer.min.js', '/design/shared/vendor/d3-force.min.js');
+onmessage = (ev) => {
+  const { n, src, dst, x, y, ticks, every } = ev.data;
+  const deg = new Uint16Array(n); for (let e = 0; e < src.length; e++) { deg[src[e]]++; deg[dst[e]]++; }
+  const nodes = Array.from({ length: n }, (_, i) => (x ? { x: x[i], y: y[i] } : {}));
+  const links = Array.from(src, (s, e) => ({ source: s, target: dst[e] }));
+  const sim = d3.forceSimulation(nodes)
+    .alphaDecay(1 - Math.pow(0.001, 1 / ticks))            // reach alphaMin exactly at the last tick
+    .velocityDecay(0.4)
+    .force('charge', d3.forceManyBody().strength(-30).theta(0.9).distanceMax(600))
+    .force('link', d3.forceLink(links).distance(30).strength((l) => 1 / Math.min(deg[l.source.index], deg[l.target.index])))
+    .force('x', d3.forceX().strength(0.02)).force('y', d3.forceY().strength(0.02))
+    .stop();
+  const t0 = performance.now();
+  for (let t = 1; t <= ticks; t++) {
+    sim.tick();
+    if (t % every === 0 || t === ticks) {                   // progressive: ship a snapshot, the page cross-fades toward it
+      const out = new Float32Array(n * 2); for (let i = 0; i < n; i++) { out[i * 2] = nodes[i].x; out[i * 2 + 1] = nodes[i].y; }
+      postMessage({ tick: t, ms: performance.now() - t0, positions: out }, [out.buffer]);
+    }
+  }
+};`;
+  const run = (n, e) => new Promise((resolve) => {
+    const gg = AX.makeTestGraph(n, e);
+    const w = new Worker(URL.createObjectURL(new Blob([src.replaceAll("'/design", `'${location.origin}/design`)], { type: 'text/javascript' })));
+    w.onerror = (err) => console.error('worker error', err.message);
+    w.onmessage = (ev) => { if (ev.data.tick === 300) { console.log(`worker d3-force ${n}/${e}: 300 ticks in ${ev.data.ms.toFixed(0)} ms; first snapshot bytes=${ev.data.positions.byteLength}`); w.terminate(); resolve(); } };
+    w.postMessage({ n, src: gg.src, dst: gg.dst, ticks: 300, every: 30 });
+  });
+  run(5000, 15000).then(() => run(10000, 40000)).then(() => { document.title = 'done'; console.log('worker tests done'); });
+}
+</script>

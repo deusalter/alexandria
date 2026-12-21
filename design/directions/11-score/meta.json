@@ -1,0 +1,300 @@
+{
+  "id": "11-score",
+  "name": "TACET",
+  "tagline": "Alexandria as a full score turned on its side, engraved in colour on cool score paper: time runs down, every voice is a part, and when she reads, the others are tacet.",
+  "premise": "Every surface obeys one law: y is time (the text's own order in the Reader and Studio, her life in the Library, Memory and Graph, the agent's life in its memory) and x is parts, so a horizontal line means simultaneity and today is a double bar at the bottom. Round two composes the page instead of plotting on it: no gridlines or axes, only notation drawn with weight (parts as coloured bands and swelling strokes, boxed rehearsal numbers for years, system brackets, hairpins, multi-bar rests). The book, Ines and each agent are distinct parts, told apart by articulation, face, place and ink. Reading has three dynamics (tacet, reduction, tutti); a summons is a cue that makes the page re-compose so the answering part opens at reading size beside the words, and two cues play as a true divisi; a discovery is a chord across parts and years; the graph is a graphic score of twenty-five motif streams, performed by a playhead.",
+  "influences": [
+    "Labanotation (Laban) and Feuillet's dance notation",
+    "orchestral full scores and piano reductions",
+    "Cardew, Treatise",
+    "Feldman's graph scores",
+    "Xenakis's arborescences, Cardew's Treatise and Wadada Leo Smith's Ankhrasmation (the graph's solid streams and the ties written between parts)",
+    "Wadada Leo Smith's Ankhrasmation (coloured notation as a language)",
+    "Wehinger's listening score for Ligeti's Artikulation",
+    "Marey's train graph",
+    "engraving conventions: rehearsal letters, system brackets, multi-bar rests, hairpins, fermatas, double bars",
+    "design/studies/motion: the settle / depart / critical tempers"
+  ],
+  "palette": [
+    {
+      "hex": "#DDE2E3",
+      "role": "ground, house lights up (default): cool score paper"
+    },
+    {
+      "hex": "#E9ECEC",
+      "role": "the leaf: the Studio's sheet and the attacca's landing"
+    },
+    {
+      "hex": "#121419",
+      "role": "the book's ink, engraving black (14:1 on the ground)"
+    },
+    {
+      "hex": "#D23417",
+      "role": "Ines, vermilion (marks); text #A8260D"
+    },
+    {
+      "hex": "#EAA50A",
+      "role": "Claude Code, cadmium (marks); text #7A5100"
+    },
+    {
+      "hex": "#2443CF",
+      "role": "Codex, ultramarine (marks); text #1F3BB8"
+    },
+    {
+      "hex": "#00876A",
+      "role": "Antigravity, viridian (marks); text #006450"
+    },
+    {
+      "hex": "#5B5244",
+      "role": "correspondents, umber"
+    },
+    {
+      "hex": "#484E57",
+      "role": "furniture: labels and dates (6.4:1)"
+    },
+    {
+      "hex": "#121528",
+      "role": "ground, house lights down: an indigo stage"
+    },
+    {
+      "hex": "#FF6A43",
+      "role": "Ines lit (night); Claude #F3BB3B, Codex #7D9BFF, Antigravity #3FCF9E"
+    }
+  ],
+  "fonts": [
+    "Newsreader",
+    "Alegreya",
+    "Source Serif 4",
+    "IBM Plex Mono",
+    "Bricolage Grotesque",
+    "Spectral",
+    "Bodoni Moda",
+    "IBM Plex Sans"
+  ],
+  "spatialModel": "A score turned on its side: time runs downward on every surface and parts stand side by side as coloured bands. A rehearsal spine at the far left is the navigation: a staff with the letters A–G placed down it, travelled between with bar lines going by. Reader and Studio put the book's 640 px column at the centre with system brackets in the gutter, her part (a vermilion field with its 16-year roll) at left and the three agents' bands at right; when an agent answers, her margin rests and the score shifts so the answering part opens at reading size. The Studio's text sits on a lighter leaf ruled in vermilion; the Reader's sits straight on the score paper. Library, Memory, Agents, Discovery and Graph are full scores of a life ending on today's double bar.",
+  "provenance": "Each part has an articulation, a face, a place and an ink: the book in engraving black and Newsreader, centre; Ines a legato bar in Alegreya, vermilion, always left; Claude a slur in Source Serif 4, cadmium; Codex staccato in IBM Plex Mono, ultramarine; Antigravity a glissando wave in Bricolage Grotesque, viridian; correspondents a tenuto in Spectral, umber. Agents are always on the right, so provenance survives greyscale. In the graph a filled note is a real record and a hollow ring is generated.",
+  "honestyRule": "Printed on the graph: “A filled note is a real record, set on the day it entered; a hollow ring is generated, with nothing behind it. A written tie counts real ties only.” A part, and each maker's layer in it, sounds from its first record and an agent's never before 2 March 2025. Undated notes are spaced evenly within their year (said in the panel); in ambient a note sounds only when the playhead reaches its date, the captions quote real records only, and the one decoration is the afterglow, which N sets al niente.",
+  "surfaces": {
+    "library": "index.html#library",
+    "reader": "index.html#reader",
+    "studio": "index.html#studio",
+    "summon": "index.html#summon",
+    "human-memory": "index.html#human-memory",
+    "agent-memory": "index.html#agent-memory",
+    "discovery": "index.html#discovery",
+    "graph": "index.html#graph"
+  },
+  "shots": [
+    {
+      "file": "shots/01-library.png",
+      "surface": "library",
+      "caption": "A · Library: her reading life as a full score. No gridlines: years are boxed rehearsal numbers in the margin, 1989–2010 a multi-bar rest; each book is a part entering on the day it came to her, as heavy as its spine, swelling vermilion where she marked and read it; today is the final double bar."
+    },
+    {
+      "file": "shots/01b-library-by-family.png",
+      "surface": "library",
+      "caption": "The same score with the parts grouped by family under brackets (S)."
+    },
+    {
+      "file": "shots/02-reader.png",
+      "surface": "reader",
+      "caption": "B · Reader, Moby-Dick ch. 42 in reduction: a 640 px Newsreader column (68 characters a line) on the score paper, system brackets and boxed bar numbers in the gutter, her vermilion field at left, the three agents as coloured bands at right."
+    },
+    {
+      "file": "shots/03-reader-annotating.png",
+      "surface": "reader",
+      "caption": "Selecting a phrase opens her composer in the left margin at that height, in her own face."
+    },
+    {
+      "file": "shots/03b-reader-her-note-signed.png",
+      "surface": "reader",
+      "caption": "Enter signs it: a legato bar in her part, dated today."
+    },
+    {
+      "file": "shots/04-summon.png",
+      "surface": "summon",
+      "caption": "#summon: Claude answering s-01 on the footnote. Her margin has rested and the score has shifted left; Claude’s part opens at reading size under its name, bracketed like a system, its slur growing in its band as it writes."
+    },
+    {
+      "file": "shots/04b-summon-answered.png",
+      "surface": "summon",
+      "caption": "The cue at rest: keep, contest or tacet, with the word count."
+    },
+    {
+      "file": "shots/05-summon-divisi.png",
+      "surface": "summon",
+      "caption": "A cue given by hand to two parts: @codex @antigravity enter on the same beat and play at once, side by side (divisi); the page scrolls the entry up so both can be read."
+    },
+    {
+      "file": "shots/06-reader-tutti.png",
+      "surface": "reader",
+      "caption": "Tutti: every part sounds at once, for study."
+    },
+    {
+      "file": "shots/06b-reader-tacet.png",
+      "surface": "reader",
+      "caption": "Tacet: only the book."
+    },
+    {
+      "file": "shots/07-reader-night.png",
+      "surface": "reader",
+      "caption": "House lights down: the same reader on the indigo stage, notation lit."
+    },
+    {
+      "file": "shots/07b-reader-phaedrus.png",
+      "surface": "reader",
+      "caption": "Another text on the stand: the Phaedrus, speakers in Bodoni italic."
+    },
+    {
+      "file": "shots/08-studio.png",
+      "surface": "studio",
+      "caption": "C · Studio: chapter 7 of The Unlit Coast in her Alegreya on a lighter leaf ruled in vermilion, vermilion brackets and bar numbers; the nine-state revision roll and the manuscript strip at left. Told from the Reader by its leaf and its ink."
+    },
+    {
+      "file": "shots/08b-studio-sources.png",
+      "surface": "studio",
+      "caption": "Further down: her sources tied to the paragraphs they fed; Codex’s account of the nine states in its band at right."
+    },
+    {
+      "file": "shots/09-studio-night.png",
+      "surface": "studio",
+      "caption": "The Studio with house lights down: the leaf becomes a lit sheet on the stage."
+    },
+    {
+      "file": "shots/10-her-memory.png",
+      "surface": "human-memory",
+      "caption": "D · Her memory: a band for each voice in her life (hers vermilion, correspondents umber, the agents in their colours), boxed years, the agents’ entry as a heavy bar line; the snow-blind dictation of 2019 open as a solo."
+    },
+    {
+      "file": "shots/11-agent-memory-claude.png",
+      "surface": "agent-memory",
+      "caption": "E · Claude’s memory: hypotheses as solid hairpins that swell and fade with confidence, each revision a heavy cross-stroke; her countersign a vermilion bar, her cut a double bar. No gridlines."
+    },
+    {
+      "file": "shots/11b-agent-memory-codex.png",
+      "surface": "agent-memory",
+      "caption": "Codex: the same score in ultramarine."
+    },
+    {
+      "file": "shots/11c-agent-memory-antigravity.png",
+      "surface": "agent-memory",
+      "caption": "Antigravity: the most cuts and one abandoned al niente."
+    },
+    {
+      "file": "shots/12-discovery-kept.png",
+      "surface": "discovery",
+      "caption": "F · Discovery d-01, kept: the chord spread across parts and fifteen years; agents’ parts open as coloured fields when they arrive (più mosso), with engraved multi-bar rests before."
+    },
+    {
+      "file": "shots/12b-discovery-contested.png",
+      "surface": "discovery",
+      "caption": "d-05, contested (divisi): her bar against it."
+    },
+    {
+      "file": "shots/12c-discovery-dismissed.png",
+      "surface": "discovery",
+      "caption": "d-17, dismissed: struck, with her one line."
+    },
+    {
+      "file": "shots/12d-discovery-unresolved.png",
+      "surface": "discovery",
+      "caption": "d-30, unanswered: the chord still ringing on today’s double bar."
+    },
+    {
+      "file": "shots/12e-discovery-her-answer.png",
+      "surface": "discovery",
+      "caption": "She dismisses it with one line; the chord is struck at once."
+    },
+    {
+      "file": "shots/13-graph-far.png",
+      "surface": "graph",
+      "caption": "G · The whole score, far: twenty-five parts ordered by kinship, each a solid stream as wide as what entered it that season, in the colours of who made it, leaning toward the parts it is tied to. No colour sounds before its first record: the agents’ colours begin at the 2025 bar line. Fourteen strongest real ties are written in their makers’ hands (Ines beams, Claude slurs, Codex staccato, Antigravity a glissando), each with its count."
+    },
+    {
+      "file": "shots/13b-graph-mid.png",
+      "surface": "graph",
+      "caption": "Middle distance: the written ties stay; every other pair of parts is one faint bundle, as heavy as its real ties."
+    },
+    {
+      "file": "shots/13c-graph-near.png",
+      "surface": "graph",
+      "caption": "Near: the notes name themselves in their own faces (generated ones grey, marked ◦), and a tie is drawn only when both its notes are in view."
+    },
+    {
+      "file": "shots/13d-graph-entered-from-reader.png",
+      "surface": "graph",
+      "caption": "G pressed in the Reader at ¶19: the graph opens close on that paragraph’s note, rings it, then pulls back; the panel groups its ties by kind and destination."
+    },
+    {
+      "file": "shots/13e-graph-hub.png",
+      "surface": "graph",
+      "caption": "A hub selected (Moby-Dick, 129 ties): forty drawn, chosen across kinds and destinations, grouped in the panel with counts and the rest listed."
+    },
+    {
+      "file": "shots/13f-graph-generated-answers.png",
+      "surface": "graph",
+      "caption": "Enter on a generated note answers: it has no page, so the score moves to its nearest real neighbour and says so."
+    },
+    {
+      "file": "shots/13g-graph-ambient-caption.png",
+      "surface": "graph",
+      "caption": "Ambient: the playhead at January 2020, nothing drawn below it; the written ties draw in as they sound, and a quiet caption quotes the real record just reached."
+    },
+    {
+      "file": "shots/13j-graph-ambient-entry.png",
+      "surface": "graph",
+      "caption": "Ambient, the conductor’s cue: as the playhead crosses 2 March 2025, a sweep from the beat in the margin brings each part with an agent in it in, with an accent where it enters; parts entering for the first time are cued the same way, named or counted."
+    },
+    {
+      "file": "shots/13h-graph-night-10000.png",
+      "surface": "graph",
+      "caption": "?n=10000 with house lights down: the same score at twice the size."
+    },
+    {
+      "file": "shots/13i-graph-hud0.png",
+      "surface": "graph",
+      "caption": "?hud=0: the score alone, for watching."
+    },
+    {
+      "file": "shots/14-travel-midway.png",
+      "surface": "all",
+      "caption": "Travel between rehearsal marks (A → D): the old score departs, bar lines go by, the new mark enters and holds a beat."
+    },
+    {
+      "file": "shots/14b-attacca-library-to-reader.png",
+      "surface": "library",
+      "caption": "Attacca from the Library: the book’s part widens and pales into the leaf the chapter will be read on."
+    },
+    {
+      "file": "shots/14c-graph-falls-into-page.png",
+      "surface": "graph",
+      "caption": "Enter on a real note: it widens into the page and the Reader opens at that paragraph."
+    },
+    {
+      "file": "shots/hero-reader-answer-as-part@2x.png",
+      "surface": "summon",
+      "caption": "Hero at 2x: Claude’s answer as a part, at reading size beside the words."
+    },
+    {
+      "file": "shots/hero-graph@2x.png",
+      "surface": "graph",
+      "caption": "Hero at 2x: the whole score from far, solid streams and the strongest ties written in."
+    },
+    {
+      "file": "shots/hero-library@2x.png",
+      "surface": "library",
+      "caption": "Hero at 2x: the Library as a composed score."
+    },
+    {
+      "file": "shots/hero-studio-night@2x.png",
+      "surface": "studio",
+      "caption": "Hero at 2x: the Studio leaf, house lights down."
+    },
+    {
+      "file": "shots/motion.webm",
+      "surface": "all",
+      "caption": "Video: Library attacca into the Reader, a two-part divisi playing at once, G into the graph (open close, pull back), Enter falling back into the page, travel between rehearsal marks, and the ambient performance: the playhead reaches the agents’ entry and the conductor’s sweep brings their parts in."
+    }
+  ],
+  "keys": "A–G (or the rehearsal spine) travel between scores; H house lights; J/K step. Reader: 1 tacet, 2 reduction, 3 tutti; select words then type (Enter = her note, @claude/@codex/@antigravity = a cue; two handles = divisi); G sends the bar at the cue into the graph. Studio: type anywhere, @ calls a part, Esc leaves. Library: S reorders. Agents: [ ] switch agent. Graph: drag, wheel, click, Enter opens (falls into the page; a generated note answers), 0 whole score, space ambient, N afterglow; ?n= ?zoom=far|mid|near ?focus= ?ambient=1 ?hud=0."
+}

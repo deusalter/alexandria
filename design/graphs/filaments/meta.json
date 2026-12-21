@@ -1,0 +1,68 @@
+{
+  "id": "filaments",
+  "title": "Filaments, or the archive as large-scale structure",
+  "tagline": "A drypoint of a cosmic web: subjects are knots, their relations braid into filaments, and the voids between them are subjects she has never connected.",
+  "concept": "The archive is drawn as large-scale structure built from its own topology: each subject is a knot, each pair of subjects that share relations is joined by one filament whose fibres are those relations, and the great empty cells between are voids, named for the subjects around them that never meet. You orbit it in true 3D, travel along filaments with the arrow keys, and fall into a record's page with Enter.",
+  "technique": "Layout in a worker: backbone of strongest subject ties (maximum spanning tree plus top ties), path lengths, never-connected pairs pushed apart, 3D stress majorization (SMACOF), bent filaments shared by all routes, objects placed by role (knot, along the filament they bridge, or on the wall between several) and by year (2011 at the core, 2026 at the rim); voids found as largest empty enclosed spheres. Rendering: one Catmull-Rom ribbon per subject pair, one ink fibre per relation coloured by hand; individual threads only when both ends are named on the plate; kind drawn as line texture at near; real records as pressed marks with a seal ring, generated ones as open broken rings. Additive RGBA16F plate composited Beer–Lambert on paper (stone-grain sheet from the paper study) or as exposure at night; depth of field with an in-focus zone so labels at the focal plane stay sharp.",
+  "renderer": "WebGL2 (raw, instanced; RGBA16F accumulation, no build step)",
+  "honestyRule": "Every fibre of a filament and every thread is one real relation, a bead runs along it from source to target, and a void is empty because the subjects around it never meet; the drifting motes, the grain of the sheet, its plate tone and breathing, and the idle turn of the camera are decoration, which D removes.",
+  "nodesDefault": 5000,
+  "nodesTested": 20000,
+  "performance": "1600x1000, RTX 6000 Ada, Chromium. Bracketed GPU bench (__bench, 60 frames): 5k 1.3-2.1 ms/frame, 10k 3.2 ms, 20k 5.6 ms (no clamp; 20,000 objects and 70,079 relations drawn). rAF locked at 240 Hz at 5k (avg 4.16 ms, p95 4.3 ms). Layout worker ~110 ms at 5k (node-side measure).",
+  "keys": {
+    "drag": "turn the web",
+    "wheel": "dolly toward the object under the cursor (stops short of it)",
+    "arrows": "travel along a filament, or walk to the next neighbour",
+    "shift+arrows / W S": "pan",
+    "Q E": "orbit",
+    "+ -": "dolly",
+    "double-click": "fly to",
+    "click": "hold",
+    "Enter": "fall into the page (a generated record answers instead)",
+    "0 / Home": "home",
+    "/": "seek",
+    "Esc": "close page / let go / back out",
+    "D": "decoration on/off",
+    "L": "legend",
+    "P": "HUD",
+    "I": "paper / night",
+    "A": "ambient"
+  },
+  "url": "index.html",
+  "ambientUrl": "index.html?ambient=1",
+  "shots": [
+    {
+      "file": "shots/01-far.png",
+      "caption": "Far: the web built from the data. Subjects are knots, filaments carry one fibre per relation, and a void between Surveying and Fog and white-out is named because those subjects never connected."
+    },
+    {
+      "file": "shots/02-mid.png",
+      "caption": "Mid at Datum: its own filaments radiate from the knot while filaments merely passing the lens recede; a handful of landmark records are named."
+    },
+    {
+      "file": "shots/03-near.png",
+      "caption": "Near at the snow-blind journal entry: threads only between named records, each kind in its own line (double cites, ticked annotates, dotted recalls, dashed inferred), labels sharp at the focal plane."
+    },
+    {
+      "file": "shots/04-selected.png",
+      "caption": "Holding a hub, Moby-Dick: 40 of 365 relations drawn, chosen across every kind and destination; the slip lists the rest by kind and subject."
+    },
+    {
+      "file": "shots/05-ambient.png",
+      "caption": "Ambient: the camera travels through the web, past the voids between Surveying and Fog and white-out and between Signal and Datum."
+    },
+    {
+      "file": "shots/06-decoration-off.png",
+      "caption": "Decoration off (D): no motes, sheet grain, plate tone or breathing; only real relations remain."
+    },
+    {
+      "file": "shots/07-page.png",
+      "caption": "Enter on Moby-Dick falls into its page: the record's own text on a plate-mark, its relations beside it."
+    },
+    {
+      "file": "shots/hero-night.png",
+      "caption": "Hero (2x): the night plate at far zoom, filaments as light, knots brightest where they meet."
+    }
+  ],
+  "video": "shots/ambient.webm"
+}
