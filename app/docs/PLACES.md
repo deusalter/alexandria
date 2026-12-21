@@ -13,12 +13,13 @@ export function mount(main, route, ctx) {
   return {
     destroy() {},          // stop timers, observers and listeners; save what is unsaved
     focus: () => find,     // the element where work begins ("Skip to the page")
+    key: e => false,       // optional: sees every key before the shell, typing included; true when the place took it
     page: P,               // only a page with margins (page.js): Ask answers beside the words when there is one
   };
 }
 ```
 
-All three parts of the answer are optional. To add a place or replace one, change its line in `places/index.js`; the head's list and number keys are `PLACES` in `router.js`.
+Every part of the answer is optional. To add a place or replace one, change its line in `places/index.js`; the head's list and number keys are `PLACES` in `router.js`.
 
 | | |
 |---|---|
