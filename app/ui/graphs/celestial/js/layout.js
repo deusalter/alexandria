@@ -1,7 +1,7 @@
 // layout.js — the celestial sphere of the archive.
 // Places every node of ALEXANDRIA.makeGraph on a unit sphere (equatorial frame, +z = north celestial pole):
 //   - the largest constellation is centred on the pole;
-//   - the others ride the ecliptic (tilted 23.44°) in the order in which their motif entered her notes;
+//   - the others ride the ecliptic (tilted 23.44°) in chronological order;
 //   - inside a constellation, positions come from a community-seeded force layout (dossier §2a),
 //     mapped onto the sphere by the exponential map at the constellation's centre.
 // Also derives: magnitudes, Bayer letters, constellation lines (a subset of REAL edges) and the
@@ -149,7 +149,6 @@ function expMap(c, e1, e2, u, v) {          // tangent offset (u, v) radians at 
 // ---------------------------------------------------------------- the sky
 export function buildSky(A, N, seed) {
   const t0 = performance.now();
-  const LIVE = Boolean(A && A.meta && A.meta.live);
   const g = A.makeGraph({ nodes: N, seed });
   const T = A.graphToTyped(g);
   const n = g.nodes.length, E = T.edges.length / 2, C = g.clusters.length;
@@ -178,49 +177,41 @@ export function buildSky(A, N, seed) {
   // ---- angular radii: the pole constellation sets the density of the whole sky
   let P = 0; for (let c = 1; c < C; c++) if (size[c] > size[P]) P = c;
   const rho = new Float32Array(C);
-  if (LIVE) {
-    if (C === 1) {
-      rho[0] = 44 * DEG;
-    } else if (C === 2) {
-      const rhoP = 30 * DEG;
-      rho[P] = rhoP;
-      for (let c = 0; c < C; c++) if (c !== P) {
-        const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
-        rho[c] = Math.max(17 * DEG, Math.min(28 * DEG, rhoP * Math.pow(ratio, 0.25)));
-      }
-    } else {
-      const rhoP = (C <= 12 ? 26.5 : 25) * DEG;
-      rho[P] = rhoP;
-      let sumD = 0;
-      for (let c = 0; c < C; c++) if (c !== P) {
-        const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
-        rho[c] = Math.max(10 * DEG, Math.min(21 * DEG, rhoP * (0.28 + 0.56 * Math.pow(ratio, 0.30))));
-        sumD += 2 * rho[c] + 4 * DEG;
-      }
-      if (sumD > 380 * DEG) {
-        const kScale = (380 * DEG) / sumD;
-        for (let c = 0; c < C; c++) if (c !== P) rho[c] *= kScale;
-      }
+  if (C === 1) {
+    rho[0] = 44 * DEG;
+  } else if (C === 2) {
+    const rhoP = 30 * DEG;
+    rho[P] = rhoP;
+    for (let c = 0; c < C; c++) if (c !== P) {
+      const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
+      rho[c] = Math.max(17 * DEG, Math.min(28 * DEG, rhoP * Math.pow(ratio, 0.25)));
     }
   } else {
-    const rhoP = 25 * DEG;
-    const sr = Math.PI * rhoP * rhoP / Math.max(1, size[P]);
-    for (let c = 0; c < C; c++) rho[c] = Math.sqrt(size[c] * sr / Math.PI);
+    const rhoP = (C <= 12 ? 26.5 : 25) * DEG;
+    rho[P] = rhoP;
+    let sumD = 0;
+    for (let c = 0; c < C; c++) if (c !== P) {
+      const ratio = Math.max(1, size[c]) / Math.max(1, size[P]);
+      rho[c] = Math.max(10 * DEG, Math.min(21 * DEG, rhoP * (0.28 + 0.56 * Math.pow(ratio, 0.30))));
+      sumD += 2 * rho[c] + 4 * DEG;
+    }
+    if (sumD > 380 * DEG) {
+      const kScale = (380 * DEG) / sumD;
+      for (let c = 0; c < C; c++) if (c !== P) rho[c] *= kScale;
+    }
   }
 
   // ---- motif / archive years
   const motifById = Object.fromEntries((A.motifs || []).map((m) => [m.id, m]));
-  const clusterYear = LIVE ? new Array(C).fill(Infinity) : null;
-  if (LIVE) {
-    for (let i = 0; i < n; i++) {
-      const yr = g.nodes[i].year;
-      if (Number.isFinite(yr) && yr < clusterYear[comm[i]]) clusterYear[comm[i]] = yr;
-    }
+  const clusterYear = new Array(C).fill(Infinity);
+  for (let i = 0; i < n; i++) {
+    const yr = g.nodes[i].year;
+    if (Number.isFinite(yr) && yr < clusterYear[comm[i]]) clusterYear[comm[i]] = yr;
   }
-  const fallbackYear = LIVE ? new Date().getFullYear() : 2011;
+  const fallbackYear = new Date().getFullYear();
   const since = g.clusters.map((cl, c) => {
     if (cl.motif && motifById[cl.motif] && motifById[cl.motif].since != null) return motifById[cl.motif].since;
-    if (LIVE && Number.isFinite(clusterYear[c])) return clusterYear[c];
+    if (Number.isFinite(clusterYear[c])) return clusterYear[c];
     return fallbackYear;
   });
 
@@ -232,16 +223,16 @@ export function buildSky(A, N, seed) {
   let cum = 0;
   band.forEach((c, k) => {
     const d = 2 * rho[c] + 5 * DEG;
-    lam0[c] = (LIVE && band.length === 1) ? 0.65 : (2 * Math.PI * (cum + d / 2) / Math.max(1e-6, totD) + 0.35); cum += d;
-    const b = (LIVE && band.length === 1) ? 6 * DEG : (k % 2 ? 1 : -1) * Math.min(rho[c] * 0.75, 12 * DEG) * (0.6 + 0.4 * rnd());
+    lam0[c] = band.length === 1 ? 0.65 : (2 * Math.PI * (cum + d / 2) / Math.max(1e-6, totD) + 0.35); cum += d;
+    const b = band.length === 1 ? 6 * DEG : (k % 2 ? 1 : -1) * Math.min(rho[c] * 0.75, 12 * DEG) * (0.6 + 0.4 * rnd());
     cen[c] = fromLB(lam0[c], b);
   });
   cen[P] = eqToEcl([0, 0, 1]);
   // relax: caps must not overlap; longitudes keep their order; latitudes stay near the ecliptic;
   // nothing may sink below the southern edge of the plate.
-  const decMin = (LIVE && C <= 14) ? -20.5 * DEG : -27 * DEG;
-  const sepMul = LIVE ? 1.08 : 1.04;
-  const sepPad = (LIVE ? 3.2 : 2.2) * DEG;
+  const decMin = C <= 14 ? -20.5 * DEG : -27 * DEG;
+  const sepMul = 1.08;
+  const sepPad = 3.2 * DEG;
   for (let it = 0; it < 900; it++) {
     const a = 1 - it / 900;
     for (let i = 0; i < C; i++) for (let j = i + 1; j < C; j++) {
@@ -304,7 +295,7 @@ export function buildSky(A, N, seed) {
     const ds = m.map((i) => Math.hypot(lay.x[i] - lay.cx[c], lay.y[i] - lay.cy[c])).sort((a, b) => a - b);
     const R = ds[Math.floor(ds.length * 0.97)] || 1;
     const sx = Math.sqrt(stretch), sy = 1 / Math.sqrt(stretch);
-    const warp = (LIVE && m.length <= 6) ? 0.5 : 1.0;
+    const warp = m.length <= 6 ? 0.5 : 1.0;
     for (const i of m) {
       let x = (lay.x[i] - lay.cx[c]) / R, y = (lay.y[i] - lay.cy[c]) / R;
       const r = Math.hypot(x, y), k = r > 1e-6 ? Math.pow(r, 0.95) / r : 1;
@@ -330,7 +321,7 @@ export function buildSky(A, N, seed) {
   // ---- magnitudes by global rank of weight (discrete classes, like an atlas)
   const rank = Array.from({ length: n }, (_, i) => i).sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || degree[b] - degree[a]);
   const mag = new Uint8Array(n);
-  const cuts = (LIVE && n < 2000) ? [0.015, 0.05, 0.14, 0.30, 0.58, 1.01] : [0.006, 0.022, 0.06, 0.16, 0.42, 1.01];
+  const cuts = n < 2000 ? [0.015, 0.05, 0.14, 0.30, 0.58, 1.01] : [0.006, 0.022, 0.06, 0.16, 0.42, 1.01];
   rank.forEach((i, k) => { const f = k / n; let m = 0; while (f >= cuts[m]) m++; mag[i] = m + 1; });
 
   // ---- Bayer letters per constellation
@@ -339,7 +330,7 @@ export function buildSky(A, N, seed) {
   for (let c = 0; c < C; c++) {
     const m = members[c].slice().sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || degree[b] - degree[a]);
     m.slice(0, GREEK.length).forEach((i, k) => { bayer[i] = k; });
-    if (LIVE && m.length) {
+    if (m.length) {
       // Every real constellation's alpha star shines at mag 1 (works/pole) or at least mag 2
       if (g.nodes[m[0]].type === 'work' || c === P) mag[m[0]] = 1;
       else if (mag[m[0]] > 2) mag[m[0]] = 2;
