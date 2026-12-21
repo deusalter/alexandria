@@ -1,0 +1,193 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  safeResolve,
+  ensureDir,
+  atomicWriteFile,
+  atomicWriteJson,
+  readJsonIfExists,
+  todayIso,
+} from '../fs-atomic.mjs';
+import { withArchiveLock } from './lock.mjs';
+import { normalizeAgentId } from './store.mjs';
+
+const PROPOSALS_REL = ['proposals', 'notes.jsonl'];
+const PROPOSALS_COUNTER_REL = ['proposals', '.counters.json'];
+const VALID_NOTE_KINDS = new Set(['note', 'mark', 'highlight', 'crossref', 'objection', 'question']);
+const VALID_STATUSES = new Set(['pending', 'accepted', 'dismissed']);
+
+function httpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+async function readRows(filePath) {
+  let raw;
+  try {
+    raw = await fs.readFile(filePath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return [];
+    throw err;
+  }
+  const rows = [];
+  for (const line of raw.replace(/\r\n/g, '\n').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const obj = JSON.parse(line);
+      rows.push({ raw: line, obj: obj && typeof obj === 'object' ? obj : null });
+    } catch {
+      rows.push({ raw: line, obj: null });
+    }
+  }
+  return rows;
+}
+
+async function writeRows(filePath, rows) {
+  await ensureDir(path.dirname(filePath));
+  if (rows.length === 0) {
+    await atomicWriteFile(filePath, '', 'utf8');
+    return;
+  }
+  const out = rows.map((r) => (r.obj ? JSON.stringify(r.obj) : r.raw)).join('\n') + '\n';
+  await atomicWriteFile(filePath, out, 'utf8');
+}
+
+async function nextProposalId(archiveDir, rows) {
+  const counterPath = safeResolve(archiveDir, ...PROPOSALS_COUNTER_REL);
+  const counters = (await readJsonIfExists(counterPath, {})) || {};
+  let maxNum = Number.isInteger(counters.proposals) ? counters.proposals : 0;
+
+  for (const { obj } of rows) {
+    const m = typeof obj?.id === 'string' ? /^pn-(\d+)$/.exec(obj.id) : null;
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+
+  const trashDir = safeResolve(archiveDir, 'trash', 'proposals');
+  const trashFiles = await fs.readdir(trashDir).catch(() => []);
+  for (const f of trashFiles) {
+    const m = /-pn-(\d+)\.json$/.exec(f);
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  }
+
+  const next = maxNum + 1;
+  counters.proposals = next;
+  await atomicWriteJson(counterPath, counters);
+  return `pn-${String(next).padStart(3, '0')}`;
+}
+
+/**
+ * Propose a note on a passage. Stored under <archive>/proposals/notes.jsonl;
+ * NEVER modifies <archive>/notes/*.jsonl (the person's own notes).
+ */
+export async function proposeNote(archiveDir, rawAgent, input) {
+  const agent = normalizeAgentId(rawAgent);
+  if (!agent) {
+    throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+  }
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw httpError(400, 'Proposal must be a JSON object.');
+  }
+
+  const target = typeof input.target === 'string' && input.target.trim()
+    ? input.target.trim()
+    : (typeof input.textId === 'string' ? input.textId.trim() : '');
+  if (!target) {
+    throw httpError(400, 'Proposal requires a target or textId.');
+  }
+
+  const note = typeof input.note === 'string' ? input.note.trim() : '';
+  if (!note) {
+    throw httpError(400, 'Proposal requires a non-empty note.');
+  }
+
+  const kind = typeof input.kind === 'string' && VALID_NOTE_KINDS.has(input.kind.trim())
+    ? input.kind.trim()
+    : 'note';
+
+  return withArchiveLock(archiveDir, 'proposals', async () => {
+    const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
+    const rows = await readRows(filePath);
+    const id = await nextProposalId(archiveDir, rows);
+    const proposal = {
+      id,
+      date: todayIso(),
+      at: new Date().toISOString(),
+      agent,
+      status: 'pending',
+      target,
+      textId: typeof input.textId === 'string' && input.textId.trim() ? input.textId.trim() : (target.includes(':') ? target.split(':')[0] : target),
+      workId: typeof input.workId === 'string' && input.workId.trim() ? input.workId.trim() : null,
+      quote: typeof input.quote === 'string' ? input.quote.trim() : '',
+      kind,
+      note,
+      ...(typeof input.reason === 'string' && input.reason.trim() ? { reason: input.reason.trim() } : {}),
+    };
+
+    rows.push({ raw: JSON.stringify(proposal), obj: proposal });
+    await writeRows(filePath, rows);
+    return proposal;
+  });
+}
+
+export async function listProposedNotes(archiveDir, { agent = null, workId = null, textId = null, status = null } = {}) {
+  const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
+  const rows = await readRows(filePath);
+  const wantAgent = agent ? normalizeAgentId(agent) : null;
+  const out = [];
+  for (const { obj } of rows) {
+    if (!obj) continue;
+    if (wantAgent && obj.agent !== wantAgent) continue;
+    if (workId && obj.workId !== workId) continue;
+    if (textId && obj.textId !== textId) continue;
+    if (status && obj.status !== status) continue;
+    out.push(obj);
+  }
+  return out;
+}
+
+export async function updateProposedNoteStatus(archiveDir, id, status) {
+  if (typeof status !== 'string' || !VALID_STATUSES.has(status)) {
+    throw httpError(400, 'Status must be pending, accepted, or dismissed.');
+  }
+  return withArchiveLock(archiveDir, 'proposals', async () => {
+    const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
+    const rows = await readRows(filePath);
+    const idx = rows.findIndex((r) => r.obj && r.obj.id === id);
+    if (idx === -1) {
+      throw httpError(404, `Proposed note "${id}" not found.`);
+    }
+    const updated = {
+      ...rows[idx].obj,
+      status,
+      resolvedAt: new Date().toISOString(),
+    };
+    rows[idx] = { raw: JSON.stringify(updated), obj: updated };
+    await writeRows(filePath, rows);
+    return updated;
+  });
+}
+
+export async function deleteProposedNote(archiveDir, id) {
+  return withArchiveLock(archiveDir, 'proposals', async () => {
+    const filePath = safeResolve(archiveDir, ...PROPOSALS_REL);
+    const rows = await readRows(filePath);
+    const idx = rows.findIndex((r) => r.obj && r.obj.id === id);
+    if (idx === -1) {
+      throw httpError(404, `Proposed note "${id}" not found.`);
+    }
+    const removed = rows[idx].obj;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const trashPath = safeResolve(archiveDir, 'trash', 'proposals', `${stamp}-${removed.id}.json`);
+    await atomicWriteJson(trashPath, { deletedAt: new Date().toISOString(), proposal: removed });
+    rows.splice(idx, 1);
+    await writeRows(filePath, rows);
+    return { ok: true, id: removed.id, trashPath };
+  });
+}
