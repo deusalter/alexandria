@@ -1,6 +1,6 @@
 # Places, events and who does what
 
-The interface is plain ES modules in `ui/js/`. `ui/index.html` loads the archive (`/api/corpus.js`) and `main.js`, which imports the themes and starts the shell. There is no build step, no inline script and no global of our own, except `window.alexandria`, the agents' way in from outside.
+The interface is plain ES modules in `ui/js/`. `ui/index.html` loads the archive (`/api/corpus.js`) and `main.js`, which imports the themes and starts the shell. There is no build step, no inline script and no global of our own, except two ways in from outside: `window.alexandria` for agents and `window.AX` for the desktop window.
 
 ## A place
 
