@@ -8,9 +8,9 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout, getActiveArchiveIndex } from '../server/archive.mjs';
+import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation } from '../server/archive.mjs';
 import { importEpubBuffer } from '../server/epub.mjs';
-import { createAnnotation, createManuscript } from '../server/writes.mjs';
+import { createAnnotation, createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { createSampleEpub } from './ui-harness.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
@@ -221,6 +221,24 @@ async function run() {
       assert.equal(A.isTextLoaded(ch5Id), true, 'Pinned chapter was evicted from LRU cache');
       assert.equal(A.isTextLoaded(ch4Id), false, 'Old unpinned chapter should have been evicted from LRU cache');
 
+      // Pin 25 chapters (>= MAX_CACHED_TEXTS=24), then load a 26th unpinned chapter: it must not be evicted immediately
+      for (let i = 0; i < 25; i++) {
+        await A.loadText(mdWork.anchorTexts[i], { keep: true, prefetch: false });
+      }
+      const ch26 = await A.loadText(mdWork.anchorTexts[40], { prefetch: false });
+      assert.ok(ch26.blocks.length > 0, 'Newly loaded chapter was evicted when >= 24 chapters were pinned');
+      assert.equal(A.isTextLoaded(mdWork.anchorTexts[40]), true);
+
+      // Scoped in-flight mutation (e.g. open summon) must not walk all books on reads
+      const devIdx = getActiveArchiveIndex(DEV_ARCHIVE);
+      beginArchiveMutation(DEV_ARCHIVE, ['summons']);
+      try {
+        const sDuring = await devIdx.sync();
+        assert.ok(sDuring.filesScanned < 20, `Scoped summon mutation scanned ${sDuring.filesScanned} files (should not scan books)`);
+      } finally {
+        await endArchiveMutation(DEV_ARCHIVE, ['summons']);
+      }
+
       // Plain English rejection on missing chapter
       let errMsg = '';
       try {
@@ -231,7 +249,36 @@ async function run() {
       assert.equal(errMsg, 'Chapter not found.');
     });
 
-    // 5. Closing servers releases index handles cleanly on Windows
+    // 5. Offline manuscript edit while server is stopped is immediately visible on warm restart
+    await check('offline manuscript edits made while server is stopped appear immediately on warm restart', async () => {
+      const msPath = path.join(tmpArchive, 'manuscripts', 'ms-no-target', '01-draft.md');
+      await fs.writeFile(msPath, 'Original paragraph written before shutdown.\n');
+      const msMetaPath = path.join(tmpArchive, 'manuscripts', 'ms-no-target', 'manuscript.json');
+      await fs.writeFile(msMetaPath, JSON.stringify({
+        id: 'ms-no-target',
+        title: 'No Target Draft',
+        kind: 'novel',
+        chapters: [{ n: 1, file: '01-draft.md', title: 'Draft' }],
+      }));
+
+      // Restart once so cache records the original paragraph
+      await srv.close();
+      srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
+      const before = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`)).json();
+      assert.ok(before.manuscripts[0].chapters[0].rawText.includes('Original paragraph'));
+
+      // Shut down, edit manuscript offline on disk, then warm-restart and read IMMEDIATELY
+      await srv.close();
+      await fs.writeFile(msPath, 'Original paragraph written before shutdown.\n\nSecond paragraph added while app was closed.\n');
+      srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
+      const after = await (await fetch(`http://127.0.0.1:${srv.port}/api/corpus.json`)).json();
+      assert.ok(
+        after.manuscripts[0].chapters[0].rawText.includes('Second paragraph added while app was closed.'),
+        'Offline manuscript edit was not immediately visible after warm restart'
+      );
+    });
+
+    // 6. Closing servers releases index handles cleanly on Windows
     await check('server close releases SQLite index handles cleanly', async () => {
       await srv.close();
       srv = null;

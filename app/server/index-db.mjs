@@ -1128,7 +1128,8 @@ export class ArchiveIndex extends EventEmitter {
     this._syncQueue = Promise.resolve();
     this._hasSyncedOnce = false;
     this._warmReconciling = false;
-    this._mutationsInFlight = 0;
+    this._pendingMutationScopes = new Map(); // scope -> count
+    this._pendingFullMutations = 0;
     this._pendingClientId = null;
     this._stmts = null;
   }
@@ -1398,6 +1399,13 @@ export class ArchiveIndex extends EventEmitter {
     if (watch) this.startWatching();
     if (this.hasCachedData()) {
       this._hasSyncedOnce = true;
+      // Synchronously reconcile all editable/human-authored folders first (< 10 ms) so
+      // offline edits to manuscripts, notes, memories, agent memory, summons, or state
+      // are immediately visible on the first request and can never be overwritten.
+      await this.sync({
+        dirtyPaths: new Set(['notes', 'manuscripts', 'memory/yours', 'memory/her', 'memory/agents', 'summons', 'state.json']),
+      });
+      // Reconcile read-only books and large linked-note folders in the background.
       this._warmReconciling = true;
       this.sync({ force: true })
         .catch((err) => {
@@ -1440,15 +1448,16 @@ export class ArchiveIndex extends EventEmitter {
    * Only reads and updates files whose mtime or size changed (or that were added/removed).
    * Automatically recovers and rebuilds if the SQLite file is corrupted mid-file.
    */
+  _hasPendingMutations() {
+    return this._pendingFullMutations > 0 || this._pendingMutationScopes.size > 0;
+  }
+
   sync(opts = {}) {
-    // On a live watched server whose initial warm background reconciliation is running,
-    // let ordinary read-only sync() checks return immediately from the warm cache so
-    // the first Library load is instant; explicit force/dirty/mutation syncs still serialize.
     if (
       this._warmReconciling &&
       this.watching &&
       this._hasSyncedOnce &&
-      this._mutationsInFlight === 0 &&
+      !this._hasPendingMutations() &&
       !opts.force &&
       !opts.dirtyPaths &&
       !this._watchNeedsFullScan &&
@@ -1481,19 +1490,32 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
-  beginMutation() {
-    this._mutationsInFlight += 1;
+  beginMutation(dirtyPaths = null) {
+    if (dirtyPaths && dirtyPaths.length > 0) {
+      for (const p of dirtyPaths) {
+        const key = toPosixRel(p);
+        this._pendingMutationScopes.set(key, (this._pendingMutationScopes.get(key) || 0) + 1);
+      }
+    } else {
+      this._pendingFullMutations += 1;
+    }
   }
 
   finishMutation(dirtyPaths = null, { clientId = null } = {}) {
-    this._mutationsInFlight = Math.max(0, this._mutationsInFlight - 1);
+    if (dirtyPaths && dirtyPaths.length > 0) {
+      for (const p of dirtyPaths) {
+        const key = toPosixRel(p);
+        const cur = this._pendingMutationScopes.get(key) || 0;
+        if (cur <= 1) this._pendingMutationScopes.delete(key);
+        else this._pendingMutationScopes.set(key, cur - 1);
+        this._watchDirtyPaths.add(key);
+      }
+    } else {
+      this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
+      this._watchNeedsFullScan = true;
+    }
     if (clientId && typeof clientId === 'string') {
       this._pendingClientId = clientId;
-    }
-    if (dirtyPaths && dirtyPaths.length > 0) {
-      for (const p of dirtyPaths) this._watchDirtyPaths.add(toPosixRel(p));
-    } else {
-      this._watchNeedsFullScan = true;
     }
     return this.sync({ clientId: clientId || null });
   }
@@ -1505,10 +1527,11 @@ export class ArchiveIndex extends EventEmitter {
     const t0 = performance.now();
     this._ensureOpen();
 
+    const hasPending = this._hasPendingMutations();
     if (
       this.watching &&
       this._hasSyncedOnce &&
-      this._mutationsInFlight === 0 &&
+      !hasPending &&
       !opts.force &&
       !opts.dirtyPaths &&
       !this._watchNeedsFullScan &&
@@ -1535,9 +1558,10 @@ export class ArchiveIndex extends EventEmitter {
       this._hasSyncedOnce &&
       !opts.force &&
       !this._watchNeedsFullScan &&
-      this._watchDirtyPaths.size > 0
+      this._pendingFullMutations === 0 &&
+      (this._watchDirtyPaths.size > 0 || this._pendingMutationScopes.size > 0)
     ) {
-      dirtySet = new Set(this._watchDirtyPaths);
+      dirtySet = new Set([...this._watchDirtyPaths, ...this._pendingMutationScopes.keys()]);
       this._watchDirtyPaths.clear();
     } else {
       this._watchDirtyPaths.clear();
@@ -4216,9 +4240,9 @@ export function closeAllArchiveIndexes() {
   activeRegistry.clear();
 }
 
-export function beginArchiveMutation(archiveDir) {
+export function beginArchiveMutation(archiveDir, dirtyRelPaths = null) {
   const idx = getActiveArchiveIndex(archiveDir);
-  if (idx) idx.beginMutation();
+  if (idx) idx.beginMutation(dirtyRelPaths);
 }
 
 export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {

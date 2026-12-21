@@ -313,7 +313,7 @@
     while (LOADED_ORDER.length > MAX_CACHED_TEXTS) {
       var evictIdx = -1;
       for (var i = 0; i < LOADED_ORDER.length; i++) {
-        if (!PINNED_TEXTS[LOADED_ORDER[i]]) { evictIdx = i; break; }
+        if (LOADED_ORDER[i] !== id && !PINNED_TEXTS[LOADED_ORDER[i]]) { evictIdx = i; break; }
       }
       if (evictIdx === -1) break;
       var evictId = LOADED_ORDER.splice(evictIdx, 1)[0];

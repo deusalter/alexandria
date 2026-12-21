@@ -77,12 +77,12 @@ export function createAppServer({ archiveDir, routesDir, routes } = {}) {
         const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
         const rawClientId = req.headers['x-alexandria-client'];
         const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
-        if (isMutation) beginArchiveMutation(resolvedArchiveDir);
+        const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
+        if (isMutation) beginArchiveMutation(resolvedArchiveDir, scope);
         try {
           await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
         } finally {
           if (isMutation) {
-            const scope = mutationScopeForPath(parsedUrl.pathname);
             await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
           }
         }
