@@ -659,23 +659,51 @@ async function renameDirCaseSafe(oldDir, newDir) {
   }
 }
 
+const ARCHIVE_GENERATIONS = new Map();
+
+function archiveGenKey(archiveDir) {
+  return path.resolve(archiveDir).toLowerCase();
+}
+
+function getArchiveGeneration(archiveDir) {
+  return ARCHIVE_GENERATIONS.get(archiveGenKey(archiveDir)) || 0;
+}
+
+function bumpArchiveGeneration(archiveDir) {
+  const key = archiveGenKey(archiveDir);
+  const next = (ARCHIVE_GENERATIONS.get(key) || 0) + 1;
+  ARCHIVE_GENERATIONS.set(key, next);
+  return next;
+}
+
 /**
  * In-memory index of existing sources for O(1) duplicate matching across large batch imports.
+ * Tracks disk filenames (including unreadable files) and archive write generations so concurrent
+ * writes or hand-edited files are never silently overwritten.
  */
 export async function createImportBatchIndex(archiveDir) {
-  const existingList = await listSources(archiveDir);
   const idMap = new Map();
   const byId = new Map();
   const byKey = new Map();
   const byDoi = new Map();
   const byTitle = new Map();
   const batchCreatedIds = new Set();
+  let generation = -1;
 
-  function indexSource(src) {
+  function clearMaps() {
+    idMap.clear();
+    byId.clear();
+    byKey.clear();
+    byDoi.clear();
+    byTitle.clear();
+  }
+
+  function indexSource(src, diskId = null) {
     if (!src || !src.id) return;
-    const lowerId = src.id.toLowerCase();
-    idMap.set(lowerId, src.id);
-    byId.set(lowerId, src);
+    const fileId = diskId || src.id;
+    const lowerFileId = fileId.toLowerCase();
+    idMap.set(lowerFileId, fileId);
+    byId.set(lowerFileId, src);
 
     const key = String(src['citation-key'] || src.id).trim().toLowerCase();
     if (key) byKey.set(key, src);
@@ -699,9 +727,9 @@ export async function createImportBatchIndex(archiveDir) {
     if (!id) return;
     const lowerId = id.toLowerCase();
     const prev = byId.get(lowerId);
-    if (!prev) return;
     idMap.delete(lowerId);
     byId.delete(lowerId);
+    if (!prev) return;
 
     const prevKey = String(prev['citation-key'] || prev.id).trim().toLowerCase();
     if (prevKey && byKey.get(prevKey) === prev) byKey.delete(prevKey);
@@ -725,15 +753,48 @@ export async function createImportBatchIndex(archiveDir) {
     }
   }
 
-  for (const s of existingList) indexSource(s);
+  async function reloadFromDisk() {
+    clearMaps();
+    const dir = sourcesDir(archiveDir);
+    const entries = (await safeReadDir(dir))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+
+    for (const name of entries) {
+      const fileId = path.basename(name, '.json');
+      // Always reserve the on-disk filename even if the JSON cannot be parsed or its inner id differs.
+      idMap.set(fileId.toLowerCase(), fileId);
+      let data;
+      try {
+        data = await readJsonIfExists(safeResolve(dir, name), null);
+      } catch {
+        continue;
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) continue;
+      if (!data.id) data.id = fileId;
+      // Only treat as an addressable record under its filename when inner id agrees with filename.
+      if (data.id.toLowerCase() === fileId.toLowerCase()) {
+        indexSource(data, fileId);
+      }
+    }
+    generation = getArchiveGeneration(archiveDir);
+  }
+
+  await reloadFromDisk();
 
   return {
     idMap,
     batchCreatedIds,
-    findByExplicitKey(rawKey, extraExcluded = null) {
-      const k = String(rawKey || '').trim().toLowerCase();
-      if (!k) return null;
-      const found = byKey.get(k) || null;
+    async ensureFresh() {
+      if (generation !== getArchiveGeneration(archiveDir)) {
+        await reloadFromDisk();
+      }
+    },
+    findByExplicitKey(rawKey, rawCitationKey = '', extraExcluded = null) {
+      const lookupKey = String(rawCitationKey || rawKey || '').trim().toLowerCase();
+      if (!lookupKey) return null;
+      const found = byKey.get(lookupKey) || null;
       if (!found) return null;
       const fid = found.id.toLowerCase();
       if (batchCreatedIds.has(fid)) return null;
@@ -758,15 +819,17 @@ export async function createImportBatchIndex(archiveDir) {
       }
       return null;
     },
-    recordWrite(saved, replacedId = null) {
+    recordWrite(saved, replacedId = null, newGeneration = null) {
       if (replacedId) removeSourceById(replacedId);
       removeSourceById(saved.id);
-      indexSource(saved);
+      indexSource(saved, saved.id);
       batchCreatedIds.add(saved.id.toLowerCase());
+      if (newGeneration != null) generation = newGeneration;
     },
-    update(saved) {
+    update(saved, newGeneration = null) {
       removeSourceById(saved.id);
-      indexSource(saved);
+      indexSource(saved, saved.id);
+      generation = newGeneration != null ? newGeneration : getArchiveGeneration(archiveDir);
     },
   };
 }
@@ -810,6 +873,7 @@ async function createSourceUnlocked(archiveDir, input, { overwrite = false, rena
   await ensureDir(sourcesDir(archiveDir));
   const filePath = sourceFilePath(archiveDir, normalized.id);
   await atomicWriteJson(filePath, normalized);
+  bumpArchiveGeneration(archiveDir);
   return normalized;
 }
 
@@ -830,8 +894,11 @@ export async function importSingleSource(
 ) {
   return withArchiveLock(archiveDir, async () => {
     const idx = batchIndex || (await createImportBatchIndex(archiveDir));
+    await idx.ensureFresh();
     const idMap = idx.idMap;
-    const rawKey = String(input?.id ?? input?.['citation-key'] ?? '').trim();
+    const rawId = String(input?.id ?? '').trim();
+    const rawCitationKey = String(input?.['citation-key'] ?? '').trim();
+    const rawKey = rawId || rawCitationKey;
     const hasExplicitId = rawKey !== '';
 
     const normalized = normalizeSource(input, { existingIds: new Set() });
@@ -839,7 +906,7 @@ export async function importSingleSource(
     let matchedExisting = null;
 
     if (hasExplicitId) {
-      matchedExisting = idx.findByExplicitKey(rawKey, batchCreatedIds);
+      matchedExisting = idx.findByExplicitKey(rawKey, rawCitationKey, batchCreatedIds);
     } else {
       matchedExisting = idx.findSameWork(normalized, batchCreatedIds);
     }
@@ -925,7 +992,8 @@ export async function importSingleSource(
     await ensureDir(sourcesDir(archiveDir));
     const filePath = sourceFilePath(archiveDir, normalized.id);
     await atomicWriteJson(filePath, normalized);
-    idx.recordWrite(normalized, replacedId);
+    const nextGen = bumpArchiveGeneration(archiveDir);
+    idx.recordWrite(normalized, replacedId, nextGen);
     if (batchCreatedIds) batchCreatedIds.add(normalized.id.toLowerCase());
     return { source: normalized, replacedId };
   });
@@ -947,6 +1015,7 @@ export async function updateSource(archiveDir, id, patch) {
     const updated = normalizeSource(patch, { existingId: id, existing });
     const filePath = sourceFilePath(archiveDir, id);
     await atomicWriteJson(filePath, updated);
+    bumpArchiveGeneration(archiveDir);
     return updated;
   });
 }
@@ -961,6 +1030,7 @@ export async function deleteSource(archiveDir, id) {
 
     const filePath = sourceFilePath(archiveDir, id);
     const trashedTo = await moveToTrash(archiveDir, filePath, 'sources');
+    bumpArchiveGeneration(archiveDir);
     const filesDir = safeResolve(archiveDir, 'scholar', 'files', id);
     let trashedFilesTo = null;
     if (await pathExists(filesDir)) {

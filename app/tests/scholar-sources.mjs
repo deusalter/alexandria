@@ -1102,6 +1102,74 @@ await check('Regression pass 4: re-import overwrite stability, safe-vs-slugified
     const elapsed = Date.now() - t0;
     assert.equal(bigRes.imported.length, 200);
     assert.ok(elapsed < 10000, `Expected 200-entry import under 10s, took ${elapsed}ms`);
+
+    // Pass 5 regressions:
+    // 1. Concurrent createSource during a running batch import is never silently overwritten
+    const concDir = path.join(archiveDir, '_conc_batch');
+    const concBib = Array.from({ length: 60 }, (_, i) => `@book{k${i}, title={Imported ${i}}}`).join('\n');
+    const batchPromise = importSourcesFromText(concDir, { format: 'bibtex', content: concBib });
+    await createSource(concDir, { id: 'k59', title: 'Typed by hand', note: 'MY NOTE' });
+    await batchPromise;
+    const allConc = await listSources(concDir);
+    assert.ok(allConc.some((s) => s.title === 'Typed by hand' && s.note === 'MY NOTE'), 'Concurrent manual source must not be lost');
+
+    // Two concurrent imports with the same key both survive
+    const twoDir = path.join(archiveDir, '_two_imports');
+    await Promise.all([
+      importSourcesFromText(twoDir, { format: 'bibtex', content: '@book{k, title={First}}' }),
+      importSourcesFromText(twoDir, { format: 'bibtex', content: '@book{k, title={Second}}' }),
+    ]);
+    assert.equal((await listSources(twoDir)).length, 2);
+
+    // 2. Unparseable hand-edited source file or mismatched inner id is never silently overwritten
+    const badFileDir = path.join(archiveDir, '_bad_file');
+    await fs.mkdir(path.join(badFileDir, 'scholar', 'sources'), { recursive: true });
+    await fs.writeFile(
+      path.join(badFileDir, 'scholar', 'sources', 'k.json'),
+      '{"id":"k","title":"Hand edited","note":"MY NOTE",}',
+      'utf8'
+    );
+    await fs.writeFile(
+      path.join(badFileDir, 'scholar', 'sources', 'm.json'),
+      JSON.stringify({ id: 'other', title: 'Mismatched inner id' }),
+      'utf8'
+    );
+    await importSourcesFromText(badFileDir, { format: 'bibtex', content: '@book{k, title={Other}}\n@book{m, title={OtherM}}' });
+    assert.equal(
+      await fs.readFile(path.join(badFileDir, 'scholar', 'sources', 'k.json'), 'utf8'),
+      '{"id":"k","title":"Hand edited","note":"MY NOTE",}'
+    );
+    assert.ok((await fs.readFile(path.join(badFileDir, 'scholar', 'sources', 'm.json'), 'utf8')).includes('Mismatched inner id'));
+    assert.ok((await getSource(badFileDir, 'k-2'))?.title === 'Other');
+    assert.ok((await getSource(badFileDir, 'm-2'))?.title === 'OtherM');
+
+    // 3. Re-importing a record whose id differs from its citation-key (including exported CSL-JSON) matches without duplicating
+    const ckDir = path.join(archiveDir, '_ck_reimport');
+    const ckItem = { id: 'ITEM-1', 'citation-key': 'smith2000', title: 'S' };
+    await importSourcesFromText(ckDir, { format: 'csl-json', content: JSON.stringify([ckItem]) });
+    await importSourcesFromText(ckDir, {
+      format: 'csl-json',
+      content: JSON.stringify([{ ...ckItem, title: 'S corrected' }]),
+      onDuplicate: 'overwrite',
+    });
+    const afterCkOw = await listSources(ckDir);
+    assert.equal(afterCkOw.length, 1);
+    assert.equal(afterCkOw[0].id, 'ITEM-1');
+    assert.equal(afterCkOw[0].title, 'S corrected');
+
+    const ckSkip = await importSourcesFromText(ckDir, {
+      format: 'csl-json',
+      content: JSON.stringify([ckItem]),
+      onDuplicate: 'skip',
+    });
+    assert.equal(ckSkip.imported.length, 0);
+    assert.equal(ckSkip.skipped.length, 1);
+
+    // Exported slugified record round-trips back with overwrite without duplicating
+    await importSourcesFromText(ckDir, { format: 'bibtex', content: '@book{a:b, title={Colon}}' });
+    const exportedCsl = await exportSources(ckDir, { format: 'csl-json' });
+    await importSourcesFromText(ckDir, { format: 'csl-json', content: exportedCsl.content, onDuplicate: 'overwrite' });
+    assert.equal((await listSources(ckDir)).length, 2);
   });
 });
 
