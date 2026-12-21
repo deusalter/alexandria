@@ -296,7 +296,57 @@ async function run() {
       assert.equal(msRead.hits[1].textId, `${ms.manuscript.id}/02`);
     });
 
-    // 8. Real 10-book dev-archive search speed & accuracy (warm query)
+    // 8. Newly written notes, memories, and manuscript edits are searchable immediately after an earlier search
+    await check('newly written notes, memories, and manuscript edits appear in search right after an earlier search', async () => {
+      // Prime the search metadata cache first
+      const prime = await (await fetch(`${base}/api/search?q=kestrel`)).json();
+      assert.equal(prime.total, 0);
+
+      // Write a new annotation, memory entry, and updated manuscript chapter via the live API
+      const aRes = await fetch(`${base}/api/annotations`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          textId: 't-alpha-1',
+          block: 1,
+          start: 0,
+          end: 11,
+          quote: 'The harbour',
+          kind: 'note',
+          note: 'Spotted a kestrel hovering over the pier.',
+        }),
+      });
+      assert.equal(aRes.status, 201);
+
+      const mRes = await fetch(`${base}/api/memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          date: '2026-12-21',
+          title: 'Kestrel Entry',
+          body: 'A kestrel circled above the salt flats.',
+        }),
+      });
+      assert.equal(mRes.status, 201);
+
+      const msRes = await fetch(`${base}/api/manuscripts/${encodeURIComponent(ms.manuscript.id)}/chapters/1`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: 'Chapter One',
+          text: 'The harbour smelled of brine.\n\nA kestrel perched beside the white whale sketch.',
+        }),
+      });
+      assert.equal(msRes.status, 200);
+
+      const after = await (await fetch(`${base}/api/search?q=kestrel`)).json();
+      assert.equal(after.counts.note, 1, `Expected 1 note hit for kestrel, got ${after.counts.note}`);
+      assert.equal(after.counts.memory, 1, `Expected 1 memory hit for kestrel, got ${after.counts.memory}`);
+      assert.equal(after.counts.manuscript, 1, `Expected 1 manuscript hit for kestrel, got ${after.counts.manuscript}`);
+      assert.equal(after.total, 3, `Expected 3 total hits for kestrel, got ${after.total}`);
+    });
+
+    // 9. Real 10-book dev-archive search speed & accuracy (warm query)
     await check('ten-book dev archive searches accurately and quickly', async () => {
       // Ensure dev-archive index exists before measuring search latency
       await searchArchive(DEV_ARCHIVE, { q: 'whale', limit: 5 });

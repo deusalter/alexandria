@@ -501,7 +501,7 @@ function lineNumberAtOffset(text, offset) {
  * during ranking or archive-wide counting.
  */
 function getSearchMetaCache(idx) {
-  const rev = idx.revision;
+  const rev = idx.getRevision();
   if (idx._searchMetaCache && idx._searchMetaCache.revision === rev) {
     return idx._searchMetaCache;
   }
