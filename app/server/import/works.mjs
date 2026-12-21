@@ -1,0 +1,518 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { safeResolve, ensureDir, atomicWriteJson, readJsonIfExists } from '../fs-atomic.mjs';
+import { httpError } from '../http.mjs';
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i;
+const SAFE_SEGMENT_RE = /^[a-z0-9][a-z0-9._-]*$/i;
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
+const UNKNOWN_TITLES = new Set(['', 'untitled', 'unknown']);
+const UNKNOWN_AUTHORS = new Set(['', 'unknown', 'anonymous', 'anon']);
+
+function assertSafeSegment(value, label) {
+  if (
+    typeof value !== 'string' ||
+    !value ||
+    value.length > 240 ||
+    !SAFE_SEGMENT_RE.test(value) ||
+    value.includes('..')
+  ) {
+    throw httpError(400, `Invalid ${label}.`);
+  }
+  return value;
+}
+
+async function safeReadDir(dirPath) {
+  try {
+    return await fs.readdir(dirPath, { withFileTypes: true });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function pathExists(targetPath) {
+  try {
+    await fs.access(targetPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function renameWithRetry(srcPath, destPath) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await fs.rename(srcPath, destPath);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+export function normalizeForFingerprint(value) {
+  return String(value || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+export function computeWorkFingerprint(title, author) {
+  return `${normalizeForFingerprint(title)}::${normalizeForFingerprint(author)}`;
+}
+
+function normalizeFingerprintString(raw) {
+  if (typeof raw !== 'string') return '';
+  const sep = raw.indexOf('::');
+  if (sep === -1) return '';
+  return `${normalizeForFingerprint(raw.slice(0, sep))}::${normalizeForFingerprint(raw.slice(sep + 2))}`;
+}
+
+function isMeaningfulFingerprint(fp) {
+  if (typeof fp !== 'string') return false;
+  const sep = fp.indexOf('::');
+  if (sep === -1) return false;
+  const t = fp.slice(0, sep).trim();
+  const a = fp.slice(sep + 2).trim();
+  return !UNKNOWN_TITLES.has(t) && !UNKNOWN_AUTHORS.has(a);
+}
+
+export function computeAuthorSort(author) {
+  const s = String(author || '').trim();
+  if (!s) return 'Unknown';
+  if (s.includes(',')) return s;
+  const parts = s.split(/\s+/);
+  return parts.length <= 1 ? s : `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
+}
+
+export function computeShortTitle(title) {
+  const s = String(title || '').replace(/\s+/g, ' ').trim();
+  if (!s) return 'Untitled';
+  let short = s;
+  const slashIdx = short.indexOf(' / ');
+  if (slashIdx > 3) short = short.slice(0, slashIdx);
+  const idx = short.search(/[;:(]/);
+  if (idx > 2) short = short.slice(0, idx);
+  const orIdx = short.search(/,\s+or\b/i);
+  if (orIdx > 3) short = short.slice(0, orIdx);
+  return short.replace(/[\s,;:–—-]+$/, '').trim() || s;
+}
+
+export function computeYearLabel(year) {
+  if (year === null || year === undefined) return '';
+  return year < 0 ? `${Math.abs(year)} BC` : String(year);
+}
+
+function normalizeStringList(value, pluralLabel, singularLabel) {
+  if (!Array.isArray(value)) throw httpError(400, `${pluralLabel} must be an array of strings.`);
+  const seen = new Set();
+  const result = [];
+  for (const item of value) {
+    if (typeof item !== 'string') throw httpError(400, `Each ${singularLabel} must be a string.`);
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+function parseNullableYear(value, label) {
+  if (value === null) return null;
+  if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+    throw httpError(400, `${label} must be a whole number or null.`);
+  }
+  if (value < -10000 || value > 9999) throw httpError(400, `${label} is out of range.`);
+  return value;
+}
+
+function parseNonEmptyString(value, label) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw httpError(400, `${label} must be a non-empty string.`);
+  }
+  return value.trim();
+}
+
+function parseNullableString(value, label, emptyAs = null) {
+  if (value === null) return emptyAs;
+  if (typeof value !== 'string') throw httpError(400, `${label} must be a string or null.`);
+  return value.trim() || emptyAs;
+}
+
+function resolveBookDir(archiveDir, workId) {
+  const safeId = assertSafeSegment(workId, 'work id');
+  const booksDir = safeResolve(archiveDir, 'books');
+  const bookDir = safeResolve(booksDir, safeId);
+  if (path.dirname(bookDir) !== booksDir) throw httpError(400, 'Invalid work id.');
+  return { safeId, booksDir, bookDir };
+}
+
+async function scanBookMetas(archiveDir) {
+  const booksDir = safeResolve(archiveDir, 'books');
+  const entries = (await safeReadDir(booksDir))
+    .filter((d) => d.isDirectory() && SAFE_SEGMENT_RE.test(d.name) && !d.name.includes('..'))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+
+  const out = [];
+  for (const entry of entries) {
+    const bookDir = safeResolve(booksDir, entry.name);
+    let meta = null;
+    try {
+      meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
+    } catch {
+      continue;
+    }
+    if (meta && typeof meta === 'object' && !Array.isArray(meta)) {
+      out.push({ dirName: entry.name, bookDir, meta });
+    }
+  }
+  return out;
+}
+
+const REQUIRED_STRINGS = [
+  ['language', 'Language'],
+  ['kind', 'Kind'],
+  ['status', 'Status'],
+  ['format', 'Format'],
+];
+
+const NULLABLE_STRINGS = [
+  ['subtitle', 'Subtitle', ''],
+  ['translator', 'Translator', null],
+  ['originalLanguage', 'Original language', null],
+  ['edition', 'Edition', ''],
+  ['rights', 'Rights', ''],
+];
+
+const STRING_LISTS = [
+  ['subjects', 'Subjects', 'subject'],
+  ['tags', 'Tags', 'tag'],
+  ['collections', 'Collections', 'collection'],
+];
+
+/**
+ * Update metadata in `<archive>/books/<workId>/meta.json` atomically.
+ * Never modifies chapter text files or the person's notes.
+ */
+export async function updateWorkMeta(archiveDir, workId, patch) {
+  const { safeId, bookDir } = resolveBookDir(archiveDir, workId);
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+    throw httpError(400, 'Metadata update must be a JSON object.');
+  }
+
+  const metaPath = safeResolve(bookDir, 'meta.json');
+  const existing = await readJsonIfExists(metaPath, null);
+  if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
+    throw httpError(404, 'Work not found.');
+  }
+
+  const has = (k) => Object.prototype.hasOwnProperty.call(patch, k) && patch[k] !== undefined;
+  const next = { ...existing, id: existing.id || safeId };
+
+  if (has('title')) next.title = parseNonEmptyString(patch.title, 'Title');
+  if (has('short')) {
+    next.short = parseNullableString(patch.short, 'Short title', null) || computeShortTitle(next.title);
+  } else if (has('title')) {
+    next.short = computeShortTitle(next.title);
+  }
+
+  if (has('author')) next.author = parseNullableString(patch.author, 'Author', 'Unknown');
+  if (has('authorSort')) {
+    next.authorSort =
+      parseNullableString(patch.authorSort, 'Author sort name', null) || computeAuthorSort(next.author);
+  } else if (has('author')) {
+    next.authorSort = computeAuthorSort(next.author);
+  }
+
+  if (has('year')) next.year = parseNullableYear(patch.year, 'Year');
+  if (has('yearLabel')) {
+    next.yearLabel = parseNullableString(patch.yearLabel, 'Year label', '');
+  } else if (has('year')) {
+    next.yearLabel = computeYearLabel(next.year);
+  }
+
+  if (has('translationYear')) {
+    next.translationYear = parseNullableYear(patch.translationYear, 'Translation year');
+  }
+  for (const [key, label] of REQUIRED_STRINGS) {
+    if (has(key)) next[key] = parseNonEmptyString(patch[key], label);
+  }
+  for (const [key, label, emptyAs] of NULLABLE_STRINGS) {
+    if (has(key)) next[key] = parseNullableString(patch[key], label, emptyAs);
+  }
+  for (const [key, plural, singular] of STRING_LISTS) {
+    if (has(key)) next[key] = normalizeStringList(patch[key], plural, singular);
+  }
+
+  if (has('note')) {
+    if (patch.note === null) next.note = '';
+    else if (typeof patch.note !== 'string') throw httpError(400, 'Note must be a string or null.');
+    else next.note = patch.note;
+  }
+  if (has('spineColor')) {
+    if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
+      throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
+    }
+    next.spineColor = patch.spineColor.trim().toLowerCase();
+  }
+  if (has('quotable')) {
+    if (typeof patch.quotable !== 'boolean') throw httpError(400, 'Quotable must be true or false.');
+    next.quotable = patch.quotable;
+  }
+
+  next.fingerprint = computeWorkFingerprint(next.title, next.author);
+  await atomicWriteJson(metaPath, next);
+  return { work: next };
+}
+
+function tallyList(countsMap, rawList) {
+  if (!Array.isArray(rawList)) return;
+  const seen = new Set();
+  for (const item of rawList) {
+    if (typeof item !== 'string') continue;
+    const name = item.trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    countsMap.set(name, (countsMap.get(name) || 0) + 1);
+  }
+}
+
+/**
+ * Scan all books and return sorted collections and tags with counts.
+ */
+export async function listCollectionsAndTags(archiveDir) {
+  const collectionCounts = new Map();
+  const tagCounts = new Map();
+  for (const { meta } of await scanBookMetas(archiveDir)) {
+    tallyList(collectionCounts, meta.collections);
+    tallyList(tagCounts, meta.tags);
+  }
+
+  const byName = (a, b) =>
+    a.name.localeCompare(b.name, 'en', { sensitivity: 'base' }) || a.name.localeCompare(b.name, 'en');
+  const toSorted = (m) => [...m.entries()].map(([name, count]) => ({ name, count })).sort(byName);
+  return { collections: toSorted(collectionCounts), tags: toSorted(tagCounts) };
+}
+
+async function computeSourceFileSha256(bookDir) {
+  const entries = await safeReadDir(bookDir);
+  const src = entries.find((e) => e.isFile() && /^source(\.[^.]+)?$/i.test(e.name));
+  if (!src) return null;
+  try {
+    return crypto.createHash('sha256').update(await fs.readFile(safeResolve(bookDir, src.name))).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Scan books to detect an exact-file or same-title-author duplicate.
+ */
+export async function findDuplicateWork(archiveDir, { sourceHash, title, author, fingerprint } = {}) {
+  const targetHash = typeof sourceHash === 'string' && sourceHash.trim() ? sourceHash.trim().toLowerCase() : null;
+  let targetFp = '';
+  if (typeof fingerprint === 'string' && fingerprint.includes('::')) {
+    targetFp = normalizeFingerprintString(fingerprint);
+  } else if (title !== undefined || author !== undefined) {
+    targetFp = computeWorkFingerprint(title, author);
+  }
+  const checkFp = isMeaningfulFingerprint(targetFp);
+  if (!targetHash && !checkFp) return null;
+
+  let titleAuthorMatch = null;
+  const canFallbackHash = targetHash !== null && SHA256_HEX_RE.test(targetHash);
+
+  for (const { bookDir, meta } of await scanBookMetas(archiveDir)) {
+    if (targetHash) {
+      let existingHash =
+        typeof meta.sourceHash === 'string' && meta.sourceHash.trim()
+          ? meta.sourceHash.trim().toLowerCase()
+          : null;
+      if (!existingHash && canFallbackHash) existingHash = await computeSourceFileSha256(bookDir);
+      if (existingHash && existingHash === targetHash) return { match: meta, reason: 'exact-file' };
+    }
+    if (checkFp && !titleAuthorMatch) {
+      const existingFp =
+        typeof meta.fingerprint === 'string' && meta.fingerprint.includes('::')
+          ? normalizeFingerprintString(meta.fingerprint)
+          : computeWorkFingerprint(meta.title, meta.author);
+      if (isMeaningfulFingerprint(existingFp) && existingFp === targetFp) {
+        titleAuthorMatch = { match: meta, reason: 'same-title-author' };
+      }
+    }
+  }
+  return titleAuthorMatch;
+}
+
+/**
+ * Move a work into `<archive>/trash/books/<trashId>` while leaving notes untouched.
+ */
+export async function trashWork(archiveDir, workId) {
+  const { safeId, bookDir } = resolveBookDir(archiveDir, workId);
+  const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
+  if (!meta || typeof meta !== 'object') throw httpError(404, 'Work not found.');
+
+  const trashBooksDir = safeResolve(archiveDir, 'trash', 'books');
+  await ensureDir(trashBooksDir);
+
+  let trashId = '';
+  let trashDir = '';
+  const idPrefix = safeId.slice(0, 160);
+  for (let attempt = 0; attempt < 8; attempt++) {
+    trashId = `${idPrefix}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+    trashDir = safeResolve(trashBooksDir, trashId);
+    if (!(await pathExists(trashDir))) break;
+  }
+
+  await renameWithRetry(bookDir, trashDir);
+
+  const title = typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
+  const author = typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';
+  const trashMeta = {
+    id: trashId,
+    originalId: safeId,
+    title,
+    author,
+    trashedAt: new Date().toISOString(),
+    notesPreserved: true,
+  };
+  await atomicWriteJson(safeResolve(trashDir, 'trash-meta.json'), trashMeta);
+  return { ok: true, id: trashId, workId: safeId, title, notesPreserved: true };
+}
+
+/**
+ * List all trashed books newest first.
+ */
+export async function listTrash(archiveDir) {
+  const trashBooksDir = safeResolve(archiveDir, 'trash', 'books');
+  const entries = (await safeReadDir(trashBooksDir)).filter(
+    (d) => d.isDirectory() && SAFE_SEGMENT_RE.test(d.name) && !d.name.includes('..')
+  );
+
+  const items = [];
+  for (const entry of entries) {
+    let trashMeta = null;
+    try {
+      trashMeta = await readJsonIfExists(safeResolve(trashBooksDir, entry.name, 'trash-meta.json'), null);
+    } catch {
+      continue;
+    }
+    if (trashMeta && typeof trashMeta === 'object') {
+      items.push({ ...trashMeta, id: trashMeta.id || entry.name });
+    }
+  }
+
+  items.sort((a, b) => {
+    const cmp = String(b.trashedAt || '').localeCompare(String(a.trashedAt || ''));
+    return cmp || String(b.id || '').localeCompare(String(a.id || ''));
+  });
+  return { items };
+}
+
+function rewriteTextIdsForRenamedWork(ch, oldWorkId, newWorkId, fallbackIndex) {
+  const oldPrefix = `t-${oldWorkId.replace(/^w-/, '')}-`;
+  const newPrefix = `t-${newWorkId.replace(/^w-/, '')}-`;
+  const oldTextId = typeof ch.id === 'string' && ch.id ? ch.id : `${oldPrefix}${ch.n ?? fallbackIndex}`;
+  const newTextId = oldTextId.startsWith(oldPrefix)
+    ? `${newPrefix}${oldTextId.slice(oldPrefix.length)}`
+    : `${newPrefix}${ch.n ?? fallbackIndex}`;
+  const swap = (ref) =>
+    typeof ref === 'string' && ref.startsWith(`${oldTextId}:`) ? `${newTextId}${ref.slice(oldTextId.length)}` : ref;
+
+  return {
+    ...ch,
+    id: newTextId,
+    workId: newWorkId,
+    blocks: Array.isArray(ch.blocks)
+      ? ch.blocks.map((b) =>
+          b && typeof b === 'object'
+            ? { ...b, id: swap(b.id), ...(Array.isArray(b.fn) ? { fn: b.fn.map(swap) } : {}) }
+            : b
+        )
+      : ch.blocks,
+    footnotes: Array.isArray(ch.footnotes)
+      ? ch.footnotes.map((f) =>
+          f && typeof f === 'object' ? { ...f, id: swap(f.id), block: swap(f.block) } : f
+        )
+      : ch.footnotes,
+  };
+}
+
+/**
+ * Restore a trashed work back into `<archive>/books/`.
+ */
+export async function restoreWork(archiveDir, trashId) {
+  const safeTrashId = assertSafeSegment(trashId, 'trash id');
+  const trashBooksDir = safeResolve(archiveDir, 'trash', 'books');
+  const trashDir = safeResolve(trashBooksDir, safeTrashId);
+  if (path.dirname(trashDir) !== trashBooksDir) throw httpError(400, 'Invalid trash id.');
+
+  const trashMeta = await readJsonIfExists(safeResolve(trashDir, 'trash-meta.json'), null);
+  const existingMeta = await readJsonIfExists(safeResolve(trashDir, 'meta.json'), null);
+  if (!trashMeta && !existingMeta) throw httpError(404, 'Trashed work not found.');
+
+  const rawOriginalId =
+    (trashMeta && typeof trashMeta.originalId === 'string' && trashMeta.originalId) ||
+    (existingMeta && typeof existingMeta.id === 'string' && existingMeta.id) ||
+    '';
+  const originalId = assertSafeSegment(rawOriginalId, 'original work id');
+
+  const booksDir = safeResolve(archiveDir, 'books');
+  await ensureDir(booksDir);
+
+  let targetWorkId = originalId;
+  let destDir = safeResolve(booksDir, targetWorkId);
+  let renamed = false;
+  if (await pathExists(destDir)) {
+    renamed = true;
+    let n = 1;
+    while (await pathExists(safeResolve(booksDir, `${originalId}-restored-${n}`))) n += 1;
+    targetWorkId = `${originalId}-restored-${n}`;
+    destDir = safeResolve(booksDir, targetWorkId);
+  }
+
+  await renameWithRetry(trashDir, destDir);
+  await fs.unlink(safeResolve(destDir, 'trash-meta.json')).catch((e) => {
+    if (!e || e.code !== 'ENOENT') throw e;
+  });
+
+  const destMetaPath = safeResolve(destDir, 'meta.json');
+  let restoredMeta = (await readJsonIfExists(destMetaPath, null)) || { id: targetWorkId };
+
+  if (renamed) {
+    const textDir = safeResolve(destDir, 'text');
+    const textFiles = (await safeReadDir(textDir))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+
+    const updatedTextIds = [];
+    for (let i = 0; i < textFiles.length; i++) {
+      const filePath = safeResolve(textDir, textFiles[i].name);
+      const ch = await readJsonIfExists(filePath, null);
+      if (!ch || typeof ch !== 'object') continue;
+      const updated = rewriteTextIdsForRenamedWork(ch, originalId, targetWorkId, i + 1);
+      await atomicWriteJson(filePath, updated);
+      updatedTextIds.push(updated.id);
+    }
+    restoredMeta = {
+      ...restoredMeta,
+      id: targetWorkId,
+      textIds: updatedTextIds,
+      ...(Array.isArray(restoredMeta.anchorTexts) ? { anchorTexts: updatedTextIds } : {}),
+    };
+    await atomicWriteJson(destMetaPath, restoredMeta);
+  }
+
+  return { ok: true, work: restoredMeta };
+}
