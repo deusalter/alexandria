@@ -1037,6 +1037,7 @@ CREATE TABLE IF NOT EXISTS search_docs (
 CREATE INDEX IF NOT EXISTS idx_search_docs_kind ON search_docs(kind);
 CREATE INDEX IF NOT EXISTS idx_search_docs_work ON search_docs(work_id);
 CREATE INDEX IF NOT EXISTS idx_search_docs_text ON search_docs(text_id);
+CREATE INDEX IF NOT EXISTS idx_search_docs_meta ON search_docs(doc_id, kind, work_id, author);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
   title,
