@@ -310,6 +310,32 @@ async function main() {
         (err) => err && err.statusCode === 403
       );
 
+      // Newer rejected/contested verdict replaces stale statusBeforeWithdraw from an earlier confirmation.
+      const seq = await addMemoryEntry(archiveDir, 'codex', { kind: 'hypothesis', claim: 'Sequence claim.' });
+      await contestMemoryEntry(archiveDir, seq.id, { stance: 'confirmed', text: 'Yes.' });
+      await retractMemoryEntry(archiveDir, 'codex', seq.id, 'Retract.');
+      await contestMemoryEntry(archiveDir, seq.id, { stance: 'rejected', text: 'No, that is wrong.' });
+      const seqRestored = await restoreMemoryEntry(archiveDir, seq.id);
+      assert.equal(seqRestored.rawStatus, 'held');
+      assert.equal(seqRestored.human.stance, 'restored');
+      assert.equal(seqRestored.human.text, 'No, that is wrong.');
+
+      // Status-only rejected-by-human stays rejected when undoing an agent's withdrawal; a second explicit restore lifts it.
+      await fs.appendFile(
+        hypPath,
+        JSON.stringify({ id: 'cx-h-78', kind: 'hypothesis', claim: 'Status-only rejected.', confidence: 0.2, status: 'rejected-by-human' }) + '\n',
+        'utf8'
+      );
+      await retractMemoryEntry(archiveDir, 'codex', 'cx-h-78', 'Retract.');
+      const firstRestoreRej = await restoreMemoryEntry(archiveDir, 'cx-h-78');
+      assert.equal(firstRestoreRej.rawStatus, 'rejected-by-human');
+      await assert.rejects(
+        () => reviseMemoryEntry(archiveDir, 'codex', 'cx-h-78', { claim: 'Rewritten.' }),
+        (err) => err && err.statusCode === 403
+      );
+      const secondRestoreRej = await restoreMemoryEntry(archiveDir, 'cx-h-78');
+      assert.equal(secondRestoreRej.rawStatus, 'held');
+
       const confRes = await addMemoryEntry(archiveDir, 'claude', {
         kind: 'research',
         claim: 'Research Q',

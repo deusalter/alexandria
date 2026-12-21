@@ -977,6 +977,9 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
         : (raw.human || { date: today, stance: stance || nextNormalized, text: '' }),
       history: [...existingHistory, historyItem],
     };
+    delete next.statusBeforeWithdraw;
+    delete next.withdrawnAt;
+    delete next.withdrawnReason;
     if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {
       next.revisions = next.history;
     }
@@ -1064,12 +1067,19 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       String(raw.statusBeforeWithdraw || '').toLowerCase() === 'confirmed-by-human' ||
       String(raw.human?.stance || '').toLowerCase() === 'confirmed'
     );
+    const wasWithdrawnRejection = !clearReply &&
+      String(raw.status || '').toLowerCase() === 'withdrawn' &&
+      String(raw.statusBeforeWithdraw || '').toLowerCase() === 'rejected-by-human';
+
+    const restoredStatus = wasConfirmed
+      ? 'confirmed-by-human'
+      : (wasWithdrawnRejection ? 'rejected-by-human' : 'held');
 
     const next = {
       ...raw,
       id: found.id,
       agent: found.agent,
-      status: wasConfirmed ? 'confirmed-by-human' : 'held',
+      status: restoredStatus,
       sure: restoredSure,
       confidence: restoredSure,
       updated: today,
@@ -1082,6 +1092,8 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       delete next.human;
     } else if (wasConfirmed) {
       next.human = raw.human ? { ...raw.human, stance: 'confirmed' } : { date: today, stance: 'confirmed', text: '' };
+    } else if (wasWithdrawnRejection) {
+      // Undoing the agent's withdrawal keeps the person's rejection intact until an explicit second restore.
     } else if (raw.human && typeof raw.human === 'object') {
       const prevStance = String(raw.human.stance || '').toLowerCase();
       if (prevStance === 'contested' || prevStance === 'rejected') {
