@@ -24,7 +24,7 @@ const TEXT_EDIT_VERBS = new Set([
   'manuscript.edit',
 ]);
 
-const HER_WORD_REGIONS = new Set(['her-words', 'manuscript', 'text', 'words']);
+const YOUR_WORD_REGIONS = new Set(['your-words', 'manuscript', 'text', 'words']);
 const PROVENANCE_REGIONS = new Set(['marks', 'provenance']);
 
 const HIDE_LABEL_VERB_RE = /^(hidelabels|hide_labels|nolabels|removelabels|droplabels|clearlabels|hidealllabels)$/i;
@@ -273,6 +273,13 @@ function validateValue(val, rawSpec, paramPath, verb, index, extraRefused) {
       if (nestedRefused.length > 0 && extraRefused) {
         extraRefused.push(...nestedRefused);
       }
+      if (spec.strictFields && nestedRefused.length > 0) {
+        return {
+          ok: false,
+          alreadyRecorded: Boolean(extraRefused),
+          reason: nestedRefused[0].reason || `Parameter "${paramPath}" contains invalid fields.`,
+        };
+      }
       const requiredFields = new Set(Array.isArray(spec.requiredFields) ? spec.requiredFields : []);
       for (const [fk, fSpec] of Object.entries(spec.fields)) {
         if (isPlainObject(fSpec) && fSpec.required) requiredFields.add(fk);
@@ -448,7 +455,7 @@ function checkHardBans(verb, target, params, isShell, isGraph) {
   const t = isPlainObject(target) ? target : {};
 
   if (TEXT_EDIT_VERBS.has(vl)) {
-    return 'Her own words are never changed by an agent.';
+    return 'Your own words are never changed by an agent.';
   }
 
   if (isShell) {
@@ -456,12 +463,12 @@ function checkHardBans(verb, target, params, isShell, isGraph) {
     if (PROVENANCE_REGIONS.has(reg)) {
       return 'Provenance marks may never be hidden or restyled by an agent.';
     }
-    if (HER_WORD_REGIONS.has(reg)) {
-      return 'Her own words are never changed by an agent.';
+    if (YOUR_WORD_REGIONS.has(reg)) {
+      return 'Your own words are never changed by an agent.';
     }
     if (vl === 'layout.arrange') {
       if (reg === 'notes' && p.place === 'left') {
-        return 'Her notes may not be moved to the left: her words stand on the right margin or inline under paragraphs, never on the agents\' side.';
+        return 'Your notes may not be moved to the left: your words stand on the right margin or inline under paragraphs, never on the agents\' side.';
       }
       if (reg === 'glosses' && p.state === 'hidden') {
         return 'Agent glosses may be folded to a mark, never hidden.';
@@ -731,6 +738,14 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
       }
       if (keptIds.length > 0) {
         keptGroups.push({ name: g.name, ids: keptIds });
+      } else {
+        refused.push({
+          index,
+          verb,
+          param: `groups[${gi}]`,
+          value: g.name,
+          reason: `Group "${g.name}" has no valid books in it.`,
+        });
       }
     }
     if (keptGroups.length < 2) {
@@ -764,13 +779,16 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
     for (let i = 0; i < rawBeside.length; i++) {
       const ref = rawBeside[i];
       if (seen.has(ref)) continue;
-      if (archiveIdx && !archiveIdx.has(ref)) {
+      if (archiveIdx && !archiveIdx.hasBesideRef(ref)) {
+        const existing = archiveIdx.get(ref);
         refused.push({
           index,
           verb,
           param: `beside[${i}]`,
           value: ref,
-          reason: `Reference "${ref}" does not exist in this archive.`,
+          reason: existing
+            ? `Reference "${ref}" is a ${existing.type}, not a passage, note, chapter, or memory.`
+            : `Reference "${ref}" does not exist in this archive.`,
         });
         continue;
       }

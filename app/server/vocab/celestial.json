@@ -14,7 +14,7 @@
     "Labels must stay readable; hiding labels is refused and agent-renamed constellations keep the original record name beneath.",
     "Folded constellations are dimmed to a visible trace (minimum gain 0.06), never removed, and the central pole constellation cannot be folded.",
     "Promoted views dim non-promoted constellations no lower than 0.12 so nothing disappears.",
-    "Reordering the zodiac rotates constellations rigidly about the ecliptic pole and rewrites the ecliptic lettering to state the new order instead of her years.",
+    "Reordering the zodiac rotates constellations rigidly about the ecliptic pole and rewrites the ecliptic lettering to state the new order instead of the years.",
     "Optical parameters are bounded for legibility: exposure in [0.5, 1.6], bloom in [0, 1.2], depth in [0, 1], weight emphasis in [1, 2.2], epoch year in [2011, 2026], pause in [0, 20] s.",
     "Agent figures, aurora weather, glints, and dust are decorative and lift off when decoration (D) is turned off; U shows the untouched record instantly and revert clears every arrangement."
   ],
@@ -33,7 +33,7 @@
           "type": "enum",
           "required": true,
           "values": ["year", "size", "kin"],
-          "description": "Zodiac order: 'year' restores her chronological order, 'size' orders by star count descending, 'kin' chains by strongest inter-constellation affinity."
+          "description": "Zodiac order: 'year' restores the chronological order, 'size' orders by star count descending, 'kin' chains by strongest inter-constellation affinity."
         },
         "over": {
           "type": "number",
@@ -447,7 +447,7 @@
       "notes": "Null target or power:'far' frames the whole plate at the pole and exits dome mode. If target.star resolves to a star, frames it at telescope power (24x scaleFar) regardless of params.power."
     },
     "epoch": {
-      "description": "Sets the plate's timeline cutoff year so the sky fills to what she had written through that year.",
+      "description": "Sets the plate's timeline cutoff year so the sky fills to what was in the archive through that year.",
       "targets": {
         "required": false,
         "allowNull": true,
@@ -592,7 +592,7 @@
       "name": "Cellarius vellum folio",
       "agent": "claude",
       "request": "Make the plate a warm hand-rubricated vellum folio and bring out the echoes.",
-      "say": "I set the plate on warm laid vellum with a copperplate bevel and lifted echoes gently, leaving her years untouched on the ecliptic.",
+      "say": "I set the plate on warm laid vellum with a copperplate bevel and lifted echoes gently, leaving the years untouched on the ecliptic.",
       "do": [
         {
           "agent": "claude",
