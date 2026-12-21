@@ -746,8 +746,11 @@ async function run() {
       assert.ok(signals.size >= 4, `Expected >= 4 distinct signal families, got ${[...signals].join(', ')}`);
 
       // Late canto of Divine Comedy must be directly reachable even with default settings
+      const lateCanto = devArchive.texts.find((t) => t.id === 't-divine-comedy-longfellow-s-translation-complete-61');
+      const lateBlock = lateCanto?.blocks.filter((b) => b.text && b.text.length >= 60).at(-1);
+      assert.ok(lateBlock, 'Expected a late Divine Comedy block');
       const canto61 = await generateCandidates(devArchive, {
-        about: 't-divine-comedy-longfellow-s-translation-complete-61:51',
+        about: lateBlock.id,
         signals: ['semantic'],
         limit: 5,
         useCache: false,
