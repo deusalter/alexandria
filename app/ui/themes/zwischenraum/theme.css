@@ -1,13 +1,13 @@
 /* Zwischenraum (from 03-atlas): black hessian panels, gelatin-silver prints under a lamp, agents on film.
-   One colour, chinagraph red, and it belongs to her decisions. */
+   One colour, chinagraph red, and it belongs to your decisions. */
 html[data-theme=zwischenraum] {
   --ground: #0e0e0d; --ground-2: #060606; --leaf: #ebe5d6; --ink: #1e1c19; --ink-soft: #54514b; --rule: #2e2d2a; --accent: #c9432a;
   --ground-ink: #d8d5cb; --ground-soft: #98958d;
-  --ink-her: #2a2622; --p-her: #a62d18; --p-book: #1e1c19; --p-correspondent: #465059;
+  --ink-you: #2a2622; --p-you: #a62d18; --p-book: #1e1c19; --p-correspondent: #465059;
   --p-claude: #c2b8d4; --p-codex: #9fc6d6; --p-antigravity: #e0cb92;
   --g-claude: #0d0e13; --g-codex: #081012; --g-antigravity: #120f09; --on-agent: #e4e0ec;
   --hl: transparent; --head-bg: #050505; --head-ink: #d8d5cb;
-  --f-text: "Brygada 1918", serif; --f-her: "Alegreya", serif; --f-display: "Instrument Serif", serif;
+  --f-text: "Brygada 1918", serif; --f-you: "Alegreya", serif; --f-display: "Instrument Serif", serif;
   --f-label: "IBM Plex Sans", sans-serif; --f-mono: "Commit Mono", monospace;
   --f-claude: "Spectral", serif; --f-codex: "Commit Mono", monospace; --f-antigravity: "Bricolage Grotesque", sans-serif;
   --label-size: 10.5px; --label-case: uppercase; --label-track: .14em;
@@ -16,8 +16,8 @@ html[data-theme=zwischenraum] {
   --red-dark: #e5684d; --red-light: #9e2a16;
 }
 html[data-theme=zwischenraum][data-light=night] {
-  --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-her: #d6cdbb; --p-book: #cbc4b4;
-  --p-her: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e;
+  --leaf: #1a1917; --ink: #cbc4b4; --ink-soft: #9e998d; --ink-you: #d6cdbb; --p-book: #cbc4b4;
+  --p-you: #e5684d; --p-correspondent: #9fb0c0; --rule: #34322e;
 }
 html[data-theme=zwischenraum] body {
   background-color: var(--ground);
@@ -51,7 +51,7 @@ html[data-theme=zwischenraum] #keys,
 html[data-theme=zwischenraum] #hand,
 html[data-theme=zwischenraum] #stamp {
   background: #e4d8b8; border-color: #1e1c19;
-  --ink: #1e1c19; --ink-soft: #4a4740; --soft: #4a4740; --ink-her: #2a2622; --p-book: #1e1c19; --rule: #b8ab8a;
+  --ink: #1e1c19; --ink-soft: #4a4740; --soft: #4a4740; --ink-you: #2a2622; --p-book: #1e1c19; --rule: #b8ab8a;
   color: var(--ink);
 }
 html[data-theme=zwischenraum] .find-results .fr { font-family: "Special Elite"; }
@@ -74,7 +74,7 @@ html[data-theme=zwischenraum][data-light=night] #keys,
 html[data-theme=zwischenraum][data-light=night] #hand,
 html[data-theme=zwischenraum][data-light=night] #stamp {
   background: #1c1b18; border-color: #46433d;
-  --ink: #d4cdc0; --ink-soft: #a39e92; --soft: #a39e92; --ink-her: #dfd7c6; --p-book: #d4cdc0; --rule: #34322e;
+  --ink: #d4cdc0; --ink-soft: #a39e92; --soft: #a39e92; --ink-you: #dfd7c6; --p-book: #d4cdc0; --rule: #34322e;
   color: var(--ink);
 }
 html[data-theme=zwischenraum][data-light=night] #hand .mk-name[data-agent=claude] { color: var(--p-claude); }
@@ -107,7 +107,7 @@ html[data-theme=zwischenraum] .note.k-objection .nt,
 html[data-theme=zwischenraum] .note.k-question .nt { color: var(--red-light); }
 html[data-theme=zwischenraum][data-light=night] .note.k-objection .nt,
 html[data-theme=zwischenraum][data-light=night] .note.k-question .nt { color: var(--red-dark); }
-html[data-theme=zwischenraum] .tether.her { stroke: #7c786e; opacity: .75; }
+html[data-theme=zwischenraum] .tether.you { stroke: #7c786e; opacity: .75; }
 html[data-theme=zwischenraum] .pn { color: var(--ink-soft); opacity: 1; }
 html[data-theme=zwischenraum] .desk a { color: var(--ink); }
 html[data-theme=zwischenraum] .chl.st-unwritten,
@@ -181,13 +181,13 @@ html[data-theme=zwischenraum][data-light=night] .summon.composer .mk-name[data-a
 html[data-theme=zwischenraum][data-light=night] .menu .mk-name[data-agent=codex] { color: var(--p-codex); }
 html[data-theme=zwischenraum][data-light=night] .summon.composer .mk-name[data-agent=antigravity],
 html[data-theme=zwischenraum][data-light=night] .menu .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
-html[data-theme=zwischenraum] .her-reply, html[data-theme=zwischenraum] .contest { background: #e4d8b8; color: #1e1c19; --ink-soft: #4a4740; }
-html[data-theme=zwischenraum][data-light=night] .her-reply,
+html[data-theme=zwischenraum] .your-reply, html[data-theme=zwischenraum] .contest { background: #e4d8b8; color: #1e1c19; --ink-soft: #4a4740; }
+html[data-theme=zwischenraum][data-light=night] .your-reply,
 html[data-theme=zwischenraum][data-light=night] .contest { background: #23211d; color: #d6cdbb; --ink-soft: #a39e92; }
 html[data-theme=zwischenraum] .conf .bar { background: #3a3833; }
 html[data-theme=zwischenraum] .mk-agent .conf .cn { color: var(--on-agent); }
 
-/* her memory: each entry a lit paper print under the lamp; the index is a contact strip on the cloth */
+/* your memory: each entry a lit paper print under the lamp; the index is a contact strip on the cloth */
 html[data-theme=zwischenraum] .mem-split, html[data-theme=zwischenraum] .mem-index, html[data-theme=zwischenraum] .disc-list { border-color: #24231f; }
 html[data-theme=zwischenraum] .yr { font: 26px "Instrument Serif"; color: #e2ddd0; letter-spacing: 0; background-color: var(--list-ground, var(--ground)); }
 html[data-theme=zwischenraum] .dl-h { background-color: var(--list-ground, var(--ground)); }
@@ -205,47 +205,47 @@ html[data-theme=zwischenraum] .entry {
   box-shadow: 0 0 0 10px #d5ccb8, 0 30px 80px rgba(0,0,0,.6);
   margin-top: 16px; margin-bottom: 40px;
 }
-html[data-theme=zwischenraum] .page.memory.her .mem-pane {
+html[data-theme=zwischenraum] .page.memory.you .mem-pane {
   background: radial-gradient(ellipse 68% 58% at 50% 16%, rgba(255, 232, 185, .07), transparent 72%);
 }
-/* silver map pins holding her paper print to the hessian board */
-html[data-theme=zwischenraum] .page.memory.her .entry::before,
-html[data-theme=zwischenraum] .page.memory.her .entry::after {
+/* silver map pins holding your paper print to the hessian board */
+html[data-theme=zwischenraum] .page.memory.you .entry::before,
+html[data-theme=zwischenraum] .page.memory.you .entry::after {
   content: ""; position: absolute; top: -15px; width: 9px; height: 9px; border-radius: 50%;
   background: radial-gradient(circle at 35% 35%, #f4f5f6, #7a8084 72%, #3a3d40);
   box-shadow: 0 2px 4px rgba(0,0,0,.65); pointer-events: none;
 }
-html[data-theme=zwischenraum] .page.memory.her .entry::before { left: 24px; }
-html[data-theme=zwischenraum] .page.memory.her .entry::after { right: 24px; }
+html[data-theme=zwischenraum] .page.memory.you .entry::before { left: 24px; }
+html[data-theme=zwischenraum] .page.memory.you .entry::after { right: 24px; }
 
-/* night Her memory: warm sepia-toned baryta print pinned under a low tungsten desk lamp */
-html[data-theme=zwischenraum][data-light=night] .page.memory.her {
+/* night Your memory: warm sepia-toned baryta print pinned under a low tungsten desk lamp */
+html[data-theme=zwischenraum][data-light=night] .page.memory.you {
   background-color: #15120d;
 }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .where {
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .where {
   background: linear-gradient(180deg, rgba(224, 174, 102, .06), transparent);
 }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .place-title { color: #efe4ce; }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .mem-split { border-top-color: #3a3225; }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .mem-index {
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .place-title { color: #efe4ce; }
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .mem-split { border-top-color: #3a3225; }
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .mem-index {
   background-color: #14110c; border-right-color: #3a3225;
 }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .yr {
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .yr {
   color: #ebd9b8; background-color: #14110c;
 }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .mi { color: #dfd4be; }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .mi .label { color: #ab9e87; }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .mi.on {
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .mi { color: #dfd4be; }
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .mi .label { color: #ab9e87; }
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .mi.on {
   background: rgba(229, 104, 77, .1); outline-color: var(--red-dark);
 }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .mem-pane {
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .mem-pane {
   background:
     radial-gradient(ellipse 72% 60% at 50% 18%, rgba(235, 184, 108, .17), rgba(22, 18, 13, 0) 72%),
     linear-gradient(180deg, #18140e, #120f0b);
 }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .entry {
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .entry {
   background: #30291f;
-  --ink: #efe6d2; --ink-soft: #c0b39a; --soft: #c0b39a; --ink-her: #f2e8d4;
+  --ink: #efe6d2; --ink-soft: #c0b39a; --soft: #c0b39a; --ink-you: #f2e8d4;
   --p-book: #efe6d2; --p-correspondent: #b5cade; --rule: #574c3b;
   color: var(--ink);
   box-shadow:
@@ -254,12 +254,12 @@ html[data-theme=zwischenraum][data-light=night] .page.memory.her .entry {
     0 0 0 11px #8c7b60,
     0 32px 84px rgba(0, 0, 0, .78);
 }
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .entry::before,
-html[data-theme=zwischenraum][data-light=night] .page.memory.her .entry::after {
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .entry::before,
+html[data-theme=zwischenraum][data-light=night] .page.memory.you .entry::after {
   background: radial-gradient(circle at 35% 35%, #f5e5c4, #a48a5b 72%, #4a3d28);
 }
 
-/* agents' memory: a negative film plate on a cool backlit darkroom sleeve/grid — unmistakable against Her memory's warm pinned print, day and night */
+/* agents' memory: a negative film plate on a cool backlit darkroom sleeve/grid — unmistakable against Your memory's warm pinned print, day and night */
 html[data-theme=zwischenraum] .page.agents {
   --am-bg: #080a10; --am-pane: #0a0d16; --am-grid: rgba(194, 184, 212, .065);
   --am-glow: rgba(162, 152, 212, .16); --am-accent: var(--p-claude); --am-rule: #25283a;
@@ -386,25 +386,25 @@ html[data-theme=zwischenraum] .page.agents .am-entry .conf .bar { background: rg
 html[data-theme=zwischenraum] .page.agents .am-badge.mk-agent { padding: 14px 12px 12px !important; }
 html[data-theme=zwischenraum] .page.agents .am-badge.mk-agent::before { height: 9px; background-size: 28px 9px, calc(100% - 36px) 3px; background-position: 6px 0, 34px 3px; }
 html[data-theme=zwischenraum] .page.agents .am-badge.mk-agent::after { bottom: 3px; height: 3px; }
-/* her reply beside an agent's film plate: a small slip of her paper pinned on the cloth, never clipped */
-html[data-theme=zwischenraum] .am-her {
+/* your reply beside an agent's film plate: a small slip of your paper pinned on the cloth, never clipped */
+html[data-theme=zwischenraum] .am-you {
   background: #ebe5d6; color: #2a2622; --ink: #1e1c19; --ink-soft: #54514b; --soft: #54514b;
   padding: 14px 16px 16px; border-left: 3px solid #a62d18;
   box-shadow: 0 18px 40px rgba(0,0,0,.6);
 }
-html[data-theme=zwischenraum][data-light=night] .am-her {
+html[data-theme=zwischenraum][data-light=night] .am-you {
   background: #23211d; color: #d6cdbb; --ink: #cbc4b4; --ink-soft: #a39e92; --soft: #a39e92;
   border-left-color: var(--red-dark);
 }
-html[data-theme=zwischenraum] .am-her .label { color: var(--ink-soft); }
-/* keep .am-her wholly inside the pane from 1501px up, without clipping at 1600px */
+html[data-theme=zwischenraum] .am-you .label { color: var(--ink-soft); }
+/* keep .am-you wholly inside the pane from 1501px up, without clipping at 1600px */
 @media (min-width: 1501px) {
-  html[data-theme=zwischenraum] .page.agents .am-entry:has(.am-her) {
+  html[data-theme=zwischenraum] .page.agents .am-entry:has(.am-you) {
     max-width: min(64ch, calc(100% - 340px));
     margin-left: max(28px, calc(50% - 32ch - 140px));
     margin-right: auto;
   }
-  html[data-theme=zwischenraum] .page.agents .am-her { left: calc(100% + 28px); width: 248px; }
+  html[data-theme=zwischenraum] .page.agents .am-you { left: calc(100% + 28px); width: 248px; }
 }
 
 /* discoveries */
@@ -422,8 +422,8 @@ html[data-theme=zwischenraum] .ld-note { background: #e4d8b8; color: #1e1c19; pa
 html[data-theme=zwischenraum] .ld-note p { color: #2a2622; }
 html[data-theme=zwischenraum][data-light=night] .ld-note { background: #22201c; color: #d6cdbb; --soft: #a39e92; border: 1px solid #34322e; }
 html[data-theme=zwischenraum][data-light=night] .ld-note p { color: #d6cdbb; }
-html[data-theme=zwischenraum] .ld-note:not(:has(p.mk-her)),
-html[data-theme=zwischenraum][data-light=night] .ld-note:not(:has(p.mk-her)) { background: transparent; border: 0; padding: 0; color: #d8d5cb; --soft: #9c988e; }
+html[data-theme=zwischenraum] .ld-note:not(:has(p.mk-you)),
+html[data-theme=zwischenraum][data-light=night] .ld-note:not(:has(p.mk-you)) { background: transparent; border: 0; padding: 0; color: #d8d5cb; --soft: #9c988e; }
 html[data-theme=zwischenraum] .open-btn { background: #ebe5d6; color: #1e1c19; font: 500 12px "IBM Plex Sans"; letter-spacing: .14em; text-transform: uppercase; }
 html[data-theme=zwischenraum][data-light=night] .open-btn { background: #d8d1c2; color: #141311; }
 html[data-theme=zwischenraum] .ms-link .mt { color: #d8d5cb; }
@@ -463,9 +463,9 @@ html[data-theme=zwischenraum] .page.memory .yr { font-size: calc(26px * var(--ax
 .z-print { position: relative; display: flex; flex-direction: column; min-height: 0; }
 .z-photo { flex: none; background: #d5ccb8; padding: calc(7px * var(--ax-scale, 1)); display: flex; }
 html[data-theme=zwischenraum][data-light=night] .z-photo { background: #3b3832; }
-.z-print.z-her .z-photo { background: #e2d1a8; box-shadow: inset 0 0 0 1px rgba(166,45,24,.35); }
-html[data-theme=zwischenraum][data-light=night] .z-print.z-her .z-photo { background: #494134; }
-.z-print.z-her .z-pin { background: radial-gradient(circle at 35% 35%, #f0836c, #a62d18); }
+.z-print.z-you .z-photo { background: #e2d1a8; box-shadow: inset 0 0 0 1px rgba(166,45,24,.35); }
+html[data-theme=zwischenraum][data-light=night] .z-print.z-you .z-photo { background: #494134; }
+.z-print.z-you .z-pin { background: radial-gradient(circle at 35% 35%, #f0836c, #a62d18); }
 .z-photo-in { flex: 1; box-sizing: border-box; display: flex; align-items: flex-end; gap: calc(2px * var(--ax-scale, 1)); padding: calc(6px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) 0; background: radial-gradient(ellipse at 50% 30%, #3a3936, #121211 80%); overflow: hidden; position: relative; }
 .z-photo-in::after { content: ""; position: absolute; inset: 0; pointer-events: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .5 0 0 0 0 .5 0 0 0 0 .5 0 0 0 .25 0'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); mix-blend-mode: overlay; }
 .z-spine { position: relative; flex: none; transform: rotate(180deg); display: flex; align-items: center; justify-content: center; font: 500 calc(10px * var(--ax-scale, 1)) "IBM Plex Sans"; letter-spacing: .08em; text-transform: uppercase; color: #121211; cursor: pointer; overflow: hidden; padding: calc(6px * var(--ax-scale, 1)) 0; border-right: 1px solid rgba(0,0,0,.25); }

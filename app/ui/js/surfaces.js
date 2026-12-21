@@ -1,17 +1,18 @@
-/* Alexandria shell — Library, Her memory, Agents' memory, Discoveries, Graph. */
+/* Alexandria shell — Library, Your memory, Agents' memory, Discoveries, Graph. */
 (function () {
   'use strict';
   const { h, A, md, date, agentName } = AX;
   const S = AX.surfaces;
+  const isYou = who => ['you', 'human', 'owner'].includes(who);
   const handLayout = () => (AX.hand && !AX.hand.holding && AX.hand.layout) || {};
 
   // ================= LIBRARY PULL =================
   const PULL_STOP = new Set([
     'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'onto', 'over',
-    'under', 'about', 'what', 'which', 'her', 'his', 'its', 'are', 'was', 'not',
+    'under', 'about', 'what', 'which', 'your', 'my', 'her', 'his', 'its', 'are', 'was', 'not',
     'but', 'all', 'any',
   ]);
-  const PULL_LEAD = /^(?:(?:please\s+)?(?:show(?:\s+me)?|pull(?:\s+forward)?|bring(?:\s+forward)?|find|list|gather|highlight|filter(?:\s+to)?)\s+)?(?:(?:all|the|any|her)\s+)?(?:(?:what|which)\s+)?(?:(?:books|works|volumes|manuscripts|titles)\s+)?(?:(?:that|which)\s+)?(?:bears?\s+on|touch(?:es|ing)?|deals?\s+with|mentions?|mentioning|relat(?:es?|ing)\s+to|pertain(?:s|ing)?\s+to|about|around|regarding|concerning|on|for|of)\s+/i;
+  const PULL_LEAD = /^(?:(?:please\s+)?(?:show(?:\s+me)?|pull(?:\s+forward)?|bring(?:\s+forward)?|find|list|gather|highlight|filter(?:\s+to)?)\s+)?(?:(?:all|the|any|my|your)\s+)?(?:(?:what|which)\s+)?(?:(?:books|works|volumes|manuscripts|titles)\s+)?(?:(?:that|which)\s+)?(?:bears?\s+on|touch(?:es|ing)?|deals?\s+with|mentions?|mentioning|relat(?:es?|ing)\s+to|pertain(?:s|ing)?\s+to|about|around|regarding|concerning|on|for|of)\s+/i;
   const pullStem = tk => {
     if (tk.length >= 5 && tk.endsWith('ies')) return tk.slice(0, -3) + 'y';
     if (tk.length >= 5 && /(?:ches|shes|xes|zes|sses)$/.test(tk)) return tk.slice(0, -2);
@@ -89,8 +90,8 @@
   AX.openLabel = function (w) {
     if (w.id.startsWith('ms-')) return 'Open in the Studio';
     if (w.anchorTexts && w.anchorTexts.length) { const t = A.get(w.anchorTexts[0]); return 'Read ' + (t.label || t.title); }
-    if (w.passages.length) return 'Open her ' + w.passages.length + ' passage' + (w.passages.length > 1 ? 's' : '') + ' and notes';
-    return 'Open her shelf record';
+    if (w.passages.length) return 'Open your ' + w.passages.length + ' passage' + (w.passages.length > 1 ? 's' : '') + ' and notes';
+    return 'Open your shelf record';
   };
   S.library = function (main, r) {
     const hl = handLayout();
@@ -100,8 +101,8 @@
     const pull = hl.libraryPull && Array.isArray(hl.libraryPull.ids) && hl.libraryPull.ids.length ? hl.libraryPull : null;
     const pullMatches = pull ? new Set(pull.ids) : null;
     const explicitArg = !!(r.arg && A.get(r.arg));
-    let sel = explicitArg ? r.arg : AX.store.get('libSel', 'w-moby-dick');
-    if (!A.get(sel)) sel = 'w-moby-dick';
+    let sel = explicitArg ? r.arg : AX.store.get('libSel', null);
+    if (!A.get(sel)) sel = works[0] ? works[0].id : null;
     if (pullMatches && !explicitArg && !pullMatches.has(sel)) {
       const firstHit = pull.ids.find(id => A.get(id));
       if (firstHit) sel = firstHit;
@@ -134,20 +135,20 @@
       const w = A.get(ctx.selected); detail.innerHTML = '';
       const isMs = w.id.startsWith('ms-');
       const left = h('div', { class: 'ld-book' },
-        h('div', { class: 'ld-by label' }, isMs ? 'Her manuscript · ' + w.kind : (w.author + (w.translator ? ' · tr. ' + w.translator : ''))),
+        h('div', { class: 'ld-by label' }, isMs ? 'Your manuscript · ' + w.kind : (w.author + (w.translator ? ' · tr. ' + w.translator : ''))),
         h('h2', { class: 'ld-title' }, w.title),
         h('div', { class: 'ld-meta label' }, isMs ? `${w.words.toLocaleString()} of ${w.targetWords.toLocaleString()} words · ${w.chapters.length} chapters · ${w.status}` :
           `${w.yearLabel} · ${w.kind} · ${w.edition || ''}`));
       const rawNote = isMs ? (w.premise || '') : (w.note || '');
       const hasNote = Boolean(String(rawNote).trim());
       const note = h('div', { class: 'ld-note' },
-        hasNote ? h('div', { class: 'label' }, isMs ? 'What it is' : 'Her note on the book') : null,
-        hasNote ? h('p', { class: 'mk-her', html: md(rawNote) }) : null,
+        hasNote ? h('div', { class: 'label' }, isMs ? 'What it is' : 'Your note on the book') : null,
+        hasNote ? h('p', { class: 'mk-you', html: md(rawNote) }) : null,
         isMs ? null : h('div', { class: 'ld-stats label' }, w.status));
       const open = h('div', { class: 'ld-open' },
         h('button', { class: 'open-btn', onclick: () => ctx.open(w.id) }, AX.openLabel(w)),
-        // A theme whose shelf shows her manuscripts in view (manuscriptsOnShelf) would otherwise say them twice.
-        ownShelf ? null : h('div', { class: 'label' }, 'Her manuscripts'),
+        // A theme whose shelf shows your manuscripts in view (manuscriptsOnShelf) would otherwise say them twice.
+        ownShelf ? null : h('div', { class: 'label' }, 'Manuscripts'),
         ...(ownShelf ? [] : A.manuscripts).map(m => h('button', { class: 'ms-link' + (m.id === w.id ? ' on' : ''), onclick: () => ctx.select(m.id), ondblclick: () => ctx.open(m.id) },
           h('span', { class: 'mt' }, m.title))));
       detail.append(left, note, open);
@@ -174,7 +175,7 @@
       const all = [...ms, ...hits];
       if (!all.length) results.append(h('div', { class: 'fr none' }, 'Nothing on the shelf matches “' + find.value + '”.'));
       all.slice(0, 9).forEach(w => results.append(h('button', { class: 'fr', onclick: () => { ctx.select(w.id); results.hidden = true; } },
-        h('span', { class: 'frt' }, w.title), h('span', { class: 'label' }, ' ' + (w.author || 'hers')))));
+        h('span', { class: 'frt' }, w.title), h('span', { class: 'label' }, ' ' + (w.author || 'yours')))));
       if (all.length > 9) results.append(h('div', { class: 'fr none' }, `and ${all.length - 9} more, lit on the shelf`));
       if (shelf._update) shelf._update(ctx);
     }
@@ -199,7 +200,7 @@
     el._update = draw; draw(); el.append(list);
   };
 
-  // ================= HER MEMORY =================
+  // ================= YOUR MEMORY =================
   const MEM_KIND_HEAD = {
     journal: 'Journals', 'reading-log': 'Reading logs', letter: 'Letters', 'letter-received': 'Letters received',
     conversation: 'Conversations', email: 'Emails', 'email-received': 'Emails received', list: 'Lists',
@@ -212,7 +213,7 @@
     const hm = hl.lists && hl.lists['human-memory'];
     const urlMode = r.arg === 'notes' || (r.arg && r.arg.startsWith('notes')) ? 'notes' : 'entries';
     const mode = hm && (hm.list === 'notes' || hm.list === 'entries') ? hm.list : urlMode;
-    const page = h('div', { class: 'page memory her' });
+    const page = h('div', { class: 'page memory you' });
     const onModeClick = e => {
       if (AX.hand && AX.hand.userSuperseded) AX.hand.userSuperseded('list.arrange', 'human-memory');
       if (AX.hand && AX.hand.layout && AX.hand.layout.lists) AX.hand.layout.lists['human-memory'] = null;
@@ -220,13 +221,13 @@
     };
     const modes = h('div', { class: 'modes' },
       h('a', { href: '#human-memory', class: mode === 'entries' ? 'on' : '', onclick: onModeClick }, `Journals, letters, conversations (${A.memories.length})`),
-      h('a', { href: '#human-memory/notes', class: mode === 'notes' ? 'on' : '', onclick: onModeClick }, `Her notes in books (${A.annotations.length})`));
+      h('a', { href: '#human-memory/notes', class: mode === 'notes' ? 'on' : '', onclick: onModeClick }, `Your notes in books (${A.annotations.length})`));
     page.append(AX.where('human-memory', modes));
     const index = h('div', { class: 'mem-index scroller-y' });
     const pane = h('div', { class: 'mem-pane scroller' });
     page.append(h('div', { class: 'mem-split' }, index, pane));
     main.append(page);
-    if (mode === 'notes') return herNotes(index, pane, r, hm);
+    if (mode === 'notes') return yourNotes(index, pane, r, hm);
     const order = (hm && hm.order) || 'chronological';
     let entries;
     if (order === 'reverse') {
@@ -237,7 +238,7 @@
       entries = A.memories;
     }
     const argMem = r.arg && A.get(r.arg) && A.typeOf(r.arg) === 'memory' ? r.arg : null;
-    const cur = argMem || (hm && order !== 'chronological' && entries[0] ? entries[0].id : 'h-2019-03-17');
+    const cur = argMem || (hm && order !== 'chronological' && entries[0] ? entries[0].id : entries[entries.length - 1].id);
     let groupHead = null;
     entries.forEach(m => {
       const g = order === 'kind' ? memKindLabel(m.kind) : m.date.slice(0, 4);
@@ -246,20 +247,20 @@
         h('span', { class: 'md label' }, date(m.date).replace(/ \d{4}$/, '')), h('span', { class: 'mt' }, m.title), h('span', { class: 'mk label' }, m.kind.replace('-', ' '))));
     });
     const m = A.get(cur);
-    const voice = m.voice === 'correspondent' ? 'correspondent' : 'her';
+    const voice = m.voice === 'correspondent' ? 'correspondent' : 'you';
     const who = m.with ? (A.meta.correspondents.find(c => c.id === m.with)?.name || agentName(m.with)) : null;
     const body = h('article', { class: 'entry' },
       h('div', { class: 'label' }, `${m.kind.replace('-', ' ')} · ${date(m.date)}${m.place ? ' · ' + m.place : ''}`),
       h('h2', { class: 'entry-title' }, m.title),
-      h('div', { class: 'prov-line label' }, voice === 'her' ? 'hers, verbatim' : 'received from ' + (who || 'a correspondent'), ' · ', m.source));
+      h('div', { class: 'prov-line label' }, voice === 'you' ? 'yours, verbatim' : 'received from ' + (who || 'a correspondent'), ' · ', m.source));
     if (m.turns) {
       body.append(h('div', { class: 'turns' }, m.turns.map(t => {
         const ag = AX.AGENTS.includes(t.who);
-        const name = t.who === 'ines' ? 'Ines' : ag ? agentName(t.who) : (A.meta.correspondents.find(c => c.id === t.who)?.name || t.who);
-        return h('div', { class: 'turn ' + (ag ? 'mk-agent' : t.who === 'ines' ? 'mk-her' : 'mk-correspondent'), 'data-agent': ag ? t.who : null },
+        const name = isYou(t.who) ? 'You' : ag ? agentName(t.who) : (A.meta.correspondents.find(c => c.id === t.who)?.name || t.who);
+        return h('div', { class: 'turn ' + (ag ? 'mk-agent' : isYou(t.who) ? 'mk-you' : 'mk-correspondent'), 'data-agent': ag ? t.who : null },
           h('div', { class: 'who label' }, name + (t.at ? ' · ' + t.at : '') + (ag ? ' · preserved as it was said' : '')), h('p', { html: md(t.text) }));
       })));
-    } else body.append(h('div', { class: 'entry-text ' + (voice === 'her' ? 'mk-her' : 'mk-correspondent') }, m.text.map(p => h('p', { html: md(p) }))));
+    } else body.append(h('div', { class: 'entry-text ' + (voice === 'you' ? 'mk-you' : 'mk-correspondent') }, m.text.map(p => h('p', { html: md(p) }))));
     const back = A.backlinks(m.id).concat((m.links || []).map(l => ({ from: l, rel: 'links to' })));
     if (back.length) body.append(h('div', { class: 'appears' }, h('div', { class: 'label' }, 'Where this appears'),
       ...uniq(back.map(b => b.from)).slice(0, 12).map(id => linkTo(id))));
@@ -269,7 +270,7 @@
     AX.onKey(['[', 'ArrowUp'], () => AX.go('#human-memory/' + ids[Math.max(0, i - 1)], { replace: true }));
     AX.restList(index);
   };
-  function herNotes(index, pane, r, hm) {
+  function yourNotes(index, pane, r, hm) {
     const byWork = {};
     A.annotations.forEach(a => { (byWork[a.workId] = byWork[a.workId] || []).push(a); });
     const order = (hm && hm.order) || 'count';
@@ -286,15 +287,15 @@
       ws.sort((a, b) => byWork[b].length - byWork[a].length);
     }
     const argId = (r.arg || '').split('/')[1];
-    const cur = (argId && byWork[argId]) ? argId : (hm && order !== 'count' && ws[0] ? ws[0] : (byWork['w-moby-dick'] ? 'w-moby-dick' : ws[0]));
+    const cur = (argId && byWork[argId]) ? argId : (hm && order !== 'count' && ws[0] ? ws[0] : ws[0]);
     ws.forEach(wid => index.append(h('a', { href: '#human-memory/notes/' + wid, class: 'mi' + (wid === cur ? ' on' : '') },
       h('span', { class: 'mt' }, A.get(wid)?.short || wid), h('span', { class: 'mk label' }, byWork[wid].length + (byWork[wid].length === 1 ? ' note' : ' notes')))));
     const w = A.get(cur) || { title: cur };
-    const art = h('article', { class: 'entry' }, h('div', { class: 'label' }, 'Her notes in'), h('h2', { class: 'entry-title' }, w.title));
+    const art = h('article', { class: 'entry' }, h('div', { class: 'label' }, 'Your notes in'), h('h2', { class: 'entry-title' }, w.title));
     (byWork[cur] || []).forEach(a => art.append(h('div', { class: 'hn' },
       h('div', { class: 'label' }, `${date(a.date)} · ${a.kind} · ${A.label(a.target)}`),
       h('blockquote', { class: 'mk-book' }, '“' + a.quote + '”'),
-      a.note ? h('p', { class: 'mk-her', html: md(a.note) }) : null,
+      a.note ? h('p', { class: 'mk-you', html: md(a.note) }) : null,
       h('a', { class: 'go', href: (a.textId ? '#reader/' + a.textId : '#reader/' + a.workId) + '?at=' + a.id }, 'Open the book at this passage →'))));
     pane.append(art);
     const i = ws.indexOf(cur);
@@ -325,11 +326,11 @@
       h('span', { class: 'xp label' }, AX.provLabel(prov)), ' ', A.label(id) || id, href ? ' →' : '');
   }
   AX.linkTo = linkTo;
-  AX.provLabel = p => ({ book: 'book', human: 'hers', claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', correspondent: 'received' }[p] || p);
+  AX.provLabel = p => ({ book: 'book', human: 'yours', claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', correspondent: 'received' }[p] || p);
 
   // ================= AGENTS' MEMORY =================
   // Calm as the reader: an index of what the agent holds, one item open at a time in a reading column,
-  // her replies on the right. The agent's words are in its own face with its rule; never her ink.
+  // your replies on the right. The agent's words are in its own face with its rule; never your ink.
   S['agent-memory'] = function (main, r) {
     const hl = handLayout();
     const am = hl.lists && hl.lists['agent-memory'];
@@ -369,7 +370,6 @@
       rList = rList.slice().sort(byRecent);
     }
     let groups = [
-      ['self', 'Itself', [{ id: 'self', kind: 'self', title: 'In its own words' }]],
       ['understanding', 'Believes', uList],
       ['hypotheses', 'Testing', hList],
       ['interpretations', 'Readings', iList],
@@ -388,15 +388,14 @@
         h('span', { class: 'md label' }, side(x)), h('span', { class: 'mt' }, x.title),
         x.kind === 'hypothesis' ? h('span', { class: 'mk label' }, x.status.replace(/-/g, ' ')) : null)));
     });
-    const kindWord = { self: 'itself', understanding: 'what it believes about her', hypothesis: 'a claim it is testing', interpretation: 'a reading', research: 'research' }[cur.kind];
+    const kindWord = { understanding: 'what it believes about you', hypothesis: 'a claim it is testing', interpretation: 'a reading', research: 'research' }[cur.kind];
     const when = cur.updated || cur.created || cur.date;
     const art = h('article', { class: 'entry am-entry', 'data-agent': aid },
       h('div', { class: 'label' }, kindWord + (when ? ' · ' + date(when) : '')),
       h('h2', { class: 'entry-title am-title', 'data-agent': aid }, cur.title),
-      h('div', { class: 'am-by' }, h('span', { class: 'am-badge mk-agent', 'data-agent': aid }, nm), h('span', { class: 'label' }, cur.kind === 'hypothesis' || cur.kind === 'interpretation' ? 'inference, not hers' : '')));
+      h('div', { class: 'am-by' }, h('span', { class: 'am-badge mk-agent', 'data-agent': aid }, nm), h('span', { class: 'label' }, cur.kind === 'hypothesis' || cur.kind === 'interpretation' ? 'inference, not yours' : '')));
     const voice = paras => h('div', { class: 'am-voice' + (cur.kind === 'hypothesis' || cur.kind === 'interpretation' ? ' mk-inferred' : ''), 'data-agent': aid }, paras.map(p => h('p', { html: md(p) })));
     const sec = (t, ...kids) => h('section', { class: 'am-sec' }, h('div', { class: 'label am-sh' }, t), ...kids);
-    if (cur.kind === 'self') art.append(voice([ag.self]));
     if (cur.kind === 'understanding') {
       art.append(voice([cur.text]));
       art.append(sec('How it changed its mind', h('ol', { class: 'am-hist' }, cur.revisions.map(v => h('li', null, h('span', { class: 'label' }, date(v.date)), ' ', h('span', { class: 'am-n', html: md(v.note) }))))));
@@ -406,7 +405,7 @@
       const ev = (w, t) => { const xs = cur.evidence.filter(e => (w > 0 ? e.weight > 0 : e.weight < 0)); return xs.length ? sec(t, h('ul', { class: 'am-ev' }, xs.map(e => h('li', null, h('span', { html: md(e.note) }), ' ', linkTo(e.ref))))) : null; };
       art.append(...[ev(1, 'For'), ev(-1, 'Against')].filter(Boolean));
       art.append(sec('Confidence over time', h('ol', { class: 'am-hist' }, cur.history.map(v => h('li', null, h('span', { class: 'label' }, date(v.date)), ' ', AX.confMeter(v.confidence), ' ', h('span', { class: 'am-n', html: md(v.note) }))))));
-      if (cur.human) art.append(h('aside', { class: 'am-her mk-her' }, h('div', { class: 'label' }, 'She replied, ' + date(cur.human.date)), h('p', { html: md(cur.human.text) })));
+      if (cur.human) art.append(h('aside', { class: 'am-you mk-you' }, h('div', { class: 'label' }, 'You replied, ' + date(cur.human.date)), h('p', { html: md(cur.human.text) })));
     }
     if (cur.kind === 'interpretation') {
       art.append(h('div', { class: 'am-on label' }, 'on ', linkTo(cur.target)), voice([cur.text]), AX.confMeter(cur.confidence));
@@ -430,7 +429,7 @@
     AX.restList(index);
   };
   // A list the app scrolls (on open, or to bring the selection into view) rests on a whole row, with the
-  // selection's group heading (a year, "Believes", "Kept") in view above it. Her own scrolling is hers.
+  // selection's group heading (a year, "Believes", "Kept") in view above it. Your own scrolling is yours.
   AX.restList = function (list) {
     const heads = '.yr, .dl-h, .am-g';
     const groundOf = el => { for (; el && el.nodeType === 1; el = el.parentElement) { const c = getComputedStyle(el).backgroundColor; if (c && c !== 'transparent' && !/rgba\(.*,\s*0\)$/.test(c)) return c; } return null; };
@@ -545,7 +544,7 @@
     }
     const displayed = sections.flatMap(s => s[1]);
     const argId = r.arg && A.get(r.arg) && A.typeOf(r.arg) === 'discovery' ? r.arg : null;
-    let cur = argId || (displayed[0] ? displayed[0].id : 'd-01');
+    let cur = argId || (displayed[0] ? displayed[0].id : null);
     if (!displayed.some(x => x.id === cur) && displayed[0]) cur = displayed[0].id;
     for (const [heading, ds] of sections) {
       list.append(h('div', { class: 'dl-h label' }, heading));
@@ -559,21 +558,21 @@
       h('h2', { class: 'disc-title' }, d.title),
       h('div', { class: 'thesis mk-agent mk-inferred', 'data-agent': d.agent },
         h('div', { class: 'who label' }, agentName(d.agent) + ' · inference'), h('p', { html: md(d.thesis) }), AX.confMeter(d.strength)),
-      // Evidence by provenance: the book (and any agent's words) on the left; her words and words she
+      // Evidence by provenance: the book (and any agent's words) on the left; your words and words you
       // received on the right, as everywhere else.
       (() => { const nodes = d.nodes.map((n, k) => {
         const prov = A.provenanceOf(n.ref);
         return h('div', { class: 'node prov-' + prov, 'data-side': prov === 'human' || prov === 'correspondent' ? 'right' : 'left' },
           h('div', { class: 'label' }, (k + 1) + ' · ' + AX.provLabel(prov) + ' · ' + n.role),
-          h('blockquote', { class: 'mk-' + (prov === 'human' ? 'her' : prov === 'book' ? 'book' : prov === 'correspondent' ? 'correspondent' : 'agent'), 'data-agent': AX.AGENTS.includes(prov) ? prov : null, html: md('“' + n.quote + '”') }),
+          h('blockquote', { class: 'mk-' + (prov === 'human' ? 'you' : prov === 'book' ? 'book' : prov === 'correspondent' ? 'correspondent' : 'agent'), 'data-agent': AX.AGENTS.includes(prov) ? prov : null, html: md('“' + n.quote + '”') }),
           linkTo(n.ref));
       });
       return h('div', { class: 'nodes' }, h('div', { class: 'nodes-col left' }, nodes.filter(n => n.dataset.side === 'left')), h('div', { class: 'nodes-col right' }, nodes.filter(n => n.dataset.side === 'right')));
       })(),
       h('div', { class: 'explain mk-agent', 'data-agent': d.agent }, h('div', { class: 'who label' }, 'Its explanation'), h('p', { html: md(d.explanation) })));
-    if (d.response && !verdicts[d.id]) art.append(h('div', { class: 'her-verdict mk-her' }, h('div', { class: 'label' }, 'Her answer, ' + date(d.response.date) + ' · ' + d.response.stance), h('p', { html: md(d.response.text) }), d.response.reason ? h('p', { class: 'label' }, 'Reason: ' + d.response.reason) : null));
-    if (verdicts[d.id]) art.append(h('div', { class: 'her-verdict mk-her' }, h('div', { class: 'label' }, 'Her verdict, today'), h('p', null, { kept: 'Kept.', contested: 'Contested: it stands, with her objection beside it.', dismissed: 'Dismissed.' }[verdicts[d.id]])));
-    const verdict = v => { verdicts[d.id] = v; AX.store.set('verdicts', verdicts); AX.render({ keepScroll: true }); AX.toast({ kept: 'Kept.', contested: 'Contested.', dismissed: 'Dismissed.' }[v] + ' Her verdict is hers; the agent’s memory records it.'); };
+    if (d.response && !verdicts[d.id]) art.append(h('div', { class: 'your-verdict mk-you' }, h('div', { class: 'label' }, 'Your answer, ' + date(d.response.date) + ' · ' + d.response.stance), h('p', { html: md(d.response.text) }), d.response.reason ? h('p', { class: 'label' }, 'Reason: ' + d.response.reason) : null));
+    if (verdicts[d.id]) art.append(h('div', { class: 'your-verdict mk-you' }, h('div', { class: 'label' }, 'Your verdict, today'), h('p', null, { kept: 'Kept.', contested: 'Contested: it stands, with your objection beside it.', dismissed: 'Dismissed.' }[verdicts[d.id]])));
+    const verdict = v => { verdicts[d.id] = v; AX.store.set('verdicts', verdicts); AX.render({ keepScroll: true }); AX.toast({ kept: 'Kept.', contested: 'Contested.', dismissed: 'Dismissed.' }[v]); };
     art.append(h('div', { class: 'verdicts' },
       h('button', { class: 'vb', onclick: () => verdict('kept') }, h('span', { class: 'k' }, 'K'), ' Keep'),
       h('button', { class: 'vb', onclick: () => verdict('contested') }, h('span', { class: 'k' }, 'C'), ' Contest'),
