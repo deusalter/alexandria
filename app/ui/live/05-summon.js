@@ -319,7 +319,7 @@
       }
     }
 
-    // 5. Non-reading surface (Library, Her memory, Agents' memory, Discoveries, Graph, or empty page):
+    // 5. Non-reading surface (Library, Your memory, Agents' memory, Discoveries, Graph, or empty page):
     //    clean floating bar with anchor: null.
     return {
       mode: 'bar',
@@ -775,7 +775,7 @@
 
     const el = h('div', { class: 'summon answer mk-agent mk-inferred', 'data-agent': agent },
       who,
-      h('div', { class: 'asked-q mk-her' }, h('span', { class: 'label' }, 'asked '), prompt),
+      h('div', { class: 'asked-q mk-you' }, h('span', { class: 'label' }, 'asked '), prompt),
       body,
       foot);
 
@@ -1148,12 +1148,12 @@
       }
       const ta = h('input', {
         type: 'text',
-        class: 'ask-input mk-her',
+        class: 'ask-input mk-you',
         placeholder: 'Your objection — Enter sets it beside the answer',
         'aria-label': 'Your objection',
       });
-      const slot = h('div', { class: 'contest mk-her' },
-        h('div', { class: 'label' }, 'her contrary'),
+      const slot = h('div', { class: 'contest mk-you' },
+        h('div', { class: 'label' }, 'your objection'),
         ta);
       o.el.append(slot);
       ta.focus();
@@ -1171,7 +1171,7 @@
           const val = ta.value.trim() || 'No.';
           slot.innerHTML = '';
           slot.append(
-            h('div', { class: 'label' }, 'her contrary, today · both stand'),
+            h('div', { class: 'label' }, 'your objection, today · both stand'),
             h('p', null, val));
           o.state = 'contested';
           if (o.mode === 'margin') {

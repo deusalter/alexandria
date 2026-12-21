@@ -237,7 +237,7 @@ try {
               id: 'arr-02',
               agent: 'claude',
               scope: 'shell',
-              say: 'Set larger body text, leaving her own words untouched.',
+              say: 'Set larger body text, leaving your own words untouched.',
               do: [
                 {
                   agent: 'claude-code',
@@ -248,7 +248,7 @@ try {
                 },
               ],
               refused: [
-                { index: 1, verb: 'text.edit', reason: 'Her own words are never changed.' },
+                { index: 1, verb: 'text.edit', reason: 'Your own words are never changed.' },
               ],
               ms: 95,
             },
