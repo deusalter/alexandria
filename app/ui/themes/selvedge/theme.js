@@ -151,7 +151,7 @@
     const d = Math.min(CH - 11 - top, minLen + (maxLen - minLen) * lenNorm);
     const bot = top + d;
 
-    // Fullness (width + filament count) encodes her notes in the work
+    // Fullness (width + filament count) encodes your notes in the work
     const fullNorm = Math.sqrt(Math.min(1, f.notes / 212));
     const half = 13 + 17.5 * fullNorm;
     const nBase = Math.round(135 + 195 * fullNorm);
@@ -391,7 +391,7 @@
       }
     }
 
-    // 4. Gold (marigold) tie wound round the skein where she stopped (reading / drafting)
+    // 4. Gold (marigold) tie wound round the skein where you stopped (reading / drafting)
     if (f.tie != null && !f.cut) {
       const tieMinY = top + (f.wraps > 0 ? 18 + f.wraps * 10 : 22);
       const tieMaxY = Math.max(tieMinY + 18, bot - 26);
@@ -528,19 +528,19 @@
       g.append(svgEl('path', { d: 'M2,8 Q18,26 34,8', stroke: 'var(--ink-soft)' }));
     } else if (st === 'contested') {
       g.append(
-        svgEl('path', { d: 'M2,14 H10 L13,7 L18,21 L23,7 L26,14 H34', stroke: 'var(--p-her)' }),
+        svgEl('path', { d: 'M2,14 H10 L13,7 L18,21 L23,7 L26,14 H34', stroke: 'var(--p-you)' }),
         svgEl('circle', { cx: '18', cy: '14', r: '5', stroke: 'var(--accent)' })
       );
     } else if (st === 'kept') {
       g.append(
         svgEl('path', { d: 'M2,14 H13 M23,14 H34', stroke: 'var(--ink)' }),
-        svgEl('circle', { cx: '18', cy: '14', r: '5', stroke: 'var(--p-her)' }),
+        svgEl('circle', { cx: '18', cy: '14', r: '5', stroke: 'var(--p-you)' }),
         svgEl('path', { d: 'M15,14 Q18,10 21,14 Q18,18 15,14', stroke: 'var(--accent)', 'stroke-width': '1.8' })
       );
     } else {
       g.append(
-        svgEl('path', { d: 'M2,14 H11 M25,14 H34', stroke: 'var(--p-her)' }),
-        svgEl('circle', { cx: '18', cy: '14', r: '7', stroke: 'var(--p-her)', 'stroke-dasharray': '3.5 3' })
+        svgEl('path', { d: 'M2,14 H11 M25,14 H34', stroke: 'var(--p-you)' }),
+        svgEl('circle', { cx: '18', cy: '14', r: '7', stroke: 'var(--p-you)', 'stroke-dasharray': '3.5 3' })
       );
     }
     svg.append(g);
@@ -572,19 +572,19 @@
     swatch: { ground: '#F3F4F1', leaf: '#F3F4F1', ink: '#1C2030', accent: '#E88800', chips: ['#F3F4F1', '#AD174E', '#E88800'] },
     manuscriptsOnShelf: true,
     graph: 'cloisonne',
-    reading: 'The book is set in Crimson Pro on calm cloth. Her words stand on the right in Vollkorn with a raspberry crossing stitch. Agents speak on the left, each with its own typeface and stitched edge: IBM Plex Sans with a green loop for Claude Code, IBM Plex Mono with a blue step for Codex, and Archivo with a lilac zig-zag for Antigravity. A slack dashed catenary marks weak inference; a taut continuous thread marks strong confidence. On the shelf, dye colour names the kind of work: lapis blue for novels and plays, violet for poetry and scripture, indigo ink for philosophy and theology, saffron gold for essays, letters, journals and criticism, leaf green for natural history and science, azure for travel and charts, scarlet for memory arts, archives and reference, and rose crimson for her three manuscripts. Length is pages; fullness is how many notes she has made in it. Each dark ink tie at the head is one complete reading; a gold marigold tie sits where she stopped in a book she is reading or a manuscript she is drafting. A hank slips lower on its cord the longer it has gone unopened; a tightly twisted hank is kept for reference; a cut, frayed bottom was abandoned.',
+    reading: 'The book is set in Crimson Pro on calm cloth. Your words stand on the right in Vollkorn with a raspberry crossing stitch. Agents speak on the left, each with its own typeface and stitched edge: IBM Plex Sans with a green loop for Claude Code, IBM Plex Mono with a blue step for Codex, and Archivo with a lilac zig-zag for Antigravity. A slack dashed catenary marks weak inference; a taut continuous thread marks strong confidence. On the shelf, dye colour names the kind of work: lapis blue for novels and plays, violet for poetry and scripture, indigo ink for philosophy and theology, saffron gold for essays, letters, journals and criticism, leaf green for natural history and science, azure for travel and charts, scarlet for memory arts, archives and reference, and rose crimson for your manuscripts. Length is pages; fullness is how many notes you have made in it. Each dark ink tie at the head is one complete reading; a gold marigold tie sits where you stopped in a book you are reading or a manuscript you are drafting. A hank slips lower on its cord the longer it has gone unopened; a tightly twisted hank is kept for reference; a cut, frayed bottom was abandoned.',
     slots: {
       // ── Shelf: Multi-rod room of dyed-silk Canvas 2D hanks (all 92 in view at 1280×800 and 1600×1000; 2 clean bays at 1024×720)
       shelf(el, ctx, AX) {
         const isNight = AX.state.light === 'night';
-        const refTime = Date.parse((AX.A.meta && AX.A.meta.today) || '2026-12-14');
+        const refTime = Date.parse((AX.A.meta && AX.A.meta.today) || new Date().toISOString().slice(0, 10));
 
         const manuscripts = AX.A.manuscripts.map(m => ({
           id: m.id,
           title: m.title,
           short: m.title,
-          author: 'Ines Varley',
-          authorSort: 'Varley, Ines',
+          author: 'Yours',
+          authorSort: '',
           words: m.words,
           targetWords: m.targetWords,
           chapters: m.chapters,
@@ -610,7 +610,7 @@
         let lastKey = '';
 
         function tickLabel(w) {
-          if (w.mine) return 'Hers';
+          if (w.mine) return 'Yours';
           if (ctx.sort === 'acquired') return (w.acquired || '').slice(0, 4);
           if (ctx.sort === 'author') return (w.authorSort || w.title).slice(0, 1).toUpperCase();
           const n = w.annotationCount || 0;
@@ -638,7 +638,7 @@
           } else {
             rng = `${first.annotationCount || 0}–${last.annotationCount || 0}`;
           }
-          return hasMine ? `Hers · ${rng}` : rng;
+          return hasMine ? `Yours · ${rng}` : rng;
         }
 
         function setBay(pIdx) {
@@ -772,7 +772,7 @@
                   + (colIdx === slice.length - 1 ? ' edge-r' : '')
                   + (colIdx === firstWorkAfterMine ? ' works-start' : '');
                 btn.dataset.id = w.id;
-                btn.title = w.title + (w.author && !w.mine ? ' — ' + w.author : w.mine ? ' — Her manuscript' : '');
+                btn.title = w.title + (w.author && !w.mine ? ' — ' + w.author : w.mine ? ' — Your manuscript' : '');
 
                 const skeinBox = document.createElement('span');
                 skeinBox.className = 'sv-skein-box';
@@ -1048,27 +1048,27 @@
         rail.className = 'sv-loom-rail';
         const bodyH = Math.max(1, P.body.offsetHeight);
 
-        // Her picks stand on the right selvedge, agents' on the left warp: her words right, agents left.
-        const railHer = document.createElement('div');
-        railHer.className = 'sv-loom-rail sv-rail-her';
+        // Your picks stand on the right selvedge, agents' on the left warp: your words right, agents left.
+        const railYou = document.createElement('div');
+        railYou.className = 'sv-loom-rail sv-rail-you';
         const addPick = (y, cls) => {
           const pct = Math.max(2, Math.min(96, (y / bodyH) * 100));
           const pick = document.createElement('i');
           pick.className = 'sv-weft-pick ' + cls;
           pick.style.top = pct.toFixed(2) + '%';
-          (cls === 'pick-her' ? railHer : rail).append(pick);
+          (cls === 'pick-you' ? railYou : rail).append(pick);
         };
 
-        // Weft picks for her notes (right margin or inline)
+        // Weft picks for your notes (right margin or inline)
         if (P.items && P.items.right && P.items.right.length) {
           P.items.right.forEach(it => {
-            if (it._y != null) addPick(it._y, 'pick-her');
+            if (it._y != null) addPick(it._y, 'pick-you');
           });
         } else if (P.col) {
           const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
           const bodyTop = P.body.getBoundingClientRect().top / z;
           P.col.querySelectorAll('.inline-notes').forEach(n => {
-            addPick(n.getBoundingClientRect().top / z - bodyTop, 'pick-her');
+            addPick(n.getBoundingClientRect().top / z - bodyTop, 'pick-you');
           });
         }
 
@@ -1095,7 +1095,7 @@
           svgEl('rect', { x: '0', y: '18', width: '60', height: '2', fill: '#1C2030' })
         );
         rail.append(shuttle);
-        el.append(rail, railHer);
+        el.append(rail, railYou);
 
         const placeShuttle = p => {
           const clamped = Math.max(0, Math.min(1, p || 0));
@@ -1129,7 +1129,7 @@
         bar.append(buildCatenarySVG(c, agent, wide, isNight));
       });
 
-      // 2. Her memory: continuous raspberry/marigold silk fringe along the top seam
+      // 2. Your memory: continuous raspberry/marigold silk fringe along the top seam
       if (ctx.surface === 'human-memory') {
         const split = main.querySelector('.mem-split');
         if (split && !split.querySelector('.sv-fringe-bar')) {

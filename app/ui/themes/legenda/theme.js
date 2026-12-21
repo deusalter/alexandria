@@ -22,7 +22,7 @@
     { id: 'chart', latin: 'Raia cartographica', col: 'var(--lg-sepia)', kinds: ['history of science', 'cartography', 'reference', 'archive'] },
     { id: 'mem', latin: 'Nautilus memoriae', col: 'var(--lg-pink)', kinds: ['memory arts', 'art'] },
   ];
-  const MS_GENUS = { id: 'ms', latin: 'Folio proprium', col: 'var(--p-her)' };
+  const MS_GENUS = { id: 'ms', latin: 'Folio proprium', col: 'var(--p-you)' };
   const genusOf = w => w.mine ? MS_GENUS : (GENERA.find(g => g.kinds.includes(w.kind)) || GENERA[0]);
 
   // Curated whole-word identifying short forms (shared with Paper Engine), used only when
@@ -122,7 +122,7 @@
 
     const fillGrp = svgEl('g', { 'clip-path': `url(#${cid})` });
     const lineGrp = svgEl('g', { fill: 'none', stroke: 'var(--ink-soft)', 'stroke-width': '1.25', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' });
-    const blueGrp = svgEl('g', { fill: 'none', stroke: 'var(--p-her)', 'stroke-width': '1.2', 'stroke-linecap': 'round' });
+    const blueGrp = svgEl('g', { fill: 'none', stroke: 'var(--p-you)', 'stroke-width': '1.2', 'stroke-linecap': 'round' });
 
     const addShape = (tag, attrs) => {
       fillGrp.append(svgEl(tag, Object.assign({}, attrs, { fill: `url(#${pid})`, stroke: 'none' })));
@@ -211,7 +211,7 @@
         blueGrp.append(svgEl('line', { x1: (108 + Math.cos(a) * 18).toFixed(1), y1: (66 + Math.sin(a) * 18).toFixed(1), x2: (108 + Math.cos(a) * 38).toFixed(1), y2: (66 + Math.sin(a) * 38).toFixed(1) }));
       }
     } else {
-      // Folio proprium: her manuscript sheet with blue chapter bars
+      // Folio proprium: your manuscript sheet with blue chapter bars
       addShape('rect', { x: '46', y: '18', width: '128', height: '96' });
       const chs = (w.chapters && w.chapters.length) || 8;
       for (let i = 0; i < Math.min(9, chs); i++) {
@@ -318,7 +318,7 @@
     return s;
   }
 
-  // Presentational Zeyada lead on the first 2-3 words of her notes (matches 06-codex LG.Margin.lead).
+  // Presentational Zeyada lead on the first 2-3 words of your notes (matches 06-codex LG.Margin.lead).
   function applyZeyadaLead(el) {
     if (!el || el.classList.contains('lg-led')) return;
     el.classList.add('lg-led');
@@ -357,7 +357,7 @@
     swatch: { ground: '#F3F3EE', leaf: '#F3F3EE', ink: '#24232B', accent: '#2438C8', chips: ['#F3F3EE', '#2438C8', '#CF2F72'] },
     manuscriptsOnShelf: true,
     graph: 'cloisonne',
-    reading: 'The book is set in Junicode on salt-pan paper. Her notes stand on the right in wet Admiralty blue ink, opening in Zeyada and continuing in Alegreya italic; yellow pencil marks her highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as she has read (or drafted, for her three manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of her notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read. The specimen plate at right draws the selected book’s genus, hatched left to right to the same progress.',
+    reading: 'The book is set in Junicode on salt-pan paper. Your notes stand on the right in wet Admiralty blue ink, opening in Zeyada and continuing in Alegreya italic; yellow pencil marks your highlights. Agents speak on the left as unboxed coloured-pencil slips with distinct ductus rules and asemic sigla (rose madder for Claude Code, viridian for Codex, cadmium orange for Antigravity); a dotted edge marks an inference. On the shelf, spines are scaled to each book’s height and thickness and coloured upward only as far as you have read (or drafted, for your manuscripts in ruled blue; reference works use lighter single-pass hatching). Hatching colour names the genus: tomato for novels, cerulean for verse, drama and scripture, yellow for essays, letters and journals, lilac for philosophy and theology, green for natural history and travel, sepia for charts, science and archive, and pink for memory arts and art. Each blue tick atop a spine stands for about forty of your notes; a yellow ribbon beneath the shelf marks a book with a full chapter openable to read. The specimen plate at right draws the selected book’s genus, hatched left to right to the same progress.',
 
     slots: {
       // Corpus Libri: 89 scaled pencil spines + 3 manuscripts packed onto two shelves with no sideways scroll.
@@ -795,7 +795,7 @@
     },
 
     decorate(main) {
-      main.querySelectorAll('.note .nt, .ld-note p.mk-her, .am-her p, .her-verdict p, .hn p.mk-her').forEach(applyZeyadaLead);
+      main.querySelectorAll('.note .nt, .ld-note p.mk-you, .am-you p, .your-verdict p, .hn p.mk-you').forEach(applyZeyadaLead);
       const amEntry = main.querySelector('.page.agents .am-entry');
       if (amEntry && !amEntry.querySelector('.lg-am-specimen')) {
         const aid = amEntry.dataset.agent || 'claude';

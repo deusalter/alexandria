@@ -7,11 +7,11 @@
 
   // The places. Names are plain English and fixed by the skeleton; a theme may add an epithet only.
   const PLACES = [
-    { id: 'library',      key: '1', name: 'Library',         line: 'Every book on her shelves and her three manuscripts. Choose one; Open reads it.' },
-    { id: 'reader',       key: '2', name: 'Reader',          line: 'The book open. Her notes stand on the right, the agents on the left.' },
-    { id: 'studio',       key: '3', name: 'Studio',          line: 'Her manuscripts, editable. The agents answer in the left margin.' },
-    { id: 'human-memory', key: '4', name: 'Her memory',      line: 'Her own words through sixteen years: journals, letters, conversations. Never rewritten by a machine.' },
-    { id: 'agent-memory', key: '5', name: 'Agents’ memory',  line: 'What each agent believes about her and her work. Its reading, fallible and revisable.' },
+    { id: 'library',      key: '1', name: 'Library',         line: 'Every book on your shelves, and your manuscripts. Choose one; Open reads it.' },
+    { id: 'reader',       key: '2', name: 'Reader',          line: 'The book open. Your notes stand on the right, the agents on the left.' },
+    { id: 'studio',       key: '3', name: 'Studio',          line: 'Your manuscripts, editable. The agents answer in the left margin.' },
+    { id: 'human-memory', key: '4', name: 'Your memory',      line: 'Your own words: journals, letters, conversations. Never rewritten by a machine.' },
+    { id: 'agent-memory', key: '5', name: 'Agents’ memory',  line: 'What each agent believes about you and your work. Its reading, fallible and revisable.' },
     { id: 'discovery',    key: '6', name: 'Discoveries',     line: 'Connections the agents found unasked. Keep, contest or dismiss them.' },
     { id: 'graph',        key: '7', name: 'Graph',           line: 'Everything at once.' },
   ];
@@ -22,8 +22,8 @@
     state: { theme: 'mordant', light: 'day', route: null, selection: null },
   };
   // One history. Every move is a real browser history entry carrying its index ({ ax: n }); the shell's
-  // Back is the browser's back. AX.hist mirrors the entries (hash and the scroll she left there), kept
-  // for the tab's session so a reload keeps Back working. AX.stack (the places behind her) is derived.
+  // Back is the browser's back. AX.hist mirrors the entries (hash and the scroll you left there), kept
+  // for the tab's session so a reload keeps Back working. AX.stack (the places behind you) is derived.
   AX.hist = []; AX.pos = 0;
   Object.defineProperty(AX, 'stack', { get() { return AX.hist.slice(0, AX.pos); } });
 
@@ -124,7 +124,7 @@
     let s = p.name;
     // The book, not a locator: "Reader · Phaedrus", not "Reader · 274b–277a".
     if (r.surface === 'reader') { const b = AX.bookName(r.arg || (AX.lastText ? AX.lastText('reader') : '')); if (b) s += ' · ' + b; }
-    if (r.surface === 'studio') { const c = A.get(r.arg || (AX.lastText ? AX.lastText('studio') : 'ms-unlit/07')); const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c); if (m && m.title) s += ' · ' + m.title; }
+    if (r.surface === 'studio') { const c = A.get(r.arg || (AX.lastText ? AX.lastText('studio') : null)); const m = c && (c.manuscriptId ? A.get(c.manuscriptId) : c); if (m && m.title) s += ' · ' + m.title; }
     if (r.surface === 'agent-memory' && r.arg) s += ' · ' + AX.agentName(r.arg.split('/')[0]);
     if (r.surface === 'human-memory' && r.arg) { const m = A.get(r.arg); if (m) s += ' · ' + AX.date(m.date); }
     return s;
@@ -161,7 +161,7 @@
       return;
     }
     if (AX.state.route && AX.state.route.hash === here) return;
-    // A new entry the browser made (a link): number it and add it after where she is.
+    // A new entry the browser made (a link): number it and add it after where you are.
     leaveMark(); AX.pos++; AX.hist.length = AX.pos; AX.hist[AX.pos] = { hash: here, scroll: 0 };
     history.replaceState({ ax: AX.pos }, '', here); saveHist();
     route(null);
@@ -238,7 +238,7 @@
     }
     const prev = AX.stack[AX.stack.length - 1];
     const b = document.getElementById('back');
-    // Destination first: the place she will land in is what the label is for.
+    // Destination first: the place you will land in is what the label is for.
     // .bl-place the place, .bl-more ' · the book' (dropped at the tightest word step, s3; the spoken name keeps it)
     const bl = document.getElementById('back-label'); bl.innerHTML = '';
     if (!prev) bl.textContent = 'Back';
@@ -249,7 +249,7 @@
     AX.fitHead();
   };
 
-  // Under Reader and Studio: the text each will open (what she had open last).
+  // Under Reader and Studio: the text each will open (what you had open last).
   function openText(id) {
     if (!AX.lastText || !['reader', 'studio'].includes(id)) return null;
     const x = A.get(AX.lastText(id)); if (!x) return null;
@@ -297,11 +297,11 @@
 
   // ---------- keys (one table for every place and theme) ----------
   AX.KEYS = [
-    ['1 – 7', 'Go to a place (Library, Reader, Studio, Her memory, Agents’ memory, Discoveries, Graph)'],
+    ['1 – 7', 'Go to a place (Library, Reader, Studio, Your memory, Agents’ memory, Discoveries, Graph)'],
     ['Alt + ←', 'Back to exactly where you were'],
     ['[  ]', 'Previous / next: book, chapter, entry, discovery or agent'],
     ['@', 'Ask an agent — about the passage, or to arrange any place'],
-    ['N', 'Write a note on the selection (in her hand, on the right)'],
+    ['N', 'Write a note on the selection (in your hand, on the right)'],
     ['K  C  X', 'Keep, contest or dismiss what an agent offered'],
     ['/', 'Find (in the Library: a title, author or motif)'],
     ['Enter', 'Open the selected thing'],
@@ -328,8 +328,8 @@
           AX.h('button', { type: 'button', class: 'x keys-close', 'aria-label': 'Close help', onclick: () => AX.toggleKeys(false) }, 'Esc ×')),
         p ? AX.h('p', { class: 'kp' }, AX.h('b', null, p.name + (gname ? ': ' + gname : ep ? ' (' + t.name + ': ' + ep + ')' : '') + '. '), p.line) : null,
         r.surface === 'graph' && AX.graphLegend ? AX.graphLegend() : null,
-        AX.h('p', { class: 'kp' }, AX.h('b', null, 'Whose words. '), 'The book is set as the book. Her words stand on the right, in her hand. An agent’s words stand on the left, under its name; a number beside them is its confidence.'),
-        AX.h('p', { class: 'kp' }, AX.h('b', null, 'The agents’ hand (H). '), 'What the agents changed in how things are shown. Presentation only, never her words; hold U to see it as it was.'),
+        AX.h('p', { class: 'kp' }, AX.h('b', null, 'Whose words. '), 'The book is set as the book. Your words stand on the right, in your hand. An agent’s words stand on the left, under its name; a number beside them is its confidence.'),
+        AX.h('p', { class: 'kp' }, AX.h('b', null, 'The agents’ hand (H). '), 'What the agents changed in how things are shown. Presentation only, never your words; hold U to see it as it was.'),
         t.reading ? AX.h('p', { class: 'kp' }, AX.h('b', null, t.name + '. '), t.reading) : null,
         AX.h('h2', null, 'Keys'),
         AX.h('table', null, AX.KEYS.map(([a, b]) => AX.h('tr', null, AX.h('th', null, a), AX.h('td', null, b)))),
@@ -423,7 +423,7 @@
     }
     if (m.hidden) return;
     m.hidden = true;
-    // Closed without choosing: put back the theme she had.
+    // Closed without choosing: put back the theme you had.
     if (menuFrom && menuFrom !== AX.state.theme) AX.setTheme(menuFrom, { transient: true });
     menuFrom = null;
   };
@@ -478,7 +478,7 @@
     document.addEventListener('scroll', e => {
       const s = e.target; if (!s.classList || !s.classList.contains('scroller')) return;
       const r = AX.state.route; if (!r || !['reader', 'studio'].includes(r.surface)) return;
-      // Quiet while reading on; back as soon as she scrolls up, or reaches into the head by key or pointer.
+      // Quiet while reading on; back as soon as you scroll up, or reach into the head by key or pointer.
       const up = s.scrollTop < (s._axLast || 0) - 4; s._axLast = s.scrollTop;
       if (s.scrollTop <= 140 || up) document.body.classList.remove('quiet'); else if (s.scrollTop > 140) document.body.classList.add('quiet');
     }, true);
