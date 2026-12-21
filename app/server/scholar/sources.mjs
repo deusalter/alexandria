@@ -369,6 +369,10 @@ export function normalizeSource(input, { existingId = null, existingIds = new Se
         id = candidate;
       } else {
         id = slugify(candidate, 'source');
+        // Preserve the original non-filename-safe key (e.g. DBLP:smith/2000) so manuscript citations still resolve it.
+        if (!out['citation-key']) {
+          out['citation-key'] = candidate;
+        }
       }
     } else {
       id = generateCitationKey(out, existingIds);
@@ -563,79 +567,158 @@ export async function getSource(archiveDir, id) {
   return data;
 }
 
-export async function createSource(archiveDir, input, { overwrite = false, renameOnDuplicate = false } = {}) {
+function normDoiForMatch(doi) {
+  return String(doi || '').trim().toLowerCase();
+}
+
+function normIsbnForMatch(isbn) {
+  return String(isbn || '').replace(/[^0-9xX]/g, '').toLowerCase();
+}
+
+function firstAuthorKey(src) {
+  const person = src?.author?.[0] || src?.editor?.[0] || src?.translator?.[0] || null;
+  if (!person) return '';
+  return foldText(person.family || person.literal || person.given || '').trim();
+}
+
+function isSameWork(existing, candidate) {
+  const eDoi = normDoiForMatch(existing.DOI);
+  const cDoi = normDoiForMatch(candidate.DOI);
+  if (eDoi && cDoi && eDoi === cDoi) return true;
+
+  const eIsbn = normIsbnForMatch(existing.ISBN);
+  const cIsbn = normIsbnForMatch(candidate.ISBN);
+  if (eIsbn && cIsbn && eIsbn === cIsbn) return true;
+
+  const eTitle = foldText(existing.title).trim();
+  const cTitle = foldText(candidate.title).trim();
+  if (!eTitle || eTitle !== cTitle) return false;
+
+  const eAuthor = firstAuthorKey(existing);
+  const cAuthor = firstAuthorKey(candidate);
+  if (eAuthor !== cAuthor) return false;
+
+  const eYear = extractYear(existing.issued) ?? extractYear(existing['original-date']);
+  const cYear = extractYear(candidate.issued) ?? extractYear(candidate['original-date']);
+  if (eYear !== cYear) return false;
+
+  return String(existing.volume || '').trim().toLowerCase() === String(candidate.volume || '').trim().toLowerCase();
+}
+
+async function createSourceUnlocked(archiveDir, input, { overwrite = false, renameOnDuplicate = false } = {}) {
+  const idMap = await getSourceIdMap(archiveDir);
+  const hasExplicitId = Boolean(
+    (input?.id != null && String(input.id).trim() !== '') ||
+    (input?.['citation-key'] != null && String(input['citation-key']).trim() !== '')
+  );
+
+  const normalized = normalizeSource(input, { existingIds: new Set() });
+  const collisionActualId = idMap.get(normalized.id.toLowerCase()) || null;
+
+  if (collisionActualId) {
+    if (renameOnDuplicate) {
+      const base = normalized.id;
+      let n = 2;
+      while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
+      normalized.id = `${base}-${n}`;
+      if (normalized['x-alexandria']?.attachments) {
+        const valid = normalizeAttachments(normalized['x-alexandria'].attachments, normalized.id);
+        if (valid.length) normalized['x-alexandria'].attachments = valid;
+        else delete normalized['x-alexandria'].attachments;
+      }
+    } else if (overwrite) {
+      const oldPath = sourceFilePath(archiveDir, collisionActualId);
+      if (await pathExists(oldPath)) {
+        await moveToTrash(archiveDir, oldPath, 'sources');
+      }
+    } else if (!hasExplicitId) {
+      const base = normalized.id;
+      let n = 2;
+      while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
+      normalized.id = `${base}-${n}`;
+    } else {
+      throw httpError(409, `A source with id "${collisionActualId}" already exists.`);
+    }
+  }
+
+  await ensureDir(sourcesDir(archiveDir));
+  const filePath = sourceFilePath(archiveDir, normalized.id);
+  await atomicWriteJson(filePath, normalized);
+  return normalized;
+}
+
+export async function createSource(archiveDir, input, options = {}) {
+  return withArchiveLock(archiveDir, () => createSourceUnlocked(archiveDir, input, options));
+}
+
+/**
+ * Create a source during batch import where `onDuplicate` ('rename' | 'skip' | 'overwrite')
+ * matches explicit IDs case-insensitively, and for items without an explicit ID matches by work
+ * identity (DOI, ISBN, or full title + first author + year) rather than colliding unrelated works
+ * that happen to share a generated key. Items in `batchCreatedIds` never overwrite each other.
+ */
+export async function importSingleSource(
+  archiveDir,
+  input,
+  { onDuplicate = 'rename', batchCreatedIds = null, replaceAttachments = false } = {}
+) {
   return withArchiveLock(archiveDir, async () => {
     const idMap = await getSourceIdMap(archiveDir);
-
-    // Determine candidate base id first (without auto-renaming) so skip/overwrite/409
-    // work identically for explicit ids AND generated keys (e.g. Zotero RDF).
     const hasExplicitId = Boolean(
       (input?.id != null && String(input.id).trim() !== '') ||
       (input?.['citation-key'] != null && String(input['citation-key']).trim() !== '')
     );
 
     const normalized = normalizeSource(input, { existingIds: new Set() });
-    const collisionActualId = idMap.get(normalized.id.toLowerCase()) || null;
+    let matchedExisting = null;
 
-    if (collisionActualId) {
-      if (renameOnDuplicate) {
-        const base = normalized.id;
-        let n = 2;
-        while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
-        normalized.id = `${base}-${n}`;
-        // Re-validate attachment paths against the new id
-        if (normalized['x-alexandria']?.attachments) {
-          const valid = normalizeAttachments(normalized['x-alexandria'].attachments, normalized.id);
-          if (valid.length) normalized['x-alexandria'].attachments = valid;
-          else delete normalized['x-alexandria'].attachments;
-        }
-      } else if (overwrite) {
-        // Never silently destroy an existing source: move previous file to archive trash first.
-        const oldPath = sourceFilePath(archiveDir, collisionActualId);
-        if (await pathExists(oldPath)) {
-          await moveToTrash(archiveDir, oldPath, 'sources');
-        }
-      } else if (!hasExplicitId) {
-        // When a caller calls createSource directly without an id and without renameOnDuplicate=false,
-        // wait: if renameOnDuplicate is false, throw 409 so skip mode catches duplicate generated keys!
-        // For direct createSource() calls with no id and default options, auto-suffixing prevents surprising 409s
-        // unless explicit `rejectDuplicateGenerated: true` is passed — handled cleanly below.
-        const base = normalized.id;
-        let n = 2;
-        while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
-        normalized.id = `${base}-${n}`;
-      } else {
-        throw httpError(409, `A source with id "${collisionActualId}" already exists.`);
+    if (hasExplicitId) {
+      const hitId = idMap.get(normalized.id.toLowerCase()) || null;
+      if (hitId) {
+        matchedExisting = await readJsonIfExists(sourceFilePath(archiveDir, hitId), null);
+        if (matchedExisting && !matchedExisting.id) matchedExisting.id = hitId;
       }
+      // Also match by preserved citation-key if slugified id didn't match
+      if (!matchedExisting && normalized['citation-key']) {
+        const ckLower = normalized['citation-key'].toLowerCase();
+        const existingList = await listSources(archiveDir);
+        matchedExisting = existingList.find(
+          (s) => s['citation-key'] && s['citation-key'].toLowerCase() === ckLower
+        ) || null;
+      }
+    } else {
+      // Unkeyed import item: only match an existing source from BEFORE this batch that is truly the same work.
+      const existingList = await listSources(archiveDir);
+      matchedExisting = existingList.find((s) => {
+        if (batchCreatedIds && batchCreatedIds.has(s.id.toLowerCase())) return false;
+        return isSameWork(s, normalized);
+      }) || null;
     }
 
-    await ensureDir(sourcesDir(archiveDir));
-    const filePath = sourceFilePath(archiveDir, normalized.id);
-    await atomicWriteJson(filePath, normalized);
-    return normalized;
-  });
-}
+    let replacedId = null;
 
-/**
- * Create a source during batch import where `onDuplicate` ('rename' | 'skip' | 'overwrite')
- * applies consistently even when the incoming item has no explicit id (e.g. Zotero RDF).
- */
-export async function importSingleSource(archiveDir, input, { onDuplicate = 'rename' } = {}) {
-  return withArchiveLock(archiveDir, async () => {
-    const idMap = await getSourceIdMap(archiveDir);
-    const normalized = normalizeSource(input, { existingIds: new Set() });
-    const collisionActualId = idMap.get(normalized.id.toLowerCase()) || null;
-
-    if (collisionActualId) {
+    if (matchedExisting) {
       if (onDuplicate === 'skip') {
-        throw httpError(409, `A source with id "${collisionActualId}" already exists.`);
+        throw httpError(409, `A source matching "${matchedExisting.id}" already exists.`);
       }
       if (onDuplicate === 'overwrite') {
-        const oldPath = sourceFilePath(archiveDir, collisionActualId);
+        const targetId = hasExplicitId ? normalized.id : matchedExisting.id;
+        normalized.id = targetId;
+        replacedId = matchedExisting.id;
+
+        // Preserve existing Library link and attachments unless explicitly replaced
+        if (!normalized['x-alexandria'].workId && matchedExisting['x-alexandria']?.workId) {
+          normalized['x-alexandria'].workId = matchedExisting['x-alexandria'].workId;
+        }
+        if (!replaceAttachments && !normalized['x-alexandria'].attachments && matchedExisting['x-alexandria']?.attachments?.length) {
+          const valid = normalizeAttachments(matchedExisting['x-alexandria'].attachments, targetId);
+          if (valid.length) normalized['x-alexandria'].attachments = valid;
+        }
+
+        const oldPath = sourceFilePath(archiveDir, matchedExisting.id);
         if (await pathExists(oldPath)) {
           await moveToTrash(archiveDir, oldPath, 'sources');
         }
-        // Keep canonical filename matching incoming id
       } else {
         // 'rename'
         const base = normalized.id;
@@ -648,12 +731,25 @@ export async function importSingleSource(archiveDir, input, { onDuplicate = 'ren
           else delete normalized['x-alexandria'].attachments;
         }
       }
+    } else if (idMap.has(normalized.id.toLowerCase())) {
+      // Distinct work whose generated key happens to collide with an existing file (e.g. Vol 2 or non-Latin title):
+      // never overwrite or skip it; simply assign the next free suffixed key.
+      const base = normalized.id;
+      let n = 2;
+      while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
+      normalized.id = `${base}-${n}`;
+      if (normalized['x-alexandria']?.attachments) {
+        const valid = normalizeAttachments(normalized['x-alexandria'].attachments, normalized.id);
+        if (valid.length) normalized['x-alexandria'].attachments = valid;
+        else delete normalized['x-alexandria'].attachments;
+      }
     }
 
     await ensureDir(sourcesDir(archiveDir));
     const filePath = sourceFilePath(archiveDir, normalized.id);
     await atomicWriteJson(filePath, normalized);
-    return { source: normalized, replacedId: onDuplicate === 'overwrite' ? collisionActualId : null };
+    if (batchCreatedIds) batchCreatedIds.add(normalized.id.toLowerCase());
+    return { source: normalized, replacedId };
   });
 }
 
@@ -715,57 +811,58 @@ export async function sourceFromWork(archiveDir, workId, { save = true } = {}) {
     throw httpError(404, `Work "${workId}" not found in the library.`);
   }
 
-  const existingSources = await listSources(archiveDir, { workId });
-  if (existingSources.length > 0 && save) {
-    return { source: existingSources[0], created: false };
-  }
+  const buildInput = () => {
+    const cslInput = {
+      type: meta.kind === 'article' ? 'article-journal' : 'book',
+      title: meta.title || workId,
+      ...(meta.short && meta.short !== meta.title ? { 'title-short': meta.short } : {}),
+      ...(meta.author ? { author: meta.author } : {}),
+      ...(meta.translator ? { translator: meta.translator } : {}),
+      ...(meta.editor ? { editor: meta.editor } : {}),
+      ...(meta.language ? { language: meta.language } : {}),
+      ...(!isSyntheticEditionLabel(meta.edition) ? { edition: meta.edition } : {}),
+      ...(meta.publisher ? { publisher: meta.publisher } : {}),
+      ...(meta.publisherPlace ? { 'publisher-place': meta.publisherPlace } : {}),
+      ...(meta.isbn || meta.ISBN ? { ISBN: meta.isbn || meta.ISBN } : {}),
+      ...(meta.doi || meta.DOI ? { DOI: meta.doi || meta.DOI } : {}),
+      ...(meta.note ? { note: meta.note } : {}),
+      workId,
+    };
 
-  const cslInput = {
-    type: meta.kind === 'article' ? 'article-journal' : 'book',
-    title: meta.title || workId,
-    ...(meta.short && meta.short !== meta.title ? { 'title-short': meta.short } : {}),
-    ...(meta.author ? { author: meta.author } : {}),
-    ...(meta.translator ? { translator: meta.translator } : {}),
-    ...(meta.editor ? { editor: meta.editor } : {}),
-    ...(meta.language ? { language: meta.language } : {}),
-    ...(!isSyntheticEditionLabel(meta.edition) ? { edition: meta.edition } : {}),
-    ...(meta.publisher ? { publisher: meta.publisher } : {}),
-    ...(meta.publisherPlace ? { 'publisher-place': meta.publisherPlace } : {}),
-    ...(meta.isbn || meta.ISBN ? { ISBN: meta.isbn || meta.ISBN } : {}),
-    ...(meta.doi || meta.DOI ? { DOI: meta.doi || meta.DOI } : {}),
-    ...(meta.note ? { note: meta.note } : {}),
-    workId,
-  };
+    const hasTranslator = Boolean(meta.translator && String(meta.translator).trim());
+    const yearNum = meta.year != null && meta.year !== '' ? Number(meta.year) : null;
+    const transYearNum = meta.translationYear != null && meta.translationYear !== '' ? Number(meta.translationYear) : null;
 
-  // Date handling: never attribute an ancient/original composition year to a modern translation!
-  const hasTranslator = Boolean(meta.translator && String(meta.translator).trim());
-  const yearNum = meta.year != null && meta.year !== '' ? Number(meta.year) : null;
-  const transYearNum = meta.translationYear != null && meta.translationYear !== '' ? Number(meta.translationYear) : null;
-
-  if (transYearNum != null && Number.isFinite(transYearNum)) {
-    cslInput.issued = transYearNum;
-    if (yearNum != null && Number.isFinite(yearNum) && yearNum !== transYearNum) {
-      cslInput['original-date'] = yearNum;
-    }
-  } else if (hasTranslator) {
-    // Translated edition without a recorded translation publication year:
-    // record the work's composition year as original-date and leave issued unset.
-    if (yearNum != null && Number.isFinite(yearNum)) {
-      cslInput['original-date'] = yearNum;
+    if (transYearNum != null && Number.isFinite(transYearNum)) {
+      cslInput.issued = transYearNum;
+      if (yearNum != null && Number.isFinite(yearNum) && yearNum !== transYearNum) {
+        cslInput['original-date'] = yearNum;
+      }
+    } else if (hasTranslator) {
+      if (yearNum != null && Number.isFinite(yearNum)) {
+        cslInput['original-date'] = yearNum;
+      } else if (meta.yearLabel) {
+        cslInput['original-date'] = meta.yearLabel;
+      }
+    } else if (yearNum != null && Number.isFinite(yearNum)) {
+      cslInput.issued = yearNum;
     } else if (meta.yearLabel) {
-      cslInput['original-date'] = meta.yearLabel;
+      cslInput.issued = meta.yearLabel;
     }
-  } else if (yearNum != null && Number.isFinite(yearNum)) {
-    cslInput.issued = yearNum;
-  } else if (meta.yearLabel) {
-    cslInput.issued = meta.yearLabel;
-  }
+    return cslInput;
+  };
 
   if (!save) {
     const existingIds = await getSourceIds(archiveDir);
-    return { source: normalizeSource(cslInput, { existingIds }), created: false };
+    return { source: normalizeSource(buildInput(), { existingIds }), created: false };
   }
 
-  const created = await createSource(archiveDir, cslInput, { renameOnDuplicate: true });
-  return { source: created, created: true };
+  return withArchiveLock(archiveDir, async () => {
+    const existingSources = await listSources(archiveDir, { workId });
+    if (existingSources.length > 0) {
+      return { source: existingSources[0], created: false };
+    }
+    const created = await createSourceUnlocked(archiveDir, buildInput(), { renameOnDuplicate: true });
+    return { source: created, created: true };
+  });
 }

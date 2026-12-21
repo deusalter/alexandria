@@ -139,6 +139,24 @@ const PARTICLES = new Set([
   'der', 'den', 'ten', 'ter', 'dos', 'das', 'al', 'el', 'bin', 'ibn',
 ]);
 
+function isWrappedInSingleBracePair(str) {
+  if (!str.startsWith('{') || !str.endsWith('}')) return false;
+  let depth = 0;
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === '{') depth += 1;
+    else if (str[i] === '}') {
+      depth -= 1;
+      if (depth === 0 && i < str.length - 1) return false;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function stripProtectiveBraces(str) {
+  return String(str || '').replace(/[{}]/g, '').trim();
+}
+
 /**
  * Parse a single person or corporate name into a CSL-JSON name object.
  *
@@ -173,43 +191,44 @@ export function normalizeName(input, { bibtexOrder = false } = {}) {
   let raw = String(input).trim();
   if (!raw) return null;
 
-  // Braced literal corporate/institutional name, e.g. {World Health Organization}
-  if (raw.startsWith('{') && raw.endsWith('}') && raw.indexOf('}', 1) === raw.length - 1) {
-    const inner = raw.slice(1, -1).trim();
+  // Braced literal corporate/institutional name, including nested braces like
+  // {National Aeronautics and Space Administration ({NASA})} or {The {RAND} Corporation}
+  if (isWrappedInSingleBracePair(raw)) {
+    const inner = stripProtectiveBraces(raw.slice(1, -1));
     return inner ? { literal: inner } : null;
   }
 
   if (raw.includes(',')) {
     const parts = raw.split(',').map((p) => p.trim()).filter(Boolean);
     if (parts.length === 1) {
-      return { family: parts[0] };
+      return { family: stripProtectiveBraces(parts[0]) };
     }
     if (parts.length === 2) {
       const [familyPart, given] = parts;
-      return splitParticleFromFamily(familyPart, given, null);
+      return splitParticleFromFamily(familyPart, stripProtectiveBraces(given), null);
     }
     if (bibtexOrder) {
       // BibTeX "von Last, Jr., First"
       const [familyPart, suffix, given] = parts;
-      return splitParticleFromFamily(familyPart, given, suffix);
+      return splitParticleFromFamily(familyPart, stripProtectiveBraces(given), stripProtectiveBraces(suffix));
     }
     // RIS / standard "Last, First, Suffix"
     const [familyPart, given, suffix] = parts;
-    return splitParticleFromFamily(familyPart, given, suffix);
+    return splitParticleFromFamily(familyPart, stripProtectiveBraces(given), stripProtectiveBraces(suffix));
   }
 
   const tokens = raw.split(/\s+/).filter(Boolean);
   if (tokens.length === 1) {
-    return { family: tokens[0] };
+    return { family: stripProtectiveBraces(tokens[0]) };
   }
 
-  const lastToken = tokens[tokens.length - 1];
+  const lastToken = stripProtectiveBraces(tokens[tokens.length - 1]);
   let familyStart = tokens.length - 1;
-  while (familyStart > 1 && PARTICLES.has(tokens[familyStart - 1].toLowerCase())) {
+  while (familyStart > 1 && PARTICLES.has(stripProtectiveBraces(tokens[familyStart - 1]).toLowerCase())) {
     familyStart -= 1;
   }
-  const given = tokens.slice(0, familyStart).join(' ');
-  const familyTokens = tokens.slice(familyStart);
+  const given = stripProtectiveBraces(tokens.slice(0, familyStart).join(' '));
+  const familyTokens = tokens.slice(familyStart).map(stripProtectiveBraces);
   if (familyTokens.length > 1) {
     const particle = familyTokens.slice(0, -1).join(' ');
     return {
@@ -224,15 +243,15 @@ export function normalizeName(input, { bibtexOrder = false } = {}) {
 function splitParticleFromFamily(familyPart, given, suffix) {
   const tokens = familyPart.split(/\s+/).filter(Boolean);
   let splitIdx = 0;
-  while (splitIdx < tokens.length - 1 && PARTICLES.has(tokens[splitIdx].toLowerCase())) {
+  while (splitIdx < tokens.length - 1 && !tokens[splitIdx].startsWith('{') && PARTICLES.has(tokens[splitIdx].toLowerCase())) {
     splitIdx += 1;
   }
   const out = {};
   if (splitIdx > 0) {
-    out['non-dropping-particle'] = tokens.slice(0, splitIdx).join(' ');
-    out.family = tokens.slice(splitIdx).join(' ');
+    out['non-dropping-particle'] = tokens.slice(0, splitIdx).map(stripProtectiveBraces).join(' ');
+    out.family = tokens.slice(splitIdx).map(stripProtectiveBraces).join(' ');
   } else {
-    out.family = familyPart;
+    out.family = stripProtectiveBraces(familyPart);
   }
   if (given) out.given = given;
   if (suffix) out.suffix = suffix;
@@ -245,7 +264,10 @@ function splitParticleFromFamily(familyPart, given, suffix) {
 export function normalizeNameList(input, { bibtexOrder = false } = {}) {
   if (!input) return [];
   if (Array.isArray(input)) {
-    return input.map((x) => normalizeName(x, { bibtexOrder })).filter(Boolean);
+    return input
+      .filter((x) => !(bibtexOrder && typeof x === 'string' && x.trim().toLowerCase() === 'others'))
+      .map((x) => normalizeName(x, { bibtexOrder }))
+      .filter(Boolean);
   }
   if (typeof input === 'object') {
     const one = normalizeName(input, { bibtexOrder });
@@ -254,7 +276,9 @@ export function normalizeNameList(input, { bibtexOrder = false } = {}) {
   const raw = String(input).trim();
   if (!raw) return [];
 
-  const parts = splitTopLevelNames(raw);
+  const parts = splitTopLevelNames(raw).filter(
+    (p) => !(bibtexOrder && p.trim().toLowerCase() === 'others')
+  );
   return parts.map((x) => normalizeName(x, { bibtexOrder })).filter(Boolean);
 }
 

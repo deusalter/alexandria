@@ -686,6 +686,157 @@ await check('Regression: CSL-JSON extra fields, attachment path sanitization, ac
   });
 });
 
+await check('Regression A-K: unkeyed multi-volume & non-Latin imports, Zotero notes/tags/DOI/series/access/type, BibTeX unclosed quote/brace & names, concurrent sourceFromWork, overwrite preserves workId/attachments, citation-key preserved', async () => {
+  await withTempDir(async (tmpRoot) => {
+    const archiveDir = path.join(tmpRoot, 'archive');
+    const zoteroDir = path.join(tmpRoot, 'zotero-gibbon');
+    await fs.mkdir(zoteroDir, { recursive: true });
+
+    // A, B, F, G, H: Zotero RDF with two Gibbon volumes, notes (bib:Memo), tags, journal DOI, bib:Series, dateSubmitted, z:type
+    const rdf = `<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF
+ xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+ xmlns:z="http://www.zotero.org/namespaces/export#"
+ xmlns:dcterms="http://purl.org/dc/terms/"
+ xmlns:bib="http://purl.org/net/biblio#"
+ xmlns:foaf="http://xmlns.com/foaf/0.1/"
+ xmlns:dc="http://purl.org/dc/elements/1.1/"
+ xmlns:prism="http://prismstandard.org/namespaces/1.2/basic/">
+  <bib:Book rdf:about="#g1">
+    <z:itemType>book</z:itemType>
+    <bib:authors><rdf:Seq><rdf:li><foaf:Person><foaf:surname>Gibbon</foaf:surname><foaf:givenName>Edward</foaf:givenName></foaf:Person></rdf:li></rdf:Seq></bib:authors>
+    <dc:title>History of Rome, Volume 1</dc:title>
+    <dc:date>1900</dc:date>
+    <dcterms:isPartOf><bib:Series><dc:title>Loeb Classical Library</dc:title><dc:identifier>36</dc:identifier></bib:Series></dcterms:isPartOf>
+    <dc:subject>roman history</dc:subject>
+    <dc:subject>empire</dc:subject>
+    <dcterms:isReferencedBy rdf:resource="#n1"/>
+  </bib:Book>
+  <bib:Memo rdf:about="#n1"><rdf:value>&lt;p&gt;My own note on Gibbon&lt;/p&gt;</rdf:value></bib:Memo>
+  <bib:Book rdf:about="#g2">
+    <z:itemType>book</z:itemType>
+    <bib:authors><rdf:Seq><rdf:li><foaf:Person><foaf:surname>Gibbon</foaf:surname><foaf:givenName>Edward</foaf:givenName></foaf:Person></rdf:li></rdf:Seq></bib:authors>
+    <dc:title>History of Rome, Volume 2</dc:title>
+    <dc:date>1900</dc:date>
+  </bib:Book>
+  <bib:Journal rdf:about="urn:issn:1111-2222">
+    <dc:title>Journal of Archival Science</dc:title>
+    <dc:identifier>DOI 10.1/abc</dc:identifier>
+  </bib:Journal>
+  <bib:Article rdf:about="#art1">
+    <z:itemType>journalArticle</z:itemType>
+    <dc:title>Archival Watermarks</dc:title>
+    <dcterms:isPartOf rdf:resource="urn:issn:1111-2222"/>
+    <dcterms:dateSubmitted>2020-01-02 10:00:00</dcterms:dateSubmitted>
+  </bib:Article>
+  <bib:Thesis rdf:about="#th1">
+    <z:itemType>thesis</z:itemType>
+    <z:type>MA thesis</z:type>
+    <dc:title>Salt Towns</dc:title>
+  </bib:Thesis>
+</rdf:RDF>`;
+    await fs.writeFile(path.join(zoteroDir, 'export.rdf'), rdf, 'utf8');
+
+    // A: Both volumes import even under onDuplicate: 'skip' on an empty archive
+    const first = await importZoteroDirectory(archiveDir, zoteroDir, { onDuplicate: 'skip' });
+    assert.equal(first.imported.length, 4);
+    assert.equal(first.skipped.length, 0);
+
+    const g1 = first.imported.find((s) => s.title.includes('Volume 1'));
+    const g2 = first.imported.find((s) => s.title.includes('Volume 2'));
+    assert.ok(g1 && g2 && g1.id !== g2.id);
+    // B: notes & tags preserved
+    assert.equal(g1.note, 'My own note on Gibbon');
+    assert.equal(g1.keyword, 'roman history, empire');
+    // G: bib:Series -> collection-title + collection-number, NOT container-title
+    assert.equal(g1['collection-title'], 'Loeb Classical Library');
+    assert.equal(g1['collection-number'], '36');
+    assert.equal(g1['container-title'], undefined);
+    // F & H: Journal DOI, accessed date, thesis z:type
+    const art = first.imported.find((s) => s.title === 'Archival Watermarks');
+    assert.equal(art.DOI, '10.1/abc');
+    assert.deepEqual(art.accessed, { 'date-parts': [[2020, 1, 2]] });
+    const th = first.imported.find((s) => s.title === 'Salt Towns');
+    assert.equal(th.genre, 'MA thesis');
+
+    // Re-importing the exact same export with skip skips all 4 genuine duplicates
+    const second = await importZoteroDirectory(archiveDir, zoteroDir, { onDuplicate: 'skip' });
+    assert.equal(second.imported.length, 0);
+    assert.equal(second.skipped.length, 4);
+
+    // A: Non-Latin authorless titles under overwrite never replace each other
+    const nonLatin = await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ title: 'Война и мир' }, { title: 'Идиот' }, { title: '红楼梦' }]),
+    });
+    assert.equal(nonLatin.imported.length, 3);
+    assert.equal(new Set(nonLatin.imported.map((x) => x.id)).size, 3);
+
+    // C: Unclosed quote and unclosed value brace preserve both entries and authors
+    const unclosedQuote = parseBibtex('@book{a,\n title="Alpha,\n author={Ann}\n}\n@book{b,\n title={Beta}\n}\n');
+    assert.equal(unclosedQuote.items.length, 2);
+    assert.equal(unclosedQuote.items[0].title, 'Alpha');
+    assert.equal(unclosedQuote.items[0].author[0].family, 'Ann');
+    assert.equal(unclosedQuote.items[1].title, 'Beta');
+    assert.ok(unclosedQuote.warnings.length >= 1);
+
+    const unclosedBrace = parseBibtex('@book{a,\n title={Alpha,\n author={Ann}\n}\n@book{b,\n title={Beta}\n}\n');
+    assert.equal(unclosedBrace.items.length, 2);
+    assert.equal(unclosedBrace.items[0].title, 'Alpha');
+    assert.equal(unclosedBrace.items[0].author[0].family, 'Ann');
+    assert.equal(unclosedBrace.items[1].title, 'Beta');
+    assert.ok(unclosedBrace.warnings.length >= 1);
+
+    // D: Text-format overwrite preserves existing workId and attachments
+    await createSource(archiveDir, {
+      id: 'k-preserve',
+      title: 'Mine',
+      workId: 'w-moby-dick',
+      attachments: [{ filename: 'p.pdf', path: 'scholar/files/k-preserve/p.pdf' }],
+    });
+    await importSourcesFromText(archiveDir, {
+      format: 'bibtex',
+      content: '@book{k-preserve, title={Theirs}}',
+      onDuplicate: 'overwrite',
+    });
+    const afterOverwrite = await getSource(archiveDir, 'k-preserve');
+    assert.equal(afterOverwrite.title, 'Theirs');
+    assert.equal(afterOverwrite['x-alexandria'].workId, 'w-moby-dick');
+    assert.equal(afterOverwrite['x-alexandria'].attachments.length, 1);
+
+    // E: Concurrent sourceFromWork calls create only one source
+    const workDir = path.join(archiveDir, 'books', 'w-concurrent');
+    await fs.mkdir(workDir, { recursive: true });
+    await fs.writeFile(path.join(workDir, 'meta.json'), JSON.stringify({ id: 'w-concurrent', title: 'Moby', author: 'Herman Melville', year: 1851 }), 'utf8');
+    const [r1, r2] = await Promise.all([
+      sourceFromWork(archiveDir, 'w-concurrent'),
+      sourceFromWork(archiveDir, 'w-concurrent'),
+    ]);
+    assert.equal(r1.source.id, r2.source.id);
+    assert.equal((await listSources(archiveDir, { workId: 'w-concurrent' })).length, 1);
+
+    // I & J: BibTeX "and others" filtered out; protective braces in names handled cleanly
+    const namesBib = parseBibtex(`
+@book{n1, title={T1}, author={Smith, John and others}}
+@book{n2, title={T2}, author={van {Gogh}, Vincent}}
+@book{n3, title={T3}, author={{National Aeronautics and Space Administration ({NASA})}}}
+@book{n4, title={T4}, author={{The {RAND} Corporation}}}
+@book{DBLP:smith/2000, title={T5}, author={Smith, Alice}}
+`);
+    assert.equal(namesBib.items[0].author.length, 1);
+    assert.deepEqual(namesBib.items[0].author[0], { family: 'Smith', given: 'John' });
+    assert.deepEqual(namesBib.items[1].author[0], { 'non-dropping-particle': 'van', family: 'Gogh', given: 'Vincent' });
+    assert.deepEqual(namesBib.items[2].author[0], { literal: 'National Aeronautics and Space Administration (NASA)' });
+    assert.deepEqual(namesBib.items[3].author[0], { literal: 'The RAND Corporation' });
+
+    // K: Non-safe BibTeX key DBLP:smith/2000 slugifies id while preserving original in citation-key
+    const savedDb = await createSource(archiveDir, namesBib.items[4]);
+    assert.equal(savedDb.id, 'dblp-smith-2000');
+    assert.equal(savedDb['citation-key'], 'DBLP:smith/2000');
+  });
+});
+
 await check('Bad inputs produce clean 400 errors instead of crashing', async () => {
   await withTempDir(async (archiveDir) => {
     await assert.rejects(() => createSource(archiveDir, { type: 'book' }), (e) => e.statusCode === 400);

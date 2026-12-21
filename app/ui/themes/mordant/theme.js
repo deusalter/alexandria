@@ -33,9 +33,9 @@
     epithets: { library: 'the bed', 'human-memory': 'the roots', 'agent-memory': 'the baths', discovery: 'the grafts', graph: 'the plant' },
     swatch: { ground: '#F3EDDD', leaf: '#F3EDDD', ink: '#24201C', accent: '#A93E19', chips: ['#F3EDDD', '#274764', '#A93E19'] },
     graph: 'cloisonne',
-    reading: 'The book is set in type. Her words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much she has marked it.',
+    reading: 'The book is set in type. Your words stand in relief, in earth ink, on the right. An agent’s words are white letters bitten out of its own ground: Prussian and stippled for Claude Code, green-black and ruled for Codex, madder and blotted for Antigravity. A dotted edge is an inference. On the shelf, what grows from a spine is how much you have marked it.',
     slots: {
-      // The bed: spines in the order they were planted, growth from each as she has marked it.
+      // The bed: spines in the order they were planted, growth from each as you have marked it.
       shelf(el, ctx, AX) {
         const S = AX.scale || 1;                    // grows the whole bed on a large monitor
         const bed = document.createElement('div'); bed.className = 'm-bed';
@@ -171,7 +171,7 @@
         });
         el.append(s);
       },
-      // Page furniture: one vine down the outside of her margin, a leaf at every note she wrote.
+      // Page furniture: one vine down the outside of your margin, a leaf at every note you wrote.
       furniture(el, ctx) {
         const P = ctx.page; if (!P || !P.items) return;
         const pageR = P.page.getBoundingClientRect(), bodyR = P.body.getBoundingClientRect(), rightR = P.right.getBoundingClientRect();

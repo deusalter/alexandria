@@ -128,7 +128,7 @@ mark.hl[data-a] {
 }
 mark.hl.k-mark:hover,
 mark.hl.k-highlight:hover {
-  outline: 1px solid var(--p-her);
+  outline: 1px solid var(--p-you);
   outline-offset: 1px;
 }
 
@@ -198,8 +198,8 @@ mark.hl.k-highlight:hover {
   display: block;
   width: 100%;
   background: var(--leaf);
-  color: var(--ink-her, var(--ink));
-  border: 1px solid var(--p-her);
+  color: var(--ink-you, var(--ink));
+  border: 1px solid var(--p-you);
   border-radius: 0;
   resize: vertical;
 }
@@ -273,10 +273,10 @@ mark.hl.k-highlight:hover {
   background: var(--leaf);
   padding: 10px 12px;
   border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule);
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
 }
 
-/* Her memory -> Her notes in books action buttons & inline editor */
+/* Your memory -> Your notes in books action buttons & inline editor */
 .hn .live-note-acts {
   display: inline-flex;
   align-items: center;

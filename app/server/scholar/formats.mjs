@@ -263,7 +263,19 @@ export function parseBibtex(text) {
     return /^@[A-Za-z][A-Za-z0-9_-]*\s*[{(]/.test(src.slice(idx, idx + 40));
   }
 
-  function readBraced() {
+  function looksLikeFieldLineAt(idx) {
+    const lineEnd = src.indexOf('\n', idx);
+    const line = src.slice(idx, lineEnd === -1 ? len : lineEnd);
+    return /^\s*[A-Za-z][A-Za-z0-9_-]*\s*=\s*(?:[{"0-9]|[A-Za-z]+\s*(?:,|#|\r?$))/.test(line);
+  }
+
+  function looksLikeEntryCloseLineAt(idx) {
+    const lineEnd = src.indexOf('\n', idx);
+    const line = src.slice(idx, lineEnd === -1 ? len : lineEnd);
+    return /^\s*[})]\s*$/.test(line);
+  }
+
+  function readBraced(contextLabel = '') {
     pos += 1; // skip '{'
     let depth = 1;
     const start = pos;
@@ -273,14 +285,31 @@ export function parseBibtex(text) {
         pos += 2;
         continue;
       }
+      if (ch === '\n' && depth === 1) {
+        const beforeNl = src.slice(start, pos).trimEnd();
+        const nextLine = pos + 1;
+        if (nextLine < len && isNewEntryAtPos(nextLine)) {
+          warnings.push(`Unclosed braced value in BibTeX entry "${contextLabel}" ended before next "@" entry.`);
+          pos = nextLine;
+          return beforeNl.replace(/,\s*$/, '');
+        }
+        if (beforeNl.endsWith(',') && nextLine < len && (looksLikeFieldLineAt(nextLine) || looksLikeEntryCloseLineAt(nextLine))) {
+          warnings.push(`Unclosed braced value in BibTeX entry "${contextLabel}" ended before next field.`);
+          pos = nextLine;
+          return beforeNl.slice(0, -1).trimEnd();
+        }
+      }
       if (ch === '{') depth += 1;
       else if (ch === '}') depth -= 1;
       pos += 1;
     }
+    if (depth > 0) {
+      warnings.push(`Unclosed braced value in BibTeX entry "${contextLabel}" reached end of file.`);
+    }
     return src.slice(start, pos - (depth === 0 ? 1 : 0));
   }
 
-  function readQuoted() {
+  function readQuoted(contextLabel = '') {
     pos += 1; // skip '"'
     let depth = 0;
     const start = pos;
@@ -290,6 +319,20 @@ export function parseBibtex(text) {
         pos += 2;
         continue;
       }
+      if (ch === '\n' && depth === 0) {
+        const beforeNl = src.slice(start, pos).trimEnd();
+        const nextLine = pos + 1;
+        if (nextLine < len && isNewEntryAtPos(nextLine)) {
+          warnings.push(`Unclosed quoted value in BibTeX entry "${contextLabel}" ended before next "@" entry.`);
+          pos = nextLine;
+          return beforeNl.replace(/,\s*$/, '');
+        }
+        if (beforeNl.endsWith(',') && nextLine < len && (looksLikeFieldLineAt(nextLine) || looksLikeEntryCloseLineAt(nextLine))) {
+          warnings.push(`Unclosed quoted value in BibTeX entry "${contextLabel}" ended before next field.`);
+          pos = nextLine;
+          return beforeNl.slice(0, -1).trimEnd();
+        }
+      }
       if (ch === '{') depth += 1;
       else if (ch === '}') depth = Math.max(0, depth - 1);
       else if (ch === '"' && depth === 0) {
@@ -298,15 +341,16 @@ export function parseBibtex(text) {
       }
       pos += 1;
     }
+    warnings.push(`Unclosed quoted value in BibTeX entry "${contextLabel}" reached end of file.`);
     return src.slice(start);
   }
 
-  function readAtom() {
+  function readAtom(contextLabel = '') {
     skipWsAndComments();
     if (pos >= len) return '';
     const ch = src[pos];
-    if (ch === '{') return readBraced();
-    if (ch === '"') return readQuoted();
+    if (ch === '{') return readBraced(contextLabel);
+    if (ch === '"') return readQuoted(contextLabel);
     const start = pos;
     while (pos < len && !/[\s,=#{}()"]/.test(src[pos])) pos += 1;
     const token = src.slice(start, pos);
@@ -314,13 +358,13 @@ export function parseBibtex(text) {
     return strings.has(key) ? strings.get(key) : token;
   }
 
-  function readValue() {
-    let val = readAtom();
+  function readValue(contextLabel = '') {
+    let val = readAtom(contextLabel);
     while (true) {
       skipWsAndComments();
       if (pos < len && src[pos] === '#') {
         pos += 1;
-        val += readAtom();
+        val += readAtom(contextLabel);
       } else {
         break;
       }
@@ -410,7 +454,7 @@ export function parseBibtex(text) {
         continue;
       }
       pos += 1;
-      const value = readValue();
+      const value = readValue(citeKey || entryType);
       fields[fieldName] = value;
       skipWsAndComments();
       if (src[pos] === ',') pos += 1;
@@ -930,6 +974,7 @@ export async function importSourcesFromText(
   const skipped = [];
   const errors = [];
   const warnings = [...parsed.warnings];
+  const batchCreatedIds = new Set();
 
   for (const rawItem of parsed.items) {
     const cleanItem = { ...rawItem };
@@ -944,7 +989,7 @@ export async function importSourcesFromText(
             importedFrom: resolvedFormat,
           },
         },
-        { onDuplicate }
+        { onDuplicate, batchCreatedIds, replaceAttachments: false }
       );
       imported.push(source);
     } catch (err) {

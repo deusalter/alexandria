@@ -103,7 +103,6 @@ const ZOTERO_RDF_TYPE_MAP = {
   'bib:Illustration': 'graphic',
   'bib:Recording': 'song',
   'bib:Letter': 'personal_communication',
-  'bib:Memo': 'manuscript',
   'bib:Legislation': 'legislation',
   'bib:ConferenceProceedings': 'paper-conference',
   'z:Item': 'document',
@@ -157,14 +156,23 @@ export function parseZoteroRdf(xmlText) {
     throw httpError(400, 'File is not a valid Zotero RDF export.');
   }
 
-  // Index top-level containers (e.g. <bib:Journal rdf:about="urn:issn:...">) referenced by rdf:resource
+  // Index top-level containers (e.g. <bib:Journal rdf:about="urn:issn:...">, <bib:Series>) referenced by rdf:resource
   const containersByAbout = new Map();
   for (const containerTag of ['bib:Journal', 'bib:Book', 'bib:Series', 'bib:Periodical', 'bib:Collection']) {
     for (const cNode of toArray(root[containerTag])) {
       if (!cNode || typeof cNode !== 'object') continue;
       const about = cNode['@_rdf:about'];
-      if (about) containersByAbout.set(about, cNode);
+      if (about) containersByAbout.set(about, { tag: containerTag, node: cNode });
     }
+  }
+
+  // Index standalone notes (<bib:Memo rdf:about="#n1"><rdf:value>...</rdf:value></bib:Memo>)
+  const memosByAbout = new Map();
+  for (const memo of toArray(root['bib:Memo'])) {
+    if (!memo || typeof memo !== 'object') continue;
+    const about = memo['@_rdf:about'] || '';
+    const val = textOfXml(memo['rdf:value']).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    if (about && val) memosByAbout.set(about, val);
   }
 
   // Index attachments by rdf:about
@@ -233,35 +241,62 @@ export function parseZoteroRdf(xmlText) {
         if (place) item['publisher-place'] = place;
       }
 
-      // Container: inline OR linked via <dcterms:isPartOf rdf:resource="urn:..."/>
-      const partOf = node['dcterms:isPartOf'];
-      if (partOf && typeof partOf === 'object') {
+      // Container or Series: inline OR linked via <dcterms:isPartOf rdf:resource="urn:..."/>
+      const partOfList = toArray(node['dcterms:isPartOf']);
+      for (const partOf of partOfList) {
+        if (!partOf || typeof partOf !== 'object') continue;
         const refUri = partOf['@_rdf:resource'];
-        const containerNode =
-          (refUri && containersByAbout.get(refUri)) ||
-          partOf['bib:Journal'] ||
-          partOf['bib:Book'] ||
-          partOf['bib:Series'] ||
-          partOf['bib:Periodical'] ||
-          partOf;
+        let containerTag = null;
+        let containerNode = null;
 
-        const containerTitle = textOfXml(containerNode?.['dc:title']);
-        if (containerTitle) item['container-title'] = containerTitle;
-        const vol = textOfXml(node['prism:volume'] || containerNode?.['prism:volume']);
-        if (vol) item.volume = vol;
-        const iss = textOfXml(node['prism:number'] || containerNode?.['prism:number']);
-        if (iss) item.issue = iss;
-        for (const idVal of toArray(containerNode?.['dc:identifier'])) {
-          const s = textOfXml(idVal);
-          if (/^ISSN\s+/i.test(s)) item.ISSN = s.replace(/^ISSN\s+/i, '').trim();
-          else if (/^ISBN\s+/i.test(s)) item.ISBN = s.replace(/^ISBN\s+/i, '').trim();
+        if (refUri && containersByAbout.has(refUri)) {
+          const hit = containersByAbout.get(refUri);
+          containerTag = hit.tag;
+          containerNode = hit.node;
+        } else if (partOf['bib:Series']) {
+          containerTag = 'bib:Series';
+          containerNode = partOf['bib:Series'];
+        } else if (partOf['bib:Journal']) {
+          containerTag = 'bib:Journal';
+          containerNode = partOf['bib:Journal'];
+        } else if (partOf['bib:Book']) {
+          containerTag = 'bib:Book';
+          containerNode = partOf['bib:Book'];
+        } else if (partOf['bib:Periodical']) {
+          containerTag = 'bib:Periodical';
+          containerNode = partOf['bib:Periodical'];
+        } else {
+          containerNode = partOf;
         }
-        if (!item.ISSN && typeof refUri === 'string' && /^urn:issn:/i.test(refUri)) {
-          item.ISSN = refUri.replace(/^urn:issn:/i, '').trim();
+
+        if (containerTag === 'bib:Series') {
+          const seriesTitle = textOfXml(containerNode?.['dc:title']);
+          if (seriesTitle) item['collection-title'] = seriesTitle;
+          const seriesNum = textOfXml(containerNode?.['dc:identifier']);
+          if (seriesNum) item['collection-number'] = seriesNum;
+        } else {
+          const containerTitle = textOfXml(containerNode?.['dc:title']);
+          if (containerTitle && !item['container-title']) item['container-title'] = containerTitle;
+          const vol = textOfXml(node['prism:volume'] || containerNode?.['prism:volume']);
+          if (vol && !item.volume) item.volume = vol;
+          const iss = textOfXml(node['prism:number'] || containerNode?.['prism:number']);
+          if (iss && !item.issue) item.issue = iss;
+          for (const idVal of toArray(containerNode?.['dc:identifier'])) {
+            const s = textOfXml(idVal);
+            if (/^DOI\s+/i.test(s) && !item.DOI) item.DOI = s.replace(/^DOI\s+/i, '').trim();
+            else if (/^ISSN\s+/i.test(s) && !item.ISSN) item.ISSN = s.replace(/^ISSN\s+/i, '').trim();
+            else if (/^ISBN\s+/i.test(s) && !item.ISBN) item.ISBN = s.replace(/^ISBN\s+/i, '').trim();
+          }
+          if (!item.ISSN && typeof refUri === 'string' && /^urn:issn:/i.test(refUri)) {
+            item.ISSN = refUri.replace(/^urn:issn:/i, '').trim();
+          }
         }
-      } else {
+      }
+      if (!item.volume) {
         const vol = textOfXml(node['prism:volume']);
         if (vol) item.volume = vol;
+      }
+      if (!item.issue) {
         const iss = textOfXml(node['prism:number']);
         if (iss) item.issue = iss;
       }
@@ -283,6 +318,8 @@ export function parseZoteroRdf(xmlText) {
       if (pages) item.page = pages;
       const edition = textOfXml(node['prism:edition']);
       if (edition) item.edition = edition;
+      const zType = textOfXml(node['z:type']);
+      if (zType) item.genre = zType;
       const lang = textOfXml(node['z:language']);
       if (lang) item.language = lang;
       const abs = textOfXml(node['dcterms:abstract']);
@@ -292,6 +329,36 @@ export function parseZoteroRdf(xmlText) {
         const parsedDate = normalizeDate(dateStr);
         if (parsedDate) item.issued = parsedDate;
       }
+      const accessedStr = textOfXml(node['dcterms:dateSubmitted']);
+      if (accessedStr) {
+        const dateOnly = accessedStr.split(/[T\s]/)[0];
+        const parsedAcc = normalizeDate(dateOnly);
+        if (parsedAcc) item.accessed = parsedAcc;
+      }
+
+      // Tags (<dc:subject>)
+      const tags = [];
+      for (const subj of toArray(node['dc:subject'])) {
+        const tagText =
+          (subj && typeof subj === 'object' && (textOfXml(subj['z:AutomaticTag']?.['rdf:value'] || subj['rdf:value'] || subj))) ||
+          textOfXml(subj);
+        if (tagText) tags.push(tagText);
+      }
+      if (tags.length) item.keyword = tags.join(', ');
+
+      // Linked notes (<dcterms:isReferencedBy rdf:resource="#n1"/> -> <bib:Memo>)
+      const notes = [];
+      for (const refNode of toArray(node['dcterms:isReferencedBy'])) {
+        if (!refNode || typeof refNode !== 'object') continue;
+        const ref = refNode['@_rdf:resource'];
+        if (ref && memosByAbout.has(ref)) {
+          notes.push(memosByAbout.get(ref));
+        } else if (refNode['bib:Memo']) {
+          const inlineMemo = textOfXml(refNode['bib:Memo']['rdf:value']).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          if (inlineMemo) notes.push(inlineMemo);
+        }
+      }
+      if (notes.length) item.note = notes.join('\n\n');
 
       const linkedAttachments = [];
       for (const link of toArray(node['link:link'])) {
@@ -348,6 +415,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
   const skipped = [];
   const errors = [];
   const warnings = [];
+  const batchCreatedIds = new Set();
   let totalCopiedBytes = 0;
 
   for (const rawItem of parsedItems) {
@@ -367,7 +435,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
             importedFrom: `zotero:${sourceFormat}`,
           },
         },
-        { onDuplicate }
+        { onDuplicate, batchCreatedIds, replaceAttachments: rawAttachments.length > 0 }
       );
       saved = res.source;
       replacedId = res.replacedId;
@@ -380,8 +448,8 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
       continue;
     }
 
-    // If overwriting an existing source that had attached files, move old files to archive trash first.
-    if (replacedId) {
+    // If overwriting an existing source and importing new attachments, move old files to archive trash first.
+    if (replacedId && rawAttachments.length > 0) {
       const oldFilesDir = safeResolve(archiveDir, 'scholar', 'files', replacedId);
       if (await pathExists(oldFilesDir)) {
         await moveToTrash(archiveDir, oldFilesDir, 'files');
