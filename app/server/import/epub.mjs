@@ -16,6 +16,7 @@ import {
   computeSourceHash,
   computeFingerprint,
   makeWorkSlug,
+  resolveAvailableWorkId,
   inspectAndSanitizeImage,
   extractDominantSpineColor,
   sanitizeAssetFilename,
@@ -1109,33 +1110,8 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const language = normalizeLanguage(rawLang);
   const subjects = [...new Set(extractXmlTextList(getMetadataField(metaNode, 'subject')).map(collapseProseWhitespace).filter(Boolean))];
   const sourceHash = computeSourceHash(buf);
-  let workSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
-  let workId = options.workIdOverride || `w-${workSlug}`;
-
-  // Never overwrite a different existing book that shares the same short title!
-  if (!options.workIdOverride && !options.replaceWorkId) {
-    let candidateSlug = workSlug;
-    let candidateId = workId;
-    let suffix = 2;
-    while (true) {
-      const existingMetaPath = safeResolve(archiveDir, 'books', candidateId, 'meta.json');
-      let existingMeta = null;
-      try {
-        existingMeta = JSON.parse(await fs.readFile(existingMetaPath, 'utf8'));
-      } catch {
-        break; // free slot
-      }
-      if (existingMeta && existingMeta.sourceHash === sourceHash) {
-        // Exact same file re-imported: keep same id
-        break;
-      }
-      candidateSlug = `${workSlug}-${suffix}`;
-      candidateId = `w-${candidateSlug}`;
-      suffix++;
-    }
-    workSlug = candidateSlug;
-    workId = candidateId;
-  }
+  const baseSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
+  const { workSlug, workId } = await resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, options);
 
   // Manifest + CSS hints
   const manifestNode = pkg.manifest || pkg['opf:manifest'] || {};
