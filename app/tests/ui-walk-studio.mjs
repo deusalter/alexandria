@@ -208,6 +208,18 @@ try {
     if (titleVal !== 'The Flat Sea') throw new Error(`Expected chapter title "The Flat Sea", got "${titleVal}"`);
   });
 
+  await runner.check('Studio: words typed just before leaving by keyboard are on disk', async () => {
+    const last = 'Typed at the very last moment.';
+    await page.locator(UI_SELECTORS.editor).click();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' ' + last);
+    await page.keyboard.press('Alt+1');
+    await page.waitForSelector('.page.library', { timeout: 6000 });
+    const root = path.join(srv.archiveDir, 'manuscripts');
+    await waitForCondition(() => fs.readdirSync(root, { recursive: true })
+      .some(f => /\.md$/.test(f) && fs.readFileSync(path.join(root, f), 'utf8').includes(last)), 'The last words typed never reached the disk', 6000);
+  });
+
   await runner.check('Studio: zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
   });

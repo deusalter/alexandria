@@ -246,13 +246,16 @@ try {
       { timeout: 6000 }
     );
 
-    // Wait for server /api/state to record the scroll position (no fixed sleep)
+    // Wait for the server to have this very position: an earlier check left one of its own there
     await waitForCondition(async () => {
       const res = await fetch(`${srv.baseUrl}/api/state`);
       if (!res.ok) return false;
       const data = await res.json();
       const st = data.state || data;
-      return typeof st['scroll.' + ch1Id] === 'number' && st['scroll.' + ch1Id] >= 300;
+      const top = await page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop));
+      await page.waitForTimeout(100);
+      const still = await page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop));
+      return top >= 300 && top === still && st['scroll.' + ch1Id] === top;
     }, `Server /api/state did not save scroll.${ch1Id}`, 8000);
 
     await page.locator('#places a[href="#library"]').click();

@@ -385,6 +385,14 @@ try {
         { timeout: 4000 }
       );
 
+      // The Hold button does the same with the mouse
+      const hold = await page.locator('#stamp .hold-btn').boundingBox();
+      await page.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2);
+      await page.mouse.down();
+      await page.waitForFunction(() => document.body.classList.contains('holding') && !document.body.classList.contains('chrome-quiet'), undefined, { timeout: 4000 });
+      await page.mouse.up();
+      await page.waitForFunction(() => !document.body.classList.contains('holding') && document.body.classList.contains('chrome-quiet'), undefined, { timeout: 4000 });
+
       // Hand panel (H) lists the arrangement
       await pressShortcut(page, 'h', { waitGuard: true });
       await page.waitForSelector('#hand:not([hidden])', { timeout: 4000 });

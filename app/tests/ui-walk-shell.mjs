@@ -243,6 +243,23 @@ try {
     await page.waitForFunction(() => location.hash.startsWith('#library'), undefined, { timeout: 5000 });
   });
 
+  await runner.check('Shell: Back returns to where you were in a list', async () => {
+    for (let i = 1; i <= 40; i++) {
+      const res = await fetch(`${srv.baseUrl}/api/memory`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: `Entry ${i}`, body: 'The tide was out. '.repeat(120) }) });
+      if (!res.ok) throw new Error('Could not write an entry: ' + res.status);
+    }
+    await page.goto('about:blank');
+    await page.goto(`${srv.baseUrl}/ui/index.html?nohint#human-memory`, { waitUntil: 'load' });
+    await page.waitForSelector('.page.memory', { timeout: 6000 });
+    const top = await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 300; return s.scrollTop; });
+    if (top < 100) throw new Error('Nothing to scroll: ' + top);
+    await page.locator('#places a[href="#library"]').click();
+    await page.waitForSelector('.page.library', { timeout: 6000 });
+    await page.locator('#back').click();
+    await page.waitForSelector('.page.memory', { timeout: 6000 });
+    await page.waitForFunction(t => Math.abs(document.querySelector('#main .scroller').scrollTop - t) < 3, top, { timeout: 5000 });
+  });
+
   await runner.check('Shell: zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
   });
