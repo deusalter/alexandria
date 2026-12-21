@@ -13,6 +13,17 @@ import {
   todayIso,
   wordCount,
 } from './fs-atomic.mjs';
+import {
+  IMPORT_LIMITS,
+  hasZipMagic,
+  assertSafeZipEntryPath,
+  resolveSafeZipPath,
+  resolveSafeImportPath,
+  validateEpubZip,
+  safeReadZipText,
+  assertSafeXml,
+  validateEpubImages,
+} from './import-guard.mjs';
 
 const FORBIDDEN_TAGS = new Set([
   'script',
@@ -101,6 +112,15 @@ const xmlParser = new XMLParser({
   trimValues: true,
   parseTagValue: false,
   parseAttributeValue: false,
+  maxNestedTags: 100,
+  processEntities: {
+    enabled: true,
+    maxEntitySize: 1024,
+    maxExpansionDepth: 1,
+    maxTotalExpansions: 10000,
+    maxExpandedLength: 100000,
+    maxEntityCount: 1,
+  },
 });
 
 function toArray(v) {
@@ -162,28 +182,11 @@ function getZipEntry(zip, entryPath) {
 }
 
 function readZipText(zip, entryPath) {
-  const entry = getZipEntry(zip, entryPath);
-  if (!entry) return null;
-  return entry.getData().toString('utf8');
+  return safeReadZipText(zip, entryPath, IMPORT_LIMITS.maxEntryBytes);
 }
 
-function resolveRelativePath(baseDir, href) {
-  const [rawPath, rawFrag] = String(href || '').split('#');
-  let decodedPath = rawPath;
-  try {
-    decodedPath = decodeURIComponent(rawPath);
-  } catch {
-    // keep raw
-  }
-  const combined = baseDir ? `${baseDir}/${decodedPath}` : decodedPath;
-  const fullPath = path.posix.normalize(combined).replace(/^\/+/, '');
-  let fragment = rawFrag || '';
-  try {
-    fragment = decodeURIComponent(fragment);
-  } catch {
-    // keep raw
-  }
-  return { fullPath, fragment };
+function resolveRelativePath(baseDir, href, opts) {
+  return resolveSafeZipPath(baseDir, href, opts);
 }
 
 function collapseProseWhitespace(text) {
@@ -407,7 +410,10 @@ function isElement(node) {
 }
 
 function tagName(node) {
-  return isElement(node) ? String(node.name || '').toLowerCase() : '';
+  if (!isElement(node)) return '';
+  const raw = String(node.name || '').toLowerCase();
+  const colon = raw.lastIndexOf(':');
+  return colon >= 0 ? raw.slice(colon + 1) : raw;
 }
 
 function getAttr(node, name) {
@@ -778,6 +784,7 @@ function extractFootnoteEntry(fnNode) {
 function parseNcxToc(zip, ncxPath) {
   const xml = readZipText(zip, ncxPath);
   if (!xml) return [];
+  assertSafeXml(xml, ncxPath);
   const baseDir = path.posix.dirname(ncxPath);
   const dir = baseDir === '.' ? '' : baseDir;
   let parsed;
@@ -812,6 +819,7 @@ function parseNcxToc(zip, ncxPath) {
 function parseEpub3NavToc(zip, navPath) {
   const html = readZipText(zip, navPath);
   if (!html) return [];
+  assertSafeXml(html, navPath);
   const baseDir = path.posix.dirname(navPath);
   const dir = baseDir === '.' ? '' : baseDir;
   const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
@@ -840,7 +848,7 @@ function parseEpub3NavToc(zip, navPath) {
       if (tagName(n) === 'a') {
         const href = getAttr(n, 'href').trim();
         const label = extractInlineText(n);
-        if (href) {
+        if (href && !/^(?:https?|mailto):/i.test(href)) {
           const { fullPath, fragment } = resolveRelativePath(dir, href);
           entries.push({ label, fullPath, fragment, depth });
         }
@@ -1370,6 +1378,16 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     err.statusCode = 400;
     throw err;
   }
+  if (buf.length > IMPORT_LIMITS.maxArchiveBytes) {
+    const err = new Error('EPUB archive exceeds the maximum allowed size.');
+    err.statusCode = 413;
+    throw err;
+  }
+  if (!hasZipMagic(buf)) {
+    const err = new Error('Invalid EPUB archive: missing ZIP signature.');
+    err.statusCode = 400;
+    throw err;
+  }
 
   let zip;
   try {
@@ -1380,6 +1398,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     throw err;
   }
 
+  validateEpubZip(buf, zip);
+  validateEpubImages(zip);
+
   // 1. Read META-INF/container.xml
   const containerXml = readZipText(zip, 'META-INF/container.xml');
   if (!containerXml) {
@@ -1387,6 +1408,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     err.statusCode = 400;
     throw err;
   }
+  assertSafeXml(containerXml, 'META-INF/container.xml');
 
   let containerParsed;
   try {
@@ -1407,6 +1429,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     err.statusCode = 400;
     throw err;
   }
+  assertSafeZipEntryPath(opfPath, 'OPF package path');
 
   // 2. Parse OPF XML
   const opfXml = readZipText(zip, opfPath);
@@ -1415,6 +1438,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     err.statusCode = 400;
     throw err;
   }
+  assertSafeXml(opfXml, opfPath);
 
   let opfParsed;
   try {
@@ -1464,7 +1488,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     if (!id || !href) continue;
     const mediaType = String(item?.['@_media-type'] || '').toLowerCase();
     const properties = String(item?.['@_properties'] || '').toLowerCase();
-    const { fullPath } = resolveRelativePath(opfDir, href);
+    const { fullPath } = resolveRelativePath(opfDir, href, { confineToBase: true });
     const entry = { id, href, fullPath, mediaType, properties };
     manifest.set(id, entry);
 
@@ -1521,6 +1545,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   for (const spineItem of spineItems) {
     const html = readZipText(zip, spineItem.fullPath);
     if (!html) continue;
+    assertSafeXml(html, spineItem.fullPath);
     const fileToc = tocByFile.get(spineItem.fullPath.toLowerCase()) || [];
     const tocByFrag = new Map();
     for (const te of fileToc) {
@@ -1839,32 +1864,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 }
 
 export async function importEpubFile(archiveDir, filePath) {
-  if (!archiveDir || typeof archiveDir !== 'string') {
-    const err = new Error('Archive directory is required.');
-    err.statusCode = 400;
-    throw err;
-  }
-  if (!filePath || typeof filePath !== 'string') {
-    const err = new Error('EPUB file path is required.');
-    err.statusCode = 400;
-    throw err;
-  }
-  const resolved = safeResolve(archiveDir, filePath);
-  let buf;
-  try {
-    buf = await fs.readFile(resolved);
-  } catch (err) {
-    if (err && err.code === 'ENOENT') {
-      const notFound = new Error('EPUB file not found.');
-      notFound.statusCode = 404;
-      throw notFound;
-    }
-    if (err && err.code === 'EISDIR') {
-      const badReq = new Error('Path points to a directory, not an EPUB file.');
-      badReq.statusCode = 400;
-      throw badReq;
-    }
-    throw err;
-  }
+  const resolved = await resolveSafeImportPath(archiveDir, filePath);
+  const buf = await fs.readFile(resolved);
   return importEpubBuffer(archiveDir, buf, path.basename(resolved));
 }
