@@ -1,6 +1,6 @@
 /* Alexandria live graph: restrict the Graph place to the five real-archive WebGL graphs,
    pair each theme with a sensible default WebGL graph, refresh cached frames when the archive
-   changes, and route node opens cleanly to Reader, Studio, or Her memory. */
+   changes, and route node opens cleanly to Reader, Studio, or Your memory. */
 (function () {
   'use strict';
   const A = window.ALEXANDRIA;
