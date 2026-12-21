@@ -97,6 +97,7 @@ manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept 
 
 - `n` in `ms-<slug>/<nn>` is a chapter's name, not its place. It is given once and never reused. The place is the order of `chapters` in `manuscript.json`, so moving a chapter breaks no note, link or citation.
 - `<time>` is like `2026-12-21T14-05-09Z`, with no colons, so it is a valid name on Windows.
+- `targetWords` and `dayTarget` are `null` unless you set them, and `null` turns one off. No default is ever filled in for a manuscript that has none.
 - Scene breaks are `***`. Notes to self are `<!-- ... -->`; those that begin `ax-` belong to `scholar`. Footnotes are `[^1]` with `[^1]: ...` at the chapter's end. Citations are `[@key, 12]`.
 - A chapter changed outside the app is never overwritten: saving says so, and both texts are kept.
 
@@ -118,8 +119,8 @@ A chapter missing from `order` goes to the archive's trash with its words; putti
 ## What this needs from others
 
 - `import`: blocks as agreed (`h`, `verse`, `quote`, `letter`, `image`, `table`, `speech`, `pdf-page`, `break`), notes as `refs` out of the text, `label` only when the book prints one, `lang` and `dir`.
-- `data`: `chars` for every text, search in reading order with offsets, `clientId` on events. Chapters in the order of `manuscript.json`, never sorted by `n`: `archive.mjs`, `writes.mjs` and the index all sort them today. The change to the first two comes with the storage; the index is `data`'s.
+- `data`: `chars` for every text, search in reading order with offsets, `clientId` on events. Chapters in the order of `manuscript.json`, never sorted by `n`: `archive.mjs`, `writes.mjs` and the index all sort them today. The change to the first two comes with the storage; the index is `data`'s. A missing or `null` target stays `null`: all three put 80,000 or 30,000 in its place today. The storage changes the first two here as well.
 - `scholar`: citations with exact offsets in the chapter, under 50 ms, numbered on from the chapter before.
-- `export`: leaves out notes to self, sets `***` as a break, takes the order from `chapters`.
-- `server`: the content policy has to allow the import map in `index.html`, which must stand in the page itself.
-- `core`: places as `mount(host, route, ctx)`, finer position in `route.state`, an import map.
+- `export`: leaves `.alexandria/` out of backups and does not put it back when restoring; in a manuscript, leaves out notes to self, sets `***` as a break, takes the order from `chapters`.
+- `server`: room for a whole manuscript (4 MB of text and undo history) in `PUT …/draft` and `PUT …/undo`; the content policy has to allow the import map in `index.html`, which must stand in the page itself.
+- `core`: places as `mount(host, route, ctx)`, finer position in `route.state`, an import map. The open place sees a key before the shell acts on it: `Alt` with the left arrow goes back in the app only when the place has not taken it.
