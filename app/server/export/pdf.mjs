@@ -1,0 +1,1484 @@
+import fs from 'node:fs/promises';
+import fsSync from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { slugify } from '../fs-atomic.mjs';
+import {
+  escapeXml,
+  formatBibliographyInlines,
+  formatCitationInlines,
+  inlinesToPlainText,
+  isNoteCitationStyle,
+  loadArchiveSources,
+  loadManuscriptForExport,
+  normalizeHref,
+  parseInlines,
+  parseMarkdown,
+  smartenText,
+  surnameOf,
+} from './markdown-ast.mjs';
+import { hyphenateText } from './hyphenate.mjs';
+
+const __dir = path.dirname(fileURLToPath(import.meta.url));
+const APP_DIR = path.resolve(__dir, '..', '..');
+const FONTS_DIR = path.join(APP_DIR, 'ui', 'fonts');
+const ELECTRON_WORKER = path.join(__dir, 'pdf-worker.cjs');
+
+/**
+ * Standard print book trim sizes (in inches) with classical bookbindery mirrored margins.
+ * Inner (binding/gutter) margin is wider than outer margin; foot margin is taller than head margin
+ * so the type area sits optically centered on the spread.
+ */
+export const TRIM_SIZES = {
+  '5x8': {
+    label: '5 \u00D7 8 in (pocket trade)',
+    widthIn: 5.0,
+    heightIn: 8.0,
+    margin: { top: 0.72, bottom: 0.84, inner: 0.78, outer: 0.58 },
+    defaultFontPt: 10.2,
+  },
+  '5.5x8.5': {
+    label: '5.5 \u00D7 8.5 in (digest)',
+    widthIn: 5.5,
+    heightIn: 8.5,
+    margin: { top: 0.76, bottom: 0.88, inner: 0.82, outer: 0.64 },
+    defaultFontPt: 10.6,
+  },
+  '6x9': {
+    label: '6 \u00D7 9 in (US trade)',
+    widthIn: 6.0,
+    heightIn: 9.0,
+    margin: { top: 0.82, bottom: 0.94, inner: 0.90, outer: 0.70 },
+    defaultFontPt: 11.0,
+  },
+  'trade-uk': {
+    label: '129 \u00D7 198 mm (B-format UK)',
+    widthIn: 129 / 25.4,
+    heightIn: 198 / 25.4,
+    margin: { top: 0.72, bottom: 0.84, inner: 0.78, outer: 0.58 },
+    defaultFontPt: 10.2,
+  },
+  royal: {
+    label: '156 \u00D7 234 mm (Royal)',
+    widthIn: 156 / 25.4,
+    heightIn: 234 / 25.4,
+    margin: { top: 0.84, bottom: 0.96, inner: 0.92, outer: 0.72 },
+    defaultFontPt: 11.0,
+  },
+  a5: {
+    label: 'A5 (148 \u00D7 210 mm)',
+    widthIn: 148 / 25.4,
+    heightIn: 210 / 25.4,
+    margin: { top: 0.78, bottom: 0.90, inner: 0.85, outer: 0.66 },
+    defaultFontPt: 10.5,
+  },
+  letter: {
+    label: 'US Letter (8.5 \u00D7 11 in)',
+    widthIn: 8.5,
+    heightIn: 11.0,
+    margin: { top: 1.0, bottom: 1.1, inner: 1.35, outer: 1.15 },
+    defaultFontPt: 11.5,
+  },
+  a4: {
+    label: 'A4 (210 \u00D7 297 mm)',
+    widthIn: 210 / 25.4,
+    heightIn: 297 / 25.4,
+    margin: { top: 1.0, bottom: 1.15, inner: 1.3, outer: 1.1 },
+    defaultFontPt: 11.5,
+  },
+};
+
+const FONT_CATALOG = {
+  'EB Garamond': [
+    { file: 'eb-garamond/EBGaramond-VF.ttf', format: 'truetype', style: 'normal', weight: '400 800' },
+    { file: 'eb-garamond/EBGaramond-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '400 800' },
+  ],
+  'Libertinus Serif': [
+    { file: 'libertinus-serif/LibertinusSerif-Regular.otf', format: 'opentype', style: 'normal', weight: '400' },
+    { file: 'libertinus-serif/LibertinusSerif-Semibold.otf', format: 'opentype', style: 'normal', weight: '600' },
+    { file: 'libertinus-serif/LibertinusSerif-Bold.otf', format: 'opentype', style: 'normal', weight: '700' },
+    { file: 'libertinus-serif/LibertinusSerif-Italic.otf', format: 'opentype', style: 'italic', weight: '400' },
+    { file: 'libertinus-serif/LibertinusSerif-BoldItalic.otf', format: 'opentype', style: 'italic', weight: '700' },
+  ],
+  'Libre Caslon Text': [
+    { file: 'libre-caslon-text/LibreCaslonText-VF.ttf', format: 'truetype', style: 'normal', weight: '400 700' },
+    { file: 'libre-caslon-text/LibreCaslonText-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '400 700' },
+  ],
+  'Source Serif 4': [
+    { file: 'source-serif-4/SourceSerif4-VF.ttf', format: 'truetype', style: 'normal', weight: '200 900' },
+    { file: 'source-serif-4/SourceSerif4-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '200 900' },
+  ],
+  Literata: [
+    { file: 'literata/Literata-VF.ttf', format: 'truetype', style: 'normal', weight: '200 900' },
+    { file: 'literata/Literata-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '200 900' },
+  ],
+  Newsreader: [
+    { file: 'newsreader/Newsreader-VF.ttf', format: 'truetype', style: 'normal', weight: '200 800' },
+    { file: 'newsreader/Newsreader-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '200 800' },
+  ],
+  'Crimson Pro': [
+    { file: 'crimson-pro/CrimsonPro-VF.ttf', format: 'truetype', style: 'normal', weight: '200 900' },
+    { file: 'crimson-pro/CrimsonPro-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '200 900' },
+  ],
+};
+
+function buildFontFaceCss(fontName) {
+  const faces = FONT_CATALOG[fontName] || FONT_CATALOG['EB Garamond'];
+  const actualName = FONT_CATALOG[fontName] ? fontName : 'EB Garamond';
+  const rules = [];
+  for (const face of faces) {
+    const absPath = path.join(FONTS_DIR, face.file);
+    if (!fsSync.existsSync(absPath)) continue;
+    const url = pathToFileURL(absPath).href;
+    rules.push(
+      `@font-face { font-family: ${JSON.stringify(actualName)}; font-style: ${face.style}; font-weight: ${face.weight}; font-display: block; src: url(${JSON.stringify(url)}) format(${JSON.stringify(face.format)}); }`
+    );
+  }
+  // Mono face for code snippets
+  const monoPath = path.join(FONTS_DIR, 'commit-mono/commit-mono-latin-400-normal.woff2');
+  if (fsSync.existsSync(monoPath)) {
+    rules.push(
+      `@font-face { font-family: "Commit Mono"; font-style: normal; font-weight: 400; font-display: block; src: url(${JSON.stringify(pathToFileURL(monoPath).href)}) format("woff2"); }`
+    );
+  }
+  return { fontFamily: actualName, css: rules.join('\n') };
+}
+
+function toRoman(num) {
+  const map = [
+    [1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'],
+    [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'],
+    [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i'],
+  ];
+  let n = Math.max(1, Math.floor(num));
+  let out = '';
+  for (const [val, sym] of map) {
+    while (n >= val) { out += sym; n -= val; }
+  }
+  return out;
+}
+
+function createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources }) {
+  const footnotes = []; // { id, num, html }
+  const addFootnote = (blocks, renderBlocksFn) => {
+    const num = footnotes.length + 1;
+    const id = `fn-${num}`;
+    const html = renderBlocksFn(blocks, false);
+    footnotes.push({ id, num, html });
+    return { id, num };
+  };
+  const recordSource = (src) => {
+    if (!src) return;
+    const key = src.id || src.title;
+    if (key && !citedSources.has(key)) citedSources.set(key, src);
+  };
+  return { citationStyle, sourcesMap, smartTypography, hyphenate, footnotes, addFootnote, recordSource };
+}
+
+function renderInlines(inlines, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen = true) {
+  let out = '';
+  for (const node of inlines || []) {
+    if (node.type === 'text') {
+      const txt = ctx.hyphenate && allowHyphen ? hyphenateText(node.text) : node.text;
+      out += escapeXml(txt);
+    } else if (node.type === 'em') {
+      out += `<em>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</em>`;
+    } else if (node.type === 'strong') {
+      out += `<strong>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</strong>`;
+    } else if (node.type === 'strongEm') {
+      out += `<strong><em>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</em></strong>`;
+    } else if (node.type === 'smallCaps') {
+      // Never insert soft hyphens inside OpenType small caps (EB Garamond renders \u00AD visibly under smcp)
+      out += `<span class="sc">${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, false)}</span>`;
+    } else if (node.type === 'superscript') {
+      out += `<sup>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, false)}</sup>`;
+    } else if (node.type === 'strike') {
+      out += `<del>${renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen)}</del>`;
+    } else if (node.type === 'code') {
+      out += `<code>${escapeXml(node.text)}</code>`;
+    } else if (node.type === 'image') {
+      if (node.alt) out += escapeXml(node.alt);
+    } else if (node.type === 'lineBreak') {
+      out += '<br/>';
+    } else if (node.type === 'link') {
+      const safeUrl = normalizeHref(node.href);
+      const inner = renderInlines(node.children, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
+      if (safeUrl && !safeUrl.startsWith('#')) {
+        out += `<a class="print-link" href="${escapeXml(safeUrl)}">${inner}</a>`;
+      } else {
+        out += inner;
+      }
+    } else if (node.type === 'footnoteRef') {
+      if (allowFootnotes) {
+        const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
+        const { id, num } = ctx.addFootnote(fnBlocks, renderBlocksFn);
+        out = out.replace(/ +$/, '');
+        out += `&#8288;<sup class="fn-ref" data-fn-id="${id}">${num}</sup>`;
+      } else {
+        out += escapeXml(`[${node.label}]`);
+      }
+    } else if (node.type === 'citation') {
+      const { inlines: citeInlines, citedSources, resolvedCount } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
+      if (resolvedCount === 0) {
+        const fallback = parseInlines(node.raw, { smartTypography: ctx.smartTypography, disableCitations: true });
+        out += renderInlines(fallback, ctx, chapterFootnotes, allowFootnotes, renderBlocksFn, allowHyphen);
+        continue;
+      }
+      for (const s of citedSources) ctx.recordSource(s);
+      if (isNoteCitationStyle(ctx.citationStyle) && allowFootnotes) {
+        const { id, num } = ctx.addFootnote([{ type: 'paragraph', inlines: citeInlines }], renderBlocksFn);
+        out = out.replace(/ +$/, '');
+        out += `&#8288;<sup class="fn-ref" data-fn-id="${id}">${num}</sup>`;
+      } else {
+        out += renderInlines(citeInlines, ctx, chapterFootnotes, false, renderBlocksFn, allowHyphen);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Wrap the opening 3-4 words of a chapter's first prose paragraph in a real small-caps lead-in span
+ * (classic fine-press bookmaking detail). Strips any soft hyphens from the small-caps span so
+ * OpenType smcp never draws a stray hyphen inside un-broken words.
+ */
+function applySmallCapsLeadIn(html) {
+  const match = /^([^<]+)/.exec(html);
+  if (!match) return html;
+  const lead = match[1];
+  const words = lead.match(/\S+\s*/g);
+  if (!words || words.length < 2) return html;
+  const take = words[0].trim().length <= 3 && words.length >= 4 ? 4 : Math.min(3, words.length);
+  const head = words.slice(0, take).join('');
+  const trimmedHead = head.trimEnd().replace(/\u00AD/g, '');
+  const trailingSpace = head.slice(head.trimEnd().length);
+  const rest = html.slice(head.length);
+  return `<span class="lead-in">${trimmedHead}</span>${trailingSpace}${rest}`;
+}
+
+function renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn = true } = {}) {
+  const renderBlocksFn = (list, allowFootnotes = true, isTopLevel = false) => {
+    const out = [];
+    let afterBreak = isTopLevel;
+    let leadInApplied = !smallCapsLeadIn || !isTopLevel;
+
+    for (const block of list || []) {
+      if (block.type === 'heading') {
+        const level = Math.max(2, Math.min(4, block.level === 1 ? 2 : block.level));
+        // Never hyphenate headings
+        const inner = renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false);
+        out.push(`<h${level} class="flow-block flow-heading">${inner}</h${level}>`);
+        afterBreak = true;
+      } else if (block.type === 'sceneBreak') {
+        out.push('<p class="flow-block scene-break" aria-label="Scene break">*&#x2002;*&#x2002;*</p>');
+        afterBreak = true;
+      } else if (block.type === 'blockquote') {
+        const inner = renderBlocksFn(block.blocks, allowFootnotes, false);
+        out.push(`<blockquote class="flow-block">${inner}</blockquote>`);
+        afterBreak = true;
+      } else if (block.type === 'verse') {
+        // Never hyphenate verse lines
+        const lines = (block.lines || [])
+          .map((ln) => `<p class="verse-line">${renderInlines(ln, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false), false) || '&#160;'}</p>`)
+          .join('');
+        out.push(`<div class="flow-block verse">${lines}</div>`);
+        afterBreak = true;
+      } else if (block.type === 'codeBlock') {
+        out.push(`<pre class="flow-block"><code>${escapeXml(block.text || '')}</code></pre>`);
+        afterBreak = true;
+      } else if (block.type === 'list') {
+        const tag = block.ordered ? 'ol' : 'ul';
+        const startAttr = block.ordered && block.start > 1 ? ` start="${block.start}"` : '';
+        const items = (block.items || [])
+          .map((itemBlocks) => `<li>${renderBlocksFn(itemBlocks, allowFootnotes, false)}</li>`)
+          .join('');
+        out.push(`<${tag} class="flow-block"${startAttr}>${items}</${tag}>`);
+        afterBreak = true;
+      } else if (block.type === 'paragraph') {
+        let inner = renderInlines(block.inlines, ctx, chapterFootnotes, allowFootnotes, (b, af) => renderBlocksFn(b, af, false));
+        if (!leadInApplied) {
+          inner = applySmallCapsLeadIn(inner);
+          leadInApplied = true;
+        }
+        const cls = afterBreak ? 'flow-block body-para first-para' : 'flow-block body-para';
+        out.push(`<p class="${cls}">${inner}</p>`);
+        afterBreak = false;
+      }
+    }
+    return out.join('\n');
+  };
+
+  return renderBlocksFn(blocks, true, true);
+}
+
+function stripDuplicateChapterHeading(blocks, chapterTitle) {
+  if (!blocks.length || !chapterTitle) return blocks;
+  const first = blocks[0];
+  if (first.type === 'heading' && first.level === 1) {
+    const text = inlinesToPlainText(first.inlines).trim().toLowerCase();
+    if (text === String(chapterTitle).trim().toLowerCase()) {
+      return blocks.slice(1);
+    }
+  }
+  return blocks;
+}
+
+/**
+ * In-page Chromium book paginator script.
+ * Lays out front matter, parts, chapters, and bibliography onto exact trim-sized recto/verso sheets
+ * with mirrored margins, suppressed running heads on chapter openers/front/blank pages,
+ * recto chapter openings, widows/orphans control, full justification across split paragraphs,
+ * and per-page bottom footnotes above a short hairline rule.
+ */
+function buildPaginatorScript({ rectoChapters, bookRunningHead, includeHalfTitle }) {
+  return `
+window.__ALEX_PAGINATE__ = function paginateBook() {
+  const source = document.getElementById('book-source');
+  const output = document.getElementById('book-pages');
+  const rectoChapters = ${JSON.stringify(Boolean(rectoChapters))};
+  const bookHead = ${JSON.stringify(bookRunningHead)};
+
+  const toRoman = (num) => {
+    const tbl = [[1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],[100,'c'],[90,'xc'],[50,'l'],[40,'xl'],[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']];
+    let n = Math.max(1, num), s = '';
+    for (const [v, sym] of tbl) { while (n >= v) { s += sym; n -= v; } }
+    return s;
+  };
+
+  let physicalPage = 0; // 1-based physical sheet index (odd = recto/right, even = verso/left)
+  let bodyFolio = 0;    // Arabic folio counter starting at 1 on first body chapter
+  let frontFolio = 0;   // Roman folio counter for front matter
+  const chapterStarts = [];
+
+  function makeSheet({ kind, runningHead, showHead, folioText, folioPlace, blank }) {
+    physicalPage++;
+    const side = physicalPage % 2 === 1 ? 'recto' : 'verso';
+    const sheet = document.createElement('section');
+    sheet.className = 'book-sheet ' + side + ' kind-' + kind + (blank ? ' is-blank' : '');
+    sheet.dataset.page = String(physicalPage);
+    sheet.dataset.side = side;
+
+    if (!blank) {
+      const headBar = document.createElement('div');
+      headBar.className = 'running-head-bar';
+      if (showHead) {
+        const leftSlot = document.createElement('span');
+        leftSlot.className = 'rh-slot rh-left';
+        const centerSlot = document.createElement('span');
+        centerSlot.className = 'rh-slot rh-center';
+        const rightSlot = document.createElement('span');
+        rightSlot.className = 'rh-slot rh-right';
+
+        if (side === 'verso') {
+          if (folioPlace === 'top' && folioText) leftSlot.textContent = folioText;
+          centerSlot.textContent = bookHead;
+        } else {
+          centerSlot.textContent = runningHead || bookHead;
+          if (folioPlace === 'top' && folioText) rightSlot.textContent = folioText;
+        }
+        headBar.append(leftSlot, centerSlot, rightSlot);
+      }
+      sheet.appendChild(headBar);
+
+      const contentArea = document.createElement('div');
+      contentArea.className = 'page-body';
+      sheet.appendChild(contentArea);
+
+      const fnArea = document.createElement('div');
+      fnArea.className = 'page-footnotes';
+      fnArea.style.display = 'none';
+      sheet.appendChild(fnArea);
+
+      const footBar = document.createElement('div');
+      footBar.className = 'folio-foot-bar';
+      if (folioPlace === 'bottom' && folioText) {
+        const f = document.createElement('span');
+        f.className = 'folio-num';
+        f.textContent = folioText;
+        footBar.appendChild(f);
+      }
+      sheet.appendChild(footBar);
+    }
+
+    output.appendChild(sheet);
+    return sheet;
+  }
+
+  function ensureRecto() {
+    // Next page will be physicalPage + 1. If physicalPage is odd, next page is even (verso), so insert a blank verso.
+    if (physicalPage % 2 === 1) {
+      if (bodyFolio > 0) bodyFolio++;
+      else if (frontFolio > 0) frontFolio++;
+      makeSheet({ kind: 'blank', showHead: false, folioText: '', folioPlace: 'none', blank: true });
+    }
+  }
+
+  function getLineRects(el) {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const raw = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+    const lines = [];
+    for (const r of raw) {
+      const last = lines[lines.length - 1];
+      if (last && Math.abs(r.top - last.top) < Math.min(r.height, last.height) * 0.55) {
+        last.bottom = Math.max(last.bottom, r.bottom);
+        last.top = Math.min(last.top, r.top);
+      } else {
+        lines.push({ top: r.top, bottom: r.bottom, height: r.height });
+      }
+    }
+    return lines;
+  }
+
+  function collectTextNodes(root) {
+    const nodes = [];
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    let n;
+    while ((n = walker.nextNode())) {
+      if (n.nodeValue && n.nodeValue.length > 0) nodes.push(n);
+    }
+    return nodes;
+  }
+
+  function offsetToNodePos(textNodes, totalOffset) {
+    let acc = 0;
+    for (const node of textNodes) {
+      const len = node.nodeValue.length;
+      if (totalOffset <= acc + len) {
+        return { node, offset: totalOffset - acc };
+      }
+      acc += len;
+    }
+    const last = textNodes[textNodes.length - 1];
+    return { node: last, offset: last ? last.nodeValue.length : 0 };
+  }
+
+  function measureRangeEndBottom(el, textNodes, charOffset) {
+    if (charOffset <= 0) return el.getBoundingClientRect().top;
+    const pos = offsetToNodePos(textNodes, charOffset);
+    const range = document.createRange();
+    range.setStart(el, 0);
+    range.setEnd(pos.node, pos.offset);
+    const rects = range.getClientRects();
+    let maxB = el.getBoundingClientRect().top;
+    for (const r of rects) {
+      if (r.width > 0.2 && r.bottom > maxB) maxB = r.bottom;
+    }
+    return maxB;
+  }
+
+  function countLinesUpTo(el, textNodes, charOffset) {
+    if (charOffset <= 0) return 0;
+    const pos = offsetToNodePos(textNodes, charOffset);
+    const range = document.createRange();
+    range.setStart(el, 0);
+    range.setEnd(pos.node, pos.offset);
+    const raw = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
+    const tops = [];
+    for (const r of raw) {
+      if (!tops.some((t) => Math.abs(t - r.top) < r.height * 0.55)) tops.push(r.top);
+    }
+    return tops.length;
+  }
+
+  /**
+   * Split a paragraph <p> currently mounted inside container so the first part fits <= maxBottom,
+   * respecting orphans >= 2 and widows >= 2. Returns { action: 'moveAll' } or { action: 'split', restEl }.
+   */
+  function splitParagraphToFit(pEl, maxBottom) {
+    const lines = getLineRects(pEl);
+    const totalLines = lines.length;
+    if (totalLines <= 3) return { action: 'moveAll' }; // need >= 2 orphans AND >= 2 widows => >= 4 lines
+
+    let fittingLines = 0;
+    for (const ln of lines) {
+      if (ln.bottom <= maxBottom + 0.5) fittingLines++;
+      else break;
+    }
+    if (fittingLines < 2) return { action: 'moveAll' }; // orphan guard (at least 2 lines stay)
+    if (totalLines - fittingLines < 2) {
+      // Widow guard: pull 1 line down so at least 2 lines start the next page
+      fittingLines = totalLines - 2;
+      if (fittingLines < 2) return { action: 'moveAll' };
+    }
+
+    const targetBottom = lines[fittingLines - 1].bottom + 0.5;
+    const textNodes = collectTextNodes(pEl);
+    const totalChars = textNodes.reduce((s, n) => s + n.nodeValue.length, 0);
+    if (totalChars < 8) return { action: 'moveAll' };
+
+    // Binary search largest char offset whose bottom <= targetBottom and line count <= fittingLines
+    let lo = 1, hi = totalChars - 1, best = 0;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const b = measureRangeEndBottom(pEl, textNodes, mid);
+      const lc = countLinesUpTo(pEl, textNodes, mid);
+      if (b <= targetBottom && lc <= fittingLines) {
+        best = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    if (best <= 0 || best >= totalChars) return { action: 'moveAll' };
+
+    // Snap split point cleanly to a word boundary or soft hyphen (\u00AD)
+    const fullText = textNodes.map((n) => n.nodeValue).join('');
+    let splitAt = best;
+    if (splitAt < fullText.length && !/[\\s\\u00AD-]/.test(fullText[splitAt]) && !/[\\s\\u00AD-]/.test(fullText[splitAt - 1])) {
+      let back = splitAt - 1;
+      while (back > 0 && !/[\\s\\u00AD-]/.test(fullText[back])) back--;
+      if (back > 0) splitAt = back + 1;
+      else return { action: 'moveAll' };
+    }
+
+    const endedOnSoftHyphen = fullText[splitAt - 1] === '\\u00AD';
+    const pos = offsetToNodePos(textNodes, splitAt);
+    const tailRange = document.createRange();
+    tailRange.setStart(pos.node, pos.offset);
+    tailRange.setEnd(pEl, pEl.childNodes.length);
+    const tailFrag = tailRange.extractContents();
+
+    // Trim trailing whitespace on first half; convert trailing soft hyphen into real visible hyphen
+    const leftTexts = collectTextNodes(pEl);
+    if (leftTexts.length) {
+      const lastNode = leftTexts[leftTexts.length - 1];
+      if (endedOnSoftHyphen) {
+        lastNode.nodeValue = lastNode.nodeValue.replace(/\\u00AD+$/, '-');
+      } else {
+        lastNode.nodeValue = lastNode.nodeValue.replace(/\\s+$/, '');
+      }
+    }
+    pEl.classList.add('split-para');
+
+    const restEl = document.createElement('p');
+    restEl.className = 'flow-block body-para cont-para';
+    restEl.appendChild(tailFrag);
+    // Trim leading whitespace on continuation half
+    const rightTexts = collectTextNodes(restEl);
+    if (rightTexts.length) {
+      rightTexts[0].nodeValue = rightTexts[0].nodeValue.replace(/^\\s+/, '');
+    }
+    if (!restEl.textContent.trim()) {
+      pEl.classList.remove('split-para');
+      return { action: 'none' };
+    }
+    return { action: 'split', restEl };
+  }
+
+  function syncPageFootnotes(sheet, fnMap) {
+    const body = sheet.querySelector('.page-body');
+    const fnBox = sheet.querySelector('.page-footnotes');
+    if (!body || !fnBox || !fnMap.size) return;
+    const refs = Array.from(body.querySelectorAll('[data-fn-id]')).map((el) => el.dataset.fnId);
+    const unique = [...new Set(refs)].filter((id) => fnMap.has(id));
+    fnBox.innerHTML = '';
+    if (!unique.length) {
+      fnBox.style.display = 'none';
+      return;
+    }
+    fnBox.style.display = 'block';
+    const rule = document.createElement('div');
+    rule.className = 'fn-rule';
+    fnBox.appendChild(rule);
+    for (const id of unique) {
+      const item = document.createElement('div');
+      item.className = 'fn-item';
+      item.innerHTML = fnMap.get(id);
+      fnBox.appendChild(item);
+    }
+  }
+
+  function allowedBottomFor(sheet) {
+    const sheetRect = sheet.getBoundingClientRect();
+    const cs = getComputedStyle(sheet);
+    const padBottom = parseFloat(cs.paddingBottom) || 72;
+    const typeAreaBottom = sheetRect.bottom - padBottom;
+    const fnBox = sheet.querySelector('.page-footnotes');
+    if (fnBox && fnBox.style.display !== 'none') {
+      const fnTop = fnBox.getBoundingClientRect().top - 12;
+      return Math.min(typeAreaBottom, fnTop);
+    }
+    return typeAreaBottom;
+  }
+
+  function isOverflowing(sheet) {
+    const body = sheet.querySelector('.page-body');
+    if (!body) return false;
+    const lastChild = body.lastElementChild;
+    if (!lastChild) return false;
+    return lastChild.getBoundingClientRect().bottom > allowedBottomFor(sheet) + 0.5;
+  }
+
+  // Process every top-level section in #book-source
+  const sections = Array.from(source.children);
+  for (const sec of sections) {
+    const kind = sec.dataset.kind || 'chapter';
+
+    if (kind === 'half-title' || kind === 'title-page' || kind === 'colophon') {
+      if (kind === 'half-title' || kind === 'title-page') ensureRecto();
+      frontFolio++;
+      const sheet = makeSheet({ kind, showHead: false, folioText: '', folioPlace: 'none', blank: false });
+      const body = sheet.querySelector('.page-body');
+      body.appendChild(sec.cloneNode(true));
+      continue;
+    }
+
+    if (kind === 'part') {
+      if (rectoChapters) ensureRecto();
+      bodyFolio++;
+      const sheet = makeSheet({ kind: 'part', showHead: false, folioText: '', folioPlace: 'none', blank: false });
+      sheet.querySelector('.page-body').appendChild(sec.cloneNode(true));
+      continue;
+    }
+
+    // Flow section: chapter or bibliography
+    if (rectoChapters) ensureRecto();
+    const runningHead = sec.dataset.runningHead || bookHead;
+    const fnMap = new Map();
+    for (const fnNode of sec.querySelectorAll('.fn-def-template')) {
+      fnMap.set(fnNode.dataset.fnId, fnNode.innerHTML);
+    }
+
+    const headerEl = sec.querySelector('.chapter-opener');
+    const flowNodes = Array.from(sec.querySelectorAll(':scope > .flow-content > .flow-block')).map((el) => el.cloneNode(true));
+
+    let isFirstChapterPage = true;
+    const openChapterPage = () => {
+      bodyFolio++;
+      const folioStr = String(bodyFolio);
+      const sheet = makeSheet({
+        kind,
+        runningHead,
+        showHead: !isFirstChapterPage,
+        folioText: folioStr,
+        folioPlace: isFirstChapterPage ? 'bottom' : 'top',
+        blank: false,
+      });
+      if (isFirstChapterPage) {
+        chapterStarts.push({ title: runningHead, physicalPage, folio: bodyFolio, side: sheet.dataset.side });
+      }
+      isFirstChapterPage = false;
+      return sheet;
+    };
+
+    let sheet = openChapterPage();
+    let body = sheet.querySelector('.page-body');
+    if (headerEl) body.appendChild(headerEl.cloneNode(true));
+
+    const queue = flowNodes.slice();
+    let guard = 0;
+    while (queue.length && guard < 10000) {
+      guard++;
+      const node = queue.shift();
+      body.appendChild(node);
+      syncPageFootnotes(sheet, fnMap);
+
+      if (!isOverflowing(sheet)) {
+        // Heading orphan guard: if a heading sits near the bottom and the next block won't fit, move heading to next page!
+        if (node.classList.contains('flow-heading') && queue.length > 0) {
+          const peek = queue[0];
+          body.appendChild(peek);
+          syncPageFootnotes(sheet, fnMap);
+          const peekOverflows = isOverflowing(sheet);
+          body.removeChild(peek);
+          syncPageFootnotes(sheet, fnMap);
+          if (peekOverflows && body.children.length > 1) {
+            body.removeChild(node);
+            syncPageFootnotes(sheet, fnMap);
+            queue.unshift(node);
+            sheet = openChapterPage();
+            body = sheet.querySelector('.page-body');
+          }
+        }
+        continue;
+      }
+
+      // Current node overflows! Try splitting if it is a prose paragraph.
+      if (node.tagName === 'P' && node.classList.contains('body-para')) {
+        const split = splitParagraphToFit(node, allowedBottomFor(sheet));
+        syncPageFootnotes(sheet, fnMap);
+        if (split.action === 'split' && !isOverflowing(sheet) && getLineRects(node).length >= 2) {
+          queue.unshift(split.restEl);
+          sheet = openChapterPage();
+          body = sheet.querySelector('.page-body');
+          continue;
+        }
+        if (split.action === 'split') {
+          // Restore unsplit paragraph cleanly before moving it whole to the next page
+          const leftTexts = collectTextNodes(node);
+          if (leftTexts.length && leftTexts[leftTexts.length - 1].nodeValue.endsWith('-')) {
+            leftTexts[leftTexts.length - 1].nodeValue = leftTexts[leftTexts.length - 1].nodeValue.replace(/-$/, '\\u00AD');
+          } else {
+            node.appendChild(document.createTextNode(' '));
+          }
+          while (split.restEl.firstChild) node.appendChild(split.restEl.firstChild);
+          node.classList.remove('split-para');
+        }
+      }
+
+      // If this isn't the sole element on the page, move it to a fresh page.
+      if (body.children.length > 1) {
+        body.removeChild(node);
+        syncPageFootnotes(sheet, fnMap);
+        queue.unshift(node);
+        sheet = openChapterPage();
+        body = sheet.querySelector('.page-body');
+      }
+      // If it IS the sole element on a fresh page (e.g. a huge single block), leave it so we never infinite-loop.
+    }
+  }
+
+  source.remove();
+  return {
+    totalPages: physicalPage,
+    bodyPages: bodyFolio,
+    chapterStarts,
+  };
+};
+`;
+}
+
+function buildPrintHtml(ms, options, { fontFamily, fontCss, trim, sectionsHtml, bookRunningHead, includeHalfTitle }) {
+  const fontSizePt = Number(options.fontSizePt) || trim.defaultFontPt;
+  const leading = Number(options.leading) || 1.42;
+  const oldStyle = options.oldStyleFigures !== false;
+  const { widthIn, heightIn, margin } = trim;
+
+  const numFeatures = oldStyle
+    ? 'font-variant-numeric: oldstyle-nums proportional-nums; font-feature-settings: "onum" 1, "liga" 1, "kern" 1;'
+    : 'font-variant-numeric: lining-nums proportional-nums; font-feature-settings: "lnum" 1, "liga" 1, "kern" 1;';
+
+  const css = `
+${fontCss}
+
+@page {
+  size: ${widthIn}in ${heightIn}in;
+  margin: 0;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: #ffffff;
+  color: #161412;
+  font-family: ${JSON.stringify(fontFamily)}, "EB Garamond", Georgia, serif;
+  font-size: ${fontSizePt}pt;
+  line-height: ${leading};
+  ${numFeatures}
+  font-kerning: normal;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+#book-source {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  width: ${(widthIn - margin.inner - margin.outer).toFixed(4)}in;
+}
+
+.book-sheet {
+  position: relative;
+  width: ${widthIn}in;
+  height: ${heightIn}in;
+  overflow: hidden;
+  page-break-after: always;
+  break-after: page;
+  background: #ffffff;
+}
+
+.book-sheet:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+
+/* Mirrored inner (gutter) and outer margins */
+.book-sheet.recto {
+  padding: ${margin.top}in ${margin.outer}in ${margin.bottom}in ${margin.inner}in;
+}
+.book-sheet.verso {
+  padding: ${margin.top}in ${margin.inner}in ${margin.bottom}in ${margin.outer}in;
+}
+
+.running-head-bar {
+  position: absolute;
+  top: ${(margin.top * 0.44).toFixed(4)}in;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: baseline;
+  column-gap: 8pt;
+  font-size: ${(fontSizePt * 0.78).toFixed(2)}pt;
+  line-height: 1;
+  color: #3a3632;
+}
+.book-sheet.recto .running-head-bar {
+  left: ${margin.inner}in;
+  right: ${margin.outer}in;
+}
+.book-sheet.verso .running-head-bar {
+  left: ${margin.outer}in;
+  right: ${margin.inner}in;
+}
+
+.rh-slot {
+  white-space: nowrap;
+}
+.rh-left {
+  text-align: left;
+}
+.rh-center {
+  text-align: center;
+  font-variant-caps: all-small-caps;
+  font-feature-settings: "smcp" 1, "c2sc" 1, "kern" 1;
+  letter-spacing: 0.11em;
+  text-transform: lowercase;
+}
+.rh-right {
+  text-align: right;
+}
+.rh-left, .rh-right {
+  font-size: ${(fontSizePt * 0.85).toFixed(2)}pt;
+  ${numFeatures}
+}
+
+.folio-foot-bar {
+  position: absolute;
+  bottom: ${(margin.bottom * 0.44).toFixed(4)}in;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: ${(fontSizePt * 0.86).toFixed(2)}pt;
+  line-height: 1;
+  color: #3a3632;
+  ${numFeatures}
+}
+.book-sheet.recto .folio-foot-bar {
+  padding-left: ${margin.inner}in;
+  padding-right: ${margin.outer}in;
+}
+.book-sheet.verso .folio-foot-bar {
+  padding-left: ${margin.outer}in;
+  padding-right: ${margin.inner}in;
+}
+
+.page-body {
+  position: relative;
+  width: 100%;
+}
+.book-sheet.kind-title-page .page-body,
+.book-sheet.kind-half-title .page-body,
+.book-sheet.kind-colophon .page-body,
+.book-sheet.kind-part .page-body {
+  height: 100%;
+}
+.book-sheet.kind-title-page .page-body > section,
+.book-sheet.kind-half-title .page-body > section,
+.book-sheet.kind-colophon .page-body > section,
+.book-sheet.kind-part .page-body > section {
+  position: relative;
+  height: 100%;
+}
+
+.page-footnotes {
+  position: absolute;
+  bottom: ${(margin.bottom * 0.72).toFixed(4)}in;
+  font-size: ${(fontSizePt * 0.8).toFixed(2)}pt;
+  line-height: 1.32;
+  color: #24211e;
+}
+.book-sheet.recto .page-footnotes {
+  left: ${margin.inner}in;
+  right: ${margin.outer}in;
+}
+.book-sheet.verso .page-footnotes {
+  left: ${margin.outer}in;
+  right: ${margin.inner}in;
+}
+
+.fn-rule {
+  width: 28%;
+  height: 0;
+  border-top: 0.5pt solid #7a746d;
+  margin-bottom: 5pt;
+}
+
+.fn-item {
+  margin: 0 0 2.5pt 0;
+}
+.fn-item p {
+  margin: 0;
+  text-indent: 0;
+  text-align: left;
+}
+.fn-item .fn-num {
+  display: inline-block;
+  min-width: 1.1em;
+  margin-right: 0.25em;
+  font-variant-numeric: oldstyle-nums;
+}
+
+/* Front matter */
+.front-half-title {
+  margin-top: 28%;
+  text-align: center;
+}
+.front-half-title h1 {
+  font-size: ${(fontSizePt * 1.45).toFixed(2)}pt;
+  font-weight: 400;
+  letter-spacing: 0.04em;
+  margin: 0;
+}
+
+.front-title-page {
+  padding-top: 22%;
+  text-align: center;
+  height: 100%;
+  position: relative;
+}
+.front-title-page h1 {
+  font-size: ${(fontSizePt * 2.15).toFixed(2)}pt;
+  font-weight: 400;
+  line-height: 1.18;
+  margin: 0 0 10pt 0;
+}
+.front-title-page .tp-subtitle {
+  font-style: italic;
+  font-size: ${(fontSizePt * 1.15).toFixed(2)}pt;
+  color: #3a3632;
+  margin: 0 0 22pt 0;
+  text-indent: 0;
+  text-align: center;
+}
+.front-title-page .tp-rule {
+  width: 24%;
+  margin: 18pt auto;
+  border: 0;
+  border-top: 0.6pt solid #5c564f;
+}
+.front-title-page .tp-author {
+  font-variant-caps: all-small-caps;
+  font-feature-settings: "smcp" 1, "c2sc" 1;
+  text-transform: lowercase;
+  letter-spacing: 0.14em;
+  font-size: ${(fontSizePt * 1.1).toFixed(2)}pt;
+  margin: 22pt 0 0 0;
+  text-indent: 0;
+  text-align: center;
+}
+.front-title-page .tp-publisher {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  font-size: ${(fontSizePt * 0.82).toFixed(2)}pt;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #4a453f;
+  text-align: center;
+}
+
+.front-colophon {
+  padding-top: 64%;
+  font-size: ${(fontSizePt * 0.82).toFixed(2)}pt;
+  line-height: 1.45;
+  color: #4a453f;
+}
+.front-colophon p {
+  margin: 0 0 5pt 0;
+  text-indent: 0;
+  text-align: left;
+}
+.front-epigraph {
+  margin-top: 30%;
+  margin-left: 12%;
+  margin-right: 10%;
+}
+.front-epigraph p {
+  font-style: italic;
+  text-indent: 0;
+  text-align: left;
+  margin: 0 0 6pt 0;
+}
+.front-epigraph .epi-src {
+  font-style: normal;
+  font-size: ${(fontSizePt * 0.88).toFixed(2)}pt;
+  text-align: right;
+  color: #4a453f;
+}
+
+/* Part divider page */
+.part-opener {
+  margin-top: 34%;
+  text-align: center;
+}
+.part-opener .part-num {
+  font-variant-caps: all-small-caps;
+  font-feature-settings: "smcp" 1, "c2sc" 1;
+  text-transform: lowercase;
+  letter-spacing: 0.18em;
+  font-size: ${(fontSizePt * 0.95).toFixed(2)}pt;
+  color: #4a453f;
+  margin: 0 0 10pt 0;
+  text-indent: 0;
+  text-align: center;
+}
+.part-opener h1 {
+  font-size: ${(fontSizePt * 1.75).toFixed(2)}pt;
+  font-weight: 400;
+  margin: 0;
+}
+
+/* Chapter opening sinkage */
+.chapter-opener {
+  padding-top: ${(heightIn * 0.13).toFixed(3)}in;
+  margin-bottom: ${(fontSizePt * 2.2).toFixed(1)}pt;
+  text-align: center;
+}
+.chapter-opener .ch-num {
+  font-variant-caps: all-small-caps;
+  font-feature-settings: "smcp" 1, "c2sc" 1;
+  text-transform: lowercase;
+  letter-spacing: 0.18em;
+  font-size: ${(fontSizePt * 0.88).toFixed(2)}pt;
+  color: #4a453f;
+  margin: 0 0 7pt 0;
+  text-indent: 0;
+  text-align: center;
+}
+.chapter-opener h1 {
+  font-size: ${(fontSizePt * 1.55).toFixed(2)}pt;
+  font-weight: 400;
+  line-height: 1.2;
+  margin: 0;
+  letter-spacing: 0.01em;
+}
+.chapter-opener .ch-rule {
+  width: 22pt;
+  height: 0;
+  border-top: 0.6pt solid #6b655e;
+  margin: 13pt auto 0 auto;
+}
+
+/* Prose body */
+p.body-para {
+  margin: 0;
+  text-indent: 1.45em;
+  text-align: justify;
+  hyphens: manual;
+  orphans: 2;
+  widows: 2;
+}
+p.first-para,
+p.cont-para {
+  text-indent: 0;
+}
+p.split-para {
+  text-align-last: justify;
+}
+
+span.lead-in,
+span.sc {
+  font-variant-caps: small-caps;
+  font-feature-settings: "smcp" 1, "kern" 1;
+  letter-spacing: 0.045em;
+}
+
+h2.flow-heading {
+  font-size: ${(fontSizePt * 1.18).toFixed(2)}pt;
+  font-weight: 400;
+  font-variant-caps: small-caps;
+  font-feature-settings: "smcp" 1;
+  letter-spacing: 0.05em;
+  margin: ${(fontSizePt * 1.6).toFixed(1)}pt 0 ${(fontSizePt * 0.65).toFixed(1)}pt 0;
+  text-align: left;
+  text-indent: 0;
+}
+h3.flow-heading {
+  font-size: ${(fontSizePt * 1.04).toFixed(2)}pt;
+  font-weight: 400;
+  font-style: italic;
+  margin: ${(fontSizePt * 1.3).toFixed(1)}pt 0 ${(fontSizePt * 0.45).toFixed(1)}pt 0;
+  text-indent: 0;
+}
+h4.flow-heading {
+  font-size: ${fontSizePt}pt;
+  font-weight: 600;
+  margin: ${(fontSizePt * 1.1).toFixed(1)}pt 0 ${(fontSizePt * 0.35).toFixed(1)}pt 0;
+  text-indent: 0;
+}
+
+p.scene-break {
+  margin: ${(fontSizePt * 1.35).toFixed(1)}pt 0;
+  text-indent: 0;
+  text-align: center;
+  color: #4a453f;
+  letter-spacing: 0.2em;
+}
+
+blockquote.flow-block {
+  margin: ${(fontSizePt * 0.95).toFixed(1)}pt 1.6em;
+  padding: 0 0 0 0.9em;
+  border-left: 0.6pt solid #8a837a;
+  font-size: ${(fontSizePt * 0.93).toFixed(2)}pt;
+  line-height: ${(leading * 0.96).toFixed(3)};
+}
+blockquote.flow-block p {
+  text-indent: 0;
+  margin: 0 0 ${(fontSizePt * 0.45).toFixed(1)}pt 0;
+  text-align: justify;
+}
+blockquote.flow-block p:last-child {
+  margin-bottom: 0;
+}
+
+div.verse {
+  margin: ${(fontSizePt * 0.95).toFixed(1)}pt 0 ${(fontSizePt * 0.95).toFixed(1)}pt 1.8em;
+}
+p.verse-line {
+  margin: 0;
+  text-indent: 0;
+  text-align: left;
+}
+
+ul.flow-block, ol.flow-block {
+  margin: ${(fontSizePt * 0.7).toFixed(1)}pt 0 ${(fontSizePt * 0.7).toFixed(1)}pt 1.5em;
+  padding: 0;
+}
+ul.flow-block li, ol.flow-block li {
+  margin: 0 0 ${(fontSizePt * 0.25).toFixed(1)}pt 0;
+}
+ul.flow-block li p, ol.flow-block li p {
+  text-indent: 0;
+  margin: 0;
+}
+
+pre.flow-block {
+  margin: ${(fontSizePt * 0.8).toFixed(1)}pt 0;
+  padding: 6pt 9pt;
+  border-left: 0.6pt solid #8a837a;
+  font-family: "Commit Mono", "Courier New", monospace;
+  font-size: ${(fontSizePt * 0.82).toFixed(2)}pt;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+code {
+  font-family: "Commit Mono", "Courier New", monospace;
+  font-size: 0.88em;
+}
+
+sup.fn-ref {
+  font-size: 0.68em;
+  line-height: 0;
+  vertical-align: super;
+  margin-left: 0.06em;
+  white-space: nowrap;
+}
+
+a.print-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+p.bib-entry {
+  margin: 0 0 ${(fontSizePt * 0.45).toFixed(1)}pt 0;
+  text-indent: -1.5em;
+  padding-left: 1.5em;
+  text-align: left;
+  font-size: ${(fontSizePt * 0.92).toFixed(2)}pt;
+}
+`;
+
+  const script = buildPaginatorScript({
+    rectoChapters: options.rectoChapters !== false,
+    bookRunningHead,
+    includeHalfTitle,
+  });
+
+  return `<!DOCTYPE html>
+<html lang="${escapeXml(ms.language || 'en')}">
+<head>
+  <meta charset="utf-8"/>
+  <title>${escapeXml(ms.title)}</title>
+  <style>${css}</style>
+</head>
+<body>
+  <div id="book-source">
+${sectionsHtml}
+  </div>
+  <div id="book-pages"></div>
+  <script>${script}</script>
+</body>
+</html>
+`;
+}
+
+async function resolveElectronBinary() {
+  if (process.env.ELECTRON_SKIP_BINARY_DOWNLOAD === '1') return null;
+  try {
+    const mod = await import('electron');
+    const bin = typeof mod.default === 'string' ? mod.default : null;
+    if (bin && fsSync.existsSync(bin)) return bin;
+  } catch {
+    // Electron not installed or binary skipped; fall back to playwright-core
+  }
+  return null;
+}
+
+async function printWithElectron(electronBin, htmlPath, pdfPath, statsPath) {
+  return new Promise((resolve, reject) => {
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    const child = spawn(electronBin, [ELECTRON_WORKER, htmlPath, pdfPath, statsPath], {
+      cwd: APP_DIR,
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stderr = '';
+    child.stderr.on('data', (d) => { stderr += d.toString(); });
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new Error('Timed out rendering print PDF in Electron.'));
+    }, 60000);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code !== 0) {
+        reject(new Error(`Electron PDF worker exited with code ${code}: ${stderr.trim()}`));
+      } else {
+        resolve();
+      }
+    });
+  });
+}
+
+async function printWithPlaywright(htmlPath, pdfPath, statsPath) {
+  const { chromium } = await import('playwright-core');
+  let browser = null;
+  let lastErr = null;
+  for (const launchOpts of [
+    { channel: 'msedge', headless: true, args: ['--disable-gpu', '--no-sandbox'] },
+    { channel: 'chrome', headless: true, args: ['--disable-gpu', '--no-sandbox'] },
+    { headless: true, args: ['--disable-gpu', '--no-sandbox'] },
+  ]) {
+    try {
+      browser = await chromium.launch(launchOpts);
+      break;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  if (!browser) throw lastErr || new Error('No Chromium browser available for PDF export.');
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 1600 } });
+    await page.goto(pathToFileURL(htmlPath).href, { waitUntil: 'load' });
+    const stats = await page.evaluate(async () => {
+      await document.fonts.ready;
+      return window.__ALEX_PAGINATE__ ? window.__ALEX_PAGINATE__() : null;
+    });
+    const pdfBuf = await page.pdf({
+      preferCSSPageSize: true,
+      printBackground: true,
+      margin: { top: '0in', bottom: '0in', left: '0in', right: '0in' },
+    });
+    await fs.writeFile(pdfPath, pdfBuf);
+    if (statsPath && stats) {
+      await fs.writeFile(statsPath, JSON.stringify(stats), 'utf8');
+    }
+  } finally {
+    await browser.close();
+  }
+}
+
+/**
+ * Export a manuscript to a print-ready book PDF using Electron's Chromium
+ * (with automatic Playwright Chromium fallback when Electron binary is absent, e.g. in CI).
+ */
+export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
+  const ms = await loadManuscriptForExport(archiveDir, msId, options);
+  const trimId = TRIM_SIZES[options.trimSize] ? options.trimSize : '6x9';
+  const trim = TRIM_SIZES[trimId];
+  const smartTypography = options.smartTypography !== false;
+  const hyphenate = options.hyphenate !== false;
+  const smallCapsLeadIn = options.smallCapsLeadIn !== false;
+  const includeHalfTitle = options.includeHalfTitle !== false;
+  const includeBibliography = options.includeBibliography !== false;
+  const citationStyle = options.citationStyle || 'chicago-note-bibliography';
+
+  const displayTitle = smartTypography ? smartenText(ms.title) : ms.title;
+  const displaySubtitle = ms.subtitle ? (smartTypography ? smartenText(ms.subtitle) : ms.subtitle) : '';
+  const displayAuthor = ms.author ? (smartTypography ? smartenText(ms.author) : ms.author) : '';
+  const bookRunningHead = smartTypography ? smartenText(ms.shortTitle) : ms.shortTitle;
+  const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
+
+  const { fontFamily, css: fontCss } = buildFontFaceCss(options.font || 'EB Garamond');
+  const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
+  const citedSources = new Map();
+
+  const sections = [];
+
+  // 1. Front matter (half-title recto, title page recto, colophon/epigraph verso)
+  if (includeHalfTitle) {
+    sections.push(`<section data-kind="half-title"><div class="front-half-title"><h1>${escapeXml(displayTitle)}</h1></div></section>`);
+    sections.push(
+      `<section data-kind="title-page"><div class="front-title-page">` +
+      `<h1>${escapeXml(displayTitle)}</h1>` +
+      (displaySubtitle ? `<p class="tp-subtitle">${escapeXml(displaySubtitle)}</p>` : '') +
+      `<hr class="tp-rule"/>` +
+      (displayAuthor ? `<p class="tp-author">${escapeXml(displayAuthor)}</p>` : '') +
+      (publisher ? `<p class="tp-publisher">${escapeXml(publisher)}</p>` : '') +
+      `</div></section>`
+    );
+
+    const epiText = ms.epigraph ? (typeof ms.epigraph === 'string' ? ms.epigraph : ms.epigraph.text) : '';
+    const epiSrc = ms.epigraph && typeof ms.epigraph === 'object' ? (ms.epigraph.source || ms.epigraph.attribution || '') : '';
+    const year = new Date().getFullYear();
+    const colophonHtml = epiText
+      ? `<div class="front-epigraph"><p>${escapeXml(smartTypography ? smartenText(epiText) : epiText)}</p>${epiSrc ? `<p class="epi-src">\u2014 ${escapeXml(smartTypography ? smartenText(epiSrc) : epiSrc)}</p>` : ''}</div>`
+      : `<div class="front-colophon"><p>${escapeXml(displayTitle)}${displayAuthor ? ` \u00B7 ${escapeXml(displayAuthor)}` : ''}</p><p>Set in ${escapeXml(fontFamily)} \u00B7 ${escapeXml(trim.label)}</p><p>${year}</p></div>`;
+    sections.push(`<section data-kind="colophon">${colophonHtml}</section>`);
+  }
+
+  // 2. Parts and chapters (strictly in manuscript.json array order)
+  const partTitles = new Map();
+  for (const p of ms.parts || []) {
+    if (p && p.n != null) partTitles.set(String(p.n), p.title || `Part ${p.n}`);
+  }
+
+  let currentPartKey = null;
+  let totalFootnotes = 0;
+
+  ms.chapters.forEach((ch, idx) => {
+    const chOrder = ch.order || idx + 1;
+    const partKey = ch.part != null ? String(ch.part) : null;
+    if (!partKey || !partTitles.has(partKey)) {
+      currentPartKey = null;
+    } else if (partKey !== currentPartKey) {
+      currentPartKey = partKey;
+      const partName = smartTypography ? smartenText(partTitles.get(partKey)) : partTitles.get(partKey);
+      sections.push(
+        `<section data-kind="part"><div class="part-opener"><p class="part-num">Part ${escapeXml(partKey)}</p><h1>${escapeXml(partName)}</h1></div></section>`
+      );
+    }
+
+    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
+    const blocks = stripDuplicateChapterHeading(rawBlocks, ch.title);
+    const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
+    const runningLabel = chDisplayTitle || `Chapter ${chOrder}`;
+
+    const ctx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate, citedSources });
+    const flowHtml = renderChapterBlocks(blocks, ctx, chapterFootnotes, { smallCapsLeadIn });
+    totalFootnotes += ctx.footnotes.length;
+
+    const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
+    const numLine = isNovel && !/^chapter\b/i.test(chDisplayTitle)
+      ? `<p class="ch-num">Chapter ${toRoman(chOrder)}</p>`
+      : '';
+    const titleLine = `<h1>${escapeXml(chDisplayTitle || `Chapter ${chOrder}`)}</h1>`;
+
+    const fnTemplates = ctx.footnotes
+      .map((fn) => {
+        const numbered = fn.html.startsWith('<p')
+          ? fn.html.replace(/^(<p[^>]*>)/, `$1<span class="fn-num">${fn.num}.</span>`)
+          : `<p><span class="fn-num">${fn.num}.</span></p>${fn.html}`;
+        return `<template class="fn-def-template" data-fn-id="${fn.id}">${numbered}</template>`;
+      })
+      .join('\n');
+
+    sections.push(
+      `<section data-kind="chapter" data-running-head="${escapeXml(runningLabel)}">` +
+      `<header class="chapter-opener">${numLine}${titleLine}<div class="ch-rule"></div></header>` +
+      `<div class="flow-content">${flowHtml || '<p class="flow-block body-para first-para">&#160;</p>'}</div>` +
+      `${fnTemplates}</section>`
+    );
+  });
+
+  if (ms.chapters.length === 0) {
+    sections.push(
+      `<section data-kind="chapter" data-running-head="${escapeXml(bookRunningHead)}">` +
+      `<header class="chapter-opener"><h1>${escapeXml(displayTitle)}</h1><div class="ch-rule"></div></header>` +
+      `<div class="flow-content"><p class="flow-block body-para first-para">&#160;</p></div></section>`
+    );
+  }
+
+  // 3. Bibliography
+  if (includeBibliography && citedSources.size > 0) {
+    const bibHeading = citationStyle === 'mla' ? 'Works Cited' : citationStyle === 'apa' ? 'References' : 'Bibliography';
+    const sorted = [...citedSources.values()].sort((a, b) => {
+      const sa = surnameOf(Array.isArray(a.author) ? a.author[0]?.family : a.author) || a.title || '';
+      const sb = surnameOf(Array.isArray(b.author) ? b.author[0]?.family : b.author) || b.title || '';
+      return sa.localeCompare(sb);
+    });
+    const bibCtx = createChapterContext({ citationStyle, sourcesMap, smartTypography, hyphenate: false, citedSources });
+    const bibParas = sorted
+      .map((src) => `<p class="flow-block bib-entry">${renderInlines(formatBibliographyInlines(src, citationStyle), bibCtx, null, false, () => '')}</p>`)
+      .join('\n');
+    sections.push(
+      `<section data-kind="bibliography" data-running-head="${escapeXml(bibHeading)}">` +
+      `<header class="chapter-opener"><h1>${escapeXml(bibHeading)}</h1><div class="ch-rule"></div></header>` +
+      `<div class="flow-content">${bibParas}</div></section>`
+    );
+  }
+
+  const html = buildPrintHtml(ms, options, {
+    fontFamily,
+    fontCss,
+    trim,
+    sectionsHtml: sections.join('\n'),
+    bookRunningHead,
+    includeHalfTitle,
+  });
+
+  const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-pdf-export-'));
+  const htmlPath = path.join(workDir, 'book.html');
+  const pdfPath = path.join(workDir, 'book.pdf');
+  const statsPath = path.join(workDir, 'stats.json');
+
+  try {
+    await fs.writeFile(htmlPath, html, 'utf8');
+    const electronBin = options.engine === 'playwright' ? null : await resolveElectronBinary();
+    let engine = 'electron';
+    if (electronBin) {
+      await printWithElectron(electronBin, htmlPath, pdfPath, statsPath);
+    } else {
+      engine = 'playwright';
+      await printWithPlaywright(htmlPath, pdfPath, statsPath);
+    }
+
+    const buffer = await fs.readFile(pdfPath);
+    let stats = null;
+    try {
+      stats = JSON.parse(await fs.readFile(statsPath, 'utf8'));
+    } catch {
+      stats = null;
+    }
+
+    const slug = slugify(ms.title, ms.id);
+    return {
+      filename: `${slug}.pdf`,
+      contentType: 'application/pdf',
+      trimSize: trimId,
+      font: fontFamily,
+      engine,
+      buffer,
+      pageCount: stats?.totalPages || (buffer.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length,
+      chapterStarts: stats?.chapterStarts || [],
+      wordCount: ms.words,
+      chapterCount: ms.chapters.length,
+      footnoteCount: totalFootnotes,
+    };
+  } finally {
+    await fs.rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
