@@ -657,7 +657,7 @@ function buildScene() {
       if (W.year[i] > yi || budget <= 0) return;
       const D = W.dirs; if (D[3 * i] * T[0] + D[3 * i + 1] * T[1] + D[3 * i + 2] * T[2] < cosR) return;
       const isHead = W.head[i] === i; const g = S.wGround;
-      if (g < 0.3 && !isHead && W.deg[i] < (W.isLive ? 4 : 10) && i !== focus && !S.neigh.has(i)) return;
+      if (g < 0.3 && !isHead && W.deg[i] < (W.isLive ? (W.N < 2000 ? 1 : 4) : 10) && i !== focus && !S.neigh.has(i)) return;
       const p = recP(i); if (!inInner(p[0], p[1], 20) || p[2] < C.near) return;
       const d = W.dir(i); if (!C.visible(lp(d, W.er[i]), d)) return;
       budget--; S.visRecs.push(i); S.pick.push(i, p[0], p[1]);
@@ -802,7 +802,7 @@ const joinApp = () => hosted({
   light: (set) => { S.lit = set; computeNeigh(); dirty = true; },
   bring(list, free) {
     const c = norm(list.reduce((sum, i) => add(sum, W.dir(i)), [0, 0, 0])), wide = Math.max(...list.map((i) => angle(c, W.dir(i))));
-    const D = Math.max(Dfor('ground') * 1.3, Math.min(C.orbitD(), wide * C.fpx * 2.6 / Math.min(free.w, free.h)));
+    const D = Math.max(Dfor('region') * 1.1, Math.min(C.orbitD(), wide * C.fpx * 2.6 / Math.min(free.w, free.h)));
     const px = D / C.fpx, N = north(c);
     flyTo(norm(add(add(c, cross(N, c), (S.W / 2 - free.x - free.w / 2) * px), N, (free.y + free.h / 2 - S.H / 2) * px)), D, N);
   },
@@ -853,7 +853,7 @@ function labelSet() {
   const visSet = new Set(S.visRecs || []);
   const mergedHeads = new Set();
   for (const h of W.heads) {
-    if (h.node === focus || (S.wGround > 0.35 && visSet.has(h.node))) mergedHeads.add(h.node);
+    if (h.node === focus || alone()?.has(h.node) || (S.wGround > 0.35 && visSet.has(h.node))) mergedHeads.add(h.node);
   }
   if (S.mode !== 'orbit') {
     const arA = 1 - S.wGround;
