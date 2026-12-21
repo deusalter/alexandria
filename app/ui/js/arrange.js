@@ -1,0 +1,315 @@
+/* Asking an agent to arrange the page or the graph: which requests those are, what the agent is told,
+   and carrying out what it asks for through the agents' hand. */
+import { A, agentName } from './archive.js';
+import { blockIn, buildCard, cardButton, marginPage, settleCard, standCard, takeCardAway, waiting, withoutHandle } from './card.js';
+import { h, md } from './dom.js';
+import { AGENT_KEY } from './graph-looks.js';
+import { hand } from './hand.js';
+import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
+import { lastText } from './router.js';
+import { state } from './state.js';
+import { store } from './store.js';
+import { askServer } from './stream.js';
+import { themeOrder, themes } from './themes.js';
+
+let active = null;       // the arrangement being asked for or shown
+let applying = false;    // its changes are being carried out: the redraw they cause must not close its card
+
+const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull', 'list.arrange', 'graph.direct', 'view.keep', 'view.revert']);
+const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
+
+// ---------- is it about how things are shown, or a question about the words? ----------
+// Strong interface-arrangement commands that always route to /api/arrange even if phrased as a question.
+const STRONG_ARRANGE_RE = new RegExp(
+  [
+    '\\bwhat\\s+bears\\s+on\\b',
+    '\\bbears\\s+on\\b',
+    '\\bpull\\s+forward\\b',
+    '\\bmost\\s+marked\\b',
+    '\\bby\\s+author\\b',
+    '\\bby\\s+confidence\\b',
+    '\\bkept\\s+only\\b',
+    '\\bstrongest\\s+first\\b',
+    '\\bnewest\\s+first\\b',
+    '\\boldest\\s+first\\b',
+    '\\bchronological\\b',
+    '\\bstep\\s+back\\b',
+    '\\bundo\\b',
+    '\\brevert\\b',
+    '\\bkeep\\s+this\\s+view\\b',
+    '\\bsave\\s+this\\s+view\\b',
+    '\\bswitch\\s+to\\b',
+    '\\brearrange\\b',
+    '\\bset\\s+(?:this|the)\\s+page\\b',
+    '\\bfor\\s+drafting\\b',
+    '\\blate\\s+at\\s+night\\b',
+    '\\bfor\\s+night\\b',
+    '\\bfor\\s+day\\b',
+    '\\beasier\\s+on\\s+(?:my|the)\\s+eyes\\b',
+    '\\bshow\\s+me\\s+what\\s+matters\\b',
+    '\\btext\\s+size\\b',
+    '\\bfont\\s+size\\b',
+    '\\bline\\s+spacing\\b',
+    '\\bnotes\\s+beside\\b',
+    '\\bnotes\\s+inline\\b',
+    '\\bmy\\s+notes\\b',
+    '\\broom\\s+for\\b',
+    '\\b(?:fold|unfold|collapse|expand|hide)\\s+(?:the\\s+|my\\s+|your\\s+|agent\\s+)?(?:chrome|navigation|nav|chapters?|glosses?|provenance|marks?)\\b',
+    '\\b(?:quiet|quieter|calm|calmer)\\s+(?:chrome|navigation|nav|page)\\b',
+    '\\bmake\\s+(?:this|it)\\s+(?:easier|warmer|cooler|darker|lighter|quieter|calmer|cleaner|bigger|larger|smaller|wider|narrower|better|night|day|dark|light|warm|cool|quiet|calm|clean)\\b',
+    '\\b(?:sort|order|group|filter)\\s+(?:this|the|my|your|books?|library|list|notes?|entries|memory|discoveries|by)\\b',
+  ].join('|'),
+  'i'
+);
+
+// Clear literary / factual / passage questions that belong to /api/summon, not /api/arrange.
+const LITERARY_QUESTION_RE = new RegExp(
+  [
+    '^(?:why|who|when|where|how\\s+(?:does|did|do|is|are|was|were)|what\\s+(?:is|are|was|were|does|did|do|happens?|means?|signifies?)|explain|summari[sz]e|define|translate|interpret|analy[sz]e|in\\s+one\\s+(?:short\\s+)?sentence|are\\s+we\\s+online)\\b',
+    '\\b(?:in\\s+this\\s+passage|this\\s+passage|this\\s+paragraph|this\\s+sentence|this\\s+quote|this\\s+line|this\\s+benchmark|cut\\s+into\\s+stone)\\b',
+  ].join('|'),
+  'i'
+);
+
+// Broad appearance, lighting, typography, layout, list, and view terms.
+const GENERAL_ARRANGE_RE = new RegExp(
+  [
+    // Reading / lighting / mood / theme / look
+    '\\b(?:night|tonight|day|daylight|dark|darker|light|lighter|warm|warmer|cool|cooler|contrast|glare|eyes|theme|colou?r|palette|look|atmosphere|winter|dusk|dawn|candle|candlelit|vellum|quiet|quieter|calm|calmer|clutter|clean|focus|drafting|reading)\\b',
+    // Typography / layout / regions
+    '\\b(?:font|type|bigger|larger|smaller|leading|measure|column|wider|narrower|margin|inline|fold|unfold|collapse|expand|hide|chrome|navigation|nav|chapters|glosses)\\b',
+    // Library / lists / graph / views
+    '\\b(?:sort|order|group|filter|newest|oldest|strongest|arrange|style|make\\s+(?:this|it)|quieten|highlight|emphasi[sz]e)\\b',
+  ].join('|'),
+  'i'
+);
+
+// Place-specific short commands on non-reading surfaces (library, memory, discovery).
+const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
+
+/** True when a request is about how things are shown, not a question for an answer in words. */
+export function shouldArrange(request, place) {
+  const line = withoutHandle(request);
+  if (!line) return false;
+  if (place === 'graph') return true;
+  if (STRONG_ARRANGE_RE.test(line)) return true;
+  if (LITERARY_QUESTION_RE.test(line)) return false;
+  if (GENERAL_ARRANGE_RE.test(line)) return true;
+  return place !== 'reader' && place !== 'studio' && LIST_SURFACE_RE.test(line);
+}
+
+// ---------- what the agent is told ----------
+function extractMotifNames(list) {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const name = typeof item === 'string'
+      ? item.trim()
+      : (item && typeof item === 'object' ? String(item.name || item.title || item.label || '').trim() : '');
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    out.push(name);
+    if (out.length >= 30) break;
+  }
+  return out;
+}
+
+
+/** Something read from the open graph's own page, which may not be there or may fail. */
+const fromGraph = read => { try { return read(graphHost.api() || {}, graphHost.win() || {}); } catch (e) { return null; } };
+
+function graphMotifs() {
+  const value = v => (typeof v === 'function' ? v() : v);
+  const own = fromGraph(api => ['motifs', 'clusters', 'flocks', 'massifs'].map(k => extractMotifNames(value(api[k]))).find(n => n.length));
+  if (own) return own;
+  const clusters = fromGraph((api, win) => extractMotifNames(win.ALEXANDRIA.makeGraph().clusters));
+  return clusters && clusters.length ? clusters : extractMotifNames(A.motifs);
+}
+const graphDescription = () => fromGraph(api => {
+  const method = ['describe', 'context', 'brief'].find(m => typeof api[m] === 'function');
+  return method ? String(api[method]()).trim().slice(0, 3500) : '';
+});
+
+function openText(place) {
+  const id = (place === 'reader' || place === 'studio') && (state.route.arg || lastText(place));
+  const item = id && A.get(id);
+  if (!item) return null;
+  const parent = A.get(item.workId || item.manuscriptId) || item;
+  return { id: item.id, title: item.title || item.short || '', workTitle: parent.title || '', author: parent.author || '' };
+}
+
+/** What is on screen and what could be changed: { place, graph, state }. */
+export function arrangeState(place) {
+  const graph = place === 'graph' ? graphHost.gid || currentGraph() : null;
+  const L = hand.layout, now = {
+    theme: state.theme,
+    light: state.light,
+    availableThemes: themeOrder.map(id => ({ id, name: themes[id].name, conditions: (themes[id].conditions || []).slice() })),
+    tune: Object.assign({}, L.tune),
+    layout: {
+      notes: L.notes || null, glosses: L.glosses || null, chrome: L.chrome || null, chapters: L.chapters || null,
+      graph: L.graph || null, libraryOrder: L.libraryOrder || null,
+      libraryPull: L.libraryPull ? L.libraryPull.label || L.libraryPull.query || null : null,
+      lists: structuredClone(L.lists),
+    },
+    handDescription: hand.describe(),
+  };
+  const text = openText(place);
+  if (text) now.openText = text;
+  if (graph) {
+    Object.assign(now, { graphName: GRAPHS[graph].name, arrangeable: !!GRAPHS[graph].embed, graphReady: graphHost.ready, motifs: graphMotifs() });
+    const said = graphDescription();
+    if (said) now.graphDescription = said;
+  }
+  return { place, graph, state: now };
+}
+
+// ---------- the card ----------
+export const arrangeOpen = () => !!active;
+
+/** Closes the card and stops what it was waiting for. */
+export function closeArrange() {
+  if (!active) return;
+  const S = active; active = null;
+  S.ctrl.abort();
+  if (S.at) { takeCardAway(S.at); settleCard(S.at); }
+}
+
+/** A place is about to be drawn. The card stays if it floats over the same place (or the same graph). */
+export function arrangeOnRedraw() {
+  if (!active || applying) return;
+  const here = active.at && active.at.dock && active.place === state.route.surface;
+  if (here && (active.place !== 'graph' || active.graph === (graphHost.gid || currentGraph()))) return;
+  closeArrange();
+}
+
+function stand(S, card) {
+  if (S.at) takeCardAway(S.at);
+  const P = S.place === 'reader' || S.place === 'studio' ? marginPage() : null;
+  const anchor = P && (blockIn(P.col, S.blockId) || P.col.querySelector('[data-block], .live-editor, .text-head') || P.col);
+  S.at = standCard(card.el, { P, anchor, agent: S.agent, label: agentName(S.agent) + ' arrangement', role: 'status', dockClass: 'live-arrange-dock' });
+  settleCard(S.at);
+}
+function arrangeCard(S, status) {
+  const card = buildCard(S.agent, S.request, status, { onClose: closeArrange, cls: 'live-arrange-card' });
+  card.el.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeArrange(); } });
+  return card;
+}
+
+// ---------- the graph's answer ----------
+/** True once the graph is drawn, or false after ms. */
+function graphReady(gid, S, ms) {
+  const ready = () => graphHost.ready && graphHost.gid === gid;
+  return new Promise(resolve => {
+    const until = Date.now() + ms;
+    (function look() {
+      if (ready() || S !== active || Date.now() >= until) resolve(ready()); else setTimeout(look, 100);
+    })();
+  });
+}
+/** Listens for what the graph did with the directives about to be sent. Call the result with a time limit
+    to wait for { applied, refused }, or null if the graph did not say. Without a limit it stops listening. */
+function graphReply(gid, S) {
+  let reply = null, settle = null;
+  const listen = e => {
+    if (!e.data || e.data.type !== 'graph.directed' || graphHost.gidOf(e.source) !== gid) return;
+    reply = { applied: Number(e.data.applied) || 0, refused: (e.data.refused || []).length };
+    if (settle) settle();
+  };
+  window.addEventListener('message', listen);
+  return async ms => {
+    if (ms && !reply) await new Promise(resolve => {
+      settle = resolve; setTimeout(resolve, ms); S.ctrl.signal.addEventListener('abort', resolve);
+    });
+    window.removeEventListener('message', listen);
+    return reply;
+  };
+}
+
+// ---------- carrying it out ----------
+function direct(list) {
+  applying = true;
+  try { return hand.direct(list) || []; } finally { applying = false; }
+}
+
+/** Carries out what the agent asked for: { applied, refused, batch, say }. batch is what Step back undoes.
+    Null when the card was closed meanwhile. */
+async function carryOut(S, done) {
+  const list = (Array.isArray(done.do) ? done.do : []).filter(d => d && typeof d === 'object');
+  const say = String(done.say || '').trim();
+  const out = { applied: 0, refused: (done.refused || []).length, batch: null, say };
+  if (!list.length) return out;
+  const agent = handName(S.agent), forGraph = S.graph && GRAPHS[S.graph].embed && done.scope !== 'shell' && !list.some(d => HAND_VERBS.has(d.verb));
+
+  let orders;
+  if (forGraph) { // in the graph's own words: they travel inside one directive
+    await graphReady(S.graph, S, 4000);
+    if (S !== active) return null;
+    const key = (AGENT_KEY[S.graph] && AGENT_KEY[S.graph][S.agent]) || agent;
+    const params = { list: list.map(d => ({ ...d, agent: d.agent || key })) };
+    const name = String(done.lookName || '').trim();
+    if (name && name.split(/\s+/).length <= 5) params.lookName = name;
+    orders = [{ agent, verb: 'graph.direct', target: { graph: S.graph }, params, reason: say || S.request }];
+  } else {
+    orders = list.map(d => ({ agent, verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || say || S.request }));
+  }
+
+  const reply = S.graph && orders.some(d => d.verb === 'graph.direct') ? graphReply(S.graph, S) : null;
+  const results = direct(orders);
+  let sent = 0;
+  results.forEach((r, i) => {
+    const size = forGraph ? list.length : 1, held = (r.shellRefused || []).length;
+    if (r.status === 'refused') out.refused += size;
+    else if (r.status === 'sent') { sent += size - (forGraph ? held : 0); out.refused += held; }
+    else if (r.status === 'applied') out.applied++;
+    const undoable = r.status === 'sent' || (r.status === 'applied' && !/^view\./.test(orders[i].verb));
+    if (undoable && out.batch == null) out.batch = r.batch;
+  });
+  if (reply) {
+    const said = await reply(sent ? 3000 : 0);
+    if (S !== active) return null;
+    out.applied += said ? said.applied : sent;
+    out.refused += said ? said.refused : 0;
+  }
+  if (!out.applied) out.batch = null;
+  return out;
+}
+
+// ---------- asking ----------
+export function startArrange({ agent, request, place, blockId = null }) {
+  closeArrange();
+  store.set('lastAgent', agent);
+  const now = arrangeState(place);
+  const S = active = { agent, request, place, graph: now.graph, blockId, ctrl: new AbortController(), at: null };
+  const card = arrangeCard(S, 'arranging'), wait = waiting('arranging…');
+  card.foot.append(wait.el, cardButton('Cancel', closeArrange, 'ans-cancel'));
+  stand(S, card);
+
+  const fail = message => {
+    if (S !== active) return;
+    card.status('did not arrange');
+    card.body.replaceChildren(h('p', { class: 'live-summon-err' }, String(message)));
+    card.foot.replaceChildren(cardButton('Try again', () => startArrange({ agent, request, place, blockId })), cardButton('Close (Esc)', closeArrange, 'arr-close'));
+    settleCard(S.at);
+  };
+  const finish = async done => {
+    const did = await carryOut(S, done);
+    if (!did || S !== active) return;
+    const result = arrangeCard(S, did.applied ? 'arranged' : 'nothing applied');
+    if (did.say) result.body.append(h('p', { class: 'arr-say', html: md(did.say) }));
+    if (did.refused) result.body.append(h('p', { class: 'live-arrange-counts label' }, did.applied + ' applied, ' + did.refused + ' refused'));
+    if (did.batch != null) result.foot.append(cardButton('Step back', () => { closeArrange(); hand.stepBackBatch(did.batch); }, 'arr-stepback'));
+    result.foot.append(cardButton('Close (Esc)', closeArrange, 'arr-close'));
+    stand(S, result); // the page it stood on may have been drawn again
+  };
+  askServer('/api/arrange', { agent, request, ...now }, {
+    ctrl: S.ctrl, otherwise: 'progress', onFail: fail,
+    unfinished: () => fail('Connection closed before the agent finished arranging.'),
+    onEvent(kind, data) {
+      if (kind === 'done') { finish(data && typeof data === 'object' ? data : { say: data }).catch(e => { console.error(e); fail('The arrangement could not be carried out.'); }); return true; }
+      const said = data && typeof data === 'object' ? data.message || data.status || data.text : data;
+      if (kind === 'progress' && said) wait.say(said);
+    },
+  });
+}
