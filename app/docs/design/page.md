@@ -15,7 +15,10 @@ Both places are the same page. A leaf with one column of text, your words in the
 - Paragraphs are indented, not spaced. After a heading, a break or a picture there is no indent.
 - Verse stands in from the edge by half of what its lines leave free; a line too long for the page turns over with a hanging indent.
 - Figures in text are old style. Figures in tables, folios and marks are lining.
-- A chapter opening is five lines down (three when pages turn): the number if the book prints one, the name at `--t-7`, two lines of rest, the text. It takes whole lines, so facing pages share their baselines.
+- A chapter opening is five lines down (three when pages turn): the number if the book prints one, the name, two lines of rest, the text. It takes whole lines, so facing pages share their baselines.
+- This is the one place a name stands alone on a page, so it is set larger than `frame.md` sets the thing in hand: `--t-7` up to 26 characters, three quarters of that up to 60, `--t-6` beyond. The longest name in *Moby-Dick* (87 characters) then takes three lines, and the text still begins on the first screen at 1280×800.
+- A block quotation stands in from both edges, a shade smaller, with half a line around it, its source below at the right.
+- A picture is as wide as it was made, never wider than the column nor taller than the page, centred, with its caption below in italics. It is never cut by a turned page: it moves to the next one whole.
 
 **The margins**
 
@@ -24,10 +27,10 @@ Both places are the same page. A leaf with one column of text, your words in the
 - *Busy*: things move down to clear each other, and a thin line joins each to its words.
 - *Crowded*: when anything would stand more than 130 px from its line, the longest fold to two lines until everything is near its line again. Pressing one opens it.
 - The book's own notes stand on the right with yours, in the book's face. One longer than about ten lines starts folded.
-- On two pages, a note on the left page stands across the right one. A small number joins it to its words, because a line would cross the text.
+- On two pages, a note on the left page stands across the right one. A small number joins it to its words, because a line would cross the text. An agent's words about the right page stand across the left one in the same way.
 - When the window is too narrow for margins, a thing opens under its line instead.
 
-A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null.
+A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null. These and `--f-sc` go into `THEMES.md` with the code that reads them.
 
 ## The Reader
 
@@ -39,11 +42,15 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 **Search** (`F`) opens in the same place. Hits are whole lines from the book in reading order, under their chapters. Moving through them moves the page behind; `Esc` returns you to where you were, `Enter` stays.
 
-**Going back.** Following a note, a hit, a link or a contents line leaves a way back: `Back to page 212` in the foot, and `Alt` with the left arrow. It leaves once you have read on for a chapter.
+**Going back.** Following a note, a hit, a link or a contents line leaves a way back: `Back to Chapter 41` in the foot, and `Alt` with the left arrow. These moves inside a book make no entries in the app's history. While there is a way back, `Alt` with the left arrow takes it; when there is none, or it has gone because you read on into another chapter, the same keys leave the book for the place you came from, as everywhere.
 
 **Marking.** Select words: four words stand over them: *Mark*, *Note*, *Ask*, *Copy* (`M`, `N`, `A`, `Ctrl C`). *Note* puts the caret in the right margin at that line; there is no box and no Save. Pressing in the empty right margin starts a note on that line's sentence; pressing in the left asks an agent about it. Pressing a mark opens its note, or offers *Note* and *Remove*. Copying takes the words with their citation if *Copy with source* is on.
 
-**Type** (`T`): size, leading, measure, *Even* or *Ragged*, *Scroll* or *Turn*, paragraph numbers. One line of controls above the foot; the page changes as you do, and the panel covers none of the text.
+**Bookmarks** (`B`) hang as a ribbon from the head of the page. They are kept in the archive's `state.json` as `bookmarks.<work-id>`: `[{ textId, block, at, quote, frac, date }]`, where `at` is a place in the block's text and `quote` the words there. They are not notes, so they are not in `notes/` and no agent reads them. The place in each book is kept beside them as `place.<work-id>`.
+
+**Type** (`Y`, because `T` is the next theme everywhere): size, leading, measure, *Even* or *Ragged*, *Scroll* or *Turn*, paragraph numbers. One line of controls above the foot; the page changes as you do, and the panel covers none of the text.
+
+**Keys that would collide.** `K`, `C` and `X` answer an agent's offer while one is open in the margin. When none is, `C` is Contents.
 
 **A PDF.** The printed page stands on the left leaf, its text on the right; they follow each other. In a narrower window one replaces the other (`P`).
 
@@ -85,10 +92,11 @@ manuscripts/<ms-id>/manuscript.json     title, kind, targets, and the order of p
 manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
 manuscripts/<ms-id>/versions/<time>.json        a version: its name if it has one, and the chapters as they stood
 manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
-manuscripts/<ms-id>/undo.json           a cache; deleting it loses only the undo history
+.alexandria/undo/<ms-id>.json           a cache beside the app's others, not backed up; deleting it loses only the undo history
 ```
 
 - `n` in `ms-<slug>/<nn>` is a chapter's name, not its place. It is given once and never reused. The place is the order of `chapters` in `manuscript.json`, so moving a chapter breaks no note, link or citation.
+- `<time>` is like `2026-12-21T14-05-09Z`, with no colons, so it is a valid name on Windows.
 - Scene breaks are `***`. Notes to self are `<!-- ... -->`; those that begin `ax-` belong to `scholar`. Footnotes are `[^1]` with `[^1]: ...` at the chapter's end. Citations are `[@key, 12]`.
 - A chapter changed outside the app is never overwritten: saving says so, and both texts are kept.
 
@@ -103,12 +111,15 @@ manuscripts/<ms-id>/undo.json           a cache; deleting it loses only the undo
 | `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |
 | `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
 
+`order` is the whole structure, every time: a part's entry, then its chapters, then the next part's. It is written as `parts: [{ n, title }]` and `chapters: [...]` with each chapter's `part`, the shapes `manuscript.json` has now; nothing but chapters ever stands in `chapters`. `texts` carries only the chapters whose words changed. A chapter in `order` and not in `texts` keeps its words, and its file is not touched.
+
 A chapter missing from `order` goes to the archive's trash with its words; putting it back in `order` with its text brings it back under the same name. The older `PUT /api/manuscripts/:id/chapters/:n` stays, for importing drafts.
 
 ## What this needs from others
 
 - `import`: blocks as agreed (`h`, `verse`, `quote`, `letter`, `image`, `table`, `speech`, `pdf-page`, `break`), notes as `refs` out of the text, `label` only when the book prints one, `lang` and `dir`.
-- `data`: `chars` for every text, search in reading order with offsets, `clientId` on events.
+- `data`: `chars` for every text, search in reading order with offsets, `clientId` on events. Chapters in the order of `manuscript.json`, never sorted by `n`: `archive.mjs`, `writes.mjs` and the index all sort them today. The change to the first two comes with the storage; the index is `data`'s.
 - `scholar`: citations with exact offsets in the chapter, under 50 ms, numbered on from the chapter before.
 - `export`: leaves out notes to self, sets `***` as a break, takes the order from `chapters`.
+- `server`: the content policy has to allow the import map in `index.html`, which must stand in the page itself.
 - `core`: places as `mount(host, route, ctx)`, finer position in `route.state`, an import map.
