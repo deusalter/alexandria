@@ -29,6 +29,9 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
+  // ui-walk-graph checks that the graphs draw. Here a blank one stands in: without a graphics card,
+  // drawing the sky holds up the page for longer than the checks after it wait.
+  await ctx.route('**/ui/graphs/*/index.html*', r => r.fulfill({ contentType: 'text/html', body: '<!DOCTYPE html><title>Graph</title>' }));
 
   // 1. Keys 1–7 visit all seven places
   await runner.check('Shell: keys 1-7 navigate to all seven places', async () => {
