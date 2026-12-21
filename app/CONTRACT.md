@@ -18,8 +18,10 @@ Plain files a person or a coding agent can read without the app. Every write is 
 ```
 <archive>/
   books/<work-id>/source.epub        the file as imported
-  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, note
-  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind: 'p'|'h'|'verse'|'quote', text }], footnotes }
+  books/<work-id>/cover.<ext>        extracted cover image, when present
+  books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
+  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, tags, collections, note
+  books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
@@ -29,7 +31,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
   proposals/notes.jsonl                notes proposed by agents (never written into notes/)
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
-  trash/                               deleted agent memory, archived reader replies, deleted proposals, and trashed free notes (`trash/notes/manifest.jsonl`)
+  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, and trashed free notes (`trash/notes/manifest.jsonl`)
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
@@ -48,6 +50,13 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
 | `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Never cached. |
 | `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
+| `GET /api/works/:id/cover` | | Cover image bytes for the work |
+| `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
+| `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
+| `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
+| `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
+| `GET /api/trash` | | `{ items: [{ id, originalId, title, author, trashedAt, notesPreserved }] }` (newest first) |
+| `POST /api/trash/:id/restore` | | Moves book back into `books/` (reconnecting notes); `{ ok, work }` |
 | `POST /api/annotations` | `{ textId, block, start, end, quote, kind: 'mark'|'note', note? }` | `{ annotation }` |
 | `PATCH /api/annotations/:id` | `{ note?, kind? }` | `{ annotation }` |
 | `DELETE /api/annotations/:id` | | `{ ok }` |
