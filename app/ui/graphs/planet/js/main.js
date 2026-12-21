@@ -28,8 +28,7 @@ if (PARAM.embed) document.body.classList.add('embed');
 if (PARAM.hosted) document.body.classList.add('hosted');
 const $ = (s) => document.querySelector(s);
 const canvas = $('#gl');
-const IS_LIVE = Boolean(A && A.meta && A.meta.live);
-const PROV_WORD = IS_LIVE ? ['a book', 'your own', 'Claude', 'Codex', 'Antigravity'] : ['a book', 'her hand', 'Claude', 'Codex', 'Antigravity'];
+const PROV_WORD = ['a book', 'your own', 'Claude', 'Codex', 'Antigravity'];
 const BONE = [0.955, 0.93, 0.83];
 const ROAD = [0.12, 0.15, 0.36];
 export const STRATA_HEX = ['#4c2433', '#5d2a32', '#70322f', '#823c2b', '#934828', '#a25627', '#ae6529', '#b9762f', '#c28738', '#c99845', '#cfa857', '#d4b66c', '#d9c383', '#dfcf9b', '#e6dab3', '#ede4cb'];
@@ -88,7 +87,7 @@ window.addEventListener('message', async (ev) => {
 // ------------------------------------------------------------------ boot
 async function boot() {
   try { await Promise.all(['600 20px "Cormorant Garamond"', '700 20px "Cormorant Garamond"', '400 14px "EB Garamond"', 'italic 400 14px "EB Garamond"', '400 11px "IBM Plex Mono"', '500 12px "EB Garamond"'].map((f) => document.fonts.load(f))); } catch (e) { /* local fonts; proceed */ }
-  $('#load-n').textContent = IS_LIVE ? 'your archive’s' : fmt(PARAM.n);
+  $('#load-n').textContent = 'your archive’s';
   await new Promise((r) => setTimeout(r, 30));
   const tb = performance.now();
   W = buildWorld(A, { n: PARAM.n, seed: PARAM.seed });
@@ -184,10 +183,10 @@ function home(instant) {
     T = [1, 0, 0];
   } else {
     let c = [0, 0, 0];
-    for (const m of W.massifs) c = add(c, m.dir, W.isLive ? Math.sqrt(Math.max(1, m.count)) : m.count);
+    for (const m of W.massifs) c = add(c, m.dir, Math.sqrt(Math.max(1, m.count)));
     T = Math.hypot(c[0], c[1], c[2]) > 1e-4 ? norm(c) : W.massifs[0].dir.slice();
     // tip it a little so the limb and the terminator both show
-    T = norm(add(T, north(T), W.isLive ? -0.10 : -0.18));
+    T = norm(add(T, north(T), -0.10));
   }
   const dOrb = C.orbitD();
   if (instant) { C.T = T; C.N = north(T); C.D = dOrb; S.logD = S.tLogD = Math.log(dOrb); C.update(0); dirty = true; }
@@ -608,7 +607,7 @@ function buildScene() {
     let al = routeA * (focusMassif >= 0 && !mine ? 0.3 : 1) * (focus >= 0 ? 0.35 : 1) * (amb >= 0 && !hot ? 0.3 : 1) * (a.fold[r.a] || a.fold[r.b] ? 0.35 : 1);
     if (hot) al = 1;
     const cnt = r.byYear[yk];
-    const w = ((W.isLive ? 1.35 : 0.5) + (W.isLive ? 0.55 : 0.62) * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
+    const w = (1.35 + 0.55 * Math.log2(1 + cnt)) * (1 - 0.25 * S.wRegion - 0.35 * S.wGround) * (hot ? 1.3 : 1) * (S.mode === 'orbit' ? 0.85 : 1);
     const P = routeP3(r);
     pushPolyline(P, w + 2.4, 0, 0, BONE, al * 0.85, 0);
     pushPolyline(P, w, r.kinds[KIND.bridges] >= 2 || r.kinds[KIND.bridges] / r.count > 0.12 ? 8 : 0, 0, ROAD, al, 0, S.routeScreen);
@@ -646,7 +645,7 @@ function buildScene() {
       if (W.year[i] > yi || budget <= 0) return;
       const D = W.dirs; if (D[3 * i] * T[0] + D[3 * i + 1] * T[1] + D[3 * i + 2] * T[2] < cosR) return;
       const isHead = W.head[i] === i; const g = S.wGround;
-      if (g < 0.3 && !isHead && W.deg[i] < (W.isLive ? 4 : 10) && i !== focus && !S.neigh.has(i)) return;
+      if (g < 0.3 && !isHead && W.deg[i] < 4 && i !== focus && !S.neigh.has(i)) return;
       const p = recP(i); if (!inInner(p[0], p[1], 20) || p[2] < C.near) return;
       const d = W.dir(i); if (!C.visible(lp(d, W.er[i]), d)) return;
       budget--; S.visRecs.push(i); S.pick.push(i, p[0], p[1]);
@@ -740,7 +739,7 @@ function computeNeigh() { const f = S.selected >= 0 ? S.selected : S.hover; S.ne
 function kindsLine(kinds, max = 4) { return [...kinds].map((c, k) => [c, k]).filter(([c]) => c > 0).sort((a, b) => b[0] - a[0]).slice(0, max).map(([c, k]) => `${fmt(c)} ${KIND_NAMES[k]}`).join(' · '); }
 function routeTip(r) { const yk = yIdx(); return `<b>${esc(W.massifs[r.a].name)}</b> <i>to</i> <b>${esc(W.massifs[r.b].name)}</b><span>${fmt(r.byYear[yk])} relations cross between them${r.pass ? ', over a pass at ' + Math.round(r.pass.e * 1000) : ''}</span><span class="k">${kindsLine(r.kinds)}</span>`; }
 function massifTip(c) { const m = W.massifs[c], yk = yIdx(), rel = W.massifRel[c]; return `<b>${esc(m.name)}</b><span>${fmt(W.massifYear[c][yk])} records · ${fmt(rel.within)} relations within, ${fmt(rel.out)} to other massifs</span><span class="k">${W.headsOf[c].filter((h) => h.peak).length} summits · click to come down over it</span>`; }
-function nodeTip(i) { const n = W.g.nodes[i]; const yr = W.isLive ? fmtYear(n.year) : n.year; const kind = W.isLive ? 'click to inspect' : (W.real[i] ? 'a real record — click to read it' : 'a generated record (plausible, not true)'); return `<b class="${W.prov[i] >= 2 ? 'agent' : W.prov[i] === 1 ? 'human' : ''}">${esc(n.label)}</b><span>${TYPE_NAMES[W.type[i]]} · ${PROV_WORD[W.prov[i]]}${yr ? ' · ' + yr : ''} · ${fmt(W.deg[i])} relations</span><span class="k">${kind}</span>`; }
+function nodeTip(i) { const n = W.g.nodes[i]; const yr = fmtYear(n.year); return `<b class="${W.prov[i] >= 2 ? 'agent' : W.prov[i] === 1 ? 'human' : ''}">${esc(n.label)}</b><span>${TYPE_NAMES[W.type[i]]} · ${PROV_WORD[W.prov[i]]}${yr ? ' · ' + yr : ''} · ${fmt(W.deg[i])} relations</span><span class="k">click to inspect</span>`; }
 function clickAt(sx, sy) {
   const p = pickAt(sx, sy);
   if (p.node !== undefined) { select(p.node, false); return; }
@@ -805,8 +804,8 @@ function labelSet() {
     const cnt = W.massifYear[m.c][yk]; if (!cnt || a.fold[m.c]) continue;
     if (!seen(m.top.top, m.top.e)) continue;
     const showCnt = showAllCounts || S.hoverMassif === m.c || (S.selected >= 0 && W.cl[S.selected] === m.c);
-    const fsMax = W.isLive ? 19 : 25;
-    const fs = Math.round(Math.max(12, Math.min(fsMax, (W.isLive ? 10 : 8) + (W.isLive ? 1.5 : 2.0) * Math.sqrt(m.count / 10))) * (a.promote === m.c ? 1.3 : 1) * (S.uiScale || 1));
+    const fsMax = 19;
+    const fs = Math.round(Math.max(12, Math.min(fsMax, 10 + 1.5 * Math.sqrt(m.count / 10))) * (a.promote === m.c ? 1.3 : 1) * (S.uiScale || 1));
     out.push({ id: 'm' + m.c, kind: 'massif', x: m.top.top, e: m.top.e, html: [esc(m.name), showCnt ? fmt(cnt) : ''], fs, pri: 1e6 + m.count + (a.promote === m.c ? 1e7 : 0), alpha: (S.portolanInk ? 1 : (a.promote >= 0 && a.promote !== m.c ? 0.72 : 1)) });
   }
   // region: the range named across its ground, the summits (counts on hover/selection), the passes on the main roads
@@ -844,13 +843,13 @@ function labelSet() {
       const cnt = h.byYear[yk]; if (!cnt || a.fold[h.cluster]) continue;
       if (mergedHeads.has(h.node)) continue;
       const i = h.node;
-      if (majorOnly && i !== focus && W.massifs[h.cluster].top !== h && cnt < (W.isLive ? 10 : 45)) continue;
+      if (majorOnly && i !== focus && W.massifs[h.cluster].top !== h && cnt < 10) continue;
       const d = h.peak ? h.top : W.dir(i), e = h.peak ? h.e : W.er[i];
       if (!seen(d, e)) continue;
       const showCnt = showAllCounts || i === focus;
       out.push({ id: 'h' + i, kind: 'summit', x: d, e, node: i, peak: h.peak, html: [esc(short(W.g.nodes[i].label, 34)), showCnt ? fmt(cnt) : ''], prov: W.prov[i], pri: 5e5 + cnt, alpha: 1 });
     }
-    if (S.wRegion > 0.05 && focus < 0) for (const k of (S.routeTop || [])) { const r = W.routes[k]; if (!r.pass || r.byYear[yk] < (W.isLive ? 2 : 6)) continue; if (!seen(r.pass.d, r.pass.e)) continue; const showCnt = showAllCounts || S.hoverRoute === k; out.push({ id: 'r' + k, kind: 'pass', x: r.pass.d, e: r.pass.e, html: [showCnt ? fmt(r.byYear[yk]) : ''], pri: 3e5 + r.byYear[yk], alpha: 1 }); }
+    if (S.wRegion > 0.05 && focus < 0) for (const k of (S.routeTop || [])) { const r = W.routes[k]; if (!r.pass || r.byYear[yk] < 2) continue; if (!seen(r.pass.d, r.pass.e)) continue; const showCnt = showAllCounts || S.hoverRoute === k; out.push({ id: 'r' + k, kind: 'pass', x: r.pass.d, e: r.pass.e, html: [showCnt ? fmt(r.byYear[yk]) : ''], pri: 3e5 + r.byYear[yk], alpha: 1 }); }
   }
   // ground: records along the contours they live on, each with its own sentence if it has one
   if (S.wGround > 0.05 || focus >= 0) {
@@ -1011,7 +1010,7 @@ function updateChrome() {
   }
   // the cartouche of a published sheet
   const ct = $('#cartouche');
-  if (a.sheet && !S.untouched) { const sg = agentOf(a.sheet.agent); const styleNote = a.plate === 'vellum' ? 'Swiss vellum plate' : a.plate === 'portolan' ? 'Florentine portolan folio' : a.plate === 'copperplate' ? 'Smoked copperplate orrery' : (a.atmo && a.atmo !== 'clear' ? a.atmo : (a.projection === 'sheet' ? 'Lambert azimuthal equal-area' : 'Orthographic globe')); ct.innerHTML = `<div class="sn">Sheet ${AG.roman(a.sheet.n)}</div><div class="tt">${esc(a.sheet.title)}</div><div class="by" style="color:${sg.col}"><span class="lz" style="--ac:${sg.col}">${sg.sig}</span> surveyed by ${sg.name} · ${esc(a.sheet.date || '19 Dec 2026')}</div><div class="tech">${styleNote} · heights ×${a.exag} · sun ${Math.round(a.light.alt)}° from the ${AG.compass(a.light.az)} · ${fmt(W.N)} records</div>`; ct.hidden = false; ct.style.setProperty('--ac', sg.col); }
+  if (a.sheet && !S.untouched) { const sg = agentOf(a.sheet.agent); const styleNote = a.plate === 'vellum' ? 'Swiss vellum plate' : a.plate === 'portolan' ? 'Florentine portolan folio' : a.plate === 'copperplate' ? 'Smoked copperplate orrery' : (a.atmo && a.atmo !== 'clear' ? a.atmo : (a.projection === 'sheet' ? 'Lambert azimuthal equal-area' : 'Orthographic globe')); ct.innerHTML = `<div class="sn">Sheet ${AG.roman(a.sheet.n)}</div><div class="tt">${esc(a.sheet.title)}</div><div class="by" style="color:${sg.col}"><span class="lz" style="--ac:${sg.col}">${sg.sig}</span> surveyed by ${sg.name} · ${esc(a.sheet.date || new Date().toISOString().slice(0, 10))}</div><div class="tech">${styleNote} · heights ×${a.exag} · sun ${Math.round(a.light.alt)}° from the ${AG.compass(a.light.az)} · ${fmt(W.N)} records</div>`; ct.hidden = false; ct.style.setProperty('--ac', sg.col); }
   else ct.hidden = true;
   if (S.legend) buildLegend();
 }
@@ -1019,31 +1018,27 @@ function buildLegend() {
   const el = $('#legend'); const a = arr();
   const kinds = KIND_NAMES.map((k, i) => `<div class="row">${lineSample(i, i === KIND.inferred ? 2 : 1)}<span>${k}</span></div>`).join('');
   const eg = a.exag !== 1 && a.exagBy ? agentOf(a.exagBy) : null;
-  const strataCopy = W.isLive
-    ? `<p><b>The rock is elevation.</b> Hypsometric relief bands rise from oxblood along the shoreline through amber and ochre to pale bone on the highest crowns.</p><div class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</div><div class="sy"><span>coast</span><span>slopes</span><span>highland</span><span>crown</span></div>`
-    : `<p><b>The rock is the years.</b> Ground of a given height takes the colour of the year its massif first stood that high: oxblood 2011 at every foot to bone 2026 on the crowns.</p><div class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</div><div class="sy"><span>2011</span><span>2016</span><span>2021</span><span>2026</span></div>`;
-  const ownerHand = W.isLive ? 'your own' : 'her own';
+  const strataCopy = `<p><b>The rock is elevation.</b> Hypsometric relief bands rise from oxblood along the shoreline through amber and ochre to pale bone on the highest crowns.</p><div class="strata">${STRATA_HEX.map((h) => `<i style="background:${h}"></i>`).join('')}</div><div class="sy"><span>coast</span><span>slopes</span><span>highland</span><span>crown</span></div>`;
   el.innerHTML = `
   <h3>How to read the planet</h3>
   <p class="stats">${fmt(W.N)} records · ${fmt(W.E)} relations · ${W.C} massifs</p>
-  <p class="honesty">Land is records and its height their count; ${W.isLive ? 'the bands are elevation' : 'the rock is the years'}; every road is real relations over a real pass; the sea is where nothing has been written. Air, cloud, stars and night lights are decoration (<b>D</b>). An agent may arrange the survey, never move or raise the land (<b>U</b> shows it untouched).</p>
-  <p><b>Land is records.</b> Every record raises the ground where it lies, by its relations (1 + ½·relations<sup>0.62</sup>), smoothed over a league, a furlong and a chain. Where nothing has been written the ground falls below the sea. A massif is ${W.isLive ? 'a work or collection' : 'a motif'}; its place on the globe is set by its relations, so related subjects are neighbours.</p>
+  <p class="honesty">Land is records and its height their count; the bands are elevation; every road is real relations over a real pass; the sea is where nothing has been written. Air, cloud, stars and night lights are decoration (<b>D</b>). An agent may arrange the survey, never move or raise the land (<b>U</b> shows it untouched).</p>
+  <p><b>Land is records.</b> Every record raises the ground where it lies, by its relations (1 + ½·relations<sup>0.62</sup>), smoothed over a league, a furlong and a chain. Where nothing has been written the ground falls below the sea. A massif is a work or collection; its place on the globe is set by its relations, so related subjects are neighbours.</p>
   ${strataCopy}
   <p class="${eg ? 'changed' : ''}" ${eg ? `style="--ac:${eg.col}"` : ''}><b>Height</b> is √(records ÷ the 98.5th-percentile height). ${eg ? `<span class="ch" style="color:${eg.col}">The land is now stood up ×${a.exag} by ${eg.name}: the order of heights is unchanged, their proportions are not.</span>` : 'Shown true (×1): the land stands taller as you come down (a globe from orbit, a landscape at the ground), the same for every massif.'}</p>
   <p><span class="tri">△</span> <b>Spot heights</b> stand on true summits; the number is the records on that summit’s slopes (for a massif, all its records).</p>
   <div class="row">${routeSample()}<span><b>Roads</b> between massifs keep to high ground and cross at the lowest real pass; width = relations between them.</span></div>
   <h4>Relations, close up: pattern is the kind</h4><div class="kinds">${kinds}</div>
   <h4>and colour is the hand</h4>
-  <div class="hands">${['book', ownerHand, 'Claude', 'Codex', 'Antigravity'].map((n, p) => `<div class="row">${lineSample(KIND.echoes, p)}<span>${n}${p >= 2 ? ' (open stroke)' : ''}</span></div>`).join('')}</div>
+  <div class="hands">${['book', 'your own', 'Claude', 'Codex', 'Antigravity'].map((n, p) => `<div class="row">${lineSample(KIND.echoes, p)}<span>${n}${p >= 2 ? ' (open stroke)' : ''}</span></div>`).join('')}</div>
   <p class="small">An agent’s <i>reading</i> (a relation it proposes) is drawn open, or as a chain of rings sparser as its confidence falls.</p>
   <h4>An agent’s arrangement</h4>
   <div class="row">${inkSample()}<span>An <b>expedition</b> inked by an agent: a hairline threaded with open lozenges, in its colour, only along real roads.</span></div>
   <p class="small">Names of seas and ranges, notes and sheets set by an agent are lettered in its colour with its siglum (<span style="color:#a87805">Cl</span> Claude, <span style="color:#264fad">Cx</span> Codex, <span style="color:#753399">Ag</span> Antigravity). Agents may shift light, atmosphere (alpenglow, nocturne, polar frost, eclipse) or cartographic plate (vellum, portolan, copperplate) without altering heights, positions or year strata. <b>U</b> shows the untouched record; <b>E</b> lists every directive and <b>Backspace</b> steps back.</p>
   <h4>Survey marks</h4>
   <div class="marks">${TYPE_NAMES.map((t, k) => `<span>${markSample(k, true)}${t}</span>`).join('')}</div>
-  <p class="small">${markSample(2, true)} solid: a real record. ${markSample(2, false)} open: generated around the real ones.</p>
   <h4>Decoration (D)</h4>
-  <p class="small">The air at the limb and over the distance, the stars, the grain${W.isLive ? ', and on the night side the warm lights of recent writing' : ', and on the night side the lights of the last two years’ writing (2025–26, as they fall)'}. Nothing decorative is drawn as a line between two marks; no height or layer moves when decoration goes.</p>
+  <p class="small">The air at the limb and over the distance, the stars, the grain, and on the night side the warm lights of recent writing. Nothing decorative is drawn as a line between two marks; no height or layer moves when decoration goes.</p>
   <h4>Keys</h4>
   <dl class="keygrid">
     <dt>Drag</dt><dd>turn the world</dd>
@@ -1058,7 +1053,7 @@ function buildLegend() {
     <dt>L</dt><dd>this legend</dd>
     <dt>D</dt><dd>decoration on/off</dd>
     <dt>A</dt><dd>ambient tour</dd>
-    <dt>Y</dt><dd>${W.isLive ? 'replay years' : 'replay years 2011–2026'}</dd>
+    <dt>Y</dt><dd>replay years</dd>
     <dt>O</dt><dd>globe / unrolled Lambert sheet</dd>
     <dt>0 / Home</dt><dd>back to orbit</dd>
     <dt>Arrows</dt><dd>turn</dd>
@@ -1292,7 +1287,7 @@ addEventListener('keydown', (e) => {
   if (k === '0' || k === 'Home') { home(false); return; }
   if (k === '+' || k === '=') { zoomBy(0.7); return; }
   if (k === '-' || k === '_') { zoomBy(-0.7); return; }
-  if (k === 'Enter' && S.selected >= 0 && PARAM.hosted && W.isLive) { openInArchive(S.selected); return; }
+  if (k === 'Enter' && S.selected >= 0 && PARAM.hosted) { openInArchive(S.selected); return; }
   if (k === 'Enter' && S.hover >= 0) { select(S.hover, true); return; }
   if (k === 'y' || k === 'Y') { S.yearAnim = { from: Y0 - 0.6, to: Y1 + 0.999, t: 0, T: REDUCED ? 0.01 : 16 }; return; }
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(k)) { S.keys.add(k); S.fly = null; e.preventDefault(); }
@@ -1397,10 +1392,10 @@ function nextAct() {
 }
 function actYears() {
   const a = amb; a.act = 'years'; a.route = -1; a.traveller = null; home(false);
-  if (REDUCED) { S.year = Y1 + 0.999; showCaption(`<div class="q">The world as it stands: every record raises the ground where it is kept.</div><div class="who">${W.isLive ? '' : '2011 to 2026 · '}${fmt(W.N)} records</div>`, 9, 0); after(10, nextAct); return; }
+  if (REDUCED) { S.year = Y1 + 0.999; showCaption(`<div class="q">The world as it stands: every record raises the ground where it is kept.</div><div class="who">${fmt(W.N)} records</div>`, 9, 0); after(10, nextAct); return; }
   S.yearAnim = { from: Y0 - 0.6, to: Y1 + 0.999, t: 0, T: 14, done: () => after(2, nextAct) };
   S.spin = { axis: north(C.T), w: 0.05, hold: true };
-  showCaption(`<div class="q">The world as it stood, year by year: every record raises the ground where it is kept.</div><div class="who">${W.isLive ? '' : '2011 to 2026 · '}${fmt(W.N)} records</div>`, 9, 2.5);
+  showCaption(`<div class="q">The world as it stood, year by year: every record raises the ground where it is kept.</div><div class="who">${fmt(W.N)} records</div>`, 9, 2.5);
 }
 function actTurn() {
   const a = amb; a.act = 'turn'; a.route = -1; a.traveller = null;
@@ -1409,7 +1404,7 @@ function actTurn() {
   if (REDUCED) { C.T = norm(add(m.dir, north(m.dir), -0.25)); C.N = north(C.T); C.D = C.orbitD(); S.logD = S.tLogD = Math.log(C.D); dirty = true; }
   else { flyTo(norm(add(m.dir, north(m.dir), -0.25)), C.orbitD(), null, { T: 5 }); after(5, () => { if (S.ambient && a.act === 'turn') S.spin = { axis: north(C.T), w: 0.06, hold: true }; }); }
   const gloss = A.get(W.g.clusters[m.c].motif)?.gloss;
-  showCaption(`<div class="q">${esc(gloss || m.name)}</div><div class="who">${gloss ? (W.isLive ? 'your gloss on ' : 'her gloss on ') + esc(m.name) + ' · ' : ''}${fmt(m.count)} records</div>`, 12, 2);
+  showCaption(`<div class="q">${esc(gloss || m.name)}</div><div class="who">${gloss ? 'your gloss on ' + esc(m.name) + ' · ' : ''}${fmt(m.count)} records</div>`, 12, 2);
   after(16, () => S.ambient && a.act === 'turn' && nextAct());
 }
 function actJourney() {
@@ -1511,7 +1506,7 @@ function applyViewParams() {
   const put = (T, D, N) => { C.T = T; C.N = N || north(T); C.D = D; S.logD = S.tLogD = Math.log(D); C.update(0); dirty = true; };
   if (z === 'orbit') { if (massif >= 0) { const m = W.massifs[massif]; put(norm(add(m.dir, north(m.dir), -0.2)), C.orbitD()); } else if (node >= 0) put(W.dir(node), C.orbitD()); }
   else if (z === 'region') { const c = massif >= 0 ? massif : node >= 0 ? W.cl[node] : 0; const m = W.massifs[c]; put(node >= 0 ? W.dir(node) : m.top.top, Dfor('region', c)); }
-  else if (z === 'ground') { if (node < 0) node = W.g.nodes.findIndex((n) => n.ref === 'h-2019-03-17'); if (node < 0) node = W.massifs[Math.max(0, massif)].top.node; const N = north(W.dir(node)); put(norm(add(W.dir(node), N, -C.Dmin * 1.2)), Dfor('ground'), N); }
+  else if (z === 'ground') { if (node < 0 && W.massifs.length) node = W.massifs[Math.max(0, massif)].top.node; if (node >= 0) { const N = north(W.dir(node)); put(norm(add(W.dir(node), N, -C.Dmin * 1.2)), Dfor('ground'), N); } }
   else if (!isNaN(+z)) put(C.T, D_ORBIT / 2 ** +z);
   if (PARAM.select) { const i = W.g.nodes.findIndex((n) => n.id === PARAM.select || n.ref === PARAM.select); if (i >= 0) { select(i, false); const D1 = Dfor('ground') * 1.8; put(offsetForBook(W.dir(i), D1), D1); } }
 }

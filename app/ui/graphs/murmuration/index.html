@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/ui/fonts/fonts.css">
 <style>
 /* Type: Spectral for everything read (a screen face drawn for long reading, not the set's Source Serif);
-   Instrument Serif for the plate's titles and flock names; Caveat for her own hand. Nothing read is under 11px. */
+   Instrument Serif for the plate's titles and flock names; Caveat for your own hand. Nothing read is under 11px. */
 :root { font-synthesis: none; --ui-scale: 1; --ink: #1d1b1a; --ink2: #4a4542; --paper: #eee7db; --rubric: #a63a17; --gen: #66615c;
   --h-claude: #8b3a17; --h-codex: #0f5157; --h-antigravity: #5c2d66; --h-book: #2b2826; --h-human: #241a14; }
 * { box-sizing: border-box; }
@@ -54,7 +54,7 @@ body.night .lead { background: rgba(246,238,224,.6); }
 .cap.on-dark b { color: rgba(246,238,224,.94); text-shadow: 0 0 3px rgba(10,12,24,.92), 0 0 9px rgba(10,12,24,.68); }
 .cap.on-dark .h-claude { color: #f0b48e; } .cap.on-dark .h-codex { color: #9fd6d6; } .cap.on-dark .h-antigravity { color: #dcb2e6; }
 
-/* the shore: her years, west to east */
+/* the shore: years, west to east */
 #years { position: fixed; left: 0; right: 0; bottom: 64px; height: 26px; pointer-events: none; opacity: 0; }
 #years > span { position: absolute; left: 0; bottom: 0; font: 400 max(11.5px, calc(13px * var(--ui-scale)))/1 "Spectral", serif; font-variant-numeric: oldstyle-nums lining-nums; color: rgba(255,247,234,.9);
   text-shadow: 0 0 6px rgba(18,16,20,.55); will-change: transform; }
@@ -288,28 +288,26 @@ body.hosted #colophon, body.hosted #arr-mark, body.hosted #hints, body.hosted #s
 <div id="page"></div>
 <div id="legend">
   <h3>How to read the sky</h3>
-  <p class="stats">The archive of Ines Varley, at dusk over the Forth · <span id="count"></span></p>
+  <p class="stats">Your archive at dusk · <span id="count"></span></p>
   <p class="rule">A bird in flight is only a likeness; a bird that has landed stands where the archive puts it, and only landed birds are joined by lines. <b>D</b> removes all that flies.</p>
-  <p class="enc">Flocks lie by her years in them, earlier to the west; the agents’ flocks fly higher. A tight flock is densely bound within; a stretched one leans toward the flock it shares most with; a restless one is recent. Hover a flock for its bird count and to bring it down.</p>
+  <p class="enc">Flocks lie by year, earlier to the west; agent-heavy flocks fly higher. A tight flock is densely bound within; a stretched one leans toward the flock it shares most with. Hover a flock for its count and to bring it down.</p>
   <div class="sec">In flight</div>
-  <div class="row"><canvas data-m="flock"></canvas><span><b>a dark flock is one theme in the archive</b> (e.g. <i>Whiteness</i>): its records flying together with faint followers; dark folds are where the flock banks edge-on</span></div>
+  <div class="row"><canvas data-m="flock"></canvas><span><b>a dark flock is one work or theme in the archive</b>: its records flying together with faint followers; dark folds are where the flock banks edge-on</span></div>
   <div class="row"><canvas data-m="bird"></canvas>a record of the archive</div>
-  <div class="row"><canvas data-m="gbird"></canvas>a generated stand-in: paler, smaller</div>
   <div class="row"><canvas data-m="follow"></canvas>a follower: lends the flock its mass</div>
   <div class="row"><canvas data-m="stream"></canvas><span>relations crossing between flocks: <span id="streamrate">birds for each relation</span></span></div>
   <div class="row"><canvas data-m="lead"></canvas>a hairline ties a name to its flock when the name cannot sit against it; it is not a relation</div>
   <div class="sec">Arranged by an agent</div>
   <div class="row"><canvas data-m="track"></canvas>a figure an agent drew the flocks into, named and signed in its colour</div>
   <div class="row"><canvas data-m="placed"></canvas><span>a coloured glyph (<i>C</i>, <i>Cx</i>, <i>Ag</i>) marks arranged flocks; hover for details; folded flocks recede into mist</span></div>
-  <div class="row"><canvas data-m="shore"></canvas><span>the shore notes when flocks stand off her years or were moved aside; <b>U</b> shows the sky untouched</span></div>
+  <div class="row"><canvas data-m="shore"></canvas><span>the shore notes when flocks stand off the years or were moved aside; <b>U</b> shows the sky untouched</span></div>
   <div class="enc">An arrangement moves only what flies. A landed bird always goes home: the roosts stand where the archive puts them.</div>
   <div class="sec">Landed: the true layout</div>
   <div class="row"><canvas data-m="roost"></canvas>a roost: a hub and the records around it, oldest nearest</div>
   <div class="row"><canvas data-m="node"></canvas>passage, note, memory, scene; size is degree</div>
-  <div class="row"><canvas data-m="gen"></canvas>a generated stand-in, in grey</div>
   <div class="row"><canvas data-m="hub"></canvas>work, author or motif</div>
   <div class="row"><canvas data-m="hyp"></canvas>an agent’s hypothesis or discovery</div>
-  <div class="row"><canvas data-m="prov"></canvas>book · her hand · Claude · Codex · Antigravity</div>
+  <div class="row"><canvas data-m="prov"></canvas>book · your hand · Claude · Codex · Antigravity</div>
   <div class="sec">Relations</div>
   <div class="row"><canvas data-m="bundle"></canvas>a band between roosts or flocks; width is the count</div>
   <div class="row"><canvas data-m="k-contains"></canvas>contains</div>
