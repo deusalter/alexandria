@@ -1,0 +1,136 @@
+// Sets a book's blocks as a page. Takes the shapes the importers write and returns elements; knows nothing of
+// themes, servers or scrolling. The text of a block is never changed: `el._text` is the book's, letter for letter.
+import { SHY } from './hyphenate.js';
+
+export function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+    else if (k === 'class') el.className = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  el.append(...kids.flat().filter((k) => k != null && k !== false));
+  return el;
+}
+
+const kindOf = (b) => ({ para: 'p', heading: 'h', stanza: 'verse', blockquote: 'quote' })[b.kind || b.type] || b.kind || b.type || 'p';
+export const textOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
+
+// Styled runs of text[from, to). `spans` are { s, e, tag, cls, data }, `points` are { at, el } put between letters.
+function runsInto(parent, text, from, to, spans, points, soften) {
+  const cuts = new Set([from, to]);
+  for (const x of spans) { if (x.s > from && x.s < to) cuts.add(x.s); if (x.e > from && x.e < to) cuts.add(x.e); }
+  for (const p of points) if (p.at > from && p.at < to) cuts.add(p.at);
+  const at = [...cuts].sort((a, b) => a - b);
+  const drop = (i) => points.filter((p) => p.at === i && !p.done).forEach((p) => { p.done = true; parent.append(p.el); });
+  // Words are broken over the whole stretch first, so a mark that ends inside a word does not change where it breaks.
+  const soft = soften(text.slice(from, to));
+  const pos = (i) => { let n = from, k = 0; while (k < soft.length && n < i) { if (soft[k] !== SHY || text.includes(SHY)) n++; k++; } return k; };
+  for (let i = 0; i < at.length - 1; i++) {
+    const s = at[i], e = at[i + 1];
+    let node = document.createTextNode(soft.slice(pos(s), pos(e)));
+    for (const x of spans.filter((q) => q.s <= s && e <= q.e).sort((a, b) => a.rank - b.rank)) {
+      node = h(x.tag, { class: x.cls, ...x.data }, node);
+    }
+    parent.append(node); drop(e);
+  }
+}
+
+const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'span', 'sc', 3]];
+
+function spansFor(b, marks) {
+  const out = [];
+  for (const [key, tag, cls, rank] of STYLES) for (const [s, e] of b[key] || []) out.push({ s, e, tag, cls, rank });
+  // A printed note mark that is still among the words: it links, and counts as text.
+  for (const r of b.own || []) out.push({ s: r.start, e: r.end, tag: 'a', cls: 'fnref', rank: 8, data: { href: '#', 'data-note': r.id, role: 'doc-noteref' } });
+  // Marks that overlap are cut into stretches, each naming every mark on it.
+  const cuts = [...new Set(marks.flatMap((m) => [m.start, m.end]))].sort((a, z) => a - z);
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const on = marks.filter((m) => m.start <= cuts[i] && cuts[i + 1] <= m.end); if (!on.length) continue;
+    const lead = on.find((m) => m.note) || on[0];
+    out.push({ s: cuts[i], e: cuts[i + 1], tag: 'mark', cls: `hl k-${lead.kind || 'mark'}${on.some((m) => m.note) ? ' noted' : ''}`, rank: 9, data: { 'data-a': on.map((m) => m.id).join(' ') } });
+  }
+  return out;
+}
+
+// b: a block. o: { marks, soften, asset(src), n }
+export function setBlock(b, o = {}) {
+  const kind = kindOf(b), text = textOf(b), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
+  const soften = kind === 'verse' || kind === 'h' || kind === 'pdf-page' ? (t) => t : o.soften || ((t) => t);
+  const spans = spansFor(b, marks);
+  const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
+  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && from === 0).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften); return el; };
+  let el;
+  if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
+  else if (kind === 'verse') {
+    el = h('div', { class: 'blk stanza' });
+    let from = 0;
+    text.split('\n').forEach((line, i) => {
+      const src = Array.isArray(b.lines) ? b.lines[i] : null, own = /^[ \u00A0\t]*/.exec(line)[0].length;
+      const indent = src && typeof src === 'object' && src.indent != null ? src.indent : Math.min(6, own / 2);
+      el.append(put(h('span', { class: 'line', style: indent ? `--in:${indent}` : null }), from, from + line.length));
+      from += line.length + 1;
+    });
+  } else if (kind === 'quote') {
+    el = put(h('blockquote', { class: 'blk blk-quote' }));
+    if (b.attribution) el.append(h('footer', { class: 'attribution', 'data-x': '' }, b.attribution));
+  } else if (kind === 'speech') {
+    el = h('p', { class: 'blk speech' });
+    if (b.speaker) el.append(h('span', { class: 'speaker', 'data-x': '' }, b.speaker + ' '));
+    put(el);
+  } else if (kind === 'letter') {
+    el = h('div', { class: 'blk letter' });
+    const side = (cls, t) => t && el.append(h('div', { class: cls, 'data-x': '' }, t));
+    side('dateline', b.dateline); side('salutation', b.salutation);
+    let from = 0;
+    for (const p of text.split('\n')) { el.append(put(h('span', { class: 'line para' }), from, from + p.length)); from += p.length + 1; }
+    side('signature', b.signature);
+  } else if (kind === 'image' || kind === 'pdf-page') {
+    const pic = h('img', { src: o.asset ? o.asset(b.src) : b.src, alt: b.alt || '', width: b.width, height: b.height, loading: 'lazy', decoding: 'async' });
+    el = h('figure', { class: 'blk plate' + (kind === 'pdf-page' ? ' pdf-page' : '') }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
+  } else if (kind === 'table') {
+    const row = (cells, tag) => h('tr', null, cells.map((c) => h(tag, null, c)));
+    el = h('figure', { class: 'blk table', tabindex: '0' }, h('table', null,
+      b.caption ? h('caption', { 'data-x': '' }, b.caption) : null,
+      b.headers?.length ? h('thead', null, b.headers.map((r) => row(r, 'th'))) : null,
+      h('tbody', null, (b.rows || []).map((r) => row(r, 'td')))));
+  } else if (kind === 'break') el = h('div', { class: 'blk break' + (text ? '' : ' bare'), role: 'separator' }, text ? put(h('span')) : '');
+  else {
+    el = put(h('p', { class: 'blk' + (/^[“‘"'«]/.test(text) ? ' quoted' : '') }));
+  }
+  if (text.includes(SHY)) el.dataset.shy = 'own';
+  if (b.lang) el.lang = b.lang; if (b.dir) el.dir = b.dir;
+  if (b.id) el.dataset.block = b.id;
+  el._text = text;
+  // The number goes in front: after the last word it makes Chromium justify the last line too.
+  if (o.n != null && !['h', 'break', 'image', 'pdf-page', 'table'].includes(kind)) el.prepend(h('span', { class: 'pn', 'data-x': '', 'aria-hidden': 'true' }, String(o.n)));
+  return el;
+}
+
+// The opening of a chapter: its number, its name, then the text. Nothing else stands between them.
+export function setOpening({ label, title }) {
+  const same = label && title && label.trim().toLowerCase() === title.trim().toLowerCase();
+  return h('header', { class: 'text-head' + (label && !same ? '' : ' unnumbered') },
+    label && !same ? h('div', { class: 'chap label' }, label) : null,
+    h('h1', { class: 'text-title' }, title || label || ''));
+}
+
+// Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
+// stands alone (no quotation mark before it, no comma after it, which would grow with it).
+export function markOpening(blocks) {
+  const first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
+  first.classList.add('first');
+  if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’]/u.test(first._text)) first.classList.add('drop');
+}
+
+// A footnote, beside its line or under it.
+export function setNote(f, o = {}) {
+  const paras = f.paragraphs || [f.text || ''];
+  return h('aside', { class: 'fnote', 'data-note': f.id, role: 'doc-footnote' },
+    paras.map((p, i) => { const el = h('p', { class: 'fpara' });
+      if (i === 0) el.append(h('span', { class: 'fnmark', 'data-x': '' }, (f.mark || '*') + ' '));
+      const pick = (k) => { const v = f[k]; return v && Array.isArray(v[i]) && Array.isArray(v[i][0]) ? v[i] : i === 0 && v && typeof v[0]?.[0] === 'number' ? v : []; };
+      runsInto(el, p, 0, p.length, spansFor({ em: pick('em'), strong: pick('strong'), sc: pick('sc') }, []), [], o.soften || ((t) => t));
+      return el; }));
+}
