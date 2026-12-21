@@ -333,12 +333,13 @@ function stripDuplicateChapterHeading(blocks, chapterTitle) {
  * and per-page bottom footnotes above a short hairline rule.
  */
 function buildPaginatorScript({ rectoChapters, bookRunningHead, includeHalfTitle }) {
+  const safeBookHead = JSON.stringify(bookRunningHead).replace(/</g, '\\u003c');
   return `
 window.__ALEX_PAGINATE__ = function paginateBook() {
   const source = document.getElementById('book-source');
   const output = document.getElementById('book-pages');
   const rectoChapters = ${JSON.stringify(Boolean(rectoChapters))};
-  const bookHead = ${JSON.stringify(bookRunningHead)};
+  const bookHead = ${safeBookHead};
 
   const toRoman = (num) => {
     const tbl = [[1000,'m'],[900,'cm'],[500,'d'],[400,'cd'],[100,'c'],[90,'xc'],[50,'l'],[40,'xl'],[10,'x'],[9,'ix'],[5,'v'],[4,'iv'],[1,'i']];
@@ -422,11 +423,14 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     const lines = [];
     for (const r of raw) {
       const last = lines[lines.length - 1];
-      if (last && Math.abs(r.top - last.top) < Math.min(r.height, last.height) * 0.55) {
+      if (last && Math.abs(r.top - last.top) < Math.max(r.height, last.height) * 0.6) {
         last.bottom = Math.max(last.bottom, r.bottom);
         last.top = Math.min(last.top, r.top);
+        last.right = Math.max(last.right, r.right);
+        last.left = Math.min(last.left, r.left);
+        last.width = last.right - last.left;
       } else {
-        lines.push({ top: r.top, bottom: r.bottom, height: r.height });
+        lines.push({ top: r.top, bottom: r.bottom, height: r.height, left: r.left, right: r.right, width: r.width });
       }
     }
     return lines;
@@ -476,38 +480,39 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     range.setStart(el, 0);
     range.setEnd(pos.node, pos.offset);
     const raw = Array.from(range.getClientRects()).filter((r) => r.width > 0.5 && r.height > 0.5);
-    const tops = [];
+    const lines = [];
     for (const r of raw) {
-      if (!tops.some((t) => Math.abs(t - r.top) < r.height * 0.55)) tops.push(r.top);
+      if (!lines.some((ln) => Math.abs(ln.top - r.top) < Math.max(ln.height, r.height) * 0.6)) {
+        lines.push({ top: r.top, height: r.height });
+      }
     }
-    return tops.length;
+    return lines.length;
   }
 
   /**
    * Split a paragraph <p> currently mounted inside container so the first part fits <= maxBottom,
-   * respecting orphans >= 2 and widows >= 2. Returns { action: 'moveAll' } or { action: 'split', restEl }.
+   * respecting orphans and widows. Returns { action: 'moveAll' } or { action: 'split', restEl, snapshotHtml }.
    */
-  function splitParagraphToFit(pEl, maxBottom) {
+  function splitParagraphToFit(pEl, maxBottom, minOrphans = 2, minWidows = 2, contClass = 'flow-block body-para cont-para') {
     const lines = getLineRects(pEl);
     const totalLines = lines.length;
-    if (totalLines <= 3) return { action: 'moveAll' }; // need >= 2 orphans AND >= 2 widows => >= 4 lines
+    if (totalLines < minOrphans + minWidows) return { action: 'moveAll' };
 
     let fittingLines = 0;
     for (const ln of lines) {
       if (ln.bottom <= maxBottom + 0.5) fittingLines++;
       else break;
     }
-    if (fittingLines < 2) return { action: 'moveAll' }; // orphan guard (at least 2 lines stay)
-    if (totalLines - fittingLines < 2) {
-      // Widow guard: pull 1 line down so at least 2 lines start the next page
-      fittingLines = totalLines - 2;
-      if (fittingLines < 2) return { action: 'moveAll' };
+    if (fittingLines < minOrphans) return { action: 'moveAll' };
+    if (totalLines - fittingLines < minWidows) {
+      fittingLines = totalLines - minWidows;
+      if (fittingLines < minOrphans) return { action: 'moveAll' };
     }
 
     const targetBottom = lines[fittingLines - 1].bottom + 0.5;
     const textNodes = collectTextNodes(pEl);
     const totalChars = textNodes.reduce((s, n) => s + n.nodeValue.length, 0);
-    if (totalChars < 8) return { action: 'moveAll' };
+    if (totalChars < 4) return { action: 'moveAll' };
 
     // Binary search largest char offset whose bottom <= targetBottom and line count <= fittingLines
     let lo = 1, hi = totalChars - 1, best = 0;
@@ -534,6 +539,8 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       else return { action: 'moveAll' };
     }
 
+    const snapshotHtml = pEl.innerHTML;
+    const wasSplitPara = pEl.classList.contains('split-para');
     const endedOnSoftHyphen = fullText[splitAt - 1] === '\\u00AD';
     const pos = offsetToNodePos(textNodes, splitAt);
     const tailRange = document.createRange();
@@ -551,21 +558,223 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         lastNode.nodeValue = lastNode.nodeValue.replace(/\\s+$/, '');
       }
     }
-    pEl.classList.add('split-para');
 
     const restEl = document.createElement('p');
-    restEl.className = 'flow-block body-para cont-para';
+    restEl.className = contClass;
     restEl.appendChild(tailFrag);
     // Trim leading whitespace on continuation half
     const rightTexts = collectTextNodes(restEl);
     if (rightTexts.length) {
       rightTexts[0].nodeValue = rightTexts[0].nodeValue.replace(/^\\s+/, '');
     }
+
+    // Never leave the last line a word short: if the leading word of restEl fits on fittingLines without wrapping, pull it back.
+    if (!endedOnSoftHyphen && restEl.firstChild && restEl.firstChild.nodeType === Node.TEXT_NODE) {
+      let pullGuard = 0;
+      while (pullGuard++ < 12 && restEl.firstChild && restEl.firstChild.nodeType === Node.TEXT_NODE) {
+        const m = /^([^\\s]+)(\\s*)/.exec(restEl.firstChild.nodeValue || '');
+        if (!m) break;
+        const word = m[1];
+        const savedLeft = pEl.innerHTML;
+        const savedRight = restEl.firstChild.nodeValue;
+        const lt = collectTextNodes(pEl);
+        if (!lt.length) break;
+        lt[lt.length - 1].nodeValue += ' ' + word;
+        pEl.classList.remove('split-para');
+        const newLines = getLineRects(pEl);
+        const newLast = newLines[newLines.length - 1];
+        if (newLines.length <= fittingLines && newLast && newLast.bottom <= maxBottom + 0.5) {
+          restEl.firstChild.nodeValue = savedRight.slice(m[0].length);
+          if (!restEl.firstChild.nodeValue) restEl.removeChild(restEl.firstChild);
+        } else {
+          pEl.innerHTML = savedLeft;
+          break;
+        }
+      }
+    }
+
+    // Only justify the last line if it naturally fills >= 82% of the measure, avoiding stretched rivers
+    pEl.classList.remove('split-para');
+    const afterLines = getLineRects(pEl);
+    const lastLine = afterLines[afterLines.length - 1];
+    const measureW = pEl.clientWidth || 1;
+    if (lastLine && lastLine.width >= measureW * 0.82) {
+      pEl.classList.add('split-para');
+    }
+
     if (!restEl.textContent.trim()) {
-      pEl.classList.remove('split-para');
+      pEl.innerHTML = snapshotHtml;
+      if (!wasSplitPara) pEl.classList.remove('split-para');
       return { action: 'none' };
     }
-    return { action: 'split', restEl };
+    return { action: 'split', restEl, snapshotHtml, wasSplitPara };
+  }
+
+  /**
+   * Split any multi-line or multi-child flow block across pages so no text is ever clipped.
+   */
+  function splitBlockToFit(node, maxBottom, forceSplit) {
+    // 1. Body prose paragraph
+    if (node.tagName === 'P' && node.classList.contains('body-para')) {
+      const minO = forceSplit ? 1 : 2;
+      const minW = forceSplit ? 1 : 2;
+      return splitParagraphToFit(node, maxBottom, minO, minW);
+    }
+
+    // 2. Verse / poem (<div class="verse"><p class="verse-line">...</p></div>)
+    if (node.classList.contains('verse')) {
+      const lines = Array.from(node.children);
+      if (!lines.length) return { action: 'moveAll' };
+      let fitCount = 0;
+      for (const ln of lines) {
+        if (ln.getBoundingClientRect().bottom <= maxBottom + 0.5) fitCount++;
+        else break;
+      }
+      if (!forceSplit) {
+        if (fitCount < 2) return { action: 'moveAll' };
+        if (lines.length - fitCount === 1 && fitCount > 2) fitCount--;
+      } else if (fitCount < 1) {
+        if (lines.length > 1) {
+          fitCount = 1;
+        } else {
+          const singleSplit = splitParagraphToFit(lines[0], maxBottom, 1, 1, 'verse-line');
+          if (singleSplit.action === 'split') {
+            const restVerse = document.createElement('div');
+            restVerse.className = 'flow-block verse verse-cont';
+            restVerse.appendChild(singleSplit.restEl);
+            return { action: 'split', restEl: restVerse };
+          }
+          return { action: 'moveAll' };
+        }
+      }
+      if (fitCount >= lines.length) return { action: 'none' };
+      const restVerse = document.createElement('div');
+      restVerse.className = 'flow-block verse verse-cont';
+      for (let i = fitCount; i < lines.length; i++) restVerse.appendChild(lines[i]);
+      return { action: 'split', restEl: restVerse };
+    }
+
+    // 3. Blockquote (<blockquote class="flow-block"><p>...</p>...</blockquote>)
+    if (node.tagName === 'BLOCKQUOTE') {
+      const kids = Array.from(node.children);
+      if (!kids.length) return { action: 'moveAll' };
+      let firstOver = kids.length;
+      for (let i = 0; i < kids.length; i++) {
+        if (kids[i].getBoundingClientRect().bottom > maxBottom + 0.5) {
+          firstOver = i;
+          break;
+        }
+      }
+      if (firstOver >= kids.length) return { action: 'none' };
+      const overEl = kids[firstOver];
+      const trailing = kids.slice(firstOver + 1);
+      // Try splitting the overflowing child if it's a <p>
+      if (overEl.tagName === 'P') {
+        const subSplit = splitParagraphToFit(overEl, maxBottom, forceSplit ? 1 : 2, forceSplit ? 1 : 2, 'cont-para');
+        if (subSplit.action === 'split') {
+          const restBq = document.createElement('blockquote');
+          restBq.className = 'flow-block quote-cont';
+          restBq.appendChild(subSplit.restEl);
+          for (const t of trailing) restBq.appendChild(t);
+          return { action: 'split', restEl: restBq };
+        }
+      }
+      if (firstOver > 0) {
+        const restBq = document.createElement('blockquote');
+        restBq.className = 'flow-block quote-cont';
+        for (let i = firstOver; i < kids.length; i++) restBq.appendChild(kids[i]);
+        return { action: 'split', restEl: restBq };
+      }
+      if (forceSplit && kids.length > 1) {
+        const restBq = document.createElement('blockquote');
+        restBq.className = 'flow-block quote-cont';
+        for (let i = 1; i < kids.length; i++) restBq.appendChild(kids[i]);
+        return { action: 'split', restEl: restBq };
+      }
+      return { action: 'moveAll' };
+    }
+
+    // 4. Lists (<ul class="flow-block"> / <ol class="flow-block">)
+    if (node.tagName === 'UL' || node.tagName === 'OL') {
+      const items = Array.from(node.children);
+      if (!items.length) return { action: 'moveAll' };
+      const baseStart = node.tagName === 'OL' ? (parseInt(node.getAttribute('start') || '1', 10) || 1) : 1;
+      let fitCount = 0;
+      for (const li of items) {
+        if (li.getBoundingClientRect().bottom <= maxBottom + 0.5) fitCount++;
+        else break;
+      }
+      if (fitCount === 0 && !forceSplit) return { action: 'moveAll' };
+      if (fitCount === 0 && forceSplit) {
+        // Single giant <li> taller than a page: try splitting its first overflowing <p>
+        const li = items[0];
+        const pChild = li.querySelector('p');
+        if (pChild) {
+          const pSplit = splitParagraphToFit(pChild, maxBottom, 1, 1, 'cont-para');
+          if (pSplit.action === 'split') {
+            const restList = document.createElement(node.tagName.toLowerCase());
+            restList.className = 'flow-block list-cont';
+            if (node.tagName === 'OL') restList.setAttribute('start', String(baseStart));
+            const contLi = document.createElement('li');
+            contLi.className = 'cont-li';
+            contLi.appendChild(pSplit.restEl);
+            let nextSib = pChild.nextSibling;
+            while (nextSib) {
+              const mv = nextSib;
+              nextSib = nextSib.nextSibling;
+              contLi.appendChild(mv);
+            }
+            restList.appendChild(contLi);
+            for (let i = 1; i < items.length; i++) restList.appendChild(items[i]);
+            return { action: 'split', restEl: restList };
+          }
+        }
+        if (items.length > 1) fitCount = 1;
+        else return { action: 'moveAll' };
+      }
+      if (fitCount >= items.length) return { action: 'none' };
+      const restList = document.createElement(node.tagName.toLowerCase());
+      restList.className = 'flow-block list-cont';
+      if (node.tagName === 'OL') restList.setAttribute('start', String(baseStart + fitCount));
+      for (let i = fitCount; i < items.length; i++) restList.appendChild(items[i]);
+      return { action: 'split', restEl: restList };
+    }
+
+    // 5. Code block (<pre class="flow-block"><code>...</code></pre>)
+    if (node.tagName === 'PRE') {
+      const codeEl = node.querySelector('code');
+      if (!codeEl) return { action: 'moveAll' };
+      const rawLines = (codeEl.textContent || '').split('\\n');
+      if (rawLines.length <= 1) return { action: 'moveAll' };
+      const origText = codeEl.textContent;
+      let lo = forceSplit ? 1 : 2;
+      let hi = rawLines.length - 1;
+      let best = 0;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        codeEl.textContent = rawLines.slice(0, mid).join('\\n');
+        if (node.getBoundingClientRect().bottom <= maxBottom + 0.5) {
+          best = mid;
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
+        }
+      }
+      if (best < (forceSplit ? 1 : 2)) {
+        codeEl.textContent = origText;
+        if (!forceSplit) return { action: 'moveAll' };
+        best = 1;
+      }
+      codeEl.textContent = rawLines.slice(0, best).join('\\n');
+      const restPre = document.createElement('pre');
+      restPre.className = 'flow-block code-cont';
+      const restCode = document.createElement('code');
+      restCode.textContent = rawLines.slice(best).join('\\n');
+      restPre.appendChild(restCode);
+      return { action: 'split', restEl: restPre };
+    }
+
+    return { action: 'moveAll' };
   }
 
   function syncPageFootnotes(sheet, fnMap) {
@@ -677,15 +886,20 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       syncPageFootnotes(sheet, fnMap);
 
       if (!isOverflowing(sheet)) {
-        // Heading orphan guard: if a heading sits near the bottom and the next block won't fit, move heading to next page!
+        // Heading orphan guard: if a heading sits near the bottom and the next block won't even start cleanly, move heading to next page.
         if (node.classList.contains('flow-heading') && queue.length > 0) {
           const peek = queue[0];
           body.appendChild(peek);
           syncPageFootnotes(sheet, fnMap);
-          const peekOverflows = isOverflowing(sheet);
+          let needsMove = isOverflowing(sheet);
+          if (needsMove && peek.tagName === 'P' && peek.classList.contains('body-para')) {
+            const maxB = allowedBottomFor(sheet);
+            const fitLines = getLineRects(peek).filter((ln) => ln.bottom <= maxB + 0.5).length;
+            if (fitLines >= 2) needsMove = false;
+          }
           body.removeChild(peek);
           syncPageFootnotes(sheet, fnMap);
-          if (peekOverflows && body.children.length > 1) {
+          if (needsMove && body.children.length > 1) {
             body.removeChild(node);
             syncPageFootnotes(sheet, fnMap);
             queue.unshift(node);
@@ -696,54 +910,78 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         continue;
       }
 
-      // Current node overflows! Try splitting if it is a prose paragraph.
-      if (node.tagName === 'P' && node.classList.contains('body-para')) {
-        const split = splitParagraphToFit(node, allowedBottomFor(sheet));
+      // Current node overflows! Try splitting paragraphs, poems, blockquotes, lists, or code blocks cleanly.
+      const isSole = body.children.length === 1;
+      const beforeSnapshot = node.cloneNode(true);
+      const split = splitBlockToFit(node, allowedBottomFor(sheet), isSole);
+      syncPageFootnotes(sheet, fnMap);
+      if (split.action === 'split' && (!isOverflowing(sheet) || isSole)) {
+        queue.unshift(split.restEl);
+        sheet = openChapterPage();
+        body = sheet.querySelector('.page-body');
+        continue;
+      }
+      if (split.action === 'split') {
+        // Restore unsplit node cleanly before moving it whole to a fresh page
+        body.replaceChild(beforeSnapshot, node);
         syncPageFootnotes(sheet, fnMap);
-        if (split.action === 'split' && !isOverflowing(sheet) && getLineRects(node).length >= 2) {
-          queue.unshift(split.restEl);
+        if (!isSole) {
+          body.removeChild(beforeSnapshot);
+          syncPageFootnotes(sheet, fnMap);
+          queue.unshift(beforeSnapshot);
           sheet = openChapterPage();
           body = sheet.querySelector('.page-body');
           continue;
         }
-        if (split.action === 'split') {
-          // Restore unsplit paragraph cleanly before moving it whole to the next page
-          const leftTexts = collectTextNodes(node);
-          if (leftTexts.length && leftTexts[leftTexts.length - 1].nodeValue.endsWith('-')) {
-            leftTexts[leftTexts.length - 1].nodeValue = leftTexts[leftTexts.length - 1].nodeValue.replace(/-$/, '\\u00AD');
-          } else {
-            node.appendChild(document.createTextNode(' '));
-          }
-          while (split.restEl.firstChild) node.appendChild(split.restEl.firstChild);
-          node.classList.remove('split-para');
-        }
       }
 
       // If this isn't the sole element on the page, move it to a fresh page.
-      if (body.children.length > 1) {
+      if (!isSole) {
         body.removeChild(node);
         syncPageFootnotes(sheet, fnMap);
         queue.unshift(node);
         sheet = openChapterPage();
         body = sheet.querySelector('.page-body');
       }
-      // If it IS the sole element on a fresh page (e.g. a huge single block), leave it so we never infinite-loop.
+      // If it IS the sole element on a fresh page and still unsplit, leave it so we never infinite-loop.
     }
   }
 
   source.remove();
+  let overflowSheets = 0;
+  const placedChunks = [];
+  for (const sh of output.querySelectorAll('.book-sheet:not(.is-blank)')) {
+    const b = sh.querySelector('.page-body');
+    if (b) {
+      const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+      let tn;
+      while ((tn = walker.nextNode())) {
+        if (tn.nodeValue && tn.nodeValue.trim()) placedChunks.push(tn.nodeValue);
+      }
+      const last = b.lastElementChild;
+      if (last && !sh.classList.contains('kind-title-page') && !sh.classList.contains('kind-half-title') && !sh.classList.contains('kind-colophon') && !sh.classList.contains('kind-part')) {
+        if (last.getBoundingClientRect().bottom > allowedBottomFor(sh) + 1.5) overflowSheets++;
+      }
+    }
+  }
+  const placedText = placedChunks.join(' ').replace(/\\u00AD/g, '').replace(/\\s+/g, ' ').trim();
+  const placedWords = placedText ? placedText.split(' ').length : 0;
   return {
     totalPages: physicalPage,
     bodyPages: bodyFolio,
     chapterStarts,
+    overflowSheets,
+    placedWords,
   };
 };
 `;
 }
 
 function buildPrintHtml(ms, options, { fontFamily, fontCss, trim, sectionsHtml, bookRunningHead, includeHalfTitle }) {
-  const fontSizePt = Number(options.fontSizePt) || trim.defaultFontPt;
-  const leading = Number(options.leading) || 1.42;
+  const rawFontPt = Number(options.fontSizePt);
+  const fontSizePt = Number.isFinite(rawFontPt) ? Math.min(16, Math.max(8, rawFontPt)) : trim.defaultFontPt;
+  const rawLeading = Number(options.leading);
+  const leading = Number.isFinite(rawLeading) ? Math.min(2.0, Math.max(1.1, rawLeading)) : 1.42;
   const oldStyle = options.oldStyleFigures !== false;
   const { widthIn, heightIn, margin } = trim;
 
@@ -811,7 +1049,7 @@ html, body {
   position: absolute;
   top: ${(margin.top * 0.44).toFixed(4)}in;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(1.6em, auto) minmax(0, 1fr) minmax(1.6em, auto);
   align-items: baseline;
   column-gap: 8pt;
   font-size: ${(fontSizePt * 0.78).toFixed(2)}pt;
@@ -835,6 +1073,9 @@ html, body {
 }
 .rh-center {
   text-align: center;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-variant-caps: all-small-caps;
   font-feature-settings: "smcp" 1, "c2sc" 1, "kern" 1;
   letter-spacing: 0.11em;
@@ -1082,6 +1323,21 @@ p.cont-para {
 p.split-para {
   text-align-last: justify;
 }
+.fn-item p.body-para,
+.fn-item p {
+  margin: 0;
+  text-indent: 0;
+  text-align: left;
+}
+.verse-cont,
+.quote-cont,
+.list-cont,
+.code-cont {
+  margin-top: 0;
+}
+li.cont-li {
+  list-style: none;
+}
 
 span.lead-in,
 span.sc {
@@ -1226,6 +1482,13 @@ async function resolveElectronBinary() {
   // On headless Linux (e.g. CI without X11/Wayland), Electron cannot open a BrowserWindow.
   if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
     return null;
+  }
+  // If running inside a packaged Electron desktop build, reuse its own Electron executable.
+  if (process.versions?.electron && process.execPath && fsSync.existsSync(process.execPath)) {
+    return process.execPath;
+  }
+  if (process.env.ALEXANDRIA_ELECTRON_PATH && fsSync.existsSync(process.env.ALEXANDRIA_ELECTRON_PATH)) {
+    return process.env.ALEXANDRIA_ELECTRON_PATH;
   }
   // Check for an already-installed Electron binary directly on disk so we never trigger a network download.
   const distDir = path.join(APP_DIR, 'node_modules', 'electron', 'dist');
@@ -1389,10 +1652,10 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     totalFootnotes += ctx.footnotes.length;
 
     const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
-    const numLine = isNovel && !/^chapter\b/i.test(chDisplayTitle)
+    const numLine = isNovel && chDisplayTitle && !/^chapter\b/i.test(chDisplayTitle)
       ? `<p class="ch-num">Chapter ${toRoman(chOrder)}</p>`
       : '';
-    const titleLine = `<h1>${escapeXml(chDisplayTitle || `Chapter ${chOrder}`)}</h1>`;
+    const titleLine = `<h1>${escapeXml(chDisplayTitle || (isNovel ? `Chapter ${toRoman(chOrder).toUpperCase()}` : `Chapter ${chOrder}`))}</h1>`;
 
     const fnTemplates = ctx.footnotes
       .map((fn) => {
@@ -1487,6 +1750,8 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       buffer,
       pageCount: stats?.totalPages || (buffer.toString('latin1').match(/\/Type\s*\/Page\b(?!s)/g) || []).length,
       chapterStarts: stats?.chapterStarts || [],
+      overflowSheets: stats?.overflowSheets ?? 0,
+      placedWords: stats?.placedWords ?? 0,
       wordCount: ms.words,
       chapterCount: ms.chapters.length,
       footnoteCount: totalFootnotes,

@@ -121,13 +121,29 @@ try {
     assert.ok(trims.includes('6x9') && trims.includes('5x8') && trims.includes('trade-uk') && trims.includes('a5'));
   });
 
-  await check('English hyphenator inserts valid soft hyphens without breaking short words, acronyms, digraphs, or URLs', async () => {
+  await check('English hyphenator uses TeX/Liang patterns without breaking short words, acronyms, silent -ed/-es, digraphs, or URLs', async () => {
     assert.equal(hyphenateWord('short'), 'short');
     assert.equal(hyphenateWord('HTML'), 'HTML');
     const hyd = hyphenateWord('hydrographical');
     assert.ok(hyd.includes('\u00AD'), `Expected soft hyphens in ${hyd}`);
     assert.equal(hyd.replace(/\u00AD/g, ''), 'hydrographical');
-    // Must not split inside digraphs like `th` or `ch`
+    // Must not mis-hyphenate single-syllable -ed/-es words or leave 2-letter right orphans (TeX righthyphenmin=3)
+    for (const noBreak of ['watched', 'called', 'seemed', 'looked', 'clothes', 'needed', 'preacher', 'hatchet', 'clinched', 'tallest', 'Crossed', 'Wretched', 'moored', 'showed', 'crushed']) {
+      assert.equal(hyphenateWord(noBreak), noBreak, `Unexpected break in ${noBreak}: ${hyphenateWord(noBreak).replace(/\u00AD/g, '-')}`);
+    }
+    const expectedBreaks = {
+      leaning: 'lean-ing',
+      seemingly: 'seem-ingly',
+      sleeping: 'sleep-ing',
+      pressure: 'pres-sure',
+      restless: 'rest-less',
+      sometimes: 'some-times',
+      anything: 'any-thing',
+      uninterruptedly: 'un-in-ter-rupt-edly',
+    };
+    for (const [word, expected] of Object.entries(expectedBreaks)) {
+      assert.equal(hyphenateWord(word).replace(/\u00AD/g, '-'), expected, `Bad TeX hyphenation for ${word}`);
+    }
     for (const w of ['weather', 'nothing', 'merchant', 'benchmark', 'measurements']) {
       const h = hyphenateWord(w);
       assert.equal(h.replace(/\u00AD/g, ''), w);
@@ -135,7 +151,7 @@ try {
     }
     const line = hyphenateText('Visit https://example.org/extraordinary for extraordinary measurements.');
     assert.ok(line.includes('https://example.org/extraordinary'), 'URL was corrupted by hyphenation');
-    assert.ok(line.includes('ex\u00ADtraor'), 'Long prose word was not hyphenated');
+    assert.ok(line.includes('ex\u00ADtra\u00ADor'), 'Long prose word was not hyphenated');
   });
 
   await check('Print PDF (6x9 trade, EB Garamond) renders exact trim MediaBox, recto chapter openings, and footnotes', async () => {
@@ -181,6 +197,46 @@ try {
     const boxes = parsePdfMediaBoxes(res.buffer);
     assert.equal(boxes.length, 1);
     assert.ok(Math.abs(boxes[0].w - 360) < 1.5 && Math.abs(boxes[0].h - 576) < 1.5, `Expected 5x8in (360x576pt), got ${boxes[0].w}x${boxes[0].h}`);
+  });
+
+  await check('Print PDF splits multi-page poems, blockquotes, lists, and code blocks without clipping or losing words', async () => {
+    const longMsId = 'ms-long-blocks';
+    const longMsDir = safeResolve(tmpDir, 'manuscripts', longMsId);
+    await atomicWriteJson(safeResolve(longMsDir, 'manuscript.json'), {
+      id: longMsId,
+      title: 'Long Blocks </script> & Edge Cases',
+      byline: 'Clara Fenwick',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'In Which the Keeper Sets Out Across the Frozen Harbour and Finds That Nothing There Is as It Was Left Before', file: '01-poem.md' },
+        { n: 2, title: '', file: '02-quote.md' },
+        { n: 3, title: 'Inventory & Listing', file: '03-list-code.md' },
+      ],
+    });
+    const poem = Array.from({ length: 70 }, (_, i) => `| Stanza line number ${i + 1} holds its exact place on the printed sheet.`).join('\n');
+    const longQuote = Array.from({ length: 14 }, (_, i) =>
+      `> Quoted paragraph ${i + 1} continues at substantial length so that the long letter must flow cleanly across several printed pages without losing a single sentence or slicing across a baseline of type in the margin. Again, paragraph ${i + 1} insists that every line survives.`
+    ).join('\n>\n');
+    const longList = Array.from({ length: 60 }, (_, i) => `${i + 1}. Ordered ledger entry number ${i + 1} with enough detail to span two pages.`).join('\n');
+    const longCode = '```\n' + Array.from({ length: 70 }, (_, i) => `const entry_${i + 1} = "line_${i + 1}";`).join('\n') + '\n```';
+
+    await fs.writeFile(safeResolve(longMsDir, '01-poem.md'), poem, 'utf8');
+    await fs.writeFile(safeResolve(longMsDir, '02-quote.md'), longQuote, 'utf8');
+    await fs.writeFile(safeResolve(longMsDir, '03-list-code.md'), `${longList}\n\n${longCode}`, 'utf8');
+
+    const res = await exportManuscriptPdf(tmpDir, longMsId, {
+      trimSize: '6x9',
+      includeHalfTitle: false,
+      rectoChapters: false,
+      fontSizePt: 11,
+    });
+
+    assert.equal(res.overflowSheets, 0, `Expected 0 overflowing sheets, got ${res.overflowSheets}`);
+    // 70-line poem (>=2 pages) + 14-para quote (>=3 pages) + 60-item list (>=2 pages) + 70-line code (>=2 pages)
+    assert.ok(res.pageCount >= 8, `Expected multi-page pagination >= 8 pages, got ${res.pageCount}`);
+    // Markdown syntax tokens (`|`, `>`, `1.`..`60.`, fence markers) are stripped from rendered text; verify all real prose words survive
+    const syntaxTokens = 70 + 14 + 13 + 60 + 2;
+    assert.ok(res.placedWords >= res.wordCount - syntaxTokens, `Lost words during pagination: placed ${res.placedWords} < expected ${res.wordCount - syntaxTokens}`);
   });
 
   await check('Print PDF rejects invalid path traversal manuscript id', async () => {
