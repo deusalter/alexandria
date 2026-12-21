@@ -16,6 +16,7 @@ The goal is an app a person can install, move their books and drafts into, and u
 | **scholar** | `server/scholar/` | Sources, citations and bibliographies in real styles; BibTeX, RIS and CSL in and out; quotations keep their place in the source |
 | **connections** | `server/connections/` | Alexandria finds connections unasked, each with its evidence from both sides, and learns from keep, contest and dismiss |
 | **agents** | `server/agents.mjs`, `arrange.mjs`, `server/memory/` | Agents hold a conversation, write their own memory, read the archive through a proper interface, and the app knows an answer from a rearrangement |
+| **notes** | `server/notes/`, `server/routes/notes.mjs`, `scripts/generate-vault.mjs` | Free Markdown notes in folders with links, backlinks, attachments and trash; read-only Obsidian vault dry run and incremental import with per-folder agent privacy |
 | **desktop** | `desktop/`, release workflow | A Windows installer and a macOS build; menus, file opening, window memory, choosing an archive folder |
 | **design: frame** | `docs/design/frame.md`, later Library, first run, settings, search | |
 | **design: page** | `docs/design/page.md`, later Reader and Studio | |

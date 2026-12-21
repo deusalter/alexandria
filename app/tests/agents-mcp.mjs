@@ -9,6 +9,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { createAnnotation, createManuscript, saveManuscriptChapter, createMemoryEntry } from '../server/writes.mjs';
 import {
   addMemoryEntry,
+  contestMemoryEntry,
   listAgentMemory,
   setExclusion,
   listOutbound,
@@ -388,6 +389,62 @@ async function main() {
 
       const notesRes = await client.request('tools/call', { name: 'list_notes', arguments: {} });
       assert.ok(!notesRes.result.content[0].text.includes('harbor mist rose at dawn'), 'Notes targeting an excluded block must be hidden');
+    });
+
+    await check('MCP privacy: excluded memory entries cannot be leaked by revise_own_memory and memory reads are logged', async () => {
+      // Seed an entry citing the private book and add a verbatim reader reply.
+      const privEntry = await addMemoryEntry(archiveDir, 'claude', {
+        claim: 'Cites private book passage.',
+        kind: 'hypothesis',
+        evidence: [{ ref: 't-private-book-1:1', quote: 'TOPSECRET-CANARY-9911', for: true }],
+      });
+      await contestMemoryEntry(archiveDir, privEntry.id, { text: 'Private reader reply text', stance: 'confirmed' });
+
+      // Seed a public entry with a reader reply to verify list_own_memory logs outbound.
+      const pubEntry = await addMemoryEntry(archiveDir, 'claude', {
+        claim: 'Public reading pattern.',
+        kind: 'hypothesis',
+        evidence: [{ ref: 't-sea-log-1:3', quote: 'barometric pressure steadied', for: true }],
+      });
+      await contestMemoryEntry(archiveDir, pubEntry.id, { text: 'Public reader reply', stance: 'confirmed' });
+
+      const beforeCount = (await listOutbound(archiveDir, { limit: 200 })).length;
+
+      // list_own_memory omits private entry and logs the public read (including reader reply) to outbound.jsonl.
+      const listRes = await client.request('tools/call', { name: 'list_own_memory', arguments: {} });
+      assert.ok(!listRes.result.isError);
+      const listed = JSON.parse(listRes.result.content[0].text).entries;
+      assert.ok(listed.some((e) => e.id === pubEntry.id));
+      assert.ok(!listed.some((e) => e.id === privEntry.id));
+
+      // revise_own_memory (both revise and withdraw) refuses excluded entry without leaking quote or reply.
+      const revBlocked = await client.request('tools/call', {
+        name: 'revise_own_memory',
+        arguments: { id: privEntry.id, sure: 0.6 },
+      });
+      assert.equal(revBlocked.result.isError, true);
+      assert.ok(!revBlocked.result.content[0].text.includes('TOPSECRET-CANARY-9911'));
+      assert.ok(!revBlocked.result.content[0].text.includes('Private reader reply text'));
+
+      const wdBlocked = await client.request('tools/call', {
+        name: 'revise_own_memory',
+        arguments: { id: privEntry.id, action: 'withdraw', reason: 'Retract' },
+      });
+      assert.equal(wdBlocked.result.isError, true);
+      assert.ok(!wdBlocked.result.content[0].text.includes('TOPSECRET-CANARY-9911'));
+
+      const afterLedger = await listOutbound(archiveDir, { limit: 200 });
+      assert.ok(afterLedger.length > beforeCount, 'Memory reads and blocked revisions must be recorded in outbound ledger');
+      const memReadRow = afterLedger.find((r) => r.purpose === 'mcp:list_own_memory');
+      assert.ok(memReadRow, 'Expected mcp:list_own_memory outbound record');
+      assert.ok(
+        memReadRow.items.some((it) => it.ref === pubEntry.id && it.text.includes('Public reader reply')),
+        'Outbound ledger must include returned memory claim and reader reply text'
+      );
+      assert.ok(
+        !JSON.stringify(afterLedger.flatMap((r) => r.items || [])).includes('TOPSECRET-CANARY-9911'),
+        'Excluded private quote must never appear in sent outbound items'
+      );
     });
 
     await check('HTTP route: GET /api/mcp/commands serves copyable commands for all three agents', async () => {

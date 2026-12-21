@@ -5,6 +5,7 @@ import { loadArchive } from '../archive.mjs';
 import {
   normalizeAgentId,
   listAgentMemory,
+  getMemoryEntry,
   addMemoryEntry,
   reviseMemoryEntry,
   retractMemoryEntry,
@@ -44,7 +45,9 @@ function blockPlainText(block) {
 }
 
 function escapeMaterialTag(str) {
-  return String(str || '').replace(/<\/archive-material\b[^>]*>/gi, '<\\/archive-material>');
+  return String(str || '')
+    .replace(/<\/\s*archive-material\b[^>]*>/gi, '<\\/archive-material>')
+    .replace(/<\s*archive-material\b[^>]*>/gi, '&lt;archive-material&gt;');
 }
 
 function escapeAttr(str) {
@@ -564,7 +567,9 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
 
       const fn = (t.footnotes || []).find((f) => f.id === ref);
       if (fn) {
-        const ex = matchExclusion(exclusions, ref, { workId: t.workId, textId: t.id, kind: 'block' }, archiveMap);
+        const ex =
+          matchExclusion(exclusions, ref, { workId: t.workId, textId: t.id, kind: 'block' }, archiveMap) ||
+          (fn.block ? matchExclusion(exclusions, fn.block, { workId: t.workId, textId: t.id, kind: 'block' }, archiveMap) : null);
         if (ex) {
           return await blockAndLog(ref, ex, 'This book is marked private and will not be sent to agents.');
         }
@@ -745,29 +750,35 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
       return toolResult('Cannot propose a note on an item marked private.', { isError: true });
     }
 
-    // Verify target exists and quote (if given) is an exact substring.
+    // Verify target exists and quote (if given) is an exact substring of non-excluded text.
     let targetText = null;
-    let resolvedWorkId = typeof args?.workId === 'string' && args.workId.trim() ? args.workId.trim() : null;
-    let resolvedTextId = typeof args?.textId === 'string' && args.textId.trim() ? args.textId.trim() : null;
+    let resolvedWorkId = null;
+    let resolvedTextId = null;
 
     for (const t of archive.texts) {
       if (t.id === target) {
-        targetText = (t.blocks || []).map(blockPlainText).join('\n\n');
-        resolvedWorkId = resolvedWorkId || t.workId;
+        const visibleBlocks = (t.blocks || []).filter(
+          (b) => !matchExclusion(exclusions, b.id, { workId: t.workId, textId: t.id, kind: 'block' }, archiveMap)
+        );
+        targetText = visibleBlocks.map(blockPlainText).join('\n\n');
+        resolvedWorkId = t.workId;
         resolvedTextId = t.id;
         break;
       }
       const blk = (t.blocks || []).find((b) => b.id === target);
       if (blk) {
         targetText = blockPlainText(blk);
-        resolvedWorkId = resolvedWorkId || t.workId;
+        resolvedWorkId = t.workId;
         resolvedTextId = t.id;
         break;
       }
       const fn = (t.footnotes || []).find((f) => f.id === target);
       if (fn) {
+        if (fn.block && matchExclusion(exclusions, fn.block, { workId: t.workId, textId: t.id, kind: 'block' }, archiveMap)) {
+          return toolResult('Cannot propose a note on an item marked private.', { isError: true });
+        }
         targetText = (fn.paragraphs || []).join('\n\n');
-        resolvedWorkId = resolvedWorkId || t.workId;
+        resolvedWorkId = t.workId;
         resolvedTextId = t.id;
         break;
       }
@@ -813,6 +824,24 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
     return toolResult({ proposed: proposal });
   }
 
+  function serializeMemoryForLedger(entry) {
+    const bits = [entry.claim];
+    for (const ev of Array.isArray(entry.evidence) ? entry.evidence : []) {
+      if (ev?.quote) bits.push(`Quote (${ev.ref || ''}): ${ev.quote}`);
+      if (ev?.note) bits.push(ev.note);
+    }
+    if (entry.reply?.text) bits.push(`Reader reply: ${entry.reply.text}`);
+    for (const r of Array.isArray(entry.replies) ? entry.replies : []) {
+      if (r?.text && r.text !== entry.reply?.text) bits.push(`Prior reader reply: ${r.text}`);
+    }
+    return {
+      ref: entry.id,
+      kind: 'agent-memory',
+      title: `${entry.agent} memory (${entry.kind || 'entry'})`,
+      text: bits.filter(Boolean).join('\n'),
+    };
+  }
+
   async function runListOwnMemory(args) {
     const entries = await listAgentMemory(resolvedArchiveDir, {
       agent: canonicalAgent,
@@ -820,14 +849,40 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
       includeWithdrawn: args?.includeWithdrawn === true,
     });
     const { exclusions, archiveMap } = await loadPrivacyContext();
-    const visible = exclusions.items.length > 0
-      ? entries.filter((e) => !isMemoryEntryExcluded(exclusions, e, archiveMap))
-      : entries;
+    const visible = [];
+    const excluded = [];
+    for (const e of entries) {
+      const ex = exclusions.items.length > 0 ? isMemoryEntryExcluded(exclusions, e, archiveMap) : null;
+      if (ex) {
+        excluded.push({
+          ref: e.id,
+          matchedExclusion: typeof ex === 'object' && ex.ref ? ex.ref : e.id,
+          reason: (typeof ex === 'object' && ex.reason) || 'Memory entry or its cited source is marked private.',
+        });
+      } else {
+        visible.push(e);
+      }
+    }
+    if (visible.length > 0 || excluded.length > 0) {
+      await recordOutbound(resolvedArchiveDir, {
+        agent: canonicalAgent,
+        purpose: 'mcp:list_own_memory',
+        place: 'mcp',
+        items: visible.map(serializeMemoryForLedger),
+        excluded: excluded.slice(0, 20),
+      });
+    }
     return toolResult({ agent: canonicalAgent, entries: visible });
   }
 
   async function runAddOwnMemory(args) {
     const entry = await addMemoryEntry(resolvedArchiveDir, canonicalAgent, args || {});
+    await recordOutbound(resolvedArchiveDir, {
+      agent: canonicalAgent,
+      purpose: 'mcp:add_own_memory',
+      place: 'mcp',
+      items: [serializeMemoryForLedger(entry)],
+    });
     return toolResult({ added: entry });
   }
 
@@ -836,12 +891,45 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
     if (!id) {
       return toolResult('id is required.', { isError: true });
     }
+    const [{ exclusions, archiveMap }, existing] = await Promise.all([
+      loadPrivacyContext(),
+      getMemoryEntry(resolvedArchiveDir, id),
+    ]);
+    if (existing && exclusions.items.length > 0) {
+      const ex = isMemoryEntryExcluded(exclusions, existing, archiveMap);
+      if (ex) {
+        await recordOutbound(resolvedArchiveDir, {
+          agent: canonicalAgent,
+          purpose: 'mcp:revise_own_memory',
+          place: 'mcp',
+          items: [],
+          excluded: [{
+            ref: existing.id,
+            matchedExclusion: typeof ex === 'object' && ex.ref ? ex.ref : existing.id,
+            reason: (typeof ex === 'object' && ex.reason) || 'Memory entry or its cited source is marked private.',
+          }],
+        });
+        return toolResult('This memory entry is marked private and will not be sent to agents.', { isError: true });
+      }
+    }
     if (args?.action === 'withdraw') {
       const withdrawn = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '');
+      await recordOutbound(resolvedArchiveDir, {
+        agent: canonicalAgent,
+        purpose: 'mcp:revise_own_memory',
+        place: 'mcp',
+        items: [serializeMemoryForLedger(withdrawn)],
+      });
       return toolResult({ withdrawn });
     }
     const { id: _id, action: _action, ...patch } = args || {};
     const revised = await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch);
+    await recordOutbound(resolvedArchiveDir, {
+      agent: canonicalAgent,
+      purpose: 'mcp:revise_own_memory',
+      place: 'mcp',
+      items: [serializeMemoryForLedger(revised)],
+    });
     return toolResult({ revised });
   }
 
@@ -952,7 +1040,11 @@ function parseCliArgs(argv) {
   if (!archiveDir) {
     throw new Error('Missing required --archive <dir> argument.');
   }
-  return { archiveDir, agent };
+  const canonicalAgent = normalizeAgentId(agent);
+  if (!canonicalAgent) {
+    throw new Error(`Invalid --agent "${agent}". Expected claude, codex, or antigravity.`);
+  }
+  return { archiveDir, agent: canonicalAgent };
 }
 
 function isDirectEntry() {
