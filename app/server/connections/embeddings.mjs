@@ -430,7 +430,7 @@ function trainArchiveDistributionalVectors(units, stemDf, totalUnits) {
 
   const WINDOW = 3;
   for (let ui = 0; ui < units.length; ui++) {
-    const stems = units[ui].stems;
+    const stems = units[ui].contextStems || units[ui].stems;
     const len = Math.min(stems.length, 100);
     for (let i = 0; i < len; i++) {
       const vec = wordVecs.get(stems[i]);
@@ -557,7 +557,7 @@ export async function buildUnitEmbeddings(units, opts = {}) {
 
   for (let i = 0; i < N; i++) {
     const u = units[i];
-    const seen = new Set(u.stems);
+    const seen = new Set(u.contextStems || u.stems);
     for (const st of seen) {
       stemDf.set(st, (stemDf.get(st) || 0) + 1);
       let ws = workSetsByStem.get(st);
@@ -657,7 +657,8 @@ export async function buildUnitEmbeddings(units, opts = {}) {
 
   for (let i = 0; i < N; i++) {
     const u = units[i];
-    const cp = computeConceptProfile(u.stems, idfMap, u.words);
+    const embStems = u.contextStems || u.stems;
+    const cp = computeConceptProfile(embStems, idfMap, u.words);
     flatCp.set(cp.conceptUnit, i * CONCEPT_DIM);
     conceptProfiles[i] = {
       conceptUnit: flatCp.subarray(i * CONCEPT_DIM, (i + 1) * CONCEPT_DIM),
@@ -667,8 +668,8 @@ export async function buildUnitEmbeddings(units, opts = {}) {
 
     const dist = new Float32Array(DIST_DIM);
     const seenCounts = new Map();
-    for (let k = 0; k < u.stems.length; k++) {
-      const st = u.stems[k];
+    for (let k = 0; k < embStems.length; k++) {
+      const st = embStems[k];
       const wv = distWordVecs.get(st);
       if (!wv) continue;
       const c = (seenCounts.get(st) || 0) + 1;

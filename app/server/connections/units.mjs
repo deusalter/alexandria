@@ -196,46 +196,55 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
     const sortedIdx = [...chosenIndices].sort((a, b) => a - b);
     for (const idx of sortedIdx) {
       const item = rawCandidateBlocks[idx];
-      const { tokens, stems } = extractContentTokens(item.contextText);
-      if (!item.explicitlyRequested && stems.length < 3) continue;
+      const own = extractContentTokens(item.text);
+      const ctxTok = item.contextText !== item.text ? extractContentTokens(item.contextText) : own;
+      if (!item.explicitlyRequested && own.stems.length < 3 && ctxTok.stems.length < 3) continue;
       delete item.explicitlyRequested;
       units.push({
         ...item,
         contentHash: shortContentHash(item.text),
-        tokens,
-        stems,
+        tokens: own.tokens,
+        stems: own.stems,
+        contextStems: ctxTok.stems,
       });
     }
   }
 
-  // 2. Annotations (your notes & questions on books)
+  // 2. Annotations (your notes & questions on books; unannotated highlights keep book provenance!)
   for (const a of annotations) {
     if (!a || !a.id) continue;
+    const hasUserNote = Boolean(String(a.note || '').trim());
     // Match client-runtime.js: textOf(annotation) = a.note || a.quote (untrimmed!)
-    const rawText = String(a.note || a.quote || '');
+    const rawText = String(hasUserNote ? a.note : (a.quote || ''));
     const trimmed = rawText.trim();
-    if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
+    if (isBoilerplateBlock(trimmed, { isHuman: hasUserNote })) continue;
     const leadWs = rawText.length - rawText.trimStart().length;
     const contextText = [trimmed, a.quote].filter(Boolean).join('\n');
-    const { tokens, stems } = extractContentTokens(contextText);
-    if (stems.length < 2) continue;
+    const own = extractContentTokens(trimmed);
+    const ctxTok = contextText !== trimmed ? extractContentTokens(contextText) : own;
+    if (own.stems.length < 2) continue;
 
     const w = workById.get(a.workId);
     units.push({
       unitId: a.id,
       ref: a.id,
       type: 'annotation',
-      provenance: 'human',
-      workId: `notes:${a.workId || 'archive'}`,
+      provenance: hasUserNote ? 'human' : 'book',
+      hasUserNote,
+      workId: hasUserNote ? `notes:${a.workId || 'archive'}` : (a.workId || `notes:archive`),
       sourceWorkId: a.workId || null,
       targetRef: a.target || null,
       textId: a.textId || null,
-      workTitle: w ? `Your note on ${w.short || w.title}` : 'Your note',
-      author: 'You',
-      year: typeof a.date === 'string' ? parseInt(a.date.slice(0, 4), 10) || null : null,
+      workTitle: hasUserNote
+        ? (w ? `Your note on ${w.short || w.title}` : 'Your note')
+        : (w ? `${w.short || w.title} (highlighted passage)` : 'Highlighted passage'),
+      author: hasUserNote ? 'You' : (w?.author || 'Unknown'),
+      year: hasUserNote
+        ? (typeof a.date === 'string' ? parseInt(a.date.slice(0, 4), 10) || null : null)
+        : (typeof w?.year === 'number' ? w.year : null),
       date: a.date || null,
-      annotationKind: a.kind || 'note',
-      chapterTitle: w ? `${w.short || w.title} (${a.kind || 'note'})` : (a.kind || 'note'),
+      annotationKind: a.kind || (hasUserNote ? 'note' : 'highlight'),
+      chapterTitle: w ? `${w.short || w.title} (${a.kind || (hasUserNote ? 'note' : 'highlight')})` : (a.kind || 'note'),
       chapterIdx: 0,
       chapterCount: 1,
       blockIdx: 0,
@@ -246,8 +255,9 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
       quote: a.quote || '',
       words: countWords(trimmed),
       contentHash: shortContentHash(trimmed),
-      tokens,
-      stems,
+      tokens: own.tokens,
+      stems: own.stems,
+      contextStems: ctxTok.stems,
     });
   }
 
@@ -303,6 +313,7 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
           contentHash: shortContentHash(trimmed),
           tokens,
           stems,
+          contextStems: stems,
         });
       }
     }
@@ -354,8 +365,9 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
       if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
       const leadWs = seg.raw.length - seg.raw.trimStart().length;
       const contextText = h.title ? `${h.title}. ${trimmed}` : trimmed;
-      const { tokens, stems } = extractContentTokens(contextText);
-      if (stems.length < 2) continue;
+      const own = extractContentTokens(trimmed);
+      const ctxTok = contextText !== trimmed ? extractContentTokens(contextText) : own;
+      if (own.stems.length < 2) continue;
 
       const isCorr = seg.provenance === 'correspondent';
       const isAgent = Boolean(AGENT_NAMES[seg.provenance]);
@@ -387,8 +399,9 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
         contextText,
         words: countWords(trimmed),
         contentHash: shortContentHash(trimmed),
-        tokens,
-        stems,
+        tokens: own.tokens,
+        stems: own.stems,
+        contextStems: ctxTok.stems,
       });
     }
   }
@@ -401,19 +414,33 @@ export function extractArchiveUnits(archive, opts = {}) {
 }
 
 /**
- * Resolve the exact canonical textOf(ref) for any unit or archive entity,
- * matching app/server/client-runtime.js `textOf(id)` verbatim.
+ * Resolve the exact canonical textOf(ref) AND accurate attribution metadata
+ * for any archive entity, matching app/server/client-runtime.js `textOf(id)` verbatim.
  */
 export function resolveArchiveRefText(archive, ref) {
   if (!archive || !ref) return null;
 
+  const workById = new Map();
+  for (const w of archive.works || []) workById.set(w.id, w);
+
   for (const t of archive.texts || []) {
+    const w = workById.get(t.workId);
+    const workTitle = w?.short || w?.title || t.workId;
+    const author = w?.author || 'Unknown';
+    const year = typeof w?.year === 'number' ? w.year : null;
+    const chapterTitle = t.title || t.short || t.id;
+
     if (t.id === ref) {
       return {
         ref,
         type: 'text',
         provenance: 'book',
         workId: t.workId,
+        textId: t.id,
+        workTitle,
+        author,
+        year,
+        chapterTitle,
         text: (t.blocks || []).map((b) => blockTextOf(b)).join('\n\n'),
       };
     }
@@ -425,6 +452,10 @@ export function resolveArchiveRefText(archive, ref) {
           provenance: 'book',
           workId: t.workId,
           textId: t.id,
+          workTitle,
+          author,
+          year,
+          chapterTitle,
           text: blockTextOf(b),
         };
       }
@@ -437,6 +468,10 @@ export function resolveArchiveRefText(archive, ref) {
           provenance: 'book',
           workId: t.workId,
           textId: t.id,
+          workTitle,
+          author,
+          year,
+          chapterTitle: `${chapterTitle} (footnote ${fn.mark || ''})`.trim(),
           text: (fn.paragraphs || []).join('\n\n'),
         };
       }
@@ -445,12 +480,21 @@ export function resolveArchiveRefText(archive, ref) {
 
   for (const a of archive.annotations || []) {
     if (a.id === ref) {
+      const w = workById.get(a.workId);
+      const hasUserNote = Boolean(String(a.note || '').trim());
       return {
         ref,
         type: 'annotation',
-        provenance: 'human',
+        provenance: hasUserNote ? 'human' : 'book',
         workId: a.workId,
-        text: String(a.note || a.quote || ''),
+        textId: a.textId || null,
+        workTitle: hasUserNote
+          ? (w ? `Your note on ${w.short || w.title}` : 'Your note')
+          : (w ? `${w.short || w.title} (highlighted passage)` : 'Highlighted passage'),
+        author: hasUserNote ? 'You' : (w?.author || 'Unknown'),
+        year: typeof a.date === 'string' ? parseInt(a.date.slice(0, 4), 10) || null : null,
+        chapterTitle: w ? `${w.short || w.title} (${a.kind || 'note'})` : (a.kind || 'note'),
+        text: String(hasUserNote ? a.note : (a.quote || '')),
       };
     }
   }
@@ -464,6 +508,11 @@ export function resolveArchiveRefText(archive, ref) {
           type: 'chapter',
           provenance: 'human',
           workId: ms.id,
+          textId: ch.id,
+          workTitle: ms.title || ms.id,
+          author: 'You',
+          year: typeof ch.lastEdited === 'string' ? parseInt(ch.lastEdited.slice(0, 4), 10) || null : null,
+          chapterTitle: ch.title || `Chapter ${ch.n ?? ''}`.trim(),
           text: arr.join('\n\n'),
         };
       }
@@ -472,12 +521,43 @@ export function resolveArchiveRefText(archive, ref) {
 
   for (const h of archive.memories || []) {
     if (h.id === ref) {
-      const arr = (h.text || []).concat((h.turns || []).map((t) => t.text || ''));
+      const base = Array.isArray(h.text) ? h.text.filter((x) => String(x || '').trim().length > 0) : [];
+      const turns = Array.isArray(h.turns) ? h.turns : [];
+      const arr = (h.text || []).concat(turns.map((t) => t.text || ''));
+      let provenance = h.voice === 'correspondent' ? 'correspondent' : 'human';
+      let author = provenance === 'correspondent' ? (h.with || 'Correspondent') : 'You';
+
+      // When a memory entry consists solely of turns (e.g. a preserved agent turn), attribute accurately!
+      if (base.length === 0 && turns.length > 0) {
+        const speakers = new Set(turns.map((t) => String(t?.who || '').trim().toLowerCase()).filter(Boolean));
+        if (speakers.size === 1) {
+          const only = [...speakers][0];
+          if (AGENT_NAMES[only]) {
+            provenance = only;
+            author = AGENT_NAMES[only];
+          } else if (!HUMAN_TURN_OWNERS.has(only)) {
+            provenance = 'correspondent';
+            author = String(turns[0].who).trim();
+          }
+        }
+      }
+
+      const workTitle = AGENT_NAMES[provenance]
+        ? `${author} (${h.title || h.id})`
+        : provenance === 'correspondent'
+          ? (h.title ? `${author}: ${h.title}` : `Letter from ${author}`)
+          : (h.title ? `Memory: ${h.title}` : 'Your memory');
+
       return {
         ref,
         type: 'memory',
-        provenance: h.voice === 'correspondent' ? 'correspondent' : 'human',
+        provenance,
         workId: `memory:${h.id}`,
+        textId: h.id,
+        workTitle,
+        author,
+        year: typeof h.date === 'string' ? parseInt(h.date.slice(0, 4), 10) || null : null,
+        chapterTitle: h.title || h.id,
         text: arr.join('\n\n'),
       };
     }

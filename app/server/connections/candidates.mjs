@@ -137,7 +137,7 @@ const NON_CHARACTER_CAPS = new Set([
   'Japan', 'Peru', 'Brazil', 'Greenland', 'Iceland', 'Alps', 'Rhine', 'Danube', 'Nile', 'Jordan', 'Tiber',
   'Tierra', 'Fuego', 'Horn', 'Good', 'Hope', 'Christian', 'Bible', 'Scripture', 'Latin', 'Hebrew',
   'Pequod', 'Whale', 'White', 'Great', 'Leviathan', 'Behemoth', 'Cook', 'Voyages', 'History', 'Science',
-  'Poetry', 'Philosophy', 'Soul', 'Body', 'Spirit',
+  'Poetry', 'Philosophy', 'Soul', 'Body', 'Spirit', 'Pond', 'Dick', 'They', 'Them', 'Their',
 ]);
 
 function clamp(v, lo, hi) {
@@ -145,12 +145,13 @@ function clamp(v, lo, hi) {
 }
 
 /**
- * Paragraph + content-hash aware key so dismissing one paragraph of a chapter
- * never suppresses other paragraphs or a rewritten version of the chapter.
+ * Position-independent, content-aware pair key (`ref@contentHash`) so:
+ *  - dismissing one paragraph of a chapter does not block other paragraphs or a rewrite, AND
+ *  - inserting a new paragraph above a dismissed paragraph keeps the dismissed pair excluded!
  */
 export function unitPairKey(uA, uB) {
-  const kA = `${uA.unitId}@${uA.contentHash || ''}`;
-  const kB = `${uB.unitId}@${uB.contentHash || ''}`;
+  const kA = `${uA.ref}@${uA.contentHash || ''}`;
+  const kB = `${uB.ref}@${uB.contentHash || ''}`;
   return canonicalPairKey(kA, kB);
 }
 
@@ -917,9 +918,11 @@ function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
       if (qCSim < 0.48 && shared.length < 2) continue;
       if (qCSim < 0.32 && shared.length < 3) continue;
 
-      const rareBoost = Math.min(0.18, shared.slice(0, 3).reduce((s, x) => s + x[1], 0) / 28);
-      const score = clamp((qCSim * 0.42 + sem * 0.18 + ad * 0.24 + rareBoost) * qItem.priority, 0, 0.9);
-      if (score < 0.48) continue;
+      const rareBoost = Math.min(0.16, shared.slice(0, 3).reduce((s, x) => s + x[1], 0) / 34);
+      const raw = (qCSim * 0.4 + sem * 0.16 + ad * 0.22 + rareBoost) * qItem.priority;
+      // Smooth compression avoids clamping multiple pairs at the same ceiling value
+      const score = Math.round((raw / (raw + 0.22)) * 10000) / 10000;
+      if (raw < 0.46) continue;
       bestForQ.push({ aiIdx, ad, sem, qCSim, score, shared });
     }
 
@@ -984,7 +987,7 @@ function extractMentionedNames(text, declaredNames = [], knownNames = null) {
   let m;
   while ((m = re.exec(s)) !== null) {
     const w = m[1];
-    if (NON_CHARACTER_CAPS.has(w)) continue;
+    if (NON_CHARACTER_CAPS.has(w) || STOP_WORDS.has(w.toLowerCase())) continue;
     const before = s.slice(Math.max(0, m.index - 22), m.index);
     const after = s.slice(m.index + w.length, Math.min(s.length, m.index + w.length + 28));
     const isSentenceStart = m.index === 0 || /[.!?]["'”’)\]]*\s+$/.test(before);
@@ -1008,46 +1011,56 @@ function extractMentionedNames(text, declaredNames = [], knownNames = null) {
 }
 
 /**
+ * Pre-split a block's sentences and their content stems ONCE so multi-name blocks
+ * never re-split or re-tokenize the same text.
+ */
+function prepareSentencesForDrift(text) {
+  const sentences = splitSentencesWithOffsets(text);
+  return sentences.map((s) => ({
+    text: s.text,
+    start: s.start,
+    end: s.end,
+    wc: countWords(s.text),
+    stems: extractContentTokens(s.text).stems,
+  }));
+}
+
+/**
  * Compute trait vector ONLY from sentences mentioning `name` (never unrelated sentences in a long block!).
  */
-function computeLocalTraitVectorForName(text, name) {
-  const sentences = splitSentencesWithOffsets(text);
+function computeLocalTraitVectorForName(preparedSentences, name) {
   const nameRe = new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
-  const localStems = [];
+  const vec = new Float32Array(TRAIT_DIMENSIONS.length);
+  let total = 0;
   let bestSent = null;
   let bestLocalTotal = 0;
 
-  for (let i = 0; i < sentences.length; i++) {
-    if (!nameRe.test(sentences[i].text)) continue;
-    const { stems } = extractContentTokens(sentences[i].text);
+  for (let i = 0; i < preparedSentences.length; i++) {
+    const s = preparedSentences[i];
+    if (!nameRe.test(s.text)) continue;
     let sentTraits = 0;
-    for (const st of stems) {
-      localStems.push(st);
-      if (TRAIT_STEM_MAP.has(st)) sentTraits++;
+    for (let k = 0; k < s.stems.length; k++) {
+      const dims = TRAIT_STEM_MAP.get(s.stems[k]);
+      if (!dims) continue;
+      for (let d = 0; d < dims.length; d++) {
+        vec[dims[d]] += 1;
+        total += 1;
+        sentTraits += 1;
+      }
     }
     if (sentTraits > bestLocalTotal || !bestSent) {
       bestLocalTotal = sentTraits;
-      bestSent = sentences[i];
+      bestSent = s;
     }
   }
 
-  const vec = new Float32Array(TRAIT_DIMENSIONS.length);
-  let total = 0;
-  for (const st of localStems) {
-    const dims = TRAIT_STEM_MAP.get(st);
-    if (!dims) continue;
-    for (const d of dims) {
-      vec[d] += 1;
-      total += 1;
-    }
-  }
   if (total === 0) return { vec, total: 0, span: null };
   let n2 = 0;
   for (let i = 0; i < vec.length; i++) n2 += vec[i] * vec[i];
   const norm = Math.sqrt(n2) || 1;
   for (let i = 0; i < vec.length; i++) vec[i] /= norm;
 
-  const span = bestSent && countWords(bestSent.text) >= 4 && countWords(bestSent.text) <= 40
+  const span = bestSent && bestSent.wc >= 4 && bestSent.wc <= 40
     ? { quote: bestSent.text, start: bestSent.start, end: bestSent.end }
     : null;
   return { vec, total, span };
@@ -1127,6 +1140,7 @@ function detectCharacterDrift(ctx, { aboutIndices = null } = {}) {
       const u = units[i];
       const names = extractMentionedNames(u.text, u.declaredCharacters || [], knownNames);
       if (names.size === 0) continue;
+      const prepared = prepareSentencesForDrift(u.text);
       for (const [name, info] of names) {
         let st = charStats.get(name);
         if (!st) {
@@ -1140,7 +1154,7 @@ function detectCharacterDrift(ctx, { aboutIndices = null } = {}) {
         if (info.declared) st.declared = true;
 
         // Sentence-local trait vector strictly around mentions of `name`!
-        const { vec, total, span } = computeLocalTraitVectorForName(u.text, name);
+        const { vec, total, span } = computeLocalTraitVectorForName(prepared, name);
         if (total < 2) continue;
         let list = charMentions.get(name);
         if (!list) {
@@ -1509,13 +1523,13 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
     };
   }
 
-  // Fallback for direct single-block refs that did not meet length thresholds for unit extraction
+  // Fallback for direct single-block refs or short memories/turns that did not meet length thresholds for unit extraction
   if ((!idxA || idxA.size === 0) || (!idxB || idxB.size === 0)) {
     const directA = resolveArchiveRefText(archive, aRef);
     const directB = resolveArchiveRefText(archive, bRef);
     if (directA && directB && directA.type !== 'text' && directB.type !== 'text') {
-      const spanA = extractVerbatimSpan(directA.text, [], { minWords: 4, maxWords: 40 });
-      const spanB = extractVerbatimSpan(directB.text, [], { minWords: 4, maxWords: 40 });
+      const spanA = extractVerbatimSpan(directA.text, [], { minWords: 1, maxWords: 40 });
+      const spanB = extractVerbatimSpan(directB.text, [], { minWords: 1, maxWords: 40 });
       return {
         key: canonicalPairKey(directA.ref, directB.ref),
         signal: 'direct',
@@ -1532,10 +1546,10 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
           provenance: directA.provenance,
           workId: directA.workId,
           textId: directA.textId || null,
-          workTitle: directA.workId,
-          author: directA.provenance === 'human' ? 'You' : 'Unknown',
-          year: null,
-          chapterTitle: directA.ref,
+          workTitle: directA.workTitle || directA.workId,
+          author: directA.author || 'Unknown',
+          year: directA.year ?? null,
+          chapterTitle: directA.chapterTitle || directA.ref,
           text: directA.text,
           ...spanA,
         },
@@ -1546,10 +1560,10 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
           provenance: directB.provenance,
           workId: directB.workId,
           textId: directB.textId || null,
-          workTitle: directB.workId,
-          author: directB.provenance === 'human' ? 'You' : 'Unknown',
-          year: null,
-          chapterTitle: directB.ref,
+          workTitle: directB.workTitle || directB.workId,
+          author: directB.author || 'Unknown',
+          year: directB.year ?? null,
+          chapterTitle: directB.chapterTitle || directB.ref,
           text: directB.text,
           ...spanB,
         },
