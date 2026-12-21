@@ -64,7 +64,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 
 Real agents can arrange the interface and the five standalone WebGL graphs (`celestial`, `cloisonne`, `murmuration`, `pixelfield`, `planet`) within their documented vocabularies (`app/server/vocab/*.json`, checked by `app/server/vocab/validate.mjs`).
 
-- **Archive records:** `<archive>/arrangements/arr-<nn>.json` stores each arrangement request, agent, raw reply, validated directives (`do`), and any refused entries (`refused`).
+- **Archive records:** `<archive>/arrangements/arr-<nn>.json` stores each arrangement request, agent, raw reply, validated directives (`do`), and any refused entries (`refused`). Named kept arrangements are stored under `<archive>/arrangements/kept/<id>.json` (deleted or replaced versions move to `<archive>/trash/arrangements/`).
+- **Page & library verbs (`passages.gather`, `thread.follow`, `page.fold`, `library.group`, `desk.set`):** validated against real archive references and verbatim quotes/offsets; advertised to agents in `POST /api/arrange` prompts (together with real archive reference context) when the client includes them in `state.supportedVerbs`.
 - **Endpoint:** `POST /api/arrange`
   - **Body:** `{ agent: 'claude'|'codex'|'antigravity', request, place, graph?: string|null, state?: object }`
   - **Answer:** `text/event-stream`: `progress { stage, message }`, then `done { id, say, do, refused, scope, graph, agent, ms }` or `error { message }`.
