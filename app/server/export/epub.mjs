@@ -1,0 +1,948 @@
+import crypto from 'node:crypto';
+import { slugify } from '../fs-atomic.mjs';
+import {
+  escapeXml,
+  formatBibliographyInlines,
+  formatCitationInlines,
+  inlinesToPlainText,
+  isNoteCitationStyle,
+  loadArchiveSources,
+  loadManuscriptForExport,
+  normalizeHref,
+  parseInlines,
+  parseMarkdown,
+  smartenText,
+  surnameOf,
+} from './markdown-ast.mjs';
+import { buildZip } from './zip.mjs';
+
+const LANGUAGE_MAP = {
+  english: 'en',
+  french: 'fr',
+  german: 'de',
+  spanish: 'es',
+  italian: 'it',
+  portuguese: 'pt',
+  dutch: 'nl',
+  latin: 'la',
+  greek: 'el',
+  russian: 'ru',
+  japanese: 'ja',
+  chinese: 'zh',
+};
+
+const COVER_THEMES = {
+  classic: {
+    bg: '#1f2c33',
+    border: '#c9b182',
+    rule: '#b89f6d',
+    title: '#f6f1e6',
+    subtitle: '#d6ccb8',
+    author: '#e6dbc4',
+  },
+  paper: {
+    bg: '#f5f0e4',
+    border: '#8c2d23',
+    rule: '#8c2d23',
+    title: '#1e1b18',
+    subtitle: '#544d44',
+    author: '#332e28',
+  },
+  night: {
+    bg: '#16181d',
+    border: '#9aa3b2',
+    rule: '#7a8496',
+    title: '#eceff4',
+    subtitle: '#b5becd',
+    author: '#d5dce6',
+  },
+};
+
+function normalizeBcp47(lang) {
+  const raw = String(lang || '').trim();
+  if (!raw) return 'en';
+  const mapped = LANGUAGE_MAP[raw.toLowerCase()];
+  if (mapped) return mapped;
+  if (/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/i.test(raw)) {
+    const parts = raw.split('-');
+    return [parts[0].toLowerCase(), ...parts.slice(1)].join('-');
+  }
+  return 'en';
+}
+
+function deterministicUuid(seed) {
+  const hex = crypto.createHash('sha256').update(String(seed)).digest('hex');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    `4${hex.slice(13, 16)}`,
+    ((parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80).toString(16).padStart(2, '0') + hex.slice(18, 20),
+    hex.slice(20, 32),
+  ].join('-');
+}
+
+function wrapSvgLines(text, maxChars, maxLines) {
+  const words = String(text || '').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    if (!cur) {
+      cur = w.length > maxChars ? `${w.slice(0, maxChars - 1)}\u2026` : w;
+    } else if (cur.length + 1 + w.length <= maxChars) {
+      cur += ` ${w}`;
+    } else {
+      lines.push(cur);
+      if (lines.length >= maxLines) break;
+      cur = w.length > maxChars ? `${w.slice(0, maxChars - 1)}\u2026` : w;
+    }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  return lines;
+}
+
+/**
+ * Generate a crisp, self-contained typographic SVG cover (1200x1800, 2:3 book ratio).
+ */
+function buildCoverSvg(ms, styleId) {
+  const theme = COVER_THEMES[styleId] || COVER_THEMES.classic;
+  const titleLines = wrapSvgLines(ms.title || 'Untitled', 18, 5);
+  const subtitleLines = ms.subtitle ? wrapSvgLines(ms.subtitle, 30, 3) : [];
+  const authorLines = ms.author ? wrapSvgLines(ms.author.toUpperCase(), 26, 2) : [];
+
+  const titleStartY = 560 - Math.max(0, titleLines.length - 2) * 44;
+  const titleSvg = titleLines
+    .map((line, i) => `<text x="600" y="${titleStartY + i * 96}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="78" fill="${theme.title}">${escapeXml(line)}</text>`)
+    .join('\n  ');
+
+  const ruleY = titleStartY + titleLines.length * 96 + 34;
+  const subStartY = ruleY + 78;
+  const subtitleSvg = subtitleLines
+    .map((line, i) => `<text x="600" y="${subStartY + i * 48}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-style="italic" font-size="36" fill="${theme.subtitle}">${escapeXml(line)}</text>`)
+    .join('\n  ');
+
+  const authorStartY = 1490;
+  const authorSvg = authorLines
+    .map((line, i) => `<text x="600" y="${authorStartY + i * 48}" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-size="34" letter-spacing="5" fill="${theme.author}">${escapeXml(line)}</text>`)
+    .join('\n  ');
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1800" width="1200" height="1800">
+  <title>${escapeXml(ms.title || 'Cover')}</title>
+  <rect width="1200" height="1800" fill="${theme.bg}"/>
+  <rect x="64" y="64" width="1072" height="1672" fill="none" stroke="${theme.border}" stroke-width="2" opacity="0.72"/>
+  <rect x="84" y="84" width="1032" height="1632" fill="none" stroke="${theme.border}" stroke-width="1" opacity="0.45"/>
+  ${titleSvg}
+  <line x1="460" y1="${ruleY}" x2="740" y2="${ruleY}" stroke="${theme.rule}" stroke-width="2"/>
+  ${subtitleSvg}
+  ${authorSvg}
+</svg>
+`;
+}
+
+/**
+ * Typography stylesheet that respects e-reader settings:
+ * - No hardcoded font-size in px/pt on body
+ * - No hardcoded color or background-color on body (so Night / Sepia modes work natively)
+ * - No forced body font-family override
+ */
+function buildBookCss() {
+  return `/* Alexandria EPUB 3 stylesheet — respects the reader's font, size, and colour settings. */
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-variant-numeric: oldstyle-nums proportional-nums;
+  font-kerning: normal;
+  widows: 2;
+  orphans: 2;
+}
+
+section.chapter {
+  margin: 0;
+}
+
+header.chapter-head {
+  margin: 12% 0 2.2em 0;
+  text-align: center;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+p.chapter-num {
+  margin: 0 0 0.55em 0;
+  text-indent: 0;
+  font-size: 0.85em;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-variant-caps: small-caps;
+}
+
+h1, h2, h3, h4 {
+  font-weight: normal;
+  line-height: 1.25;
+  hyphens: none;
+  -webkit-hyphens: none;
+  break-after: avoid;
+  page-break-after: avoid;
+}
+
+h1 {
+  font-size: 1.55em;
+  margin: 0;
+  text-align: center;
+}
+
+h2 {
+  font-size: 1.22em;
+  margin: 1.8em 0 0.7em 0;
+  text-indent: 0;
+}
+
+h3 {
+  font-size: 1.06em;
+  font-style: italic;
+  margin: 1.4em 0 0.5em 0;
+  text-indent: 0;
+}
+
+h4 {
+  font-size: 1em;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.06em;
+  margin: 1.2em 0 0.4em 0;
+  text-indent: 0;
+}
+
+p {
+  margin: 0;
+  text-indent: 1.5em;
+  hyphens: auto;
+  -webkit-hyphens: auto;
+}
+
+p.first-para,
+header.chapter-head + p,
+h1 + p,
+h2 + p,
+h3 + p,
+h4 + p,
+blockquote + p,
+.scene-break + p,
+.verse + p {
+  text-indent: 0;
+}
+
+p.scene-break {
+  margin: 1.5em 0;
+  text-indent: 0;
+  text-align: center;
+  letter-spacing: 0.35em;
+  break-inside: avoid;
+}
+
+blockquote {
+  margin: 1.2em 1.6em;
+  padding: 0 0 0 1em;
+  border-left: 1px solid currentColor;
+  font-size: 0.94em;
+}
+
+blockquote p {
+  text-indent: 0;
+  margin: 0.5em 0;
+}
+
+blockquote p:first-child {
+  margin-top: 0;
+}
+
+blockquote p:last-child {
+  margin-bottom: 0;
+}
+
+div.verse {
+  margin: 1.2em 0 1.2em 1.8em;
+  break-inside: avoid;
+}
+
+div.verse p {
+  text-indent: 0;
+  margin: 0;
+  hyphens: none;
+  -webkit-hyphens: none;
+}
+
+ul, ol {
+  margin: 0.9em 0 0.9em 1.6em;
+  padding: 0;
+}
+
+li {
+  margin: 0.25em 0;
+}
+
+li p {
+  text-indent: 0;
+}
+
+pre {
+  margin: 1em 0;
+  padding: 0.7em 0.9em;
+  border-left: 1px solid currentColor;
+  font-family: monospace;
+  font-size: 0.88em;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+code {
+  font-family: monospace;
+  font-size: 0.9em;
+}
+
+.small-caps {
+  font-variant-caps: small-caps;
+  letter-spacing: 0.04em;
+}
+
+sup.fn-mark {
+  font-size: 0.72em;
+  line-height: 0;
+  vertical-align: super;
+}
+
+a.noteref {
+  text-decoration: none;
+}
+
+section.footnotes {
+  margin-top: 2.4em;
+  padding-top: 0.8em;
+  border-top: 1px solid currentColor;
+  font-size: 0.88em;
+}
+
+aside.footnote {
+  margin: 0.6em 0;
+}
+
+aside.footnote p {
+  text-indent: 0;
+  margin: 0.35em 0;
+}
+
+a.fn-back {
+  text-decoration: none;
+  margin-right: 0.35em;
+}
+
+/* Cover & title page */
+body.cover-page {
+  margin: 0;
+  padding: 0;
+  text-align: center;
+}
+
+div.cover-wrap {
+  margin: 0;
+  padding: 0;
+  text-align: center;
+}
+
+div.cover-wrap img {
+  max-width: 100%;
+  max-height: 100vh;
+  height: auto;
+  width: auto;
+}
+
+section.titlepage {
+  margin: 18% 8% 0 8%;
+  text-align: center;
+}
+
+section.titlepage h1 {
+  font-size: 1.9em;
+  margin: 0 0 0.5em 0;
+}
+
+section.titlepage p.subtitle {
+  text-indent: 0;
+  font-style: italic;
+  font-size: 1.1em;
+  margin: 0 0 1.4em 0;
+}
+
+section.titlepage p.byline {
+  text-indent: 0;
+  margin: 2.2em 0 0 0;
+  letter-spacing: 0.12em;
+  font-variant-caps: small-caps;
+}
+
+section.titlepage p.publisher {
+  text-indent: 0;
+  margin: 3.5em 0 0 0;
+  font-size: 0.85em;
+}
+
+section.titlepage blockquote.epigraph {
+  margin: 2.8em auto 0 auto;
+  max-width: 26em;
+  border-left: none;
+  padding: 0;
+  font-style: italic;
+  text-align: left;
+}
+
+section.titlepage p.epigraph-source {
+  text-indent: 0;
+  margin: 0.4em auto 0 auto;
+  max-width: 26em;
+  font-size: 0.85em;
+  text-align: right;
+}
+
+/* Part divider */
+section.part-page {
+  margin: 26% 8% 0 8%;
+  text-align: center;
+}
+
+section.part-page p.part-num {
+  text-indent: 0;
+  font-size: 0.9em;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  margin: 0 0 0.7em 0;
+}
+
+/* Contents & Bibliography */
+nav#toc ol {
+  list-style: none;
+  margin: 1.2em 0 0 0;
+  padding: 0;
+}
+
+nav#toc li {
+  margin: 0.45em 0;
+}
+
+nav#toc ol ol {
+  margin: 0.35em 0 0.6em 1.4em;
+}
+
+nav#toc span.toc-part {
+  display: inline-block;
+  margin-top: 0.6em;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.08em;
+}
+
+p.bib-entry {
+  text-indent: -1.5em;
+  padding-left: 1.5em;
+  margin: 0.5em 0;
+}
+`;
+}
+
+function wrapXhtml({ title, lang, bodyClass = '', bodyHtml }) {
+  const safeTitle = escapeXml(title || 'Untitled');
+  const classAttr = bodyClass ? ` class="${escapeXml(bodyClass)}"` : '';
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="${escapeXml(lang)}" lang="${escapeXml(lang)}">
+<head>
+  <meta charset="utf-8"/>
+  <title>${safeTitle}</title>
+  <link rel="stylesheet" type="text/css" href="styles/book.css"/>
+</head>
+<body${classAttr}>
+${bodyHtml}
+</body>
+</html>
+`;
+}
+
+function createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources }) {
+  const footnotes = []; // { num, blocks }
+  const addFootnote = (blocks) => {
+    const num = footnotes.length + 1;
+    footnotes.push({ num, blocks });
+    return num;
+  };
+  const recordSource = (src) => {
+    if (!src) return;
+    const key = src.id || src.title;
+    if (key && !citedSources.has(key)) citedSources.set(key, src);
+  };
+  return { citationStyle, sourcesMap, smartTypography, footnotes, addFootnote, recordSource };
+}
+
+function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
+  let out = '';
+  for (const node of inlines || []) {
+    if (node.type === 'text') {
+      out += escapeXml(node.text);
+    } else if (node.type === 'em') {
+      out += `<em>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</em>`;
+    } else if (node.type === 'strong') {
+      out += `<strong>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</strong>`;
+    } else if (node.type === 'strongEm') {
+      out += `<strong><em>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</em></strong>`;
+    } else if (node.type === 'smallCaps') {
+      out += `<span class="small-caps">${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</span>`;
+    } else if (node.type === 'superscript') {
+      out += `<sup>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</sup>`;
+    } else if (node.type === 'strike') {
+      out += `<del>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</del>`;
+    } else if (node.type === 'code') {
+      out += `<code>${escapeXml(node.text)}</code>`;
+    } else if (node.type === 'image') {
+      if (node.alt) out += escapeXml(node.alt);
+    } else if (node.type === 'lineBreak') {
+      out += '<br/>';
+    } else if (node.type === 'link') {
+      const safeUrl = normalizeHref(node.href);
+      const validExternal = Boolean(safeUrl && !safeUrl.startsWith('#') && !(safeUrl.startsWith('mailto:') && !safeUrl.slice(7).trim()));
+      if (!inLink && validExternal) {
+        const trailingNotes = [];
+        const inner = renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, true, trailingNotes);
+        out += `<a href="${escapeXml(safeUrl)}">${inner}</a>${trailingNotes.join('')}`;
+      } else {
+        out += renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes);
+      }
+    } else if (node.type === 'footnoteRef') {
+      if (allowFootnotes) {
+        const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
+        const num = ctx.addFootnote(fnBlocks);
+        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
+        if (inLink && deferredNotes) deferredNotes.push(mark);
+        else out += mark;
+      } else {
+        out += escapeXml(`[${node.label}]`);
+      }
+    } else if (node.type === 'citation') {
+      const { inlines: citeInlines, citedSources, resolvedCount } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
+      if (resolvedCount === 0) {
+        const fallback = parseInlines(node.raw, {
+          smartTypography: ctx.smartTypography,
+          disableCitations: true,
+        });
+        out += renderInlinesHtml(fallback, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes);
+        continue;
+      }
+      for (const s of citedSources) ctx.recordSource(s);
+      if (isNoteCitationStyle(ctx.citationStyle) && allowFootnotes) {
+        const num = ctx.addFootnote([{ type: 'paragraph', inlines: citeInlines }]);
+        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
+        if (inLink && deferredNotes) deferredNotes.push(mark);
+        else out += mark;
+      } else {
+        out += renderInlinesHtml(citeInlines, ctx, chapterFootnotes, false, inLink, deferredNotes);
+      }
+    }
+  }
+  return out;
+}
+
+function renderBlocksHtml(blocks, ctx, chapterFootnotes, { allowFootnotes = true, firstAfterHeading = false } = {}) {
+  const parts = [];
+  let afterBreak = firstAfterHeading;
+
+  for (const block of blocks || []) {
+    if (block.type === 'heading') {
+      // Chapter title is <h1>; promote inner # to <h2> and keep ##..###### without skipping levels.
+      const level = Math.max(2, Math.min(6, block.level === 1 ? 2 : block.level));
+      const html = renderInlinesHtml(block.inlines, ctx, chapterFootnotes, allowFootnotes);
+      parts.push(`<h${level}>${html}</h${level}>`);
+      afterBreak = true;
+    } else if (block.type === 'sceneBreak') {
+      parts.push('<p class="scene-break" aria-label="Scene break">* * *</p>');
+      afterBreak = true;
+    } else if (block.type === 'blockquote') {
+      const inner = renderBlocksHtml(block.blocks, ctx, chapterFootnotes, { allowFootnotes, firstAfterHeading: false });
+      parts.push(`<blockquote>\n${inner}\n</blockquote>`);
+      afterBreak = true;
+    } else if (block.type === 'verse') {
+      const lines = (block.lines || []).map((ln) => `<p>${renderInlinesHtml(ln, ctx, chapterFootnotes, allowFootnotes) || '&#160;'}</p>`).join('\n');
+      parts.push(`<div class="verse">\n${lines}\n</div>`);
+      afterBreak = true;
+    } else if (block.type === 'codeBlock') {
+      parts.push(`<pre><code>${escapeXml(block.text || '')}</code></pre>`);
+      afterBreak = true;
+    } else if (block.type === 'list') {
+      const tag = block.ordered ? 'ol' : 'ul';
+      const startAttr = block.ordered && block.start > 1 ? ` start="${block.start}"` : '';
+      const items = (block.items || [])
+        .map((itemBlocks) => `<li>${renderBlocksHtml(itemBlocks, ctx, chapterFootnotes, { allowFootnotes, firstAfterHeading: false })}</li>`)
+        .join('\n');
+      parts.push(`<${tag}${startAttr}>\n${items}\n</${tag}>`);
+      afterBreak = true;
+    } else if (block.type === 'paragraph') {
+      const html = renderInlinesHtml(block.inlines, ctx, chapterFootnotes, allowFootnotes);
+      const cls = afterBreak ? ' class="first-para"' : '';
+      parts.push(`<p${cls}>${html}</p>`);
+      afterBreak = false;
+    }
+  }
+  return parts.join('\n');
+}
+
+function renderFootnotesSectionHtml(ctx) {
+  if (!ctx.footnotes.length) return '';
+  const items = ctx.footnotes.map((fn) => {
+    const blocks = fn.blocks && fn.blocks.length ? fn.blocks : [{ type: 'paragraph', inlines: [] }];
+    const backLink = `<a class="fn-back" href="#fnref-${fn.num}" aria-label="Back to text">${fn.num}.</a> `;
+    const rendered = renderBlocksHtml(blocks, ctx, null, { allowFootnotes: false, firstAfterHeading: false });
+    // Prepend back-link into the first <p> if present, else wrap a leading paragraph.
+    const withBack = rendered.startsWith('<p')
+      ? rendered.replace(/^(<p[^>]*>)/, `$1${backLink}`)
+      : `<p>${backLink}</p>\n${rendered}`;
+    return `  <aside class="footnote" epub:type="footnote" role="doc-footnote" id="fn-${fn.num}">\n    ${withBack}\n  </aside>`;
+  });
+  return `<section class="footnotes" aria-label="Notes">\n${items.join('\n')}\n</section>`;
+}
+
+function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = true) {
+  if (!blocks.length || !chapterTitle) return blocks;
+  const first = blocks[0];
+  if (first.type === 'heading' && first.level === 1) {
+    const text = inlinesToPlainText(first.inlines).trim().toLowerCase();
+    const rawTarget = String(chapterTitle).trim().toLowerCase();
+    const smartTarget = smartTypography ? smartenText(chapterTitle).trim().toLowerCase() : rawTarget;
+    if (text === rawTarget || text === smartTarget) {
+      return blocks.slice(1);
+    }
+  }
+  return blocks;
+}
+
+function detectCoverExtension(mimeType) {
+  const m = String(mimeType || '').toLowerCase();
+  if (m === 'image/png') return { ext: 'png', mediaType: 'image/png' };
+  if (m === 'image/jpeg' || m === 'image/jpg') return { ext: 'jpg', mediaType: 'image/jpeg' };
+  if (m === 'image/svg+xml') return { ext: 'svg', mediaType: 'image/svg+xml' };
+  return null;
+}
+
+/**
+ * Export a manuscript to a standards-compliant EPUB 3.3 package (`.epub`).
+ */
+export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
+  const ms = await loadManuscriptForExport(archiveDir, msId, options);
+  const lang = normalizeBcp47(options.language || ms.language || 'en');
+  const smartTypography = options.smartTypography !== false;
+  const includeTitlePage = options.includeTitlePage !== false;
+  const includeTocPage = options.includeTocPage !== false;
+  const includeBibliography = options.includeBibliography !== false;
+  const citationStyle = options.citationStyle || 'chicago-note-bibliography';
+  const coverStyle = options.coverStyle || 'classic';
+  const publisher = typeof options.publisher === 'string' ? options.publisher.trim() : '';
+  const rights = typeof options.rights === 'string' ? options.rights.trim() : '';
+  const displayTitle = smartTypography ? smartenText(ms.title) : ms.title;
+  const displaySubtitle = ms.subtitle ? (smartTypography ? smartenText(ms.subtitle) : ms.subtitle) : '';
+  const displayAuthor = ms.author ? (smartTypography ? smartenText(ms.author) : ms.author) : '';
+
+  const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
+  const citedSources = new Map();
+
+  const manifest = [];
+  const spine = [];
+  const oebpsFiles = []; // { relPath, data }
+  const tocEntries = []; // { type: 'part'|'chapter', title, href, children? }
+
+  // 1. Stylesheet
+  manifest.push({ id: 'book-css', href: 'styles/book.css', mediaType: 'text/css' });
+  oebpsFiles.push({ relPath: 'styles/book.css', data: buildBookCss() });
+
+  // 2. Cover image + cover.xhtml
+  const customCover = options.coverImage && (Buffer.isBuffer(options.coverImage) || options.coverImage instanceof Uint8Array)
+    ? detectCoverExtension(options.coverMimeType)
+    : null;
+
+  let coverImgHref;
+  let coverImgMediaType;
+  let coverImgData;
+  if (customCover) {
+    coverImgHref = `images/cover.${customCover.ext}`;
+    coverImgMediaType = customCover.mediaType;
+    coverImgData = Buffer.from(options.coverImage);
+  } else {
+    coverImgHref = 'images/cover.svg';
+    coverImgMediaType = 'image/svg+xml';
+    coverImgData = buildCoverSvg({ title: displayTitle, subtitle: displaySubtitle, author: displayAuthor }, coverStyle);
+  }
+
+  manifest.push({ id: 'cover-image', href: coverImgHref, mediaType: coverImgMediaType, properties: 'cover-image' });
+  oebpsFiles.push({ relPath: coverImgHref, data: coverImgData });
+
+  const coverXhtml = wrapXhtml({
+    title: displayTitle,
+    lang,
+    bodyClass: 'cover-page',
+    bodyHtml: `<div class="cover-wrap" epub:type="cover"><img src="${escapeXml(coverImgHref)}" alt="${escapeXml(`Cover: ${displayTitle}`)}"/></div>`,
+  });
+  manifest.push({ id: 'cover', href: 'cover.xhtml', mediaType: 'application/xhtml+xml' });
+  spine.push({ idref: 'cover' });
+  oebpsFiles.push({ relPath: 'cover.xhtml', data: coverXhtml });
+
+  // 3. Title page
+  if (includeTitlePage) {
+    const titleBits = [`<h1>${escapeXml(displayTitle)}</h1>`];
+    if (displaySubtitle) titleBits.push(`<p class="subtitle">${escapeXml(displaySubtitle)}</p>`);
+    if (displayAuthor) titleBits.push(`<p class="byline">${escapeXml(displayAuthor)}</p>`);
+    if (ms.epigraph) {
+      const epiText = typeof ms.epigraph === 'string' ? ms.epigraph : ms.epigraph.text;
+      const epiSrc = typeof ms.epigraph === 'object' ? ms.epigraph.source || ms.epigraph.attribution : '';
+      if (epiText) {
+        titleBits.push(`<blockquote class="epigraph"><p>${escapeXml(smartTypography ? smartenText(epiText) : epiText)}</p></blockquote>`);
+        if (epiSrc) {
+          titleBits.push(`<p class="epigraph-source">\u2014 ${escapeXml(smartTypography ? smartenText(epiSrc) : epiSrc)}</p>`);
+        }
+      }
+    }
+    if (publisher) titleBits.push(`<p class="publisher">${escapeXml(publisher)}</p>`);
+
+    const titleXhtml = wrapXhtml({
+      title: displayTitle,
+      lang,
+      bodyHtml: `<section class="titlepage" epub:type="titlepage">\n${titleBits.join('\n')}\n</section>`,
+    });
+    manifest.push({ id: 'titlepage', href: 'titlepage.xhtml', mediaType: 'application/xhtml+xml' });
+    spine.push({ idref: 'titlepage' });
+    oebpsFiles.push({ relPath: 'titlepage.xhtml', data: titleXhtml });
+  }
+
+  // Keep nav in the spine even when includeTocPage is false (linear="no") so landmarks linking to nav.xhtml pass EPUBCheck RSC-011.
+  manifest.push({ id: 'nav', href: 'nav.xhtml', mediaType: 'application/xhtml+xml', properties: 'nav' });
+  spine.push(includeTocPage ? { idref: 'nav' } : { idref: 'nav', linear: 'no' });
+
+  // 4. Parts and chapters (strictly in manuscript.json array order)
+  const partTitles = new Map();
+  for (const p of ms.parts || []) {
+    if (p && p.n != null) partTitles.set(String(p.n), p.title || `Part ${p.n}`);
+  }
+
+  let currentPartKey = null;
+  let currentPartToc = null;
+  let partCounter = 0;
+  let firstBodyHref = null;
+  let totalFootnotes = 0;
+
+  ms.chapters.forEach((ch, idx) => {
+    const chOrder = ch.order || idx + 1;
+    const chNumPad = String(chOrder).padStart(3, '0');
+    const chFile = `ch${chNumPad}.xhtml`;
+    const chId = `ch${chNumPad}`;
+    if (!firstBodyHref) firstBodyHref = chFile;
+
+    const partKey = ch.part != null ? String(ch.part) : null;
+    if (!partKey || !partTitles.has(partKey)) {
+      currentPartKey = null;
+      currentPartToc = null;
+    } else if (partKey !== currentPartKey) {
+      currentPartKey = partKey;
+      partCounter++;
+      const partName = smartTypography ? smartenText(partTitles.get(partKey)) : partTitles.get(partKey);
+      const partId = `part-${String(partCounter).padStart(2, '0')}`;
+      const partHref = `${partId}.xhtml`;
+      const partXhtml = wrapXhtml({
+        title: `Part ${partKey}: ${partName}`,
+        lang,
+        bodyHtml: `<section class="part-page" epub:type="part" role="doc-part">\n  <p class="part-num">Part ${escapeXml(partKey)}</p>\n  <h1>${escapeXml(partName)}</h1>\n</section>`,
+      });
+      manifest.push({ id: partId, href: partHref, mediaType: 'application/xhtml+xml' });
+      spine.push({ idref: partId });
+      oebpsFiles.push({ relPath: partHref, data: partXhtml });
+      currentPartToc = { type: 'part', title: `Part ${partKey}: ${partName}`, href: partHref, children: [] };
+      tocEntries.push(currentPartToc);
+    }
+
+    const rawTitle = String(ch.title || '').trim();
+    const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
+    const blocks = stripDuplicateChapterHeading(rawBlocks, rawTitle, smartTypography);
+    const chDisplayTitle = rawTitle ? (smartTypography ? smartenText(rawTitle) : rawTitle) : '';
+    const tocLabel = chDisplayTitle || `Chapter ${chOrder}`;
+
+    const ctx = createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources });
+    const bodyContent = renderBlocksHtml(blocks, ctx, chapterFootnotes, { firstAfterHeading: true });
+    const fnHtml = renderFootnotesSectionHtml(ctx);
+    totalFootnotes += ctx.footnotes.length;
+
+    const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
+    const headerParts = [];
+    if (isNovel && !/^chapter\b/i.test(chDisplayTitle)) {
+      headerParts.push(`<p class="chapter-num">Chapter ${chOrder}</p>`);
+    }
+    headerParts.push(`<h1>${escapeXml(chDisplayTitle || `Chapter ${chOrder}`)}</h1>`);
+
+    const chapterXhtml = wrapXhtml({
+      title: tocLabel,
+      lang,
+      bodyHtml: `<section class="chapter" epub:type="chapter" role="doc-chapter">\n<header class="chapter-head">\n  ${headerParts.join('\n  ')}\n</header>\n${bodyContent || '<p class="first-para">&#160;</p>'}\n${fnHtml}\n</section>`,
+    });
+
+    manifest.push({ id: chId, href: chFile, mediaType: 'application/xhtml+xml' });
+    spine.push({ idref: chId });
+    oebpsFiles.push({ relPath: chFile, data: chapterXhtml });
+
+    const tocItem = { type: 'chapter', title: tocLabel, href: chFile };
+    if (currentPartToc) currentPartToc.children.push(tocItem);
+    else tocEntries.push(tocItem);
+  });
+
+  // Ensure even an empty manuscript has at least one valid body content document in spine and TOC.
+  if (ms.chapters.length === 0) {
+    const emptyFile = 'ch001.xhtml';
+    firstBodyHref = emptyFile;
+    const emptyXhtml = wrapXhtml({
+      title: displayTitle,
+      lang,
+      bodyHtml: `<section class="chapter" epub:type="chapter" role="doc-chapter">\n<header class="chapter-head"><h1>${escapeXml(displayTitle)}</h1></header>\n<p class="first-para">&#160;</p>\n</section>`,
+    });
+    manifest.push({ id: 'ch001', href: emptyFile, mediaType: 'application/xhtml+xml' });
+    spine.push({ idref: 'ch001' });
+    oebpsFiles.push({ relPath: emptyFile, data: emptyXhtml });
+    tocEntries.push({ type: 'chapter', title: displayTitle, href: emptyFile });
+  }
+
+  // 5. Bibliography (when sources were cited)
+  if (includeBibliography && citedSources.size > 0) {
+    const bibHeading = citationStyle === 'mla' ? 'Works Cited' : citationStyle === 'apa' ? 'References' : 'Bibliography';
+    const sorted = [...citedSources.values()].sort((a, b) => {
+      const sa = surnameOf(Array.isArray(a.author) ? a.author[0]?.family : a.author) || a.title || '';
+      const sb = surnameOf(Array.isArray(b.author) ? b.author[0]?.family : b.author) || b.title || '';
+      return sa.localeCompare(sb);
+    });
+    const bibCtx = createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources });
+    const entriesHtml = sorted
+      .map((src) => `<p class="bib-entry">${renderInlinesHtml(formatBibliographyInlines(src, citationStyle), bibCtx, null, false)}</p>`)
+      .join('\n');
+    const bibXhtml = wrapXhtml({
+      title: bibHeading,
+      lang,
+      bodyHtml: `<section class="chapter bibliography" epub:type="bibliography" role="doc-bibliography">\n<header class="chapter-head"><h1>${escapeXml(bibHeading)}</h1></header>\n${entriesHtml}\n</section>`,
+    });
+    manifest.push({ id: 'bibliography', href: 'bibliography.xhtml', mediaType: 'application/xhtml+xml' });
+    spine.push({ idref: 'bibliography' });
+    oebpsFiles.push({ relPath: 'bibliography.xhtml', data: bibXhtml });
+    tocEntries.push({ type: 'chapter', title: bibHeading, href: 'bibliography.xhtml' });
+  }
+
+  // 6. Navigation document (OEBPS/nav.xhtml)
+  const tocListHtml = tocEntries
+    .map((entry) => {
+      if (entry.type === 'part') {
+        const sub = entry.children
+          .map((child) => `        <li><a href="${escapeXml(child.href)}">${escapeXml(child.title)}</a></li>`)
+          .join('\n');
+        return `      <li><a href="${escapeXml(entry.href)}">${escapeXml(entry.title)}</a>\n        <ol>\n${sub}\n        </ol>\n      </li>`;
+      }
+      return `      <li><a href="${escapeXml(entry.href)}">${escapeXml(entry.title)}</a></li>`;
+    })
+    .join('\n');
+
+  const navBody = `<nav epub:type="toc" id="toc" role="doc-toc">
+  <h1>Contents</h1>
+  <ol>
+${tocListHtml}
+  </ol>
+</nav>
+<nav epub:type="landmarks" id="landmarks" hidden="hidden">
+  <h2>Landmarks</h2>
+  <ol>
+    <li><a epub:type="cover" href="cover.xhtml">Cover</a></li>
+    <li><a epub:type="toc" href="nav.xhtml">Table of Contents</a></li>
+    <li><a epub:type="bodymatter" href="${escapeXml(firstBodyHref || 'ch001.xhtml')}">Begin Reading</a></li>
+  </ol>
+</nav>`;
+
+  oebpsFiles.push({
+    relPath: 'nav.xhtml',
+    data: wrapXhtml({ title: 'Contents', lang, bodyHtml: navBody }),
+  });
+
+  // 7. Package document (OEBPS/content.opf)
+  const modified = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const bookUuid = `urn:uuid:${deterministicUuid(`${ms.id}:${ms.title}`)}`;
+  const metaLines = [
+    `    <dc:identifier id="pub-id">${bookUuid}</dc:identifier>`,
+    `    <dc:title>${escapeXml(displayTitle || 'Untitled')}</dc:title>`,
+    `    <dc:language>${escapeXml(lang)}</dc:language>`,
+    `    <meta property="dcterms:modified">${modified}</meta>`,
+  ];
+  if (displayAuthor) {
+    metaLines.push(`    <dc:creator id="creator">${escapeXml(displayAuthor)}</dc:creator>`);
+    metaLines.push(`    <meta refines="#creator" property="role" scheme="marc:relators">aut</meta>`);
+  }
+  if (publisher) {
+    metaLines.push(`    <dc:publisher>${escapeXml(publisher)}</dc:publisher>`);
+  }
+  if (rights) {
+    metaLines.push(`    <dc:rights>${escapeXml(rights)}</dc:rights>`);
+  }
+
+  const manifestXml = manifest
+    .map((item) => {
+      const prop = item.properties ? ` properties="${escapeXml(item.properties)}"` : '';
+      return `    <item id="${escapeXml(item.id)}" href="${escapeXml(item.href)}" media-type="${escapeXml(item.mediaType)}"${prop}/>`;
+    })
+    .join('\n');
+
+  const spineXml = spine
+    .map((ref) => {
+      const lin = ref.linear ? ` linear="${escapeXml(ref.linear)}"` : '';
+      return `    <itemref idref="${escapeXml(ref.idref)}"${lin}/>`;
+    })
+    .join('\n');
+
+  const contentOpf = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="pub-id" xml:lang="${escapeXml(lang)}">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+${metaLines.join('\n')}
+  </metadata>
+  <manifest>
+${manifestXml}
+  </manifest>
+  <spine>
+${spineXml}
+  </spine>
+</package>
+`;
+
+  const containerXml = `<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles>
+    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+  </rootfiles>
+</container>
+`;
+
+  // Entry 0 MUST be uncompressed `mimetype` with zero extra fields.
+  const zipEntries = [
+    { name: 'mimetype', data: 'application/epub+zip', store: true },
+    { name: 'META-INF/container.xml', data: containerXml },
+    { name: 'OEBPS/content.opf', data: contentOpf },
+    ...oebpsFiles.map((f) => ({ name: `OEBPS/${f.relPath}`, data: f.data })),
+  ];
+
+  const buffer = buildZip(zipEntries);
+  const slug = slugify(ms.title, ms.id);
+
+  return {
+    filename: `${slug}.epub`,
+    contentType: 'application/epub+zip',
+    buffer,
+    wordCount: ms.words,
+    chapterCount: ms.chapters.length,
+    footnoteCount: totalFootnotes,
+    identifier: bookUuid,
+  };
+}
