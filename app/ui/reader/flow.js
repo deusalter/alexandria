@@ -165,8 +165,8 @@ export function makeFlow(scroller, o) {
 
   // ---- where the reader is, as a place in the text: survives any change of size, width or window ----
   // The exact words are held from the moment they are gone to until the reader moves, whatever is set in between.
-  let held = null, still = 0;
-  const hold = (p) => { held = p; still = scroller.scrollTop; };
+  let held = null, still = 0, known = null, into = 0;  // known, into: the last place told and how far into the chapter it was; a late face moves both before it says so
+  const hold = (p) => { held = p; still = scroller.scrollTop; into = still - active.page.offsetTop; };
   function place() {
     if (!active) return null;
     if (held && held.textId === active.id) return { ...held, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title };
@@ -183,7 +183,7 @@ export function makeFlow(scroller, o) {
     return { textId: active.id, block: block?.dataset.block || null, at, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title };
   }
   function bookPlace() { const i = order.indexOf(active.id); return (before[i] + (info.get(active.id).chars || 1) * progress(active)) / total; }
-  let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (!dead && active) o.onPlace?.(place()); }); };
+  let told = 0; const tell = () => { cancelAnimationFrame(told); told = requestAnimationFrame(() => { if (!dead && active) { known = place(); into = scroller.scrollTop - active.page.offsetTop; o.onPlace?.(known); } }); };
 
   function reveal(P, range, { top = .28 } = {}) {
     const el = range || P.col, r = el.getBoundingClientRect(), first = el.getClientRects?.()[0] || r;
@@ -225,7 +225,7 @@ export function makeFlow(scroller, o) {
 
   // Anything that changes the setting keeps the reader on the same words.
   function reflow(given) {
-    const at = given || (active && place()), off = active ? scroller.scrollTop - active.page.offsetTop : 0; geo = geometry();
+    const at = given || (active && place()), off = into; geo = geometry();
     scroller.parentElement.classList.toggle('turning', type.turned);
     for (const [, P] of pages) if (P.page) dress(P);
     if (!at) return;
@@ -248,7 +248,7 @@ export function makeFlow(scroller, o) {
   };
   scroller.addEventListener('scroll', onScroll, { passive: true });
   // A face that arrives late changes every line: set the page again on the same words.
-  const faces = () => { if (!dead && geo && active) reflow(); }; document.fonts.addEventListener('loadingdone', faces);
+  const faces = () => { if (!dead && geo && active) reflow(held || known); }; document.fonts.addEventListener('loadingdone', faces);
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
