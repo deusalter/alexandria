@@ -48,6 +48,10 @@ await t.together([
     const p = await t.page(M + '42'); await select(p, 't-moby-dick-42:2', 'some alarm, there was another thought, or rather vague, nameless horror'); await press(p, 'Control+c'); equal(await p.evaluate(() => navigator.clipboard.readText()), 'some alarm, there was another thought, or rather vague, nameless horror', 'copied');
   }),
 ]);
+await check('an address that leads nowhere opens the book you were in; an empty archive says so', async () => {
+  for (const to of ['#reader/t-nothing-99', M + '42?at=nope']) { const p = await t.page(to); ok(await p.isVisible('.book .blk'), to); await p.close(); }
+  const none = await openReader([], t), p = await none.page('#reader', { ready: '.page.reader' }); ok((await p.innerText('.page.reader')).includes('No book open.'), 'empty'); await p.keyboard.press('c'); await p.keyboard.press('f'); await settle(p); equal(await p.locator('.page-panel').count(), 0, 'no keys for a book that is not there');
+});
 // What is saved is asked for one page at a time: pages open at once save over each other's state.
 await check('a bookmark is kept, listed, and taken away with undo', async () => {
   const p = await t.page(M + '41?at=t-moby-dick-41:6'); const kept = p.waitForResponse((r) => r.url().endsWith('/api/state') && r.request().postData()?.includes('bookmarks')); await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept;

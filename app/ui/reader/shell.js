@@ -67,4 +67,6 @@ AX.render = function (opts) {
 };
 AX.textScroll = ((was) => (r) => r.surface === 'reader' ? null : was(r))(AX.textScroll);
 AX.layoutMargins = ((was) => (P) => P.flow ? P.flow.settle(P) : was(P))(AX.layoutMargins);
+AX.KEYS = AX.KEYS.filter(([k]) => k !== 'N').flatMap((x) => x[0] !== '@' ? [x] : [x,
+  ['C  F  B  Y', 'In a book: contents, search, bookmark, type'], ['M  N', 'In a book: mark the words, write a note on them'], ['Space  ←  →', 'In a book: on and back, a page at a time']]);
 addEventListener('ax:type', () => now?.reader.retune?.());

@@ -16,10 +16,10 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
   const browser = beside?.browser || await launchBrowser(), runner = beside?.runner || createRunner(), errors = beside?.errors || [], also = []; beside?.also.push({ stop: () => srv.stop(false), dir });
   const t = {
     dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
-    async page(hash, { w = 1280, h = 800, query = '', reduced = true } = {}) {
+    async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk' } = {}) {
       const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
       const p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', (e) => errors.push(e.message));
-      await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector('.book .blk'); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+      await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;
     },
     // Several checks at once, but only a few copies of the app open at a time.
