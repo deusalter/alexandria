@@ -1,0 +1,2307 @@
+import path from 'node:path';
+import { parseDocument } from 'htmlparser2';
+import {
+  collapseProseWhitespace,
+  detectDirection,
+  normalizeRanges,
+  stripSoftHyphens,
+} from './common.mjs';
+
+export const FORBIDDEN_TAGS = new Set([
+  'script',
+  'style',
+  'noscript',
+  'iframe',
+  'object',
+  'embed',
+  'link',
+  'meta',
+  'head',
+  'template',
+  'audio',
+  'video',
+  'canvas',
+  'form',
+  'input',
+  'button',
+  'select',
+  'textarea',
+]);
+
+export const BLOCK_DESCENDANT_TAGS = new Set([
+  'p',
+  'div',
+  'section',
+  'article',
+  'main',
+  'aside',
+  'header',
+  'footer',
+  'nav',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'blockquote',
+  'pre',
+  'ul',
+  'ol',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+  'table',
+  'figure',
+  'hr',
+]);
+
+export const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+
+const DROPCAP_CLASS_RE = /^(dropcap|drop-cap|drop_cap|initial|first-letter|firstletter|lettrine|bigcap|cap|dropinitial|drop-letter|letra|illus-cap)$/;
+
+// ---------- Safe DOM Helpers ----------
+
+export function isElement(node) {
+  return node && (node.type === 'tag' || node.type === 'script' || node.type === 'style');
+}
+
+export function tagName(node) {
+  if (!isElement(node)) return '';
+  const raw = String(node.name || '').toLowerCase();
+  const colon = raw.indexOf(':');
+  return colon >= 0 ? raw.slice(colon + 1) : raw;
+}
+
+export function getAttr(node, name) {
+  if (!node || !node.attribs) return '';
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(node.attribs)) {
+    if (k.toLowerCase() === target) return String(v || '');
+  }
+  return '';
+}
+
+export function getClasses(node) {
+  const cls = getAttr(node, 'class');
+  return cls ? cls.toLowerCase().split(/\s+/).filter(Boolean) : [];
+}
+
+export function getEpubType(node) {
+  return getAttr(node, 'epub:type').toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+export function getLang(node) {
+  return (getAttr(node, 'xml:lang') || getAttr(node, 'lang') || '').trim();
+}
+
+export function findFirstTag(node, targetTag) {
+  if (!node) return null;
+  if (isElement(node) && tagName(node) === targetTag) return node;
+  if (node.children) {
+    for (const ch of node.children) {
+      const found = findFirstTag(ch, targetTag);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export function countElements(node, pred) {
+  let c = 0;
+  if (!node) return 0;
+  if (isElement(node)) {
+    if (FORBIDDEN_TAGS.has(tagName(node))) return 0;
+    if (pred(node)) c++;
+  }
+  if (node.children) {
+    for (const ch of node.children) c += countElements(ch, pred);
+  }
+  return c;
+}
+
+export function hasBlockDescendant(node, skipSet) {
+  if (!node || !node.children) return false;
+  for (const ch of node.children) {
+    if (!isElement(ch)) continue;
+    if (FORBIDDEN_TAGS.has(tagName(ch)) || (skipSet && skipSet.has(ch))) continue;
+    const t = tagName(ch);
+    if (BLOCK_DESCENDANT_TAGS.has(t)) return true;
+    if (hasBlockDescendant(ch, skipSet)) return true;
+  }
+  return false;
+}
+
+export function collectAnchorIds(node, out = new Set()) {
+  if (!node) return out;
+  if (isElement(node)) {
+    if (FORBIDDEN_TAGS.has(tagName(node))) return out;
+    const id = getAttr(node, 'id').trim();
+    if (id) out.add(id);
+    if (tagName(node) === 'a') {
+      const name = getAttr(node, 'name').trim();
+      if (name) out.add(name);
+    }
+  }
+  if (node.children) {
+    for (const ch of node.children) collectAnchorIds(ch, out);
+  }
+  return out;
+}
+
+export function extractPlainTextSimple(node) {
+  if (!node) return '';
+  if (node.type === 'text') return node.data || '';
+  if (!isElement(node)) return '';
+  const tag = tagName(node);
+  if (FORBIDDEN_TAGS.has(tag) || tag === 'svg' || tag === 'rt' || tag === 'rp' || tag === 'annotation' || tag === 'annotation-xml') {
+    return '';
+  }
+  if (tag === 'math') {
+    const alt = getAttr(node, 'alttext').trim();
+    if (alt) return alt;
+  }
+  return (node.children || []).map(extractPlainTextSimple).join('');
+}
+
+// ---------- Safe CSS Typography Hint Parser ----------
+
+export function createEmptyCssHints() {
+  return {
+    smallCapsClasses: new Set(),
+    italicClasses: new Set(),
+    boldClasses: new Set(),
+    dropcapClasses: new Set(),
+    rtlClasses: new Set(),
+    indentClasses: new Map(),
+  };
+}
+
+export function parseCssHints(cssText, target = createEmptyCssHints()) {
+  if (!cssText || typeof cssText !== 'string') return target;
+  const clean = cssText.replace(/\/\*[\s\S]*?\*\//g, '');
+  const ruleRe = /([^{}@]+)\{([^{}]+)\}/g;
+  let m;
+  while ((m = ruleRe.exec(clean)) !== null) {
+    const selectorList = m[1];
+    const body = m[2].toLowerCase();
+
+    const isSmallCaps = /font-variant(?:-caps)?\s*:\s*(?:all-)?small-caps/.test(body);
+    const isItalic = /font-style\s*:\s*(?:italic|oblique)/.test(body);
+    const isBold = /font-weight\s*:\s*(?:bold|bolder|[6-9]00)\b/.test(body);
+    const isRtl = /direction\s*:\s*rtl\b/.test(body);
+    const hasFloatLeft = /float\s*:\s*left\b/.test(body);
+    const fontSizeMatch = body.match(/font-size\s*:\s*([\d.]+)(em|rem|%|px)/);
+    const isLargeFont = Boolean(
+      fontSizeMatch && (
+        ((fontSizeMatch[2] === 'em' || fontSizeMatch[2] === 'rem') && parseFloat(fontSizeMatch[1]) >= 1.8) ||
+        (fontSizeMatch[2] === '%' && parseFloat(fontSizeMatch[1]) >= 180) ||
+        (fontSizeMatch[2] === 'px' && parseFloat(fontSizeMatch[1]) >= 28)
+      )
+    );
+    const isDropcap = hasFloatLeft && isLargeFont;
+
+    let indentLevel = null;
+    const padMatch = body.match(/(?:padding-left|margin-left)\s*:\s*([\d.]+)(em|rem|px|%)/);
+    if (padMatch) {
+      const val = parseFloat(padMatch[1]);
+      const unit = padMatch[2];
+      let emVal = 0;
+      if (unit === 'em' || unit === 'rem') emVal = val;
+      else if (unit === 'px') emVal = val / 16;
+      else if (unit === '%') emVal = val / 5;
+      if (emVal >= 1.5) {
+        indentLevel = Math.min(8, Math.max(1, Math.round(emVal / 2)));
+      }
+    }
+
+    if (!isSmallCaps && !isItalic && !isBold && !isDropcap && !isRtl && indentLevel === null) {
+      continue;
+    }
+
+    const selectors = selectorList.split(',');
+    for (const sel of selectors) {
+      const trimmed = sel.trim();
+      if (trimmed.includes('::first-letter') || trimmed.includes(':first-letter')) continue;
+      const clsMatches = trimmed.match(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g);
+      if (!clsMatches || clsMatches.length !== 1) continue;
+      const cls = clsMatches[0].slice(1).toLowerCase();
+      if (isSmallCaps) target.smallCapsClasses.add(cls);
+      if (isItalic) target.italicClasses.add(cls);
+      if (isBold) target.boldClasses.add(cls);
+      if (isDropcap) target.dropcapClasses.add(cls);
+      if (isRtl) target.rtlClasses.add(cls);
+      if (indentLevel !== null && !target.indentClasses.has(cls)) {
+        target.indentClasses.set(cls, indentLevel);
+      }
+    }
+  }
+  return target;
+}
+
+export function collectInlineStyles(doc, baseHints = createEmptyCssHints()) {
+  const hints = {
+    smallCapsClasses: new Set(baseHints.smallCapsClasses),
+    italicClasses: new Set(baseHints.italicClasses),
+    boldClasses: new Set(baseHints.boldClasses),
+    dropcapClasses: new Set(baseHints.dropcapClasses),
+    rtlClasses: new Set(baseHints.rtlClasses),
+    indentClasses: new Map(baseHints.indentClasses),
+  };
+  function walk(n) {
+    if (!n) return;
+    if (isElement(n) && tagName(n) === 'style') {
+      const css = (n.children || []).map((c) => (c.type === 'text' ? c.data : '')).join('');
+      parseCssHints(css, hints);
+      return;
+    }
+    if (n.children) {
+      for (const ch of n.children) walk(ch);
+    }
+  }
+  walk(doc);
+  return hints;
+}
+
+// ---------- Semantic Node Classifiers ----------
+
+export function isPgBoilerplateNode(node) {
+  if (!isElement(node)) return false;
+  const id = getAttr(node, 'id').toLowerCase();
+  const classes = getClasses(node);
+  if (
+    id === 'pg-header' ||
+    id === 'pg-footer' ||
+    id === 'pg-machine-header' ||
+    id === 'pg-start-separator' ||
+    id === 'pg-end-separator' ||
+    id === 'pg-boilerplate'
+  ) {
+    return true;
+  }
+  if (
+    classes.includes('pg-boilerplate') ||
+    classes.includes('pgheader') ||
+    classes.includes('pgfooter') ||
+    classes.includes('x-ebookmaker-cover') ||
+    classes.includes('x-ebookmaker-drop')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function isPgLicenseText(text) {
+  const t = String(text || '').toLowerCase();
+  return (
+    t.includes('project gutenberg license') ||
+    t.includes('project gutenberg™ license') ||
+    t.includes('start of the project gutenberg ebook') ||
+    t.includes('end of the project gutenberg ebook') ||
+    t.includes('project gutenberg literary archive foundation') ||
+    t.includes('donations to the project gutenberg') ||
+    t.includes('this ebook is for the use of anyone anywhere')
+  );
+}
+
+export function isFootnoteContainerNode(node) {
+  if (!isElement(node)) return false;
+  const tag = tagName(node);
+  const id = getAttr(node, 'id').toLowerCase();
+  const classes = getClasses(node);
+  const epubTypes = getEpubType(node);
+  const role = getAttr(node, 'role').toLowerCase();
+
+  if (epubTypes.includes('footnote') || epubTypes.includes('endnote') || epubTypes.includes('rearnote')) {
+    return true;
+  }
+  if (role === 'doc-footnote' || role === 'doc-endnote') {
+    return true;
+  }
+  if (classes.includes('footnote') || classes.includes('endnote') || classes.includes('fn')) {
+    return true;
+  }
+  if (
+    (tag === 'div' || tag === 'aside' || tag === 'p' || tag === 'li') &&
+    (/^(fn|footnote|endnote|note)[-_]?\d+/i.test(id) || /^footnote_/i.test(id))
+  ) {
+    if (tag === 'aside' || tag === 'p' || tag === 'li' || /^fn|^footnote|^endnote/i.test(id)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isFootnotesWrapperNode(node) {
+  if (!isElement(node)) return false;
+  const classes = getClasses(node);
+  const epubTypes = getEpubType(node);
+  const role = getAttr(node, 'role').toLowerCase();
+  const id = getAttr(node, 'id').toLowerCase();
+  return (
+    classes.includes('footnotes') ||
+    classes.includes('endnotes') ||
+    epubTypes.includes('footnotes') ||
+    epubTypes.includes('endnotes') ||
+    epubTypes.includes('rearnotes') ||
+    role === 'doc-endnotes' ||
+    id === 'footnotes' ||
+    id === 'endnotes'
+  );
+}
+
+export function isVerseElement(node) {
+  if (!isElement(node)) return false;
+  const tag = tagName(node);
+  if (tag === 'pre') return true;
+  const classes = getClasses(node);
+  const epubTypes = getEpubType(node);
+  if (epubTypes.some((t) => /poem|verse|song/.test(t))) return true;
+  const joined = classes.join(' ');
+  if (/\b(poetry|poem|verse|stanza|lg|linegroup|canto-stanza|poetic)\b/.test(joined)) {
+    return true;
+  }
+  if (classes.includes('pgmonospaced') && countElements(node, (el) => tagName(el) === 'br') >= 2) {
+    return true;
+  }
+  return false;
+}
+
+export function isStanzaContainer(node) {
+  if (!isElement(node)) return false;
+  const classes = getClasses(node);
+  return classes.some((c) => /^(stanza|lg|linegroup|verse-stanza)$/.test(c));
+}
+
+export function isLetterElement(node) {
+  if (!isElement(node)) return false;
+  const tag = tagName(node);
+  if (tag !== 'div' && tag !== 'section' && tag !== 'blockquote' && tag !== 'article') return false;
+  const epubTypes = getEpubType(node);
+  if (epubTypes.some((t) => /letter|epistle/.test(t))) return true;
+  const classes = getClasses(node);
+  if (classes.some((c) => /^(letter|epistle|correspondence)$/.test(c))) return true;
+  return false;
+}
+
+export function isTocNavNode(node) {
+  if (!isElement(node)) return false;
+  const tag = tagName(node);
+  const epubTypes = getEpubType(node);
+  const role = getAttr(node, 'role').toLowerCase();
+  const classes = getClasses(node);
+  const id = getAttr(node, 'id').toLowerCase();
+  if (tag === 'nav') return true;
+  if (epubTypes.includes('toc') || epubTypes.includes('landmarks') || epubTypes.includes('page-list')) {
+    return true;
+  }
+  if (role === 'doc-toc') return true;
+  if (classes.includes('toc') || id === 'toc' || id === 'table-of-contents') {
+    if (tag === 'p' || tag === 'li') return true;
+    const links = countElements(node, (el) => tagName(el) === 'a');
+    if (links >= 3) return true;
+  }
+  return false;
+}
+
+function isDropcapNode(node, cssHints) {
+  if (!isElement(node)) return false;
+  const classes = getClasses(node);
+  for (const c of classes) {
+    if (DROPCAP_CLASS_RE.test(c)) return true;
+    if (cssHints && cssHints.dropcapClasses.has(c)) return true;
+  }
+  const style = getAttr(node, 'style').toLowerCase();
+  if (/float\s*:\s*left/.test(style) && /font-size\s*:\s*(?:[2-9]\d*(?:\.\d+)?(?:em|rem)|[2-9]\d{2}%|[2-9]\d+px)/.test(style)) {
+    return true;
+  }
+  return false;
+}
+
+function isInsideDropcap(node, cssHints) {
+  let cur = node;
+  let depth = 0;
+  while (cur && depth < 4) {
+    if (isDropcapNode(cur, cssHints)) return true;
+    cur = cur.parent;
+    depth++;
+  }
+  return false;
+}
+
+function getInlineFlags(node, cssHints) {
+  const tag = tagName(node);
+  const classes = getClasses(node);
+  const style = getAttr(node, 'style').toLowerCase();
+
+  let em = tag === 'em' || tag === 'i' || tag === 'cite' || tag === 'dfn' || tag === 'var';
+  let strong = tag === 'strong' || tag === 'b';
+  let sc = false;
+
+  if (!em) {
+    if (/font-style\s*:\s*(?:italic|oblique)/.test(style)) em = true;
+    else if (classes.some((c) => /^(italic|italics|emph|em)$/.test(c) || (cssHints && cssHints.italicClasses.has(c)))) {
+      em = true;
+    }
+  }
+  if (!strong) {
+    if (/font-weight\s*:\s*(?:bold|bolder|[6-9]00)\b/.test(style)) strong = true;
+    else if (classes.some((c) => /^(bold|strong)$/.test(c) || (cssHints && cssHints.boldClasses.has(c)))) {
+      strong = true;
+    }
+  }
+  if (
+    /font-variant(?:-caps)?\s*:\s*(?:all-)?small-caps/.test(style) ||
+    classes.some((c) => /^(smcap|smallcaps|small-caps|small_caps|sc|allsmallcaps|versalitas)$/.test(c) || (cssHints && cssHints.smallCapsClasses.has(c)))
+  ) {
+    sc = true;
+  }
+
+  return { em, strong, sc };
+}
+
+function getNodeIndent(node, cssHints) {
+  const classes = getClasses(node);
+  for (const c of classes) {
+    const m = c.match(/^i(\d+)$/);
+    if (m) return Math.min(8, Math.floor(parseInt(m[1], 10) / 2));
+    const indMatch = c.match(/^indent[-_]?(\d+)$/);
+    if (indMatch) return Math.min(8, parseInt(indMatch[1], 10));
+    if (c === 'indent' || c === 'indented') return 1;
+    if (cssHints && cssHints.indentClasses.has(c)) return cssHints.indentClasses.get(c);
+  }
+  const style = getAttr(node, 'style').toLowerCase();
+  const pm = style.match(/(?:padding-left|margin-left)\s*:\s*([\d.]+)(em|rem|px)/);
+  if (pm) {
+    const val = parseFloat(pm[1]);
+    const emVal = pm[2] === 'px' ? val / 16 : val;
+    if (emVal >= 1.5) return Math.min(8, Math.max(1, Math.round(emVal / 2)));
+  }
+  return 0;
+}
+
+function getNodeDirection(node, cssHints, inherited = '') {
+  if (!isElement(node)) return inherited;
+  const d = getAttr(node, 'dir').trim().toLowerCase();
+  if (d === 'rtl' || d === 'ltr') return d;
+  const style = getAttr(node, 'style').toLowerCase();
+  if (/direction\s*:\s*rtl\b/.test(style)) return 'rtl';
+  if (/direction\s*:\s*ltr\b/.test(style)) return 'ltr';
+  if (cssHints) {
+    const classes = getClasses(node);
+    if (classes.some((c) => cssHints.rtlClasses.has(c))) return 'rtl';
+  }
+  return inherited;
+}
+
+function isEnlargeOrIconImage(src, alt) {
+  const s = String(src || '').toLowerCase();
+  const a = String(alt || '').toLowerCase().trim();
+  if (/(?:enlarge|zoom|magnif|fullsize|full-size)\.(?:jpe?g|png|gif|svg)$/i.test(s)) return true;
+  if (/^(?:full size|enlarge|zoom|click to enlarge)$/i.test(a)) return true;
+  return false;
+}
+
+function getImageSrcFromNode(node, cssHints = null) {
+  if (!isElement(node)) return null;
+  const tag = tagName(node);
+  if (tag === 'img') {
+    const src = getAttr(node, 'src').trim();
+    if (!src) return null;
+    const alt = collapseProseWhitespace(getAttr(node, 'alt'));
+    if (isEnlargeOrIconImage(src, alt)) return null;
+    return {
+      src,
+      alt,
+      title: collapseProseWhitespace(getAttr(node, 'title')),
+      isDropcap: isInsideDropcap(node, cssHints),
+    };
+  }
+  if (tag === 'svg') {
+    const imgEl = findFirstTag(node, 'image');
+    if (imgEl) {
+      const src = (getAttr(imgEl, 'xlink:href') || getAttr(imgEl, 'href')).trim();
+      if (src) {
+        const alt = collapseProseWhitespace(getAttr(node, 'aria-label') || getAttr(imgEl, 'alt'));
+        if (isEnlargeOrIconImage(src, alt)) return null;
+        return {
+          src,
+          alt,
+          title: '',
+          isDropcap: false,
+        };
+      }
+    }
+  }
+  return null;
+}
+
+function resolveHrefTarget(basePath, href) {
+  const raw = String(href || '').trim();
+  if (!raw || /^(?:https?:|mailto:|tel:|javascript:)/i.test(raw)) return null;
+  const hashIdx = raw.indexOf('#');
+  if (hashIdx < 0) return null;
+  const rawFile = raw.slice(0, hashIdx);
+  let frag = raw.slice(hashIdx + 1).trim();
+  try { frag = decodeURIComponent(frag); } catch {}
+  if (!frag) return null;
+  if (!rawFile) {
+    return { targetPath: basePath || '', frag };
+  }
+  let decodedFile = rawFile;
+  try { decodedFile = decodeURIComponent(rawFile); } catch {}
+  const baseDir = basePath ? path.posix.dirname(basePath) : '';
+  const dir = baseDir === '.' ? '' : baseDir;
+  const combined = dir ? `${dir}/${decodedFile}` : decodedFile;
+  const targetPath = path.posix.normalize(combined).replace(/^\/+/, '');
+  return { targetPath, frag };
+}
+
+// ---------- Exact-Offset Rich Inline Extractor ----------
+// Note: Footnote marker text is KEPT in `text` with exact `[markerStart, markerEnd)` offsets,
+// so `epub.mjs` strips it ONLY when the reference actually resolves to a real footnote!
+
+function normalizeSegmentList(segments, { preserveBreaks = false } = {}) {
+  if (!preserveBreaks) {
+    let out = '';
+    const emRanges = [];
+    const strongRanges = [];
+    const scRanges = [];
+    const refMarks = [];
+    const openRefs = [];
+    let curEm = -1;
+    let curStrong = -1;
+    let curSc = -1;
+    let dropcapLen = 0;
+    let dropcapImage = null;
+    let seenNonSpace = false;
+    let pendingSpace = false;
+    let pendingSpaceFlags = null;
+
+    const pushChar = (ch, flags) => {
+      const pos = out.length;
+      out += ch;
+      if (flags.em) { if (curEm < 0) curEm = pos; } else if (curEm >= 0) { emRanges.push([curEm, pos]); curEm = -1; }
+      if (flags.strong) { if (curStrong < 0) curStrong = pos; } else if (curStrong >= 0) { strongRanges.push([curStrong, pos]); curStrong = -1; }
+      if (flags.sc) { if (curSc < 0) curSc = pos; } else if (curSc >= 0) { scRanges.push([curSc, pos]); curSc = -1; }
+      if (flags.dropcap && pos === dropcapLen) {
+        dropcapLen++;
+        if (flags.dropcapImage && !dropcapImage) dropcapImage = flags.dropcapImage;
+      }
+    };
+
+    for (const seg of segments) {
+      if (seg.fnRefStart) {
+        openRefs.push({ ...seg.fnRefStart, markerStart: out.length });
+        continue;
+      }
+      if (seg.fnRefEnd) {
+        const ref = openRefs.pop();
+        if (ref) {
+          ref.markerEnd = out.length;
+          ref.at = ref.markerStart;
+          refMarks.push(ref);
+        }
+        continue;
+      }
+      const str = stripSoftHyphens(seg.text || '').replace(/\u00A0/g, ' ');
+      for (let i = 0; i < str.length; i++) {
+        const ch = str[i];
+        if (ch === ' ' || ch === '\t' || ch === '\r' || ch === '\n') {
+          if (seenNonSpace) {
+            pendingSpace = true;
+            pendingSpaceFlags = pendingSpaceFlags
+              ? {
+                em: pendingSpaceFlags.em && seg.em,
+                strong: pendingSpaceFlags.strong && seg.strong,
+                sc: pendingSpaceFlags.sc && seg.sc,
+                dropcap: false,
+              }
+              : { em: seg.em, strong: seg.strong, sc: seg.sc, dropcap: false };
+          }
+        } else {
+          if (pendingSpace) {
+            // Do not insert a spurious space right after a dropcap letter before the rest of the word
+            // (e.g. `<span class="letra"> <img alt="M"/></span>R. BENNET`)
+            const suppressAfterDropcap = dropcapLen > 0 && out.length === dropcapLen && /^[\p{L}'’]/u.test(ch);
+            if (!suppressAfterDropcap) {
+              pushChar(' ', {
+                em: pendingSpaceFlags.em && seg.em,
+                strong: pendingSpaceFlags.strong && seg.strong,
+                sc: pendingSpaceFlags.sc && seg.sc,
+                dropcap: false,
+              });
+            }
+            pendingSpace = false;
+            pendingSpaceFlags = null;
+          }
+          seenNonSpace = true;
+          pushChar(ch, seg);
+        }
+      }
+    }
+
+    const end = out.length;
+    if (curEm >= 0) emRanges.push([curEm, end]);
+    if (curStrong >= 0) strongRanges.push([curStrong, end]);
+    if (curSc >= 0) scRanges.push([curSc, end]);
+
+    const result = {
+      text: out,
+      em: normalizeRanges(emRanges, end),
+      strong: normalizeRanges(strongRanges, end),
+      sc: normalizeRanges(scRanges, end),
+      refMarks,
+      dropcap: null,
+    };
+    if (dropcapLen > 0 && dropcapLen <= 4 && end > 0) {
+      result.dropcap = {
+        chars: dropcapLen,
+        text: out.slice(0, dropcapLen),
+        ...(dropcapImage ? { image: dropcapImage } : {}),
+      };
+    }
+    return result;
+  }
+
+  // Verse / preserveBreaks mode
+  const rawLines = [{ indent: 0, segs: [] }];
+  for (const seg of segments) {
+    if (seg.fnRefStart || seg.fnRefEnd) {
+      rawLines[rawLines.length - 1].segs.push(seg);
+      continue;
+    }
+    if (seg.lineBreak) {
+      rawLines.push({ indent: seg.indent || 0, segs: [] });
+      continue;
+    }
+    const text = stripSoftHyphens(seg.text || '').replace(/\r\n?/g, '\n');
+    const parts = text.split('\n');
+    for (let pi = 0; pi < parts.length; pi++) {
+      if (pi > 0) rawLines.push({ indent: seg.indent || 0, segs: [] });
+      if (parts[pi]) {
+        const curLine = rawLines[rawLines.length - 1];
+        if (seg.indent && !curLine.indent && curLine.segs.length === 0) {
+          curLine.indent = seg.indent;
+        }
+        curLine.segs.push({ ...seg, text: parts[pi] });
+      }
+    }
+  }
+
+  const normLines = rawLines.map((rl) => {
+    const r = normalizeSegmentList(rl.segs, { preserveBreaks: false });
+    return { text: r.text, em: r.em, strong: r.strong, sc: r.sc, refMarks: r.refMarks, indent: rl.indent || 0 };
+  });
+
+  while (normLines.length && !normLines[0].text) normLines.shift();
+  while (normLines.length && !normLines[normLines.length - 1].text) normLines.pop();
+  const compacted = [];
+  let blankRun = 0;
+  for (const l of normLines) {
+    if (!l.text) {
+      blankRun++;
+      if (blankRun <= 1) compacted.push(l);
+    } else {
+      blankRun = 0;
+      compacted.push(l);
+    }
+  }
+
+  let offset = 0;
+  const textParts = [];
+  const allEm = [];
+  const allStrong = [];
+  const allSc = [];
+  const allRefMarks = [];
+  for (let i = 0; i < compacted.length; i++) {
+    const l = compacted[i];
+    if (i > 0) offset += 1; // '\n'
+    textParts.push(l.text);
+    for (const [s, e] of l.em) allEm.push([offset + s, offset + e]);
+    for (const [s, e] of l.strong) allStrong.push([offset + s, offset + e]);
+    for (const [s, e] of l.sc) allSc.push([offset + s, offset + e]);
+    for (const rm of l.refMarks || []) {
+      allRefMarks.push({
+        ...rm,
+        at: offset + rm.at,
+        markerStart: offset + rm.markerStart,
+        markerEnd: offset + rm.markerEnd,
+      });
+    }
+    offset += l.text.length;
+  }
+
+  const fullText = textParts.join('\n');
+  return {
+    text: fullText,
+    lines: compacted.map((l) => ({ text: l.text, indent: l.indent })),
+    em: normalizeRanges(allEm, fullText.length),
+    strong: normalizeRanges(allStrong, fullText.length),
+    sc: normalizeRanges(allSc, fullText.length),
+    refMarks: allRefMarks,
+    dropcap: null,
+  };
+}
+
+export function extractRichInlineFromNodes(nodeList, opts = {}) {
+  const {
+    preserveBreaks = false,
+    isPreformatted = false,
+    skipNodeSet = null,
+    fnHrefs = null,
+    stripBacklinks = false,
+    cssHints = null,
+    sourcePath = '',
+    resolveImage = null,
+    pageAnchors = null,
+    skipCaptionNodes = false,
+  } = opts;
+
+  const segments = [];
+  let hasAnyContent = false;
+
+  const currentLineHasText = () => {
+    for (let i = segments.length - 1; i >= 0; i--) {
+      if (segments[i].lineBreak) return false;
+      if (segments[i].fnRefStart || segments[i].fnRefEnd) continue;
+      if (String(segments[i].text || '').trim().length > 0) return true;
+    }
+    return false;
+  };
+
+  function walk(n, state) {
+    if (!n) return;
+    if (n.type === 'text') {
+      const raw = n.data || '';
+      const text = preserveBreaks && !isPreformatted ? raw.replace(/[\r\n]+/g, ' ') : raw;
+      if (text.trim()) hasAnyContent = true;
+      segments.push({
+        text,
+        em: state.em,
+        strong: state.strong,
+        sc: state.sc,
+        dropcap: state.dropcap,
+        dropcapImage: state.dropcapImage,
+        indent: state.indent,
+      });
+      return;
+    }
+    if (!isElement(n)) return;
+    const tag = tagName(n);
+    if (FORBIDDEN_TAGS.has(tag) || tag === 'rt' || tag === 'rp' || tag === 'annotation' || tag === 'annotation-xml') return;
+    if (skipNodeSet && skipNodeSet.has(n)) return;
+    if (isPgBoilerplateNode(n)) return;
+
+    const classes = getClasses(n);
+    const epubTypes = getEpubType(n);
+    const role = getAttr(n, 'role').toLowerCase();
+
+    // When extracting a heading, skip embedded image captions (e.g. pg1342 `<h2><img/><span class="caption">...</span>CHAPTER II</h2>`)
+    if (skipCaptionNodes && (classes.includes('caption') || classes.includes('figcap') || tag === 'figcaption')) {
+      return;
+    }
+
+    // MathML: preserve readable text via alttext or math content
+    if (tag === 'math') {
+      const alt = collapseProseWhitespace(getAttr(n, 'alttext'));
+      if (alt) {
+        hasAnyContent = true;
+        segments.push({ text: alt, em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: state.indent });
+        return;
+      }
+      if (n.children) {
+        for (const ch of n.children) walk(ch, state);
+      }
+      return;
+    }
+
+    // Skip page numbers in Gutenberg / EPUBs, capturing anchor if requested
+    if (
+      classes.includes('pagenum') ||
+      classes.includes('pagebreak') ||
+      classes.includes('x-ebookmaker-pageno') ||
+      epubTypes.includes('pagebreak') ||
+      role === 'doc-pagebreak'
+    ) {
+      if (pageAnchors) {
+        const label = collapseProseWhitespace(getAttr(n, 'title') || getAttr(n, 'aria-label') || extractPlainTextSimple(n));
+        if (label) pageAnchors.push(label);
+      }
+      return;
+    }
+
+    if (tag === 'br') {
+      if (preserveBreaks) {
+        segments.push({ lineBreak: true, indent: state.indent });
+      } else {
+        segments.push({ text: ' ', em: state.em, strong: state.strong, sc: state.sc, dropcap: false, indent: 0 });
+      }
+      return;
+    }
+
+    // Dropcap image (illustrated initial letter) at start of paragraph (including `<span class="letra"><img alt="M"/></span>`)
+    if (tag === 'img') {
+      const alt = collapseProseWhitespace(getAttr(n, 'alt'));
+      const isDc = !hasAnyContent && alt && (state.dropcap || isInsideDropcap(n, cssHints) || (/^[A-Za-z]$/.test(alt) && !isEnlargeOrIconImage(getAttr(n, 'src'), alt)));
+      if (isDc) {
+        let imgRef = null;
+        if (resolveImage) {
+          const resolved = resolveImage(getAttr(n, 'src'), sourcePath);
+          if (resolved) imgRef = resolved.src;
+        }
+        hasAnyContent = true;
+        segments.push({
+          text: alt,
+          em: state.em,
+          strong: state.strong,
+          sc: state.sc,
+          dropcap: true,
+          dropcapImage: imgRef,
+          indent: state.indent,
+        });
+      }
+      return;
+    }
+    if (tag === 'svg') return;
+
+    if (tag === 'a') {
+      const href = getAttr(n, 'href');
+      const inner = collapseProseWhitespace(extractPlainTextSimple(n));
+      const isNoteRef =
+        epubTypes.includes('noteref') ||
+        role === 'doc-noteref' ||
+        classes.includes('fnanchor') ||
+        classes.includes('noteref') ||
+        classes.includes('footnote-ref');
+
+      if (stripBacklinks) {
+        if (
+          classes.includes('fnanchor') ||
+          classes.includes('footnote-back') ||
+          classes.includes('pginternal') ||
+          epubTypes.includes('backlink') ||
+          role === 'doc-backlink' ||
+          /^(?:↑|↩|↵|\[?return\]?|\[?back\]?)$/i.test(inner)
+        ) {
+          if (/^(?:↑|↩|↵|\[?return\]?|\[?back\]?)$/i.test(inner)) return;
+        }
+      }
+
+      // Skip "Full Size" image zoom links
+      if (/^(?:full size|enlarge|zoom)$/i.test(inner)) return;
+
+      if (href && fnHrefs) {
+        const resolved = resolveHrefTarget(sourcePath, href);
+        if (resolved) {
+          const cleanMark = inner.replace(/^\[(.*)\]$/, '$1').replace(/^\((.*)\)$/, '$1').trim();
+          const hasSupChild = countElements(n, (el) => tagName(el) === 'sup') > 0;
+          const isShortMarker = /^(?:\[?\d+\]?|\(\d+\)|\*+|†|‡|§|\[[a-z]\])$/i.test(inner);
+          const fragLooksLikeNote = /(?:fn|foot|note|endnote|rear)/i.test(resolved.frag);
+          const canStripMarker =
+            !stripBacklinks &&
+            inner.length > 0 &&
+            inner.length <= 10 &&
+            (isNoteRef || ((state.inSup || hasSupChild) && isShortMarker) || (isShortMarker && fragLooksLikeNote));
+
+          segments.push({
+            fnRefStart: {
+              frag: resolved.frag,
+              targetPath: resolved.targetPath,
+              isNoteRef: isNoteRef || canStripMarker,
+              mark: cleanMark || '',
+              canStripMarker,
+              href,
+            },
+          });
+          if (n.children) {
+            for (const ch of n.children) walk(ch, state);
+          }
+          segments.push({ fnRefEnd: true });
+          return;
+        }
+      }
+    }
+
+    const ownFlags = getInlineFlags(n, cssHints);
+    const isDcSpan = !hasAnyContent && (tag === 'span' || tag === 'b' || tag === 'strong') && isDropcapNode(n, cssHints);
+    const lineIndent = preserveBreaks ? Math.max(state.indent, getNodeIndent(n, cssHints)) : 0;
+
+    const isLineBlock =
+      preserveBreaks &&
+      (tag === 'div' || tag === 'p' || tag === 'li' || classes.includes('line') || classes.includes('l') || classes.some((c) => /^i\d+$/.test(c)));
+
+    if (isLineBlock && segments.length > 0) {
+      if (currentLineHasText()) {
+        segments.push({ lineBreak: true, indent: lineIndent });
+      } else {
+        while (segments.length > 0 && !segments[segments.length - 1].lineBreak && !segments[segments.length - 1].fnRefStart && !segments[segments.length - 1].fnRefEnd && !String(segments[segments.length - 1].text || '').trim()) {
+          segments.pop();
+        }
+        if (segments.length > 0 && segments[segments.length - 1].lineBreak) {
+          segments[segments.length - 1].indent = Math.max(segments[segments.length - 1].indent || 0, lineIndent);
+        }
+      }
+    }
+
+    const nextState = {
+      em: state.em || ownFlags.em,
+      strong: state.strong || ownFlags.strong,
+      sc: state.sc || ownFlags.sc,
+      dropcap: state.dropcap || isDcSpan,
+      dropcapImage: state.dropcapImage,
+      indent: lineIndent,
+      inSup: state.inSup || tag === 'sup',
+    };
+
+    if (n.children) {
+      for (const ch of n.children) walk(ch, nextState);
+    }
+
+    if (isLineBlock && currentLineHasText()) {
+      segments.push({ lineBreak: true, indent: 0 });
+    }
+  }
+
+  for (const n of nodeList) {
+    walk(n, { em: false, strong: false, sc: false, dropcap: false, dropcapImage: null, indent: 0, inSup: false });
+  }
+  const result = normalizeSegmentList(segments, { preserveBreaks });
+  if (fnHrefs && result.refMarks && result.refMarks.length > 0) {
+    fnHrefs.push(...result.refMarks);
+  }
+  return result;
+}
+
+export function extractRichInline(node, opts = {}) {
+  return extractRichInlineFromNodes([node], opts);
+}
+
+export function extractInlineText(node, opts = {}) {
+  return extractRichInline(node, opts).text;
+}
+
+export function looksLikeVerseParagraph(pNode, cssHints = null) {
+  const brCount = countElements(pNode, (el) => tagName(el) === 'br');
+  if (brCount < 2) return false;
+  const res = extractRichInline(pNode, { preserveBreaks: true, cssHints });
+  const lines = res.text.split('\n').map((l) => l.trim()).filter(Boolean);
+  if (lines.length < 3) return false;
+  const avgLen = lines.reduce((sum, l) => sum + l.length, 0) / lines.length;
+  const maxLen = Math.max(...lines.map((l) => l.length));
+  return avgLen < 95 && maxLen < 160;
+}
+
+// ---------- Footnote Extractor (multi-paragraph, lists, tables, pre, bare text) ----------
+
+export function extractFootnoteEntry(fnNode, { sourcePath = '', cssHints = null, extraIds = [] } = {}) {
+  const idSet = collectAnchorIds(fnNode);
+  for (const eid of extraIds) if (eid) idSet.add(eid);
+  const ids = [...idSet];
+  const primaryId = getAttr(fnNode, 'id').trim() || ids[0] || '';
+  const rawParas = []; // { text, em, strong, sc }
+
+  const pushInlineRun = (nodes, preserveBreaks = false) => {
+    if (!nodes.length) return;
+    const r = extractRichInlineFromNodes(nodes, {
+      stripBacklinks: true,
+      preserveBreaks,
+      isPreformatted: preserveBreaks,
+      cssHints,
+      sourcePath,
+    });
+    if (r.text) rawParas.push(r);
+  };
+
+  function walkFnBlocks(n) {
+    if (!n || !n.children) return;
+    let inlineBuf = [];
+    const flushBuf = () => {
+      if (inlineBuf.length) {
+        pushInlineRun(inlineBuf, false);
+        inlineBuf = [];
+      }
+    };
+
+    for (const ch of n.children) {
+      if (ch.type === 'text') {
+        inlineBuf.push(ch);
+        continue;
+      }
+      if (!isElement(ch)) continue;
+      const t = tagName(ch);
+      if (FORBIDDEN_TAGS.has(t)) continue;
+
+      if (!BLOCK_DESCENDANT_TAGS.has(t)) {
+        inlineBuf.push(ch);
+        continue;
+      }
+
+      flushBuf();
+
+      if (t === 'pre') {
+        pushInlineRun([ch], true);
+      } else if (t === 'table') {
+        const tbl = extractTableBlock(ch, { stripBacklinks: true, cssHints, sourcePath });
+        if (tbl.block && tbl.block.text) {
+          rawParas.push({ text: tbl.block.text, em: [], strong: [], sc: [] });
+        } else if (tbl.unwrap) {
+          walkFnBlocks(ch);
+        }
+      } else if (t === 'p' || t === 'dt' || t === 'dd') {
+        if (hasBlockDescendant(ch)) walkFnBlocks(ch);
+        else pushInlineRun([ch], false);
+      } else if (t === 'ul' || t === 'ol' || t === 'dl' || t === 'div' || t === 'section' || t === 'blockquote' || t === 'aside' || t === 'li') {
+        if (hasBlockDescendant(ch)) {
+          walkFnBlocks(ch);
+        } else {
+          pushInlineRun([ch], false);
+        }
+      } else if (HEADING_TAGS.has(t)) {
+        pushInlineRun([ch], false);
+      }
+    }
+    flushBuf();
+  }
+
+  if (tagName(fnNode) === 'p' && !hasBlockDescendant(fnNode)) {
+    pushInlineRun([fnNode], false);
+  } else {
+    walkFnBlocks(fnNode);
+  }
+
+  if (!rawParas.length) return null;
+
+  const shiftRanges = (ranges, delta, newLen) => {
+    if (!ranges || !ranges.length) return [];
+    const shifted = [];
+    for (const [s, e] of ranges) {
+      const ns = Math.max(0, s - delta);
+      const ne = Math.min(newLen, e - delta);
+      if (ne > ns) shifted.push([ns, ne]);
+    }
+    return shifted;
+  };
+
+  let mark = '*';
+  const first = rawParas[0];
+  let m = first.text.match(/^(\*+|†|‡|§|\[\d+\]|\[\*+\]|\(\d+\)|Footnote\s+\d+:?|\d+[.)])\s+([\s\S]+)$/i);
+  if (m) {
+    mark = m[1].replace(/^Footnote\s+/i, '').replace(/[:.)]+$/, '').replace(/^\[(.*)\]$/, '$1').trim() || '*';
+    const newText = m[2].trim();
+    const delta = first.text.length - newText.length;
+    rawParas[0] = {
+      text: newText,
+      em: shiftRanges(first.em, delta, newText.length),
+      strong: shiftRanges(first.strong, delta, newText.length),
+      sc: shiftRanges(first.sc, delta, newText.length),
+    };
+  } else if (rawParas.length > 1 && /^(\*+|†|‡|\[\d+\]|\d+[.)]?|Footnote\s+\d+:?)$/i.test(first.text)) {
+    mark = first.text.replace(/^Footnote\s+/i, '').replace(/[:.)]+$/, '').replace(/^\[(.*)\]$/, '$1').trim() || '*';
+    rawParas.shift();
+  } else if (primaryId) {
+    const idNum = primaryId.match(/(\d+)$/);
+    if (idNum) mark = idNum[1];
+  }
+
+  if (rawParas.length) {
+    const last = rawParas[rawParas.length - 1];
+    const trimmed = last.text.replace(/\s*(?:↑|↩|↵|\[return\]|\[back\])$/i, '').trim();
+    if (trimmed.length !== last.text.length) {
+      last.text = trimmed;
+      last.em = normalizeRanges(last.em, trimmed.length);
+      last.strong = normalizeRanges(last.strong, trimmed.length);
+      last.sc = normalizeRanges(last.sc, trimmed.length);
+    }
+  }
+
+  const cleaned = rawParas.filter((p) => p.text.length > 0);
+  if (!cleaned.length) return null;
+
+  const hasEm = cleaned.some((p) => p.em.length > 0);
+  const hasStrong = cleaned.some((p) => p.strong.length > 0);
+  const hasSc = cleaned.some((p) => p.sc.length > 0);
+
+  return {
+    htmlId: primaryId,
+    allIds: ids,
+    sourcePath,
+    mark,
+    paragraphs: cleaned.map((p) => p.text),
+    ...(hasEm ? { em: cleaned.map((p) => p.em) } : {}),
+    ...(hasStrong ? { strong: cleaned.map((p) => p.strong) } : {}),
+    ...(hasSc ? { sc: cleaned.map((p) => p.sc) } : {}),
+  };
+}
+
+// ---------- Table Extractor ----------
+
+function extractTableBlock(tableNode, opts) {
+  const linkCount = countElements(tableNode, (el) => tagName(el) === 'a');
+  const rowNodes = [];
+  let caption = '';
+
+  function collectRows(n) {
+    if (!n || !n.children) return;
+    for (const ch of n.children) {
+      if (!isElement(ch)) continue;
+      const t = tagName(ch);
+      if (t === 'caption' && !caption) {
+        caption = extractInlineText(ch, opts);
+      } else if (t === 'tr') {
+        rowNodes.push({ node: ch, inThead: tagName(n) === 'thead' });
+      } else if (t === 'thead' || t === 'tbody' || t === 'tfoot') {
+        collectRows(ch);
+      }
+    }
+  }
+  collectRows(tableNode);
+
+  if (rowNodes.length === 0) return { skip: true };
+
+  // Skip TOC / List-of-Illustrations link grids
+  if (linkCount >= 5 && linkCount >= rowNodes.length) {
+    return { skip: true };
+  }
+
+  const headers = [];
+  const rows = [];
+  let maxCols = 0;
+
+  for (const { node: tr, inThead } of rowNodes) {
+    const cells = (tr.children || []).filter((c) => isElement(c) && (tagName(c) === 'td' || tagName(c) === 'th'));
+    if (!cells.length) continue;
+    const allTh = inThead || cells.every((c) => tagName(c) === 'th');
+    const rowVals = [];
+    for (const cell of cells) {
+      const txt = extractInlineText(cell, opts);
+      const colspan = Math.min(20, Math.max(1, parseInt(getAttr(cell, 'colspan'), 10) || 1));
+      rowVals.push(txt);
+      for (let k = 1; k < colspan; k++) rowVals.push('');
+    }
+    if (rowVals.every((v) => !v)) continue;
+    if (rowVals.length > maxCols) maxCols = rowVals.length;
+    if (allTh && rows.length === 0) {
+      headers.push(rowVals);
+    } else {
+      rows.push(rowVals);
+    }
+  }
+
+  if (maxCols <= 1 && headers.length === 0) {
+    return { unwrap: true };
+  }
+  if (headers.length === 0 && rows.length === 0) {
+    return { skip: true };
+  }
+
+  const textLines = [];
+  if (caption) textLines.push(caption);
+  for (const h of headers) textLines.push(h.filter(Boolean).join(' | '));
+  for (const r of rows) textLines.push(r.filter(Boolean).join(' | '));
+  const text = textLines.filter(Boolean).join('\n');
+  if (!text) return { skip: true };
+
+  return {
+    block: {
+      kind: 'table',
+      caption: caption || '',
+      headers,
+      rows,
+      text,
+    },
+  };
+}
+
+// ---------- Letter Extractor ----------
+
+function extractLetterBlock(node, opts) {
+  const { skipNodeSet, cssHints, sourcePath } = opts;
+  let dateline = '';
+  let salutation = '';
+  let signature = '';
+  let postscript = '';
+  const bodyParas = [];
+
+  function classifyPart(el) {
+    const classes = getClasses(el);
+    const epubTypes = getEpubType(el);
+    const tag = tagName(el);
+    const joined = [...classes, ...epubTypes].join(' ');
+    if (/\b(dateline|date|place-date)\b/.test(joined)) return 'dateline';
+    if (/\b(salutation|greeting|addressee)\b/.test(joined)) return 'salutation';
+    if (/\b(signature|valediction|closing|signed|signoff)\b/.test(joined)) return 'signature';
+    if (/\b(postscript|ps)\b/.test(joined)) return 'postscript';
+    if (tag === 'header') return 'header';
+    if (tag === 'footer') return 'footer';
+    return 'body';
+  }
+
+  function walkLetter(n) {
+    if (!n || !n.children) return;
+    for (const ch of n.children) {
+      if (!isElement(ch)) continue;
+      const t = tagName(ch);
+      if (FORBIDDEN_TAGS.has(t) || (skipNodeSet && skipNodeSet.has(ch)) || isPgBoilerplateNode(ch)) continue;
+      const role = classifyPart(ch);
+      if (role === 'header' || role === 'footer') {
+        if (hasBlockDescendant(ch, skipNodeSet)) {
+          walkLetter(ch);
+        } else {
+          const r = extractRichInline(ch, { skipNodeSet, fnHrefs: [], cssHints, sourcePath });
+          if (r.text) {
+            if (role === 'header' && !salutation) salutation = r.text;
+            else if (role === 'footer' && !signature) signature = r.text;
+            else bodyParas.push(r);
+          }
+        }
+        continue;
+      }
+      if (role === 'dateline' || role === 'salutation' || role === 'signature' || role === 'postscript') {
+        const r = extractRichInline(ch, { skipNodeSet, fnHrefs: [], cssHints, sourcePath });
+        if (r.text) {
+          if (role === 'dateline') dateline = dateline ? `${dateline}\n${r.text}` : r.text;
+          else if (role === 'salutation') salutation = salutation ? `${salutation}\n${r.text}` : r.text;
+          else if (role === 'signature') signature = signature ? `${signature}\n${r.text}` : r.text;
+          else if (role === 'postscript') postscript = postscript ? `${postscript}\n${r.text}` : r.text;
+        }
+        continue;
+      }
+      if (t === 'p' || ((t === 'div' || t === 'blockquote') && !hasBlockDescendant(ch, skipNodeSet))) {
+        const fnHrefs = [];
+        const r = extractRichInline(ch, { skipNodeSet, fnHrefs, cssHints, sourcePath });
+        if (r.text) bodyParas.push(r);
+      } else if (hasBlockDescendant(ch, skipNodeSet)) {
+        walkLetter(ch);
+      }
+    }
+  }
+
+  walkLetter(node);
+  if (!dateline && !salutation && !signature && !bodyParas.length && !postscript) {
+    const fallback = extractRichInline(node, { skipNodeSet, fnHrefs: [], cssHints, sourcePath });
+    if (!fallback.text) return null;
+    bodyParas.push(fallback);
+  }
+
+  const parts = [];
+  const allEm = [];
+  const allStrong = [];
+  const allSc = [];
+  const shiftedRefs = [];
+  let offset = 0;
+
+  const pushPart = (text, ranges = null) => {
+    if (!text) return;
+    if (parts.length > 0) offset += 2;
+    parts.push(text);
+    if (ranges) {
+      for (const [s, e] of ranges.em || []) allEm.push([offset + s, offset + e]);
+      for (const [s, e] of ranges.strong || []) allStrong.push([offset + s, offset + e]);
+      for (const [s, e] of ranges.sc || []) allSc.push([offset + s, offset + e]);
+      for (const rm of ranges.refMarks || []) {
+        shiftedRefs.push({
+          ...rm,
+          at: offset + rm.at,
+          markerStart: offset + rm.markerStart,
+          markerEnd: offset + rm.markerEnd,
+        });
+      }
+    }
+    offset += text.length;
+  };
+
+  if (dateline) pushPart(dateline);
+  if (salutation) pushPart(salutation);
+  for (const bp of bodyParas) pushPart(bp.text, bp);
+  if (signature) pushPart(signature);
+  if (postscript) pushPart(postscript);
+
+  const fullText = parts.join('\n\n');
+  return {
+    kind: 'letter',
+    text: fullText,
+    ...(dateline ? { dateline } : {}),
+    ...(salutation ? { salutation } : {}),
+    ...(bodyParas.length ? { paragraphs: bodyParas.map((p) => p.text) } : {}),
+    ...(signature ? { signature } : {}),
+    ...(postscript ? { postscript } : {}),
+    em: normalizeRanges(allEm, fullText.length),
+    strong: normalizeRanges(allStrong, fullText.length),
+    sc: normalizeRanges(allSc, fullText.length),
+    fnHrefs: shiftedRefs,
+  };
+}
+
+// ---------- Check if an element is purely an internal TOC link ----------
+
+function isInternalLinkOnlyNode(node) {
+  if (!isElement(node)) return false;
+  const full = collapseProseWhitespace(extractPlainTextSimple(node));
+  if (!full || full.length > 140) return false;
+  const links = [];
+  function gatherA(n) {
+    if (!n || !isElement(n)) return;
+    if (tagName(n) === 'a') { links.push(n); return; }
+    if (n.children) for (const ch of n.children) gatherA(ch);
+  }
+  gatherA(node);
+  if (links.length === 0) return false;
+  const hasInternalHref = links.some((a) => {
+    const h = getAttr(a, 'href').trim();
+    return h && !/^(?:https?:|mailto:)/i.test(h);
+  });
+  if (!hasInternalHref) return false;
+  const linkText = collapseProseWhitespace(links.map(extractPlainTextSimple).join(' '));
+  return linkText.length >= full.length * 0.7;
+}
+
+// ---------- Main HTML/XHTML Document Extractor ----------
+
+export function extractHtmlDocument(html, {
+  sourcePath = '',
+  cssHints = null,
+  resolveImage = null,
+  defaultDir = '',
+  defaultLang = '',
+} = {}) {
+  const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+  const mergedCss = collectInlineStyles(doc, cssHints || createEmptyCssHints());
+  const htmlEl = findFirstTag(doc, 'html');
+  const body = findFirstTag(doc, 'body') || doc;
+
+  const docLang = getLang(body) || getLang(htmlEl) || defaultLang || '';
+  const docDir = getNodeDirection(body, mergedCss, getNodeDirection(htmlEl, mergedCss, defaultDir || ''));
+  const headEl = findFirstTag(doc, 'head');
+  const titleEl = headEl ? findFirstTag(headEl, 'title') : findFirstTag(doc, 'title');
+  const docTitle = titleEl ? collapseProseWhitespace(extractPlainTextSimple(titleEl)) : '';
+  const bodyEpubTypes = getEpubType(body);
+  const bodyClasses = getClasses(body);
+
+  // Step 1: Collect all footnote nodes (carrying preceding empty anchor IDs like `<p><a id="linknote-1"/></p>`!)
+  const footnoteNodeSet = new Set();
+  const footnoteByNode = new Map();
+  const footnoteEntries = [];
+  const footnoteById = new Map();
+  let domCounter = 0;
+
+  function registerFootnote(node, extraIds = []) {
+    const entry = extractFootnoteEntry(node, { sourcePath, cssHints: mergedCss, extraIds });
+    if (entry) {
+      entry.domOrder = ++domCounter;
+      footnoteEntries.push(entry);
+      footnoteByNode.set(node, entry);
+      for (const aid of entry.allIds) {
+        footnoteById.set(aid, entry);
+      }
+    }
+    return entry;
+  }
+
+  function collectFootnotesInChildren(parent) {
+    if (!parent || !parent.children) return;
+    let pendingAnchorIds = [];
+
+    for (const ch of parent.children) {
+      if (ch.type === 'text') {
+        if (ch.data && ch.data.trim()) pendingAnchorIds = [];
+        continue;
+      }
+      if (!isElement(ch)) continue;
+      const tag = tagName(ch);
+      if (FORBIDDEN_TAGS.has(tag) || isPgBoilerplateNode(ch)) {
+        pendingAnchorIds = [];
+        continue;
+      }
+
+      if (isFootnoteContainerNode(ch)) {
+        footnoteNodeSet.add(ch);
+        registerFootnote(ch, pendingAnchorIds);
+        pendingAnchorIds = [];
+        continue;
+      }
+
+      if (isFootnotesWrapperNode(ch)) {
+        footnoteNodeSet.add(ch);
+        const kids = (ch.children || []).filter(isElement);
+        let wrapperPending = [...pendingAnchorIds];
+        pendingAnchorIds = [];
+        for (const kid of kids) {
+          const kt = tagName(kid);
+          if (HEADING_TAGS.has(kt) || kt === 'hr') continue;
+          if (kt === 'ol' || kt === 'ul') {
+            footnoteNodeSet.add(kid);
+            for (const li of (kid.children || []).filter((c) => isElement(c) && tagName(c) === 'li')) {
+              footnoteNodeSet.add(li);
+              registerFootnote(li, wrapperPending);
+              wrapperPending = [];
+            }
+          } else {
+            const kText = collapseProseWhitespace(extractPlainTextSimple(kid));
+            const kIds = [...collectAnchorIds(kid)];
+            if (!kText && kIds.length > 0) {
+              wrapperPending.push(...kIds);
+              footnoteNodeSet.add(kid);
+            } else {
+              footnoteNodeSet.add(kid);
+              registerFootnote(kid, wrapperPending);
+              wrapperPending = [];
+            }
+          }
+        }
+        continue;
+      }
+
+      // Check if this sibling is an empty anchor wrapper like `<p><a id="linknote-1"/></p>` or `<a id="linknote-1"/>`
+      const ownText = collapseProseWhitespace(extractPlainTextSimple(ch));
+      const ownIds = [...collectAnchorIds(ch)];
+      if (!ownText && ownIds.length > 0 && countElements(ch, (el) => tagName(el) === 'img') === 0) {
+        pendingAnchorIds.push(...ownIds);
+        continue;
+      }
+
+      pendingAnchorIds = [];
+      collectFootnotesInChildren(ch);
+    }
+  }
+
+  // Handle `<body epub:type="endnotes">` directly if body itself is the footnotes wrapper
+  if (isFootnotesWrapperNode(body)) {
+    let bodyPending = [];
+    for (const kid of (body.children || []).filter(isElement)) {
+      const kt = tagName(kid);
+      if (HEADING_TAGS.has(kt) || kt === 'hr' || FORBIDDEN_TAGS.has(kt) || isPgBoilerplateNode(kid)) continue;
+      if (kt === 'ol' || kt === 'ul') {
+        footnoteNodeSet.add(kid);
+        for (const li of (kid.children || []).filter((c) => isElement(c) && tagName(c) === 'li')) {
+          footnoteNodeSet.add(li);
+          registerFootnote(li, bodyPending);
+          bodyPending = [];
+        }
+      } else if (isFootnoteContainerNode(kid)) {
+        footnoteNodeSet.add(kid);
+        registerFootnote(kid, bodyPending);
+        bodyPending = [];
+      } else {
+        const kText = collapseProseWhitespace(extractPlainTextSimple(kid));
+        const kIds = [...collectAnchorIds(kid)];
+        if (!kText && kIds.length > 0) {
+          bodyPending.push(...kIds);
+        } else {
+          collectFootnotesInChildren(kid);
+          bodyPending = [];
+        }
+      }
+    }
+  } else {
+    collectFootnotesInChildren(body);
+  }
+
+  // Step 2: Walk DOM in document order
+  const items = [];
+  const boilerplateTexts = [];
+  let pendingIds = new Set();
+
+  function flushPendingIds(extraIds) {
+    const out = new Set(pendingIds);
+    pendingIds = new Set();
+    if (extraIds) {
+      for (const id of extraIds) out.add(id);
+    }
+    return [...out];
+  }
+
+  function pushTextItem(item, node, curDir, curLang) {
+    const nodeDir = node ? getNodeDirection(node, mergedCss, curDir) : curDir;
+    const nodeLang = (node && isElement(node) ? getLang(node) : '') || curLang;
+    const effectiveDir = nodeDir || detectDirection(item.text, '', nodeLang || docLang);
+    if (effectiveDir === 'rtl' || (curDir && effectiveDir !== curDir)) {
+      item.dir = effectiveDir;
+    }
+    if (nodeLang && nodeLang !== docLang) {
+      item.lang = nodeLang;
+    }
+    items.push(item);
+  }
+
+  function emitImageInfo(info, caption, ids, node, curDir, curLang) {
+    if (!resolveImage || !info) return;
+    const asset = resolveImage(info.src, sourcePath);
+    if (!asset) return;
+    const cap = caption || info.title || '';
+    pushTextItem({
+      kind: 'image',
+      src: asset.src,
+      ...(asset.width ? { width: asset.width } : {}),
+      ...(asset.height ? { height: asset.height } : {}),
+      alt: info.alt || '',
+      caption: cap,
+      text: cap || info.alt || '',
+      ids,
+    }, node, curDir, curLang);
+  }
+
+  function tryEmitFigureOrImage(node, curDir, curLang) {
+    const tag = tagName(node);
+    const classes = getClasses(node);
+    const isFigContainer =
+      tag === 'figure' ||
+      ((tag === 'div' || tag === 'section') &&
+        classes.some((c) => /^(fig|figure|illus|illustration|image|img|picture|photo|figcenter|figleft|figright)$/.test(c)));
+
+    if (!isFigContainer && tag !== 'img' && tag !== 'svg') return false;
+
+    if (tag === 'img' || tag === 'svg') {
+      const info = getImageSrcFromNode(node, mergedCss);
+      if (!info || info.isDropcap) return true;
+      const ids = flushPendingIds(collectAnchorIds(node));
+      emitImageInfo(info, '', ids, node, curDir, curLang);
+      return true;
+    }
+
+    const foundImgs = [];
+    const captionParts = [];
+    function scanFig(n) {
+      if (!n || !n.children) return;
+      for (const ch of n.children) {
+        if (!isElement(ch)) continue;
+        const ct = tagName(ch);
+        if (FORBIDDEN_TAGS.has(ct) || isPgBoilerplateNode(ch)) continue;
+        if (ct === 'img' || ct === 'svg') {
+          const info = getImageSrcFromNode(ch, mergedCss);
+          if (info && !info.isDropcap) foundImgs.push(info);
+        } else if (
+          ct === 'figcaption' ||
+          getClasses(ch).some((c) => /^(caption|figcap|figcaption|title|legend)$/.test(c))
+        ) {
+          const cap = extractInlineText(ch, { skipNodeSet: footnoteNodeSet, cssHints: mergedCss, sourcePath });
+          if (cap) captionParts.push(cap);
+        } else {
+          scanFig(ch);
+        }
+      }
+    }
+    scanFig(node);
+
+    if (foundImgs.length === 0) return false;
+
+    const caption = captionParts.join(' ').trim();
+    const ids = flushPendingIds(collectAnchorIds(node));
+    for (let i = 0; i < foundImgs.length; i++) {
+      const cap = i === foundImgs.length - 1 ? caption : '';
+      emitImageInfo(foundImgs[i], cap, i === 0 ? ids : [], node, curDir, curLang);
+    }
+    return true;
+  }
+
+  function emitSingleVerseNode(node, isPre, curDir, curLang) {
+    const fnHrefs = [];
+    const rich = extractRichInline(node, {
+      preserveBreaks: true,
+      isPreformatted: isPre,
+      skipNodeSet: footnoteNodeSet,
+      fnHrefs,
+      cssHints: mergedCss,
+      sourcePath,
+      resolveImage,
+    });
+    const ids = flushPendingIds(collectAnchorIds(node));
+    if (!rich.text) return;
+    if (isPgLicenseText(rich.text)) {
+      boilerplateTexts.push(rich.text);
+      return;
+    }
+
+    const lineObjs = rich.lines || rich.text.split('\n').map((t) => ({ text: t, indent: 0 }));
+    const groups = [];
+    let curGroup = [];
+    for (const l of lineObjs) {
+      if (!l.text) {
+        if (curGroup.length) { groups.push(curGroup); curGroup = []; }
+      } else {
+        curGroup.push(l);
+      }
+    }
+    if (curGroup.length) groups.push(curGroup);
+
+    let cursor = 0;
+    for (let gi = 0; gi < groups.length; gi++) {
+      const grp = groups[gi];
+      const grpText = grp.map((l) => l.text).join('\n');
+      const startPos = rich.text.indexOf(grpText, cursor);
+      const sOff = startPos >= 0 ? startPos : cursor;
+      const eOff = sOff + grpText.length;
+      cursor = eOff;
+
+      const sliceRange = (arr) =>
+        (arr || [])
+          .filter(([s, e]) => e > sOff && s < eOff)
+          .map(([s, e]) => [Math.max(0, s - sOff), Math.min(grpText.length, e - sOff)]);
+      const sliceRefs = (arr) =>
+        (arr || [])
+          .filter((rm) => rm.markerStart >= sOff && rm.markerEnd <= eOff)
+          .map((rm) => ({
+            ...rm,
+            at: Math.max(0, Math.min(grpText.length, rm.at - sOff)),
+            markerStart: Math.max(0, Math.min(grpText.length, rm.markerStart - sOff)),
+            markerEnd: Math.max(0, Math.min(grpText.length, rm.markerEnd - sOff)),
+          }));
+
+      pushTextItem({
+        kind: 'verse',
+        text: grpText,
+        lines: grp,
+        em: sliceRange(rich.em),
+        strong: sliceRange(rich.strong),
+        sc: sliceRange(rich.sc),
+        ids: gi === 0 ? ids : [],
+        fnHrefs: sliceRefs(fnHrefs),
+      }, node, curDir, curLang);
+    }
+  }
+
+  // Poem / verse container: preserves child headings, dedications, and separate stanza blocks!
+  function emitVerseContainer(node, curDir, curLang) {
+    const isPre = tagName(node) === 'pre';
+    if (isPre || isStanzaContainer(node)) {
+      emitSingleVerseNode(node, isPre, curDir, curLang);
+      return;
+    }
+
+    // Check if the poem container has structured block children (headings, stanzas, <p> stanzas, dedications)
+    const directElements = (node.children || []).filter(isElement);
+    const hasStructuredKids = directElements.some((ch) => {
+      const ct = tagName(ch);
+      return HEADING_TAGS.has(ct) || isStanzaContainer(ch) || ct === 'p' || ct === 'header' || ct === 'footer' || ct === 'blockquote' || ct === 'section';
+    });
+
+    if (!hasStructuredKids) {
+      emitSingleVerseNode(node, false, curDir, curLang);
+      return;
+    }
+
+    // Walk poem children cleanly in document order
+    let looseInline = [];
+    const flushLoose = () => {
+      if (!looseInline.length) return;
+      const fnHrefs = [];
+      const rich = extractRichInlineFromNodes(looseInline, {
+        preserveBreaks: true,
+        skipNodeSet: footnoteNodeSet,
+        fnHrefs,
+        cssHints: mergedCss,
+        sourcePath,
+        resolveImage,
+      });
+      looseInline = [];
+      if (rich.text && !isPgLicenseText(rich.text)) {
+        pushTextItem({
+          kind: 'verse',
+          text: rich.text,
+          lines: rich.lines,
+          em: rich.em,
+          strong: rich.strong,
+          sc: rich.sc,
+          ids: flushPendingIds(),
+          fnHrefs,
+        }, node, curDir, curLang);
+      }
+    };
+
+    for (const ch of node.children || []) {
+      if (ch.type === 'text') {
+        if (ch.data && ch.data.trim()) looseInline.push(ch);
+        continue;
+      }
+      if (!isElement(ch)) continue;
+      const ct = tagName(ch);
+      if (FORBIDDEN_TAGS.has(ct) || isPgBoilerplateNode(ch) || footnoteNodeSet.has(ch)) continue;
+
+      if (!BLOCK_DESCENDANT_TAGS.has(ct)) {
+        looseInline.push(ch);
+        continue;
+      }
+
+      flushLoose();
+
+      if (HEADING_TAGS.has(ct)) {
+        emitHeading(ch, curDir, curLang);
+      } else if (ct === 'header' || ct === 'footer') {
+        walkContainerChildren(ch, curDir, curLang);
+      } else if (isStanzaContainer(ch)) {
+        emitSingleVerseNode(ch, false, curDir, curLang);
+      } else if (ct === 'p') {
+        const cls = getClasses(ch);
+        const epTypes = getEpubType(ch);
+        const isProseIntro =
+          cls.some((c) => /^(dedication|epigraph|note|headnote|subtitle|author|attribution|date)$/.test(c)) ||
+          epTypes.some((t) => /dedication|epigraph/.test(t));
+        const brCount = countElements(ch, (el) => tagName(el) === 'br');
+        const spanLineCount = countElements(ch, (el) => getClasses(el).some((c) => /^(line|l|i\d+)$/.test(c)));
+        if (isProseIntro && brCount === 0 && spanLineCount === 0) {
+          emitParagraphOrLeaf(ch, curDir, curLang);
+        } else {
+          // Inside a poem (`epub:type="z3998:poem"` or `.poem`), each `<p>` is a stanza!
+          emitSingleVerseNode(ch, false, curDir, curLang);
+        }
+      } else if (ct === 'div' || ct === 'section') {
+        emitVerseContainer(ch, curDir, curLang);
+      } else {
+        walk(ch, curDir, curLang);
+      }
+    }
+    flushLoose();
+  }
+
+  function emitHeading(node, curDir, curLang) {
+    const tag = tagName(node);
+    const level = parseInt(tag.slice(1), 10) || 2;
+    const ids = flushPendingIds(collectAnchorIds(node));
+
+    // Check for embedded vignette image + caption inside heading (e.g. pg1342 `<h2><img/><span class="caption">...</span>CHAPTER II</h2>`)
+    const headingImgs = [];
+    let headingCap = '';
+    function scanHeadingMedia(n) {
+      if (!n || !n.children) return;
+      for (const ch of n.children) {
+        if (!isElement(ch)) continue;
+        const ct = tagName(ch);
+        if (ct === 'img' || ct === 'svg') {
+          const info = getImageSrcFromNode(ch, mergedCss);
+          if (info && !info.isDropcap) headingImgs.push(info);
+        } else if (getClasses(ch).some((c) => /^(caption|figcap|figcaption)$/.test(c))) {
+          const cap = extractInlineText(ch, { skipNodeSet: footnoteNodeSet, cssHints: mergedCss, sourcePath });
+          if (cap) headingCap = headingCap ? `${headingCap} ${cap}` : cap;
+        } else {
+          scanHeadingMedia(ch);
+        }
+      }
+    }
+    scanHeadingMedia(node);
+
+    const fnHrefs = [];
+    const rich = extractRichInline(node, {
+      skipNodeSet: footnoteNodeSet,
+      fnHrefs,
+      cssHints: mergedCss,
+      sourcePath,
+      resolveImage,
+      skipCaptionNodes: headingImgs.length > 0,
+    });
+
+    if (rich.text) {
+      pushTextItem({
+        kind: 'h',
+        tag,
+        level,
+        text: rich.text,
+        em: rich.em,
+        strong: rich.strong,
+        sc: rich.sc,
+        ids,
+        fnHrefs,
+      }, node, curDir, curLang);
+    }
+
+    // Emit any vignette illustration that was nested inside the heading as a proper image block right after the heading
+    for (let i = 0; i < headingImgs.length; i++) {
+      emitImageInfo(headingImgs[i], i === headingImgs.length - 1 ? headingCap : '', rich.text ? [] : ids, node, curDir, curLang);
+    }
+  }
+
+  function emitBlockquote(node, curDir, curLang) {
+    const ownIds = collectAnchorIds(node);
+    const childBlocks = [];
+    let attribution = '';
+
+    function gather(n) {
+      if (!n || !n.children) return;
+      let loose = [];
+      const flushLoose = () => {
+        if (loose.length) {
+          childBlocks.push({ type: 'quote', nodes: loose, node: n });
+          loose = [];
+        }
+      };
+      for (const ch of n.children) {
+        if (ch.type === 'text') {
+          if (ch.data && ch.data.trim()) loose.push(ch);
+          continue;
+        }
+        if (!isElement(ch)) continue;
+        const ct = tagName(ch);
+        if (FORBIDDEN_TAGS.has(ct) || footnoteNodeSet.has(ch) || isPgBoilerplateNode(ch) || isTocNavNode(ch)) continue;
+        if (!BLOCK_DESCENDANT_TAGS.has(ct)) {
+          loose.push(ch);
+          continue;
+        }
+        flushLoose();
+        const cls = getClasses(ch);
+        if (
+          ct === 'footer' ||
+          cls.some((c) => /^(attribution|author|source|cite|epigraph-source)$/.test(c))
+        ) {
+          const att = extractInlineText(ch, { skipNodeSet: footnoteNodeSet, cssHints: mergedCss, sourcePath });
+          if (att) attribution = attribution ? `${attribution} — ${att}` : att;
+          continue;
+        }
+        if (isVerseElement(ch)) {
+          childBlocks.push({ type: 'verse', node: ch });
+        } else if (ct === 'p') {
+          childBlocks.push({ type: looksLikeVerseParagraph(ch, mergedCss) ? 'verse' : 'quote', node: ch });
+        } else if (ct === 'blockquote' || ct === 'div' || ct === 'section') {
+          if (hasBlockDescendant(ch, footnoteNodeSet)) gather(ch);
+          else childBlocks.push({ type: 'quote', node: ch });
+        }
+      }
+      flushLoose();
+    }
+    gather(node);
+
+    const hadTocChildren = countElements(node, (el) => isTocNavNode(el)) > 0;
+    if (hadTocChildren && childBlocks.length === 0) return;
+
+    if (childBlocks.length > 0) {
+      for (let i = 0; i < childBlocks.length; i++) {
+        const cb = childBlocks[i];
+        const fnHrefs = [];
+        const preserveBreaks = cb.type === 'verse';
+        const rich = cb.nodes
+          ? extractRichInlineFromNodes(cb.nodes, { preserveBreaks, skipNodeSet: footnoteNodeSet, fnHrefs, cssHints: mergedCss, sourcePath, resolveImage })
+          : extractRichInline(cb.node, { preserveBreaks, isPreformatted: tagName(cb.node) === 'pre', skipNodeSet: footnoteNodeSet, fnHrefs, cssHints: mergedCss, sourcePath, resolveImage });
+        const ids = flushPendingIds(i === 0 ? ownIds : (cb.nodes ? [] : collectAnchorIds(cb.node)));
+        if (!rich.text) continue;
+        if (isPgLicenseText(rich.text)) {
+          boilerplateTexts.push(rich.text);
+          continue;
+        }
+        const isLast = i === childBlocks.length - 1;
+        pushTextItem({
+          kind: cb.type,
+          text: rich.text,
+          ...(cb.type === 'verse' && rich.lines ? { lines: rich.lines } : {}),
+          em: rich.em,
+          strong: rich.strong,
+          sc: rich.sc,
+          ...(isLast && attribution ? { attribution } : {}),
+          ids,
+          fnHrefs,
+        }, cb.node, curDir, curLang);
+      }
+      return;
+    }
+
+    const fnHrefs = [];
+    const rich = extractRichInline(node, {
+      preserveBreaks: false,
+      skipNodeSet: footnoteNodeSet,
+      fnHrefs,
+      cssHints: mergedCss,
+      sourcePath,
+      resolveImage,
+    });
+    const ids = flushPendingIds(ownIds);
+    if (!rich.text) return;
+    if (isPgLicenseText(rich.text)) {
+      boilerplateTexts.push(rich.text);
+      return;
+    }
+    pushTextItem({
+      kind: 'quote',
+      text: rich.text,
+      em: rich.em,
+      strong: rich.strong,
+      sc: rich.sc,
+      ...(attribution ? { attribution } : {}),
+      ids,
+      fnHrefs,
+    }, node, curDir, curLang);
+  }
+
+  function emitParagraphOrLeaf(node, curDir, curLang) {
+    // Check for non-dropcap embedded images inside a paragraph
+    const imgs = [];
+    let sawLeadingText = false;
+    function findImgs(n) {
+      if (!n || !n.children) return;
+      for (const ch of n.children) {
+        if (ch.type === 'text') {
+          if (ch.data && ch.data.trim()) sawLeadingText = true;
+          continue;
+        }
+        if (!isElement(ch)) continue;
+        const ct = tagName(ch);
+        if (FORBIDDEN_TAGS.has(ct)) continue;
+        // Skip dropcap containers completely when looking for standalone illustrations!
+        if (isDropcapNode(ch, mergedCss)) {
+          sawLeadingText = true;
+          continue;
+        }
+        if (ct === 'img' || ct === 'svg') {
+          const info = getImageSrcFromNode(ch, mergedCss);
+          if (info && !info.isDropcap) {
+            // Also skip 1-letter alt dropcap image at the very start of a paragraph
+            if (!sawLeadingText && /^[A-Za-z]$/.test(info.alt)) {
+              sawLeadingText = true;
+              continue;
+            }
+            imgs.push(info);
+          }
+        } else {
+          findImgs(ch);
+        }
+      }
+    }
+    findImgs(node);
+
+    const fnHrefs = [];
+    const pageAnchors = [];
+    const isVerse = looksLikeVerseParagraph(node, mergedCss);
+    const rich = extractRichInline(node, {
+      preserveBreaks: isVerse,
+      skipNodeSet: footnoteNodeSet,
+      fnHrefs,
+      cssHints: mergedCss,
+      sourcePath,
+      resolveImage,
+      pageAnchors,
+    });
+    const ids = flushPendingIds(collectAnchorIds(node));
+
+    if (imgs.length > 0 && resolveImage) {
+      const onlyImg = !rich.text || rich.text.length < 3;
+      if (onlyImg) {
+        for (let i = 0; i < imgs.length; i++) {
+          emitImageInfo(imgs[i], '', i === 0 ? ids : [], node, curDir, curLang);
+        }
+        return;
+      }
+      for (let i = 0; i < imgs.length; i++) {
+        emitImageInfo(imgs[i], '', [], node, curDir, curLang);
+      }
+    }
+
+    if (!rich.text) return;
+    if (isPgLicenseText(rich.text)) {
+      boilerplateTexts.push(rich.text);
+      return;
+    }
+
+    const nodeClasses = getClasses(node);
+    const isBreakClass = nodeClasses.some((c) => /^(asterism|scene-break|scenebreak|tb|thought-break|separator|ornament|dinkus)$/.test(c));
+    const isBreakText = /^(?:\*(?:\s*\*){2,}|⁂|•(?:\s*•){2,}|—(?:\s*—){2,}|~(?:\s*~){2,}|§|\.(?:\s*\.){2,}|-{3,}|_{3,})$/.test(rich.text);
+    if (isBreakText || (isBreakClass && rich.text.length <= 16)) {
+      pushTextItem({ kind: 'break', text: rich.text, ids }, node, curDir, curLang);
+      return;
+    }
+
+    const isLinkOnly = isInternalLinkOnlyNode(node);
+
+    if (isVerse) {
+      const lineObjs = rich.lines || rich.text.split('\n').map((t) => ({ text: t, indent: 0 }));
+      pushTextItem({
+        kind: 'verse',
+        text: rich.text,
+        lines: lineObjs,
+        em: rich.em,
+        strong: rich.strong,
+        sc: rich.sc,
+        ids,
+        fnHrefs,
+        ...(isLinkOnly ? { isLinkOnly: true } : {}),
+        ...(pageAnchors.length ? { pageLabel: pageAnchors[0] } : {}),
+      }, node, curDir, curLang);
+    } else {
+      pushTextItem({
+        kind: 'p',
+        text: rich.text,
+        em: rich.em,
+        strong: rich.strong,
+        sc: rich.sc,
+        ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
+        ids,
+        fnHrefs,
+        ...(isLinkOnly ? { isLinkOnly: true } : {}),
+        ...(pageAnchors.length ? { pageLabel: pageAnchors[0] } : {}),
+      }, node, curDir, curLang);
+    }
+  }
+
+  // Emit loose inline nodes (text, <em>, <a>, <br>, etc.) found directly inside <body>, <div>, <li>, etc.
+  // Splits on double <br><br> into separate paragraphs so nothing outside a <p> is ever dropped!
+  function emitLooseInlineNodes(nodes, parentNode, curDir, curLang) {
+    if (!nodes.length) return;
+    const chunks = [[]];
+    let consecutiveBr = 0;
+    for (const n of nodes) {
+      if (isElement(n) && tagName(n) === 'br') {
+        consecutiveBr++;
+        if (consecutiveBr >= 2) {
+          chunks.push([]);
+          consecutiveBr = 0;
+        } else {
+          chunks[chunks.length - 1].push(n);
+        }
+      } else {
+        if (n.type !== 'text' || (n.data && n.data.trim())) {
+          consecutiveBr = 0;
+        }
+        chunks[chunks.length - 1].push(n);
+      }
+    }
+
+    for (const chunk of chunks) {
+      if (!chunk.length) continue;
+      // Extract any standalone images inside loose inline nodes
+      for (const ch of chunk) {
+        if (isElement(ch) && (tagName(ch) === 'img' || tagName(ch) === 'svg')) {
+          const info = getImageSrcFromNode(ch, mergedCss);
+          if (info && !info.isDropcap) {
+            emitImageInfo(info, '', flushPendingIds(collectAnchorIds(ch)), ch, curDir, curLang);
+          }
+        }
+      }
+      const fnHrefs = [];
+      const rich = extractRichInlineFromNodes(chunk, {
+        preserveBreaks: false,
+        skipNodeSet: footnoteNodeSet,
+        fnHrefs,
+        cssHints: mergedCss,
+        sourcePath,
+        resolveImage,
+      });
+      if (!rich.text) continue;
+      if (isPgLicenseText(rich.text)) {
+        boilerplateTexts.push(rich.text);
+        continue;
+      }
+      const chunkIds = new Set();
+      for (const ch of chunk) collectAnchorIds(ch, chunkIds);
+      pushTextItem({
+        kind: 'p',
+        text: rich.text,
+        em: rich.em,
+        strong: rich.strong,
+        sc: rich.sc,
+        ...(rich.dropcap ? { dropcap: rich.dropcap } : {}),
+        ids: flushPendingIds(chunkIds),
+        fnHrefs,
+      }, parentNode, curDir, curLang);
+    }
+  }
+
+  function walkContainerChildren(container, curDir, curLang) {
+    if (!container || !container.children) return;
+    let inlineBuf = [];
+    const flushInline = () => {
+      if (inlineBuf.length) {
+        emitLooseInlineNodes(inlineBuf, container, curDir, curLang);
+        inlineBuf = [];
+      }
+    };
+
+    for (const ch of container.children) {
+      if (ch.type === 'text') {
+        inlineBuf.push(ch);
+        continue;
+      }
+      if (!isElement(ch)) continue;
+      const t = tagName(ch);
+      if (FORBIDDEN_TAGS.has(t)) continue;
+      if (isPgBoilerplateNode(ch)) {
+        flushInline();
+        const txt = extractInlineText(ch, { cssHints: mergedCss, sourcePath });
+        if (txt && txt.length >= 20) boilerplateTexts.push(txt);
+        continue;
+      }
+      if (isTocNavNode(ch)) {
+        flushInline();
+        continue;
+      }
+      if (footnoteNodeSet.has(ch)) {
+        flushInline();
+        const entry =
+          footnoteByNode.get(ch) ||
+          (getAttr(ch, 'id').trim() && footnoteById.get(getAttr(ch, 'id').trim())) ||
+          footnoteEntries.find((e) => e.allIds.some((x) => collectAnchorIds(ch).has(x)));
+        if (entry) items.push({ kind: 'fn-inline', fnEntry: entry });
+        continue;
+      }
+
+      if (!BLOCK_DESCENDANT_TAGS.has(t) && t !== 'img' && t !== 'svg') {
+        // Pure anchor `<a id="..."/>` with no text registers as pending ID without breaking inline buffer
+        const chId = getAttr(ch, 'id').trim();
+        if (chId) pendingIds.add(chId);
+        if (t === 'a') {
+          const chName = getAttr(ch, 'name').trim();
+          if (chName) pendingIds.add(chName);
+        }
+        inlineBuf.push(ch);
+        continue;
+      }
+
+      if (t === 'img' || t === 'svg') {
+        const info = getImageSrcFromNode(ch, mergedCss);
+        if (info && info.isDropcap) {
+          inlineBuf.push(ch);
+          continue;
+        }
+        flushInline();
+        if (info) emitImageInfo(info, '', flushPendingIds(collectAnchorIds(ch)), ch, curDir, curLang);
+        continue;
+      }
+
+      flushInline();
+      walk(ch, curDir, curLang);
+    }
+    flushInline();
+  }
+
+  function walk(node, curDir, curLang) {
+    if (!node || !isElement(node)) return;
+    const tag = tagName(node);
+    if (FORBIDDEN_TAGS.has(tag)) return;
+
+    if (isPgBoilerplateNode(node)) {
+      const txt = extractInlineText(node, { cssHints: mergedCss, sourcePath });
+      if (txt && txt.length >= 20) boilerplateTexts.push(txt);
+      return;
+    }
+
+    if (isTocNavNode(node)) return;
+
+    if (footnoteNodeSet.has(node)) {
+      const entry =
+        footnoteByNode.get(node) ||
+        (getAttr(node, 'id').trim() && footnoteById.get(getAttr(node, 'id').trim())) ||
+        footnoteEntries.find((e) => e.allIds.some((x) => collectAnchorIds(node).has(x)));
+      if (entry) {
+        items.push({ kind: 'fn-inline', fnEntry: entry });
+      }
+      return;
+    }
+
+    const nextDir = getNodeDirection(node, mergedCss, curDir);
+    const nextLang = getLang(node) || curLang;
+
+    const nodeId = getAttr(node, 'id').trim();
+    if (nodeId) pendingIds.add(nodeId);
+    if (tag === 'a') {
+      const name = getAttr(node, 'name').trim();
+      if (name) pendingIds.add(name);
+    }
+
+    const classes = getClasses(node);
+    const epubTypes = getEpubType(node);
+
+    if (
+      (tag === 'div' || tag === 'section') &&
+      (classes.includes('chapter') || epubTypes.includes('chapter'))
+    ) {
+      items.push({ kind: 'chapter-marker', ids: flushPendingIds(nodeId ? [nodeId] : []), epubTypes });
+      walkContainerChildren(node, nextDir, nextLang);
+      return;
+    }
+
+    if (isLetterElement(node)) {
+      const letter = extractLetterBlock(node, {
+        skipNodeSet: footnoteNodeSet,
+        cssHints: mergedCss,
+        sourcePath,
+      });
+      if (letter) {
+        const ids = flushPendingIds(collectAnchorIds(node));
+        pushTextItem({ ...letter, ids }, node, nextDir, nextLang);
+      }
+      return;
+    }
+
+    if (tag === 'hr') {
+      const ids = flushPendingIds(collectAnchorIds(node));
+      items.push({ kind: 'break', text: '', ids });
+      return;
+    }
+
+    if (HEADING_TAGS.has(tag)) {
+      emitHeading(node, nextDir, nextLang);
+      return;
+    }
+
+    if (tryEmitFigureOrImage(node, nextDir, nextLang)) {
+      return;
+    }
+
+    if (tag === 'table') {
+      const tbl = extractTableBlock(node, {
+        skipNodeSet: footnoteNodeSet,
+        cssHints: mergedCss,
+        sourcePath,
+      });
+      if (tbl.skip) return;
+      if (tbl.block) {
+        const ids = flushPendingIds(collectAnchorIds(node));
+        pushTextItem({ ...tbl.block, ids }, node, nextDir, nextLang);
+        return;
+      }
+      // tbl.unwrap -> walk children
+    }
+
+    if (isVerseElement(node)) {
+      emitVerseContainer(node, nextDir, nextLang);
+      return;
+    }
+
+    if (
+      tag === 'blockquote' ||
+      epubTypes.includes('epigraph') ||
+      classes.includes('epigraph')
+    ) {
+      emitBlockquote(node, nextDir, nextLang);
+      return;
+    }
+
+    if (tag === 'p') {
+      if (hasBlockDescendant(node, footnoteNodeSet)) {
+        walkContainerChildren(node, nextDir, nextLang);
+      } else {
+        emitParagraphOrLeaf(node, nextDir, nextLang);
+      }
+      return;
+    }
+
+    if (tag === 'li' || tag === 'dd' || tag === 'dt') {
+      if (!hasBlockDescendant(node, footnoteNodeSet)) {
+        emitParagraphOrLeaf(node, nextDir, nextLang);
+        return;
+      }
+      walkContainerChildren(node, nextDir, nextLang);
+      return;
+    }
+
+    if (tag === 'div' || tag === 'section' || tag === 'article' || tag === 'figcaption' || tag === 'aside') {
+      if (!hasBlockDescendant(node, footnoteNodeSet)) {
+        emitParagraphOrLeaf(node, nextDir, nextLang);
+        return;
+      }
+      walkContainerChildren(node, nextDir, nextLang);
+      return;
+    }
+
+    walkContainerChildren(node, nextDir, nextLang);
+  }
+
+  walkContainerChildren(body, docDir, docLang);
+
+  return {
+    docTitle,
+    docDir: docDir || '',
+    docLang,
+    bodyEpubTypes,
+    bodyClasses,
+    items,
+    boilerplateTexts,
+    footnoteEntries,
+    footnoteById,
+  };
+}
