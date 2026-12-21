@@ -89,10 +89,10 @@
       '\\bnotes\\s+inline\\b',
       '\\bmy\\s+notes\\b',
       '\\broom\\s+for\\b',
-      '\\b(?:fold|unfold|collapse|expand|hide)\\s+(?:the\\s+|my\\s+|her\\s+|agent\\s+)?(?:chrome|navigation|nav|chapters?|glosses?|provenance|marks?)\\b',
+      '\\b(?:fold|unfold|collapse|expand|hide)\\s+(?:the\\s+|my\\s+|your\\s+|agent\\s+)?(?:chrome|navigation|nav|chapters?|glosses?|provenance|marks?)\\b',
       '\\b(?:quiet|quieter|calm|calmer)\\s+(?:chrome|navigation|nav|page)\\b',
       '\\bmake\\s+(?:this|it)\\s+(?:easier|warmer|cooler|darker|lighter|quieter|calmer|cleaner|bigger|larger|smaller|wider|narrower|better|night|day|dark|light|warm|cool|quiet|calm|clean)\\b',
-      '\\b(?:sort|order|group|filter)\\s+(?:this|the|my|her|books?|library|list|notes?|entries|memory|discoveries|by)\\b',
+      '\\b(?:sort|order|group|filter)\\s+(?:this|the|my|your|books?|library|list|notes?|entries|memory|discoveries|by)\\b',
     ].join('|'),
     'i'
   );
@@ -120,7 +120,7 @@
   );
 
   // Place-specific short commands on non-reading surfaces (library, memory, discovery).
-  const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|her\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
+  const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
 
   function shouldArrange(request, place, graphSpec) {
     const cleaned = stripLeadingHandle(request);
@@ -397,7 +397,7 @@
       'data-agent': sess.agent,
     },
       who,
-      h('div', { class: 'asked-q mk-her' }, h('span', { class: 'label' }, 'asked '), sess.request),
+      h('div', { class: 'asked-q mk-you' }, h('span', { class: 'label' }, 'asked '), sess.request),
       body,
       foot);
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // UI test: Open imported book in Reader, navigate chapters, mark & note passage,
-// reload & restart server to confirm persistence, edit & delete note, verify Her notes in books.
+// reload & restart server to confirm persistence, edit & delete note, verify Your notes in books.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -118,12 +118,12 @@ try {
     if (!noteTxt.includes('Admiralty datum notes')) throw new Error('Note missing after server restart');
   });
 
-  await runner.check('note appears in Her memory -> Her notes in books', async () => {
+  await runner.check('note appears in Your memory -> Your notes in books', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/notes`, { waitUntil: 'load' });
     await page.waitForSelector('.hn', { timeout: 6000 });
     const txt = await page.locator('.mem-pane').innerText();
     if (!txt.includes('Admiralty datum notes') || !txt.includes('Northern Soundings')) {
-      throw new Error('Her notes in books missing saved note: ' + txt.slice(0, 200));
+      throw new Error('Your notes in books missing saved note: ' + txt.slice(0, 200));
     }
   });
 

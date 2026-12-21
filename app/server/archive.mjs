@@ -8,7 +8,7 @@ const ARCHIVE_DIRS = [
   'books',
   'notes',
   'manuscripts',
-  'memory/her',
+  'memory/yours',
   'memory/agents/claude',
   'memory/agents/codex',
   'memory/agents/antigravity',
@@ -309,12 +309,31 @@ function bucketForEntry(entry, filename) {
   return 'understanding';
 }
 
+// Archives made before 21 December 2026 kept the person's own entries in memory/her. They are now in
+// memory/yours. Every file is moved, none is overwritten or deleted, and a move cut short is finished
+// the next time the archive opens.
+async function moveOldMemoryFolder(base) {
+  const from = path.join(base, 'memory', 'her');
+  const to = path.join(base, 'memory', 'yours');
+  const names = (await safeReadDir(from)).map((d) => d.name);
+  if (names.length) await ensureDir(to);
+  for (const name of names) {
+    const { name: stem, ext } = path.parse(name);
+    const taken = new Set((await safeReadDir(to)).map((d) => d.name.toLowerCase()));
+    let free = name;
+    for (let n = 2; taken.has(free.toLowerCase()); n++) free = `${stem}-${n}${ext}`;
+    await fs.rename(path.join(from, name), path.join(to, free));
+  }
+  await fs.rmdir(from).catch(() => {});
+}
+
 /**
  * Create the expected on-disk archive directory layout.
  */
 export async function ensureArchiveLayout(archiveDir) {
   const base = path.resolve(archiveDir);
   await ensureDir(base);
+  await moveOldMemoryFolder(base);
   await Promise.all(ARCHIVE_DIRS.map((rel) => ensureDir(path.join(base, rel))));
   return base;
 }
@@ -678,10 +697,10 @@ export async function loadArchive(archiveDir) {
     });
   }
 
-  // 4. Human Memory (memory/her/<yyyy-mm-dd>-<slug>.md)
+  // 4. Human Memory (memory/yours/<yyyy-mm-dd>-<slug>.md)
   const memories = [];
   const seenMemIds = new Set();
-  const memDir = path.join(base, 'memory', 'her');
+  const memDir = path.join(base, 'memory', 'yours');
   const memFiles = (await safeReadDir(memDir))
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
     .map((d) => d.name)

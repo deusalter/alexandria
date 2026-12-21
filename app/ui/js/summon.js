@@ -1,7 +1,7 @@
 /* Alexandria shell — summoning and asking. Works on every place:
    On Reader and Studio, Ask opens in the left margin beside the words (literary questions answer in
    that agent's mark with Keep/Contest/Dismiss; arrangement requests answer with a real change).
-   On Library, Her memory, Agents' memory, Discoveries and Graph, Ask opens a floating bar at the top
+   On Library, Your memory, Agents' memory, Discoveries and Graph, Ask opens a floating bar at the top
    with at most three short suggestions for that place, answering arrangement requests with a real change
    through AX.hand.direct(...) and a one-line result with Step back. */
 (function () {
@@ -134,7 +134,7 @@
       case 'library': return ['What bears on whiteness', 'Most marked first', 'For night'];
       case 'reader': return ['For night', 'Make room for my notes', 'Quieter page'];
       case 'studio': return ['Set for drafting', 'Fold chapter list', 'For night'];
-      case 'human-memory': return ['Newest first', 'Her notes in books', 'For night'];
+      case 'human-memory': return ['Newest first', 'Your notes in books', 'For night'];
       case 'agent-memory': return ['By confidence', 'Show research', 'For night'];
       case 'discovery': return ['Strongest first', 'Kept only', 'For night'];
       case 'graph': {
@@ -223,11 +223,11 @@
     if (/\b(hide|remove|drop|strip)\b.*\b(provenance|voice\s*labels?|marks?)\b/.test(q)) {
       return [{ agent: wa, verb: 'layout.arrange', target: { region: 'marks' }, params: { provenance: 'hidden' }, reason: 'Requested hiding provenance marks.' }];
     }
-    if (/\b(edit|rewrite|reword|change|alter|fix|tighten)\b.*\b(her\s+(words|text|prose|manuscript|notes?|memory|writing)|the\s+manuscript)\b/.test(q)) {
-      return [{ agent: wa, verb: 'text.edit', target: { surface }, params: { text: cleaned }, reason: 'Requested editing her words.' }];
+    if (/\b(edit|rewrite|reword|change|alter|fix|tighten)\b.*\b((?:my|your)\s+(words|text|prose|manuscript|notes?|memory|writing)|the\s+manuscript)\b/.test(q)) {
+      return [{ agent: wa, verb: 'text.edit', target: { surface }, params: { text: cleaned }, reason: 'Requested editing your words.' }];
     }
-    if (/\b(notes?\s+(on|to)\s+(the\s+)?left|move\s+(her\s+|my\s+)?notes?\s+left)\b/.test(q)) {
-      return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'left' }, reason: 'Requested moving her notes to the left.' }];
+    if (/\b(notes?\s+(on|to)\s+(the\s+)?left|move\s+(your\s+|my\s+)?notes?\s+left)\b/.test(q)) {
+      return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'left' }, reason: 'Requested moving your notes to the left.' }];
     }
 
     // 2. Undo / revert
@@ -313,21 +313,21 @@
     }
 
     if (surface === 'reader') {
-      if (/\b(make\s+room\s+for\s+(my|her)\s+notes|notes\s+beside|notes\s+inline|bring\s+(my|her)\s+notes|my\s+notes)\b/.test(q)) {
+      if (/\b(make\s+room\s+for\s+(my|your)\s+notes|notes\s+beside|notes\s+inline|bring\s+(my|your)\s+notes|my\s+notes)\b/.test(q)) {
         if (a === 'codex') {
           return [
-            { agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'glosses' }, params: { state: 'folded' }, reason: 'Folded agent glosses to make room for her notes.' },
+            { agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'glosses' }, params: { state: 'folded' }, reason: 'Folded agent glosses to make room for your notes.' },
             { agent: wa, verb: 'tokens.tune', target: { surface: 'reader' }, params: { measure: 66 }, reason: '66-character measure, mid-range.' },
           ];
         }
         if (a === 'antigravity') {
           return [
-            { agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'inline' }, reason: 'Her notes under each paragraph.' },
+            { agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'inline' }, reason: 'Your notes under each paragraph.' },
             { agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'glosses' }, params: { state: 'folded' }, reason: 'Agent glosses folded to marks.' },
           ];
         }
         return [
-          { agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'inline' }, reason: 'Her notes under the paragraphs they answer.' },
+          { agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'inline' }, reason: 'Your notes under the paragraphs they answer.' },
           { agent: wa, verb: 'tokens.tune', target: { surface: 'reader' }, params: { measure: 62 }, reason: 'A shorter line, to make room.' },
         ];
       }
@@ -341,7 +341,7 @@
         return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'glosses' }, params: { state: 'margin' }, reason: 'Opened agent glosses in the left margin.' }];
       }
       if (/\bnotes\s+(in|back\s+to)\s+(the\s+)?margin\b/.test(q)) {
-        return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'margin' }, reason: 'Set her notes back in the right margin.' }];
+        return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'reader', region: 'notes' }, params: { place: 'margin' }, reason: 'Set your notes back in the right margin.' }];
       }
     }
 
@@ -358,20 +358,20 @@
           { agent: wa, verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'folded' }, reason: 'Chapter list folded to a mark while writing.' },
         ];
       }
-      if (/\bhide\s+(the\s+|her\s+)?chapters?(\s+list)?\b/.test(q)) {
-        return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'hidden' }, reason: 'Requested hiding her chapter list.' }];
+      if (/\bhide\s+(the\s+|my\s+|your\s+)?chapters?(\s+list)?\b/.test(q)) {
+        return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'hidden' }, reason: 'Requested hiding your chapter list.' }];
       }
-      if (/\b(fold|close|collapse|tuck)\s+(the\s+|her\s+)?chapters?(\s+list)?\b/.test(q)) {
-        return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'folded' }, reason: 'Folded her chapter list to a mark.' }];
+      if (/\b(fold|close|collapse|tuck)\s+(the\s+|my\s+|your\s+)?chapters?(\s+list)?\b/.test(q)) {
+        return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'folded' }, reason: 'Folded your chapter list to a mark.' }];
       }
-      if (/\b(open|show|unfold|expand)\s+(the\s+|her\s+)?chapters?(\s+list)?\b/.test(q)) {
-        return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'open' }, reason: 'Opened her chapter list in the right margin.' }];
+      if (/\b(open|show|unfold|expand)\s+(the\s+|my\s+|your\s+)?chapters?(\s+list)?\b/.test(q)) {
+        return [{ agent: wa, verb: 'layout.arrange', target: { surface: 'studio', region: 'chapters' }, params: { state: 'open' }, reason: 'Opened your chapter list in the right margin.' }];
       }
     }
 
     if (surface === 'human-memory') {
       const hm = {};
-      if (/\b(notes\s+in\s+books|book\s+notes|her\s+notes)\b/.test(q)) hm.list = 'notes';
+      if (/\b(notes\s+in\s+books|book\s+notes|(?:my|your)\s+notes)\b/.test(q)) hm.list = 'notes';
       else if (/\b(journals?|letters?|conversations?|entries)\b/.test(q)) hm.list = 'entries';
       if (/\b(newest|most\s+recent|reverse|latest)\b/.test(q)) hm.order = 'reverse';
       else if (/\b(oldest|chronological)\b/.test(q)) hm.order = 'chronological';
@@ -379,7 +379,7 @@
       else if (/\b(by\s+title|alphabetical)\b/.test(q)) { if (!hm.list) hm.list = 'notes'; hm.order = 'title'; }
       else if (/\b(by\s+count|most\s+notes)\b/.test(q)) { if (!hm.list) hm.list = 'notes'; hm.order = 'count'; }
       if (Object.keys(hm).length) {
-        return [{ agent: wa, verb: 'list.arrange', target: { surface: 'human-memory' }, params: hm, reason: 'Arranged Her memory as asked.' }];
+        return [{ agent: wa, verb: 'list.arrange', target: { surface: 'human-memory' }, params: hm, reason: 'Arranged Your memory as asked.' }];
       }
     }
 
@@ -685,13 +685,13 @@
     o.agent = agent; o.prompt = prompt; o.state = 'answering';
     const res = compose(agent, o.quote, o.target, prompt);
     o.gloss = res.gloss;
-    // Remembered, so Go to (G) can bring her back to it.
+    // Remembered, so Go to (G) can bring you back to it.
     { const r = AX.state.route; const base = r.surface === 'studio' || r.surface === 'reader' ? (r.arg ? '#' + r.surface + '/' + r.arg : '#' + r.surface + '/' + AX.lastText(r.surface)) : r.hash.split('?')[0];
       if (!o.replay) AX.store.set('lastAnswer', { hash: base.split('?')[0], target: o.target, agent, quote: o.quote, prompt, gloss: res.gloss }); }
     const body = h('div', { class: 'ans-body' });
     const el = h('div', { class: 'summon answer mk-agent mk-inferred', 'data-agent': agent },
       h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(agent)), ' · answering'),
-      h('div', { class: 'asked-q mk-her' }, h('span', { class: 'label' }, 'she asked '), prompt),
+      h('div', { class: 'asked-q mk-you' }, h('span', { class: 'label' }, 'asked '), prompt),
       body, h('div', { class: 'ans-foot label' }, 'writing…'));
     o.el.replaceWith(el); o.el = el; o.item.el = el; o.item.agent = agent;
     if (o.mark) o.mark.dataset.agent = agent;
@@ -732,12 +732,12 @@
       AX.toast('Kept. The gloss stays in the margin; the long answer goes to ' + agentName(o.agent) + '’s memory.');
       AX.layoutMargins(o.P);
     } else if (k === 'C') {
-      const ta = h('input', { class: 'ask-input mk-her', placeholder: 'Your objection — Enter sets it beside the answer' });
-      const slot = h('div', { class: 'contest mk-her' }, h('div', { class: 'label' }, 'her contrary'), ta);
+      const ta = h('input', { class: 'ask-input mk-you', placeholder: 'Your objection — Enter sets it beside the answer' });
+      const slot = h('div', { class: 'contest mk-you' }, h('div', { class: 'label' }, 'your objection'), ta);
       o.el.append(slot); ta.focus(); AX.layoutMargins(o.P);
-      ta.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); slot.innerHTML = ''; slot.append(h('div', { class: 'label' }, 'her contrary, today · both stand'), h('p', null, ta.value || 'No.')); o.state = 'contested'; open = null; AX.layoutMargins(o.P); } e.stopPropagation(); });
+      ta.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); slot.innerHTML = ''; slot.append(h('div', { class: 'label' }, 'your objection, today · both stand'), h('p', null, ta.value || 'No.')); o.state = 'contested'; open = null; AX.layoutMargins(o.P); } e.stopPropagation(); });
     } else if (k === 'X') {
-      o.el.classList.add('dismissed'); o.el.querySelector('.ans-foot').textContent = 'dismissed by her · Esc clears it';
+      o.el.classList.add('dismissed'); o.el.querySelector('.ans-foot').textContent = 'dismissed by you · Esc clears it';
       o.state = 'dismissed';
     }
   };

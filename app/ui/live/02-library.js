@@ -171,7 +171,7 @@
     shelf._update = draw;
     draw();
     wrap.append(
-      h('div', { class: 'label live-ms-head' }, 'Her manuscripts'),
+      h('div', { class: 'label live-ms-head' }, 'Manuscripts'),
       list,
       h('div', { class: 'live-ms-shelf-foot' },
         h('span', { class: 'label' }, 'No books on the shelf yet.'),
@@ -342,7 +342,7 @@
       detail.hidden = false;
       const isMs = str(w.id).startsWith('ms-');
       const byline = isMs
-        ? ['Her manuscript', w.kind].filter(Boolean).join(' · ')
+        ? ['Your manuscript', w.kind].filter(Boolean).join(' · ')
         : [w.author, w.translator ? 'tr. ' + w.translator : ''].filter(Boolean).join(' · ');
       const metaLine = isMs ? formatManuscriptMeta(w) : formatBookMeta(w);
 
@@ -354,8 +354,8 @@
       const rawNote = isMs ? (w.premise || w.synopsis || '') : (w.note || '');
       const hasNote = Boolean(str(rawNote).trim());
       const note = h('div', { class: 'ld-note' },
-        hasNote ? h('div', { class: 'label' }, isMs ? 'What it is' : 'Her note on the book') : null,
-        hasNote ? h('p', { class: 'mk-her', html: md(rawNote) }) : null,
+        hasNote ? h('div', { class: 'label' }, isMs ? 'What it is' : 'Your note on the book') : null,
+        hasNote ? h('p', { class: 'mk-you', html: md(rawNote) }) : null,
         !isMs && w.status ? h('div', { class: 'ld-stats label' }, w.status) : null);
 
       const msItems = ownShelf
@@ -372,7 +372,7 @@
       const open = h('div', { class: 'ld-open' },
         h('button', { type: 'button', class: 'open-btn', onclick: () => ctx.open(w.id) },
           AX.openLabel(w)),
-        ownShelf ? null : h('div', { class: 'label' }, 'Her manuscripts'),
+        ownShelf ? null : h('div', { class: 'label' }, 'Manuscripts'),
         ...msItems);
 
       detail.append(left, note, open);
@@ -446,7 +446,7 @@
       const all = [...ms, ...hits];
       if (!all.length) results.append(h('div', { class: 'fr none' }, 'Nothing on the shelf matches “' + find.value + '”.'));
       all.slice(0, 9).forEach(w => {
-        const sub = w.author || (str(w.id).startsWith('ms-') ? 'hers' : '');
+        const sub = w.author || (str(w.id).startsWith('ms-') ? 'yours' : '');
         results.append(h('button', {
           type: 'button',
           class: 'fr',

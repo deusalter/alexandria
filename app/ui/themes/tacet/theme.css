@@ -1,5 +1,5 @@
 /* TACET (from 11-score): cool ungrained score paper, engraving black, boxed Bodoni Moda
-   bar numbers, 3px system brackets, her vermilion legato line on the right, and three
+   bar numbers, 3px system brackets, your vermilion legato line on the right, and three
    unboxed agent parts on the left — cadmium slur, ultramarine staccato, viridian glissando. */
 
 /* Unscoped Theme menu swatch (required by THEME-CONTRACT.md) */
@@ -17,8 +17,8 @@ html[data-theme=tacet] {
   --ground-soft: #484E57;
 
   /* Provenance: mark inks & accessible text inks */
-  --ink-her: #851B09;
-  --p-her: #D23417;
+  --ink-you: #851B09;
+  --p-you: #D23417;
   --p-book: #121419;
   --p-correspondent: #4D4538;
   --p-claude: #EAA50A;
@@ -44,7 +44,7 @@ html[data-theme=tacet] {
 
   /* Typography (shared pantry only) */
   --f-text: "Newsreader", Georgia, serif;
-  --f-her: "Alegreya", Georgia, serif;
+  --f-you: "Alegreya", Georgia, serif;
   --f-display: "Bodoni Moda", Georgia, serif;
   --f-label: "IBM Plex Sans", sans-serif;
   --f-mono: "IBM Plex Mono", monospace;
@@ -87,8 +87,8 @@ html[data-theme=tacet][data-light=night] {
   --ground-ink: #E3DFD3;
   --ground-soft: #9AA1AC;
 
-  --ink-her: #FF8F70;
-  --p-her: #FF6A43;
+  --ink-you: #FF8F70;
+  --p-you: #FF6A43;
   --p-book: #E3DFD3;
   --p-correspondent: #C9C0AE;
   --p-claude: #F3BB3B;
@@ -129,7 +129,7 @@ html[data-theme=tacet] body {
 }
 
 html[data-theme=tacet] ::selection {
-  background: color-mix(in srgb, var(--p-her) 22%, transparent);
+  background: color-mix(in srgb, var(--p-you) 22%, transparent);
 }
 
 /* ---------- Navigation head: top horizontal engraved stave with boxed rehearsal marks 1–7 ---------- */
@@ -220,7 +220,7 @@ html[data-theme=tacet] .place:hover {
 }
 
 html[data-theme=tacet] .place:hover .n {
-  border-color: var(--p-her);
+  border-color: var(--p-you);
 }
 
 html[data-theme=tacet] .place.here {
@@ -246,7 +246,7 @@ html[data-theme=tacet] .place.here::after {
   bottom: 7px;
   left: 9px;
   right: 9px;
-  background: var(--p-her);
+  background: var(--p-you);
 }
 
 html[data-theme=tacet] .head-tools {
@@ -310,11 +310,11 @@ html[data-theme=tacet] .place-title .ep {
   text-transform: none;
   color: var(--ink-soft);
   padding: 2px 8px;
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
   margin-left: 14px;
 }
 
-/* ---------- Library: Full Score of Her Reading Life ---------- */
+/* ---------- Library: Full Score of Your Reading Life ---------- */
 html[data-theme=tacet] .page.library .where {
   padding: 16px 38px 0;
 }
@@ -354,7 +354,7 @@ html[data-theme=tacet] .sort {
 }
 
 html[data-theme=tacet] .sort:hover { color: var(--ink); }
-html[data-theme=tacet] .sort.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--p-her); }
+html[data-theme=tacet] .sort.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--p-you); }
 
 html[data-theme=tacet] .lib-detail {
   background: var(--leaf);
@@ -374,19 +374,19 @@ html[data-theme=tacet] .ld-title {
 }
 
 html[data-theme=tacet] .ld-note p {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: 16px;
   line-height: 1.44;
-  color: var(--ink-her);
+  color: var(--ink-you);
   padding-left: 14px;
-  border-left: 3px solid var(--p-her);
+  border-left: 3px solid var(--p-you);
 }
 
 html[data-theme=tacet] .open-btn {
   background: var(--ink);
   color: var(--ground);
-  border-left: 6px solid var(--p-her);
+  border-left: 6px solid var(--p-you);
   font: 500 14.5px var(--f-label);
   padding: 12px 16px;
   margin-bottom: 12px;
@@ -404,14 +404,14 @@ html[data-theme=tacet][data-light=night] .open-btn:hover {
 }
 
 html[data-theme=tacet] .ms-link .mt {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
-  color: var(--ink-her);
+  color: var(--ink-you);
   font-size: 16px;
 }
 
 html[data-theme=tacet] .ms-link.on .mt {
-  text-decoration: underline 2px var(--p-her);
+  text-decoration: underline 2px var(--p-you);
   text-underline-offset: 3px;
 }
 
@@ -482,7 +482,7 @@ html[data-theme=tacet] .t-lib-svg.is-tight .t-bracket-lbl {
 }
 
 html[data-theme=tacet] .t-sel-band {
-  fill: var(--p-her);
+  fill: var(--p-you);
   fill-opacity: 0.13;
   pointer-events: none;
 }
@@ -492,21 +492,21 @@ html[data-theme=tacet][data-light=night] .t-sel-band {
 }
 
 html[data-theme=tacet] .t-sel-edge {
-  stroke: var(--p-her);
+  stroke: var(--p-you);
   stroke-width: 1.1;
   stroke-opacity: 0.65;
   pointer-events: none;
 }
 
 html[data-theme=tacet] .t-sel-caret {
-  fill: var(--p-her);
+  fill: var(--p-you);
   pointer-events: none;
 }
 
 html[data-theme=tacet] .t-sel-title-bg {
-  fill: var(--p-her);
+  fill: var(--p-you);
   fill-opacity: 0.14;
-  stroke: var(--p-her);
+  stroke: var(--p-you);
   stroke-width: 1;
   stroke-opacity: 0.65;
   pointer-events: none;
@@ -525,7 +525,7 @@ html[data-theme=tacet] .t-sel-caret.is-dim {
 
 html[data-theme=tacet] .t-sel-readout-bg {
   fill: var(--ground);
-  stroke: var(--p-her);
+  stroke: var(--p-you);
   stroke-width: 1.25;
   pointer-events: none;
 }
@@ -540,8 +540,8 @@ html[data-theme=tacet] .t-sel-readout-txt {
 }
 
 html[data-theme=tacet] .t-sel-readout-txt.is-ms {
-  font-family: var(--f-her);
-  fill: var(--ink-her);
+  font-family: var(--f-you);
+  fill: var(--ink-you);
 }
 
 html[data-theme=tacet] .t-lib-part {
@@ -561,7 +561,7 @@ html[data-theme=tacet] .t-lib-part:hover .t-title-hit {
 }
 
 html[data-theme=tacet] .t-lib-part.is-match:not(.is-sel) .t-hit {
-  fill: color-mix(in srgb, var(--p-her) 8%, transparent);
+  fill: color-mix(in srgb, var(--p-you) 8%, transparent);
 }
 
 html[data-theme=tacet] .t-lib-part .t-ptitle {
@@ -583,10 +583,10 @@ html[data-theme=tacet] .t-lib-svg.is-tight .t-lib-part .t-ptitle {
 }
 
 html[data-theme=tacet] .t-lib-part .t-ptitle.is-ms {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-weight: 500;
-  fill: var(--ink-her);
+  fill: var(--ink-you);
   fill-opacity: 0.96;
 }
 
@@ -615,11 +615,11 @@ html[data-theme=tacet] .t-lib-part.is-sel .t-ptitle {
 }
 
 html[data-theme=tacet] .t-lib-part.is-sel .t-ptitle.is-ms {
-  fill: var(--ink-her);
+  fill: var(--ink-you);
 }
 
 html[data-theme=tacet] .t-lib-part.is-sel .t-lead {
-  stroke: var(--p-her);
+  stroke: var(--p-you);
   stroke-width: 1.4;
   stroke-dasharray: none;
 }
@@ -668,19 +668,19 @@ html[data-theme=tacet] .page.studio {
 
 html[data-theme=tacet] .page.studio .column {
   background: var(--t-studio-leaf);
-  border-top: 6px solid var(--p-her);
+  border-top: 6px solid var(--p-you);
   padding: 26px 22px 44px;
   box-shadow: 0 1px 0 var(--rule);
 }
 
 html[data-theme=tacet] .page.studio .text-title {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   color: var(--ink);
 }
 
 html[data-theme=tacet] .page.studio .manuscript {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   color: var(--ink);
 }
 
@@ -724,7 +724,7 @@ html[data-theme=tacet] .desk a {
 html[data-theme=tacet] .desk a:hover,
 html[data-theme=tacet] .desk a.on {
   color: var(--ink);
-  border-bottom-color: var(--p-her);
+  border-bottom-color: var(--p-you);
 }
 
 /* Hide plain skeleton paragraph numbers; TACET furniture draws boxed Bodoni Moda bar numbers + 3px brackets */
@@ -757,42 +757,42 @@ html[data-theme=tacet] mark.hl {
   color: inherit;
   padding: 0;
   text-decoration-line: underline;
-  text-decoration-color: color-mix(in srgb, var(--p-her) 76%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--p-you) 76%, transparent);
   text-decoration-thickness: 1.8px;
   text-underline-offset: 4px;
   text-decoration-skip-ink: auto;
 }
 
 html[data-theme=tacet] mark.hl.k-crossref {
-  background: color-mix(in srgb, var(--p-her) 8%, transparent);
+  background: color-mix(in srgb, var(--p-you) 8%, transparent);
   text-decoration-thickness: 1.8px;
 }
 
 html[data-theme=tacet] mark.hl.k-objection {
   text-decoration-style: wavy;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
   text-decoration-thickness: 1.6px;
 }
 
 html[data-theme=tacet] mark.hl.k-question {
   text-decoration-style: dotted;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
   text-decoration-thickness: 2px;
 }
 
 html[data-theme=tacet] mark.hl.lit,
 html[data-theme=tacet] .flash {
-  outline: 2px solid var(--p-her);
+  outline: 2px solid var(--p-you);
   outline-offset: 2px;
 }
 
-/* ---------- Her notes (RIGHT margin — vermilion legato bar + Alegreya italic) ---------- */
+/* ---------- Your notes (RIGHT margin — vermilion legato bar + Alegreya italic) ---------- */
 html[data-theme=tacet] .margin.right .note {
   padding: 2px 0 4px 14px;
-  border-left: 3.5px solid var(--p-her);
+  border-left: 3.5px solid var(--p-you);
 }
 
-/* Horizontal tenuto entry cap at the head of her legato bar */
+/* Horizontal tenuto entry cap at the head of your legato bar */
 html[data-theme=tacet] .margin.right .note::before {
   content: "";
   position: absolute;
@@ -800,7 +800,7 @@ html[data-theme=tacet] .margin.right .note::before {
   top: 0;
   width: 11px;
   height: 2px;
-  background: var(--p-her);
+  background: var(--p-you);
 }
 
 html[data-theme=tacet] .note .nd {
@@ -812,15 +812,15 @@ html[data-theme=tacet] .note .nd {
 }
 
 html[data-theme=tacet] .note .nt {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: 15.5px;
   line-height: 1.44;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 
 html[data-theme=tacet] .note.inline {
-  border-left: 3.5px solid var(--p-her);
+  border-left: 3.5px solid var(--p-you);
   padding-left: 14px;
 }
 
@@ -832,16 +832,16 @@ html[data-theme=tacet] .xref {
 }
 
 html[data-theme=tacet] .xref:hover {
-  border-bottom-color: var(--p-her);
+  border-bottom-color: var(--p-you);
 }
 
 html[data-theme=tacet] .chapters {
   padding-left: 14px;
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
 }
 
 html[data-theme=tacet] .chl {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: 14px;
   color: var(--ink-soft);
@@ -857,9 +857,9 @@ html[data-theme=tacet] .chl .cn {
 }
 
 html[data-theme=tacet] .chl.on {
-  color: var(--ink-her);
+  color: var(--ink-you);
   font-weight: 600;
-  text-decoration: underline 2px var(--p-her);
+  text-decoration: underline 2px var(--p-you);
   text-underline-offset: 3px;
 }
 
@@ -871,8 +871,8 @@ html[data-theme=tacet] .chl.st-stalled {
 }
 
 /* ---------- Tethers ---------- */
-html[data-theme=tacet] .tether.her {
-  stroke: var(--p-her);
+html[data-theme=tacet] .tether.you {
+  stroke: var(--p-you);
   stroke-width: 1.3;
   opacity: 0.65;
 }
@@ -1028,7 +1028,7 @@ html[data-theme=tacet] .glosses-folded .gloss {
 html[data-theme=tacet] .summon.composer {
   background: var(--t-studio-leaf);
   border: 0;
-  border-top: 2px solid var(--p-her);
+  border-top: 2px solid var(--p-you);
   border-left: 3px solid var(--ink);
   padding: 10px 10px 10px 12px;
   font-family: var(--f-label);
@@ -1066,18 +1066,18 @@ html[data-theme=tacet] .summon.composer .ask-a {
 }
 
 html[data-theme=tacet] .ask-input {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   border-bottom: 1.5px dotted var(--ink);
 }
 
 html[data-theme=tacet] .contest,
-html[data-theme=tacet] .her-reply {
+html[data-theme=tacet] .your-reply {
   background: transparent;
-  border-left: 3.5px solid var(--p-her);
+  border-left: 3.5px solid var(--p-you);
   padding: 6px 0 6px 12px;
-  color: var(--ink-her);
-  font-family: var(--f-her);
+  color: var(--ink-you);
+  font-family: var(--f-you);
   font-style: italic;
 }
 
@@ -1090,8 +1090,8 @@ html[data-theme=tacet] .vb {
 }
 
 html[data-theme=tacet] .vb:hover {
-  border-color: var(--p-her);
-  color: var(--ink-her);
+  border-color: var(--p-you);
+  color: var(--ink-you);
 }
 
 /* ---------- Confidence meter: musical crescendo hairpin wedge ---------- */
@@ -1132,7 +1132,7 @@ html[data-theme=tacet] .conf .cn {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Her memory & Agents' memory ---------- */
+/* ---------- Your memory & Agents' memory ---------- */
 html[data-theme=tacet] .modes a,
 html[data-theme=tacet] .agent-switch a {
   font-family: var(--f-display);
@@ -1145,7 +1145,7 @@ html[data-theme=tacet] .agent-switch a {
 html[data-theme=tacet] .modes a.on {
   color: var(--ink);
   font-weight: 600;
-  border-bottom-color: var(--p-her);
+  border-bottom-color: var(--p-you);
 }
 
 html[data-theme=tacet] .agent-switch .as {
@@ -1199,7 +1199,7 @@ html[data-theme=tacet] .agent-switch .as.on[data-agent=claude] { border-bottom-c
 html[data-theme=tacet] .agent-switch .as.on[data-agent=codex] { border-bottom-color: var(--p-codex); }
 html[data-theme=tacet] .agent-switch .as.on[data-agent=antigravity] { border-bottom-color: var(--p-antigravity); }
 
-/* Double-barline splitters across Her memory, Agents' memory, Discoveries */
+/* Double-barline splitters across Your memory, Agents' memory, Discoveries */
 html[data-theme=tacet] .mem-split {
   margin-top: 18px;
   border-top: 2px solid var(--ink);
@@ -1213,13 +1213,13 @@ html[data-theme=tacet] .disc-list {
   padding-top: 8px;
 }
 
-/* Her memory: warm/bright studio leaf pane + vermilion top rule (personal folio vs agents' apparatus) */
-html[data-theme=tacet] .page.memory.her .mem-split {
-  border-top: 3px solid var(--p-her);
+/* Your memory: warm/bright studio leaf pane + vermilion top rule (personal folio vs agents' apparatus) */
+html[data-theme=tacet] .page.memory.you .mem-split {
+  border-top: 3px solid var(--p-you);
   box-shadow: inset 0 5px 0 0 var(--ground), inset 0 6.5px 0 0 var(--ink);
 }
 
-html[data-theme=tacet] .page.memory.her .mem-pane {
+html[data-theme=tacet] .page.memory.you .mem-pane {
   background: var(--t-studio-leaf);
 }
 
@@ -1243,7 +1243,7 @@ html[data-theme=tacet] .mi {
   border-bottom: 1px solid color-mix(in srgb, var(--rule) 45%, transparent);
 }
 
-/* Her notes in books: .mi has no .md date column, so give book title full width and keep note count right-aligned */
+/* Your notes in books: .mi has no .md date column, so give book title full width and keep note count right-aligned */
 html[data-theme=tacet] .mi:not(:has(.md)) {
   grid-template-columns: 1fr auto;
   column-gap: 12px;
@@ -1257,8 +1257,8 @@ html[data-theme=tacet] .mi:not(:has(.md)) .mk {
 
 html[data-theme=tacet] .mi.on,
 html[data-theme=tacet] .dl.on {
-  background: color-mix(in srgb, var(--p-her) 10%, transparent);
-  box-shadow: inset 4px 0 0 0 var(--p-her);
+  background: color-mix(in srgb, var(--p-you) 10%, transparent);
+  box-shadow: inset 4px 0 0 0 var(--p-you);
 }
 
 html[data-theme=tacet] .mem-pane {
@@ -1266,17 +1266,17 @@ html[data-theme=tacet] .mem-pane {
 }
 
 html[data-theme=tacet] .entry-title {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-weight: 400;
   font-size: 38px;
   color: var(--ink);
 }
 
-html[data-theme=tacet] .entry-text.mk-her {
-  font-family: var(--f-her);
+html[data-theme=tacet] .entry-text.mk-you {
+  font-family: var(--f-you);
   color: var(--ink);
-  border-left: 3.5px solid var(--p-her);
+  border-left: 3.5px solid var(--p-you);
   padding-left: 22px;
 }
 
@@ -1291,8 +1291,8 @@ html[data-theme=tacet] .entry-text.mk-correspondent {
   padding-left: 22px;
 }
 
-html[data-theme=tacet] .turn.mk-her {
-  border-left: 3.5px solid var(--p-her);
+html[data-theme=tacet] .turn.mk-you {
+  border-left: 3.5px solid var(--p-you);
   padding-left: 18px;
   color: var(--ink);
 }
@@ -1304,13 +1304,13 @@ html[data-theme=tacet] .turn.mk-correspondent {
 
 html[data-theme=tacet] .hn {
   padding-left: 18px;
-  border-left: 3px solid var(--p-her);
+  border-left: 3px solid var(--p-you);
   padding-bottom: 16px;
   border-bottom: 1px solid var(--t-rule-2);
 }
 
-html[data-theme=tacet] .hn p.mk-her {
-  color: var(--ink-her);
+html[data-theme=tacet] .hn p.mk-you {
+  color: var(--ink-you);
 }
 
 /* Agents' memory specifics — distinct orchestral-part dossier in each agent's own face, colour & articulation */
@@ -1498,8 +1498,8 @@ html[data-theme=tacet] .am-voice[data-agent=codex]::after { border-color: var(--
 html[data-theme=tacet] .am-voice[data-agent=antigravity]::after { border-color: var(--p-antigravity); }
 html[data-theme=tacet] .am-voice.mk-inferred::after { border-left-style: dotted; }
 
-html[data-theme=tacet] .am-her {
-  border-left: 3.5px solid var(--p-her);
+html[data-theme=tacet] .am-you {
+  border-left: 3.5px solid var(--p-you);
   padding-left: 14px;
   font-style: italic;
 }
@@ -1557,18 +1557,18 @@ html[data-theme=tacet] .node blockquote.mk-book {
   font-style: italic;
 }
 
-html[data-theme=tacet] .node blockquote.mk-her {
-  font-family: var(--f-her);
+html[data-theme=tacet] .node blockquote.mk-you {
+  font-family: var(--f-you);
   font-style: italic;
-  color: var(--ink-her);
-  border-left: 3px solid var(--p-her);
+  color: var(--ink-you);
+  border-left: 3px solid var(--p-you);
   padding-left: 12px;
 }
 
-html[data-theme=tacet] .her-verdict {
+html[data-theme=tacet] .your-verdict {
   border-top: 2px solid var(--ink);
   box-shadow: inset 0 4px 0 0 var(--ground), inset 0 5.5px 0 0 var(--ink);
-  border-left: 3.5px solid var(--p-her);
+  border-left: 3.5px solid var(--p-you);
   padding: 16px 0 8px 16px;
   font-style: italic;
 }
@@ -1583,7 +1583,7 @@ html[data-theme=tacet] .graph-btn {
   font-style: italic;
   font-size: 16px;
   color: var(--ink);
-  border-bottom: 1.5px solid var(--p-her);
+  border-bottom: 1.5px solid var(--p-you);
 }
 
 /* ---------- Stamp, Hand, Keys, Menus, Toast ---------- */
@@ -1606,8 +1606,8 @@ html[data-theme=tacet] .reading-body[data-arranged-by]::before {
   font-size: 12.5px;
   letter-spacing: 0.02em;
   text-transform: none;
-  border: 1.5px dashed var(--p-her);
-  color: var(--ink-her);
+  border: 1.5px dashed var(--p-you);
+  color: var(--ink-you);
   background: var(--ground);
   padding: 2px 8px;
 }
@@ -1635,7 +1635,7 @@ html[data-theme=tacet] #theme-menu .light-opt small {
 html[data-theme=tacet] #toast {
   background: var(--ink);
   color: var(--ground);
-  border-left: 5px solid var(--p-her);
+  border-left: 5px solid var(--p-you);
 }
 
 /* ---------- Ornament & Furniture slot classes ---------- */
@@ -1666,7 +1666,7 @@ html[data-theme=tacet] .t-part-lbl {
   letter-spacing: 0;
 }
 
-html[data-theme=tacet] .t-part-lbl.is-her {
+html[data-theme=tacet] .t-part-lbl.is-you {
   font-family: "Alegreya", Georgia, serif;
   font-style: italic;
   font-weight: 600;
@@ -1688,7 +1688,7 @@ html[data-theme=tacet] .t-playhead-line {
   left: 0;
   right: 0;
   height: 2px;
-  background: var(--p-her);
+  background: var(--p-you);
   transform: translateY(-50%);
 }
 
@@ -1701,7 +1701,7 @@ html[data-theme=tacet] .t-playhead-line::before {
   height: 0;
   border-top: 3.5px solid transparent;
   border-bottom: 3.5px solid transparent;
-  border-left: 4px solid var(--p-her);
+  border-left: 4px solid var(--p-you);
 }
 
 @media (max-width: 1360px), (max-height: 860px) {
@@ -1761,7 +1761,7 @@ html[data-theme=tacet] .t-playhead-line::before {
   html[data-theme=tacet] .dl-h { font-size: calc(14.5px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .mi,
   html[data-theme=tacet] .dl .dt { font-size: calc(14.5px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .page.memory.her .mi:has(.md) {
+  html[data-theme=tacet] .page.memory.you .mi:has(.md) {
     grid-template-columns: calc(64px * var(--ax-scale, 1)) 1fr;
     column-gap: calc(10px * var(--ax-scale, 1));
   }
@@ -1789,8 +1789,8 @@ html[data-theme=tacet] .t-playhead-line::before {
   html[data-theme=tacet] .am-hist,
   html[data-theme=tacet] .am-ev,
   html[data-theme=tacet] .am-src,
-  html[data-theme=tacet] .am-her { font-size: calc(15px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .am-her { width: calc(250px * var(--ax-scale, 1)); }
+  html[data-theme=tacet] .am-you { font-size: calc(15px * var(--ax-scale, 1)); }
+  html[data-theme=tacet] .am-you { width: calc(250px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .hn blockquote,
   html[data-theme=tacet] .hn p { font-size: calc(17px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .disc { max-width: calc(980px * var(--ax-scale, 1)); }
@@ -1798,5 +1798,5 @@ html[data-theme=tacet] .t-playhead-line::before {
   html[data-theme=tacet] .thesis { font-size: calc(18px * var(--ax-scale, 1)); }
   html[data-theme=tacet] .node blockquote,
   html[data-theme=tacet] .explain { font-size: calc(16px * var(--ax-scale, 1)); }
-  html[data-theme=tacet] .her-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
+  html[data-theme=tacet] .your-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
 }
