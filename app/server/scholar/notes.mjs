@@ -765,16 +765,58 @@ function patchNoteMarkdown(rawText, patch, updatedNote) {
 
   const fmLines = fmMatch[2].split(/\r?\n/);
   const entries = [];
-  for (const line of fmLines) {
-    // A new top-level YAML key starts at column 0, is not a comment, and is not a sequence item (`- `)
-    const keyMatch = /^([A-Za-z0-9_][A-Za-z0-9_ .-]*):(?:\s|$)/.exec(line);
-    if (keyMatch && !line.startsWith('-')) {
-      entries.push({ key: keyMatch[1].trim(), lines: [line] });
-    } else if (entries.length) {
-      entries[entries.length - 1].lines.push(line);
-    } else {
-      entries.push({ key: null, lines: [line] });
+  for (let i = 0; i < fmLines.length; i++) {
+    const line = fmLines[i];
+    const prev = entries.length ? entries[entries.length - 1] : null;
+
+    // A comment or blank line at column 0 stays as its own untouched entry unless it is a blank line
+    // inside an indented block scalar (followed by another indented line).
+    if (line === '') {
+      const nextIndented = i + 1 < fmLines.length && /^[ \t]+\S/.test(fmLines[i + 1]);
+      if (prev && prev.key && prev.allowsBlock && nextIndented) {
+        prev.lines.push(line);
+      } else {
+        entries.push({ key: null, allowsBlock: false, lines: [line] });
+      }
+      continue;
     }
+
+    if (/^[ \t]*#/.test(line) && !/^[ \t]+/.test(line)) {
+      entries.push({ key: null, allowsBlock: false, lines: [line] });
+      continue;
+    }
+
+    // Indented continuation line belongs to previous key
+    if (/^[ \t]+/.test(line)) {
+      if (prev) prev.lines.push(line);
+      else entries.push({ key: null, allowsBlock: false, lines: [line] });
+      continue;
+    }
+
+    // Unindented sequence item (`- ...`) belongs to previous key only if previous key opened a sequence
+    if (/^-(?:\s|$)/.test(line)) {
+      if (prev && prev.key && prev.allowsBlock) prev.lines.push(line);
+      else entries.push({ key: null, allowsBlock: false, lines: [line] });
+      continue;
+    }
+
+    // Any column-0 YAML mapping line (including ASCII, Unicode, or quoted keys) starts a new entry.
+    const managedMatch = /^([A-Za-z][A-Za-z0-9_-]*):(?:\s*(.*))?$/.exec(line);
+    if (managedMatch) {
+      const key = managedMatch[1];
+      const rest = (managedMatch[2] || '').trim();
+      const allowsBlock =
+        rest === '' ||
+        rest.startsWith('#') ||
+        rest.startsWith('|') ||
+        rest.startsWith('>') ||
+        (rest.startsWith('[') && !rest.endsWith(']'));
+      entries.push({ key, allowsBlock, lines: [line] });
+      continue;
+    }
+
+    // Any other column-0 line (non-ASCII key, quoted key, key with spaces, etc.) is its own untouched entry.
+    entries.push({ key: null, allowsBlock: true, lines: [line] });
   }
 
   const keysToRewrite = new Set(['updated']);

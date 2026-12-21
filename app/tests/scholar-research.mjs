@@ -438,6 +438,13 @@ await check('Research projects and notes persist in plain files, preserve hand-w
       '---',
       'id: rn-051',
       'kind: hypothesis',
+      'status: open',
+      '# comment right after status',
+      '',
+      'référence: Plato 275a',
+      '"see: also": Phaedrus',
+      'updated: 2026-01-01T00:00:00Z',
+      '# comment right after updated',
       'title: |',
       '  First line of title',
       '  Second line # my reminder',
@@ -455,6 +462,10 @@ await check('Research projects and notes persist in plain files, preserve hand-w
     await updateResearchNote(archiveDir, proj.id, 'rn-051', { status: 'done' });
     const hand2After = await fs.readFile(handNote2Path, 'utf8');
     assert.ok(hand2After.includes('kind: hypothesis'), 'Custom kind must stay untouched');
+    assert.ok(hand2After.includes('# comment right after status'), 'Comment after patched status must stay untouched');
+    assert.ok(hand2After.includes('référence: Plato 275a'), 'Non-ASCII key after patched status must stay untouched');
+    assert.ok(hand2After.includes('"see: also": Phaedrus'), 'Quoted key after patched status must stay untouched');
+    assert.ok(hand2After.includes('# comment right after updated'), 'Comment after updated must stay untouched');
     assert.ok(hand2After.includes('title: |\n  First line of title\n  Second line # my reminder'), 'Multi-line block title and comment must stay untouched');
     assert.ok(hand2After.includes('tags:\n- orwell\n    - memory'), 'Unindented and 4-space list items must stay untouched');
     assert.ok(hand2After.includes('flow_tags: [a,\n  b]'), 'Multi-line flow array must stay untouched');
