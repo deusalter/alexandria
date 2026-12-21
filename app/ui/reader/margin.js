@@ -62,7 +62,7 @@ function drawTethers(P, body, col, view) {
     if (!it._shown || it.kind !== 'yours') continue;
     // On a spread a line from the left page would cross the right one: that note answers to a number instead.
     if (view?.spread && it._ar.left < view.middle) continue;
-    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, it.el.getBoundingClientRect().left - body.left - 6, it._top + 11, 'yours');
+    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, it.el.getBoundingClientRect().left - body.left - 6, it._top + 11, 'you');
   }
   for (const it of P.items.left) {
     if (!it._shown || (view?.spread && it._ar.left >= view.middle)) continue;
