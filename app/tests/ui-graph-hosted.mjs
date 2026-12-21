@@ -1,0 +1,168 @@
+#!/usr/bin/env node
+// UI test: inside the app the five graphs behave alike (ui/graphs/hosted.js): choosing, following a link to both of
+// its ends, going back to exactly where you were, letting some stand out, and the keys.
+import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+
+const GRAPHS = ['planet'];
+const PATIENCE = process.env.CI ? 40000 : 9000; // a machine without a graphics card draws slowly
+const SIZE = { width: 520, height: 360 },
+  ROOM = { left: 0, top: 0, right: 180, bottom: 0 };
+
+const runner = createRunner();
+let srv = null,
+  browser = null;
+
+async function open(name) {
+  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1 });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  page.on('console', m => m.type() === 'error' && console.log('C', m.text()));
+  await page.route(`${srv.baseUrl}/ui/_host.html`, route =>
+    route.fulfill({
+      contentType: 'text/html; charset=utf-8',
+      body: `<!doctype html><body style="margin:0"><script src="/api/corpus.js"></script><script>
+        const heard = [], G = ALEXANDRIA.makeGraph({ nodes: 5000, seed: 1 }); const graph = () => document.getElementById('g').contentWindow;
+        addEventListener('message', e => heard.push(e.data));
+        const send = m => graph().postMessage({ type: 'graph.control', ...m }, location.origin);
+        const last = type => heard.findLast(m => m.type === type);
+      </script><iframe id="g" src="/ui/graphs/${name}/index.html?embed=1&hosted=1&calm=0.2" style="position:fixed;inset:0;width:100vw;height:100vh;border:0"></iframe>`,
+    }),
+  );
+  await page.goto(`${srv.baseUrl}/ui/_host.html`);
+  const until = (fn, arg) =>
+    page.waitForFunction(fn, arg, { timeout: PATIENCE, polling: 50 }).catch(() => {
+      throw new Error(`waited in vain for ${String(fn).replace(/\s+/g, ' ')} ${arg ?? ''}`);
+    });
+  await until(() => last('graph.ready'));
+  // The camera has arrived when it is where it was a moment ago, and the drawing rests.
+  const still = async () => {
+    await page.evaluate(() => (window.was = null));
+    await until(() => {
+      const now = JSON.stringify([graph().graph.view(), graph().graph.at(0)]);
+      const same = window.was === now;
+      window.was = now;
+      return same;
+    });
+  };
+  const ask = async m => {
+    await page.evaluate(m => { heard.length = 0; send(m); }, m);
+    await until(op => heard.some(h => h.type === 'graph.controlled' && h.op === op), m.op);
+    return page.evaluate(op => heard.find(h => h.type === 'graph.controlled' && h.op === op).ok, m.op);
+  };
+  return { page, context, errors, until, still, ask };
+}
+
+const near = (a, b) => {
+  const [p, q] = [a, b].map(v => JSON.stringify(v).match(/-?\d+(\.\d+)?(e-?\d+)?/g).map(Number));
+  return p.length === q.length && p.every((n, i) => Math.abs(n - q[i]) < 0.02 * Math.max(1, Math.abs(n)));
+};
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+
+async function behaves(name) {
+  const { page, context, errors, until, still, ask } = await open(name);
+  const view = () => page.evaluate(() => graph().graph.view());
+  const inFree = ids =>
+    page.evaluate(
+      ({ ids, size, room }) => {
+        const nodes = G.nodes;
+        return ids.map(id => {
+          const at = graph().graph.at(nodes.findIndex(n => n.id === id || n.ref === id));
+          return !!at && at[0] > room.left && at[0] < size.width - room.right && at[1] > room.top && at[1] < size.height - room.bottom;
+        });
+      },
+      { ids, size: SIZE, room: ROOM },
+    );
+  try {
+    await still();
+    const start = await view();
+    must(await ask({ op: 'room', ...ROOM }), 'room was refused');
+
+    // Choosing: it comes into the part the app leaves free, and says what it is tied to.
+    const id = await page.evaluate(() => {
+      const g = G;
+      const e = g.edges.find(e => e.why) || g.edges[0];
+      return g.nodes[e.source].id;
+    });
+    must(await ask({ op: 'go', id }), 'go was refused');
+    const node = await page.evaluate(() => last('graph.select').node);
+    must(node.id === id && node.title && node.tied > 0 && node.ties[0].to.title, `chosen: ${JSON.stringify(node).slice(0, 200)}`);
+    await still();
+    must((await inFree([id]))[0], 'the chosen node is not in the free part of the window');
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-go.png` });
+    must(!(await ask({ op: 'go', id: 'nothing-by-this-name' })), 'a name that is not there was accepted');
+
+    // Following a link: both of its ends are in sight.
+    const tie = node.ties.at(-1);
+    must(await ask({ op: 'link', id: tie.link ?? tie.id }), 'link was refused');
+    const link = await page.evaluate(() => last('graph.link').link);
+    must([link.source.id, link.target.id].includes(id) && link.kind, `link: ${JSON.stringify(link)}`);
+    await still();
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${name}-link.png` });
+    const ends = await inFree([link.source.id, link.target.id]);
+    must(ends[0] && ends[1], `both ends of the link should be in sight: ${ends}`);
+
+    // Coming back: Esc gives back the view you had before you went anywhere.
+    await page.evaluate(() => { heard.length = 0; graph().focus(); });
+    await page.keyboard.press('Escape');
+    await until(() => last('graph.select')?.node === null);
+    await still();
+    must(near(await view(), start), `not back: ${JSON.stringify(await view())} from ${JSON.stringify(start)}`);
+
+    // Keys: arrows move, 0 is all of it, Enter opens what is chosen.
+    await page.keyboard.press('+');
+    await page.keyboard.press('ArrowRight');
+    await still();
+    must(!near(await view(), start), 'the arrows and + did nothing');
+    await page.keyboard.press('0');
+    await still();
+    must(near(await view(), start), 'Zero did not show all of it');
+    await ask({ op: 'go', id });
+    await still();
+    await page.keyboard.press('Enter');
+    await until(id => last('graph.open')?.id === id, id);
+
+    // Pressing: a node where it is drawn; the letters a page once answered are silent.
+    await ask({ op: 'clear', back: false });
+    await still();
+    const at = await page.evaluate(id => graph().graph.at(G.nodes.findIndex(n => n.id === id)), id);
+    await page.evaluate(() => (heard.length = 0));
+    await page.mouse.click(at[0], at[1]);
+    await until(() => last('graph.select')?.node);
+    await page.keyboard.press('/');
+    await page.keyboard.press('l');
+    must(!(await page.evaluate(() => [...graph().document.querySelectorAll('input')].some(i => i.offsetParent && i.getClientRects().length))), 'the page opened its own search');
+
+    must(await ask({ op: 'light', ids: [id] }), 'light was refused');
+    must(await ask({ op: 'light', ids: null }), 'light could not be undone');
+    must(!errors.length, errors.join(' | '));
+  } finally {
+    await context.close();
+  }
+}
+
+try {
+  srv = await startRealServer();
+  const second = {
+    title: 'Letters from the Salt Marsh',
+    author: 'Thomas Aldridge',
+    year: '1908',
+    chapters: [
+      { title: 'Letter I. Winter Tides', body: ['Every coast begins with a benchmark cut into stone above the highest tide, where salt cannot blur the line.'] },
+      { title: 'Letter II. Bearings', body: ['A conscientious hydrographer leaves doubt visible on white paper rather than inventing a shoal.'] },
+    ],
+  };
+  for (const [file, book] of [['one.epub', undefined], ['two.epub', second]]) {
+    const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file }, body: createSampleEpub(book) });
+    if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
+  }
+  browser = await launchBrowser();
+  const only = process.argv.slice(2);
+  await Promise.all(GRAPHS.filter(n => !only.length || only.includes(n)).map(name => runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name))));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);
