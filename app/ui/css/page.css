@@ -69,7 +69,8 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .gloss.folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
 .book .gloss.folded > :not(.who, .gx) { display: none; }
 .book .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.book.narrow .margin { display: none; } .book.narrow .tethers { display: none; }
+.book.narrow .margin, .book.narrow .tethers { display: none; }
+html .book.narrow .reading-body { grid-template-columns: minmax(0, var(--open-w)); }
 .book.narrow .under { margin: calc(var(--line) * .3) 0 calc(var(--line) * .6) 1.35em; padding-inline-start: var(--s-3); border-inline-start: 1px solid var(--rule); }
 
 /* On a spread, what belongs to the far page answers to a number. */
@@ -85,6 +86,7 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book.turned .reading-body { height: 100%; align-content: start; }
 .book.turned .column { column-width: var(--measure); column-gap: var(--fold, 0px); column-fill: auto; overflow: hidden; width: var(--open-w); padding: 0; }
 .book.turned .reading-body { grid-template-columns: var(--margin-w) var(--open-w) var(--margin-w); }
+.book.turned .margin.brim { height: var(--page-h); overflow: hidden auto; scrollbar-width: thin; }
 .book.turned .text-head { padding-top: calc(var(--line) * 3); }
 .book.turned .plate img { max-height: calc(var(--page-h) - var(--line) * 3); }
 .book.turned .blank { break-before: column; height: 1px; }

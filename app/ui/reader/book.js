@@ -27,7 +27,7 @@ export function openBook(ctx, id) {
 
   async function load(textId) {
     let t = A.get(textId);
-    if (!t?.blocks?.length) { const got = await ctx.api('GET', '/api/texts/' + encodeURIComponent(textId)); t = got.text && got.text.blocks ? got.text : got; }
+    if (!Array.isArray(t?.blocks)) { const got = await ctx.api('GET', '/api/texts/' + encodeURIComponent(textId)); t = got.text && got.text.blocks ? got.text : got; }
     const blocks = t.blocks || [], notes = t.footnotes || [];
     // Older imports leave the printed mark in the words. It is then the link itself, and still counts as text.
     const own = new Map();
@@ -46,7 +46,7 @@ export function openBook(ctx, id) {
       const block = a.target && byId.has(a.target) ? a.target : byId.has(a.block) ? a.block : null; if (!block || !a.quote) continue;
       const text = byId.get(block); let { start, end } = a;
       if (text.slice(start, end) !== a.quote) { start = text.indexOf(a.quote); end = start + a.quote.length; if (start < 0) continue; }
-      out.push({ id: a.id, block, start, end, note: a.note || '', date: a.date });
+      out.push({ id: a.id, block, start, end, kind: a.kind, note: a.note || '', date: a.date });
     }
     return out;
   }

@@ -14,7 +14,9 @@ export function h(tag, attrs, ...kids) {
   return el;
 }
 
-const kindOf = (b) => ({ para: 'p', heading: 'h', stanza: 'verse', blockquote: 'quote' })[b.kind || b.type] || b.kind || b.type || 'p';
+// Some blocks say what they are in `type` and call themselves a plain paragraph in `kind`: the more exact one counts.
+const NAMES = { para: 'p', heading: 'h', stanza: 'verse', blockquote: 'quote' }, named = (k) => NAMES[k] || k || 'p';
+const kindOf = (b) => named(b.kind) !== 'p' ? named(b.kind) : named(b.type);
 export const textOf = (b) => Array.isArray(b.lines) ? b.lines.map((l) => typeof l === 'string' ? l : l.text || '').join('\n') : String(b.text || '');
 
 // Styled runs of text[from, to). `spans` are { s, e, tag, cls, data }, `points` are { at, el } put between letters.
@@ -57,10 +59,10 @@ function spansFor(b, marks) {
 // b: a block. o: { marks, soften, asset(src), n }
 export function setBlock(b, o = {}) {
   const kind = kindOf(b), text = textOf(b), marks = (o.marks || []).filter((m) => m.end > m.start && m.end <= text.length);
-  const soften = kind === 'verse' || kind === 'h' || kind === 'pdf-page' ? (t) => t : o.soften || ((t) => t);
+  const soften = kind === 'verse' || kind === 'h' || kind === 'pdf-page' || text.includes(SHY) ? (t) => t : o.soften || ((t) => t);
   const spans = spansFor(b, marks);
   const points = (b.refs || []).map((r) => ({ at: r.at, el: h('a', { class: 'fnref', href: '#', 'data-x': '', 'data-note': r.id, role: 'doc-noteref', 'aria-label': 'Note ' + (r.mark || '') }, r.mark || '*') }));
-  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && from === 0).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften); return el; };
+  const put = (el, from = 0, to = text.length) => { points.filter((p) => p.at === from && !p.done).forEach((p) => { p.done = true; el.append(p.el); }); runsInto(el, text, from, to, spans, points, soften); return el; };
   let el;
   if (kind === 'h') el = put(h('h' + Math.min(6, Math.max(2, (b.level || 2))), { class: 'blk blk-h' }));
   else if (kind === 'verse') {

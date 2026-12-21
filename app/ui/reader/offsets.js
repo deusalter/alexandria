@@ -42,7 +42,7 @@ export function offsetAt(block, node, offset) {
   let last = 0;
   for (const x of r.list) {
     const c = point.comparePoint(x.node, 0);       // -1: the run begins before the point
-    if (c >= 0) return x.at === 0 ? 0 : Math.max(last, 0);
+    if (c >= 0) return x.node.parentElement.closest('.line')?.contains(node) ? x.at : last;   // where a line ends and where the next begins are two places
     last = x.at + x.len;
   }
   return last;
@@ -55,6 +55,7 @@ export function rangeOf(block, start, end) {
   const a = list.find((x) => start < x.at + x.len) || list[list.length - 1];
   const b = list.findLast((x) => end > x.at) || a;
   range.setStart(a.node, toDom(a.node.data, Math.max(0, start - a.at), own, true));
+  if (b.at < a.at && start > b.at + b.len) { range.collapse(true); return range; }   // an empty line: the start of the next
   range.setEnd(b.node, toDom(b.node.data, Math.max(0, Math.min(b.len, end - b.at)), own, false));
   return range;
 }
@@ -67,17 +68,17 @@ export function selected(root) {
   if (!s.rangeCount || s.isCollapsed) return null;
   const range = s.getRangeAt(0);
   if (!root.contains(range.commonAncestorContainer) && !range.intersectsNode(root)) return null;
-  const parts = [];
+  const parts = []; let other = false;               // other: something without words of its own is in it, such as a table
   for (const block of root.querySelectorAll('[data-block]')) {
     if (!range.intersectsNode(block)) continue;
-    const text = block._text ?? '';
+    const text = block._text ?? ''; if (!text) { other ||= !!block.textContent; continue; }
     let start = block.contains(range.startContainer) ? offsetAt(block, range.startContainer, range.startOffset) : 0;
     let end = block.contains(range.endContainer) ? offsetAt(block, range.endContainer, range.endOffset) : text.length;
     while (start < end && /\s/.test(text[start])) start++;
     while (end > start && /\s/.test(text[end - 1])) end--;
     if (end > start) parts.push({ block: block.dataset.block, el: block, start, end, quote: text.slice(start, end) });
   }
-  return parts.length ? { parts, range, quote: parts.map((p) => p.quote).join('\n\n') } : null;
+  return parts.length ? { parts, range, other, quote: parts.map((p) => p.quote).join('\n\n') } : null;
 }
 
 // The sentence around an offset: what a note is about when it is begun in the margin with nothing selected.

@@ -10,6 +10,9 @@ const topOf = (it) => {
   const r = a.getClientRects()[0]; return r && (r.width || r.height) ? r : null;
 };
 
+// What is folded can be opened by keyboard too.
+const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { it.el.tabIndex = 0; it.el.setAttribute('aria-expanded', 'false'); } else { it.el.tabIndex = -1; it.el.removeAttribute('aria-expanded'); } };
+
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
@@ -22,10 +25,10 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
       it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
       it._y = r ? r.top - body.top : 0;
     }
-    items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) it.el.classList.remove('folded'); });
+    items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
     const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0));
     // A long footnote does not take the margin until it is asked for.
-    for (const it of shown) if (it.kind === 'book' && !it.open && it.el.offsetHeight > LONG) { it.el.classList.add('folded'); it._fold = true; }
+    for (const it of shown) if (it.kind === 'book' && !it.open && it.el.offsetHeight > LONG) fold(it, true);
     // On a spread your notes on the left page stand across the right one: a number joins them to their words.
     let no = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
     for (const it of shown) if (it.kind === 'yours') { const far = view?.spread && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
@@ -36,14 +39,14 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     const crowded = () => end > height || shown.some((it) => it._top - it._y > FAR);
     if (crowded()) {
       for (const it of shown.filter((x) => x.fold !== false && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h)) {
-        it.el.classList.add('folded'); it._fold = true; it._h = it.el.offsetHeight; end = stack();
+        fold(it, true); it._h = it.el.offsetHeight; end = stack();
         if (!crowded()) break;
       }
     }
-    if (view && end > height) {                    // still too long for the page: let the last ones rise
-      let ceil = height;
-      for (const it of [...shown].reverse()) { it._top = Math.max(0, Math.min(it._top, ceil - it._h)); ceil = it._top - GAP; }
-    }
+    // Still too long for the page: the last ones rise. More than the page holds: they follow each other from its top, and this margin scrolls.
+    const brim = !!view && shown.reduce((n, it) => n + it._h + GAP, -GAP) > height; P[side].classList.toggle('brim', brim);
+    if (brim) { let y = 0; for (const it of shown) { it._top = y; y += it._h + GAP; } }
+    else if (view && end > height) { let ceil = height; for (const it of [...shown].reverse()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - GAP; } }
     for (const it of shown) it.el.style.top = Math.round(it._top - off) + 'px';
     P[side].classList.toggle('empty', !shown.length);
   }
