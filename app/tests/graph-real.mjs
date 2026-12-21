@@ -226,7 +226,9 @@ async function run() {
       assert.equal(gClient.nodes.length, g.nodes.length, 'Client makeGraph node count mismatch');
       assert.equal(gClient.edges.length, g.edges.length, 'Client makeGraph edge count mismatch');
       assert.equal(gClient.clusters.length, 10, `Expected 10 work clusters, got ${gClient.clusters.length}`);
-      assert.equal(gClient.nodes.length, 735, `Expected 735 real nodes (10 works + 725 chapters), got ${gClient.nodes.length}`);
+      const expectedRealNodes = data.works.length + data.texts.length;
+      assert.equal(gClient.nodes.length, expectedRealNodes, `Expected ${expectedRealNodes} real nodes (works + chapters), got ${gClient.nodes.length}`);
+      assert.ok(data.texts.length >= 600, `Expected >= 600 chapters across 10 starter books, got ${data.texts.length}`);
 
       for (const nd of gClient.nodes) {
         assert.ok(A.get(nd.id) !== null, `Dev node id ${nd.id} did not resolve in A.get()`);

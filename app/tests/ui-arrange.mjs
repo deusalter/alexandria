@@ -342,7 +342,7 @@ try {
       await page.click('#graph-menu .graph-opt[data-id="celestial"]');
 
       await page.waitForFunction(
-        async () => { const { graphHost } = await import('/ui/js/places/graph.js'); return graphHost.ready && graphHost.gid === 'celestial'; },
+        () => !!document.querySelector('#graph-host[data-state="ready"][data-graph="celestial"]'),
         undefined,
         { timeout: 15000 }
       );

@@ -29,17 +29,23 @@ export function wear(id, light) {
 }
 const chipsOf = t => { const sw = t.swatch || {}; return sw.chips || [sw.ground, sw.ink, sw.accent].filter(Boolean); };
 
+// A theme or a light named in the address holds until another is chosen; then it is what you chose that counts.
+function leaveAddress(...names) {
+  const u = new URL(location.href);
+  names.forEach(n => u.searchParams.delete(n));
+  if (u.href !== location.href) history.replaceState(history.state, '', u);
+}
 /** Changes the theme. transient: only shown, not kept. chosen: the person chose it. */
 export function setTheme(id, { transient = false, chosen = false } = {}) {
   if (!themes[id]) return false;
-  if (!transient) store.set('theme', id);
+  if (!transient) { store.set('theme', id); leaveAddress('theme', 'light'); }
   wear(id, lightFor(id));
   emit('theme', { id, light: state.light, chosen });
   return true;
 }
 export function setLight(light, { transient = false } = {}) {
   if (!currentTheme().conditions.includes(light)) return false;
-  if (!transient) store.set('light.' + state.theme, light);
+  if (!transient) { store.set('light.' + state.theme, light); leaveAddress('light'); }
   wear(state.theme, light);
   emit('theme', { id: state.theme, light, chosen: false });
   return true;
