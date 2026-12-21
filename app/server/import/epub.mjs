@@ -1,0 +1,1747 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import AdmZip from 'adm-zip';
+import { XMLParser } from 'fast-xml-parser';
+import { parseDocument } from 'htmlparser2';
+import {
+  httpError,
+  collapseProseWhitespace,
+  normalizeLanguage,
+  detectDirection,
+  countTextWords,
+  parseAuthor,
+  parseShortTitle,
+  inferKind,
+  deterministicShelfStyle,
+  computeSourceHash,
+  computeFingerprint,
+  makeWorkSlug,
+  inspectAndSanitizeImage,
+  extractDominantSpineColor,
+  sanitizeAssetFilename,
+  writeImportedWork,
+  safeResolve,
+  todayIso,
+} from './common.mjs';
+import {
+  FORBIDDEN_TAGS,
+  isElement,
+  tagName,
+  getAttr,
+  getEpubType,
+  findFirstTag,
+  extractInlineText,
+  createEmptyCssHints,
+  parseCssHints,
+  extractHtmlDocument,
+  isPgLicenseText,
+} from './html-extract.mjs';
+
+const xmlParser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  textNodeName: '#text',
+  trimValues: true,
+  parseTagValue: false,
+  parseAttributeValue: false,
+});
+
+function toArray(v) {
+  if (v === undefined || v === null) return [];
+  return Array.isArray(v) ? v : [v];
+}
+
+function extractXmlText(val) {
+  if (val === undefined || val === null) return '';
+  if (typeof val === 'string' || typeof val === 'number') return String(val).trim();
+  if (Array.isArray(val)) {
+    for (const item of val) {
+      const t = extractXmlText(item);
+      if (t) return t;
+    }
+    return '';
+  }
+  if (typeof val === 'object') {
+    if (val['#text'] !== undefined) return String(val['#text']).trim();
+  }
+  return '';
+}
+
+function extractXmlTextList(val) {
+  const out = [];
+  for (const item of toArray(val)) {
+    const t = extractXmlText(item);
+    if (t) out.push(t);
+  }
+  return out;
+}
+
+function getMetadataField(meta, name) {
+  if (!meta || typeof meta !== 'object') return undefined;
+  return meta[`dc:${name}`] ?? meta[name] ?? meta[`DC:${name}`];
+}
+
+function normalizeZipPath(p) {
+  let s = String(p || '').replace(/\\/g, '/').replace(/^\/+/, '');
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    // keep raw if malformed percent encoding
+  }
+  return path.posix.normalize(s).replace(/^\/+/, '');
+}
+
+function getZipEntry(zip, entryPath) {
+  const norm = normalizeZipPath(entryPath);
+  const direct = zip.getEntry(norm);
+  if (direct) return direct;
+  const lower = norm.toLowerCase();
+  for (const e of zip.getEntries()) {
+    if (normalizeZipPath(e.entryName).toLowerCase() === lower) {
+      return e;
+    }
+  }
+  return null;
+}
+
+function readZipText(zip, entryPath) {
+  const entry = getZipEntry(zip, entryPath);
+  if (!entry) return null;
+  return entry.getData().toString('utf8');
+}
+
+function readZipBuffer(zip, entryPath) {
+  const entry = getZipEntry(zip, entryPath);
+  if (!entry) return null;
+  return entry.getData();
+}
+
+function resolveRelativePath(baseDir, href) {
+  const [rawPath, rawFrag] = String(href || '').split('#');
+  let decodedPath = rawPath;
+  try {
+    decodedPath = decodeURIComponent(rawPath);
+  } catch {
+    // keep raw
+  }
+  const combined = baseDir ? `${baseDir}/${decodedPath}` : decodedPath;
+  const fullPath = path.posix.normalize(combined).replace(/^\/+/, '');
+  let fragment = rawFrag || '';
+  try {
+    fragment = decodeURIComponent(fragment);
+  } catch {
+    // keep raw
+  }
+  return { fullPath, fragment };
+}
+
+// ---------- OPF Metadata Helpers (EPUB 2 & 3) ----------
+
+function parseRefinesMap(metaNode) {
+  const map = new Map(); // id -> Map(property -> value)
+  const metaNodes = toArray(metaNode?.meta).concat(toArray(metaNode?.['opf:meta']));
+  for (const m of metaNodes) {
+    if (!m || typeof m !== 'object') continue;
+    const refines = String(m['@_refines'] || '').replace(/^#/, '').trim();
+    const prop = String(m['@_property'] || '').trim().toLowerCase();
+    const val = extractXmlText(m);
+    if (refines && prop && val) {
+      if (!map.has(refines)) map.set(refines, new Map());
+      map.get(refines).set(prop, val);
+    }
+  }
+  return map;
+}
+
+function parseOpfTitles(metaNode, refinesMap, filename) {
+  const titleNodes = toArray(getMetadataField(metaNode, 'title'));
+  let mainTitle = '';
+  let subtitle = '';
+  for (const node of titleNodes) {
+    const txt = collapseProseWhitespace(extractXmlText(node));
+    if (!txt) continue;
+    const id = typeof node === 'object' ? String(node['@_id'] || '').trim() : '';
+    const ref = id ? refinesMap.get(id) : null;
+    const tType = ref ? (ref.get('title-type') || '').toLowerCase() : '';
+    if (tType === 'subtitle' && !subtitle) {
+      subtitle = txt;
+    } else if (tType === 'main' && !mainTitle) {
+      mainTitle = txt;
+    } else if (!mainTitle) {
+      mainTitle = txt;
+    }
+  }
+  if (!mainTitle) {
+    mainTitle = collapseProseWhitespace(path.basename(filename || 'book.epub', path.extname(filename || '.epub')));
+  }
+  return { title: mainTitle || 'Untitled', subtitle };
+}
+
+function parseOpfCreators(metaNode, refinesMap) {
+  const creators = toArray(getMetadataField(metaNode, 'creator'));
+  const contributors = toArray(getMetadataField(metaNode, 'contributor'));
+  let primaryAuthor = null;
+  let primarySort = '';
+  let translator = null;
+
+  const inspectList = (list, isContributor) => {
+    for (const node of list) {
+      const name = collapseProseWhitespace(extractXmlText(node));
+      if (!name) continue;
+      const id = typeof node === 'object' ? String(node['@_id'] || '').trim() : '';
+      const opfRole = typeof node === 'object' ? String(node['@_opf:role'] || node['@_role'] || '').toLowerCase() : '';
+      const opfFileAs = typeof node === 'object' ? String(node['@_opf:file-as'] || node['@_file-as'] || '') : '';
+      const ref = id ? refinesMap.get(id) : null;
+      const role = (ref?.get('role') || opfRole || '').toLowerCase();
+      const fileAs = ref?.get('file-as') || opfFileAs || '';
+
+      if (role === 'trl' || role === 'translator') {
+        if (!translator) translator = parseAuthor(name).author;
+        continue;
+      }
+      if (isContributor) continue;
+      if (role === 'aut' || role === 'author' || !role) {
+        if (!primaryAuthor) {
+          primaryAuthor = name;
+          primarySort = fileAs;
+        }
+      } else if (!primaryAuthor && !/^(ill|edt|pbl|mrk|trc|bkp|prt)$/.test(role)) {
+        primaryAuthor = name;
+        primarySort = fileAs;
+      }
+    }
+  };
+
+  inspectList(creators, false);
+  inspectList(contributors, true);
+
+  if (!primaryAuthor && creators.length > 0) {
+    primaryAuthor = collapseProseWhitespace(extractXmlText(creators[0]));
+  }
+  const { author, authorSort } = parseAuthor(primaryAuthor || '', primarySort);
+  return { author, authorSort, translator };
+}
+
+function parseOriginalPublicationYear(metaNode) {
+  const parseYearString = (raw) => {
+    const s = String(raw || '').trim();
+    if (!s) return null;
+    const bcMatch = s.match(/\b(\d{1,4})\s*(?:B\.?C\.?E?\.?)\b/i);
+    if (bcMatch) {
+      const y = -parseInt(bcMatch[1], 10);
+      if (Number.isFinite(y) && y > -5000 && y < 0) {
+        return { year: y, yearLabel: `${Math.abs(y)} BC` };
+      }
+    }
+    const m = s.match(/(?:^|[^\d])(-?\d{3,4})(?:[^\d]|$)/);
+    if (m) {
+      const y = parseInt(m[1], 10);
+      if (Number.isFinite(y) && y > -5000 && y < 2100) {
+        return { year: y, yearLabel: y < 0 ? `${Math.abs(y)} BC` : String(y) };
+      }
+    }
+    return null;
+  };
+
+  // Never trust a bare <dc:date>, distributor release date, or dcterms:modified as the work's year.
+  const ORIG_EVENT_RE = /^(original[-_\s]?publication|first[-_\s]?published|original)$/i;
+  const dateNodes = toArray(getMetadataField(metaNode, 'date'));
+  for (const node of dateNodes) {
+    if (!node || typeof node !== 'object') continue;
+    const ev = String(node['@_opf:event'] || node['@_event'] || '').trim();
+    if (!ev || !ORIG_EVENT_RE.test(ev)) continue;
+    const parsed = parseYearString(extractXmlText(node));
+    if (parsed) return parsed;
+  }
+
+  const ORIG_PROP_RE = /^(original[-_\s]?publication|first[-_\s]?published|dc:date\.original|dcterms:date\.original)$/i;
+  const metaNodes = toArray(metaNode?.meta).concat(toArray(metaNode?.['opf:meta']));
+  for (const node of metaNodes) {
+    if (!node || typeof node !== 'object') continue;
+    const prop = String(node['@_property'] || node['@_name'] || '').trim();
+    if (!prop || !ORIG_PROP_RE.test(prop)) continue;
+    const val = node['@_content'] || extractXmlText(node);
+    const parsed = parseYearString(val);
+    if (parsed) return parsed;
+  }
+
+  return { year: null, yearLabel: '' };
+}
+
+// ---------- Cover Extraction ----------
+
+function extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks) {
+  const tryManifestItem = (item) => {
+    if (!item) return null;
+    const buf = readZipBuffer(zip, item.fullPath);
+    if (!buf) return null;
+    return inspectAndSanitizeImage(buf, item.mediaType, item.fullPath);
+  };
+
+  // 1. EPUB 3 properties="cover-image"
+  for (const item of manifest.values()) {
+    if (item.properties.split(/\s+/).includes('cover-image')) {
+      const img = tryManifestItem(item);
+      if (img) return img;
+    }
+  }
+
+  // 2. EPUB 2 <meta name="cover" content="id-or-href">
+  const metaNodes = toArray(metaNode?.meta).concat(toArray(metaNode?.['opf:meta']));
+  for (const m of metaNodes) {
+    if (!m || typeof m !== 'object') continue;
+    const name = String(m['@_name'] || '').toLowerCase();
+    if (name === 'cover') {
+      const content = String(m['@_content'] || '').trim();
+      if (content) {
+        if (manifest.has(content)) {
+          const img = tryManifestItem(manifest.get(content));
+          if (img) return img;
+        }
+        // Some EPUBs put an href or filename in content
+        for (const item of manifest.values()) {
+          if (
+            item.mediaType.startsWith('image/') &&
+            (item.href.toLowerCase().endsWith(content.toLowerCase()) || item.id.toLowerCase() === content.toLowerCase())
+          ) {
+            const img = tryManifestItem(item);
+            if (img) return img;
+          }
+        }
+      }
+    }
+  }
+
+  // 3. Guide / landmark cover HTML -> extract its first <img> or <svg><image>
+  const coverHtmlPaths = [];
+  for (const g of guideRefs) {
+    if (g.type === 'cover') coverHtmlPaths.push(g.fullPath);
+  }
+  for (const l of landmarks) {
+    if (l.types.includes('cover')) coverHtmlPaths.push(l.fullPath);
+  }
+  for (const cp of coverHtmlPaths) {
+    const html = readZipText(zip, cp);
+    if (!html) continue;
+    const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+    const imgEl = findFirstTag(doc, 'img') || findFirstTag(doc, 'image');
+    if (imgEl) {
+      const rawSrc = getAttr(imgEl, 'src') || getAttr(imgEl, 'xlink:href') || getAttr(imgEl, 'href');
+      if (rawSrc) {
+        const baseDir = path.posix.dirname(cp);
+        const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
+        const buf = readZipBuffer(zip, fullPath);
+        if (buf) {
+          const img = inspectAndSanitizeImage(buf, '', fullPath);
+          if (img) return img;
+        }
+      }
+    }
+  }
+
+  // 4. Manifest image whose id or filename explicitly says "cover"
+  for (const item of manifest.values()) {
+    if (
+      item.mediaType.startsWith('image/') &&
+      /(?:^|[/_-])cover(?:\.[a-z0-9]+|$)/i.test(item.fullPath) ||
+      (item.mediaType.startsWith('image/') && /^cover/i.test(item.id))
+    ) {
+      const img = tryManifestItem(item);
+      if (img) return img;
+    }
+  }
+
+  return null;
+}
+
+// ---------- TOC & Landmarks Parsing (NCX + EPUB 3 Nav) ----------
+
+function parseNcxToc(zip, ncxPath) {
+  const xml = readZipText(zip, ncxPath);
+  if (!xml) return { flat: [], tree: [] };
+  const baseDir = path.posix.dirname(ncxPath);
+  const dir = baseDir === '.' ? '' : baseDir;
+  let parsed;
+  try {
+    parsed = xmlParser.parse(xml);
+  } catch {
+    return { flat: [], tree: [] };
+  }
+  const navMap = parsed?.ncx?.navMap;
+  if (!navMap) return { flat: [], tree: [] };
+  const flat = [];
+
+  function walkNavPoint(np, depth, ancestors) {
+    if (!np || typeof np !== 'object') return null;
+    const label = collapseProseWhitespace(extractXmlText(np.navLabel?.text));
+    const src = np.content?.['@_src'];
+    let node = null;
+    if (src) {
+      const { fullPath, fragment } = resolveRelativePath(dir, src);
+      node = { label, fullPath, fragment, depth, ancestors: [...ancestors], children: [] };
+      flat.push(node);
+    }
+    const nextAncestors = label ? [...ancestors, label] : ancestors;
+    for (const child of toArray(np.navPoint)) {
+      const childNode = walkNavPoint(child, depth + 1, nextAncestors);
+      if (childNode) {
+        if (node) node.children.push(childNode);
+        else flat.push(childNode);
+      }
+    }
+    return node;
+  }
+
+  const tree = [];
+  for (const np of toArray(navMap.navPoint)) {
+    const n = walkNavPoint(np, 0, []);
+    if (n) tree.push(n);
+  }
+  return { flat, tree };
+}
+
+function parseEpub3Nav(zip, navPath) {
+  const html = readZipText(zip, navPath);
+  if (!html) return { toc: { flat: [], tree: [] }, landmarks: [] };
+  const baseDir = path.posix.dirname(navPath);
+  const dir = baseDir === '.' ? '' : baseDir;
+  const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+
+  let tocNav = null;
+  let landmarksNav = null;
+  function findNavs(n) {
+    if (!n) return;
+    if (isElement(n) && tagName(n) === 'nav') {
+      const types = getEpubType(n);
+      const role = getAttr(n, 'role').toLowerCase();
+      if (!tocNav && (types.includes('toc') || role === 'doc-toc')) tocNav = n;
+      if (!landmarksNav && (types.includes('landmarks') || role === 'doc-landmarks')) landmarksNav = n;
+    }
+    if (n.children) for (const ch of n.children) findNavs(ch);
+  }
+  findNavs(doc);
+  if (!tocNav) tocNav = findFirstTag(doc, 'nav');
+
+  // Parse nested TOC tree
+  const flat = [];
+  function parseList(olNode, depth, ancestors) {
+    const nodes = [];
+    if (!olNode || !olNode.children) return nodes;
+    for (const li of olNode.children) {
+      if (!isElement(li) || tagName(li) !== 'li') continue;
+      let linkEl = null;
+      let spanLabel = '';
+      const subLists = [];
+      for (const ch of li.children || []) {
+        if (!isElement(ch)) continue;
+        const ct = tagName(ch);
+        if (ct === 'a' && !linkEl) linkEl = ch;
+        else if ((ct === 'span' || ct === 'p' || ct === 'div') && !linkEl && !spanLabel) {
+          const innerA = findFirstTag(ch, 'a');
+          if (innerA) linkEl = innerA;
+          else spanLabel = extractInlineText(ch);
+        } else if (ct === 'ol' || ct === 'ul') {
+          subLists.push(ch);
+        }
+      }
+      const label = linkEl ? extractInlineText(linkEl) : spanLabel;
+      const href = linkEl ? getAttr(linkEl, 'href').trim() : '';
+      let node = null;
+      if (href) {
+        const { fullPath, fragment } = resolveRelativePath(dir, href);
+        node = { label, fullPath, fragment, depth, ancestors: [...ancestors], children: [] };
+        flat.push(node);
+      } else if (label) {
+        node = { label, fullPath: '', fragment: '', depth, ancestors: [...ancestors], children: [] };
+      }
+      const nextAncestors = label ? [...ancestors, label] : ancestors;
+      for (const sl of subLists) {
+        const kids = parseList(sl, depth + 1, nextAncestors);
+        if (node) node.children.push(...kids);
+        else nodes.push(...kids);
+      }
+      if (node) nodes.push(node);
+    }
+    return nodes;
+  }
+
+  let tree = [];
+  if (tocNav) {
+    const rootList = findFirstTag(tocNav, 'ol') || findFirstTag(tocNav, 'ul');
+    if (rootList) {
+      tree = parseList(rootList, 0, []);
+    }
+  }
+
+  // Parse Landmarks
+  const landmarks = [];
+  if (landmarksNav) {
+    function walkLandmarks(n) {
+      if (!n) return;
+      if (isElement(n) && tagName(n) === 'a') {
+        const href = getAttr(n, 'href').trim();
+        const types = getEpubType(n);
+        const label = extractInlineText(n);
+        if (href && types.length) {
+          const { fullPath, fragment } = resolveRelativePath(dir, href);
+          landmarks.push({ types, label, fullPath, fragment });
+        }
+        return;
+      }
+      if (n.children) for (const ch of n.children) walkLandmarks(ch);
+    }
+    walkLandmarks(landmarksNav);
+  }
+
+  return { toc: { flat, tree }, landmarks };
+}
+
+function parseOpfGuide(pkg, opfDir) {
+  const guideNode = pkg.guide || pkg['opf:guide'];
+  if (!guideNode) return [];
+  const refs = [];
+  for (const r of toArray(guideNode.reference)) {
+    const type = String(r?.['@_type'] || '').trim().toLowerCase();
+    const title = collapseProseWhitespace(r?.['@_title'] || '');
+    const href = String(r?.['@_href'] || '').trim();
+    if (!type || !href) continue;
+    const { fullPath, fragment } = resolveRelativePath(opfDir, href);
+    refs.push({ type, title, fullPath, fragment });
+  }
+  return refs;
+}
+
+// ---------- Chapter Numbering & Front/Backmatter Classification ----------
+
+function romanToInt(roman) {
+  if (!roman || typeof roman !== 'string') return null;
+  const s = roman.toUpperCase().trim();
+  if (!/^[IVXLCDM]+$/.test(s)) return null;
+  const map = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+  let total = 0;
+  for (let i = 0; i < s.length; i++) {
+    const cur = map[s[i]];
+    const next = map[s[i + 1]] || 0;
+    if (cur < next) total -= cur;
+    else total += cur;
+  }
+  return total > 0 && total < 1000 ? total : null;
+}
+
+function parseExplicitChapterInfo(headingText) {
+  const s = collapseProseWhitespace(headingText || '').replace(/\s*\[\d+\]\s*$/, '').trim();
+  if (!s) return null;
+
+  let m = s.match(
+    /^(chapter|chap\.?|canto|book|letter|part|section|stave|fytte|discourse|act)\s+(\d+|[IVXLCDM]+)\b[\s.:—–-]*(.*)$/i
+  );
+  if (m) {
+    const unitRaw = m[1].toLowerCase().replace(/\.$/, '');
+    const unit = unitRaw === 'chap' ? 'Chapter' : unitRaw[0].toUpperCase() + unitRaw.slice(1);
+    const numStr = m[2];
+    const num = /^\d+$/.test(numStr) ? parseInt(numStr, 10) : romanToInt(numStr);
+    const rest = m[3].replace(/^[\s.:—–-]+/, '').replace(/\.$/, '').trim();
+    if (num !== null) {
+      return { unit, number: num, label: `${unit} ${num}`, rest };
+    }
+  }
+
+  m = s.match(/^(\d+|[IVXLCDM]+)\.\s+(.+)$/);
+  if (m) {
+    const numStr = m[1];
+    const num = /^\d+$/.test(numStr) ? parseInt(numStr, 10) : romanToInt(numStr);
+    const rest = m[2].replace(/\.$/, '').trim();
+    if (num !== null && num <= 300) {
+      return { unit: 'Chapter', number: num, label: `Chapter ${num}`, rest };
+    }
+  }
+
+  if (/^[IVXLCDM]+\.?$/.test(s)) {
+    const num = romanToInt(s.replace(/\.$/, ''));
+    if (num !== null && num <= 200) {
+      return { unit: 'Section', number: num, label: `Section ${num}`, rest: '' };
+    }
+  }
+
+  return null;
+}
+
+function cleanHeadingTitle(raw) {
+  return collapseProseWhitespace(raw || '')
+    .replace(/\s*\[\d+\]\s*$/, '')
+    .replace(/[\s.;:]+$/, '')
+    .trim();
+}
+
+function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
+  const pathLower = fullPath.toLowerCase();
+  const labelLower = (tocLabel || '').toLowerCase().trim();
+  const contentBlocks = items.filter((it) => it.kind !== 'h' && it.kind !== 'chapter-marker' && it.kind !== 'fn-inline' && it.kind !== 'break');
+  if (contentBlocks.length === 0) return true;
+
+  const totalWords = contentBlocks.reduce((s, b) => s + countTextWords(b.text), 0);
+  const hasRealNonImage = contentBlocks.some((b) => b.kind !== 'image');
+
+  // Skip pure cover wrappers (cover image is already extracted into meta.cover)
+  if (metaFlags.isCover && totalWords < 15) return true;
+  if (/(?:^|\/)(?:cover|wrap|title-?cover|coverpage)\b/.test(pathLower) && totalWords < 15) return true;
+  if (/^cover$/i.test(labelLower) && totalWords < 15 && !hasRealNonImage) return true;
+
+  // Skip pure Table of Contents pages
+  if (metaFlags.isToc && totalWords < 1500) return true;
+  const headingItems = items.filter((it) => it.kind === 'h');
+  const firstHeading = (headingItems[0]?.text || labelLower || '').trim().toLowerCase();
+  if (/^(contents|table of contents|list of illustrations|list of figures)$/.test(firstHeading)) {
+    if (contentBlocks.every((b) => countTextWords(b.text) < 25)) return true;
+  }
+  if (/(?:^|\/)(?:nav|toc)\b/.test(pathLower) && totalWords < 120) return true;
+
+  return false;
+}
+
+function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter, metaFlags }) {
+  const pathLower = (sec.fullPath || '').toLowerCase();
+  const labelLower = (sec.tocTitle || '').toLowerCase().trim();
+  const headingLower = (sec.leadingHeadings || []).join(' ').toLowerCase().trim();
+  const contentBlocks = sec.bodyItems.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'break');
+  const totalWords = contentBlocks.reduce((s, b) => s + countTextWords(b.text), 0);
+  const firstText = (contentBlocks[0]?.text || '').trim();
+  const firstLower = firstText.toLowerCase();
+  const combinedSample = contentBlocks.slice(0, 6).map((b) => b.text).join(' ').toLowerCase();
+
+  // 1. Explicit publisher/licence/colophon/imprint/copyright landmarks or filenames -> keep at END
+  if (metaFlags.isBackBoilerplate) return 'back';
+  if (
+    /(?:^|\/)(?:imprint|colophon|uncopyright|copyright|copyright-?page|license|licence|transcriber|pg-?header|pg-?footer|halftitle|titlepage|title-?page|about-?the-?publisher|also-?by)\b/.test(pathLower)
+  ) {
+    return 'back';
+  }
+
+  // 2. Transcriber's notes, Project Gutenberg edition notes, colophons, licences -> ALWAYS keep at END
+  if (
+    /\btranscriber[’']?s?\s+notes?\b/i.test(headingLower + ' ' + labelLower + ' ' + firstLower.slice(0, 160)) ||
+    /\b(?:project gutenberg|uncopyright|colophon|imprint|copyright\s+notice|all rights reserved)\b/i.test(headingLower + ' ' + labelLower) ||
+    /^\[?colophon\b/i.test(firstText) ||
+    /^there are several editions of this ebook in the project gutenberg collection/i.test(firstText) ||
+    /^this e-?(?:text|book) was prepared\b/i.test(firstText) ||
+    /\b(?:bookcover|cover)\.(?:jpe?g|png|gif)\s*\(\d+/i.test(firstText) ||
+    (isPgLicenseText(combinedSample) && totalWords < 4500) ||
+    /^(?:copyright|colophon|imprint|licence|license|title page|half title|about the publisher|credits|publication details)$/i.test(labelLower) ||
+    /^(?:copyright|colophon|imprint|licence|license|title page|half title|about the publisher|credits)$/i.test(headingLower)
+  ) {
+    return 'back';
+  }
+
+  // 3. Very short titlepage / publication-credit stubs at the start of a book
+  if (isBeforeBodymatter && totalWords <= 85) {
+    const hasOnlyImages = contentBlocks.every((b) => b.kind === 'image');
+    if (!hasOnlyImages) {
+      const stripLetters = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+      const compactTitle = stripLetters(bookTitle);
+      const compactAuthor = stripLetters(bookAuthor);
+      const compactBody = stripLetters(combinedSample);
+      const compactHeading = stripLetters(headingLower);
+
+      const titleTokens = (bookTitle || '').toLowerCase().split(/\W+/).filter((w) => w.length > 3);
+      const authorTokens = (bookAuthor || '').toLowerCase().split(/\W+/).filter((w) => w.length > 2);
+      const allText = (headingLower + ' ' + combinedSample).trim();
+      const mentionsTitleOrAuthor =
+        titleTokens.some((t) => allText.includes(t)) ||
+        authorTokens.some((t) => allText.includes(t)) ||
+        (compactTitle.length >= 4 && (compactBody.includes(compactTitle) || compactHeading.includes(compactTitle))) ||
+        (compactAuthor.length >= 4 && compactBody.includes(compactAuthor));
+
+      const looksLikeCredit =
+        /\b(?:by|of|translated by|edited by|selected and edited|published by|printed by|london|new york|edinburgh|cambridge|boston|press|edition|volume|ebook|gutenberg|illustrated by|with an introduction)\b/i.test(allText) ||
+        (contentBlocks.length <= 6 && totalWords <= 35 && mentionsTitleOrAuthor);
+      if (looksLikeCredit && !/^(?:chapter|canto|letter|book|part|act|scene|prologue|epigraph|dedication|preface|introduction|etymology)\b/i.test(headingLower || labelLower)) {
+        return 'back';
+      }
+    }
+  }
+
+  return 'body';
+}
+
+function splitDocumentIntoSections(docData, fullPath, tocEntriesForFile, metaFlags) {
+  const { items, footnoteEntries, footnoteById } = docData;
+
+  const tocByFrag = new Map();
+  let fileTocEntry = null;
+  for (const te of tocEntriesForFile) {
+    if (!te.fragment) {
+      if (!fileTocEntry && te.label) fileTocEntry = te;
+    } else if (!tocByFrag.has(te.fragment)) {
+      tocByFrag.set(te.fragment, te);
+    }
+  }
+
+  const hasChapterMarkers = items.some((it) => it.kind === 'chapter-marker');
+  const hasMultipleTocAnchors = tocByFrag.size >= 2;
+  const h12Count = items.filter((it) => it.kind === 'h' && (it.tag === 'h1' || it.tag === 'h2')).length;
+  const splitOnH12 = !hasMultipleTocAnchors && !hasChapterMarkers && h12Count >= 2;
+  const h3Count = items.filter((it) => it.kind === 'h' && it.tag === 'h3').length;
+  const splitOnH3 = !hasMultipleTocAnchors && !hasChapterMarkers && h12Count === 0 && h3Count >= 2;
+
+  const rawSections = [];
+  let current = {
+    tocEntry: fileTocEntry,
+    tocTitle: fileTocEntry ? fileTocEntry.label : '',
+    tocDepth: fileTocEntry ? fileTocEntry.depth : 0,
+    tocAncestors: fileTocEntry ? fileTocEntry.ancestors : [],
+    matchedFrags: new Set(),
+    items: [],
+    hasContent: false,
+    fullPath,
+    docDir: docData.docDir,
+    docLang: docData.docLang,
+  };
+
+  function startNewSection(tocEntry = null, frag = '') {
+    if (current.items.length > 0) {
+      rawSections.push(current);
+    }
+    current = {
+      tocEntry,
+      tocTitle: tocEntry ? tocEntry.label : '',
+      tocDepth: tocEntry ? tocEntry.depth : 0,
+      tocAncestors: tocEntry ? tocEntry.ancestors : [],
+      matchedFrags: new Set(frag ? [frag] : []),
+      items: [],
+      hasContent: false,
+      fullPath,
+      docDir: docData.docDir,
+      docLang: docData.docLang,
+    };
+  }
+
+  for (const it of items) {
+    const matchedTocFrag = (it.ids || []).find((id) => tocByFrag.has(id));
+    const matchedToc = matchedTocFrag ? tocByFrag.get(matchedTocFrag) : null;
+
+    if (it.kind === 'chapter-marker') {
+      if (current.hasContent) {
+        startNewSection(matchedToc, matchedTocFrag || '');
+      } else if (matchedToc && !current.tocTitle) {
+        current.tocEntry = matchedToc;
+        current.tocTitle = matchedToc.label;
+        current.tocDepth = matchedToc.depth;
+        current.tocAncestors = matchedToc.ancestors;
+        if (matchedTocFrag) current.matchedFrags.add(matchedTocFrag);
+      }
+      continue;
+    }
+
+    if (it.kind === 'fn-inline') {
+      current.items.push(it);
+      continue;
+    }
+
+    let shouldSplit = false;
+    if (matchedTocFrag && current.hasContent) {
+      shouldSplit = true;
+    } else if (it.kind === 'h' && current.hasContent) {
+      if (splitOnH12 && (it.tag === 'h1' || it.tag === 'h2')) {
+        shouldSplit = true;
+      } else if (splitOnH3 && it.tag === 'h3') {
+        shouldSplit = true;
+      }
+    }
+
+    if (shouldSplit) {
+      startNewSection(matchedToc, matchedTocFrag || '');
+    } else if (matchedToc && !current.tocTitle && !current.hasContent) {
+      current.tocEntry = matchedToc;
+      current.tocTitle = matchedToc.label;
+      current.tocDepth = matchedToc.depth;
+      current.tocAncestors = matchedToc.ancestors;
+      if (matchedTocFrag) current.matchedFrags.add(matchedTocFrag);
+    }
+
+    for (const id of it.ids || []) current.matchedFrags.add(id);
+    current.items.push(it);
+    if (it.kind !== 'h' && it.kind !== 'break') {
+      current.hasContent = true;
+    }
+  }
+  if (current.items.length > 0) {
+    rawSections.push(current);
+  }
+
+  const validSections = rawSections.filter((sec) => {
+    const nonMeta = sec.items.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'chapter-marker');
+    if (isPureSkipSection(fullPath, nonMeta, sec.tocTitle, metaFlags)) return false;
+    return nonMeta.some((it) => it.kind !== 'h' && it.kind !== 'break');
+  });
+
+  return validSections.map((sec) => {
+    const leadingHeadings = [];
+    let bodyStartIdx = 0;
+    while (bodyStartIdx < sec.items.length && sec.items[bodyStartIdx].kind === 'h') {
+      leadingHeadings.push(sec.items[bodyStartIdx]);
+      bodyStartIdx++;
+    }
+    const headingTexts = leadingHeadings.map((h) => h.text);
+    const bodyItems = sec.items.slice(bodyStartIdx);
+
+    return {
+      fullPath: sec.fullPath,
+      tocEntry: sec.tocEntry,
+      tocTitle: sec.tocTitle,
+      tocDepth: sec.tocDepth,
+      tocAncestors: sec.tocAncestors,
+      matchedFrags: sec.matchedFrags,
+      leadingHeadings: headingTexts,
+      bodyItems,
+      footnoteById,
+      footnoteEntries,
+      docDir: sec.docDir,
+      docLang: sec.docLang,
+      metaFlags,
+    };
+  });
+}
+
+function deriveChapterHeading(sec, fallbackIndex) {
+  const headings = sec.leadingHeadings.map(cleanHeadingTitle).filter((h) => h && !/^(?:contents|table of contents)$/i.test(h));
+  const rawToc = cleanHeadingTitle(sec.tocTitle || '');
+  const cleanToc = /^(?:contents|table of contents)$/i.test(rawToc) ? '' : rawToc;
+  let rawHeading = '';
+  let explicit = null;
+
+  if (headings.length >= 2) {
+    const firstInfo = parseExplicitChapterInfo(headings[0]);
+    if (firstInfo && !firstInfo.rest) {
+      explicit = {
+        ...firstInfo,
+        rest: headings.slice(1).join(' — ').replace(/\.$/, '').trim(),
+      };
+      rawHeading = `${headings[0]} ${headings.slice(1).join(' ')}`;
+    } else {
+      rawHeading = headings.join(' — ');
+      explicit = parseExplicitChapterInfo(rawHeading) || parseExplicitChapterInfo(headings[0]);
+    }
+  } else if (headings.length === 1) {
+    rawHeading = headings[0];
+    explicit = parseExplicitChapterInfo(rawHeading);
+  }
+
+  if (!explicit && cleanToc) {
+    explicit = parseExplicitChapterInfo(cleanToc);
+  }
+
+  let title = '';
+  let label = '';
+  let explicitNumber = null;
+
+  if (explicit) {
+    explicitNumber = explicit.number;
+    label = explicit.label;
+    title = explicit.rest || cleanToc || explicit.label;
+    if (!explicit.rest && cleanToc) {
+      const tocInfo = parseExplicitChapterInfo(cleanToc);
+      if (tocInfo && tocInfo.rest) title = tocInfo.rest;
+    }
+  } else {
+    title = cleanHeadingTitle(headings[0] || cleanToc || '');
+    if (!title) {
+      // Name short quoted opening sections "Epigraph" instead of "Section 1"
+      const bodyTextBlocks = (sec.bodyItems || []).filter((it) => it.kind !== 'fn-inline' && it.kind !== 'break');
+      const totalW = bodyTextBlocks.reduce((s, b) => s + countTextWords(b.text), 0);
+      if (fallbackIndex === 1 && bodyTextBlocks.length <= 2 && totalW > 0 && totalW <= 90) {
+        title = 'Epigraph';
+      } else {
+        title = `Section ${fallbackIndex}`;
+      }
+    }
+    label = '';
+  }
+
+  title = cleanHeadingTitle(title) || `Section ${fallbackIndex}`;
+  return { title, label, explicitNumber };
+}
+
+// ---------- Main EPUB Import Functions ----------
+
+export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub', options = {}) {
+  if (!archiveDir || typeof archiveDir !== 'string') {
+    throw httpError(400, 'Archive directory is required.');
+  }
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+  if (buf.length === 0) {
+    throw httpError(400, 'The file is empty.');
+  }
+
+  let zip;
+  try {
+    zip = new AdmZip(buf);
+  } catch {
+    throw httpError(400, 'File is not a valid EPUB archive.');
+  }
+
+  // 1. Read META-INF/container.xml
+  const containerXml = readZipText(zip, 'META-INF/container.xml');
+  if (!containerXml) {
+    throw httpError(400, 'EPUB is missing META-INF/container.xml.');
+  }
+
+  let containerParsed;
+  try {
+    containerParsed = xmlParser.parse(containerXml);
+  } catch {
+    throw httpError(400, 'Could not read EPUB container.xml.');
+  }
+
+  const rootfiles = toArray(containerParsed?.container?.rootfiles?.rootfile);
+  const opfRoot =
+    rootfiles.find((r) => r?.['@_media-type'] === 'application/oebps-package+xml') ||
+    rootfiles[0];
+  const opfPath = opfRoot?.['@_full-path'];
+  if (!opfPath) {
+    throw httpError(400, 'EPUB container.xml does not point to a package file.');
+  }
+
+  // 2. Parse OPF XML
+  const opfXml = readZipText(zip, opfPath);
+  if (!opfXml) {
+    throw httpError(400, 'EPUB package file is missing from the archive.');
+  }
+
+  let opfParsed;
+  try {
+    opfParsed = xmlParser.parse(opfXml);
+  } catch {
+    throw httpError(400, 'Could not read the EPUB package metadata.');
+  }
+
+  const pkg = opfParsed?.package || opfParsed?.['opf:package'] || Object.values(opfParsed || {})[0];
+  if (!pkg) {
+    throw httpError(400, 'EPUB package root element is missing.');
+  }
+
+  const opfBaseDir = path.posix.dirname(normalizeZipPath(opfPath));
+  const opfDir = opfBaseDir === '.' ? '' : opfBaseDir;
+
+  // Metadata
+  const metaNode = pkg.metadata || pkg['opf:metadata'] || {};
+  const refinesMap = parseRefinesMap(metaNode);
+  const { title, subtitle } = parseOpfTitles(metaNode, refinesMap, filename);
+  const short = parseShortTitle(title);
+  const { author, authorSort, translator } = parseOpfCreators(metaNode, refinesMap);
+  const { year, yearLabel } = parseOriginalPublicationYear(metaNode);
+  const rawLang = extractXmlText(getMetadataField(metaNode, 'language'));
+  const language = normalizeLanguage(rawLang);
+  const subjects = [...new Set(extractXmlTextList(getMetadataField(metaNode, 'subject')).map(collapseProseWhitespace).filter(Boolean))];
+  const sourceHash = computeSourceHash(buf);
+  const workSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
+  const workId = options.workIdOverride || `w-${workSlug}`;
+
+  // Manifest + CSS hints
+  const manifestNode = pkg.manifest || pkg['opf:manifest'] || {};
+  const manifest = new Map();
+  const manifestByPath = new Map();
+  let navFullPath = null;
+  let ncxFullPath = null;
+  const cssHints = createEmptyCssHints();
+
+  for (const item of toArray(manifestNode.item)) {
+    const id = item?.['@_id'];
+    const href = item?.['@_href'];
+    if (!id || !href) continue;
+    const mediaType = String(item?.['@_media-type'] || '').toLowerCase();
+    const properties = String(item?.['@_properties'] || '').toLowerCase();
+    const { fullPath } = resolveRelativePath(opfDir, href);
+    const entry = { id, href, fullPath, mediaType, properties };
+    manifest.set(id, entry);
+    manifestByPath.set(fullPath.toLowerCase(), entry);
+
+    if (properties.split(/\s+/).includes('nav')) navFullPath = fullPath;
+    if (mediaType === 'application/x-dtbncx+xml') ncxFullPath = fullPath;
+    if (mediaType === 'text/css' || fullPath.toLowerCase().endsWith('.css')) {
+      const css = readZipText(zip, fullPath);
+      if (css) parseCssHints(css, cssHints);
+    }
+  }
+
+  // Spine
+  const spineNode = pkg.spine || pkg['opf:spine'] || {};
+  const spineDir = String(spineNode?.['@_page-progression-direction'] || '').trim().toLowerCase();
+  const spineTocId = spineNode?.['@_toc'];
+  if (!ncxFullPath && spineTocId && manifest.has(spineTocId)) {
+    ncxFullPath = manifest.get(spineTocId).fullPath;
+  }
+
+  const spineItems = [];
+  for (const ref of toArray(spineNode.itemref)) {
+    const idref = ref?.['@_idref'];
+    if (!idref || !manifest.has(idref)) continue;
+    const m = manifest.get(idref);
+    const isHtml =
+      m.mediaType === 'application/xhtml+xml' ||
+      m.mediaType === 'text/html' ||
+      /\.(xhtml|html|htm)$/i.test(m.fullPath);
+    if (!isHtml) continue;
+    if (m.properties.split(/\s+/).includes('nav')) continue;
+    spineItems.push(m);
+  }
+
+  if (spineItems.length === 0) {
+    throw httpError(400, 'EPUB has no readable chapters in its spine.');
+  }
+
+  // Parse TOC (NCX + EPUB 3 Nav), Landmarks & Guide
+  const ncxData = ncxFullPath ? parseNcxToc(zip, ncxFullPath) : { flat: [], tree: [] };
+  const navData = navFullPath ? parseEpub3Nav(zip, navFullPath) : { toc: { flat: [], tree: [] }, landmarks: [] };
+  const chosenToc = navData.toc.flat.length >= ncxData.flat.length ? navData.toc : ncxData;
+  const guideRefs = parseOpfGuide(pkg, opfDir);
+  const landmarks = navData.landmarks;
+
+  // Cover extraction + dominant spine colour
+  const coverImg = extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks);
+  const coverSpineColor = coverImg ? extractDominantSpineColor(coverImg.buffer, coverImg.ext) : null;
+
+  // Build path-level landmark flags
+  const pathFlags = new Map();
+  const markPathFlag = (p, key) => {
+    if (!p) return;
+    const k = p.toLowerCase();
+    if (!pathFlags.has(k)) pathFlags.set(k, {});
+    pathFlags.get(k)[key] = true;
+  };
+
+  let bodymatterPath = null;
+  let bodymatterFrag = '';
+  for (const l of landmarks) {
+    if (l.types.includes('bodymatter') && !bodymatterPath) {
+      bodymatterPath = l.fullPath.toLowerCase();
+      bodymatterFrag = l.fragment || '';
+    }
+    if (l.types.includes('cover')) markPathFlag(l.fullPath, 'isCover');
+    if (l.types.includes('toc')) markPathFlag(l.fullPath, 'isToc');
+    if (l.types.some((t) => /^(copyright-page|colophon|imprint|titlepage|halftitlepage|backmatter)$/.test(t))) {
+      markPathFlag(l.fullPath, 'isBackBoilerplate');
+    }
+    if (l.types.some((t) => /^(endnotes|rearnotes|footnotes)$/.test(t))) {
+      markPathFlag(l.fullPath, 'isEndnotesDoc');
+    }
+  }
+  for (const g of guideRefs) {
+    if (g.type === 'text' && !bodymatterPath) {
+      bodymatterPath = g.fullPath.toLowerCase();
+      bodymatterFrag = g.fragment || '';
+    }
+    if (g.type === 'cover') markPathFlag(g.fullPath, 'isCover');
+    if (g.type === 'toc') markPathFlag(g.fullPath, 'isToc');
+    if (/^(copyright-page|colophon|title-page|imprint)$/.test(g.type)) {
+      markPathFlag(g.fullPath, 'isBackBoilerplate');
+    }
+    if (g.type === 'notes') markPathFlag(g.fullPath, 'isEndnotesDoc');
+  }
+
+  // Asset extraction callback (deduplicates images by normalized zip path)
+  const assetCache = new Map(); // zipPathLower -> { src, width, height, filename }
+  const extractedAssets = [];
+  const resolveImage = (rawSrc, sourcePath) => {
+    if (!rawSrc || /^(?:https?:|data:)/i.test(rawSrc)) return null;
+    const baseDir = sourcePath ? path.posix.dirname(sourcePath) : opfDir;
+    const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
+    const key = fullPath.toLowerCase();
+    if (assetCache.has(key)) return assetCache.get(key);
+    const rawBuf = readZipBuffer(zip, fullPath);
+    if (!rawBuf) {
+      assetCache.set(key, null);
+      return null;
+    }
+    const manifestItem = manifestByPath.get(key);
+    const checked = inspectAndSanitizeImage(rawBuf, manifestItem?.mediaType || '', fullPath);
+    if (!checked) {
+      assetCache.set(key, null);
+      return null;
+    }
+    // Skip tiny 1x1 tracking/spacer pixels
+    if (checked.width && checked.height && checked.width <= 2 && checked.height <= 2) {
+      assetCache.set(key, null);
+      return null;
+    }
+    const assetFilename = sanitizeAssetFilename(fullPath, extractedAssets.length + 1, checked.ext);
+    extractedAssets.push({ filename: assetFilename, buffer: checked.buffer });
+    const info = {
+      src: `assets/${assetFilename}`,
+      width: checked.width,
+      height: checked.height,
+      filename: assetFilename,
+    };
+    assetCache.set(key, info);
+    return info;
+  };
+
+  // Map TOC entries by file
+  const tocByFile = new Map();
+  for (const te of chosenToc.flat) {
+    if (!te.fullPath) continue;
+    const key = te.fullPath.toLowerCase();
+    if (!tocByFile.has(key)) tocByFile.set(key, []);
+    tocByFile.get(key).push(te);
+  }
+
+  // 3. First pass: extract every spine document and build cross-file footnote index
+  const extractedDocs = [];
+  const globalFnByFileFrag = new Map(); // `${filePathLower}#${frag}` -> fnEntry
+  const globalFnByFrag = new Map();     // frag -> fnEntry (fallback when unique)
+  const allBoilerplateTexts = [];
+
+  for (const spineItem of spineItems) {
+    const html = readZipText(zip, spineItem.fullPath);
+    if (!html) continue;
+    const docData = extractHtmlDocument(html, {
+      sourcePath: spineItem.fullPath,
+      cssHints,
+      resolveImage,
+      defaultDir: spineDir === 'rtl' ? 'rtl' : '',
+      defaultLang: rawLang,
+    });
+    if (docData.boilerplateTexts.length) {
+      allBoilerplateTexts.push(...docData.boilerplateTexts);
+    }
+
+    const pathLower = spineItem.fullPath.toLowerCase();
+    for (const fn of docData.footnoteEntries) {
+      for (const aid of fn.allIds) {
+        globalFnByFileFrag.set(`${pathLower}#${aid}`, fn);
+        if (!globalFnByFrag.has(aid)) globalFnByFrag.set(aid, fn);
+      }
+    }
+
+    // Check if document itself is marked via body epub:type
+    const flags = { ...(pathFlags.get(pathLower) || {}) };
+    if (docData.bodyEpubTypes.some((t) => /^(copyright-page|colophon|imprint|titlepage|halftitlepage)$/.test(t))) {
+      flags.isBackBoilerplate = true;
+    }
+    if (docData.bodyEpubTypes.includes('cover')) flags.isCover = true;
+    if (docData.bodyEpubTypes.includes('toc')) flags.isToc = true;
+    if (
+      docData.bodyEpubTypes.some((t) => /^(endnotes|rearnotes|footnotes)$/.test(t)) ||
+      /(?:^|\/)(?:endnotes|footnotes|rearnotes)\b/i.test(pathLower)
+    ) {
+      flags.isEndnotesDoc = true;
+    }
+
+    extractedDocs.push({ spineItem, docData, flags });
+  }
+
+  // 4. Split documents into sections, merging spine-chunk continuations
+  const rawSections = [];
+  let passedBodymatter = !bodymatterPath;
+  const endnotesOnlyDocs = new Set();
+
+  for (const { spineItem, docData, flags } of extractedDocs) {
+    const pathLower = spineItem.fullPath.toLowerCase();
+    if (bodymatterPath && pathLower === bodymatterPath) {
+      passedBodymatter = true;
+    }
+    // If this document is purely an endnotes file (has footnotes extracted and almost no body blocks),
+    // track it separately so referenced notes go to their chapters instead of creating a duplicate chapter.
+    const nonFnBlocks = docData.items.filter((it) => it.kind !== 'h' && it.kind !== 'fn-inline' && it.kind !== 'chapter-marker' && it.kind !== 'break');
+    if (flags.isEndnotesDoc && docData.footnoteEntries.length > 0 && nonFnBlocks.length === 0) {
+      endnotesOnlyDocs.add(pathLower);
+      continue;
+    }
+
+    const fileToc = tocByFile.get(pathLower) || [];
+    const sections = splitDocumentIntoSections(docData, spineItem.fullPath, fileToc, flags);
+    for (let si = 0; si < sections.length; si++) {
+      const sec = sections[si];
+      sec.isBeforeBodymatter = !passedBodymatter;
+      if (
+        si === 0 &&
+        rawSections.length > 0 &&
+        sec.leadingHeadings.length === 0 &&
+        !sec.tocTitle &&
+        !flags.isBackBoilerplate &&
+        !rawSections[rawSections.length - 1].metaFlags?.isBackBoilerplate
+      ) {
+        const prev = rawSections[rawSections.length - 1];
+        prev.bodyItems.push(...sec.bodyItems);
+        for (const [k, v] of sec.footnoteById.entries()) {
+          if (!prev.footnoteById.has(k)) prev.footnoteById.set(k, v);
+        }
+        prev.footnoteEntries.push(...sec.footnoteEntries);
+      } else {
+        rawSections.push(sec);
+      }
+    }
+  }
+
+  if (rawSections.length === 0) {
+    throw httpError(400, 'No readable text could be extracted from this EPUB.');
+  }
+
+  // 5. Partition into main body sections (first real page first!) vs backmatter (licences, transcriber's notes, colophons kept at the end!)
+  const bodySections = [];
+  const backSections = [];
+  let seenRealBody = false;
+
+  for (const sec of rawSections) {
+    const isBefore = !seenRealBody && (bodymatterPath ? sec.isBeforeBodymatter : true);
+    const matter = classifySectionMatter(sec, title, author, {
+      isBeforeBodymatter: isBefore,
+      metaFlags: sec.metaFlags || {},
+    });
+    sec.matter = matter;
+    if (matter === 'back') {
+      backSections.push(sec);
+    } else {
+      seenRealBody = true;
+      bodySections.push(sec);
+    }
+  }
+
+  // Never empty out a book if every section was classified as backmatter
+  const orderedSections = bodySections.length > 0
+    ? [...bodySections, ...backSections]
+    : rawSections.map((s) => ({ ...s, matter: 'body' }));
+
+  // Append collected Project Gutenberg header/footer licence text as a clean backmatter section at the end
+  if (allBoilerplateTexts.length > 0) {
+    const uniqueBoiler = [];
+    const seenBoiler = new Set();
+    for (const bt of allBoilerplateTexts) {
+      const key = bt.slice(0, 120).toLowerCase();
+      if (!seenBoiler.has(key)) {
+        seenBoiler.add(key);
+        uniqueBoiler.push(bt);
+      }
+    }
+    if (uniqueBoiler.length > 0) {
+      orderedSections.push({
+        fullPath: '__backmatter_licence__',
+        tocEntry: null,
+        tocTitle: 'Edition & Licence',
+        tocDepth: 0,
+        tocAncestors: [],
+        matchedFrags: new Set(),
+        leadingHeadings: ['Edition & Licence'],
+        bodyItems: uniqueBoiler.map((t) => ({ kind: 'p', text: t, em: [], strong: [], sc: [], ids: [], fnHrefs: [] })),
+        footnoteById: new Map(),
+        footnoteEntries: [],
+        docDir: '',
+        docLang: rawLang,
+        matter: 'back',
+      });
+    }
+  }
+
+  // 6. Derive chapter headings & build unique IDs while strictly preserving reading order in filenames (001.json, 002.json, ...)
+  const headingsInfo = orderedSections.map((sec, idx) => deriveChapterHeading(sec, idx + 1));
+
+  // Decide whether body chapters use explicit chapter numbers for their IDs (e.g. t-moby-dick-42)
+  const bodyCount = bodySections.length > 0 ? bodySections.length : orderedSections.length;
+  const explicitBodyIndices = [];
+  for (let i = 0; i < bodyCount; i++) {
+    if (headingsInfo[i].explicitNumber !== null) explicitBodyIndices.push(i);
+  }
+  const firstExplicitIdx = explicitBodyIndices.length > 0 ? explicitBodyIndices[0] : -1;
+  const remainingAfterFirst = firstExplicitIdx >= 0 ? bodyCount - firstExplicitIdx : 0;
+  const useExplicitIds =
+    explicitBodyIndices.length >= 3 &&
+    firstExplicitIdx >= 0 &&
+    firstExplicitIdx <= Math.min(10, Math.floor(bodyCount * 0.35)) &&
+    explicitBodyIndices.length / Math.max(1, remainingAfterFirst) >= 0.5 &&
+    headingsInfo.slice(0, bodyCount).some((h) => h.explicitNumber === 1 || h.explicitNumber === 2);
+
+  const reservedNums = new Set();
+  if (useExplicitIds) {
+    for (let i = firstExplicitIdx; i < bodyCount; i++) {
+      const n = headingsInfo[i].explicitNumber;
+      if (n !== null && !reservedNums.has(n)) reservedNums.add(n);
+    }
+  }
+
+  const usedIds = new Set();
+  const usedNumbers = new Set();
+  let maxNumber = 0;
+  let preCount = 0;
+  let backCount = 0;
+  let seqNum = 0;
+
+  const referencedGlobalFns = new Set();
+  const builtTexts = [];
+  const sectionToTextId = new Map();
+  const fileFragToTextId = new Map();
+  const fileFirstTextId = new Map();
+  let totalWords = 0;
+  let overallRtlChars = 0;
+  let overallTotalBlocks = 0;
+
+  for (let i = 0; i < orderedSections.length; i++) {
+    const sec = orderedSections[i];
+    const info = headingsInfo[i];
+    const isBack = sec.matter === 'back';
+
+    let textId;
+    let chapN;
+
+    if (isBack) {
+      backCount++;
+      chapN = i + 1;
+      textId = `t-${workSlug}-end-${backCount}`;
+    } else if (useExplicitIds) {
+      if (i < firstExplicitIdx && info.explicitNumber === null) {
+        preCount++;
+        chapN = 0;
+        textId = `t-${workSlug}-pre-${preCount}`;
+      } else if (info.explicitNumber !== null && !usedNumbers.has(info.explicitNumber)) {
+        chapN = info.explicitNumber;
+        usedNumbers.add(chapN);
+        if (chapN > maxNumber) maxNumber = chapN;
+        textId = `t-${workSlug}-${chapN}`;
+      } else {
+        let candidate = maxNumber + 1;
+        while (usedNumbers.has(candidate) || reservedNums.has(candidate)) candidate++;
+        chapN = candidate;
+        usedNumbers.add(chapN);
+        if (chapN > maxNumber) maxNumber = chapN;
+        textId = `t-${workSlug}-${chapN}`;
+      }
+    } else {
+      seqNum++;
+      chapN = seqNum;
+      usedNumbers.add(chapN);
+      textId = `t-${workSlug}-${chapN}`;
+    }
+
+    let suffix = 2;
+    const baseTextId = textId;
+    while (usedIds.has(textId)) {
+      textId = `${baseTextId}-${suffix++}`;
+    }
+    usedIds.add(textId);
+
+    // Filename ALWAYS follows sequential reading order so archive.mjs naturalSort never scrambles chapters!
+    const fileStem = String(i + 1).padStart(3, '0');
+
+    // Track TOC mapping
+    sectionToTextId.set(sec, textId);
+    const pLower = (sec.fullPath || '').toLowerCase();
+    if (!fileFirstTextId.has(pLower)) fileFirstTextId.set(pLower, textId);
+    for (const frag of sec.matchedFrags || []) {
+      if (!fileFragToTextId.has(`${pLower}#${frag}`)) {
+        fileFragToTextId.set(`${pLower}#${frag}`, textId);
+      }
+    }
+
+    // Build blocks & footnotes (with exact UTF-16 refs[{at, id, mark}]!)
+    const blocks = [];
+    const orderedFnEntries = []; // { entry, blockId }
+    const fnEntryToId = new Map();
+    const blockPendingRefs = new Map(); // blockId -> [{ at, entry, mark }]
+    const sectionInlineFns = [];
+    let poemLineNum = 0;
+
+    const getOrRegisterFn = (entry, callingBlockId) => {
+      if (fnEntryToId.has(entry)) return fnEntryToId.get(entry);
+      const fnId = `${textId}:fn${orderedFnEntries.length + 1}`;
+      fnEntryToId.set(entry, fnId);
+      orderedFnEntries.push({ entry, blockId: callingBlockId, fnId });
+      referencedGlobalFns.add(entry);
+      return fnId;
+    };
+
+    for (let bi = 0; bi < sec.bodyItems.length; bi++) {
+      const item = sec.bodyItems[bi];
+      if (item.kind === 'fn-inline') {
+        const prevBlockId = blocks.length > 0 ? blocks[blocks.length - 1].id : `${textId}:1`;
+        sectionInlineFns.push({ entry: item.fnEntry, fallbackBlockId: prevBlockId });
+        continue;
+      }
+
+      // Plain-paragraph inline asterisk/dagger footnotes (common in older PG EPUBs like Moby-Dick)
+      if (item.kind === 'p' && blocks.length > 0) {
+        const prevBlock = blocks[blocks.length - 1];
+        const markerMatch = prevBlock.kind === 'p' && prevBlock.text.match(/(\*|†|‡)\s*$/);
+        if (markerMatch) {
+          const mark = markerMatch[1];
+          if (item.text.startsWith(mark) && item.text.length > mark.length + 8 && !item.text.startsWith(mark + mark)) {
+            const fnBody = item.text.slice(mark.length).trim();
+            if (fnBody) {
+              // Strip the printed trailing mark from prevBlock.text and record its exact offset in refs!
+              const newPrevText = prevBlock.text.slice(0, prevBlock.text.length - markerMatch[0].length).trimEnd();
+              const atPos = newPrevText.length;
+              prevBlock.text = newPrevText;
+              const syntheticEntry = {
+                htmlId: '',
+                allIds: [],
+                mark,
+                paragraphs: [fnBody],
+              };
+              const fnId = getOrRegisterFn(syntheticEntry, prevBlock.id);
+              if (!prevBlock.refs) prevBlock.refs = [];
+              prevBlock.refs.push({ at: atPos, id: fnId, mark });
+              if (!prevBlock.fn) prevBlock.fn = [];
+              if (!prevBlock.fn.includes(fnId)) prevBlock.fn.push(fnId);
+              continue;
+            }
+          }
+        }
+      }
+
+      const blockNum = blocks.length + 1;
+      const blockId = `${textId}:${blockNum}`;
+      const block = {
+        id: blockId,
+        n: blockNum,
+        kind: item.kind,
+        text: item.text || '',
+      };
+
+      if (item.kind === 'h') {
+        block.type = 'heading';
+        block.level = item.level || 2;
+      } else if (item.kind === 'break') {
+        block.type = 'break';
+        poemLineNum = 0;
+      } else if (item.kind === 'verse') {
+        block.type = 'stanza';
+        const lineObjs = item.lines || item.text.split('\n').map((t) => ({ text: t, indent: 0 }));
+        block.lines = lineObjs.map((l) => {
+          poemLineNum++;
+          return {
+            n: poemLineNum,
+            text: l.text,
+            ...(l.indent ? { indent: l.indent } : {}),
+          };
+        });
+      } else if (item.kind === 'image') {
+        block.type = 'image';
+        block.src = item.src;
+        if (item.width) block.width = item.width;
+        if (item.height) block.height = item.height;
+        if (item.alt) block.alt = item.alt;
+        if (item.caption) block.caption = item.caption;
+        poemLineNum = 0;
+      } else if (item.kind === 'table') {
+        block.type = 'table';
+        if (item.caption) block.caption = item.caption;
+        block.headers = item.headers || [];
+        block.rows = item.rows || [];
+        poemLineNum = 0;
+      } else if (item.kind === 'letter') {
+        block.type = 'letter';
+        if (item.dateline) block.dateline = item.dateline;
+        if (item.salutation) block.salutation = item.salutation;
+        if (item.paragraphs) block.paragraphs = item.paragraphs;
+        if (item.signature) block.signature = item.signature;
+        if (item.postscript) block.postscript = item.postscript;
+        poemLineNum = 0;
+      } else if (item.kind === 'quote') {
+        block.type = 'quote';
+        if (item.attribution) block.attribution = item.attribution;
+        poemLineNum = 0;
+      } else {
+        block.type = 'para';
+        poemLineNum = 0;
+      }
+
+      if (item.em && item.em.length) block.em = item.em;
+      if (item.strong && item.strong.length) block.strong = item.strong;
+      if (item.sc && item.sc.length) block.sc = item.sc;
+      if (item.dropcap) block.dropcap = item.dropcap;
+      if (item.dir) block.dir = item.dir;
+      if (item.lang) block.lang = item.lang;
+      if (item.pageLabel) block.pageLabel = item.pageLabel;
+
+      if (block.dir === 'rtl') overallRtlChars++;
+      overallTotalBlocks++;
+
+      // Resolve footnote hrefs (same-file first, then cross-file endnotes!)
+      if (item.fnHrefs && item.fnHrefs.length > 0) {
+        const refsForBlock = [];
+        for (const ref of item.fnHrefs) {
+          const targetLower = (ref.targetPath || sec.fullPath || '').toLowerCase();
+          const fnEntry =
+            sec.footnoteById.get(ref.frag) ||
+            globalFnByFileFrag.get(`${targetLower}#${ref.frag}`) ||
+            (ref.isNoteRef ? globalFnByFrag.get(ref.frag) : null);
+          if (fnEntry) {
+            const fnId = getOrRegisterFn(fnEntry, blockId);
+            const at = Math.max(0, Math.min(block.text.length, typeof ref.at === 'number' ? ref.at : block.text.length));
+            const mark = ref.mark || fnEntry.mark || '*';
+            refsForBlock.push({ at, id: fnId, mark });
+          }
+        }
+        if (refsForBlock.length > 0) {
+          block.refs = refsForBlock;
+          block.fn = [...new Set(refsForBlock.map((r) => r.id))];
+        }
+      }
+
+      blocks.push(block);
+    }
+
+    // Trim leading/trailing decorative <hr> breaks and collapse consecutive breaks
+    while (blocks.length && blocks[0].kind === 'break' && !blocks[0].text) {
+      blocks.shift();
+    }
+    while (blocks.length && blocks[blocks.length - 1].kind === 'break' && !blocks[blocks.length - 1].text) {
+      blocks.pop();
+    }
+    const compactedBlocks = [];
+    for (const b of blocks) {
+      if (b.kind === 'break' && compactedBlocks.length > 0 && compactedBlocks[compactedBlocks.length - 1].kind === 'break') {
+        continue;
+      }
+      compactedBlocks.push(b);
+    }
+    // Renumber blocks cleanly if any leading breaks were trimmed
+    if (compactedBlocks.length !== blocks.length) {
+      const oldToNewId = new Map();
+      blocks.length = 0;
+      for (let bi = 0; bi < compactedBlocks.length; bi++) {
+        const b = compactedBlocks[bi];
+        const newN = bi + 1;
+        const newId = `${textId}:${newN}`;
+        oldToNewId.set(b.id, newId);
+        b.n = newN;
+        b.id = newId;
+        blocks.push(b);
+      }
+      for (const fne of orderedFnEntries) {
+        if (oldToNewId.has(fne.blockId)) fne.blockId = oldToNewId.get(fne.blockId);
+      }
+      for (const sfn of sectionInlineFns) {
+        if (oldToNewId.has(sfn.fallbackBlockId)) sfn.fallbackBlockId = oldToNewId.get(sfn.fallbackBlockId);
+      }
+    }
+
+    // Attach unreferenced inline footnotes from this section
+    const blockById = new Map(blocks.map((b) => [b.id, b]));
+    for (const { entry, fallbackBlockId } of sectionInlineFns) {
+      if (!fnEntryToId.has(entry)) {
+        const fnId = getOrRegisterFn(entry, fallbackBlockId);
+        const caller = blockById.get(fallbackBlockId);
+        if (caller) {
+          if (!caller.fn) caller.fn = [];
+          if (!caller.fn.includes(fnId)) caller.fn.push(fnId);
+          if (!caller.refs) caller.refs = [];
+          caller.refs.push({ at: caller.text.length, id: fnId, mark: entry.mark || '*' });
+        }
+      }
+    }
+
+    const footnotes = orderedFnEntries.map(({ entry, blockId, fnId }) => ({
+      id: fnId,
+      mark: entry.mark || '*',
+      block: blockId,
+      paragraphs: entry.paragraphs,
+      ...(entry.em ? { em: entry.em } : {}),
+      ...(entry.strong ? { strong: entry.strong } : {}),
+      ...(entry.sc ? { sc: entry.sc } : {}),
+    }));
+
+    const verseBlocks = blocks.filter((b) => b.kind === 'verse').length;
+    const textBlocks = blocks.filter((b) => b.kind !== 'image' && b.kind !== 'break').length;
+    const form = textBlocks > 0 && verseBlocks / textBlocks > 0.5 ? 'verse' : 'prose';
+
+    const chapterWords =
+      blocks.reduce((sum, b) => sum + countTextWords(b.text), 0) +
+      footnotes.reduce((sum, f) => sum + countTextWords(f.paragraphs), 0);
+    const chapterChars =
+      blocks.reduce((sum, b) => sum + (b.text ? b.text.length : 0), 0) +
+      footnotes.reduce((sum, f) => sum + f.paragraphs.reduce((ps, p) => ps + p.length, 0), 0);
+    totalWords += chapterWords;
+
+    const sampleText = blocks.slice(0, 6).map((b) => b.text).join(' ');
+    const chapDir = detectDirection(sampleText, sec.docDir || (spineDir === 'rtl' ? 'rtl' : ''), sec.docLang || rawLang);
+    // Only send `label` when the book itself prints one (never fabricate "Chapter N" from position).
+    const chapLabel = info.label || '';
+    const tocPath = [...(sec.tocAncestors || []), info.title].filter(Boolean);
+
+    const textObj = {
+      id: textId,
+      workId,
+      n: i + 1,
+      title: info.title,
+      short: chapLabel || info.title,
+      ...(chapLabel ? { label: chapLabel } : {}),
+      matter: isBack ? 'back' : 'body',
+      depth: sec.tocDepth || 0,
+      ...(tocPath.length ? { tocPath } : {}),
+      ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
+      ...(sec.docLang && sec.docLang !== rawLang ? { lang: sec.docLang } : {}),
+      form,
+      words: chapterWords,
+      chars: chapterChars,
+      blocks,
+      footnotes,
+    };
+
+    builtTexts.push({ filename: `${fileStem}.json`, data: textObj, sec });
+  }
+
+  // Keep any unreferenced endnotes from separate endnotes-only spine docs at the end so nothing is lost
+  const unreferencedEndnotes = [];
+  for (const { spineItem, docData } of extractedDocs) {
+    if (!endnotesOnlyDocs.has(spineItem.fullPath.toLowerCase())) continue;
+    for (const fn of docData.footnoteEntries) {
+      if (!referencedGlobalFns.has(fn)) unreferencedEndnotes.push(fn);
+    }
+  }
+  if (unreferencedEndnotes.length > 0) {
+    backCount++;
+    const noteTextId = `t-${workSlug}-end-${backCount}`;
+    const blocks = unreferencedEndnotes.map((fn, idx) => ({
+      id: `${noteTextId}:${idx + 1}`,
+      n: idx + 1,
+      type: 'para',
+      kind: 'p',
+      text: `${fn.mark ? `${fn.mark}. ` : ''}${fn.paragraphs.join('\n\n')}`,
+    }));
+    const noteWords = blocks.reduce((s, b) => s + countTextWords(b.text), 0);
+    const noteChars = blocks.reduce((s, b) => s + b.text.length, 0);
+    totalWords += noteWords;
+    builtTexts.push({
+      filename: `${String(builtTexts.length + 1).padStart(3, '0')}.json`,
+      data: {
+        id: noteTextId,
+        workId,
+        n: builtTexts.length + 1,
+        title: 'Notes',
+        short: 'Notes',
+        label: 'Notes',
+        matter: 'back',
+        depth: 0,
+        tocPath: ['Notes'],
+        form: 'prose',
+        words: noteWords,
+        chars: noteChars,
+        blocks,
+        footnotes: [],
+      },
+    });
+  }
+
+  // 7. Build nested TOC tree with textId and chars per entry
+  const charsByTextId = new Map(builtTexts.map((t) => [t.data.id, t.data.chars]));
+  function mapTocNode(node) {
+    const pLower = (node.fullPath || '').toLowerCase();
+    const resolvedId =
+      (node.fragment && fileFragToTextId.get(`${pLower}#${node.fragment}`)) ||
+      (pLower && fileFirstTextId.get(pLower)) ||
+      null;
+    const children = (node.children || []).map(mapTocNode).filter(Boolean);
+    if (!resolvedId && children.length === 0) return null;
+    return {
+      label: cleanHeadingTitle(node.label) || 'Section',
+      ...(resolvedId ? { textId: resolvedId, chars: charsByTextId.get(resolvedId) ?? 0 } : {}),
+      depth: node.depth || 0,
+      ...(children.length ? { children } : {}),
+    };
+  }
+  let tocTree = chosenToc.tree.map(mapTocNode).filter(Boolean);
+  if (tocTree.length === 0) {
+    tocTree = builtTexts.map((t) => ({
+      label: t.data.title,
+      textId: t.data.id,
+      depth: t.data.depth || 0,
+      chars: t.data.chars,
+    }));
+  }
+
+  // Resolve startTextId (first real body chapter, preferring OPF bodymatter if it landed in body)
+  let startTextId = builtTexts[0].data.id;
+  if (bodymatterPath) {
+    const bmId =
+      (bodymatterFrag && fileFragToTextId.get(`${bodymatterPath}#${bodymatterFrag}`)) ||
+      fileFirstTextId.get(bodymatterPath);
+    if (bmId) {
+      const bmText = builtTexts.find((t) => t.data.id === bmId && t.data.matter === 'body');
+      if (bmText) startTextId = bmText.data.id;
+    }
+  }
+
+  // 8. Build Work Metadata
+  const pages = Math.max(20, Math.round(totalWords / 275));
+  const format = pages < 120 ? 'slim paperback' : pages > 450 ? 'hardback' : 'trade paperback';
+  const kind = inferKind(title, subjects, builtTexts.map((t) => t.data));
+  const { spineColor, heightMm, spineMm } = deterministicShelfStyle(workId, title, pages, coverSpineColor);
+  const textIds = builtTexts.map((t) => t.data.id);
+  const workDir =
+    spineDir === 'rtl' ||
+    (overallTotalBlocks > 0 && overallRtlChars / overallTotalBlocks >= 0.5) ||
+    detectDirection(title, '', rawLang) === 'rtl'
+      ? 'rtl'
+      : 'ltr';
+
+  const workMeta = {
+    id: workId,
+    title,
+    short,
+    ...(subtitle ? { subtitle } : {}),
+    author,
+    authorSort,
+    ...(translator ? { translator } : {}),
+    year,
+    yearLabel,
+    language,
+    originalLanguage: language,
+    dir: workDir,
+    kind,
+    subjects,
+    tags: [],
+    collections: Array.isArray(options.collections) ? [...options.collections] : [],
+    motifs: [],
+    acquired: todayIso(),
+    lastOpened: null,
+    status: 'unread',
+    progress: 0,
+    timesRead: 0,
+    note: '',
+    edition: 'EPUB',
+    sourceFormat: 'epub',
+    sourceFilename: filename,
+    sourceHash,
+    fingerprint: computeFingerprint(title, author),
+    pages,
+    format,
+    spineColor,
+    heightMm,
+    spineMm,
+    rights: 'public domain',
+    quotable: true,
+    startTextId,
+    toc: tocTree,
+    textIds,
+  };
+
+  return writeImportedWork(archiveDir, {
+    workMeta,
+    sourceBuffer: buf,
+    sourceExt: '.epub',
+    cover: coverImg,
+    assets: extractedAssets,
+    builtTexts: builtTexts.map(({ filename: fn, data }) => ({ filename: fn, data })),
+  });
+}
+
+export async function importEpubFile(archiveDir, filePath, options = {}) {
+  if (!archiveDir || typeof archiveDir !== 'string') {
+    throw httpError(400, 'Archive directory is required.');
+  }
+  if (!filePath || typeof filePath !== 'string') {
+    throw httpError(400, 'EPUB file path is required.');
+  }
+  const resolved = options.allowOutsideArchive ? path.resolve(filePath) : safeResolve(archiveDir, filePath);
+  let buf;
+  try {
+    buf = await fs.readFile(resolved);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw httpError(404, 'EPUB file was not found.');
+    }
+    if (err && err.code === 'EISDIR') {
+      throw httpError(400, 'Path points to a folder, not an EPUB file.');
+    }
+    throw err;
+  }
+  return importEpubBuffer(archiveDir, buf, path.basename(resolved), options);
+}
