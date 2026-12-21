@@ -9,8 +9,8 @@ Three kinds of words are on these screens, and a person can tell them apart with
 | Words | Set in | Mark class |
 | --- | --- | --- |
 | A book's | The book's face (`--f-text`), on a leaf, with the cloth of its binding (`spineColor`) at the outer edge | `mk-book` |
-| Yours | Your face and your ink (`--f-you`, `--ink-you`). A theme makes at least one of the two differ from a book's. Never on a coloured ground | `mk-you` |
-| An agent's | That agent's face. Beside a book's words or yours: `--on-agent` on that agent's ground, `--g-<agent>`. Alone on the page: that agent's ink, `--v-<agent>`, on the bare ground | `mk-agent` with `data-agent`, and `mk-inferred` for a thought. Alone: `voice` |
+| Yours | Your face and your ink (`--f-you`, `--ink-you`). A theme makes at least one of the two differ from a book's. Never on a coloured ground. Where they stand on the bare ground and not on a leaf: your face, in `--ground-ink` | `mk-you` |
+| An agent's | That agent's face. Beside a book's words or yours: the theme's own mark, `.mk-agent`, exactly as the theme draws it. It is a block of colour in some themes and an ink with an edge or a screen in others, so nothing here sets `--on-agent` or `--g-<agent>` itself. Alone on the page: that agent's ink, `--v-<agent>`, on the bare ground | `mk-agent` with `data-agent`, and `mk-inferred` for a thought. Alone: `voice` |
 
 - An agent's words always carry its name. Its sureness is a word: *sure* (0.85 and up), *fairly sure* (0.68 and up), *a guess*. The number is not shown.
 - `--v-<agent>` is the theme's `--p-<agent>` unless that falls under 4.5 to 1 on the ground. Then the theme gives a darker or lighter one.
@@ -48,7 +48,7 @@ Something handed to you, one at a time. Not a feed.
 
 ## Notes
 
-Your own words. It holds your days and your folders.
+Your own words. It holds your days and your folders. In the bar it takes the place of *Your memory*, as agreed with the frame; its address stays `#human-memory`.
 
 - The column on the left is a table of contents, one folder deep. Opening a folder makes its name the heading, with the folders above it as single lines. Six deep takes no more width than one.
 - *Daybook* is always the first line. It opens with today, ready to be written on. Notes you made in books stand among the days, under the passage they were made on.
@@ -64,8 +64,8 @@ Your own words. It holds your days and your folders.
 What each agent takes you to be. A reading of you, not a record, and it must never look like Notes.
 
 - Three voices side by side, each in its own face and ink. No leaf: nothing here is a page.
-- **The surer, the larger.** *Sure* is `--t-5`, *fairly sure* is `--t-4`, *a guess* is `--t-3` with a dotted line under it, as a thread that is only a thought is dotted. In a window under 1200 the first two are one step smaller. This is the one place that uses neighbouring steps for rank: it is a scale, not two ranks, and with the buttons it is all four steps a screen may have.
-- Your correction stands directly under the claim, in your face, and stays there. The claim is not deleted for being contested.
+- **The surer, the larger.** *Sure* is `--t-5`, *fairly sure* is `--t-4`, *a guess* is `--t-3` with a dotted line under it, as a thread that is only a thought is dotted. In a window under 1200 the first two are one step smaller; *fairly sure* and *a guess* are then the same size, and the dotted line and the word tell them apart. This is the one place that uses neighbouring steps for rank: it is a scale, not two ranks, and with the buttons it is all four steps a screen may have.
+- Your correction stands directly under the claim, in your face and `--ground-ink`, and stays there. The claim is not deleted for being contested.
 - **None:** the agent's name and *Read me*. **Many:** the surest first. After twenty, the rest are one line, *14 more*, which opens.
 - Opening a claim shows what speaks for it on the left and against it on the right, with threads, and how sure the agent has been over time.
 - *That is right*, *Not so*, *Forget it*. *Not so* opens one line under the claim to say what is so instead. *Forget it* takes it from the agent's memory and says so once, with *Undo*.
