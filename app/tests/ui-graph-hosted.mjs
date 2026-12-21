@@ -5,15 +5,17 @@ import { createSampleEpub, startRealServer, launchBrowser, createRunner } from '
 
 const GRAPHS = ['planet', 'celestial', 'cloisonne', 'murmuration', 'pixelfield'];
 const PATIENCE = process.env.CI ? 40000 : 20000; // a machine without a graphics card, or a busy one, draws slowly
-const SIZE = { width: 520, height: 360 },
-  ROOM = { left: 0, top: 0, right: 180, bottom: 0 };
+// Without a graphics card each frame of a flight takes a good part of a second, so there the camera arrives at once.
+const SLOW = process.platform !== 'win32' || !!process.env.ALEX_TEST_NO_GPU;
+const SIZE = { width: 420, height: 280 },
+  ROOM = { left: 0, top: 0, right: 140, bottom: 0 };
 
 const runner = createRunner();
 let srv = null,
   browser = null;
 
 async function open(name) {
-  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1 });
+  const context = await browser.newContext({ viewport: SIZE, deviceScaleFactor: 1, reducedMotion: SLOW ? 'reduce' : 'no-preference' });
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
