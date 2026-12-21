@@ -1,8 +1,10 @@
-// How a book's text is set: nothing added to it, every place in it found again. Runs the modules in a real page.
-import { openReader, equal } from './helpers/reader.mjs';
+// How a page of a book is set: nothing added to the words, every place in them found again, nothing cut or covered.
+// The modules run on an empty page, on chapters of real books.
+import { openBare, chapters, equal, ok } from './helpers/bare.mjs';
 
-const t = await openReader(['w-divine-comedy-longfellow-s-translation-complete', 'w-moby-dick']);
-const p = await t.page('#reader/t-moby-dick-42');
+const t = await openBare(['fonts/fonts.css', 'css/shell.css', 'css/scale.css', 'css/page.css']), HOST = '<div style="position:fixed;inset:0"><div class="page-run" style="position:absolute;inset:0;overflow:hidden auto;overflow-anchor:none"></div></div>';
+const whale = chapters('w-moby-dick', '040', '041', '042', '043', '044', '045'), dante = chapters('w-divine-comedy-longfellow-s-translation-complete', '003');
+const p = await t.page();
 const check = (name, fn, want) => t.runner.check(name, async () => equal(await p.evaluate(fn), want, name));
 
 await check('words are broken only where the language allows, and nothing is lost', async () => {
@@ -37,12 +39,54 @@ await check('finding: plain typing finds curly quotes, accents, dashes and broke
 }, [['don’t'], ['Café'], ['mast–head'], ['a\nb'], ['C++ (x)'], null]);
 
 await t.runner.check('no words of a chapter are changed, prose or verse', async () => {
-  for (const id of ['t-moby-dick-42', 't-divine-comedy-longfellow-s-translation-complete-3']) {
-    const diff = await p.evaluate(async (id) => {
-      const A = window.AX.A, { runs } = await import('/ui/reader/offsets.js'), { setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js'), soften = (await hyphenatorFor('en')).soften;
-      return A.get(id).blocks.filter((b) => { const el = setBlock(b, { soften, n: 1 }), want = b.lines ? b.lines.map((l) => l.text ?? l).join('\n') : b.text, r = runs(el); return r.length !== want.length || r.list.map((x) => x.node.data).join('').replaceAll('\u00AD', '') !== want.replaceAll('\n', ''); }).map((b) => b.id);
-    }, id);
-    equal(diff, [], id);
-  }
+  for (const c of [whale[2], dante[0]]) equal(await p.evaluate(async (blocks) => {
+    const { runs } = await import('/ui/reader/offsets.js'), { setBlock } = await import('/ui/reader/set.js'), { hyphenatorFor } = await import('/ui/reader/hyphenate.js'), soften = (await hyphenatorFor('en')).soften;
+    return blocks.filter((b) => { const el = setBlock(b, { soften, n: 1 }), want = b.lines ? b.lines.map((l) => l.text ?? l).join('\n') : b.text, r = runs(el); return r.length !== want.length || r.list.map((x) => x.node.data).join('').replaceAll('\u00AD', '') !== want.replaceAll('\n', ''); }).map((b) => b.id);
+  }, c.blocks), [], c.id);
 });
+
+// ---- the run of chapters ----
+const run = async (o = {}, set = {}, from = 2) => {
+  const p = await t.page({ ...o, body: HOST });
+  await p.evaluate(async ([cs, set, id]) => {
+    const { makeFlow } = await import('/ui/reader/flow.js'); const by = new Map(cs.map((c) => [c.id, c]));
+    window.flow = makeFlow(document.querySelector('.page-run'), { chapters: cs.map((c) => ({ id: c.id, title: c.title, chars: JSON.stringify(c.blocks).length })), load: async (id) => by.get(id), type: set, items: (P) => window.items?.(P), onPlace: (x) => { window.told = x; } });
+    await document.fonts.ready; await flow.go(id);
+  }, [o.chapters || whale, set, (o.chapters || whale)[from].id]); return p;
+};
+const rest = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
+const block = (p) => p.evaluate(() => flow.place().block);
+
+await Promise.all([
+  t.runner.check('a chapter opens with its name; the next one follows, and one far behind is let go without moving the page', async () => {
+    const p = await run({}, {}, 0); ok(await p.evaluate(() => document.querySelector('.column').firstElementChild.matches('.text-head')), 'its name first');
+    for (const n of [1, 2, 3]) { await p.evaluate((id) => flow.go(id), whale[n].id); await rest(p); }
+    const line = () => p.evaluate(() => Math.round(flow.active.col.getBoundingClientRect().top)); await p.evaluate(() => { document.querySelector('.page-run').scrollBy(0, 200); }); await rest(p); const was = await line(); await rest(p);
+    equal([await line(), await p.locator('.book').count() <= 5, await p.locator(`.book[data-text="${whale[0].id}"]`).count()], [was, true, 0], 'still');
+  }),
+  t.runner.check('the same words stay in place through every change of size, width, edge and way of turning', async () => {
+    const p = await run(), id = whale[2].blocks[8].id; await p.evaluate(([t, b]) => flow.go(t, { block: b, top: .02 }), [whale[2].id, id]); await rest(p);
+    for (const s of [{ size: 24 }, { turned: true }, { chars: 54 }, { edge: 'ragged' }, { size: 17, turned: false }]) { await p.evaluate((s) => flow.setType(s), s); await rest(p); equal(await block(p), id, JSON.stringify(s)); }
+    await p.setViewportSize({ width: 700, height: 600 }); await rest(p); equal(await block(p), id, 'a small window');
+  }),
+  t.runner.check('turned pages: two in a wide window, one in a small one, and no line cut', async () => {
+    for (const [w, h, spread] of [[1920, 1080, true], [1280, 800, false], [700, 500, false]]) {
+      const p = await run({ w, h }, { turned: true }); const r = await p.evaluate(async () => { const out = []; for (let i = 0; i < flow.active.sheets; i++) { const c = flow.active.col.getBoundingClientRect(); out.push([...flow.active.col.querySelectorAll('.blk')].flatMap((b) => [...b.getClientRects()]).filter((q) => q.left >= c.left - 1 && q.left < c.right && (q.bottom > c.bottom + 2 || q.right > c.right + 2)).length); await flow.turn(1); } return [flow.active.id, flow.geo.spread, out.reduce((a, b) => a + b, 0)]; });
+      equal(r, [whale[3].id, spread, 0], w + ' wide'); await p.close();
+    }
+  }),
+  t.runner.check('margins: beside the line, never over each other; many fold and keep their first words; under the line when narrow', async () => {
+    const q = await run({}, {}, 0);
+    await q.evaluate(async (id) => {
+      window.items = (P) => { if (P.id !== id) return; const b = [...P.blocks.values()]; for (let i = 0; i < 9; i++) { const el = document.createElement('div'); el.className = 'gloss mk-agent'; el.innerHTML = '<div class="who">Agent</div><div class="gx">' + 'Words said about this line of the page. '.repeat(5) + '</div><div class="gf">asked</div>'; flow.add(P, 'left', { el, anchor: b[Math.floor(i / 3)].el, block: b[Math.floor(i / 3)].b.id, agent: 'claude', kind: 'agent' }); } };
+      await flow.go(id);
+    }, whale[4].id); await rest(q);
+    const r = await q.evaluate(() => { const P = flow.active, e = [...P.left.children].map((x) => x.getBoundingClientRect()).sort((a, b) => a.top - b.top); return [e.length, e.every((x, i) => !i || x.top >= e[i - 1].bottom), e.every((x) => x.right < P.col.getBoundingClientRect().left), [...P.left.querySelectorAll('.folded')].every((x) => x.querySelector('.gx').offsetHeight > 10)]; }); equal(r, [9, true, true, true], 'nine');
+    await q.setViewportSize({ width: 640, height: 800 }); await rest(q); equal(await q.evaluate(() => [...document.querySelectorAll('.gloss')].every((x) => x.classList.contains('under') && x.closest('.column'))), true, 'under');
+  }),
+  t.runner.check('odd chapters: none of these breaks the page', async () => {
+    const odd = [{ id: 'x-1', title: '', blocks: [] }, { id: 'x-2', title: 'Of Whales in Paint; in Teeth; in Wood; in Sheet-Iron; in Stone; in Mountains; in Stars', blocks: [{ id: 'x-2:1', kind: 'p', text: '' }, { id: 'x-2:2', kind: 'nothing-known', text: 'Still words.' }, { id: 'x-2:3', kind: 'p', text: 'W'.repeat(400) }] }, { id: 'x-3', title: 'שיר', lang: 'he', dir: 'rtl', blocks: [{ id: 'x-3:1', kind: 'p', text: 'שלום '.repeat(80) }], footnotes: [{ id: 'gone', text: 'A note nobody points at.' }] }];
+    for (const turned of [false, true]) { const p = await run({ chapters: odd }, { turned }, 0); for (const c of odd) { await p.evaluate((id) => flow.go(id), c.id); await rest(p); } equal(await p.evaluate(() => [flow.active.id, flow.active.col.textContent.includes('A note nobody points at.'), document.documentElement.scrollWidth <= innerWidth]), ['x-3', true, true], 'turned ' + turned); await p.close(); }
+  }),
+]);
 await t.finish();

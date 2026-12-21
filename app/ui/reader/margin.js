@@ -1,7 +1,7 @@
 // Puts what stands in the margins beside the line it belongs to. Yours and the book's notes on the right, agents on
 // the left, in every layout. Items never overlap. When they would be pushed far from their lines, they fold instead.
 const NS = 'http://www.w3.org/2000/svg';
-const GAP = 14, FAR = 130, LONG = 230;
+const GAP = 14, FAR = 200, LONG = 230;
 
 const topOf = (it) => {
   const a = it.anchor; if (!a) return null;
@@ -27,7 +27,8 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     // A long footnote does not take the margin until it is asked for.
     for (const it of shown) if (it.kind === 'book' && !it.open && it.el.offsetHeight > LONG) { it.el.classList.add('folded'); it._fold = true; }
     // On a spread your notes on the left page stand across the right one: a number joins them to their words.
-    let no = 0; for (const it of items) if (it.kind === 'yours') { const far = view?.spread && it._shown && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
+    let no = 0; for (const it of items) if (!it._shown) { delete it.el.dataset.no; }
+    for (const it of shown) if (it.kind === 'yours') { const far = view?.spread && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
     const measure = () => shown.forEach((it) => { it._h = it.el.offsetHeight; });
     const stack = () => { let floor = -Infinity; for (const it of shown) { it._top = Math.max(it._y, floor); floor = it._top + it._h + GAP; } return floor - GAP; };
     measure(); let end = stack();
@@ -64,8 +65,10 @@ function drawTethers(P, body, col, view) {
     if (view?.spread && it._ar.left < view.middle) continue;
     line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, it.el.getBoundingClientRect().left - body.left - 6, it._top + 11, 'you');
   }
-  for (const it of P.items.left) {
-    if (!it._shown || (view?.spread && it._ar.left >= view.middle)) continue;
+  // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
+  let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
+    const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; if (who) { if (far) who.dataset.no = ++no; else delete who.dataset.no; }
+    if (far) { const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + it._ar.height * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
     line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }

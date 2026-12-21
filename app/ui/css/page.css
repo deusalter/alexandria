@@ -65,14 +65,20 @@ html[data-theme] .book.numbered .pn, html[data-theme] .book .blk:hover > .pn { o
 .book .fnmark { color: var(--accent); }
 .book .folded { max-height: 3.05em; overflow: hidden; cursor: pointer; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
 .book .folded.fnote { max-height: 7.3em; -webkit-mask-image: linear-gradient(#000 74%, transparent 99%); mask-image: linear-gradient(#000 74%, transparent 99%); }
+/* An agent's folded note keeps its name and its first words. */
+.book .gloss.folded { max-height: none; -webkit-mask-image: none; mask-image: none; }
+.book .gloss.folded > :not(.who, .gx) { display: none; }
+.book .gloss.folded .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .book.narrow .margin { display: none; } .book.narrow .tethers { display: none; }
 .book.narrow .under { margin: calc(var(--line) * .3) 0 calc(var(--line) * .6) 1.35em; padding-inline-start: var(--s-3); border-inline-start: 1px solid var(--rule); }
 
 /* On a spread, what belongs to the far page answers to a number. */
-.book .margin [data-no]::before, .book mark[data-no]::after { content: attr(data-no); font-family: var(--f-label); font-size: .72em; font-style: normal; font-variant-numeric: lining-nums; vertical-align: .45em; line-height: 0; color: var(--p-you); }
-.book .margin [data-no]::before { position: absolute; right: calc(100% + 6px); top: .8em; vertical-align: 0; }
+.book .note[data-no]::before, .book mark[data-no]::after { content: attr(data-no); font-family: var(--f-label); font-size: .72em; font-style: normal; font-variant-numeric: lining-nums; vertical-align: .45em; line-height: 0; color: var(--p-you); }
+.book .note[data-no]::before { position: absolute; right: calc(100% + 6px); top: .8em; vertical-align: 0; }
 .book mark[data-no]::after { padding-inline-start: .12em; }
-.book .margin .mk-agent[data-no]::before { all: revert-layer; }
+.book .who[data-no]::after { content: attr(data-no); margin-inline-start: .5em; font-variant-numeric: lining-nums; font-size: .86em; vertical-align: .35em; line-height: 0; }
+.book .tethers .no { font: calc(11px * var(--u, 1)) var(--f-label); fill: currentColor; text-anchor: end; }
+.book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
 
 /* Pages that turn: the column becomes a row of pages and is moved one page (or two) at a time. */
 .book.turned { height: 100%; min-height: 0; overflow: hidden; }
@@ -131,7 +137,8 @@ html .book .note .nt:focus-visible { outline: none; box-shadow: 0 2px 0 var(--ac
 ::highlight(page-find) { background-color: color-mix(in srgb, var(--accent) 26%, transparent); }
 html[data-theme] .reading-host .selbar { padding: var(--s-1); gap: 0; font-size-adjust: .47; font-size: var(--t-2); }
 html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1px)); padding: 0 var(--s-3); font-size: var(--t-2); line-height: var(--l-2); font-family: var(--f-label); white-space: nowrap; border: 0; }
-.folded-left .margin.left > .gloss { max-height: 2.9em; overflow: hidden; }
+.folded-left .margin.left > .gloss > :not(.who, .gx) { display: none; }
+.folded-left .margin.left > .gloss .gx { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; }
 
 /* Contents, bookmarks, notes and finding: one list over the left margin. */
 .page-panel { position: absolute; z-index: 24; top: 0; left: 0; bottom: calc(48 * var(--u, 1px)); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border-right: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); --soft: var(--ink-soft); }

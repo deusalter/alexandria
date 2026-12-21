@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startRealServer, launchBrowser, createRunner } from '../ui-harness.mjs';
+export { equal, ok } from './bare.mjs';
 
 const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dev-archive', 'books');
 
@@ -18,16 +19,16 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
     async page(hash, { w = 1280, h = 800, query = '', reduced = true } = {}) {
       const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
       const p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', (e) => errors.push(e.message));
-      await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`); await p.waitForSelector('.book .blk'); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+      await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector('.book .blk'); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
       return p;
     },
+    // Several checks at once, but only a few copies of the app open at a time.
+    async together(checks, most = 4) { const left = checks.slice(); await Promise.all(Array.from({ length: most }, async () => { while (left.length) await left.shift()(); })); for (const c of browser.contexts()) await c.close(); },
     async restart() { srv = await srv.restart(); },
     async finish() { if (errors.length) { console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | ')); } await browser.close(); for (const x of [{ stop: () => srv.stop(false), dir }, ...also]) { await x.stop(); fs.rmSync(x.dir, { recursive: true, force: true }); } process.exit(runner.finish() || errors.length ? 1 : 0); },
   };
   return t;
 }
-export const equal = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); };
-export const ok = (v, what) => { if (!v) throw new Error(what); };
 // The paragraph and offset at the top of the page, as the Reader itself reports it.
 export const at = (p) => p.evaluate(() => { const f = window.AX._activePage.flow, x = f.place(); return { textId: x.textId, block: x.block, at: x.at, sheet: x.sheet, sheets: x.sheets, book: x.book }; });
 // Selects words of a paragraph (counted in the book's own text).

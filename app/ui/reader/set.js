@@ -116,11 +116,12 @@ export function setOpening({ label, title }) {
     h('h1', { class: 'text-title' }, title || label || ''));
 }
 
-// Where the text itself begins: only prose long enough to carry it takes a large first letter.
+// Where the text itself begins: only prose long enough to carry it takes a large first letter, and only a letter that
+// stands alone (no quotation mark before it, no comma after it, which would grow with it).
 export function markOpening(blocks) {
   const first = blocks.find((el) => el.matches('p.blk:not(.speech), .stanza')); if (!first) return;
   first.classList.add('first');
-  if (first.matches('p') && first._text.length > 220 && /^[“‘"'«]?\p{Lu}/u.test(first._text)) first.classList.add('drop');
+  if (first.matches('p') && first._text.length > 220 && /^\p{Lu}[\p{L} ’]/u.test(first._text)) first.classList.add('drop');
 }
 
 // A footnote, beside its line or under it.
