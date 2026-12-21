@@ -77,10 +77,10 @@ const HUMAN_DECIDED_STATUSES = new Set([
 const STOPWORDS = new Set([
   'a', 'an', 'and', 'are', 'as', 'at', 'be', 'been', 'being', 'but', 'by',
   'can', 'could', 'did', 'do', 'does', 'for', 'from', 'had', 'has', 'have',
-  'he', 'her', 'here', 'hers', 'him', 'his', 'how', 'i', 'if', 'in', 'into',
+  'here', 'how', 'if', 'in', 'into',
   'is', 'it', 'its', 'just', 'like', 'may', 'me', 'might', 'more', 'most',
   'my', 'no', 'not', 'now', 'of', 'on', 'one', 'only', 'or', 'other', 'our',
-  'out', 'over', 'she', 'should', 'so', 'some', 'such', 'than', 'that', 'the',
+  'out', 'over', 'should', 'so', 'some', 'such', 'than', 'that', 'the',
   'their', 'them', 'then', 'there', 'these', 'they', 'this', 'those', 'through',
   'to', 'too', 'under', 'up', 'very', 'was', 'we', 'were', 'what', 'when',
   'where', 'which', 'while', 'who', 'whom', 'why', 'will', 'with', 'would',
@@ -200,13 +200,16 @@ function normalizeSources(rawSources) {
       throw httpError(400, 'Each source must be an object or string.');
     }
     const title = typeof s.title === 'string' ? s.title.trim() : '';
-    const ref = typeof s.ref === 'string' && s.ref.trim() ? s.ref.trim() : undefined;
+    const ref = resolveAnchorRef(s);
     if (!title && !ref) continue;
     out.push({
       title: title || ref,
       ...(typeof s.author === 'string' && s.author.trim() ? { author: s.author.trim() } : {}),
       ...(s.year != null && s.year !== '' ? { year: s.year } : {}),
       ...(ref ? { ref } : {}),
+      ...(typeof s.workId === 'string' && s.workId.trim() ? { workId: s.workId.trim() } : {}),
+      ...(typeof s.textId === 'string' && s.textId.trim() ? { textId: s.textId.trim() } : {}),
+      ...(typeof s.manuscriptId === 'string' && s.manuscriptId.trim() ? { manuscriptId: s.manuscriptId.trim() } : {}),
     });
   }
   return out;
@@ -408,31 +411,53 @@ function isContestedOrRejected(rawEntry) {
 function isHumanDecided(rawEntry) {
   const st = String(rawEntry?.status || '').toLowerCase();
   if (HUMAN_DECIDED_STATUSES.has(st)) return true;
-  if (rawEntry?.human && typeof rawEntry.human.stance === 'string' && rawEntry.human.stance) return true;
+  const stance = String(rawEntry?.human?.stance || '').toLowerCase();
+  if (stance === 'contested' || stance === 'confirmed' || stance === 'rejected') return true;
   return false;
 }
 
 /**
  * Scan every entry for an agent matching archive.mjs's exact bucket indexing so
- * hand-written entries without an explicit `id` get the exact same synthetic ID
- * (e.g. `cl-u-01`) as loadArchive().
+ * hand-written entries without an explicit `id` get the exact same unique synthetic ID
+ * as loadArchive(), never duplicating an existing explicit ID.
  */
 async function scanAgentEntries(archiveDir, agentId) {
   const files = await listAgentJsonlFiles(archiveDir, agentId);
-  const bucketCounts = { understanding: 0, interpretations: 0, hypotheses: 0, research: 0 };
-  const results = [];
+  const fileData = [];
+  const usedIds = new Set();
 
   for (const filePath of files) {
     const rows = await readJsonlRows(filePath);
+    fileData.push({ filePath, rows });
+    for (const row of rows) {
+      if (row.obj && typeof row.obj.id === 'string' && row.obj.id.trim()) {
+        usedIds.add(row.obj.id.trim());
+      }
+    }
+  }
+
+  const bucketCounts = { understanding: 0, interpretations: 0, hypotheses: 0, research: 0 };
+  const results = [];
+
+  for (const { filePath, rows } of fileData) {
     for (let index = 0; index < rows.length; index++) {
       const row = rows[index];
       if (!row.obj) continue;
       const bucket = inferBucketFromEntryAndFile(row.obj, filePath);
       const bucketIdx = bucketCounts[bucket] || 0;
       bucketCounts[bucket] = bucketIdx + 1;
-      const resolvedId = (typeof row.obj.id === 'string' && row.obj.id.trim())
+      let resolvedId = (typeof row.obj.id === 'string' && row.obj.id.trim())
         ? row.obj.id.trim()
-        : synthesizeId(agentId, bucket, bucketIdx);
+        : '';
+      if (!resolvedId) {
+        let candidateIdx = bucketIdx;
+        resolvedId = synthesizeId(agentId, bucket, candidateIdx);
+        while (usedIds.has(resolvedId)) {
+          candidateIdx += 1;
+          resolvedId = synthesizeId(agentId, bucket, candidateIdx);
+        }
+        usedIds.add(resolvedId);
+      }
       results.push({
         agent: agentId,
         filePath,
@@ -449,16 +474,16 @@ async function scanAgentEntries(archiveDir, agentId) {
 }
 
 /**
- * Materialize explicit `id` fields onto any hand-written id-less rows for `agentId`
- * (preserving their current positional archive.mjs IDs) so subsequent deletes or edits
- * never shift another entry's ID or detach an exclusion. Must be called inside the lock.
+ * Materialize explicit `id` fields onto any hand-written id-less (or empty/null id) rows
+ * for `agentId` so subsequent deletes or edits never shift another entry's ID or detach an exclusion.
  */
 async function materializeMissingIds(archiveDir, agentId) {
   const scanned = await scanAgentEntries(archiveDir, agentId);
   const dirtyFiles = new Map();
   for (const item of scanned) {
-    if (!item.rawEntry.id) {
-      const updated = { id: item.id, ...item.rawEntry };
+    const hasExplicitId = typeof item.rawEntry.id === 'string' && item.rawEntry.id.trim().length > 0;
+    if (!hasExplicitId) {
+      const updated = { ...item.rawEntry, id: item.id };
       item.rows[item.index] = { raw: JSON.stringify(updated), obj: updated };
       dirtyFiles.set(item.filePath, item.rows);
     }
@@ -524,7 +549,7 @@ async function nextMonotonicMemoryId(archiveDir, agentId, kind) {
 }
 
 /**
- * List agent memory entries. Never reads human memory (memory/her or memory/yours).
+ * List agent memory entries. Never reads personal memory (memory/yours).
  */
 export async function listAgentMemory(archiveDir, filters = {}) {
   const wantedAgent = filters.agent ? normalizeAgentId(filters.agent) : null;
@@ -699,20 +724,15 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       );
     }
 
-    const mutatesCoreContent =
-      patch.claim !== undefined ||
-      patch.title !== undefined ||
-      patch.text !== undefined ||
-      patch.question !== undefined ||
-      patch.summary !== undefined ||
-      patch.evidence !== undefined ||
-      patch.replaceEvidence === true ||
-      patch.target !== undefined;
+    const ALLOWED_CONFIRMED_PATCH_KEYS = new Set(['sure', 'confidence', 'note']);
+    const mutatesCoreContent = Object.keys(patch).some(
+      (k) => patch[k] !== undefined && !ALLOWED_CONFIRMED_PATCH_KEYS.has(k)
+    );
 
     if (isHumanDecided(raw) && mutatesCoreContent) {
       throw httpError(
         403,
-        'An agent cannot rewrite a claim, text, or evidence that the reader has already confirmed or decided; add a new entry instead.'
+        'An agent cannot rewrite a claim, findings, sources, or verdict that the reader has already decided; add a new entry instead.'
       );
     }
 
@@ -777,7 +797,7 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       if (!patch.claim && !patch.title) next.claim = next.text;
     }
     if (prevHydrated.kind === 'interpretation' && patch.target !== undefined) {
-      next.target = typeof patch.target === 'string' && patch.target.trim() ? patch.target.trim() : null;
+      next.target = typeof patch.target === 'string' && patch.target.trim() ? patch.target.trim() : '';
     }
     if (prevHydrated.kind === 'research') {
       if (typeof patch.question === 'string' && patch.question.trim()) next.question = patch.question.trim();
@@ -1029,7 +1049,11 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       replies: existingReplies,
       history: [...existingHistory, historyItem],
     };
-    if (clearReply) delete next.human;
+    if (clearReply) {
+      delete next.human;
+    } else if (raw.human && typeof raw.human === 'object') {
+      next.human = { ...raw.human, stance: 'restored', restoredDate: today };
+    }
     delete next.withdrawnAt;
     delete next.withdrawnReason;
     if (Array.isArray(raw.revisions) || prevHydrated.kind !== 'hypothesis') {

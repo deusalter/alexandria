@@ -479,8 +479,15 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
   }
   if (Array.isArray(mem.sources)) {
     for (const src of mem.sources) {
-      if (src && typeof src.ref === 'string' && src.ref.trim()) {
-        const hit = matchExclusion(exclusionsData, src.ref, {}, archiveMap);
+      if (!src || typeof src !== 'object') continue;
+      const srcRef = resolveAnchorRef(src);
+      if (srcRef || src.workId || src.textId || src.manuscriptId) {
+        const hit = matchExclusion(
+          exclusionsData,
+          srcRef,
+          { workId: src.workId, textId: src.textId, manuscriptId: src.manuscriptId },
+          archiveMap
+        );
         if (hit) return hit;
       }
     }

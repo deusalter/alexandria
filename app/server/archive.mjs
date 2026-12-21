@@ -8,7 +8,7 @@ const ARCHIVE_DIRS = [
   'books',
   'notes',
   'manuscripts',
-  'memory/her',
+  'memory/yours',
   'memory/agents/claude',
   'memory/agents/codex',
   'memory/agents/antigravity',
@@ -228,7 +228,7 @@ function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
   return { blocks, footnotes };
 }
 
-function normalizeAgentEntry(agentId, category, entry, idx) {
+function normalizeAgentEntry(agentId, category, entry, idx, usedIds = null) {
   const kindMap = {
     understanding: 'understanding',
     interpretations: 'interpretation',
@@ -240,7 +240,16 @@ function normalizeAgentEntry(agentId, category, entry, idx) {
   const singularKind = kindMap[category] || 'understanding';
   const prefix = { claude: 'cl', codex: 'cx', antigravity: 'ag' }[agentId] || agentId.slice(0, 2);
   const kindChar = { understanding: 'u', interpretation: 'i', hypothesis: 'h', research: 'r' }[singularKind] || 'u';
-  const id = entry.id || `${prefix}-${kindChar}-${String(idx + 1).padStart(2, '0')}`;
+  let id = (typeof entry.id === 'string' && entry.id.trim()) ? entry.id.trim() : '';
+  if (!id) {
+    let n = idx + 1;
+    id = `${prefix}-${kindChar}-${String(n).padStart(2, '0')}`;
+    while (usedIds && usedIds.has(id)) {
+      n += 1;
+      id = `${prefix}-${kindChar}-${String(n).padStart(2, '0')}`;
+    }
+  }
+  if (usedIds) usedIds.add(id);
 
   if (singularKind === 'understanding') {
     return {
@@ -309,12 +318,31 @@ function bucketForEntry(entry, filename) {
   return 'understanding';
 }
 
+// Archives made before 21 December 2026 kept the person's own entries in memory/her. They are now in
+// memory/yours. Every file is moved, none is overwritten or deleted, and a move cut short is finished
+// the next time the archive opens.
+async function moveOldMemoryFolder(base) {
+  const from = path.join(base, 'memory', 'her');
+  const to = path.join(base, 'memory', 'yours');
+  const names = (await safeReadDir(from)).map((d) => d.name);
+  if (names.length) await ensureDir(to);
+  for (const name of names) {
+    const { name: stem, ext } = path.parse(name);
+    const taken = new Set((await safeReadDir(to)).map((d) => d.name.toLowerCase()));
+    let free = name;
+    for (let n = 2; taken.has(free.toLowerCase()); n++) free = `${stem}-${n}${ext}`;
+    await fs.rename(path.join(from, name), path.join(to, free));
+  }
+  await fs.rmdir(from).catch(() => {});
+}
+
 /**
  * Create the expected on-disk archive directory layout.
  */
 export async function ensureArchiveLayout(archiveDir) {
   const base = path.resolve(archiveDir);
   await ensureDir(base);
+  await moveOldMemoryFolder(base);
   await Promise.all(ARCHIVE_DIRS.map((rel) => ensureDir(path.join(base, rel))));
   return base;
 }
@@ -678,10 +706,10 @@ export async function loadArchive(archiveDir) {
     });
   }
 
-  // 4. Human Memory (memory/her/<yyyy-mm-dd>-<slug>.md)
+  // 4. Human Memory (memory/yours/<yyyy-mm-dd>-<slug>.md)
   const memories = [];
   const seenMemIds = new Set();
-  const memDir = path.join(base, 'memory', 'her');
+  const memDir = path.join(base, 'memory', 'yours');
   const memFiles = (await safeReadDir(memDir))
     .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
     .map((d) => d.name)
@@ -742,12 +770,22 @@ export async function loadArchive(archiveDir) {
       .map((d) => d.name)
       .sort(naturalSort);
 
+    const allFileRows = [];
+    const usedIds = new Set();
     for (const fileName of files) {
       const rows = await readJsonlIfExists(path.join(agentDir, fileName));
+      allFileRows.push({ fileName, rows });
+      for (const entry of rows) {
+        if (entry && typeof entry === 'object' && typeof entry.id === 'string' && entry.id.trim()) {
+          usedIds.add(entry.id.trim());
+        }
+      }
+    }
+    for (const { fileName, rows } of allFileRows) {
       for (const entry of rows) {
         if (!entry || typeof entry !== 'object') continue;
         const bucket = bucketForEntry(entry, fileName);
-        buckets[bucket].push(normalizeAgentEntry(agentId, bucket, entry, buckets[bucket].length));
+        buckets[bucket].push(normalizeAgentEntry(agentId, bucket, entry, buckets[bucket].length, usedIds));
       }
     }
     agentMemory[agentId] = buckets;

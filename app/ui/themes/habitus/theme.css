@@ -5,7 +5,7 @@
 
 /* ==========================================================================
    TOKENS — BRIGHT FIELD (DAY) & DARK FIELD (NIGHT)
-   Literal #RRGGBB hex for --ground, --leaf, --ink, --ink-her (hand.js hex2rgb).
+   Literal #RRGGBB hex for --ground, --leaf, --ink, --ink-you (hand.js hex2rgb).
    ========================================================================== */
 html[data-theme=habitus] {
   font-synthesis: none;
@@ -22,8 +22,8 @@ html[data-theme=habitus] {
 
   /* Provenance voices */
   --p-book: #1D1C19;
-  --p-her: #BC0E32;
-  --ink-her: #1D1C19;
+  --p-you: #BC0E32;
+  --ink-you: #1D1C19;
   --p-correspondent: #56544E;
   --p-claude: #1A3FD0;
   --p-codex: #1A3FD0;
@@ -46,7 +46,7 @@ html[data-theme=habitus] {
 
   /* Typography (all from design/shared/fonts/) */
   --f-text: "Old Standard TT", serif;
-  --f-her: "Special Elite", "Courier Prime", monospace;
+  --f-you: "Special Elite", "Courier Prime", monospace;
   --f-draft: "Literata", serif;
   --f-display: "Bodoni Moda", serif;
   --f-label: "Source Serif 4", serif;
@@ -86,8 +86,8 @@ html[data-theme=habitus][data-light=night] {
   --accent: #FF4F6E;
 
   --p-book: #D2CEC0;
-  --p-her: #FF4F6E;
-  --ink-her: #D2CEC0;
+  --p-you: #FF4F6E;
+  --ink-you: #D2CEC0;
   --p-correspondent: #9D998C;
   --p-claude: #7EA2FF;
   --p-codex: #7EA2FF;
@@ -254,12 +254,12 @@ html[data-theme=habitus] .place-title .ep {
 .hb-morph .mgk { fill: var(--hb-occlude, var(--ground)); stroke-width: 0.85; }
 .hb-morph .mgap { stroke: var(--hb-occlude, var(--ground)); stroke-width: 4; }
 .hb-morph .mi  { fill: currentColor; stroke: none; }
-.hb-morph .mt  { fill: var(--p-her); fill-opacity: 0.22; stroke: var(--p-her); stroke-width: 0.7; }
-.hb-morph .mt2 { fill: var(--p-her); stroke: none; }
+.hb-morph .mt  { fill: var(--p-you); fill-opacity: 0.22; stroke: var(--p-you); stroke-width: 0.7; }
+.hb-morph .mt2 { fill: var(--p-you); stroke: none; }
 .hb-morph .mb  { fill: var(--p-claude); fill-opacity: 0.18; stroke: var(--p-claude); stroke-width: 0.7; }
 .hb-morph .mb2 { fill: var(--p-claude); stroke: none; }
-.hb-morph .mpin { stroke: var(--p-her); stroke-width: 1.3; }
-.hb-morph .mpinh { fill: var(--p-her); stroke: none; }
+.hb-morph .mpin { stroke: var(--p-you); stroke-width: 1.3; }
+.hb-morph .mpinh { fill: var(--p-you); stroke: none; }
 
 /* ==========================================================================
    ORNAMENT — OUTER EDGE STAGE-MICROMETER TICKS (never behind reading column)
@@ -289,7 +289,7 @@ html[data-theme=habitus] .place-title .ep {
    LIBRARY — THE CABINET (computed specimen silhouettes + Erklärung strip)
    ========================================================================== */
 html[data-theme=habitus] .find {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: 14px;
   color: var(--ground-ink);
   border-bottom: 1px solid var(--ground-ink);
@@ -351,7 +351,7 @@ html[data-theme=habitus] .page.library .shelf {
   pointer-events: none;
 }
 
-/* Top band: her three manuscripts as siphonophore colonies */
+/* Top band: your manuscripts as siphonophore colonies */
 .hb-colonies {
   flex: none;
   display: grid;
@@ -454,8 +454,8 @@ html[data-theme=habitus] .page.library .shelf {
   color: var(--ink-soft);
 }
 .hb-spec.mine .hb-spec-sub {
-  font-family: var(--f-her);
-  color: var(--p-her);
+  font-family: var(--f-you);
+  color: var(--p-you);
 }
 
 /* Main plate grid of 89 works */
@@ -636,10 +636,10 @@ html[data-theme=habitus] .ld-title {
   letter-spacing: -0.015em;
 }
 html[data-theme=habitus] .ld-note p {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: 14px;
   line-height: 1.52;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=habitus] .open-btn {
   background: var(--ink);
@@ -664,7 +664,7 @@ html[data-theme=habitus] .ms-link.on .mt {
   text-decoration-color: var(--accent);
   color: var(--accent);
 }
-/* Her three manuscripts already stand as colonies at the head of the cabinet,
+/* Your manuscripts already stand as colonies at the head of the cabinet,
    with title and word count: the strip does not list them a second time. */
 html[data-theme=habitus] .lib-detail .ld-open > .label,
 html[data-theme=habitus] .lib-detail .ld-open > .ms-link {
@@ -755,7 +755,7 @@ html[data-theme=habitus] .fn-head {
   width: 110px;
 }
 
-/* Studio (Bench): Literata for her draft prose — calibrated to hold 60-75 cpl alongside Reader */
+/* Studio (Bench): Literata for your draft prose — calibrated to hold 60-75 cpl alongside Reader */
 html[data-theme=habitus] .studio .manuscript {
   font-family: var(--f-draft);
   font-size: calc(var(--text-size) * 0.93);
@@ -827,11 +827,11 @@ html[data-theme=habitus] .studio .chl.st-stalled .label {
 }
 .hb-chain .cell.on .cb {
   fill: var(--hb-carmine-wash);
-  stroke: var(--p-her);
+  stroke: var(--p-you);
   stroke-width: 1.4;
 }
 .hb-chain .seta {
-  stroke: var(--p-her);
+  stroke: var(--p-you);
   stroke-width: 0.95;
   fill: none;
   stroke-linecap: round;
@@ -860,72 +860,72 @@ html[data-theme=habitus] .studio .chl.st-stalled .label {
 }
 
 /* ==========================================================================
-   MARKS — HIGHLIGHTS, HER NOTES (RIGHT), TETHERS, CONFIDENCE METER
+   MARKS — HIGHLIGHTS, YOUR NOTES (RIGHT), TETHERS, CONFIDENCE METER
    ========================================================================== */
 html[data-theme=habitus] mark.hl {
   background: transparent;
   color: inherit;
   padding: 0;
   text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, var(--p-her) 55%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--p-you) 55%, transparent);
   text-decoration-thickness: 1.25px;
   text-underline-offset: 4px;
   text-decoration-skip-ink: none;
 }
 html[data-theme=habitus] mark.hl.k-note {
   text-decoration-thickness: 1.6px;
-  text-decoration-color: color-mix(in srgb, var(--p-her) 72%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--p-you) 72%, transparent);
 }
 html[data-theme=habitus] mark.hl.k-crossref {
   text-decoration-style: double;
-  text-decoration-color: color-mix(in srgb, var(--p-her) 65%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--p-you) 65%, transparent);
 }
 html[data-theme=habitus] mark.hl.k-objection {
   text-decoration-style: wavy;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
 }
 html[data-theme=habitus] mark.hl.k-question {
   text-decoration-style: dotted;
   text-decoration-thickness: 1.6px;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
 }
 html[data-theme=habitus] mark.hl.lit {
   outline: 0;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
   text-decoration-thickness: 2.2px;
   background: var(--hb-carmine-wash);
 }
 html[data-theme=habitus] .flash {
   outline: 0;
-  box-shadow: -12px 0 0 -10px var(--p-her);
+  box-shadow: -12px 0 0 -10px var(--p-you);
 }
 
-/* Her notes (RIGHT margin — never swapped!): Special Elite directly on the leaf */
+/* Your notes (RIGHT margin — never swapped!): Special Elite directly on the leaf */
 html[data-theme=habitus] .note {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: 13.5px;
   line-height: 1.5;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=habitus] .note .nd {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: normal;
   font-size: 12px;
-  color: var(--p-her);
+  color: var(--p-you);
   margin-bottom: 3px;
 }
 html[data-theme=habitus] .note .nt {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: normal;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=habitus] .note.k-objection,
 html[data-theme=habitus] .note.k-question {
-  border-left: 1.5px solid var(--p-her);
+  border-left: 1.5px solid var(--p-you);
   padding-left: 10px;
 }
 html[data-theme=habitus] .note.inline {
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
   padding: 4px 0 4px 12px;
 }
 html[data-theme=habitus] .xref {
@@ -940,9 +940,9 @@ html[data-theme=habitus] .xref:hover {
   border-bottom-color: var(--accent);
 }
 
-/* Tethers: solid carmine for hers, dotted blue for agents */
-html[data-theme=habitus] .tether.her {
-  stroke: var(--p-her);
+/* Tethers: solid carmine for yours, dotted blue for agents */
+html[data-theme=habitus] .tether.you {
+  stroke: var(--p-you);
   stroke-width: 0.9;
   opacity: 0.65;
 }
@@ -1203,33 +1203,33 @@ html[data-theme=habitus] .mk-agent .gf {
   font-style: italic;
 }
 
-/* Summon composer & her contraries */
+/* Summon composer & your contraries */
 html[data-theme=habitus] .summon.composer {
   background: var(--leaf);
   color: var(--ink);
   border: 1px solid var(--ink);
   border-left: 3px solid var(--accent);
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   padding: 14px 16px;
 }
 html[data-theme=habitus] .ask-input {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: 13.5px;
 }
 html[data-theme=habitus] .asked-q {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: normal;
   font-size: 12.5px;
   padding-left: 9px;
-  border-left: 1.5px solid var(--p-her);
+  border-left: 1.5px solid var(--p-you);
   margin: 4px 0 9px;
 }
 html[data-theme=habitus] .contest,
-html[data-theme=habitus] .her-reply {
+html[data-theme=habitus] .your-reply {
   background: var(--leaf);
-  color: var(--ink-her);
-  border-left: 2px solid var(--p-her);
-  font-family: var(--f-her);
+  color: var(--ink-you);
+  border-left: 2px solid var(--p-you);
+  font-family: var(--f-you);
   font-size: 13px;
 }
 html[data-theme=habitus] .selbar {
@@ -1237,7 +1237,7 @@ html[data-theme=habitus] .selbar {
   color: var(--ink);
   border: 1px solid var(--ink);
   box-shadow: 2px 3px 0 color-mix(in srgb, var(--ink) 18%, transparent);
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: 12.5px;
 }
 html[data-theme=habitus] .selbar button:hover {
@@ -1246,7 +1246,7 @@ html[data-theme=habitus] .selbar button:hover {
 }
 
 /* ==========================================================================
-   HER MEMORY — THE CORE (Bright-field core-sample sheet + carmine index)
+   YOUR MEMORY — THE CORE (Bright-field core-sample sheet + carmine index)
    ========================================================================== */
 html[data-theme=habitus] .modes a,
 html[data-theme=habitus] .agent-switch a {
@@ -1292,7 +1292,7 @@ html[data-theme=habitus] .mi {
   border-left: 3px solid transparent;
 }
 html[data-theme=habitus] .mi .md {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: normal;
   font-size: 11.5px;
   color: var(--ground-soft);
@@ -1311,7 +1311,7 @@ html[data-theme=habitus] .mi.on .md {
 }
 
 /* Inset specimen core entry sheet */
-html[data-theme=habitus] .page.memory.her .entry {
+html[data-theme=habitus] .page.memory.you .entry {
   background: var(--leaf);
   border: 1px solid var(--ink);
   border-top: 3px solid var(--accent);
@@ -1319,60 +1319,60 @@ html[data-theme=habitus] .page.memory.her .entry {
   padding: 36px 50px 48px;
   position: relative;
 }
-/* Night Her memory: warm lamp-lit mahogany-sepia herbarium cabinet so it remains an unmistakably
+/* Night Your memory: warm lamp-lit mahogany-sepia herbarium cabinet so it remains an unmistakably
    different room from the ice-cold obsidian optical dark field of Agents' memory even at night. */
-html[data-theme=habitus][data-light=night] .page.memory.her {
+html[data-theme=habitus][data-light=night] .page.memory.you {
   --ground: #2D211B;
   --ground-2: #241A15;
   --leaf: #3A2B22;
   --ink: #F5EDE0;
-  --ink-her: #F5EDE0;
+  --ink-you: #F5EDE0;
   --ink-soft: #D6C4AE;
   --ground-ink: #F5EDE0;
   --ground-soft: #D4C1AA;
   --p-correspondent: #DECBA8;
   --accent: #FF788E;
-  --p-her: #FF788E;
+  --p-you: #FF788E;
   --rule: #6B5344;
   --hair2: #523F33;
   background: var(--ground);
   color: var(--ground-ink);
   --soft: var(--ground-soft);
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .where {
+html[data-theme=habitus][data-light=night] .page.memory.you .where {
   background: linear-gradient(to bottom, #261B16, #2D211B);
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .place-title {
+html[data-theme=habitus][data-light=night] .page.memory.you .place-title {
   color: #F7EFE2;
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .mem-index {
+html[data-theme=habitus][data-light=night] .page.memory.you .mem-index {
   background: #241A15;
   border-right-color: #6B5344;
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .yr {
+html[data-theme=habitus][data-light=night] .page.memory.you .yr {
   color: #E5C38F;
   border-top-color: #4A382D;
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .mi:hover {
+html[data-theme=habitus][data-light=night] .page.memory.you .mi:hover {
   background: rgba(245, 237, 224, 0.08);
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .mi.on {
+html[data-theme=habitus][data-light=night] .page.memory.you .mi.on {
   background: #3A2B22;
   color: #F7EFE2;
   border-left-color: #FF788E;
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .mi.on .md {
+html[data-theme=habitus][data-light=night] .page.memory.you .mi.on .md {
   color: #FF8DA0;
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .mem-split {
+html[data-theme=habitus][data-light=night] .page.memory.you .mem-split {
   border-top-color: #6B5344;
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .mem-pane {
+html[data-theme=habitus][data-light=night] .page.memory.you .mem-pane {
   background:
     repeating-linear-gradient(to bottom, transparent 0 47px, rgba(229, 195, 143, 0.05) 47px 48px),
     radial-gradient(ellipse 72% 60% at 50% 18%, #473428 0%, #2D211B 68%, #241A15 100%);
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .entry {
+html[data-theme=habitus][data-light=night] .page.memory.you .entry {
   background: #3A2B22;
   color: #F5EDE0;
   border-color: #755B4A;
@@ -1383,49 +1383,49 @@ html[data-theme=habitus][data-light=night] .page.memory.her .entry {
     inset 0 0 0 6px #3A2B22,
     inset 0 0 0 7px rgba(229, 195, 143, 0.2);
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .hb-entry-fig {
+html[data-theme=habitus][data-light=night] .page.memory.you .hb-entry-fig {
   --hb-occlude: #3A2B22;
   color: #E5C38F;
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .xref {
+html[data-theme=habitus][data-light=night] .page.memory.you .xref {
   color: #D6C4AE;
   border-bottom-color: #755B4A;
 }
-html[data-theme=habitus][data-light=night] .page.memory.her .xref:hover {
+html[data-theme=habitus][data-light=night] .page.memory.you .xref:hover {
   color: #F7EFE2;
   border-bottom-color: #FF788E;
 }
-html[data-theme=habitus] .page.memory.her .entry-title {
-  font-family: var(--f-her);
+html[data-theme=habitus] .page.memory.you .entry-title {
+  font-family: var(--f-you);
   font-size: 28px;
   line-height: 1.24;
   margin: 10px 0 8px;
 }
-html[data-theme=habitus] .page.memory.her .prov-line {
+html[data-theme=habitus] .page.memory.you .prov-line {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--hair2);
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: normal;
   font-size: 12.5px;
 }
-html[data-theme=habitus] .page.memory.her .entry-text.mk-her p,
-html[data-theme=habitus] .page.memory.her .turn.mk-her p {
-  font-family: var(--f-her);
+html[data-theme=habitus] .page.memory.you .entry-text.mk-you p,
+html[data-theme=habitus] .page.memory.you .turn.mk-you p {
+  font-family: var(--f-you);
   font-size: 16.5px;
   line-height: 1.68;
 }
-html[data-theme=habitus] .page.memory.her .entry-text.mk-correspondent p,
-html[data-theme=habitus] .page.memory.her .turn.mk-correspondent p {
+html[data-theme=habitus] .page.memory.you .entry-text.mk-correspondent p,
+html[data-theme=habitus] .page.memory.you .turn.mk-correspondent p {
   font-family: var(--f-label);
   font-style: italic;
   color: var(--p-correspondent);
 }
-html[data-theme=habitus] .page.memory.her .turn.mk-correspondent {
+html[data-theme=habitus] .page.memory.you .turn.mk-correspondent {
   border-top: 1px solid var(--rule);
   padding-top: 8px;
 }
-html[data-theme=habitus] .page.memory.her .turn.mk-her {
-  border-left: 2px solid var(--p-her);
+html[data-theme=habitus] .page.memory.you .turn.mk-you {
+  border-left: 2px solid var(--p-you);
   padding-left: 14px;
 }
 html[data-theme=habitus] .hn blockquote {
@@ -1433,12 +1433,12 @@ html[data-theme=habitus] .hn blockquote {
   border-left: 2px solid var(--rule);
   padding-left: 14px;
 }
-html[data-theme=habitus] .hn p.mk-her {
-  font-family: var(--f-her);
+html[data-theme=habitus] .hn p.mk-you {
+  font-family: var(--f-you);
   font-style: normal;
   font-size: 14.5px;
   padding-left: 14px;
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
 }
 
 /* Decorated specimen figure inside Core / Dark field headers */
@@ -1472,8 +1472,8 @@ html[data-theme=habitus] .page.memory.agents {
   --rule: #3A3B38;
   --hair2: #242628;
   --accent: #FF4F6E;
-  --p-her: #FF4F6E;
-  --ink-her: #D2CEC0;
+  --p-you: #FF4F6E;
+  --ink-you: #D2CEC0;
   --p-claude: #7EA2FF;
   --p-codex: #7EA2FF;
   --p-antigravity: #7EA2FF;
@@ -1644,13 +1644,13 @@ html[data-theme=habitus] .page.memory.agents .am-ev li,
 html[data-theme=habitus] .page.memory.agents .am-src li {
   border-top-color: #242628;
 }
-html[data-theme=habitus] .page.memory.agents .am-her {
+html[data-theme=habitus] .page.memory.agents .am-you {
   background: #0C0F12;
   color: #D2CEC0;
   border: 1px solid #3A3B38;
   border-left: 3px solid #FF4F6E;
   padding: 12px 14px;
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: 13.5px;
 }
 html[data-theme=habitus] .page.memory.agents .xref {
@@ -1733,10 +1733,10 @@ html[data-theme=habitus] .node blockquote.mk-book {
   font-family: var(--f-text);
   font-size: 16px;
 }
-html[data-theme=habitus] .node blockquote.mk-her {
-  font-family: var(--f-her);
+html[data-theme=habitus] .node blockquote.mk-you {
+  font-family: var(--f-you);
   font-size: 14px;
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
   padding-left: 10px;
 }
 html[data-theme=habitus] .node blockquote.mk-correspondent {
@@ -1745,16 +1745,16 @@ html[data-theme=habitus] .node blockquote.mk-correspondent {
   border-top: 1px solid var(--rule);
   padding-top: 6px;
 }
-html[data-theme=habitus] .her-verdict {
-  border: 1.5px solid var(--p-her);
+html[data-theme=habitus] .your-verdict {
+  border: 1.5px solid var(--p-you);
   padding: 12px 16px;
-  font-family: var(--f-her);
+  font-family: var(--f-you);
 }
-html[data-theme=habitus] .her-verdict p {
+html[data-theme=habitus] .your-verdict p {
   font-size: 14.5px;
 }
 html[data-theme=habitus] .verdicts .vb {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: 13px;
   border: 1px solid var(--ink);
   color: var(--ink);
@@ -1811,7 +1811,7 @@ html[data-theme=habitus] .graph-stage {
   html[data-theme=habitus] .disc-list .dl {
     font-size: calc(14.5px * min(var(--ax-scale, 1), 1.25));
   }
-  html[data-theme=habitus] .page.memory.her .entry,
+  html[data-theme=habitus] .page.memory.you .entry,
   html[data-theme=habitus] .page.memory.agents .am-entry,
   html[data-theme=habitus] .page.discovery .disc {
     zoom: min(var(--ax-scale, 1), 1.32);
@@ -1850,7 +1850,7 @@ html[data-theme=habitus] #stamp {
   background: var(--leaf);
   color: var(--ink);
   border: 1.5px dotted var(--p-claude);
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: 12.5px;
 }
 html[data-theme=habitus] #stamp[data-agent=antigravity] {
@@ -1864,7 +1864,7 @@ html[data-theme=habitus] #toast {
   font-style: italic;
 }
 html[data-theme=habitus] .reading-body[data-arranged-by]::before {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   border: 1px dotted var(--accent);
   background: var(--leaf);
 }

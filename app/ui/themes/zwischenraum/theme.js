@@ -18,11 +18,11 @@
     manuscriptsOnShelf: true,
     swatch: { ground: '#0e0e0d', leaf: '#ebe5d6', ink: '#1e1c19', accent: '#c9432a', chips: ['#0e0e0d', '#ebe5d6', '#c9432a'] },
     graph: 'murmuration',
-    reading: 'The book and her memory are lit prints on black cloth; her notes are graphite on the same leaf, and chinagraph red is hers alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order she chose: a year acquired, a stretch of the alphabet, or how heavily she marked them.',
+    reading: 'The book and your memory are lit prints on black cloth; your notes are graphite on the same leaf, and chinagraph red is yours alone. Agents speak on negative film with notch codes cut in the top edge: Claude Code with one V-notch (selenium, Spectral), Codex with two square notches (cyan, Commit Mono), Antigravity with three round notches (gold, Bricolage Grotesque). A dashed film edge is an inference. On the shelf, each print is a run in the order you chose: a year acquired, a stretch of the alphabet, or how heavily you marked them.',
     slots: {
       // Tafel B: the shelf photographed in runs, each run a print pinned to the cloth and captioned on a
-      // typed slip. The runs follow the order she chose: years acquired, stretches of the alphabet, or how
-      // heavily she marked them. Every spine carries its whole short title at 10 px, wrapped on the spine.
+      // typed slip. The runs follow the order you chose: years acquired, stretches of the alphabet, or how
+      // heavily you marked them. Every spine carries its whole short title at 10 px, wrapped on the spine.
       shelf(el, ctx, AX) {
         const board = document.createElement('div'); board.className = 'z-board';
         const runs = document.createElement('div'); runs.className = 'z-runs';
@@ -62,7 +62,7 @@
           });
           return out.map(c => ({ name: range(c.first, c.last), ws: c.ws }));
         }
-        const groups = [{ name: 'Hers. Unbound.', ws: mine, her: true }, ...cases()];
+        const groups = [{ name: 'Yours, unbound', ws: mine, you: true }, ...cases()];
 
         // ---- measuring: a label is wrapped onto as many lines as it needs, never cut ----
         // Every measure grows with --ax-scale (1 up to 1600 px wide, 1.5 at 2560), so a large monitor shows a larger wall.
@@ -87,7 +87,7 @@
             let cur = null;
             g.ws.forEach(w => {
               const add = sizes[w.id].wd + 2 * S;
-              if (!cur || (cur.inner + add + SIDES > W && cur.ws.length)) { cur = { name: cur ? '' : g.name, ws: [], inner: 0, her: !!g.her }; prints.push(cur); }
+              if (!cur || (cur.inner + add + SIDES > W && cur.ws.length)) { cur = { name: cur ? '' : g.name, ws: [], inner: 0, you: !!g.you }; prints.push(cur); }
               cur.ws.push(w); cur.inner += add;
             });
           });
@@ -120,7 +120,7 @@
           runs.innerHTML = '';
           for (const id in spines) delete spines[id];
           P.prints.forEach(pg => {
-            const pr = document.createElement('div'); pr.className = 'z-print' + (pg.her ? ' z-her' : '');
+            const pr = document.createElement('div'); pr.className = 'z-print' + (pg.you ? ' z-you' : '');
             const ph = document.createElement('div'); ph.className = 'z-photo';
             const pin = document.createElement('i'); pin.className = 'z-pin'; pin.style.left = '46%'; pr.append(pin);
             const inn = document.createElement('div'); inn.className = 'z-photo-in'; inn.style.height = Math.round(P.shMax + 6 * S) + 'px';
@@ -164,7 +164,7 @@
         if (ctx.surface === 'graph') return;
         const d = document.createElement('div'); d.className = 'z-lamp'; el.append(d);
       },
-      // The leaf: the print the book lies on, spanning the text and her margin, pinned.
+      // The leaf: the print the book lies on, spanning the text and your margin, pinned.
       furniture(el, ctx) {
         const P = ctx.page; if (!P) return;
         const z = parseFloat(getComputedStyle(P.body).zoom) || 1;

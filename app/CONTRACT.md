@@ -20,19 +20,19 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/source.epub        the file as imported
   books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind: 'p'|'h'|'verse'|'quote', text }], footnotes }
-  notes/<work-id>.jsonl              her marks and notes, one JSON object per line
+  notes/<work-id>.jsonl              your marks and notes, one JSON object per line
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md
-  memory/her/<yyyy-mm-dd>-<slug>.md  front matter + body
+  memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/agents/<agent>/*.jsonl      what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
   privacy/exclusions.json            refs and scopes marked never to be sent to agents, plus explicit allow overrides
   privacy/outbound.jsonl             append-only ledger of exact passages sent to agents (full text + sha256)
   proposals/notes.jsonl              notes proposed by agents (never written into notes/)
-  summons/<id>.json                  each time an agent was asked: anchor, prompt, reply, residue
+  summons/<id>.json                  each time an agent was asked: anchor, your prompt, the reply, the residue
   trash/                             deleted agent memory, archived reader replies, deleted proposals
   state.json                         interface state (theme, last place, reading positions)
 ```
 
-Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, her memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
+Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
 
 ## Endpoints
 
@@ -55,10 +55,10 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 
 ## Rules both sides keep
 
-- Her words are never changed by the server or by an agent. An agent run by `/api/summon` gets read-only access to the archive folder.
+- Your words are never changed by the server or by an agent. An agent run by `/api/summon` gets read-only access to the archive folder.
 - Imported book markup is reduced to text blocks; no script or style from an EPUB ever reaches the page.
 - Paths from requests are checked so nothing outside the archive is read or written.
-- Nothing invented is shown as hers: a collection with nothing in it is empty, not filled with sample content.
+- Nothing invented is shown as yours: a collection with nothing in it is empty, not filled with sample content.
 
 ## Live arrangement (`POST /api/arrange`)
 
@@ -74,7 +74,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 ## The real-archive knowledge graph
 
 - `app/server/graph-real.mjs` builds the graph returned by `ALEXANDRIA.makeGraph()` and `ALEXANDRIA.graphToTyped()` in `GET /api/corpus.js`, strictly from real archive items (works, chapters, marked blocks/footnotes, annotations, manuscripts, chapters, characters, human memory, summons, agent memory, discoveries). Zero filler nodes and zero invented dates: works carry their real publication year (or import year when unknown); notes, manuscripts, memories, and summons carry the year they were written.
-- Every node's `id` equals its `ref` and resolves via `ALEXANDRIA.get(id)`. Clusters are real groupings (one per work named with its short title, plus `Her manuscripts` and `Her memory` when present); her notes pull the passages they touch closer together.
+- Every node's `id` equals its `ref` and resolves via `ALEXANDRIA.get(id)`. Clusters are real groupings (one per work named with its short title, plus `Manuscripts` and `Your memory` when present); your notes pull the passages they touch closer together.
 - Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`.
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js`.
-- In live mode (`app/ui/live/07-graph.js`), the Graph place offers only the real-archive WebGL graphs, pairs each theme with a WebGL default, refreshes cached graph iframes when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Her memory.
+- In live mode (`app/ui/live/07-graph.js`), the Graph place offers only the real-archive WebGL graphs, pairs each theme with a WebGL default, refreshes cached graph iframes when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.

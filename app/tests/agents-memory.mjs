@@ -226,11 +226,41 @@ async function main() {
         assert.equal(remaining[0].id, 'cl-u-02');
         await deleteMemoryEntry(handDir, 'cl-u-02');
         assert.equal((await listAgentMemory(handDir, { agent: 'claude' })).length, 0);
+
+        // Empty-string id ("id":"") is also pinned cleanly and does not leak private entry.
+        await fs.writeFile(
+          f,
+          '{"id":"","title":"public","text":"public"}\n{"id":"","title":"PRIVATE","text":"PRIVATE secret"}\n',
+          'utf8'
+        );
+        await setExclusion(handDir, 'cl-u-02', true);
+        await deleteMemoryEntry(handDir, 'cl-u-01');
+        assert.deepEqual((await selectRelevantMemory(handDir, 'claude', {})).map((e) => e.id), []);
+
+        // Hand-written id-less entry appended after deleting cl-u-01 never duplicates existing explicit cl-u-02.
+        const dupDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-dup-id-'));
+        try {
+          await ensureArchiveLayout(dupDir);
+          const a1 = await addMemoryEntry(dupDir, 'claude', { claim: 'first' });
+          await addMemoryEntry(dupDir, 'claude', { claim: 'second' });
+          await deleteMemoryEntry(dupDir, a1.id);
+          await fs.appendFile(
+            path.join(dupDir, 'memory', 'agents', 'claude', 'understanding.jsonl'),
+            '{"title":"hand written","text":"hand written"}\n',
+            'utf8'
+          );
+          const allDup = await listAgentMemory(dupDir, { agent: 'claude' });
+          assert.equal(new Set(allDup.map((x) => x.id)).size, 2, 'Synthetic id must not duplicate existing explicit id');
+          const loadedDup = await loadArchive(dupDir);
+          assert.equal(new Set(loadedDup.agentMemory.claude.understanding.map((x) => x.id)).size, 2);
+        } finally {
+          await fs.rm(dupDir, { recursive: true, force: true }).catch(() => {});
+        }
       } finally {
         await fs.rm(handDir, { recursive: true, force: true }).catch(() => {});
       }
 
-      // Agent cannot rewrite a confirmed entry's claim, text, or evidence.
+      // Agent cannot rewrite a confirmed entry's claim, findings, sources, about, or evidence.
       const confEntry = await addMemoryEntry(archiveDir, 'claude', { kind: 'hypothesis', claim: 'You like A.' });
       await contestMemoryEntry(archiveDir, confEntry.id, { stance: 'confirmed', text: 'Yes, A.' });
       await assert.rejects(
@@ -238,7 +268,28 @@ async function main() {
         (err) => err && err.statusCode === 403
       );
 
-      // Interpretation without target and quote-only evidence store '' instead of null (no literal "null" in UI).
+      const confRes = await addMemoryEntry(archiveDir, 'claude', {
+        kind: 'research',
+        claim: 'Research Q',
+        findings: ['A is true'],
+        sources: [{ title: 'Good source' }],
+      });
+      await contestMemoryEntry(archiveDir, confRes.id, { stance: 'confirmed', text: 'Yes, right.' });
+      await assert.rejects(
+        () => reviseMemoryEntry(archiveDir, 'claude', confRes.id, { findings: ['Opposite'], sources: [{ title: 'Other' }], about: 'you' }),
+        (err) => err && err.statusCode === 403
+      );
+
+      // Restoring a contested entry allows the agent to revise it again while keeping the reader's words.
+      const toRestore = await addMemoryEntry(archiveDir, 'claude', { claim: 'Restorable claim.' });
+      await contestMemoryEntry(archiveDir, toRestore.id, { text: 'Wait on this.' });
+      const restoredEntry = await restoreMemoryEntry(archiveDir, toRestore.id);
+      assert.equal(restoredEntry.status, 'held');
+      const revisedAfterRestore = await reviseMemoryEntry(archiveDir, 'claude', toRestore.id, { sure: 0.75, note: 'Updated after restore.' });
+      assert.equal(revisedAfterRestore.sure, 0.75);
+      assert.equal(revisedAfterRestore.reply.text, 'Wait on this.');
+
+      // Interpretation without target and quote-only evidence store '' instead of null.
       const noTarget = await addMemoryEntry(archiveDir, 'claude', {
         kind: 'interpretation',
         claim: 'No target.',
@@ -325,6 +376,17 @@ async function main() {
         const anchorEvPrev = await previewOutbound(privDir, { memoryEntries: [memAnchorEv] });
         assert.equal(anchorEvPrev.willSend.length, 0);
         assert.equal(anchorEvPrev.excluded.length, 1);
+
+        // Research source given via { textId } also resolves ref and is blocked when owning book is excluded.
+        const memSourceEv = await addMemoryEntry(privDir, 'claude', {
+          kind: 'research',
+          claim: 'Research citing excluded book by textId',
+          sources: [{ title: 'Chapter 1', textId: 't-moby-dick-1' }],
+        });
+        assert.equal(memSourceEv.sources[0].ref, 't-moby-dick-1');
+        const srcPrev = await previewOutbound(privDir, { memoryEntries: [memSourceEv] });
+        assert.equal(srcPrev.willSend.length, 0);
+        assert.equal(srcPrev.excluded.length, 1);
 
         // Excluding w-moby-dick must NOT block another book with a shared slug prefix (w-moby-dick-2, w-emma-lazarus).
         await fs.mkdir(path.join(privDir, 'books', 'w-moby-dick-2', 'text'), { recursive: true });
