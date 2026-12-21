@@ -16,6 +16,40 @@ const MAX_ZIP_ENTRIES = 2000;
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB
 const ALLOWED_MANUSCRIPT_KINDS = new Set(['novel', 'essay', 'essays']);
 
+const KNOWN_FRONT_MATTER_KEYS = new Set([
+  'title',
+  'subtitle',
+  'author',
+  'byline',
+  'kind',
+  'date',
+  'draft',
+  'tags',
+  'motifs',
+  'language',
+  'lang',
+  'publisher',
+  'rights',
+  'status',
+  'summary',
+  'description',
+  'premise',
+  'series',
+  'part',
+  'chapter',
+  'id',
+  'slug',
+  'type',
+  'layout',
+  'categories',
+  'keywords',
+  'created',
+  'updated',
+  'published',
+  'isbn',
+  'edition',
+]);
+
 const ORDERED_XML_PARSER = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
@@ -25,6 +59,7 @@ const ORDERED_XML_PARSER = new XMLParser({
   parseTagValue: false,
   parseAttributeValue: false,
   allowBooleanAttributes: true,
+  htmlEntities: true,
   processEntities: {
     enabled: true,
     maxTotalExpansions: 100000,
@@ -106,12 +141,68 @@ function httpError(statusCode, message) {
   return err;
 }
 
+function addWarning(warnings, message) {
+  if (!Array.isArray(warnings) || !message) return;
+  if (!warnings.includes(message)) {
+    warnings.push(message);
+  }
+}
+
 function normalizeNewlines(raw) {
   let s = String(raw ?? '');
   if (s.charCodeAt(0) === 0xfeff) {
     s = s.slice(1);
   }
   return s.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+function decodeTextBuffer(buf, warnings = null) {
+  if (!Buffer.isBuffer(buf) || buf.length === 0) return '';
+
+  // UTF-8 BOM
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(buf.subarray(3));
+    } catch {
+      addWarning(warnings, 'Decoded text using Windows-1252 because the file was not valid UTF-8.');
+      return new TextDecoder('windows-1252').decode(buf.subarray(3));
+    }
+  }
+
+  // UTF-16 LE BOM
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(buf.subarray(2));
+  }
+
+  // UTF-16 BE BOM
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(buf.subarray(2));
+  }
+
+  // Heuristic for BOM-less UTF-16 LE / BE
+  if (buf.length >= 4 && buf.length % 2 === 0) {
+    const sampleLen = Math.min(buf.length, 512);
+    const pairs = Math.floor(sampleLen / 2);
+    let evenZeros = 0;
+    let oddZeros = 0;
+    for (let i = 0; i < pairs * 2; i += 2) {
+      if (buf[i] === 0) evenZeros++;
+      if (buf[i + 1] === 0) oddZeros++;
+    }
+    if (oddZeros / pairs > 0.3 && evenZeros / pairs < 0.05) {
+      return new TextDecoder('utf-16le').decode(buf);
+    }
+    if (evenZeros / pairs > 0.3 && oddZeros / pairs < 0.05) {
+      return new TextDecoder('utf-16be').decode(buf);
+    }
+  }
+
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    addWarning(warnings, 'Decoded text using Windows-1252 because the file was not valid UTF-8.');
+    return new TextDecoder('windows-1252').decode(buf);
+  }
 }
 
 function titleFromFilename(filename) {
@@ -142,6 +233,18 @@ function trimBlankEdgeLines(text) {
   while (start < end && lines[start].trim() === '') start++;
   while (end > start && lines[end - 1].trim() === '') end--;
   return lines.slice(start, end).join('\n');
+}
+
+function extractFirstWords(text, maxWords = 18) {
+  const cleaned = String(text || '')
+    .replace(/^\s*#{1,6}\s+/gm, '')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+  const words = cleaned.split(' ');
+  if (words.length <= maxWords) return cleaned;
+  return `${words.slice(0, maxWords).join(' ')}\u2026`;
 }
 
 function assertSafeXml(xml, label = 'XML') {
@@ -218,6 +321,31 @@ function findChildren(nodes, name) {
     if (tag && localName(tag) === name) out.push(node);
   }
   return out;
+}
+
+function findDescendants(nodes, targetLocalName, out = []) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  for (const node of list) {
+    const tag = nodeTag(node);
+    if (!tag) continue;
+    if (localName(tag) === targetLocalName) {
+      out.push(node);
+    } else {
+      findDescendants(nodeChildren(node), targetLocalName, out);
+    }
+  }
+  return out;
+}
+
+function hasDescendant(nodes, targetNames) {
+  const list = Array.isArray(nodes) ? nodes : [];
+  for (const node of list) {
+    const tag = nodeTag(node);
+    if (!tag) continue;
+    if (targetNames.has(localName(tag))) return true;
+    if (hasDescendant(nodeChildren(node), targetNames)) return true;
+  }
+  return false;
 }
 
 function collectPlainText(nodes) {
@@ -448,13 +576,25 @@ function tokensPlainText(tokens) {
   return out;
 }
 
+function collectTokenFootnoteIds(tokens, out = []) {
+  for (const tok of tokens || []) {
+    if (!tok) continue;
+    if (tok.type === 'footnote' && tok.id) {
+      out.push(tok.id);
+    } else if (tok.type === 'link') {
+      collectTokenFootnoteIds(tok.children || [], out);
+    }
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Heading / chapter / part / scene-break detectors
 // ---------------------------------------------------------------------------
 
-const PART_HEADING_RE = /^(?:part|book)\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s*[:.\-\u2014\u2013]\s*.*)?$/i;
+const PART_HEADING_RE = /^(?:part|book)\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s*[:.\-\u2014\u2013]\s*(.+))?$/i;
 
-const EXPLICIT_CHAPTER_RE = /^(?:(?:chapter|ch\.?)\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?)(?:\s*[:.\-\u2014\u2013]\s*.*)?|prologue|epilogue|preface|introduction|afterword|interlude|coda)$/i;
+const EXPLICIT_CHAPTER_RE = /^(?:(?:chapter|ch\.?)\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty(?:[\s-](?:one|two|three|four|five|six|seven|eight|nine))?)(?:\s*[:.\-\u2014\u2013]\s*(.+))?|prologue|epilogue|preface|introduction|afterword|interlude|coda)$/i;
 
 const STRICT_ROMAN_RE = /^(?:M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3}))$/;
 
@@ -466,6 +606,20 @@ function isValidRomanNumeral(str) {
   return STRICT_ROMAN_RE.test(s);
 }
 
+function isHeadingLikeSubtitle(subtitle, maxLen = 45, maxWords = 7) {
+  const sub = String(subtitle || '').trim();
+  if (!sub) return true;
+  if (sub.length > maxLen) return false;
+  if (/[.!?]$/.test(sub)) return false;
+  const words = sub.split(/\s+/);
+  if (words.length > maxWords) return false;
+  // Require the subtitle to begin with an uppercase letter, digit, or quote before uppercase/digit
+  // so prose clauses like "the letters were gone" do not look like a heading.
+  const firstAlpha = sub.replace(/^["'\u201C\u2018(\[]+/, '');
+  if (!firstAlpha) return false;
+  return /^[A-Z0-9\u00C0-\u00DE]/.test(firstAlpha);
+}
+
 function isRomanHeadingLine(line, requireDotOrMulti = false) {
   const trimmed = String(line || '').trim();
   if (!trimmed || trimmed.length > 90) return false;
@@ -473,9 +627,12 @@ function isRomanHeadingLine(line, requireDotOrMulti = false) {
   if (!m) return false;
   const num = m[1];
   const hasDot = Boolean(m[2]);
-  const hasSubtitle = Boolean(m[3]);
+  const subtitle = m[3];
   if (!isValidRomanNumeral(num)) return false;
-  if (requireDotOrMulti && num === 'I' && !hasDot && !hasSubtitle) {
+  if (requireDotOrMulti && num === 'I' && !hasDot && !subtitle) {
+    return false;
+  }
+  if (subtitle && !isHeadingLikeSubtitle(subtitle, 70, 10)) {
     return false;
   }
   return true;
@@ -483,12 +640,25 @@ function isRomanHeadingLine(line, requireDotOrMulti = false) {
 
 function isPartHeading(line) {
   const trimmed = String(line || '').trim();
-  return Boolean(trimmed && trimmed.length <= 120 && PART_HEADING_RE.test(trimmed));
+  if (!trimmed || trimmed.length > 60) return false;
+  if (/[.!?]$/.test(trimmed)) return false;
+  const m = PART_HEADING_RE.exec(trimmed);
+  if (!m) return false;
+  if (m[1] !== undefined && !isHeadingLikeSubtitle(m[1], 45, 7)) {
+    return false;
+  }
+  return true;
 }
 
 function isExplicitChapterHeading(line) {
   const trimmed = String(line || '').trim();
-  return Boolean(trimmed && trimmed.length <= 120 && EXPLICIT_CHAPTER_RE.test(trimmed));
+  if (!trimmed || trimmed.length > 100) return false;
+  const m = EXPLICIT_CHAPTER_RE.exec(trimmed);
+  if (!m) return false;
+  if (m[1] !== undefined && !isHeadingLikeSubtitle(m[1], 80, 12)) {
+    return false;
+  }
+  return true;
 }
 
 function isSceneBreakText(text) {
@@ -521,6 +691,8 @@ function finalizeChapters(rawChapters, fallbackTitle) {
 // ---------------------------------------------------------------------------
 // Word (.docx) parser
 // ---------------------------------------------------------------------------
+
+const IMAGE_TAG_NAMES = new Set(['blip', 'imagedata', 'pic']);
 
 function parseXmlFlag(el) {
   if (!el) return null;
@@ -671,7 +843,7 @@ function parseDocxNumbering(zip) {
   const root = findChild(doc, 'numbering');
   if (!root) return numFormats;
 
-  const abstractMap = new Map(); // abstractNumId -> Map(ilvl -> fmt)
+  const abstractMap = new Map();
   const children = nodeChildren(root);
 
   for (const abs of findChildren(children, 'abstractNum')) {
@@ -724,7 +896,7 @@ function parseDocxCoreProps(zip) {
   return props;
 }
 
-function extractRunTokens(runNode, styles, context) {
+function extractRunTokens(runNode, styles, context, sideEffects) {
   const children = nodeChildren(runNode);
   const rPr = findChild(children, 'rPr');
   let bold = Boolean(context.baseBold);
@@ -754,10 +926,11 @@ function extractRunTokens(runNode, styles, context) {
     const tag = nodeTag(child);
     if (!tag) continue;
     const lname = localName(tag);
-    if (lname === 'rPr') continue;
+    if (lname === 'rPr' || lname === 'instrText' || lname === 'fldChar' || lname === 'delText') {
+      continue;
+    }
 
-    if (lname === 't' || lname === 'instrText') {
-      if (lname === 'instrText') continue;
+    if (lname === 't') {
       const text = collectPlainText(nodeChildren(child));
       if (text) {
         tokens.push({ type: 'text', text, bold, italic, strike });
@@ -778,10 +951,43 @@ function extractRunTokens(runNode, styles, context) {
     } else if (lname === 'footnoteReference') {
       const fnId = getAttr(child, 'id');
       if (fnId && fnId !== '-1' && fnId !== '0') {
-        tokens.push({ type: 'footnote', id: fnId });
+        tokens.push({ type: 'footnote', id: `fn:${fnId}` });
       }
-    } else if (lname === 'footnoteRef') {
-      // Marker inside footnotes.xml itself — intentionally skipped.
+    } else if (lname === 'endnoteReference') {
+      const enId = getAttr(child, 'id');
+      if (enId && enId !== '-1' && enId !== '0') {
+        tokens.push({ type: 'footnote', id: `en:${enId}` });
+      }
+    } else if (lname === 'footnoteRef' || lname === 'endnoteRef') {
+      // Reference marker inside footnotes.xml / endnotes.xml itself — skipped.
+    } else if (lname === 'commentReference') {
+      if (sideEffects) addWarning(sideEffects.warnings, 'Document comments were not imported.');
+    } else if (lname === 'drawing' || lname === 'pict' || lname === 'object') {
+      const subNodes = nodeChildren(child);
+      const txbxNodes = findDescendants(subNodes, 'txbxContent');
+      if (txbxNodes.length > 0 && sideEffects) {
+        for (const txbx of txbxNodes) {
+          sideEffects.textBoxNodes.push(txbx);
+        }
+        addWarning(sideEffects.warnings, 'Text box content was extracted as plain paragraphs.');
+      } else if (sideEffects && hasDescendant(subNodes, IMAGE_TAG_NAMES)) {
+        addWarning(sideEffects.warnings, 'Embedded images were not imported.');
+      }
+    } else if (lname === 'AlternateContent') {
+      // OOXML mc:AlternateContent: prefer Choice over Fallback to avoid duplicating text boxes.
+      const altKids = nodeChildren(child);
+      const choice = findChild(altKids, 'Choice') || findChild(altKids, 'Fallback');
+      if (choice) {
+        const txbxNodes = findDescendants(nodeChildren(choice), 'txbxContent');
+        if (txbxNodes.length > 0 && sideEffects) {
+          for (const txbx of txbxNodes) {
+            sideEffects.textBoxNodes.push(txbx);
+          }
+          addWarning(sideEffects.warnings, 'Text box content was extracted as plain paragraphs.');
+        } else if (sideEffects && hasDescendant(nodeChildren(choice), IMAGE_TAG_NAMES)) {
+          addWarning(sideEffects.warnings, 'Embedded images were not imported.');
+        }
+      }
     } else if (lname === 'sym') {
       const ch = getAttr(child, 'char');
       if (ch && /^[0-9a-f]+$/i.test(ch)) {
@@ -795,48 +1001,60 @@ function extractRunTokens(runNode, styles, context) {
   return tokens;
 }
 
-function extractParagraphTokens(pChildren, styles, rels, baseStyle) {
+function extractParagraphTokens(pChildren, styles, rels, baseStyle, sideEffects) {
   const tokens = [];
   const context = {
     baseBold: Boolean(baseStyle && baseStyle.bold && !baseStyle.headingLevel && !baseStyle.isTitle),
     baseItalic: Boolean(baseStyle && baseStyle.italic && !baseStyle.headingLevel && !baseStyle.isTitle && !baseStyle.isQuote),
   };
 
-  function walk(nodes) {
+  function walk(nodes, target) {
     for (const node of nodes) {
       const tag = nodeTag(node);
       if (!tag) continue;
       const lname = localName(tag);
-      if (lname === 'pPr' || lname === 'del' || lname === 'bookmarkStart' || lname === 'bookmarkEnd' || lname === 'proofErr' || lname === 'commentRangeStart' || lname === 'commentRangeEnd') {
+      if (
+        lname === 'pPr' ||
+        lname === 'del' ||
+        lname === 'moveFrom' ||
+        lname === 'bookmarkStart' ||
+        lname === 'bookmarkEnd' ||
+        lname === 'proofErr' ||
+        lname === 'commentRangeStart' ||
+        lname === 'commentRangeEnd'
+      ) {
         continue;
       }
       if (lname === 'r') {
-        tokens.push(...extractRunTokens(node, styles, context));
+        target.push(...extractRunTokens(node, styles, context, sideEffects));
       } else if (lname === 'hyperlink') {
         const rId = getAttr(node, 'id');
         const rel = rId ? rels.get(rId) : null;
         const url = rel ? rel.target : '';
         const linkChildren = [];
-        for (const sub of nodeChildren(node)) {
-          const subTag = nodeTag(sub);
-          if (subTag && localName(subTag) === 'r') {
-            linkChildren.push(...extractRunTokens(sub, styles, context));
-          }
-        }
+        walk(nodeChildren(node), linkChildren);
         if (linkChildren.length) {
-          tokens.push({ type: 'link', url, children: linkChildren });
+          target.push({ type: 'link', url, children: linkChildren });
         }
-      } else if (lname === 'ins' || lname === 'smartTag' || lname === 'sdt' || lname === 'sdtContent') {
-        walk(nodeChildren(node));
+      } else if (
+        lname === 'ins' ||
+        lname === 'moveTo' ||
+        lname === 'fldSimple' ||
+        lname === 'smartTag' ||
+        lname === 'sdt' ||
+        lname === 'sdtContent' ||
+        lname === 'customXml'
+      ) {
+        walk(nodeChildren(node), target);
       }
     }
   }
 
-  walk(pChildren);
+  walk(pChildren, tokens);
   return tokens;
 }
 
-function parseDocxParagraph(pNode, styles, numbering, rels) {
+function parseDocxParagraph(pNode, styles, numbering, rels, warnings = null) {
   const pChildren = nodeChildren(pNode);
   const pPr = findChild(pChildren, 'pPr');
   let styleId = '';
@@ -912,7 +1130,8 @@ function parseDocxParagraph(pNode, styles, numbering, rels) {
     listInfo = { level: 0, ordered: Boolean(style.isOrderedList), numId: styleId };
   }
 
-  const rawTokens = extractParagraphTokens(pChildren, styles, rels, style);
+  const sideEffects = { warnings, textBoxNodes: [] };
+  const rawTokens = extractParagraphTokens(pChildren, styles, rels, style, sideEffects);
 
   let leadingPageBreak = pageBreakBefore;
   let trailingPageBreak = false;
@@ -955,54 +1174,89 @@ function parseDocxParagraph(pNode, styles, numbering, rels) {
     trailingPageBreak,
     tokens,
     plainText,
+    textBoxNodes: sideEffects.textBoxNodes,
   };
 }
 
-function parseDocxFootnotes(zip, styles, numbering) {
-  const map = new Map();
-  const xml = zip.readEntryText('word/footnotes.xml');
-  if (!xml) return map;
-  const doc = parseOrderedXml(xml, 'word/footnotes.xml');
-  const root = findChild(doc, 'footnotes');
-  if (!root) return map;
+function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, styles, numbering, outMap) {
+  const xml = zip.readEntryText(partPath);
+  if (!xml) return;
+  const doc = parseOrderedXml(xml, partPath);
+  const root = findChild(doc, rootTag);
+  if (!root) return;
 
-  const fnRels = parseDocxRels(zip, 'word/_rels/footnotes.xml.rels');
+  const noteRels = parseDocxRels(zip, relsPath);
 
-  for (const fn of findChildren(nodeChildren(root), 'footnote')) {
-    const id = getAttr(fn, 'id');
-    const type = (getAttr(fn, 'type') || '').toLowerCase();
+  for (const item of findChildren(nodeChildren(root), itemTag)) {
+    const id = getAttr(item, 'id');
+    const type = (getAttr(item, 'type') || '').toLowerCase();
     if (!id || id === '-1' || id === '0' || type === 'separator' || type === 'continuationseparator') {
       continue;
     }
     const paras = [];
-    for (const pNode of findChildren(nodeChildren(fn), 'p')) {
-      const p = parseDocxParagraph(pNode, styles, numbering, fnRels);
+    for (const pNode of findChildren(nodeChildren(item), 'p')) {
+      const p = parseDocxParagraph(pNode, styles, numbering, noteRels, null);
       const rendered = renderInlineTokens(p.tokens).trim();
       if (rendered) paras.push(rendered);
     }
     if (paras.length) {
-      map.set(id, paras.join('\n\n    '));
+      outMap.set(`${prefix}:${id}`, paras.join('\n\n    '));
     }
   }
+}
+
+function parseDocxNotes(zip, styles, numbering) {
+  const map = new Map();
+  parseDocxNotePart(
+    zip,
+    'word/footnotes.xml',
+    'word/_rels/footnotes.xml.rels',
+    'footnotes',
+    'footnote',
+    'fn',
+    styles,
+    numbering,
+    map
+  );
+  parseDocxNotePart(
+    zip,
+    'word/endnotes.xml',
+    'word/_rels/endnotes.xml.rels',
+    'endnotes',
+    'endnote',
+    'en',
+    styles,
+    numbering,
+    map
+  );
   return map;
 }
 
-function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out) {
+function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warnings) {
   for (const node of bodyNodes) {
     const tag = nodeTag(node);
     if (!tag) continue;
     const lname = localName(tag);
     if (lname === 'p') {
-      out.push(parseDocxParagraph(node, styles, numbering, rels));
+      const p = parseDocxParagraph(node, styles, numbering, rels, warnings);
+      out.push(p);
+      if (p.textBoxNodes && p.textBoxNodes.length > 0) {
+        for (const txbx of p.textBoxNodes) {
+          collectDocxBodyParagraphs(nodeChildren(txbx), styles, numbering, rels, out, warnings);
+        }
+      }
     } else if (lname === 'sdt') {
       const content = findChild(nodeChildren(node), 'sdtContent');
-      if (content) collectDocxBodyParagraphs(nodeChildren(content), styles, numbering, rels, out);
+      if (content) collectDocxBodyParagraphs(nodeChildren(content), styles, numbering, rels, out, warnings);
+    } else if (lname === 'ins' || lname === 'moveTo' || lname === 'customXml') {
+      collectDocxBodyParagraphs(nodeChildren(node), styles, numbering, rels, out, warnings);
     } else if (lname === 'tbl') {
+      let addedRow = false;
       for (const tr of findChildren(nodeChildren(node), 'tr')) {
         const cellTexts = [];
         for (const tc of findChildren(nodeChildren(tr), 'tc')) {
           const cellParas = [];
-          collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, cellParas);
+          collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, cellParas, warnings);
           const joined = cellParas
             .map((p) => renderInlineTokens(p.tokens).trim())
             .filter(Boolean)
@@ -1010,6 +1264,7 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out) {
           if (joined) cellTexts.push(joined);
         }
         if (cellTexts.length) {
+          addedRow = true;
           const text = cellTexts.join(' | ');
           out.push({
             styleId: '',
@@ -1025,8 +1280,12 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out) {
             trailingPageBreak: false,
             tokens: [{ type: 'text', text, bold: false, italic: false, strike: false }],
             plainText: text,
+            textBoxNodes: [],
           });
         }
+      }
+      if (addedRow) {
+        addWarning(warnings, 'Tables were flattened to plain text rows.');
       }
     }
   }
@@ -1044,7 +1303,7 @@ function isLikelyHeadingAfterPageBreak(p) {
   return isCentered || isAllCaps || p.isAllBold;
 }
 
-function renderDocxChapterBlocks(paras, footnotesMap) {
+function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = []) {
   const fnNumbers = new Map();
   const fnOrder = [];
 
@@ -1055,6 +1314,14 @@ function renderDocxChapterBlocks(paras, footnotesMap) {
       fnOrder.push(fnId);
     }
     return `[^${fnNumbers.get(fnId)}]`;
+  }
+
+  // Register any footnotes attached to the split chapter heading first so they keep original order
+  // and are emitted at the end of the chapter.
+  for (const fnId of headingFootnoteIds) {
+    if (notesMap.has(fnId)) {
+      footnoteHandler(fnId);
+    }
   }
 
   const chunks = [];
@@ -1104,7 +1371,7 @@ function renderDocxChapterBlocks(paras, footnotesMap) {
 
     if (p.headingLevel !== null) {
       const level = Math.max(1, Math.min(6, p.headingLevel));
-      chunks.push(`${'#'.repeat(level)} ${p.plainText}`);
+      chunks.push(`${'#'.repeat(level)} ${rendered}`);
     } else if (p.isQuote) {
       const quoted = rendered
         .split('\n')
@@ -1121,7 +1388,7 @@ function renderDocxChapterBlocks(paras, footnotesMap) {
     const defs = [];
     for (const fnId of fnOrder) {
       const num = fnNumbers.get(fnId);
-      const body = footnotesMap.get(fnId);
+      const body = notesMap.get(fnId);
       if (body !== undefined) {
         defs.push(`[^${num}]: ${body}`);
       }
@@ -1135,10 +1402,15 @@ function renderDocxChapterBlocks(paras, footnotesMap) {
 }
 
 function parseDocxBuffer(buffer, filename, options = {}) {
+  const warnings = [];
   const zip = openSafeZip(buffer);
   const docXml = zip.readEntryText('word/document.xml');
   if (!docXml) {
     throw httpError(400, 'Word document is missing word/document.xml.');
+  }
+
+  if (zip.getEntry('word/comments.xml')) {
+    addWarning(warnings, 'Document comments were not imported.');
   }
 
   const docTree = parseOrderedXml(docXml, 'word/document.xml');
@@ -1152,10 +1424,10 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const styles = parseDocxStyles(zip);
   const numbering = parseDocxNumbering(zip);
   const docRels = parseDocxRels(zip, 'word/_rels/document.xml.rels');
-  const footnotesMap = parseDocxFootnotes(zip, styles, numbering);
+  const notesMap = parseDocxNotes(zip, styles, numbering);
 
   const allParas = [];
-  collectDocxBodyParagraphs(nodeChildren(bodyEl), styles, numbering, docRels, allParas);
+  collectDocxBodyParagraphs(nodeChildren(bodyEl), styles, numbering, docRels, allParas, warnings);
 
   // Propagate trailing page breaks onto the next non-empty paragraph.
   let pendingBreak = false;
@@ -1178,7 +1450,11 @@ function parseDocxBuffer(buffer, filename, options = {}) {
 
   let title = coreProps.title || '';
   let subtitle = coreProps.subtitle || '';
-  const author = (typeof options.author === 'string' && options.author.trim()) || coreProps.author || '';
+  const byline =
+    (typeof options.byline === 'string' && options.byline.trim()) ||
+    (typeof options.author === 'string' && options.author.trim()) ||
+    coreProps.author ||
+    '';
   const kind = normalizeKind(options.kind);
   const splitMode = options.splitMode || 'auto';
 
@@ -1201,7 +1477,8 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     return {
       title: finalTitle,
       subtitle: finalSubtitle,
-      author,
+      byline,
+      author: byline,
       kind,
       parts: [],
       chapters: [
@@ -1213,30 +1490,41 @@ function parseDocxBuffer(buffer, filename, options = {}) {
           words: 0,
         },
       ],
+      warnings,
     };
   }
 
   if (splitMode === 'none') {
-    const text = renderDocxChapterBlocks(bodyParas, footnotesMap);
+    const text = renderDocxChapterBlocks(bodyParas, notesMap);
     return {
       title: finalTitle,
       subtitle: finalSubtitle,
-      author,
+      byline,
+      author: byline,
       kind,
       parts: [],
       chapters: finalizeChapters([{ title: finalTitle, part: 1, text }], finalTitle),
+      warnings,
     };
   }
 
-  const h1Count = bodyParas.filter((p) => p.headingLevel === 1).length;
+  const h1Paras = bodyParas.filter((p) => p.headingLevel === 1);
+  const h1Count = h1Paras.length;
   const h2Count = bodyParas.filter((p) => p.headingLevel === 2).length;
   const explicitChCount = bodyParas.filter(
     (p) => !p.isQuote && !p.listInfo && isExplicitChapterHeading(p.plainText)
   ).length;
 
+  const h1AreParts =
+    (splitMode === 'auto' || splitMode === 'h2') &&
+    h1Count >= 1 &&
+    h2Count >= 1 &&
+    h1Paras.every((p) => isPartHeading(p.plainText));
+
   function isSplitHeading(p, idx) {
     if (splitMode === 'h1') return p.headingLevel === 1;
     if (splitMode === 'h2') return p.headingLevel === 2;
+    if (h1AreParts) return p.headingLevel === 2;
     if (p.headingLevel === 1) return true;
     if (p.leadingPageBreak && idx > 0 && isLikelyHeadingAfterPageBreak(p)) return true;
     if (h1Count === 0 && explicitChCount > 0 && !p.isQuote && !p.listInfo && isExplicitChapterHeading(p.plainText)) {
@@ -1253,39 +1541,49 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   let currentPart = 1;
   let currentTitle = null;
   let currentParas = [];
+  let currentHeadingFns = [];
   let hasSplit = false;
+
+  function flushCurrentChapter(defaultTitle = 'Opening') {
+    if (currentTitle !== null || currentParas.length > 0 || currentHeadingFns.length > 0) {
+      rawChapters.push({
+        title: currentTitle || defaultTitle,
+        part: currentPart,
+        text: renderDocxChapterBlocks(currentParas, notesMap, currentHeadingFns),
+      });
+    }
+    currentTitle = null;
+    currentParas = [];
+    currentHeadingFns = [];
+  }
 
   for (let i = 0; i < bodyParas.length; i++) {
     const p = bodyParas[i];
+
+    // Part headings above Heading 2 chapters
+    if (h1AreParts && p.headingLevel === 1) {
+      flushCurrentChapter('Opening');
+      const partNum = parts.length + 1;
+      parts.push({ n: partNum, title: p.plainText });
+      currentPart = partNum;
+      hasSplit = true;
+      continue;
+    }
+
     if (isSplitHeading(p, i)) {
-      // Check if this is a Part heading followed later by another chapter split.
       const nextIsSplit = bodyParas.slice(i + 1).some((q, off) => isSplitHeading(q, i + 1 + off));
-      if (isPartHeading(p.plainText) && nextIsSplit) {
-        if (currentTitle !== null || currentParas.length > 0) {
-          rawChapters.push({
-            title: currentTitle || 'Opening',
-            part: currentPart,
-            text: renderDocxChapterBlocks(currentParas, footnotesMap),
-          });
-        }
+      if (!h1AreParts && isPartHeading(p.plainText) && nextIsSplit) {
+        flushCurrentChapter('Opening');
         const partNum = parts.length + 1;
         parts.push({ n: partNum, title: p.plainText });
         currentPart = partNum;
-        currentTitle = null;
-        currentParas = [];
         hasSplit = true;
         continue;
       }
 
-      if (currentTitle !== null || currentParas.length > 0) {
-        rawChapters.push({
-          title: currentTitle || 'Opening',
-          part: currentPart,
-          text: renderDocxChapterBlocks(currentParas, footnotesMap),
-        });
-      }
+      flushCurrentChapter('Opening');
       currentTitle = p.plainText;
-      currentParas = [];
+      currentHeadingFns = collectTokenFootnoteIds(p.tokens);
       hasSplit = true;
       continue;
     }
@@ -1293,21 +1591,17 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     currentParas.push(p);
   }
 
-  if (currentTitle !== null || currentParas.length > 0) {
-    rawChapters.push({
-      title: currentTitle || (hasSplit ? `Chapter ${rawChapters.length + 1}` : finalTitle),
-      part: currentPart,
-      text: renderDocxChapterBlocks(currentParas, footnotesMap),
-    });
-  }
+  flushCurrentChapter(hasSplit ? `Chapter ${rawChapters.length + 1}` : finalTitle);
 
   return {
     title: finalTitle,
     subtitle: finalSubtitle,
-    author,
+    byline,
+    author: byline,
     kind,
     parts,
     chapters: finalizeChapters(rawChapters, finalTitle),
+    warnings,
   };
 }
 
@@ -1331,15 +1625,46 @@ function extractYamlFrontMatter(text) {
   const match = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(text);
   if (!match) return { fm: {}, body: text };
 
+  const rawLines = match[1].split('\n');
   const fm = {};
-  const lines = match[1].split('\n');
-  for (const line of lines) {
-    if (!line.trim() || line.trim().startsWith('#')) continue;
-    const kv = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
-    if (kv) {
-      fm[kv[1].toLowerCase()] = parseYamlScalar(kv[2]);
+  let kvCount = 0;
+  let hasKnownKey = false;
+  let lastKey = null;
+
+  for (const line of rawLines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      // Blank lines inside a leading `---` block are not valid compact front matter unless
+      // separated between known YAML fields; reject leading blank line (like a scene break rule).
+      if (kvCount === 0) return { fm: {}, body: text };
+      continue;
+    }
+    if (trimmed.startsWith('#')) continue;
+
+    // Indented list item or multi-line scalar continuation after a valid key
+    if (lastKey && (/^\s+-\s+.+$/.test(line) || /^\s{2,}\S/.test(line))) {
+      continue;
+    }
+
+    // Strict YAML key syntax: identifier with no spaces before colon
+    const kv = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(line);
+    if (!kv) {
+      return { fm: {}, body: text };
+    }
+
+    const key = kv[1].toLowerCase();
+    fm[key] = parseYamlScalar(kv[2]);
+    kvCount++;
+    lastKey = key;
+    if (KNOWN_FRONT_MATTER_KEYS.has(key)) {
+      hasKnownKey = true;
     }
   }
+
+  if (kvCount === 0 || !hasKnownKey) {
+    return { fm: {}, body: text };
+  }
+
   return { fm, body: text.slice(match[0].length) };
 }
 
@@ -1374,7 +1699,148 @@ function scanMarkdownHeadings(lines) {
   return headings;
 }
 
-function parseMarkdownDraft(rawText, filename, options = {}) {
+function extractMarkdownFootnoteDefsFromText(text) {
+  const lines = String(text || '').split('\n');
+  const kept = [];
+  const defs = [];
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!fenceChar) {
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(`{3,}|~{3,})\s*$/.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      kept.push(line);
+      i++;
+      continue;
+    }
+
+    if (!fenceChar) {
+      const defMatch = /^\[\^([^\]\s]+)\]:(.*)$/.exec(line);
+      if (defMatch) {
+        const label = defMatch[1];
+        const defLines = [line];
+        i++;
+        while (i < lines.length) {
+          const next = lines[i];
+          if (/^(?: {2,}|\t)\S/.test(next)) {
+            defLines.push(next);
+            i++;
+          } else if (next.trim() === '' && i + 1 < lines.length && /^(?: {2,}|\t)\S/.test(lines[i + 1])) {
+            defLines.push(next);
+            i++;
+          } else {
+            break;
+          }
+        }
+        defs.push({ label, text: defLines.join('\n') });
+        continue;
+      }
+    }
+
+    kept.push(line);
+    i++;
+  }
+
+  return { body: trimBlankEdgeLines(kept.join('\n')), defs };
+}
+
+function findMarkdownFootnoteRefs(text) {
+  const lines = String(text || '').split('\n');
+  const refs = [];
+  const seen = new Set();
+  let fenceChar = null;
+  let fenceLen = 0;
+
+  for (const line of lines) {
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!fenceChar) {
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(`{3,}|~{3,})\s*$/.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+    if (fenceChar) continue;
+
+    // Strip inline code spans so `[^1]` inside backticks is not treated as a reference.
+    const withoutCode = line.replace(/`+[^`]*`+/g, '');
+    for (const m of withoutCode.matchAll(/\[\^([^\]\s]+)\](?!:)/g)) {
+      const label = m[1];
+      if (!seen.has(label)) {
+        seen.add(label);
+        refs.push(label);
+      }
+    }
+  }
+  return refs;
+}
+
+function redistributeMarkdownFootnotes(rawChapters) {
+  if (rawChapters.length <= 1) return rawChapters;
+
+  const defByLabel = new Map();
+  const strippedBodies = [];
+  let totalDefs = 0;
+
+  for (let i = 0; i < rawChapters.length; i++) {
+    const { body, defs } = extractMarkdownFootnoteDefsFromText(rawChapters[i].text);
+    strippedBodies.push(body);
+    for (const d of defs) {
+      totalDefs++;
+      if (!defByLabel.has(d.label)) {
+        defByLabel.set(d.label, { text: d.text, originChapter: i });
+      }
+    }
+  }
+
+  if (totalDefs === 0) return rawChapters;
+
+  const attached = new Set();
+  const chapterDefs = rawChapters.map(() => []);
+
+  for (let i = 0; i < rawChapters.length; i++) {
+    const refs = findMarkdownFootnoteRefs(strippedBodies[i]);
+    for (const label of refs) {
+      const def = defByLabel.get(label);
+      if (def) {
+        chapterDefs[i].push(def.text);
+        attached.add(label);
+      }
+    }
+  }
+
+  // Keep any unreferenced definitions in their original chapter so no words are lost.
+  for (const [label, def] of defByLabel.entries()) {
+    if (!attached.has(label)) {
+      chapterDefs[def.originChapter].push(def.text);
+    }
+  }
+
+  return rawChapters.map((ch, idx) => {
+    const body = strippedBodies[idx];
+    const defs = chapterDefs[idx];
+    if (defs.length === 0) return { ...ch, text: body };
+    const joinedDefs = defs.join('\n\n');
+    const combined = body ? `${body}\n\n${joinedDefs}` : joinedDefs;
+    return { ...ch, text: combined };
+  });
+}
+
+function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
   const normalized = normalizeNewlines(rawText);
   const { fm, body } = extractYamlFrontMatter(normalized);
 
@@ -1384,7 +1850,12 @@ function parseMarkdownDraft(rawText, filename, options = {}) {
 
   let title = (typeof options.title === 'string' && options.title.trim()) || fm.title || '';
   const subtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || fm.subtitle || '';
-  const author = (typeof options.author === 'string' && options.author.trim()) || fm.author || '';
+  const byline =
+    (typeof options.byline === 'string' && options.byline.trim()) ||
+    (typeof options.author === 'string' && options.author.trim()) ||
+    fm.byline ||
+    fm.author ||
+    '';
   const kind = normalizeKind(options.kind || fm.kind);
   const splitMode = options.splitMode || 'auto';
 
@@ -1399,10 +1870,12 @@ function parseMarkdownDraft(rawText, filename, options = {}) {
     return {
       title: finalTitle,
       subtitle,
-      author,
+      byline,
+      author: byline,
       kind,
       parts: [],
       chapters: finalizeChapters([{ title: finalTitle, part: 1, text: body }], finalTitle),
+      warnings,
     };
   }
 
@@ -1446,10 +1919,12 @@ function parseMarkdownDraft(rawText, filename, options = {}) {
     return {
       title: finalTitle,
       subtitle,
-      author,
+      byline,
+      author: byline,
       kind,
       parts: [],
       chapters: finalizeChapters([{ title: finalTitle, part: 1, text: body }], finalTitle),
+      warnings,
     };
   }
 
@@ -1509,13 +1984,17 @@ function parseMarkdownDraft(rawText, filename, options = {}) {
     throw httpError(400, 'Markdown draft contains no text.');
   }
 
+  const chaptersWithNotes = redistributeMarkdownFootnotes(rawChapters);
+
   return {
     title: finalTitle,
     subtitle,
-    author,
+    byline,
+    author: byline,
     kind,
     parts,
-    chapters: finalizeChapters(rawChapters, finalTitle),
+    chapters: finalizeChapters(chaptersWithNotes, finalTitle),
+    warnings,
   };
 }
 
@@ -1544,27 +2023,31 @@ function extractSectionTitleAndBody(sectionText, index) {
   return { title: `Chapter ${index + 1}`, text: trimmed };
 }
 
-function parsePlainTextDraft(rawText, filename, options = {}) {
+function parsePlainTextDraft(rawText, filename, options = {}, warnings = []) {
   const normalized = normalizeNewlines(rawText);
   if (!normalized.trim()) {
     throw httpError(400, 'Plain text draft is empty.');
   }
 
-  let title = (typeof options.title === 'string' && options.title.trim()) || '';
+  const finalTitle = (typeof options.title === 'string' && options.title.trim()) || titleFromFilename(filename);
   const subtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || '';
-  const author = (typeof options.author === 'string' && options.author.trim()) || '';
+  const byline =
+    (typeof options.byline === 'string' && options.byline.trim()) ||
+    (typeof options.author === 'string' && options.author.trim()) ||
+    '';
   const kind = normalizeKind(options.kind);
   const splitMode = options.splitMode || 'auto';
 
   if (splitMode === 'none') {
-    const finalTitle = title || titleFromFilename(filename);
     return {
       title: finalTitle,
       subtitle,
-      author,
+      byline,
+      author: byline,
       kind,
       parts: [],
       chapters: finalizeChapters([{ title: finalTitle, part: 1, text: normalized }], finalTitle),
+      warnings,
     };
   }
 
@@ -1577,14 +2060,15 @@ function parsePlainTextDraft(rawText, filename, options = {}) {
         const extracted = extractSectionTitleAndBody(sections[i], i);
         if (extracted) rawChapters.push({ ...extracted, part: 1 });
       }
-      const finalTitle = title || titleFromFilename(filename);
       return {
         title: finalTitle,
         subtitle,
-        author,
+        byline,
+        author: byline,
         kind,
         parts: [],
         chapters: finalizeChapters(rawChapters, finalTitle),
+        warnings,
       };
     }
   }
@@ -1643,14 +2127,8 @@ function parsePlainTextDraft(rawText, filename, options = {}) {
       if (marker) {
         const prevText = trimBlankEdgeLines(currentLines.join('\n'));
         if (currentTitle === null && prevText) {
-          // Leading preamble before the first chapter/part heading:
-          // if it's a single short title line, adopt as book title; else keep as Opening chapter.
-          const preLines = prevText.split('\n');
-          if (preLines.length === 1 && preLines[0].length <= 100 && !/[.!?]$/.test(preLines[0])) {
-            if (!title) title = preLines[0].trim();
-          } else {
-            rawChapters.push({ title: 'Opening', part: currentPart, text: prevText });
-          }
+          // Never discard or silently swallow preamble text (dedications, epigraphs, opening lines).
+          rawChapters.push({ title: 'Front Matter', part: currentPart, text: prevText });
         } else if (currentTitle !== null) {
           rawChapters.push({ title: currentTitle, part: currentPart, text: prevText });
         }
@@ -1679,14 +2157,15 @@ function parsePlainTextDraft(rawText, filename, options = {}) {
       });
     }
 
-    const finalTitle = title || titleFromFilename(filename);
     return {
       title: finalTitle,
       subtitle,
-      author,
+      byline,
+      author: byline,
       kind,
       parts,
       chapters: finalizeChapters(rawChapters, finalTitle),
+      warnings,
     };
   }
 
@@ -1708,27 +2187,29 @@ function parsePlainTextDraft(rawText, filename, options = {}) {
         const extracted = extractSectionTitleAndBody(sections[i], i);
         if (extracted) rawChapters.push({ ...extracted, part: 1 });
       }
-      const finalTitle = title || titleFromFilename(filename);
       return {
         title: finalTitle,
         subtitle,
-        author,
+        byline,
+        author: byline,
         kind,
         parts: [],
         chapters: finalizeChapters(rawChapters, finalTitle),
+        warnings,
       };
     }
   }
 
   // Fallback: single chapter
-  const finalTitle = title || titleFromFilename(filename);
   return {
     title: finalTitle,
     subtitle,
-    author,
+    byline,
+    author: byline,
     kind,
     parts: [],
     chapters: finalizeChapters([{ title: finalTitle, part: 1, text: normalized }], finalTitle),
+    warnings,
   };
 }
 
@@ -1741,7 +2222,7 @@ function decodeCp1252Byte(byte) {
   return String.fromCharCode(byte);
 }
 
-export function rtfToMarkdown(rtfString) {
+export function rtfToMarkdown(rtfString, warnings = null) {
   const input = String(rtfString ?? '');
   if (!input.trim()) return '';
   if (!/^\s*\{\\rtf/i.test(input)) {
@@ -1749,26 +2230,54 @@ export function rtfToMarkdown(rtfString) {
   }
 
   const stack = [];
-  let state = { bold: false, italic: false, uc: 1, skip: false };
+  let state = { bold: false, italic: false, uc: 1, skip: false, ignorable: false, footnoteDepth: 0 };
   const paragraphs = [];
   let currentTokens = [];
+  const footnotes = []; // array of rendered footnote strings (index 0 => [^1])
+  let activeFootnote = null; // { startDepth, paragraphs: [], tokens: [] }
 
   function emitText(text) {
     if (state.skip || !text) return;
-    currentTokens.push({
+    const tok = {
       type: 'text',
       text,
       bold: state.bold,
       italic: state.italic,
       strike: false,
-    });
+    };
+    if (activeFootnote) {
+      activeFootnote.tokens.push(tok);
+    } else {
+      currentTokens.push(tok);
+    }
   }
 
   function finishParagraph() {
     if (state.skip) return;
+    if (activeFootnote) {
+      const rendered = renderInlineTokens(activeFootnote.tokens).replace(/[ \t]+$/g, '');
+      if (rendered.trim()) activeFootnote.paragraphs.push(rendered.trim());
+      activeFootnote.tokens = [];
+      return;
+    }
     const rendered = renderInlineTokens(currentTokens);
     paragraphs.push(rendered.replace(/[ \t]+$/g, ''));
     currentTokens = [];
+  }
+
+  function closeActiveFootnote() {
+    if (!activeFootnote) return;
+    if (activeFootnote.tokens.length > 0) {
+      const rendered = renderInlineTokens(activeFootnote.tokens).replace(/[ \t]+$/g, '');
+      if (rendered.trim()) activeFootnote.paragraphs.push(rendered.trim());
+    }
+    const body = activeFootnote.paragraphs.join('\n\n    ').trim();
+    activeFootnote = null;
+    if (body) {
+      footnotes.push(body);
+      const num = footnotes.length;
+      currentTokens.push({ type: 'text', text: `[^${num}]`, bold: false, italic: false, strike: false });
+    }
   }
 
   let i = 0;
@@ -1779,12 +2288,18 @@ export function rtfToMarkdown(rtfString) {
 
     if (ch === '{') {
       stack.push({ ...state });
+      // Reset ignorable on entering a nested subgroup; inherit skip.
+      state.ignorable = false;
       i++;
       continue;
     }
 
     if (ch === '}') {
-      state = stack.length > 0 ? stack.pop() : { bold: false, italic: false, uc: 1, skip: false };
+      const closingDepth = stack.length;
+      if (activeFootnote && closingDepth === activeFootnote.startDepth) {
+        closeActiveFootnote();
+      }
+      state = stack.length > 0 ? stack.pop() : { bold: false, italic: false, uc: 1, skip: false, ignorable: false, footnoteDepth: 0 };
       i++;
       continue;
     }
@@ -1808,15 +2323,19 @@ export function rtfToMarkdown(rtfString) {
         continue;
       }
 
-      // Ignorable destination marker \*
+      // Ignorable destination marker \* (defer skip until we see whether the destination is \footnote)
       if (next === '*') {
-        state.skip = true;
+        state.ignorable = true;
         i++;
         continue;
       }
 
       // Control symbols
       if (next === '\\' || next === '{' || next === '}') {
+        if (state.ignorable) {
+          state.skip = true;
+          state.ignorable = false;
+        }
         emitText(next);
         i++;
         continue;
@@ -1878,17 +2397,42 @@ export function rtfToMarkdown(rtfString) {
           continue;
         }
 
+        // Handle RTF footnotes ({\footnote ...} and {\*\footnote ...})
+        if (word === 'footnote' && !state.skip && !activeFootnote) {
+          state.ignorable = false;
+          state.bold = false;
+          state.italic = false;
+          activeFootnote = { startDepth: stack.length, paragraphs: [], tokens: [] };
+          continue;
+        }
+
+        if (state.ignorable) {
+          state.skip = true;
+          state.ignorable = false;
+          if (word === 'pict') {
+            addWarning(warnings, 'Embedded pictures in RTF were not imported.');
+          }
+          continue;
+        }
+
         if (RTF_SKIP_DESTINATIONS.has(word)) {
           state.skip = true;
+          if (word === 'pict') {
+            addWarning(warnings, 'Embedded pictures in RTF were not imported.');
+          }
           continue;
         }
 
         if (state.skip) continue;
 
-        if (word === 'par' || word === 'page') {
+        if (word === 'chftn') {
+          // Automatic footnote marker inside RTF footnote group — omit
+          continue;
+        } else if (word === 'par' || word === 'page') {
           finishParagraph();
         } else if (word === 'line') {
-          currentTokens.push({ type: 'br' });
+          if (activeFootnote) activeFootnote.tokens.push({ type: 'br' });
+          else currentTokens.push({ type: 'br' });
         } else if (word === 'tab') {
           emitText('\t');
         } else if (word === 'plain') {
@@ -1954,19 +2498,46 @@ export function rtfToMarkdown(rtfString) {
       continue;
     }
 
+    if (state.ignorable) {
+      state.skip = true;
+      state.ignorable = false;
+    }
     emitText(ch);
     i++;
   }
 
+  if (activeFootnote) {
+    closeActiveFootnote();
+  }
   if (currentTokens.length > 0) {
     finishParagraph();
   }
 
+  // Strip Scrivener style markers (<$Scr_...>, <!$Scr_...>) and convert Scrivener inline footnotes
+  // ({\Scrv_fn=... \Scrv_fn}) into Markdown footnotes.
+  function cleanScrivenerMarkers(text) {
+    let s = String(text || '');
+    s = s.replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '');
+    s = s.replace(/\{\\Scrv_fn=([\s\S]*?)\\(?:end_)?Scrv_fn\}/g, (_match, fnBody) => {
+      const cleaned = fnBody.replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '').trim();
+      if (!cleaned) return '';
+      footnotes.push(cleaned);
+      return `[^${footnotes.length}]`;
+    });
+    return s;
+  }
+
   const nonEmpty = [];
   for (const p of paragraphs) {
-    const cleaned = p.replace(/^[ \t]+(?=\S)/, '').trim();
+    const cleaned = cleanScrivenerMarkers(p).replace(/^[ \t]+(?=\S)/, '').trim();
     if (cleaned) nonEmpty.push(cleaned);
   }
+
+  if (footnotes.length > 0) {
+    const defs = footnotes.map((body, idx) => `[^${idx + 1}]: ${body.replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '').trim()}`);
+    nonEmpty.push(defs.join('\n\n'));
+  }
+
   return nonEmpty.join('\n\n');
 }
 
@@ -2028,6 +2599,7 @@ function isSafeScrivKey(val) {
 }
 
 async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, options = {}) {
+  const warnings = [];
   const tree = parseOrderedXml(scrivxXml, 'Scrivener .scrivx');
   const projectEl = findChild(tree, 'ScrivenerProject');
   if (!projectEl) {
@@ -2042,6 +2614,19 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
   const draftFolder = findDraftFolder(topItems);
   if (!draftFolder) {
     throw httpError(400, 'Scrivener project does not contain a Draft or Manuscript folder.');
+  }
+
+  let excludedCount = 0;
+  function filterActive(items) {
+    const out = [];
+    for (const item of items) {
+      if (!item.includeInCompile && !options.includeExcluded) {
+        excludedCount++;
+        continue;
+      }
+      out.push(item);
+    }
+    return out;
   }
 
   async function readItemContent(item) {
@@ -2080,7 +2665,7 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
     const text = rawContent === null
       ? ''
       : isRtf
-        ? rtfToMarkdown(rawContent)
+        ? rtfToMarkdown(rawContent, warnings)
         : trimBlankEdgeLines(normalizeNewlines(rawContent));
     return { text, synopsis };
   }
@@ -2089,20 +2674,26 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
     const { text, synopsis } = await readItemContent(item);
     if (text) acc.texts.push(text);
     if (synopsis && !acc.synopsis) acc.synopsis = synopsis;
-    for (const child of item.children) {
-      if (!child.includeInCompile && !options.includeExcluded) continue;
+    for (const child of filterActive(item.children)) {
       await collectNestedScenes(child, acc);
     }
   }
 
+  const activeTop = filterActive(draftFolder.children);
+  const topFolders = activeTop.filter((c) => c.type.toLowerCase() === 'folder');
+  const hasNestedFolders = topFolders.some((f) =>
+    f.children.some((s) => (s.includeInCompile || options.includeExcluded) && s.type.toLowerCase() === 'folder')
+  );
+  const allTopFoldersAreParts = topFolders.length > 0 && topFolders.every((f) => isPartHeading(f.title));
+  const treatTopFoldersAsParts = hasNestedFolders || allTopFoldersAreParts;
+
   const parts = [];
   const rawChapters = [];
 
-  for (const child of draftFolder.children) {
-    if (!child.includeInCompile && !options.includeExcluded) continue;
+  for (const child of activeTop) {
     const childType = child.type.toLowerCase();
 
-    if (childType === 'folder') {
+    if (childType === 'folder' && treatTopFoldersAsParts) {
       const partNum = parts.length + 1;
       const partTitle = child.title || `Part ${partNum}`;
       parts.push({ n: partNum, title: partTitle });
@@ -2117,29 +2708,26 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
         });
       }
 
-      for (const sub of child.children) {
-        if (!sub.includeInCompile && !options.includeExcluded) continue;
-        const subType = sub.type.toLowerCase();
-        if (subType === 'folder') {
-          const acc = { texts: [], synopsis: '' };
-          await collectNestedScenes(sub, acc);
-          rawChapters.push({
-            title: sub.title || `Chapter ${rawChapters.length + 1}`,
-            part: partNum,
-            text: acc.texts.join('\n\n***\n\n'),
-            summary: acc.synopsis,
-          });
-        } else {
-          const acc = { texts: [], synopsis: '' };
-          await collectNestedScenes(sub, acc);
-          rawChapters.push({
-            title: sub.title || `Chapter ${rawChapters.length + 1}`,
-            part: partNum,
-            text: acc.texts.join('\n\n***\n\n'),
-            summary: acc.synopsis,
-          });
-        }
+      for (const sub of filterActive(child.children)) {
+        const acc = { texts: [], synopsis: '' };
+        await collectNestedScenes(sub, acc);
+        rawChapters.push({
+          title: sub.title || `Chapter ${rawChapters.length + 1}`,
+          part: partNum,
+          text: acc.texts.join('\n\n***\n\n'),
+          summary: acc.synopsis,
+        });
       }
+    } else if (childType === 'folder') {
+      // Standard Scrivener novel template: DraftFolder -> Chapter folder -> Scene text items.
+      const acc = { texts: [], synopsis: '' };
+      await collectNestedScenes(child, acc);
+      rawChapters.push({
+        title: child.title || `Chapter ${rawChapters.length + 1}`,
+        part: parts.length > 0 ? parts.length : 1,
+        text: acc.texts.join('\n\n***\n\n'),
+        summary: acc.synopsis,
+      });
     } else {
       const acc = { texts: [], synopsis: '' };
       await collectNestedScenes(child, acc);
@@ -2152,11 +2740,21 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
     }
   }
 
+  if (excludedCount > 0) {
+    addWarning(
+      warnings,
+      `Skipped ${excludedCount} binder ${excludedCount === 1 ? 'item' : 'items'} marked excluded from compile.`
+    );
+  }
+
   const finalTitle =
     (typeof options.title === 'string' && options.title.trim()) ||
     titleFromFilename(projectName);
   const finalSubtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || '';
-  const author = (typeof options.author === 'string' && options.author.trim()) || '';
+  const byline =
+    (typeof options.byline === 'string' && options.byline.trim()) ||
+    (typeof options.author === 'string' && options.author.trim()) ||
+    '';
   const kind = normalizeKind(options.kind);
 
   if (rawChapters.length === 0) {
@@ -2169,20 +2767,24 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
     return {
       title: finalTitle,
       subtitle: finalSubtitle,
-      author,
+      byline,
+      author: byline,
       kind,
       parts: [],
       chapters: finalizeChapters([{ title: finalTitle, part: 1, text: combined }], finalTitle),
+      warnings,
     };
   }
 
   return {
     title: finalTitle,
     subtitle: finalSubtitle,
-    author,
+    byline,
+    author: byline,
     kind,
     parts,
     chapters: finalizeChapters(rawChapters, finalTitle),
+    warnings,
   };
 }
 
@@ -2247,7 +2849,7 @@ async function parseScrivenerDir(dirPath, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Public parsing API
+// Public parsing & preview API
 // ---------------------------------------------------------------------------
 
 function detectFormat(filename, explicitFormat) {
@@ -2285,10 +2887,14 @@ export async function parseDraftBuffer(buffer, filename, options = {}) {
     return parseDocxBuffer(buf, filename, options);
   }
   if (format === 'markdown') {
-    return parseMarkdownDraft(buf.toString('utf8'), filename, options);
+    const warnings = [];
+    const decoded = decodeTextBuffer(buf, warnings);
+    return parseMarkdownDraft(decoded, filename, options, warnings);
   }
   if (format === 'text') {
-    return parsePlainTextDraft(buf.toString('utf8'), filename, options);
+    const warnings = [];
+    const decoded = decodeTextBuffer(buf, warnings);
+    return parsePlainTextDraft(decoded, filename, options, warnings);
   }
   if (format === 'scrivener-zip') {
     return parseScrivenerZipBuffer(buf, filename, options);
@@ -2324,16 +2930,64 @@ export async function parseDraftPath(filePath, options = {}) {
   return parseDraftBuffer(buffer, path.basename(filePath), options);
 }
 
+function buildPreviewResult(parsed) {
+  const byline = String(parsed.byline || parsed.author || '').trim();
+  return {
+    title: parsed.title,
+    subtitle: parsed.subtitle || '',
+    byline,
+    author: byline,
+    kind: parsed.kind,
+    parts: Array.isArray(parsed.parts) ? parsed.parts : [],
+    chapters: parsed.chapters.map((ch) => ({
+      n: ch.n,
+      title: ch.title,
+      part: ch.part,
+      firstWords: extractFirstWords(ch.text),
+      words: ch.words,
+      text: ch.text,
+      ...(ch.summary ? { summary: ch.summary } : {}),
+    })),
+    warnings: Array.isArray(parsed.warnings) ? [...parsed.warnings] : [],
+  };
+}
+
+export async function previewDraftBuffer(buffer, filename, options = {}) {
+  const parsed = await parseDraftBuffer(buffer, filename, options);
+  return buildPreviewResult(parsed);
+}
+
+export async function previewDraftPath(filePath, options = {}) {
+  const parsed = await parseDraftPath(filePath, options);
+  return buildPreviewResult(parsed);
+}
+
 // ---------------------------------------------------------------------------
-// Public archive import API (atomic writes matching Alexandria archive schema)
+// Public archive import & commit API (atomic allocation & writes)
 // ---------------------------------------------------------------------------
 
-async function pathExists(targetPath) {
-  try {
-    await fs.access(targetPath);
-    return true;
-  } catch {
-    return false;
+async function allocateManuscriptDir(archiveDir, title) {
+  const manuscriptsRoot = safeResolve(archiveDir, 'manuscripts');
+  await fs.mkdir(manuscriptsRoot, { recursive: true });
+
+  const baseSlug = slugify(title, 'manuscript');
+  let msId = `ms-${baseSlug}`;
+  let msDir = safeResolve(manuscriptsRoot, msId);
+  let suffix = 2;
+
+  for (;;) {
+    try {
+      await fs.mkdir(msDir);
+      return { msId, msDir };
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        msId = `ms-${baseSlug}-${suffix}`;
+        msDir = safeResolve(manuscriptsRoot, msId);
+        suffix += 1;
+        continue;
+      }
+      throw err;
+    }
   }
 }
 
@@ -2344,27 +2998,21 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
 
   const title =
     (typeof options.title === 'string' && options.title.trim()) ||
-    (parsed.title && parsed.title.trim()) ||
+    (parsed.title && String(parsed.title).trim()) ||
     'Untitled Draft';
   const subtitle =
     options.subtitle !== undefined && options.subtitle !== null
       ? String(options.subtitle).trim()
       : String(parsed.subtitle || '').trim();
-  const author =
-    options.author !== undefined && options.author !== null
-      ? String(options.author).trim()
-      : String(parsed.author || '').trim();
+  const byline =
+    options.byline !== undefined && options.byline !== null
+      ? String(options.byline).trim()
+      : options.author !== undefined && options.author !== null
+        ? String(options.author).trim()
+        : String(parsed.byline || parsed.author || '').trim();
   const kind = normalizeKind(options.kind || parsed.kind);
 
-  const baseSlug = slugify(title, 'manuscript');
-  let msId = `ms-${baseSlug}`;
-  let suffix = 2;
-  while (await pathExists(safeResolve(archiveDir, 'manuscripts', msId))) {
-    msId = `ms-${baseSlug}-${suffix}`;
-    suffix += 1;
-  }
-
-  const msDir = safeResolve(archiveDir, 'manuscripts', msId);
+  const { msId, msDir } = await allocateManuscriptDir(archiveDir, title);
   const today = todayIso();
   const chapterMetaList = [];
   const chapters = [];
@@ -2415,7 +3063,7 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
     id: msId,
     title,
     ...(subtitle ? { subtitle } : {}),
-    ...(author ? { author } : {}),
+    ...(byline ? { byline, author: byline } : {}),
     kind,
     status: 'drafting',
     started: today,
@@ -2432,6 +3080,45 @@ async function writeImportedManuscript(archiveDir, parsed, options = {}) {
   await atomicWriteJson(safeResolve(msDir, 'manuscript.json'), manuscript);
 
   return { manuscript, chapters };
+}
+
+export async function commitDraftSplit(archiveDir, split) {
+  if (!split || typeof split !== 'object' || Array.isArray(split)) {
+    throw httpError(400, 'Draft split must be an object.');
+  }
+  if (!Array.isArray(split.chapters) || split.chapters.length === 0) {
+    throw httpError(400, 'Draft split must include at least one chapter.');
+  }
+
+  const normalizedChapters = split.chapters.map((ch, idx) => {
+    if (!ch || typeof ch !== 'object') {
+      throw httpError(400, `Chapter ${idx + 1} must be an object.`);
+    }
+    return {
+      n: idx + 1,
+      title: typeof ch.title === 'string' && ch.title.trim() ? ch.title.trim() : `Chapter ${idx + 1}`,
+      part: Number.isInteger(ch.part) && ch.part >= 1 ? ch.part : 1,
+      text: typeof ch.text === 'string' ? ch.text : '',
+      summary: typeof ch.summary === 'string' ? ch.summary : '',
+    };
+  });
+
+  return writeImportedManuscript(
+    archiveDir,
+    {
+      title: typeof split.title === 'string' && split.title.trim() ? split.title.trim() : 'Untitled Draft',
+      subtitle: typeof split.subtitle === 'string' ? split.subtitle.trim() : '',
+      byline: typeof split.byline === 'string'
+        ? split.byline.trim()
+        : typeof split.author === 'string'
+          ? split.author.trim()
+          : '',
+      kind: normalizeKind(split.kind),
+      parts: Array.isArray(split.parts) ? split.parts : [],
+      chapters: normalizedChapters,
+    },
+    { premise: split.premise }
+  );
 }
 
 export async function importDraftBuffer(archiveDir, buffer, filename, options = {}) {

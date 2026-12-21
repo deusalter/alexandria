@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Tests for draft import: Word (.docx), Markdown (.md), plain text (.txt),
-// Scrivener (.scriv folder & .scriv.zip), and hostile/malformed inputs.
+// Scrivener (.scriv folder & .scriv.zip), preview/commit, and hostile inputs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -12,6 +12,9 @@ import { safeResolve } from '../server/fs-atomic.mjs';
 import {
   parseDraftBuffer,
   parseDraftPath,
+  previewDraftBuffer,
+  previewDraftPath,
+  commitDraftSplit,
   importDraftBuffer,
   importDraftPath,
   rtfToMarkdown,
@@ -39,7 +42,16 @@ function buildZipBuffer(entries) {
   return zip.toBuffer();
 }
 
-function buildSampleDocx({ bodyXml, footnotesXml = null, relsXml = null, stylesXml = null, numberingXml = null, coreXml = null }) {
+function buildSampleDocx({
+  bodyXml,
+  footnotesXml = null,
+  endnotesXml = null,
+  relsXml = null,
+  stylesXml = null,
+  numberingXml = null,
+  coreXml = null,
+  extra = {},
+}) {
   const defaultStyles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:style w:type="paragraph" w:styleId="Title"><w:name w:val="Title"/></w:style>
@@ -71,10 +83,12 @@ function buildSampleDocx({ bodyXml, footnotesXml = null, relsXml = null, stylesX
 </w:document>`,
     'word/styles.xml': stylesXml ?? defaultStyles,
     'word/numbering.xml': numberingXml ?? defaultNumbering,
+    ...extra,
   };
 
   if (relsXml) files['word/_rels/document.xml.rels'] = relsXml;
   if (footnotesXml) files['word/footnotes.xml'] = footnotesXml;
+  if (endnotesXml) files['word/endnotes.xml'] = endnotesXml;
   if (coreXml) files['docProps/core.xml'] = coreXml;
 
   return buildZipBuffer(files);
@@ -156,6 +170,7 @@ try {
     assert.equal(imported.manuscript.id, 'ms-the-sounding-line');
     assert.equal(imported.manuscript.title, 'The Sounding Line');
     assert.equal(imported.manuscript.subtitle, 'Notes from the Firth');
+    assert.equal(imported.manuscript.byline, 'Clara Fenwick');
     assert.equal(imported.manuscript.author, 'Clara Fenwick');
     assert.equal(imported.chapters.length, 2);
 
@@ -216,6 +231,98 @@ try {
     assert.equal(emptyParsed.chapters[0].words, 0);
   });
 
+  await check('Word (.docx) preserves w:moveTo, w:fldSimple, w:txbxContent, word/endnotes.xml, numeric entities, and emits warnings', async () => {
+    const complexDocx = buildSampleDocx({
+      endnotesXml: `<?xml version="1.0" encoding="UTF-8"?>
+<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:endnote w:type="separator" w:id="-1"><w:p><w:r><w:separator/></w:r></w:p></w:endnote>
+  <w:endnote w:id="1"><w:p><w:r><w:endnoteRef/></w:r><w:r><w:t xml:space="preserve"> Endnote explanation.</w:t></w:r></w:p></w:endnote>
+</w:endnotes>`,
+      extra: {
+        'word/comments.xml': `<?xml version="1.0" encoding="UTF-8"?><w:comments xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"/>`,
+      },
+      bodyXml: `
+        <w:p>
+          <w:r><w:t xml:space="preserve">Start. </w:t></w:r>
+          <w:moveFrom w:id="9"><w:r><w:t>Removed origin.</w:t></w:r></w:moveFrom>
+          <w:moveTo w:id="1"><w:r><w:t>This sentence was dragged here.</w:t></w:r></w:moveTo>
+        </w:p>
+        <w:p>
+          <w:r><w:t xml:space="preserve">Dated </w:t></w:r>
+          <w:fldSimple w:instr="DATE"><w:r><w:t>May 3</w:t></w:r></w:fldSimple>
+          <w:r><w:endnoteReference w:id="1"/></w:r>
+        </w:p>
+        <w:p><w:r><w:t>It&#8217;s &#x2014; done and literal &amp;#8217; kept.</w:t></w:r></w:p>
+        <w:p><w:r><w:drawing><wps:txbx xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"><w:txbxContent><w:p><w:r><w:t>Callout inside text box.</w:t></w:r></w:p></w:txbxContent></wps:txbx></w:drawing></w:r></w:p>
+        <w:p><w:r><w:drawing><a:blip xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"/></w:drawing></w:r></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Col A</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Col B</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+      `,
+    });
+
+    const parsed = await parseDraftBuffer(complexDocx, 'tracked.docx');
+    const text = parsed.chapters[0].text;
+    assert.ok(text.includes('Start. This sentence was dragged here.'), `Missing moveTo text: ${text}`);
+    assert.ok(!text.includes('Removed origin.'), 'moveFrom text should be skipped');
+    assert.ok(text.includes('Dated May 3[^1]'), `Missing fldSimple or endnote ref: ${text}`);
+    assert.ok(text.includes('[^1]: Endnote explanation.'), `Missing endnote body: ${text}`);
+    assert.ok(text.includes('It\u2019s \u2014 done and literal &#8217; kept.'), `Numeric entity decode failed: ${text}`);
+    assert.ok(text.includes('Callout inside text box.'), `Missing text box content: ${text}`);
+    assert.ok(text.includes('Col A | Col B'), `Missing table content: ${text}`);
+    assert.ok(parsed.warnings.some((w) => /comment/i.test(w)), `Missing comments warning: ${parsed.warnings}`);
+    assert.ok(parsed.warnings.some((w) => /image/i.test(w)), `Missing image warning: ${parsed.warnings}`);
+    assert.ok(parsed.warnings.some((w) => /text box/i.test(w)), `Missing text box warning: ${parsed.warnings}`);
+    assert.ok(parsed.warnings.some((w) => /table/i.test(w)), `Missing table warning: ${parsed.warnings}`);
+  });
+
+  await check('Word (.docx) preserves footnotes on Heading 1, formatted Heading 2 with footnotes, and Parts above Heading 2 chapters', async () => {
+    const fnDocx = buildSampleDocx({
+      footnotesXml: `<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:id="1"><w:p><w:r><w:t>THE NOTE</w:t></w:r></w:p></w:footnote>
+  <w:footnote w:id="2"><w:p><w:r><w:t>SUB NOTE</w:t></w:r></w:p></w:footnote>
+</w:footnotes>`,
+      bodyXml: `
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>One</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p>
+        <w:p><w:r><w:t>body</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:rPr><w:i/></w:rPr><w:t>Subheading</w:t></w:r><w:r><w:footnoteReference w:id="2"/></w:r></w:p>
+        <w:p><w:r><w:t>more</w:t></w:r></w:p>
+      `,
+    });
+    const fnParsed = await parseDraftBuffer(fnDocx, 'heading-fn.docx');
+    assert.equal(fnParsed.chapters.length, 1);
+    assert.equal(fnParsed.chapters[0].title, 'One');
+    assert.ok(fnParsed.chapters[0].text.includes('[^1]: THE NOTE'), `Heading 1 footnote lost: ${fnParsed.chapters[0].text}`);
+    assert.ok(fnParsed.chapters[0].text.includes('## *Subheading*[^2]'), `Heading 2 italics/footnote ref lost: ${fnParsed.chapters[0].text}`);
+    assert.ok(fnParsed.chapters[0].text.includes('[^2]: SUB NOTE'), `Heading 2 footnote body lost: ${fnParsed.chapters[0].text}`);
+
+    const partsDocx = buildSampleDocx({
+      bodyXml: `
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Part One</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>
+        <w:p><w:r><w:t>x</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>B</w:t></w:r></w:p>
+        <w:p><w:r><w:t>y</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Part Two</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>C</w:t></w:r></w:p>
+        <w:p><w:r><w:t>z</w:t></w:r></w:p>
+      `,
+    });
+    const partsParsed = await parseDraftBuffer(partsDocx, 'parts.docx');
+    assert.deepEqual(partsParsed.parts, [
+      { n: 1, title: 'Part One' },
+      { n: 2, title: 'Part Two' },
+    ]);
+    assert.equal(partsParsed.chapters.length, 3);
+    assert.deepEqual(
+      partsParsed.chapters.map((c) => ({ title: c.title, part: c.part, text: c.text })),
+      [
+        { title: 'A', part: 1, text: 'x' },
+        { title: 'B', part: 1, text: 'y' },
+        { title: 'C', part: 2, text: 'z' },
+      ]
+    );
+  });
+
   // -------------------------------------------------------------------------
   // 2. Markdown (.md) tests
   // -------------------------------------------------------------------------
@@ -264,25 +371,58 @@ try {
     const imported = await importDraftBuffer(archiveDir, Buffer.from(mdWithFrontMatterH2, 'utf8'), 'tidal-clocks.md');
     assert.equal(imported.manuscript.title, 'Notes on Tidal Clocks');
     assert.equal(imported.manuscript.subtitle, 'Field Essays');
-    assert.equal(imported.manuscript.author, 'Clara Fenwick');
+    assert.equal(imported.manuscript.byline, 'Clara Fenwick');
     assert.equal(imported.manuscript.kind, 'essay');
     assert.equal(imported.chapters.length, 2);
     assert.equal(imported.chapters[0].title, 'I. Brass Gears');
     assert.equal(imported.chapters[1].title, 'II. Spring Tides');
 
-    // Verbatim prose check
     assert.ok(imported.chapters[0].text.includes('"Straight quotes" and -- double hyphens -- stay untouched.[^1]'));
     assert.ok(imported.chapters[0].text.includes('> Blockquote stays verbatim.'));
     assert.ok(imported.chapters[0].text.includes('\n\n#\n\n'));
     assert.ok(imported.chapters[0].text.includes('[^1]: Footnote stays verbatim.'));
     assert.ok(imported.chapters[1].text.includes('# not a heading inside code fence'));
 
-    // Disk file matches verbatim
     const diskText = await fs.readFile(
       safeResolve(archiveDir, 'manuscripts', imported.manuscript.id, imported.chapters[0].file),
       'utf8'
     );
     assert.equal(diskText, imported.chapters[0].text);
+  });
+
+  await check('Markdown (.md) does not drop prose between opening --- rules and redistributes footnotes across split chapters', async () => {
+    const ruleDraft = '---\n\nIt was a dark night.\n\n---\n\nSecond scene.\n';
+    const ruleParsed = await parseDraftBuffer(Buffer.from(ruleDraft, 'utf8'), 'rules.md');
+    assert.equal(ruleParsed.chapters.length, 1);
+    assert.ok(ruleParsed.chapters[0].text.includes('It was a dark night.'), `Lost prose: ${ruleParsed.chapters[0].text}`);
+    assert.ok(ruleParsed.chapters[0].text.includes('Second scene.'));
+
+    const letterDraft = '---\nDear John: I am leaving.\n---\n\nSecond scene.\n';
+    const letterParsed = await parseDraftBuffer(Buffer.from(letterDraft, 'utf8'), 'letter.md');
+    assert.ok(letterParsed.chapters[0].text.includes('Dear John: I am leaving.'), `Lost letter line: ${letterParsed.chapters[0].text}`);
+
+    const splitNotes = [
+      '# One',
+      '',
+      'A claim.[^1]',
+      '',
+      '# Two',
+      '',
+      'More.[^2]',
+      '',
+      '[^1]: first note',
+      '    continued first note',
+      '[^2]: second note',
+      '',
+    ].join('\n');
+    const notesParsed = await parseDraftBuffer(Buffer.from(splitNotes, 'utf8'), 'notes.md');
+    assert.equal(notesParsed.chapters.length, 2);
+    assert.ok(notesParsed.chapters[0].text.includes('A claim.[^1]'));
+    assert.ok(notesParsed.chapters[0].text.includes('[^1]: first note\n    continued first note'), `Ch1 missing note 1:\n${notesParsed.chapters[0].text}`);
+    assert.ok(!notesParsed.chapters[0].text.includes('[^2]:'), 'Ch1 should not contain note 2');
+    assert.ok(notesParsed.chapters[1].text.includes('More.[^2]'));
+    assert.ok(notesParsed.chapters[1].text.includes('[^2]: second note'), `Ch2 missing note 2:\n${notesParsed.chapters[1].text}`);
+    assert.ok(!notesParsed.chapters[1].text.includes('[^1]:'), 'Ch2 should not contain note 1');
   });
 
   await check('Markdown (.md) supports H1 split, explicit h1/h2 splitMode, and splitMode: none', async () => {
@@ -304,18 +444,48 @@ try {
   });
 
   // -------------------------------------------------------------------------
-  // 3. Plain text (.txt) tests
+  // 3. Plain text (.txt) & non-UTF-8 encoding tests
   // -------------------------------------------------------------------------
-  await check('Plain text (.txt) strips BOM, normalizes CRLF, and splits on Chapter / CHAPTER / Part / Roman / form-feed / ===', async () => {
-    const chapterTxt = '\uFEFFThe Salt Ledger\r\n\r\nPart One: Coast\r\n\r\nChapter 1\r\nThe boat grounded at dusk.\r\n\r\nCHAPTER II: The Harbour\r\nThe harbour master kept no clock.\r\n';
+  await check('Plain text (.txt) strips BOM, normalizes CRLF, splits cleanly, preserves one-line preambles, and ignores prose starting with Book one:', async () => {
+    const chapterTxt = '\uFEFFPart One: Coast\r\n\r\nChapter 1\r\nThe boat grounded at dusk.\r\n\r\nCHAPTER II: The Harbour\r\nThe harbour master kept no clock.\r\n';
     const parsed = await parseDraftBuffer(Buffer.from(chapterTxt, 'utf8'), 'salt-ledger.txt');
-    assert.equal(parsed.title, 'The Salt Ledger');
+    assert.equal(parsed.title, 'Salt Ledger');
     assert.deepEqual(parsed.parts, [{ n: 1, title: 'Part One: Coast' }]);
     assert.equal(parsed.chapters.length, 2);
     assert.equal(parsed.chapters[0].title, 'Chapter 1');
     assert.equal(parsed.chapters[0].text, 'The boat grounded at dusk.');
     assert.equal(parsed.chapters[1].title, 'CHAPTER II: The Harbour');
     assert.equal(parsed.chapters[1].text, 'The harbour master kept no clock.');
+
+    // One-line preamble preserved both WITH and WITHOUT options.title
+    const dedWithTitle = await parseDraftBuffer(
+      Buffer.from('For my mother\n\nChapter 1\n\nfoo', 'utf8'),
+      'a.txt',
+      { title: 'My Novel' }
+    );
+    assert.equal(dedWithTitle.title, 'My Novel');
+    assert.equal(dedWithTitle.chapters.length, 2);
+    assert.equal(dedWithTitle.chapters[0].text, 'For my mother');
+    assert.equal(dedWithTitle.chapters[1].title, 'Chapter 1');
+    assert.equal(dedWithTitle.chapters[1].text, 'foo');
+
+    const dedNoTitle = await parseDraftBuffer(
+      Buffer.from('For my mother\n\nChapter 1\n\nfoo', 'utf8'),
+      'my-book.txt'
+    );
+    assert.equal(dedNoTitle.title, 'My Book');
+    assert.equal(dedNoTitle.chapters.length, 2);
+    assert.equal(dedNoTitle.chapters[0].text, 'For my mother');
+
+    // Prose sentence starting with "Book one:" must NOT be turned into a Part
+    const falsePartTxt = 'Intro.\n\nChapter 1\n\nfoo\n\nBook one: the letters were gone, and nobody knew.\n\nmore text';
+    const falsePartParsed = await parseDraftBuffer(Buffer.from(falsePartTxt, 'utf8'), 'prose.txt');
+    assert.deepEqual(falsePartParsed.parts, []);
+    assert.equal(falsePartParsed.chapters.length, 2);
+    assert.ok(
+      falsePartParsed.chapters[1].text.includes('Book one: the letters were gone, and nobody knew.'),
+      `False part detection dropped prose: ${falsePartParsed.chapters[1].text}`
+    );
 
     const ffTxt = 'First Section\n\nMorning fog rolled over the quay.\fSecond Section\n\nEvening rain cleared the stones.';
     const ffParsed = await parseDraftBuffer(Buffer.from(ffTxt, 'utf8'), 'form-feeds.txt');
@@ -344,10 +514,36 @@ try {
     assert.equal(plainParsed.chapters[0].text, plainTxt);
   });
 
+  await check('Plain text and Markdown decode Windows-1252 and UTF-16 LE/BE cleanly without corruption', async () => {
+    const win1252 = Buffer.from('Caf\xe9 \x93quoted\x94', 'latin1');
+    const cpParsed = await parseDraftBuffer(win1252, 'win.txt');
+    assert.equal(cpParsed.chapters[0].text, 'Caf\u00E9 \u201Cquoted\u201D');
+    assert.ok(cpParsed.warnings.some((w) => /Windows-1252/i.test(w)));
+
+    const utf16leBom = Buffer.from('\ufeffHello there.', 'utf16le');
+    const leParsed = await parseDraftBuffer(utf16leBom, 'le.txt');
+    assert.equal(leParsed.chapters[0].text, 'Hello there.');
+
+    const utf16leNoBom = Buffer.from('# Chapter 1\n\nNo BOM text.', 'utf16le');
+    const leMdParsed = await parseDraftBuffer(utf16leNoBom, 'nobom.md');
+    assert.equal(leMdParsed.chapters[0].title, 'Chapter 1');
+    assert.equal(leMdParsed.chapters[0].text, 'No BOM text.');
+
+    // UTF-16 BE with BOM
+    const beBytes = Buffer.from('\ufeffBE prose.', 'utf16le');
+    for (let i = 0; i < beBytes.length; i += 2) {
+      const tmp = beBytes[i];
+      beBytes[i] = beBytes[i + 1];
+      beBytes[i + 1] = tmp;
+    }
+    const beParsed = await parseDraftBuffer(beBytes, 'be.txt');
+    assert.equal(beParsed.chapters[0].text, 'BE prose.');
+  });
+
   // -------------------------------------------------------------------------
   // 4. Scrivener (.scriv folder AND .scriv.zip) + RTF tests
   // -------------------------------------------------------------------------
-  await check('rtfToMarkdown handles italics, bold, curly quotes, CP1252 escapes, signed Unicode, dashes, and skips metadata groups', async () => {
+  await check('rtfToMarkdown handles formatting, escapes, Scrivener markers, and RTF footnotes', async () => {
     const rtf = [
       '{\\rtf1\\ansi\\ansicpg1252\\cocoartf2761',
       '{\\fonttbl\\f0\\froman\\fcharset0 Palatino-Roman;}',
@@ -357,7 +553,7 @@ try {
       '{\\info{\\author Hidden Author}}',
       '{\\header Running Header Ignored}',
       '\\pard\\f0\\fs24 \\cf0',
-      "\\'93Salt,\\'94 she said\\emdash \\i never\\i0  forgetting \\b caf\\u233?s\\b0  or \\ldblquote bright\\rdblquote  \\lquote dawn\\rquote \\endash \\'85\\par",
+      "\\'93Salt,\\'94 they said\\emdash \\i never\\i0  forgetting \\b caf\\u233?s\\b0  or \\ldblquote bright\\rdblquote  \\lquote dawn\\rquote \\endash \\'85\\par",
       'Second paragraph with \\u-257?\\u8212?dash and {\\b\\i both} styles.\\par',
       '}',
     ].join('\n');
@@ -366,8 +562,18 @@ try {
     assert.ok(!md.includes('Palatino-Roman'), 'fonttbl leaked');
     assert.ok(!md.includes('Hidden Author'), 'info group leaked');
     assert.ok(!md.includes('Running Header Ignored'), 'header group leaked');
-    assert.ok(md.includes('\u201CSalt,\u201D she said\u2014*never* forgetting **caf\u00E9s** or \u201Cbright\u201D \u2018dawn\u2019\u2013\u2026'), `Got:\n${md}`);
+    assert.ok(md.includes('\u201CSalt,\u201D they said\u2014*never* forgetting **caf\u00E9s** or \u201Cbright\u201D \u2018dawn\u2019\u2013\u2026'), `Got:\n${md}`);
     assert.ok(md.includes('Second paragraph with \uFEFF\u2014dash and ***both*** styles.'), `Got:\n${md}`);
+
+    // Scrivener style markers and inline Scrv_fn footnotes
+    const scrivMarkerRtf = '{\\rtf1 <$Scr_Ps::0>He left.<!$Scr_Ps::0>\\{\\\\Scrv_fn=A footnote.\\\\Scrv_fn\\}\\par}';
+    const scrivMd = rtfToMarkdown(scrivMarkerRtf);
+    assert.equal(scrivMd, 'He left.[^1]\n\n[^1]: A footnote.');
+
+    // Standard RTF {\footnote ...} and {\*\footnote ...}
+    const rtfFn = '{\\rtf1 Body text{\\footnote \\chftn First RTF note.} and more{\\*\\footnote \\pard Second RTF note.} end.\\par}';
+    const rtfFnMd = rtfToMarkdown(rtfFn);
+    assert.equal(rtfFnMd, 'Body text[^1] and more[^2] end.\n\n[^1]: First RTF note.\n\n[^2]: Second RTF note.');
   });
 
   const scrivxXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -420,7 +626,7 @@ try {
   </Binder>
 </ScrivenerProject>`;
 
-  const rtfCh1 = `{\\rtf1\\ansi\\ansicpg1252{\\fonttbl\\f0 Times;}{\\colortbl;\\red0\\green0\\blue0;}\\pard \\'93Cut into granite,\\'94 \\i she noted\\i0 \\emdash at \\b dawn\\b0 .\\par}`;
+  const rtfCh1 = `{\\rtf1\\ansi\\ansicpg1252{\\fonttbl\\f0 Times;}{\\colortbl;\\red0\\green0\\blue0;}\\pard \\'93Cut into granite,\\'94 \\i they noted\\i0 \\emdash at \\b dawn\\b0 .\\par}`;
   const rtfCh2 = `{\\rtf1\\ansi\\ansicpg1252\\pard Water rose past the \\u233?cluse.\\par}`;
   const rtfSc1 = `{\\rtf1\\ansi\\ansicpg1252\\pard Limestone dust in the morning air.\\par}`;
   const rtfSc2 = `{\\rtf1\\ansi\\ansicpg1252\\pard Shadows filled the pit at dusk.\\par}`;
@@ -448,7 +654,7 @@ try {
     assert.equal(imported.chapters[0].title, 'Benchmarks');
     assert.equal(imported.chapters[0].part, 1);
     assert.equal(imported.chapters[0].summary, 'Opening survey at the quay.');
-    assert.equal(imported.chapters[0].text, '\u201CCut into granite,\u201D *she noted*\u2014at **dawn**.');
+    assert.equal(imported.chapters[0].text, '\u201CCut into granite,\u201D *they noted*\u2014at **dawn**.');
     assert.equal(imported.chapters[1].title, 'High Water');
     assert.equal(imported.chapters[1].part, 1);
     assert.equal(imported.chapters[1].text, 'Water rose past the \u00E9cluse.');
@@ -456,7 +662,6 @@ try {
     assert.equal(imported.chapters[2].part, 2);
     assert.equal(imported.chapters[2].text, 'Limestone dust in the morning air.\n\n***\n\nShadows filled the pit at dusk.');
 
-    // Verify loadArchive sees it cleanly too.
     const archive = await loadArchive(archiveDir);
     const loaded = archive.manuscripts.find((m) => m.id === imported.manuscript.id);
     assert.ok(loaded);
@@ -464,7 +669,46 @@ try {
     assert.equal(loaded.chapters.length, 3);
   });
 
-  await check('Scrivener 3 zipped (.scriv.zip) and Scrivener 2 (Files/Docs/<ID>.rtf) import cleanly', async () => {
+  await check('Scrivener standard novel layout (Chapter folder > scenes) joins scenes into one chapter, plus zipped & v2 layouts', async () => {
+    const standardNovelScrivx = `<?xml version="1.0" encoding="UTF-8"?>
+<ScrivenerProject Version="2.0">
+  <Binder>
+    <BinderItem UUID="DRAFT" Type="DraftFolder">
+      <Title>Manuscript</Title>
+      <Children>
+        <BinderItem UUID="F-CH1" Type="Folder">
+          <Title>Chapter 1</Title>
+          <Children>
+            <BinderItem UUID="S-1" Type="Text"><Title>Scene One</Title></BinderItem>
+            <BinderItem UUID="S-2" Type="Text"><Title>Scene Two</Title></BinderItem>
+          </Children>
+        </BinderItem>
+        <BinderItem UUID="F-CH2" Type="Folder">
+          <Title>Chapter 2</Title>
+          <Children>
+            <BinderItem UUID="S-3" Type="Text"><Title>Scene Three</Title></BinderItem>
+          </Children>
+        </BinderItem>
+      </Children>
+    </BinderItem>
+  </Binder>
+</ScrivenerProject>`;
+
+    const standardZip = buildZipBuffer({
+      'Standard Novel.scriv/Standard Novel.scrivx': standardNovelScrivx,
+      'Standard Novel.scriv/Files/Data/S-1/content.rtf': '{\\rtf1\\ansi Scene one prose.\\par}',
+      'Standard Novel.scriv/Files/Data/S-2/content.rtf': '{\\rtf1\\ansi Scene two prose.\\par}',
+      'Standard Novel.scriv/Files/Data/S-3/content.rtf': '{\\rtf1\\ansi Scene three prose.\\par}',
+    });
+
+    const parsedStd = await parseDraftBuffer(standardZip, 'Standard Novel.scriv.zip');
+    assert.deepEqual(parsedStd.parts, []);
+    assert.equal(parsedStd.chapters.length, 2);
+    assert.equal(parsedStd.chapters[0].title, 'Chapter 1');
+    assert.equal(parsedStd.chapters[0].text, 'Scene one prose.\n\n***\n\nScene two prose.');
+    assert.equal(parsedStd.chapters[1].title, 'Chapter 2');
+    assert.equal(parsedStd.chapters[1].text, 'Scene three prose.');
+
     const scrivZip = buildZipBuffer({
       'Harbour Study.scriv/Harbour Study.scrivx': scrivxXml,
       'Harbour Study.scriv/Files/Data/CH-1/content.rtf': rtfCh1,
@@ -476,7 +720,7 @@ try {
     assert.equal(parsedZip.title, 'Harbour Study');
     assert.equal(parsedZip.parts.length, 2);
     assert.equal(parsedZip.chapters.length, 3);
-    assert.equal(parsedZip.chapters[0].text, '\u201CCut into granite,\u201D *she noted*\u2014at **dawn**.');
+    assert.equal(parsedZip.chapters[0].text, '\u201CCut into granite,\u201D *they noted*\u2014at **dawn**.');
 
     // Scrivener 2 layout
     const scriv2Xml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -501,23 +745,92 @@ try {
     assert.equal(parsedV2.chapters[0].text, 'Legacy Scrivener 2 prose.');
   });
 
-  await check('Importing the same draft twice allocates unique manuscript ids without overwriting', async () => {
-    const first = await importDraftBuffer(archiveDir, Buffer.from('# One\n\nAlpha.', 'utf8'), 'duplicate-test.md');
-    const second = await importDraftBuffer(archiveDir, Buffer.from('# One\n\nBeta.', 'utf8'), 'duplicate-test.md');
-    assert.equal(first.manuscript.id, 'ms-duplicate-test');
-    assert.equal(second.manuscript.id, 'ms-duplicate-test-2');
+  // -------------------------------------------------------------------------
+  // 5. Concurrent duplicate imports & two-step preview/commit
+  // -------------------------------------------------------------------------
+  await check('Concurrent imports of the same title allocate distinct ids and preserve both drafts', async () => {
+    const raceDir = path.join(tmpDir, 'race-archive');
+    await ensureArchiveLayout(raceDir);
 
-    const firstOnDisk = await fs.readFile(
-      safeResolve(archiveDir, 'manuscripts', first.manuscript.id, first.chapters[0].file),
-      'utf8'
+    const results = await Promise.all(
+      ['FIRST', 'SECOND', 'THIRD'].map((body) =>
+        importDraftBuffer(raceDir, Buffer.from(body, 'utf8'), 'draft.txt')
+      )
     );
-    assert.equal(firstOnDisk, 'Alpha.');
+    const ids = results.map((r) => r.manuscript.id).sort();
+    assert.deepEqual(ids, ['ms-draft', 'ms-draft-2', 'ms-draft-3']);
+
+    const archive = await loadArchive(raceDir);
+    const texts = archive.manuscripts.map((m) => m.chapters[0].rawText).sort();
+    assert.deepEqual(texts, ['FIRST', 'SECOND', 'THIRD']);
+  });
+
+  await check('previewDraftBuffer/previewDraftPath do not write to disk and commitDraftSplit persists edited order and byline', async () => {
+    const previewArchive = path.join(tmpDir, 'preview-archive');
+    await ensureArchiveLayout(previewArchive);
+
+    const sampleMd = '# Alpha\n\nFirst opening words here.\n\n# Beta\n\nSecond opening words here.\n';
+    const preview = await previewDraftBuffer(Buffer.from(sampleMd, 'utf8'), 'sample.md', {
+      title: 'Preview Title',
+      byline: 'A. Writer',
+    });
+
+    assert.equal(preview.title, 'Preview Title');
+    assert.equal(preview.byline, 'A. Writer');
+    assert.equal(preview.chapters.length, 2);
+    assert.equal(preview.chapters[0].firstWords, 'First opening words here.');
+    assert.equal(preview.chapters[1].firstWords, 'Second opening words here.');
+    assert.ok(Array.isArray(preview.warnings));
+
+    // Confirm nothing was written to previewArchive
+    const beforeCommit = await loadArchive(previewArchive);
+    assert.equal(beforeCommit.manuscripts.length, 0);
+
+    // previewDraftPath also works on a .scriv folder without writing
+    const pathPreview = await previewDraftPath(scrivDir);
+    assert.equal(pathPreview.chapters.length, 3);
+    assert.ok(pathPreview.chapters[0].firstWords.includes('Cut into granite'));
+    assert.ok(pathPreview.warnings.some((w) => /excluded from compile/i.test(w)));
+
+    // Commit a user-reordered and renamed split
+    const committed = await commitDraftSplit(previewArchive, {
+      title: 'Edited Title',
+      subtitle: 'Revised Subtitle',
+      byline: 'B. Author',
+      kind: 'essay',
+      parts: [{ n: 1, title: 'Part One' }],
+      chapters: [
+        { title: 'Beta First', part: 1, text: preview.chapters[1].text },
+        { title: 'Alpha Second', part: 1, text: preview.chapters[0].text },
+      ],
+    });
+
+    assert.equal(committed.manuscript.id, 'ms-edited-title');
+    assert.equal(committed.manuscript.byline, 'B. Author');
+    assert.equal(committed.manuscript.kind, 'essay');
+    assert.deepEqual(
+      committed.chapters.map((c) => ({ n: c.n, title: c.title, text: c.text })),
+      [
+        { n: 1, title: 'Beta First', text: 'Second opening words here.' },
+        { n: 2, title: 'Alpha Second', text: 'First opening words here.' },
+      ]
+    );
+
+    const onDiskMeta = JSON.parse(
+      await fs.readFile(safeResolve(previewArchive, 'manuscripts', 'ms-edited-title', 'manuscript.json'), 'utf8')
+    );
+    assert.equal(onDiskMeta.byline, 'B. Author');
+
+    const afterCommit = await loadArchive(previewArchive);
+    assert.equal(afterCommit.manuscripts.length, 1);
+    assert.equal(afterCommit.manuscripts[0].chapters[0].title, 'Beta First');
+    assert.equal(afterCommit.manuscripts[0].chapters[1].title, 'Alpha Second');
   });
 
   // -------------------------------------------------------------------------
-  // 5. Hostile & invalid input tests
+  // 6. Hostile & invalid input tests
   // -------------------------------------------------------------------------
-  await check('Rejects corrupt zip, missing word/document.xml, <!ENTITY XML bomb, zip path traversal, empty text, and unsupported extension', async () => {
+  await check('Rejects corrupt zip, missing word/document.xml, <!ENTITY XML bomb, zip path traversal, zip bombs, empty text, and unsupported extension', async () => {
     // Corrupt zip
     await assert.rejects(
       () => parseDraftBuffer(Buffer.from('not a zip file at all'), 'broken.docx'),
@@ -583,7 +896,6 @@ try {
     const smallZip = buildZipBuffer({
       'word/document.xml': '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body/></w:document>',
     });
-    // Patch central directory uncompressed size field (offset +24 from PK\x01\x02) to 150 MB
     const cdSig = smallZip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
     const bombZip = Buffer.from(smallZip);
     bombZip.writeUInt32LE(150 * 1024 * 1024, cdSig + 24);
@@ -623,6 +935,12 @@ try {
     await assert.rejects(
       () => parseDraftPath(path.join(tmpDir, 'does-not-exist.md')),
       (err) => err && err.statusCode === 404
+    );
+
+    // commitDraftSplit validation
+    await assert.rejects(
+      () => commitDraftSplit(archiveDir, { title: 'Empty', chapters: [] }),
+      (err) => err && err.statusCode === 400
     );
   });
 } finally {
