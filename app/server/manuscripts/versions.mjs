@@ -292,7 +292,12 @@ export async function listVersions(archiveDir, msId) {
 
   for (const entry of dirEntries) {
     if (!entry.isFile() || !entry.name.endsWith('.json') || entry.name.startsWith('.')) continue;
-    const raw = await readJsonIfExists(safeResolve(versionsDir, entry.name), null);
+    let raw;
+    try {
+      raw = await readJsonIfExists(safeResolve(versionsDir, entry.name), null);
+    } catch {
+      continue;
+    }
     if (!raw || typeof raw !== 'object' || typeof raw.id !== 'string') continue;
     items.push(versionSummary(raw));
   }

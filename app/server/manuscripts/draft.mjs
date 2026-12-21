@@ -11,20 +11,27 @@ import { httpError } from '../http.mjs';
 import {
   assertManuscriptId,
   assertPlainObject,
+  assertValidUnicode,
   assertVersionId,
+  cacheChapterStat,
   chapterFileName,
+  discoverUnlistedChapters,
   EMPTY_REV,
+  findChapterFileOnDisk,
   formatChapterId,
   formatChapterKey,
   hashBytes,
   isSameFileName,
   listDirSafe,
+  listDiskChapterNs,
   manuscriptDir,
   manuscriptMetaPath,
   manuscriptUndoPath,
   MAX_UNDO_BYTES,
   parseChapterN,
   readChapterBytes,
+  readChapterRevFresh,
+  trashUnaccountedFileAtTarget,
   withManuscriptLock,
 } from './paths.mjs';
 import {
@@ -53,6 +60,17 @@ const ALLOWED_PATCH_KEYS = new Set([
 
 const MAX_BESIDE_BYTES = 64 * 1024;
 
+function naturalSort(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+function listMdFileNames(dirEntries) {
+  return dirEntries
+    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+    .map((d) => d.name)
+    .sort(naturalSort);
+}
+
 function parseChapterMap(rawMap, label, { allowNull = false, requireString = false } = {}) {
   const result = new Map();
   if (rawMap === undefined) return result;
@@ -68,8 +86,10 @@ function parseChapterMap(rawMap, label, { allowNull = false, requireString = fal
       if (typeof val !== 'string') {
         throw httpError(400, `${label}["${key}"] must be a string.`);
       }
+      assertValidUnicode(val, `${label}["${key}"]`);
       result.set(n, val);
     } else if (typeof val === 'string') {
+      assertValidUnicode(val, `${label}["${key}"]`);
       result.set(n, val);
     } else {
       throw httpError(400, `${label}["${key}"] must be a string${allowNull ? ' or null' : ''}.`);
@@ -79,11 +99,8 @@ function parseChapterMap(rawMap, label, { allowNull = false, requireString = fal
 }
 
 function parseOptionalPartN(item, index) {
-  // Part entry may specify an integer part number in `item.n` or `item.part`,
-  // or omit it (`part: true` / `part: null` / `part: ''`) to allocate a new part number.
-  if (item.n !== undefined && item.n !== null) {
-    return parseChapterN(item.n, `order[${index}].n`);
-  }
+  // Part entry (no `n`): integer `item.part` keeps that number;
+  // `true`, `null`, or `""` allocates a new part number.
   if (typeof item.part === 'number') {
     return parseChapterN(item.part, `order[${index}].part`);
   }
@@ -104,7 +121,6 @@ function validateOrder(rawOrder, existingParts = []) {
     throw httpError(400, 'order must be an array.');
   }
 
-  // First pass: validate items and collect explicit part numbers so newly allocated part numbers never collide.
   const seenPartNs = new Set();
   let maxPartN = 0;
   for (const p of Array.isArray(existingParts) ? existingParts : []) {
@@ -121,25 +137,9 @@ function validateOrder(rawOrder, existingParts = []) {
     const item = rawOrder[i];
     assertPlainObject(item, `order[${i}]`);
 
-    const isPartEntry = 'part' in item && item.part !== undefined && item.part !== false;
-    if (isPartEntry) {
-      const explicitPartN = parseOptionalPartN(item, i);
-      if (explicitPartN !== null) {
-        if (seenPartNs.has(explicitPartN)) {
-          throw httpError(400, `Duplicate part number ${explicitPartN} in order.`);
-        }
-        seenPartNs.add(explicitPartN);
-        if (explicitPartN > maxPartN) maxPartN = explicitPartN;
-      }
-      if (item.title !== undefined && typeof item.title !== 'string') {
-        throw httpError(400, `order[${i}].title must be a string.`);
-      }
-      parsedItems.push({
-        kind: 'part',
-        explicitPartN,
-        title: item.title !== undefined ? item.title : '',
-      });
-    } else if (item.n !== undefined) {
+    // An entry with `n` (even if `part` is also present) is a chapter;
+    // its `part` field is ignored and its place in `order` decides its part.
+    if (item.n !== undefined && item.n !== null) {
       const n = parseChapterN(item.n, `order[${i}].n`);
       if (seenChapterNs.has(n)) {
         throw httpError(400, `Duplicate chapter number ${n} in order.`);
@@ -150,11 +150,13 @@ function validateOrder(rawOrder, existingParts = []) {
         throw httpError(400, `order[${i}].title must be a string.`);
       }
       const title = item.title !== undefined ? item.title : '';
+      assertValidUnicode(title, `order[${i}].title`);
 
       if (item.summary !== undefined && item.summary !== null && typeof item.summary !== 'string') {
         throw httpError(400, `order[${i}].summary must be a string.`);
       }
       const summary = item.summary != null ? item.summary : undefined;
+      if (summary !== undefined) assertValidUnicode(summary, `order[${i}].summary`);
 
       let target;
       if (item.target !== undefined && item.target !== null) {
@@ -167,12 +169,30 @@ function validateOrder(rawOrder, existingParts = []) {
       }
 
       parsedItems.push({ kind: 'chapter', n, title, summary, target });
+    } else if ('part' in item && item.part !== undefined && item.part !== false) {
+      const explicitPartN = parseOptionalPartN(item, i);
+      if (explicitPartN !== null) {
+        if (seenPartNs.has(explicitPartN)) {
+          throw httpError(400, `Duplicate part number ${explicitPartN} in order.`);
+        }
+        seenPartNs.add(explicitPartN);
+        if (explicitPartN > maxPartN) maxPartN = explicitPartN;
+      }
+      if (item.title !== undefined && typeof item.title !== 'string') {
+        throw httpError(400, `order[${i}].title must be a string.`);
+      }
+      const partTitle = item.title !== undefined ? item.title : '';
+      assertValidUnicode(partTitle, `order[${i}].title`);
+      parsedItems.push({
+        kind: 'part',
+        explicitPartN,
+        title: partTitle,
+      });
     } else {
       throw httpError(400, `order[${i}] must specify either n (chapter) or part (part divider).`);
     }
   }
 
-  // Second pass: assign part numbers to new part entries and tag each chapter with its current part (null before first part).
   const normalizedOrder = [];
   const chapterItems = [];
   const parts = [];
@@ -203,9 +223,11 @@ function validateOrder(rawOrder, existingParts = []) {
   return { normalizedOrder, chapterItems, seenNs: seenChapterNs, parts };
 }
 
-async function computeNextN(archiveDir, msId, meta, extraNs = []) {
+async function computeNextN(archiveDir, msId, meta, extraNs = [], dirEntries = null) {
   let maxN = 0;
-  if (typeof meta.nextN === 'number' && Number.isInteger(meta.nextN) && meta.nextN >= 1) {
+  const hasRecordedNextN =
+    typeof meta.nextN === 'number' && Number.isInteger(meta.nextN) && meta.nextN >= 1;
+  if (hasRecordedNextN) {
     maxN = Math.max(maxN, meta.nextN - 1);
   }
   for (const ch of Array.isArray(meta.chapters) ? meta.chapters : []) {
@@ -216,9 +238,15 @@ async function computeNextN(archiveDir, msId, meta, extraNs = []) {
   for (const n of extraNs) {
     if (Number.isInteger(n) && n > maxN) maxN = n;
   }
-  const trashedNs = await listTrashedChapterNs(archiveDir, msId);
-  for (const n of trashedNs) {
+  const diskNs = await listDiskChapterNs(manuscriptDir(archiveDir, msId), dirEntries);
+  for (const n of diskNs) {
     if (n > maxN) maxN = n;
+  }
+  if (!hasRecordedNextN) {
+    const trashedNs = await listTrashedChapterNs(archiveDir, msId);
+    for (const n of trashedNs) {
+      if (n > maxN) maxN = n;
+    }
   }
   return maxN + 1;
 }
@@ -241,7 +269,7 @@ async function readUndoCache(archiveDir, msId) {
     }
     return null;
   } catch {
-    // undo.json is a cache; if missing or corrupted, return null cleanly.
+    // Undo cache is disposable; if missing or corrupted, return null cleanly.
     return null;
   }
 }
@@ -255,7 +283,85 @@ async function renameCaseOnly(msDir, oldFile, newFile) {
 }
 
 /**
+ * Find the exact index where a single restored (previously removed) chapter belongs
+ * inside `existingChapters`, respecting part boundaries and its version neighbors.
+ */
+function findRestoreInsertIndex(existingChapters, existingParts, loadedEntries, targetN, restoredPart) {
+  const parts = Array.isArray(existingParts) ? existingParts : [];
+  const partOrderIndex = new Map();
+  for (let i = 0; i < parts.length; i++) {
+    const p = parts[i];
+    if (p && typeof p === 'object') {
+      const pn = p.n ?? p.part;
+      if (pn !== undefined && pn !== null) partOrderIndex.set(String(pn), i);
+    }
+  }
+
+  let regionStart = 0;
+  let regionEnd = existingChapters.length;
+
+  if (partOrderIndex.size > 0) {
+    if (restoredPart === null || restoredPart === undefined || !partOrderIndex.has(String(restoredPart))) {
+      // Unparted leading section: strictly before the first chapter belonging to any known part.
+      regionStart = 0;
+      regionEnd = existingChapters.findIndex(
+        (ch) => ch && ch.part != null && partOrderIndex.has(String(ch.part))
+      );
+      if (regionEnd === -1) regionEnd = existingChapters.length;
+    } else {
+      const targetPartIdx = partOrderIndex.get(String(restoredPart));
+      regionStart = existingChapters.length;
+      regionEnd = existingChapters.length;
+      for (let i = 0; i < existingChapters.length; i++) {
+        const ch = existingChapters[i];
+        const chPartIdx =
+          ch && ch.part != null && partOrderIndex.has(String(ch.part))
+            ? partOrderIndex.get(String(ch.part))
+            : -1;
+        if (chPartIdx >= targetPartIdx && regionStart === existingChapters.length) {
+          regionStart = i;
+        }
+        if (chPartIdx > targetPartIdx) {
+          regionEnd = i;
+          break;
+        }
+      }
+    }
+  }
+
+  const indexByNInRegion = new Map();
+  for (let i = regionStart; i < regionEnd; i++) {
+    const ch = existingChapters[i];
+    if (ch && Number.isInteger(Number(ch.n))) {
+      indexByNInRegion.set(Number(ch.n), i);
+    }
+  }
+
+  const vIdx = loadedEntries.findIndex((e) => Number(e.n) === targetN);
+  if (vIdx !== -1) {
+    // Prefer inserting immediately after the nearest predecessor present in this region.
+    for (let i = vIdx - 1; i >= 0; i--) {
+      const prevN = Number(loadedEntries[i].n);
+      if (indexByNInRegion.has(prevN)) {
+        return indexByNInRegion.get(prevN) + 1;
+      }
+    }
+    // Otherwise insert immediately before the nearest successor present in this region.
+    for (let i = vIdx + 1; i < loadedEntries.length; i++) {
+      const nextN = Number(loadedEntries[i].n);
+      if (indexByNInRegion.has(nextN)) {
+        return indexByNInRegion.get(nextN);
+      }
+    }
+    if (vIdx === 0) return regionStart;
+  }
+
+  return regionEnd;
+}
+
+/**
  * Build the `GET /api/manuscripts/:id/draft` payload directly from disk.
+ * Includes any hand-added chapter files (not leftovers) after the last declared chapter.
  */
 async function buildDraftResponse(archiveDir, msId) {
   const msDir = manuscriptDir(archiveDir, msId);
@@ -266,7 +372,9 @@ async function buildDraftResponse(archiveDir, msId) {
   }
 
   const dirEntries = await listDirSafe(msDir);
+  const mdFiles = listMdFileNames(dirEntries);
   const declaredChapters = Array.isArray(meta.chapters) ? meta.chapters : [];
+  const usedMdFiles = new Set();
   const texts = {};
   const chapters = [];
   let totalWords = 0;
@@ -276,9 +384,13 @@ async function buildDraftResponse(archiveDir, msId) {
     const n = Number(ch.n);
     const nn = formatChapterKey(n);
     const read = await readChapterBytes(msDir, ch, dirEntries);
+    if (read.exists && read.file) usedMdFiles.add(read.file);
     const words = wordCount(read.text);
     totalWords += words;
     texts[nn] = { text: read.text, rev: read.rev };
+    if (read.exists && read.fullPath) {
+      await cacheChapterStat(read.fullPath, read.rev, words);
+    }
 
     chapters.push({
       ...ch,
@@ -294,13 +406,51 @@ async function buildDraftResponse(archiveDir, msId) {
     });
   }
 
-  const nextN = await computeNextN(archiveDir, msId, meta);
+  const unlisted = await discoverUnlistedChapters(
+    archiveDir,
+    msId,
+    msDir,
+    chapters,
+    usedMdFiles,
+    mdFiles,
+    typeof meta.nextN === 'number' ? meta.nextN : 1
+  );
+
+  for (const u of unlisted) {
+    totalWords += u.words;
+    texts[u.nn] = { text: u.text, rev: u.rev };
+    await cacheChapterStat(u.fullPath, u.rev, u.words);
+    chapters.push({
+      id: u.id,
+      manuscriptId: msId,
+      n: u.n,
+      title: u.title,
+      file: u.file,
+      part: null,
+      words: u.words,
+      rev: u.rev,
+      status: u.words > 0 ? 'drafted' : 'unwritten',
+      lastEdited: meta.started || todayIso(),
+      summary: '',
+      motifs: [],
+    });
+  }
+
+  const nextN = await computeNextN(
+    archiveDir,
+    msId,
+    meta,
+    unlisted.map((u) => u.n),
+    dirEntries
+  );
   const undo = await readUndoCache(archiveDir, msId);
 
   const manuscript = {
     ...meta,
     id: meta.id || msId,
     words: totalWords,
+    targetWords: typeof meta.targetWords === 'number' && Number.isFinite(meta.targetWords) ? meta.targetWords : null,
+    dayTarget: typeof meta.dayTarget === 'number' && Number.isFinite(meta.dayTarget) ? meta.dayTarget : null,
     parts: Array.isArray(meta.parts) ? meta.parts : [],
     nextN,
     chapters,
@@ -327,7 +477,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
   assertManuscriptId(msId);
   assertPlainObject(body, 'Request body');
 
-  // Pre-validate shapes before acquiring the lock.
+  // Pre-validate shapes (including Unicode validity) before acquiring the lock.
   validateOrder(body.order);
   const baseByN = parseChapterMap(body.base, 'base', { allowNull: true });
   const textsByN = parseChapterMap(body.texts, 'texts', { requireString: true });
@@ -357,14 +507,34 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
     const existingChapters = Array.isArray(meta.chapters) ? meta.chapters : [];
     const existingByN = new Map();
+    const usedDeclaredFiles = new Set();
     for (const ch of existingChapters) {
       if (ch && typeof ch === 'object' && Number.isInteger(Number(ch.n))) {
         existingByN.set(Number(ch.n), ch);
+        if (typeof ch.file === 'string' && ch.file) usedDeclaredFiles.add(ch.file);
       }
     }
 
-    const removedChapters = existingChapters.filter(
+    const dirEntries = await listDirSafe(msDir);
+    const mdFiles = listMdFileNames(dirEntries);
+    const unlistedChapters = await discoverUnlistedChapters(
+      archiveDir,
+      msId,
+      msDir,
+      existingChapters,
+      usedDeclaredFiles,
+      mdFiles,
+      typeof meta.nextN === 'number' ? meta.nextN : 1
+    );
+    const unlistedByN = new Map(unlistedChapters.map((u) => [u.n, u]));
+
+    const removedDeclared = existingChapters.filter(
       (ch) => ch && typeof ch === 'object' && !seenNs.has(Number(ch.n))
+    );
+    // An unlisted hand-added chapter is removed only when the client explicitly
+    // references it in `base` (showing it saw it in GET draft) and omits it from `order`.
+    const removedUnlisted = unlistedChapters.filter(
+      (u) => !seenNs.has(u.n) && baseByN.has(u.n)
     );
 
     // 1. Conflict check BEFORE any writes (Rule 2):
@@ -372,7 +542,8 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     // or missing from `order`.
     const nsToCheck = new Set();
     for (const n of textsByN.keys()) nsToCheck.add(n);
-    for (const ch of removedChapters) nsToCheck.add(Number(ch.n));
+    for (const ch of removedDeclared) nsToCheck.add(Number(ch.n));
+    for (const u of removedUnlisted) nsToCheck.add(u.n);
 
     const sortedCheckNs = [...nsToCheck].sort((a, b) => a - b);
     const diskReadsByN = new Map();
@@ -383,14 +554,28 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       const existing = existingByN.get(n);
 
       if (existing) {
-        const read = await readChapterBytes(msDir, existing);
+        const read = await readChapterBytes(msDir, existing, dirEntries);
         diskReadsByN.set(n, read);
         const expectedRev = baseByN.has(n) ? baseByN.get(n) : undefined;
         if (expectedRev !== read.rev) {
           changed[nn] = { text: read.text, rev: read.rev };
         }
+      } else if (unlistedByN.has(n)) {
+        const u = unlistedByN.get(n);
+        diskReadsByN.set(n, {
+          exists: true,
+          file: u.file,
+          fullPath: u.fullPath,
+          buf: u.buf,
+          text: u.text,
+          rev: u.rev,
+        });
+        const expectedRev = baseByN.has(n) ? baseByN.get(n) : undefined;
+        if (expectedRev !== u.rev) {
+          changed[nn] = { text: u.text, rev: u.rev };
+        }
       } else {
-        // Chapter is not currently active in manuscript.json (new or previously trashed).
+        // Chapter is neither in manuscript.json nor an unlisted file on disk.
         // If the caller supplied a non-null base rev, the chapter changed (was removed).
         if (baseByN.has(n) && baseByN.get(n) !== null) {
           changed[nn] = { text: null, rev: null };
@@ -414,18 +599,21 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     let largeWordDrop = false;
     let hasTextChange = false;
 
-    for (const ch of removedChapters) {
+    for (const ch of removedDeclared) {
       const n = Number(ch.n);
       const read = diskReadsByN.get(n);
       const oldWords = read ? wordCount(read.text) : (Number(ch.words) || 0);
-      if (oldWords > LARGE_DELETE_WORDS) {
-        largeWordDrop = true;
-      }
+      if (oldWords > LARGE_DELETE_WORDS) largeWordDrop = true;
+      hasTextChange = true;
+    }
+
+    for (const u of removedUnlisted) {
+      if (u.words > LARGE_DELETE_WORDS) largeWordDrop = true;
       hasTextChange = true;
     }
 
     for (const [n, newText] of textsByN.entries()) {
-      const existing = existingByN.get(n);
+      const existing = existingByN.get(n) || unlistedByN.get(n);
       if (existing) {
         const read = diskReadsByN.get(n);
         const oldText = read ? read.text : '';
@@ -469,11 +657,35 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
     // 3. Collect files to move to `<archive>/.trash/` AFTER manuscript.json is written atomically.
     const filesToTrashAfterMeta = [];
-    for (const ch of removedChapters) {
+    for (const ch of removedDeclared) {
       const n = Number(ch.n);
-      const read = diskReadsByN.get(n) || (await readChapterBytes(msDir, ch));
+      const read = diskReadsByN.get(n) || (await readChapterBytes(msDir, ch, dirEntries));
       if (read.exists && read.file) {
         filesToTrashAfterMeta.push(read.file);
+      }
+    }
+    for (const u of removedUnlisted) {
+      filesToTrashAfterMeta.push(u.file);
+    }
+
+    // Refresh revs/words for untouched chapters in parallel using high-res stat cache.
+    const untouchedFreshByN = new Map();
+    const untouchedToCheck = [];
+    for (const item of chapterItems) {
+      if (textsByN.has(item.n)) continue;
+      const existing = existingByN.get(item.n);
+      if (!existing) continue;
+      const oldFile = typeof existing.file === 'string' && existing.file ? existing.file : null;
+      const targetFile = chapterFileName(item.n, item.title);
+      if (oldFile && oldFile !== targetFile) continue; // handled as rename below
+      untouchedToCheck.push({ n: item.n, existing });
+    }
+    if (untouchedToCheck.length > 0) {
+      const freshList = await Promise.all(
+        untouchedToCheck.map(async ({ n, existing }) => [n, await readChapterRevFresh(msDir, existing)])
+      );
+      for (const [n, info] of freshList) {
+        untouchedFreshByN.set(n, info);
       }
     }
 
@@ -487,7 +699,13 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       const { n, title, summary, target } = item;
       const nn = formatChapterKey(n);
       const existing = existingByN.get(n) || null;
-      const oldFile = existing && typeof existing.file === 'string' && existing.file ? existing.file : null;
+      const unlisted = !existing ? unlistedByN.get(n) || null : null;
+      const oldFile =
+        existing && typeof existing.file === 'string' && existing.file
+          ? existing.file
+          : unlisted
+            ? unlisted.file
+            : null;
       const targetFile = chapterFileName(n, title);
       const targetPath = safeResolve(msDir, targetFile);
       activeFilesLower.add(targetFile.normalize('NFC').toLowerCase());
@@ -513,45 +731,80 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
         if (needsWrite) {
           if (oldFile && oldFile !== targetFile && isSameFileName(oldFile, targetFile)) {
             await renameCaseOnly(msDir, oldFile, targetFile);
+          } else {
+            // Never overwrite an unaccounted file sitting at targetFile: move it to `.trash/` first.
+            await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, oldFile);
           }
           await atomicWriteFile(targetPath, newBuf);
+          await cacheChapterStat(targetPath, chRev, chWords);
           if (oldFile && !isSameFileName(oldFile, targetFile)) {
             filesToTrashAfterMeta.push(oldFile);
           }
         }
         editedNow = !prevRead || prevRead.rev !== chRev;
       } else if (existing) {
-        // Untouched text for an existing chapter; avoid reading untouched files unless renaming or missing rev.
         const needsRename = oldFile && oldFile !== targetFile;
         if (needsRename) {
-          const read = await readChapterBytes(msDir, existing);
+          const read = await readChapterBytes(msDir, existing, dirEntries);
           chRev = read.rev;
           chWords = wordCount(read.text);
           if (isSameFileName(oldFile, targetFile)) {
             await renameCaseOnly(msDir, oldFile, targetFile);
+            await cacheChapterStat(targetPath, chRev, chWords);
           } else {
+            await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, oldFile);
             await atomicWriteFile(targetPath, read.buf);
+            await cacheChapterStat(targetPath, chRev, chWords);
             if (read.exists && read.file) {
               filesToTrashAfterMeta.push(read.file);
             }
           }
-        } else if (typeof existing.rev === 'string' && typeof existing.words === 'number') {
-          chRev = existing.rev;
-          chWords = existing.words;
         } else {
-          const read = await readChapterBytes(msDir, existing);
-          chRev = read.rev;
-          chWords = wordCount(read.text);
+          const fresh = untouchedFreshByN.get(n) || (await readChapterRevFresh(msDir, existing));
+          chRev = fresh.rev;
+          chWords = fresh.words;
         }
       } else {
-        // Chapter not currently active and not in `texts`:
-        // If it was previously trashed, restore its exact words from trash; otherwise create an empty file.
-        const trashed = await findLatestTrashedChapter(archiveDir, msId, n);
-        const buf = trashed ? trashed.buf : Buffer.alloc(0);
-        chRev = trashed ? trashed.rev : EMPTY_REV;
-        chWords = wordCount(buf.toString('utf8'));
-        await atomicWriteFile(targetPath, buf);
-        editedNow = true;
+        // Chapter not currently in manuscript.json and not in `texts`:
+        // 1. Check if a file for `n` already sits in `msDir` (hand-added or interrupted removal).
+        const onDisk = unlisted
+          ? { exists: true, file: unlisted.file, buf: unlisted.buf, text: unlisted.text, rev: unlisted.rev }
+          : await findChapterFileOnDisk(msDir, { n }, dirEntries).then(async (found) => {
+              if (!found) return null;
+              const buf = await fs.readFile(found.fullPath);
+              return {
+                exists: true,
+                file: found.file,
+                buf,
+                text: buf.toString('utf8'),
+                rev: hashBytes(buf),
+              };
+            });
+
+        if (onDisk && onDisk.exists) {
+          chRev = onDisk.rev;
+          chWords = wordCount(onDisk.text);
+          if (onDisk.file !== targetFile) {
+            if (isSameFileName(onDisk.file, targetFile)) {
+              await renameCaseOnly(msDir, onDisk.file, targetFile);
+            } else {
+              await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, onDisk.file);
+              await atomicWriteFile(targetPath, onDisk.buf);
+              filesToTrashAfterMeta.push(onDisk.file);
+            }
+            await cacheChapterStat(targetPath, chRev, chWords);
+          }
+        } else {
+          // 2. Otherwise check `.trash/` for the most recent trashed copy of chapter `n`.
+          const trashed = await findLatestTrashedChapter(archiveDir, msId, n);
+          const buf = trashed ? trashed.buf : Buffer.alloc(0);
+          chRev = trashed ? trashed.rev : EMPTY_REV;
+          chWords = wordCount(buf.toString('utf8'));
+          await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, null);
+          await atomicWriteFile(targetPath, buf);
+          await cacheChapterStat(targetPath, chRev, chWords);
+          editedNow = true;
+        }
       }
 
       // Chapters before the first part entry in `order` have no part (`null`).
@@ -596,13 +849,16 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       archiveDir,
       msId,
       meta,
-      chapterItems.map((c) => c.n)
+      chapterItems.map((c) => c.n),
+      dirEntries
     );
 
     const updatedMeta = {
       ...meta,
       id: meta.id || msId,
       words: totalWords,
+      targetWords: typeof meta.targetWords === 'number' && Number.isFinite(meta.targetWords) ? meta.targetWords : null,
+      dayTarget: typeof meta.dayTarget === 'number' && Number.isFinite(meta.dayTarget) ? meta.dayTarget : null,
       parts,
       nextN,
       chapters: nextChapters,
@@ -627,7 +883,10 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       await trashChapterFile(archiveDir, msId, oldFile);
     }
 
-    recordSaveTime(archiveDir, msId, now);
+    // Only advance the sitting timer when this save actually changed something (Review #1).
+    if (hasAnyChange) {
+      recordSaveTime(archiveDir, msId, now);
+    }
 
     return {
       manuscript: updatedMeta,
@@ -659,6 +918,7 @@ export async function patchManuscript(archiveDir, msId, body) {
     if (typeof body.title !== 'string' || !body.title.trim()) {
       throw httpError(400, 'Manuscript title must be a non-empty string.');
     }
+    assertValidUnicode(body.title, 'title');
     patch.title = body.title.trim();
   }
 
@@ -666,6 +926,7 @@ export async function patchManuscript(archiveDir, msId, body) {
     if (body.byline !== null && typeof body.byline !== 'string') {
       throw httpError(400, 'byline must be a string or null.');
     }
+    if (typeof body.byline === 'string') assertValidUnicode(body.byline, 'byline');
     patch.byline = body.byline === null ? '' : body.byline;
   }
 
@@ -699,6 +960,7 @@ export async function patchManuscript(archiveDir, msId, body) {
     if (body.style !== null && typeof body.style !== 'string') {
       throw httpError(400, 'style must be a string or null.');
     }
+    if (typeof body.style === 'string') assertValidUnicode(body.style, 'style');
     patch.style = body.style;
   }
 
@@ -711,6 +973,8 @@ export async function patchManuscript(archiveDir, msId, body) {
       if (Buffer.byteLength(JSON.stringify(body.beside), 'utf8') > MAX_BESIDE_BYTES) {
         throw httpError(400, 'beside value is too large.');
       }
+    } else if (typeof body.beside === 'string') {
+      assertValidUnicode(body.beside, 'beside');
     }
     patch.beside = body.beside;
   }
@@ -724,6 +988,8 @@ export async function patchManuscript(archiveDir, msId, body) {
 
     const updated = {
       ...meta,
+      targetWords: typeof meta.targetWords === 'number' && Number.isFinite(meta.targetWords) ? meta.targetWords : null,
+      dayTarget: typeof meta.dayTarget === 'number' && Number.isFinite(meta.dayTarget) ? meta.dayTarget : null,
       ...patch,
     };
     await atomicWriteJson(metaPath, updated);
@@ -837,8 +1103,11 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
 
       if (oldFile && oldFile !== targetFile && isSameFileName(oldFile, targetFile)) {
         await renameCaseOnly(msDir, oldFile, targetFile);
+      } else {
+        await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, oldFile);
       }
       await atomicWriteFile(targetPath, buf);
+      await cacheChapterStat(targetPath, rev, words);
       if (oldFile && !isSameFileName(oldFile, targetFile)) {
         filesToTrashAfterMeta.push(oldFile);
       }
@@ -884,7 +1153,14 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       if (existingIdx !== -1) {
         nextChapters[existingIdx] = restoredChapter;
       } else {
-        nextChapters.push(restoredChapter);
+        const insertIdx = findRestoreInsertIndex(
+          nextChapters,
+          meta.parts,
+          loaded.entries,
+          targetN,
+          restoredPart
+        );
+        nextChapters.splice(insertIdx, 0, restoredChapter);
       }
 
       for (const ch of nextChapters) {
@@ -939,8 +1215,11 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
 
         if (oldFile && oldFile !== targetFile && isSameFileName(oldFile, targetFile)) {
           await renameCaseOnly(msDir, oldFile, targetFile);
+        } else {
+          await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, oldFile);
         }
         await atomicWriteFile(targetPath, buf);
+        await cacheChapterStat(targetPath, rev, words);
         if (oldFile && !isSameFileName(oldFile, targetFile)) {
           filesToTrashAfterMeta.push(oldFile);
         }
@@ -952,7 +1231,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
           n,
           title: typeof vEntry.title === 'string' ? vEntry.title : '',
           file: targetFile,
-          part: vEntry.part !== undefined ? vEntry.part : 1,
+          part: vEntry.part !== undefined ? vEntry.part : null,
           words,
           rev,
           status: words > 0 ? 'drafted' : 'unwritten',

@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ensureDir, readJsonIfExists, slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 
 const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -634,45 +635,37 @@ export async function loadArchive(archiveDir) {
     }
 
     // Extra <nn>-<slug>.md files not listed in manuscript.json:
-    // Only scan when manuscript.json is absent or lacks `nextN` (older/manual folders),
-    // and never duplicate a chapter number already declared in manuscript.json (e.g. a leftover
-    // file after a crash mid-rename).
-    const hasAuthoritativeManifest = msRaw && typeof msRaw === 'object' && typeof msRaw.nextN === 'number';
-    if (!hasAuthoritativeManifest) {
-      const usedNums = new Set(chapters.map((c) => c.n));
-      for (const fileName of mdFiles) {
-        if (usedMdFiles.has(fileName)) continue;
-        const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-        if (numMatch && usedNums.has(parseInt(numMatch[1], 10))) continue;
-
-        const rawMarkdown = mdByName.get(fileName) || '';
-        let n = numMatch ? parseInt(numMatch[1], 10) : chapters.length + 1;
-        while (usedNums.has(n)) n++;
-        usedNums.add(n);
-
-        const padded = String(n).padStart(2, '0');
-        const rawSlug = numMatch && numMatch[2] ? numMatch[2] : path.basename(fileName, '.md');
-        const titleFromFile = rawSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || `Chapter ${n}`;
-        const paragraphs = splitParagraphs(rawMarkdown);
-        const words = wordCount(paragraphs);
-
-        chapters.push({
-          id: `${msId}/${padded}`,
-          manuscriptId: msId,
-          n,
-          title: titleFromFile,
-          part: 1,
-          words,
-          status: 'drafting',
-          lastEdited: ms.started || todayIso(),
-          summary: '',
-          motifs: [],
-          hasFullText: true,
-          text: paragraphs,
-          rawText: rawMarkdown,
-          file: fileName,
-        });
-      }
+    // Distinguish hand-added writing from leftovers of an interrupted save by content
+    // (a file whose n is listed under another filename or whose exact bytes stand in `.trash/`
+    // is a leftover; anything else is shown after the declared chapters).
+    const unlisted = await discoverUnlistedChapters(
+      base,
+      msId,
+      msDir,
+      chapters,
+      usedMdFiles,
+      mdFiles,
+      typeof ms.nextN === 'number' ? ms.nextN : 1
+    );
+    for (const u of unlisted) {
+      const paragraphs = splitParagraphs(u.text);
+      chapters.push({
+        id: u.id,
+        manuscriptId: msId,
+        n: u.n,
+        title: u.title,
+        part: msRaw ? null : 1,
+        words: wordCount(paragraphs),
+        rev: u.rev,
+        status: 'drafting',
+        lastEdited: ms.started || todayIso(),
+        summary: '',
+        motifs: [],
+        hasFullText: true,
+        text: paragraphs,
+        rawText: u.text,
+        file: u.file,
+      });
     }
 
     // Preserve manuscript.json array order (place is array order, never sorted by n).
@@ -688,8 +681,8 @@ export async function loadArchive(archiveDir) {
       status: ms.status || 'drafting',
       started: ms.started || todayIso(),
       words: totalWords,
-      targetWords: ms.targetWords !== undefined ? ms.targetWords : (kind === 'essay' || kind === 'essays' ? 30000 : 80000),
-      ...(ms.dayTarget !== undefined ? { dayTarget: ms.dayTarget } : {}),
+      targetWords: typeof ms.targetWords === 'number' && Number.isFinite(ms.targetWords) ? ms.targetWords : null,
+      dayTarget: typeof ms.dayTarget === 'number' && Number.isFinite(ms.dayTarget) ? ms.dayTarget : null,
       ...(ms.style !== undefined ? { style: ms.style } : {}),
       ...(ms.beside !== undefined ? { beside: ms.beside } : {}),
       epigraph: ms.epigraph ?? null,

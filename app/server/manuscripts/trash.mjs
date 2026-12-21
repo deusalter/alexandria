@@ -65,6 +65,34 @@ export async function listTrashedChapterNs(archiveDir, msId) {
 }
 
 /**
+ * Return the set of content revision hashes of every `.md` file currently in `<archive>/.trash/`
+ * for this manuscript. Used to distinguish leftovers of an interrupted save from hand-added files.
+ */
+export async function listTrashedChapterRevs(archiveDir, msId) {
+  const revs = new Set();
+  const trashDir = archiveTrashDir(archiveDir);
+  const entries = await listDirSafe(trashDir);
+  const marker = `-manuscripts__${msId}__`;
+
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const idx = entry.name.indexOf(marker);
+    if (idx === -1) continue;
+    const originalFile = entry.name.slice(idx + marker.length);
+    if (!originalFile || originalFile.includes('__') || !originalFile.toLowerCase().endsWith('.md')) {
+      continue;
+    }
+    try {
+      const buf = await fs.readFile(safeResolve(trashDir, entry.name));
+      revs.add(hashBytes(buf));
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
+  }
+  return revs;
+}
+
+/**
  * Find the most recently trashed copy of chapter `n` in `<archive>/.trash/`
  * and read its exact bytes. Returns null if no trashed copy exists.
  */

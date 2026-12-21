@@ -137,7 +137,7 @@
       const left = h('div', { class: 'ld-book' },
         h('div', { class: 'ld-by label' }, isMs ? 'Your manuscript · ' + w.kind : (w.author + (w.translator ? ' · tr. ' + w.translator : ''))),
         h('h2', { class: 'ld-title' }, w.title),
-        h('div', { class: 'ld-meta label' }, isMs ? `${w.words.toLocaleString()} of ${w.targetWords.toLocaleString()} words · ${w.chapters.length} chapters · ${w.status}` :
+        h('div', { class: 'ld-meta label' }, isMs ? `${w.words.toLocaleString()}${typeof w.targetWords === 'number' && isFinite(w.targetWords) && w.targetWords > 0 ? ' of ' + w.targetWords.toLocaleString() : ''} words · ${w.chapters.length} chapters · ${w.status}` :
           `${w.yearLabel} · ${w.kind} · ${w.edition || ''}`));
       const rawNote = isMs ? (w.premise || '') : (w.note || '');
       const hasNote = Boolean(String(rawNote).trim());

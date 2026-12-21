@@ -418,7 +418,8 @@ export async function createManuscript(archiveDir, body) {
       status: 'drafting',
       started: todayIso(),
       words: 0,
-      targetWords: rawKind === 'novel' ? 80000 : 30000,
+      targetWords: null,
+      dayTarget: null,
       premise: body.premise != null ? String(body.premise) : '',
       synopsis: [],
       parts: [],
@@ -555,6 +556,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     // Write the author's words verbatim, atomically.
     await atomicWriteFile(chapterPath, body.text, 'utf8');
 
+    const newRevision = contentRevision(body.text);
     const words = wordCount(body.text);
     const chapterEntry = {
       ...(existing || {}),
@@ -565,6 +567,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       file: newFile,
       part: existing && existing.part !== undefined ? existing.part : 1,
       words,
+      rev: newRevision,
       status: existing && existing.status && existing.status !== 'unwritten' ? existing.status : 'drafted',
       lastEdited: todayIso(),
       summary: (existing && existing.summary) || '',
@@ -598,7 +601,6 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       }
     }
 
-    const newRevision = contentRevision(body.text);
     const paragraphs = splitParagraphs(body.text);
     return {
       chapter: {

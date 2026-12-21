@@ -123,14 +123,23 @@ async function run() {
       });
       assert.equal(created.status, 201);
       emptyMsId = created.json.manuscript.id;
+      assert.equal(created.json.manuscript.targetWords, null, 'New essay targetWords must be null');
+      assert.equal(created.json.manuscript.dayTarget, null, 'New essay dayTarget must be null');
 
       const draft = await api(srv.baseUrl, 'GET', `/api/manuscripts/${emptyMsId}/draft`);
       assert.equal(draft.status, 200);
       assert.equal(draft.json.manuscript.id, emptyMsId);
+      assert.equal(draft.json.manuscript.targetWords, null);
+      assert.equal(draft.json.manuscript.dayTarget, null);
       assert.deepEqual(draft.json.manuscript.chapters, []);
       assert.deepEqual(draft.json.texts, {});
       assert.equal(draft.json.nextN, 1);
       assert.equal(draft.json.undo, null);
+
+      const archEmpty = await loadArchive(tmpArchive);
+      const archMs = archEmpty.manuscripts.find((m) => m.id === emptyMsId);
+      assert.equal(archMs.targetWords, null, 'loadArchive must not invent targetWords');
+      assert.equal(archMs.dayTarget, null, 'loadArchive must not invent dayTarget');
 
       const vers = await api(srv.baseUrl, 'GET', `/api/manuscripts/${emptyMsId}/versions`);
       assert.equal(vers.status, 200);
@@ -815,7 +824,7 @@ async function run() {
       const msA = archA.manuscripts.find((m) => m.id === cMsId);
       assert.deepEqual(msA.chapters.map((c) => c.n), [1, 2]);
 
-      // Crash B: fail right AFTER writing manuscript.json, BEFORE unlinking old files.
+      // Crash B: fail right AFTER writing manuscript.json, BEFORE moving old files to `.trash/`.
       await assert.rejects(
         () =>
           saveDraft(
@@ -835,14 +844,29 @@ async function run() {
         /Simulated power loss/
       );
 
-      // Manuscript opens cleanly with the new chapter 1 and NO ghost duplicate chapters from leftover files!
+      // Leftover rename file `01-alpha.md` (same n=1 listed under `01-alpha-final.md`) is NOT shown as a duplicate.
+      // Removed `02-beta.md` was NOT moved to `.trash/` before the crash, so it remains visible and putting it back
+      // in `order` with no text preserves its words instead of emptying it (Review #3)!
       const afterCrashB = await api(srv.baseUrl, 'GET', `/api/manuscripts/${cMsId}/draft`);
       assert.equal(afterCrashB.status, 200);
-      assert.deepEqual(afterCrashB.json.manuscript.chapters.map((c) => c.n), [1]);
+      assert.deepEqual(afterCrashB.json.manuscript.chapters.map((c) => c.n), [1, 2]);
       assert.equal(afterCrashB.json.texts['01'].text, 'Final alpha words.');
+      assert.equal(afterCrashB.json.texts['02'].text, 'Original beta words.');
+
+      const putBackAfterCrash = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${cMsId}/draft`, {
+        base: {},
+        order: [
+          { n: 1, title: 'Alpha Final' },
+          { n: 2, title: 'Beta' },
+        ],
+        texts: {},
+      });
+      assert.equal(putBackAfterCrash.status, 200);
+      const afterPutBack = await api(srv.baseUrl, 'GET', `/api/manuscripts/${cMsId}/draft`);
+      assert.equal(afterPutBack.json.texts['02'].text, 'Original beta words.');
       const archB = await loadArchive(tmpArchive);
       const msB = archB.manuscripts.find((m) => m.id === cMsId);
-      assert.deepEqual(msB.chapters.map((c) => c.n), [1]);
+      assert.deepEqual(msB.chapters.map((c) => c.n), [1, 2]);
     });
 
     // 9. Concurrent saves of the same manuscript run one after another without corruption
@@ -987,7 +1011,248 @@ async function run() {
       assert.ok([400, 404].includes(trav3.status));
     });
 
-    // 11. Performance: 80 chapters totalling 200,000 words -> one-chapter save well under 100 ms
+    // 11. Blind-review regression tests (items 1, 2, 4, 5, 6, 7, 8, 9 + default null targets)
+    await check('review fixes 1-9: no-op sitting, unlisted/hand-added files, restore placement, fresh revs, order n+part, junk version, invalid Unicode', async () => {
+      // (a) Review #1: no-op save must NOT consume sitting version or push back 30-min timer
+      clearSittingState();
+      const m1 = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Review Sitting', kind: 'novel' })).json.manuscript;
+      assert.equal(m1.targetWords, null, 'New novel targetWords must be null');
+      assert.equal(m1.dayTarget, null, 'New novel dayTarget must be null');
+      await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m1.id}/chapters/1`, {
+        title: 'First',
+        text: 'Before sitting.',
+      });
+      const d1 = (await api(srv.baseUrl, 'GET', `/api/manuscripts/${m1.id}/draft`)).json;
+      // No-op draft save
+      const noop = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m1.id}/draft`, {
+        base: {},
+        order: [{ n: 1, title: 'First' }],
+        texts: {},
+      });
+      assert.equal(noop.status, 200);
+      assert.equal(noop.json.version, undefined);
+      // Actual edit right after no-op MUST still snapshot "Before sitting."
+      const realEdit = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m1.id}/draft`, {
+        base: { '01': d1.texts['01'].rev },
+        order: [{ n: 1, title: 'First' }],
+        texts: { '01': 'After sitting edit.' },
+      });
+      assert.equal(realEdit.status, 200);
+      assert.ok(realEdit.json.version, 'First real edit after no-op must create sitting auto-version');
+      const vList1 = (await api(srv.baseUrl, 'GET', `/api/manuscripts/${m1.id}/versions`)).json;
+      assert.equal(vList1.length, 1);
+
+      // (b) Review #2 & #4: hand-added chapter file stays visible in library and GET draft,
+      // counts toward nextN, is never overwritten without matching base, leftovers are hidden,
+      // and unaccounted files at target paths go to `.trash/` first.
+      const m2 = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Review Hand File', kind: 'novel' })).json.manuscript;
+      const m2Dir = path.join(tmpArchive, 'manuscripts', m2.id);
+      await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m2.id}/draft`, {
+        base: {},
+        order: [{ n: 1, title: 'One' }],
+        texts: { '01': 'Chapter one words.' },
+      });
+      // Drop a hand-added file `02-notes.md`
+      const handText = 'Hand-added notes in chapter two.';
+      await fs.writeFile(path.join(m2Dir, '02-notes.md'), handText, 'utf8');
+
+      // Both GET draft and loadArchive show it after chapter 1, and nextN is 3!
+      const d2Before = (await api(srv.baseUrl, 'GET', `/api/manuscripts/${m2.id}/draft`)).json;
+      assert.deepEqual(d2Before.manuscript.chapters.map((c) => c.n), [1, 2]);
+      assert.equal(d2Before.texts['02'].text, handText);
+      assert.equal(d2Before.nextN, 3);
+      const libBefore = (await loadArchive(tmpArchive)).manuscripts.find((m) => m.id === m2.id);
+      assert.deepEqual(libBefore.chapters.map((c) => c.n), [1, 2]);
+
+      // Save draft once (without including chapter 2 in order or base) -> hand-added file STAYS visible!
+      const saveOnlyCh1 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m2.id}/draft`, {
+        base: { '01': d2Before.texts['01'].rev },
+        order: [{ n: 1, title: 'One' }],
+        texts: { '01': 'Chapter one updated.' },
+      });
+      assert.equal(saveOnlyCh1.status, 200);
+      const d2After = (await api(srv.baseUrl, 'GET', `/api/manuscripts/${m2.id}/draft`)).json;
+      assert.deepEqual(d2After.manuscript.chapters.map((c) => c.n), [1, 2]);
+      assert.equal(d2After.texts['02'].text, handText);
+      const libAfter = (await loadArchive(tmpArchive)).manuscripts.find((m) => m.id === m2.id);
+      assert.deepEqual(libAfter.chapters.map((c) => c.n), [1, 2]);
+
+      // Trying to write `{ n: 2, title: '' }` with `texts: { "02": "new\n" }` and no base -> 409 (not overwritten!)
+      const conflictUnlisted = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m2.id}/draft`, {
+        base: {},
+        order: [
+          { n: 1, title: 'One' },
+          { n: 2, title: '' },
+        ],
+        texts: { '02': 'new\n' },
+      });
+      assert.equal(conflictUnlisted.status, 409);
+      assert.equal(conflictUnlisted.json.changed['02'].text, handText);
+      assert.equal(await fs.readFile(path.join(m2Dir, '02-notes.md'), 'utf8'), handText);
+
+      // Explicitly removing the hand-added file (passing its rev in base, omitting from order) moves it to `.trash/`.
+      const removeHand = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m2.id}/draft`, {
+        base: { '02': d2After.texts['02'].rev },
+        order: [{ n: 1, title: 'One' }],
+        texts: {},
+      });
+      assert.equal(removeHand.status, 200);
+      assert.equal(await exists(path.join(m2Dir, '02-notes.md')), false);
+
+      // A leftover file whose exact bytes stand in `.trash/` is NOT shown in GET draft or library!
+      await fs.writeFile(path.join(m2Dir, '02-notes.md'), handText, 'utf8');
+      const withTrashLeftover = (await api(srv.baseUrl, 'GET', `/api/manuscripts/${m2.id}/draft`)).json;
+      assert.deepEqual(withTrashLeftover.manuscript.chapters.map((c) => c.n), [1]);
+      const libWithLeftover = (await loadArchive(tmpArchive)).manuscripts.find((m) => m.id === m2.id);
+      assert.deepEqual(libWithLeftover.chapters.map((c) => c.n), [1]);
+
+      // An unaccounted stray file sitting at a rename target (`01-renamed-target.md`) is moved to `.trash/` first!
+      const strayText = 'Stray unaccounted file bytes.';
+      await fs.writeFile(path.join(m2Dir, '01-renamed-target.md'), strayText, 'utf8');
+      const renameOverStray = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m2.id}/draft`, {
+        base: {},
+        order: [{ n: 1, title: 'Renamed Target' }],
+        texts: {},
+      });
+      assert.equal(renameOverStray.status, 200);
+      const trashEntries = await fs.readdir(path.join(tmpArchive, '.trash'));
+      const trashedStray = trashEntries.filter((f) => f.includes(`-manuscripts__${m2.id}__01-renamed-target.md`));
+      assert.ok(trashedStray.length >= 1, 'Unaccounted file at target path must be moved to .trash/ first');
+      assert.equal(await fs.readFile(path.join(tmpArchive, '.trash', trashedStray[0]), 'utf8'), strayText);
+
+      // (c) Review #5: single-chapter restore returns a removed chapter to its original place (with and without parts)
+      const m5 = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Restore Place', kind: 'novel' })).json.manuscript;
+      const init5 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m5.id}/draft`, {
+        base: {},
+        order: [
+          { n: 1, title: 'Prologue' },
+          { part: 1, title: 'Part I' },
+          { n: 2, title: 'Second' },
+          { part: 2, title: 'Part II' },
+          { n: 3, title: 'Third' },
+        ],
+        texts: { '01': 'Prologue words', '02': 'Second words', '03': 'Third words' },
+      });
+      assert.equal(init5.status, 200);
+      const snap5 = (await api(srv.baseUrl, 'POST', `/api/manuscripts/${m5.id}/versions`, { name: 'All three' })).json.version;
+      // Remove chapter 1 (before first part)
+      const rm5 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m5.id}/draft`, {
+        base: { '01': init5.json.revs['01'] },
+        order: [
+          { part: 1, title: 'Part I' },
+          { n: 2, title: 'Second' },
+          { part: 2, title: 'Part II' },
+          { n: 3, title: 'Third' },
+        ],
+        texts: {},
+      });
+      assert.equal(rm5.status, 200);
+      assert.deepEqual(rm5.json.manuscript.chapters.map((c) => c.n), [2, 3]);
+      // Restore chapter 1 -> MUST come back as [1, 2, 3] with part: null before Part I!
+      const restored5 = await api(srv.baseUrl, 'POST', `/api/manuscripts/${m5.id}/versions/${snap5.id}/restore`, { n: 1 });
+      assert.equal(restored5.status, 200);
+      assert.deepEqual(restored5.json.manuscript.chapters.map((c) => c.n), [1, 2, 3]);
+      assert.equal(restored5.json.manuscript.chapters[0].part, null);
+      assert.equal(restored5.json.manuscript.chapters[1].part, 1);
+      assert.equal(restored5.json.manuscript.chapters[2].part, 2);
+
+      // Without parts: [1, 2, 3] -> remove 2 -> restore { n: 2 } -> [1, 2, 3]
+      const m5b = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Restore No Parts', kind: 'novel' })).json.manuscript;
+      const init5b = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m5b.id}/draft`, {
+        base: {},
+        order: [{ n: 1, title: 'A' }, { n: 2, title: 'B' }, { n: 3, title: 'C' }],
+        texts: { '01': 'a', '02': 'b', '03': 'c' },
+      });
+      const snap5b = (await api(srv.baseUrl, 'POST', `/api/manuscripts/${m5b.id}/versions`)).json.version;
+      await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m5b.id}/draft`, {
+        base: { '02': init5b.json.revs['02'] },
+        order: [{ n: 1, title: 'A' }, { n: 3, title: 'C' }],
+        texts: {},
+      });
+      const restored5b = await api(srv.baseUrl, 'POST', `/api/manuscripts/${m5b.id}/versions/${snap5b.id}/restore`, { n: 2 });
+      assert.equal(restored5b.status, 200);
+      assert.deepEqual(restored5b.json.manuscript.chapters.map((c) => c.n), [1, 2, 3]);
+
+      // (d) Review #6: revs stay fresh after PUT /chapters/1 AND after an external disk edit
+      const m6 = (await api(srv.baseUrl, 'POST', '/api/manuscripts', { title: 'Fresh Revs', kind: 'novel' })).json.manuscript;
+      const init6 = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m6.id}/draft`, {
+        base: {},
+        order: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }],
+        texts: { '01': 'alpha', '02': 'beta' },
+      });
+      assert.equal(init6.status, 200);
+      // Update chapter 1 via legacy PUT /chapters/1
+      await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m6.id}/chapters/1`, {
+        title: 'One',
+        text: 'gamma',
+      });
+      // Save draft touching ONLY chapter 2 -> revs["01"] MUST match 'gamma'!
+      const save6a = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m6.id}/draft`, {
+        base: { '02': init6.json.revs['02'] },
+        order: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }],
+        texts: { '02': 'beta2' },
+      });
+      assert.equal(save6a.status, 200);
+      assert.equal(save6a.json.revs['01'], sha256('gamma'));
+      // Edit chapter 1 directly on disk (external edit), then save ONLY chapter 2 -> revs["01"] MUST update!
+      const ch1File6 = save6a.json.manuscript.chapters[0].file;
+      await fs.writeFile(path.join(tmpArchive, 'manuscripts', m6.id, ch1File6), 'delta', 'utf8');
+      const save6b = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m6.id}/draft`, {
+        base: { '02': save6a.json.revs['02'] },
+        order: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }],
+        texts: { '02': 'beta3' },
+      });
+      assert.equal(save6b.status, 200);
+      assert.equal(save6b.json.revs['01'], sha256('delta'));
+      // Using returned revs["01"] as base MUST succeed (no false 409)!
+      const save6c = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m6.id}/draft`, {
+        base: { '01': save6b.json.revs['01'] },
+        order: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }],
+        texts: { '01': 'epsilon' },
+      });
+      assert.equal(save6c.status, 200);
+
+      // (e) Review #7: order entry with BOTH n and part is a chapter; ignore its part, place in order decides
+      const echoOrder = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${m6.id}/draft`, {
+        base: {},
+        order: [
+          { part: 2, title: 'Second Part' },
+          { n: 1, part: 1, title: 'One' },
+          { n: 2, part: null, title: 'Two' },
+        ],
+        texts: {},
+      });
+      assert.equal(echoOrder.status, 200);
+      assert.deepEqual(echoOrder.json.manuscript.parts, [{ n: 2, title: 'Second Part' }]);
+      assert.deepEqual(echoOrder.json.manuscript.chapters.map((c) => c.n), [1, 2]);
+      assert.equal(echoOrder.json.manuscript.chapters[0].part, 2);
+      assert.equal(echoOrder.json.manuscript.chapters[1].part, 2);
+
+      // (f) Review #8: corrupted file in versions/ is skipped while valid versions still list
+      await api(srv.baseUrl, 'POST', `/api/manuscripts/${m6.id}/versions`, { name: 'Good' });
+      await fs.writeFile(path.join(tmpArchive, 'manuscripts', m6.id, 'versions', 'junk.json'), '{', 'utf8');
+      const vList6 = await api(srv.baseUrl, 'GET', `/api/manuscripts/${m6.id}/versions`);
+      assert.equal(vList6.status, 200);
+      assert.ok(vList6.json.some((v) => v.name === 'Good'));
+
+      // (g) Review #9: lone surrogate in texts returns 400 and writes nothing
+      const beforeBadUni = await fs.readFile(path.join(tmpArchive, 'manuscripts', m6.id, ch1File6), 'utf8');
+      const badUni = await api(
+        srv.baseUrl,
+        'PUT',
+        `/api/manuscripts/${m6.id}/draft`,
+        JSON.stringify({
+          base: { '01': save6c.json.revs['01'] },
+          order: [{ n: 1, title: 'One' }, { n: 2, title: 'Two' }],
+          texts: { '01': 'a\ud83d' },
+        })
+      );
+      assert.equal(badUni.status, 400);
+      assert.match(badUni.json?.error || '', /Unicode|surrogate/i);
+      assert.equal(await fs.readFile(path.join(tmpArchive, 'manuscripts', m6.id, ch1File6), 'utf8'), beforeBadUni);
+    });
+
+    // 12. Performance: 80 chapters totalling 200,000 words -> one-chapter save well under 100 ms
     await check('80 chapters (200,000 words): one-chapter save completes well under 100 ms', async () => {
       const created = await api(srv.baseUrl, 'POST', '/api/manuscripts', {
         title: 'Leviathan Draft',
@@ -1012,7 +1277,7 @@ async function run() {
       assert.equal(initial.status, 200);
       assert.equal(initial.json.words, 200000);
 
-      // Warm one save so sitting is established, then measure a steady-state 1-chapter save.
+      // Warm one save so sitting is established, then measure 3 steady-state 1-chapter saves.
       const edited42a = `${chText2500} lantern\n`;
       const warm = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${bigId}/draft`, {
         base: { '42': initial.json.revs['42'] },
@@ -1021,19 +1286,29 @@ async function run() {
       });
       assert.equal(warm.status, 200);
 
-      const edited42b = `${chText2500} lantern reef\n`;
-      const t0 = performance.now();
-      const timed = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${bigId}/draft`, {
-        base: { '42': warm.json.revs['42'] },
-        order,
-        texts: { '42': edited42b },
-      });
-      const elapsedMs = performance.now() - t0;
+      let prevRev = warm.json.revs['42'];
+      const samples = [];
+      for (let i = 1; i <= 3; i++) {
+        const edited = `${chText2500} lantern reef${i}\n`;
+        const t0 = performance.now();
+        const timed = await api(srv.baseUrl, 'PUT', `/api/manuscripts/${bigId}/draft`, {
+          base: { '42': prevRev },
+          order,
+          texts: { '42': edited },
+        });
+        const elapsedMs = performance.now() - t0;
+        assert.equal(timed.status, 200);
+        assert.equal(timed.json.words, 200002);
+        prevRev = timed.json.revs['42'];
+        samples.push(elapsedMs);
+      }
 
-      assert.equal(timed.status, 200);
-      assert.equal(timed.json.words, 200002);
-      console.log(`MEASURE: 80-chapter (200,000-word) one-chapter save took ${elapsedMs.toFixed(2)} ms`);
-      assert.ok(elapsedMs < 100, `Expected one-chapter save well under 100 ms, took ${elapsedMs.toFixed(2)} ms`);
+      const sorted = [...samples].sort((a, b) => a - b);
+      const medianMs = sorted[1];
+      console.log(
+        `MEASURE: 80-chapter (200,000-word) one-chapter save median ${medianMs.toFixed(2)} ms (samples: ${samples.map((s) => s.toFixed(1)).join(', ')} ms)`
+      );
+      assert.ok(medianMs < 100, `Expected one-chapter save well under 100 ms, median was ${medianMs.toFixed(2)} ms`);
     });
   } finally {
     if (srv) {

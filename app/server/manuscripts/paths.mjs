@@ -1,8 +1,9 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { contentRevision, safeResolve } from '../fs-atomic.mjs';
+import { contentRevision, moveToTrash, safeResolve, wordCount } from '../fs-atomic.mjs';
 import { httpError } from '../http.mjs';
 import { enqueueWrite } from '../writes.mjs';
+import { listTrashedChapterRevs } from './trash.mjs';
 
 export const MAX_UNDO_BYTES = 4 * 1024 * 1024; // 4 MB
 export const MAX_CHAPTER_N = 999999;
@@ -29,6 +30,12 @@ export function assertPlainObject(value, label = 'Request body') {
     }
   }
   return value;
+}
+
+export function assertValidUnicode(str, label = 'Text') {
+  if (typeof str === 'string' && !str.isWellFormed()) {
+    throw httpError(400, `${label} contains invalid Unicode (lone surrogate).`);
+  }
 }
 
 export function assertManuscriptId(msId) {
@@ -171,6 +178,83 @@ export function isSameFileName(a, b) {
 }
 
 /**
+ * In-memory stat cache (`fullPath -> { mtimeNs, ctimeNs, size, ino, rev, words }`)
+ * so untouched chapters on large manuscripts avoid re-reading disk unless modified.
+ */
+const statRevCache = new Map();
+
+function statCacheKey(fullPath) {
+  const resolved = path.resolve(fullPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export async function cacheChapterStat(fullPath, rev, words) {
+  try {
+    const st = await fs.stat(fullPath, { bigint: true });
+    statRevCache.set(statCacheKey(fullPath), {
+      mtimeNs: st.mtimeNs,
+      ctimeNs: st.ctimeNs,
+      size: st.size,
+      ino: st.ino,
+      rev,
+      words,
+    });
+  } catch {
+    statRevCache.delete(statCacheKey(fullPath));
+  }
+}
+
+/**
+ * Return fresh `{ rev, words }` for an untouched chapter, using high-resolution stat
+ * metadata to skip re-reading unchanged files while immediately catching external edits
+ * or `PUT /chapters/:n` updates.
+ */
+export async function readChapterRevFresh(msDir, chapter) {
+  const declaredFile = chapter && typeof chapter.file === 'string' && chapter.file ? chapter.file : null;
+  if (declaredFile) {
+    const fullPath = safeResolve(msDir, declaredFile);
+    try {
+      const st = await fs.stat(fullPath, { bigint: true });
+      if (st.isFile()) {
+        const cached = statRevCache.get(statCacheKey(fullPath));
+        if (
+          cached &&
+          cached.mtimeNs === st.mtimeNs &&
+          cached.ctimeNs === st.ctimeNs &&
+          cached.size === st.size &&
+          cached.ino === st.ino &&
+          typeof chapter.rev === 'string' &&
+          chapter.rev === cached.rev
+        ) {
+          return { rev: cached.rev, words: cached.words, file: declaredFile, exists: true };
+        }
+        const buf = await fs.readFile(fullPath);
+        const rev = hashBytes(buf);
+        const words = wordCount(buf.toString('utf8'));
+        statRevCache.set(statCacheKey(fullPath), {
+          mtimeNs: st.mtimeNs,
+          ctimeNs: st.ctimeNs,
+          size: st.size,
+          ino: st.ino,
+          rev,
+          words,
+        });
+        return { rev, words, file: declaredFile, exists: true };
+      }
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
+  }
+
+  const read = await readChapterBytes(msDir, chapter);
+  const words = wordCount(read.text);
+  if (read.exists && read.fullPath) {
+    await cacheChapterStat(read.fullPath, read.rev, words);
+  }
+  return { rev: read.rev, words, file: read.file, exists: read.exists };
+}
+
+/**
  * Locate the on-disk Markdown file for a chapter metadata record.
  * Handles exact file match, macOS NFC/NFD normalization, and old-archive `<nn>-*.md` fallback.
  */
@@ -238,4 +322,133 @@ export async function readChapterBytes(msDir, chapter, dirEntries = null) {
     text: buf.toString('utf8'),
     rev: hashBytes(buf),
   };
+}
+
+/**
+ * List every numeric chapter prefix `<nn>` found among `.md` files in `msDir`.
+ */
+export async function listDiskChapterNs(msDir, dirEntries = null) {
+  const entries = dirEntries || (await listDirSafe(msDir));
+  const ns = new Set();
+  for (const d of entries) {
+    if (!d.isFile() || !d.name.toLowerCase().endsWith('.md')) continue;
+    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(d.name);
+    if (m) {
+      const num = parseInt(m[1], 10);
+      if (Number.isInteger(num) && num >= 1 && num <= MAX_CHAPTER_N) {
+        ns.add(num);
+      }
+    }
+  }
+  return ns;
+}
+
+/**
+ * Discover `.md` files in `msDir` that are not listed in `manuscript.json` and
+ * distinguish hand-added writing from leftovers of an interrupted save:
+ * - A file whose `n` is already listed under another filename is a leftover.
+ * - A file whose exact bytes already stand in `<archive>/.trash/` for this manuscript is a leftover.
+ * - Anything else is somebody's writing and is returned in natural order.
+ */
+export async function discoverUnlistedChapters(
+  archiveDir,
+  msId,
+  msDir,
+  declaredChapters,
+  usedMdFiles,
+  mdFiles,
+  nextNHint = 1
+) {
+  const declaredNs = new Set();
+  const usedFileNamesNfc = new Set();
+  for (const ch of declaredChapters) {
+    if (ch && Number.isInteger(Number(ch.n))) declaredNs.add(Number(ch.n));
+  }
+  for (const f of usedMdFiles) {
+    usedFileNamesNfc.add(f.normalize('NFC'));
+  }
+
+  const candidates = [];
+  for (const fileName of mdFiles) {
+    if (usedMdFiles.has(fileName) || usedFileNamesNfc.has(fileName.normalize('NFC'))) continue;
+    const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
+    if (numMatch && declaredNs.has(parseInt(numMatch[1], 10))) {
+      // Leftover from an interrupted rename: this chapter number is already listed under another file.
+      continue;
+    }
+    candidates.push({ fileName, numMatch });
+  }
+
+  if (candidates.length === 0) return [];
+
+  const trashedRevs = await listTrashedChapterRevs(archiveDir, msId);
+  const usedNums = new Set(declaredNs);
+  const discovered = [];
+
+  for (const { fileName, numMatch } of candidates) {
+    const fullPath = safeResolve(msDir, fileName);
+    let buf;
+    try {
+      buf = await fs.readFile(fullPath);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') continue;
+      throw err;
+    }
+    const rev = hashBytes(buf);
+    if (trashedRevs.has(rev)) {
+      // Leftover whose exact bytes already stand in `.trash/`.
+      continue;
+    }
+
+    let n;
+    if (numMatch) {
+      n = parseInt(numMatch[1], 10);
+      while (usedNums.has(n)) n++;
+    } else {
+      n = Math.max(nextNHint || 1, declaredChapters.length + 1);
+      while (usedNums.has(n)) n++;
+    }
+    usedNums.add(n);
+
+    const rawSlug = numMatch && numMatch[2] ? numMatch[2] : path.basename(fileName, '.md');
+    const title =
+      rawSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() ||
+      `Chapter ${n}`;
+    const text = buf.toString('utf8');
+
+    discovered.push({
+      n,
+      nn: formatChapterKey(n),
+      id: formatChapterId(msId, n),
+      file: fileName,
+      fullPath,
+      title,
+      buf,
+      text,
+      rev,
+      words: wordCount(text),
+    });
+  }
+
+  return discovered;
+}
+
+/**
+ * Before writing to `targetPath`, if a file already exists there that is NOT the
+ * expected `accountedFile`, move that unaccounted file to `<archive>/.trash/` first
+ * so nobody's writing is ever overwritten.
+ */
+export async function trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, accountedFile = null) {
+  if (accountedFile && isSameFileName(accountedFile, targetFile)) {
+    return null;
+  }
+  const targetPath = safeResolve(msDir, targetFile);
+  try {
+    const st = await fs.stat(targetPath);
+    if (!st.isFile()) return null;
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  return moveToTrash(archiveDir, targetPath);
 }
