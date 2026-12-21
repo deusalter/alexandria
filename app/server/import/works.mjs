@@ -10,6 +10,23 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 const UNKNOWN_TITLES = new Set(['', 'untitled', 'unknown']);
 const UNKNOWN_AUTHORS = new Set(['', 'unknown', 'anonymous', 'anon']);
 
+const workLocks = new Map();
+
+function withWorkLock(lockKey, fn) {
+  const prev = workLocks.get(lockKey) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  const tail = next.then(
+    () => {
+      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
+    },
+    () => {
+      if (workLocks.get(lockKey) === tail) workLocks.delete(lockKey);
+    }
+  );
+  workLocks.set(lockKey, tail);
+  return next;
+}
+
 function assertSafeSegment(value, label) {
   if (
     typeof value !== 'string' ||
@@ -211,69 +228,76 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
     throw httpError(400, 'Metadata update must be a JSON object.');
   }
 
-  const metaPath = safeResolve(bookDir, 'meta.json');
-  const existing = await readJsonIfExists(metaPath, null);
-  if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
-    throw httpError(404, 'Work not found.');
-  }
-
-  const has = (k) => Object.prototype.hasOwnProperty.call(patch, k) && patch[k] !== undefined;
-  const next = { ...existing, id: existing.id || safeId };
-
-  if (has('title')) next.title = parseNonEmptyString(patch.title, 'Title');
-  if (has('short')) {
-    next.short = parseNullableString(patch.short, 'Short title', null) || computeShortTitle(next.title);
-  } else if (has('title')) {
-    next.short = computeShortTitle(next.title);
-  }
-
-  if (has('author')) next.author = parseNullableString(patch.author, 'Author', 'Unknown');
-  if (has('authorSort')) {
-    next.authorSort =
-      parseNullableString(patch.authorSort, 'Author sort name', null) || computeAuthorSort(next.author);
-  } else if (has('author')) {
-    next.authorSort = computeAuthorSort(next.author);
-  }
-
-  if (has('year')) next.year = parseNullableYear(patch.year, 'Year');
-  if (has('yearLabel')) {
-    next.yearLabel = parseNullableString(patch.yearLabel, 'Year label', '');
-  } else if (has('year')) {
-    next.yearLabel = computeYearLabel(next.year);
-  }
-
-  if (has('translationYear')) {
-    next.translationYear = parseNullableYear(patch.translationYear, 'Translation year');
-  }
-  for (const [key, label] of REQUIRED_STRINGS) {
-    if (has(key)) next[key] = parseNonEmptyString(patch[key], label);
-  }
-  for (const [key, label, emptyAs] of NULLABLE_STRINGS) {
-    if (has(key)) next[key] = parseNullableString(patch[key], label, emptyAs);
-  }
-  for (const [key, plural, singular] of STRING_LISTS) {
-    if (has(key)) next[key] = normalizeStringList(patch[key], plural, singular);
-  }
-
-  if (has('note')) {
-    if (patch.note === null) next.note = '';
-    else if (typeof patch.note !== 'string') throw httpError(400, 'Note must be a string or null.');
-    else next.note = patch.note;
-  }
-  if (has('spineColor')) {
-    if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
-      throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
+  return withWorkLock(path.resolve(bookDir), async () => {
+    const metaPath = safeResolve(bookDir, 'meta.json');
+    let existing = null;
+    try {
+      existing = await readJsonIfExists(metaPath, null);
+    } catch {
+      throw httpError(400, 'Book details file is damaged and cannot be read.');
     }
-    next.spineColor = patch.spineColor.trim().toLowerCase();
-  }
-  if (has('quotable')) {
-    if (typeof patch.quotable !== 'boolean') throw httpError(400, 'Quotable must be true or false.');
-    next.quotable = patch.quotable;
-  }
+    if (!existing || typeof existing !== 'object' || Array.isArray(existing)) {
+      throw httpError(404, 'Work not found.');
+    }
 
-  next.fingerprint = computeWorkFingerprint(next.title, next.author);
-  await atomicWriteJson(metaPath, next);
-  return { work: next };
+    const has = (k) => Object.prototype.hasOwnProperty.call(patch, k) && patch[k] !== undefined;
+    const next = { ...existing, id: existing.id || safeId };
+
+    if (has('title')) next.title = parseNonEmptyString(patch.title, 'Title');
+    if (has('short')) {
+      next.short = parseNullableString(patch.short, 'Short title', null) || computeShortTitle(next.title);
+    } else if (has('title') && next.title !== existing.title) {
+      next.short = computeShortTitle(next.title);
+    }
+
+    if (has('author')) next.author = parseNullableString(patch.author, 'Author', 'Unknown');
+    if (has('authorSort')) {
+      next.authorSort =
+        parseNullableString(patch.authorSort, 'Author sort name', null) || computeAuthorSort(next.author);
+    } else if (has('author') && next.author !== existing.author) {
+      next.authorSort = computeAuthorSort(next.author);
+    }
+
+    if (has('year')) next.year = parseNullableYear(patch.year, 'Year');
+    if (has('yearLabel')) {
+      next.yearLabel = parseNullableString(patch.yearLabel, 'Year label', '');
+    } else if (has('year') && next.year !== existing.year) {
+      next.yearLabel = computeYearLabel(next.year);
+    }
+
+    if (has('translationYear')) {
+      next.translationYear = parseNullableYear(patch.translationYear, 'Translation year');
+    }
+    for (const [key, label] of REQUIRED_STRINGS) {
+      if (has(key)) next[key] = parseNonEmptyString(patch[key], label);
+    }
+    for (const [key, label, emptyAs] of NULLABLE_STRINGS) {
+      if (has(key)) next[key] = parseNullableString(patch[key], label, emptyAs);
+    }
+    for (const [key, plural, singular] of STRING_LISTS) {
+      if (has(key)) next[key] = normalizeStringList(patch[key], plural, singular);
+    }
+
+    if (has('note')) {
+      if (patch.note === null) next.note = '';
+      else if (typeof patch.note !== 'string') throw httpError(400, 'Note must be a string or null.');
+      else next.note = patch.note;
+    }
+    if (has('spineColor')) {
+      if (typeof patch.spineColor !== 'string' || !HEX_COLOR_RE.test(patch.spineColor.trim())) {
+        throw httpError(400, 'Spine color must be a six-digit hex value like #3d4c53.');
+      }
+      next.spineColor = patch.spineColor.trim().toLowerCase();
+    }
+    if (has('quotable')) {
+      if (typeof patch.quotable !== 'boolean') throw httpError(400, 'Quotable must be true or false.');
+      next.quotable = patch.quotable;
+    }
+
+    next.fingerprint = computeWorkFingerprint(next.title, next.author);
+    await atomicWriteJson(metaPath, next);
+    return { work: next };
+  });
 }
 
 function tallyList(countsMap, rawList) {
@@ -360,35 +384,55 @@ export async function findDuplicateWork(archiveDir, { sourceHash, title, author,
  */
 export async function trashWork(archiveDir, workId) {
   const { safeId, bookDir } = resolveBookDir(archiveDir, workId);
-  const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
-  if (!meta || typeof meta !== 'object') throw httpError(404, 'Work not found.');
 
-  const trashBooksDir = safeResolve(archiveDir, 'trash', 'books');
-  await ensureDir(trashBooksDir);
+  return withWorkLock(path.resolve(bookDir), async () => {
+    let stat = null;
+    try {
+      stat = await fs.stat(bookDir);
+    } catch {
+      stat = null;
+    }
+    if (!stat || !stat.isDirectory()) throw httpError(404, 'Work not found.');
 
-  let trashId = '';
-  let trashDir = '';
-  const idPrefix = safeId.slice(0, 160);
-  for (let attempt = 0; attempt < 8; attempt++) {
-    trashId = `${idPrefix}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
-    trashDir = safeResolve(trashBooksDir, trashId);
-    if (!(await pathExists(trashDir))) break;
-  }
+    let meta = null;
+    try {
+      meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
+    } catch {
+      meta = null;
+    }
 
-  await renameWithRetry(bookDir, trashDir);
+    const sourceHash =
+      (meta && typeof meta.sourceHash === 'string' && meta.sourceHash.trim().toLowerCase()) ||
+      (await computeSourceFileSha256(bookDir));
 
-  const title = typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
-  const author = typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';
-  const trashMeta = {
-    id: trashId,
-    originalId: safeId,
-    title,
-    author,
-    trashedAt: new Date().toISOString(),
-    notesPreserved: true,
-  };
-  await atomicWriteJson(safeResolve(trashDir, 'trash-meta.json'), trashMeta);
-  return { ok: true, id: trashId, workId: safeId, title, notesPreserved: true };
+    const trashBooksDir = safeResolve(archiveDir, 'trash', 'books');
+    await ensureDir(trashBooksDir);
+
+    let trashId = '';
+    let trashDir = '';
+    const idPrefix = safeId.slice(0, 160);
+    for (let attempt = 0; attempt < 8; attempt++) {
+      trashId = `${idPrefix}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+      trashDir = safeResolve(trashBooksDir, trashId);
+      if (!(await pathExists(trashDir))) break;
+    }
+
+    await renameWithRetry(bookDir, trashDir);
+
+    const title = meta && typeof meta.title === 'string' && meta.title.trim() ? meta.title.trim() : safeId;
+    const author = meta && typeof meta.author === 'string' && meta.author.trim() ? meta.author.trim() : 'Unknown';
+    const trashMeta = {
+      id: trashId,
+      originalId: safeId,
+      title,
+      author,
+      ...(sourceHash ? { sourceHash } : {}),
+      trashedAt: new Date().toISOString(),
+      notesPreserved: true,
+    };
+    await atomicWriteJson(safeResolve(trashDir, 'trash-meta.json'), trashMeta);
+    return { ok: true, id: trashId, workId: safeId, title, notesPreserved: true };
+  });
 }
 
 /**
@@ -437,7 +481,14 @@ function rewriteTextIdsForRenamedWork(ch, oldWorkId, newWorkId, fallbackIndex) {
     blocks: Array.isArray(ch.blocks)
       ? ch.blocks.map((b) =>
           b && typeof b === 'object'
-            ? { ...b, id: swap(b.id), ...(Array.isArray(b.fn) ? { fn: b.fn.map(swap) } : {}) }
+            ? {
+                ...b,
+                id: swap(b.id),
+                ...(Array.isArray(b.fn) ? { fn: b.fn.map(swap) } : {}),
+                ...(Array.isArray(b.refs)
+                  ? { refs: b.refs.map((r) => (r && typeof r === 'object' ? { ...r, id: swap(r.id) } : r)) }
+                  : {}),
+              }
             : b
         )
       : ch.blocks,
@@ -449,6 +500,21 @@ function rewriteTextIdsForRenamedWork(ch, oldWorkId, newWorkId, fallbackIndex) {
   };
 }
 
+function rewriteTocTree(nodes, textIdMap) {
+  if (!Array.isArray(nodes)) return nodes;
+  return nodes.map((n) => {
+    if (!n || typeof n !== 'object') return n;
+    const next = { ...n };
+    if (typeof next.textId === 'string' && textIdMap.has(next.textId)) {
+      next.textId = textIdMap.get(next.textId);
+    }
+    if (Array.isArray(next.children)) {
+      next.children = rewriteTocTree(next.children, textIdMap);
+    }
+    return next;
+  });
+}
+
 /**
  * Restore a trashed work back into `<archive>/books/`.
  */
@@ -458,8 +524,18 @@ export async function restoreWork(archiveDir, trashId) {
   const trashDir = safeResolve(trashBooksDir, safeTrashId);
   if (path.dirname(trashDir) !== trashBooksDir) throw httpError(400, 'Invalid trash id.');
 
-  const trashMeta = await readJsonIfExists(safeResolve(trashDir, 'trash-meta.json'), null);
-  const existingMeta = await readJsonIfExists(safeResolve(trashDir, 'meta.json'), null);
+  let trashMeta = null;
+  try {
+    trashMeta = await readJsonIfExists(safeResolve(trashDir, 'trash-meta.json'), null);
+  } catch {
+    trashMeta = null;
+  }
+  let existingMeta = null;
+  try {
+    existingMeta = await readJsonIfExists(safeResolve(trashDir, 'meta.json'), null);
+  } catch {
+    existingMeta = null;
+  }
   if (!trashMeta && !existingMeta) throw httpError(404, 'Trashed work not found.');
 
   const rawOriginalId =
@@ -488,7 +564,13 @@ export async function restoreWork(archiveDir, trashId) {
   });
 
   const destMetaPath = safeResolve(destDir, 'meta.json');
-  let restoredMeta = (await readJsonIfExists(destMetaPath, null)) || { id: targetWorkId };
+  let restoredMeta = null;
+  try {
+    restoredMeta = await readJsonIfExists(destMetaPath, null);
+  } catch {
+    restoredMeta = null;
+  }
+  restoredMeta = restoredMeta && typeof restoredMeta === 'object' ? restoredMeta : { id: targetWorkId };
 
   if (renamed) {
     const textDir = safeResolve(destDir, 'text');
@@ -497,11 +579,14 @@ export async function restoreWork(archiveDir, trashId) {
       .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
 
     const updatedTextIds = [];
+    const textIdMap = new Map();
     for (let i = 0; i < textFiles.length; i++) {
       const filePath = safeResolve(textDir, textFiles[i].name);
       const ch = await readJsonIfExists(filePath, null);
       if (!ch || typeof ch !== 'object') continue;
+      const oldTextId = ch.id;
       const updated = rewriteTextIdsForRenamedWork(ch, originalId, targetWorkId, i + 1);
+      if (typeof oldTextId === 'string' && oldTextId) textIdMap.set(oldTextId, updated.id);
       await atomicWriteJson(filePath, updated);
       updatedTextIds.push(updated.id);
     }
@@ -509,6 +594,10 @@ export async function restoreWork(archiveDir, trashId) {
       ...restoredMeta,
       id: targetWorkId,
       textIds: updatedTextIds,
+      ...(typeof restoredMeta.startTextId === 'string' && textIdMap.has(restoredMeta.startTextId)
+        ? { startTextId: textIdMap.get(restoredMeta.startTextId) }
+        : {}),
+      ...(Array.isArray(restoredMeta.toc) ? { toc: rewriteTocTree(restoredMeta.toc, textIdMap) } : {}),
       ...(Array.isArray(restoredMeta.anchorTexts) ? { anchorTexts: updatedTextIds } : {}),
     };
     await atomicWriteJson(destMetaPath, restoredMeta);

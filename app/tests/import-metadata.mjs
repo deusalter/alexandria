@@ -384,6 +384,188 @@ async function run() {
       assert.equal((await apiJson(srv.baseUrl, 'DELETE', '/api/works/w-missing')).status, 404);
       assert.equal((await apiJson(srv.baseUrl, 'POST', '/api/trash/w-missing-123-abcd/restore')).status, 404);
     });
+
+    // 8. Trashing a book then importing a different book with the same short title never steals its id or notes
+    await check('Trashed book keeps its id and notes when a different same-title book is imported', async () => {
+      const dickinsonBuf = buildEpub({
+        title: 'Poems',
+        author: 'Emily Dickinson',
+        bodyParagraph: 'Because I could not stop for Death, He kindly stopped for me.',
+      });
+      const keatsBuf = buildEpub({
+        title: 'Poems',
+        author: 'John Keats',
+        bodyParagraph: 'Season of mists and mellow fruitfulness, close bosom-friend of the maturing sun.',
+      });
+
+      const dImp = await importEpub(srv.baseUrl, dickinsonBuf, 'dickinson.epub');
+      const dId = dImp.work.id;
+      const dTextId = dImp.texts[0];
+      assert.equal(dId, 'w-poems');
+
+      const dNote = await apiJson(srv.baseUrl, 'POST', '/api/annotations', {
+        textId: dTextId, block: 1, start: 0, end: 34, quote: 'Because I could not stop for Death',
+        kind: 'note', note: 'Dickinson note must stay on Dickinson.',
+      });
+      assert.equal(dNote.status, 201);
+
+      const dTrash = await apiJson(srv.baseUrl, 'DELETE', `/api/works/${encodeURIComponent(dId)}`);
+      assert.equal(dTrash.status, 200);
+
+      // Import Keats's "Poems" while Dickinson is in trash
+      const kImp = await importEpub(srv.baseUrl, keatsBuf, 'keats.epub');
+      assert.notEqual(kImp.work.id, dId, 'Keats must not reuse trashed Dickinson work id');
+
+      // Keats must NOT show Dickinson's note
+      const A1 = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`)).text());
+      const keatsWork = A1.works.find((w) => w.id === kImp.work.id);
+      assert.ok(keatsWork);
+      assert.equal(keatsWork.annotationCount || 0, 0, 'Keats inherited Dickinson notes');
+
+      // Restoring Dickinson returns her to her original id with her note intact
+      const dRestored = await apiJson(srv.baseUrl, 'POST', `/api/trash/${encodeURIComponent(dTrash.json.id)}/restore`);
+      assert.equal(dRestored.status, 200);
+      assert.equal(dRestored.json.work.id, dId, 'Dickinson should restore to her original work id');
+
+      const A2 = evalCorpus(await (await fetch(`${srv.baseUrl}/api/corpus.js`)).text());
+      const restoredDickinson = A2.works.find((w) => w.id === dId);
+      assert.ok(restoredDickinson);
+      assert.equal(restoredDickinson.annotationCount, 1);
+      assert.ok(A2.annotations.some((a) => a.workId === dId && a.note === 'Dickinson note must stay on Dickinson.'));
+
+      // Also verify an orphaned notes/<id>.jsonl (with no book and no trash) is never claimed by a new book
+      const orphanBuf = buildEpub({
+        title: 'Orphaned Title',
+        author: 'New Author',
+        bodyParagraph: 'Fresh book whose slug collides with an existing orphaned notes file.',
+      });
+      await fs.mkdir(path.join(tmpArchive, 'notes'), { recursive: true });
+      await fs.writeFile(
+        path.join(tmpArchive, 'notes', 'w-orphaned-title.jsonl'),
+        JSON.stringify({ id: 'a-orphan', workId: 'w-orphaned-title', textId: 't-orphaned-title-1', note: 'Orphan' }) + '\n',
+        'utf8'
+      );
+      const oImp = await importEpub(srv.baseUrl, orphanBuf, 'orphan.epub');
+      assert.notEqual(oImp.work.id, 'w-orphaned-title', 'New book must not claim an orphaned notes file');
+    });
+
+    // 9. Re-importing the exact same EPUB preserves all user edits (note, tags, collections, author, status, etc.)
+    await check('Re-importing the same EPUB preserves user metadata edits', async () => {
+      const bookBuf = buildEpub({
+        title: 'Field Guide',
+        author: 'Initial Author',
+        bodyParagraph: 'Mosses grow thickest on the northern face of damp limestone walls.',
+      });
+      const first = await importEpub(srv.baseUrl, bookBuf, 'field-guide.epub');
+      const id = first.work.id;
+
+      const patched = await apiJson(srv.baseUrl, 'PATCH', `/api/works/${encodeURIComponent(id)}`, {
+        title: 'Field Guide to Northern Mosses',
+        short: 'Moss Guide',
+        author: 'Clara Bryophyte',
+        authorSort: 'Bryophyte, C.',
+        year: 1924,
+        yearLabel: '1924 ed.',
+        status: 'reading',
+        note: 'Personal field observations kept verbatim.',
+        tags: ['botany', 'bryology'],
+        collections: ['Natural History'],
+        spineColor: '#354d3e',
+        quotable: false,
+      });
+      assert.equal(patched.status, 200);
+
+      // Re-import the exact same EPUB bytes
+      const second = await importEpub(srv.baseUrl, bookBuf, 'field-guide.epub');
+      assert.equal(second.work.id, id);
+      assert.equal(second.work.title, 'Field Guide to Northern Mosses');
+      assert.equal(second.work.short, 'Moss Guide');
+      assert.equal(second.work.author, 'Clara Bryophyte');
+      assert.equal(second.work.authorSort, 'Bryophyte, C.');
+      assert.equal(second.work.year, 1924);
+      assert.equal(second.work.yearLabel, '1924 ed.');
+      assert.equal(second.work.status, 'reading');
+      assert.equal(second.work.note, 'Personal field observations kept verbatim.');
+      assert.deepEqual(second.work.tags, ['botany', 'bryology']);
+      assert.deepEqual(second.work.collections, ['Natural History']);
+      assert.equal(second.work.spineColor, '#354d3e');
+      assert.equal(second.work.quotable, false);
+    });
+
+    // 10. Simultaneous PATCHes serialize without losing edits; unchanged title/author keep custom short/sort
+    await check('Simultaneous PATCHes do not lose edits and unchanged fields preserve custom overrides', async () => {
+      const bookBuf = buildEpub({
+        title: 'Concurrent Test; or, Parallelism',
+        author: 'Grace Hopper',
+        bodyParagraph: 'Every atomic update must survive parallel requests on the same book.',
+      });
+      const imp = await importEpub(srv.baseUrl, bookBuf, 'concurrent.epub');
+      const id = imp.work.id;
+
+      // Set custom short, authorSort, yearLabel
+      const setup = await apiJson(srv.baseUrl, 'PATCH', `/api/works/${encodeURIComponent(id)}`, {
+        short: 'Custom Short',
+        authorSort: 'Hopper, G.',
+        year: 1952,
+        yearLabel: 'c. 1952',
+      });
+      assert.equal(setup.status, 200);
+
+      // Repeating unchanged title/author/year must NOT overwrite custom short/authorSort/yearLabel
+      const repeat = await apiJson(srv.baseUrl, 'PATCH', `/api/works/${encodeURIComponent(id)}`, {
+        title: 'Concurrent Test; or, Parallelism',
+        author: 'Grace Hopper',
+        year: 1952,
+        status: 'reading',
+      });
+      assert.equal(repeat.status, 200);
+      assert.equal(repeat.json.work.short, 'Custom Short');
+      assert.equal(repeat.json.work.authorSort, 'Hopper, G.');
+      assert.equal(repeat.json.work.yearLabel, 'c. 1952');
+
+      // Fire 8 concurrent PATCH requests touching distinct fields
+      const patches = [
+        { subtitle: 'A Study' },
+        { translator: 'Jane Doe' },
+        { edition: 'Second' },
+        { note: 'Concurrent note' },
+        { tags: ['systems'] },
+        { collections: ['Computing'] },
+        { spineColor: '#2b3a55' },
+        { rights: 'CC-BY' },
+      ];
+      const results = await Promise.all(
+        patches.map((p) => apiJson(srv.baseUrl, 'PATCH', `/api/works/${encodeURIComponent(id)}`, p))
+      );
+      for (const r of results) assert.equal(r.status, 200);
+
+      const finalMeta = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', id, 'meta.json'), 'utf8'));
+      assert.equal(finalMeta.subtitle, 'A Study');
+      assert.equal(finalMeta.translator, 'Jane Doe');
+      assert.equal(finalMeta.edition, 'Second');
+      assert.equal(finalMeta.note, 'Concurrent note');
+      assert.deepEqual(finalMeta.tags, ['systems']);
+      assert.deepEqual(finalMeta.collections, ['Computing']);
+      assert.equal(finalMeta.spineColor, '#2b3a55');
+      assert.equal(finalMeta.rights, 'CC-BY');
+    });
+
+    // 11. Book with damaged meta.json can still be trashed cleanly and returns 400 on PATCH
+    await check('Damaged meta.json returns 400 on PATCH and can still be moved to trash', async () => {
+      const damagedDir = path.join(tmpArchive, 'books', 'w-damaged-meta');
+      await fs.mkdir(damagedDir, { recursive: true });
+      await fs.writeFile(path.join(damagedDir, 'meta.json'), '{not valid json', 'utf8');
+
+      const patchRes = await apiJson(srv.baseUrl, 'PATCH', '/api/works/w-damaged-meta', { title: 'Fix' });
+      assert.equal(patchRes.status, 400);
+      assert.ok(patchRes.json?.error && patchRes.json.error.length < 90);
+
+      const delRes = await apiJson(srv.baseUrl, 'DELETE', '/api/works/w-damaged-meta');
+      assert.equal(delRes.status, 200, `Expected 200 trashing damaged book, got ${delRes.status}: ${delRes.text}`);
+      assert.equal(delRes.json?.ok, true);
+      assert.equal(delRes.json?.workId, 'w-damaged-meta');
+      assert.equal(await pathExists(damagedDir), false);
+    });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }
     try { await fs.rm(tmpArchive, { recursive: true, force: true }); } catch {}
