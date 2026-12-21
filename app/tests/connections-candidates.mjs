@@ -737,35 +737,67 @@ async function run() {
     // 10. Real 10-book starter archive: full reachability (zero skipped blocks), zero boilerplate/editorial commentary, no pronoun characters, zero bad spans (without writing to dev-archive or load-dependent wall-clock flakes!)
     await check('ten-book dev archive reaches all blocks without writing to dev-archive, excludes critics and pronouns, and verifies all spans', async () => {
       const devArchive = await loadArchive(DEV_ARCHIVE);
-      const r1 = await generateCandidates(devArchive, { limit: 35, useCache: false });
-      assert.equal(r1.stats.skippedBlocks, 0, 'Default run must not drop blocks from Divine Comedy');
-      assert.ok(r1.candidates.length >= 20, `Expected >= 20 candidates on 10 starter books, got ${r1.candidates.length}`);
-      assertCandidateSpansValid(devArchive, r1.candidates, 'dev-10');
+      const tmpDevCache = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cand-devcache-'));
+      try {
+        const r1 = await generateCandidates(devArchive, { archiveDir: tmpDevCache, limit: 35, useCache: true });
+        assert.equal(r1.stats.skippedBlocks, 0, 'Default run must not drop blocks from Divine Comedy');
+        assert.ok(r1.candidates.length >= 20, `Expected >= 20 candidates on 10 starter books, got ${r1.candidates.length}`);
+        assertCandidateSpansValid(devArchive, r1.candidates, 'dev-10');
 
-      const signals = new Set(r1.candidates.map((c) => c.signal));
-      assert.ok(signals.size >= 4, `Expected >= 4 distinct signal families, got ${[...signals].join(', ')}`);
+        const signals = new Set(r1.candidates.map((c) => c.signal));
+        assert.ok(signals.size >= 4, `Expected >= 4 distinct signal families, got ${[...signals].join(', ')}`);
 
-      // Late canto of Divine Comedy must be directly reachable even with default settings
-      const lateCanto = devArchive.texts.find((t) => t.id === 't-divine-comedy-longfellow-s-translation-complete-61');
-      const lateBlock = lateCanto?.blocks.filter((b) => b.text && b.text.length >= 60).at(-1);
-      assert.ok(lateBlock, 'Expected a late Divine Comedy block');
-      const canto61 = await generateCandidates(devArchive, {
-        about: lateBlock.id,
-        signals: ['semantic'],
-        limit: 5,
-        useCache: false,
-      });
-      assert.ok(canto61.candidates.length >= 1, 'Late Divine Comedy block was unreachable');
-
-      // Zero boilerplate phrases, critics' opinions of Emerson, or pronoun characters like "They"
-      for (const c of r1.candidates) {
-        if (c.signal === 'character-drift') {
-          assert.notEqual(c.features.character, 'They', 'Pronoun "They" treated as a character');
+        // Late canto of Divine Comedy (well past the 2,500th block) must be directly reachable
+        // without depending on hardcoded chapter/block numbers across EPUB importer changes.
+        const dcWork = devArchive.works.find((w) => /divine comedy/i.test(w.title || ''));
+        assert.ok(dcWork, 'Expected The Divine Comedy in dev-archive');
+        const dcTexts = devArchive.texts.filter((t) => t.workId === dcWork.id);
+        let seenDcBlocks = 0;
+        let lateDcBlockId = null;
+        for (const t of dcTexts) {
+          for (const b of t.blocks || []) {
+            seenDcBlocks += 1;
+            const bText = b.lines ? b.lines.map((l) => l.text).join(' ') : (b.text || '');
+            if (seenDcBlocks > 2500 && countWords(bText) >= 12) {
+              lateDcBlockId = b.id;
+            }
+          }
         }
-        for (const side of [c.left, c.right]) {
-          assert.ok(!/project gutenberg|original cover art|granted to the public domain/i.test(side.quote), `Boilerplate quote in ${side.ref}`);
-          assert.ok(!side.ref.startsWith('t-essays-by-ralph-waldo-emerson-5:'), `Critics chapter leaked: ${side.ref}`);
+        assert.ok(lateDcBlockId, 'Expected a substantive Divine Comedy block past block 2,500');
+        const lateDcRes = await generateCandidates(devArchive, {
+          archiveDir: tmpDevCache,
+          about: lateDcBlockId,
+          signals: ['semantic'],
+          limit: 5,
+          useCache: true,
+        });
+        assert.ok(lateDcRes.candidates.length >= 1, `Late Divine Comedy block (${lateDcBlockId}) was unreachable`);
+
+        // Dynamically identify editorial/critical chapters in Emerson (independent of chapter numbering)
+        const emWork = devArchive.works.find((w) => /emerson/i.test(w.author || '') || /emerson/i.test(w.short || ''));
+        const emEditorialIds = new Set(
+          (emWork ? devArchive.texts.filter((t) => t.workId === emWork.id) : [])
+            .filter((t) => /\b(critical opinions|life of emerson)\b/i.test(t.title || ''))
+            .map((t) => t.id)
+        );
+        assert.ok(emEditorialIds.size >= 1, 'Expected Emerson editorial/critical chapters in dev-archive');
+        const devUnits = extractArchiveUnits(devArchive);
+        for (const u of devUnits) {
+          assert.ok(!emEditorialIds.has(u.textId), `Editorial chapter leaked into units: ${u.ref}`);
         }
+
+        // Zero boilerplate phrases, critics' opinions of Emerson, or pronoun characters like "They"
+        for (const c of r1.candidates) {
+          if (c.signal === 'character-drift') {
+            assert.notEqual(c.features.character, 'They', 'Pronoun "They" treated as a character');
+          }
+          for (const side of [c.left, c.right]) {
+            assert.ok(!/project gutenberg|original cover art|granted to the public domain/i.test(side.quote), `Boilerplate quote in ${side.ref}`);
+            assert.ok(!emEditorialIds.has(side.textId), `Editorial chapter leaked: ${side.ref}`);
+          }
+        }
+      } finally {
+        await fs.rm(tmpDevCache, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {
