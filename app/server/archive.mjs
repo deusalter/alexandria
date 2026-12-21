@@ -168,6 +168,8 @@ function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
       block: f.block || null,
       paragraphs,
       ...(f.em ? { em: f.em } : {}),
+      ...(f.strong ? { strong: f.strong } : {}),
+      ...(f.sc ? { sc: f.sc } : {}),
     };
   });
 
@@ -183,10 +185,23 @@ function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
     const n = b.n != null ? b.n : idx + 1;
     const id = b.id || `${textId}:${n}`;
     const linkedFns = fnByBlock.get(id) || (Array.isArray(b.fn) ? b.fn : []);
+    const richExtras = {
+      ...(b.em ? { em: b.em } : {}),
+      ...(b.strong ? { strong: b.strong } : {}),
+      ...(b.sc ? { sc: b.sc } : {}),
+      ...(b.dropcap ? { dropcap: b.dropcap } : {}),
+      ...(b.dir ? { dir: b.dir } : {}),
+      ...(b.lang ? { lang: b.lang } : {}),
+      ...(b.refs && b.refs.length ? { refs: b.refs } : {}),
+      ...(b.pageLabel ? { pageLabel: b.pageLabel } : {}),
+      ...(linkedFns.length ? { fn: linkedFns } : {}),
+    };
 
     if (b.kind === 'verse' || b.type === 'stanza') {
       const lines = Array.isArray(b.lines)
-        ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l.n != null ? l.n : li + 1, text: String(l.text || '') }))
+        ? b.lines.map((l, li) => (typeof l === 'string'
+          ? { n: li + 1, text: l }
+          : { n: l.n != null ? l.n : li + 1, text: String(l.text || ''), ...(l.indent ? { indent: l.indent } : {}) }))
         : String(b.text || '').split('\n').map((t, li) => ({ n: li + 1, text: t }));
       const text = b.text != null ? String(b.text) : lines.map((l) => l.text).join('\n');
       return {
@@ -196,8 +211,7 @@ function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
         kind: 'verse',
         text,
         lines,
-        ...(b.em ? { em: b.em } : {}),
-        ...(linkedFns.length ? { fn: linkedFns } : {}),
+        ...richExtras,
       };
     }
 
@@ -209,8 +223,63 @@ function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
         kind: b.kind || 'p',
         speaker: b.speaker || '',
         text: String(b.text || ''),
-        ...(b.em ? { em: b.em } : {}),
-        ...(linkedFns.length ? { fn: linkedFns } : {}),
+        ...richExtras,
+      };
+    }
+
+    if (b.kind === 'image' || b.type === 'image') {
+      return {
+        id,
+        n,
+        type: 'image',
+        kind: 'image',
+        src: String(b.src || ''),
+        ...(b.width ? { width: b.width } : {}),
+        ...(b.height ? { height: b.height } : {}),
+        ...(b.alt ? { alt: String(b.alt) } : {}),
+        ...(b.caption ? { caption: String(b.caption) } : {}),
+        text: String(b.text || ''),
+        ...richExtras,
+      };
+    }
+
+    if (b.kind === 'table' || b.type === 'table') {
+      return {
+        id,
+        n,
+        type: 'table',
+        kind: 'table',
+        ...(b.caption ? { caption: String(b.caption) } : {}),
+        headers: Array.isArray(b.headers) ? b.headers : [],
+        rows: Array.isArray(b.rows) ? b.rows : [],
+        text: String(b.text || ''),
+        ...richExtras,
+      };
+    }
+
+    if (b.kind === 'letter' || b.type === 'letter') {
+      return {
+        id,
+        n,
+        type: 'letter',
+        kind: 'letter',
+        ...(b.dateline ? { dateline: String(b.dateline) } : {}),
+        ...(b.salutation ? { salutation: String(b.salutation) } : {}),
+        ...(Array.isArray(b.paragraphs) ? { paragraphs: b.paragraphs } : {}),
+        ...(b.signature ? { signature: String(b.signature) } : {}),
+        ...(b.postscript ? { postscript: String(b.postscript) } : {}),
+        text: String(b.text || ''),
+        ...richExtras,
+      };
+    }
+
+    if (b.kind === 'break' || b.type === 'break') {
+      return {
+        id,
+        n,
+        type: 'break',
+        kind: 'break',
+        text: String(b.text || ''),
       };
     }
 
@@ -219,9 +288,10 @@ function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
       n,
       type: b.type || 'para',
       kind: b.kind || 'p',
+      ...(b.level ? { level: b.level } : {}),
+      ...(b.attribution ? { attribution: String(b.attribution) } : {}),
       text: String(b.text || ''),
-      ...(b.em ? { em: b.em } : {}),
-      ...(linkedFns.length ? { fn: linkedFns } : {}),
+      ...richExtras,
     };
   });
 
@@ -413,13 +483,19 @@ export async function loadArchive(archiveDir) {
         id: textId,
         workId,
         title: textTitle,
-        label: textLabel,
+        label: ch.label || '',
         short: textShort,
         form,
         author: ch.author || author,
         translator: ch.translator ?? meta.translator ?? null,
         source: ch.source || meta.textSource || { name: meta.edition || 'EPUB', ebook: null, url: null },
         words,
+        ...(typeof ch.chars === 'number' ? { chars: ch.chars } : {}),
+        ...(ch.matter ? { matter: ch.matter } : {}),
+        ...(typeof ch.depth === 'number' ? { depth: ch.depth } : {}),
+        ...(Array.isArray(ch.tocPath) ? { tocPath: ch.tocPath } : {}),
+        ...(ch.dir ? { dir: ch.dir } : {}),
+        ...(ch.lang ? { lang: ch.lang } : {}),
         blockCount: blocks.length,
         paragraphs,
         speeches,
@@ -488,6 +564,13 @@ export async function loadArchive(archiveDir) {
       heightMm,
       spineMm,
       spineColor,
+      ...(meta.cover ? { cover: meta.cover } : {}),
+      ...(meta.dir ? { dir: meta.dir } : {}),
+      ...(meta.sourceFormat ? { sourceFormat: meta.sourceFormat } : {}),
+      ...(meta.startTextId ? { startTextId: meta.startTextId } : {}),
+      ...(Array.isArray(meta.toc) ? { toc: meta.toc } : {}),
+      ...(Array.isArray(meta.tags) ? { tags: meta.tags } : {}),
+      ...(Array.isArray(meta.collections) ? { collections: meta.collections } : {}),
       rights: meta.rights || 'personal copy',
       quotable: meta.quotable !== undefined ? Boolean(meta.quotable) : true,
       textSource: meta.textSource ?? null,

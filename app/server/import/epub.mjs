@@ -44,7 +44,25 @@ const xmlParser = new XMLParser({
   trimValues: true,
   parseTagValue: false,
   parseAttributeValue: false,
+  processEntities: true,
 });
+
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) && cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'");
+}
 
 function toArray(v) {
   if (v === undefined || v === null) return [];
@@ -53,7 +71,7 @@ function toArray(v) {
 
 function extractXmlText(val) {
   if (val === undefined || val === null) return '';
-  if (typeof val === 'string' || typeof val === 'number') return String(val).trim();
+  if (typeof val === 'string' || typeof val === 'number') return decodeXmlEntities(String(val)).trim();
   if (Array.isArray(val)) {
     for (const item of val) {
       const t = extractXmlText(item);
@@ -62,7 +80,7 @@ function extractXmlText(val) {
     return '';
   }
   if (typeof val === 'object') {
-    if (val['#text'] !== undefined) return String(val['#text']).trim();
+    if (val['#text'] !== undefined) return decodeXmlEntities(String(val['#text'])).trim();
   }
   return '';
 }
@@ -104,10 +122,96 @@ function getZipEntry(zip, entryPath) {
   return null;
 }
 
+function decodeTextBuffer(buf) {
+  if (!buf || !buf.length) return '';
+  // UTF-16 LE BOM
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return new TextDecoder('utf-16le').decode(buf.subarray(2));
+  }
+  // UTF-16 BE BOM
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    return new TextDecoder('utf-16be').decode(buf.subarray(2));
+  }
+  // UTF-8 BOM
+  if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) {
+    return buf.subarray(3).toString('utf8');
+  }
+  // Heuristic UTF-16 without BOM (many alternating NUL bytes in first 256 bytes)
+  const sampleLen = Math.min(buf.length, 256);
+  let evenNuls = 0, oddNuls = 0;
+  for (let i = 0; i < sampleLen; i++) {
+    if (buf[i] === 0) {
+      if (i % 2 === 0) evenNuls++;
+      else oddNuls++;
+    }
+  }
+  if (sampleLen >= 16 && oddNuls > sampleLen / 4 && evenNuls < 4) {
+    return new TextDecoder('utf-16le').decode(buf);
+  }
+  if (sampleLen >= 16 && evenNuls > sampleLen / 4 && oddNuls < 4) {
+    return new TextDecoder('utf-16be').decode(buf);
+  }
+  // Inspect ASCII header for explicit XML/HTML charset (e.g. ISO-8859-1 / Windows-1252)
+  const headAscii = buf.subarray(0, Math.min(buf.length, 512)).toString('latin1');
+  const encMatch =
+    headAscii.match(/<\?xml[^>]+encoding\s*=\s*["']([^"']+)["']/i) ||
+    headAscii.match(/<meta[^>]+charset\s*=\s*["']?([a-z0-9_-]+)/i);
+  if (encMatch) {
+    const enc = encMatch[1].trim().toLowerCase();
+    if (/^(?:iso-?8859-?1|latin-?1|windows-?1252|cp1252)$/.test(enc)) {
+      return new TextDecoder('windows-1252').decode(buf);
+    }
+    if (enc === 'utf-16' || enc === 'utf-16le') {
+      return new TextDecoder('utf-16le').decode(buf);
+    }
+    if (enc === 'utf-16be') {
+      return new TextDecoder('utf-16be').decode(buf);
+    }
+  }
+  // Strict UTF-8 check: if invalid UTF-8 bytes exist, fall back to Windows-1252
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf);
+  } catch {
+    return new TextDecoder('windows-1252').decode(buf);
+  }
+}
+
 function readZipText(zip, entryPath) {
   const entry = getZipEntry(zip, entryPath);
   if (!entry) return null;
-  return entry.getData().toString('utf8');
+  return decodeTextBuffer(entry.getData());
+}
+
+function assertNotDrmEncrypted(zip, spinePaths) {
+  const encXml = readZipText(zip, 'META-INF/encryption.xml');
+  if (!encXml) return;
+  let parsed;
+  try {
+    parsed = xmlParser.parse(encXml);
+  } catch {
+    return;
+  }
+  const root = parsed?.encryption || parsed?.['enc:encryption'] || Object.values(parsed || {})[0];
+  if (!root || typeof root !== 'object') return;
+  const encDataList = toArray(root.EncryptedData || root['enc:EncryptedData']);
+  const spineSet = new Set(spinePaths.map((p) => p.toLowerCase()));
+  for (const ed of encDataList) {
+    if (!ed || typeof ed !== 'object') continue;
+    const method = String(
+      ed.EncryptionMethod?.['@_Algorithm'] || ed['enc:EncryptionMethod']?.['@_Algorithm'] || ''
+    ).toLowerCase();
+    // Standard EPUB font obfuscation is not DRM on reading text
+    if (method.includes('idpf.org/2008/embedding') || method.includes('adobe.com/pdf/enc#rc')) {
+      continue;
+    }
+    const uri = String(
+      ed.CipherData?.CipherReference?.['@_URI'] || ed['enc:CipherData']?.['enc:CipherReference']?.['@_URI'] || ''
+    ).trim();
+    const normUri = normalizeZipPath(uri).toLowerCase();
+    if (!normUri || spineSet.has(normUri) || /\.(?:xhtml|html|htm|opf)$/i.test(normUri)) {
+      throw httpError(400, 'This EPUB is DRM-protected and cannot be read.');
+    }
+  }
 }
 
 function readZipBuffer(zip, entryPath) {
@@ -500,7 +604,7 @@ function parseOpfGuide(pkg, opfDir) {
   const guideNode = pkg.guide || pkg['opf:guide'];
   if (!guideNode) return [];
   const refs = [];
-  for (const r of toArray(guideNode.reference)) {
+  for (const r of toArray(guideNode.reference ?? guideNode['opf:reference'])) {
     const type = String(r?.['@_type'] || '').trim().toLowerCase();
     const title = collapseProseWhitespace(r?.['@_title'] || '');
     const href = String(r?.['@_href'] || '').trim();
@@ -575,39 +679,53 @@ function cleanHeadingTitle(raw) {
 
 function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   const pathLower = fullPath.toLowerCase();
-  const labelLower = (tocLabel || '').toLowerCase().trim();
+  const labelLower = cleanHeadingTitle(tocLabel || '').toLowerCase();
   const contentBlocks = items.filter((it) => it.kind !== 'h' && it.kind !== 'chapter-marker' && it.kind !== 'fn-inline' && it.kind !== 'break');
   if (contentBlocks.length === 0) return true;
 
   const totalWords = contentBlocks.reduce((s, b) => s + countTextWords(b.text), 0);
   const hasRealNonImage = contentBlocks.some((b) => b.kind !== 'image');
 
-  // Skip pure cover wrappers (cover image is already extracted into meta.cover)
+  // Skip pure cover / spine wrappers (cover image is already extracted into meta.cover)
   if (metaFlags.isCover && totalWords < 15) return true;
   if (/(?:^|\/)(?:cover|wrap|title-?cover|coverpage)\b/.test(pathLower) && totalWords < 15) return true;
   if (/^cover$/i.test(labelLower) && totalWords < 15 && !hasRealNonImage) return true;
 
-  // Skip pure Table of Contents pages
+  // Skip pure cover/spine image-only pages (e.g. Don Quixote cover + spine.jpg (152K))
+  if (!hasRealNonImage && contentBlocks.every((b) => /\b(?:cover|spine|bookcover|frontispiece|titlepage)\b/i.test(`${b.src || ''} ${b.alt || ''} ${b.caption || ''}`))) {
+    return true;
+  }
+
+  // Skip pure Table of Contents or List of Illustrations pages
   if (metaFlags.isToc && totalWords < 1500) return true;
   const headingItems = items.filter((it) => it.kind === 'h');
-  const firstHeading = (headingItems[0]?.text || labelLower || '').trim().toLowerCase();
-  if (/^(contents|table of contents|list of illustrations|list of figures)$/.test(firstHeading)) {
+  const firstHeading = cleanHeadingTitle(headingItems[0]?.text || labelLower || '').toLowerCase();
+  if (/^(?:contents|table of contents|list of illustrations|list of figures|illustrations|index of illustrations)$/.test(firstHeading)) {
     if (contentBlocks.every((b) => countTextWords(b.text) < 25)) return true;
   }
   if (/(?:^|\/)(?:nav|toc)\b/.test(pathLower) && totalWords < 120) return true;
 
+  // Detect unheaded internal-link TOC sections (e.g. Huckleberry Finn opening list of CHAPTER I..XLIII links)
+  const linkOnlyCount = contentBlocks.filter((b) => b.isLinkOnly).length;
+  if (linkOnlyCount >= 4 && linkOnlyCount / contentBlocks.length >= 0.65 && totalWords / contentBlocks.length < 18) {
+    return true;
+  }
+
   return false;
 }
 
+const EXACT_BACKMATTER_HEADING_RE = /^(?:colophon|imprint|uncopyright|copyright|copyright\s+notice|copyright\s+page|licence|license|title\s+page|half\s+title|about\s+the\s+publisher|about\s+this\s+edition|credits|publication\s+details|transcriber[’']?s?\s+notes?|original\s+transcriber[’']?s?\s+notes?|ebook\s+editor[’']?s?\s+notes?|editor[’']?s?\s+note\s+on\s+the\s+ebook|project\s+gutenberg\s+license|list\s+of\s+illustrations|illustrations)$/i;
+
 function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter, metaFlags }) {
   const pathLower = (sec.fullPath || '').toLowerCase();
-  const labelLower = (sec.tocTitle || '').toLowerCase().trim();
-  const headingLower = (sec.leadingHeadings || []).join(' ').toLowerCase().trim();
+  const labelLower = cleanHeadingTitle(sec.tocTitle || '').toLowerCase();
+  const headingLower = cleanHeadingTitle((sec.leadingHeadings || []).join(' ')).toLowerCase();
   const contentBlocks = sec.bodyItems.filter((it) => it.kind !== 'fn-inline' && it.kind !== 'break');
   const totalWords = contentBlocks.reduce((s, b) => s + countTextWords(b.text), 0);
   const firstText = (contentBlocks[0]?.text || '').trim();
   const firstLower = firstText.toLowerCase();
   const combinedSample = contentBlocks.slice(0, 6).map((b) => b.text).join(' ').toLowerCase();
+  const firstHeading = cleanHeadingTitle((sec.leadingHeadings || [])[0] || '').toLowerCase();
 
   // 1. Explicit publisher/licence/colophon/imprint/copyright landmarks or filenames -> keep at END
   if (metaFlags.isBackBoilerplate) return 'back';
@@ -617,22 +735,33 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
     return 'back';
   }
 
-  // 2. Transcriber's notes, Project Gutenberg edition notes, colophons, licences -> ALWAYS keep at END
+  // 2. Transcriber's notes, Ebook Editor's notes, PG edition notes, exact Colophon/Imprint/Licence headings -> keep at END
+  // Note: uses EXACT heading match for colophon/imprint/copyright so real titles like "The Colophon of Kells" stay in body!
+  const hasBackSubheading = sec.bodyItems.some(
+    (it) => it.kind === 'h' && /^(?:transcriber[’']?s?\s+notes?|original\s+transcriber[’']?s?\s+notes?|ebook\s+editor[’']?s?\s+notes?)$/i.test(cleanHeadingTitle(it.text))
+  );
   if (
-    /\btranscriber[’']?s?\s+notes?\b/i.test(headingLower + ' ' + labelLower + ' ' + firstLower.slice(0, 160)) ||
-    /\b(?:project gutenberg|uncopyright|colophon|imprint|copyright\s+notice|all rights reserved)\b/i.test(headingLower + ' ' + labelLower) ||
+    EXACT_BACKMATTER_HEADING_RE.test(labelLower) ||
+    EXACT_BACKMATTER_HEADING_RE.test(headingLower) ||
+    EXACT_BACKMATTER_HEADING_RE.test(firstHeading) ||
+    (isBeforeBodymatter && hasBackSubheading) ||
+    /^(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
+    /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^\[?colophon\b/i.test(firstText) ||
     /^there are several editions of this ebook in the project gutenberg collection/i.test(firstText) ||
     /^this e-?(?:text|book) was prepared\b/i.test(firstText) ||
-    /\b(?:bookcover|cover)\.(?:jpe?g|png|gif)\s*\(\d+/i.test(firstText) ||
-    (isPgLicenseText(combinedSample) && totalWords < 4500) ||
-    /^(?:copyright|colophon|imprint|licence|license|title page|half title|about the publisher|credits|publication details)$/i.test(labelLower) ||
-    /^(?:copyright|colophon|imprint|licence|license|title page|half title|about the publisher|credits)$/i.test(headingLower)
+    /\b(?:bookcover|cover|spine)\.(?:jpe?g|png|gif)\s*\(\d+/i.test(firstText) ||
+    (isPgLicenseText(combinedSample) && totalWords < 4500)
   ) {
     return 'back';
   }
 
-  // 3. Very short titlepage / publication-credit stubs at the start of a book
+  // 3. Cover/image-only decorative page before bodymatter (e.g. frontispiece/spine-only section)
+  if (isBeforeBodymatter && contentBlocks.every((b) => b.kind === 'image') && totalWords <= 15) {
+    return 'back';
+  }
+
+  // 4. Very short titlepage / publication-credit stubs at the start of a book
   if (isBeforeBodymatter && totalWords <= 85) {
     const hasOnlyImages = contentBlocks.every((b) => b.kind === 'image');
     if (!hasOnlyImages) {
@@ -652,8 +781,11 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
         (compactAuthor.length >= 4 && compactBody.includes(compactAuthor));
 
       const looksLikeCredit =
-        /\b(?:by|of|translated by|edited by|selected and edited|published by|printed by|london|new york|edinburgh|cambridge|boston|press|edition|volume|ebook|gutenberg|illustrated by|with an introduction)\b/i.test(allText) ||
-        (contentBlocks.length <= 6 && totalWords <= 35 && mentionsTitleOrAuthor);
+        mentionsTitleOrAuthor && (
+          /\b(?:translated by|edited by|selected and edited|published by|printed by|press|edition|volume|ebook|gutenberg|illustrated by|with an introduction)\b/i.test(allText) ||
+          /^(?:by|of)\s+/i.test(firstText) ||
+          (contentBlocks.length <= 5 && totalWords <= 25)
+        );
       if (looksLikeCredit && !/^(?:chapter|canto|letter|book|part|act|scene|prologue|epigraph|dedication|preface|introduction|etymology)\b/i.test(headingLower || labelLower)) {
         return 'back';
       }
@@ -837,10 +969,20 @@ function deriveChapterHeading(sec, fallbackIndex) {
   if (explicit) {
     explicitNumber = explicit.number;
     label = explicit.label;
-    title = explicit.rest || cleanToc || explicit.label;
-    if (!explicit.rest && cleanToc) {
+    if (explicit.rest) {
+      title = explicit.rest;
+    } else if (cleanToc) {
       const tocInfo = parseExplicitChapterInfo(cleanToc);
-      if (tocInfo && tocInfo.rest) title = tocInfo.rest;
+      if (tocInfo && tocInfo.rest) {
+        title = tocInfo.rest;
+      } else if (headings.length > 0 && cleanToc.toLowerCase().endsWith(headings[0].toLowerCase()) && cleanToc.length > headings[0].length + 4) {
+        // TOC entry prepended an illustration caption before "CHAPTER II"; keep clean explicit label.
+        title = explicit.label;
+      } else {
+        title = cleanToc;
+      }
+    } else {
+      title = explicit.label;
     }
   } else {
     title = cleanHeadingTitle(headings[0] || cleanToc || '');
@@ -933,8 +1075,33 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const language = normalizeLanguage(rawLang);
   const subjects = [...new Set(extractXmlTextList(getMetadataField(metaNode, 'subject')).map(collapseProseWhitespace).filter(Boolean))];
   const sourceHash = computeSourceHash(buf);
-  const workSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
-  const workId = options.workIdOverride || `w-${workSlug}`;
+  let workSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
+  let workId = options.workIdOverride || `w-${workSlug}`;
+
+  // Never overwrite a different existing book that shares the same short title!
+  if (!options.workIdOverride && !options.replaceWorkId) {
+    let candidateSlug = workSlug;
+    let candidateId = workId;
+    let suffix = 2;
+    while (true) {
+      const existingMetaPath = safeResolve(archiveDir, 'books', candidateId, 'meta.json');
+      let existingMeta = null;
+      try {
+        existingMeta = JSON.parse(await fs.readFile(existingMetaPath, 'utf8'));
+      } catch {
+        break; // free slot
+      }
+      if (existingMeta && existingMeta.sourceHash === sourceHash) {
+        // Exact same file re-imported: keep same id
+        break;
+      }
+      candidateSlug = `${workSlug}-${suffix}`;
+      candidateId = `w-${candidateSlug}`;
+      suffix++;
+    }
+    workSlug = candidateSlug;
+    workId = candidateId;
+  }
 
   // Manifest + CSS hints
   const manifestNode = pkg.manifest || pkg['opf:manifest'] || {};
@@ -944,7 +1111,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   let ncxFullPath = null;
   const cssHints = createEmptyCssHints();
 
-  for (const item of toArray(manifestNode.item)) {
+  for (const item of toArray(manifestNode.item ?? manifestNode['opf:item'])) {
     const id = item?.['@_id'];
     const href = item?.['@_href'];
     if (!id || !href) continue;
@@ -972,7 +1139,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   }
 
   const spineItems = [];
-  for (const ref of toArray(spineNode.itemref)) {
+  for (const ref of toArray(spineNode.itemref ?? spineNode['opf:itemref'])) {
     const idref = ref?.['@_idref'];
     if (!idref || !manifest.has(idref)) continue;
     const m = manifest.get(idref);
@@ -988,6 +1155,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   if (spineItems.length === 0) {
     throw httpError(400, 'EPUB has no readable chapters in its spine.');
   }
+
+  // Fail clearly on DRM-encrypted EPUBs before reading spine chapters
+  assertNotDrmEncrypted(zip, spineItems.map((s) => s.fullPath));
 
   // Parse TOC (NCX + EPUB 3 Nav), Landmarks & Guide
   const ncxData = ncxFullPath ? parseNcxToc(zip, ncxFullPath) : { flat: [], tree: [] };
@@ -1453,9 +1623,10 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       if (block.dir === 'rtl') overallRtlChars++;
       overallTotalBlocks++;
 
-      // Resolve footnote hrefs (same-file first, then cross-file endnotes!)
+      // Resolve footnote hrefs (same-file first, then cross-file endnotes!).
+      // Strip the printed marker from `block.text` ONLY when the reference resolves to a real footnote!
       if (item.fnHrefs && item.fnHrefs.length > 0) {
-        const refsForBlock = [];
+        const resolvedRefs = [];
         for (const ref of item.fnHrefs) {
           const targetLower = (ref.targetPath || sec.fullPath || '').toLowerCase();
           const fnEntry =
@@ -1464,14 +1635,79 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
             (ref.isNoteRef ? globalFnByFrag.get(ref.frag) : null);
           if (fnEntry) {
             const fnId = getOrRegisterFn(fnEntry, blockId);
-            const at = Math.max(0, Math.min(block.text.length, typeof ref.at === 'number' ? ref.at : block.text.length));
             const mark = ref.mark || fnEntry.mark || '*';
-            refsForBlock.push({ at, id: fnId, mark });
+            resolvedRefs.push({
+              fnId,
+              mark,
+              canStripMarker: Boolean(ref.canStripMarker),
+              markerStart: typeof ref.markerStart === 'number' ? ref.markerStart : (typeof ref.at === 'number' ? ref.at : block.text.length),
+              markerEnd: typeof ref.markerEnd === 'number' ? ref.markerEnd : (typeof ref.at === 'number' ? ref.at : block.text.length),
+            });
           }
         }
-        if (refsForBlock.length > 0) {
-          block.refs = refsForBlock;
-          block.fn = [...new Set(refsForBlock.map((r) => r.id))];
+
+        if (resolvedRefs.length > 0) {
+          // Strip resolved marker spans from right to left so all offsets stay exact
+          resolvedRefs.sort((a, b) => a.markerStart - b.markerStart || a.markerEnd - b.markerEnd);
+          const toRemove = resolvedRefs
+            .filter((r) => r.canStripMarker && r.markerEnd > r.markerStart && r.markerEnd <= block.text.length)
+            .sort((a, b) => b.markerStart - a.markerStart);
+
+          const shiftRangesOnDelete = (ranges, delStart, delLen) => {
+            if (!ranges || !ranges.length) return;
+            for (const rng of ranges) {
+              if (rng[1] <= delStart) continue;
+              if (rng[0] >= delStart + delLen) {
+                rng[0] -= delLen;
+                rng[1] -= delLen;
+              } else {
+                const overlapEnd = Math.min(rng[1], delStart + delLen);
+                const removedInside = overlapEnd - Math.max(rng[0], delStart);
+                if (rng[0] > delStart) rng[0] = delStart;
+                rng[1] = Math.max(rng[0], rng[1] - removedInside);
+              }
+            }
+          };
+
+          for (const rem of toRemove) {
+            const delStart = rem.markerStart;
+            const delLen = rem.markerEnd - rem.markerStart;
+            block.text = block.text.slice(0, delStart) + block.text.slice(delStart + delLen);
+            shiftRangesOnDelete(block.em, delStart, delLen);
+            shiftRangesOnDelete(block.strong, delStart, delLen);
+            shiftRangesOnDelete(block.sc, delStart, delLen);
+            for (const other of resolvedRefs) {
+              if (other === rem) {
+                other.markerEnd = delStart;
+              } else if (other.markerStart >= delStart + delLen) {
+                other.markerStart -= delLen;
+                other.markerEnd -= delLen;
+              } else if (other.markerStart > delStart) {
+                other.markerStart = delStart;
+                other.markerEnd = Math.max(delStart, other.markerEnd - delLen);
+              }
+            }
+          }
+
+          // Re-sync stanza lines if verse text had a marker stripped
+          if (block.kind === 'verse' && block.lines && toRemove.length > 0) {
+            const newLines = block.text.split('\n');
+            block.lines = block.lines.map((l, idx) => ({ ...l, text: newLines[idx] ?? l.text }));
+          }
+
+          if (block.em) block.em = block.em.filter(([s, e]) => e > s);
+          if (block.strong) block.strong = block.strong.filter(([s, e]) => e > s);
+          if (block.sc) block.sc = block.sc.filter(([s, e]) => e > s);
+          if (block.em && !block.em.length) delete block.em;
+          if (block.strong && !block.strong.length) delete block.strong;
+          if (block.sc && !block.sc.length) delete block.sc;
+
+          block.refs = resolvedRefs.map((r) => ({
+            at: Math.max(0, Math.min(block.text.length, r.markerStart)),
+            id: r.fnId,
+            mark: r.mark,
+          }));
+          block.fn = [...new Set(resolvedRefs.map((r) => r.fnId))];
         }
       }
 
@@ -1578,10 +1814,9 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     builtTexts.push({ filename: `${fileStem}.json`, data: textObj, sec });
   }
 
-  // Keep any unreferenced endnotes from separate endnotes-only spine docs at the end so nothing is lost
+  // Keep ANY unreferenced footnotes from ANY spine document at the end so no note text is ever discarded
   const unreferencedEndnotes = [];
-  for (const { spineItem, docData } of extractedDocs) {
-    if (!endnotesOnlyDocs.has(spineItem.fullPath.toLowerCase())) continue;
+  for (const { docData } of extractedDocs) {
     for (const fn of docData.footnoteEntries) {
       if (!referencedGlobalFns.has(fn)) unreferencedEndnotes.push(fn);
     }

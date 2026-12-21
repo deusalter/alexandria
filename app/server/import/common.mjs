@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
+import { parseDocument } from 'htmlparser2';
 import {
   safeResolve,
   ensureDir,
@@ -300,12 +301,114 @@ export function makeWorkSlug(shortTitle, fullTitle, filename, sourceHash = '') {
 
 // ---------- Image Validation, Dimensions & Dominant Cover Colour (zero dependencies) ----------
 
+const SVG_ALLOWED_TAGS = new Set([
+  'svg', 'g', 'defs', 'title', 'desc', 'symbol', 'use', 'clippath', 'mask', 'pattern',
+  'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon',
+  'text', 'tspan', 'textpath',
+  'lineargradient', 'radialgradient', 'stop',
+  'filter', 'fegaussianblur', 'feoffset', 'feblend', 'femerge', 'femergenode', 'fecolormatrix',
+  'image',
+]);
+
+const SVG_ALLOWED_ATTRS = new Set([
+  'xmlns', 'xmlns:xlink', 'version', 'viewbox', 'preserveaspectratio',
+  'id', 'class', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry',
+  'dx', 'dy', 'width', 'height', 'd', 'points', 'transform', 'fill', 'fill-opacity',
+  'fill-rule', 'stroke', 'stroke-width', 'stroke-opacity', 'stroke-linecap',
+  'stroke-linejoin', 'stroke-dasharray', 'stroke-dashoffset', 'stroke-miterlimit',
+  'opacity', 'color', 'stop-color', 'stop-opacity', 'offset', 'gradientunits',
+  'gradienttransform', 'spreadmethod', 'patternunits', 'clip-path', 'clip-rule',
+  'mask', 'filter', 'font-family', 'font-size', 'font-weight', 'font-style',
+  'text-anchor', 'dominant-baseline', 'letter-spacing', 'word-spacing',
+  'aria-label', 'aria-hidden', 'role', 'href', 'xlink:href', 'style',
+  'stddeviation', 'in', 'in2', 'mode', 'result', 'type', 'values',
+]);
+
+function escapeXmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function escapeXmlText(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function isSafeSvgHref(rawVal) {
+  // Decode numeric/named entities & strip control chars/whitespace before checking scheme
+  const decoded = String(rawVal || '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) || 0))
+    .replace(/&#(\d+);?/g, (_, d) => String.fromCodePoint(parseInt(d, 10) || 0))
+    .replace(/[\u0000-\u0020]+/g, '')
+    .trim();
+  if (!decoded) return false;
+  // Allow only internal fragment references (#id) or safe raster data URIs
+  if (decoded.startsWith('#')) return /^#[a-zA-Z0-9_.:-]+$/.test(decoded);
+  if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-zA-Z0-9+/=]+$/i.test(decoded)) return true;
+  return false;
+}
+
+function isSafeSvgStyle(rawVal) {
+  const decoded = String(rawVal || '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) || 0))
+    .replace(/&#(\d+);?/g, (_, d) => String.fromCodePoint(parseInt(d, 10) || 0))
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/\\+/g, '');
+  if (/(?:javascript|vbscript|expression|@import|behavior|binding|-moz-binding|data:text\/html)/i.test(decoded)) {
+    return false;
+  }
+  // Allow url(#id) only, never external/script url(...)
+  const urls = decoded.match(/url\s*\(([^)]*)\)/gi) || [];
+  for (const u of urls) {
+    const inner = u.replace(/^url\s*\(/i, '').replace(/\)$/, '').trim().replace(/^['"]|['"]$/g, '');
+    if (!inner.startsWith('#')) return false;
+  }
+  return true;
+}
+
+// Strict DOM allowlist SVG sanitizer: strips namespace-prefixed scripts (<svg:script>),
+// event handlers (<svg/onload=...>), unquoted or entity-encoded javascript: URIs, and foreignObject.
 export function sanitizeSvg(svgText) {
-  return String(svgText || '')
-    .replace(/<(script|foreignObject|iframe|object|embed)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(script|foreignObject|iframe|object|embed)\b[^>]*\/?>/gi, '')
-    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/\b(xlink:)?href\s*=\s*(["'])\s*(?:javascript:|vbscript:|data:text\/html)[^"']*\2/gi, '');
+  const doc = parseDocument(String(svgText || ''), { xmlMode: true, decodeEntities: true });
+
+  function serialize(node) {
+    if (!node) return '';
+    if (node.type === 'text') return escapeXmlText(node.data || '');
+    if (node.type === 'root') return (node.children || []).map(serialize).join('');
+    if (node.type !== 'tag') return '';
+
+    const rawName = String(node.name || '');
+    // Strip any XML namespace prefix (e.g. svg:script -> script) before checking allowlist
+    const localName = rawName.includes(':') ? rawName.split(':').pop() : rawName;
+    const lowerName = localName.toLowerCase();
+    if (!SVG_ALLOWED_TAGS.has(lowerName)) return '';
+
+    const attrs = [];
+    for (const [rawK, rawV] of Object.entries(node.attribs || {})) {
+      const k = String(rawK || '').trim();
+      const kl = k.toLowerCase();
+      if (!kl || kl.startsWith('on')) continue;
+      if (!SVG_ALLOWED_ATTRS.has(kl)) continue;
+      if (kl === 'href' || kl === 'xlink:href') {
+        if (!isSafeSvgHref(rawV)) continue;
+      } else if (kl === 'style') {
+        if (!isSafeSvgStyle(rawV)) continue;
+      }
+      attrs.push(`${k}="${escapeXmlAttr(rawV)}"`);
+    }
+
+    const attrStr = attrs.length ? ' ' + attrs.join(' ') : '';
+    const inner = (node.children || []).map(serialize).join('');
+    if (!inner) return `<${localName}${attrStr}/>`;
+    return `<${localName}${attrStr}>${inner}</${localName}>`;
+  }
+
+  return serialize(doc).trim();
 }
 
 export function readImageDimensions(buffer, ext) {

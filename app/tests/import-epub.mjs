@@ -479,7 +479,176 @@ async function run() {
       assert.ok(hdFirst.blocks[0].text.includes('The Nellie'), `Heart of Darkness opened at: ${hdFirst.blocks[0].text}`);
     });
 
-    // 4. Bad input handling returns clear 400 errors
+    // 4. Regression tests for blind review findings (Gutenberg footnotes, lists in footnotes, loose text,
+    //    duplicate short title collision, letra dropcap + heading caption, Colophon in title, z3998:poem,
+    //    SVG allowlist sanitization, numeric entities, MathML, UTF-16/Latin-1, DRM, opf:-prefixed elements)
+    await check('Gutenberg footnotes, unresolved markers, lists in footnotes, loose text, letra dropcaps, z3998:poem, and Colophon title work', async () => {
+      const zip = new AdmZip();
+      const letterPng = makeSolidPng(40, 40, 20, 40, 60);
+      const headerPng = makeSolidPng(200, 80, 90, 60, 40);
+      zip.addFile('mimetype', Buffer.from('application/epub+zip', 'utf8'));
+      zip.addFile('META-INF/container.xml', Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+  <rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles>
+</container>`, 'utf8'));
+      zip.addFile('OEBPS/content.opf', Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<opf:package xmlns:opf="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="u">
+  <opf:metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+    <dc:identifier id="u">urn:uuid:reg-1</dc:identifier>
+    <dc:title>Les Mis&#233;rables Notes</dc:title>
+    <dc:creator>Victor Hugo</dc:creator>
+    <dc:language>en</dc:language>
+  </opf:metadata>
+  <opf:manifest>
+    <opf:item id="i1" href="m.png" media-type="image/png"/>
+    <opf:item id="i2" href="hdr.png" media-type="image/png"/>
+    <opf:item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/>
+    <opf:item id="c2" href="c2.xhtml" media-type="application/xhtml+xml"/>
+    <opf:item id="c3" href="c3.xhtml" media-type="application/xhtml+xml"/>
+    <opf:item id="c4" href="c4.xhtml" media-type="application/xhtml+xml"/>
+    <opf:item id="fn" href="fn.xhtml" media-type="application/xhtml+xml"/>
+  </opf:manifest>
+  <opf:spine>
+    <opf:itemref idref="c1"/>
+    <opf:itemref idref="c2"/>
+    <opf:itemref idref="c3"/>
+    <opf:itemref idref="c4"/>
+    <opf:itemref idref="fn"/>
+  </opf:spine>
+</opf:package>`, 'utf8'));
+      zip.addFile('OEBPS/m.png', letterPng);
+      zip.addFile('OEBPS/hdr.png', headerPng);
+      zip.addFile('OEBPS/c1.xhtml', Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body>
+  <h1>The Colophon of Kells</h1>
+  <p>From the fair sea<a href="fn.xhtml#linknote-1" class="pginternal"><sup>[1]</sup></a> and missing<a href="#does-not-exist"><sup>[99]</sup></a> into heaven.</p>
+  <p>Inline note caller here.</p>
+  <p class="footnote">* Inline footnote without id attribute.</p>
+  <p>Let <math xmlns="http://www.w3.org/1998/Math/MathML"><mi>x</mi><mo>+</mo><mn>1</mn></math> be given.</p>
+</body></html>`, 'utf8'));
+      zip.addFile('OEBPS/c2.xhtml', Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body>
+  <h2><img alt="" src="hdr.png"/><span class="caption">I hope Mr. Bingley will like it.</span><br/>CHAPTER II.</h2>
+  <p class="nind"><span class="letra"> <img alt="M" src="m.png"/></span>R. BENNET was among the earliest.</p>
+  <div>BEFORE<p>inside</p>AFTER</div>
+  <ul><li>PARENT<ul><li>child</li></ul></li></ul>
+</body></html>`, 'utf8'));
+      zip.addFile('OEBPS/c3.xhtml', Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Loose</h1>BARE ONE<br/><br/>BARE TWO<br/><p>Para after bare.</p></body></html>`, 'utf8'));
+      zip.addFile('OEBPS/c4.xhtml', Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+  <article epub:type="z3998:poem">
+    <h2>SEA POEM</h2>
+    <p>Line one<br/>Line two</p>
+    <p>Line three<br/>Line four</p>
+  </article>
+</body></html>`, 'utf8'));
+      zip.addFile('OEBPS/fn.xhtml', Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
+<html xmlns="http://www.w3.org/1999/xhtml"><body>
+  <h2>FOOTNOTES</h2>
+  <p><a id="linknote-1"/></p>
+  <div class="footnote"><p>[1] Before:</p><ol><li><p>FIRST POINT</p></li></ol><p>After.</p></div>
+</body></html>`, 'utf8'));
+
+      const res = await importEpubBuffer(tmpArchive, zip.toBuffer(), 'reg.epub');
+      assert.equal(res.work.title, 'Les Misérables Notes');
+
+      const td = path.join(tmpArchive, 'books', res.work.id, 'text');
+      const files = (await fs.readdir(td)).filter((f) => f.endsWith('.json')).sort();
+      const ch1 = JSON.parse(await fs.readFile(path.join(td, files[0]), 'utf8'));
+      const ch2 = JSON.parse(await fs.readFile(path.join(td, files[1]), 'utf8'));
+      const ch3 = JSON.parse(await fs.readFile(path.join(td, files[2]), 'utf8'));
+      const ch4 = JSON.parse(await fs.readFile(path.join(td, files[3]), 'utf8'));
+
+      // "The Colophon of Kells" stayed as chapter 1 (body), NOT moved to end
+      assert.equal(ch1.title, 'The Colophon of Kells');
+      assert.equal(ch1.matter, 'body');
+
+      // Resolved Gutenberg footnote ([1] stripped, note has list item FIRST POINT!) AND unresolved [99] kept intact!
+      assert.ok(ch1.blocks[0].text.includes('fair sea and missing[99] into heaven.'), `Unexpected text: ${ch1.blocks[0].text}`);
+      assert.equal(ch1.footnotes.length, 2, `Expected 2 footnotes (Gutenberg + inline), got ${ch1.footnotes.length}`);
+      assert.ok(ch1.footnotes[0].paragraphs.includes('FIRST POINT'), `Lost list item in footnote: ${JSON.stringify(ch1.footnotes[0].paragraphs)}`);
+      assert.ok(ch1.footnotes[1].paragraphs[0].includes('Inline footnote without id'));
+
+      // MathML kept readable text
+      const mathBlk = ch1.blocks.find((b) => b.text.includes('be given'));
+      assert.ok(mathBlk && mathBlk.text.includes('x+1'), `MathML lost: ${mathBlk?.text}`);
+
+      // Heading vignette separated from CHAPTER II, letra dropcap merged into MR. BENNET, loose text preserved
+      assert.equal(ch2.label, 'Chapter 2');
+      assert.equal(ch2.title, 'Chapter 2');
+      const mrBennet = ch2.blocks.find((b) => b.text.includes('BENNET'));
+      assert.ok(mrBennet && mrBennet.text.startsWith('MR. BENNET'), `Dropcap split: ${mrBennet?.text}`);
+      assert.equal(mrBennet.dropcap?.text, 'M');
+      const ch2All = ch2.blocks.map((b) => b.text).join(' | ');
+      assert.ok(ch2All.includes('BEFORE') && ch2All.includes('inside') && ch2All.includes('AFTER'), `Lost div text: ${ch2All}`);
+      assert.ok(ch2All.includes('PARENT') && ch2All.includes('child'), `Lost li parent text: ${ch2All}`);
+
+      // Bare text lines outside <p> preserved
+      const ch3All = ch3.blocks.map((b) => b.text).join(' | ');
+      assert.ok(ch3All.includes('BARE ONE') && ch3All.includes('BARE TWO') && ch3All.includes('Para after bare.'), `Lost bare body text: ${ch3All}`);
+
+      // z3998:poem kept its heading and separate stanza blocks
+      assert.equal(ch4.title, 'SEA POEM');
+      const stanzas = ch4.blocks.filter((b) => b.kind === 'verse');
+      assert.equal(stanzas.length, 2, `Expected 2 stanzas, got ${stanzas.length}`);
+    });
+
+    await check('Second book with same short title does not overwrite first; SVG allowlist blocks bypasses; UTF-16, Latin-1, and DRM handled', async () => {
+      const makeSimple = (title, author, bodyHtml, encoding = 'utf8', extraFiles = {}) => {
+        const z = new AdmZip();
+        z.addFile('mimetype', Buffer.from('application/epub+zip', 'utf8'));
+        z.addFile('META-INF/container.xml', Buffer.from('<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'));
+        z.addFile('content.opf', Buffer.from(`<package xmlns="http://www.idpf.org/2007/opf" version="2.0" unique-identifier="u"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="u">id</dc:identifier><dc:title>${title}</dc:title><dc:creator>${author}</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="c1" href="c1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>`));
+        let bodyBuf;
+        if (encoding === 'utf16le') {
+          bodyBuf = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(bodyHtml, 'utf16le')]);
+        } else if (encoding === 'latin1') {
+          bodyBuf = Buffer.from(bodyHtml, 'latin1');
+        } else {
+          bodyBuf = Buffer.from(bodyHtml, 'utf8');
+        }
+        z.addFile('c1.xhtml', bodyBuf);
+        for (const [k, v] of Object.entries(extraFiles)) z.addFile(k, Buffer.from(v, 'utf8'));
+        return z.toBuffer();
+      };
+
+      // Duplicate short title: Dickinson then Keats
+      const r1 = await importEpubBuffer(tmpArchive, makeSimple('Poems', 'Emily Dickinson', '<html><body><h1>One</h1><p>Because I could not stop for Death.</p></body></html>'), 'dickinson.epub');
+      const r2 = await importEpubBuffer(tmpArchive, makeSimple('Poems', 'John Keats', '<html><body><h1>One</h1><p>Season of mists and mellow fruitfulness.</p></body></html>'), 'keats.epub');
+      assert.notEqual(r1.work.id, r2.work.id, 'Second book with same short title overwrote the first');
+      const d1 = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', r1.work.id, 'text', '001.json'), 'utf8'));
+      const d2 = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', r2.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(d1.blocks[0].text.includes('Death'));
+      assert.ok(d2.blocks[0].text.includes('mists'));
+
+      // UTF-16LE XHTML
+      const u16 = await importEpubBuffer(tmpArchive, makeSimple('UTF16 Book', 'Tester', '<?xml version="1.0" encoding="UTF-16"?><html><body><h1>Ch 1</h1><p>Decoded from UTF-16 cleanly.</p></body></html>', 'utf16le'), 'u16.epub');
+      const u16Ch = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', u16.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(u16Ch.blocks[0].text.includes('Decoded from UTF-16 cleanly.'));
+
+      // ISO-8859-1 XHTML
+      const lat = await importEpubBuffer(tmpArchive, makeSimple('Latin1 Book', 'Tester', '<?xml version="1.0" encoding="ISO-8859-1"?><html><body><h1>Ch 1</h1><p>At the caf\xe9 by the harbour.</p></body></html>', 'latin1'), 'lat.epub');
+      const latCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', lat.work.id, 'text', '001.json'), 'utf8'));
+      assert.ok(latCh.blocks[0].text.includes('café'), `Expected café, got: ${latCh.blocks[0].text}`);
+
+      // DRM encryption.xml rejected with clear message
+      const drmBuf = makeSimple('Locked Book', 'DRM', '<html><body><p>encrypted</p></body></html>', 'utf8', {
+        'META-INF/encryption.xml': `<?xml version="1.0"?><encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><enc:EncryptedData><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/><enc:CipherData><enc:CipherReference URI="c1.xhtml"/></enc:CipherData></enc:EncryptedData></encryption>`,
+      });
+      await assert.rejects(() => importEpubBuffer(tmpArchive, drmBuf, 'drm.epub'), (e) => e.statusCode === 400 && /DRM/i.test(e.message));
+
+      // SVG allowlist sanitizer blocks all bypass attempts
+      const { sanitizeSvg } = await import('../server/import/common.mjs');
+      const hostile = `<svg/onload=alert(1) xmlns="http://www.w3.org/2000/svg"><svg:script>alert(2)</svg:script><a href=javascript:alert(3)><rect width="10" height="10"/></a><a href="&#106;avascript:alert(4)"><circle r="5"/></a><path d="M0 0 L10 10"/></svg>`;
+      const safe = sanitizeSvg(hostile);
+      assert.ok(!/script/i.test(safe), `script leaked: ${safe}`);
+      assert.ok(!/onload/i.test(safe), `onload leaked: ${safe}`);
+      assert.ok(!/javascript/i.test(safe), `javascript leaked: ${safe}`);
+      assert.ok(safe.includes('<path d="M0 0 L10 10"/>'), `Valid path was stripped: ${safe}`);
+    });
+
+    // 5. Bad input handling returns clear 400 errors
     await check('Malformed EPUB inputs fail cleanly with plain sentences', async () => {
       await assert.rejects(() => importEpubBuffer(tmpArchive, Buffer.alloc(0), 'empty.epub'), (e) => e.statusCode === 400);
       await assert.rejects(() => importEpubBuffer(tmpArchive, Buffer.from('not a zip'), 'bad.epub'), (e) => e.statusCode === 400);
