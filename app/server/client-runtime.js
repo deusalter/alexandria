@@ -9,6 +9,7 @@
   var PREFETCH_INFLIGHT = Object.create(null);
   var LOADED_ORDER = [];
   var PINNED_TEXTS = Object.create(null);
+  var LAST_EXPLICIT_LOAD = null;
   var MAX_CACHED_TEXTS = 24;
 
   function index() {
@@ -313,7 +314,8 @@
     while (LOADED_ORDER.length > MAX_CACHED_TEXTS) {
       var evictIdx = -1;
       for (var i = 0; i < LOADED_ORDER.length; i++) {
-        if (LOADED_ORDER[i] !== id && !PINNED_TEXTS[LOADED_ORDER[i]]) { evictIdx = i; break; }
+        var cand = LOADED_ORDER[i];
+        if (cand !== id && cand !== LAST_EXPLICIT_LOAD && !PINNED_TEXTS[cand]) { evictIdx = i; break; }
       }
       if (evictIdx === -1) break;
       var evictId = LOADED_ORDER.splice(evictIdx, 1)[0];
@@ -413,6 +415,7 @@
       return Promise.reject(new Error('No chapter was specified.'));
     }
     var existing = get(tid);
+    LAST_EXPLICIT_LOAD = tid;
     if (opts.keep) pinText(tid);
     if (existing && isTextLoaded(tid) && !opts.force) {
       touchLoadedOrder(tid);

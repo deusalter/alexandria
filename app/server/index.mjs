@@ -18,6 +18,7 @@ const DEFAULT_PORT = 4180;
 const BIND_HOST = '127.0.0.1';
 
 function mutationScopeForPath(pathname) {
+  if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return ['arrangements'];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
   if (pathname === '/api/memory' || pathname.startsWith('/api/memory/')) return ['memory/yours'];
