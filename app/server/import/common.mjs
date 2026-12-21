@@ -1341,31 +1341,7 @@ export function decodeTextBuffer(buf) {
 }
 
 export async function resolveCollisionSafeWorkId(archiveDir, baseSlug, sourceHash, options = {}) {
-  let workSlug = options.workSlugOverride || baseSlug;
-  let workId = options.workIdOverride || `w-${workSlug}`;
-  if (options.workIdOverride || options.replaceWorkId) {
-    return { workSlug, workId };
-  }
-  let candidateSlug = workSlug;
-  let candidateId = workId;
-  let suffix = 2;
-  while (true) {
-    const existingMetaPath = safeResolve(archiveDir, 'books', candidateId, 'meta.json');
-    let existingMeta = null;
-    try {
-      existingMeta = JSON.parse(await fs.readFile(existingMetaPath, 'utf8'));
-    } catch {
-      break; // free slot
-    }
-    if (existingMeta && existingMeta.sourceHash === sourceHash) {
-      // Exact same source file re-imported: keep same id
-      break;
-    }
-    candidateSlug = `${workSlug}-${suffix}`;
-    candidateId = `w-${candidateSlug}`;
-    suffix++;
-  }
-  return { workSlug: candidateSlug, workId: candidateId };
+  return resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, options);
 }
 
 export function romanToInt(roman) {

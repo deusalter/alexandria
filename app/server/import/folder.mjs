@@ -150,9 +150,9 @@ export async function importFolder(archiveDir, folderPath, options = {}) {
     throw httpError(400, 'Folder path is required.');
   }
 
-  const resolvedFolder = options.allowOutsideArchive === false
-    ? safeResolve(archiveDir, folderPath)
-    : path.resolve(folderPath);
+  const resolvedFolder = options.allowOutsideArchive
+    ? path.resolve(folderPath)
+    : safeResolve(archiveDir, folderPath);
 
   let stat;
   try {
@@ -181,7 +181,7 @@ export async function importFolder(archiveDir, folderPath, options = {}) {
 
   const imported = [];
   const failed = [];
-  const childAllowOutside = options.allowOutsideArchive !== false;
+  const childAllowOutside = Boolean(options.allowOutsideArchive);
 
   for (const item of files) {
     const childOpts = {

@@ -364,7 +364,7 @@ export async function importHtmlFile(archiveDir, filePath, options = {}) {
   if (!filePath || typeof filePath !== 'string') {
     throw httpError(400, 'HTML file path is required.');
   }
-  const resolved = options.allowOutsideArchive === false ? safeResolve(archiveDir, filePath) : path.resolve(filePath);
+  const resolved = options.allowOutsideArchive ? path.resolve(filePath) : safeResolve(archiveDir, filePath);
   let buf;
   try {
     buf = await fs.readFile(resolved);

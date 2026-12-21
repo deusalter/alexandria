@@ -384,7 +384,8 @@ A final note under a Setext heading.
       const mdPath = path.join(mdDir, 'coastal-fog.md');
       await fs.writeFile(mdPath, mdContent, 'utf8');
 
-      const res = await importMarkdownFile(tmpArchive, mdPath);
+      await assert.rejects(() => importMarkdownFile(tmpArchive, mdPath));
+      const res = await importMarkdownFile(tmpArchive, mdPath, { allowOutsideArchive: true });
       const { work } = res;
       assert.equal(work.title, 'Notes on Coastal Fog');
       assert.equal(work.subtitle, 'Essays and Charts');
@@ -501,7 +502,8 @@ A final note under a Setext heading.
       const htmlPath = path.join(htmlDir, 'harbour.html');
       await fs.writeFile(htmlPath, htmlContent, 'utf8');
 
-      const res = await importHtmlFile(tmpArchive, htmlPath);
+      await assert.rejects(() => importHtmlFile(tmpArchive, htmlPath));
+      const res = await importHtmlFile(tmpArchive, htmlPath, { allowOutsideArchive: true });
       const { work } = res;
       assert.equal(work.title, 'Harbour Monograph');
       assert.equal(work.author, 'S. Haldane');
@@ -699,7 +701,8 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       await fs.writeFile(path.join(nmDir, 'pkg.md'), '# Should not be imported\n\nNode modules.');
 
       try {
-        const res = await importFolder(batchArchive, batchDir);
+        await assert.rejects(() => importFolder(batchArchive, batchDir));
+        const res = await importFolder(batchArchive, batchDir, { allowOutsideArchive: true });
         assert.equal(res.collection, 'Maritime Essays');
         assert.equal(res.total, 6, `Expected 6 document files discovered, got ${res.total}`);
         assert.equal(res.imported.length, 5, `Expected 5 imported files, got ${res.imported.length}`);
@@ -728,7 +731,7 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
         // Verify recursive: false and explicit collections override
         const nonRecArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-nonrec-archive-'));
         try {
-          const nonRec = await importFolder(nonRecArchive, batchDir, { recursive: false, collections: ['Custom Shelf'] });
+          const nonRec = await importFolder(nonRecArchive, batchDir, { allowOutsideArchive: true, recursive: false, collections: ['Custom Shelf'] });
           assert.equal(nonRec.collection, 'Custom Shelf');
           assert.equal(nonRec.total, 4, `Expected 4 top-level files when recursive=false, got ${nonRec.total}`);
           assert.equal(nonRec.imported.length, 3);
