@@ -1,7 +1,7 @@
 // hand.js — the agent's hand on the plate.
 //
 // A sky has always been redrawn by whoever charted it: the same stars carry different figures in Bayer, Hevelius
-// and Flamsteed. Here the stars (her records) and their relations stay fixed in the record; an agent may redraw the
+// and Flamsteed. Here the stars (your records) and their relations stay fixed in the record; an agent may redraw the
 // figures, rename constellations and asterisms, annotate the margin, change the plate's ink and light, dim or fold
 // constellations, reorder the zodiac (saying so on the ecliptic), and frame, date and stage the view.
 //
@@ -17,7 +17,7 @@ export const AGENTS = {
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
 export const VERBS = [
-  ['order', 'composition', 'reorders the zodiac (by her years, by size, or by kinship); the ecliptic’s lettering changes to say so'],
+  ['order', 'composition', 'reorders the zodiac (by the years, by size, or by kinship); the ecliptic’s lettering changes to say so'],
   ['promote', 'composition', 'lifts one constellation (and any named companions) and lets the rest recede; nothing is hidden'],
   ['fold', 'composition', 'folds constellations below the horizon of attention: dimmed to a trace, never deleted, and counted on the plate'],
   ['ink', 'appearance', 'sets the plate’s condition (night or chart) and the tint of its sky; star colours are provenance and are refused'],
@@ -27,8 +27,8 @@ export const VERBS = [
   ['rename', 'figures', 'gives a constellation or an asterism the agent’s name for it; the record’s name stays beneath'],
   ['annotate', 'figures', 'writes a note in the margin of the plate, pinned to a star or constellation'],
   ['frame', 'camera', 'points the instrument: the whole plate, the opera glass on a constellation, or the telescope on a star'],
-  ['epoch', 'time', 'sets the plate to a year (the sky fills to what she had written by then)'],
-  ['horizon', 'camera', 'stands the viewer under the dome over Leith, turned so the target has risen'],
+  ['epoch', 'time', 'sets the plate to a year (the sky fills to what was in your archive by then)'],
+  ['horizon', 'camera', 'stands the viewer under the horizon dome, turned so the target has risen'],
   ['pause', 'time', 'holds the plate still for a number of seconds (tempo)'],
   ['keep', 'keeping', 'keeps the current arrangement as a named view the owner can return to'],
   ['revert', 'keeping', 'takes every arrangement off the plate'],
@@ -42,9 +42,9 @@ export function createHand(K) {
   // K: { A, g, T, sky, n, C, comm, clusterName, KINDS, TYPES, asterisms, bundles, reduceMotion,
   //      frame(spec,over), setEpoch(year,over), horizon(c), growFigure(c, plan, agent), describeView(), onChange() }
   const { g, T, sky, n, C, comm, clusterName, KINDS, TYPES } = K;
-  const LIVE = Boolean(K.A && K.A.meta && K.A.meta.live);
-  const minYear = LIVE && g.stats && g.stats.yearRange ? Math.min(0, g.stats.yearRange[0]) : 2011;
-  const maxYear = LIVE && g.stats && g.stats.yearRange ? Math.max(2026, g.stats.yearRange[1], new Date().getFullYear()) : 2026;
+  const curYear = new Date().getFullYear();
+  const minYear = g.stats && g.stats.yearRange ? Math.min(0, g.stats.yearRange[0]) : 0;
+  const maxYear = g.stats && g.stats.yearRange ? Math.max(curYear, g.stats.yearRange[1]) : curYear;
   const motifIdOf = (c) => (c >= 0 && g.clusters[c] ? (g.clusters[c].motif || clusterName[c].toLowerCase()) : '');
   const clusterOf = (t) => {
     if (t == null) return -1;
@@ -81,7 +81,7 @@ export function createHand(K) {
   };
   const yearsOf = (c) => { const m = new Map(); for (const i of members[c]) m.set(T.nodeYear[i], (m.get(T.nodeYear[i]) || 0) + 1); return [...m.entries()].sort((a, b) => a[0] - b[0]); };
   const brightestReal = (c, k = 1) => realOf[c].slice().sort((a, b) => sky.mag[a] - sky.mag[b] || T.nodeWeight[b] - T.nodeWeight[a]).slice(0, k);
-  const today = (LIVE && K.A.meta && K.A.meta.today && K.A.formatDate) ? K.A.formatDate(K.A.meta.today) : '19 Dec 2026';
+  const today = (K.A && K.A.meta && K.A.meta.today && K.A.formatDate) ? K.A.formatDate(K.A.meta.today) : new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 
   // Antigravity's names come from the trades it wanders into: optics, hydrography, survey
   const LEX = ['the Fresnel Lens', 'Isobath', 'the Caustic', 'Sounding Line', 'Parallax', 'the Halo of 22°', 'Refraction', 'the Tide-Gauge', 'Luminous Wake', 'the Bench Mark', 'Snell’s Window', 'the Plumb', 'Mirage', 'the Lead and Line', 'Fathom Five', 'the Theodolite', 'Ice-Blink', 'the Glory', 'Brocken Spectre', 'Dead Reckoning', 'the Datum Plane', 'Green Flash', 'Sun-Dog', 'the Moiré'];
@@ -158,8 +158,8 @@ export function createHand(K) {
         const r = realOf[c].length;
         const proposedName = nameFor('claude', c);
         out.push(D('frame', tgt, { power: 'mid', over: 1.6 }, `Framed ${nm}.`));
-        out.push(D('redraw', tgt, { plan: 'serpent', through: 'her real records, in the order she wrote them', stars: Math.min(9, r) }, `Joined the brightest of its ${r} real records by date.`));
-        if (proposedName && !sameAsCluster(proposedName, c)) out.push(D('rename', tgt, { name: proposedName }, 'Named from its brightest work, in her words.'));
+        out.push(D('redraw', tgt, { plan: 'serpent', through: 'your real records, in chronological order', stars: Math.min(9, r) }, `Joined the brightest of its ${r} real records by date.`));
+        if (proposedName && !sameAsCluster(proposedName, c)) out.push(D('rename', tgt, { name: proposedName }, 'Named from its brightest work, in your words.'));
         const tail = brightestReal(c, 9).sort((a, b) => T.nodeYear[a] - T.nodeYear[b]).pop();
         if (tail != null) out.push(D('annotate', { star: refOf(tail) }, { text: `${T.nodeYear[tail]}: least sure here—the date join is mine.` }, 'Marked lowest confidence at the tail.'));
         out.push(D('ink', null, { condition: 'night', tint: 'sepia' }, 'Warm candlelit night for close reading.'));
@@ -195,7 +195,7 @@ export function createHand(K) {
         out.push(D('promote', tgt, { with: nb >= 0 ? [motifIdOf(nb)] : [], others: 0.2 }, nb >= 0 ? `${nm} and ${clusterName[nb]} (${between(c, nb)} shared relations).` : `${nm}.`));
         out.push(D('light', null, { exposure: 1.14, bloom: 0.74 }, 'Crisp violet glow.'));
         out.push(D('ink', null, { condition: 'night', tint: 'violet' }, 'Amethyst night.'));
-        out.push(D('horizon', tgt, {}, LIVE ? `Horizon dome with ${nm} risen.` : `Dome over Leith with ${nm} risen.`));
+        out.push(D('horizon', tgt, {}, `Horizon dome with ${nm} risen.`));
       }
     } else if (kind === 'name' && c >= 0) {
       const asts = (K.asterisms[c] || []).slice(0, 7);
@@ -246,9 +246,9 @@ export function createHand(K) {
     } else if (kind === 'recompose') {
       if (agent === 'claude') {
         out.push(D('frame', null, { power: 'far', over: 1.4 }, 'The whole plate.'));
-        out.push(D('ink', null, { condition: 'night', tint: 'sepia' }, 'Kept her years on the ecliptic; warmed the plate to amber-vellum night.'));
+        out.push(D('ink', null, { condition: 'night', tint: 'sepia' }, 'Kept the years on the ecliptic; warmed the plate to amber-vellum night.'));
         out.push(D('light', null, { exposure: 1.22, bloom: 0.68 }, 'Candlelit warmth across the plate.'));
-        if (sky.pole >= 0) out.push(D('annotate', { motif: motifIdOf(sky.pole) }, { text: LIVE ? 'Kept the order on the ecliptic; warmed only the light.' : 'Kept her years on the ecliptic; warmed only the light.' }, 'Declined to reorder the ecliptic.'));
+        if (sky.pole >= 0) out.push(D('annotate', { motif: motifIdOf(sky.pole) }, { text: 'Kept the order on the ecliptic; warmed only the light.' }, 'Declined to reorder the ecliptic.'));
       } else if (agent === 'codex') {
         out.push(D('frame', null, { power: 'far', over: 1.0 }, 'The whole plate.'));
         out.push(D('ink', null, { condition: 'chart', tint: 'cyanotype' }, 'Chart condition.'));
@@ -284,13 +284,13 @@ export function createHand(K) {
   const activeBatches = [];      // stack of { bid, preView, preArr, logFrom }
   const views = (() => { try { return JSON.parse(localStorage.getItem('uranographia.views') || '[]'); } catch (e) { return []; } })();
 
-  const who = (a) => (AGENTS[a] ? AGENTS[a].name : a === 'owner' ? 'The owner' : a);
+  const who = (a) => (AGENTS[a] ? AGENTS[a].name : a === 'owner' ? 'You' : a);
   const touch = (agent) => { if (AGENTS[agent] && !arr.agents.includes(agent)) arr.agents.push(agent); arr.lead = agent; };
 
   function words(d) {
     const a = who(d.agent), c = clusterOf(d.target), nm = c >= 0 ? clusterName[c] : 'the plate', p = d.params || {};
     switch (d.verb) {
-      case 'order': return `${a} reordered the zodiac ${p.by === 'year' ? 'back into the order of her years' : p.by === 'size' ? 'by size' : 'by kinship'}`;
+      case 'order': return `${a} reordered the zodiac ${p.by === 'year' ? 'back into chronological order' : p.by === 'size' ? 'by size' : 'by kinship'}`;
       case 'promote': return `${a} brought ${nm}${p.with && p.with.length ? ' and ' + p.with.map((m) => clusterName[clusterOf(m)]).join(', ') : ''} forward`;
       case 'fold': return `${a} folded ${(d.target.motifs || []).length} constellations below the horizon of attention`;
       case 'ink': {
@@ -299,12 +299,12 @@ export function createHand(K) {
       }
       case 'light': return `${a} set the light (exposure ${p.exposure ?? '—'}, bloom ${p.bloom ?? '—'})`;
       case 'weight': return `${a} gave ${p.kind} more weight`;
-      case 'redraw': return `${a} redrew ${nm} as a ${p.plan === 'serpent' ? 'serpent through her records' : p.plan === 'survey' ? 'surveyor’s frame' : 'comet'}`;
+      case 'redraw': return `${a} redrew ${nm} as a ${p.plan === 'serpent' ? 'serpent through your records' : p.plan === 'survey' ? 'surveyor’s frame' : 'comet'}`;
       case 'rename': return d.target && d.target.asterism ? `${a} named an asterism ${p.name}` : `${a} renamed ${nm} ${p.name}`;
       case 'annotate': return `${a} noted: “${p.text}”`;
       case 'frame': return `${a} framed ${c >= 0 ? nm : 'the whole plate'}${p.power ? ' at ' + ({ far: 'the naked eye', mid: 'the opera glass', near: 'the telescope' }[p.power] || p.power) : ''}`;
       case 'epoch': return `${a} set the plate to ${p.year}`;
-      case 'horizon': return `${a} stood the plate under the dome with ${nm} risen`;
+      case 'horizon': return `${a} stood the plate under the dome${c >= 0 ? ` with ${nm} risen` : ''}`;
       case 'pause': return `${a} held still ${p.for} s`;
       case 'keep': return `${a} kept this as “${p.name}”`;
       case 'revert': return `${a} took every arrangement off the plate`;
@@ -589,7 +589,7 @@ export function createHand(K) {
     const bid = ++batchSeq;
     ensureBatchRecorded(bid, K.cameraState(), clone(arr), false);
     arr = clone(v.arr); regrow(); K.restoreCamera(v.cam, false);
-    log.push({ d: { agent: 'owner', verb: 'keep', target: null, params: { name: v.name }, reason: 'returned to a kept view' }, words: `The owner returned to “${v.name}”`, refused: null, snap: clone(arr), view: v.cam, batch: bid });
+    log.push({ d: { agent: 'owner', verb: 'keep', target: null, params: { name: v.name }, reason: 'returned to a kept view' }, words: `You returned to “${v.name}”`, refused: null, snap: clone(arr), view: v.cam, batch: bid });
     K.onChange({ manual: true });
   }
 
@@ -628,20 +628,20 @@ export function createHand(K) {
     const L = [];
     L.push(`# Uranographia — the plate as an agent receives it (${today})`);
     L.push(`stars ${n} (real ${realOf.reduce((s, r) => s + r.length, 0)}) · relations ${sky.E} · constellations ${C} · epoch ${v.epoch}`);
-    L.push(`view: ${v.instrument}${v.on >= 0 ? ' on ' + clusterName[v.on] : ''} · ${v.theme} · ${v.dome ? (LIVE ? 'horizon dome' : 'dome over Leith') : 'plate'} · decoration ${v.deco ? 'on' : 'off'}`);
-    if (v.sel >= 0) L.push(`selected: ${K.greekOf(v.sel)} ${sky.abbr[comm[v.sel]]} “${label(v.sel)}” · ${TYPES[T.nodeType[v.sel]]}${LIVE ? '' : ` · ${g.nodes[v.sel].ref ? 'real' : 'generated'}`} · ${T.nodeDegree[v.sel]} relations`);
-    L.push(LIVE ? 'constellations (name | id | stars/real | year | in view | strongest neighbour | arranged by):' : 'constellations (name | motif | stars/real | since | in view | strongest neighbour | arranged by):');
+    L.push(`view: ${v.instrument}${v.on >= 0 ? ' on ' + clusterName[v.on] : ''} · ${v.theme} · ${v.dome ? 'horizon dome' : 'plate'} · decoration ${v.deco ? 'on' : 'off'}`);
+    if (v.sel >= 0) L.push(`selected: ${K.greekOf(v.sel)} ${sky.abbr[comm[v.sel]]} “${label(v.sel)}” · ${TYPES[T.nodeType[v.sel]]} · ${T.nodeDegree[v.sel]} relations`);
+    L.push('constellations (name | id | stars/real | year | in view | strongest neighbour | arranged by):');
     const order = [...Array(C).keys()].sort((a, b) => members[b].length - members[a].length);
     for (const c of order) {
       const nb = strongest(c), ar = [arr.fig[c] && 'figure:' + arr.fig[c].agent, arr.names[c] && 'name:' + arr.names[c].agent].filter(Boolean).join(' ');
-      const yrDisp = LIVE && sky.since[c] < 0 ? `${Math.abs(sky.since[c])} BC` : sky.since[c];
+      const yrDisp = sky.since[c] < 0 ? `${Math.abs(sky.since[c])} BC` : sky.since[c];
       L.push(`  ${clusterName[c]} | ${motifIdOf(c)} | ${members[c].length}/${realOf[c].length} | ${yrDisp} | ${v.inView[c] ? 'yes' : '—'} | ${nb >= 0 ? clusterName[nb] + ' ' + between(c, nb) : '—'} | ${ar || '—'}`);
     }
     const kt = new Array(KINDS.length).fill(0); for (let e = 0; e < sky.E; e++) kt[T.edgeKind[e]]++;
     L.push('relation kinds: ' + KINDS.map((k, i) => `${k} ${kt[i]}`).join(' · '));
     L.push(`arrangement: ${log.length} directives by ${arr.agents.map(who).join(', ') || 'no one'}${arr.order ? ' · zodiac by ' + arr.order.by : ''}${arr.ink ? ' · ink ' + (arr.ink.tint || '') : ''}`);
     L.push('verbs: ' + VERBS.map((x) => x[0]).join(' '));
-    L.push(LIVE ? 'rules: never add, delete or invent a star or relation; star colour is provenance and position on the ecliptic is the years — an order directive must be shown on the ecliptic.' : 'rules: never add, delete or invent a star or relation; star colour is provenance and position on the ecliptic is her years — an order directive must be shown on the ecliptic.');
+    L.push('rules: never add, delete or invent a star or relation; star colour is provenance and position on the ecliptic is the years — an order directive must be shown on the ecliptic.');
     return L.join('\n');
   }
 
