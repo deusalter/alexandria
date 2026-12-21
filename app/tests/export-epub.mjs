@@ -123,13 +123,15 @@ function validateEpub3(buffer) {
     }
   }
 
-  // Spine checks
+  // Spine checks + track spine file paths for RSC-011 landmark/toc verification
   const spineRefs = Array.isArray(pkg.spine.itemref) ? pkg.spine.itemref : [pkg.spine.itemref];
+  const spineFiles = new Set();
   assert.ok(spineRefs.length >= 2, 'Spine should have cover and content');
   for (const ref of spineRefs) {
     const target = itemById.get(ref['@_idref']);
     assert.ok(target, `Spine references missing manifest id: ${ref['@_idref']}`);
     assert.equal(target['@_media-type'], 'application/xhtml+xml', 'Spine itemref must reference XHTML');
+    spineFiles.add(path.posix.join('OEBPS', target['@_href']));
   }
 
   // Per-XHTML ID uniqueness and internal anchor resolution
@@ -153,6 +155,10 @@ function validateEpub3(buffer) {
       const [filePart, frag] = href.split('#');
       const targetPath = filePart ? path.posix.normalize(path.posix.join(path.posix.dirname(name), filePart)) : name;
       assert.ok(byName.has(targetPath), `Broken internal href="${href}" in ${name}`);
+      // EPUBCheck RSC-011: every nav.xhtml TOC/landmark link target must be a spine item.
+      if (name === 'OEBPS/nav.xhtml' && targetPath.endsWith('.xhtml')) {
+        assert.ok(spineFiles.has(targetPath), `RSC-011: nav.xhtml references non-spine item ${targetPath}`);
+      }
       if (frag && idsByFile.has(targetPath)) {
         assert.ok(idsByFile.get(targetPath).has(frag), `Broken fragment #${frag} in ${targetPath} (from ${name})`);
       }
@@ -358,6 +364,47 @@ try {
       () => exportManuscriptEpub(tmpDir, '../books/w-moby-dick'),
       (err) => err && err.statusCode === 400
     );
+  });
+
+  await check('EPUB 3 handles includeTocPage: false (linear="no"), nested links/footnotes, bare mailto:, whitespace title, and apostrophe heading deduplication', async () => {
+    const edgeId = 'ms-epub-edges';
+    const edgeDir = safeResolve(tmpDir, 'manuscripts', edgeId);
+    await atomicWriteJson(safeResolve(edgeDir, 'manuscript.json'), {
+      id: edgeId,
+      title: 'Edge Cases',
+      byline: 'M. Haldane',
+      kind: 'essay',
+      chapters: [
+        { n: 1, title: "Don't Look", file: '01-dont-look.md' },
+        { n: 2, title: '   ', file: '02-blank-title.md' },
+      ],
+    });
+    await fs.writeFile(
+      safeResolve(edgeDir, '01-dont-look.md'),
+      [
+        "# Don't Look",
+        '',
+        'See [this[^1]](https://example.com) and [a [b](https://b.com) c](https://a.com) and [empty](mailto:).',
+        '',
+        '[^1]: Footnote inside link text.',
+      ].join('\n'),
+      'utf8'
+    );
+    await fs.writeFile(safeResolve(edgeDir, '02-blank-title.md'), 'Body under whitespace title.', 'utf8');
+
+    const res = await exportManuscriptEpub(tmpDir, edgeId, { includeTocPage: false });
+    const { xmlText } = validateEpub3(res.buffer);
+    const opf = xmlText.get('OEBPS/content.opf');
+    const nav = xmlText.get('OEBPS/nav.xhtml');
+    const ch1 = xmlText.get('OEBPS/ch001.xhtml');
+    const ch2 = xmlText.get('OEBPS/ch002.xhtml');
+
+    assert.ok(opf.includes('<itemref idref="nav" linear="no"/>'), 'nav must be in spine with linear="no" when includeTocPage: false');
+    assert.ok(!ch1.includes('<h2>'), 'Duplicate apostrophe chapter heading should be stripped');
+    assert.ok(!/<a\b[^>]*>[^<]*<[^>]*<a\b/.test(ch1), `Nested <a> found in ch001.xhtml: ${ch1}`);
+    assert.ok(ch1.includes('Footnote inside link text.'), 'Footnote referenced inside link must still be emitted');
+    assert.ok(!ch1.includes('href="mailto:"'), 'Empty mailto: href should not be emitted');
+    assert.ok(ch2.includes('<title>Chapter 2</title>') && nav.includes('>Chapter 2</a>'), 'Whitespace-only chapter title must fall back to Chapter 2');
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });

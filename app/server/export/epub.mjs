@@ -485,23 +485,23 @@ function createChapterRenderContext({ citationStyle, sourcesMap, smartTypography
   return { citationStyle, sourcesMap, smartTypography, footnotes, addFootnote, recordSource };
 }
 
-function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true) {
+function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true, inLink = false, deferredNotes = null) {
   let out = '';
   for (const node of inlines || []) {
     if (node.type === 'text') {
       out += escapeXml(node.text);
     } else if (node.type === 'em') {
-      out += `<em>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes)}</em>`;
+      out += `<em>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</em>`;
     } else if (node.type === 'strong') {
-      out += `<strong>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes)}</strong>`;
+      out += `<strong>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</strong>`;
     } else if (node.type === 'strongEm') {
-      out += `<strong><em>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes)}</em></strong>`;
+      out += `<strong><em>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</em></strong>`;
     } else if (node.type === 'smallCaps') {
-      out += `<span class="small-caps">${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes)}</span>`;
+      out += `<span class="small-caps">${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</span>`;
     } else if (node.type === 'superscript') {
-      out += `<sup>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes)}</sup>`;
+      out += `<sup>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</sup>`;
     } else if (node.type === 'strike') {
-      out += `<del>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes)}</del>`;
+      out += `<del>${renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes)}</del>`;
     } else if (node.type === 'code') {
       out += `<code>${escapeXml(node.text)}</code>`;
     } else if (node.type === 'image') {
@@ -510,17 +510,21 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
       out += '<br/>';
     } else if (node.type === 'link') {
       const safeUrl = normalizeHref(node.href);
-      const inner = renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes);
-      if (safeUrl && !safeUrl.startsWith('#')) {
-        out += `<a href="${escapeXml(safeUrl)}">${inner}</a>`;
+      const validExternal = Boolean(safeUrl && !safeUrl.startsWith('#') && !(safeUrl.startsWith('mailto:') && !safeUrl.slice(7).trim()));
+      if (!inLink && validExternal) {
+        const trailingNotes = [];
+        const inner = renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, true, trailingNotes);
+        out += `<a href="${escapeXml(safeUrl)}">${inner}</a>${trailingNotes.join('')}`;
       } else {
-        out += inner;
+        out += renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes);
       }
     } else if (node.type === 'footnoteRef') {
       if (allowFootnotes) {
         const fnBlocks = chapterFootnotes?.get(node.label) || [{ type: 'paragraph', inlines: [{ type: 'text', text: `[Note ${node.label}]` }] }];
         const num = ctx.addFootnote(fnBlocks);
-        out += `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
+        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
+        if (inLink && deferredNotes) deferredNotes.push(mark);
+        else out += mark;
       } else {
         out += escapeXml(`[${node.label}]`);
       }
@@ -531,15 +535,17 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
           smartTypography: ctx.smartTypography,
           disableCitations: true,
         });
-        out += renderInlinesHtml(fallback, ctx, chapterFootnotes, allowFootnotes);
+        out += renderInlinesHtml(fallback, ctx, chapterFootnotes, allowFootnotes, inLink, deferredNotes);
         continue;
       }
       for (const s of citedSources) ctx.recordSource(s);
       if (isNoteCitationStyle(ctx.citationStyle) && allowFootnotes) {
         const num = ctx.addFootnote([{ type: 'paragraph', inlines: citeInlines }]);
-        out += `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
+        const mark = `<sup class="fn-mark"><a class="noteref" epub:type="noteref" role="doc-noteref" id="fnref-${num}" href="#fn-${num}">${num}</a></sup>`;
+        if (inLink && deferredNotes) deferredNotes.push(mark);
+        else out += mark;
       } else {
-        out += renderInlinesHtml(citeInlines, ctx, chapterFootnotes, false);
+        out += renderInlinesHtml(citeInlines, ctx, chapterFootnotes, false, inLink, deferredNotes);
       }
     }
   }
@@ -604,12 +610,14 @@ function renderFootnotesSectionHtml(ctx) {
   return `<section class="footnotes" aria-label="Notes">\n${items.join('\n')}\n</section>`;
 }
 
-function stripDuplicateChapterHeading(blocks, chapterTitle) {
+function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = true) {
   if (!blocks.length || !chapterTitle) return blocks;
   const first = blocks[0];
   if (first.type === 'heading' && first.level === 1) {
     const text = inlinesToPlainText(first.inlines).trim().toLowerCase();
-    if (text === String(chapterTitle).trim().toLowerCase()) {
+    const rawTarget = String(chapterTitle).trim().toLowerCase();
+    const smartTarget = smartTypography ? smartenText(chapterTitle).trim().toLowerCase() : rawTarget;
+    if (text === rawTarget || text === smartTarget) {
       return blocks.slice(1);
     }
   }
@@ -712,11 +720,9 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
     oebpsFiles.push({ relPath: 'titlepage.xhtml', data: titleXhtml });
   }
 
-  // Reserve nav in manifest (and spine if includeTocPage is enabled)
+  // Keep nav in the spine even when includeTocPage is false (linear="no") so landmarks linking to nav.xhtml pass EPUBCheck RSC-011.
   manifest.push({ id: 'nav', href: 'nav.xhtml', mediaType: 'application/xhtml+xml', properties: 'nav' });
-  if (includeTocPage) {
-    spine.push({ idref: 'nav' });
-  }
+  spine.push(includeTocPage ? { idref: 'nav' } : { idref: 'nav', linear: 'no' });
 
   // 4. Parts and chapters (strictly in manuscript.json array order)
   const partTitles = new Map();
@@ -759,9 +765,10 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
       tocEntries.push(currentPartToc);
     }
 
+    const rawTitle = String(ch.title || '').trim();
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
-    const blocks = stripDuplicateChapterHeading(rawBlocks, ch.title);
-    const chDisplayTitle = ch.title ? (smartTypography ? smartenText(ch.title) : ch.title) : '';
+    const blocks = stripDuplicateChapterHeading(rawBlocks, rawTitle, smartTypography);
+    const chDisplayTitle = rawTitle ? (smartTypography ? smartenText(rawTitle) : rawTitle) : '';
     const tocLabel = chDisplayTitle || `Chapter ${chOrder}`;
 
     const ctx = createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources });
@@ -890,7 +897,10 @@ ${tocListHtml}
     .join('\n');
 
   const spineXml = spine
-    .map((ref) => `    <itemref idref="${escapeXml(ref.idref)}"/>`)
+    .map((ref) => {
+      const lin = ref.linear ? ` linear="${escapeXml(ref.linear)}"` : '';
+      return `    <itemref idref="${escapeXml(ref.idref)}"${lin}/>`;
+    })
     .join('\n');
 
   const contentOpf = `<?xml version="1.0" encoding="UTF-8"?>
