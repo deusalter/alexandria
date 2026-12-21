@@ -1,0 +1,738 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { buildInvocationMcpConfig } from '../mcp/setup.mjs';
+
+export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
+
+export const AGENT_DISPLAY_NAME = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+};
+
+const LOGIN_HINT = {
+  claude: 'Run "claude" in a terminal to sign in, then try again.',
+  codex: 'Run "codex login" in a terminal to sign in, then try again.',
+  antigravity: 'Run "agy login" in a terminal to sign in, then try again.',
+};
+
+const INSTALL_HINT = {
+  claude: 'Install Claude Code ("claude"), sign in, and try again.',
+  codex: 'Install Codex ("codex"), sign in, and try again.',
+  antigravity: 'Install Antigravity ("agy"), sign in, and try again.',
+};
+
+const PROBE_TIMEOUT_MS = 5_000;
+const PROBE_CACHE_TTL_MS = 30_000;
+const DEFAULT_TIMEOUT_MS = 120_000;
+
+let probeCache = null;
+let probeCacheAt = 0;
+let probeInFlight = null;
+const singleProbeCache = new Map(); // agentId -> { at, result }
+const singleProbeInFlight = new Map(); // agentId -> Promise
+
+// Optional test hook runner:
+// async ({ agent, prompt, archiveDir, signal, onDelta, useMcp }) => string | void
+let customRunner = null;
+
+export function setConversationRunner(fn) {
+  customRunner = typeof fn === 'function' ? fn : null;
+}
+
+export function resetConversationRunner() {
+  customRunner = null;
+}
+
+export function getConversationRunner() {
+  return customRunner;
+}
+
+export function normalizeAgentId(raw) {
+  if (typeof raw !== 'string') return null;
+  const s = raw.trim().toLowerCase();
+  if (s === 'claude-code') return 'claude';
+  return AGENT_IDS.includes(s) ? s : null;
+}
+
+async function fileExists(p) {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function killProcessTree(child) {
+  if (!child || child.exitCode !== null) return;
+  if (process.platform === 'win32' && child.pid) {
+    try {
+      const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
+        shell: false,
+        windowsHide: true,
+        stdio: 'ignore',
+      });
+      killer.on('error', () => {});
+    } catch {}
+  }
+  try {
+    child.kill('SIGTERM');
+  } catch {}
+  if (process.platform !== 'win32') {
+    setTimeout(() => {
+      try {
+        if (child.exitCode === null) child.kill('SIGKILL');
+      } catch {}
+    }, 1500).unref();
+  }
+}
+
+function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
+  return new Promise((resolve) => {
+    let stdout = '';
+    let stderr = '';
+    let settled = false;
+    let timedOut = false;
+
+    let child;
+    try {
+      child = spawn(executable, args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      resolve({ code: -1, stdout: '', stderr: String(err?.message || err), timedOut: false, error: err });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      timedOut = true;
+      killProcessTree(child);
+    }, timeoutMs);
+    timer.unref();
+
+    const finish = (code, error = null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr, timedOut, error });
+    };
+
+    child.stdout.on('data', (chunk) => {
+      if (stdout.length < 16_384) stdout += chunk.toString('utf8');
+    });
+    child.stderr.on('data', (chunk) => {
+      if (stderr.length < 16_384) stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err) => finish(-1, err));
+    child.on('close', (code) => finish(code ?? -1));
+  });
+}
+
+async function whereLookup(names) {
+  const lookupCmd = process.platform === 'win32' ? 'where.exe' : 'which';
+  for (const name of names) {
+    const res = await runQuick(lookupCmd, [name], 3_000);
+    if (res.code === 0 && res.stdout) {
+      const lines = res.stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      for (const candidate of lines) {
+        if (await fileExists(candidate)) return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+async function resolveWindowsCmdShim(cmdPath, fallbackRelativeJs = null) {
+  const dir = path.dirname(cmdPath);
+  try {
+    const raw = await fs.readFile(cmdPath, 'utf8');
+    const matches = [...raw.matchAll(/"%(?:~)?dp0%[\\/]([^"]+\.m?js)"/gi)];
+    for (const m of matches) {
+      const jsPath = path.resolve(dir, m[1].replace(/\\/g, path.sep));
+      if (await fileExists(jsPath)) return { executable: process.execPath, prefixArgs: [jsPath] };
+    }
+    const unquoted = [...raw.matchAll(/%(?:~)?dp0%[\\/]([^\s"]+\.m?js)/gi)];
+    for (const m of unquoted) {
+      const jsPath = path.resolve(dir, m[1].replace(/\\/g, path.sep));
+      if (await fileExists(jsPath)) return { executable: process.execPath, prefixArgs: [jsPath] };
+    }
+  } catch {}
+  if (fallbackRelativeJs) {
+    const jsPath = path.resolve(dir, fallbackRelativeJs);
+    if (await fileExists(jsPath)) return { executable: process.execPath, prefixArgs: [jsPath] };
+  }
+  return null;
+}
+
+async function normalizeExecutable(foundPath, fallbackRelativeJs = null) {
+  if (!foundPath) return null;
+  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(foundPath)) {
+    return resolveWindowsCmdShim(foundPath, fallbackRelativeJs);
+  }
+  return { executable: foundPath, prefixArgs: [] };
+}
+
+export async function resolveAgentBinary(agentId) {
+  if (agentId === 'claude') {
+    if (process.platform === 'win32') {
+      const preferred = path.join(os.homedir(), '.local', 'bin', 'claude.exe');
+      if (await fileExists(preferred)) return { executable: preferred, prefixArgs: [] };
+      return normalizeExecutable(await whereLookup(['claude.exe', 'claude.cmd', 'claude']));
+    }
+    const preferred = path.join(os.homedir(), '.local', 'bin', 'claude');
+    if (await fileExists(preferred)) return { executable: preferred, prefixArgs: [] };
+    return normalizeExecutable(await whereLookup(['claude']));
+  }
+
+  if (agentId === 'codex') {
+    const codexRel = path.join('node_modules', '@openai', 'codex', 'bin', 'codex.js');
+    if (process.platform === 'win32') {
+      const found = await whereLookup(['codex.cmd', 'codex.exe', 'codex']);
+      if (found) {
+        const normalized = await normalizeExecutable(found, codexRel);
+        if (normalized) return normalized;
+        const dir = path.dirname(found);
+        const siblingCmd = path.join(dir, 'codex.cmd');
+        if (await fileExists(siblingCmd)) {
+          const fromCmd = await resolveWindowsCmdShim(siblingCmd, codexRel);
+          if (fromCmd) return fromCmd;
+        }
+        const siblingJs = path.resolve(dir, codexRel);
+        if (await fileExists(siblingJs)) return { executable: process.execPath, prefixArgs: [siblingJs] };
+      }
+      return null;
+    }
+    return normalizeExecutable(await whereLookup(['codex']), codexRel);
+  }
+
+  if (agentId === 'antigravity') {
+    if (process.platform === 'win32') {
+      return normalizeExecutable(await whereLookup(['agy.exe', 'agy.cmd', 'agy']));
+    }
+    return normalizeExecutable(await whereLookup(['agy']));
+  }
+
+  return null;
+}
+
+async function probeAgent(agentId) {
+  const bin = await resolveAgentBinary(agentId);
+  if (!bin) return { id: agentId, installed: false, version: null, bin: null };
+  const res = await runQuick(bin.executable, [...bin.prefixArgs, '--version'], PROBE_TIMEOUT_MS);
+  if (res.code !== 0 || res.timedOut) {
+    return { id: agentId, installed: false, version: null, bin: null };
+  }
+  const firstLine = (res.stdout || res.stderr || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(Boolean) || null;
+  return { id: agentId, installed: true, version: firstLine, bin };
+}
+
+export async function probeSingleAgent(agentId, force = false) {
+  const now = Date.now();
+  const cached = singleProbeCache.get(agentId);
+  if (!force && cached && now - cached.at < PROBE_CACHE_TTL_MS) {
+    return cached.result;
+  }
+  if (!force && probeCache && now - probeCacheAt < PROBE_CACHE_TTL_MS) {
+    const found = probeCache.find((a) => a.id === agentId);
+    if (found) return found;
+  }
+  if (!force && singleProbeInFlight.has(agentId)) {
+    return singleProbeInFlight.get(agentId);
+  }
+  const p = probeAgent(agentId)
+    .then((result) => {
+      singleProbeCache.set(agentId, { at: Date.now(), result });
+      return result;
+    })
+    .finally(() => {
+      singleProbeInFlight.delete(agentId);
+    });
+  singleProbeInFlight.set(agentId, p);
+  return p;
+}
+
+export async function probeAllAgents(force = false) {
+  const now = Date.now();
+  if (!force && probeCache && now - probeCacheAt < PROBE_CACHE_TTL_MS) {
+    return probeCache;
+  }
+  if (probeInFlight) return probeInFlight;
+  probeInFlight = Promise.all(AGENT_IDS.map((id) => probeSingleAgent(id, force)))
+    .then((results) => {
+      probeCache = results;
+      probeCacheAt = Date.now();
+      return results;
+    })
+    .finally(() => {
+      probeInFlight = null;
+    });
+  return probeInFlight;
+}
+
+export async function listAgents() {
+  const results = await probeAllAgents(false);
+  return results.map(({ id, installed, version }) => ({ id, installed, version }));
+}
+
+/**
+ * Turn raw CLI failures into clear, plain-English errors with actionable next steps
+ * for missing CLI, signed out, out of quota, offline, timeout, or stop.
+ */
+export function classifyCliError(agentId, { installed = true, code = null, cliError = '', stderr = '', timedOut = false, aborted = false } = {}) {
+  const name = AGENT_DISPLAY_NAME[agentId] || agentId;
+
+  if (aborted) {
+    return { code: 'stopped', message: 'Stopped before the reply finished.' };
+  }
+  if (!installed) {
+    return {
+      code: 'not_installed',
+      message: `${name} is not installed on this machine. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
+    };
+  }
+  if (timedOut) {
+    return {
+      code: 'timeout',
+      message: `${name} timed out before finishing. Try again or ask a shorter question.`,
+    };
+  }
+
+  const combined = `${cliError || ''}\n${stderr || ''}`.trim();
+
+  if (/(enoent|not recognized as an internal or external command|command not found|no such file)/i.test(combined)) {
+    return {
+      code: 'not_installed',
+      message: `${name} could not be found on this machine. ${INSTALL_HINT[agentId] || 'Install its command line tool and try again.'}`,
+    };
+  }
+
+  if (/(not logged in|login required|please log ?in|sign ?in|unauthori[sz]ed|\b401\b|invalid api key|authentication|auth(?:entication)? (?:failed|error|required)|expired token|credentials|oauth)/i.test(combined)) {
+    return {
+      code: 'signed_out',
+      message: `${name} is signed out. ${LOGIN_HINT[agentId] || 'Sign in from a terminal and try again.'}`,
+    };
+  }
+
+  if (/(quota|rate[\s_-]?limit|\b429\b|too many requests|insufficient[_\s]quota|credit|billing|usage limit|limit reached|out of capacity|overloaded|exhausted)/i.test(combined)) {
+    return {
+      code: 'quota',
+      message: `${name} is out of quota or rate-limited. Wait a moment, check your account plan, or ask another agent.`,
+    };
+  }
+
+  if (/(enotfound|econnrefused|econnreset|etimedout|fetch failed|network error|offline|dns|socket hang up|getaddrinfo)/i.test(combined)) {
+    return {
+      code: 'offline',
+      message: `Could not reach ${name}. Check your internet connection and try again.`,
+    };
+  }
+
+  const cleanLine = (cliError && String(cliError).trim()) ||
+    String(stderr || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l && !l.toLowerCase().startsWith('warning:') && !l.startsWith('at ')) ||
+    (code && code !== 0 ? `${name} stopped with an error (exit code ${code}). Try again.` : `${name} returned an empty reply. Try again.`);
+
+  return {
+    code: 'cli_error',
+    message: cleanLine,
+  };
+}
+
+export function buildAgentInvocation(agentId, bin, archiveDir, fullPrompt, { useMcp = true } = {}) {
+  const mcp = useMcp ? buildInvocationMcpConfig(agentId, archiveDir) : { args: [] };
+
+  if (agentId === 'claude') {
+    const args = [
+      ...bin.prefixArgs,
+      '-p',
+      '--output-format', 'stream-json',
+      '--verbose',
+      '--include-partial-messages',
+      // When MCP is attached, disable built-in filesystem tools so Claude reads the archive
+      // strictly through Alexandria's privacy-enforcing MCP server (never writing disk files).
+      // Avoid --permission-mode plan when MCP is attached so Claude doesn't refuse UI directives.
+      '--tools', useMcp ? '' : 'Read,Grep,Glob',
+      ...(useMcp ? [] : ['--permission-mode', 'plan']),
+      '--permission-prompts', 'none',
+      '--no-session-persistence',
+      '--disable-slash-commands',
+      '--restricted',
+      ...(useMcp ? mcp.args : ['--strict-mcp-config']),
+    ];
+    return { executable: bin.executable, args, stdinText: fullPrompt };
+  }
+
+  if (agentId === 'codex') {
+    const args = [
+      ...bin.prefixArgs,
+      'exec',
+      '--sandbox', 'read-only',
+      '--skip-git-repo-check',
+      '--ephemeral',
+      '--json',
+      '-c', 'approval_policy="never"',
+      ...mcp.args,
+      '-C', archiveDir,
+      '-',
+    ];
+    return { executable: bin.executable, args, stdinText: fullPrompt };
+  }
+
+  if (agentId === 'antigravity') {
+    const args = [
+      ...bin.prefixArgs,
+      '--mode', 'plan',
+      '--sandbox',
+      '--output-format', 'stream-json',
+      ...mcp.args,
+      `-p=${fullPrompt}`,
+    ];
+    return { executable: bin.executable, args, stdinText: null };
+  }
+
+  throw new Error(`Unsupported agent: ${agentId}`);
+}
+
+export function createStreamParser(agentId, onDelta, onCliError) {
+  let sawDelta = false;
+  let emittedText = '';
+  const streamedItemIds = new Set();
+
+  function emit(text) {
+    if (!text) return;
+    sawDelta = true;
+    emittedText += text;
+    onDelta(text);
+  }
+
+  function handleLine(rawLine) {
+    const line = rawLine.trim();
+    if (!line) return;
+    let obj;
+    try {
+      obj = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!obj || typeof obj !== 'object') return;
+
+    if (agentId === 'claude') {
+      if (obj.type === 'stream_event' && obj.event && typeof obj.event === 'object') {
+        const ev = obj.event;
+        if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') {
+          if (emittedText.length > 0 && !emittedText.endsWith('\n')) emit('\n\n');
+        } else if (
+          ev.type === 'content_block_delta' &&
+          ev.delta?.type === 'text_delta' &&
+          typeof ev.delta.text === 'string'
+        ) {
+          emit(ev.delta.text);
+        }
+      } else if (obj.type === 'result') {
+        if (obj.is_error) {
+          const msg =
+            (typeof obj.result === 'string' && obj.result.trim()) ||
+            (typeof obj.error === 'string' && obj.error.trim()) ||
+            'Claude returned an error.';
+          onCliError(msg);
+        } else if (!sawDelta && typeof obj.result === 'string' && obj.result.length > 0) {
+          emit(obj.result);
+        }
+      }
+      return;
+    }
+
+    if (agentId === 'codex') {
+      if (
+        (obj.type === 'item.delta' || obj.type === 'response.output_text.delta') &&
+        typeof obj.delta === 'string'
+      ) {
+        if (obj.item_id) streamedItemIds.add(obj.item_id);
+        emit(obj.delta);
+      } else if (obj.type === 'item.completed' && obj.item && typeof obj.item === 'object') {
+        if (obj.item.type === 'agent_message' && typeof obj.item.text === 'string') {
+          if (!obj.item.id || !streamedItemIds.has(obj.item.id)) {
+            if (obj.item.id) streamedItemIds.add(obj.item.id);
+            if (emittedText.length > 0 && !emittedText.endsWith('\n')) emit('\n\n');
+            emit(obj.item.text);
+          }
+        }
+      } else if (obj.type === 'error' || obj.type === 'turn.failed') {
+        const msg =
+          (typeof obj.message === 'string' && obj.message.trim()) ||
+          (typeof obj.error?.message === 'string' && obj.error.message.trim()) ||
+          'Codex returned an error.';
+        onCliError(msg);
+      }
+      return;
+    }
+
+    if (agentId === 'antigravity') {
+      if (obj.event === 'step_update' && obj.step_update && typeof obj.step_update === 'object') {
+        const su = obj.step_update;
+        if (su.step_type === 'agent_response' && typeof su.text_delta === 'string' && su.text_delta.length > 0) {
+          emit(su.text_delta);
+        }
+      } else if (obj.event === 'result' && obj.result && typeof obj.result === 'object') {
+        const r = obj.result;
+        if (r.status && r.status !== 'SUCCESS') {
+          const msg =
+            (typeof r.error === 'string' && r.error.trim()) ||
+            (typeof r.message === 'string' && r.message.trim()) ||
+            `Antigravity exited with status ${r.status}.`;
+          onCliError(msg);
+        } else if (!sawDelta && typeof r.response === 'string' && r.response.length > 0) {
+          emit(r.response);
+        }
+      } else if (obj.event === 'error') {
+        const msg =
+          (typeof obj.error?.message === 'string' && obj.error.message.trim()) ||
+          (typeof obj.message === 'string' && obj.message.trim()) ||
+          'Antigravity returned an error.';
+        onCliError(msg);
+      }
+    }
+  }
+
+  return {
+    handleLine,
+    getText: () => emittedText,
+  };
+}
+
+/**
+ * Stream a prompt through either the injected test runner or the real CLI binary.
+ */
+export async function streamAgentReply({
+  agent,
+  prompt,
+  archiveDir,
+  signal,
+  onDelta,
+  useMcp = true,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  runner = null,
+}) {
+  const activeRunner = typeof runner === 'function' ? runner : customRunner;
+
+  if (activeRunner) {
+    let streamed = '';
+    const emit = (chunk) => {
+      if (typeof chunk === 'string' && chunk.length > 0) {
+        streamed += chunk;
+        if (typeof onDelta === 'function') onDelta(chunk);
+      }
+    };
+    try {
+      const returned = await activeRunner({
+        agent,
+        prompt,
+        archiveDir,
+        signal,
+        onDelta: emit,
+        useMcp,
+      });
+      if (signal?.aborted) {
+        const err = new Error('Stopped before the reply finished.');
+        err.errorCode = 'stopped';
+        err.aborted = true;
+        err.partialText = streamed;
+        throw err;
+      }
+      if (!streamed && typeof returned === 'string' && returned.length > 0) {
+        emit(returned);
+      }
+      if (!streamed.trim()) {
+        const info = classifyCliError(agent, { cliError: '', stderr: '' });
+        const err = new Error(info.message);
+        err.errorCode = info.code;
+        throw err;
+      }
+      return streamed;
+    } catch (err) {
+      if (err?.aborted || signal?.aborted) {
+        const stopErr = new Error('Stopped before the reply finished.');
+        stopErr.errorCode = 'stopped';
+        stopErr.aborted = true;
+        stopErr.partialText = streamed;
+        throw stopErr;
+      }
+      if (err?.errorCode) throw err;
+      const info = classifyCliError(agent, {
+        installed: err?.installed !== false,
+        code: err?.exitCode ?? 1,
+        cliError: err?.message || String(err),
+        stderr: err?.stderr || '',
+        timedOut: Boolean(err?.timedOut),
+      });
+      const wrapped = new Error(info.message);
+      wrapped.errorCode = info.code;
+      wrapped.partialText = streamed;
+      throw wrapped;
+    }
+  }
+
+  let agentInfo = await probeSingleAgent(agent, false);
+  if (!agentInfo || !agentInfo.installed || !agentInfo.bin) {
+    agentInfo = await probeSingleAgent(agent, true);
+  }
+  if (!agentInfo || !agentInfo.installed || !agentInfo.bin) {
+    const info = classifyCliError(agent, { installed: false });
+    const err = new Error(info.message);
+    err.errorCode = info.code;
+    err.statusCode = 503;
+    throw err;
+  }
+
+  const invocation = buildAgentInvocation(agent, agentInfo.bin, archiveDir, prompt, { useMcp });
+
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      const err = new Error('Stopped before the reply finished.');
+      err.errorCode = 'stopped';
+      err.aborted = true;
+      err.partialText = '';
+      reject(err);
+      return;
+    }
+
+    let child;
+    try {
+      child = spawn(invocation.executable, invocation.args, {
+        cwd: archiveDir,
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      const info = classifyCliError(agent, { cliError: err?.message || String(err) });
+      const wrapped = new Error(info.message);
+      wrapped.errorCode = info.code;
+      reject(wrapped);
+      return;
+    }
+
+    let settled = false;
+    let timedOut = false;
+    let cliError = '';
+    let stderrBuf = '';
+    let lineBuf = '';
+
+    const parser = createStreamParser(
+      agent,
+      (deltaText) => {
+        if (typeof onDelta === 'function') onDelta(deltaText);
+      },
+      (errMsg) => {
+        if (!cliError) cliError = errMsg;
+      }
+    );
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    const finishResolve = (val) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(val);
+    };
+
+    const finishReject = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(err);
+    };
+
+    const onAbort = () => {
+      killProcessTree(child);
+      const err = new Error('Stopped before the reply finished.');
+      err.errorCode = 'stopped';
+      err.aborted = true;
+      err.partialText = parser.getText();
+      finishReject(err);
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      killProcessTree(child);
+    }, timeoutMs);
+
+    child.stdout.on('data', (chunk) => {
+      if (settled) return;
+      lineBuf += chunk.toString('utf8');
+      let nlIdx;
+      while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
+        const line = lineBuf.slice(0, nlIdx);
+        lineBuf = lineBuf.slice(nlIdx + 1);
+        parser.handleLine(line);
+      }
+    });
+
+    child.stderr.on('data', (chunk) => {
+      if (stderrBuf.length < 16_384) stderrBuf += chunk.toString('utf8');
+    });
+
+    child.stdin.on('error', () => {});
+    if (invocation.stdinText !== null && invocation.stdinText !== undefined) {
+      child.stdin.end(invocation.stdinText, 'utf8');
+    } else {
+      child.stdin.end();
+    }
+
+    child.on('error', (err) => {
+      const info = classifyCliError(agent, { cliError: err?.message || String(err), stderr: stderrBuf });
+      const wrapped = new Error(info.message);
+      wrapped.errorCode = info.code;
+      wrapped.partialText = parser.getText();
+      finishReject(wrapped);
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      if (lineBuf.trim()) {
+        parser.handleLine(lineBuf);
+        lineBuf = '';
+      }
+
+      if (timedOut) {
+        const info = classifyCliError(agent, { timedOut: true });
+        const err = new Error(info.message);
+        err.errorCode = info.code;
+        err.partialText = parser.getText();
+        finishReject(err);
+        return;
+      }
+
+      const fullText = parser.getText();
+      if (!fullText.trim() || (code && code !== 0 && cliError)) {
+        const info = classifyCliError(agent, { code, cliError, stderr: stderrBuf });
+        const err = new Error(info.message);
+        err.errorCode = info.code;
+        err.partialText = fullText;
+        finishReject(err);
+        return;
+      }
+
+      finishResolve(fullText);
+    });
+  });
+}
