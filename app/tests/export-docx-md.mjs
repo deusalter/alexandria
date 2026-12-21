@@ -199,19 +199,22 @@ try {
   // 3. Empty manuscript
   const { manuscript: emptyMs } = await createManuscript(tmpDir, { title: 'Empty Draft', kind: 'novel' });
 
-  await check('export options catalog lists all formats and choices', async () => {
+  await check('export options catalog lists only implemented formats and accurate defaults', async () => {
     const opts = getExportOptions();
     const ids = opts.formats.map((f) => f.id);
-    assert.deepEqual(ids, ['docx', 'epub', 'pdf', 'markdown']);
+    assert.deepEqual(ids, ['docx', 'markdown']);
+    const docxOpts = opts.formats.find((f) => f.id === 'docx').options;
+    const titlePageOpt = docxOpts.find((o) => o.id === 'includeTitlePage');
+    assert.equal(titlePageOpt.default, 'auto');
     assert.ok(opts.citationStyles.length >= 4);
-    assert.ok(opts.draftImportFormats.length >= 4);
   });
 
-  await check('smartenText and inline smart typography handle quotes spanning emphasis boundaries', async () => {
-    const res = smartenText(`"Don't stop -- wait..." he said, 'tis '90s weather --- truly.`);
-    assert.ok(res.includes('\u201CDon\u2019t stop \u2013 wait\u2026\u201D'), `Got: ${res}`);
+  await check('smartenText and inline smart typography handle quotes, em-dashes, en-dashes, and scene breaks', async () => {
+    const res = smartenText(`"Wait--" he said, 1914--1918, 'tis '90s weather --- truly...`);
+    assert.ok(res.includes('\u201CWait\u2014\u201D'), `Expected em-dash in: ${res}`);
+    assert.ok(res.includes('1914\u20131918'), `Expected en-dash for numeric range in: ${res}`);
     assert.ok(res.includes('\u2019tis \u201990s'), `Got: ${res}`);
-    assert.ok(res.includes('\u2014'), `Missing em-dash in: ${res}`);
+    assert.ok(res.includes('\u2026'), `Missing ellipsis in: ${res}`);
 
     const parsed = parseMarkdown('"*Wait*," she whispered, and `"not code"`.', { smartTypography: true });
     const inlines = parsed.blocks[0].inlines;
@@ -221,6 +224,10 @@ try {
     assert.ok(inlines[2].text.startsWith(',\u201D'));
     const codeNode = inlines.find((n) => n.type === 'code');
     assert.equal(codeNode.text, '"not code"');
+
+    // `---` directly after a paragraph is a scene break, not a heading
+    const scene = parseMarkdown('End of the scene.\n---\nNext scene.');
+    assert.deepEqual(scene.blocks.map((b) => b.type), ['paragraph', 'sceneBreak', 'paragraph']);
   });
 
   await check('parseMarkdown handles footnotes, citations, blockquotes, lists, verse, and strips ax-quote comments', async () => {
@@ -261,7 +268,7 @@ try {
     assert.ok(docXml.includes('<w:pStyle w:val="SceneBreak"/>'), 'Missing SceneBreak style');
     assert.ok(docXml.includes('<w:t xml:space="preserve">#</w:t>'), 'Missing # scene break');
     assert.ok(docXml.includes('THE END'), 'Missing THE END mark');
-    assert.ok(docXml.includes('<w:titlePg/>'), 'Missing titlePg to suppress header on page 1');
+    assert.ok(docXml.includes('<w:pgNumType w:start="1"/>'), 'Body section must restart page numbering at 1 after title page');
     assert.ok(docXml.includes('&amp;') && docXml.includes('&lt;'), 'XML special chars must be escaped');
     assert.ok(hdrXml.includes('FENWICK / THE SALT BENCH / '), `Unexpected running head: ${hdrXml}`);
     assert.ok(hdrXml.includes(' PAGE '), 'Missing PAGE field in running head');
@@ -364,6 +371,99 @@ try {
       style: 'apa',
     });
     assert.equal(apa.citation, '(Melville, 1851, \u00B61)');
+  });
+
+  await check('ordinary prose with emails, unknown @ brackets, C# headings, parenthesized URLs, and complex footnotes stays intact', async () => {
+    const { manuscript: tricky } = await createManuscript(tmpDir, { title: 'Edge Cases', kind: 'essay' });
+    const trickyBody = [
+      '## Learning C#',
+      '',
+      '## The key of F#',
+      '',
+      'Write to me at [bob@example.com] or [ask @alice about this].',
+      '',
+      'See [Mercury](https://en.wikipedia.org/wiki/Mercury_(planet)) now.',
+      '',
+      'Claim.[^a] Second claim.[^b]',
+      '',
+      '[^a]: First.',
+      '',
+      '    - second item',
+      '    - third item',
+      '',
+      '    > quoted evidence',
+      '    > more',
+      '',
+      '    Closing words.',
+      '',
+      '[^b]: > Para one.',
+      '    >',
+      '    > Para two.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, tricky.id, 1, { title: 'One', text: trickyBody });
+    await saveManuscriptChapter(tmpDir, tricky.id, 2, {
+      title: 'Two',
+      text: 'Another claim.[^a]\n\n[^a]: Chapter two note.',
+    });
+
+    const docx = await exportManuscriptDocx(tmpDir, tricky.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+    const fnXml = xmlText.get('word/footnotes.xml');
+
+    assert.ok(docXml.includes('Learning C#'), 'Heading ending in # lost its #');
+    assert.ok(docXml.includes('The key of F#'), 'Heading ending in # lost its #');
+    assert.ok(docXml.includes('[bob@example.com]'), 'Bracketed email was altered');
+    assert.ok(docXml.includes('[ask @alice about this]'), 'Unknown bracketed @ text was altered');
+    assert.ok(docRels.includes('https://en.wikipedia.org/wiki/Mercury_(planet)'), 'Parenthesized URL was truncated');
+    assert.ok(!docXml.includes('Mercury) now'), 'Stray closing paren left in prose');
+    assert.equal(docx.footnoteCount, 3, `Expected 3 real footnotes, got ${docx.footnoteCount}`);
+    assert.ok(fnXml.includes('second item') && fnXml.includes('third item'), 'List items inside footnote were dropped');
+    assert.ok(fnXml.includes('quoted evidence') && fnXml.includes('Closing words.'), 'Quote/closing inside footnote dropped');
+    assert.ok(fnXml.includes('Para one.') && fnXml.includes('Para two.'), 'Second paragraph of footnote quote was dropped');
+
+    // Single-file Markdown must scope colliding footnote labels across chapters
+    const md = await exportManuscriptMarkdown(tmpDir, tricky.id);
+    assert.ok(md.content.includes('[^a]: First.'), 'Chapter 1 footnote missing');
+    assert.ok(md.content.includes('[^ch2-a]: Chapter two note.'), 'Chapter 2 colliding footnote was not scoped');
+    assert.ok(md.content.includes('Another claim.[^ch2-a]'), 'Chapter 2 colliding footnote ref was not scoped');
+
+    // includeFootnotes: false must omit footnotes
+    const mdNoFn = await exportManuscriptMarkdown(tmpDir, tricky.id, { includeFootnotes: false });
+    assert.ok(!mdNoFn.content.includes('[^a]'), 'Footnote ref remained when includeFootnotes: false');
+    assert.ok(!mdNoFn.content.includes('Chapter two note.'), 'Footnote definition remained when includeFootnotes: false');
+  });
+
+  await check('formatPassageCitation resolves from blockId alone and preserves verse line breaks in HTML', async () => {
+    const verseDir = safeResolve(tmpDir, 'books', 'w-inferno');
+    await atomicWriteJson(safeResolve(verseDir, 'meta.json'), {
+      id: 'w-inferno',
+      title: 'Inferno',
+      author: 'Dante Alighieri',
+      translator: 'Henry Wadsworth Longfellow',
+      year: 1320,
+    });
+    await atomicWriteJson(safeResolve(verseDir, 'text', '001.json'), {
+      id: 't-inferno-1',
+      n: 1,
+      title: 'Canto I',
+      blocks: [
+        {
+          id: 't-inferno-1:1',
+          n: 1,
+          kind: 'verse',
+          text: 'Midway upon the journey of our life\nI found myself within a forest dark,\nFor the straightforward pathway had been lost.',
+        },
+      ],
+    });
+
+    const cited = await formatPassageCitation(tmpDir, { blockId: 't-inferno-1:1', style: 'chicago' });
+    assert.ok(cited.quote.includes('Midway upon the journey'));
+    assert.ok(cited.citation.includes('Dante Alighieri'));
+    assert.ok(cited.citation.includes('Inferno (1320)'));
+    assert.ok(cited.citation.includes('Canto I'));
+    assert.ok(cited.html.includes('<br/>'), `Expected <br/> for verse line breaks in HTML: ${cited.html}`);
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });

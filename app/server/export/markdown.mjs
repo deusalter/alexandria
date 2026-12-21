@@ -99,6 +99,93 @@ function stripLeadingDuplicateTitle(rawText, chapterTitle) {
   return trimmed;
 }
 
+function stripFootnotesFromMarkdown(raw) {
+  const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
+  const out = [];
+  let inFence = false;
+  let fenceChar = '';
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const fence = /^(`{3,}|~{3,})/.exec(line.trim());
+    if (fence) {
+      if (!inFence) { inFence = true; fenceChar = fence[1][0]; }
+      else if (fence[1][0] === fenceChar) { inFence = false; fenceChar = ''; }
+      out.push(line);
+      i++;
+      continue;
+    }
+    if (!inFence && /^\[\^([^\s\]]+)\]:\s*/.test(line)) {
+      i++;
+      while (i < lines.length) {
+        const next = lines[i];
+        if (/^(?: {2,4}|\t)/.test(next)) {
+          i++;
+        } else if (next.trim() === '') {
+          let peek = i + 1;
+          while (peek < lines.length && lines[peek].trim() === '') peek++;
+          if (peek < lines.length && /^(?: {2,4}|\t)/.test(lines[peek])) {
+            i++;
+          } else {
+            break;
+          }
+        } else {
+          break;
+        }
+      }
+      continue;
+    }
+    out.push(inFence ? line : line.replace(/\[\^([^\s\]]+)\]/g, ''));
+    i++;
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
+}
+
+/**
+ * Scope chapter footnote labels so two chapters using `[^1]` do not collide in a single combined file.
+ */
+function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
+  const text = String(raw || '').replace(/\r\n?/g, '\n');
+  const labelsInChapter = new Set();
+  for (const m of text.matchAll(/\[\^([^\s\]]+)\]/g)) {
+    labelsInChapter.add(m[1]);
+  }
+  const renameMap = new Map();
+  for (const label of labelsInChapter) {
+    if (usedLabels.has(label)) {
+      let candidate = `ch${chapterNum}-${label}`;
+      let suffix = 2;
+      while (usedLabels.has(candidate) || labelsInChapter.has(candidate)) {
+        candidate = `ch${chapterNum}-${label}-${suffix++}`;
+      }
+      renameMap.set(label, candidate);
+      usedLabels.add(candidate);
+    } else {
+      usedLabels.add(label);
+    }
+  }
+  if (renameMap.size === 0) return text;
+
+  const lines = text.split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  return lines
+    .map((line) => {
+      const fence = /^(`{3,}|~{3,})/.exec(line.trim());
+      if (fence) {
+        if (!inFence) { inFence = true; fenceChar = fence[1][0]; }
+        else if (fence[1][0] === fenceChar) { inFence = false; fenceChar = ''; }
+        return line;
+      }
+      if (inFence) return line;
+      return line.replace(/\[\^([^\s\]]+)\]/g, (full, lbl) => {
+        const next = renameMap.get(lbl);
+        return next ? `[^${next}]` : full;
+      });
+    })
+    .join('\n');
+}
+
 /**
  * Export a manuscript as Markdown (either a single combined `.md` file or a ZIP of chapter `.md` files).
  * The person's chapter prose is preserved verbatim.
@@ -108,6 +195,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   const layout = options.layout === 'chapters' ? 'chapters' : 'single';
   const includeFrontMatter = options.frontMatter !== false;
   const includeChapterHeadings = options.chapterHeadings !== false;
+  const includeFootnotes = options.includeFootnotes !== false;
   const includeBibliography = options.includeBibliography !== false;
   const citationStyle = options.citationStyle || 'chicago-note-bibliography';
   const slug = slugify(ms.title, ms.id);
@@ -142,7 +230,8 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     zipEntries.push({ name: `${slug}/README.md`, data: readmeContent });
 
     for (const ch of ms.chapters) {
-      const body = String(ch.rawText || '').replace(/\r\n?/g, '\n');
+      let body = String(ch.rawText || '').replace(/\r\n?/g, '\n');
+      if (!includeFootnotes) body = stripFootnotesFromMarkdown(body);
       let chDoc = '';
       if (includeFrontMatter) {
         chDoc += [
@@ -205,14 +294,20 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
   sections.push(titleLines.join('\n'));
 
   let lastPart = null;
+  const usedFootnoteLabels = new Set();
   for (const ch of ms.chapters) {
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== lastPart) {
       lastPart = ch.part;
       sections.push(`## Part ${ch.part}: ${partTitles.get(Number(ch.part))}`);
     }
-    const cleanBody = includeChapterHeadings
+    let cleanBody = includeChapterHeadings
       ? stripLeadingDuplicateTitle(ch.rawText, ch.title).trimEnd()
       : String(ch.rawText || '').replace(/\r\n?/g, '\n').trimEnd();
+    if (!includeFootnotes) {
+      cleanBody = stripFootnotesFromMarkdown(cleanBody);
+    } else if (ms.chapters.length > 1) {
+      cleanBody = scopeChapterFootnotes(cleanBody, ch.n, usedFootnoteLabels);
+    }
     if (includeChapterHeadings) {
       const headingLevel = partTitles.size > 0 ? '###' : '##';
       sections.push(cleanBody ? `${headingLevel} ${ch.title}\n\n${cleanBody}` : `${headingLevel} ${ch.title}`);
@@ -260,6 +355,11 @@ async function resolvePassageSource(archiveDir, params) {
   };
 
   if (!archiveDir) return source;
+
+  // Derive textId from blockId (e.g. `t-moby-dick-42:1` -> `t-moby-dick-42`) before looking up workId.
+  if (!source.textId && source.blockId && source.blockId.includes(':')) {
+    source.textId = source.blockId.split(':')[0];
+  }
 
   // Resolve workId from books/<workId>/meta.json
   let workId = source.workId;
@@ -436,7 +536,7 @@ export async function formatPassageCitation(archiveDir, params = {}) {
 
   const quoteParas = quote
     .split(/\r?\n\s*\r?\n/)
-    .map((p) => `<p>${escapeXml(p.trim())}</p>`)
+    .map((p) => `<p>${p.trim().split(/\r?\n/).map((line) => escapeXml(line)).join('<br/>')}</p>`)
     .join('');
   const attrs = [
     source.workId ? ` data-work="${escapeXml(source.workId)}"` : '',

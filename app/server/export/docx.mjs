@@ -220,7 +220,12 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
         xml += renderTextRun(`[${node.label}]`, styleState);
       }
     } else if (node.type === 'citation') {
-      const { inlines: citeInlines, citedSources } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
+      const { inlines: citeInlines, citedSources, resolvedCount } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
+      if (resolvedCount === 0) {
+        // Leave unresolved bracketed @ text verbatim so ordinary prose/emails are never altered.
+        xml += renderTextRun(node.raw, styleState);
+        continue;
+      }
       for (const s of citedSources) ctx.recordSource(s);
       if (isNoteCitationStyle(ctx.citationStyle) && allowFootnotes) {
         const fnId = ctx.addFootnote([{ type: 'paragraph', inlines: citeInlines }]);
@@ -701,6 +706,69 @@ function buildFooterXml({ preset }) {
   return `${XML_HEADER}<w:ftr xmlns:w="${W_NS}">${renderParagraph(buildPageFieldRuns(), { pStyle: 'Footer', jc: 'center' })}</w:ftr>\n`;
 }
 
+function renderFootnoteBlocks(blocks, ctx, state) {
+  const paras = [];
+  const takePrefix = () => {
+    if (state.refEmitted) return '';
+    state.refEmitted = true;
+    return '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>';
+  };
+
+  for (const blk of blocks || []) {
+    if (blk.type === 'paragraph' || blk.type === 'heading') {
+      const runs = takePrefix() + renderInlines(blk.inlines, ctx, null, {}, false);
+      paras.push(renderParagraph(runs, {
+        pStyle: 'FootnoteText',
+        ...(state.inQuote ? { ind: { left: 360, firstLine: 0 } } : {}),
+      }));
+    } else if (blk.type === 'blockquote') {
+      const prev = state.inQuote;
+      state.inQuote = true;
+      paras.push(...renderFootnoteBlocks(blk.blocks, ctx, state));
+      state.inQuote = prev;
+    } else if (blk.type === 'list') {
+      let itemIdx = blk.start || 1;
+      for (const itemBlocks of blk.items || []) {
+        const bullet = blk.ordered ? `${itemIdx++}. ` : '\u2022 ';
+        for (let bi = 0; bi < itemBlocks.length; bi++) {
+          const itemBlk = itemBlocks[bi];
+          if (itemBlk.type === 'paragraph') {
+            const prefix = takePrefix() + (bi === 0 ? renderTextRun(bullet) : '');
+            const runs = prefix + renderInlines(itemBlk.inlines, ctx, null, {}, false);
+            paras.push(renderParagraph(runs, {
+              pStyle: 'FootnoteText',
+              ind: { left: 360, hanging: bi === 0 ? 180 : 0 },
+            }));
+          } else {
+            paras.push(...renderFootnoteBlocks([itemBlk], ctx, state));
+          }
+        }
+      }
+    } else if (blk.type === 'verse') {
+      const lines = blk.lines || [];
+      const bodyRuns = lines.map((lineInlines, idx) => {
+        const lineXml = renderInlines(lineInlines, ctx, null, {}, false);
+        return idx < lines.length - 1 ? `${lineXml}<w:r><w:br/></w:r>` : lineXml;
+      }).join('');
+      paras.push(renderParagraph(takePrefix() + bodyRuns, {
+        pStyle: 'FootnoteText',
+        ind: { left: 360, firstLine: 0 },
+      }));
+    } else if (blk.type === 'codeBlock') {
+      const codeLines = String(blk.text || '').split('\n');
+      const bodyRuns = codeLines.map((line, idx) => {
+        const r = renderTextRun(line, { rStyle: 'InlineCode' });
+        return idx < codeLines.length - 1 ? `${r}<w:r><w:br/></w:r>` : r;
+      }).join('');
+      paras.push(renderParagraph(takePrefix() + bodyRuns, {
+        pStyle: 'FootnoteText',
+        ind: { left: 360, firstLine: 0 },
+      }));
+    }
+  }
+  return paras;
+}
+
 function buildFootnotesXml(ctx) {
   const items = [
     '<w:footnote w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:footnote>',
@@ -708,16 +776,15 @@ function buildFootnotesXml(ctx) {
   ];
 
   for (const fn of ctx.footnotes) {
-    const paras = [];
     const fnBlocks = fn.blocks && fn.blocks.length ? fn.blocks : [{ type: 'paragraph', inlines: [{ type: 'text', text: '' }] }];
-    fnBlocks.forEach((blk, idx) => {
-      const refPrefix = idx === 0
-        ? '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r><w:r><w:t xml:space="preserve"> </w:t></w:r>'
-        : '';
-      const inlines = blk.inlines || (blk.blocks?.[0]?.inlines) || [];
-      const runs = refPrefix + renderInlines(inlines, ctx, null, {}, false);
-      paras.push(renderParagraph(runs, { pStyle: 'FootnoteText' }));
-    });
+    const state = { refEmitted: false, inQuote: false };
+    const paras = renderFootnoteBlocks(fnBlocks, ctx, state);
+    if (!paras.length) {
+      paras.push(renderParagraph(
+        '<w:r><w:rPr><w:rStyle w:val="FootnoteReference"/></w:rPr><w:footnoteRef/></w:r>',
+        { pStyle: 'FootnoteText' }
+      ));
+    }
     items.push(`<w:footnote w:id="${fn.id}">${paras.join('')}</w:footnote>`);
   }
 
@@ -817,9 +884,9 @@ function buildDocumentRelsXml(ctx) {
   return `${XML_HEADER}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n  ${rels.join('\n  ')}\n</Relationships>\n`;
 }
 
-function buildManuscriptTitlePage(ms, options, paperWidth) {
+function buildManuscriptTitlePage(ms, options, paper) {
   const body = [];
-  const rightTabPos = paperWidth - 2880; // 1in left + 1in right margin
+  const rightTabPos = paper.width - 2880; // 1in left + 1in right margin
   const contactLines = String(options.authorAddress || '')
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -867,7 +934,10 @@ function buildManuscriptTitlePage(ms, options, paperWidth) {
     }));
   }
 
-  body.push(renderPageBreak());
+  // End title-page section (unnumbered, no header) so the manuscript body starts on a fresh page at page 1.
+  body.push(
+    `<w:p><w:pPr><w:sectPr><w:pgSz w:w="${paper.width}" w:h="${paper.height}"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:pPr></w:p>`
+  );
   return body;
 }
 
@@ -951,9 +1021,12 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   const paper = PAPER_SIZES[options.paperSize] || PAPER_SIZES.letter;
   const citationStyle = options.citationStyle || 'chicago-note-bibliography';
   const includeBibliography = options.includeBibliography !== false;
-  const includeTitlePage = options.includeTitlePage !== undefined
-    ? Boolean(options.includeTitlePage)
-    : preset === 'manuscript';
+  const includeTitlePage =
+    options.includeTitlePage === 'yes' || options.includeTitlePage === true
+      ? true
+      : options.includeTitlePage === 'no' || options.includeTitlePage === false
+        ? false
+        : preset === 'manuscript';
   const includeEndMark = options.includeEndMark !== undefined
     ? Boolean(options.includeEndMark)
     : preset === 'manuscript';
@@ -965,7 +1038,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
 
   if (preset === 'manuscript') {
     if (includeTitlePage) {
-      bodyParas.push(...buildManuscriptTitlePage(ms, options, paper.width));
+      bodyParas.push(...buildManuscriptTitlePage(ms, options, paper));
     }
   } else {
     bodyParas.push(...buildEssayTitleBlock(ms, { ...options, includeTitlePage }, smartTypography));
@@ -1043,12 +1116,14 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
   }
 
   const sideMargin = preset === 'manuscript' ? 1440 : 1800; // 1in manuscript, 1.25in essay
+  const restartBodyPageNum = preset === 'manuscript' && includeTitlePage;
   const sectPr = `<w:sectPr>
     <w:headerReference w:type="default" r:id="rId6"/>
     <w:footerReference w:type="default" r:id="rId7"/>
+    ${restartBodyPageNum ? '<w:type w:val="nextPage"/>' : ''}
     <w:pgSz w:w="${paper.width}" w:h="${paper.height}"/>
     <w:pgMar w:top="1440" w:right="${sideMargin}" w:bottom="1440" w:left="${sideMargin}" w:header="720" w:footer="720" w:gutter="0"/>
-    <w:titlePg/>
+    ${restartBodyPageNum ? '<w:pgNumType w:start="1"/>' : '<w:titlePg/>'}
   </w:sectPr>`;
 
   const documentXml = `${XML_HEADER}<w:document xmlns:w="${W_NS}" xmlns:r="${R_NS}">\n<w:body>\n${bodyParas.join('\n')}\n${sectPr}\n</w:body>\n</w:document>\n`;

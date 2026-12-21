@@ -60,9 +60,10 @@ export function smartenText(input) {
   let s = String(input ?? '');
   if (!s) return s;
 
-  // Em-dash and en-dash (avoid touching runs of 4+ hyphens or horizontal rules).
+  // Em-dash and en-dash: numeric ranges use en-dash; prose -- and --- use em-dash.
   s = s.replace(/(^|[^-])---([^-]|$)/g, '$1\u2014$2');
-  s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2013$2');
+  s = s.replace(/(\d)--(\d)/g, '$1\u2013$2');
+  s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2014$2');
   // Ellipsis
   s = s.replace(/\.\.\./g, '\u2026');
 
@@ -95,9 +96,10 @@ function parseCitationGroup(inner) {
 
   const items = [];
   for (const part of parts) {
-    const match = /^(.*?)(-)?@([A-Za-z0-9][A-Za-z0-9_.:-]*)(.*)$/.exec(part);
+    // Require @ to be preceded by start-of-part, whitespace, or `-` so emails like [bob@example.com] never match.
+    const match = /^(?:(.*?)\s+)?(-)?@([A-Za-z0-9][A-Za-z0-9_.:-]*)(.*)$/.exec(part);
     if (!match) return null;
-    const prefix = match[1].trim();
+    const prefix = (match[1] || '').trim();
     const suppressAuthor = Boolean(match[2]);
     const key = match[3];
     let rest = match[4].trim();
@@ -152,7 +154,8 @@ function applySmartTypographyToInlines(nodes) {
     // Temporarily run smartenText ignoring the private-use separator between adjacent text nodes.
     let s = joined;
     s = s.replace(/(^|[^-])---([^-]|$)/g, '$1\u2014$2');
-    s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2013$2');
+    s = s.replace(/(\d)--(\d)/g, '$1\u2013$2');
+    s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2014$2');
     s = s.replace(/\.\.\./g, '\u2026');
     // Opening double quote before non-whitespace (even across a SEP formatting boundary)
     s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2014\\u2013\\u2018${SEP}])"(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u201C');
@@ -277,9 +280,9 @@ function parseInlinesRaw(raw) {
       const closeBracket = findMatchingBracket(s, i);
       if (closeBracket !== -1) {
         const inner = s.slice(i + 1, closeBracket);
-        // Check link [label](url)
+        // Check link [label](url) supporting balanced parentheses inside URLs
         if (s[closeBracket + 1] === '(') {
-          const closeParen = s.indexOf(')', closeBracket + 2);
+          const closeParen = findMatchingParen(s, closeBracket + 1);
           if (closeParen !== -1) {
             const href = s.slice(closeBracket + 2, closeParen).trim().replace(/^<|>$/g, '');
             flush();
@@ -391,6 +394,19 @@ function findMatchingBracket(s, openIdx) {
   return -1;
 }
 
+function findMatchingParen(s, openIdx) {
+  let depth = 0;
+  for (let i = openIdx; i < s.length; i++) {
+    if (s[i] === '\\') { i++; continue; }
+    if (s[i] === '(') depth++;
+    else if (s[i] === ')') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
 function findClosingDelim(s, start, delim, requireWordBoundary = false) {
   let idx = start;
   while (idx < s.length) {
@@ -437,7 +453,8 @@ function isSceneBreakLine(line) {
 }
 
 function isHeadingLine(line) {
-  return /^(#{1,6})\s+(.+?)\s*#*\s*$/.exec(line);
+  // Closing #s are only stripped when preceded by whitespace (so `## Learning C#` stays `Learning C#`).
+  return /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
 }
 
 function isFenceLine(line) {
@@ -655,16 +672,15 @@ function parseBlocksFromLines(lines, options) {
       continue;
     }
 
-    // Paragraph (or Setext heading if followed by === or ---)
+    // Paragraph (or Setext H1 heading if followed by ===; `---` is kept as a scene break)
     const paraLines = [];
     while (i < lines.length) {
       const cur = lines[i];
       if (!cur.trim()) break;
-      if (paraLines.length > 0 && (/^={3,}\s*$/.test(cur) || /^-{3,}\s*$/.test(cur))) {
-        const level = cur.startsWith('=') ? 1 : 2;
+      if (paraLines.length > 0 && /^={3,}\s*$/.test(cur)) {
         blocks.push({
           type: 'heading',
-          level,
+          level: 1,
           inlines: parseInlines(paraLines.join(' ').trim(), options),
         });
         paraLines.length = 0;
@@ -944,7 +960,7 @@ export function formatCitationInlines(citationNode, sourcesMap, style = 'chicago
     nodes.push({ type: 'text', text: ')' });
   }
 
-  return { inlines: nodes, citedSources };
+  return { inlines: nodes, citedSources, resolvedCount: citedSources.length };
 }
 
 /**
