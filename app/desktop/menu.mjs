@@ -22,6 +22,8 @@ function formatLanguageLabel(code) {
 export function buildApplicationMenuTemplate({
   platform = process.platform,
   recentFiles = [],
+  recentArchives = [],
+  activeArchive = null,
   spellcheck = { enabled: true, languages: [], available: [] },
   focusMode = false,
   isPackaged = false,
@@ -33,6 +35,19 @@ export function buildApplicationMenuTemplate({
       actions[name](...args);
     }
   };
+
+  const normPathKey = (p) => (p ? (platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p)) : '');
+  const activeArchiveKey = normPathKey(activeArchive);
+
+  const recentArchiveItems = recentArchives.length
+    ? recentArchives.map((item) => ({
+        label: item.name || path.basename(item.path),
+        sublabel: item.path,
+        type: 'radio',
+        checked: Boolean(activeArchiveKey && normPathKey(item.path) === activeArchiveKey),
+        click: call('switchToRecentArchive', item.path),
+      }))
+    : [{ label: 'No Recent Archives', enabled: false }];
 
   const recentFileItems = recentFiles.length
     ? [
@@ -106,6 +121,16 @@ export function buildApplicationMenuTemplate({
       {
         label: 'Open Recent',
         submenu: recentFileItems,
+      },
+      { type: 'separator' },
+      {
+        label: 'Switch Archive…',
+        accelerator: 'CmdOrCtrl+Shift+O',
+        click: call('openArchiveSwitcher'),
+      },
+      {
+        label: 'Recent Archives',
+        submenu: recentArchiveItems,
       },
       { type: 'separator' },
       {

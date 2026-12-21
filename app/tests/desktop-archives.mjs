@@ -1,0 +1,277 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+
+import {
+  defaultArchiveDir,
+  formatWindowTitle,
+  inspectArchiveFolder,
+  recordActiveArchive,
+  resolveStarterLibraryDir,
+  seedStarterBooks,
+  shouldShowFirstRun,
+} from '../desktop/archives.mjs';
+import { defaultDesktopConfig, loadDesktopConfig } from '../desktop/config.mjs';
+import { buildApplicationMenuTemplate } from '../desktop/menu.mjs';
+import { startWelcomeServer } from '../desktop/welcome-server.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { importEpubBuffer } from '../server/epub.mjs';
+import { createRunner, createSampleEpub } from './ui-harness.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_DIR = path.resolve(__dirname, '..');
+const MAIN_SCRIPT = path.join(APP_DIR, 'desktop', 'main.mjs');
+const require = createRequire(import.meta.url);
+
+function hasElectronBinary() {
+  if (process.env.ELECTRON_SKIP_BINARY_DOWNLOAD === '1') return false;
+  if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return false;
+  try {
+    const binPath = require('electron');
+    return typeof binPath === 'string' && fs.existsSync(binPath);
+  } catch {
+    return false;
+  }
+}
+
+async function launchDesktopNoArchive(userDataDir) {
+  const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' };
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.ALEXANDRIA_ARCHIVE;
+  const electronApp = await electron.launch({
+    executablePath: require('electron'),
+    args: [MAIN_SCRIPT, '--user-data-dir', userDataDir],
+    cwd: APP_DIR,
+    env,
+  });
+  const proc = electronApp.process();
+  return { electronApp, proc };
+}
+
+const runner = createRunner();
+const tempRoot = await fsp.mkdtemp(path.join(os.tmpdir(), 'alex-archives-test-'));
+
+try {
+  await runner.check('archives: default path, folder inspection, and first-run decision', async () => {
+    const docsDir = path.join(tempRoot, 'Documents');
+    assert.equal(defaultArchiveDir(docsDir), path.join(docsDir, 'Alexandria'));
+
+    // Non-existent folder is valid and offers starter books.
+    const freshDir = path.join(tempRoot, 'FreshArchive');
+    const freshInfo = await inspectArchiveFolder(freshDir);
+    assert.equal(freshInfo.valid, true);
+    assert.equal(freshInfo.exists, false);
+    assert.equal(freshInfo.canOfferStarterBooks, true);
+
+    // File path (not a directory) is rejected cleanly.
+    const aFile = path.join(tempRoot, 'not-a-dir.txt');
+    await fsp.writeFile(aFile, 'hello', 'utf8');
+    const fileInfo = await inspectArchiveFolder(aFile);
+    assert.equal(fileInfo.valid, false);
+    assert.match(fileInfo.error, /file/i);
+
+    // Existing archive with books is detected and does NOT offer starter books.
+    const existingDir = path.join(tempRoot, 'ExistingArchive');
+    await ensureArchiveLayout(existingDir);
+    await importEpubBuffer(existingDir, createSampleEpub({ title: 'Existing Book' }), 'existing.epub');
+    const existingInfo = await inspectArchiveFolder(existingDir);
+    assert.equal(existingInfo.valid, true);
+    assert.equal(existingInfo.isArchive, true);
+    assert.equal(existingInfo.bookCount, 1);
+    assert.equal(existingInfo.canOfferStarterBooks, false);
+
+    // First-run logic.
+    assert.equal(shouldShowFirstRun({ cliArchiveDir: existingDir, config: defaultDesktopConfig() }), false);
+    assert.equal(shouldShowFirstRun({ cliArchiveDir: null, config: defaultDesktopConfig() }), true);
+    assert.equal(
+      shouldShowFirstRun({ cliArchiveDir: null, config: { activeArchive: path.join(tempRoot, 'MissingDir') } }),
+      true
+    );
+    assert.equal(
+      shouldShowFirstRun({ cliArchiveDir: null, config: { activeArchive: existingDir } }),
+      false
+    );
+
+    // Window title formatting.
+    assert.equal(formatWindowTitle(path.join(docsDir, 'Alexandria'), path.join(docsDir, 'Alexandria')), 'Alexandria');
+    assert.equal(formatWindowTitle(existingDir, path.join(docsDir, 'Alexandria')), 'Alexandria — ExistingArchive');
+  });
+
+  await runner.check('archives: starter book seeding imports all 10 books and never overwrites existing archives', async () => {
+    const starterDir = resolveStarterLibraryDir({ appDir: APP_DIR });
+    assert.ok(starterDir, 'starter-library should be found');
+
+    const archiveDir = path.join(tempRoot, 'SeededArchive');
+    const progressEvents = [];
+    const res = await seedStarterBooks(archiveDir, {
+      starterDir,
+      onProgress: (p) => progressEvents.push(p),
+    });
+    assert.equal(res.skipped, false);
+    assert.equal(res.seeded, 10);
+    assert.equal(progressEvents.length, 10);
+    assert.equal(fs.existsSync(path.join(archiveDir, 'inbox')), false, 'Temporary inbox should be cleaned up');
+
+    // Running again on a populated archive skips without modifying existing books.
+    const res2 = await seedStarterBooks(archiveDir, { starterDir });
+    assert.equal(res2.skipped, true);
+    assert.equal(res2.seeded, 0);
+  });
+
+  await runner.check('archives: config tracks multiple recent archives and menu lists them', () => {
+    const a1 = path.join(tempRoot, 'ArchiveOne');
+    const a2 = path.join(tempRoot, 'ArchiveTwo');
+    let cfg = defaultDesktopConfig();
+    cfg = recordActiveArchive(cfg, a1);
+    cfg = recordActiveArchive(cfg, a2);
+    cfg = recordActiveArchive(cfg, a1);
+    assert.equal(cfg.activeArchive, path.resolve(a1));
+    assert.equal(cfg.recentArchives.length, 2);
+    assert.equal(cfg.recentArchives[0].path, path.resolve(a1));
+    assert.equal(cfg.recentArchives[1].path, path.resolve(a2));
+
+    const menu = buildApplicationMenuTemplate({
+      platform: 'win32',
+      recentArchives: cfg.recentArchives,
+      activeArchive: cfg.activeArchive,
+    });
+    const fileMenu = menu.find((m) => m.label === 'File');
+    assert.ok(fileMenu.submenu.some((i) => i.label === 'Switch Archive…' && i.accelerator === 'CmdOrCtrl+Shift+O'));
+    const recentSub = fileMenu.submenu.find((i) => i.label === 'Recent Archives');
+    assert.ok(recentSub && recentSub.submenu.length === 2);
+    assert.equal(recentSub.submenu[0].checked, true);
+    assert.equal(recentSub.submenu[1].checked, false);
+  });
+
+  await runner.check('welcome-server: serves first-run HTML and bundled theme assets strictly on 127.0.0.1', async () => {
+    const ws = await startWelcomeServer();
+    try {
+      const htmlRes = await fetch(`${ws.origin}/`);
+      assert.equal(htmlRes.status, 200);
+      const html = await htmlRes.text();
+      assert.ok(html.includes('Alexandria'));
+      const cssRes = await fetch(`${ws.origin}/ui/css/scale.css`);
+      assert.equal(cssRes.status, 200);
+      const traversalRes = await fetch(`${ws.origin}/../../package.json`);
+      assert.ok(traversalRes.status === 403 || traversalRes.status === 404);
+    } finally {
+      await ws.close();
+    }
+  });
+
+  if (hasElectronBinary()) {
+    await runner.check('electron live: first run (empty, not forced), archive switch with starter books, and restart memory', async () => {
+      const udDir = path.join(tempRoot, 'live-firstrun-ud');
+      const archiveEmpty = path.join(tempRoot, 'FirstEmpty');
+      const archiveSeeded = path.join(tempRoot, 'SecondWithBooks');
+
+      // 1. Launch without --archive -> First-Run screen appears.
+      const run1 = await launchDesktopNoArchive(udDir);
+      try {
+        const setupPage = await run1.electronApp.firstWindow();
+        await setupPage.locator('#path-input').waitFor({ state: 'visible', timeout: 10000 });
+
+        // Starter books are offered, NOT forced (unchecked by default).
+        assert.equal(await setupPage.locator('#starter-row').isVisible(), true);
+        assert.equal(await setupPage.locator('#starter-check').isChecked(), false);
+
+        // Choose temp empty archive path and create WITHOUT starter books.
+        await setupPage.fill('#path-input', archiveEmpty);
+        await setupPage.waitForFunction(
+          () => document.getElementById('open-btn') && !document.getElementById('open-btn').disabled,
+          null,
+          { timeout: 5000 }
+        );
+
+        const mainWinPromise = run1.electronApp.waitForEvent('window', { timeout: 15000 });
+        await setupPage.click('#open-btn');
+        const mainPage = await mainWinPromise;
+        await mainPage.waitForFunction(
+          () => Boolean(window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.live),
+          null,
+          { timeout: 15000 }
+        );
+        const emptyWorks = await mainPage.evaluate(() => window.ALEXANDRIA.works.length);
+        assert.equal(emptyWorks, 0, 'Empty archive must start with 0 books when starter books are unchecked');
+
+        // 2. Open Switch Archive -> create a second archive WITH the ten starter books checked.
+        const switchWinPromise = run1.electronApp.waitForEvent('window', { timeout: 10000 });
+        await mainPage.evaluate(() => window.alexandriaDesktop.switchArchive());
+        const switchPage = await switchWinPromise;
+        await switchPage.locator('#path-input').waitFor({ state: 'visible', timeout: 8000 });
+        await switchPage.locator('#cancel-btn').waitFor({ state: 'visible', timeout: 5000 });
+
+        await switchPage.fill('#path-input', archiveSeeded);
+        await switchPage.waitForFunction(
+          () => document.getElementById('starter-row') && !document.getElementById('starter-row').hidden,
+          null,
+          { timeout: 5000 }
+        );
+        await switchPage.check('#starter-check');
+
+        await Promise.all([
+          mainPage.waitForEvent('load', { timeout: 30000 }),
+          switchPage.click('#open-btn'),
+        ]);
+        await mainPage.waitForFunction(
+          () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length === 10,
+          null,
+          { timeout: 15000 }
+        );
+
+        // 3. Switch back to archiveEmpty via Recent Archives menu.
+        await Promise.all([
+          mainPage.waitForEvent('load', { timeout: 15000 }),
+          run1.electronApp.evaluate(({ Menu }, targetName) => {
+            const file = Menu.getApplicationMenu().items.find((m) => m.label === 'File');
+            const recent = file && file.submenu.items.find((i) => i.label === 'Recent Archives');
+            const item = recent && recent.submenu.items.find((i) => i.label === targetName);
+            if (item && typeof item.click === 'function') item.click();
+          }, 'FirstEmpty'),
+        ]);
+        await mainPage.waitForFunction(
+          () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length === 0,
+          null,
+          { timeout: 10000 }
+        );
+
+        await run1.electronApp.close();
+      } finally {
+        if (run1.proc && run1.proc.exitCode === null) await run1.electronApp.close().catch(() => {});
+      }
+
+      // Config persisted both archives and remembers FirstEmpty as active.
+      const savedCfg = await loadDesktopConfig(udDir);
+      assert.equal(savedCfg.activeArchive, path.resolve(archiveEmpty));
+      assert.equal(savedCfg.recentArchives.length, 2);
+
+      // 4. Relaunch without --archive -> skips First-Run and opens active archive directly!
+      const run2 = await launchDesktopNoArchive(udDir);
+      try {
+        const directPage = await run2.electronApp.firstWindow();
+        await directPage.waitForFunction(
+          () => Boolean(window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.live),
+          null,
+          { timeout: 15000 }
+        );
+        const state = await directPage.evaluate(() => window.alexandriaDesktop.getState());
+        assert.equal(path.resolve(state.archiveDir), path.resolve(archiveEmpty));
+        await run2.electronApp.close();
+      } finally {
+        if (run2.proc && run2.proc.exitCode === null) await run2.electronApp.close().catch(() => {});
+      }
+    });
+  } else {
+    console.log('SKIP electron live archive tests (no Electron binary or headless Linux CI)');
+  }
+} finally {
+  await fsp.rm(tempRoot, { recursive: true, force: true }).catch(() => {});
+}
+
+const failed = runner.finish();
+process.exit(failed ? 1 : 0);

@@ -26,6 +26,7 @@ const desktopApi = Object.freeze({
   getState: () => ipcRenderer.invoke('desktop:get-state'),
   toggleFocusMode: () => ipcRenderer.invoke('desktop:toggle-focus-mode'),
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
+  switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
   onMenuAction: (listener) => {
     if (typeof listener !== 'function') return () => {};
     const wrapped = (_event, payload) => {

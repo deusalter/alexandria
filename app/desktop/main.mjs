@@ -6,6 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
 import { startServer } from '../server/index.mjs';
 import {
+  defaultArchiveDir,
+  formatWindowTitle,
+  inspectArchiveFolder,
+  recordActiveArchive,
+  resolveStarterLibraryDir,
+  seedStarterBooks,
+  shouldShowFirstRun,
+} from './archives.mjs';
+import {
   clearRecentFiles,
   loadDesktopConfig,
   pruneMissingRecentFiles,
@@ -17,10 +26,13 @@ import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.m
 import { RecoveryStore } from './recovery.mjs';
 import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
 import { applySpellcheckSettings } from './spelling.mjs';
+import { startWelcomeServer } from './welcome-server.mjs';
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const APP_DIR = path.resolve(__dirname, '..');
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
+const WELCOME_PRELOAD_PATH = path.join(__dirname, 'welcome-preload.cjs');
 
 const FOCUS_MODE_CSS = `
 html.desktop-focus-mode #head { display: none !important; }
@@ -106,16 +118,21 @@ let started = null;
 let closingPromise = null;
 let serverClosedForQuit = false;
 let mainWindow = null;
+let setupWindow = null;
+let welcomeServer = null;
+let switchingArchive = false;
 let windowStateTracker = null;
 let desktopConfig = null;
 let recoveryStore = null;
 let spellState = { enabled: true, languages: [], available: [] };
 let focusMode = false;
 let currentLight = 'day';
+let currentTheme = 'mordant';
 let currentSurface = 'library';
 let pendingOpenFiles = [...initialCliFiles];
 let flushingClose = false;
 let closeFlushed = false;
+let bypassUnloadPrompt = false;
 let lastCloseSaveFailed = false;
 let quitRequested = false;
 let crashReloadCount = 0;
@@ -124,7 +141,18 @@ let inFlightWrites = 0;
 const inFlightWriteWaiters = [];
 
 function getAllowedOrigins() {
-  return started ? [`http://${started.host}:${started.port}`] : [];
+  const origins = [];
+  if (started) origins.push(`http://${started.host}:${started.port}`);
+  if (welcomeServer) origins.push(welcomeServer.origin);
+  return origins;
+}
+
+function getDefaultDocumentsArchive() {
+  try {
+    return defaultArchiveDir(app.getPath('documents'));
+  } catch {
+    return path.join(os.homedir(), 'Documents', 'Alexandria');
+  }
 }
 
 function getUserDataDir() {
@@ -217,14 +245,167 @@ async function closeServer() {
 }
 
 function focusMainWindow() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  if (mainWindow.isMinimized()) {
-    mainWindow.restore();
+  const target = (mainWindow && !mainWindow.isDestroyed()) ? mainWindow : (setupWindow && !setupWindow.isDestroyed() ? setupWindow : null);
+  if (!target) return;
+  if (target.isMinimized()) {
+    target.restore();
   }
-  if (!mainWindow.isVisible()) {
-    mainWindow.show();
+  if (!target.isVisible()) {
+    target.show();
   }
-  mainWindow.focus();
+  target.focus();
+}
+
+async function closeWelcomeServer() {
+  if (!welcomeServer) return;
+  const ws = welcomeServer;
+  welcomeServer = null;
+  await ws.close().catch(() => {});
+}
+
+async function closeSetupWindow() {
+  if (setupWindow && !setupWindow.isDestroyed()) {
+    setupWindow.destroy();
+  }
+  setupWindow = null;
+  await closeWelcomeServer();
+}
+
+async function switchToArchive(targetDir, { includeStarterBooks = false, persistChoice = true, onSeedProgress = null } = {}) {
+  if (switchingArchive) return { error: 'Already switching archive.' };
+  const inspection = await inspectArchiveFolder(targetDir);
+  if (!inspection.valid) {
+    return { error: inspection.error || 'Choose a valid folder.' };
+  }
+
+  switchingArchive = true;
+  try {
+    // If switching away from a running archive, flush Studio edits and drain in-flight writes first.
+    if (mainWindow && !mainWindow.isDestroyed() && started) {
+      const flushResult = await flushRendererSaves(mainWindow);
+      await new Promise((r) => setTimeout(r, 30));
+      await waitForInFlightWrites(4000);
+      if (flushResult && flushResult.saved === false && flushResult.dirty === true && !smokeTest) {
+        const res = dialog.showMessageBoxSync(mainWindow, {
+          type: 'warning',
+          title: 'Unsaved writing',
+          message: 'Your latest changes in the current archive could not be saved.',
+          detail: 'A recovery copy has been kept safely on this computer. Switch archives anyway, or stay and retry saving?',
+          buttons: ['Switch Anyway (Keep Recovery Copy)', 'Stay'],
+          defaultId: 1,
+          cancelId: 1,
+        });
+        if (res !== 0) {
+          return { canceled: true };
+        }
+      }
+    }
+
+    if (includeStarterBooks && inspection.canOfferStarterBooks) {
+      const starterDir = resolveStarterLibraryDir({
+        appDir: APP_DIR,
+        resourcesPath: process.resourcesPath,
+      });
+      await seedStarterBooks(inspection.path, {
+        starterDir,
+        onProgress: onSeedProgress,
+      });
+    }
+
+    // Start the new archive server BEFORE closing the old one so a failure leaves the current archive running.
+    const previousServer = started;
+    const nextServer = await startServer({ archiveDir: inspection.path, port: 0 });
+    started = nextServer;
+    attachServerWriteObserver(started);
+    if (previousServer && previousServer !== nextServer) {
+      await waitForInFlightWrites(4000);
+      await previousServer.close().catch(() => {});
+    }
+    if (recoveryStore) {
+      await recoveryStore.markSessionStart(started.archiveDir).catch(() => {});
+    }
+
+    if (persistChoice && desktopConfig) {
+      desktopConfig = recordActiveArchive(desktopConfig, started.archiveDir);
+      await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
+    }
+
+    const title = formatWindowTitle(started.archiveDir, getDefaultDocumentsArchive());
+
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      await createMainWindow(started);
+    } else {
+      const nextUrl = `http://${started.host}:${started.port}/ui/index.html?nohint`;
+      mainWindow.setTitle(title);
+      bypassUnloadPrompt = true;
+      try {
+        await mainWindow.loadURL(nextUrl);
+      } finally {
+        bypassUnloadPrompt = false;
+      }
+      focusMainWindow();
+    }
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.setTitle(title);
+    }
+
+    await closeSetupWindow();
+    rebuildMenu();
+    return { ok: true, archiveDir: started.archiveDir };
+  } catch (err) {
+    return { error: (err && err.message) || 'Could not open that archive.' };
+  } finally {
+    switchingArchive = false;
+  }
+}
+
+async function openSetupWindow({ canCancel = false } = {}) {
+  if (setupWindow && !setupWindow.isDestroyed()) {
+    focusMainWindow();
+    return setupWindow;
+  }
+  if (!welcomeServer) {
+    welcomeServer = await startWelcomeServer();
+  }
+
+  const primary = screen.getPrimaryDisplay();
+  const wa = primary.workArea || primary.bounds;
+  const width = Math.min(820, Math.max(640, wa.width - 80));
+  const height = Math.min(680, Math.max(540, wa.height - 80));
+  const x = Math.round(wa.x + (wa.width - width) / 2);
+  const y = Math.round(wa.y + (wa.height - height) / 2);
+
+  const win = new BrowserWindow({
+    x,
+    y,
+    width,
+    height,
+    minWidth: 600,
+    minHeight: 480,
+    title: canCancel ? 'Switch Archive — Alexandria' : 'Alexandria',
+    backgroundColor: currentLight === 'night' ? '#100C0A' : '#F3EDDD',
+    show: false,
+    webPreferences: getSecureWebPreferences(WELCOME_PRELOAD_PATH),
+  });
+
+  win._canCancelSetup = Boolean(canCancel);
+  setupWindow = win;
+
+  win.once('ready-to-show', () => {
+    if (win.isDestroyed() || hideWindow) return;
+    win.show();
+  });
+
+  win.on('closed', () => {
+    if (setupWindow === win) {
+      setupWindow = null;
+      void closeWelcomeServer();
+    }
+  });
+
+  await win.loadURL(`${welcomeServer.origin}/`);
+  return win;
 }
 
 function syncThemeToChrome({ light, ground } = {}) {
@@ -410,12 +591,46 @@ function rebuildMenu() {
   const template = buildApplicationMenuTemplate({
     platform: process.platform,
     recentFiles: desktopConfig ? desktopConfig.recentFiles : [],
+    recentArchives: desktopConfig ? desktopConfig.recentArchives : [],
+    activeArchive: started ? started.archiveDir : (desktopConfig ? desktopConfig.activeArchive : null),
     spellcheck: spellState,
     focusMode,
     isPackaged: app.isPackaged,
     actions: {
       openBookDialog: () => void openBookPickerDialog(),
       openRecentFile: (filePath) => void importFilesAndReveal([filePath]),
+      openArchiveSwitcher: () => void openSetupWindow({ canCancel: Boolean(started && mainWindow && !mainWindow.isDestroyed()) }),
+      switchToRecentArchive: async (archivePath) => {
+        if (started && path.resolve(started.archiveDir).toLowerCase() === path.resolve(archivePath).toLowerCase()) {
+          return;
+        }
+        const info = await inspectArchiveFolder(archivePath);
+        if (!info.valid || !info.exists) {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            const choice = dialog.showMessageBoxSync(mainWindow, {
+              type: 'warning',
+              title: 'Archive folder not found',
+              message: `Could not open ${path.basename(archivePath)}`,
+              detail: `${archivePath} is no longer at that location.`,
+              buttons: ['Choose Another Folder…', 'Cancel'],
+              defaultId: 0,
+              cancelId: 1,
+            });
+            if (choice === 0) {
+              void openSetupWindow({ canCancel: true });
+            }
+          }
+          return;
+        }
+        const result = await switchToArchive(archivePath, { includeStarterBooks: false, persistChoice: true });
+        if (result && result.error && mainWindow && !mainWindow.isDestroyed()) {
+          void dialog.showMessageBox(mainWindow, {
+            type: 'warning',
+            title: 'Could not switch archive',
+            message: result.error,
+          });
+        }
+      },
       clearRecentFiles: async () => {
         if (!desktopConfig) return;
         desktopConfig = clearRecentFiles(desktopConfig);
@@ -546,6 +761,10 @@ function isMainSender(event) {
   return Boolean(mainWindow && !mainWindow.isDestroyed() && event && event.sender === mainWindow.webContents);
 }
 
+function isSetupSender(event) {
+  return Boolean(setupWindow && !setupWindow.isDestroyed() && event && event.sender === setupWindow.webContents);
+}
+
 function registerIpcHandlers() {
   ipcMain.handle('desktop:get-state', (event) => {
     if (!isMainSender(event)) return null;
@@ -571,11 +790,83 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
+  ipcMain.handle('desktop:open-archive-switcher', async (event) => {
+    if (!isMainSender(event)) return { ok: false };
+    await openSetupWindow({ canCancel: true });
+    return { ok: true };
+  });
+
+  ipcMain.handle('setup:get-initial-state', (event) => {
+    if (!isSetupSender(event)) return null;
+    const defaultDir = getDefaultDocumentsArchive();
+    const suggestedPath = (started && started.archiveDir) || (desktopConfig && desktopConfig.activeArchive) || defaultDir;
+    return {
+      defaultPath: defaultDir,
+      suggestedPath,
+      activeArchive: started ? started.archiveDir : (desktopConfig ? desktopConfig.activeArchive : null),
+      recentArchives: desktopConfig ? desktopConfig.recentArchives : [],
+      canCancel: Boolean(setupWindow && setupWindow._canCancelSetup),
+      theme: currentTheme,
+      light: currentLight,
+    };
+  });
+
+  ipcMain.handle('setup:inspect-folder', async (event, folderPath) => {
+    if (!isSetupSender(event)) return null;
+    return inspectArchiveFolder(folderPath);
+  });
+
+  ipcMain.handle('setup:browse-folder', async (event, currentPath) => {
+    if (!isSetupSender(event) || !setupWindow || setupWindow.isDestroyed()) return null;
+    const res = await dialog.showOpenDialog(setupWindow, {
+      title: 'Choose Archive Folder',
+      defaultPath: typeof currentPath === 'string' && currentPath.trim() ? currentPath.trim() : getDefaultDocumentsArchive(),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    if (res.canceled || !res.filePaths.length) return null;
+    return res.filePaths[0];
+  });
+
+  ipcMain.handle('setup:open-archive', async (event, options) => {
+    if (!isSetupSender(event)) return { error: 'Unauthorized.' };
+    if (!options || typeof options.path !== 'string') {
+      return { error: 'Choose a folder for your archive.' };
+    }
+    return switchToArchive(options.path, {
+      includeStarterBooks: Boolean(options.includeStarterBooks),
+      persistChoice: true,
+      onSeedProgress: (progress) => {
+        if (setupWindow && !setupWindow.isDestroyed()) {
+          setupWindow.webContents.send('setup:seed-progress', progress);
+        }
+      },
+    });
+  });
+
+  ipcMain.handle('setup:cancel', async (event) => {
+    if (!isSetupSender(event)) return { ok: false };
+    if (setupWindow && setupWindow._canCancelSetup) {
+      await closeSetupWindow();
+    }
+    return { ok: true };
+  });
+
+  ipcMain.on('setup:theme-changed', (event, payload) => {
+    if (!isSetupSender(event) || !payload || typeof payload !== 'object') return;
+    syncThemeToChrome({ light: payload.light });
+    if (setupWindow && !setupWindow.isDestroyed()) {
+      setupWindow.setBackgroundColor(payload.light === 'night' ? '#100C0A' : '#F3EDDD');
+    }
+  });
+
   ipcMain.on('desktop:theme-changed', (event, payload) => {
     if (!isMainSender(event)) return;
     if (!payload || typeof payload !== 'object') return;
     if (typeof payload.surface === 'string') {
       currentSurface = payload.surface;
+    }
+    if (typeof payload.theme === 'string' && payload.theme) {
+      currentTheme = payload.theme;
     }
     syncThemeToChrome({ light: payload.light, ground: payload.ground });
   });
@@ -655,7 +946,7 @@ async function createMainWindow(serverInfo) {
     height: resolvedBounds.height,
     minWidth: MIN_WINDOW_WIDTH,
     minHeight: MIN_WINDOW_HEIGHT,
-    title: 'Alexandria',
+    title: formatWindowTitle(serverInfo.archiveDir, getDefaultDocumentsArchive()),
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
     show: false,
     webPreferences: getSecureWebPreferences(PRELOAD_PATH),
@@ -686,7 +977,7 @@ async function createMainWindow(serverInfo) {
 
   // If Studio blocks unload (save failed or unexpected reload while dirty), give the person an accurate choice.
   win.webContents.on('will-prevent-unload', (event) => {
-    if (smokeTest) {
+    if (smokeTest || bypassUnloadPrompt) {
       event.preventDefault();
       return;
     }
@@ -1052,9 +1343,10 @@ if (!gotSingleInstanceLock) {
       mainWindow.close();
       return;
     }
-    if (!started && !recoveryStore) return;
+    if (!started && !welcomeServer && !recoveryStore) return;
     event.preventDefault();
     void (async () => {
+      await closeSetupWindow().catch(() => {});
       if (windowStateTracker) {
         await windowStateTracker.flush().catch(() => {});
       }
@@ -1070,6 +1362,7 @@ if (!gotSingleInstanceLock) {
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin' || quitRequested || smokeTest) {
       void (async () => {
+        await closeWelcomeServer();
         if (recoveryStore) {
           await recoveryStore.markCleanShutdown().catch(() => {});
         }
@@ -1081,8 +1374,12 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0 && started) {
-      void createMainWindow(started);
+    if (BrowserWindow.getAllWindows().length === 0) {
+      if (started) {
+        void createMainWindow(started);
+      } else if (desktopConfig) {
+        void openSetupWindow({ canCancel: false });
+      }
     } else {
       focusMainWindow();
     }
@@ -1106,22 +1403,31 @@ if (!gotSingleInstanceLock) {
         allowDevTools: !app.isPackaged,
       });
 
-      const [loadedConfig, startedServer] = await Promise.all([
+      const [loadedConfig] = await Promise.all([
         loadDesktopConfig(udDir),
-        startServer({ archiveDir, port: 0 }),
         recoveryStore.init(),
       ]);
-
       desktopConfig = loadedConfig;
-      started = startedServer;
-      attachServerWriteObserver(started);
 
       applyAndRefreshSpellcheck();
       registerIpcHandlers();
       rebuildMenu();
 
-      await recoveryStore.markSessionStart(started.archiveDir).catch(() => {});
-      await createMainWindow(started);
+      const needsFirstRun = !smokeTest && shouldShowFirstRun({
+        cliArchiveDir: archiveDir,
+        config: desktopConfig,
+      });
+
+      if (needsFirstRun) {
+        await openSetupWindow({ canCancel: false });
+      } else {
+        const targetArchive = archiveDir || (smokeTest ? undefined : desktopConfig.activeArchive);
+        started = await startServer({ archiveDir: targetArchive, port: 0 });
+        attachServerWriteObserver(started);
+        await recoveryStore.markSessionStart(started.archiveDir).catch(() => {});
+        await createMainWindow(started);
+        rebuildMenu();
+      }
 
       // Prune stale recent files lazily in the background after window creation.
       void pruneMissingRecentFiles(desktopConfig)
