@@ -17,6 +17,7 @@ import {
   computeSourceHash,
   computeFingerprint,
   makeWorkSlug,
+  resolveAvailableWorkId,
   normalizeRanges,
   writeImportedWork,
   safeResolve,
@@ -1715,32 +1716,9 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
     const short = parseShortTitle(title);
     const { author, authorSort, rawLang, language, subjects, year, yearLabel } = parsedMeta;
 
-    // Collision-safe workId (never overwrite a different book).
-    let workSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
-    let workId = options.workIdOverride || `w-${workSlug}`;
-
-    if (!options.workIdOverride && !options.replaceWorkId) {
-      let candidateSlug = workSlug;
-      let candidateId = workId;
-      let suffix = 2;
-      while (true) {
-        const existingMetaPath = safeResolve(archiveDir, 'books', candidateId, 'meta.json');
-        let existingMeta = null;
-        try {
-          existingMeta = JSON.parse(await fs.readFile(existingMetaPath, 'utf8'));
-        } catch {
-          break;
-        }
-        if (existingMeta && existingMeta.sourceHash === sourceHash) {
-          break;
-        }
-        candidateSlug = `${workSlug}-${suffix}`;
-        candidateId = `w-${candidateSlug}`;
-        suffix++;
-      }
-      workSlug = candidateSlug;
-      workId = candidateId;
-    }
+    // Collision-safe workId (never overwrite a different book or steal a trashed book's id/notes).
+    const baseSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
+    const { workSlug, workId } = await resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, options);
 
     const builtTexts = [];
     let tocTree = [];

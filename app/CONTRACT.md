@@ -52,6 +52,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
 | `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
+| `GET /api/works/:id/source` | | Original imported source file (`source.pdf`, `source.epub`, etc.) with HTTP `Range` support |
 | `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
 | `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
