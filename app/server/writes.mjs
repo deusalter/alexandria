@@ -619,6 +619,8 @@ export async function getState(archiveDir) {
   return { state };
 }
 
+const stateWriteQueues = new Map();
+
 export async function putState(archiveDir, body) {
   assertObject(body);
 
@@ -630,20 +632,33 @@ export async function putState(archiveDir, body) {
   }
 
   const statePath = safeResolve(archiveDir, 'state.json');
-  const existing = await readJsonIfExists(statePath, {});
-  const nextState = Object.create(null);
+  const prev = stateWriteQueues.get(statePath) || Promise.resolve();
+  const run = prev.then(async () => {
+    const existing = await readJsonIfExists(statePath, {});
+    const nextState = Object.create(null);
 
-  if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
-    for (const [k, v] of Object.entries(existing)) {
-      if (!FORBIDDEN_STATE_KEYS.has(k)) {
-        nextState[k] = v;
+    if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
+      for (const [k, v] of Object.entries(existing)) {
+        if (!FORBIDDEN_STATE_KEYS.has(k)) {
+          nextState[k] = v;
+        }
       }
     }
+    nextState[body.key] = body.value;
+
+    const plainState = Object.fromEntries(Object.entries(nextState));
+    await atomicWriteJson(statePath, plainState);
+
+    return { state: plainState };
+  });
+
+  const tail = run.catch(() => {});
+  stateWriteQueues.set(statePath, tail);
+  try {
+    return await run;
+  } finally {
+    if (stateWriteQueues.get(statePath) === tail) {
+      stateWriteQueues.delete(statePath);
+    }
   }
-  nextState[body.key] = body.value;
-
-  const plainState = Object.fromEntries(Object.entries(nextState));
-  await atomicWriteJson(statePath, plainState);
-
-  return { state: plainState };
 }
