@@ -2,7 +2,7 @@
 // Everything an agent does is a directive, { agent, verb, target, params, reason }, run by one executor
 // (window.graph.direct(list)). The arrangement is pure presentation and always signed: captions say who
 // placed a flock, figures are drawn as a notation track in the agent's colour, and the shore says when the
-// flocks stand off her years. A landed bird always goes home: the record is never moved.
+// flocks stand off the years. A landed bird always goes home: the record is never moved.
 
 export const AGENTS = {
   'claude-code': { id: 'claude-code', short: 'Claude', cls: 'claude', col: '#8b3a17', night: '#f0b48e' },
@@ -63,7 +63,6 @@ export function makeChoreo(ctx) {
     sky: { sun: null, cloud: WX0.cloud, haze: WX0.haze, wind: WX0.wind, mood: 'dusk', mist: null, aurora: null }, skyBy: null,
     tempo: 1, order: null, figures: [], notes: [],
   });
-  const isLive = Boolean(typeof window !== 'undefined' && window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.live);
   let state = baseState();
   const log = [];        // { d, text, refused, proposal }
   let cursor = 0;        // how many of the log are applied
@@ -245,13 +244,13 @@ export function makeChoreo(ctx) {
       const P = d.params || {}, by = P.by || 'size';
       const of = byName(P.of);
       const M = { size: ['number of birds', (c) => cst[c].size], agents: ['the agents’ share', (c) => cst[c].agentShare], tightness: ['how closely bound within', (c) => cst[c].dens],
-        restlessness: ['how recent (restlessness)', (c) => cst[c].newShare], year: ['her years (as untouched)', (c) => cst[c].year], ties: [of >= 0 ? `ties to ${nm(of)}` : 'ties', (c) => (of >= 0 ? (c === of ? Infinity : W2of(of, c)) : cst[c].inter)] };
+        restlessness: ['how recent (restlessness)', (c) => cst[c].newShare], year: ['the years (as untouched)', (c) => cst[c].year], ties: [of >= 0 ? `ties to ${nm(of)}` : 'ties', (c) => (of >= 0 ? (c === of ? Infinity : W2of(of, c)) : cst[c].inter)] };
       if (!M[by]) return { refused: `cannot order by “${by}”` };
       const [label, val] = M[by];
       const x0 = Math.min(...cl.map((k) => k.hx)), x1 = Math.max(...cl.map((k) => k.hx));
       const ord = cl.map((k) => k.c).sort((a, b) => val(a) - val(b));
       ord.forEach((c, r) => { const F = s.f[c]; F.x = x0 + (x1 - x0) * (C > 1 ? r / (C - 1) : 0.5); F.y = cl[c].hy; F.by = ag.id; F.mark = by === 'year' ? null : 'ordered'; });
-      if (by === 'year') { for (const k of cl) s.f[k.c].x = k.hx; s.order = null; return 'flocks returned to her years'; }
+      if (by === 'year') { for (const k of cl) s.f[k.c].x = k.hx; s.order = null; return 'flocks returned to the years'; }
       const lo = val(ord[0]), hi = val(ord[C - 1]);
       const show = (v) => (by === 'agents' || by === 'restlessness' ? `${Math.round(v * 100)}%` : by === 'tightness' ? v.toFixed(1) : v === Infinity ? '' : fmtN(v));
       s.order = { by: ag.id, label, lo: show(lo), hi: show(by === 'ties' && of >= 0 ? val(ord[Math.max(0, C - 2)]) : hi) };
@@ -299,8 +298,8 @@ export function makeChoreo(ctx) {
     weather(s, d, ag) {
       const P = d.params || {}, w = [];
       if (P.cloud != null) { s.sky.cloud = Math.max(0, Math.min(1, P.cloud)); w.push(s.sky.cloud < 0.15 ? 'clear sky' : s.sky.cloud > 0.7 ? 'heavy stratus' : 'broken stratus'); }
-      if (P.haze != null) { s.sky.haze = Math.max(0, Math.min(1, P.haze)); w.push(s.sky.haze > 0.6 ? (isLive ? 'haze over the shore' : 'haze over Fife') : 'sharp shore'); }
-      if (P.wind != null) { s.sky.wind = Math.max(0, Math.min(1, P.wind)); w.push(s.sky.wind > 0.6 ? 'wind on the water' : s.sky.wind < 0.15 ? (isLive ? 'still water' : 'still firth') : 'light breeze'); }
+      if (P.haze != null) { s.sky.haze = Math.max(0, Math.min(1, P.haze)); w.push(s.sky.haze > 0.6 ? 'haze over the shore' : 'sharp shore'); }
+      if (P.wind != null) { s.sky.wind = Math.max(0, Math.min(1, P.wind)); w.push(s.sky.wind > 0.6 ? 'wind on the water' : s.sky.wind < 0.15 ? 'still water' : 'light breeze'); }
       if (P.mist != null) { s.sky.mist = Math.max(0, Math.min(1, P.mist)); w.push(s.sky.mist > 0.5 ? 'sea-haar' : 'light mist'); }
       if (P.aurora != null) { s.sky.aurora = Math.max(0, Math.min(1, P.aurora)); w.push(s.sky.aurora > 0.3 ? 'northern lights' : 'quiet sky'); }
       if (P.mood && MOODS[P.mood]) { s.sky.mood = P.mood; w.push(P.mood); }
@@ -353,7 +352,7 @@ export function makeChoreo(ctx) {
 
   function applyTo(s, d) {
     if (!d || typeof d !== 'object') return { refused: 'not a directive' };
-    const ag = A(d) || (d.agent === 'owner' ? { id: 'owner', short: 'The owner', cls: 'owner', col: '#2a2522' } : null);
+    const ag = A(d) || (d.agent === 'owner' ? { id: 'owner', short: 'You', cls: 'owner', col: '#2a2522' } : null);
     if (!ag) return { refused: `unknown agent “${d.agent}”` };
     if (!VERBSET.has(d.verb)) return { refused: `no verb “${d.verb}” in this sky’s vocabulary` };
     try { const r = V[d.verb](s, d, ag); return typeof r === 'string' ? { text: r } : r; } catch (e) { return { refused: String(e.message || e) }; }
@@ -810,7 +809,7 @@ export function makeChoreo(ctx) {
   function describe() {
     const L = [], sel = ctx.selected(), inView = cl.filter((k) => ctx.inView(k.c));
     L.push(`sky: Murmuration · ${ctx.counts()}`);
-    L.push(`encoding (untouched): x = mean year of ${isLive ? 'the archive' : "her and the agents'"} records (${ctx.yearSpan()}); height = agents' share; tight = bound within; stretched = leans to its strongest tie; restless = recent`);
+    L.push(`encoding (untouched): x = mean year of the archive records (${ctx.yearSpan()}); height = agents' share; tight = bound within; stretched = leans to its strongest tie; restless = recent`);
     L.push(`view: ${ctx.zoomWord()} · ${inView.length} of ${C} flocks in view · sun ${(WX.sun ?? -2.2).toFixed(1)}° · cloud ${WX.cloud.toFixed(2)} · wind ${WX.wind.toFixed(2)} · tempo ${TEMPO.v.toFixed(2)}`);
     L.push(`selected: ${sel.node || 'none'} · flock in focus: ${sel.flock >= 0 ? nm(sel.flock) : 'none'}`);
     L.push(`arrangement: ${active() ? `${cursor} bars by ${agentsInPlay().map((a) => a.short).join(', ')}${state.order ? `; ordered by ${state.order.label}` : ''}` : 'untouched'}${untouched ? ' (showing untouched)' : ''}`);
@@ -818,10 +817,10 @@ export function makeChoreo(ctx) {
     for (const k of cl.slice().sort((a, b) => b.size - a.size)) {
       const t = ties(k.c).slice(0, 3).map(([d, n]) => `${nm(d)} ${n}`).join(', ');
       const m = markOf(k.c, true);
-      const yrStr = isLive ? (cst[k.c].year < 0 ? `${Math.round(Math.abs(cst[k.c].year))} BC` : String(Math.round(cst[k.c].year))) : cst[k.c].year.toFixed(1);
+      const yrStr = cst[k.c].year < 0 ? `${Math.round(Math.abs(cst[k.c].year))} BC` : String(Math.round(cst[k.c].year));
       L.push(`  ${k.name} · ${k.size} · ${k.real} · ${yrStr} · ${Math.round(cst[k.c].agentShare * 100)}% · ${t}${ctx.inView(k.c) ? '' : ' · out of view'}${m ? ' · ' + m.text : ''}`);
     }
-    L.push(`streams flying: ${pairs.filter((p) => p.onT > 0.5).length} of ${pairs.length} pairs that can carry one${isLive ? '' : ' (≥4 relations)'}`);
+    L.push(`streams flying: ${pairs.filter((p) => p.onT > 0.5).length} of ${pairs.length} pairs that can carry one`);
     L.push(`verbs: ${VERBS.map((v) => v.verb).join(' ')}`);
     return L.join('\n');
   }
@@ -852,8 +851,8 @@ export function makeChoreo(ctx) {
         const unsure = near.length > 1 ? near[near.length - 1][0] : -1;
         return [
           D('tempo', null, { rate: 0.7 }, 'Slower, to watch them join.'),
-          D('light', null, { sun: -3.1, mood: 'afterglow', with: true }, isLive ? 'Velvet afterglow behind the hills.' : 'Velvet afterglow behind Fife.'),
-          D('weather', null, { cloud: 0.54, haze: 0.42, wind: 0.16, with: true }, isLive ? 'Soft ember stratus over calm water.' : 'Soft ember stratus over a calm firth.'),
+          D('light', null, { sun: -3.1, mood: 'afterglow', with: true }, 'Velvet afterglow behind the hills.'),
+          D('weather', null, { cloud: 0.54, haze: 0.42, wind: 0.16, with: true }, 'Soft ember stratus over calm water.'),
           D('gather', { flocks: fs }, { figure: 'one body', around: T, over: 3.4, title: `${T}, and what keeps it company` }, `${fmtN(sumN(near))} shared relations${unsure >= 0 ? `; least sure of ${nm(unsure)}` : ''}.`),
           D('gild', { flock: T }, { amount: 0.5, with: true }, 'A warm rim along its wings.'),
           D('frame', { flocks: fs }, { over: 2.4 }, 'Close enough to see the edges.'),
@@ -864,7 +863,7 @@ export function makeChoreo(ctx) {
         const fs = [T, ...top.map(([d]) => nm(d))];
         return [
           D('light', null, { sun: -1.7, mood: 'frost', with: true }, 'Clear winter twilight for crisp contrast.'),
-          D('weather', null, { cloud: 0.08, haze: 0.04, wind: 0.05 }, isLive ? 'Frost-clear sky and glass-still water.' : 'Frost-clear sky and glass-still firth.'),
+          D('weather', null, { cloud: 0.08, haze: 0.04, wind: 0.05 }, 'Frost-clear sky and glass-still water.'),
           D('gather', { flocks: fs }, { figure: 'rank', around: T, over: 3.0, title: `Ties to ${T}` }, `Top five cross-flock ties by count: ${top.map(([d, n]) => `${nm(d)} ${n}`).join(', ')}.`),
           D('frame', 'all', { over: 2 }, 'The whole rank in one frame.'),
         ];
@@ -874,7 +873,7 @@ export function makeChoreo(ctx) {
       return [
         D('tempo', null, { rate: 1.35 }, 'Quicker.'),
         D('light', null, { sun: -4.4, mood: 'squall', with: true }, 'Blue hour breaking through the storm.'),
-        D('weather', null, { cloud: 0.72, wind: 0.78, haze: 0.18 }, 'Wind off the firth for a long swing.'),
+        D('weather', null, { cloud: 0.72, wind: 0.78, haze: 0.18 }, 'Wind off the water for a long swing.'),
         D('gather', { flocks: fs }, { figure: 'arc', around: T, over: 3.2, title: 'A long way round' }, distant.length ? `${listAnd(distant.map(([d]) => nm(d)))} ${distant.length > 1 ? 'lie' : 'lies'} years from ${T} yet still answer${distant.length > 1 ? '' : 's'} it.` : `Everything ${T} touches, on one swing.`),
         ...distant.map(([d]) => D('stream', { from: T, to: nm(d) }, { with: true }, 'Real relations along the arc.')),
         D('gild', { flock: T }, { amount: 0.7 }, 'Catch it in the last light.'),
@@ -899,7 +898,7 @@ export function makeChoreo(ctx) {
         D('frame', { flock: T }, {}, 'Framed on the flock.'),
       ];
       return [
-        D('light', null, { sun: -4.5, mood: 'squall' }, isLive ? 'Blue-hour squall over the water.' : 'Blue-hour squall over the Forth.'),
+        D('light', null, { sun: -4.5, mood: 'squall' }, 'Blue-hour squall over the water.'),
         D('weather', null, { cloud: 0.78, wind: 0.68, haze: 0.16 }, 'Heavy parted clouds and wind.'),
         D('promote', { flock: T }, { scale: 1.5 }, 'Much nearer.'),
         D('gild', { flock: T }, { amount: 0.9 }, 'Let it catch the last light.'),
@@ -949,7 +948,7 @@ export function makeChoreo(ctx) {
         const fold = cl.filter((k) => k.c !== t && W2of(t, k.c) < keepN);
         return [
           D('light', null, { sun: -1.7, mood: 'frost', with: true }, 'Clear frost air.'),
-          D('weather', null, { cloud: 0.05, haze: 0.04, wind: 0.05, with: true }, isLive ? 'Still water.' : 'Still firth.'),
+          D('weather', null, { cloud: 0.05, haze: 0.04, wind: 0.05, with: true }, 'Still water.'),
           D('fold', { flocks: fold.map((k) => k.name) }, {}, `Folded ${fold.length} flocks with fewer than ${keepN} ties to ${T}.`),
           D('frame', 'all', {}, 'Nothing else moved.'),
         ];
@@ -967,7 +966,7 @@ export function makeChoreo(ctx) {
     if (req === 'order') {
       if (a === 'codex') return [
         D('light', null, { sun: -1.7, mood: 'frost', with: true }, 'Frost-clear light for a clean measure.'),
-        D('weather', null, { cloud: 0.06, haze: 0.05, wind: 0.06, with: true }, isLive ? 'Still water.' : 'Still firth.'),
+        D('weather', null, { cloud: 0.06, haze: 0.05, wind: 0.06, with: true }, 'Still water.'),
         D('order', 'all', { by: 'size' }, 'Smallest to the west, by bird count.'),
         D('frame', 'all', {}, ''),
       ];
@@ -992,17 +991,17 @@ export function makeChoreo(ctx) {
     }
     if (req === 'haar') {
       return [
-        D('light', null, { sun: -1.15, mood: 'haar', with: true }, isLive ? 'Pale silver mist rolling over the water.' : 'Pale silver sea-haar rolling up the Forth.'),
+        D('light', null, { sun: -1.15, mood: 'haar', with: true }, 'Pale silver mist rolling over the water.'),
         D('weather', null, { cloud: 0.22, haze: 0.92, wind: 0.06, mist: 0.90, with: true }, 'Still pewter water and drifting coastal mist.'),
         D('tempo', null, { rate: 0.58, with: true }, 'Hushed, unhurried drift.'),
-        D('frame', 'all', { over: 1.6 }, isLive ? 'The whole water in silver mist.' : 'The whole firth in silver mist.'),
+        D('frame', 'all', { over: 1.6 }, 'The whole water in silver mist.'),
       ];
     }
     if (req === 'aurora') {
       const flyable = (c, d) => pairOf.has(Math.min(c, d) * 4096 + Math.max(c, d));
       const longStreams = far.filter(([d]) => flyable(t, d)).slice(0, 2);
       return [
-        D('light', null, { sun: -7.6, mood: 'aurora', with: true }, isLive ? 'Northern lights over the hills.' : 'Winter solstice northern lights over Fife.'),
+        D('light', null, { sun: -7.6, mood: 'aurora', with: true }, 'Northern lights over the hills.'),
         D('weather', null, { cloud: 0.14, haze: 0.08, wind: 0.62, aurora: 1.0, with: true }, 'Clear northern sky and wind-rippled emerald water.'),
         D('tempo', null, { rate: 1.38, with: true }, 'Brisk wheeling under the curtains.'),
         ...longStreams.map(([d]) => D('stream', { from: T, to: nm(d) }, { with: true }, 'Long-range real ties luminous against the aurora.')),
