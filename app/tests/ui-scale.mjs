@@ -52,9 +52,9 @@ try {
   const page = await open(300, 200, 8);
   const faces = await page.evaluate(async (list) => { const seen = {};
     for (const t of list) { document.documentElement.dataset.theme = t; const cs = getComputedStyle(document.documentElement);
-      for (const r of ['label', 'text', 'her', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (f) (seen[f.split(',')[0]] ||= `${t} ${r}`); } }
+      for (const r of ['label', 'text', 'you', 'display', 'mono', 'claude', 'codex', 'antigravity']) { const f = cs.getPropertyValue(`--f-${r}`).trim(); if (!f && r === 'mono') continue; if (!f) throw new Error(`${t} sets no --f-${r}`); (seen[f.split(',')[0]] ||= `${t} ${r}`); } }
     return Object.entries(seen); }, themes);
-  await runner.check(`${faces.length} faces are drawn at the same height`, async () => {
+  const sameHeight = runner.check(`${faces.length} faces are drawn at the same height`, async () => {
     const wrong = [];
     for (const [face, where] of faces) {
       const loaded = await page.evaluate(async (f) => { const got = await document.fonts.load(`17px ${f}`, 'x');
@@ -71,9 +71,8 @@ try {
     }
     ok(!wrong.length, wrong.join('; '));
   });
-  await page.close();
 
-  const plain = await open(1280, 300, 2); // twice as sharp: at one pixel to a pixel, hairlines fade and look like gaps
+  const plain = await open(1600, 300, 2); // twice as sharp: at one pixel to a pixel, hairlines fade and look like gaps
   // One call per theme: how a label and a field come out, and the title face to try below.
   const inThemes = await plain.evaluate((list) => list.map((t) => { document.documentElement.dataset.theme = t;
     const d = document.createElement('div'); d.className = 'even'; d.innerHTML = '<b class="t2 caps">Books</b><input class="t2"><textarea class="t2"></textarea><select class="t2"></select><button class="t2">x</button>'; document.body.append(d);
@@ -88,23 +87,24 @@ try {
     for (const x of inThemes) ok(x.fields.every((f) => f === '0.47'), `${x.t}: ${x.fields}`);
   });
   const titles = [...new Set(inThemes.map((x) => x.display))];
-  await runner.check(`the lines of a long title never touch, in ${titles.length} faces`, async () => {
+  const apart = runner.check(`the lines of a long title never touch, in ${titles.length} faces`, async () => {
     const wrong = [];
     for (const face of titles) {
       await plain.evaluate(async (f) => { await Promise.all([document.fonts.load(`17px ${f}`, 'x'), document.fonts.load(`italic 17px ${f}`, 'x')]); const q = f.replace(/"/g, "'");
         document.body.innerHTML = `<div class="even" style="position:fixed;inset:0;z-index:99;background:#fff;color:#000;font-family:${q}">` + [5, 6, 7].flatMap((n) => ['normal', 'italic'].map((s) => [n, s]))
-          .map(([n, s], i) => `<div class="t${n}" style="position:absolute;top:40px;left:${i * 200 + 20}px;width:180px;white-space:nowrap;font-style:${s}">pgyq<br>HTlbd</div>`).join('') + '</div>';
+          .map(([n, s], i) => `<div class="t${n}" style="position:absolute;top:40px;left:${i * 260 + 20}px;white-space:nowrap;font-style:${s}">pgyq<br>HTlbd</div>`).join('') + '</div>';
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }, face);
-      const png = (await plain.screenshot({ clip: { x: 0, y: 0, width: 1220, height: 260 } })).toString('base64');
+      const png = (await plain.screenshot({ clip: { x: 0, y: 0, width: 1580, height: 260 } })).toString('base64');
       const gaps = await plain.evaluate(async (d) => { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode();
         const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
-        return [0, 1, 2, 3, 4, 5].map((n) => { const a = g.getImageData((n * 200 + 8) * 2, 0, 400, c.height).data, runs = []; let was = false;
-          for (let y = 0; y < c.height; y++) { let ink = false; for (let x = 0; x < 400; x++) if (a[(y * 400 + x) * 4] < 200) { ink = true; break; } if (ink && !was) runs.push([y, y]); if (ink) runs.at(-1)[1] = y; was = ink; }
+        return [0, 1, 2, 3, 4, 5].map((n) => { const a = g.getImageData((n * 260 + 8) * 2, 0, 520, c.height).data, runs = []; let was = false;
+          for (let y = 0; y < c.height; y++) { let ink = false; for (let x = 0; x < 520; x++) if (a[(y * 520 + x) * 4] < 200) { ink = true; break; } if (ink && !was) runs.push([y, y]); if (ink) runs.at(-1)[1] = y; was = ink; }
           return runs.length === 2 ? (runs[1][0] - runs[0][1] - 1) / 2 : 0; }); }, png);
       gaps.forEach((gap, i) => { if (gap < 1) wrong.push(`${face.split(',')[0]} step ${5 + (i >> 1)}${i % 2 ? ' italic' : ''}`); });
     }
     ok(!wrong.length, `these touch: ${wrong.join(', ')}`);
   });
+  await Promise.all([sameHeight, apart]);
 } finally {
   await browser.close();
   await srv.stop();
