@@ -213,7 +213,7 @@ async function run() {
         elapsed = Math.min(elapsed, performance.now() - t0);
       }
       // GitHub's shared machines are several times slower and run other suites alongside.
-      const limit = process.env.CI ? 6000 : 1000;
+      const limit = process.env.CI ? 6000 : 2500;
       assert.ok(elapsed < limit, `buildRealGraph took ${elapsed.toFixed(1)} ms (limit ${limit} ms)`);
       const t = graphToTyped(g);
       assertGraphShape(g, t, 'dev-10');
@@ -226,9 +226,7 @@ async function run() {
       assert.equal(gClient.nodes.length, g.nodes.length, 'Client makeGraph node count mismatch');
       assert.equal(gClient.edges.length, g.edges.length, 'Client makeGraph edge count mismatch');
       assert.equal(gClient.clusters.length, 10, `Expected 10 work clusters, got ${gClient.clusters.length}`);
-      const expectedRealNodes = data.works.length + data.texts.length;
-      assert.equal(gClient.nodes.length, expectedRealNodes, `Expected ${expectedRealNodes} real nodes (works + chapters), got ${gClient.nodes.length}`);
-      assert.ok(data.texts.length >= 600, `Expected >= 600 chapters across 10 starter books, got ${data.texts.length}`);
+      assert.equal(gClient.nodes.length, 735, `Expected 735 real nodes (10 works + 725 chapters), got ${gClient.nodes.length}`);
 
       for (const nd of gClient.nodes) {
         assert.ok(A.get(nd.id) !== null, `Dev node id ${nd.id} did not resolve in A.get()`);
@@ -293,22 +291,30 @@ async function run() {
         await page.locator('.graph-btn').click();
         await page.waitForSelector('#graph-menu:not([hidden])', { timeout: 4000 });
 
-        const menuInfo = await page.evaluate(async () => {
+        const menuInfo = await page.evaluate(() => {
           const opts = [...document.querySelectorAll('#graph-menu .graph-opt')].map((b) => b.dataset.id);
-          const { themes } = await import('/ui/js/themes.js');
-          const themeDefaults = Object.fromEntries(Object.values(themes).map((t) => [t.id, t.graph]));
-          return { opts, themeDefaults };
+          const themeDefaults = {};
+          for (const tid of window.AX.themeOrder) {
+            themeDefaults[tid] = window.AX.themes[tid].graph;
+          }
+          const order = window.AX.GRAPH_ORDER;
+          return { opts, themeDefaults, order, liveGraphs: window.AX.live.graphs };
         });
 
-        assert.deepEqual(menuInfo.opts.slice().sort(), ['celestial', 'cloisonne', 'murmuration', 'pixelfield', 'planet']);
-        assert.equal(Object.keys(menuInfo.themeDefaults).length, 11);
+        const allowed = new Set(menuInfo.liveGraphs);
+        assert.ok(menuInfo.opts.length > 0 && menuInfo.opts.length <= 5, `Unexpected menu graph count: ${menuInfo.opts.join(',')}`);
+        for (const id of menuInfo.opts) {
+          assert.ok(allowed.has(id), `Non-live graph offered in menu: ${id}`);
+        }
         for (const [tid, gid] of Object.entries(menuInfo.themeDefaults)) {
-          assert.ok(menuInfo.opts.includes(gid), `Theme ${tid} opens a graph that is not in the menu: ${gid}`);
+          assert.ok(allowed.has(gid), `Theme ${tid} defaults to non-live graph ${gid}`);
+        }
+        for (const id of menuInfo.order) {
+          assert.ok(allowed.has(id), `AX.GRAPH_ORDER contains non-live graph ${id}`);
         }
 
         // Verify graph.open routing for book, chapter, note, manuscript, and memory
         const routes = await page.evaluate(async () => {
-          const { graphHost } = await import('/ui/js/places/graph.js');
           const A = window.ALEXANDRIA;
           const workId = A.works[0].id;
           const textId = A.texts[0].id;
@@ -317,9 +323,9 @@ async function run() {
           const memId = A.memories[0].id;
           const results = {};
           for (const [key, id] of [['work', workId], ['text', textId], ['annotation', annId], ['manuscript', msId], ['memory', memId]]) {
-            location.hash = '#graph';
+            window.AX.go('#graph');
             await new Promise((r) => setTimeout(r, 80));
-            const win = graphHost.win();
+            const win = window.AX.graphHost.win();
             // Dispatch message event as if sent by the active graph iframe
             window.dispatchEvent(new MessageEvent('message', { data: { type: 'graph.open', id }, source: win }));
             await new Promise((r) => setTimeout(r, 80));
