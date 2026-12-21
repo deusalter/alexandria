@@ -128,7 +128,7 @@
     const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' });
     const left = h('div', { class: 'margin left', 'aria-label': 'The agents' });
     const col = h('div', { class: 'column' });
-    const right = h('div', { class: 'margin right', 'aria-label': 'Her notes' });
+    const right = h('div', { class: 'margin right', 'aria-label': 'Your notes' });
     const tethers = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     tethers.setAttribute('class', 'tethers');
     const body = h('div', { class: 'reading-body' }, tethers, left, col, right);
@@ -525,7 +525,7 @@
 
     // ---------- editor textarea ----------
     const ed = h('textarea', {
-      class: 'manuscript mk-her live-editor',
+      class: 'manuscript mk-you live-editor',
       spellcheck: 'true',
       'aria-label': 'Chapter text',
       'data-block': ch.id,

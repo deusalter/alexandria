@@ -60,7 +60,7 @@
     const map = {};
     const touch = (id, who) => {
       if (!id) return;
-      const rec = map[id] || (map[id] = { her: false, claude: false, codex: false, antigravity: false });
+      const rec = map[id] || (map[id] = { you: false, claude: false, codex: false, antigravity: false });
       rec[who] = true;
     };
     const workOfRef = ref => {
@@ -73,8 +73,8 @@
       if (base.startsWith('w-') || base.startsWith('ms-')) return base;
       return null;
     };
-    (A.works || []).forEach(w => { if (w.annotationCount > 0) touch(w.id, 'her'); });
-    (A.manuscripts || []).forEach(m => touch(m.id, 'her'));
+    (A.works || []).forEach(w => { if (w.annotationCount > 0) touch(w.id, 'you'); });
+    (A.manuscripts || []).forEach(m => touch(m.id, 'you'));
     (A.agents || []).forEach(ag => {
       const aid = ag.id;
       const mem = ag.memory || {};
@@ -137,11 +137,11 @@
     swatch: { ground: '#F3F0E7', leaf: '#F3F0E7', ink: '#1B1A17', accent: '#B8321A', chips: ['#F3F0E7', '#1B1A17', '#B8321A'] },
     graph: 'pixelfield',
     manuscriptsOnShelf: true,
-    reading: 'A person is a serif and a machine never is. The book is justified Newsreader; her hand is vermilion Alegreya italic on the right; agents stand unboxed on the left in lapis IBM Plex Sans (÷ Claude Code), malachite IBM Plex Mono (§ Codex), and ochre Bricolage Grotesque (‖ Antigravity). Solid hairlines are records; dotted hairlines are inferences; type weight reflects confidence.',
+    reading: 'A person is a serif and a machine never is. The book is justified Newsreader; your hand is vermilion Alegreya italic on the right; agents stand unboxed on the left in lapis IBM Plex Sans (÷ Claude Code), malachite IBM Plex Mono (§ Codex), and ochre Bricolage Grotesque (‖ Antigravity). Solid hairlines are records; dotted hairlines are inferences; type weight reflects confidence.',
 
     slots: {
       // The Glossed Folio Catalogue: a central framed Title Page Island surrounded on all sides
-      // by her rubricated manuscripts above and running scholiast catalogue columns around it.
+      // by your rubricated manuscripts above and running scholiast catalogue columns around it.
       shelf(el, ctx, AX) {
         const A = AX.A;
         const voices = buildVoiceIndex(A);
@@ -157,14 +157,14 @@
 
         const rows = {};
 
-        // Top Ring: Her 3 manuscripts (vermilion rubrication) + Roman Folio Pager
+        // Top Ring: Your manuscripts (vermilion rubrication) + Roman Folio Pager
         const topRing = document.createElement('div');
         topRing.className = 'gl-top-ring';
 
         const msBar = document.createElement('div');
         msBar.className = 'gl-ms-bar';
         const msLbl = document.createElement('span');
-        msLbl.className = 'gl-ring-lbl her';
+        msLbl.className = 'gl-ring-lbl you';
         msLbl.textContent = 'Manuscripts';
         msBar.append(msLbl);
 
@@ -207,14 +207,14 @@
           island.classList.toggle('is-ms', isMs);
           island.title = AX.openLabel(w);
           const init = dropInitialOf(w.title);
-          const au = isMs ? ('Her manuscript · ' + w.kind) : (w.author || '');
+          const au = isMs ? ('Your manuscript · ' + w.kind) : (w.author || '');
           const meta = isMs
             ? (w.status || '')
             : [yearShort(w), w.kind, w.status].filter(Boolean).join(' · ');
           const ex = excerptFor(w, A, AX);
           const v = voices[w.id] || {};
           const sigParts = [];
-          if (v.her) sigParts.push('<span class="gl-sig s-her">I.V.</span>');
+          if (v.you) sigParts.push('<span class="gl-sig s-you">Yours</span>');
           if (v.claude) sigParts.push('<span class="gl-sig s-cl">÷ Cl.</span>');
           if (v.codex) sigParts.push('<span class="gl-sig s-cx">§ Cx.</span>');
           if (v.antigravity) sigParts.push('<span class="gl-sig s-ag">‖ Ag.</span>');
@@ -655,7 +655,7 @@
     },
 
     // Presentation-only pass: confidence-as-weight + authentic glossed-page apparatus on
-    // Her memory (chronicle rule), Agents' memory (critical-sign rail + Bayle apparatus),
+    // Your memory (chronicle rule), Agents' memory (critical-sign rail + Bayle apparatus),
     // and Discoveries (canon numerals + Eusebian equivalence gutter).
     decorate(main, ctx, AX) {
       // 1. Confidence-as-weight across Agent Memory, Discoveries, and Reader glosses
@@ -684,15 +684,17 @@
         }
       });
 
-      // 2. Her memory: 16-year Chronicle Rule along the foot (entries mode)
+      // 2. Your memory: Chronicle rule, first entry to this year, along the foot (entries mode)
       if (ctx.surface === 'human-memory') {
-        const page = main.querySelector('.page.memory.her');
+        const page = main.querySelector('.page.memory.you');
         const isEntries = !!(page && page.querySelector('.mem-index .yr'));
         if (page && isEntries && AX && AX.A && AX.A.memories && AX.A.memories.length) {
           const curOn = page.querySelector('.mem-index .mi.on');
           const curId = curOn ? curOn.dataset.id : null;
           const mems = AX.A.memories;
-          const y0 = 2011, y1 = 2026;
+          const memYears = mems.map(m => +(m.date || '').slice(0, 4)).filter(Boolean);
+          const y1 = Math.max(new Date().getFullYear(), ...memYears), y0 = Math.min(y1 - 1, ...memYears);
+          const every = Math.ceil((y1 - y0 + 1) / 16);
           const span = (y1 - y0 + 1);
           const toPct = iso => {
             const p = String(iso || '').split('-');
@@ -725,7 +727,7 @@
 
           const years = document.createElement('div');
           years.className = 'gl-chr-years';
-          for (let yr = y0; yr <= y1; yr++) {
+          for (let yr = y0; yr <= y1; yr += every) {
             const sp = document.createElement('span');
             sp.className = 'gl-chr-yr';
             sp.style.left = (((yr - y0) / span) * 100).toFixed(2) + '%';
@@ -770,7 +772,7 @@
           const num = document.createElement('span');
           num.className = 'gl-can-num';
           const mark = row.classList.contains('st-new') ? '☞'
-            : row.classList.contains('st-kept') ? 'I.V.'
+            : row.classList.contains('st-kept') ? '✓'
             : row.classList.contains('st-contested') ? '†'
             : '·';
           num.innerHTML =

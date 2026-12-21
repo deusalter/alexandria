@@ -17,8 +17,8 @@ html[data-theme=engine] {
   --ground-soft: #57534A;
 
   --p-book: #1A1916;
-  --p-her: #B32A1C;
-  --ink-her: #861D12;
+  --p-you: #B32A1C;
+  --ink-you: #861D12;
   --p-correspondent: #2E2C28;
   --p-claude: #27528F;
   --p-codex: #6E5109;
@@ -29,8 +29,8 @@ html[data-theme=engine] {
   --g-antigravity: #235B41;
   --on-agent: #1A1916;
 
-  --focus: var(--p-her);
-  --focus-head: var(--p-her);
+  --focus: var(--p-you);
+  --focus-head: var(--p-you);
   --focus-halo: color-mix(in srgb, var(--leaf) 88%, transparent);
 
   --hl: transparent;
@@ -38,7 +38,7 @@ html[data-theme=engine] {
   --head-ink: #1A1916;
 
   --f-text: "Junicode", serif;
-  --f-her: "Junicode", serif;
+  --f-you: "Junicode", serif;
   --f-display: "Junicode", serif;
   --f-label: "Junicode", serif;
   --f-mono: "IBM Plex Mono", monospace;
@@ -82,8 +82,8 @@ html[data-theme=engine][data-light=night] {
   --ground-soft: #9E988A;
 
   --p-book: #D8D1C0;
-  --p-her: #E36A52;
-  --ink-her: #F08A74;
+  --p-you: #E36A52;
+  --ink-you: #F08A74;
   --p-correspondent: #C7C2B6;
   --p-claude: #86ADE2;
   --p-codex: #D4B25A;
@@ -126,7 +126,7 @@ html[data-theme=engine] body {
   font-variant-numeric: oldstyle-nums proportional-nums;
 }
 html[data-theme=engine] ::selection {
-  background: color-mix(in srgb, var(--p-her) 20%, transparent);
+  background: color-mix(in srgb, var(--p-you) 20%, transparent);
 }
 html[data-theme=engine] .label {
   font-family: var(--f-label);
@@ -139,7 +139,7 @@ html[data-theme=engine] .label {
 html[data-theme=engine] .k {
   font-family: var(--f-mono);
   font-size: max(10.5px, .84em);
-  color: var(--p-her);
+  color: var(--p-you);
 }
 
 /* ---------- Engraved Instrument Index Bar (#head) ---------- */
@@ -225,12 +225,12 @@ html[data-theme=engine] .place:hover {
 html[data-theme=engine] .place.here {
   opacity: 1;
   background: var(--leaf);
-  color: var(--ink-her);
+  color: var(--ink-you);
   border-left-color: var(--rule);
   border-right-color: var(--rule);
 }
 html[data-theme=engine] .place.here .n {
-  color: var(--p-her);
+  color: var(--p-you);
   opacity: 1;
 }
 html[data-theme=engine] .place.here::after {
@@ -238,7 +238,7 @@ html[data-theme=engine] .place.here::after {
   right: 0;
   bottom: -1px;
   height: 2px;
-  background: var(--p-her);
+  background: var(--p-you);
 }
 html[data-theme=engine] .place.here::before {
   content: "";
@@ -248,7 +248,7 @@ html[data-theme=engine] .place.here::before {
   width: 1.5px;
   height: 6px;
   transform: translateX(-50%);
-  background: var(--p-her);
+  background: var(--p-you);
   pointer-events: none;
 }
 html[data-theme=engine] .head-tools {
@@ -321,8 +321,8 @@ html[data-theme=engine] .vb {
 html[data-theme=engine] .hand-ctl button:hover,
 html[data-theme=engine] .view:hover,
 html[data-theme=engine] .vb:hover {
-  border-color: var(--p-her);
-  color: var(--ink-her);
+  border-color: var(--p-you);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .am-entry .label,
 html[data-theme=engine] .disc .label {
@@ -409,7 +409,7 @@ html[data-theme=engine] .find {
   padding: 5px 2px;
 }
 html[data-theme=engine] .find:focus {
-  border-bottom-color: var(--p-her);
+  border-bottom-color: var(--p-you);
 }
 html[data-theme=engine] .sorts {
   font-family: var(--f-label);
@@ -424,8 +424,8 @@ html[data-theme=engine] .sort {
   border-bottom: 1.5px solid transparent;
 }
 html[data-theme=engine] .sort.on {
-  color: var(--ink-her);
-  border-bottom-color: var(--p-her);
+  color: var(--ink-you);
+  border-bottom-color: var(--p-you);
 }
 html[data-theme=engine] .shelf {
   margin-top: 4px;
@@ -469,17 +469,17 @@ html[data-theme=engine] .ld-note {
   border-right: 0.6px solid var(--rule);
   min-width: 0;
 }
-html[data-theme=engine] .ld-note:not(:has(p.mk-her)) {
+html[data-theme=engine] .ld-note:not(:has(p.mk-you)) {
   border-right: 0;
   padding-right: 0;
 }
-html[data-theme=engine] .ld-note p.mk-her {
-  font-family: var(--f-her);
+html[data-theme=engine] .ld-note p.mk-you {
+  font-family: var(--f-you);
   font-style: italic;
   font-size: calc(15px * var(--ax-scale, 1));
   line-height: 1.36;
-  color: var(--ink-her);
-  border-left: 1.5px solid var(--p-her);
+  color: var(--ink-you);
+  border-left: 1.5px solid var(--p-you);
   padding-left: calc(12px * var(--ax-scale, 1));
   margin: 4px 0 5px;
 }
@@ -506,25 +506,25 @@ html[data-theme=engine] .open-btn .k {
   opacity: .84;
 }
 html[data-theme=engine] .open-btn:hover {
-  background: var(--p-her);
-  border-color: var(--p-her);
-  outline-color: var(--p-her);
+  background: var(--p-you);
+  border-color: var(--p-you);
+  outline-color: var(--p-you);
   filter: none;
 }
 html[data-theme=engine] .ms-link .mt {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: calc(16px * var(--ax-scale, 1));
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .ms-link.on .mt {
-  text-decoration: underline 1.3px var(--p-her);
+  text-decoration: underline 1.3px var(--p-you);
   text-underline-offset: 3px;
 }
 @media (max-width: 1360px) {
   html[data-theme=engine] .lib-detail { padding: 10px 32px; gap: 22px; min-height: 126px; }
   html[data-theme=engine] .ld-title { font-size: 23px; }
-  html[data-theme=engine] .ld-note p.mk-her { font-size: 14px; line-height: 1.32; }
+  html[data-theme=engine] .ld-note p.mk-you { font-size: 14px; line-height: 1.32; }
   html[data-theme=engine] .where { padding: 14px 40px 0; }
   html[data-theme=engine] .page.library .where { padding-top: 8px; }
   html[data-theme=engine] .page.library .place-title { font-size: 36px; }
@@ -539,7 +539,7 @@ html[data-theme=engine] .ms-link.on .mt {
   }
   html[data-theme=engine] .ld-title { font-size: 19px; line-height: 1.1; margin: 2px 0 3px; }
   html[data-theme=engine] .ld-meta { font-size: 10.5px; line-height: 1.28; }
-  html[data-theme=engine] .ld-note p.mk-her { font-size: 13px; line-height: 1.28; margin: 3px 0 3px; }
+  html[data-theme=engine] .ld-note p.mk-you { font-size: 13px; line-height: 1.28; margin: 3px 0 3px; }
   html[data-theme=engine] .open-btn { padding: 9px 13px; font-size: 13.5px; }
   html[data-theme=engine] .page.library .where { padding: 4px 22px 0; }
   html[data-theme=engine] .page.library .place-title { font-size: 29px; }
@@ -565,11 +565,11 @@ html[data-theme=engine] .pe-theatre .pe-hair { fill: none; stroke: var(--ink); s
 html[data-theme=engine] .pe-theatre .pe-faint { fill: none; stroke: var(--rule); stroke-width: 0.6; opacity: .72; }
 html[data-theme=engine] .pe-theatre .pe-hx { fill: none; stroke: var(--ink); stroke-width: 0.55; opacity: .62; }
 html[data-theme=engine] .pe-theatre .pe-yr { font-family: var(--f-mono); fill: var(--ink-soft); font-variant-numeric: normal; pointer-events: none; }
-html[data-theme=engine] .pe-theatre .pe-tier-num { font-family: var(--f-display); font-weight: 600; fill: var(--ink-her); letter-spacing: .04em; pointer-events: none; }
-html[data-theme=engine] .pe-theatre .pe-start-arrow { fill: var(--p-her); stroke: none; pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-tier-num { font-family: var(--f-display); font-weight: 600; fill: var(--ink-you); letter-spacing: .04em; pointer-events: none; }
+html[data-theme=engine] .pe-theatre .pe-start-arrow { fill: var(--p-you); stroke: none; pointer-events: none; }
 html[data-theme=engine] .pe-theatre .pe-cont-arrow { fill: none; stroke: var(--ink-soft); stroke-width: 1; pointer-events: none; }
-html[data-theme=engine] .pe-theatre .pe-ms-plinth { fill: none; stroke: var(--p-her); stroke-width: 1.1; opacity: .82; }
-html[data-theme=engine] .pe-theatre .pe-ms-plinth-hair { fill: none; stroke: var(--p-her); stroke-width: 0.55; opacity: .48; }
+html[data-theme=engine] .pe-theatre .pe-ms-plinth { fill: none; stroke: var(--p-you); stroke-width: 1.1; opacity: .82; }
+html[data-theme=engine] .pe-theatre .pe-ms-plinth-hair { fill: none; stroke: var(--p-you); stroke-width: 0.55; opacity: .48; }
 
 html[data-theme=engine] .pe-theatre .pe-bk { cursor: pointer; transition: opacity var(--dur) var(--ease); }
 html[data-theme=engine] .pe-theatre .pe-bk .pe-hit { fill: transparent; stroke: none; pointer-events: all; }
@@ -577,23 +577,23 @@ html[data-theme=engine] .pe-theatre .pe-bk .pe-rise { transform-origin: 0 0; tra
 html[data-theme=engine] .pe-theatre .pe-bk .pe-box { fill: var(--leaf); stroke: var(--ink); stroke-width: 0.9; transition: stroke var(--dur) var(--ease), stroke-width var(--dur) var(--ease); }
 html[data-theme=engine] .pe-theatre .pe-bk .pe-h { fill: none; stroke: var(--ink); stroke-width: 0.52; opacity: .55; }
 html[data-theme=engine] .pe-theatre .pe-bk .pe-t { font-family: var(--f-text); fill: var(--ink); font-weight: 460; pointer-events: none; }
-html[data-theme=engine] .pe-theatre .pe-bk .pe-ray { fill: none; stroke: var(--p-her); stroke-width: 1; opacity: .82; }
-html[data-theme=engine] .pe-theatre .pe-bk .pe-prog { fill: none; stroke: var(--p-her); stroke-width: 1.5; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-ray { fill: none; stroke: var(--p-you); stroke-width: 1; opacity: .82; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-prog { fill: none; stroke: var(--p-you); stroke-width: 1.5; }
 html[data-theme=engine] .pe-theatre .pe-bk .pe-match-foot,
 html[data-theme=engine] .pe-theatre .pe-bk .pe-lead,
 html[data-theme=engine] .pe-theatre .pe-bk .pe-lead-ln,
 html[data-theme=engine] .pe-theatre .pe-bk .pe-sel-frame { opacity: 0; pointer-events: none; }
-html[data-theme=engine] .pe-theatre .pe-bk .pe-match-foot { fill: none; stroke: var(--p-her); stroke-width: 1.1; }
-html[data-theme=engine] .pe-theatre .pe-bk .pe-lead { fill: var(--p-her); }
-html[data-theme=engine] .pe-theatre .pe-bk .pe-lead-ln { fill: none; stroke: var(--p-her); stroke-width: 1.25; }
-html[data-theme=engine] .pe-theatre .pe-bk .pe-sel-frame { fill: none; stroke: var(--p-her); stroke-width: 0.85; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-match-foot { fill: none; stroke: var(--p-you); stroke-width: 1.1; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-lead { fill: var(--p-you); }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-lead-ln { fill: none; stroke: var(--p-you); stroke-width: 1.25; }
+html[data-theme=engine] .pe-theatre .pe-bk .pe-sel-frame { fill: none; stroke: var(--p-you); stroke-width: 0.85; }
 
-/* Her three manuscripts in the central orchestra */
-html[data-theme=engine] .pe-theatre .pe-ms .pe-box { fill: var(--leaf); stroke: var(--p-her); stroke-width: 1.15; }
-html[data-theme=engine] .pe-theatre .pe-ms .pe-h { stroke: var(--p-her); stroke-width: 0.55; opacity: .52; }
-html[data-theme=engine] .pe-theatre .pe-ms .pe-ms-t { font-family: var(--f-her); font-style: italic; font-weight: 500; fill: var(--ink-her); pointer-events: none; }
+/* Your manuscripts in the central orchestra */
+html[data-theme=engine] .pe-theatre .pe-ms .pe-box { fill: var(--leaf); stroke: var(--p-you); stroke-width: 1.15; }
+html[data-theme=engine] .pe-theatre .pe-ms .pe-h { stroke: var(--p-you); stroke-width: 0.55; opacity: .52; }
+html[data-theme=engine] .pe-theatre .pe-ms .pe-ms-t { font-family: var(--f-you); font-style: italic; font-weight: 500; fill: var(--ink-you); pointer-events: none; }
 html[data-theme=engine] .pe-theatre .pe-ms .pe-ms-prog-bg { fill: none; stroke: var(--rule); stroke-width: 0.8; opacity: .7; }
-html[data-theme=engine] .pe-theatre .pe-ms .pe-ms-prog { fill: none; stroke: var(--p-her); stroke-width: 1.6; }
+html[data-theme=engine] .pe-theatre .pe-ms .pe-ms-prog { fill: none; stroke: var(--p-you); stroke-width: 1.6; }
 
 /* Find matches */
 html[data-theme=engine] .pe-theatre .pe-bk.hit .pe-rise { transform: translateY(-6px); }
@@ -605,8 +605,8 @@ html[data-theme=engine] .pe-theatre .pe-bk.lens-2 .pe-rise { transform: translat
 html[data-theme=engine] .pe-theatre .pe-bk.lens-1 .pe-rise { transform: translateY(-6px) scale(1.10); }
 html[data-theme=engine] .pe-theatre .pe-bk.lens-1 .pe-box { stroke-width: 1.05; }
 html[data-theme=engine] .pe-theatre .pe-bk.lens-0 .pe-rise { transform: translateY(-11px) scale(1.17); }
-html[data-theme=engine] .pe-theatre .pe-bk.lens-0 .pe-box { stroke: var(--p-her); stroke-width: 1.45; }
-html[data-theme=engine] .pe-theatre .pe-bk.lens-0 .pe-t { fill: var(--ink-her); }
+html[data-theme=engine] .pe-theatre .pe-bk.lens-0 .pe-box { stroke: var(--p-you); stroke-width: 1.45; }
+html[data-theme=engine] .pe-theatre .pe-bk.lens-0 .pe-t { fill: var(--ink-you); }
 html[data-theme=engine] .pe-theatre .pe-ms.lens-0 .pe-rise { transform: translateY(-6px) scale(1.07); }
 
 /* Refined reading glass magnification at 1024 (resting titles are already >= 10.2px in 4-tier layout) */
@@ -619,10 +619,10 @@ html[data-theme=engine] .pe-theatre .pe-bk.on .pe-rise { transform: translateY(-
 html[data-theme=engine] .pe-theatre.narrow .pe-bk.on .pe-rise { transform: translateY(-5px); }
 html[data-theme=engine] .pe-theatre .pe-bk.on.lens-0 .pe-rise { transform: translateY(-12px) scale(1.18); }
 html[data-theme=engine] .pe-theatre.narrow .pe-bk.on.lens-0 .pe-rise { transform: translateY(-5px) scale(1.10); }
-html[data-theme=engine] .pe-theatre .pe-bk.on .pe-box { stroke: var(--p-her); stroke-width: 1.9; fill: var(--leaf); }
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-box { stroke: var(--p-you); stroke-width: 1.9; fill: var(--leaf); }
 html[data-theme=engine] .pe-theatre .pe-bk.on .pe-t,
-html[data-theme=engine] .pe-theatre .pe-bk.on .pe-ms-t { fill: var(--ink-her); font-weight: 600; }
-html[data-theme=engine] .pe-theatre .pe-bk.on .pe-h { stroke: var(--p-her); opacity: .78; }
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-ms-t { fill: var(--ink-you); font-weight: 600; }
+html[data-theme=engine] .pe-theatre .pe-bk.on .pe-h { stroke: var(--p-you); opacity: .78; }
 html[data-theme=engine] .pe-theatre .pe-bk.on .pe-lead,
 html[data-theme=engine] .pe-theatre .pe-bk.on .pe-lead-ln,
 html[data-theme=engine] .pe-theatre .pe-bk.on .pe-sel-frame { opacity: 1; }
@@ -651,7 +651,7 @@ html[data-theme=engine] .pe-tip-t {
   color: var(--ink);
 }
 html[data-theme=engine] .pe-tip-t.ms {
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .pe-tip-m {
   font-family: var(--f-mono);
@@ -703,7 +703,7 @@ html[data-theme=engine] .text-meta {
   font-variant-caps: normal;
   font-size: 11px;
   letter-spacing: .03em;
-  color: var(--ink-her);
+  color: var(--ink-you);
   margin-bottom: 8px;
 }
 html[data-theme=engine] .desk {
@@ -718,8 +718,8 @@ html[data-theme=engine] .desk a {
 }
 html[data-theme=engine] .desk a:hover,
 html[data-theme=engine] .desk a.on {
-  border-bottom-color: var(--p-her);
-  color: var(--ink-her);
+  border-bottom-color: var(--p-you);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .pn {
   font-family: var(--f-mono);
@@ -746,37 +746,37 @@ html[data-theme=engine] mark.hl {
   padding: 0;
   text-decoration-line: underline;
   text-decoration-style: solid;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
   text-decoration-thickness: 1.35px;
   text-underline-offset: 0.2em;
   text-decoration-skip-ink: none;
 }
 html[data-theme=engine] mark.hl.k-objection {
   text-decoration-style: wavy;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
 }
 html[data-theme=engine] mark.hl.k-question {
   text-decoration-style: dashed;
-  text-decoration-color: var(--p-her);
+  text-decoration-color: var(--p-you);
 }
 html[data-theme=engine] mark.hl.k-crossref {
   text-decoration-thickness: 1px;
-  text-decoration-color: var(--ink-her);
+  text-decoration-color: var(--ink-you);
 }
 html[data-theme=engine] mark.hl.lit,
 html[data-theme=engine] .flash {
-  outline: 1.5px solid var(--p-her);
+  outline: 1.5px solid var(--p-you);
   outline-offset: 2px;
 }
 
-/* Her notes (right margin): solid gules rule + Junicode italic */
+/* Your notes (right margin): solid gules rule + Junicode italic */
 html[data-theme=engine] .note {
-  border-left: 1.4px solid var(--p-her);
+  border-left: 1.4px solid var(--p-you);
   padding: 1px 0 2px 13px;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .note .nd {
-  color: var(--ink-her);
+  color: var(--ink-you);
   opacity: .86;
   font-size: 11.5px;
   letter-spacing: .1em;
@@ -797,28 +797,28 @@ html[data-theme=engine] .note.k-crossref .nd::before {
   font-style: italic;
 }
 html[data-theme=engine] .note .nt {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: 16px;
   line-height: 1.42;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .note .xref {
   font-family: var(--f-text);
   font-size: 13px;
-  color: var(--ink-her);
-  border-bottom: 0.6px solid color-mix(in srgb, var(--p-her) 45%, transparent);
+  color: var(--ink-you);
+  border-bottom: 0.6px solid color-mix(in srgb, var(--p-you) 45%, transparent);
 }
 html[data-theme=engine] .note.inline {
-  border-left: 1.5px solid var(--p-her);
+  border-left: 1.5px solid var(--p-you);
   padding-left: 14px;
 }
 
-/* Studio: her vertical gules pale rule beside her manuscript column */
+/* Studio: your vertical gules pale rule beside your manuscript column */
 html[data-theme=engine] .studio .manuscript {
   font-family: var(--f-text);
   color: var(--ink);
-  border-left: 1.4px solid var(--p-her);
+  border-left: 1.4px solid var(--p-you);
   padding-left: 18px;
   margin-left: -19.4px;
 }
@@ -827,7 +827,7 @@ html[data-theme=engine] .studio .chapters {
   padding-top: 8px;
 }
 html[data-theme=engine] .studio .chl {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: 15px;
   color: var(--ink-soft);
@@ -836,12 +836,12 @@ html[data-theme=engine] .studio .chl {
 }
 html[data-theme=engine] .studio .chl .cn {
   font-style: normal;
-  color: var(--p-her);
+  color: var(--p-you);
 }
 html[data-theme=engine] .studio .chl.on {
-  color: var(--ink-her);
+  color: var(--ink-you);
   text-decoration: none;
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
   padding-left: 7px;
 }
 html[data-theme=engine] .studio .chl.st-stalled,
@@ -863,9 +863,9 @@ html[data-theme=engine] .studio .chl.st-unwritten {
   }
 }
 
-/* Tethers: solid gules for hers, pecked tincture for agents */
-html[data-theme=engine] .tether.her {
-  stroke: var(--p-her);
+/* Tethers: solid gules for yours, pecked tincture for agents */
+html[data-theme=engine] .tether.you {
+  stroke: var(--p-you);
   stroke-width: 0.85;
   opacity: .68;
 }
@@ -1020,19 +1020,19 @@ html[data-theme=engine] .summon.composer::before {
   display: none;
 }
 html[data-theme=engine] .asked-q {
-  border-left: 1.2px solid var(--p-her);
+  border-left: 1.2px solid var(--p-you);
   padding-left: 9px;
-  color: var(--ink-her);
-  font-family: var(--f-her);
+  color: var(--ink-you);
+  font-family: var(--f-you);
   font-style: italic;
 }
 html[data-theme=engine] .contest,
-html[data-theme=engine] .her-reply {
+html[data-theme=engine] .your-reply {
   background: transparent;
-  border-left: 1.5px solid var(--p-her);
+  border-left: 1.5px solid var(--p-you);
   padding: 4px 0 4px 11px;
-  color: var(--ink-her);
-  font-family: var(--f-her);
+  color: var(--ink-you);
+  font-family: var(--f-you);
   font-style: italic;
 }
 html[data-theme=engine] .selbar {
@@ -1046,11 +1046,11 @@ html[data-theme=engine] .selbar {
   letter-spacing: .1em;
 }
 html[data-theme=engine] .selbar button:hover {
-  background: color-mix(in srgb, var(--p-her) 12%, transparent);
-  color: var(--ink-her);
+  background: color-mix(in srgb, var(--p-you) 12%, transparent);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .selbar .k {
-  color: var(--p-her);
+  color: var(--p-you);
   opacity: 1;
 }
 
@@ -1082,7 +1082,7 @@ html[data-theme=engine] .conf .cn {
   color: var(--ink-soft);
 }
 
-/* ---------- Her Memory — The Loci (ruled chronological ledger) ---------- */
+/* ---------- Your Memory — The Loci (ruled chronological ledger) ---------- */
 html[data-theme=engine] .page.memory .where,
 html[data-theme=engine] .page.discovery .where {
   padding: calc(24px * var(--ax-scale, 1)) calc(52px * var(--ax-scale, 1)) 0;
@@ -1105,8 +1105,8 @@ html[data-theme=engine] .modes a:hover {
   color: var(--ink);
 }
 html[data-theme=engine] .modes a.on {
-  color: var(--ink-her);
-  border-bottom-color: var(--p-her);
+  color: var(--ink-you);
+  border-bottom-color: var(--p-you);
 }
 html[data-theme=engine] .mem-split {
   grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr;
@@ -1122,7 +1122,7 @@ html[data-theme=engine] .yr {
   font-family: var(--f-mono);
   font-size: calc(12px * var(--ax-scale, 1));
   font-weight: 500;
-  color: var(--ink-her);
+  color: var(--ink-you);
   letter-spacing: .08em;
   padding: calc(12px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(5px * var(--ax-scale, 1)) calc(44px * var(--ax-scale, 1));
   border-bottom: 0.6px solid var(--ink);
@@ -1156,7 +1156,7 @@ html[data-theme=engine] .mi .mk {
   font-size: calc(10.5px * var(--ax-scale, 1));
 }
 html[data-theme=engine] .mi .mt {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   color: var(--ink);
 }
@@ -1165,11 +1165,11 @@ html[data-theme=engine] .mi:hover {
 }
 html[data-theme=engine] .mi.on {
   background: var(--leaf);
-  border-left: 3px solid var(--p-her);
+  border-left: 3px solid var(--p-you);
   padding-left: calc(41px * var(--ax-scale, 1));
 }
 html[data-theme=engine] .mi.on .mt {
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .mem-pane {
   background: var(--leaf);
@@ -1191,8 +1191,8 @@ html[data-theme=engine] .entry-title {
   font-size: calc(38px * var(--ax-scale, 1));
   color: var(--ink);
 }
-html[data-theme=engine] .page.memory.her .entry-title {
-  color: var(--ink-her);
+html[data-theme=engine] .page.memory.you .entry-title {
+  color: var(--ink-you);
 }
 html[data-theme=engine] .prov-line {
   font-family: var(--f-mono);
@@ -1206,10 +1206,10 @@ html[data-theme=engine] .entry-text p,
 html[data-theme=engine] .turn p {
   font-size: calc(var(--text-size) * var(--ax-scale, 1));
 }
-html[data-theme=engine] .entry-text.mk-her {
+html[data-theme=engine] .entry-text.mk-you {
   font-family: var(--f-text);
   color: var(--ink);
-  border-left: 1.5px solid var(--p-her);
+  border-left: 1.5px solid var(--p-you);
   padding-left: calc(18px * var(--ax-scale, 1));
 }
 html[data-theme=engine] .entry-text.mk-correspondent,
@@ -1219,8 +1219,8 @@ html[data-theme=engine] .turn.mk-correspondent {
   border-left: 1.5px solid var(--ink);
   padding-left: calc(18px * var(--ax-scale, 1));
 }
-html[data-theme=engine] .turn.mk-her {
-  border-left: 1.5px solid var(--p-her);
+html[data-theme=engine] .turn.mk-you {
+  border-left: 1.5px solid var(--p-you);
   padding-left: calc(16px * var(--ax-scale, 1));
 }
 html[data-theme=engine] .hn {
@@ -1232,10 +1232,10 @@ html[data-theme=engine] .hn blockquote.mk-book {
   padding-left: calc(14px * var(--ax-scale, 1));
   font-size: calc(17px * var(--ax-scale, 1));
 }
-html[data-theme=engine] .hn p.mk-her {
-  border-left: 1.5px solid var(--p-her);
+html[data-theme=engine] .hn p.mk-you {
+  border-left: 1.5px solid var(--p-you);
   padding-left: calc(14px * var(--ax-scale, 1));
-  color: var(--ink-her);
+  color: var(--ink-you);
   font-size: calc(17px * var(--ax-scale, 1));
 }
 html[data-theme=engine] .appears {
@@ -1246,7 +1246,7 @@ html[data-theme=engine] .hn .go {
   font-size: calc(13px * var(--ax-scale, 1));
 }
 
-/* ---------- Agents' Memory — The Intelligences (engraved Prussian-slate drafting room, unmistakably distinct from Her memory in both day and night) ---------- */
+/* ---------- Agents' Memory — The Intelligences (engraved Prussian-slate drafting room, unmistakably distinct from Your memory in both day and night) ---------- */
 html[data-theme=engine] .page.agents {
   --am-head-bg: #1B2634;
   --am-head-ink: #EEF2F7;
@@ -1277,10 +1277,10 @@ html[data-theme=engine] .page.agents {
   --am-plate-soft: #3B4B5C;
   --am-plate-rule: #9AAABB;
 
-  --am-her-bg: #F6F4EC;
-  --am-her-border: #C5BBAA;
-  --am-her-ink: #861D12;
-  --am-her-rule: #B32A1C;
+  --am-you-bg: #F6F4EC;
+  --am-you-border: #C5BBAA;
+  --am-you-ink: #861D12;
+  --am-you-rule: #B32A1C;
 
   background: var(--am-bench-bg);
 }
@@ -1314,10 +1314,10 @@ html[data-theme=engine][data-light=night] .page.agents {
   --am-plate-soft: #9BB2CA;
   --am-plate-rule: #2E4A68;
 
-  --am-her-bg: #1C1815;
-  --am-her-border: #4D443B;
-  --am-her-ink: #F08A74;
-  --am-her-rule: #E36A52;
+  --am-you-bg: #1C1815;
+  --am-you-border: #4D443B;
+  --am-you-ink: #F08A74;
+  --am-you-rule: #E36A52;
 }
 html[data-theme=engine] .page.agents[data-agent=claude] {
   --a: var(--p-claude);
@@ -1630,26 +1630,26 @@ html[data-theme=engine] .am-voice[data-agent=antigravity] {
 html[data-theme=engine] .am-voice.mk-inferred {
   border-left-style: dashed;
 }
-/* Her reply pinned as a warm rag-paper slip beside (or inside on <=1500px) the cool slate machine plate */
-html[data-theme=engine] .am-her {
+/* Your reply pinned as a warm rag-paper slip beside (or inside on <=1500px) the cool slate machine plate */
+html[data-theme=engine] .am-you {
   top: calc(132px * var(--ax-scale, 1));
   left: calc(100% + 36px * var(--ax-scale, 1));
   width: calc(250px * var(--ax-scale, 1));
   font-size: calc(15.5px * var(--ax-scale, 1));
-  background: var(--am-her-bg);
-  border: 0.8px solid var(--am-her-border);
-  border-left: 2.5px solid var(--am-her-rule);
+  background: var(--am-you-bg);
+  border: 0.8px solid var(--am-you-border);
+  border-left: 2.5px solid var(--am-you-rule);
   padding: calc(10px * var(--ax-scale, 1)) calc(14px * var(--ax-scale, 1));
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
-  color: var(--am-her-ink);
+  color: var(--am-you-ink);
 }
-html[data-theme=engine] .am-her .label {
+html[data-theme=engine] .am-you .label {
   font-style: normal;
-  color: var(--am-her-ink);
+  color: var(--am-you-ink);
 }
 @media (max-width: 1500px) {
-  html[data-theme=engine] .am-her {
+  html[data-theme=engine] .am-you {
     position: static;
     top: auto;
     left: auto;
@@ -1710,7 +1710,7 @@ html[data-theme=engine] .dl.st-dismissed .dt {
 }
 html[data-theme=engine] .dl.on {
   background: var(--leaf);
-  border-left: 3px dashed var(--p-her);
+  border-left: 3px dashed var(--p-you);
   padding-left: calc(41px * var(--ax-scale, 1));
 }
 html[data-theme=engine] .dl.st-kept.on {
@@ -1748,11 +1748,11 @@ html[data-theme=engine] .node blockquote {
 html[data-theme=engine] .node .xref {
   font-size: calc(13px * var(--ax-scale, 1));
 }
-html[data-theme=engine] .node blockquote.mk-her {
-  border-left: 1.5px solid var(--p-her);
+html[data-theme=engine] .node blockquote.mk-you {
+  border-left: 1.5px solid var(--p-you);
   padding-left: 12px;
   font-style: italic;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=engine] .node blockquote.mk-book {
   border-left: 1px solid var(--ink);
@@ -1762,17 +1762,17 @@ html[data-theme=engine] .node blockquote.mk-correspondent {
   border-left: 3px double var(--ink);
   padding-left: 12px;
 }
-html[data-theme=engine] .her-verdict {
-  border-top: 1.2px solid var(--p-her);
-  color: var(--ink-her);
+html[data-theme=engine] .your-verdict {
+  border-top: 1.2px solid var(--p-you);
+  color: var(--ink-you);
   font-style: italic;
 }
-html[data-theme=engine] .her-verdict p {
+html[data-theme=engine] .your-verdict p {
   font-size: calc(17px * var(--ax-scale, 1));
 }
-html[data-theme=engine] .her-verdict .label {
+html[data-theme=engine] .your-verdict .label {
   font-style: normal;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 @media (max-width: 1120px) {
   html[data-theme=engine] .mem-split,
@@ -1827,8 +1827,8 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
   font-family: var(--f-mono);
   font-size: 10px;
   letter-spacing: .08em;
-  border: 1px dashed var(--p-her);
-  color: var(--ink-her);
+  border: 1px dashed var(--p-you);
+  color: var(--ink-you);
   background: var(--leaf);
 }
 
@@ -1845,7 +1845,7 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
 }
 .pe-orn .pe-o-ln { fill: none; stroke: var(--ink); stroke-width: 0.7; opacity: .28; }
 .pe-orn .pe-o-hair { fill: none; stroke: var(--ink); stroke-width: 0.5; opacity: .22; }
-.pe-orn .pe-o-red { fill: none; stroke: var(--p-her); stroke-width: 0.9; opacity: .55; }
+.pe-orn .pe-o-red { fill: none; stroke: var(--p-you); stroke-width: 0.9; opacity: .55; }
 
 /* ---------- Furniture Slot: The Great Wheel (quiet architectural engraving behind the leaf) ---------- */
 .pe-wheel-wrap {
@@ -1870,7 +1870,7 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
 .pe-wheel .w-sw { fill: var(--w-ink); stroke: none; opacity: .65; }
 .pe-wheel .w-datum { fill: none; stroke: var(--w-ink); stroke-width: 0.7; opacity: .46; }
 .pe-wheel .w-datum-pip { fill: var(--ground); stroke: var(--w-idx); stroke-width: 1; opacity: .72; }
-.pe-wheel .w-cut-her { fill: none; stroke: var(--p-her); stroke-width: 1.15; opacity: .82; }
+.pe-wheel .w-cut-you { fill: none; stroke: var(--p-you); stroke-width: 1.15; opacity: .82; }
 .pe-wheel .w-cut-ag { fill: none; stroke-width: 1.05; stroke-dasharray: 3 2; opacity: .78; }
 .pe-wheel .w-leaf { fill: var(--leaf); stroke: none; }
 .pe-wheel .w-ground { fill: var(--ground); stroke: none; }
@@ -1884,15 +1884,15 @@ html[data-theme=engine] .reading-body[data-arranged-by]::before {
 
 .pe-wheel-wrap[data-surface=reader] {
   --w-ink: var(--ink);
-  --w-idx: var(--p-her);
+  --w-idx: var(--p-you);
 }
 .pe-wheel-wrap[data-surface=studio] {
-  --w-ink: var(--ink-her);
-  --w-idx: var(--p-her);
+  --w-ink: var(--ink-you);
+  --w-idx: var(--p-you);
 }
 html[data-theme=engine][data-light=night] .pe-wheel-wrap[data-surface=studio] {
-  --w-ink: var(--p-her);
-  --w-idx: var(--p-her);
+  --w-ink: var(--p-you);
+  --w-idx: var(--p-you);
 }
 html[data-theme=engine][data-light=night] .pe-wheel .w-bg {
   opacity: .38;

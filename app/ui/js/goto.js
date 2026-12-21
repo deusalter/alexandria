@@ -1,6 +1,6 @@
 /* Alexandria shell — Go to (G, or the control in the head). One field over everything: the seven places,
-   works, her manuscripts and their chapters, her notes and her memory, the agents' memory, discoveries.
-   Empty, it shows where she has been and the last answer an agent gave. Enter goes; Esc closes. */
+   works, your manuscripts and their chapters, your notes and your memory, the agents' memory, discoveries.
+   Empty, it shows where you have been and the last answer an agent gave. Enter goes; Esc closes. */
 (function () {
   'use strict';
   const { h, A } = AX;
@@ -16,8 +16,8 @@
     });
     A.works.forEach(w => out.push({ kind: 'Book', label: w.title, sub: w.author, hash: '#library/' + w.id }));
     A.texts.forEach(t => out.push({ kind: 'Text', label: A.get(t.workId).short + ' · ' + (t.short || t.title), sub: t.title, hash: '#reader/' + t.id }));
-    A.annotations.filter(a => a.note).forEach(a => out.push({ kind: 'Her note', label: a.note, sub: A.get(a.workId) ? A.get(a.workId).short : '', hash: a.textId ? '#reader/' + a.textId + '?at=' + a.id : '#library/' + a.workId, her: true }));
-    A.memories.forEach(m => out.push({ kind: 'Her memory', label: m.title || AX.lead((m.text || [])[0], 24).lead, sub: AX.date(m.date), hash: '#human-memory/' + m.id, her: true }));
+    A.annotations.filter(a => a.note).forEach(a => out.push({ kind: 'Your note', label: a.note, sub: A.get(a.workId) ? A.get(a.workId).short : '', hash: a.textId ? '#reader/' + a.textId + '?at=' + a.id : '#library/' + a.workId, you: true }));
+    A.memories.forEach(m => out.push({ kind: 'Your memory', label: m.title || AX.lead((m.text || [])[0], 24).lead, sub: AX.date(m.date), hash: '#human-memory/' + m.id, you: true }));
     A.agents.forEach(ag => ['understanding', 'interpretations', 'hypotheses', 'research'].forEach(k => (ag.memory[k] || []).forEach(x =>
       out.push({ kind: ag.name, label: x.title || x.claim || x.text || x.statement || x.question || '', hash: '#agent-memory/' + ag.id + '/' + x.id, agent: ag.id }))));
     A.discoveries.forEach(d => out.push({ kind: 'Discovery', label: d.title, sub: AX.agentName(d.agent), hash: '#discovery/' + d.id, agent: d.agent }));
@@ -34,7 +34,7 @@
     }
     return out;
   }
-  // First visit, nothing recent: the seven places and the books she has marked most (the box teaches by content).
+  // First visit, nothing recent: the seven places and the books you have marked most (the box teaches by content).
   function starters() {
     const marks = {}; A.annotations.forEach(a => { if (a.workId) marks[a.workId] = (marks[a.workId] || 0) + 1; });
     const books = A.works.filter(w => marks[w.id]).sort((a, b) => marks[b.id] - marks[a.id]).slice(0, 4)
@@ -62,7 +62,7 @@
     sel = Math.min(sel, Math.max(0, items.length - 1));
     items.forEach((x, i) => list.append(h('li', { class: 'go-item' + (i === sel ? ' on' : ''), role: 'option', 'aria-selected': i === sel ? 'true' : 'false', 'data-agent': x.agent || null,
       onmousedown: e => { e.preventDefault(); sel = i; choose(); } },
-      h('span', { class: 'go-kind label' }, x.kind), h('span', { class: 'go-label' + (x.her ? ' mk-her' : '') }, x.label), x.sub ? h('span', { class: 'go-sub label' }, x.sub) : null)));
+      h('span', { class: 'go-kind label' }, x.kind), h('span', { class: 'go-label' + (x.you ? ' mk-you' : '') }, x.label), x.sub ? h('span', { class: 'go-sub label' }, x.sub) : null)));
     if (!items.length && q) list.append(h('li', { class: 'go-none label' }, 'Nothing by that name.'));
     const on = list.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   }
