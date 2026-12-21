@@ -4,7 +4,7 @@
 import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
 
 const GRAPHS = ['planet', 'celestial', 'cloisonne', 'murmuration', 'pixelfield'];
-const PATIENCE = process.env.CI ? 40000 : 9000; // a machine without a graphics card draws slowly
+const PATIENCE = process.env.CI ? 40000 : 20000; // a machine without a graphics card, or a busy one, draws slowly
 const SIZE = { width: 520, height: 360 },
   ROOM = { left: 0, top: 0, right: 180, bottom: 0 };
 
@@ -192,11 +192,12 @@ try {
   }
   browser = await launchBrowser();
   const only = process.argv.slice(2);
-  await Promise.all(
-    GRAPHS.filter(n => !only.length || only.includes(n)).map(name =>
-      runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name)),
-    ),
-  );
+  // Two at a time: five drawings starting at once keep each other waiting.
+  const queue = GRAPHS.filter(n => !only.length || only.includes(n));
+  const lane = async () => {
+    for (let name; (name = queue.shift()); ) await runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name));
+  };
+  await Promise.all([lane(), lane()]);
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();

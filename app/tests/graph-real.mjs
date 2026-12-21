@@ -205,9 +205,9 @@ async function run() {
     let devGraph1 = null;
     await check('ten-book dev archive builds quickly with exact real shape and all ids resolving', async () => {
       const data = await buildCorpusData(DEV_ARCHIVE);
-      const t0 = performance.now();
+      const before = process.cpuUsage();
       const g = buildRealGraph(data, { seed: 1 });
-      const elapsed = performance.now() - t0;
+      const used = process.cpuUsage(before), elapsed = (used.user + used.system) / 1000; // the work it takes, not how busy the computer is
       // GitHub's shared machines are several times slower and run other suites alongside.
       const limit = process.env.CI ? 6000 : 1000;
       assert.ok(elapsed < limit, `buildRealGraph took ${elapsed.toFixed(1)} ms (limit ${limit} ms)`);
