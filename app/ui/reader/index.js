@@ -84,7 +84,7 @@ export function mount(host, route, ctx) {
   function here() {                                   // a bookmark whose words are on the open page or screen
     const P = flow.active; if (!P) return null; const s = scroller.getBoundingClientRect();
     return bookmarks().find((m) => { if (m.textId !== P.id) return false; if (!m.block) return at?.block == null; const el = P.blocks.get(m.block)?.el; if (!el) return false;
-      const r = (el._text && rangeOf(el, m.at, m.at + 1) || el).getClientRects()[0]; return r && r.top >= s.top - 4 && r.top < s.bottom - 20 && r.left >= s.left && r.left < s.right; });
+      const r = (el._text && rangeOf(el, m.at, m.at + 1) || el).getClientRects()[0]; return r && r.bottom > s.top + 2 && r.top < s.bottom - 20 && r.left >= s.left && r.left < s.right; });
   }
   function bookmark() {
     const old = here(); let list = bookmarks();
@@ -106,9 +106,10 @@ export function mount(host, route, ctx) {
     stay: () => { const p = panel.from; panel.from = null; if (p) { trail.push({ ...p, to: flow.active.id }); tellPlace(); } },
     bookmarks: () => bookmarks().sort((a, b) => upTo(a.textId, a.frac) - upTo(b.textId, b.frac)),
     notes: () => book.chapters.flatMap((c) => ctx.A.annotationsOn(c.id).filter((a) => a.quote).map((a) => ({ textId: c.id, block: a.target, start: a.start, end: a.end, quote: a.quote, note: a.note }))),
-    highlight: (q) => { looking = q; highlight(q); }, onClose: (from) => { press(buttons.contents, false); press(buttons.search, false); (from?.isConnected ? from : flow.active?.col)?.focus({ preventScroll: true }); } });
+    highlight: (q) => { looking = q; highlight(q); }, onClose: (from) => { press(buttons.contents, false); press(buttons.search, false); refocus(from); } });
+  const refocus = (from) => (from?.isConnected && root.contains(from) ? from : flow.active?.col)?.focus({ preventScroll: true });
   function togglePanel(what, by) { if (panel.open) return panel.close(); line.close(); notes.hide(); panel.from = null; panel.show(what, by); press(buttons[what], true); }
-  const line = makeTypeLine({ host: root, get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); panel.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); (from?.isConnected ? from : flow.active?.col)?.focus({ preventScroll: true }); } });
+  const line = makeTypeLine({ host: root, get: () => type, set: (t) => { type = t; store.set('type', t); flow.setType(tuned()); panel.resize(); tellPlace(); }, onClose: (from) => { press(buttons.type, false); refocus(from); } });
   function toggleType(by) { if (line.open) return line.close(); panel.close(); notes.hide(); line.show(by); press(buttons.type, true); }
 
   // ---- a printed note: beside its line already; following it lights it, and unfolds it ----

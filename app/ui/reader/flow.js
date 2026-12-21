@@ -5,7 +5,7 @@ import { hyphenatorFor } from './hyphenate.js';
 import { layoutMargins } from './margin.js';
 import { offsetAt, rangeOf, blockAt } from './offsets.js';
 
-const SAMPLE = 'the whole of that afternoon she read by the window, and when the light went she did not get up to find the lamp but sat on ';
+const SAMPLE = 'the whole of that afternoon was spent by the window, and when the light went nobody got up to find the lamp but they sat on ';
 const SVG = 'http://www.w3.org/2000/svg';
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -151,9 +151,11 @@ export function makeFlow(scroller, o) {
     if (type.turned || !active) return;
     const id = active.id, next = near(id, 1), prev = near(id, -1);
     if (next) { const P = await open(next); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { dress(P); active.page.after(P.page); settle(P); } }
-    if (prev) { const P = await open(prev); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { dress(P); active.page.before(P.page); settle(P); scroller.scrollTop += P.page.offsetHeight; } }
-    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { if (order.indexOf(pid) < order.indexOf(id)) scroller.scrollTop -= P.page.offsetHeight; P.page.remove(); pages.delete(pid); }
+    if (prev) { const P = await open(prev); if (dead || type.turned || active.id !== id) return; if (!P.page.isConnected) { dress(P); active.page.before(P.page); settle(P); shift(P.page.offsetHeight); } }
+    for (const [pid, P] of pages) if (P.page && Math.abs(order.indexOf(pid) - order.indexOf(id)) > 2) { if (P.page.isConnected && order.indexOf(pid) < order.indexOf(id)) shift(-P.page.offsetHeight); P.page.remove(); pages.delete(pid); }
   }
+  // Pages added or taken away above do not move the reader. One is taken away after the shift, or the browser clamps it.
+  function shift(d) { scroller.scrollTop += d; still += d; }
   function setActive(P) {
     if (active === P) return; active = P;
     if (type.turned) { for (const [, Q] of pages) if (Q.page && Q !== P) Q.page.remove(); if (!P.page.isConnected) scroller.append(P.page); dress(P); P.sheets = count(P); [1, -1].forEach((d) => { const n = near(P.id, d); if (n) open(n); }); }
@@ -162,8 +164,12 @@ export function makeFlow(scroller, o) {
   }
 
   // ---- where the reader is, as a place in the text: survives any change of size, width or window ----
+  // The exact words are held from the moment they are gone to until the reader moves, whatever is set in between.
+  let held = null, still = 0;
+  const hold = (p) => { held = p; still = scroller.scrollTop; };
   function place() {
     if (!active) return null;
+    if (held && held.textId === active.id) return { ...held, sheet: sheet + 1, sheets: active.sheets || 1, book: bookPlace(), title: active.title };
     const r = active.col.getBoundingClientRect(), s = scroller.getBoundingClientRect();
     const y = type.turned ? r.top + 2 : Math.max(r.top, s.top + 8), x = r.left + 4;
     let block = null, at = 0;
@@ -186,17 +192,17 @@ export function makeFlow(scroller, o) {
     tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top } = {}) {
-    const move = ++moving; const P = await open(id); if (dead || move !== moving) return null;
+    const move = ++moving; held = null; const P = await open(id); if (dead || move !== moving) return null;
     if (!type.turned && !P.page.isConnected) { for (const [, Q] of pages) Q.page?.remove(); scroller.append(P.page); dress(P); }
     active = null; setActive(P);
     if (start) { sheet = 0; if (type.turned) P.col.scrollLeft = 0; else scroller.scrollTop = P.page.offsetTop; }
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
-    tell(); return P;
+    hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at }); tell(); return P;
   }
 
   async function turn(d) {
-    const P = active; if (!P) return;
+    const P = active; if (!P) return; held = null;
     if (!type.turned) { scroller.scrollBy({ top: d * (geo.H - geo.line * 3), behavior: calm() ? 'auto' : 'smooth' }); return; }
     const to = sheet + d;
     if (to < 0 || to >= P.sheets) { const id = near(P.id, d); if (!id) return; const Q = await open(id); if (dead || active !== P) return; setActive(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = sheet * stride(); settle(Q); tell(); return; }
@@ -205,7 +211,7 @@ export function makeFlow(scroller, o) {
   // A chapter on or back; the start or the end of this one.
   async function chapterBy(d) { const id = active && near(active.id, d); return id ? go(id) : null; }
   function edge(end) {
-    const P = active; if (!P) return;
+    const P = active; if (!P) return; held = null;
     if (type.turned) { sheet = end ? P.sheets - 1 : 0; slide(P, sheet * stride()); tell(); }
     else scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) });
   }
@@ -228,11 +234,14 @@ export function makeFlow(scroller, o) {
     setActive(P); settle(P);
     const x = at.block && P.blocks.get(at.block); if (x) reveal(P, x.el._text ? rangeOf(x.el, at.at, at.at + 1) || x.el : x.el, { top: .02 });
     else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tell(); } else { scroller.scrollTop = P.page.offsetTop + Math.max(0, off); tell(); }
+    hold({ textId: P.id, block: at.block, at: at.at });
   }
-  function setType(next, given) { type = { ...type, ...next }; reflow(given); }
+  // The place is read before the setting changes: a turned page is measured differently from a scrolled one.
+  function setType(next, given) { const p = given || (active && place()); type = { ...type, ...next }; reflow(p); }
 
   const onScroll = () => {
     if (type.turned) return;
+    if (held && Math.abs(scroller.scrollTop - still) > 2) held = null;
     const y = scroller.scrollTop + geo.H * .4;
     let hit = active; for (const [, P] of pages) if (P.page?.isConnected && P.page.offsetTop <= y && P.page.offsetTop + P.page.offsetHeight > y) hit = P;
     if (hit && hit !== active) setActive(hit); tell(); active && active.onProgress?.(progress(active));
