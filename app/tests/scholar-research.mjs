@@ -70,6 +70,8 @@ async function seedOneBook(archiveDir) {
         { id: 't-phaedrus-1:2', n: 2, type: 'para', text: 'They will trust to the external written characters and not remember of themselves.' },
         { id: 't-phaedrus-1:3', n: 3, type: 'para', text: 'He said “know thyself” to me, and I will not forget it.' },
         { id: 't-phaedrus-1:4', n: 4, type: 'stanza', text: 'first line of verse\nsecond line of verse' },
+        { id: 't-phaedrus-1:5', n: 5, type: 'para', text: 'The king never agreed to this, and at last he said, “Go now.' },
+        { id: 't-phaedrus-1:6', n: 6, type: 'para', text: 'and I will never yield.” So he spoke, and left.' },
       ],
     }, null, 2),
     'utf8'
@@ -246,6 +248,37 @@ await check('Quotation verification catches nested quotes, trailing prose, guill
     const resInlineEnd = await verifyQuotations(archiveDir, { markdown: inlineEnd });
     assert.equal(resInlineEnd.ok, false);
     assert.equal(resInlineEnd.changed, 1);
+
+    // Dialogue block with unclosed inner “: untouched passes, tampered before “ fails, substring fails
+    const openDialogue = await copyQuotationFromReader(archiveDir, {
+      workId: 'w-phaedrus',
+      textId: 't-phaedrus-1',
+      blockId: 't-phaedrus-1:5',
+      sourceId: 'k',
+      page: '5',
+    });
+    assert.equal((await verifyQuotations(archiveDir, { markdown: openDialogue.markdown })).ok, true);
+    const tamperedDialogue = openDialogue.markdown.replace('never', 'gladly');
+    const resTamperedDialogue = await verifyQuotations(archiveDir, { markdown: tamperedDialogue });
+    assert.equal(resTamperedDialogue.ok, false);
+    assert.equal(resTamperedDialogue.changed, 1);
+
+    // Dialogue block with unmatched inner ”: untouched passes, tampered fails
+    const closeDialogue = await copyQuotationFromReader(archiveDir, {
+      workId: 'w-phaedrus',
+      textId: 't-phaedrus-1',
+      blockId: 't-phaedrus-1:6',
+      sourceId: 'k',
+      page: '6',
+    });
+    assert.equal((await verifyQuotations(archiveDir, { markdown: closeDialogue.markdown })).ok, true);
+    assert.equal((await verifyQuotations(archiveDir, { markdown: closeDialogue.markdown.replace('never', 'always') })).ok, false);
+
+    // Trailing prose containing its own quoted phrase from the block cannot fool verification
+    const trailingPhrase = `“I will forget it.” He called it “to me”. ${innerCopy.marker}`;
+    const resTrailing = await verifyQuotations(archiveDir, { markdown: trailingPhrase });
+    assert.equal(resTrailing.ok, false);
+    assert.equal(resTrailing.changed, 1);
   });
 });
 
@@ -399,6 +432,35 @@ await check('Research projects and notes persist in plain files, preserve hand-w
     assert.ok(handRawAfter.includes('summary: |\n  My own long\n  summary.'), 'Custom block scalar must be preserved');
     assert.ok(handRawAfter.includes('see also:\n  - a book'), 'Custom key with space must be preserved');
 
+    // Surgical update leaves untouched YAML styles byte-for-byte intact (4-space/0-space lists, multi-line flow, block title, custom kind, inline comments)
+    const handNote2Path = path.join(archiveDir, 'scholar', 'projects', proj.id, 'notes', 'rn-051.md');
+    const handNote2Raw = [
+      '---',
+      'id: rn-051',
+      'kind: hypothesis',
+      'title: |',
+      '  First line of title',
+      '  Second line # my reminder',
+      'tags:',
+      '- orwell',
+      '    - memory',
+      'flow_tags: [a,',
+      '  b]',
+      '---',
+      '',
+      'Untouched body.',
+      '',
+    ].join('\n');
+    await fs.writeFile(handNote2Path, handNote2Raw, 'utf8');
+    await updateResearchNote(archiveDir, proj.id, 'rn-051', { status: 'done' });
+    const hand2After = await fs.readFile(handNote2Path, 'utf8');
+    assert.ok(hand2After.includes('kind: hypothesis'), 'Custom kind must stay untouched');
+    assert.ok(hand2After.includes('title: |\n  First line of title\n  Second line # my reminder'), 'Multi-line block title and comment must stay untouched');
+    assert.ok(hand2After.includes('tags:\n- orwell\n    - memory'), 'Unindented and 4-space list items must stay untouched');
+    assert.ok(hand2After.includes('flow_tags: [a,\n  b]'), 'Multi-line flow array must stay untouched');
+    assert.ok(hand2After.includes('status: done'), 'Patched status must be written');
+    assert.ok(hand2After.endsWith('\n\nUntouched body.\n'), 'Untouched body must remain verbatim');
+
     // Link evidence to claim and verify readable plain Markdown file on disk
     const updatedEvidence = await updateResearchNote(archiveDir, proj.id, e1.id, {
       parentId: c1.id,
@@ -430,19 +492,19 @@ await check('Research projects and notes persist in plain files, preserve hand-w
     assert.equal(byKind.length, 1);
 
     const pInfo = await getProject(archiveDir, proj.id);
-    assert.equal(pInfo.noteCount, 4);
+    assert.equal(pInfo.noteCount, 5);
     assert.deepEqual(pInfo.counts, { question: 1, claim: 2, evidence: 1 });
 
     // Deleting the highest-numbered note never allows its ID to be reused
-    const delHand = await deleteResearchNote(archiveDir, proj.id, 'rn-050');
+    const delHand = await deleteResearchNote(archiveDir, proj.id, 'rn-051');
     assert.ok(delHand.trashedTo.startsWith('trash/scholar/notes/'));
-    assert.equal(await getResearchNote(archiveDir, proj.id, 'rn-050'), null);
+    assert.equal(await getResearchNote(archiveDir, proj.id, 'rn-051'), null);
 
     const nextNote = await createResearchNote(archiveDir, proj.id, {
       kind: 'question',
       title: 'Fresh note after deletion',
     });
-    assert.equal(nextNote.id, 'rn-051', 'Deleted research note ID must never be reused');
+    assert.equal(nextNote.id, 'rn-052', 'Deleted research note ID must never be reused');
 
     // Update project & trash project (never permanent delete)
     const pUpd = await updateProject(archiveDir, proj.id, { title: 'Memory & Writing' });

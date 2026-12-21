@@ -331,8 +331,10 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
   }
 
   const body = text.slice(fmMatch[0].length);
-  const rawKind = fm.kind != null ? String(fm.kind).trim().toLowerCase() : '';
-  const kind = NOTE_KINDS.has(rawKind) ? rawKind : 'evidence';
+  const rawKind = fm.kind != null ? String(fm.kind).trim() : '';
+  const lowerKind = rawKind.toLowerCase();
+  // Preserve hand-written custom kinds verbatim when reading; default only when absent
+  const kind = NOTE_KINDS.has(lowerKind) ? lowerKind : (rawKind || 'evidence');
   const titleStr = fm.title !== undefined && fm.title !== null && String(fm.title).trim() !== ''
     ? String(fm.title)
     : fallbackId;
@@ -344,7 +346,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
     : projectId;
   const statusStr = fm.status !== undefined && fm.status !== null && String(fm.status).trim() !== ''
     ? String(fm.status)
-    : DEFAULT_STATUS_BY_KIND[kind];
+    : (DEFAULT_STATUS_BY_KIND[kind] || 'open');
 
   return {
     note: {
@@ -718,6 +720,93 @@ export async function createResearchNote(archiveDir, projectId, input) {
   });
 }
 
+function serializeFieldLines(key, note) {
+  if (key === 'kind' || key === 'title' || key === 'status' || key === 'updated') {
+    return [`${key}: ${yamlScalar(note[key])}`];
+  }
+  if (key === 'parentId') {
+    return note.parentId ? [`parentId: ${yamlScalar(note.parentId)}`] : [];
+  }
+  if (key === 'relatedIds') {
+    if (!note.relatedIds?.length) return [];
+    return ['relatedIds:', ...note.relatedIds.map((r) => `  - ${yamlScalar(r)}`)];
+  }
+  if (key === 'tags') {
+    if (!note.tags?.length) return [];
+    return ['tags:', ...note.tags.map((t) => `  - ${yamlScalar(t)}`)];
+  }
+  if (key === 'links') {
+    if (!note.links?.length) return [];
+    const out = ['links:'];
+    for (const l of note.links) {
+      const entries = Object.entries(l).filter(([, v]) => v !== null && v !== undefined && v !== '');
+      entries.forEach(([k, v], idx) => {
+        out.push(`${idx === 0 ? '  - ' : '    '}${k}: ${yamlScalar(v)}`);
+      });
+    }
+    return out;
+  }
+  return [];
+}
+
+/**
+ * Surgically patch only the keys present in `patch` (plus `updated`) inside an existing
+ * Markdown note's YAML front matter, leaving every untouched key, comment, indentation,
+ * multi-line scalar, flow array, and untouched body byte-for-byte verbatim.
+ */
+function patchNoteMarkdown(rawText, patch, updatedNote) {
+  const hasBom = rawText.startsWith('\uFEFF');
+  const text = hasBom ? rawText.slice(1) : rawText;
+  const eol = text.includes('\r\n') ? '\r\n' : '\n';
+  const fmMatch = /^---(\r?\n)([\s\S]*?)\r?\n---(\r?\n\r?\n|\r?\n|$)/.exec(text);
+  if (!fmMatch) {
+    return serializeNoteMarkdown(updatedNote);
+  }
+
+  const fmLines = fmMatch[2].split(/\r?\n/);
+  const entries = [];
+  for (const line of fmLines) {
+    // A new top-level YAML key starts at column 0, is not a comment, and is not a sequence item (`- `)
+    const keyMatch = /^([A-Za-z0-9_][A-Za-z0-9_ .-]*):(?:\s|$)/.exec(line);
+    if (keyMatch && !line.startsWith('-')) {
+      entries.push({ key: keyMatch[1].trim(), lines: [line] });
+    } else if (entries.length) {
+      entries[entries.length - 1].lines.push(line);
+    } else {
+      entries.push({ key: null, lines: [line] });
+    }
+  }
+
+  const keysToRewrite = new Set(['updated']);
+  for (const k of ['kind', 'title', 'status', 'parentId', 'relatedIds', 'tags', 'links']) {
+    if (patch[k] !== undefined) keysToRewrite.add(k);
+  }
+
+  const seen = new Set();
+  const outLines = [];
+  for (const entry of entries) {
+    if (entry.key && keysToRewrite.has(entry.key)) {
+      if (!seen.has(entry.key)) {
+        seen.add(entry.key);
+        outLines.push(...serializeFieldLines(entry.key, updatedNote));
+      }
+    } else {
+      outLines.push(...entry.lines);
+    }
+  }
+
+  for (const key of keysToRewrite) {
+    if (!seen.has(key)) {
+      outLines.push(...serializeFieldLines(key, updatedNote));
+    }
+  }
+
+  const rawBody = text.slice(fmMatch[0].length);
+  const finalBody = patch.body !== undefined ? String(patch.body ?? '') : rawBody;
+  const sep = fmMatch[3] || (finalBody ? `${eol}${eol}` : eol);
+  return `${hasBom ? '\uFEFF' : ''}---${eol}${outLines.join(eol)}${eol}---${sep}${finalBody}`;
+}
+
 export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
   assertSafeId(projectId, 'projectId');
   assertSafeId(noteId, 'noteId');
@@ -738,10 +827,10 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
       throw err;
     }
 
-    const { note: existing, extraFrontMatterLines } = parseNoteMarkdownWithMeta(raw, noteId, projectId);
+    const { note: existing } = parseNoteMarkdownWithMeta(raw, noteId, projectId);
 
     const kind = patch.kind !== undefined ? String(patch.kind).trim().toLowerCase() : existing.kind;
-    if (!NOTE_KINDS.has(kind)) {
+    if (patch.kind !== undefined && !NOTE_KINDS.has(kind)) {
       throw httpError(400, 'Research note kind must be question, claim, or evidence.');
     }
     const title = patch.title !== undefined
@@ -773,7 +862,7 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
       updated: new Date().toISOString(),
     };
 
-    await atomicWriteFile(filePath, serializeNoteMarkdown(updated, extraFrontMatterLines), 'utf8');
+    await atomicWriteFile(filePath, patchNoteMarkdown(raw, patch, updated), 'utf8');
     return updated;
   });
 }

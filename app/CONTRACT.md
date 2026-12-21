@@ -23,16 +23,18 @@ Plain files a person or a coding agent can read without the app. Every write is 
   notes/<work-id>.jsonl              your marks and notes, one JSON object per line
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
-  memory/agents/<agent>/*.jsonl      what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
-  privacy/exclusions.json            refs and scopes marked never to be sent to agents, plus explicit allow overrides
-  privacy/outbound.jsonl             append-only ledger of exact passages sent to agents (full text + sha256)
-  proposals/notes.jsonl              notes proposed by agents (never written into notes/)
-  scholar/quotations/<id>.json       saved quotations copied from the Reader with source provenance
-  scholar/projects/<id>/             research projects (project.json + notes/<id>.md with YAML front matter)
-  summons/<id>.json                  each time an agent was asked: anchor, your prompt, the reply, the residue
-  trash/                             deleted agent memory, archived reader replies, deleted proposals
+  memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
+  memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
+  privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
+  privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
+  proposals/notes.jsonl                notes proposed by agents (never written into notes/)
+  scholar/quotations/<id>.json         saved quotations copied from the Reader with source provenance
+  scholar/projects/<id>/               research projects (project.json + notes/<id>.md with YAML front matter)
+  summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
+  trash/                               deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/`)
   state.json                         interface state (theme, last place, reading positions)
-  .alexandria/index.db               rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
+  .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
+  .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
 ```
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.

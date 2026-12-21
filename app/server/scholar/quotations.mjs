@@ -304,17 +304,19 @@ function extractLastQuotedSpan(segment) {
 
   if (closeChar === '”' || closeChar === '»') {
     const openChar = closeChar === '”' ? '“' : '«';
-    let depth = 1;
-    for (let i = closeIdx - 1; i >= 0; i--) {
-      if (s[i] === closeChar) depth += 1;
-      else if (s[i] === openChar) {
-        depth -= 1;
-        if (depth === 0) {
-          return s.slice(i + 1, closeIdx);
-        }
+    // Scan forward up to closeIdx to find the outermost opening quote of the span ending at closeIdx.
+    // This handles nested inner quotes AND dialogue passages containing an unclosed inner “ or unmatched inner ”.
+    let depth = 0;
+    let outerStart = -1;
+    for (let i = 0; i < closeIdx; i++) {
+      if (s[i] === openChar) {
+        if (depth === 0) outerStart = i;
+        depth += 1;
+      } else if (s[i] === closeChar) {
+        if (depth > 0) depth -= 1;
       }
     }
-    return null;
+    return outerStart !== -1 ? s.slice(outerStart + 1, closeIdx) : null;
   }
 
   // Straight double quote: find matching opening quote in the segment
@@ -733,22 +735,54 @@ export async function resolveQuotationTarget(archiveDir, idOrMarker) {
   };
 }
 
-function compareQuoteToBlock(actualQuote, blockText, recordedStart, recordedEnd) {
-  if (
+function compareQuoteToBlock(actualQuote, blockText, recordedStart, recordedEnd, savedQuote = null) {
+  const hasRecordedSpan =
     recordedStart != null &&
     recordedEnd != null &&
     recordedStart >= 0 &&
     recordedEnd <= blockText.length &&
-    blockText.slice(recordedStart, recordedEnd) === actualQuote
-  ) {
-    return { status: 'exact', shifted: false, expected: actualQuote };
+    recordedEnd > recordedStart;
+
+  if (hasRecordedSpan) {
+    const expected = blockText.slice(recordedStart, recordedEnd);
+    if (actualQuote === expected) {
+      return { status: 'exact', shifted: false, expected };
+    }
+    if (normalizeForLooseComparison(actualQuote) === normalizeForLooseComparison(expected)) {
+      return {
+        status: 'whitespace_diff',
+        shifted: false,
+        expected,
+        reason: 'Quotation matches source only after normalizing whitespace or quotation marks.',
+      };
+    }
+    // Only treat as a shifted exact match if the manuscript still holds the exact originally-copied quote
+    // and that full quote moved to a different offset in the source block.
+    if (savedQuote && actualQuote === savedQuote) {
+      const shiftedIdx = blockText.indexOf(actualQuote);
+      if (shiftedIdx !== -1) {
+        return {
+          status: 'exact',
+          shifted: true,
+          foundStart: shiftedIdx,
+          foundEnd: shiftedIdx + actualQuote.length,
+          expected: actualQuote,
+        };
+      }
+    }
+    return {
+      status: 'changed',
+      shifted: false,
+      expected,
+      reason: 'Quotation no longer matches the source block.',
+    };
   }
 
   const exactIdx = blockText.indexOf(actualQuote);
   if (exactIdx !== -1) {
     return {
       status: 'exact',
-      shifted: true,
+      shifted: false,
       foundStart: exactIdx,
       foundEnd: exactIdx + actualQuote.length,
       expected: actualQuote,
@@ -758,26 +792,18 @@ function compareQuoteToBlock(actualQuote, blockText, recordedStart, recordedEnd)
   const normActual = normalizeForLooseComparison(actualQuote);
   const normBlock = normalizeForLooseComparison(blockText);
   if (normActual && normBlock.includes(normActual)) {
-    const expected =
-      recordedStart != null && recordedEnd != null && recordedEnd <= blockText.length
-        ? blockText.slice(recordedStart, recordedEnd)
-        : blockText;
     return {
       status: 'whitespace_diff',
       shifted: false,
-      expected,
+      expected: blockText,
       reason: 'Quotation matches source only after normalizing whitespace or quotation marks.',
     };
   }
 
-  const expected =
-    recordedStart != null && recordedEnd != null && recordedEnd <= blockText.length
-      ? blockText.slice(recordedStart, recordedEnd)
-      : blockText;
   return {
     status: 'changed',
     shifted: false,
-    expected,
+    expected: blockText,
     reason: 'Quotation no longer matches the source block.',
   };
 }
@@ -892,7 +918,7 @@ export async function verifyQuotations(
         continue;
       }
 
-      const cmp = compareQuoteToBlock(actualQuote, block.text, ref.start, ref.end);
+      const cmp = compareQuoteToBlock(actualQuote, block.text, ref.start, ref.end, savedRecord?.quote || null);
       results.push({
         id: ref.id || null,
         status: cmp.status,
