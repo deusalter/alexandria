@@ -1,0 +1,460 @@
+#!/usr/bin/env node
+// SQLite archive index, incremental sync, linked notes, resilience, and watcher test suite.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import {
+  ensureArchiveLayout,
+  loadArchive,
+  getArchiveHealth,
+  getTextById,
+  getTextsByIds,
+  getWorkTexts,
+  getWorkById,
+  getLinkedNotes,
+  getLinkedNoteById,
+  retainArchiveIndex,
+  releaseArchiveIndex,
+  ArchiveIndex,
+} from '../server/archive.mjs';
+import { buildCorpusData } from '../server/corpus.mjs';
+import { importEpubBuffer } from '../server/epub.mjs';
+import {
+  createAnnotation,
+  createManuscript,
+  saveManuscriptChapter,
+  createMemoryEntry,
+  putState,
+} from '../server/writes.mjs';
+import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
+import { createSampleEpub } from './ui-harness.mjs';
+
+const __dir = path.dirname(fileURLToPath(import.meta.url));
+const APP_DIR = path.resolve(__dir, '..');
+const DEV_ARCHIVE = path.join(APP_DIR, 'dev-archive');
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.message ? err.message.replace(/\s+/g, ' ').trim() : String(err);
+    console.log(`FAIL: ${name} — ${msg}`);
+  }
+}
+
+async function waitForEvent(emitter, event, predicate, timeoutMs = 4000) {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      emitter.off(event, handler);
+      reject(new Error(`Timed out waiting for ${event} after ${timeoutMs} ms`));
+    }, timeoutMs);
+    function handler(payload) {
+      try {
+        if (!predicate || predicate(payload)) {
+          clearTimeout(timer);
+          emitter.off(event, handler);
+          resolve(payload);
+        }
+      } catch (err) {
+        clearTimeout(timer);
+        emitter.off(event, handler);
+        reject(err);
+      }
+    }
+    emitter.on(event, handler);
+  });
+}
+
+async function run() {
+  const tmpEmpty = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-idx-empty-'));
+  const tmpWork = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-idx-work-'));
+  const tmpWatch = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-idx-watch-'));
+
+  try {
+    // 1. Empty archive
+    await check('empty archive builds SQLite index cleanly with zero counts', async () => {
+      await ensureArchiveLayout(tmpEmpty);
+      const health = await getArchiveHealth(tmpEmpty);
+      assert.equal(health.ok, true);
+      for (const k of ['works', 'texts', 'annotations', 'manuscripts', 'memory', 'summons']) {
+        assert.equal(health.counts[k], 0, `Expected ${k} = 0`);
+      }
+      const dbPath = path.join(tmpEmpty, '.alexandria', 'index.db');
+      const st = await fs.stat(dbPath);
+      assert.ok(st.isFile() && st.size > 0, 'index.db was not created');
+
+      const lean = await loadArchive(tmpEmpty, { includeBlocks: false });
+      assert.deepEqual(lean.works, []);
+      assert.deepEqual(lean.texts, []);
+    });
+
+    // 2. Ten-book dev-archive cold + warm sync + chapter on-demand
+    await check('dev-archive cold/warm index sync and single-chapter on-demand loading', async () => {
+      const idx = new ArchiveIndex(DEV_ARCHIVE).open();
+      try {
+        const s1 = await idx.sync({ force: true });
+        assert.ok(s1.filesScanned >= 700, `Expected >= 700 files scanned, got ${s1.filesScanned}`);
+        const s2 = await idx.sync({ force: true });
+        assert.equal(s2.changed, false, 'Second sync with no changes should report changed: false');
+        assert.equal(s2.filesUpdated, 0, 'Warm sync should update 0 files');
+
+        const health = idx.getHealth();
+        assert.equal(health.counts.works, 10);
+        assert.ok(health.counts.texts >= 700);
+
+        const lean = idx.loadArchiveData({ includeBlocks: false });
+        assert.equal(lean.works.length, 10);
+        assert.equal(lean.texts.length, health.counts.texts);
+        assert.equal(lean.texts[0].blocks.length, 0, 'Lean mode should omit blocks');
+        assert.ok(lean.texts[0].blockCount > 0, 'Lean mode must preserve blockCount');
+        assert.ok(lean.texts[0].chars > 0, 'Lean mode must include chars');
+
+        const mdTexts = idx.getWorkTexts('w-moby-dick', { includeBlocks: false });
+        assert.ok(mdTexts.length > 100);
+        const second = idx.getTextById(mdTexts[1].id);
+        assert.ok(second && second.blocks.length > 0, 'getTextById must return full blocks');
+        assert.equal(second.prevId, mdTexts[0].id);
+        assert.equal(second.nextId, mdTexts[2].id);
+        assert.ok(Array.isArray(second.annotations));
+        assert.ok(second.chars > 0);
+      } finally {
+        idx.close();
+      }
+    });
+
+    // 3. Delete index.db and corrupt index.db recovery
+    await check('deleting or corrupting .alexandria/index.db rebuilds automatically', async () => {
+      await ensureArchiveLayout(tmpWork);
+      const imp = await importEpubBuffer(tmpWork, createSampleEpub(), 'northern-soundings.epub');
+      const firstId = imp.texts[0];
+      const before = await loadArchive(tmpWork);
+      assert.equal(before.works.length, 1);
+      assert.ok(before.texts.length >= 2);
+
+      // Delete index.db
+      const dbPath = path.join(tmpWork, '.alexandria', 'index.db');
+      await fs.rm(dbPath, { force: true });
+      const afterDelete = await loadArchive(tmpWork);
+      assert.equal(afterDelete.works.length, 1);
+      assert.equal(afterDelete.texts.length, before.texts.length);
+      assert.equal(afterDelete.texts[0].id, firstId);
+
+      // Corrupt index.db with garbage bytes
+      await fs.writeFile(dbPath, Buffer.from('not a valid sqlite database at all! 1234567890'));
+      const afterCorrupt = await loadArchive(tmpWork);
+      assert.equal(afterCorrupt.works.length, 1);
+      assert.equal(afterCorrupt.texts.length, before.texts.length);
+      assert.equal(afterCorrupt.texts[0].blocks[0].text, before.texts[0].blocks[0].text);
+    });
+
+    // 4. Incremental sync of hand-edited book, import fields, annotations, manuscripts, memories, agent memory, summons, state
+    await check('incremental sync updates only modified files and preserves all fields', async () => {
+      const idx = retainArchiveIndex(tmpWork, { watch: false });
+      try {
+        await idx.sync({ force: true });
+        const initial = idx.loadArchiveData();
+        const work = initial.works[0];
+        const ch0 = initial.texts[0];
+        const ch1 = initial.texts[1];
+
+        // Hand-edit only chapter 2 JSON with rich import fields
+        const textDir = path.join(tmpWork, 'books', work.id, 'text');
+        const textFiles = (await fs.readdir(textDir)).filter((f) => f.endsWith('.json')).sort();
+        const ch1Path = path.join(textDir, textFiles[1]);
+        const ch1Raw = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+        ch1Raw.matter = 'body';
+        ch1Raw.depth = 1;
+        ch1Raw.tocPath = ['Part I', ch1Raw.title];
+        ch1Raw.pageStart = 12;
+        ch1Raw.pageEnd = 19;
+        ch1Raw.blocks.push({
+          id: `${ch1.id}:extra`,
+          n: ch1Raw.blocks.length + 1,
+          kind: 'table',
+          headers: ['Station', 'Depth'],
+          rows: [['Trosay', '14 fathoms']],
+          caption: 'Soundings table',
+          strong: [[0, 7]],
+        });
+        await atomicWriteJson(ch1Path, ch1Raw);
+
+        const sEdit = await idx.sync({ force: true });
+        assert.equal(sEdit.changed, true);
+        assert.equal(sEdit.filesUpdated, 1, `Expected only 1 file updated, got ${sEdit.filesUpdated}`);
+
+        const reloadedCh1 = idx.getTextById(ch1.id);
+        assert.equal(reloadedCh1.matter, 'body');
+        assert.equal(reloadedCh1.depth, 1);
+        assert.deepEqual(reloadedCh1.tocPath, ['Part I', ch1Raw.title]);
+        assert.equal(reloadedCh1.pageStart, 12);
+        const tblBlk = reloadedCh1.blocks.find((b) => b.id === `${ch1.id}:extra`);
+        assert.ok(tblBlk && tblBlk.kind === 'table' && tblBlk.caption === 'Soundings table');
+
+        // Edit meta.json with new import fields + startTextId
+        const metaPath = path.join(tmpWork, 'books', work.id, 'meta.json');
+        const metaRaw = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+        metaRaw.cover = 'cover.jpg';
+        metaRaw.collections = ['Sea'];
+        metaRaw.tags = ['hydrography'];
+        metaRaw.sourceFormat = 'epub';
+        metaRaw.startTextId = ch1.id;
+        await atomicWriteJson(metaPath, metaRaw);
+
+        await idx.sync({ force: true });
+        const wReloaded = idx.getWorkById(work.id);
+        assert.equal(wReloaded.cover, 'cover.jpg');
+        assert.deepEqual(wReloaded.collections, ['Sea']);
+        assert.equal(wReloaded.startTextId, ch1.id);
+
+        // Verify corpus resolveDefaults prefers startTextId
+        const corpus = await buildCorpusData(tmpWork, { includeBlocks: false });
+        assert.equal(corpus.meta.defaults.text, ch1.id, 'Expected default text to prefer startTextId');
+        assert.equal(corpus.meta.textOnDemand, true);
+
+        // Create annotation, manuscript, memory (her + yours), agent memory, summon, state
+        await createAnnotation(tmpWork, {
+          textId: ch0.id,
+          block: 1,
+          start: 0,
+          end: 10,
+          quote: ch0.blocks[0].text.slice(0, 10),
+          kind: 'note',
+          note: 'Chart note.',
+        });
+        const ms = await createManuscript(tmpWork, { title: 'Soundings Draft', kind: 'novel' });
+        await saveManuscriptChapter(tmpWork, ms.manuscript.id, 1, {
+          title: 'First Chapter',
+          text: 'The lead line went straight down.',
+        });
+        await createMemoryEntry(tmpWork, {
+          date: '2026-12-18',
+          title: 'Pier walk',
+          body: 'Cold mist over the breakwater.',
+        });
+        // Also write a memory under memory/yours/
+        await atomicWriteFile(
+          path.join(tmpWork, 'memory', 'yours', '2026-12-19-harbour.md'),
+          '---\nid: h-2026-12-19\ndate: 2026-12-19\ntitle: Harbour light\nkind: journal\n---\n\nGreen lantern on the quay.\n'
+        );
+        // Agent memory & summon
+        await atomicWriteFile(
+          path.join(tmpWork, 'memory', 'agents', 'claude', 'understanding.jsonl'),
+          JSON.stringify({ id: 'cl-u-01', title: 'Focus', text: 'Working on charts.', updated: '2026-12-19' }) + '\n'
+        );
+        await atomicWriteJson(path.join(tmpWork, 'summons', 's-01.json'), {
+          id: 's-01',
+          date: '2026-12-19',
+          surface: 'reader',
+          agent: 'codex',
+          anchor: { ref: `${ch0.id}:1`, quote: 'coast' },
+          prompt: '@codex count occurrences',
+          response: ['Found 3 occurrences.'],
+          residue: { gloss: 'Three mentions of coast.' },
+        });
+        await putState(tmpWork, { key: 'theme', value: 'mordant' });
+
+        // Put a fake deleted book inside trash/books/ — must be ignored!
+        await atomicWriteJson(path.join(tmpWork, 'trash', 'books', 'w-deleted-123', 'meta.json'), {
+          id: 'w-deleted',
+          title: 'Should Be Ignored',
+        });
+
+        await idx.sync({ force: true });
+        const full = idx.loadArchiveData();
+        assert.equal(full.works.length, 1, 'trash/books must not appear in works');
+        assert.equal(full.annotations.length, 1);
+        assert.equal(full.works[0].annotationCount, 1);
+        assert.equal(full.manuscripts.length, 1);
+        assert.equal(full.manuscripts[0].chapters.length, 1);
+        assert.equal(full.memories.length, 2, 'Both memory/her and memory/yours must load');
+        assert.equal(full.agentMemory.claude.understanding.length, 1);
+        assert.equal(full.summons.length, 1);
+        assert.equal(full.state.theme, 'mordant');
+
+        // getTextById must include the chapter's annotations
+        const ch0WithAnn = idx.getTextById(ch0.id);
+        assert.equal(ch0WithAnn.annotations.length, 1);
+        assert.equal(ch0WithAnn.annotations[0].note, 'Chart note.');
+
+        // Batch helper getTextsByIds
+        const batch = await getTextsByIds(tmpWork, [ch0.id, ch1.id]);
+        assert.equal(batch.length, 2);
+
+        // getWorkTexts without blocks
+        const wt = await getWorkTexts(tmpWork, work.id, { includeBlocks: false });
+        assert.equal(wt.length, full.texts.length);
+        assert.equal(wt[0].blocks.length, 0);
+      } finally {
+        releaseArchiveIndex(tmpWork);
+      }
+    });
+
+    // 5. Linked notes (memory/notes/**) nested 6+ deep, wikilinks, backlinks, tasks, blocks, features
+    await check('linked notes under memory/notes/** index deeply nested folders, links, and backlinks', async () => {
+      const notesRoot = path.join(tmpWork, 'memory', 'notes');
+      const deepRel = 'Projects/Sea/North/Charts/1857/Trosay/Soundings.md';
+      await atomicWriteFile(
+        path.join(notesRoot, ...deepRel.split('/')),
+        [
+          '---',
+          'title: Trosay Soundings',
+          'tags: [hydrography, charts]',
+          'aliases: [Soundings Note]',
+          '---',
+          '',
+          '# Trosay Soundings',
+          '',
+          'Lead line measurements near [[Datum]] and [[Missing Reef]] and [Admiralty](https://example.com). ^b-lead',
+          '',
+          '- [ ] Verify bench mark #fieldwork',
+          '- [x] Check tide table',
+          '',
+          '> [!note] Tidal range',
+          '> ==Fourteen feet== at spring.',
+          '',
+          '| Place | Depth |',
+          '| --- | --- |',
+          '| Cove | 12m |',
+          '',
+          '```txt',
+          'raw log',
+          '```',
+        ].join('\n')
+      );
+      await atomicWriteFile(
+        path.join(notesRoot, 'Datum.md'),
+        '# Datum\n\nSee [[Soundings Note#Trosay Soundings|Trosay]] and ![[raw-notes.txt]].\n'
+      );
+      await atomicWriteFile(
+        path.join(notesRoot, 'raw-notes.txt'),
+        'Plain text field log without frontmatter.\n'
+      );
+
+      const list = await getLinkedNotes(tmpWork);
+      assert.equal(list.length, 3, `Expected 3 linked notes, got ${list.length}`);
+
+      const deepNote = await getLinkedNoteById(tmpWork, `note:${deepRel}`);
+      assert.ok(deepNote, 'Deep nested note not found');
+      assert.equal(deepNote.folder, 'Projects/Sea/North/Charts/1857/Trosay');
+      assert.equal(deepNote.title, 'Trosay Soundings');
+      assert.ok(deepNote.tags.includes('hydrography') && deepNote.tags.includes('fieldwork'));
+      assert.deepEqual(deepNote.aliases, ['Soundings Note']);
+      assert.equal(deepNote.headings.length, 1);
+      assert.equal(deepNote.blocks.length, 1);
+      assert.equal(deepNote.blocks[0].id, 'b-lead');
+      assert.equal(deepNote.tasks.length, 2);
+      assert.equal(deepNote.features.tables, 1);
+      assert.equal(deepNote.features.callouts, 1);
+      assert.equal(deepNote.features.highlights, 1);
+      assert.equal(deepNote.features.code, 1);
+
+      // Forward links from Soundings.md
+      const datumLnk = deepNote.links.find((l) => l.targetRaw === 'Datum');
+      const missingLnk = deepNote.links.find((l) => l.targetRaw === 'Missing Reef');
+      const extLnk = deepNote.links.find((l) => l.targetRaw === 'https://example.com');
+      assert.equal(datumLnk?.status, 'resolved');
+      assert.equal(datumLnk?.targetId, 'note:Datum.md');
+      assert.equal(missingLnk?.status, 'unresolved');
+      assert.equal(extLnk?.status, 'external');
+
+      // Backlink from Datum.md via alias "Soundings Note"
+      assert.equal(deepNote.backlinks.length, 1);
+      assert.equal(deepNote.backlinks[0].srcId, 'note:Datum.md');
+      assert.equal(deepNote.backlinks[0].heading, 'Trosay Soundings');
+      assert.equal(deepNote.backlinks[0].alias, 'Trosay');
+
+      // Plain .txt file indexed and linked as embed
+      const txtNote = await getLinkedNoteById(tmpWork, 'note:raw-notes.txt');
+      assert.ok(txtNote && txtNote.ext === '.txt');
+      assert.equal(txtNote.backlinks.length, 1);
+      assert.equal(txtNote.backlinks[0].kind, 'embed');
+    });
+
+    // 6. Malformed files do not crash sync
+    await check('malformed JSON and JSONL files are tolerated without crashing sync', async () => {
+      await atomicWriteFile(path.join(tmpWork, 'notes', 'w-broken.jsonl'), '{"id":"a-good","note":"ok"}\n{broken json\n');
+      await atomicWriteFile(path.join(tmpWork, 'summons', 's-bad.json'), '{not valid json');
+      const data = await loadArchive(tmpWork);
+      assert.ok(data.annotations.some((a) => a.id === 'a-good'), 'Valid JSONL row should survive malformed sibling');
+    });
+
+    // 7. File watcher detects external hand edits and emits granular change events
+    await check('file watcher detects hand edits externally and emits change events', async () => {
+      await ensureArchiveLayout(tmpWatch);
+      const imp = await importEpubBuffer(tmpWatch, createSampleEpub(), 'watcher-book.epub');
+      const workId = imp.work.id;
+      const textId = imp.texts[0];
+
+      const idx = retainArchiveIndex(tmpWatch, { watch: true });
+      try {
+        await idx.sync({ force: true });
+
+        // Edit a chapter externally on disk
+        const textDir = path.join(tmpWatch, 'books', workId, 'text');
+        const files = (await fs.readdir(textDir)).filter((f) => f.endsWith('.json')).sort();
+        const chPath = path.join(textDir, files[0]);
+        const ch = JSON.parse(await fs.readFile(chPath, 'utf8'));
+        ch.blocks[0].text = 'Externally hand-edited opening sentence for watcher test.';
+
+        const evtPromise = waitForEvent(
+          idx,
+          'change',
+          (ev) => ev.changes.some((c) => c.kind === 'text' && c.id === textId),
+          5000
+        );
+        await atomicWriteJson(chPath, ch);
+        const ev = await evtPromise;
+        assert.equal(ev.changed, true);
+        assert.equal(ev.filesUpdated, 1);
+
+        const updated = idx.getTextById(textId);
+        assert.equal(updated.blocks[0].text, 'Externally hand-edited opening sentence for watcher test.');
+
+        // Also add a linked note externally and verify watcher picks it up
+        const noteEvtPromise = waitForEvent(
+          idx,
+          'change',
+          (e) => e.changes.some((c) => c.kind === 'note-doc' && c.relPath === 'watched.md'),
+          5000
+        );
+        await atomicWriteFile(
+          path.join(tmpWatch, 'memory', 'notes', 'watched.md'),
+          '# Watched Note\n\nAppeared on disk.\n'
+        );
+        await noteEvtPromise;
+        const watched = idx.getLinkedNoteById('note:watched.md');
+        assert.ok(watched && watched.title === 'Watched Note');
+      } finally {
+        releaseArchiveIndex(tmpWatch);
+      }
+    });
+
+    // 8. Verify temp archive removal succeeds cleanly after close (no leaked Windows file handles)
+    await check('closing archive index releases all file locks on Windows', async () => {
+      await fs.rm(tmpWatch, { recursive: true, force: false });
+      const exists = await fs.access(tmpWatch).then(() => true, () => false);
+      assert.equal(exists, false, 'tmpWatch directory was not cleanly removed');
+    });
+  } finally {
+    await fs.rm(tmpEmpty, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(tmpWork, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(tmpWatch, { recursive: true, force: true }).catch(() => {});
+  }
+
+  console.log(`failed: ${failed}`);
+  process.exitCode = failed === 0 ? 0 : 1;
+}
+
+run().catch((err) => {
+  console.error(err);
+  failed += 1;
+  console.log(`failed: ${failed}`);
+  process.exitCode = 1;
+});

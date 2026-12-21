@@ -86,7 +86,9 @@ function resolveDefaults(archive) {
   let defaultText = pick([st.lastText, stDef.text, st['last.reader']], textIds);
   if (!defaultText && defaultWork) {
     const w = works.find((x) => x.id === defaultWork);
-    if (w && w.anchorTexts && w.anchorTexts.length && textIds.has(w.anchorTexts[0])) {
+    if (w && w.startTextId && textIds.has(w.startTextId)) {
+      defaultText = w.startTextId;
+    } else if (w && w.anchorTexts && w.anchorTexts.length && textIds.has(w.anchorTexts[0])) {
       defaultText = w.anchorTexts[0];
     }
   }
@@ -177,8 +179,9 @@ function buildAgents(agentMemory, since) {
 /**
  * Build the complete window.ALEXANDRIA data payload from the real archive on disk.
  */
-export async function buildCorpusData(archiveDir) {
-  const archive = await loadArchive(archiveDir);
+export async function buildCorpusData(archiveDir, opts = {}) {
+  const includeBlocks = opts.includeBlocks !== false;
+  const archive = await loadArchive(archiveDir, { includeBlocks });
   const { works, texts, annotations, manuscripts, memories, agentMemory, summons } = archive;
 
   const today = todayIso();
@@ -195,7 +198,7 @@ export async function buildCorpusData(archiveDir) {
     authors: new Set(works.map((w) => w.author).filter(Boolean)).size,
     passages: sum(works, (w) => (w.passages || []).length),
     texts: texts.length,
-    textBlocks: sum(texts, (t) => (t.blocks || []).length),
+    textBlocks: sum(texts, (t) => (typeof t.blockCount === 'number' ? t.blockCount : (t.blocks || []).length)),
     textFootnotes: sum(texts, (t) => (t.footnotes || []).length),
     textWords: sum(texts, (t) => t.words || 0),
     manuscripts: manuscripts.length,
@@ -234,6 +237,7 @@ export async function buildCorpusData(archiveDir) {
       name: 'Alexandria',
       version: '0.1.0',
       live: true,
+      textOnDemand: !includeBlocks,
       today,
       earliest,
       alexandriaSince: earliest,
@@ -282,8 +286,8 @@ function serializeSafeJson(data) {
 /**
  * Build the classic browser script for GET /api/corpus.js.
  */
-export async function buildCorpusScript(archiveDir) {
-  const data = await buildCorpusData(archiveDir);
+export async function buildCorpusScript(archiveDir, opts = {}) {
+  const data = await buildCorpusData(archiveDir, opts);
   const runtime = getRuntimeSource();
   const graphSource = buildClientGraphSource(data);
   const json = serializeSafeJson(data);
