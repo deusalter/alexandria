@@ -1,401 +1,165 @@
-/* Library: every book, and your manuscripts. */
+/* Library: every book, and your manuscripts. The theme draws the shelf. */
+import { A, agentName, api, defaultWork, refresh } from '../archive.js';
+import { h, md } from '../dom.js';
+import { hand } from '../hand.js';
+import { toast, where } from '../pieces.js';
+import { openLabel, openTarget, redraw, replace } from '../router.js';
+import { state } from '../state.js';
+import { store } from '../store.js';
+import { currentTheme, slot } from '../themes.js';
 
-const str = v => (v == null ? '' : String(v));
-const authorKey = w => str((w && (w.authorSort || w.author || w.title)) || '');
-
-const workOrder = {
-  acquired: (a, b) => str(a && a.acquired).localeCompare(str(b && b.acquired)) || str(a && a.title).localeCompare(str(b && b.title)),
-  author: (a, b) => authorKey(a).localeCompare(authorKey(b)) || str(a && a.title).localeCompare(str(b && b.title)),
-  marked: (a, b) => (Number(b && b.annotationCount) || 0) - (Number(a && a.annotationCount) || 0) || str(a && a.title).localeCompare(str(b && b.title)),
+const byTitle = (a, b) => String(a.title).localeCompare(String(b.title));
+const author = w => w.authorSort || w.author || w.title || '';
+const ORDERS = {
+  acquired: ['when acquired', (a, b) => String(a.acquired || '').localeCompare(String(b.acquired || '')) || byTitle(a, b)],
+  author: ['author', (a, b) => author(a).localeCompare(author(b)) || byTitle(a, b)],
+  marked: ['most marked', (a, b) => (b.annotationCount || 0) - (a.annotationCount || 0) || byTitle(a, b)],
 };
+const isManuscript = w => w.id.startsWith('ms-');
+const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
+const joined = parts => parts.map(x => String(x == null ? '' : x).trim()).filter(Boolean).join(' · ');
 
-// ---------- EPUB import ----------
+// ---------- adding a book ----------
 let importing = false;
-let activeFileInput = null;
-let fallbackFileInput = null;
-
-function syncImportButtons() {
-  document.querySelectorAll('.live-import-btn').forEach(btn => {
-    btn.disabled = importing;
-    btn.textContent = importing ? 'Importing…' : 'Import EPUB';
-    btn.setAttribute('aria-busy', importing ? 'true' : 'false');
-  });
+function setImporting(on) {
+  importing = on;
+  document.querySelectorAll('.live-import-btn').forEach(b => { b.disabled = on; b.textContent = on ? 'Importing…' : 'Import EPUB'; b.setAttribute('aria-busy', String(on)); });
 }
+const importButton = (cls = '') => h('button', { type: 'button', class: ('live-import-btn ' + cls).trim(), disabled: importing, 'aria-busy': String(importing), onclick: chooseBook }, importing ? 'Importing…' : 'Import EPUB');
 
-function handleFileInputChange(e) {
-  const input = e.currentTarget;
-  const file = input.files && input.files[0];
-  input.value = '';
-  if (file) importEpub(file);
-}
-
-function createFileInput() {
-  const input = h('input', {
-    type: 'file',
-    accept: '.epub,application/epub+zip',
-    class: 'live-import-input',
-    tabindex: '-1',
-    'aria-hidden': 'true',
-  });
-  input.addEventListener('change', handleFileInputChange);
-  return input;
-}
-
-function makeImportButton(extraClass) {
-  return h('button', {
-    type: 'button',
-    class: 'live-import-btn' + (extraClass ? ' ' + extraClass : ''),
-    disabled: importing,
-    'aria-busy': importing ? 'true' : 'false',
-    onclick: () => triggerImport(),
-  }, importing ? 'Importing…' : 'Import EPUB');
-}
-
-export function triggerImport() {
+const picker = h('input', { type: 'file', accept: '.epub,application/epub+zip', class: 'live-import-input', tabindex: '-1', 'aria-hidden': 'true', onchange: () => { if (picker.files[0]) importBook(picker.files[0]); picker.value = ''; } });
+document.body.append(picker);
+/** Asks for a file, then adds it to the shelf. */
+export const chooseBook = () => { if (!importing) picker.click(); };
+async function importBook(file) {
   if (importing) return;
-  let input = activeFileInput && activeFileInput.isConnected ? activeFileInput : null;
-  if (!input) {
-    if (!fallbackFileInput || !fallbackFileInput.isConnected) {
-      fallbackFileInput = createFileInput();
-      document.body.append(fallbackFileInput);
-    }
-    input = fallbackFileInput;
-  }
-  input.value = '';
-  input.click();
-}
-
-export async function importEpub(file) {
-  if (!file || importing) return null;
-  importing = true;
-  syncImportButtons();
+  setImporting(true);
   try {
-    const buf = await file.arrayBuffer();
-    const safeName = String(file.name || 'book.epub').replace(/[^\x20-\x7e]/g, '_');
-    let res;
-    try {
-      res = await fetch('/api/import', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/epub+zip',
-          'x-filename': safeName,
-        },
-        body: buf,
-      });
-    } catch (netErr) {
-      throw new Error(navigator.onLine === false ? 'You are offline.' : 'Could not reach the local server.');
-    }
-    const ct = res.headers.get('content-type') || '';
-    const data = ct.includes('application/json')
-      ? await res.json().catch(() => ({}))
-      : await res.text().catch(() => '');
-    if (!res.ok) {
-      const msg = (data && typeof data === 'object' && data.error)
-        ? data.error
-        : (typeof data === 'string' && data.trim() ? data.trim() : `Import failed (${res.status}).`);
-      throw new Error(msg);
-    }
+    const { work } = await api('POST', '/api/import', await file.arrayBuffer(), {
+      raw: true, headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file.name.replace(/[^\x20-\x7e]/g, '_') },
+    });
     await refresh();
-    const work = data && data.work;
-    if (work && work.id) {
-      store.set('libSel', work.id);
-      const r = state && state.route;
-      if (r && r.surface === 'library' && r.arg) {
-        const nextHash = '#library/' + work.id;
-        r.arg = work.id;
-        r.hash = nextHash;
-        if (hist && hist[pos]) hist[pos].hash = nextHash;
-        try { history.replaceState(history.state, '', nextHash); } catch (e) {}
-      }
+    store.set('libSel', work.id);
+    if (state.route.surface === 'library') {
+      if (state.route.arg) replace('#library/' + work.id);
+      redraw();
     }
-    importing = false;
-    syncImportButtons();
-    redraw();
-    const title = (work && (work.title || work.short)) || file.name || 'book';
-    toast('Imported “' + title + '”.');
-    return data;
-  } catch (err) {
-    toast((err && err.message) ? err.message : 'Could not import EPUB.');
-    return null;
-  } finally {
-    if (importing) {
-      importing = false;
-      syncImportButtons();
-    }
-  }
+    toast('Imported “' + (work.title || file.name) + '”.');
+  } catch (e) { toast(e.message); } finally { setImporting(false); }
+}
+/** Dropping an EPUB anywhere on the place adds it. */
+function takeDrops(page) {
+  let depth = 0;
+  const over = on => page.classList.toggle('is-drop-target', on);
+  const files = fn => e => { if (e.dataTransfer && e.dataTransfer.types.includes('Files')) { e.preventDefault(); fn(e); } };
+  page.addEventListener('dragenter', files(() => { depth++; over(true); }));
+  page.addEventListener('dragover', files(e => { e.dataTransfer.dropEffect = 'copy'; over(true); }));
+  page.addEventListener('dragleave', files(() => { depth = Math.max(0, depth - 1); if (!depth) over(false); }));
+  page.addEventListener('drop', files(e => {
+    depth = 0; over(false);
+    const all = [...e.dataTransfer.files], file = all.find(f => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip') || all[0];
+    if (file) importBook(file);
+  }));
 }
 
-// ---------- Safe fallback shelf ----------
-fallbackSlots.shelf = function (el, ctx) {
+// ---------- plain shelves ----------
+/** Rows to choose from, for a theme with no shelf of its own. */
+function plainShelf(el, ctx) {
   const list = h('div', { class: 'catalogue' });
-  const draw = () => {
-    list.innerHTML = '';
-    (ctx.works || []).forEach(w => {
-      list.append(h('button', {
-        type: 'button',
-        class: 'cat-row' + (w.id === ctx.selected ? ' on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
-        onclick: () => ctx.select(w.id),
-        ondblclick: () => ctx.open(w.id),
-      }, w.title || w.id, w.author ? h('span', { class: 'label' }, ' ' + w.author) : null));
-    });
-  };
-  el._update = draw;
-  draw();
+  el._update = () => list.replaceChildren(...ctx.works.map(w => h('button', {
+    type: 'button', class: 'cat-row' + (w.id === ctx.selected ? ' on' : '') + (ctx.matches && !ctx.matches.has(w.id) ? ' dim' : ''),
+    onclick: () => ctx.select(w.id), ondblclick: () => ctx.open(w.id),
+  }, w.title || w.id, w.author ? h('span', { class: 'label' }, ' ' + w.author) : null)));
+  el._update();
   el.append(list);
-};
-
-function renderManuscriptShelf(shelf, manuscripts, ctx) {
-  const wrap = h('div', { class: 'live-ms-shelf' });
+}
+/** Your manuscripts, while there is no book yet. */
+function manuscriptShelf(el, ctx) {
   const list = h('div', { class: 'live-ms-list' });
-  const draw = () => {
-    list.innerHTML = '';
-    manuscripts.forEach(m => {
-      const meta = [m.kind || 'manuscript', Array.isArray(m.chapters) && m.chapters.length ? `${m.chapters.length} ${m.chapters.length === 1 ? 'chapter' : 'chapters'}` : ''].filter(Boolean).join(' · ');
-      list.append(h('button', {
-        type: 'button',
-        class: 'live-ms-row' + (m.id === ctx.selected ? ' on' : '') + (ctx.matches && !ctx.matches.has(m.id) ? ' dim' : ''),
-        onclick: () => ctx.select(m.id),
-        ondblclick: () => ctx.open(m.id),
-      }, h('span', { class: 'live-ms-title' }, m.title || m.id), meta ? h('span', { class: 'label' }, meta) : null));
-    });
-  };
-  shelf._update = draw;
-  draw();
-  wrap.append(
-    h('div', { class: 'label live-ms-head' }, 'Manuscripts'),
-    list,
-    h('div', { class: 'live-ms-shelf-foot' },
-      h('span', { class: 'label' }, 'No books on the shelf yet.'),
-      makeImportButton('live-import-quiet'))
-  );
-  shelf.append(wrap);
+  el._update = () => list.replaceChildren(...A.manuscripts.map(m => h('button', {
+    type: 'button', class: 'live-ms-row' + (m.id === ctx.selected ? ' on' : '') + (ctx.matches && !ctx.matches.has(m.id) ? ' dim' : ''),
+    onclick: () => ctx.select(m.id), ondblclick: () => ctx.open(m.id),
+  }, h('span', { class: 'live-ms-title' }, m.title || m.id), h('span', { class: 'label' }, joined([m.kind || 'manuscript', m.chapters.length ? count(m.chapters.length, 'chapter') : ''])))));
+  el._update();
+  el.append(h('div', { class: 'live-ms-shelf' }, h('div', { class: 'label live-ms-head' }, 'Manuscripts'), list,
+    h('div', { class: 'live-ms-shelf-foot' }, h('span', { class: 'label' }, 'No books on the shelf yet.'), importButton('live-import-quiet'))));
 }
 
-// ---------- Helpers for detail formatting ----------
-function formatManuscriptMeta(w) {
-  const parts = [];
-  const hasWords = typeof w.words === 'number' && isFinite(w.words);
-  const hasTarget = typeof w.targetWords === 'number' && isFinite(w.targetWords) && w.targetWords > 0;
-  if (hasWords && hasTarget) {
-    parts.push(`${w.words.toLocaleString()} of ${w.targetWords.toLocaleString()} words`);
-  } else if (hasWords) {
-    parts.push(`${w.words.toLocaleString()} ${w.words === 1 ? 'word' : 'words'}`);
-  }
-  if (Array.isArray(w.chapters)) {
-    const n = w.chapters.length;
-    parts.push(`${n} ${n === 1 ? 'chapter' : 'chapters'}`);
-  }
-  if (w.status) parts.push(w.status);
-  return parts.join(' · ');
+// ---------- the chosen book ----------
+function detailOf(w, ctx, ownShelf) {
+  const ms = isManuscript(w), words = ms ? w.premise || w.synopsis : w.note;
+  const length = typeof w.words === 'number' ? (w.targetWords > 0 ? w.words.toLocaleString() + ' of ' + w.targetWords.toLocaleString() + ' words' : count(w.words, 'word')) : '';
+  const by = ms ? joined(['Your manuscript', w.kind]) : joined([w.author, w.translator && 'tr. ' + w.translator]);
+  const meta = ms ? joined([length, w.chapters && count(w.chapters.length, 'chapter'), w.status]) : joined([w.yearLabel || w.year || '', w.kind, w.edition]);
+  const shelfOfYours = A.manuscripts.length
+    ? A.manuscripts.map(m => h('button', { type: 'button', class: 'ms-link' + (m === w ? ' on' : ''), onclick: () => ctx.select(m.id), ondblclick: () => ctx.open(m.id) }, h('span', { class: 'mt' }, m.title || m.id)))
+    : [h('a', { class: 'ms-link live-ms-new', href: '#studio' }, '+ New manuscript')];
+  return [
+    h('div', { class: 'ld-book' }, by ? h('div', { class: 'ld-by label' }, by) : null, h('h2', { class: 'ld-title' }, w.title || w.id), meta ? h('div', { class: 'ld-meta label' }, meta) : null),
+    h('div', { class: 'ld-note' }, words ? [h('div', { class: 'label' }, ms ? 'What it is' : 'Your note on the book'), h('p', { class: 'mk-you', html: md(words) })] : null,
+      !ms && w.status ? h('div', { class: 'ld-stats label' }, w.status) : null),
+    h('div', { class: 'ld-open' }, h('button', { type: 'button', class: 'open-btn', onclick: () => ctx.open(w.id) }, openLabel(w)),
+      ownShelf ? null : [h('div', { class: 'label' }, 'Manuscripts'), ...shelfOfYours]),
+  ];
 }
 
-function formatBookMeta(w) {
-  const yr = str(w.yearLabel != null ? w.yearLabel : (w.year != null && w.year !== 0 ? w.year : '')).trim();
-  return [yr, w.kind, w.edition].map(v => str(v).trim()).filter(Boolean).join(' · ');
+// ---------- find ----------
+/** Books and manuscripts whose title, author, subjects or motifs hold the words. */
+function findBooks(q) {
+  const motifs = A.motifs.filter(m => m.name.toLowerCase().includes(q)).map(m => m.id);
+  const holds = w => [w.title, w.author, ...(w.subjects || [])].join(' ').toLowerCase().includes(q) || (w.motifs || []).some(m => motifs.includes(m));
+  return [...A.manuscripts.filter(m => String(m.title).toLowerCase().includes(q)), ...A.works.filter(holds)];
 }
 
-function hasTransferFiles(e) {
-  const dt = e && e.dataTransfer;
-  if (!dt || !dt.types) return false;
-  return Array.from(dt.types).includes('Files');
-}
+export function mount(main, r, app) {
+  const { libraryOrder, libraryPull } = hand.layout; // how an agent set the shelf, if one did
+  const sort = [libraryOrder, store.get('libSort', null)].find(k => ORDERS[k]) || 'acquired';
+  const works = A.works.slice().sort(ORDERS[sort][1]);
+  const pull = libraryPull && libraryPull.ids && libraryPull.ids.length ? libraryPull : null;
+  const pulled = pull && new Set(pull.ids);
+  const own = !!currentTheme().manuscriptsOnShelf;
 
-// ---------- Live Library surface ----------
-surfaces.library = function (main, r) {
-  const hl = handLayout();
-  const rawSort = hl.libraryOrder || store.get('libSort', 'acquired');
-  const sort = workOrder[rawSort] ? rawSort : 'acquired';
-  const works = (A.works || []).slice().sort(workOrder[sort]);
-  const manuscripts = A.manuscripts || [];
-  const pull = hl.libraryPull && Array.isArray(hl.libraryPull.ids) && hl.libraryPull.ids.length ? hl.libraryPull : null;
-  const pullMatches = pull ? new Set(pull.ids) : null;
+  const named = A.get(r.arg) && r.arg;
+  let selected = named || [store.get('libSel', null), defaultWork(), (works[0] || A.manuscripts[0] || {}).id].find(id => id && A.get(id)) || null;
+  if (pulled && !named && !pulled.has(selected)) selected = pull.ids.find(id => A.get(id)) || selected;
 
-  const explicitArg = !!(r.arg && A.get(r.arg));
-  const storedSel = store.get('libSel', null);
-  const defWork = defaultWork ? defaultWork() : null;
-  let sel = null;
-  if (explicitArg) sel = r.arg;
-  else if (storedSel && A.get(storedSel)) sel = storedSel;
-  else if (defWork && A.get(defWork)) sel = defWork;
-  else if (works.length) sel = works[0].id;
-  else if (manuscripts.length) sel = manuscripts[0].id;
-
-  if (pullMatches && !explicitArg && (!sel || !pullMatches.has(sel))) {
-    const firstHit = pull.ids.find(id => A.get(id));
-    if (firstHit) sel = firstHit;
-  }
-
-  const page = h('div', { class: 'page library' });
+  // ----- the top -----
   const find = h('input', { class: 'find', type: 'search', placeholder: 'Find', 'aria-label': 'Find in the library' });
   const results = h('div', { class: 'find-results', hidden: true });
-  const sorts = h('div', { class: 'sorts', role: 'group', 'aria-label': 'Sort' },
-    ...Object.keys(workOrder).map(k => h('button', {
-      type: 'button',
-      class: 'sort' + (k === sort ? ' on' : ''),
-      onclick: () => {
-        store.set('libSort', k);
-        hand.userSuperseded('library.order');
-        redraw({ keepScroll: false });
-      },
-    }, { acquired: 'when acquired', author: 'author', marked: 'most marked' }[k])));
+  const page = h('div', { class: 'page library' },
+    h('div', { class: 'lib-top' }, where('library'),
+      h('div', { class: 'lib-tools' }, h('div', { class: 'find-wrap' }, find, results),
+        h('div', { class: 'sorts', role: 'group', 'aria-label': 'Sort' }, Object.keys(ORDERS).map(k => h('button', {
+          type: 'button', class: 'sort' + (k === sort ? ' on' : ''), 'aria-pressed': String(k === sort),
+          onclick: () => { store.set('libSort', k); hand.userSuperseded('library.order'); redraw({ keepScroll: false }); },
+        }, ORDERS[k][0]))),
+        importButton())),
+    pull ? h('div', { class: 'lib-pull', 'data-agent': pull.by || null },
+      h('span', { class: 'lp-name' }, pull.label || pull.ids.length + ' pulled forward'), pull.by ? h('span', { class: 'lp-by' }, 'by ' + agentName(pull.by)) : null,
+      h('div', { class: 'lp-act' }, h('button', { type: 'button', onclick: () => hand.stepBack() }, 'Step back'),
+        h('button', { type: 'button', onclick: () => { hand.userSuperseded('library.pull'); hand.layout.libraryPull = null; redraw({ keepScroll: false }); } }, 'Clear'))) : null);
 
-  const fileInput = createFileInput();
-  activeFileInput = fileInput;
-  const importBtn = makeImportButton();
-
-  page.append(h('div', { class: 'lib-top' },
-    where('library'),
-    h('div', { class: 'lib-tools' },
-      h('div', { class: 'find-wrap' }, find, results),
-      sorts,
-      importBtn,
-      fileInput)));
-
-  if (pull) {
-    page.append(h('div', { class: 'lib-pull', 'data-agent': pull.by || null },
-      h('span', { class: 'lp-name' }, pull.label || `${pull.ids.length} pulled forward`),
-      pull.by ? h('span', { class: 'lp-by' }, 'by ' + agentName(pull.by)) : null,
-      h('div', { class: 'lp-act' },
-        h('button', { type: 'button', onclick: () => hand.stepBack && hand.stepBack() }, 'Step back'),
-        h('button', { type: 'button', onclick: () => {
-          hand.userSuperseded('library.pull');
-          if (hand.layout) hand.layout.libraryPull = null;
-          redraw({ keepScroll: false });
-        } }, 'Clear'))));
-  }
-
-  const shelf = h('div', { class: 'shelf' });
-  const detail = h('div', { class: 'lib-detail' });
-  const dropOverlay = h('div', { class: 'live-drop-overlay', 'aria-hidden': 'true' },
-    h('span', { class: 'live-drop-msg' }, 'Drop EPUB to add to the shelf'));
-  page.append(shelf, detail, dropOverlay);
-  main.append(h('div', { class: 'scroller' }, page));
-
-  // Drag-and-drop EPUB anywhere on .page.library
-  let dragDepth = 0;
-  page.addEventListener('dragenter', e => {
-    if (!hasTransferFiles(e)) return;
-    e.preventDefault();
-    dragDepth++;
-    page.classList.add('is-drop-target');
-  });
-  page.addEventListener('dragover', e => {
-    if (!hasTransferFiles(e)) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-    if (!page.classList.contains('is-drop-target')) page.classList.add('is-drop-target');
-  });
-  page.addEventListener('dragleave', e => {
-    if (!hasTransferFiles(e)) return;
-    dragDepth = Math.max(0, dragDepth - 1);
-    if (dragDepth === 0) page.classList.remove('is-drop-target');
-  });
-  page.addEventListener('drop', e => {
-    if (!hasTransferFiles(e)) return;
-    e.preventDefault();
-    dragDepth = 0;
-    page.classList.remove('is-drop-target');
-    const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
-    if (!files.length) return;
-    const epub = files.find(f => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip') || files[0];
-    importEpub(epub);
-  });
-
+  // ----- the shelf and the chosen book -----
+  const shelf = h('div', { class: 'shelf' }), detail = h('div', { class: 'lib-detail' });
   const ctx = {
-    works,
-    sort,
-    selected: sel,
-    matches: pullMatches ? new Set(pullMatches) : null,
-    select(id) {
-      if (!id || !A.get(id)) return;
-      ctx.selected = id;
-      store.set('libSel', id);
-      drawDetail();
-      if (shelf._update) shelf._update(ctx);
-    },
-    open(id) {
-      if (!id) return;
-      const t = openTarget(id);
-      if (t) go(t);
-    },
+    works, sort, selected, matches: pulled,
+    select(id) { if (!A.get(id)) return; ctx.selected = id; store.set('libSel', id); draw(); },
+    open(id) { const to = openTarget(id); if (to) app.go(to); },
   };
+  const drawDetail = () => { const w = A.get(ctx.selected); detail.hidden = !w; detail.replaceChildren(...(w ? detailOf(w, ctx, own) : [])); };
+  const drawShelf = () => { if (shelf._update) shelf._update(ctx); };
+  const draw = () => { drawDetail(); drawShelf(); };
 
-  const curTheme = currentTheme ? currentTheme() : null;
-  const ownShelf = !!(curTheme && curTheme.manuscriptsOnShelf);
-
-  function drawDetail() {
-    const w = ctx.selected ? A.get(ctx.selected) : null;
-    detail.innerHTML = '';
-    if (!w) {
-      detail.hidden = true;
-      return;
-    }
-    detail.hidden = false;
-    const isMs = str(w.id).startsWith('ms-');
-    const byline = isMs
-      ? ['Your manuscript', w.kind].filter(Boolean).join(' · ')
-      : [w.author, w.translator ? 'tr. ' + w.translator : ''].filter(Boolean).join(' · ');
-    const metaLine = isMs ? formatManuscriptMeta(w) : formatBookMeta(w);
-
-    const left = h('div', { class: 'ld-book' },
-      byline ? h('div', { class: 'ld-by label' }, byline) : null,
-      h('h2', { class: 'ld-title' }, w.title || w.id || 'Untitled'),
-      metaLine ? h('div', { class: 'ld-meta label' }, metaLine) : null);
-
-    const rawNote = isMs ? (w.premise || w.synopsis || '') : (w.note || '');
-    const hasNote = Boolean(str(rawNote).trim());
-    const note = h('div', { class: 'ld-note' },
-      hasNote ? h('div', { class: 'label' }, isMs ? 'What it is' : 'Your note on the book') : null,
-      hasNote ? h('p', { class: 'mk-you', html: md(rawNote) }) : null,
-      !isMs && w.status ? h('div', { class: 'ld-stats label' }, w.status) : null);
-
-    const msItems = ownShelf
-      ? []
-      : (manuscripts.length
-        ? manuscripts.map(m => h('button', {
-            type: 'button',
-            class: 'ms-link' + (m.id === w.id ? ' on' : ''),
-            onclick: () => ctx.select(m.id),
-            ondblclick: () => ctx.open(m.id),
-          }, h('span', { class: 'mt' }, m.title || m.id)))
-        : [h('a', { class: 'ms-link live-ms-new', href: '#studio' }, '+ New manuscript')]);
-
-    const open = h('div', { class: 'ld-open' },
-      h('button', { type: 'button', class: 'open-btn', onclick: () => ctx.open(w.id) },
-        openLabel(w)),
-      ownShelf ? null : h('div', { class: 'label' }, 'Manuscripts'),
-      ...msItems);
-
-    detail.append(left, note, open);
-  }
-
-  // Shelf population by archive state
-  if (!works.length && !manuscripts.length) {
+  page.append(shelf, detail, h('div', { class: 'live-drop-overlay', 'aria-hidden': 'true' }, h('span', { class: 'live-drop-msg' }, 'Drop EPUB to add to the shelf')));
+  main.append(h('div', { class: 'scroller' }, page)); // a theme measures its shelf, so it is on screen before it is drawn
+  takeDrops(page);
+  drawDetail();
+  if (works.length) slot('shelf', shelf, ctx, plainShelf);
+  else if (A.manuscripts.length) manuscriptShelf(shelf, ctx);
+  else {
     page.classList.add('is-empty');
-    detail.hidden = true;
-    shelf.append(h('div', { class: 'live-empty live-lib-empty' },
-      h('p', { class: 'live-lib-empty-line' }, 'No books on the shelf yet.'),
-      h('div', { class: 'live-empty-actions' },
-        makeImportButton(),
-        h('a', { class: 'live-empty-link', href: '#studio' }, 'Start a manuscript'))));
-  } else if (!works.length && manuscripts.length) {
-    drawDetail();
-    renderManuscriptShelf(shelf, manuscripts, ctx);
-  } else {
-    drawDetail();
-    let ok = false;
-    try {
-      ok = slot('shelf', shelf, ctx);
-    } catch (err) {
-      console.error('[live] shelf slot failed', err);
-      ok = false;
-    }
-    if (!ok) {
-      shelf.innerHTML = '';
-      if (fallbackSlots && fallbackSlots.shelf) {
-        fallbackSlots.shelf(shelf, ctx, AX);
-      }
-    }
+    shelf.append(h('div', { class: 'live-empty live-lib-empty' }, h('p', { class: 'live-lib-empty-line' }, 'No books on the shelf yet.'),
+      h('div', { class: 'live-empty-actions' }, importButton(), h('a', { class: 'live-empty-link', href: '#studio' }, 'Start a manuscript'))));
   }
 
   // One Tab stop for the shelf, however many spines a theme draws: arrows choose, Enter opens.
@@ -403,81 +167,43 @@ surfaces.library = function (main, r) {
   shelf.setAttribute('role', 'group');
   shelf.setAttribute('aria-label', 'Shelf: arrows choose a book, Enter opens it');
   const tame = () => shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => {
-    if (el !== shelf && !el.closest('.live-lib-empty') && !el.closest('.live-ms-shelf-foot')) {
-      el.tabIndex = -1;
-    }
+    if (!el.closest('.live-lib-empty, .live-ms-shelf-foot')) el.tabIndex = -1;
   });
   tame();
-  const mo = new MutationObserver(tame);
-  mo.observe(shelf, { childList: true, subtree: true });
-  state.page = { cleanup() { mo.disconnect(); } };
-  state.focusTarget = () => detail.querySelector('.open-btn') || shelf.querySelector('.live-import-btn');
+  const watch = new MutationObserver(tame);
+  watch.observe(shelf, { childList: true, subtree: true });
 
-  function doFind() {
+  // ----- find -----
+  find.addEventListener('input', () => {
     const q = find.value.trim().toLowerCase();
-    if (!q) {
-      ctx.matches = pullMatches ? new Set(pullMatches) : null;
-      results.hidden = true;
-      if (shelf._update) shelf._update(ctx);
-      return;
-    }
-    const motifHit = (A.motifs || [])
-      .filter(m => str(m && m.name).toLowerCase().includes(q))
-      .map(m => m.id);
-    const hits = (A.works || []).filter(w => {
-      const subjects = Array.isArray(w.subjects) ? w.subjects.join(' ') : '';
-      const text = (str(w.title) + ' ' + str(w.author) + ' ' + subjects).toLowerCase();
-      const motifMatch = Array.isArray(w.motifs) && w.motifs.some(m => motifHit.includes(m));
-      return text.includes(q) || motifMatch;
-    });
-    const ms = (A.manuscripts || []).filter(m => str(m.title).toLowerCase().includes(q));
-    ctx.matches = new Set([...hits, ...ms].map(w => w.id));
-    results.innerHTML = '';
-    results.hidden = false;
-    const all = [...ms, ...hits];
-    if (!all.length) results.append(h('div', { class: 'fr none' }, 'Nothing on the shelf matches “' + find.value + '”.'));
-    all.slice(0, 9).forEach(w => {
-      const sub = w.author || (str(w.id).startsWith('ms-') ? 'yours' : '');
-      results.append(h('button', {
-        type: 'button',
-        class: 'fr',
-        onclick: () => { ctx.select(w.id); results.hidden = true; },
-      }, h('span', { class: 'frt' }, w.title || w.id), sub ? h('span', { class: 'label' }, ' ' + sub) : null));
-    });
-    if (all.length > 9) results.append(h('div', { class: 'fr none' }, `and ${all.length - 9} more, lit on the shelf`));
-    if (shelf._update) shelf._update(ctx);
-  }
-
-  find.addEventListener('input', doFind);
+    results.hidden = !q;
+    const hits = q ? findBooks(q) : [];
+    ctx.matches = q ? new Set(hits.map(w => w.id)) : pulled;
+    const none = text => h('div', { class: 'fr none' }, text);
+    results.replaceChildren(...hits.slice(0, 9).map(w => h('button', { type: 'button', class: 'fr', onclick: () => { ctx.select(w.id); results.hidden = true; } },
+      h('span', { class: 'frt' }, w.title || w.id), h('span', { class: 'label' }, ' ' + (isManuscript(w) ? 'yours' : w.author || '')))),
+    ...(!hits.length ? [none('Nothing on the shelf matches “' + find.value + '”.')] : hits.length > 9 ? [none('and ' + (hits.length - 9) + ' more, lit on the shelf')] : []));
+    drawShelf();
+  });
   find.addEventListener('keydown', e => {
-    if (e.key === 'Enter') {
-      const first = results.querySelector('.fr:not(.none)');
-      if (first) first.click();
-      find.blur();
-    }
+    if (e.key !== 'Enter') return;
+    const first = results.querySelector('button');
+    if (first) first.click();
+    find.blur();
   });
 
-  const step = d => {
-    let list = (ownShelf || !works.length ? manuscripts.map(m => m.id) : []).concat(works.map(w => w.id));
-    if (ctx.matches && ctx.matches.size) {
-      const lit = list.filter(id => ctx.matches.has(id));
-      if (lit.length) list = lit;
-    }
-    if (!list.length) return;
-    const i = list.indexOf(ctx.selected);
-    ctx.select(i < 0 ? list[d > 0 ? 0 : list.length - 1] : list[(i + d + list.length) % list.length]);
+  // ----- keys -----
+  const step = by => {
+    const ids = [...(own || !works.length ? A.manuscripts : []), ...works].map(w => w.id), lit = ids.filter(id => ctx.matches && ctx.matches.has(id));
+    const among = lit.length ? lit : ids, i = among.indexOf(ctx.selected);
+    if (among.length) ctx.select(among[i < 0 ? (by > 0 ? 0 : among.length - 1) : (i + by + among.length) % among.length]);
   };
-
-  onKey(['ArrowRight', ']'], () => step(1));
-  onKey(['ArrowLeft', '['], () => step(-1));
-  onKey(['Enter'], e => {
-    const target = e && e.target && e.target.closest ? e.target.closest('button, a[href]') : null;
-    if (target && (target.closest('.live-lib-empty, .live-ms-shelf-foot') || (!target.closest('.shelf') && !target.classList.contains('open-btn')))) {
-      target.click();
-      return;
-    }
-    if (ctx.selected) ctx.open(ctx.selected);
-  });
-  onKey(['/'], () => find.focus());
-};
-})();
+  app.onKey(['ArrowRight', ']'], () => step(1));
+  app.onKey(['ArrowLeft', '['], () => step(-1));
+  app.onKey(['Enter'], () => { if (ctx.selected) ctx.open(ctx.selected); });
+  app.onKey(['/'], () => find.focus());
+  return {
+    destroy: () => watch.disconnect(),
+    focus: () => detail.querySelector('.open-btn') || shelf.querySelector('.live-import-btn'),
+  };
+}

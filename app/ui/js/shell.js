@@ -13,7 +13,7 @@ import { PLACES, back, behind, go, lastText, parse, placeName, replace, savedScr
 import { fitScale } from './scale.js';
 import { state } from './state.js';
 import { loadStore, store } from './store.js';
-import { currentTheme, decorate, lightFor, slot, themeMenu, themeOrder, themes, wear } from './themes.js';
+import { decorate, lightFor, slot, themeMenu, themeOrder, themes, wear } from './themes.js';
 
 // ---------- the head ----------
 // The head never leaves the screen: it condenses step by step until it fits (below about 1200 px it
@@ -127,7 +127,8 @@ function wireHead() {
   // Skip to the page: past the head, to where the place's work is (the Open button, the evidence, the text).
   id('skip').onclick = () => {
     document.body.classList.remove('quiet');
-    if (state.place.focus && state.place.focus()) return;
+    const first = state.place.focus && state.place.focus();
+    if (first) { first.focus(); return; }
     const main = id('main');
     (main.querySelector('.page a[href], .page button:not([disabled]), .page [tabindex="0"]') || main).focus();
   };

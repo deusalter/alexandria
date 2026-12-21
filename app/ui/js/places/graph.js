@@ -98,14 +98,14 @@ function load(gid) {
     const f = h('iframe', { class: 'graph-frame', src: g.url(), title: g.name, tabindex: '0' });
     rec = G.frames[gid] = { frame: f, url: g.url(), ready: false, at: Date.now() };
     host.append(f);
-    f.addEventListener('load', () => wire(f, g));
+    f.addEventListener('load', () => wire(f));
   }
   rec.frame.hidden = false;
   G.frame = rec.frame; G.ready = rec.ready;
   host.dataset.state = rec.ready ? 'ready' : 'loading';
   hand.redraw();
 }
-function wire(f, g) {
+function wire(f) {
   let doc, win;
   try { doc = f.contentDocument; win = f.contentWindow; } catch (e) { markReady(f); return; }
   if (!doc || !win) { markReady(f); return; }
@@ -123,7 +123,7 @@ function wire(f, g) {
   poll();
 }
 // ---------- selection card for graphs that report clicks via postMessage ----------
-let selEl = null, selNode = null;
+let selEl = null;
 function openTargetFor(id) {
   if (!id) return null;
   const t = A.typeOf(id), it = A.get(id);
@@ -143,7 +143,7 @@ function openTargetFor(id) {
   return null;
 }
 function renderSelection(node) {
-  selNode = node || null;
+
   if (!selEl) return;
   selEl.innerHTML = '';
   if (!node) { selEl.hidden = true; return; }

@@ -13,7 +13,7 @@ import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { redraw } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import { currentTheme, themeOrder, themes, userSetTheme, wear } from './themes.js';
+import { themeOrder, themes, userSetTheme, wear } from './themes.js';
 
 const AGENT_ALIAS = { 'claude-code': 'claude', claude: 'claude', codex: 'codex', antigravity: 'antigravity' };
 
@@ -442,24 +442,13 @@ hand.applyGraphTurn = function (agent, gid, improvised) {
   if (!g || !g.embed) return false;
 
   let list = null, lookName = null, reason = null, isImprov = false;
-  if (improvised && typeof improvised === 'object' && Array.isArray(improvised.list)) {
-    list = improvised.list; lookName = improvised.name || null; reason = improvised.reason || null; isImprov = !!improvised.improvised;
+  if (improvised) {
+    list = improvised.list; lookName = improvised.name; reason = improvised.reason; isImprov = !!improvised.improvised;
   } else {
-    if (improvised && typeof graphLooks.improvise === 'function') {
-      const imp = graphLooks.improvise(gid, a, G.api && G.api());
-      if (imp && Array.isArray(imp.list) && imp.list.length) {
-        list = imp.list; lookName = imp.name; reason = imp.reason; isImprov = true;
-      }
-    }
-    if (!list && typeof graphLooks.forAgent === 'function') {
-      const looks = graphLooks.forAgent(gid, a) || [];
-      if (looks.length) {
-        const pick = looks[Math.floor(Math.random() * looks.length)];
-        list = pick.list; lookName = pick.name; reason = pick.reason; isImprov = false;
-      }
-    }
+    const looks = graphLooks.forAgent(gid, a);
+    if (looks.length) ({ list, name: lookName, reason } = looks[Math.floor(Math.random() * looks.length)]);
   }
-  if (!list && G.compose) {
+  if (!list) {
     const composed = G.compose(a);
     if (composed && composed.length) { list = composed; reason = (g.reasons && g.reasons[a]) || ''; }
   }
@@ -794,4 +783,3 @@ hand.start = function () {
     theme: id => userSetTheme(id), themes: () => themeOrder.slice(),
   };
 };
-})();

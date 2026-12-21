@@ -5,7 +5,6 @@ import { h } from './dom.js';
 import { toast } from './pieces.js';
 import { state } from './state.js';
 import { store } from './store.js';
-import * as kit from './theme-kit.js';
 
 export const themes = {};
 export const themeOrder = [];
@@ -58,19 +57,19 @@ export function userSetTheme(id) {
 export const nextTheme = () => userSetTheme(themeOrder[(themeOrder.indexOf(state.theme) + 1) % themeOrder.length]);
 
 // ---------- slots ----------
-// A theme may draw a part of the page itself: slots[name](el, ctx, kit). plain draws it when the theme
+// A theme may draw a part of the page itself: slots[name](el, ctx). plain draws it when the theme
 // has no such slot, or when its slot fails.
 export function slot(name, el, ctx, plain) {
   const t = currentTheme(), fn = t.slots && t.slots[name];
   el.dataset.slot = name;
-  if (fn) try { fn(el, ctx, kit); return true; } catch (e) { console.error('slot', name, e); el.innerHTML = ''; }
+  if (fn) try { fn(el, ctx); return true; } catch (e) { console.error('slot', name, e); el.innerHTML = ''; }
   if (plain) plain(el, ctx);
   return false;
 }
 /** After a place is drawn, a theme may add to it. */
 export function decorate(main, ctx) {
   const t = currentTheme();
-  if (t.decorate) try { t.decorate(main, ctx, kit); } catch (e) { console.error('decorate', e); }
+  if (t.decorate) try { t.decorate(main, ctx); } catch (e) { console.error('decorate', e); }
 }
 
 // ---------- the menu ----------

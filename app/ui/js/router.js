@@ -66,6 +66,7 @@ function arrive(restore = null) {
   const r = parse(location.hash);
   if (state.route && state.route.hash === r.hash && restore == null) return;
   r.state = trail.entries[trail.at].state || null;
+  r.restored = restore != null; // you were here before, and are put back where you were
   state.route = r;
   emit('route', { restore });
 }
@@ -73,7 +74,7 @@ function arrive(restore = null) {
 /** Goes to an address and draws it. replace: in place of the entry you are on. */
 export function go(hash, opts = {}) {
   if (!hash.startsWith('#')) hash = '#' + hash;
-  if (hash === location.hash) { emit('route'); return; }
+  if (hash === location.hash) { state.route = Object.assign(parse(hash), { state: state.route.state }); emit('route'); return; }
   leaveMark();
   if (opts.replace) { trail.entries[trail.at] = { hash, scroll: 0 }; history.replaceState({ ax: trail.at }, '', hash); }
   else { addEntry(hash); history.pushState({ ax: trail.at }, '', hash); }

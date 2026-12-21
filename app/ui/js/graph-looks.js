@@ -992,4 +992,3 @@ export const graphLooks = {
   validateList,
   matchLook,
 };
-})();

@@ -1,100 +1,78 @@
-/* Discoveries: connections the agents found, to keep, contest or dismiss. */
-// ================= DISCOVERIES =================
-S.discovery = function (main, r) {
-  const hl = handLayout();
-  const dm = hl.lists && hl.lists['discovery'];
-  const verdicts = store.get('verdicts', {});
-  const status = d => verdicts[d.id] || d.status;
-  const page = h('div', { class: 'page discovery' });
-  page.append(where('discovery'));
-  const list = h('div', { class: 'disc-list scroller-y' });
-  const statusOrder = ['new', 'kept', 'contested', 'dismissed'];
-  const heads = { new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' };
-  const wantGroup = dm && dm.group && dm.group !== 'all' && heads[dm.group] ? dm.group : null;
-  const wantOrder = (dm && dm.order) || 'status';
-  const filtered = wantGroup ? A.discoveries.filter(d => status(d) === wantGroup) : A.discoveries;
-  const pool = filtered.length ? filtered : A.discoveries;
-  const activeGroup = filtered.length ? wantGroup : null;
-  const sections = [];
-  if (wantOrder === 'strength') {
-    sections.push([activeGroup ? heads[activeGroup] + ' · by strength' : 'By strength', pool.slice().sort((a, b) => (b.strength || 0) - (a.strength || 0))]);
-  } else if (wantOrder === 'recent') {
-    sections.push([activeGroup ? heads[activeGroup] + ' · most recent' : 'Most recent', pool.slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''))]);
-  } else if (wantOrder === 'agent') {
-    for (const aid of AGENTS) {
-      const ds = pool.filter(d => d.agent === aid);
-      if (ds.length) sections.push([agentName(aid), ds]);
-    }
-  } else {
-    for (const st of statusOrder) {
-      if (activeGroup && st !== activeGroup) continue;
-      const ds = pool.filter(d => status(d) === st);
-      if (ds.length) sections.push([heads[st], ds]);
-    }
+/* Discoveries: connections the agents found, each with its evidence, to keep, contest or dismiss. */
+import { A, AGENTS, agentName, date, provLabel } from '../archive.js';
+import { h, md } from '../dom.js';
+import { hand } from '../hand.js';
+import { confMeter, emptyState, linkTo, restList, toast, where } from '../pieces.js';
+import { redraw } from '../router.js';
+import { store } from '../store.js';
+
+const HEADS = { new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' };
+const VERDICT = { kept: 'Kept.', contested: 'Contested: it stands, with your objection beside it.', dismissed: 'Dismissed.' };
+const statusOf = d => store.get('verdicts', {})[d.id] || d.status;
+
+/** [heading, discoveries], as an agent asked for them, or by status. */
+function sectionsOf(asked) {
+  const only = asked && HEADS[asked.group] && A.discoveries.some(d => statusOf(d) === asked.group) ? asked.group : null;
+  const pool = A.discoveries.filter(d => !only || statusOf(d) === only), order = asked && asked.order;
+  const headed = (lone, among) => (only ? HEADS[only] + ' · ' + among : lone);
+  if (order === 'strength') return [[headed('By strength', 'by strength'), pool.sort((a, b) => (b.strength || 0) - (a.strength || 0))]];
+  if (order === 'recent') return [[headed('Most recent', 'most recent'), pool.sort((a, b) => (b.date || '').localeCompare(a.date || ''))]];
+  const by = order === 'agent' ? AGENTS.map(id => [agentName(id), d => d.agent === id]) : Object.keys(HEADS).map(s => [HEADS[s], d => statusOf(d) === s]);
+  return by.map(([heading, test]) => [heading, pool.filter(test)]).filter(s => s[1].length);
+}
+
+export function mount(main, r, ctx) {
+  const list = h('div', { class: 'disc-list scroller-y' }), pane = h('div', { class: 'scroller disc-pane' });
+  main.append(h('div', { class: 'page discovery' }, where('discovery'), h('div', { class: 'mem-split' }, list, pane)));
+  const sections = sectionsOf(hand.layout.lists.discovery), shown = sections.flatMap(s => s[1]);
+  if (!shown.length) {
+    list.append(h('div', { class: 'live-empty-quiet label' }, 'None yet.'));
+    pane.append(emptyState('No discoveries yet.'));
+    return {};
   }
-  const displayed = sections.flatMap(s => s[1]);
-  const argId = r.arg && A.get(r.arg) && A.typeOf(r.arg) === 'discovery' ? r.arg : null;
-  let cur = argId || (displayed[0] ? displayed[0].id : null);
-  if (!displayed.some(x => x.id === cur) && displayed[0]) cur = displayed[0].id;
+  const open = shown.find(d => d.id === r.arg) || shown[0];
   for (const [heading, ds] of sections) {
-    list.append(h('div', { class: 'dl-h label' }, heading));
-    ds.forEach(d => list.append(h('a', { href: '#discovery/' + d.id, class: 'dl st-' + status(d) + (d.id === cur ? ' on' : ''), tabindex: d.id === cur ? null : '-1' },
-      h('span', { class: 'dt' }, d.title), h('span', { class: 'label' }, agentName(d.agent)))));
+    list.append(h('div', { class: 'dl-h label' }, heading), ...ds.map(d => h('a', {
+      href: '#discovery/' + d.id, class: 'dl st-' + statusOf(d) + (d === open ? ' on' : ''), tabindex: d === open ? null : '-1', 'data-id': d.id,
+    }, h('span', { class: 'dt' }, d.title), h('span', { class: 'label' }, agentName(d.agent)))));
   }
-  const d = A.get(cur), st = status(d);
-  const pane = h('div', { class: 'scroller disc-pane' });
-  const art = h('article', { class: 'disc st-' + st },
+  const say = verdict => {
+    store.set('verdicts', { ...store.get('verdicts', {}), [open.id]: verdict });
+    redraw(); toast(HEADS[verdict] + '.');
+  };
+  pane.append(discovery(open, say));
+  ctx.onKey(['k', 'K'], () => say('kept'));
+  ctx.onKey(['c', 'C'], () => say('contested'));
+  ctx.onKey(['x', 'X'], () => say('dismissed'));
+  const step = by => ctx.go('#discovery/' + shown[(shown.indexOf(open) + by + shown.length) % shown.length].id, { replace: true });
+  ctx.onKey([']', 'ArrowDown'], () => step(1));
+  ctx.onKey(['[', 'ArrowUp'], () => step(-1));
+  restList(list);
+  return { focus: () => pane.querySelector('.node a[href], .vb') };
+}
+
+function discovery(d, say) {
+  const verdict = store.get('verdicts', {})[d.id];
+  const nodes = d.nodes.map((n, i) => {
+    const prov = A.provenanceOf(n.ref), ink = { human: 'you', book: 'book', correspondent: 'correspondent' }[prov] || 'agent';
+    // The book, and any agent's words, on the left; your words and those you received on the right, as everywhere.
+    return h('div', { class: 'node prov-' + prov, 'data-side': prov === 'human' || prov === 'correspondent' ? 'right' : 'left' },
+      h('div', { class: 'label' }, (i + 1) + ' · ' + provLabel(prov) + ' · ' + n.role),
+      h('blockquote', { class: 'mk-' + ink, 'data-agent': AGENTS.includes(prov) ? prov : null, html: md('“' + n.quote + '”') }),
+      linkTo(n.ref));
+  });
+  const side = s => h('div', { class: 'nodes-col ' + s }, nodes.filter(n => n.dataset.side === s));
+  const button = (key, label, v) => h('button', { type: 'button', class: 'vb', onclick: () => say(v) }, h('span', { class: 'k' }, key), ' ' + label);
+  const answer = d.response;
+  return h('article', { class: 'disc st-' + statusOf(d), 'data-id': d.id },
     h('div', { class: 'label' }, `found by ${agentName(d.agent)} · ${date(d.date)}`),
     h('h2', { class: 'disc-title' }, d.title),
     h('div', { class: 'thesis mk-agent mk-inferred', 'data-agent': d.agent },
       h('div', { class: 'who label' }, agentName(d.agent) + ' · inference'), h('p', { html: md(d.thesis) }), confMeter(d.strength)),
-    // Evidence by provenance: the book (and any agent's words) on the left; your words and words you
-    // received on the right, as everywhere else.
-    (() => { const nodes = d.nodes.map((n, k) => {
-      const prov = A.provenanceOf(n.ref);
-      return h('div', { class: 'node prov-' + prov, 'data-side': prov === 'human' || prov === 'correspondent' ? 'right' : 'left' },
-        h('div', { class: 'label' }, (k + 1) + ' · ' + provLabel(prov) + ' · ' + n.role),
-        h('blockquote', { class: 'mk-' + (prov === 'human' ? 'you' : prov === 'book' ? 'book' : prov === 'correspondent' ? 'correspondent' : 'agent'), 'data-agent': AGENTS.includes(prov) ? prov : null, html: md('“' + n.quote + '”') }),
-        linkTo(n.ref));
-    });
-    return h('div', { class: 'nodes' }, h('div', { class: 'nodes-col left' }, nodes.filter(n => n.dataset.side === 'left')), h('div', { class: 'nodes-col right' }, nodes.filter(n => n.dataset.side === 'right')));
-    })(),
-    h('div', { class: 'explain mk-agent', 'data-agent': d.agent }, h('div', { class: 'who label' }, 'Its explanation'), h('p', { html: md(d.explanation) })));
-  if (d.response && !verdicts[d.id]) art.append(h('div', { class: 'your-verdict mk-you' }, h('div', { class: 'label' }, 'Your answer, ' + date(d.response.date) + ' · ' + d.response.stance), h('p', { html: md(d.response.text) }), d.response.reason ? h('p', { class: 'label' }, 'Reason: ' + d.response.reason) : null));
-  if (verdicts[d.id]) art.append(h('div', { class: 'your-verdict mk-you' }, h('div', { class: 'label' }, 'Your verdict, today'), h('p', null, { kept: 'Kept.', contested: 'Contested: it stands, with your objection beside it.', dismissed: 'Dismissed.' }[verdicts[d.id]])));
-  const verdict = v => { verdicts[d.id] = v; store.set('verdicts', verdicts); redraw(); toast({ kept: 'Kept.', contested: 'Contested.', dismissed: 'Dismissed.' }[v]); };
-  art.append(h('div', { class: 'verdicts' },
-    h('button', { class: 'vb', onclick: () => verdict('kept') }, h('span', { class: 'k' }, 'K'), ' Keep'),
-    h('button', { class: 'vb', onclick: () => verdict('contested') }, h('span', { class: 'k' }, 'C'), ' Contest'),
-    h('button', { class: 'vb', onclick: () => verdict('dismissed') }, h('span', { class: 'k' }, 'X'), ' Dismiss')));
-  pane.append(art);
-  page.append(h('div', { class: 'mem-split' }, list, pane));
-  main.append(page);
-  state.focusTarget = () => pane.querySelector('.node a[href]') || pane.querySelector('.vb');
-  onKey(['k', 'K'], () => verdict('kept')); onKey(['c', 'C'], () => verdict('contested')); onKey(['x', 'X'], () => verdict('dismissed'));
-  const ids = displayed.map(x => x.id), i = ids.indexOf(cur);
-  onKey([']', 'ArrowDown'], () => go('#discovery/' + ids[(i + 1) % ids.length], { replace: true }));
-  onKey(['[', 'ArrowUp'], () => go('#discovery/' + ids[(i - 1 + ids.length) % ids.length], { replace: true }));
-  restList(list);
-};
-
-/* ==== live ==== */
-
-// ---------- empty-safe Discoveries ----------
-const origDiscovery = surfaces.discovery;
-surfaces.discovery = function (main, r) {
-  if (!A.discoveries || !A.discoveries.length) {
-    const page = h('div', { class: 'page discovery' });
-    page.append(where('discovery'));
-    const list = h('div', { class: 'disc-list scroller-y' }, h('div', { class: 'live-empty-quiet label' }, 'None yet.'));
-    const pane = h('div', { class: 'scroller disc-pane' }, emptyState('No discoveries yet.'));
-    page.append(h('div', { class: 'mem-split' }, list, pane));
-    main.append(page);
-    return;
-  }
-  if (!r.arg || !A.get(r.arg)) {
-    const patched = Object.assign({}, r, { arg: A.discoveries[0].id });
-    return origDiscovery.call(surfaces, main, patched);
-  }
-  return origDiscovery.call(surfaces, main, r);
-};
+    h('div', { class: 'nodes' }, side('left'), side('right')),
+    h('div', { class: 'explain mk-agent', 'data-agent': d.agent }, h('div', { class: 'who label' }, 'Its explanation'), h('p', { html: md(d.explanation) })),
+    verdict ? h('div', { class: 'your-verdict mk-you' }, h('div', { class: 'label' }, 'Your verdict'), h('p', null, VERDICT[verdict]))
+      : answer ? h('div', { class: 'your-verdict mk-you' }, h('div', { class: 'label' }, 'Your answer, ' + date(answer.date) + ' · ' + answer.stance), h('p', { html: md(answer.text) }),
+        answer.reason ? h('p', { class: 'label' }, 'Reason: ' + answer.reason) : null) : null,
+    h('div', { class: 'verdicts' }, button('K', 'Keep', 'kept'), button('C', 'Contest', 'contested'), button('X', 'Dismiss', 'dismissed')));
+}

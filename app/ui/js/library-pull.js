@@ -1,5 +1,6 @@
-/* Which books and manuscripts touch a subject. */
-// ================= LIBRARY PULL =================
+/* Which books and manuscripts touch a subject: what "pull forward what bears on exile" brings forward. */
+import { A } from './archive.js';
+
 const PULL_STOP = new Set([
   'the', 'and', 'for', 'with', 'from', 'that', 'this', 'into', 'onto', 'over',
   'under', 'about', 'what', 'which', 'your', 'my', 'her', 'his', 'its', 'are', 'was', 'not',

@@ -1,7 +1,7 @@
 /* The reading page: one column, your notes on the right, the agents on the left.
    Position is identity: no agent word on the right, no word of yours on the left. */
-import { agentName } from './archive.js';
-import { h, md } from './dom.js';
+import { A, agentName, date } from './archive.js';
+import { h, lead, md } from './dom.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { slot } from './themes.js';
@@ -184,4 +184,47 @@ export function agentGloss(agent, opts) {
     toggle,
     opts.foot ? h('div', { class: 'gf label' }, opts.foot) : null);
   return el;
+}
+
+/** The buttons that stand over what is selected: [key, label, onclick] each. Returns { at(x, y), hide() },
+    in the page's own coordinates. */
+export function selectionBar(P, buttons) {
+  const bar = h('div', { class: 'selbar', hidden: true }, buttons.map(([key, label, onclick]) => h('button', {
+    type: 'button', onmousedown: e => e.preventDefault(), onclick, // pressing it keeps the selection
+  }, h('span', { class: 'k' }, key), ' ' + label)));
+  P.page.append(bar);
+  return {
+    el: bar,
+    hide() { bar.hidden = true; },
+    at(x, y) {
+      bar.hidden = false;
+      bar.style.left = Math.max(80, Math.min(P.page.getBoundingClientRect().width - 80, x)) + 'px';
+      bar.style.top = Math.max(6, y) + 'px';
+    },
+  };
+}
+/** Stands something of yours beside its words: in the right margin, or under its paragraph when notes are
+    set inline. Returns a function that takes it away. */
+export function standNote(P, el, anchor, { id = null, inline = false } = {}) {
+  const item = { el, anchor, kind: 'you', id };
+  if (inline) { el.classList.add('inline'); (anchor.closest('[data-block]') || anchor).after(el); } else { P.right.append(el); P.items.right.push(item); }
+  return () => {
+    el.remove();
+    const at = P.items.right.indexOf(item);
+    if (at >= 0) P.items.right.splice(at, 1);
+    if (P.body.isConnected) layoutMargins(P);
+  };
+}
+/** The answers agents gave about any of these texts or blocks, as { agent, id, target, el } for the left margin.
+    find(anchor) returns the block one belongs to, or null. */
+export function answersFor(find) {
+  return A.summons.map(s => ({ s, target: s.anchor && find(s.anchor) })).filter(x => x.target).map(({ s, target }) => {
+    const reply = (Array.isArray(s.response) ? s.response.join('\n\n') : s.response || s.reply || '').trim();
+    const short = (s.residue && s.residue.gloss) || lead(reply, 36).lead;
+    const asked = String(s.prompt || '').replace(/^@\w+\s*/, '').trim();
+    return { agent: s.agent, id: s.id, target, el: agentGloss(s.agent, {
+      kind: 'kept gloss' + (s.date ? ', ' + date(s.date) : ''), text: short, fullText: reply && reply !== short.trim() ? reply : null,
+      foot: asked ? h('span', null, 'asked: ', h('i', null, asked)) : null,
+    }) };
+  });
 }

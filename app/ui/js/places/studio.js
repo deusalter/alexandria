@@ -1,19 +1,25 @@
-/* Studio: your manuscripts, saved as you write. */
-let pendingFocusChapterId = null;
-let studioRenderSeq = 0;
+/* Studio: your manuscripts, saved as you write. Your words are backed up in this window before every save,
+   and offered back if a save never reached the archive. */
+import { A, api, defaultChapter, firstChapterOf, refresh } from '../archive.js';
+import { openAsk } from '../ask.js';
+import { emit } from '../bus.js';
+import { h } from '../dom.js';
+import { hand } from '../hand.js';
+import { answersFor, closePage, followScroll, layoutMargins, readingPage, selectionBar, settle } from '../page.js';
+import { go, lastText, openTarget } from '../router.js';
 
-// ---------- helpers ----------
-function isEssayKind(kind) {
-  return kind === 'essay' || kind === 'essays';
-}
-function chapterUnit(kind) {
-  return isEssayKind(kind) ? 'Essay' : 'Chapter';
-}
-function countWords(text) {
-  const s = String(text || '').trim();
-  if (!s) return 0;
-  if (typeof A.wordCount === 'function') return A.wordCount(s);
-  return s.split(/\s+/).filter(Boolean).length;
+let writeIn = null; // the chapter just made: its editor takes the focus when it opens
+
+const unitOf = ms => (/^essays?$/.test(ms.kind) ? 'Essay' : 'Chapter');
+const countWords = text => (text.trim() ? A.wordCount(text) : 0);
+const chapterUrl = (ms, n) => '/api/manuscripts/' + encodeURIComponent(ms.id) + '/chapters/' + encodeURIComponent(n);
+/** Makes an empty chapter and opens it. */
+async function makeChapter(ms, n, opts, still = () => true) {
+  const { chapter } = await api('PUT', chapterUrl(ms, n), { title: unitOf(ms) + ' ' + n, text: '' });
+  await refresh();
+  if (!still()) return;
+  writeIn = chapter.id;
+  go('#studio/' + chapter.id, opts);
 }
 function chapterTextToMarkdown(ch) {
   if (!ch) return '';
@@ -28,22 +34,7 @@ function splitParagraphs(text) {
   if (!norm.length) return [];
   return norm.split('\n\n');
 }
-function chapterNumberOf(ch) {
-  if (ch && ch.n != null && String(ch.n).trim() !== '') return ch.n;
-  if (ch && typeof ch.id === 'string' && ch.id.includes('/')) {
-    const n = parseInt(ch.id.split('/').pop(), 10);
-    if (!isNaN(n) && n > 0) return n;
-  }
-  return 1;
-}
-function firstChapterOf(ms) {
-  const chs = (ms && ms.chapters) || [];
-  return chs.find(c => c.hasFullText || (c.text && c.text.length)) || chs[0] || null;
-}
-function manuscriptHref(ms) {
-  const ch = firstChapterOf(ms);
-  return '#studio/' + (ch ? ch.id : ms.id);
-}
+const numberOf = ch => (ch.n != null && String(ch.n).trim() !== '' ? ch.n : parseInt(ch.id.split('/').pop(), 10) || 1);
 
 // ---------- sessionStorage draft backup ----------
 function draftKey(chId) {
@@ -69,7 +60,7 @@ function clearDraft(chId) {
   } catch (e) {}
 }
 
-// ---------- sentence extraction around textarea caret (for 05-summon.js) ----------
+// ---------- the sentence the caret is in: what a question is about when nothing is selected ----------
 function sentenceAtCaret(text, offset) {
   const src = String(text || '');
   if (!src.trim()) return '';
@@ -184,29 +175,12 @@ function buildManuscriptForm(opts) {
 
       try {
         const res = await api('POST', '/api/manuscripts', { title, kind });
-        const created = (res && res.manuscript) || res || {};
-        const msId = created.id;
-        let chId = created.chapters && created.chapters[0] && created.chapters[0].id;
+        const made = res.manuscript || res;
         await refresh();
-
-        if (!chId && msId) {
-          const refreshed = A.get(msId);
-          if (refreshed && refreshed.chapters && refreshed.chapters.length) {
-            chId = refreshed.chapters[0].id;
-          } else {
-            const firstTitle = kind === 'essay' ? 'Essay 1' : 'Chapter 1';
-            const putRes = await api('PUT', '/api/manuscripts/' + encodeURIComponent(msId) + '/chapters/1', {
-              title: firstTitle,
-              text: '',
-            });
-            await refresh();
-            chId = (putRes && putRes.chapter && putRes.chapter.id)
-              || (A.get(msId) && A.get(msId).chapters && A.get(msId).chapters[0] && A.get(msId).chapters[0].id)
-              || (msId + '/01');
-          }
-        }
-        pendingFocusChapterId = chId || true;
-        go('#studio/' + (chId || msId || ''));
+        const first = firstChapterOf(A.get(made.id));
+        if (!first) return await makeChapter(made, 1);
+        writeIn = first.id;
+        go('#studio/' + first.id);
       } catch (err) {
         submitting = false;
         titleIn.disabled = false;
@@ -277,93 +251,39 @@ function renderEmptyStudio(main) {
   main.append(h('div', { class: 'scroller' }, page));
 }
 
-// ---------- ensure first chapter when manuscript has 0 chapters ----------
-function createFirstChapterAndOpen(main, ms, seq) {
-  const unit = chapterUnit(ms.kind);
-  const page = h('div', { class: 'page reading studio live-studio-empty' });
-  const statusLine = h('p', { class: 'live-empty-line' }, `Opening ${ms.title}…`);
-  const retryWrap = h('div', { class: 'live-ms-actions', hidden: true });
-  page.append(h('div', { class: 'live-empty live-studio-empty-box' }, statusLine, retryWrap));
+// ---------- a manuscript with no chapter yet gets its first ----------
+function openFirstChapter(main, ms) {
+  const line = h('p', { class: 'live-empty-line' }), again = h('div', { class: 'live-ms-actions', hidden: true }, h('button', { type: 'button', class: 'live-action', onclick: () => run() }, 'Retry'));
+  const page = h('div', { class: 'page reading studio live-studio-empty' }, h('div', { class: 'live-empty live-studio-empty-box' }, line, again));
   main.append(h('div', { class: 'scroller' }, page));
-
-  async function run() {
-    retryWrap.hidden = true;
-    retryWrap.innerHTML = '';
-    statusLine.textContent = `Opening ${ms.title}…`;
-    try {
-      const res = await api('PUT', '/api/manuscripts/' + encodeURIComponent(ms.id) + '/chapters/1', {
-        title: unit + ' 1',
-        text: '',
-      });
-      if (seq !== studioRenderSeq || !page.isConnected) return;
-      await refresh();
-      if (seq !== studioRenderSeq || !page.isConnected) return;
-      const targetId = (res && res.chapter && res.chapter.id)
-        || (A.get(ms.id) && A.get(ms.id).chapters && A.get(ms.id).chapters[0] && A.get(ms.id).chapters[0].id)
-        || (ms.id + '/01');
-      pendingFocusChapterId = targetId;
-      go('#studio/' + targetId, { replace: true });
-    } catch (err) {
-      if (seq !== studioRenderSeq || !page.isConnected) return;
-      statusLine.textContent = 'Could not create ' + unit.toLowerCase() + ' 1 — ' + ((err && err.message) || 'request failed.');
-      retryWrap.append(h('button', { type: 'button', class: 'live-action', onclick: run }, 'Retry'));
-      retryWrap.hidden = false;
+  const run = async () => {
+    again.hidden = true; line.textContent = 'Opening ' + ms.title + '…';
+    try { await makeChapter(ms, 1, { replace: true }, () => page.isConnected); } catch (e) {
+      line.textContent = 'Could not create ' + unitOf(ms).toLowerCase() + ' 1 — ' + e.message; again.hidden = false;
     }
-  }
+  };
   run();
 }
 
-// ---------- main Studio surface ----------
-surfaces.studio = function (main, r) {
-  const seq = ++studioRenderSeq;
-
-  if (!A.manuscripts || !A.manuscripts.length) {
-    renderEmptyStudio(main);
-    return;
+// ---------- the place ----------
+/** The manuscript and chapter an address opens: { ms, ch }. ch is null when the manuscript has none. */
+function whatToOpen(arg) {
+  for (const id of [arg, lastText('studio'), defaultChapter()]) {
+    const x = id && A.get(id);
+    if (x && x.manuscriptId) return { ms: A.get(x.manuscriptId), ch: x };
+    if (x && x.chapters) return { ms: x, ch: firstChapterOf(x) };
   }
+  return { ms: A.manuscripts[0], ch: firstChapterOf(A.manuscripts[0]) };
+}
 
-  // Resolve target chapter or manuscript
-  const want = (r && r.arg) || lastText('studio') || defaultChapter();
-  let ch = null;
-  let ms = null;
-
-  if (want) {
-    const found = A.get(want);
-    if (found && (A.typeOf(found.id) === 'chapter' || found.manuscriptId)) {
-      ch = found;
-      ms = A.get(ch.manuscriptId) || A.manuscripts.find(m => m.id === ch.manuscriptId) || null;
-    } else if (found && (A.typeOf(found.id) === 'manuscript' || Array.isArray(found.chapters))) {
-      ms = found;
-      ch = firstChapterOf(ms);
-    } else if (typeof want === 'string' && want.startsWith('ms-') && !want.includes('/')) {
-      ms = A.manuscripts.find(m => m.id === want) || null;
-      if (ms) ch = firstChapterOf(ms);
-    }
-  }
-
-  if (!ms) {
-    const defChId = defaultChapter();
-    const defCh = defChId && A.get(defChId);
-    if (defCh && defCh.manuscriptId) {
-      ch = defCh;
-      ms = A.get(defCh.manuscriptId);
-    }
-  }
-  if (!ms) {
-    ms = A.manuscripts[0];
-    ch = firstChapterOf(ms);
-  }
-  if (ms && !ch) {
-    createFirstChapterAndOpen(main, ms, seq);
-    return;
-  }
-
-  const chN = chapterNumberOf(ch);
-  const unit = chapterUnit(ms.kind);
+export function mount(main, r, ctx) {
+  if (!A.manuscripts.length) { renderEmptyStudio(main); return { focus: () => main.querySelector('.live-action') }; }
+  const { ms, ch } = whatToOpen(r.arg);
+  if (!ch) { openFirstChapter(main, ms); return {}; }
+  const chN = numberOf(ch), unit = unitOf(ms);
 
   const P = readingPage('studio');
   P.title = ch.title || (unit + ' ' + chN);
-  P.progress = 0;
 
   // ---------- header (.text-head) ----------
   const serverTitle = ch.title || (unit + ' ' + chN);
@@ -429,7 +349,7 @@ surfaces.studio = function (main, r) {
 
   const msLinks = h('div', { class: 'desk label' },
     ...A.manuscripts.map(m => h('a', {
-      href: manuscriptHref(m),
+      href: openTarget(m.id),
       class: m.id === ms.id ? 'on' : '',
     }, m.title)),
     newMsBtn
@@ -480,20 +400,19 @@ surfaces.studio = function (main, r) {
   updateWordCount();
 
   // ---------- right margin: chapter list + New chapter ----------
-  const hl = (!hand.holding && hand.layout) || {};
   const chLinkTitleById = Object.create(null);
 
   const list = h('div', { class: 'chapters' },
     h('div', { class: 'label' }, ms.title),
     ...(ms.chapters || []).map(c => {
-      const titleSpan = h('span', { class: 'chl-title' }, c.title || (unit + ' ' + chapterNumberOf(c)));
+      const titleSpan = h('span', { class: 'chl-title' }, c.title || (unit + ' ' + numberOf(c)));
       chLinkTitleById[c.id] = titleSpan;
       return h('a', {
         href: '#studio/' + c.id,
         class: 'chl' + (c.status ? ' st-' + c.status : '') + (c.id === ch.id ? ' on' : ''),
         'data-ch-id': c.id,
       },
-        h('span', { class: 'cn' }, chapterNumberOf(c)),
+        h('span', { class: 'cn' }, numberOf(c)),
         ' ',
         titleSpan,
         c.status ? h('span', { class: 'label' }, ' ' + c.status) : null
@@ -513,17 +432,8 @@ surfaces.studio = function (main, r) {
         try { await saveNow('before-new-chapter'); } catch (e) {}
       }
       const nextN = (ms.chapters || []).reduce((m, c) => Math.max(m, Number(c.n) || 0), 0) + 1;
-      const newTitle = unit + ' ' + nextN;
       try {
-        const res = await api('PUT', `/api/manuscripts/${encodeURIComponent(ms.id)}/chapters/${nextN}`, {
-          title: newTitle,
-          text: '',
-        });
-        await refresh();
-        const targetId = (res && res.chapter && res.chapter.id)
-          || (ms.id + '/' + String(nextN).padStart(2, '0'));
-        pendingFocusChapterId = targetId;
-        go('#studio/' + targetId);
+        await makeChapter(ms, nextN);
       } catch (err) {
         newChBtn.disabled = false;
         newChStatus.hidden = false;
@@ -534,7 +444,7 @@ surfaces.studio = function (main, r) {
   }, '+ New ' + unit.toLowerCase());
   list.append(newChBtn, newChStatus);
 
-  if (hl.chapters === 'folded') {
+  if (hand.layout.chapters === 'folded') {
     P.page.classList.add('chapters-folded');
     const foldBtn = h('button', {
       type: 'button',
@@ -551,52 +461,13 @@ surfaces.studio = function (main, r) {
   }
   P.right.append(list);
 
-  // ---------- left margin: agent glosses & summons anchored to ch.id ----------
-  const items = { left: [], right: [{ el: list, anchor: head }] };
-  const seenSummonIds = new Set();
-
-  (A.summons || []).forEach(s => {
-    if (!s || !s.anchor) return;
-    const ref = s.anchor.ref;
-    const matches = (ref && (ref === ch.id || ref.startsWith(ch.id + '#')))
-      || s.anchor.textId === ch.id
-      || s.anchor.block === ch.id;
-    if (!matches) return;
-    seenSummonIds.add(s.id);
-    const glossText = (s.residue && s.residue.gloss)
-      || s.gloss
-      || (Array.isArray(s.response) ? s.response[0] : (typeof s.response === 'string' ? s.response : ''))
-      || (typeof s.reply === 'string' ? s.reply : '');
-    const fullReply = Array.isArray(s.response)
-      ? s.response.join('\n\n')
-      : (typeof s.reply === 'string' ? s.reply : null);
-    const sp = glossText && lead ? lead(glossText, 40) : { lead: glossText, rest: '' };
-    const cleanPrompt = String(s.prompt || '').replace(/^@\w+\s*/, '').trim();
-    const el = agentGloss(s.agent, {
-      kind: s.date ? ('kept gloss, ' + date(s.date)) : 'kept gloss',
-      text: sp.lead || glossText,
-      fullText: fullReply && fullReply !== (sp.lead || glossText) ? fullReply : (sp.rest ? glossText : null),
-      foot: cleanPrompt ? ('asked: ' + cleanPrompt) : null,
-    });
-    P.left.append(el);
-    items.left.push({ el, anchor: ed, agent: s.agent, summons: s.id });
-  });
-
-  (store.get('kept', []) || []).forEach(k => {
-    if (!k || !k.target) return;
-    if (k.target !== ch.id && !k.target.startsWith(ch.id + '#')) return;
-    if (k.summons && seenSummonIds.has(k.summons)) return;
-    const el = agentGloss(k.agent, {
-      kind: 'kept today',
-      text: k.gloss || '',
-      foot: k.prompt ? ('asked: ' + String(k.prompt).replace(/^@\w+\s*/, '')) : null,
-    });
-    P.left.append(el);
-    items.left.push({ el, anchor: ed, agent: k.agent });
-  });
-
-  P.items = items;
-  if (hl.glosses === 'folded') P.page.classList.add('glosses-folded');
+  // ---------- left margin: what agents answered about this chapter ----------
+  P.items.right.push({ el: list, anchor: head });
+  for (const g of answersFor(to => [to.ref, to.textId, to.block].some(id => id === ch.id || String(id).startsWith(ch.id + '#')))) {
+    P.left.append(g.el);
+    P.items.left.push({ el: g.el, anchor: ed, agent: g.agent, summons: g.id });
+  }
+  if (hand.layout.glosses === 'folded') P.page.classList.add('glosses-folded');
 
   // ---------- mount into .scroller ----------
   const sc = h('div', { class: 'scroller' }, P.page);
@@ -613,17 +484,8 @@ surfaces.studio = function (main, r) {
   }
   resizeEditor();
   requestAnimationFrame(() => { resizeTitle(); resizeEditor(); });
-  if (document.fonts && document.fonts.ready) {
-    document.fonts.ready.then(() => requestAnimationFrame(() => { resizeTitle(); resizeEditor(); }));
-  }
-  const onWinResize = () => {
-    if (!ed.isConnected) {
-      removeEventListener('resize', onWinResize);
-      return;
-    }
-    resizeEditor();
-  };
-  addEventListener('resize', onWinResize);
+  document.fonts.ready.then(() => requestAnimationFrame(() => { resizeTitle(); resizeEditor(); }));
+  addEventListener('resize', resizeEditor);
 
   // ---------- autosave & zero-data-loss state machine ----------
   let dirty = hasRecovered;
@@ -685,11 +547,7 @@ surfaces.studio = function (main, r) {
     setSaveStatus('saving');
 
     try {
-      const res = await api(
-        'PUT',
-        `/api/manuscripts/${encodeURIComponent(ms.id)}/chapters/${encodeURIComponent(String(chN))}`,
-        { title: snapTitle, text: snapText }
-      );
+      const res = await api('PUT', chapterUrl(ms, chN), { title: snapTitle, text: snapText });
       saving = false;
       inFlightVersion = -1;
 
@@ -708,7 +566,7 @@ surfaces.studio = function (main, r) {
           chLinkTitleById[ch.id].textContent = savedTitle;
         }
         P.title = savedTitle;
-        _gotoDirty = true;
+        emit('archive:changed', { changes: [{ kind: 'chapter', action: 'change', id: ch.id }] });
 
         dirty = false;
         clearDraft(ch.id);
@@ -760,15 +618,14 @@ surfaces.studio = function (main, r) {
     ch.text = splitParagraphs(snapText);
     ch.hasFullText = true;
     ch.words = countWords(snapText);
-    _gotoDirty = true;
+    emit('archive:changed', { changes: [{ kind: 'chapter', action: 'change', id: ch.id }] });
 
     // Skip duplicate PUT if the exact same version is already in flight
     if (saving && inFlightVersion === editVersion) return;
 
     const payload = JSON.stringify({ title: snapTitle, text: snapText });
-    const url = `/api/manuscripts/${encodeURIComponent(ms.id)}/chapters/${encodeURIComponent(String(chN))}`;
     try {
-      fetch(url, {
+      fetch(chapterUrl(ms, chN), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: payload,
@@ -819,144 +676,38 @@ surfaces.studio = function (main, r) {
   };
   window.addEventListener('beforeunload', onBeforeUnload);
 
-  // ---------- expose selection for 05-summon.js & wire selection bar ----------
-  P.getEditorSelection = function () {
-    const val = ed.value || '';
-    const start = typeof ed.selectionStart === 'number' ? ed.selectionStart : 0;
-    const end = typeof ed.selectionEnd === 'number' ? ed.selectionEnd : start;
-    let quote = '';
-    if (end > start) {
-      quote = val.slice(start, end).trim();
-    }
-    if (!quote && val.trim()) {
-      quote = sentenceAtCaret(val, start);
-    }
-    return { quote, block: ch.id, textId: ch.id };
+  // ---------- what is selected, for a question ----------
+  P.getEditorSelection = () => ({ quote: ed.value.slice(ed.selectionStart, ed.selectionEnd).trim() || sentenceAtCaret(ed.value, ed.selectionStart), block: ch.id, textId: ch.id });
+  P.selbar = selectionBar(P, [['@', 'Ask an agent', openAsk]]);
+  let pointer = null; // where the selection was let go, to stand the bar there
+  const showBar = () => {
+    if (document.activeElement !== ed || !ed.value.slice(ed.selectionStart, ed.selectionEnd).trim()) return P.selbar.hide();
+    const page = P.page.getBoundingClientRect(), box = ed.getBoundingClientRect();
+    const x = pointer ? pointer.x : box.left + box.width / 2, y = pointer ? pointer.y - 2 : Math.max(box.top, sc.getBoundingClientRect().top + 52);
+    P.selbar.at(x - page.left, y - page.top - 44);
   };
+  ed.addEventListener('mouseup', e => { pointer = { x: e.clientX, y: e.clientY }; showBar(); });
+  ed.addEventListener('keyup', () => { pointer = null; showBar(); });
+  ed.addEventListener('blur', () => P.selbar.hide());
+  document.addEventListener('selectionchange', showBar);
 
-  {
-    selectionBar(P);
-  }
-  const baseSelCleanup = P.cleanup;
-
-  // Enhance .selbar for <textarea> selections in Studio (show only "@ Ask an agent")
-  let selbar = P.page.querySelector('.selbar');
-  if (selbar) {
-    selbar.querySelectorAll('button').forEach(btn => {
-      const txt = (btn.textContent || '').toLowerCase();
-      if (txt.includes('note') || txt.includes('mark')) btn.hidden = true;
-    });
-  } else {
-    selbar = h('div', { class: 'selbar', hidden: true },
-      h('button', {
-        type: 'button',
-        onmousedown: e => { e.preventDefault(); openAsk(); },
-      }, h('span', { class: 'k' }, '@'), ' Ask an agent')
-    );
-    P.page.append(selbar);
-  }
-
-  let lastPtr = null;
-  const onEdMouseUp = e => {
-    lastPtr = { x: e.clientX, y: e.clientY };
-    updateEditorSelbar();
-  };
-  const updateEditorSelbar = () => {
-    if (!selbar || !ed.isConnected) return;
-    if (document.activeElement !== ed) {
-      const s = getSelection();
-      if (!s || !s.rangeCount || s.isCollapsed || !P.col.contains(s.anchorNode)) {
-        selbar.hidden = true;
-      }
-      return;
-    }
-    const start = ed.selectionStart;
-    const end = ed.selectionEnd;
-    if (typeof start !== 'number' || typeof end !== 'number' || end <= start) {
-      selbar.hidden = true;
-      return;
-    }
-    const selected = ed.value.slice(start, end).trim();
-    if (!selected) {
-      selbar.hidden = true;
-      return;
-    }
-    const pr = P.page.getBoundingClientRect();
-    const er = ed.getBoundingClientRect();
-    const scR = sc.getBoundingClientRect();
-    let left = er.left - pr.left + er.width / 2;
-    let top = Math.max(er.top, scR.top + 52) - pr.top - 44;
-    if (lastPtr && lastPtr.x >= er.left && lastPtr.x <= er.right && lastPtr.y >= er.top && lastPtr.y <= er.bottom) {
-      left = lastPtr.x - pr.left;
-      top = lastPtr.y - pr.top - 46;
-    }
-    left = Math.max(80, Math.min(pr.width - 80, left));
-    top = Math.max(8, top);
-    selbar.hidden = false;
-    selbar.style.left = left + 'px';
-    selbar.style.top = top + 'px';
-  };
-  const onEdKeyUp = () => {
-    lastPtr = null;
-    updateEditorSelbar();
-  };
-  const onEdBlurSel = () => {
-    if (selbar) selbar.hidden = true;
-  };
-
-  ed.addEventListener('select', updateEditorSelbar);
-  ed.addEventListener('mouseup', onEdMouseUp);
-  ed.addEventListener('keyup', onEdKeyUp);
-  ed.addEventListener('blur', onEdBlurSel);
-  document.addEventListener('selectionchange', updateEditorSelbar);
-
-  // ---------- settle margins, scroll progress, place memory ----------
-  const settleCleanup = settle(P);
-  const onScrollProgress = () => {
-    const p = sc.scrollTop / Math.max(1, sc.scrollHeight - sc.clientHeight);
-    P.progress = p;
-    if (P.onProgress) P.onProgress(p);
-  };
-  sc.addEventListener('scroll', onScrollProgress, { passive: true });
-  const placeCleanup = keepPlace('studio', ch.id, sc);
-
-  // ---------- cleanup hook (called by render on route change) ----------
-  P.cleanup = function () {
+  settle(P);
+  followScroll(P, sc, ch.id);
+  P.cleanups.push(() => {
     tornDown = true;
     clearTimeout(quietTimer);
     document.body.classList.remove('quiet');
     flushOnLeave();
-    window.removeEventListener('beforeunload', onBeforeUnload);
-    removeEventListener('resize', onWinResize);
-    sc.removeEventListener('scroll', onScrollProgress);
-    ed.removeEventListener('select', updateEditorSelbar);
-    ed.removeEventListener('mouseup', onEdMouseUp);
-    ed.removeEventListener('keyup', onEdKeyUp);
-    ed.removeEventListener('blur', onEdBlurSel);
-    document.removeEventListener('selectionchange', updateEditorSelbar);
-    if (baseSelCleanup) baseSelCleanup();
-    if (settleCleanup) settleCleanup();
-    if (placeCleanup) placeCleanup();
-  };
+    removeEventListener('beforeunload', onBeforeUnload);
+    removeEventListener('resize', resizeEditor);
+    document.removeEventListener('selectionchange', showBar);
+  });
 
-  // ---------- focus & keyboard shortcuts ----------
-  state.focusTarget = () => ed;
-
-  const allIds = (ms.chapters || []).map(c => c.id);
-  const idx = allIds.indexOf(ch.id);
-  if (allIds.length > 1 && idx >= 0) {
-    onKey([']'], () => go('#studio/' + allIds[(idx + 1) % allIds.length]));
-    onKey(['['], () => go('#studio/' + allIds[(idx - 1 + allIds.length) % allIds.length]));
-  }
-  onKey(['Enter'], () => { ed.focus(); });
-  onKey(['K', 'C', 'X'], e => answerVerdict(e.key.toUpperCase()));
-
-  // Focus editor immediately after creating a new manuscript or chapter
-  if (pendingFocusChapterId === true || pendingFocusChapterId === ch.id) {
-    pendingFocusChapterId = null;
-    requestAnimationFrame(() => {
-      if (ed.isConnected) ed.focus();
-    });
-  }
-};
-})();
+  // ---------- keys ----------
+  const ids = ms.chapters.map(c => c.id), step = by => { if (ids.length > 1) go('#studio/' + ids[(ids.indexOf(ch.id) + by + ids.length) % ids.length]); };
+  ctx.onKey([']'], () => step(1));
+  ctx.onKey(['['], () => step(-1));
+  ctx.onKey(['Enter'], () => ed.focus());
+  if (writeIn === ch.id) { writeIn = null; requestAnimationFrame(() => { if (ed.isConnected) ed.focus(); }); }
+  return { page: P, destroy: () => closePage(P), focus: () => ed };
+}

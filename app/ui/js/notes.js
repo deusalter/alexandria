@@ -1,136 +1,83 @@
-/* Editing and deleting a note from outside the Reader. */
-// ================= YOUR MEMORY -> YOUR NOTES IN BOOKS ACTIONS =================
-export function noteActionButtons(a, opts = {}) {
-  const notify = () => {
-    if (typeof opts.onChanged === 'function') opts.onChanged();
-    else redraw();
-  };
+/* Your marks and notes: saving, changing and removing them, and the form they are written in. */
+import { api, refresh } from './archive.js';
+import { h } from './dom.js';
+import { toast } from './pieces.js';
 
-  const editBtn = h('button', {
-    type: 'button',
-    class: 'live-note-act',
-    onclick: () => openInlineEdit(),
-  }, 'Edit');
+const url = id => '/api/annotations/' + encodeURIComponent(id);
+/** Each of these writes to the archive, then reads it again. They fail with a sentence that can be shown. */
+export const addNote = fields => api('POST', '/api/annotations', fields).then(() => refresh());
+export const changeNote = (id, fields) => api('PATCH', url(id), fields).then(() => refresh());
+export const removeNote = id => api('DELETE', url(id)).then(() => refresh());
 
-  const delBtn = h('button', {
-    type: 'button',
-    class: 'live-note-act live-note-del',
-    onclick: async () => {
-      delBtn.disabled = true;
-      editBtn.disabled = true;
-      delBtn.textContent = 'Removing…';
-      try {
-        await api('DELETE', '/api/annotations/' + encodeURIComponent(a.id));
-        await refresh();
-        notify();
-        toast('Removed.');
-      } catch (err) {
-        delBtn.disabled = false;
-        editBtn.disabled = false;
-        delBtn.textContent = 'Delete';
-        const msg = (err && err.message) || 'Could not delete note.';
-        toast(msg);
-        const row = wrap.closest('.hn');
-        if (row) {
-          let errEl = row.querySelector(':scope > .live-note-err');
-          if (!errEl) {
-            errEl = h('div', { class: 'live-note-err label' });
-            row.append(errEl);
-          }
-          errEl.textContent = msg;
-          errEl.hidden = false;
-        }
-      }
-    },
-  }, 'Delete');
+export const noteButton = (label, onclick, cls = 'live-note-act') => h('button', { type: 'button', class: cls, onclick }, label);
+/** The line under a note that says what went wrong. */
+export const noteError = () => h('div', { class: 'live-note-err label', hidden: true });
 
-  const wrap = h('span', { class: 'live-note-acts' }, editBtn, delBtn);
-
-  function openInlineEdit() {
-    const row = wrap.closest('.hn');
-    if (!row) return;
-    const existing = row.querySelector('.live-hn-edit');
-    if (existing) {
-      const t = existing.querySelector('textarea');
-      if (t) t.focus();
-      return;
-    }
-
-    const origNoteP = row.querySelector(':scope > p.mk-you');
-    const actionsBar = row.querySelector(':scope > .live-hn-actions');
-    if (origNoteP) origNoteP.hidden = true;
-    wrap.hidden = true;
-
-    const ta = h('textarea', {
-      class: 'note-input live-hn-input',
-      rows: 3,
-      placeholder: 'Your note…',
-      'aria-label': 'Edit note',
-    });
-    ta.value = a.note || '';
-    const errEl = h('div', { class: 'live-note-err label', hidden: true });
-    let saving = false;
-
-    const closeForm = () => {
-      form.remove();
-      if (origNoteP) origNoteP.hidden = false;
-      wrap.hidden = false;
-    };
-
-    const doSave = async () => {
-      if (saving) return;
-      const val = ta.value.trim();
-      if (!val) {
-        errEl.textContent = 'Write a note first, or use Delete to remove.';
-        errEl.hidden = false;
-        ta.focus();
-        return;
-      }
-      saving = true;
-      ta.disabled = true;
-      saveBtn.disabled = true;
-      cancelBtn.disabled = true;
-      saveBtn.textContent = 'Saving…';
-      errEl.hidden = true;
-      try {
-        const patch = (a.kind === 'mark' || a.kind === 'highlight')
-          ? { kind: 'note', note: val }
-          : { note: val };
-        await api('PATCH', '/api/annotations/' + encodeURIComponent(a.id), patch);
-        await refresh();
-        notify();
-        toast('Note saved.');
-      } catch (err) {
-        saving = false;
-        ta.disabled = false;
-        saveBtn.disabled = false;
-        cancelBtn.disabled = false;
-        saveBtn.textContent = 'Save';
-        errEl.textContent = (err && err.message) || 'Could not update note.';
-        errEl.hidden = false;
-        ta.focus();
-      }
-    };
-
-    const saveBtn = h('button', { type: 'button', class: 'live-note-save', onclick: () => doSave() }, 'Save');
-    const cancelBtn = h('button', { type: 'button', class: 'live-note-cancel', onclick: () => closeForm() }, 'Cancel');
-    const form = h('div', { class: 'live-hn-edit' },
-      ta,
-      errEl,
-      h('div', { class: 'live-note-bar' }, saveBtn, cancelBtn)
-    );
-
-    ta.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); doSave(); }
-      else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeForm(); }
-    });
-
-    if (actionsBar) actionsBar.before(form);
-    else row.append(form);
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
+/** Runs work once, with every control off and button saying what is happening. If it fails, everything is
+    as it was and the reason is shown. */
+export async function whileBusy({ button, doing, controls, error, changed }, work) {
+  if (button.disabled) return;
+  const was = button.textContent;
+  controls.forEach(c => { c.disabled = true; });
+  button.textContent = doing; error.hidden = true;
+  try { await work(); } catch (e) {
+    controls.forEach(c => { c.disabled = false; });
+    button.textContent = was;
+    error.textContent = e.message; error.hidden = false;
+    changed();
   }
-
-  return wrap;
 }
-})();
+
+/** The form a note is written in. Enter saves, Shift+Enter starts a line, Esc cancels.
+    save(words) and remove() return promises; changed() is called when the form changes height.
+    Returns { parts, focus }: the parts to put in the note, in order. */
+export function noteForm({ value = '', label, placeholder = '', rows = 3, cls = '', empty, saveLabel = 'Save', cancelLabel = 'Cancel', save, cancel, remove, changed = () => {} }) {
+  const text = h('textarea', { class: ('note-input ' + cls).trim(), rows, placeholder, 'aria-label': label });
+  text.value = value;
+  const error = noteError();
+  const busy = (button, doing, work) => whileBusy({ button, doing, controls, error, changed }, work);
+  const submit = () => {
+    const words = text.value.trim();
+    if (words) return busy(saving, 'Saving…', () => save(words));
+    error.textContent = empty; error.hidden = false; changed(); text.focus();
+  };
+  const saving = noteButton(saveLabel, submit, 'live-note-save');
+  const removing = remove && noteButton('Remove mark', () => busy(removing, 'Removing…', remove), 'live-note-act live-note-del');
+  const cancelling = noteButton(cancelLabel, cancel, 'live-note-cancel');
+  const controls = [text, saving, removing, cancelling].filter(Boolean);
+  text.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); e.stopPropagation(); submit(); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
+  });
+  return {
+    parts: [text, error, h('div', { class: 'live-note-bar' }, controls.slice(1))],
+    focus() { text.focus(); text.setSelectionRange(text.value.length, text.value.length); },
+  };
+}
+
+/** Edit and Delete for a note in a list. row holds the words in .mk-you and these buttons in .live-hn-actions;
+    done() draws the list again. */
+export function noteActions(a, row, done) {
+  const error = noteError();
+  const edit = noteButton('Edit', () => {
+    const words = row.querySelector(':scope > .mk-you');
+    const show = on => { acts.hidden = !on; if (words) words.hidden = !on; };
+    const form = noteForm({
+      value: a.note || '', label: 'Edit note', placeholder: 'Your note…', cls: 'live-hn-input', empty: 'Write a note first, or use Delete to remove.',
+      cancel: () => { box.remove(); show(true); edit.focus(); },
+      save: async note => { await changeNote(a.id, a.note ? { note } : { kind: 'note', note }); done(); toast('Note saved.'); },
+    });
+    const box = h('div', { class: 'live-hn-edit' }, form.parts);
+    show(false);
+    row.querySelector(':scope > .live-hn-actions').before(box);
+    form.focus();
+  });
+  const del = noteButton('Delete', () => {
+    row.append(error);
+    whileBusy({ button: del, doing: 'Removing…', controls: [edit, del], error, changed: () => {} },
+      async () => { await removeNote(a.id); done(); toast('Removed.'); });
+  }, 'live-note-act live-note-del');
+  const acts = h('span', { class: 'live-note-acts' }, edit, del);
+  return acts;
+}
