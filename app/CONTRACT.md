@@ -30,6 +30,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   summons/<id>.json                  each time an agent was asked: anchor, your prompt, the reply, the residue
   trash/                             deleted agent memory, archived reader replies, deleted proposals
   state.json                         interface state (theme, last place, reading positions)
+  .alexandria/index.db               rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
 ```
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
