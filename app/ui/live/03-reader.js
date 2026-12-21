@@ -295,7 +295,7 @@
     const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' });
     const left = h('div', { class: 'margin left', 'aria-label': 'The agents' });
     const col = h('div', { class: 'column' });
-    const right = h('div', { class: 'margin right', 'aria-label': 'Her notes' });
+    const right = h('div', { class: 'margin right', 'aria-label': 'Your notes' });
     const tethers = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     tethers.setAttribute('class', 'tethers');
     const body = h('div', { class: 'reading-body' }, tethers, left, col, right);
@@ -371,7 +371,7 @@
     const links = (a.links || []).map(l => AX.linkTo(l));
     const kindLabel = a.kind === 'highlight' || a.kind === 'mark' ? 'marked' : (a.kind || 'note');
     const headLabel = [date(a.date), kindLabel].filter(Boolean).join(' · ');
-    const el = h('div', { class: 'note mk-her k-' + (a.kind || 'note'), 'data-a': a.id });
+    const el = h('div', { class: 'note mk-you k-' + (a.kind || 'note'), 'data-a': a.id });
 
     const renderView = () => {
       el.classList.remove('editing');
@@ -485,7 +485,7 @@
       document.querySelectorAll('mark.lit').forEach(m => m.classList.remove('lit'));
     });
 
-    return { el, anchor, kind: 'her', id: a.id };
+    return { el, anchor, kind: 'you', id: a.id };
   }
 
   // ---------- clicking a bare mark opens add-note / remove-mark card ----------
@@ -526,7 +526,7 @@
     const closeBtn = h('button', { type: 'button', class: 'live-note-cancel', onclick: () => closeMarkCard(P) }, 'Close');
 
     const headText = [date(a.date), 'marked'].filter(Boolean).join(' · ');
-    const el = h('div', { class: 'note mk-her writing live-mark-card', 'data-a': a.id },
+    const el = h('div', { class: 'note mk-you writing live-mark-card', 'data-a': a.id },
       h('div', { class: 'nd label' }, headText),
       ta,
       errEl,
@@ -601,7 +601,7 @@
       else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMarkCard(P); }
     });
 
-    const item = { el, anchor: markEl, kind: 'her', id: a.id };
+    const item = { el, anchor: markEl, kind: 'you', id: a.id };
     if (P._notesMode === 'inline') {
       el.classList.add('inline');
       const blk = markEl.closest('[data-block]');
@@ -697,7 +697,7 @@
         el: AX.agentGloss(k.agent, {
           kind: 'kept today',
           text: k.gloss || '',
-          foot: k.prompt ? ('her question: ' + String(k.prompt).replace(/^@\w+\s*/, '')) : null,
+          foot: k.prompt ? ('your question: ' + String(k.prompt).replace(/^@\w+\s*/, '')) : null,
         }),
       });
     }
@@ -834,7 +834,7 @@
     const displayTitle = kind === 'text' ? (text.title || work.title || '') : (work.title || '');
     const rawChapLine = kind === 'text'
       ? (text.label || '')
-      : ((work.passages && work.passages.length) ? 'Her passages from this book' : '');
+      : ((work.passages && work.passages.length) ? 'Your passages from this book' : '');
     const chapLine = rawChapLine && rawChapLine.trim().toLowerCase() !== displayTitle.trim().toLowerCase() ? rawChapLine : '';
 
     const navEl = buildHeaderNav(work, text, kind, bookTexts);
@@ -850,8 +850,8 @@
     if (kind === 'work' && !blocks.length) {
       P.col.append(h('p', { class: 'no-text label' }, 'No text on file.'));
       if (work.note) {
-        bookNote = h('div', { class: 'note mk-her k-note book-note' },
-          h('div', { class: 'nd label' }, 'Her note on the book'),
+        bookNote = h('div', { class: 'note mk-you k-note book-note' },
+          h('div', { class: 'nd label' }, 'Your note on the book'),
           h('div', { class: 'nt', html: md(work.note) }));
       }
       const has = x => (x.motifs || []).some(m => (work.motifs || []).includes(m));
@@ -870,7 +870,7 @@
           h('h3', { class: 'near-h label' }, mo.name),
           h('ul', null,
             ...books.map(w => h('li', null, h('a', { href: AX.openTarget(w.id) }, w.title), w.author ? h('span', { class: 'label' }, ' · ' + w.author) : null)),
-            ...mems.map(m => h('li', { class: 'mk-her' }, h('a', { href: '#human-memory/' + m.id }, m.title || AX.lead((m.text || [])[0], 24).lead), m.date ? h('span', { class: 'label' }, ' · ' + AX.date(m.date)) : null)),
+            ...mems.map(m => h('li', { class: 'mk-you' }, h('a', { href: '#human-memory/' + m.id }, m.title || AX.lead((m.text || [])[0], 24).lead), m.date ? h('span', { class: 'label' }, ' · ' + AX.date(m.date)) : null)),
             ...discs.map(d => h('li', null, h('a', { href: '#discovery/' + d.id }, d.title), h('span', { class: 'label' }, ' · ' + AX.agentName(d.agent)))))));
       });
       if (has(work) && near.children.length) P.col.append(near);
@@ -906,7 +906,7 @@
 
     P.progress = 0;
 
-    // her notes, right
+    // your notes, right
     const hl = (AX.hand && !AX.hand.holding && AX.hand.layout) || {};
     const notesMode = hl.notes || 'margin';
     P._notesMode = notesMode;
@@ -941,7 +941,7 @@
         noTextEl.after(bookNote);
       } else {
         P.right.append(bookNote);
-        items.right.push({ el: bookNote, anchor: noTextEl || head, kind: 'her', id: work.id });
+        items.right.push({ el: bookNote, anchor: noTextEl || head, kind: 'you', id: work.id });
       }
     }
 
@@ -1134,14 +1134,14 @@
     const saveBtn = h('button', { type: 'button', class: 'live-note-save', onclick: () => doSave() }, 'Save');
     const cancelBtn = h('button', { type: 'button', class: 'live-note-cancel', onclick: () => doCancel() }, 'Cancel');
 
-    const el = h('div', { class: 'note mk-her writing' },
+    const el = h('div', { class: 'note mk-you writing' },
       h('div', { class: 'nd label' }, 'today · note on “' + shortQuote(sel.quote) + '”'),
       ta,
       errEl,
       h('div', { class: 'live-note-bar' }, saveBtn, cancelBtn)
     );
 
-    const it = { el, anchor: sel.blk, kind: 'her' };
+    const it = { el, anchor: sel.blk, kind: 'you' };
     if (P._notesMode === 'inline') {
       el.classList.add('inline');
       sel.blk.after(el);
@@ -1186,7 +1186,7 @@
         });
         await live.refreshCorpus();
         rerenderKeepScroll();
-        AX.toast('Kept in her notes (Her memory → Her notes in books).');
+        AX.toast('Kept in your notes.');
       } catch (err) {
         saving = false;
         ta.disabled = false;
@@ -1210,7 +1210,7 @@
     });
   };
 
-  // ================= HER MEMORY -> HER NOTES IN BOOKS ACTIONS =================
+  // ================= YOUR MEMORY -> YOUR NOTES IN BOOKS ACTIONS =================
   live.noteActionButtons = function (a, opts = {}) {
     const notify = () => {
       if (typeof opts.onChanged === 'function') opts.onChanged();
@@ -1267,7 +1267,7 @@
         return;
       }
 
-      const origNoteP = row.querySelector(':scope > p.mk-her');
+      const origNoteP = row.querySelector(':scope > p.mk-you');
       const actionsBar = row.querySelector(':scope > .live-hn-actions');
       if (origNoteP) origNoteP.hidden = true;
       wrap.hidden = true;
