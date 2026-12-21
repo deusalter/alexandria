@@ -1,0 +1,772 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import {
+  parseCitations,
+  renderManuscriptCitations,
+  renderManuscriptCitationsForArchive,
+} from '../server/scholar/citations.mjs';
+import {
+  deleteCustomStyle,
+  listStyles,
+  saveCustomStyle,
+} from '../server/scholar/styles.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.stack ? err.stack : String(err);
+    console.log(`FAIL: ${name} — ${msg}`);
+  }
+}
+
+async function withTempDir(fn) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-scholar-cite-'));
+  try {
+    await fn(dir);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+const SAMPLE_SOURCES = [
+  {
+    id: 'plato-phaedrus',
+    type: 'book',
+    title: 'Phaedrus',
+    author: [{ family: 'Plato' }],
+    translator: [{ family: 'Jowett', given: 'Benjamin' }],
+    publisher: 'Cambridge University Press',
+    'publisher-place': 'Cambridge',
+    issued: { 'date-parts': [[2011]] },
+    'original-date': { 'date-parts': [[-370]] },
+  },
+  {
+    id: 'melville-moby-dick',
+    type: 'book',
+    title: 'Moby-Dick; or, The Whale',
+    'title-short': 'Moby-Dick',
+    author: [{ family: 'Melville', given: 'Herman' }],
+    publisher: 'Harper & Brothers',
+    'publisher-place': 'New York',
+    issued: { 'date-parts': [[1851]] },
+  },
+  {
+    id: 'yates-memory',
+    type: 'article-journal',
+    title: 'The Art of Memory in Renaissance Cartography',
+    'title-short': 'Art of Memory',
+    author: [
+      { family: 'Yates', given: 'Frances A.' },
+      { family: 'Okafor', given: 'Anselm' },
+      { family: 'Reuss', given: 'Tobias' },
+    ],
+    'container-title': 'Journal of the Warburg Institute',
+    volume: '29',
+    issue: '2',
+    page: '101–125',
+    issued: { 'date-parts': [[1966]] },
+    DOI: '10.2307/750712',
+  },
+  {
+    id: 'yates-1966-second',
+    type: 'article-journal',
+    title: 'Theatre of the World',
+    author: [
+      { family: 'Yates', given: 'Frances A.' },
+      { family: 'Okafor', given: 'Anselm' },
+      { family: 'Reuss', given: 'Tobias' },
+    ],
+    'container-title': 'Journal of the Warburg Institute',
+    volume: '29',
+    issue: '4',
+    page: '200–220',
+    issued: { 'date-parts': [[1966]] },
+  },
+];
+
+await check('Citation parser preserves exact UTF-16 offsets (including CRLF, emoji) and skips code, comments, links, emails, agent handles', async () => {
+  const md = [
+    'Opening 🌟 line with [@plato-phaedrus, 274b].',
+    'Skip `[@melville-moby-dick, 42]` and <!-- [@plato-phaedrus, 275a] --> and <!-- note to self -->.',
+    'Skip agent @claude and @codex and email writer@example.com and link [@plato-phaedrus](https://example.org).',
+    '```md',
+    '[@melville-moby-dick, ch. 42]',
+    '```',
+    'Cluster [see @plato-phaedrus, 274b, for Theuth; cf. @melville-moby-dick, ch. 42] and narrative @plato-phaedrus [275a].',
+    'Suppress author [-@melville-moby-dick, p. 189] and missing [@unknown-book, 12].',
+  ].join('\r\n');
+
+  const knownKeys = new Set(SAMPLE_SOURCES.map((s) => s.id));
+  const cites = parseCitations(md, { knownKeys });
+  assert.equal(cites.length, 5);
+
+  for (const c of cites) {
+    assert.equal(md.slice(c.start, c.end), c.raw, `Offset mismatch for ${c.raw}`);
+  }
+
+  assert.equal(cites[0].raw, '[@plato-phaedrus, 274b]');
+  assert.equal(cites[0].items[0].locator, '274b');
+  assert.equal(cites[0].items[0].label, 'page');
+
+  assert.equal(cites[1].items.length, 2);
+  assert.equal(cites[1].items[0].prefix, 'see');
+  assert.equal(cites[1].items[0].suffix, 'for Theuth');
+  assert.equal(cites[1].items[1].prefix, 'cf.');
+  assert.equal(cites[1].items[1].label, 'chapter');
+  assert.equal(cites[1].items[1].locator, '42');
+
+  assert.equal(cites[2].inText, true);
+  assert.equal(cites[2].raw, '@plato-phaedrus [275a]');
+  assert.equal(cites[2].items[0].locator, '275a');
+
+  assert.equal(cites[3].items[0].suppressAuthor, true);
+  assert.equal(cites[3].items[0].locator, '189');
+
+  assert.equal(cites[4].items[0].key, 'unknown-book');
+});
+
+await check('Chicago notes & bibliography renders first note, ibid, subsequent short note, structured runs, and sorted bibliography', async () => {
+  const md = [
+    'Writing weakens memory [@plato-phaedrus, 274b].',
+    'Socrates repeats the point [@plato-phaedrus, 275a].',
+    'Meanwhile Melville describes whiteness [@melville-moby-dick, ch. 42].',
+    'Returning to the dialogue [@plato-phaedrus, 276a].',
+    'And memory arts [@yates-memory, p. 112].',
+  ].join('\n\n');
+
+  const res = await renderManuscriptCitations(md, {
+    sources: SAMPLE_SOURCES,
+    styleId: 'chicago-note-bibliography',
+  });
+
+  assert.equal(res.style.isNoteStyle, true);
+  assert.equal(res.notes.length, 5);
+  assert.equal(res.citations[0].label, '1');
+  assert.equal(res.citations[0].noteNumber, 1);
+
+  // First note: full citation with italicized title and original-date
+  assert.ok(res.notes[0].text.includes('Plato, Phaedrus'));
+  assert.ok(res.notes[0].text.includes('trans. Benjamin Jowett'));
+  assert.ok(res.notes[0].text.includes('Cambridge: Cambridge University Press, [370 BC] 2011'));
+  assert.ok(res.notes[0].text.includes('274b'));
+  assert.ok(res.notes[0].runs.some((r) => r.italic && r.text === 'Phaedrus'));
+  assert.ok(res.notes[0].html.includes('<i>Phaedrus</i>'));
+
+  // Second note: Ibid., 275a.
+  assert.equal(res.notes[1].text, 'Ibid., 275a.');
+
+  // Third note: Melville first citation
+  assert.ok(res.notes[2].text.includes('Herman Melville, Moby-Dick; or, The Whale'));
+  assert.ok(res.notes[2].text.includes('ch. 42'));
+
+  // Fourth note: Plato subsequent short note
+  assert.equal(res.notes[3].text, 'Plato, Phaedrus, 276a.');
+
+  // Fifth note: journal article with quoted title and italicized journal
+  assert.ok(res.notes[4].text.includes('“The Art of Memory in Renaissance Cartography,”'));
+  assert.ok(res.notes[4].runs.some((r) => r.italic && r.text === 'Journal of the Warburg Institute'));
+
+  // Bibliography sorted alphabetically: Melville, Plato, Yates
+  assert.equal(res.bibliography.length, 3);
+  assert.equal(res.bibliography[0].id, 'melville-moby-dick');
+  assert.equal(res.bibliography[1].id, 'plato-phaedrus');
+  assert.equal(res.bibliography[2].id, 'yates-memory');
+  assert.ok(res.bibliography[0].text.startsWith('Melville, Herman.'));
+});
+
+await check('Chicago author-date, MLA, and APA render live citations and bibliographies accurately', async () => {
+  const md = 'Memory [@plato-phaedrus, 274b] and charts [@yates-memory, p. 112] and theatre [@yates-1966-second, p. 205].';
+
+  const chicagoAD = await renderManuscriptCitations(md, {
+    sources: SAMPLE_SOURCES,
+    styleId: 'chicago-author-date',
+  });
+  assert.equal(chicagoAD.style.isNoteStyle, false);
+  assert.equal(chicagoAD.notes.length, 0);
+  assert.equal(chicagoAD.citations[0].text, '(Plato [370 BC] 2011, 274b)');
+  assert.equal(chicagoAD.citations[0].label, '(Plato [370 BC] 2011, 274b)');
+  // Disambiguation year suffixes a / b for same authors + 1966
+  assert.ok(chicagoAD.citations[1].text.includes('1966a'));
+  assert.ok(chicagoAD.citations[2].text.includes('1966b'));
+
+  const mla = await renderManuscriptCitations(md, {
+    sources: SAMPLE_SOURCES,
+    styleId: 'mla',
+  });
+  assert.equal(mla.citations[0].text, '(Plato 274b)');
+  // Both Yates works are cited in md, so MLA disambiguates with the short title
+  assert.equal(mla.citations[1].text, '(Yates et al., “Art of Memory” 112)');
+  assert.ok(mla.bibliography.some((b) => b.id === 'yates-memory' && b.text.includes('vol. 29')));
+
+  const apa = await renderManuscriptCitations(md, {
+    sources: SAMPLE_SOURCES,
+    styleId: 'apa',
+  });
+  assert.equal(apa.citations[0].text, '(Plato, 370 BC/2011, p. 274b)');
+  assert.equal(apa.citations[1].text, '(Yates et al., 1966a, p. 112)');
+  assert.ok(apa.bibliography.some((b) => b.id === 'yates-memory' && b.text.includes('https://doi.org/10.2307/750712')));
+});
+
+await check('Custom user-added CSL style loads, renders, lists, and moves to trash on delete', async () => {
+  await withTempDir(async (archiveDir) => {
+    const customCsl = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0" default-locale="en-US">
+  <info>
+    <title>Custom Bracket Number Style</title>
+    <id>custom-brackets</id>
+  </info>
+  <citation>
+    <layout prefix="[" suffix="]" delimiter=", ">
+      <text variable="citation-number"/>
+    </layout>
+  </citation>
+  <bibliography>
+    <layout suffix=".">
+      <group delimiter=" ">
+        <text variable="citation-number" prefix="[" suffix="]"/>
+        <text variable="title" font-style="italic"/>
+      </group>
+    </layout>
+  </bibliography>
+</style>`;
+
+    const saved = await saveCustomStyle(archiveDir, { id: 'custom-brackets', xml: customCsl });
+    assert.equal(saved.id, 'custom-brackets');
+    assert.equal(saved.builtin, false);
+
+    const allStyles = await listStyles(archiveDir);
+    assert.equal(allStyles.length, 5);
+    assert.ok(allStyles.some((s) => s.id === 'custom-brackets'));
+
+    const res = await renderManuscriptCitations('See [@plato-phaedrus] and [@melville-moby-dick].', {
+      sources: SAMPLE_SOURCES,
+      styleId: 'custom-brackets',
+      archiveDir,
+    });
+    assert.equal(res.citations[0].text, '[1]');
+    assert.equal(res.citations[1].text, '[2]');
+    assert.equal(res.bibliography[0].text, '[1] Phaedrus.');
+
+    // Cannot delete built-in style
+    await assert.rejects(() => deleteCustomStyle(archiveDir, 'apa'), (e) => e.statusCode === 400);
+
+    // Deleting custom style moves to trash
+    const del = await deleteCustomStyle(archiveDir, 'custom-brackets');
+    assert.equal(del.ok, true);
+    assert.ok(del.trashedTo.startsWith('trash/scholar/styles/'));
+  });
+});
+
+await check('Continuous note numbering works via explicit firstNote and via manuscriptId + chapterId', async () => {
+  await withTempDir(async (archiveDir) => {
+    await fs.mkdir(path.join(archiveDir, 'scholar', 'sources'), { recursive: true });
+    for (const s of SAMPLE_SOURCES) {
+      await fs.writeFile(
+        path.join(archiveDir, 'scholar', 'sources', `${s.id}.json`),
+        JSON.stringify(s, null, 2),
+        'utf8'
+      );
+    }
+
+    const msDir = path.join(archiveDir, 'manuscripts', 'ms-essay');
+    await fs.mkdir(msDir, { recursive: true });
+    await fs.writeFile(
+      path.join(msDir, 'manuscript.json'),
+      JSON.stringify({
+        id: 'ms-essay',
+        title: 'Test Essay',
+        chapters: [
+          { id: 'ms-essay/01', n: 1, title: 'One', file: '01-one.md' },
+          { id: 'ms-essay/02', n: 2, title: 'Two', file: '02-two.md' },
+        ],
+      }),
+      'utf8'
+    );
+    await fs.writeFile(
+      path.join(msDir, '01-one.md'),
+      'First [@plato-phaedrus, 274b] and second [@melville-moby-dick, 42].\n',
+      'utf8'
+    );
+    const ch2Md = 'Third [@yates-memory, p. 112] and fourth [@plato-phaedrus, 276a].\n';
+    await fs.writeFile(path.join(msDir, '02-two.md'), ch2Md, 'utf8');
+
+    const autoRes = await renderManuscriptCitationsForArchive(archiveDir, {
+      markdown: ch2Md,
+      styleId: 'chicago-note-bibliography',
+      manuscriptId: 'ms-essay',
+      chapterId: 'ms-essay/02',
+    });
+    assert.equal(autoRes.firstNote, 3);
+    assert.equal(autoRes.notes[0].number, 3);
+    assert.equal(autoRes.notes[1].number, 4);
+    assert.equal(autoRes.nextNote, 5);
+
+    const explicitRes = await renderManuscriptCitationsForArchive(archiveDir, {
+      markdown: ch2Md,
+      styleId: 'chicago-note-bibliography',
+      firstNote: 10,
+    });
+    assert.equal(explicitRes.notes[0].number, 10);
+    assert.equal(explicitRes.notes[1].number, 11);
+  });
+});
+
+await check('Regression: CSL transparent choose in group, style-level name options, numeric dates, macro cycles, dependent/truncated styles', async () => {
+  const src = [
+    {
+      id: 'a',
+      type: 'book',
+      title: 'Title',
+      publisher: 'Pub',
+      edition: '2',
+      author: [
+        { family: 'Smith', given: 'Jane Q.' },
+        { family: 'Lee', given: 'Bo' },
+      ],
+      issued: { 'date-parts': [[2024, 1, 2]] },
+    },
+  ];
+
+  // Transparent <choose> inside <group delimiter=", "> preserves delimiter
+  const chooseStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0" and="text" initialize-with=". " name-as-sort-order="first">
+  <info><title>Official Pattern Test</title></info>
+  <citation>
+    <layout prefix="(" suffix=")">
+      <group delimiter=", ">
+        <names variable="author"/>
+        <choose>
+          <if type="book">
+            <text variable="title"/>
+            <text variable="publisher"/>
+          </if>
+        </choose>
+        <date variable="issued" form="numeric"/>
+      </group>
+    </layout>
+  </citation>
+</style>`;
+
+  const res = await renderManuscriptCitations('See [@a].', { sources: src, styleXml: chooseStyle });
+  assert.equal(res.citations[0].text, '(Smith, J. Q. and B. Lee, Title, Pub, 1/2/2024)');
+
+  // Cyclic macro, empty style, truncated style, dependent style all rejected with 400
+  const cyclic = `<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>Bad</title></info><macro name="m"><text macro="m"/></macro><citation><layout><text macro="m"/></layout></citation></style>`;
+  await assert.rejects(() => renderManuscriptCitations('[@a]', { sources: src, styleXml: cyclic }), (e) => e.statusCode === 400);
+
+  const dependent = `<style xmlns="http://purl.org/net/xbiblio/csl" version="1.0"><info><title>Dep</title><link href="http://example.org/parent" rel="independent-parent"/></info></style>`;
+  await assert.rejects(() => renderManuscriptCitations('[@a]', { sources: src, styleXml: dependent }), (e) => e.statusCode === 400);
+
+  await assert.rejects(() => renderManuscriptCitations('[@a]', { sources: src, styleXml: '<style></style>' }), (e) => e.statusCode === 400);
+  await assert.rejects(() => renderManuscriptCitations('[@a]', { sources: src, styleXml: '<style><citation><layout>' }), (e) => e.statusCode === 400);
+});
+
+await check('Regression: Unicode keys, false positives (URLs/autolinks/indented code/ref defs), footnotes, XSS escaping, BOM, scholarly rules', async () => {
+  const sources = [
+    { id: 'müller2001', type: 'book', title: 'Kartographie', author: [{ family: 'Müller', given: 'Hans' }], issued: { 'date-parts': [[2001]] } },
+    { id: 'pl_', type: 'book', title: 'Phaedrus', author: [{ family: 'Plato' }], issued: { 'date-parts': [[2011]] } },
+    { id: 'doe+2001', type: 'book', title: 'First Book', author: [{ family: 'Doe', given: 'Jane' }], issued: { 'date-parts': [[2001]] }, edition: '2' },
+    { id: 'doe+2001b', type: 'book', title: 'Second Book', author: [{ family: 'Doe', given: 'Jane' }], issued: { 'date-parts': [[2001]] } },
+    { id: 'kant-1998', type: 'book', title: 'Critique of Pure Reason', author: [{ family: 'Kant', given: 'Immanuel' }], issued: { 'date-parts': [[1998]] }, 'original-date': { 'date-parts': [[1781]] } },
+    { id: 'question-art', type: 'article-journal', title: 'What is it?', author: [{ family: 'Smith', given: 'Ann' }], 'container-title': 'Query Review', volume: '4', page: '10–20', issued: { 'date-parts': [[2020]] } },
+    { id: 'chap-1', type: 'chapter', title: 'On Memory', author: [{ family: 'Okafor', given: 'Anselm' }], editor: [{ family: 'Reuss', given: 'Tobias' }], 'container-title': 'A Handbook', page: '45–78', publisher: 'CUP', issued: { 'date-parts': [[2019]] } },
+  ];
+
+  // Unicode & punctuation keys + false-positive guards
+  const md = [
+    'Cite [@müller2001, 3], [@pl_], and [@doe+2001, pp. 33, 35-37].',
+    'URL http://x.com/@pl_ and autolink <@pl_> must stay untouched.',
+    '',
+    '    [@pl_]',
+    '',
+    '[@pl_]: http://example.org',
+  ].join('\n');
+  const parsed = parseCitations(md, { knownKeys: new Set(sources.map((s) => s.id)) });
+  assert.equal(parsed.length, 3);
+  assert.equal(parsed[0].items[0].key, 'müller2001');
+  assert.equal(parsed[1].items[0].key, 'pl_');
+  assert.equal(parsed[2].items[0].key, 'doe+2001');
+  assert.equal(parsed[2].items[0].locator, '33, 35-37');
+
+  // APA pp. for comma-separated pages + en-dash range + no leaked year-suffix when only second 2001 book cited + original-date + edition
+  const apa = await renderManuscriptCitations('See [@doe+2001b, pp. 33, 35-37] and [@kant-1998].', { sources, styleId: 'apa' });
+  assert.equal(apa.citations[0].text, '(Doe, 2001, pp. 33, 35–37)');
+  assert.equal(apa.citations[1].text, '(Kant, 1781/1998)');
+  assert.ok(apa.bibliography.some((b) => b.id === 'kant-1998' && b.text.includes('Original work published 1781')));
+
+  // MLA disambiguates two works by same author
+  const mla = await renderManuscriptCitations('Compare [@doe+2001, 3] with [@doe+2001b, 4].', { sources, styleId: 'mla' });
+  assert.ok(mla.citations[0].text.includes('First Book'));
+  assert.ok(mla.citations[1].text.includes('Second Book'));
+
+  // Chicago: [@a, 5] then [@a] must NOT emit Ibid. (which would claim page 5!)
+  const chi = await renderManuscriptCitations(
+    'One [@doe+2001, 5]. Two [@doe+2001]. Three [@question-art]. Four [@chap-1].',
+    { sources, styleId: 'chicago-note-bibliography' }
+  );
+  assert.ok(!chi.notes[1].text.startsWith('Ibid'), `Expected subsequent short form, got: ${chi.notes[1].text}`);
+  assert.ok(chi.notes[2].text.includes('“What is it?”') && !chi.notes[2].text.includes('?,”'));
+  const chapBib = chi.bibliography.find((b) => b.id === 'chap-1');
+  assert.ok(chapBib.text.includes('In A Handbook, 45–78'));
+
+  // User footnote collision avoidance + raw HTML escaping in renderedHtml
+  const fnRes = await renderManuscriptCitations(
+    'Claim.<img src=x onerror=alert(1)>[^1] Cite [@pl_].\n\n[^1]: My note, see [@pl_].',
+    { sources, styleId: 'chicago-note-bibliography' }
+  );
+  assert.ok(!fnRes.renderedMarkdown.includes('Cite [^1].'), 'Generated footnote collided with user [^1]');
+  assert.ok(fnRes.renderedMarkdown.includes('[^cite-1]'));
+  assert.ok(fnRes.renderedMarkdown.includes('[^cite-1]: '));
+  assert.ok(!fnRes.renderedHtml.includes('<img '), 'renderedHtml must escape raw HTML');
+  assert.ok(fnRes.renderedHtml.includes('&lt;img '));
+
+  // UTF-8 BOM in source JSON + cross-chapter note state (chapter 2 gets short form)
+  await withTempDir(async (archiveDir) => {
+    await fs.mkdir(path.join(archiveDir, 'scholar', 'sources'), { recursive: true });
+    await fs.writeFile(
+      path.join(archiveDir, 'scholar', 'sources', 'pl_.json'),
+      '\uFEFF' + JSON.stringify(sources[1]),
+      'utf8'
+    );
+    const msDir = path.join(archiveDir, 'manuscripts', 'ms-book');
+    await fs.mkdir(msDir, { recursive: true });
+    await fs.writeFile(
+      path.join(msDir, 'manuscript.json'),
+      JSON.stringify({
+        id: 'ms-book',
+        chapters: [
+          { id: 'ms-book/01', n: 1, file: '01.md' },
+          { id: 'ms-book/02', n: 2, file: '02.md' },
+        ],
+      }),
+      'utf8'
+    );
+    await fs.writeFile(path.join(msDir, '01.md'), 'First [@pl_, 274b].\n', 'utf8');
+    const ch2 = 'Second [@pl_, 275a].\n';
+    await fs.writeFile(path.join(msDir, '02.md'), ch2, 'utf8');
+
+    const r2 = await renderManuscriptCitationsForArchive(archiveDir, {
+      markdown: ch2,
+      styleId: 'chicago-note-bibliography',
+      manuscriptId: 'ms-book',
+      chapterId: 'ms-book/02',
+    });
+    assert.equal(r2.notes[0].number, 2);
+    // Carried state from chapter 1: chapter 2 uses ibid/short form, not full first-note form!
+    assert.ok(!r2.notes[0].text.includes('2011'), `Expected short/ibid form in chapter 2, got: ${r2.notes[0].text}`);
+  });
+});
+
+await check('Regression pass 2: indented list/footnote paragraphs, cite-colon prose, citation-key aliases, scholarly locators, footnote reading order, APA/MLA polish, NFD keys, en-dash ranges', async () => {
+  const b = (id, title, x = {}) => ({
+    id,
+    type: 'book',
+    title,
+    publisher: 'Pub',
+    author: [{ family: 'Smith', given: 'Ann' }],
+    issued: { 'date-parts': [[2001]] },
+    ...x,
+  });
+  const sources = [
+    b('a', 'Alpha'),
+    b('z', 'Zed', { 'citation-key': 'smithZed' }),
+    b('q', 'Quo', { author: [{ family: 'Roe', given: 'Bo' }] }),
+    b('edonly', 'Edited Book', { author: undefined, editor: [{ family: 'Doe', given: 'Jane' }], issued: { 'date-parts': [[2000]] } }),
+    b('org', 'Report', { author: [{ literal: 'WHO' }], issued: undefined }),
+    b('kant', 'Critique', {
+      author: [{ family: 'Kant', given: 'Immanuel' }],
+      editor: [{ family: 'Guyer', given: 'Paul' }],
+      issued: { 'date-parts': [[1998]] },
+      'original-date': { 'date-parts': [[1781]] },
+    }),
+  ];
+
+  // 1. Indented list and footnote continuation paragraphs are NOT treated as indented code
+  const rList1 = await renderManuscriptCitations('- Point\n\n    Second paragraph of the item [@a, 3].\n', { sources });
+  assert.equal(rList1.citations.length, 1);
+  const rList2 = await renderManuscriptCitations('1. Point\n    - nested\n\n    - also nested [@a, 3]\n', { sources });
+  assert.equal(rList2.citations.length, 1);
+  const rFnCont = await renderManuscriptCitations('Claim.[^1]\n\n[^1]: First.\n\n    More, see [@a, 4].\n', { sources });
+  assert.equal(rFnCont.citations.length, 1);
+  assert.equal(rFnCont.citations[0].inFootnote, true);
+
+  // 2. Paragraph starting with citation + colon prose is NOT treated as link reference definition
+  const rColon = await renderManuscriptCitations('[@a, 3]: this is where the argument starts.\n', { sources });
+  assert.equal(rColon.citations.length, 1);
+
+  // 3. citation-key alias resolves to the exact same canonical work (no duplicate bib, proper Ibid, proper year suffix, no false MLA title disambig)
+  const rAliasApa = await renderManuscriptCitations('A [@z] then [@smithZed].', { sources, styleId: 'apa' });
+  assert.equal(rAliasApa.bibliography.length, 1);
+  const rAliasIbid = await renderManuscriptCitations('A [@smithZed, 3] B [@smithZed, 3].', { sources });
+  assert.equal(rAliasIbid.notes[1].text, 'Ibid.');
+  const rAliasMla = await renderManuscriptCitations('A [@z, 3] then [@smithZed, 3].', { sources, styleId: 'mla' });
+  assert.equal(rAliasMla.bibliography.length, 1);
+  assert.equal(rAliasMla.citations[0].text, '(Smith 3)');
+  const rAliasSuffix = await renderManuscriptCitations('A [@a] B [@smithZed].', { sources, styleId: 'apa' });
+  assert.equal(rAliasSuffix.citations[0].text, '(Smith, 2001a)');
+  assert.equal(rAliasSuffix.citations[1].text, '(Smith, 2001b)');
+
+  // 4. Bekker, Kant A/B, note refs, Stephanus ranges parse as locators & never produce false Ibid.
+  const rBekker = await renderManuscriptCitations('[@a, 1094a1] then [@a].', { sources });
+  assert.equal(rBekker.citations[0].items[0].locator, '1094a1');
+  assert.ok(!rBekker.notes[1].text.startsWith('Ibid'), `Expected subsequent short form, got: ${rBekker.notes[1].text}`);
+  const rStephanus = await renderManuscriptCitations('[@a, 514a-c] and [@a, A51] and [@a, 45-78].', { sources, styleId: 'chicago-author-date' });
+  assert.equal(rStephanus.citations[0].text, '(Smith 2001, 514a–c)');
+  assert.equal(rStephanus.citations[1].text, '(Smith 2001, A51)');
+  assert.equal(rStephanus.citations[2].text, '(Smith 2001, 45–78)');
+
+  // 5. Citations inside user footnotes are evaluated in reading order (where [^1] sits in body)
+  const rOrder1 = await renderManuscriptCitations('One.[^1] Two [@a].\n\n[^1]: See [@a].', { sources });
+  // Citation 1 (in [^1], read first) gets full first form; Citation 0 ("Two [@a]", read second) gets Ibid.
+  const inFnCite = rOrder1.citations.find((c) => c.inFootnote);
+  const bodyCite = rOrder1.citations.find((c) => !c.inFootnote);
+  assert.ok(inFnCite.text.includes('Ann Smith, Alpha'), `Expected full first form in footnote 1, got: ${inFnCite.text}`);
+  assert.equal(bodyCite.text, 'Ibid.');
+
+  const rOrder2 = await renderManuscriptCitations('One [@a, 5]. Two.[^1] Three [@a, 5].\n\n[^1]: See [@q].', { sources });
+  const thirdBody = rOrder2.citations.filter((c) => !c.inFootnote)[1];
+  assert.ok(!thirdBody.text.startsWith('Ibid'), `Expected short form after intervening footnote citing Roe, got: ${thirdBody.text}`);
+
+  // Smaller fixes: APA period after (Ed.) and WHO; MLA capitalized "Edited" after period; NFD keys
+  const rApaPolish = await renderManuscriptCitations('[@edonly] and [@org].', { sources, styleId: 'apa' });
+  assert.ok(rApaPolish.bibliography.some((x) => x.text.startsWith('Doe, J. (Ed.). (2000).')));
+  assert.ok(rApaPolish.bibliography.some((x) => x.text.startsWith('WHO. (n.d.).')));
+
+  const rMlaPolish = await renderManuscriptCitations('[@kant].', { sources, styleId: 'mla' });
+  assert.ok(rMlaPolish.bibliography[0].text.includes('1781. Edited by Paul Guyer'));
+
+  const nfdKey = 'mu\u0308ller';
+  const nfdParsed = parseCitations(`[@${nfdKey}, 3]`);
+  assert.equal(nfdParsed.length, 1);
+  assert.equal(nfdParsed[0].items[0].key, nfdKey);
+
+  // Cross-chapter consistent year suffixes + padded '02' chapterId matching
+  await withTempDir(async (archiveDir) => {
+    await fs.mkdir(path.join(archiveDir, 'scholar', 'sources'), { recursive: true });
+    await fs.writeFile(path.join(archiveDir, 'scholar', 'sources', 'a.json'), JSON.stringify(sources[0]), 'utf8');
+    await fs.writeFile(path.join(archiveDir, 'scholar', 'sources', 'z.json'), JSON.stringify(sources[1]), 'utf8');
+    const msDir = path.join(archiveDir, 'manuscripts', 'ms-multi');
+    await fs.mkdir(msDir, { recursive: true });
+    await fs.writeFile(
+      path.join(msDir, 'manuscript.json'),
+      JSON.stringify({
+        id: 'ms-multi',
+        chapters: [
+          { id: 'ms-multi/01', n: 1, file: '01.md' },
+          { id: 'ms-multi/02', n: 2, file: '02.md' },
+        ],
+      }),
+      'utf8'
+    );
+    const ch1 = 'Chapter one [@a].\n';
+    const ch2 = 'Chapter two [@z].\n';
+    await fs.writeFile(path.join(msDir, '01.md'), ch1, 'utf8');
+    await fs.writeFile(path.join(msDir, '02.md'), ch2, 'utf8');
+
+    const r1 = await renderManuscriptCitationsForArchive(archiveDir, {
+      markdown: ch1,
+      styleId: 'apa',
+      manuscriptId: 'ms-multi',
+      chapterId: '01',
+    });
+    const r2 = await renderManuscriptCitationsForArchive(archiveDir, {
+      markdown: ch2,
+      styleId: 'apa',
+      manuscriptId: 'ms-multi',
+      chapterId: '02',
+    });
+    assert.equal(r1.citations[0].text, '(Smith, 2001a)');
+    assert.equal(r2.citations[0].text, '(Smith, 2001b)');
+    assert.equal(r2.firstNote, 2);
+  });
+});
+
+await check('Regression pass 3: lazy wrapped list/footnote continuations, indented code fences in lists, implied name before label, page-first derivation, double-space folding', async () => {
+  const e = {
+    id: 'e',
+    type: 'book',
+    title: 'Edited',
+    publisher: 'Pub',
+    editor: [{ family: 'Doe', given: 'J' }, { family: 'Roe', given: 'K' }],
+    issued: { 'date-parts': [[2001]] },
+  };
+  const a = { id: 'a', type: 'article-journal', title: 'T', page: '45-78', issued: { 'date-parts': [[2001]] } };
+  const wrap = (c) => `<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>T</title></info><citation><layout>${c}</layout></citation></style>`;
+
+  // 1. Hard-wrapped lines in lists and footnotes keep following indented paragraphs out of code blocks
+  assert.equal((await renderManuscriptCitations('- item\ncontinued here\n\n    Second paragraph [@e].\n', { sources: [e] })).citations.length, 1);
+  const fnWrapped = await renderManuscriptCitations('X.[^1]\n\n[^1]: First line\nwrapped.\n\n    More [@e].\n', { sources: [e] });
+  assert.equal(fnWrapped.citations.length, 1);
+  assert.equal(fnWrapped.citations[0].inFootnote, true);
+  assert.equal((await renderManuscriptCitations('- one\nwrapped\n\n  two\nwrapped\n\n    three [@e]\n', { sources: [e] })).citations.length, 1);
+
+  // Indented ~~~ fence inside a list item is still ignored as code
+  assert.equal((await renderManuscriptCitations('1. item\n\n    ~~~\n    [@e]\n    ~~~\n', { sources: [e] })).citations.length, 0);
+
+  // 2. <names><label/></names> without <name> places implied name before label
+  const rLabel = await renderManuscriptCitations('[@e]', {
+    sources: [e],
+    styleXml: wrap('<names variable="editor"><label form="short" prefix=", "/></names>'),
+  });
+  assert.equal(rLabel.citations[0].text, 'J Doe, K Roe, eds.');
+
+  // 3. page-first derived from page
+  const rPageFirst = await renderManuscriptCitations('[@a]', {
+    sources: [a],
+    styleXml: wrap('<group delimiter=" "><text variable="title"/><text variable="page-first"/></group>'),
+  });
+  assert.equal(rPageFirst.citations[0].text, 'T 45');
+
+  // Double spaces folded cleanly
+  const rSpaces = await renderManuscriptCitations('[@a]', {
+    sources: [a],
+    styleXml: wrap('<group delimiter=" "><text term="in" suffix=" "/><text variable="title"/></group>'),
+  });
+  assert.equal(rSpaces.citations[0].text, 'in T');
+});
+
+await check('Regression pass 4: footnote block interrupters, code blocks after lists, substitute macro suppression, inline footnote period, first-reference-note-number, fence edge cases', async () => {
+  const e = { id: 'e', type: 'book', title: 'Edited', publisher: 'Pub', editor: [{ family: 'Doe', given: 'Jane' }, { family: 'Roe', given: 'Kim' }], issued: { 'date-parts': [[2001]] } };
+  const w = { id: 'w', type: 'webpage', title: 'A Page', URL: 'https://example.org/p' };
+  const m = { id: 'm', type: 'book', title: 'Moby-Dick', author: [{ family: 'Melville', given: 'Herman' }], issued: { 'date-parts': [[1851]] } };
+  const sources = [e, w, m];
+
+  // 1. Headings, lists, blockquotes directly under footnote definition end the footnote
+  const rHead = await renderManuscriptCitations('X.[^1]\n\n[^1]: Note.\n## Heading [@e]\n', { sources });
+  assert.equal(rHead.citations[0].inFootnote, false);
+  const rList = await renderManuscriptCitations('X.[^1]\n\n[^1]: Note.\n- a point [@e]\n', { sources });
+  assert.equal(rList.citations[0].inFootnote, false);
+  const rQuote = await renderManuscriptCitations('X.[^1]\n\n[^1]: Note.\n> As said [@e].\n', { sources });
+  assert.equal(rQuote.citations[0].inFootnote, false);
+
+  // 2. Indented code blocks after heading / thematic break / blockquote following a list stay code
+  assert.equal((await renderManuscriptCitations('- item\n## Code\n\n    x = "[@e]"\n', { sources })).citations.length, 0);
+  assert.equal((await renderManuscriptCitations('- item\n***\n\n    x = "[@e]"\n', { sources })).citations.length, 0);
+  assert.equal((await renderManuscriptCitations('- item\n> quote\n\n    x = "[@e]"\n', { sources })).citations.length, 0);
+
+  // 3. <substitute> via <text macro="..."> suppresses rendered variables & inherits <name>/<label>
+  const subMacroStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>SubMacro</title></info>
+  <macro name="t"><text variable="title"/></macro>
+  <macro name="ed"><names variable="editor"/></macro>
+  <citation>
+    <layout>
+      <group delimiter=". ">
+        <names variable="author">
+          <name and="text" delimiter=", "/>
+          <label form="short" prefix=", "/>
+          <substitute>
+            <text macro="ed"/>
+            <text macro="t"/>
+          </substitute>
+        </names>
+        <text variable="title"/>
+        <names variable="editor"><name and="text"/></names>
+      </group>
+    </layout>
+  </citation>
+</style>`;
+  const rSubWeb = await renderManuscriptCitations('[@w]', { sources, styleXml: subMacroStyle });
+  assert.equal(rSubWeb.citations[0].text, 'A Page');
+  const rSubEd = await renderManuscriptCitations('[@e]', { sources, styleXml: subMacroStyle });
+  assert.equal(rSubEd.citations[0].text, 'Jane Doe and Kim Roe, eds. Edited');
+
+  // 4. Inline footnote citation before "." does not double-period
+  const rFnDot = await renderManuscriptCitations('X.[^1]\n\n[^1]: See [@e].\n', { sources });
+  assert.ok(!rFnDot.renderedMarkdown.includes('..'), `Unexpected double period: ${rFnDot.renderedMarkdown}`);
+
+  // 5. first-reference-note-number works for OSCOLA-style back-references
+  const oscolaBackRef = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="note" version="1.0">
+  <info><title>BackRef</title></info>
+  <citation>
+    <layout suffix=".">
+      <choose>
+        <if position="subsequent">
+          <group delimiter=" ">
+            <names variable="author"><name form="short"/></names>
+            <group prefix="(n " suffix=")"><text variable="first-reference-note-number"/></group>
+            <text variable="locator"/>
+          </group>
+        </if>
+        <else>
+          <group delimiter=" ">
+            <names variable="author"><name/></names>
+            <text variable="title" font-style="italic"/>
+            <text variable="locator"/>
+          </group>
+        </else>
+      </choose>
+    </layout>
+  </citation>
+</style>`;
+  const rBack = await renderManuscriptCitations('One [@m, 5]. Two [@w]. Three [@m, 7].', { sources, styleXml: oscolaBackRef });
+  assert.equal(rBack.notes[2].text, 'Melville (n 1) 7.');
+
+  // 6. Tab-indented ``` after paragraph is prose; unclosed fence inside list ends when list ends
+  assert.equal((await renderManuscriptCitations('A paragraph\n\t```\nstill prose.\n\nLater [@e].\n', { sources })).citations.length, 1);
+  assert.equal((await renderManuscriptCitations('- item\n\n  ```\n  code\n\nAfter the list [@e].\n', { sources })).citations.length, 1);
+});
+
+await check('Performance: 10,000 words with 100 citations renders fast', async () => {
+  const paragraph = 'The surveyor measured the headland twice before entering the reef in the register, noting how the chart leaves blank what cannot be verified. ';
+  const parts = [];
+  const keys = ['plato-phaedrus', 'melville-moby-dick', 'yates-memory', 'yates-1966-second'];
+  for (let i = 0; i < 100; i++) {
+    parts.push(paragraph.repeat(4) + `[@${keys[i % keys.length]}, p. ${i + 1}].`);
+  }
+  const bigMarkdown = parts.join('\n\n');
+  assert.ok(bigMarkdown.split(/\s+/).length >= 9500);
+
+  await renderManuscriptCitations('Warmup [@plato-phaedrus, 1].', {
+    sources: SAMPLE_SOURCES,
+    styleId: 'chicago-note-bibliography',
+  });
+
+  const res = await renderManuscriptCitations(bigMarkdown, {
+    sources: SAMPLE_SOURCES,
+    styleId: 'chicago-note-bibliography',
+  });
+  assert.equal(res.citations.length, 100);
+  assert.equal(res.notes.length, 100);
+  // Generous CI-safe upper bound (typically ~10-20 ms locally, avoids flaking on shared CI runners)
+  assert.ok(res.ms < 250, `Expected < 250 ms render, got ${res.ms} ms`);
+});
+
+await check('Minimal sources, missing keys, empty markdown, and hostile CSL DOCTYPE are handled cleanly', async () => {
+  const minimal = [{ id: 'anon-pamphlet', type: 'book', title: 'Sailing Directions for the North Sea' }];
+  for (const styleId of ['chicago-note-bibliography', 'chicago-author-date', 'mla', 'apa']) {
+    const res = await renderManuscriptCitations('See [@anon-pamphlet] and [@does-not-exist].', {
+      sources: minimal,
+      styleId,
+    });
+    assert.deepEqual(res.missing, ['does-not-exist']);
+    assert.ok(!res.citations[0].text.includes('()'), `${styleId} left empty parens: ${res.citations[0].text}`);
+    assert.equal(res.bibliography.length, 1);
+  }
+
+  const empty = await renderManuscriptCitations('', { sources: [], styleId: 'apa' });
+  assert.deepEqual(empty.citations, []);
+  assert.deepEqual(empty.bibliography, []);
+  assert.deepEqual(empty.missing, []);
+
+  await withTempDir(async (archiveDir) => {
+    const xxe = '<!DOCTYPE foo [<!ENTITY xxe "boom">]><style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0"><info><title>&xxe;</title></info></style>';
+    await assert.rejects(() => saveCustomStyle(archiveDir, { id: 'evil', xml: xxe }), (e) => e.statusCode === 400);
+  });
+});
+
+if (failed > 0) {
+  console.log(`scholar-citations: ${failed} failed`);
+  process.exit(1);
+}
+console.log('scholar-citations: all passed');
