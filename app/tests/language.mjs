@@ -1,0 +1,29 @@
+// The app speaks to one person as "you", and carries nothing of the invented writer of the prototypes.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SKIP = new Set(['fonts', 'vendor']);
+const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) =>
+  e.isDirectory() ? (SKIP.has(e.name) ? [] : walk(path.join(d, e.name))) : [path.join(d, e.name)]);
+
+const PERSONA = /\b(ines|varley|leith|ms-(unlit|datum|doubtful)|unlit coast|h-2019-03-17|I\. ?V\.)/i;
+const PRONOUN = /\b(she|her|hers|herself)\b/i;
+// Lists of common English words, and the folder name old archives used, are the only places these may stand.
+const ALLOWED = [/^\s*'happened hard having/, /'which', 'your', 'my', 'her', 'his'/, /'memory', 'her'\)|memory\/her/, /^\s*'(she|shall|should)\b|\bsay said same|\bsee seem/];
+
+let failed = 0;
+// The graph pages and their looks have their own suite.
+const files = [...walk(path.join(APP, 'ui')), ...walk(path.join(APP, 'server'))]
+  .filter((f) => /\.(js|mjs|css|html|json)$/.test(f) && !f.includes(`${path.sep}graphs${path.sep}`) && !f.endsWith('graph-looks.js'));
+for (const f of files) {
+  fs.readFileSync(f, 'utf8').split('\n').forEach((line, i) => {
+    if (!PERSONA.test(line) && !PRONOUN.test(line)) return;
+    if (ALLOWED.some((re) => re.test(line))) return;
+    failed++;
+    console.log(`FAIL ${path.relative(APP, f)}:${i + 1} ${line.trim().slice(0, 140)}`);
+  });
+}
+console.log(`${files.length} files read, failed: ${failed}`);
+process.exit(failed ? 1 : 0);

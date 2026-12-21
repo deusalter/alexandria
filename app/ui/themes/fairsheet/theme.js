@@ -3,7 +3,8 @@
 (function () {
   'use strict';
   const NS = 'http://www.w3.org/2000/svg';
-  const DATUM_Y = 2026 + 11 / 12 + 14 / 365;
+  const now = new Date();
+  const DATUM_Y = now.getFullYear() + now.getMonth() / 12 + now.getDate() / 365;
 
   function svgEl(tag, attrs, text) {
     const e = document.createElementNS(NS, tag);
@@ -128,7 +129,7 @@
     swatch: { ground: '#E6E2D0', leaf: '#F3F1E2', ink: '#17212B', accent: '#256278', chips: ['#F3F1E2', '#A9D5E2', '#A62F6E'] },
     graph: 'planet',
     manuscriptsOnShelf: true,
-    reading: 'The book is set in upright STIX Two Text on flat open water. Her notes stand on the right in firm graphite Alegreya with continuous pencil underlines. Agents speak on the left in Admiralty magenta behind broken rules and distinct beacons — pecked for Claude Code (IBM Plex Sans), dotted for Codex (Commit Mono), dash-dot for Antigravity (Bricolage Grotesque); a dotted danger ring marks an inference.',
+    reading: 'The book is set in upright STIX Two Text on flat open water. Your notes stand on the right in firm graphite Alegreya with continuous pencil underlines. Agents speak on the left in Admiralty magenta behind broken rules and distinct beacons — pecked for Claude Code (IBM Plex Sans), dotted for Codex (Commit Mono), dash-dot for Antigravity (Bricolage Grotesque); a dotted danger ring marks an inference.',
 
     slots: {
       // ── Library: The Index (32-point motif compass rose + List of the Library) ──
@@ -155,11 +156,11 @@
         const ordered = orderMotifs(A);
         const mDeg = ordered.deg;
 
-        // Compute station positions for all 89 works + 3 manuscripts
+        // Compute station positions for all works and manuscripts
         const works = ctx.works;
         const mss = A.manuscripts || [];
         const allItems = mss.map((m, i) => ({
-          id: m.id, title: m.title, short: m.title, author: 'I. Varley', authorSort: 'Varley, I.',
+          id: m.id, title: m.title, short: m.title, author: 'Yours', authorSort: '',
           yearLabel: String(m.started || '').slice(0, 4), progress: clamp((m.words || 0) / (m.targetWords || 1), 0, 1),
           annotationCount: 0, status: 'reading', motifs: m.motifs || [],
           isMs: true, msIndex: i,
@@ -304,7 +305,7 @@
         const brgGroup = svgEl('g');
         rose.append(brgGroup);
 
-        // Plot all 89 works + 3 manuscripts on the rose; title shown cleanly for selected & hovered stations
+        // Plot all works and manuscripts on the rose; title shown cleanly for selected & hovered stations
         const stnMap = {};
         allItems.forEach(w => {
           const p = pos[w.id];
@@ -362,7 +363,7 @@
         );
         roseWrap.append(rose);
 
-        // Right: List of the Library sounding table (3 manuscripts + 89 works)
+        // Right: List of the Library sounding table (manuscripts, then works)
         const listWrap = document.createElement('div');
         listWrap.className = 'fs-list-wrap';
         const head = document.createElement('div');
@@ -382,7 +383,7 @@
           const yrShort = yrRaw.length <= 9 ? yrRaw : typeof w.year === 'number' ? (w.year < 0 ? -w.year + ' BC' : String(w.year)) : yrRaw.slice(0, 8);
           btn.innerHTML =
             `<span class="ft">${AX.esc(w.title)}</span>` +
-            `<span class="fa">${AX.esc(w.isMs ? 'I. Varley' : (w.author || ''))}</span>` +
+            `<span class="fa">${AX.esc(w.isMs ? 'Yours' : (w.author || ''))}</span>` +
             `<span class="fy" title="${AX.esc(yrRaw)}">${AX.esc(yrShort)}</span>` +
             `<span class="fs-surv" title="${pct}%"><span class="fs-bar"><i style="width:${pct}%"></i></span></span>`;
           btn.title = w.title + (w.author ? ' — ' + w.author : '');
@@ -480,7 +481,7 @@
       furniture(el, ctx) {
         const P = ctx.page;
         if (!P || !P.body) return;
-        // Only draw the sounding strip when clear open water (>= 24px margin + strip) sits between her right margin and the coast/neatline
+        // Only draw the sounding strip when clear open water (>= 24px margin + strip) sits between your right margin and the coast/neatline
         const mainEl = document.getElementById('main');
         const mainR = mainEl ? mainEl.getBoundingClientRect() : { right: window.innerWidth - 20 };
         const rightR = P.right ? P.right.getBoundingClientRect() : null;
@@ -513,7 +514,7 @@
         const casts = [];
 
         if (ctx.surface === 'studio') {
-          const chId = (AX.state.route && AX.state.route.arg) || 'ms-unlit/07';
+          const chId = (AX.state.route && AX.state.route.arg) || AX.lastText('studio');
           const ch = AX.A.get(chId);
           const ms = ch && AX.A.get(ch.manuscriptId);
           const chs = (ms && ms.chapters) || [];
@@ -584,12 +585,14 @@
       const A = AX.A;
 
 
-      // 1. Her memory (Leadline): sticky engraved yearly marigram at top of index
+      // 1. Your memory (Leadline): sticky engraved yearly marigram at top of index
       if (ctx.surface === 'human-memory') {
         const idx = main.querySelector('.mem-index');
         if (idx && !idx.querySelector('.fs-marigram')) {
           const counts = {};
-          for (let y = 2011; y <= 2026; y++) counts[y] = 0;
+          const memYears = (A.memories || []).map(m => +(m.date || '').slice(0, 4)).filter(Boolean);
+          const lastY = Math.max(now.getFullYear(), ...memYears), firstY = Math.min(lastY - 1, ...memYears);
+          for (let y = firstY; y <= lastY; y++) counts[y] = 0;
           (A.memories || []).forEach(m => {
             const y = +(m.date || '').slice(0, 4);
             if (counts[y] != null) counts[y]++;
@@ -612,7 +615,7 @@
             `<line class="mg-axis" x1="6" y1="${base}" x2="${W - 6}" y2="${base}"/>`;
           const labels = document.createElement('div');
           labels.className = 'fs-mg-yrs';
-          labels.innerHTML = '<span>2011</span><span>2019</span><span>2026</span>';
+          labels.innerHTML = `<span>${firstY}</span><span>${lastY}</span>`;
           box.append(s, labels);
           idx.prepend(box);
         }
@@ -684,7 +687,7 @@
         const disc = main.querySelector('.disc');
         const nodesEl = disc && disc.querySelector('.nodes');
         if (disc && nodesEl && !disc.querySelector('.fs-fix-box')) {
-          const curId = (AX.state.route && AX.state.route.arg) || 'd-01';
+          const curId = (AX.state.route && AX.state.route.arg) || null;
           const d = A.get(curId) || A.discoveries[0];
           if (d) {
             const verdicts = AX.store.get('verdicts', {});
