@@ -59,7 +59,18 @@ let W, R, L, C, AG, lastT = performance.now(), dirty = true;
 let resolveReady;
 const bootReady = new Promise((r) => { resolveReady = r; });
 const timeline = [];   // [{ at, fn, tag }] on the frame clock
-const after = (sec, fn, tag = 'general') => { timeline.push({ at: S.time + Math.max(0, sec), fn, tag }); if (sched) sched.nudge(); };
+const after = (sec, fn, tag = 'general') => { timeline.push({ at: S.time + Math.max(0, sec), fn, tag }); if (sched) { sched.nudge(); if (sched.isHidden()) queueMicrotask(finishUnseen); } };
+// Hidden, no frame is drawn and the frame clock stands still. What an agent was asked to do is then finished at once,
+// in its order: nobody is watching the steps, and the answer and Step back must not wait for somebody to come back.
+// (Not by timers, which a browser holds back to one a minute in a window out of sight.)
+function finishUnseen() {
+  if (!sched || !sched.isHidden()) return;
+  const step = timeline.filter((t) => t.tag === 'agent').sort((a, b) => a.at - b.at)[0];
+  if (!step) return;
+  timeline.splice(timeline.indexOf(step), 1);
+  step.fn();
+  queueMicrotask(finishUnseen);
+}
 
 let lastRevertAt = 0;
 // postMessage API for embedded iframe shells (strictly { type: 'graph.direct', list: [...] })
@@ -1125,6 +1136,7 @@ function toggleLeaf(name, on) {
   const el = $('#' + name); on = on ?? !el.classList.contains('on');
   if (on) for (const n of LEAVES) if (n !== name && (n === 'legend' || n === 'errata') && (name === 'legend' || name === 'errata')) { $('#' + n).classList.remove('on'); L && L.reserve(n, null); }
   el.classList.toggle('on', on); L && L.reserve(name, on ? el : null);
+  labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); if (sched) sched.nudge(); // the names make room for it
   if (name === 'legend') { S.legend = on; if (on) buildLegend(); }
   if (name === 'errata') { if (on) { renderErrata(); scheduleErrataCollapse(); } else clearTimeout(errataIdleTimer); }
   if (name === 'brief' && on) $('#brief pre').textContent = AG.brief();
@@ -1614,6 +1626,7 @@ sched = createRest({
   keepWind: () => S.ambient,
   onResize: () => { resize(); if (W) { buildColumn(); colGeom.yi = null; } },
   onShow: () => { dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
+  onHide: () => queueMicrotask(finishUnseen),
 });
 
 function hud() {

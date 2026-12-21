@@ -1,28 +1,34 @@
 #!/usr/bin/env node
 // UI test: all five WebGL graphs rest cleanly with zero scheduled rAFs when idle or hidden,
 // wake on pointer move and graph.direct at rest, and redraw immediately when shown after resize.
+// What an agent asks for while nobody can see the graph is carried out and answered then, and can be stepped back.
 import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
 
 const GRAPHS = [
   {
     name: 'celestial',
     direct: [{ agent: 'claude', verb: 'light', target: null, params: { exposure: 1.15 }, reason: 'Brighten plate.' }],
+    then: { params: { exposure: 0.9 }, reason: 'A shorter exposure.' },
   },
   {
     name: 'cloisonne',
     direct: [{ agent: 'claude', verb: 'light', target: { all: true }, params: { hour: 15, weather: 'clear' }, reason: 'Afternoon sun.' }],
+    then: { params: { hour: 9, weather: 'clear' }, reason: 'Morning sun.' },
   },
   {
     name: 'murmuration',
     direct: [{ agent: 'claude-code', verb: 'light', target: null, params: { sun: -3.5 }, reason: 'Deepen dusk.' }],
+    then: { params: { sun: -1 }, reason: 'A little earlier.' },
   },
   {
     name: 'pixelfield',
     direct: [{ agent: 'claude', verb: 'ink', target: null, params: { ink: 'vellum' }, reason: 'Vellum proof.' }],
+    then: { verb: 'hold', params: { ms: 200 }, reason: 'A pause.' },
   },
   {
     name: 'planet',
     direct: [{ agent: 'claude-code', verb: 'light', target: null, params: { azimuth: 200, altitude: 22 }, reason: 'Shift sun.' }],
+    ask: 'present', // its own answer to being asked: several steps, one after another
   },
 ];
 
@@ -206,6 +212,36 @@ async function testGraph(browser, baseUrl, spec) {
       sleepCount,
       { timeout: PATIENCE }
     );
+
+    // 6. Out of sight or asleep, a rearrangement of several steps is still finished, answered and undone
+    for (const how of ['hidden', 'asleep']) {
+      const { made, undone } = await page.evaluate(async ({ how, spec }) => {
+        const f = document.getElementById('g'), w = f.contentWindow;
+        const answer = (type, send) => new Promise((resolve, reject) => {
+          const timer = setTimeout(() => reject(new Error(`${how}: no ${type} within ten seconds`)), 10000);
+          const heard = ev => {
+            if (ev.source !== w || !ev.data || ev.data.type !== type) return;
+            clearTimeout(timer);
+            window.removeEventListener('message', heard);
+            resolve(ev.data);
+          };
+          window.addEventListener('message', heard);
+          w.postMessage(send, '*');
+        });
+        if (how === 'hidden') {
+          f.style.visibility = 'hidden';
+          await new Promise(r => setTimeout(r, 60));
+        } else await answer('graph.controlled', { type: 'graph.control', op: 'sleep', on: true });
+        const list = spec.ask ? w.graph.compose(spec.ask, 'claude-code') : [spec.direct[0], { ...spec.direct[0], ...spec.then }];
+        const made = { asked: list.length, ...(await answer('graph.directed', { type: 'graph.direct', list })) };
+        const undone = await answer('graph.controlled', { type: 'graph.control', op: 'stepBack' });
+        if (how === 'hidden') f.style.visibility = '';
+        else await answer('graph.controlled', { type: 'graph.control', op: 'sleep', on: false });
+        return { made, undone };
+      }, { how, spec });
+      if (made.asked < 2 || made.applied < 2) throw new Error(`${how}: ${JSON.stringify(made)}`);
+      if (!undone.ok) throw new Error(`${how}: step back refused`);
+    }
 
     if (errs.length) throw new Error(`pageerror: ${errs.join(' | ')}`);
   } finally {

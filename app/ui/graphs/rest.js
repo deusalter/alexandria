@@ -10,6 +10,7 @@
  *     keepWind: () => boolean, // optional: true while ambient mode runs so decorative motion stays at full speed
  *     onResize: () => void,    // optional: called when viewport dimensions change (including after unhiding)
  *     onShow: () => void,      // optional: called right before drawing after unhiding
+ *     onHide: () => void,      // optional: called when nobody can see the graph any more; no frame is drawn until onShow
  *   });
  *
  *   rest.loop((now, dt, wind) => {
@@ -68,6 +69,7 @@ export function createRest(opts = {}) {
   const keepWindFn = typeof opts.keepWind === 'function' ? opts.keepWind : () => false;
   const onResizeFn = typeof opts.onResize === 'function' ? opts.onResize : null;
   const onShowFn = typeof opts.onShow === 'function' ? opts.onShow : null;
+  const onHideFn = typeof opts.onHide === 'function' ? opts.onHide : null;
 
   const reducedMQ = typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -132,8 +134,10 @@ export function createRest(opts = {}) {
     sizeHidden = window.innerWidth <= 0 || window.innerHeight <= 0;
     const nowHidden = isHidden();
     if (nowHidden) {
+      const left = !wasHidden;
       wasHidden = true;
       stopNow();
+      if (left && onHideFn) onHideFn();
       return;
     }
     if (wasHidden) {
@@ -161,8 +165,7 @@ export function createRest(opts = {}) {
   function tick(now) {
     rafId = 0;
     if (isHidden()) {
-      wasHidden = true;
-      lastNow = 0;
+      syncHidden();
       return;
     }
     const dt = lastNow > 0 ? Math.min(0.05, Math.max(0.0005, (now - lastNow) / 1000)) : 1 / 60;
@@ -192,8 +195,7 @@ export function createRest(opts = {}) {
     }
 
     if (isHidden()) {
-      wasHidden = true;
-      lastNow = 0;
+      syncHidden();
       return;
     }
 
