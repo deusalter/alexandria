@@ -141,21 +141,16 @@ const PLACES = [
   'Inverness', 'Siena', 'Aarhus', 'Pisa', 'Rostock', 'Toulouse',
 ];
 
-const CHECKED_COLLECTIONS = [
+const STARTER_COLLECTIONS = [
+  { rel: 'books', key: 'books', singular: 'book', plural: 'books' },
+];
+
+const SYNTHETIC_COLLECTIONS = [
   { rel: 'books', key: 'books', singular: 'book', plural: 'books' },
   { rel: 'notes', key: 'notes', singular: 'note file', plural: 'note files' },
   { rel: 'manuscripts', key: 'manuscripts', singular: 'manuscript', plural: 'manuscripts' },
   { rel: path.join('memory', 'yours'), key: 'memories', singular: 'memory', plural: 'memories' },
   { rel: path.join('memory', 'her'), key: 'memories', singular: 'memory', plural: 'memories' },
-  { rel: 'summons', key: 'summons', singular: 'summon', plural: 'summons' },
-];
-
-const TRASHED_COLLECTIONS = [
-  'books',
-  'notes',
-  'manuscripts',
-  path.join('memory', 'yours'),
-  path.join('memory', 'her'),
 ];
 
 async function safeReadDirNames(dirPath) {
@@ -186,8 +181,8 @@ async function renameWithRetry(src, dest) {
 }
 
 /**
- * Validate that archiveDir is either a directory or does not yet exist.
- * Throws a plain error if archiveDir (or a parent segment) is a regular file.
+ * Validate that archiveDir is either a directory or does not yet exist
+ * (with no non-directory parent component blocking creation).
  */
 export async function validateArchivePath(archiveDir) {
   const base = path.resolve(archiveDir);
@@ -196,42 +191,90 @@ export async function validateArchivePath(archiveDir) {
     if (!st.isDirectory()) {
       throw new Error('Archive path exists and is not a directory.');
     }
+    return base;
   } catch (err) {
-    if (err && err.code === 'ENOENT') {
-      try {
-        await fs.lstat(base);
-        throw new Error('Archive path exists and is not a directory.');
-      } catch (lerr) {
-        if (lerr && lerr.code === 'ENOENT') return base;
-        throw lerr;
-      }
-    }
     if (err && err.code === 'ENOTDIR') {
-      throw new Error('Archive path exists and is not a directory.');
+      throw new Error('Archive path cannot be created because a parent is not a directory.');
     }
-    throw err;
+    if (!err || err.code !== 'ENOENT') {
+      throw err;
+    }
+  }
+
+  // Handle a broken symlink directly at base
+  try {
+    await fs.lstat(base);
+    throw new Error('Archive path exists and is not a directory.');
+  } catch (lerr) {
+    if (lerr && lerr.code === 'ENOTDIR') {
+      throw new Error('Archive path cannot be created because a parent is not a directory.');
+    }
+    if (!lerr || lerr.code !== 'ENOENT') {
+      throw lerr;
+    }
+  }
+
+  // Walk parent directories (needed on Windows where stat(file/sub) returns ENOENT instead of ENOTDIR)
+  let cur = path.dirname(base);
+  while (true) {
+    try {
+      const st = await fs.stat(cur);
+      if (!st.isDirectory()) {
+        throw new Error('Archive path cannot be created because a parent is not a directory.');
+      }
+      break;
+    } catch (perr) {
+      if (perr && perr.code === 'ENOTDIR') {
+        throw new Error('Archive path cannot be created because a parent is not a directory.');
+      }
+      if (perr && perr.code === 'ENOENT') {
+        try {
+          await fs.lstat(cur);
+          throw new Error('Archive path cannot be created because a parent is not a directory.');
+        } catch (plerr) {
+          if (plerr && plerr.code === 'ENOTDIR') {
+            throw new Error('Archive path cannot be created because a parent is not a directory.');
+          }
+          if (!plerr || plerr.code !== 'ENOENT') {
+            throw plerr;
+          }
+        }
+        const parent = path.dirname(cur);
+        if (parent === cur) break;
+        cur = parent;
+        continue;
+      }
+      throw perr;
+    }
   }
   return base;
 }
 
 /**
- * Inspect whether any archive collection already has content (files or subdirectories).
+ * Inspect whether existing archive collections already have content (files or subdirectories).
+ * When booksOnly is true (starter library mode), only books/ is checked.
+ * Otherwise checks books/, notes/, manuscripts/, memory/yours/, and memory/her/.
  */
-export async function inspectExistingArchive(archiveDir) {
+export async function inspectExistingArchive(archiveDir, { booksOnly = false } = {}) {
   const base = path.resolve(archiveDir);
-  const counts = { books: 0, notes: 0, manuscripts: 0, memories: 0, summons: 0 };
-  for (const col of CHECKED_COLLECTIONS) {
+  const collections = booksOnly ? STARTER_COLLECTIONS : SYNTHETIC_COLLECTIONS;
+  const counts = booksOnly
+    ? { books: 0 }
+    : { books: 0, notes: 0, manuscripts: 0, memories: 0 };
+
+  for (const col of collections) {
     const entries = await safeReadDirNames(path.join(base, col.rel));
     counts[col.key] += entries.length;
   }
   const parts = [];
-  const labels = [
-    ['books', 'book', 'books'],
-    ['notes', 'note file', 'note files'],
-    ['manuscripts', 'manuscript', 'manuscripts'],
-    ['memories', 'memory', 'memories'],
-    ['summons', 'summon', 'summons'],
-  ];
+  const labels = booksOnly
+    ? [['books', 'book', 'books']]
+    : [
+        ['books', 'book', 'books'],
+        ['notes', 'note file', 'note files'],
+        ['manuscripts', 'manuscript', 'manuscripts'],
+        ['memories', 'memory', 'memories'],
+      ];
   let total = 0;
   for (const [key, singular, plural] of labels) {
     const n = counts[key];
@@ -247,17 +290,19 @@ export async function inspectExistingArchive(archiveDir) {
 }
 
 /**
- * Move existing items from books/, notes/, manuscripts/, memory/yours/, and memory/her/
- * into <archive>/.trash/<timestamp>-pre-seed/. Never unlinks or deletes user files.
+ * Move existing items from checked collections into <archive>/.trash/<timestamp>-pre-seed/.
+ * When booksOnly is true (starter library mode), only books/ is moved.
+ * Never unlinks or deletes user files.
  */
-export async function moveExistingCollectionsToTrash(archiveDir) {
+export async function moveExistingCollectionsToTrash(archiveDir, { booksOnly = false } = {}) {
   const base = path.resolve(archiveDir);
+  const collections = booksOnly ? STARTER_COLLECTIONS : SYNTHETIC_COLLECTIONS;
   const pending = [];
-  for (const rel of TRASHED_COLLECTIONS) {
-    const srcDir = safeResolve(base, rel);
+  for (const col of collections) {
+    const srcDir = safeResolve(base, col.rel);
     const entries = await safeReadDirNames(srcDir);
     if (entries.length > 0) {
-      pending.push({ rel, srcDir, entries });
+      pending.push({ rel: col.rel, srcDir, entries });
     }
   }
   if (pending.length === 0) {
@@ -1643,49 +1688,31 @@ export function defaultSyntheticCounts(booksCount) {
 }
 
 /**
- * Deterministically generate a realistic archive on disk.
- * @param {object} options
- * @param {string} options.archiveDir
- * @param {number} options.books - Number of synthetic books (>= 0)
+ * Pure, in-memory deterministic archive planner (no filesystem I/O).
+ * Produces the exact books, chapters, manuscripts, memories, and annotations
+ * that generateSyntheticArchive writes to disk.
+ * @param {object} [options]
+ * @param {number} [options.books=25] - Number of synthetic books (>= 0)
  * @param {number} [options.seed=1] - Integer PRNG seed
  * @param {number|null} [options.chapters=null] - Exact chapters per book (null = varied 3..7)
  * @param {number|null} [options.notes=null] - Annotations count (null = scaled default)
  * @param {number|null} [options.manuscripts=null] - Manuscripts count (null = scaled default)
  * @param {number|null} [options.memories=null] - Human memory entries count (null = scaled default)
- * @param {number} [options.concurrency=24] - Concurrent disk write workers
  */
-export async function generateSyntheticArchive(options) {
-  const t0 = performance.now();
-  const archiveDir = path.resolve(options.archiveDir);
-  const booksCount = options.books;
+export function planSyntheticArchive(options = {}) {
+  const booksCount = options.books ?? 25;
   const seed = (options.seed ?? 1) | 0;
   const chaptersOverride = options.chapters ?? null;
   const defaults = defaultSyntheticCounts(booksCount);
   const notesCount = options.notes ?? defaults.notes;
   const manuscriptsCount = options.manuscripts ?? defaults.manuscripts;
   const memoriesCount = options.memories ?? defaults.memories;
-  const concurrency = options.concurrency ?? 24;
-  const force = Boolean(options.force);
-
-  await validateArchivePath(archiveDir);
-  let trashDir = null;
-  const existing = await inspectExistingArchive(archiveDir);
-  if (existing.hasContent) {
-    if (!force) {
-      throw new Error(
-        `Archive already has ${existing.summary}; pass --force to move existing items to .trash and re-seed.`
-      );
-    }
-    const moved = await moveExistingCollectionsToTrash(archiveDir);
-    trashDir = moved.trashDir;
-  }
-
-  await ensureArchiveLayout(archiveDir);
 
   // 1. Plan all books sequentially so workIds and short titles are 100% unique and deterministic.
   const usedWorkIds = new Set();
   const usedShortTitles = new Set();
   const bookPlans = [];
+  let totalChapters = 0;
 
   // Build a deterministic domain permutation from seed.
   const domainOrder = DOMAINS.slice();
@@ -1775,6 +1802,7 @@ export async function generateSyntheticArchive(options) {
         dialoguePair,
       });
       totalWords += ch.data.words;
+      totalChapters += 1;
       chapters.push(ch);
     }
 
@@ -2099,53 +2127,111 @@ export async function generateSyntheticArchive(options) {
     }
   }
 
+  return {
+    seed,
+    bookPlans,
+    manuscriptPlans,
+    memoryPlans,
+    notesByWork,
+    counts: {
+      works: bookPlans.length,
+      texts: totalChapters,
+      annotations: actualNotesCount,
+      manuscripts: manuscriptPlans.length,
+      memory: memoryPlans.length,
+    },
+  };
+}
+
+/**
+ * Deterministically generate a realistic archive on disk.
+ * @param {object} options
+ * @param {string} options.archiveDir
+ * @param {number} options.books - Number of synthetic books (>= 0)
+ * @param {number} [options.seed=1] - Integer PRNG seed
+ * @param {number|null} [options.chapters=null] - Exact chapters per book (null = varied 3..7)
+ * @param {number|null} [options.notes=null] - Annotations count (null = scaled default)
+ * @param {number|null} [options.manuscripts=null] - Manuscripts count (null = scaled default)
+ * @param {number|null} [options.memories=null] - Human memory entries count (null = scaled default)
+ * @param {number} [options.concurrency=24] - Concurrent disk write workers
+ */
+export async function generateSyntheticArchive(options) {
+  const t0 = performance.now();
+  const archiveDir = path.resolve(options.archiveDir);
+  const concurrency = options.concurrency ?? 24;
+  const force = Boolean(options.force);
+
+  await validateArchivePath(archiveDir);
+  let trashDir = null;
+  const existing = await inspectExistingArchive(archiveDir);
+  if (existing.hasContent) {
+    if (!force) {
+      throw new Error(
+        `Archive already has ${existing.summary}; pass --force to move existing items to .trash and re-seed.`
+      );
+    }
+    const moved = await moveExistingCollectionsToTrash(archiveDir);
+    trashDir = moved.trashDir;
+  }
+
+  await ensureArchiveLayout(archiveDir);
+
+  const plan = planSyntheticArchive({
+    books: options.books,
+    seed: options.seed,
+    chapters: options.chapters,
+    notes: options.notes,
+    manuscripts: options.manuscripts,
+    memories: options.memories,
+  });
+
   // 5. Write everything atomically with bounded concurrency (never unlinking user files)
   let totalChaptersWritten = 0;
 
-  await runPool(bookPlans, concurrency, async (plan) => {
-    const bookDir = safeResolve(archiveDir, 'books', plan.workId);
+  await runPool(plan.bookPlans, concurrency, async (bookPlan) => {
+    const bookDir = safeResolve(archiveDir, 'books', bookPlan.workId);
     const textDir = safeResolve(bookDir, 'text');
     await ensureDir(textDir);
 
-    for (const ch of plan.chapters) {
+    for (const ch of bookPlan.chapters) {
       await atomicWriteJson(safeResolve(textDir, ch.filename), ch.data);
       totalChaptersWritten++;
     }
-    await atomicWriteJson(safeResolve(bookDir, 'meta.json'), plan.meta);
+    await atomicWriteJson(safeResolve(bookDir, 'meta.json'), bookPlan.meta);
   });
 
-  const noteEntries = Array.from(notesByWork.entries());
+  const noteEntries = Array.from(plan.notesByWork.entries());
   await runPool(noteEntries, concurrency, async ([workId, rows]) => {
     const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
     const payload = rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
     await atomicWriteFile(notesPath, payload, 'utf8');
   });
 
-  await runPool(manuscriptPlans, concurrency, async (plan) => {
-    const msDir = safeResolve(archiveDir, 'manuscripts', plan.msId);
+  await runPool(plan.manuscriptPlans, concurrency, async (msPlan) => {
+    const msDir = safeResolve(archiveDir, 'manuscripts', msPlan.msId);
     await ensureDir(msDir);
-    for (const cf of plan.chFiles) {
+    for (const cf of msPlan.chFiles) {
       await atomicWriteFile(safeResolve(msDir, cf.file), cf.content, 'utf8');
     }
-    await atomicWriteJson(safeResolve(msDir, 'manuscript.json'), plan.meta);
+    await atomicWriteJson(safeResolve(msDir, 'manuscript.json'), msPlan.meta);
   });
 
-  await runPool(memoryPlans, concurrency, async (plan) => {
-    const memPath = safeResolve(archiveDir, 'memory', 'yours', plan.filename);
-    await atomicWriteFile(memPath, plan.content, 'utf8');
+  await runPool(plan.memoryPlans, concurrency, async (memPlan) => {
+    const memPath = safeResolve(archiveDir, 'memory', 'yours', memPlan.filename);
+    await atomicWriteFile(memPath, memPlan.content, 'utf8');
   });
 
   const elapsedMs = Math.round(performance.now() - t0);
   return {
     archive: archiveDir,
-    seed,
+    seed: plan.seed,
     trashDir,
     counts: {
-      works: bookPlans.length,
+      works: plan.bookPlans.length,
       texts: totalChaptersWritten,
-      annotations: actualNotesCount,
-      manuscripts: manuscriptPlans.length,
-      memory: memoryPlans.length,
+      annotations: plan.counts.annotations,
+      manuscripts: plan.manuscriptPlans.length,
+      memory: plan.memoryPlans.length,
     },
     elapsedMs,
   };

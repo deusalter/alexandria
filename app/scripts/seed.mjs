@@ -152,20 +152,20 @@ export function parseSeedArgs(argv, defaultArchive = path.join(APP, 'dev-archive
 
 async function seedStarterLibrary(archive, force) {
   await validateArchivePath(archive);
-  const existing = await inspectExistingArchive(archive);
+  const existing = await inspectExistingArchive(archive, { booksOnly: true });
   if (existing.hasContent && !force) {
     console.log(
-      `${archive} already has ${existing.summary}; nothing to do (pass --force to move existing items to .trash and re-seed).`
+      `${archive} already has ${existing.summary}; nothing to do (pass --force to move existing books to .trash and re-seed).`
     );
     return { skipped: true, existing: existing.counts };
   }
 
   let trashDir = null;
   if (existing.hasContent && force) {
-    const moved = await moveExistingCollectionsToTrash(archive);
+    const moved = await moveExistingCollectionsToTrash(archive, { booksOnly: true });
     trashDir = moved.trashDir;
     if (trashDir) {
-      console.log(`Moved existing archive items to ${path.relative(archive, trashDir)}.`);
+      console.log(`Moved existing books to ${path.relative(archive, trashDir)}.`);
     }
   }
 
@@ -176,17 +176,33 @@ async function seedStarterLibrary(archive, force) {
   const corrections = JSON.parse(await fs.readFile(path.join(shelf, 'library.json'), 'utf8'));
   const inbox = path.join(archive, 'inbox');
   await fs.mkdir(inbox, { recursive: true });
-  let imported = 0;
-  for (const f of (await fs.readdir(shelf)).filter((n) => n.endsWith('.epub')).sort()) {
-    await fs.copyFile(path.join(shelf, f), path.join(inbox, f));
-    const { work, texts } = await importEpubFile(archive, path.join('inbox', f));
-    const metaPath = path.join(archive, 'books', work.id, 'meta.json');
-    const meta = { ...JSON.parse(await fs.readFile(metaPath, 'utf8')), ...corrections[f] };
-    await atomicWriteJson(metaPath, meta);
-    console.log(`${meta.short || meta.title}: ${texts.length} chapters`);
-    imported += 1;
+  const epubs = (await fs.readdir(shelf)).filter((n) => n.endsWith('.epub')).sort();
+  // Schedule largest EPUBs first with bounded concurrency so heavy books overlap cleanly,
+  // while still printing results in alphabetical order.
+  const sized = await Promise.all(
+    epubs.map(async (f, idx) => ({ f, idx, size: (await fs.stat(path.join(shelf, f))).size }))
+  );
+  const queue = sized.sort((a, b) => b.size - a.size);
+  const lines = new Array(epubs.length);
+  let cursor = 0;
+  const workerCount = Math.min(3, queue.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < queue.length) {
+        const { f, idx } = queue[cursor++];
+        await fs.copyFile(path.join(shelf, f), path.join(inbox, f));
+        const { work, texts } = await importEpubFile(archive, path.join('inbox', f));
+        const metaPath = path.join(archive, 'books', work.id, 'meta.json');
+        const meta = { ...JSON.parse(await fs.readFile(metaPath, 'utf8')), ...corrections[f] };
+        await atomicWriteJson(metaPath, meta);
+        lines[idx] = `${meta.short || meta.title}: ${texts.length} chapters`;
+      }
+    })
+  );
+  for (const line of lines) {
+    console.log(line);
   }
-  return { skipped: false, imported, trashDir };
+  return { skipped: false, imported: lines.length, trashDir };
 }
 
 export async function runSeed(argv = process.argv.slice(2)) {
