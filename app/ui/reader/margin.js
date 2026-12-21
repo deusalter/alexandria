@@ -1,0 +1,71 @@
+// Puts what stands in the margins beside the line it belongs to. Yours and the book's notes on the right, agents on
+// the left, in every layout. Items never overlap. When they would be pushed far from their lines, they fold instead.
+const NS = 'http://www.w3.org/2000/svg';
+const GAP = 14, FAR = 130, LONG = 230;
+
+const topOf = (it) => {
+  const a = it.anchor; if (!a) return null;
+  const el = a.startContainer ? (a.startContainer.nodeType === 1 ? a.startContainer : a.startContainer.parentElement) : a;
+  if (!el?.isConnected) return null;
+  const r = a.getClientRects()[0]; return r && (r.width || r.height) ? r : null;
+};
+
+// view: the part of the column that can be seen when pages are turned (null when it scrolls).
+export function layoutMargins(P, { view = null, tethers = true } = {}) {
+  const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
+  const height = view ? view.bottom - body.top : Infinity;
+  for (const side of ['left', 'right']) {
+    const items = P.items[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
+    // read everything first, write afterwards
+    for (const it of items) {
+      const r = topOf(it); it._ar = r;
+      it._shown = !!r && (!view || (r.left >= view.left - 2 && r.left < view.right - 2 && r.top < view.bottom && r.bottom > view.top));
+      it._y = r ? r.top - body.top : 0;
+    }
+    items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) it.el.classList.remove('folded'); });
+    const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0));
+    // A long footnote does not take the margin until it is asked for.
+    for (const it of shown) if (it.kind === 'book' && !it.open && it.el.offsetHeight > LONG) { it.el.classList.add('folded'); it._fold = true; }
+    // On a spread your notes on the left page stand across the right one: a number joins them to their words.
+    let no = 0; for (const it of items) if (it.kind === 'yours') { const far = view?.spread && it._shown && it._ar.left < view.middle; if (far) { it.el.dataset.no = ++no; const m = it.last?.(); if (m) m.dataset.no = no; } else { delete it.el.dataset.no; const m = it.last?.(); if (m) delete m.dataset.no; } }
+    const measure = () => shown.forEach((it) => { it._h = it.el.offsetHeight; });
+    const stack = () => { let floor = -Infinity; for (const it of shown) { it._top = Math.max(it._y, floor); floor = it._top + it._h + GAP; } return floor - GAP; };
+    measure(); let end = stack();
+    // Too many: fold the longest of those that crowd, until everything stands near its line again.
+    const crowded = () => end > height || shown.some((it) => it._top - it._y > FAR);
+    if (crowded()) {
+      for (const it of shown.filter((x) => x.fold !== false && !x.el.contains(document.activeElement) && !x.open).sort((a, b) => b._h - a._h)) {
+        it.el.classList.add('folded'); it._fold = true; it._h = it.el.offsetHeight; end = stack();
+        if (!crowded()) break;
+      }
+    }
+    if (view && end > height) {                    // still too long for the page: let the last ones rise
+      let ceil = height;
+      for (const it of [...shown].reverse()) { it._top = Math.max(0, Math.min(it._top, ceil - it._h)); ceil = it._top - GAP; }
+    }
+    for (const it of shown) it.el.style.top = Math.round(it._top - off) + 'px';
+    P[side].classList.toggle('empty', !shown.length);
+  }
+  if (!view) {
+    const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 40;
+    P.body.style.minHeight = need > col.height ? need + 'px' : '';
+  } else P.body.style.minHeight = '';
+  if (tethers) drawTethers(P, body, col, view);
+}
+
+function drawTethers(P, body, col, view) {
+  const svg = P.tethers; svg.replaceChildren();
+  svg.setAttribute('width', body.width); svg.setAttribute('height', body.height);
+  const line = (x1, y1, x2, y2, cls) => { const p = document.createElementNS(NS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
+  const page = view ? { left: view.left, right: view.right } : col;
+  for (const it of P.items.right) {
+    if (!it._shown || it.kind !== 'yours') continue;
+    // On a spread a line from the left page would cross the right one: that note answers to a number instead.
+    if (view?.spread && it._ar.left < view.middle) continue;
+    line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, it.el.getBoundingClientRect().left - body.left - 6, it._top + 11, 'yours');
+  }
+  for (const it of P.items.left) {
+    if (!it._shown || (view?.spread && it._ar.left >= view.middle)) continue;
+    line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
+  }
+}

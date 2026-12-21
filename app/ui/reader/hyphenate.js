@@ -1,0 +1,60 @@
+// Where a word may be broken at the end of a line. Neither Electron nor Edge does this by itself,
+// and justified lines gape without it. The page is set with soft hyphens (U+00AD) at these places;
+// they are never part of the book's text: offsets.js skips them and copying removes them.
+export const SHY = '\u00AD';
+const LOAD = { en: () => import('../vendor/hyphen/en-us.js') };
+const ready = new Map();
+
+const WORD = /[\p{L}\p{M}'’]+/gu;
+const MIN_WORD = 6, MIN_START = 2, MIN_END = 3;
+
+// Liang's algorithm over a trie whose nodes are {letter: next}, a level index, or [next, level index].
+function breaksIn(word, [levels, trie, exceptions]) {
+  if (Object.hasOwn(exceptions, word)) return exceptions[word];
+  const dotted = '.' + word + '.';
+  const best = new Array(dotted.length + 1).fill(0);
+  for (let from = 0; from < dotted.length; from++) {
+    let node = trie;
+    for (let i = from; i < dotted.length; i++) {
+      const hit = node[dotted[i]];
+      if (hit === undefined) break;
+      const level = Array.isArray(hit) ? hit[1] : typeof hit === 'number' ? hit : -1;
+      // A pattern that starts at the dot carries no level for the dot itself.
+      if (level >= 0) levels[level].forEach((v, k) => { const at = from + k + (from === 0 ? 1 : 0); if (v > best[at]) best[at] = v; });
+      if (typeof hit === 'number') break;
+      node = Array.isArray(hit) ? hit[0] : hit;
+    }
+  }
+  const out = [];
+  for (let i = MIN_START; i <= word.length - MIN_END; i++) if (best[i + 1] & 1) out.push(i);
+  return out;
+}
+
+export function makeHyphenator(patterns) {
+  const seen = new Map();
+  const breaks = (word) => {
+    let b = seen.get(word);
+    if (!b) { b = breaksIn(word.toLowerCase().replaceAll('’', "'"), patterns); seen.set(word, b); }
+    return b;
+  };
+  // Capitalised words are left whole: most are names. A text that carries its own soft hyphens is left alone,
+  // or they could not be told apart from ours.
+  // The last word is left whole too: half a word is a poor last line.
+  const soften = (text) => text.includes(SHY) ? text : text.replace(WORD, (w, at) => {
+    if (w.length < MIN_WORD || w[0] !== w[0].toLowerCase() || text.length - at - w.length < 3) return w;
+    const b = breaks(w); if (!b.length) return w;
+    let out = '', last = 0;
+    for (const i of b) { out += w.slice(last, i) + SHY; last = i; }
+    return out + w.slice(last);
+  });
+  return { breaks, soften };
+}
+
+const plain = { breaks: () => [], soften: (t) => t };
+// The hyphenator for a language, or one that does nothing when we have no patterns for it.
+export function hyphenatorFor(lang) {
+  const key = String(lang || 'en').toLowerCase().split('-')[0];
+  if (!LOAD[key]) return Promise.resolve(plain);
+  if (!ready.has(key)) ready.set(key, LOAD[key]().then((m) => makeHyphenator(m.default), () => plain));
+  return ready.get(key);
+}
