@@ -1,0 +1,567 @@
+// Archive passage unit extractor for Alexandria connections.
+// Normalizes book blocks, footnotes, annotations, manuscript paragraphs, and human memories
+// into addressable passage units whose refs resolve directly via ALEXANDRIA.get(ref)
+// and whose character offsets align strictly with ALEXANDRIA.textOf(ref).
+
+import crypto from 'node:crypto';
+import {
+  countWords,
+  extractContentTokens,
+  isBoilerplateBlock,
+  isBoilerplateChapter,
+} from './text-utils.mjs';
+
+const AGENT_NAMES = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+};
+
+const HUMAN_TURN_OWNERS = new Set(['owner', 'you', 'human', 'me', 'self', 'user']);
+
+function blockTextOf(block) {
+  if (!block || typeof block !== 'object') return '';
+  if (Array.isArray(block.lines) && block.lines.length > 0) {
+    return block.lines.map((l) => (typeof l === 'string' ? l : String(l?.text || ''))).join('\n');
+  }
+  return String(block.text || '');
+}
+
+function shortContentHash(text) {
+  return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex').slice(0, 12);
+}
+
+/**
+ * Build a deterministic SHA-256 fingerprint over the FULL text and contextText
+ * of every extracted archive unit so any edit anywhere invalidates the cache.
+ */
+export function fingerprintUnits(units) {
+  const hash = crypto.createHash('sha256');
+  hash.update(`n=${units.length}\n`);
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    hash.update(u.unitId);
+    hash.update('\0');
+    hash.update(u.ref);
+    hash.update('\0');
+    hash.update(u.text);
+    hash.update('\0');
+    hash.update(u.contextText || '');
+    hash.update('\n');
+  }
+  return `${units.length}:${hash.digest('hex').slice(0, 32)}`;
+}
+
+/**
+ * Extract addressable passage units from a loaded archive (`loadArchive` output).
+ *
+ * Returns an Array of units (with non-enumerable `skippedBlocks` metadata property,
+ * or callers may inspect `extractArchiveUnitsWithStats`).
+ */
+export function extractArchiveUnitsWithStats(archive, opts = {}) {
+  const {
+    maxBookBlocksPerWork = Infinity,
+    includeFootnotes = true,
+    mustIncludeRefs = null,
+  } = opts;
+
+  const mustInclude = mustIncludeRefs
+    ? new Set(Array.isArray(mustIncludeRefs) || mustIncludeRefs instanceof Set ? mustIncludeRefs : [mustIncludeRefs])
+    : null;
+
+  const works = Array.isArray(archive?.works) ? archive.works : [];
+  const texts = Array.isArray(archive?.texts) ? archive.texts : [];
+  const annotations = Array.isArray(archive?.annotations) ? archive.annotations : [];
+  const manuscripts = Array.isArray(archive?.manuscripts) ? archive.manuscripts : [];
+  const memories = Array.isArray(archive?.memories) ? archive.memories : [];
+
+  const workById = new Map();
+  for (const w of works) workById.set(w.id, w);
+
+  const textsByWork = new Map();
+  for (const t of texts) {
+    if (!textsByWork.has(t.workId)) textsByWork.set(t.workId, []);
+    textsByWork.get(t.workId).push(t);
+  }
+
+  const units = [];
+  let skippedBlocks = 0;
+
+  // 1. Book blocks and footnotes
+  for (const [workId, workTexts] of textsByWork) {
+    const work = workById.get(workId);
+    const workTitle = work?.short || work?.title || workId;
+    const author = work?.author || 'Unknown';
+    const year = typeof work?.year === 'number' ? work.year : null;
+    const chapterCount = workTexts.length;
+
+    const rawCandidateBlocks = [];
+    for (let ci = 0; ci < workTexts.length; ci++) {
+      const t = workTexts[ci];
+      if (isBoilerplateChapter(t, author)) continue;
+      const blocks = Array.isArray(t.blocks) ? t.blocks : [];
+
+      for (let bi = 0; bi < blocks.length; bi++) {
+        const b = blocks[bi];
+        const text = blockTextOf(b);
+        const explicitlyRequested = Boolean(mustInclude && (mustInclude.has(b.id) || mustInclude.has(t.id)));
+        if (!explicitlyRequested && isBoilerplateBlock(text, { kind: b.kind || 'p', isHuman: false })) continue;
+        const wc = countWords(text);
+        if (wc === 0) continue;
+
+        let contextText = text;
+        if ((b.type === 'stanza' || b.kind === 'verse' || t.form === 'verse') && wc < 45) {
+          const parts = [];
+          if (bi > 0) parts.push(blockTextOf(blocks[bi - 1]));
+          parts.push(text);
+          if (bi + 1 < blocks.length) parts.push(blockTextOf(blocks[bi + 1]));
+          contextText = parts.filter(Boolean).join('\n');
+        }
+
+        rawCandidateBlocks.push({
+          unitId: b.id,
+          ref: b.id,
+          type: 'block',
+          provenance: 'book',
+          workId,
+          textId: t.id,
+          workTitle,
+          author,
+          year,
+          chapterTitle: t.title || t.short || `Chapter ${ci + 1}`,
+          chapterIdx: ci,
+          chapterCount,
+          blockIdx: bi,
+          charOffset: 0,
+          form: b.type === 'stanza' || b.kind === 'verse' ? 'verse' : (b.type === 'speech' ? 'dialogue' : (t.form || 'prose')),
+          text,
+          contextText,
+          words: wc,
+          explicitlyRequested,
+        });
+      }
+
+      if (includeFootnotes && Array.isArray(t.footnotes)) {
+        for (let fi = 0; fi < t.footnotes.length; fi++) {
+          const fn = t.footnotes[fi];
+          const text = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
+          const explicitlyRequested = Boolean(mustInclude && mustInclude.has(fn.id));
+          if (!explicitlyRequested && isBoilerplateBlock(text, { kind: 'p', isHuman: false })) continue;
+          const wc = countWords(text);
+          if (wc === 0) continue;
+          rawCandidateBlocks.push({
+            unitId: fn.id,
+            ref: fn.id,
+            type: 'footnote',
+            provenance: 'book',
+            workId,
+            textId: t.id,
+            workTitle,
+            author,
+            year,
+            chapterTitle: `${t.title || t.short || `Chapter ${ci + 1}`} (footnote ${fn.mark || fi + 1})`,
+            chapterIdx: ci,
+            chapterCount,
+            blockIdx: blocks.length + fi,
+            charOffset: 0,
+            form: 'prose',
+            text,
+            contextText: text,
+            words: wc,
+            explicitlyRequested,
+          });
+        }
+      }
+    }
+
+    const cap = Number.isFinite(maxBookBlocksPerWork) && maxBookBlocksPerWork > 0
+      ? Math.floor(maxBookBlocksPerWork)
+      : rawCandidateBlocks.length;
+
+    const chosenIndices = new Set();
+    if (rawCandidateBlocks.length <= cap) {
+      for (let idx = 0; idx < rawCandidateBlocks.length; idx++) chosenIndices.add(idx);
+    } else {
+      const step = rawCandidateBlocks.length / cap;
+      for (let pos = 0; pos < rawCandidateBlocks.length && chosenIndices.size < cap; pos += step) {
+        chosenIndices.add(Math.floor(pos));
+      }
+      // Always include explicitly requested refs (`about` / `between`) even when a caller sets a cap.
+      for (let idx = 0; idx < rawCandidateBlocks.length; idx++) {
+        if (rawCandidateBlocks[idx].explicitlyRequested) chosenIndices.add(idx);
+      }
+      skippedBlocks += Math.max(0, rawCandidateBlocks.length - chosenIndices.size);
+    }
+
+    const sortedIdx = [...chosenIndices].sort((a, b) => a - b);
+    for (const idx of sortedIdx) {
+      const item = rawCandidateBlocks[idx];
+      const own = extractContentTokens(item.text);
+      const ctxTok = item.contextText !== item.text ? extractContentTokens(item.contextText) : own;
+      if (!item.explicitlyRequested && own.stems.length < 3 && ctxTok.stems.length < 3) continue;
+      delete item.explicitlyRequested;
+      units.push({
+        ...item,
+        contentHash: shortContentHash(item.text),
+        tokens: own.tokens,
+        stems: own.stems,
+        contextStems: ctxTok.stems,
+      });
+    }
+  }
+
+  // 2. Annotations (your notes & questions on books; unannotated highlights keep book provenance!)
+  for (const a of annotations) {
+    if (!a || !a.id) continue;
+    const hasUserNote = Boolean(String(a.note || '').trim());
+    // Match client-runtime.js: textOf(annotation) = a.note || a.quote (untrimmed!)
+    const rawText = String(hasUserNote ? a.note : (a.quote || ''));
+    const trimmed = rawText.trim();
+    if (isBoilerplateBlock(trimmed, { isHuman: hasUserNote })) continue;
+    const leadWs = rawText.length - rawText.trimStart().length;
+    const contextText = [trimmed, a.quote].filter(Boolean).join('\n');
+    const own = extractContentTokens(trimmed);
+    const ctxTok = contextText !== trimmed ? extractContentTokens(contextText) : own;
+    if (own.stems.length < 2) continue;
+
+    const w = workById.get(a.workId);
+    units.push({
+      unitId: a.id,
+      ref: a.id,
+      type: 'annotation',
+      provenance: hasUserNote ? 'human' : 'book',
+      hasUserNote,
+      workId: hasUserNote ? `notes:${a.workId || 'archive'}` : (a.workId || `notes:archive`),
+      sourceWorkId: a.workId || null,
+      targetRef: a.target || null,
+      textId: a.textId || null,
+      workTitle: hasUserNote
+        ? (w ? `Your note on ${w.short || w.title}` : 'Your note')
+        : (w ? `${w.short || w.title} (highlighted passage)` : 'Highlighted passage'),
+      author: hasUserNote ? 'You' : (w?.author || 'Unknown'),
+      year: hasUserNote
+        ? (typeof a.date === 'string' ? parseInt(a.date.slice(0, 4), 10) || null : null)
+        : (typeof w?.year === 'number' ? w.year : null),
+      date: a.date || null,
+      annotationKind: a.kind || (hasUserNote ? 'note' : 'highlight'),
+      chapterTitle: w ? `${w.short || w.title} (${a.kind || (hasUserNote ? 'note' : 'highlight')})` : (a.kind || 'note'),
+      chapterIdx: 0,
+      chapterCount: 1,
+      blockIdx: 0,
+      charOffset: leadWs,
+      form: 'prose',
+      text: trimmed,
+      contextText,
+      quote: a.quote || '',
+      words: countWords(trimmed),
+      contentHash: shortContentHash(trimmed),
+      tokens: own.tokens,
+      stems: own.stems,
+      contextStems: ctxTok.stems,
+    });
+  }
+
+  // 3. Manuscript chapters (split into paragraphs with exact offsets into chapter textOf)
+  for (const ms of manuscripts) {
+    if (!ms || !ms.id) continue;
+    const chapters = Array.isArray(ms.chapters) ? ms.chapters : [];
+    const msCharacters = Array.isArray(ms.characters) ? ms.characters : [];
+    const chapterCount = chapters.length;
+
+    for (let ci = 0; ci < chapters.length; ci++) {
+      const ch = chapters[ci];
+      if (!ch || !ch.id) continue;
+      const paras = Array.isArray(ch.text) && ch.text.length > 0
+        ? ch.text
+        : (Array.isArray(ch.opening) && ch.opening.length > 0 ? ch.opening : []);
+      if (paras.length === 0) continue;
+
+      let cursor = 0;
+      for (let pi = 0; pi < paras.length; pi++) {
+        const rawPara = String(paras[pi] || '');
+        const paraOffset = cursor;
+        cursor += rawPara.length + 2; // client-runtime joins paragraphs with '\n\n'
+
+        const trimmed = rawPara.trim();
+        if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
+        const leadWs = rawPara.length - rawPara.trimStart().length;
+        const { tokens, stems } = extractContentTokens(trimmed);
+        if (stems.length < 3) continue;
+
+        units.push({
+          unitId: `${ch.id}#p${pi + 1}`,
+          ref: ch.id,
+          type: 'chapter',
+          provenance: 'human',
+          workId: ms.id,
+          manuscriptId: ms.id,
+          textId: ch.id,
+          workTitle: ms.title || ms.id,
+          author: 'You',
+          year: typeof ch.lastEdited === 'string' ? parseInt(ch.lastEdited.slice(0, 4), 10) || null : null,
+          date: ch.lastEdited || ms.started || null,
+          chapterTitle: ch.title || `Chapter ${ch.n ?? ci + 1}`,
+          chapterIdx: ci,
+          chapterCount,
+          blockIdx: pi,
+          charOffset: paraOffset + leadWs,
+          declaredCharacters: msCharacters.map((c) => c?.name).filter(Boolean),
+          form: 'prose',
+          text: trimmed,
+          contextText: trimmed,
+          words: countWords(trimmed),
+          contentHash: shortContentHash(trimmed),
+          tokens,
+          stems,
+          contextStems: stems,
+        });
+      }
+    }
+  }
+
+  // 4. Human memory entries (honoring entry voice AND individual turn speakers!)
+  for (const h of memories) {
+    if (!h || !h.id) continue;
+    const baseParas = Array.isArray(h.text) ? h.text.map((p) => String(p || '')) : [];
+    const turns = Array.isArray(h.turns) ? h.turns : [];
+
+    const segments = [];
+    for (const p of baseParas) {
+      const isCorr = h.voice === 'correspondent';
+      segments.push({
+        raw: p,
+        provenance: isCorr ? 'correspondent' : 'human',
+        author: isCorr ? (h.with || 'Correspondent') : 'You',
+      });
+    }
+    for (const t of turns) {
+      const raw = String(t?.text || '');
+      const whoRaw = String(t?.who || '').trim();
+      const whoLow = whoRaw.toLowerCase();
+      let provenance = h.voice === 'correspondent' ? 'correspondent' : 'human';
+      let author = provenance === 'correspondent' ? (h.with || 'Correspondent') : 'You';
+      if (whoLow && AGENT_NAMES[whoLow]) {
+        provenance = whoLow;
+        author = AGENT_NAMES[whoLow];
+      } else if (whoRaw && !HUMAN_TURN_OWNERS.has(whoLow)) {
+        provenance = 'correspondent';
+        author = whoRaw;
+      } else if (whoLow && HUMAN_TURN_OWNERS.has(whoLow)) {
+        provenance = 'human';
+        author = 'You';
+      }
+      segments.push({ raw, provenance, author });
+    }
+
+    if (segments.length === 0) continue;
+
+    let cursor = 0;
+    for (let pi = 0; pi < segments.length; pi++) {
+      const seg = segments[pi];
+      const paraOffset = cursor;
+      cursor += seg.raw.length + 2; // client-runtime joins text.concat(turns) with '\n\n'
+
+      const trimmed = seg.raw.trim();
+      if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
+      const leadWs = seg.raw.length - seg.raw.trimStart().length;
+      const contextText = h.title ? `${h.title}. ${trimmed}` : trimmed;
+      const own = extractContentTokens(trimmed);
+      const ctxTok = contextText !== trimmed ? extractContentTokens(contextText) : own;
+      if (own.stems.length < 2) continue;
+
+      const isCorr = seg.provenance === 'correspondent';
+      const isAgent = Boolean(AGENT_NAMES[seg.provenance]);
+      const workTitle = isAgent
+        ? `${seg.author} (${h.title || h.id})`
+        : isCorr
+          ? (h.title ? `${seg.author}: ${h.title}` : `Letter from ${seg.author}`)
+          : (h.title ? `Memory: ${h.title}` : 'Your memory');
+
+      units.push({
+        unitId: `${h.id}#p${pi + 1}`,
+        ref: h.id,
+        type: 'memory',
+        provenance: seg.provenance,
+        workId: `memory:${h.id}`,
+        textId: h.id,
+        workTitle,
+        author: seg.author,
+        year: typeof h.date === 'string' ? parseInt(h.date.slice(0, 4), 10) || null : null,
+        date: h.date || null,
+        memoryKind: h.kind || 'journal',
+        chapterTitle: h.title || h.id,
+        chapterIdx: 0,
+        chapterCount: 1,
+        blockIdx: pi,
+        charOffset: paraOffset + leadWs,
+        form: 'prose',
+        text: trimmed,
+        contextText,
+        words: countWords(trimmed),
+        contentHash: shortContentHash(trimmed),
+        tokens: own.tokens,
+        stems: own.stems,
+        contextStems: ctxTok.stems,
+      });
+    }
+  }
+
+  return { units, skippedBlocks };
+}
+
+export function extractArchiveUnits(archive, opts = {}) {
+  return extractArchiveUnitsWithStats(archive, opts).units;
+}
+
+/**
+ * Resolve the exact canonical textOf(ref) AND accurate attribution metadata
+ * for any archive entity, matching app/server/client-runtime.js `textOf(id)` verbatim.
+ */
+export function resolveArchiveRefText(archive, ref) {
+  if (!archive || !ref) return null;
+
+  const workById = new Map();
+  for (const w of archive.works || []) workById.set(w.id, w);
+
+  for (const t of archive.texts || []) {
+    const w = workById.get(t.workId);
+    const workTitle = w?.short || w?.title || t.workId;
+    const author = w?.author || 'Unknown';
+    const year = typeof w?.year === 'number' ? w.year : null;
+    const chapterTitle = t.title || t.short || t.id;
+
+    if (t.id === ref) {
+      return {
+        ref,
+        type: 'text',
+        provenance: 'book',
+        workId: t.workId,
+        textId: t.id,
+        workTitle,
+        author,
+        year,
+        chapterTitle,
+        text: (t.blocks || []).map((b) => blockTextOf(b)).join('\n\n'),
+      };
+    }
+    for (const b of t.blocks || []) {
+      if (b.id === ref) {
+        return {
+          ref,
+          type: 'block',
+          provenance: 'book',
+          workId: t.workId,
+          textId: t.id,
+          workTitle,
+          author,
+          year,
+          chapterTitle,
+          text: blockTextOf(b),
+        };
+      }
+    }
+    for (const fn of t.footnotes || []) {
+      if (fn.id === ref) {
+        return {
+          ref,
+          type: 'footnote',
+          provenance: 'book',
+          workId: t.workId,
+          textId: t.id,
+          workTitle,
+          author,
+          year,
+          chapterTitle: `${chapterTitle} (footnote ${fn.mark || ''})`.trim(),
+          text: (fn.paragraphs || []).join('\n\n'),
+        };
+      }
+    }
+  }
+
+  for (const a of archive.annotations || []) {
+    if (a.id === ref) {
+      const w = workById.get(a.workId);
+      const hasUserNote = Boolean(String(a.note || '').trim());
+      return {
+        ref,
+        type: 'annotation',
+        provenance: hasUserNote ? 'human' : 'book',
+        workId: a.workId,
+        textId: a.textId || null,
+        workTitle: hasUserNote
+          ? (w ? `Your note on ${w.short || w.title}` : 'Your note')
+          : (w ? `${w.short || w.title} (highlighted passage)` : 'Highlighted passage'),
+        author: hasUserNote ? 'You' : (w?.author || 'Unknown'),
+        year: typeof a.date === 'string' ? parseInt(a.date.slice(0, 4), 10) || null : null,
+        chapterTitle: w ? `${w.short || w.title} (${a.kind || 'note'})` : (a.kind || 'note'),
+        text: String(hasUserNote ? a.note : (a.quote || '')),
+      };
+    }
+  }
+
+  for (const ms of archive.manuscripts || []) {
+    for (const ch of ms.chapters || []) {
+      if (ch.id === ref) {
+        const arr = ch.text || ch.opening || (ch.summary ? [ch.summary] : []);
+        return {
+          ref,
+          type: 'chapter',
+          provenance: 'human',
+          workId: ms.id,
+          textId: ch.id,
+          workTitle: ms.title || ms.id,
+          author: 'You',
+          year: typeof ch.lastEdited === 'string' ? parseInt(ch.lastEdited.slice(0, 4), 10) || null : null,
+          chapterTitle: ch.title || `Chapter ${ch.n ?? ''}`.trim(),
+          text: arr.join('\n\n'),
+        };
+      }
+    }
+  }
+
+  for (const h of archive.memories || []) {
+    if (h.id === ref) {
+      const base = Array.isArray(h.text) ? h.text.filter((x) => String(x || '').trim().length > 0) : [];
+      const turns = Array.isArray(h.turns) ? h.turns : [];
+      const arr = (h.text || []).concat(turns.map((t) => t.text || ''));
+      let provenance = h.voice === 'correspondent' ? 'correspondent' : 'human';
+      let author = provenance === 'correspondent' ? (h.with || 'Correspondent') : 'You';
+
+      // When a memory entry consists solely of turns (e.g. a preserved agent turn), attribute accurately!
+      if (base.length === 0 && turns.length > 0) {
+        const speakers = new Set(turns.map((t) => String(t?.who || '').trim().toLowerCase()).filter(Boolean));
+        if (speakers.size === 1) {
+          const only = [...speakers][0];
+          if (AGENT_NAMES[only]) {
+            provenance = only;
+            author = AGENT_NAMES[only];
+          } else if (!HUMAN_TURN_OWNERS.has(only)) {
+            provenance = 'correspondent';
+            author = String(turns[0].who).trim();
+          }
+        }
+      }
+
+      const workTitle = AGENT_NAMES[provenance]
+        ? `${author} (${h.title || h.id})`
+        : provenance === 'correspondent'
+          ? (h.title ? `${author}: ${h.title}` : `Letter from ${author}`)
+          : (h.title ? `Memory: ${h.title}` : 'Your memory');
+
+      return {
+        ref,
+        type: 'memory',
+        provenance,
+        workId: `memory:${h.id}`,
+        textId: h.id,
+        workTitle,
+        author,
+        year: typeof h.date === 'string' ? parseInt(h.date.slice(0, 4), 10) || null : null,
+        chapterTitle: h.title || h.id,
+        text: arr.join('\n\n'),
+      };
+    }
+  }
+
+  return null;
+}

@@ -35,6 +35,8 @@ Plain files a person or a coding agent can read without the app. Every write is 
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
+  .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
+  .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
 ```
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
