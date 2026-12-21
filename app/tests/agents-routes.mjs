@@ -1,0 +1,429 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { createAnnotation, createManuscript, saveManuscriptChapter, createMemoryEntry } from '../server/writes.mjs';
+import { proposeNote } from '../server/memory/index.mjs';
+import { setConversationRunner, resetConversationRunner } from '../server/agents.mjs';
+import { startServer } from '../server/index.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.message ? err.message.replace(/\s+/g, ' ').trim() : String(err);
+    console.log(`FAIL: ${name} — ${msg}`);
+  }
+}
+
+function parseSseEvents(rawText) {
+  const events = [];
+  const blocks = String(rawText || '').split(/\r?\n\r?\n/);
+  for (const blk of blocks) {
+    if (!blk.trim()) continue;
+    let event = 'message';
+    const dataLines = [];
+    for (const line of blk.split(/\r?\n/)) {
+      if (line.startsWith('event:')) event = line.slice(6).trim();
+      else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+    }
+    if (dataLines.length > 0) {
+      try {
+        events.push({ event, data: JSON.parse(dataLines.join('\n')) });
+      } catch {
+        events.push({ event, data: dataLines.join('\n') });
+      }
+    }
+  }
+  return events;
+}
+
+async function seedArchive(archiveDir) {
+  await ensureArchiveLayout(archiveDir);
+  await fs.mkdir(path.join(archiveDir, 'books', 'w-sea-log', 'text'), { recursive: true });
+  await fs.writeFile(
+    path.join(archiveDir, 'books', 'w-sea-log', 'meta.json'),
+    JSON.stringify({ id: 'w-sea-log', title: 'Sea Log', author: 'A. Mariner', year: 1851, anchorTexts: ['t-sea-log-1'] }),
+    'utf8'
+  );
+  await fs.writeFile(
+    path.join(archiveDir, 'books', 'w-sea-log', 'text', '001.json'),
+    JSON.stringify({
+      id: 't-sea-log-1',
+      title: 'Chapter 1',
+      blocks: [
+        { id: 't-sea-log-1:1', n: 1, text: 'The harbor mist rose at dawn over quiet water.' },
+        { id: 't-sea-log-1:2', n: 2, text: 'Soundings along the outer reef held steady.' },
+      ],
+    }),
+    'utf8'
+  );
+
+  await fs.mkdir(path.join(archiveDir, 'books', 'w-private', 'text'), { recursive: true });
+  await fs.writeFile(
+    path.join(archiveDir, 'books', 'w-private', 'meta.json'),
+    JSON.stringify({ id: 'w-private', title: 'Private Book', author: 'Self', anchorTexts: ['t-private-1'] }),
+    'utf8'
+  );
+  await fs.writeFile(
+    path.join(archiveDir, 'books', 'w-private', 'text', '001.json'),
+    JSON.stringify({
+      id: 't-private-1',
+      title: 'Private Chapter',
+      blocks: [{ id: 't-private-1:1', n: 1, text: 'SECRET-ROUTE-CANARY-8822' }],
+    }),
+    'utf8'
+  );
+
+  await createAnnotation(archiveDir, {
+    workId: 'w-sea-log',
+    textId: 't-sea-log-1',
+    block: '1',
+    quote: 'harbor mist rose at dawn',
+    kind: 'note',
+    note: 'I return to dawn water scenes whenever drafting an opening.',
+  });
+  await createManuscript(archiveDir, { title: 'Harbor Essay', kind: 'essay' });
+  await saveManuscriptChapter(archiveDir, 'ms-harbor-essay', 1, {
+    title: 'Opening',
+    text: 'Every voyage starts with quiet soundings in the dark.',
+  });
+  await createMemoryEntry(archiveDir, {
+    title: 'Morning notes',
+    body: 'I think clearest in short comparative notes before writing long chapters.',
+  });
+}
+
+async function main() {
+  const archiveDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-routes-'));
+  const emptyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-routes-empty-'));
+  let server = null;
+  let emptyServer = null;
+
+  try {
+    await seedArchive(archiveDir);
+    await ensureArchiveLayout(emptyDir);
+
+    server = await startServer({ archiveDir, port: 0, quiet: true });
+    emptyServer = await startServer({ archiveDir: emptyDir, port: 0, quiet: true });
+    const base = `http://127.0.0.1:${server.port}`;
+    const emptyBase = `http://127.0.0.1:${emptyServer.port}`;
+
+    await check('Routes: empty archive returns empty lists cleanly and read-me emits none', async () => {
+      const [cRes, aRes, mRes, pRes, oRes, propRes] = await Promise.all([
+        fetch(`${emptyBase}/api/conversations`),
+        fetch(`${emptyBase}/api/arrangements`),
+        fetch(`${emptyBase}/api/agent-memory`),
+        fetch(`${emptyBase}/api/privacy/exclusions`),
+        fetch(`${emptyBase}/api/privacy/outbound`),
+        fetch(`${emptyBase}/api/proposals`),
+      ]);
+      assert.equal(cRes.status, 200);
+      assert.deepEqual((await cRes.json()).conversations, []);
+      assert.equal(aRes.status, 200);
+      assert.deepEqual((await aRes.json()).kept, []);
+      assert.equal(mRes.status, 200);
+      assert.deepEqual((await mRes.json()).items, []);
+      assert.equal(pRes.status, 200);
+      assert.deepEqual((await pRes.json()).items, []);
+      assert.equal(oRes.status, 200);
+      assert.deepEqual((await oRes.json()).records, []);
+      assert.equal(propRes.status, 200);
+      assert.deepEqual((await propRes.json()).proposals, []);
+
+      const readResp = await fetch(`${emptyBase}/api/agent-memory/read`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent: 'claude' }),
+      });
+      assert.equal(readResp.status, 200);
+      const events = parseSseEvents(await readResp.text());
+      assert.ok(events.some((e) => e.event === 'none' && typeof e.data.reason === 'string'));
+    });
+
+    await check('Routes: agent-memory CRUD, design:mind reply (right/not-so), delete+Undo restore, and evidence titles', async () => {
+      // Add an entry via POST /api/agent-memory
+      const addResp = await fetch(`${base}/api/agent-memory`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          agent: 'claude',
+          claim: 'You compare dawn openings across books before drafting.',
+          about: 'you',
+          sure: 0.78,
+          evidence: [{ ref: 't-sea-log-1:1', quote: 'harbor mist rose at dawn', for: true }],
+        }),
+      });
+      assert.equal(addResp.status, 201);
+      const created = (await addResp.json()).item;
+      assert.equal(created.agent, 'claude');
+      assert.equal(created.evidence[0].title, 'Sea Log · Chapter 1');
+
+      // List via GET /api/agent-memory
+      const listResp = await fetch(`${base}/api/agent-memory`);
+      assert.equal(listResp.status, 200);
+      const listed = (await listResp.json()).items;
+      assert.equal(listed.length, 1);
+      assert.equal(listed[0].id, created.id);
+
+      // Reply "right" with no text confirms
+      const rightResp = await fetch(`${base}/api/agent-memory/${created.id}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stance: 'right', text: '' }),
+      });
+      assert.equal(rightResp.status, 200);
+      const confirmed = (await rightResp.json()).item;
+      assert.equal(confirmed.reply.stance, 'right');
+
+      // Reply "not-so" contests and keeps words verbatim
+      const verbatim = '  Not quite — only when I am stuck on a first sentence.  ';
+      const notSoResp = await fetch(`${base}/api/agent-memory/${created.id}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stance: 'not-so', text: verbatim }),
+      });
+      assert.equal(notSoResp.status, 200);
+      const contested = (await notSoResp.json()).item;
+      assert.equal(contested.status, 'contested');
+      assert.equal(contested.reply.text, verbatim);
+      assert.equal(contested.reply.stance, 'not-so');
+
+      // DELETE moves to archive trash and returns { trashed: { id } }
+      const delResp = await fetch(`${base}/api/agent-memory/${created.id}`, { method: 'DELETE' });
+      assert.equal(delResp.status, 200);
+      const delBody = await delResp.json();
+      assert.equal(delBody.trashed.id, created.id);
+      assert.equal((await (await fetch(`${base}/api/agent-memory`)).json()).items.length, 0);
+
+      // POST /api/agent-memory/restore { id } restores the trashed entry (Undo!)
+      const undoResp = await fetch(`${base}/api/agent-memory/restore`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: created.id }),
+      });
+      assert.equal(undoResp.status, 200);
+      const restored = (await undoResp.json()).item;
+      assert.equal(restored.id, created.id);
+      assert.equal(restored.reply.text, verbatim);
+
+      // Withdrawn entry is omitted from default GET /api/agent-memory
+      const wdResp = await fetch(`${base}/api/agent-memory/${created.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent: 'claude', action: 'withdraw', reason: 'Superseded.' }),
+      });
+      assert.equal(wdResp.status, 200);
+      assert.equal((await (await fetch(`${base}/api/agent-memory`)).json()).items.length, 0);
+      assert.equal((await (await fetch(`${base}/api/agent-memory?includeWithdrawn=1`)).json()).items.length, 1);
+    });
+
+    await check('Routes: POST /api/agent-memory/read streams reading, claim, done and enforces privacy', async () => {
+      // Exclude private book before reading.
+      await fetch(`${base}/api/privacy/exclusions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ref: 'w-private', label: 'Private Book' }),
+      });
+
+      let capturedPrompt = '';
+      setConversationRunner(async ({ prompt, onDelta }) => {
+        capturedPrompt = prompt;
+        onDelta(JSON.stringify({
+          claims: [
+            {
+              claim: 'You return to dawn water scenes when framing new openings.',
+              about: 'you',
+              sure: 0.72,
+              evidence: [{ ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true }],
+            },
+            {
+              claim: 'Fabricated claim with fake ref should be dropped.',
+              about: 'you',
+              sure: 0.9,
+              evidence: [{ ref: 'a-999', quote: 'nope', for: true }],
+            },
+          ],
+        }));
+      });
+
+      try {
+        const resp = await fetch(`${base}/api/agent-memory/read`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agent: 'codex' }),
+        });
+        assert.equal(resp.status, 200);
+        const events = parseSseEvents(await resp.text());
+        assert.ok(events.some((e) => e.event === 'reading' && typeof e.data.title === 'string'));
+        const claimEvents = events.filter((e) => e.event === 'claim');
+        assert.equal(claimEvents.length, 1, 'Only grounded claim with real ref should be kept');
+        assert.equal(claimEvents[0].data.item.agent, 'codex');
+        assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
+        assert.ok(!capturedPrompt.includes('SECRET-ROUTE-CANARY-8822'));
+      } finally {
+        resetConversationRunner();
+      }
+    });
+
+    await check('Routes: conversations create, list, get, follow-up turns, blind invite + crux, and stop', async () => {
+      let callCount = 0;
+      setConversationRunner(async ({ agent, onDelta }) => {
+        callCount += 1;
+        if (callCount === 1) {
+          onDelta('First answer from Claude about the mist at dawn.');
+        } else if (callCount === 2) {
+          onDelta('Follow-up answer expanding on the harbor soundings.');
+        } else if (callCount === 3) {
+          onDelta('Independent second answer from Codex focusing on rhythm.');
+        } else {
+          onDelta(JSON.stringify({ crux: 'Claude focuses on imagery, while Codex focuses on rhythm.' }));
+        }
+        void agent;
+      });
+
+      try {
+        const startResp = await fetch(`${base}/api/conversations`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            agent: 'claude',
+            prompt: 'Why open with harbor mist?',
+            anchor: { textId: 't-sea-log-1', block: '1', quote: 'harbor mist rose at dawn' },
+            place: 'reader',
+          }),
+        });
+        assert.equal(startResp.status, 200);
+        const startEvents = parseSseEvents(await startResp.text());
+        const doneEv = startEvents.find((e) => e.event === 'done');
+        assert.ok(doneEv && doneEv.data.thread.id === 's-01');
+
+        // Follow-up turn
+        const turnResp = await fetch(`${base}/api/conversations/s-01/turns`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agent: 'claude', prompt: 'What about soundings?' }),
+        });
+        assert.equal(turnResp.status, 200);
+        await turnResp.text();
+
+        // Blind invite second agent + automatic crux
+        const inviteResp = await fetch(`${base}/api/conversations/s-01/invite`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agent: 'codex', blind: true }),
+        });
+        assert.equal(inviteResp.status, 200);
+        const inviteEvents = parseSseEvents(await inviteResp.text());
+        const invDone = inviteEvents.find((e) => e.event === 'done');
+        assert.ok(invDone && invDone.data.thread.crux && invDone.data.thread.crux.by === 'codex');
+
+        // GET /api/conversations and GET /api/conversations/:id
+        const getResp = await fetch(`${base}/api/conversations/s-01`);
+        assert.equal(getResp.status, 200);
+        const conv = (await getResp.json()).conversation;
+        assert.equal(conv.turns.length, 5);
+        assert.deepEqual(conv.participants.sort(), ['claude', 'codex']);
+
+        // Stop on idle conversation returns stopped: false cleanly
+        const stopResp = await fetch(`${base}/api/conversations/s-01/stop`, { method: 'POST' });
+        assert.equal(stopResp.status, 200);
+        assert.equal((await stopResp.json()).stopped, false);
+
+        // Missing conversation returns 404
+        const missResp = await fetch(`${base}/api/conversations/s-999`);
+        assert.equal(missResp.status, 404);
+      } finally {
+        resetConversationRunner();
+      }
+    });
+
+    await check('Routes: kept arrangements, privacy exclusions/preview/outbound, and proposals', async () => {
+      // Kept arrangements CRUD
+      const keepResp = await fetch(`${base}/api/arrangements/kept`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Evening Fair Sheet',
+          agent: 'claude',
+          scope: 'shell',
+          say: 'Switched to night Fair Sheet.',
+          do: [{ verb: 'theme.switch', target: {}, params: { theme: 'fairsheet', light: 'night' }, why: 'Night reading.' }],
+        }),
+      });
+      assert.equal(keepResp.status, 201);
+      const kept = (await keepResp.json()).kept;
+      assert.equal(kept.name, 'Evening Fair Sheet');
+
+      const getKept = await fetch(`${base}/api/arrangements/kept/${encodeURIComponent(kept.slug)}`);
+      assert.equal(getKept.status, 200);
+      const delKept = await fetch(`${base}/api/arrangements/kept/${encodeURIComponent(kept.slug)}`, { method: 'DELETE' });
+      assert.equal(delKept.status, 200);
+
+      // Privacy exclusions + preview + outbound
+      const prevBlocked = await fetch(`${base}/api/privacy/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent: 'claude', prompt: 'Read', anchor: { textId: 't-private-1', block: '1' } }),
+      });
+      assert.equal(prevBlocked.status, 200);
+      assert.equal((await prevBlocked.json()).allowed, false);
+
+      // Remove exclusion via DELETE /api/privacy/exclusions?ref=w-private
+      const unexResp = await fetch(`${base}/api/privacy/exclusions?ref=w-private`, { method: 'DELETE' });
+      assert.equal(unexResp.status, 200);
+      const prevNow = await fetch(`${base}/api/privacy/preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ agent: 'claude', prompt: 'Read', anchor: { textId: 't-private-1', block: '1' } }),
+      });
+      assert.equal((await prevNow.json()).allowed, true);
+
+      // Outbound ledger has records from earlier conversation and read-me
+      const outResp = await fetch(`${base}/api/privacy/outbound`);
+      assert.equal(outResp.status, 200);
+      assert.ok((await outResp.json()).records.length >= 2);
+
+      // Proposals list / update / delete
+      const prop = await proposeNote(archiveDir, 'claude', {
+        target: 't-sea-log-1:1',
+        quote: 'harbor mist rose at dawn',
+        note: 'Connects to Harbor Essay opening.',
+      });
+      const listProp = await fetch(`${base}/api/proposals`);
+      assert.equal(listProp.status, 200);
+      assert.equal((await listProp.json()).proposals.length, 1);
+
+      const dismissProp = await fetch(`${base}/api/proposals/${prop.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status: 'dismissed' }),
+      });
+      assert.equal(dismissProp.status, 200);
+      assert.equal((await dismissProp.json()).proposal.status, 'dismissed');
+
+      const delProp = await fetch(`${base}/api/proposals/${prop.id}`, { method: 'DELETE' });
+      assert.equal(delProp.status, 200);
+    });
+  } finally {
+    resetConversationRunner();
+    if (server) await server.close().catch(() => {});
+    if (emptyServer) await emptyServer.close().catch(() => {});
+    await fs.rm(archiveDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(emptyDir, { recursive: true, force: true }).catch(() => {});
+  }
+
+  console.log(`failed: ${failed}`);
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch((err) => {
+  console.error(err);
+  console.log(`failed: ${Math.max(1, failed)}`);
+  process.exit(1);
+});
