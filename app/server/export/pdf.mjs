@@ -1223,12 +1223,19 @@ ${sectionsHtml}
 
 async function resolveElectronBinary() {
   if (process.env.ELECTRON_SKIP_BINARY_DOWNLOAD === '1') return null;
-  try {
-    const mod = await import('electron');
-    const bin = typeof mod.default === 'string' ? mod.default : null;
-    if (bin && fsSync.existsSync(bin)) return bin;
-  } catch {
-    // Electron not installed or binary skipped; fall back to playwright-core
+  // On headless Linux (e.g. CI without X11/Wayland), Electron cannot open a BrowserWindow.
+  if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    return null;
+  }
+  // Check for an already-installed Electron binary directly on disk so we never trigger a network download.
+  const distDir = path.join(APP_DIR, 'node_modules', 'electron', 'dist');
+  const candidates = process.platform === 'win32'
+    ? [path.join(distDir, 'electron.exe')]
+    : process.platform === 'darwin'
+      ? [path.join(distDir, 'Electron.app', 'Contents', 'MacOS', 'Electron')]
+      : [path.join(distDir, 'electron')];
+  for (const bin of candidates) {
+    if (fsSync.existsSync(bin)) return bin;
   }
   return null;
 }
@@ -1450,7 +1457,13 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
     const electronBin = options.engine === 'playwright' ? null : await resolveElectronBinary();
     let engine = 'electron';
     if (electronBin) {
-      await printWithElectron(electronBin, htmlPath, pdfPath, statsPath);
+      try {
+        await printWithElectron(electronBin, htmlPath, pdfPath, statsPath);
+      } catch (err) {
+        if (options.engine === 'electron') throw err;
+        engine = 'playwright';
+        await printWithPlaywright(htmlPath, pdfPath, statsPath);
+      }
     } else {
       engine = 'playwright';
       await printWithPlaywright(htmlPath, pdfPath, statsPath);
