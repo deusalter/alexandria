@@ -11,7 +11,9 @@ import {
   MOCK_AGENTS,
   makeSse,
   importEpubApi,
+  selectSubstringInBlock,
   pressShortcut,
+  waitForCondition,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -42,8 +44,9 @@ try {
     body: JSON.stringify(MOCK_AGENTS),
   }));
 
-  // 1. Ask: @ opens composer, choose agent, streamed answer in margin, Keep (K), persists after reload, Go to offers last answer
-  await runner.check('Ask: @ opens, choose agent, streamed answer appears, Keep persists across reload, Go to offers last answer', async () => {
+  // 1. Ask on selected text: sends agent/prompt/anchor, streamed answer appears, Keep pins in margin, archived summon persists across reload, Go to offers last answer
+  await runner.check('Ask: @ on selected text sends agent/prompt/anchor, streamed answer appears, Keep pins in margin, archived summon survives reload, Go to offers last answer', async () => {
+    let capturedSummonBody = null;
     const summonRecord = {
       id: 's-walk-01',
       date: '2026-12-21',
@@ -60,7 +63,12 @@ try {
     };
 
     await page.route('**/api/summon', route => {
-      // Persist to archive/summons/ just as the real server endpoint does, so reload persistence is verified end-to-end.
+      try {
+        capturedSummonBody = route.request().postDataJSON();
+      } catch {
+        capturedSummonBody = null;
+      }
+      // Persist to archive/summons/ as the real server endpoint does, so reload rendering of saved summons is verified.
       const sDir = path.join(srv.archiveDir, 'summons');
       fs.mkdirSync(sDir, { recursive: true });
       fs.writeFileSync(path.join(sDir, `${summonRecord.id}.json`), JSON.stringify(summonRecord, null, 2));
@@ -79,7 +87,8 @@ try {
       await page.goto(readerUrl, { waitUntil: 'load' });
       await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
 
-      // Press @ to open Ask composer
+      // Select passage text before pressing @
+      await selectSubstringInBlock(page, '.column [data-block]:nth-of-type(1)', 'mark cut into stone');
       await pressShortcut(page, '@', { waitGuard: true });
       await page.waitForSelector('.margin.left .summon.composer .ask-input', { timeout: 5000 });
       await page.waitForSelector('.summon.composer .ask-agents button[data-agent="codex"]:not([disabled])', { timeout: 5000 });
@@ -96,6 +105,20 @@ try {
         undefined,
         { timeout: 6000 }
       );
+
+      // Verify /api/summon received the chosen agent, prompt, and selected passage anchor
+      if (!capturedSummonBody || capturedSummonBody.agent !== 'codex') {
+        throw new Error(`Expected /api/summon agent "codex", got ${JSON.stringify(capturedSummonBody)}`);
+      }
+      if (!String(capturedSummonBody.prompt || '').includes('What is the stone mark for?')) {
+        throw new Error(`Expected /api/summon prompt to include question, got ${JSON.stringify(capturedSummonBody)}`);
+      }
+      if (!capturedSummonBody.anchor || !String(capturedSummonBody.anchor.quote || '').includes('mark cut into stone')) {
+        throw new Error(`Expected /api/summon anchor quote "mark cut into stone", got ${JSON.stringify(capturedSummonBody)}`);
+      }
+      if (capturedSummonBody.anchor.textId !== ch1Id) {
+        throw new Error(`Expected /api/summon anchor.textId "${ch1Id}", got ${JSON.stringify(capturedSummonBody.anchor)}`);
+      }
 
       // Keep with K
       await pressShortcut(page, 'K', { waitGuard: true });
@@ -223,17 +246,21 @@ try {
   });
 
   // 4. Ask: cancel while running
-  await runner.check('Ask: cancel while running aborts cleanly', async () => {
-    let releaseRoute = null;
-    await page.route('**/api/summon', async route => {
-      await new Promise(resolve => {
-        releaseRoute = resolve;
-        setTimeout(resolve, 4000);
-      });
-      try { await route.abort('aborted'); } catch {}
+  await runner.check('Ask: cancel while running aborts the request and closes the answer', async () => {
+    let pendingRoute = null;
+    let requestAborted = false;
+    const onReqFailed = req => {
+      if (req.url().includes('/api/summon')) requestAborted = true;
+    };
+    page.on('requestfailed', onReqFailed);
+
+    // Hold /api/summon open indefinitely (never auto-abort) until Cancel aborts it or finally cleans up
+    await page.route('**/api/summon', route => {
+      pendingRoute = route;
     });
 
     try {
+      const answersBefore = await page.locator('.summon.answer').count();
       await page.locator('#ask').click();
       await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
       const askInput = page.locator('.summon.composer .ask-input');
@@ -244,53 +271,67 @@ try {
       await cancelBtn.waitFor({ state: 'visible', timeout: 5000 });
       await cancelBtn.click();
 
+      // Answer card must be removed and the in-flight request aborted while the stub is still held open
       await page.waitForFunction(
-        () => document.querySelector('.summon.answer .ans-cancel') === null,
-        undefined,
-        { timeout: 4000 }
+        (expected) => document.querySelectorAll('.summon.answer').length === expected &&
+          document.querySelector('.summon.answer .ans-cancel') === null,
+        answersBefore,
+        { timeout: 3000 }
       );
+      await waitForCondition(() => requestAborted, 'Clicking Cancel did not abort the /api/summon request', 3000);
     } finally {
-      if (releaseRoute) releaseRoute();
+      page.off('requestfailed', onReqFailed);
+      if (pendingRoute) {
+        try { await pendingRoute.abort('aborted'); } catch {}
+      }
       await page.unroute('**/api/summon');
     }
   });
 
   // 5. Arrange: changes page, signed with agent's name, U held shows as it was, H lists it, Step back undoes it
-  await runner.check('Arrange: applies changes, signed with agent name, U hold previews original, H lists it, Step back undoes', async () => {
-    await page.route('**/api/arrange', route => route.fulfill({
-      status: 200,
-      headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
-      body: makeSse([
-        { event: 'progress', data: { message: 'Tuning the page…' } },
-        {
-          event: 'done',
-          data: {
-            id: 'arr-walk-01',
-            agent: 'claude',
-            scope: 'shell',
-            say: 'Loosened the leading and quieted the chrome for night reading.',
-            do: [
-              {
-                agent: 'claude-code',
-                verb: 'tokens.tune',
-                target: { surface: 'reader' },
-                params: { leading: 1.74 },
-                reason: 'Easier line spacing.',
-              },
-              {
-                agent: 'claude-code',
-                verb: 'layout.arrange',
-                target: { region: 'chrome' },
-                params: { state: 'quiet' },
-                reason: 'Quieter navigation.',
-              },
-            ],
-            refused: [],
-            ms: 80,
+  await runner.check('Arrange: sends full request, applies changes, signed with agent name, U hold previews original, H lists it, Step back undoes', async () => {
+    let capturedArrangeBody = null;
+    await page.route('**/api/arrange', route => {
+      try {
+        capturedArrangeBody = route.request().postDataJSON();
+      } catch {
+        capturedArrangeBody = null;
+      }
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: makeSse([
+          { event: 'progress', data: { message: 'Tuning the page…' } },
+          {
+            event: 'done',
+            data: {
+              id: 'arr-walk-01',
+              agent: 'claude',
+              scope: 'shell',
+              say: 'Loosened the leading and quieted the chrome for night reading.',
+              do: [
+                {
+                  agent: 'claude-code',
+                  verb: 'tokens.tune',
+                  target: { surface: 'reader' },
+                  params: { leading: 1.74 },
+                  reason: 'Easier line spacing.',
+                },
+                {
+                  agent: 'claude-code',
+                  verb: 'layout.arrange',
+                  target: { region: 'chrome' },
+                  params: { state: 'quiet' },
+                  reason: 'Quieter navigation.',
+                },
+              ],
+              refused: [],
+              ms: 80,
+            },
           },
-        },
-      ]),
-    }));
+        ]),
+      });
+    });
 
     try {
       await page.goto(readerUrl, { waitUntil: 'load' });
@@ -313,6 +354,15 @@ try {
         undefined,
         { timeout: 6000 }
       );
+      if (!capturedArrangeBody || capturedArrangeBody.agent !== 'claude' || capturedArrangeBody.place !== 'reader') {
+        throw new Error(`Expected /api/arrange agent "claude" and place "reader", got ${JSON.stringify(capturedArrangeBody)}`);
+      }
+      if (!String(capturedArrangeBody.request || '').includes('reading late at night')) {
+        throw new Error(`Expected /api/arrange request text, got ${JSON.stringify(capturedArrangeBody)}`);
+      }
+      if (!capturedArrangeBody.state || typeof capturedArrangeBody.state !== 'object') {
+        throw new Error(`Expected /api/arrange state object, got ${JSON.stringify(capturedArrangeBody)}`);
+      }
       const stampText = await page.locator('#stamp').innerText();
       if (!/Claude Code/i.test(stampText)) {
         throw new Error(`Expected #stamp to sign with Claude Code, got "${stampText}"`);

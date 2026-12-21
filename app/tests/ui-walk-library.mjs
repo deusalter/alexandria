@@ -102,7 +102,20 @@ try {
 
   // 4. Sort
   await runner.check('Library: sort toggles active sort control and reorders shelf', async () => {
+    const shelfTitles = () => page.evaluate(() =>
+      Array.from(document.querySelectorAll('.shelf .m-spine, .shelf .cat-row, .shelf [title]')).map(b => (b.title || b.textContent || '').trim())
+    );
     const sortGroup = page.getByRole('group', { name: /Sort/i });
+
+    // Under "when acquired" (same import date -> title tiebreak): Almanac, Harbour, Northern
+    const acqOrder = await shelfTitles();
+    const acqIdxHarbour = acqOrder.findIndex(t => t.includes('Harbour Lights'));
+    const acqIdxNorthern = acqOrder.findIndex(t => t.includes('Northern Soundings'));
+    if (acqIdxHarbour < 0 || acqIdxNorthern < 0 || !(acqIdxHarbour < acqIdxNorthern)) {
+      throw new Error(`Expected Harbour Lights before Northern Soundings under acquired/title sort, got: ${JSON.stringify(acqOrder)}`);
+    }
+
+    // Under "author" (Arthur Bellamy, Clara Fenwick, Zelda Vance): Almanac, Northern, Harbour
     const authorBtn = sortGroup.getByRole('button', { name: /author/i });
     await authorBtn.click();
     await page.waitForFunction(
@@ -110,6 +123,15 @@ try {
       undefined,
       { timeout: 4000 }
     );
+    const authorOrder = await shelfTitles();
+    const authIdxAlmanac = authorOrder.findIndex(t => t.includes('Almanac of Tides'));
+    const authIdxNorthern = authorOrder.findIndex(t => t.includes('Northern Soundings'));
+    const authIdxHarbour = authorOrder.findIndex(t => t.includes('Harbour Lights'));
+    if (!(authIdxAlmanac < authIdxNorthern && authIdxNorthern < authIdxHarbour)) {
+      throw new Error(`Expected author order Almanac < Northern < Harbour, got: ${JSON.stringify(authorOrder)}`);
+    }
+
+    // Under "most marked": stays valid and active
     const markedBtn = sortGroup.getByRole('button', { name: /most marked/i });
     await markedBtn.click();
     await page.waitForFunction(
@@ -117,6 +139,8 @@ try {
       undefined,
       { timeout: 4000 }
     );
+
+    // Back to "when acquired": Harbour Lights returns before Northern Soundings
     const acqBtn = sortGroup.getByRole('button', { name: /when acquired/i });
     await acqBtn.click();
     await page.waitForFunction(
@@ -124,6 +148,12 @@ try {
       undefined,
       { timeout: 4000 }
     );
+    const backOrder = await shelfTitles();
+    const backIdxHarbour = backOrder.findIndex(t => t.includes('Harbour Lights'));
+    const backIdxNorthern = backOrder.findIndex(t => t.includes('Northern Soundings'));
+    if (!(backIdxHarbour < backIdxNorthern)) {
+      throw new Error(`Expected Harbour Lights before Northern Soundings after returning to acquired sort, got: ${JSON.stringify(backOrder)}`);
+    }
   });
 
   // 5. Find

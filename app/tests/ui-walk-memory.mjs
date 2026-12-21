@@ -10,6 +10,7 @@ import {
   UI_SELECTORS,
   importEpubApi,
   pressShortcut,
+  waitForCondition,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -26,6 +27,7 @@ const epubBuf = createSampleEpub({
 try {
   srv = await startRealServer();
   const imported = await importEpubApi(srv.baseUrl, epubBuf, 'northern-soundings.epub');
+  const workId = imported.work.id;
   const ch1Id = imported.texts[0];
 
   // Create two annotations via HTTP API so "Notes in books" has notes to edit, delete, and jump to
@@ -71,13 +73,44 @@ try {
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
 
     // Write first entry
+    const entry1Title = 'Morning at the Breakwater';
+    const entry1Body = 'Low cloud over the harbour wall and calm water inside — verbatim check 1894.';
     await page.getByRole('button', { name: /Write an entry/i }).click();
-    await page.getByRole('textbox', { name: /Entry title/i }).fill('Morning at the Breakwater');
-    await page.getByRole('textbox', { name: /Entry text/i }).fill('Low cloud over the harbour wall and calm water inside.');
+    await page.getByRole('textbox', { name: /Entry title/i }).fill(entry1Title);
+    await page.getByRole('textbox', { name: /Entry text/i }).fill(entry1Body);
     await page.getByRole('button', { name: /Save entry/i }).click();
     await page.waitForFunction(
-      () => document.querySelector('.entry-title')?.textContent.includes('Morning at the Breakwater'),
-      undefined,
+      ({ title, body }) => {
+        const t = document.querySelector('.entry-title')?.textContent || '';
+        const p = document.querySelector('.mem-pane')?.innerText || '';
+        return t.includes(title) && p.includes(body);
+      },
+      { title: entry1Title, body: entry1Body },
+      { timeout: 6000 }
+    );
+
+    // Confirm exact title and body were written to disk (accept memory/her or memory/yours)
+    await waitForCondition(() => {
+      for (const sub of ['her', 'yours']) {
+        const dir = path.join(srv.archiveDir, 'memory', sub);
+        if (!fs.existsSync(dir)) continue;
+        for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.md'))) {
+          const raw = fs.readFileSync(path.join(dir, f), 'utf8');
+          if (raw.includes(entry1Title) && raw.includes(entry1Body)) return true;
+        }
+      }
+      return false;
+    }, 'Memory entry title and verbatim body not found on disk');
+
+    // Reload and confirm title and exact body survive
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForFunction(
+      ({ title, body }) => {
+        const t = document.querySelector('.entry-title')?.textContent || '';
+        const p = document.querySelector('.mem-pane')?.innerText || '';
+        return t.includes(title) && p.includes(body);
+      },
+      { title: entry1Title, body: entry1Body },
       { timeout: 6000 }
     );
 
@@ -122,7 +155,8 @@ try {
     const rowsBefore = await page.locator('.hn').count();
     if (rowsBefore !== 2) throw new Error(`Expected 2 notes in books, got ${rowsBefore}`);
 
-    // Edit first note
+    // Edit first note and verify on disk and after reload
+    const notesFile = path.join(srv.archiveDir, 'notes', `${workId}.jsonl`);
     const firstRow = page.locator('.hn', { hasText: 'Stone benchmark' }).first();
     await firstRow.getByRole('button', { name: /^Edit$/i }).click();
     const editTa = firstRow.locator('textarea');
@@ -133,8 +167,12 @@ try {
       undefined,
       { timeout: 6000 }
     );
+    await waitForCondition(
+      () => fs.existsSync(notesFile) && fs.readFileSync(notesFile, 'utf8').includes('Edited benchmark note from memory.'),
+      'Edited note not persisted to notes/<workId>.jsonl'
+    );
 
-    // Delete second note
+    // Delete second note and verify removal on disk and after reload
     const secondRow = page.locator('.hn', { hasText: 'Temporary note to delete' }).first();
     await secondRow.getByRole('button', { name: /^Delete$/i }).click();
     await page.waitForFunction(
@@ -142,6 +180,22 @@ try {
       undefined,
       { timeout: 6000 }
     );
+    await waitForCondition(
+      () => fs.existsSync(notesFile) && !fs.readFileSync(notesFile, 'utf8').includes('Temporary note to delete'),
+      'Deleted note still present in notes/<workId>.jsonl'
+    );
+
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.hn', { timeout: 6000 });
+    const rowsAfterReload = await page.locator('.hn').count();
+    if (rowsAfterReload !== 1) throw new Error(`Expected 1 note after reload, got ${rowsAfterReload}`);
+    const paneAfterReload = await page.locator('.mem-pane').innerText();
+    if (!paneAfterReload.includes('Edited benchmark note from memory.')) {
+      throw new Error('Edited note missing after reload');
+    }
+    if (paneAfterReload.includes('Temporary note to delete')) {
+      throw new Error('Deleted note returned after reload');
+    }
 
     // Open the book at the passage
     await page.locator('.hn a', { hasText: /Open the book at this passage/i }).first().click();

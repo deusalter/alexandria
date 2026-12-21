@@ -36,19 +36,20 @@ try {
     await page.waitForSelector('.page.library', { timeout: 6000 });
 
     const expected = [
-      ['2', '#reader'],
-      ['3', '#studio'],
-      ['4', '#human-memory'],
-      ['5', '#agent-memory'],
-      ['6', '#discovery'],
-      ['7', '#graph'],
-      ['1', '#library'],
+      ['2', '#reader', '.page.reader'],
+      ['3', '#studio', '.page.studio'],
+      ['4', '#human-memory', '.page.memory.her, .page.memory.you'],
+      ['5', '#agent-memory', '.page.memory.agents'],
+      ['6', '#discovery', '.page.discovery'],
+      ['7', '#graph', '.page.graph'],
+      ['1', '#library', '.page.library'],
     ];
-    for (const [digit, hashPrefix] of expected) {
+    for (const [digit, hashPrefix, pageSel] of expected) {
       await pressShortcut(page, digit, { waitGuard: true });
       await page.waitForFunction(
-        (pref) => location.hash === pref || location.hash.startsWith(pref + '/'),
-        hashPrefix,
+        ({ pref, sel }) => (location.hash === pref || location.hash.startsWith(pref + '/')) &&
+          document.querySelector(sel) !== null,
+        { pref: hashPrefix, sel: pageSel },
         { timeout: 5000 }
       );
     }
@@ -161,6 +162,15 @@ try {
     );
     const chosenLight = await page.evaluate(() => document.documentElement.dataset.light);
 
+    // Wait for theme and light to be persisted before navigating so concurrent PUT /api/state calls do not race
+    await waitForCondition(async () => {
+      const res = await fetch(`${srv.baseUrl}/api/state`);
+      if (!res.ok) return false;
+      const data = await res.json();
+      const st = data.state || data;
+      return st.theme === 'tacet' && st['light.tacet'] === chosenLight;
+    }, 'Server /api/state did not persist theme and light', 8000);
+
     // Navigate to #discovery so lastPlace is #discovery
     await page.locator('#places a[href="#discovery"]').click();
     await page.waitForFunction(() => location.hash === '#discovery', undefined, { timeout: 4000 });
@@ -172,7 +182,7 @@ try {
       const data = await res.json();
       const st = data.state || data;
       return st.theme === 'tacet' && st['light.tacet'] === chosenLight && st.lastPlace === '#discovery';
-    }, 'Server /api/state did not persist theme, light, and lastPlace');
+    }, 'Server /api/state did not persist theme, light, and lastPlace', 8000);
 
     // Reload same tab
     await page.reload({ waitUntil: 'load' });

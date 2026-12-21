@@ -217,26 +217,44 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#reader/${ch1Id}?at=${annId}`, { waitUntil: 'load' });
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
     await page.waitForFunction(
-      () => {
+      (id) => {
         const sc = document.querySelector('#main .scroller');
-        return sc && sc.scrollTop > 200;
+        const flashed = document.querySelector(`mark.flash[data-a~="${id}"], .note.flash[data-a="${id}"]`);
+        return sc && sc.scrollTop > 200 && flashed !== null;
       },
-      undefined,
+      annId,
       { timeout: 6000 }
     );
   });
 
   // 7. Scroll position remembered when coming back
   await runner.check('Reader: scroll position is remembered when coming back', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#reader/${ch1Id}`, { waitUntil: 'load' });
+    await page.locator('#places a[href="#library"]').click();
+    await page.waitForSelector('.page.library', { timeout: 6000 });
+    await page.locator('#places a[href="#reader"]').click();
     await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
-    await page.evaluate(() => {
-      const sc = document.querySelector('#main .scroller');
-      sc.scrollTop = 450;
-      sc.dispatchEvent(new Event('scroll'));
-    });
-    // Wait for debounced scroll save (250ms debounce + 300ms /api/state)
-    await page.waitForTimeout(700);
+
+    // Scroll with real mouse wheel over the reading column
+    await page.mouse.move(640, 400);
+    await page.mouse.wheel(0, 500);
+    await page.waitForFunction(
+      () => {
+        const sc = document.querySelector('#main .scroller');
+        return sc && sc.scrollTop >= 300;
+      },
+      undefined,
+      { timeout: 6000 }
+    );
+
+    // Wait for server /api/state to record the scroll position (no fixed sleep)
+    await waitForCondition(async () => {
+      const res = await fetch(`${srv.baseUrl}/api/state`);
+      if (!res.ok) return false;
+      const data = await res.json();
+      const st = data.state || data;
+      return typeof st['scroll.' + ch1Id] === 'number' && st['scroll.' + ch1Id] >= 300;
+    }, `Server /api/state did not save scroll.${ch1Id}`, 8000);
+
     await page.locator('#places a[href="#library"]').click();
     await page.waitForSelector('.page.library', { timeout: 6000 });
 
@@ -245,7 +263,7 @@ try {
     await page.waitForFunction(
       () => {
         const sc = document.querySelector('#main .scroller');
-        return sc && sc.scrollTop >= 350;
+        return sc && sc.scrollTop >= 300;
       },
       undefined,
       { timeout: 6000 }

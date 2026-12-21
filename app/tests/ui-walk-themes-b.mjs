@@ -62,6 +62,16 @@ try {
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await ctx.newPage();
 
+  const PLACE_SELECTORS = {
+    '#library': '.page.library',
+    '#reader': '.page.reader',
+    '#studio': '.page.studio',
+    '#human-memory': '.page.memory.her, .page.memory.you',
+    '#agent-memory': '.page.memory.agents',
+    '#discovery': '.page.discovery',
+    '#graph': '.page.graph',
+  };
+
   for (const theme of THEMES) {
     await runner.check(`Theme "${theme}" draws all 7 places without errors`, async () => {
       const errors = [];
@@ -70,7 +80,7 @@ try {
       try {
         for (const hash of ALL_PLACES) {
           await page.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&nohint${hash}`, { waitUntil: 'load' });
-          await page.waitForSelector('#main .page', { timeout: 6000 });
+          await page.waitForSelector(PLACE_SELECTORS[hash], { timeout: 6000 });
           const errCount = await page.locator('#main .err').count();
           if (errCount > 0) {
             const msg = await page.locator('#main .err').first().innerText();
