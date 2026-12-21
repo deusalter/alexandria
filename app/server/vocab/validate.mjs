@@ -23,7 +23,7 @@ const TEXT_EDIT_VERBS = new Set([
   'manuscript.edit',
 ]);
 
-const HER_WORD_REGIONS = new Set(['her-words', 'manuscript', 'text', 'words']);
+const YOUR_WORD_REGIONS = new Set(['your-words', 'manuscript', 'text', 'words']);
 const PROVENANCE_REGIONS = new Set(['marks', 'provenance']);
 
 const HIDE_LABEL_VERB_RE = /^(hidelabels|hide_labels|nolabels|removelabels|droplabels|clearlabels|hidealllabels)$/i;
@@ -447,7 +447,7 @@ function checkHardBans(verb, target, params, isShell, isGraph) {
   const t = isPlainObject(target) ? target : {};
 
   if (TEXT_EDIT_VERBS.has(vl)) {
-    return 'Her own words are never changed by an agent.';
+    return 'Your own words are never changed by an agent.';
   }
 
   if (isShell) {
@@ -455,12 +455,12 @@ function checkHardBans(verb, target, params, isShell, isGraph) {
     if (PROVENANCE_REGIONS.has(reg)) {
       return 'Provenance marks may never be hidden or restyled by an agent.';
     }
-    if (HER_WORD_REGIONS.has(reg)) {
-      return 'Her own words are never changed by an agent.';
+    if (YOUR_WORD_REGIONS.has(reg)) {
+      return 'Your own words are never changed by an agent.';
     }
     if (vl === 'layout.arrange') {
       if (reg === 'notes' && p.place === 'left') {
-        return 'Her notes may not be moved to the left: her words stand on the right margin or inline under paragraphs, never on the agents\' side.';
+        return 'Your notes may not be moved to the left: your words stand on the right margin or inline under paragraphs, never on the agents\' side.';
       }
       if (reg === 'glosses' && p.state === 'hidden') {
         return 'Agent glosses may be folded to a mark, never hidden.';

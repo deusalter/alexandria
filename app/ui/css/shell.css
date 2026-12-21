@@ -4,12 +4,12 @@
 :root {
   /* colour roles (fallbacks; every theme sets all of these) */
   --ground: #efece4; --ground-2: #e6e2d8; --leaf: #f6f3ec; --ink: #232220; --ink-soft: #66625a; --rule: #c9c3b6; --accent: #9b3b22;
-  --ink-her: #3a2a1c; --p-her: #9b3b22; --p-book: #232220; --p-correspondent: #5d6b78;
+  --ink-you: #3a2a1c; --p-you: #9b3b22; --p-book: #232220; --p-correspondent: #5d6b78;
   --p-claude: #2b4a6b; --p-codex: #2c5a45; --p-antigravity: #7e2a40;
   --g-claude: #2b4a6b; --g-codex: #2c5a45; --g-antigravity: #7e2a40; --on-agent: #f2ece0;
   --hl: rgba(224, 169, 46, .35); --head-bg: var(--ground); --head-ink: var(--ink); --ground-ink: var(--ink); --ground-soft: var(--ink-soft);
   /* type roles */
-  --f-text: "Libre Caslon Text", serif; --f-her: "Alegreya", serif; --f-display: "Instrument Serif", serif;
+  --f-text: "Libre Caslon Text", serif; --f-you: "Alegreya", serif; --f-display: "Instrument Serif", serif;
   --f-label: "IBM Plex Sans", sans-serif; --f-mono: "Commit Mono", monospace;
   --f-claude: "Spectral", serif; --f-codex: "Commit Mono", monospace; --f-antigravity: "Bricolage Grotesque", sans-serif;
   --label-size: 12px; --label-case: none; --label-track: 0;
@@ -105,14 +105,14 @@ body.quiet #head:hover, body.chrome-quiet #head:hover, body.quiet #head:focus-wi
 .lib-detail[hidden] { display: none; }
 .ld-title { font-family: var(--f-display); font-size: 36px; font-weight: 400; margin: 6px 0 8px; line-height: 1.05; }
 .ld-note p { font-size: 17px; line-height: 1.5; margin: 6px 0 10px; }
-/* Her own words are never cut with an ellipsis (eighth pass): no clamp on her note; if the strip is too short it scrolls inside. */
+/* Your own words are never cut with an ellipsis (eighth pass): no clamp on your note; if the strip is too short it scrolls inside. */
 html[data-theme] .lib-detail .ld-note { min-height: 0; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; }
-html[data-theme] .lib-detail .ld-note p.mk-her { display: block !important; -webkit-line-clamp: unset !important; line-clamp: none !important; overflow: visible !important; max-height: none !important; text-overflow: clip !important; }
+html[data-theme] .lib-detail .ld-note p.mk-you { display: block !important; -webkit-line-clamp: unset !important; line-clamp: none !important; overflow: visible !important; max-height: none !important; text-overflow: clip !important; }
 .open-btn { display: block; width: 100%; text-align: left; font: 600 16px var(--f-label); padding: 13px 16px; background: var(--accent); color: var(--leaf); margin-bottom: 18px; }
 .open-btn .k { color: inherit; font-weight: 400; }
 .open-btn:hover { filter: brightness(1.08); }
 .ms-link { display: block; text-align: left; padding: 3px 0; }
-.ms-link .mt { font-family: var(--f-her); font-style: italic; font-size: 17px; }
+.ms-link .mt { font-family: var(--f-you); font-style: italic; font-size: 17px; }
 .ms-link.on .mt { text-decoration: underline; text-decoration-color: var(--accent); }
 .catalogue { columns: 4; padding: 0 56px; height: 100%; overflow: auto; }
 .cat-row { display: block; text-align: left; font-size: 14px; padding: 2px 0; }
@@ -124,7 +124,7 @@ html[data-theme] .lib-detail .ld-note p.mk-her { display: block !important; -web
 .reading-body { position: relative; z-index: 1; display: grid; grid-template-columns: var(--margin-w) var(--measure) var(--margin-w); column-gap: var(--gutter); justify-content: center; padding-top: 46px; }
 .tethers { position: absolute; left: 0; top: 0; pointer-events: none; overflow: visible; z-index: 0; }
 .tether { fill: none; stroke-width: 1; }
-.tether.her { stroke: var(--p-her); opacity: .55; }
+.tether.you { stroke: var(--p-you); opacity: .55; }
 .tether.agent { stroke-dasharray: 1.5 4; stroke-linecap: round; stroke-width: 1.6; opacity: .8; }
 .tether.a-claude { stroke: var(--p-claude); } .tether.a-codex { stroke: var(--p-codex); } .tether.a-antigravity { stroke: var(--p-antigravity); }
 .margin { position: relative; }
@@ -151,31 +151,31 @@ html[data-theme] .lib-detail .ld-note p.mk-her { display: block !important; -web
 .fnref, .fnmark { color: var(--accent); }
 .end { margin-top: 3em; }
 mark.hl { background: var(--hl); color: inherit; padding: .05em 0; }
-mark.hl.lit, .flash { outline: 2px solid var(--p-her); outline-offset: 2px; }
+mark.hl.lit, .flash { outline: 2px solid var(--p-you); outline-offset: 2px; }
 .asked { text-decoration: underline dotted 2px; text-underline-offset: 4px; }
 .asked[data-agent=claude] { text-decoration-color: var(--p-claude); } .asked[data-agent=codex] { text-decoration-color: var(--p-codex); } .asked[data-agent=antigravity] { text-decoration-color: var(--p-antigravity); }
 .was-asked { box-shadow: -10px 0 0 -8px var(--p-claude); }
 
-/* her notes, right */
+/* your notes, right */
 .note { font-size: 15px; line-height: 1.42; }
 .note .nd { margin-bottom: 2px; }
-.note .nt { font-family: var(--f-her); font-style: italic; color: var(--ink-her); }
+.note .nt { font-family: var(--f-you); font-style: italic; color: var(--ink-you); }
 .note .nl { margin-top: 4px; display: flex; flex-direction: column; gap: 2px; }
 .xref { font: 12.5px var(--f-label); color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--rule); }
 .xref:hover { border-bottom-color: var(--accent); }
 .xref .xp { font-size: 10.5px; }
-.note.inline { position: static; margin: .3em 0 1em 1.4em; padding-left: 14px; border-left: 2px solid var(--p-her); }
+.note.inline { position: static; margin: .3em 0 1em 1.4em; padding-left: 14px; border-left: 2px solid var(--p-you); }
 .inline-notes { margin: .2em 0 .8em; font-size: 15px; }
-.note-input { width: 100%; font: italic 15px var(--f-her); background: transparent; color: var(--ink-her); border: 1px solid var(--p-her); padding: 6px; }
+.note-input { width: 100%; font: italic 15px var(--f-you); background: transparent; color: var(--ink-you); border: 1px solid var(--p-you); padding: 6px; }
 .chapters { font-size: 14px; }
-.chl { display: block; text-decoration: none; font-family: var(--f-her); padding: 2px 0; color: var(--ink-soft); }
+.chl { display: block; text-decoration: none; font-family: var(--f-you); padding: 2px 0; color: var(--ink-soft); }
 .chl .cn { font: 11px var(--f-mono); display: inline-block; width: 22px; }
 .chl.on { color: var(--ink); text-decoration: underline; text-decoration-color: var(--accent); }
 .chl.st-unwritten, .chl.st-stalled { color: var(--ink-soft); font-style: italic; }
-.manuscript { outline: none; font-family: var(--f-her); }
+.manuscript { outline: none; font-family: var(--f-you); }
 .manuscript .blk { margin-bottom: 0; }
 .manuscript .unwritten { color: var(--ink-soft); font-style: italic; margin-top: 1em; }
-.studio .column { caret-color: var(--p-her); }
+.studio .column { caret-color: var(--p-you); }
 
 /* agents, left — default mark (each theme replaces it with its own) */
 .mk-agent { --a: var(--p-claude); --ag: var(--g-claude); font-family: var(--f-claude); }
@@ -196,14 +196,14 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-her); outline-offset: 2px; }
 .ask-agents { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 6px 0 8px; }
 .ask-a { font: 13px var(--f-label); padding: 2px 0; border-bottom: 2px solid transparent; }
 .ask-a.on, .ask-a:hover { border-bottom-color: currentColor; }
-.ask-input { width: 100%; font: 15px var(--f-her); padding: 6px 4px; border: 0; border-bottom: 1px solid var(--ink); background: transparent; color: var(--ink); outline: none; }
-.asked-q { font-family: var(--f-her); font-style: italic; font-size: 13.5px; margin: 2px 0 8px; }
+.ask-input { width: 100%; font: 15px var(--f-you); padding: 6px 4px; border: 0; border-bottom: 1px solid var(--ink); background: transparent; color: var(--ink); outline: none; }
+.asked-q { font-family: var(--f-you); font-style: italic; font-size: 13.5px; margin: 2px 0 8px; }
 .ans-body p { margin: 0 0 .6em; }
 .ans-foot { margin-top: 6px; }
 .vb { font: 12.5px var(--f-label); padding: 4px 8px; border: 1px solid currentColor; margin: 4px 4px 0 0; }
 .vb .k { color: inherit; }
 .summon.dismissed .ans-body { text-decoration: line-through; color: var(--ink-soft); }
-.contest { margin-top: 10px; padding: 8px 10px; background: var(--leaf); color: var(--ink-her); font-family: var(--f-her); }
+.contest { margin-top: 10px; padding: 8px 10px; background: var(--leaf); color: var(--ink-you); font-family: var(--f-you); }
 .selbar { position: absolute; z-index: 25; transform: translateX(-50%); display: flex; background: var(--ink); color: var(--leaf); font: 13px var(--f-label); }
 .selbar button { padding: 7px 12px; color: inherit; } .selbar .k { color: inherit; }
 .selbar button:hover { background: color-mix(in srgb, var(--leaf) 18%, transparent); }
@@ -233,7 +233,7 @@ mark.hl.lit, .flash { outline: 2px solid var(--p-her); outline-offset: 2px; }
 .mem-index .yr, .disc-list .dl-h { position: sticky; top: var(--stick-top, 0); z-index: 2; margin-top: 0; background-color: var(--list-ground, var(--ground)); }
 .mi { display: grid; grid-template-columns: 58px 1fr; padding: 5px 20px 5px 56px; text-decoration: none; font-size: 14.5px; line-height: 1.3; }
 .mi .mk { grid-column: 2; font-size: 10.5px; }
-/* Rows without a .md date cell (Her notes in books): book title takes 1fr, note count stays right-aligned. */
+/* Rows without a .md date cell (Your notes in books): book title takes 1fr, note count stays right-aligned. */
 html[data-theme] .page.memory .mi:not(:has(.md)),
 .mi:not(:has(.md)) { grid-template-columns: 1fr auto; align-items: baseline; column-gap: 12px; }
 html[data-theme] .page.memory .mi:not(:has(.md)) .mt,
@@ -247,7 +247,7 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .entry-title { font-family: var(--f-display); font-weight: var(--title-weight); font-size: 40px; line-height: 1.1; margin: 8px 0 8px; }
 .prov-line { margin-bottom: 28px; }
 .entry-text p, .turn p { font-size: var(--text-size); line-height: var(--leading); margin: 0 0 .8em; }
-.mk-her { font-family: var(--f-her); color: var(--ink-her); }
+.mk-you { font-family: var(--f-you); color: var(--ink-you); }
 .mk-correspondent { font-family: var(--f-text); color: var(--p-correspondent); }
 .mk-book { font-family: var(--f-text); color: var(--ink); }
 .turn { margin-bottom: 18px; }
@@ -262,7 +262,7 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .agents .scroller { flex: 1; min-height: 0; height: auto; padding: 22px 56px 80px; }
 .agent-intro { max-width: 1100px; padding: 16px 20px; margin-bottom: 26px; font-size: 16px; line-height: 1.5; }
 .agent-intro p { margin: 6px 0; }
-.not-hers { margin-top: 6px; }
+.not-yours { margin-top: 6px; }
 .am-grid { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 36px; }
 .am-h { font-family: var(--f-display); font-weight: var(--title-weight); font-size: 26px; margin: 0 0 4px; }
 .am-sub { margin-bottom: 14px; }
@@ -270,7 +270,7 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .am-item p { margin: 4px 0; }
 .ai-t { font-size: 15.5px; font-weight: 600; line-height: 1.35; }
 .am-item.focus { outline: 2px solid var(--accent); outline-offset: 3px; }
-.her-reply { margin-top: 8px; padding: 8px 10px; background: var(--leaf); color: var(--ink-her); font-size: 14px; }
+.your-reply { margin-top: 8px; padding: 8px 10px; background: var(--leaf); color: var(--ink-you); font-size: 14px; }
 
 /* ---------- discoveries ---------- */
 .disc-list { border-right: var(--rule-w) var(--rule-style) var(--rule); padding: 8px 0 60px; }
@@ -291,8 +291,8 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 .node blockquote.mk-agent { padding: 8px 10px; }
 .explain { padding: 14px 18px; font-size: 15px; line-height: 1.5; margin-bottom: 22px; }
 .explain p { margin: 4px 0; }
-.her-verdict { padding: 12px 0; border-top: 1px solid var(--p-her); margin-bottom: 18px; }
-.her-verdict p { margin: 4px 0; font-size: 17px; }
+.your-verdict { padding: 12px 0; border-top: 1px solid var(--p-you); margin-bottom: 18px; }
+.your-verdict p { margin: 4px 0; font-size: 17px; }
 .verdicts { display: flex; gap: 8px; }
 .verdicts .vb { font-size: 14px; padding: 8px 14px; color: var(--ink); }
 
@@ -385,7 +385,7 @@ body.holding #stamp { border-style: solid; border-color: var(--ink); }
 .mk-agent .xref, .mk-agent a { color: inherit; border-bottom-color: color-mix(in srgb, currentColor 40%, transparent); }
 .summon.answer .asked-q { color: inherit; }
 button { text-transform: inherit; letter-spacing: inherit; }
-.her-reply .label, .contest .label { color: var(--ink-soft) !important; opacity: 1 !important; }
+.your-reply .label, .contest .label { color: var(--ink-soft) !important; opacity: 1 !important; }
 .glosses-folded .gloss .who { display: block; }
 
 /* the hand, slim: the log only, narrow enough to stay open while reading */
@@ -421,9 +421,9 @@ html[data-surface=graph] #main .graph-bar { pointer-events: auto; }
 .am-hist, .am-ev, .am-src { list-style: none; padding: 0; margin: 0; font-size: 15px; line-height: 1.45; }
 .am-hist li, .am-ev li, .am-src li { padding: 7px 0; border-top: 1px solid var(--rule); }
 .am-entry { position: relative; }
-.am-her { position: absolute; top: 132px; left: calc(100% + 52px); width: 250px; font-family: var(--f-her); color: var(--ink-her); font-size: 15.5px; line-height: 1.45; border-left: 2px solid var(--p-her); padding-left: 12px; }
-.am-her p { margin: 4px 0; }
-@media (max-width: 1500px) { .am-her { position: static; width: auto; margin-top: 26px; } }
+.am-you { position: absolute; top: 132px; left: calc(100% + 52px); width: 250px; font-family: var(--f-you); color: var(--ink-you); font-size: 15.5px; line-height: 1.45; border-left: 2px solid var(--p-you); padding-left: 12px; }
+.am-you p { margin: 4px 0; }
+@media (max-width: 1500px) { .am-you { position: static; width: auto; margin-top: 26px; } }
 
 /* the head at narrower windows: the same controls in the same order, tighter. Plain weight, so a theme's own
    head sizes win; the head is then fitted by core.js (AX.fitHead), which condenses step by step. */
@@ -498,7 +498,7 @@ html[data-sub=book] #head .place .sub .sl { display: none !important; }
 #goto .go-item.on { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 3px 0 0 var(--accent); }
 #goto .go-kind { color: var(--ink-soft); white-space: nowrap; }
 #goto .go-label { font-family: var(--f-text); font-size: 15px; line-height: 1.35; }
-#goto .go-label.mk-her { font-family: var(--f-her); color: var(--ink-her); }
+#goto .go-label.mk-you { font-family: var(--f-you); color: var(--ink-you); }
 #goto .go-item[data-agent] .go-kind { color: var(--p-claude); }
 #goto .go-item[data-agent=codex] .go-kind { color: var(--p-codex); } #goto .go-item[data-agent=antigravity] .go-kind { color: var(--p-antigravity); }
 #goto .go-sub { color: var(--ink-soft); max-width: 14em; text-align: right; }
@@ -538,7 +538,7 @@ html[data-theme] .page.memory .agent-switch a { opacity: 1; }
 .column .near ul { list-style: none; margin: 0; padding: 0; }
 .column .near li { margin: 0 0 8px; line-height: 1.35; font-size: 17px; }
 .column .near a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--rule); text-underline-offset: 3px; }
-.column .near li.mk-her a { color: var(--ink-her, var(--ink)); }
+.column .near li.mk-you a { color: var(--ink-you, var(--ink)); }
 @media (max-width: 1100px) { .column .near { grid-template-columns: 1fr; } }
 
 /* while "as it was" is held, the graph frame lets the pointer through, so the release is heard by the shell */
