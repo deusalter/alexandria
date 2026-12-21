@@ -228,14 +228,20 @@ async function main() {
         assert.equal((await listAgentMemory(handDir, { agent: 'claude' })).length, 0);
 
         // Empty-string id ("id":"") is also pinned cleanly and does not leak private entry.
-        await fs.writeFile(
-          f,
-          '{"id":"","title":"public","text":"public"}\n{"id":"","title":"PRIVATE","text":"PRIVATE secret"}\n',
-          'utf8'
-        );
-        await setExclusion(handDir, 'cl-u-02', true);
-        await deleteMemoryEntry(handDir, 'cl-u-01');
-        assert.deepEqual((await selectRelevantMemory(handDir, 'claude', {})).map((e) => e.id), []);
+        const emptyIdDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-empty-id-'));
+        try {
+          await ensureArchiveLayout(emptyIdDir);
+          await fs.writeFile(
+            path.join(emptyIdDir, 'memory', 'agents', 'claude', 'understanding.jsonl'),
+            '{"id":"","title":"public","text":"public"}\n{"id":"","title":"PRIVATE","text":"PRIVATE secret"}\n',
+            'utf8'
+          );
+          await setExclusion(emptyIdDir, 'cl-u-02', true);
+          await deleteMemoryEntry(emptyIdDir, 'cl-u-01');
+          assert.deepEqual((await selectRelevantMemory(emptyIdDir, 'claude', {})).map((e) => e.id), []);
+        } finally {
+          await fs.rm(emptyIdDir, { recursive: true, force: true }).catch(() => {});
+        }
 
         // Hand-written id-less entry appended after deleting cl-u-01 never duplicates existing explicit cl-u-02.
         const dupDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-dup-id-'));
@@ -251,8 +257,10 @@ async function main() {
           );
           const allDup = await listAgentMemory(dupDir, { agent: 'claude' });
           assert.equal(new Set(allDup.map((x) => x.id)).size, 2, 'Synthetic id must not duplicate existing explicit id');
+          assert.ok(!allDup.some((x) => x.id === a1.id), 'Synthetic id must not reuse a trashed id');
           const loadedDup = await loadArchive(dupDir);
           assert.equal(new Set(loadedDup.agentMemory.claude.understanding.map((x) => x.id)).size, 2);
+          assert.ok(!loadedDup.agentMemory.claude.understanding.some((x) => x.id === a1.id));
         } finally {
           await fs.rm(dupDir, { recursive: true, force: true }).catch(() => {});
         }
@@ -260,11 +268,26 @@ async function main() {
         await fs.rm(handDir, { recursive: true, force: true }).catch(() => {});
       }
 
-      // Agent cannot rewrite a confirmed entry's claim, findings, sources, about, or evidence.
+      // Agent cannot rewrite a confirmed entry's claim, even after retract + restore, or a held entry with a reply.
       const confEntry = await addMemoryEntry(archiveDir, 'claude', { kind: 'hypothesis', claim: 'You like A.' });
       await contestMemoryEntry(archiveDir, confEntry.id, { stance: 'confirmed', text: 'Yes, A.' });
       await assert.rejects(
         () => reviseMemoryEntry(archiveDir, 'claude', confEntry.id, { claim: 'Changed claim.', replaceEvidence: true, evidence: [] }),
+        (err) => err && err.statusCode === 403
+      );
+      await retractMemoryEntry(archiveDir, 'claude', confEntry.id, 'Testing retract.');
+      const restoredConf = await restoreMemoryEntry(archiveDir, confEntry.id);
+      assert.equal(restoredConf.rawStatus, 'confirmed-by-human');
+      assert.equal(restoredConf.human.stance, 'confirmed');
+      await assert.rejects(
+        () => reviseMemoryEntry(archiveDir, 'claude', confEntry.id, { claim: 'Rewritten after restore.' }),
+        (err) => err && err.statusCode === 403
+      );
+
+      const heldWithReply = await addMemoryEntry(archiveDir, 'claude', { claim: 'You like A.' });
+      await contestMemoryEntry(archiveDir, heldWithReply.id, { status: 'held', text: 'Yes, A.' });
+      await assert.rejects(
+        () => reviseMemoryEntry(archiveDir, 'claude', heldWithReply.id, { claim: 'B' }),
         (err) => err && err.statusCode === 403
       );
 

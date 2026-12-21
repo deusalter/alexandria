@@ -413,13 +413,15 @@ function isHumanDecided(rawEntry) {
   if (HUMAN_DECIDED_STATUSES.has(st)) return true;
   const stance = String(rawEntry?.human?.stance || '').toLowerCase();
   if (stance === 'contested' || stance === 'confirmed' || stance === 'rejected') return true;
+  if (rawEntry?.reply && typeof rawEntry.reply.text === 'string' && rawEntry.reply.text.length > 0) return true;
+  if (rawEntry?.human && typeof rawEntry.human.text === 'string' && rawEntry.human.text.length > 0) return true;
   return false;
 }
 
 /**
  * Scan every entry for an agent matching archive.mjs's exact bucket indexing so
  * hand-written entries without an explicit `id` get the exact same unique synthetic ID
- * as loadArchive(), never duplicating an existing explicit ID.
+ * as loadArchive(), never duplicating an existing explicit ID or reusing a trashed ID.
  */
 async function scanAgentEntries(archiveDir, agentId) {
   const files = await listAgentJsonlFiles(archiveDir, agentId);
@@ -434,6 +436,16 @@ async function scanAgentEntries(archiveDir, agentId) {
         usedIds.add(row.obj.id.trim());
       }
     }
+  }
+
+  // Also avoid assigning synthetic IDs that belong to previously deleted entries in trash.
+  const trashDir = safeResolve(archiveDir, 'trash', 'agent-memory');
+  const trashFiles = await fs.readdir(trashDir).catch(() => []);
+  const prefix = AGENT_PREFIX[agentId] || agentId.slice(0, 2);
+  const trashIdRe = new RegExp(`-(${prefix}-[uihr]-\\d+)\\.json$`);
+  for (const f of trashFiles) {
+    const m = trashIdRe.exec(f);
+    if (m) usedIds.add(m[1]);
   }
 
   const bucketCounts = { understanding: 0, interpretations: 0, hypotheses: 0, research: 0 };
@@ -1037,11 +1049,16 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       by: 'you',
     };
 
+    const wasConfirmed = !clearReply && (
+      String(raw.status || '').toLowerCase() === 'confirmed-by-human' ||
+      String(raw.human?.stance || '').toLowerCase() === 'confirmed'
+    );
+
     const next = {
       ...raw,
       id: found.id,
       agent: found.agent,
-      status: 'held',
+      status: wasConfirmed ? 'confirmed-by-human' : 'held',
       sure: restoredSure,
       confidence: restoredSure,
       updated: today,
@@ -1051,8 +1068,13 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
     };
     if (clearReply) {
       delete next.human;
+    } else if (wasConfirmed) {
+      next.human = raw.human ? { ...raw.human, stance: 'confirmed' } : { date: today, stance: 'confirmed', text: '' };
     } else if (raw.human && typeof raw.human === 'object') {
-      next.human = { ...raw.human, stance: 'restored', restoredDate: today };
+      const prevStance = String(raw.human.stance || '').toLowerCase();
+      if (prevStance === 'contested' || prevStance === 'rejected') {
+        next.human = { ...raw.human, stance: 'restored', restoredDate: today };
+      }
     }
     delete next.withdrawnAt;
     delete next.withdrawnReason;

@@ -772,6 +772,14 @@ export async function loadArchive(archiveDir) {
 
     const allFileRows = [];
     const usedIds = new Set();
+    const trashEntries = await safeReadDir(path.join(base, 'trash', 'agent-memory'));
+    const prefix = { claude: 'cl', codex: 'cx', antigravity: 'ag' }[agentId] || agentId.slice(0, 2);
+    const trashIdRe = new RegExp(`-(${prefix}-[uihr]-\\d+)\\.json$`);
+    for (const td of trashEntries) {
+      if (!td.isFile()) continue;
+      const m = trashIdRe.exec(td.name);
+      if (m) usedIds.add(m[1]);
+    }
     for (const fileName of files) {
       const rows = await readJsonlIfExists(path.join(agentDir, fileName));
       allFileRows.push({ fileName, rows });
