@@ -1064,7 +1064,7 @@ function placeInscriptions(nameAlpha, panels = []) {
     cand.push(i);
     if (cand.length >= inscriptionCaps()) break;
   }
-  const keep = new Set(); const occupied = [];
+  const keep = new Set(); const occupied = []; const newlyAdded = [];
   let quotes = 0;
   for (const i of cand) {
     const rpx = W.incR[i] * z;
@@ -1108,7 +1108,7 @@ function placeInscriptions(nameAlpha, panels = []) {
       el.innerHTML = `<div class="ins-card"><div class="tt">${esc(title)}</div>${q ? `<div class="qq">${esc(q)}</div>` : ''}</div>`;
       el._q = !!q;
       el._hdim = false;
-      requestAnimationFrame(() => { if (insShown.get(i) === el) el.classList.add('on'); });
+      newlyAdded.push([i, el]);
     }
     const hdim = !!(hoverDimming && W.fT && W.fT[i] < 0.45);
     if (el._hdim !== hdim) { el.classList.toggle('hdim', hdim); el._hdim = hdim; }
@@ -1156,6 +1156,11 @@ function placeInscriptions(nameAlpha, panels = []) {
     } else {
       f.el.style.transform = `translate3d(${(sx - boxW / 2).toFixed(1)}px, ${(sy - boxH / 2).toFixed(1)}px, 0)`;
     }
+  }
+  if (newlyAdded.length) {
+    requestAnimationFrame(() => {
+      for (const [i, el] of newlyAdded) if (insShown.get(i) === el) el.classList.add('on');
+    });
   }
   return occupied;
 }

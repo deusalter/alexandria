@@ -495,7 +495,7 @@ function resize() {
     if (!cam.fly && prevFit > 0 && Math.abs(cam.zoom - prevFit) / prevFit < 0.04) {
       cam.x = FIT_X; cam.y = FIT_Y; cam.zoom = fitZoom; cam.logZ = cam.targetLogZ = Math.log(fitZoom);
     }
-    lw.fill(0); lh.fill(0);
+    lw.fill(0); lh.fill(0); lwDom.fill(0);
     for (const f of fst) { f.cw = 0; f.gen = -1; }
   }
   chromeDirty = true;
@@ -1148,6 +1148,7 @@ function labelFont(i) {
   return `400 ${((hub ? 15 : 13.5) * sc).toFixed(1)}px "Spectral"`;
 }
 const lh = new Float32Array(N);
+const lwDom = new Uint8Array(N);
 function labelWidth(i) {
   if (!lw[i]) {
     meas.font = labelFont(i);
@@ -1165,6 +1166,7 @@ function evictLabel(i) {
   if (!el) return;
   el.classList.remove('on', 'foc');
   el.style.display = 'none';
+  el._tr = '';
   shown.delete(i);
   labelFlip.delete(i);
   pool.push(el);
@@ -1180,10 +1182,14 @@ function labelPass() {
   const max = 90;
   const blocked = chromeRects.concat(capRects);
   const PAD_X = 10, PAD_Y = 7;
-  // refresh cached DOM widths/heights from live rendered labels so collision boxes are exact
+  // refresh cached DOM widths/heights once per shown label so collision boxes are exact without per-pass reflow
   for (const [i, el] of shown) {
-    if (el.offsetWidth > 0) lw[i] = Math.max(lw[i], el.offsetWidth + 4);
-    if (el.offsetHeight > 0) lh[i] = Math.max(lh[i], el.offsetHeight);
+    if (!lwDom[i]) {
+      const ow = el.offsetWidth, oh = el.offsetHeight;
+      if (ow > 0) lw[i] = Math.max(lw[i], ow + 4);
+      if (oh > 0) lh[i] = Math.max(lh[i], oh);
+      if (ow > 0 || oh > 0) lwDom[i] = 1;
+    }
   }
   const reserve = (x0, y0, x1, y1, tag) => {
     if (hitsAny(blocked, x0, y0, x1, y1)) return false;
@@ -1249,6 +1255,7 @@ function labelPass() {
   }
   const keep = new Set(acc.filter((a) => a[0] >= 0).map((a) => a[0]));
   for (const i of [...shown.keys()]) if (!keep.has(i)) evictLabel(i);
+  const newlyAdded = [];
   for (const a of acc) {
     const i = a[0]; if (i < 0) continue;
     let el = shown.get(i);
@@ -1261,11 +1268,18 @@ function labelPass() {
       const r = nodeR(i, rz) * Math.pow(vpScale, 0.55), side = labelFlip.get(i) || 0, w = labelWidth(i), h = labelHeight(i);
       const px = side === 0 ? x + r + 5 : side === 1 ? x - r - 5 - w : x - w / 2;
       const py = side === 2 ? y - r - 4 - h : side === 3 ? y + r + 4 : y - h / 2;
-      el.style.transform = `translate3d(${Math.round(px)}px,${Math.round(py)}px,0)`;
+      const tr = `translate3d(${Math.round(px)}px,${Math.round(py)}px,0)`;
+      el.style.transform = tr;
+      el._tr = tr;
       shown.set(i, el);
-      requestAnimationFrame(() => { if (shown.get(i) === el && nodeLanded(i)) el.classList.add('on'); });
+      newlyAdded.push([i, el]);
     }
     el.classList.toggle('foc', i === focusNode);
+  }
+  if (newlyAdded.length) {
+    requestAnimationFrame(() => {
+      for (const [i, el] of newlyAdded) if (shown.get(i) === el && nodeLanded(i)) el.classList.add('on');
+    });
   }
   // bundle numbers
   for (let k = 0; k < Math.max(bl.length, bunLabs.length); k++) {
@@ -2466,7 +2480,7 @@ if (LIVE) {
 }
 $('#count').textContent = N === 0 && LIVE ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')} · ${fmt(G.stats.real ?? (N - G.stats.synthetic))} real records`;
 drawLegend();
-document.fonts.ready.then(() => { lw.fill(0); lh.fill(0); for (const f of fst) f.cw = 0; drawLegend(); chromeDirty = true; if (sched) sched.nudge(); });
+document.fonts.ready.then(() => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) f.cw = 0; drawLegend(); chromeDirty = true; if (sched) sched.nudge(); });
 if (!LIVE && NASK !== NREQ) setTimeout(() => { toast(`asked for ${fmt(NASK)} birds — the archive’s generator gives 500 to 20,000; showing ${fmt(N)}`); if (sched) sched.nudge(); }, 400);
 {
   const sr = streamRate < 1 ? `one bird for about every ${Math.round(1 / streamRate)} relations` : SKEIN > 1 ? `${SKEIN} birds for each relation` : 'one bird for each relation';

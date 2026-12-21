@@ -76,6 +76,7 @@ export function createRest(opts = {}) {
 
   let frameFn = null;
   let rafId = 0;
+  let inTick = false;
   let lastNow = 0;
   let needDraw = false;
   let lastWakeAt = performance.now();
@@ -97,7 +98,7 @@ export function createRest(opts = {}) {
   const isHidden = () => docHidden || sleepHidden || ioHidden || frameHidden || sizeHidden;
 
   function schedule() {
-    if (!frameFn || rafId || isHidden()) return;
+    if (!frameFn || rafId || inTick || isHidden()) return;
     rafId = requestAnimationFrame(tick);
   }
 
@@ -181,7 +182,12 @@ export function createRest(opts = {}) {
     windEased = windRaw * windRaw * (3 - 2 * windRaw);
 
     needDraw = false;
-    if (frameFn) frameFn(now, dt, windEased);
+    inTick = true;
+    try {
+      if (frameFn) frameFn(now, dt, windEased);
+    } finally {
+      inTick = false;
+    }
 
     if (isHidden()) {
       wasHidden = true;
@@ -192,7 +198,7 @@ export function createRest(opts = {}) {
     const wantBusy = !!busyFn();
     const wantDecor = decorOn && (stayAwake || inCalmWindow || windRaw > 0);
     if (wantBusy || wantDecor || needDraw) {
-      rafId = requestAnimationFrame(tick);
+      schedule();
     } else {
       lastNow = 0;
     }
