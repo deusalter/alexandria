@@ -5,15 +5,13 @@ import { compile, target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 
 const A = window.ALEXANDRIA;
-const LIVE = Boolean(A && A.meta && A.meta.live);
 const fmtYear = (y) => (y < 0 ? `${Math.abs(y)} BC` : String(y));
 const Q = new URLSearchParams(location.search);
 const clampN = (v, d, lo, hi) => { const x = parseInt(v, 10); return Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : d; };
-const N_ASKED = parseInt(Q.get('n'), 10);
 const N = clampN(Q.get('n'), 5000, 300, 20000);
 const SEED = clampN(Q.get('seed'), 1, 1, 1e9);
 const PINNED_T = Q.has('t') ? parseFloat(Q.get('t')) : null;
-let TODAY_EPOCH = 2026.95;
+let TODAY_EPOCH = new Date().getFullYear() + 0.95;
 const OFF = new Set((Q.get('off') || '').split(','));   // debugging: skip passes
 const EMBED = Q.get('embed') === '1';
 const HOSTED = Q.get('hosted') === '1';
@@ -59,16 +57,15 @@ await document.fonts.ready;
 await Promise.all(['16px "IM Fell English"', 'italic 16px "IM Fell English"', '16px "IM Fell English SC"', '16px "Old Standard TT"', 'italic 16px "Old Standard TT"', '16px "GFS Didot"', '16px "EB Garamond"', '16px "IM Fell Double Pica"'].map((f) => document.fonts.load(f, 'Aαβ').catch(() => null)));
 const sky = buildSky(A, N, SEED);
 const { g, T, n, E, C, pos, comm } = sky;
-if (LIVE) {
-  const maxYr = Math.max(
-    2026,
-    (g.stats && g.stats.yearRange && Number.isFinite(g.stats.yearRange[1])) ? g.stats.yearRange[1] : 2026,
-    (A.meta && A.meta.today) ? (parseInt(String(A.meta.today).slice(0, 4), 10) || 2026) : 2026
-  );
-  TODAY_EPOCH = maxYr + 0.95;
-  st.epoch = TODAY_EPOCH;
-}
-const liveYears = LIVE ? [...new Set(Array.from(T.nodeYear))].sort((a, b) => a - b) : [];
+const curYr = new Date().getFullYear();
+const maxYr = Math.max(
+  curYr,
+  (g.stats && g.stats.yearRange && Number.isFinite(g.stats.yearRange[1])) ? g.stats.yearRange[1] : curYr,
+  (A.meta && A.meta.today) ? (parseInt(String(A.meta.today).slice(0, 4), 10) || curYr) : curYr
+);
+TODAY_EPOCH = maxYr + 0.95;
+st.epoch = TODAY_EPOCH;
+const liveYears = [...new Set(Array.from(T.nodeYear))].sort((a, b) => a - b);
 const texW = Math.max(1, Math.ceil(Math.sqrt(n)));
 const clusterName = g.clusters.map((c) => c.name);
 const motifOf = Object.fromEntries((A.motifs || []).map((m) => [m.id, m]));
@@ -215,7 +212,7 @@ const vaoComet = (() => {
   attr(gl, { buf: buffer(gl, new Float32Array(v)), loc: 0, size: 2 });
   return vao;
 })();
-const sinceArr = new Float32Array(48); for (let c = 0; c < Math.min(C, 48); c++) sinceArr[c] = c === sky.pole ? (LIVE ? -1 : 2000) : Math.max(0, sky.since[c]);
+const sinceArr = new Float32Array(48); for (let c = 0; c < Math.min(C, 48); c++) sinceArr[c] = c === sky.pole ? -1 : Math.max(0, sky.since[c]);
 
 // ------------------------------------------------------------------------------------------ the agent's hand: arranged figures, order, gains
 // Agent figures are grown with the same burin as the record's (capsules along a skeleton, rasterised to a field), but
@@ -271,7 +268,7 @@ function growFigure(c, spec) {
   const list = [], skel = { plan: spec.plan, lines: [], stations: [] };
   if (!spec.plan) { agentSkel[c] = null; }
   if (spec.plan === 'serpent') {
-    // Claude: her real records, brightest first, then joined in the order she wrote them;
+    // Claude: your real records, brightest first, then joined in chronological order;
     // engraved as a fine tapering copperplate double line (no blobby capsule glow band).
     let pts = byMag.filter((i) => g.nodes[i].ref).slice(0, 9);
     if (pts.length < 3) pts = byMag.slice(0, 7);
@@ -649,7 +646,7 @@ function updateCamera(dt) {
   cam.logST = Math.max(zlo, Math.min(zhi, cam.logST)); cam.logS = Math.max(zlo, Math.min(zhi, cam.logS));
 }
 
-// the observer of the dome: Leith, 55° 59′ N; local sidereal time turns with the sky
+// the observer of the dome: 56° N; local sidereal time turns with the sky
 const LAT = 55.98 * DEG;
 st.lst = (() => {
   const nonPole = [...Array(C).keys()].filter((k) => k !== sky.pole).sort((a, b) => sky.rho[b] - sky.rho[a]);
@@ -792,11 +789,11 @@ function kindSVG(kind, conf = 1, w = 44, col = 'var(--ink2)', h = 10) {
   else if (kind === 'bridges') s = `<path d="M1 ${y} L${w - 3} ${y - 1.3} L${w - 3} ${y + 1.3} Z" fill="var(--bridge)"/><circle cx="${w - 3}" cy="${y}" r="1.8" fill="var(--bridge)"/>`;
   return `<svg class="ks" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${s}</svg>`;
 }
-const PROV_NAME = LIVE ? ['the book’s', 'yours', 'Claude’s', 'Codex’s', 'Antigravity’s'] : ['the book’s', 'hers', 'Claude’s', 'Codex’s', 'Antigravity’s'];
+const PROV_NAME = ['the book’s', 'yours', 'Claude’s', 'Codex’s', 'Antigravity’s'];
 const KIND_VERB = { contains: 'contains', wrote: 'wrote', annotates: 'annotates', echoes: 'echoes', cites: 'cites', recalls: 'recalls', drafts: 'drafts', inferred: 'inferred', bridges: 'bridges' };
 function realKindLabel(i) {
   const nd = g.nodes[i];
-  if (LIVE && nd.ref && A.typeOf) {
+  if (nd.ref && A.typeOf) {
     const t = A.typeOf(nd.ref);
     if (t === 'text') return 'chapter';
     if (t === 'annotation') return 'note';
@@ -810,7 +807,7 @@ function realKindLabel(i) {
 }
 function nodeYearLabel(i) {
   const nd = g.nodes[i];
-  if (LIVE && nd.ref && A.typeOf && A.get) {
+  if (nd.ref && A.typeOf && A.get) {
     const t = A.typeOf(nd.ref);
     const it = A.get(nd.ref);
     if (t === 'work' && it) return it.yearLabel || fmtYear(nd.year);
@@ -824,11 +821,11 @@ function nodeYearLabel(i) {
     if (dt && A.formatDate) return A.formatDate(dt);
     return fmtYear(nd.year);
   }
-  return nd.ref && A.dateOf(nd.ref) ? A.formatDate(A.dateOf(nd.ref)) : fmtYear(nd.year);
+  return fmtYear(nd.year);
 }
 function liveTodayLabel() {
-  if (LIVE && A.meta && A.meta.today && A.formatDate) return A.formatDate(A.meta.today);
-  return '14 Dec 2026';
+  if (A && A.meta && A.meta.today && A.formatDate) return A.formatDate(A.meta.today);
+  return new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 function realText(ref) {
   try {
@@ -858,7 +855,7 @@ function openEntry(i) {
   let html = `<span class="close" data-act="close">close · Esc</span>`;
   html += `<div class="desig">${d.greek ? `<b>${d.greek}</b>` : ''}${esc(d.abbr)} &nbsp;·&nbsp; ${esc(clusterName[c].toUpperCase())}</div>`;
   html += `<h2>${md(nd.label)}</h2>`;
-  const openLabel = (LIVE && HOSTED) ? 'Enter · open page' : (nd.ref ? 'Enter · fall into the page' : 'Enter · what this star is');
+  const openLabel = HOSTED ? 'Enter · open page' : 'Enter · fall into the page';
   html += `<div class="enter" data-act="leaf">${openLabel}</div>`;
   html += `<div class="meta"><span class="sw" style="background:var(--p-${PROVS[prov]})"></span>class ${SPECTRAL[prov]}, ${PROV_NAME[prov]} · ${esc(kindTxt)} · magnitude ${sky.mag[i]} · ${esc(yearTxt)} · ${T.nodeDegree[i]} ${T.nodeDegree[i] === 1 ? 'relation' : 'relations'}</div>`;
   if (nd.ref) {
@@ -867,7 +864,7 @@ function openEntry(i) {
     let total = 0; const keep = [];
     for (const p of paras) { if (total > 1100) break; keep.push(p.length > 1300 ? p.slice(0, 1300).replace(/\s+\S*$/, '') + ' …' : p); total += p.length; }
     if (keep.length) html += `<div class="text">${keep.map((p) => `<p>${md(p).replace(/\n/g, '<br>')}</p>`).join('')}</div>`;
-    else if (LIVE && A.get) {
+    else if (A.get) {
       const it = A.get(nd.ref);
       const t = A.typeOf ? A.typeOf(nd.ref) : null;
       if (t === 'work' && it) {
@@ -886,8 +883,6 @@ function openEntry(i) {
     }
     let src = ''; try { src = A.label(nd.ref); } catch (e) { src = nd.ref; }
     html += `<div class="src">${esc(src)}${keep.length < paras.length ? ' · continues in the archive' : ''}</div>`;
-  } else if (!LIVE) {
-    html += `<p class="synthetic">A star of the generated sky: its name is plausible, not true, and there is no text behind it. Its relations below are what the graph asserts.</p>`;
   }
   html += companionsHTML(i);
   entry.innerHTML = html; entry.hidden = false; entry.scrollTop = 0;
@@ -919,7 +914,7 @@ function companionsHTML(i, { all = false } = {}) {
       html += `<li class="kc"><span class="cn">${esc(clusterName[c])}${c === comm[i] ? '' : ' →'}</span><span class="items">`;
       html += show.map(([j, e]) => {
         const cf = T.edgeConfidence[e], out = sky.src[e] === i, dj = designation(j);
-        const why = LIVE && g.edges[e] && g.edges[e].why && !/^Chapter of /.test(g.edges[e].why) ? g.edges[e].why : '';
+        const why = g.edges[e] && g.edges[e].why && !/^Chapter of /.test(g.edges[e].why) ? g.edges[e].why : '';
         return `<a data-node="${j}" class="${drawn.has(j) ? 'on' : ''} ${g.nodes[j].ref ? 'real' : 'gen'}">${out ? '' : '← '}${dj.greek ? `<span class="gk">${dj.greek}</span> ` : ''}${md(short(nodeLabel(j), 54))}${cf < 1 ? ` <span class="cf">${Math.round(cf * 100)}%</span>` : ''}</a>${why ? `<span class="why">${esc(why)}</span>` : ''}`;
       }).join('');
       if (rs.length > show.length) html += `<span class="more">and ${rs.length - show.length} more</span>`;
@@ -985,9 +980,7 @@ function leafHTML(i) {
     h += `<div class="l-text">${paras.map((p) => `<p>${md(p).replace(/\n/g, '<br>')}</p>`).join('') || '<p class="l-none">This record has no text of its own; it is known by its relations.</p>'}</div>`;
     h += `<div class="l-src">${esc(src)}${A.dateOf(nd.ref) ? ' · ' + esc(A.formatDate(A.dateOf(nd.ref))) : ''}</div>`;
   } else {
-    // a generated star still answers: what it is, and what about it is real
-    h += `<div class="l-text l-gen"><p>No record stands behind this star. It is one of the generated stars that fill the plate out to ${n.toLocaleString()}; its name is plausible and not true, and there is no page to fall into.</p>
-<p>What is real about it is what the graph asserts: it belongs to ${esc(clusterName[c])}${m ? `, the motif in her notes since ${m.since}` : ''}, it is of magnitude ${sky.mag[i]} because ${T.nodeDegree[i]} relations touch it, and its companions are listed beside this. The real records of ${esc(clusterName[c])} are drawn solid on the sky; this one is stippled.</p></div>`;
+    h += '<div class="l-text"><p class="l-none">This record has no text of its own; it is known by its relations.</p></div>';
   }
   h += `</div><aside class="l-rel">${companionsHTML(i, { all: false })}</aside>`;
   h += `<footer>Esc returns to the sky · the star stays held</footer>`;
@@ -996,7 +989,7 @@ function leafHTML(i) {
 function openLeaf(i) {
   if (i < 0 || i >= n) return;
   const nd = g.nodes[i];
-  if (HOSTED && LIVE && window.parent && window.parent !== window) {
+  if (HOSTED && window.parent && window.parent !== window) {
     try { window.parent.postMessage({ type: 'graph.open', id: nd.ref || nd.id }, '*'); } catch (_) {}
     return;
   }
@@ -1064,7 +1057,7 @@ function goCluster(c, opts = {}) {
 // ------------------------------------------------------------------------------------------ legend & honesty
 const HONESTY = 'Every line drawn from star to star is a real relation of the archive, engraved in the hand of its kind; nothing else is ever drawn between two stars. The engraved figures and their washes, twinkle, diffraction spikes, the dust in the band, the glints and the turning of the sky are decoration, drawn in another ink and removed by D.';
 $('honesty').textContent = HONESTY;
-if (LIVE) {
+{
   const lg = $('legend');
   const desc = lg.querySelector('.lg-desc');
   if (desc) {
@@ -1072,10 +1065,6 @@ if (LIVE) {
     const span = (n > 0 && yr && yr[0] !== yr[1]) ? `, ${fmtYear(yr[0])} – ${fmtYear(yr[1])},` : '';
     desc.textContent = `Your Alexandria archive${span} set as the fixed stars of a celestial sphere; projected upon the plane of the pole.`;
   }
-  const specRow = lg.querySelector('canvas[data-k="spec"]');
-  if (specRow && specRow.nextElementSibling) specRow.nextElementSibling.textContent = 'Spectral class by provenance: A the book’s · G yours · K Claude’s · B Codex’s · M Antigravity’s';
-  const starRow = lg.querySelector('.lg-star');
-  if (starRow && starRow.nextElementSibling) starRow.nextElementSibling.textContent = 'Every star in this sky is a real item from your archive (work, chapter, note, manuscript, or memory); press Enter on a selected star to open it.';
   const sphereH = [...lg.querySelectorAll('h3')].find((h) => /The sphere/i.test(h.textContent));
   if (sphereH && sphereH.nextElementSibling) {
     const poleStr = sky.pole >= 0 ? `${clusterName[sky.pole]}, the largest constellation, is at the pole.` : 'The largest constellation sits at the pole.';
@@ -1295,22 +1284,18 @@ window.addEventListener('keydown', (e) => {
   if (k === 'a' || k === 'A') { setAmbient(true); return; }
   if (k === '0' || k === 'Home') { home(); return; }
   if (k === '[') {
-    if (LIVE && liveYears.length) {
+    if (liveYears.length) {
       const cur = Math.floor(st.epoch);
       const prev = liveYears.filter((y) => y < cur).pop();
       if (prev !== undefined) st.epoch = prev + 0.95;
-    } else {
-      st.epoch = Math.max(2011.95, Math.floor(st.epoch) - 1 + 0.95);
     }
     return;
   }
   if (k === ']') {
-    if (LIVE && liveYears.length) {
+    if (liveYears.length) {
       const cur = Math.floor(st.epoch);
       const next = liveYears.find((y) => y > cur);
       st.epoch = next !== undefined ? Math.min(TODAY_EPOCH, next + 0.95) : TODAY_EPOCH;
-    } else {
-      st.epoch = Math.min(TODAY_EPOCH, Math.floor(st.epoch) + 1 + 0.95);
     }
     return;
   }
@@ -1352,9 +1337,9 @@ function setDome(on) {
 // ------------------------------------------------------------------------------------------ ambient
 // The ambient sky acts out three true things in turn, over minutes:
 //   a meteor that is a real discovery, named as it falls;
-//   the precession of her years: the sky rewinds to 2011 and fills again year by year, a sun walking the ecliptic
-//     (the ecliptic is the order of her years, so the sun stands where that year's motifs entered her notes);
-//   risings and settings over Leith, on the dome, as the sky turns through a sidereal day.
+//   the precession of the years: the sky rewinds and fills again year by year, a sun walking the ecliptic
+//     (the ecliptic is chronological order, so the sun stands where that year's works or notes enter);
+//   risings and settings over the horizon, on the dome, as the sky turns through a sidereal day.
 // Between them the camera travels constellation to constellation (dwell at most ~14 s), quoting real records.
 const cap = $('caption'), capA = cap.querySelector('.cap-a'), capB = cap.querySelector('.cap-b');
 const amb = { act: -1, actT: 0, leg: 0, legs: 0, dwell: 0, cur: sky.pole, visited: [], capT: -1, capStage: 0, lastCap: -99, rnd: Math.random, year: 0, prevAlt: null, domeOwn: false, met: 0, propAge: 0 };
@@ -1375,7 +1360,7 @@ const yearLon = (() => {
   };
 })();
 const sunDir = (yr) => { const l = yearLon(yr); return eclToEq([Math.cos(l), Math.sin(l), 0]); };
-// real memories by year (her dated journal), for the captions of the years
+// real memories by year (your dated journal), for the captions of the years
 const memByYear = new Map();
 for (const h of A.memories || []) { const y = +String(h.date || h.id.slice(2, 6)).slice(0, 4); if (!memByYear.has(y)) memByYear.set(y, []); memByYear.get(y).push(h); }
 const motifByYear = new Map();
@@ -1395,7 +1380,7 @@ import('/ui/vendor/ornament/engines/sigil.js').then((mod) => { sigilMod = mod; }
 function sigilSVG(agent, size = 34) {
   try { if (!sigilMod) return ''; return sigilMod.draw(null, sigilMod.meta.data(A, agent), { ground: st.theme ? 'light' : 'dark', size }); } catch (e) { return ''; }
 }
-const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', human: LIVE ? ((A.meta.owner && A.meta.owner.name) || 'Yours') : 'Ines' };
+const AGENT_NAME = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity', human: (A.meta && A.meta.owner && A.meta.owner.name) || 'Yours' };
 function fallMeteor(pref = -1) {
   if (!meteorList.length) return false;
   let pool = meteorList.filter((m) => pref < 0 || comm[m.a] === pref || comm[m.b] === pref);
@@ -1435,23 +1420,17 @@ function nextAct() {
     if (st.dome) setDome(false);
     flyTo([0, 0, 1], scaleFar() * 0.98, { slow: 1.6, rho: 1.1 });
     st.epoch = TODAY_EPOCH;
-    caption('Tabula I', LIVE
-      ? `Your Alexandria archive, ${n.toLocaleString()} stars${sky.pole >= 0 ? `, set about the pole of ${esc(clusterName[sky.pole])}` : ''}; along the ecliptic, the order of the years.`
-      : `The archive of Ines Varley, ${n.toLocaleString()} stars, set about the pole of Whiteness; along the ecliptic, the order of her years.`);
+    caption('Tabula I', `Your Alexandria archive, ${n.toLocaleString()} stars${sky.pole >= 0 ? `, set about the pole of ${esc(clusterName[sky.pole])}` : ''}; along the ecliptic, the order of the years.`);
     amb.met = 0;
   } else if (act === 'years') {
     amb.year = 2010.6;
-    caption(LIVE ? 'The precession of the years' : 'The precession of her years', LIVE
-      ? 'The sky turns through the archive’s years.'
-      : 'The sky goes back to 2011 and fills again, year by year. The sun stands on the ecliptic where that year’s motifs entered her notes.');
+    caption('The precession of the years', 'The sky turns through the archive’s years.');
   } else if (act === 'legs') {
     amb.legs = 0; nextLeg();
   } else if (act === 'dome') {
     amb.domeOwn = !st.dome; if (!st.dome) setDome(true);
     amb.prevAlt = null;
-    caption(LIVE ? 'The horizon' : 'Over Leith, 55° 59′ N', LIVE
-      ? 'A sidereal day in a minute and a half: the constellations of the archive rise and set over the horizon.'
-      : 'A sidereal day in a minute and a half: the constellations of her archive rise and set over the Forth.');
+    caption('The horizon', 'A sidereal day in a minute and a half: the constellations of the archive rise and set over the horizon.');
   }
 }
 function nextLeg() {
@@ -1502,7 +1481,7 @@ function updateAmbient(dt) {
         const mems = memByYear.get(yi) || [];
         if (newC.length && amb.rnd() < 0.6) {
           const c = newC[Math.floor(amb.rnd() * newC.length)], m = motifOf[g.clusters[c].motif];
-          caption(String(yi), `${esc(clusterName[c])} ${LIVE ? 'enters the archive' : 'enters her notes'}. ${m ? md(firstSentences(m.gloss, 160)) : ''}<span class="who">${sky.members[c].length} stars in it today</span>`);
+          caption(String(yi), `${esc(clusterName[c])} enters the archive. ${m ? md(firstSentences(m.gloss, 160)) : ''}<span class="who">${sky.members[c].length} stars in it today</span>`);
         } else if (mems.length) {
           const h = mems[Math.floor(amb.rnd() * mems.length)];
           const t = firstSentences(realText(h.id), 190);
@@ -1510,7 +1489,7 @@ function updateAmbient(dt) {
           if (t) caption(String(yi), `“${md(t)}”<span class="who">${esc(who)}</span>`);
         }
       }
-      if (y >= TODAY_EPOCH && !amb.doneY) { amb.doneY = st.time; caption(LIVE ? liveTodayLabel() : '14 December 2026', `The whole sky: ${n.toLocaleString()} stars, every one where it was placed, and nothing drawn that is not there.`); }
+      if (y >= TODAY_EPOCH && !amb.doneY) { amb.doneY = st.time; caption(liveTodayLabel(), `The whole sky: ${n.toLocaleString()} stars, every one where it was placed, and nothing drawn that is not there.`); }
       if (amb.doneY && st.time - amb.doneY > 4.5) { amb.doneY = 0; st.sunA = 0; nextAct(); }
     }
   } else if (act === 'legs') {
@@ -1529,7 +1508,7 @@ function updateAmbient(dt) {
         const c = amb.cur;
         if (amb.capStage === 0) {
           const m = motifOf[g.clusters[c].motif];
-          caption(clusterName[c].toUpperCase(), m ? `${md(m.gloss)}<span class="who">the motif, ${LIVE ? 'since' : 'in her notes since'} ${m.since}</span>` : '');
+          caption(clusterName[c].toUpperCase(), m ? `${md(m.gloss)}<span class="who">the motif, since ${m.since}</span>` : '');
           amb.capStage = 1; amb.capT = 6;
         } else if (amb.capStage === 1) {
           const list = realByCluster[c];
@@ -1561,9 +1540,7 @@ function updateAmbient(dt) {
           const word = COMPASS[((Math.round(az / (Math.PI / 8)) % 16) + 16) % 16];
           const rising = alt[best] > 0;
           const m = motifOf[g.clusters[best].motif];
-          caption(`${clusterName[best].toUpperCase()} ${rising ? 'RISES' : 'SETS'}`, LIVE
-            ? `in the ${word}. ${m ? md(firstSentences(m.gloss, 150)) : ''}<span class="who">${sky.members[best].length} stars · ${fmtYear(sky.since[best])}</span>`
-            : `in the ${word}, over Leith. ${m ? md(firstSentences(m.gloss, 150)) : ''}<span class="who">${sky.members[best].length} stars · in her notes since ${sky.since[best]}</span>`);
+          caption(`${clusterName[best].toUpperCase()} ${rising ? 'RISES' : 'SETS'}`, `in the ${word}. ${m ? md(firstSentences(m.gloss, 150)) : ''}<span class="who">${sky.members[best].length} stars · ${fmtYear(sky.since[best])}</span>`);
         }
       }
       amb.prevAlt = alt;
@@ -1800,7 +1777,6 @@ function figAt(c, w, useBase = false) {
 // across idle rotation, panel resizes, reduced motion, stepBack, revert, and Hold U).
 const NAME_COST_MAX = 2.6;     // a name that cannot find clear sky at the naked eye waits for the opera glass
 function nameTrack(text, fs, isPole = false) {
-  if (!LIVE) return fs * (isPole ? 0.34 : 0.32);
   if (text.length > 18) return fs * 0.14;
   if (text.length > 13) return fs * 0.20;
   return fs * (isPole ? 0.28 : 0.26);
@@ -1868,7 +1844,7 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
       let bestPole = null;
       const maxRr = Math.max(fs * 3.5, plateR - fs * 1.15);
       for (const rm of [1.10, 1.24, 1.38, 1.50]) for (const mid of [-Math.PI / 2, -Math.PI / 2 + 0.28, -Math.PI / 2 - 0.28, Math.PI / 2]) {
-        const flp = mid > 0, rr = LIVE ? Math.min(maxRr, R * rm + fs * 0.45) : (R * rm + fs * 0.45);
+        const flp = mid > 0, rr = Math.min(maxRr, R * rm + fs * 0.45);
         const cand = arcLayoutPre(m, p.x, p.y, rr, mid, flp);
         let cost = Math.abs(rm - 1.16) * 2.2 + Math.abs(mid + Math.PI / 2) * 1.8 + (flp ? 3.0 : 0);
         for (const [, gx, gy] of cand.out) {
@@ -1905,43 +1881,43 @@ function planNames(pole, plateR, fontOf, exclBoxes = [], canonical = false) {
     const dist = Math.hypot(p.x, p.y), ang = Math.atan2(p.y, p.x);
     const flip = Math.sin(ang) > 0.05, { font, fs } = fontOf(c), text = canonical ? clusterName[c].toUpperCase() : nameText(c);
     const m = arcMeasure(text, font, nameTrack(text, fs, false));
-    const krList = LIVE ? [0.92, 1.12, 1.32, 1.55, 0.78] : [0.55, 0.8, 1.0, 1.25, 1.55];
-    const daList = LIVE ? [0, 0.06, -0.06, 0.12, -0.12, 0.19, -0.19, 0.27, -0.27] : [0, 0.05, -0.05, 0.1, -0.1, 0.16, -0.16];
-    const spanMax = LIVE ? 1.78 : 1.4;
+    const krList = [0.92, 1.12, 1.32, 1.55, 0.78];
+    const daList = [0, 0.06, -0.06, 0.12, -0.12, 0.19, -0.19, 0.27, -0.27];
+    const spanMax = 1.78;
     const searchSlot = (padBox) => {
       let best = null;
       for (const side of [1, -1]) for (const kr of krList) for (const da of daList) {
-        const curFlip = LIVE ? (Math.sin(ang + da) > 0.05) : flip;
+        const curFlip = Math.sin(ang + da) > 0.05;
         const Rl = side > 0 ? dist + R * kr + (curFlip ? fs * 0.95 : fs * 0.25) : dist - R * kr - (curFlip ? fs * 0.1 : fs * 0.9);
-        const outerMargin = exclBoxes.length ? fs * 1.45 : (LIVE ? fs * 1.35 : fs * 0.95);
-        if (Rl < fs * (LIVE ? 2.6 : 3) || Rl > plateR - outerMargin) continue;
+        const outerMargin = exclBoxes.length ? fs * 1.45 : fs * 1.35;
+        if (Rl < fs * 2.6 || Rl > plateR - outerMargin) continue;
         const L = arcLayoutPre(m, 0, 0, Rl, ang + da, curFlip);
         if (L.span > spanMax) continue;
         const gbs = arcGlyphBoxes(L, fs, padBox, true);
         if (hitsPlaced(gbs)) continue;
         let cost = 0;
         for (const [, x, y, rot] of L.out) {
-          const gx = LIVE ? x + Math.sin(rot) * fs * 0.35 : x;
-          const gy = LIVE ? y - Math.cos(rot) * fs * 0.35 : y - fs * 0.3;
+          const gx = x + Math.sin(rot) * fs * 0.35;
+          const gy = y - Math.cos(rot) * fs * 0.35;
           cost += starCost(gx, gy, fs);
           const w = unprojP(gx, gy);
           const eclZ = Math.abs(eqToEcl(w)[2]);
-          const eclLim = LIVE ? 0.048 : 0.036;
-          if (eclZ < eclLim) cost += (LIVE ? 10.0 : 2.6) * (1 - eclZ / eclLim);
-          for (const k of near(w)) { const f = figAt(k, w, canonical); if (f > 0.2) cost += (k === c ? (LIVE ? 8 : 1.5) : (LIVE ? 12 : 4)) * Math.min(1, (f - 0.2) * 3); }
+          const eclLim = 0.048;
+          if (eclZ < eclLim) cost += 10.0 * (1 - eclZ / eclLim);
+          for (const k of near(w)) { const f = figAt(k, w, canonical); if (f > 0.2) cost += (k === c ? 8 : 12) * Math.min(1, (f - 0.2) * 3); }
         }
-        cost = cost / L.out.length + Math.abs(kr - 1.0) * 0.6 + Math.abs(da) * (LIVE ? 1.8 : 4) + (side < 0 ? (LIVE ? 0.18 : 0.5) : 0);
+        cost = cost / L.out.length + Math.abs(kr - 1.0) * 0.6 + Math.abs(da) * 1.8 + (side < 0 ? 0.18 : 0);
         if (!best || cost < best.cost) best = { cost, side, kr, Rl, da, flip: curFlip, gbs };
       }
       return best;
     };
     let best = searchSlot(11);
-    if (LIVE && (!best || best.cost > 0.6)) {
+    if (!best || best.cost > 0.6) {
       const alt = searchSlot(7);
       if (alt && (!best || alt.cost + 0.15 < best.cost)) best = alt;
     }
-    if (LIVE && !best) best = searchSlot(5);
-    if (best && (LIVE || best.cost < NAME_COST_MAX)) {
+    if (!best) best = searchSlot(5);
+    if (best) {
       for (const gb of best.gbs) placedGlyphs.push(gb);
       plan.set(c, { dRl: best.Rl - dist, side: best.side, kr: best.kr, da: best.da, flip: best.flip, cost: best.cost });
     } else plan.set(c, { skip: true, cost: best ? best.cost : -1 });
@@ -1964,7 +1940,7 @@ function computeAgentRim(plateR, cx0, cy0, plateA, us) {
   } else if (activeProp) {
     rimLabel = `EMENDED BY ${keptAgents.map((x) => AGENTS[x].name.toUpperCase()).join(' & ')} · PROPOSAL BY ${AGENTS[activeProp.agent].name.toUpperCase()}`;
   } else {
-    rimLabel = `EMENDED BY ${a.agents.map((x) => AGENTS[x].name.toUpperCase()).join(' & ')} · ${LIVE ? liveTodayLabel().toUpperCase() : '19 DECEMBER 2026'} · ${nErr} ${nErr === 1 ? 'ERRATUM' : 'ERRATA'}`;
+    rimLabel = `EMENDED BY ${a.agents.map((x) => AGENTS[x].name.toUpperCase()).join(' & ')} · ${liveTodayLabel().toUpperCase()} · ${nErr} ${nErr === 1 ? 'ERRATUM' : 'ERRATA'}`;
   }
   const rimFs = Math.round(12 * us);
   const rimFont = `${rimFs}px "IM Fell English SC"`;
@@ -2110,7 +2086,7 @@ function drawOverlay() {
       ctx.fillText(l, p.x - measure(ctx.font, l) / 2, p.y + 20);
     }
     const sd = h.N.map((x) => -x), p = project(sd[0], sd[1], sd[2], {});
-    if (p.th < tm - 0.02) { ctx.font = `italic ${Math.round(13 * us)}px "IM Fell English"`; const t = LIVE ? 'the horizon — what is below it is still there' : 'the horizon of Leith, 55° 59′ N — what is below it is still there'; ctx.fillText(t, p.x - measure(ctx.font, t) / 2, p.y + 40); }
+    if (p.th < tm - 0.02) { ctx.font = `italic ${Math.round(13 * us)}px "IM Fell English"`; const t = 'the horizon — what is below it is still there'; ctx.fillText(t, p.x - measure(ctx.font, t) / 2, p.y + 40); }
   }
   // ---- the ecliptic and the equator, collected now and drawn after titles/labels only where free in occ
   const arcLabels = [];
@@ -2118,7 +2094,7 @@ function drawOverlay() {
     const arcPts = (fn, l0, l1) => { const pts = []; for (let l = l0; l <= l1; l += 1) { const p = project(...fn(l * DEG), {}); if (p.th > tm - 0.1) return pts.length > 4 ? pts : []; pts.push([p.x, p.y]); } return pts; };
     const eclF = (l) => eclToEq([Math.cos(l), Math.sin(l), 0]);
     const ao = arrNow().order;
-    const eclText = ao ? `THE ECLIPTIC · NOT ${LIVE ? 'BY YEARS' : 'HER YEARS'}: BY ${ao.by === 'size' ? 'SIZE' : 'KINSHIP'}, AS ${AGENTS[ao.agent].name.toUpperCase()} ORDERED IT` : (LIVE ? 'THE ECLIPTIC · THE ORDER OF THE YEARS' : 'THE ECLIPTIC · THE ORDER OF HER YEARS');
+    const eclText = ao ? `THE ECLIPTIC · NOT BY YEARS: BY ${ao.by === 'size' ? 'SIZE' : 'KINSHIP'}, AS ${AGENTS[ao.agent].name.toUpperCase()} ORDERED IT` : 'THE ECLIPTIC · THE ORDER OF THE YEARS';
     const fsArc = Math.round((zl < 2 ? 10.5 : 12) * us);
     const fontArc = `${fsArc}px "IM Fell English SC"`;
     const eclSlots = ao ? [14, 104, 194, 284, 54, 144, 234, 324] : [14, 104, 194, 284];
@@ -2238,8 +2214,8 @@ function drawOverlay() {
       const nowMs = performance.now();
       const settled = flatK === 0 && !cam.fly && !cam.dragging && Math.abs(cam.logST - cam.logS) < 0.003 && Math.abs(stereoTarget - stereoShown) < 0.002 && (isCleanFlat || reduceMotion || nowMs - orderMovedAt > 120) && nowMs - wheelGesture.lastT > 280;
       if (!namePlan || (namePlan.key !== key && settled)) {
-        const plateScale = LIVE ? Math.max(0.84, Math.min(1, Math.min(W, H) / 900)) : 1;
-        const fontOf = (c) => { const big = sky.pole >= 0 && sky.rho[sky.pole] > 0 ? Math.sqrt(sky.rho[c] / sky.rho[sky.pole]) : 1; const txt = nameText(c); const lenScale = (LIVE && txt.length > 18) ? 0.88 : 1; const fs = Math.round(Math.max(LIVE ? 9.5 : 11, Math.min(32, (7.5 + 8 * big) * lenScale * plateScale * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl))))); return { fs, font: `${fs}px "IM Fell English SC"` }; };
+        const plateScale = Math.max(0.84, Math.min(1, Math.min(W, H) / 900));
+        const fontOf = (c) => { const big = sky.pole >= 0 && sky.rho[sky.pole] > 0 ? Math.sqrt(sky.rho[c] / sky.rho[sky.pole]) : 1; const txt = nameText(c); const lenScale = txt.length > 18 ? 0.88 : 1; const fs = Math.round(Math.max(9.5, Math.min(32, (7.5 + 8 * big) * lenScale * plateScale * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl))))); return { fs, font: `${fs}px "IM Fell English SC"` }; };
         const flatPlateR = tm * scale();
         const plan = planNames(pole, flatPlateR, fontOf, isCleanFlat ? [] : rimExclBoxes, isCleanFlat);
         namePlan = { key, ver: orderVersion, plan };
@@ -2263,9 +2239,9 @@ function drawOverlay() {
     if (p.x + R < -50 || p.x - R > W + 50 || p.y + R < -50 || p.y - R > H + 50) continue;
     const big = sky.pole >= 0 && sky.rho[sky.pole] > 0 ? Math.sqrt(sky.rho[c] / sky.rho[sky.pole]) : 1;
     const text = nameText(c);
-    const lenScale = (LIVE && alongParallels && text.length > 18) ? 0.88 : 1;
-    const plateScale = (LIVE && alongParallels) ? Math.max(0.84, Math.min(1, Math.min(W, H) / 900)) : 1;
-    const fs = Math.round(Math.max(LIVE && alongParallels ? 9.5 : 11, Math.min(32, (alongParallels ? (7.5 + 8 * big) * lenScale * plateScale : 9 + 11.5 * big) * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl)))));
+    const lenScale = (alongParallels && text.length > 18) ? 0.88 : 1;
+    const plateScale = alongParallels ? Math.max(0.84, Math.min(1, Math.min(W, H) / 900)) : 1;
+    const fs = Math.round(Math.max(alongParallels ? 9.5 : 11, Math.min(32, (alongParallels ? (7.5 + 8 * big) * lenScale * plateScale : 9 + 11.5 * big) * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl)))));
     let alpha = nameA * (st.focusClusterOn > 0.01 ? (c === st.focusCluster ? 1 : 1 - 0.55 * st.focusClusterOn) : 1);
     if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 0.45;
     if (R > Math.max(W, H) * 1.45) alpha = 0;
@@ -2278,7 +2254,7 @@ function drawOverlay() {
       const pl = namePlan.plan.get(c);
       const m = arcMeasure(text, font, nameTrack(text, fs, true));
       const maxRr = Math.max(fs * 3.5, plateR - fs * 1.15);
-      const rr = LIVE ? Math.min(maxRr, R * pl.poleRm + fs * 0.45) : (R * pl.poleRm + fs * 0.45);
+      const rr = Math.min(maxRr, R * pl.poleRm + fs * 0.45);
       const cand = arcLayoutPre(m, p.x, p.y, rr, pl.poleMid, pl.poleFlp);
       const gb = arcGlyphBoxes(cand, fs, 6, true);
       const tb = arcGlyphBoxes(cand, fs, Math.max(16, Math.round(fs * 0.95)), true);
@@ -2294,7 +2270,7 @@ function drawOverlay() {
           : dist + pl.dRl;
         const cand = arcLayoutPre(m, pole.x, pole.y, Rl, ang + pl.da, curFlip);
         const gb = arcGlyphBoxes(cand, fs, 4, true);
-        const tb = arcGlyphBoxes(cand, fs, LIVE ? 6 : 10, true);
+        const tb = arcGlyphBoxes(cand, fs, 6, true);
         if (arcFree(gb) && titleFree(tb)) { L = cand; gBoxes = gb; tBoxes = tb; bestFlip = curFlip; }
         else {
           // fallback inward if planned outer placement is temporarily blocked by newly added agent rim
@@ -2303,8 +2279,8 @@ function drawOverlay() {
           if (RlIn > fs * 2.6 && RlIn < plateR - fs) {
             const candIn = arcLayoutPre(m, pole.x, pole.y, RlIn, ang, curFlip0);
             const gbIn = arcGlyphBoxes(candIn, fs, 4, true);
-            const tbIn = arcGlyphBoxes(candIn, fs, LIVE ? 5 : 10, true);
-            if (candIn.span <= (LIVE ? 1.78 : 1.4) && arcFree(gbIn) && titleFree(tbIn)) { L = candIn; gBoxes = gbIn; tBoxes = tbIn; bestFlip = curFlip0; }
+            const tbIn = arcGlyphBoxes(candIn, fs, 5, true);
+            if (candIn.span <= 1.78 && arcFree(gbIn) && titleFree(tbIn)) { L = candIn; gBoxes = gbIn; tBoxes = tbIn; bestFlip = curFlip0; }
           }
         }
       }
@@ -2364,9 +2340,7 @@ function drawOverlay() {
       const f2 = `italic ${subFs}px "IM Fell English"`;
       const sub = arN
         ? `in the record, ${clusterName[c]} · renamed by ${AGENTS[arN.agent].short} · ${sky.members[c].length} ${sky.members[c].length === 1 ? 'star' : 'stars'}`
-        : LIVE
-          ? `${sky.abbr[c]} · ${fmtYear(sky.since[c])} · ${sky.members[c].length} ${sky.members[c].length === 1 ? 'star' : 'stars'}`
-          : `${sky.abbr[c]} · since ${sky.since[c]} · ${sky.members[c].length} stars`;
+        : `${sky.abbr[c]} · ${fmtYear(sky.since[c])} · ${sky.members[c].length} ${sky.members[c].length === 1 ? 'star' : 'stars'}`;
       const subR = bestFlip ? bestRr + fs * 1.32 : bestRr - fs * 1.32;
       if (subR > 36) {
         const subL = arcLayout(sub, p.x, p.y, subR, bestMid, f2, 0.55, bestFlip);
@@ -2401,7 +2375,7 @@ function drawOverlay() {
     let drawnB = 0;
     for (const bd of bundles) {
       if (drawnB >= 24) break;
-      if (bd.n < Math.max(LIVE ? 1 : 3, maxN * 0.05)) continue;
+      if (bd.n < Math.max(1, maxN * 0.05)) continue;
       if (st.epochShown < bd.year - 0.5) continue;
       const inV = (c) => { const q = project(...sky.centre[c], {}); return q.th < tm && q.x > 0 && q.x < W && q.y > 0 && q.y < H; };
       if (!(inV(bd.a) && inV(bd.b))) continue;
@@ -2624,7 +2598,7 @@ function drawOverlay() {
   if (yearLabs.length && !arrNow().order && orderBy === null) {
     const yFs = Math.round(12 * us), fY = `italic ${yFs}px "Old Standard TT"`;
     const yAl = 0.85 * grow * (1 - 0.6 * wNear);
-    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && (!LIVE || !discHits(bx[0], bx[1], bx[2], bx[3]))) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', null, yAl, 0); occClaim(bx[0], bx[1], bx[2], bx[3]); }
+    for (const [s, x, y, bx] of yearLabs) if (occFree(bx[0], bx[1], bx[2], bx[3]) && !discHits(bx[0], bx[1], bx[2], bx[3])) { drawLabelSprite(s, x, y, fY, yFs, cl.ecl + '1)', null, yAl, 0); occClaim(bx[0], bx[1], bx[2], bx[3]); }
   }
   const gridA = (0.55 + 0.3 * wFar) * grow * (1 - 0.6 * wNear);
   if (gridA > 0.02) {
@@ -2861,7 +2835,7 @@ function render() {
   gl.uniform1f(Cp.u.uRimRot, Math.atan2(-(p0.y - (H / 2 - cam.off[1])), (p0.x - (W / 2 + cam.off[0])) * mirror()));
   gl.uniform1f(Cp.u.uRimTicks, smooth(Math.cos(25 * DEG), Math.cos(4 * DEG), B.F[2]));
   gl.uniform1f(Cp.u.uMirror, mirror());
-  const densBoost = (LIVE && n > 0 && n < 3000) ? Math.min(2.4, Math.pow(5000 / n, 0.45)) : Math.min(1, Math.pow(5000 / Math.max(1, n), 0.80));
+  const densBoost = (n > 0 && n < 3000) ? Math.min(2.4, Math.pow(5000 / n, 0.45)) : Math.min(1, Math.pow(5000 / Math.max(1, n), 0.80));
   gl.uniform1f(Cp.u.uDensGain, 0.085 * densBoost); gl.uniform1f(Cp.u.uMilky, milky);
   gl.uniform1f(Cp.u.uScopeR, eyeR() * dpr); gl.uniform1f(Cp.u.uScope, cam.scope); gl.uniform1f(Cp.u.uDpr, dpr);
   gl.uniform3fv(Cp.u.uPaper, pl.paper); gl.uniform3fv(Cp.u.uRimInk, pl.rimInk);
@@ -2892,14 +2866,13 @@ function placeNow(dir, s) { cam.fly = null; cam.anchor = null; cam.omega = null;
   const z = Q.get('zoom'), f = Q.get('focus'), sel = Q.get('select');
   let fi = nodeByRef(f), fc = fi < 0 ? clusterByName(f) : -1;
   if (z === 'mid') {
-    const saltC = clusterByName('salt');
-    const c = fc >= 0 ? fc : fi >= 0 ? comm[fi] : (saltC >= 0 ? saltC : (C > 0 ? (sky.pole >= 0 ? sky.pole : 0) : -1));
+    const c = fc >= 0 ? fc : fi >= 0 ? comm[fi] : (C > 0 ? (sky.pole >= 0 ? sky.pole : 0) : -1);
     if (c >= 0) {
       placeNow(fi >= 0 ? [pos[3 * fi], pos[3 * fi + 1], pos[3 * fi + 2]] : sky.centre[c], (W * 0.62) / (sky.rho[c] * 2.6));
       st.focusCluster = c;
     }
   } else if (z === 'near') {
-    let i = fi >= 0 ? fi : nodeByRef('h-2019-03-17');
+    let i = fi;
     if (fc >= 0 && sky.brightest[fc] && sky.brightest[fc].length) i = sky.brightest[fc][0];
     if (i < 0 && n > 0) i = order[0];
     if (i >= 0) placeNow([pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]], scaleFar() * 30);
@@ -2923,7 +2896,6 @@ st.userTheme = st.theme;
 applyThemeNow(st.theme);
 $('f-stars').textContent = n.toLocaleString();
 $('f-cons').textContent = String(C);
-if (!LIVE && (N_ASKED > N || N_ASKED < 300)) $('f-stars').title = `asked for ${N_ASKED.toLocaleString()}; this plate holds 300 to 20,000`, $('f-stars').insertAdjacentHTML('beforeend', ` <span class="asked">of ${N_ASKED.toLocaleString()} asked</span>`);
 if (st.ambient) { st.ambient = false; setAmbient(true); }
 
 // ------------------------------------------------------------------------------------------ loop
@@ -3015,7 +2987,7 @@ function updateArrangement(dt, instant = false) {
   applyOrder();
   for (let c = 0; c < Math.min(C, 48); c++) {
     cg48[c] = show.cg[c];
-    cl48.set([c === sky.pole ? (LIVE ? -1 : 2000) : Math.max(0, sky.since[c]), show.figA[c], a.fig[c] ? AG_IDX[a.fig[c].agent] ?? 0 : (cl48[4 * c + 2] || 0), show.cg[c]], 4 * c);
+    cl48.set([c === sky.pole ? -1 : Math.max(0, sky.since[c]), show.figA[c], a.fig[c] ? AG_IDX[a.fig[c].agent] ?? 0 : (cl48[4 * c + 2] || 0), show.cg[c]], 4 * c);
   }
 }
 const viewCentreCluster = () => {
@@ -3903,11 +3875,7 @@ window.graph = {
   direct: (list, opts) => hand.direct(list, opts),
   plan: (agent, request, target) => hand.request(agent, request, target ?? viewCentreCluster()),
   ask: (agent, request, target) => hand.direct(hand.request(agent, request, target ?? viewCentreCluster())),
-  requests: Object.keys(hand.REQUESTS), verbs: VERBS.map(([verb, kind, does]) => ({
-    verb,
-    kind,
-    does: LIVE ? does.replace(/the dome over Leith/g, 'the horizon dome').replace(/by her years/g, 'by the years').replace(/what she had written/g, 'what was in the archive') : does,
-  })),
+  requests: Object.keys(hand.REQUESTS), verbs: VERBS.map(([verb, kind, does]) => ({ verb, kind, does })),
   describe: () => hand.describe(), log: () => hand.log.map((e) => ({ ...e.d, words: e.words, refused: e.refused })),
   stepTo: (k) => hand.stepTo(k),
   stepBack: () => {
