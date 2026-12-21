@@ -5,9 +5,13 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import AdmZip from 'adm-zip';
 import {
+  BACKUP_FILENAME_RE,
+  MAX_BACKUP_ENTRIES,
+  MAX_BACKUP_UNCOMPRESSED_BYTES,
   createArchiveBackup,
   inspectBackup,
   restoreArchiveBackup,
+  recoverInterruptedRestore,
   getBackupSettings,
   updateBackupSettings,
   listBackups,
@@ -16,6 +20,7 @@ import {
   startBackupScheduler,
 } from '../server/export/backup.mjs';
 import { loadArchive } from '../server/archive.mjs';
+import { putState, getState } from '../server/writes.mjs';
 
 let failed = 0;
 
@@ -58,10 +63,13 @@ async function listAllFilesRel(rootDir, prefix = '') {
 }
 
 /**
- * Low-level raw ZIP builder for crafting hostile/malformed test archives
+ * Low-level raw ZIP builder for crafting hostile/malformed/ZIP64 test archives
  * without any automatic path sanitization.
  */
-function buildRawZip(entries, { overrideEntryCount = null, overrideUncompressedSize = null } = {}) {
+function buildRawZip(
+  entries,
+  { overrideEntryCount = null, overrideUncompressedSize = null, zip64Entries = null } = {}
+) {
   const localParts = [];
   const centralParts = [];
   let offset = 0;
@@ -76,51 +84,86 @@ function buildRawZip(entries, { overrideEntryCount = null, overrideUncompressedS
     const payload =
       entry.rawPayload ??
       (method === 8 ? zlib.deflateRawSync(uncompressed) : uncompressed);
-    const declaredSize =
+
+    const declaredRaw =
       entry.declaredUncompressedSize ??
       (overrideUncompressedSize ?? uncompressed.length);
+    const useZip64Size = declaredRaw >= 0xffffffff;
+
+    let cdExtra = Buffer.alloc(0);
+    if (useZip64Size) {
+      cdExtra = Buffer.alloc(12);
+      cdExtra.writeUInt16LE(0x0001, 0);
+      cdExtra.writeUInt16LE(8, 2);
+      cdExtra.writeBigUInt64LE(BigInt(declaredRaw), 4);
+    }
 
     const local = Buffer.alloc(30 + nameBuf.length);
     local.writeUInt32LE(0x04034b50, 0);
-    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(useZip64Size ? 45 : 20, 4);
     local.writeUInt16LE(0x0800, 6);
     local.writeUInt16LE(method, 8);
     local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(payload.length, 18);
-    local.writeUInt32LE(declaredSize, 22);
+    local.writeUInt32LE(useZip64Size ? 0xffffffff : declaredRaw, 22);
     local.writeUInt16LE(nameBuf.length, 26);
     local.writeUInt16LE(0, 28);
     nameBuf.copy(local, 30);
 
     localParts.push(local, payload);
 
-    const central = Buffer.alloc(46 + nameBuf.length);
+    const central = Buffer.alloc(46 + nameBuf.length + cdExtra.length);
     central.writeUInt32LE(0x02014b50, 0);
-    central.writeUInt16LE(20, 4);
-    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(useZip64Size ? 45 : 20, 4);
+    central.writeUInt16LE(useZip64Size ? 45 : 20, 6);
     central.writeUInt16LE(0x0800, 8);
     central.writeUInt16LE(method, 10);
     central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(payload.length, 20);
-    central.writeUInt32LE(declaredSize, 24);
+    central.writeUInt32LE(useZip64Size ? 0xffffffff : declaredRaw, 24);
     central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt16LE(cdExtra.length, 30);
     central.writeUInt32LE(offset, 42);
     nameBuf.copy(central, 46);
+    if (cdExtra.length) cdExtra.copy(central, 46 + nameBuf.length);
 
     centralParts.push(central);
     offset += local.length + payload.length;
   }
 
   const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
-  const count = overrideEntryCount ?? centralParts.length;
+  const trailer = [];
+
+  if (zip64Entries !== null) {
+    const z64Offset = offset + centralSize;
+    const z64Eocd = Buffer.alloc(56);
+    z64Eocd.writeUInt32LE(0x06064b50, 0);
+    z64Eocd.writeBigUInt64LE(44n, 4);
+    z64Eocd.writeUInt16LE(45, 12);
+    z64Eocd.writeUInt16LE(45, 14);
+    z64Eocd.writeBigUInt64LE(BigInt(zip64Entries), 24);
+    z64Eocd.writeBigUInt64LE(BigInt(zip64Entries), 32);
+    z64Eocd.writeBigUInt64LE(BigInt(centralSize), 40);
+    z64Eocd.writeBigUInt64LE(BigInt(offset), 48);
+
+    const z64Loc = Buffer.alloc(20);
+    z64Loc.writeUInt32LE(0x07064b50, 0);
+    z64Loc.writeBigUInt64LE(BigInt(z64Offset), 8);
+    z64Loc.writeUInt32LE(1, 16);
+
+    trailer.push(z64Eocd, z64Loc);
+  }
+
+  const count = zip64Entries !== null ? 0xffff : (overrideEntryCount ?? centralParts.length);
   const eocd = Buffer.alloc(22);
   eocd.writeUInt32LE(0x06054b50, 0);
   eocd.writeUInt16LE(count, 8);
   eocd.writeUInt16LE(count, 10);
   eocd.writeUInt32LE(centralSize, 12);
   eocd.writeUInt32LE(offset, 16);
+  trailer.push(eocd);
 
-  return Buffer.concat([...localParts, ...centralParts, eocd]);
+  return Buffer.concat([...localParts, ...centralParts, ...trailer]);
 }
 
 async function populateRealisticArchive(archiveDir) {
@@ -240,7 +283,8 @@ try {
     const afterFiles = await listAllFilesRel(srcArchive);
     assert.deepEqual(afterFiles, beforeFiles);
 
-    assert.equal(created.filename, 'alexandria-backup-2026-06-15.zip');
+    assert.ok(BACKUP_FILENAME_RE.test(created.filename), `Unexpected filename: ${created.filename}`);
+    assert.equal(created.filename, `alexandria-backup-${created.archiveId}-2026-06-15.zip`);
     assert.equal(created.manifest.format, 'alexandria-archive-backup');
     assert.equal(created.manifest.version, 1);
     assert.equal(created.manifest.createdAt, '2026-06-15T10:30:00.000Z');
@@ -357,6 +401,87 @@ try {
     );
   });
 
+  await check('failed step-3 rollback never deletes unmoved files in preservedAt and names preservedAt in error', async () => {
+    const a = path.join(rootTmp, 'fail-step3-rollback');
+    await writeFileEnsuringDir(path.join(a, 'books', 'w-a', 'meta.json'), '{}');
+    await writeFileEnsuringDir(path.join(a, 'memory', 'yours', 'x.md'), 'mine');
+    const zip = (await createArchiveBackup(a)).buffer;
+
+    await writeFileEnsuringDir(path.join(a, 'memory', 'yours', 'new.md'), 'written after the backup');
+    await fs.mkdir(path.join(a, 'notes'), { recursive: true });
+
+    const origRename = fs.rename;
+    let caughtErr = null;
+    try {
+      fs.rename = async (s, d) => {
+        if (path.basename(s) === 'notes' && d.includes('pre-restore')) {
+          throw Object.assign(new Error('lock on notes'), { code: 'EIO' });
+        }
+        if (path.basename(s) === 'memory' && s.includes('pre-restore')) {
+          throw Object.assign(new Error('lock on memory rollback'), { code: 'EIO' });
+        }
+        return origRename(s, d);
+      };
+      await restoreArchiveBackup(a, zip);
+    } catch (err) {
+      caughtErr = err;
+    } finally {
+      fs.rename = origRename;
+    }
+
+    assert.ok(caughtErr, 'Expected restoreArchiveBackup to throw');
+    assert.ok(caughtErr.preservedAt, 'Expected error.preservedAt to be set');
+    assert.ok(caughtErr.message.includes(caughtErr.preservedAt), 'Error message should name preservedAt');
+
+    // Both memory files MUST still exist inside preservedAt!
+    assert.equal(await fs.readFile(path.join(caughtErr.preservedAt, 'memory', 'yours', 'x.md'), 'utf8'), 'mine');
+    assert.equal(
+      await fs.readFile(path.join(caughtErr.preservedAt, 'memory', 'yours', 'new.md'), 'utf8'),
+      'written after the backup'
+    );
+
+    // Recovery brings them straight back to live archive once lock clears.
+    const rec = await recoverInterruptedRestore(a);
+    assert.equal(rec.recovered, true);
+    assert.equal(await fs.readFile(path.join(a, 'memory', 'yours', 'x.md'), 'utf8'), 'mine');
+    assert.equal(await fs.readFile(path.join(a, 'memory', 'yours', 'new.md'), 'utf8'), 'written after the backup');
+  });
+
+  await check('rollback during step 4 preserves concurrently written user files instead of deleting them', async () => {
+    const a = path.join(rootTmp, 'concurrent-write-rollback');
+    await writeFileEnsuringDir(path.join(a, 'notes', 'w-a.jsonl'), '{"id":"a-1"}\n');
+    const zip = (await createArchiveBackup(a)).buffer;
+
+    const origRename = fs.rename;
+    let injected = false;
+    let caughtErr = null;
+    try {
+      fs.rename = async (s, d) => {
+        if (!injected && s.includes('.staging-restore') && d === path.join(a, 'notes')) {
+          injected = true;
+          await writeFileEnsuringDir(path.join(a, 'notes', 'w-new.jsonl'), 'typed during restore\n');
+          throw Object.assign(new Error('concurrent directory conflict'), { code: 'EEXIST' });
+        }
+        return origRename(s, d);
+      };
+      await restoreArchiveBackup(a, zip);
+    } catch (err) {
+      caughtErr = err;
+    } finally {
+      fs.rename = origRename;
+    }
+
+    assert.ok(caughtErr, 'Expected restoreArchiveBackup to throw');
+    assert.ok(caughtErr.interruptedFilesAt, 'Expected concurrent write to be preserved in interruptedFilesAt');
+    // Original file is restored back live.
+    assert.equal(await fs.readFile(path.join(a, 'notes', 'w-a.jsonl'), 'utf8'), '{"id":"a-1"}\n');
+    // Concurrently written note is preserved verbatim in .trash/interrupted-restore-...!
+    assert.equal(
+      await fs.readFile(path.join(caughtErr.interruptedFilesAt, 'notes', 'w-new.jsonl'), 'utf8'),
+      'typed during restore\n'
+    );
+  });
+
   await check('restore rolls back cleanly if an error occurs mid-restore', async () => {
     const src = path.join(rootTmp, 'rollback-src');
     const target = path.join(rootTmp, 'rollback-target');
@@ -385,6 +510,215 @@ try {
     assert.equal(await fs.readFile(path.join(target, 'notes', 'keep.jsonl'), 'utf8'), '{"id":"a-1"}\n');
   });
 
+  await check('crash recovery marker and recoverInterruptedRestore recover a mid-restore crash', async () => {
+    const a = path.join(rootTmp, 'crash-recovery');
+    const trashRoot = path.join(a, '.trash');
+    const preservedAt = path.join(trashRoot, 'pre-restore-2026-06-15T12-00-00-abcd1234');
+    const stagingDir = path.join(trashRoot, '.staging-restore-2026-06-15T12-00-00-abcd1234');
+    const markerPath = path.join(trashRoot, '.restore-in-progress.json');
+
+    // Simulate process killed midway through step 4: original files are in preservedAt,
+    // one partial staged file landed in live root, stagingDir remains, and marker exists.
+    await writeFileEnsuringDir(path.join(preservedAt, 'books', 'w-1', 'meta.json'), '{"title":"My Library"}\n');
+    await writeFileEnsuringDir(path.join(preservedAt, 'memory', 'yours', 'entry.md'), 'Original memory\n');
+    await writeFileEnsuringDir(path.join(stagingDir, 'state.json'), '{"theme":"staged"}\n');
+    await writeFileEnsuringDir(path.join(a, 'state.json'), '{"theme":"partial-staged"}\n');
+    await writeFileEnsuringDir(
+      markerPath,
+      JSON.stringify({
+        version: 1,
+        startedAt: '2026-06-15T12:00:00.000Z',
+        phase: 'applying',
+        preservedAt,
+        stagingDir,
+      }) + '\n'
+    );
+
+    // Starting a new restore while an interrupted restore marker exists must refuse with 409.
+    const dummySrc = path.join(rootTmp, 'crash-dummy-src');
+    await fs.mkdir(dummySrc, { recursive: true });
+    const emptyZip = (await createArchiveBackup(dummySrc)).buffer;
+    await assert.rejects(
+      () => restoreArchiveBackup(a, emptyZip),
+      (err) => err && err.statusCode === 409
+    );
+
+    // recoverInterruptedRestore restores original library, moves partial live file to trash, cleans marker & staging.
+    const rec = await recoverInterruptedRestore(a);
+    assert.equal(rec.recovered, true);
+    assert.ok(rec.movedInterruptedTo);
+    assert.equal(await fs.readFile(path.join(a, 'books', 'w-1', 'meta.json'), 'utf8'), '{"title":"My Library"}\n');
+    assert.equal(await fs.readFile(path.join(a, 'memory', 'yours', 'entry.md'), 'utf8'), 'Original memory\n');
+    assert.equal(await fs.readFile(path.join(rec.movedInterruptedTo, 'state.json'), 'utf8'), '{"theme":"partial-staged"}\n');
+    await assert.rejects(() => fs.access(markerPath));
+    await assert.rejects(() => fs.access(stagingDir));
+
+    // Calling recoverInterruptedRestore again when healthy is a clean no-op.
+    const rec2 = await recoverInterruptedRestore(a);
+    assert.equal(rec2.recovered, false);
+    assert.equal(rec2.reason, 'none');
+  });
+
+  await check('createArchiveBackup and inspectBackup enforce identical entry and byte limits (and support 500-book library limits)', async () => {
+    assert.ok(MAX_BACKUP_ENTRIES >= 100_000, 'MAX_BACKUP_ENTRIES must support 500-book libraries');
+    assert.ok(MAX_BACKUP_UNCOMPRESSED_BYTES >= 4 * 1024 * 1024 * 1024, 'MAX_BACKUP_UNCOMPRESSED_BYTES must be >= 4 GiB');
+
+    const limArchive = path.join(rootTmp, 'limits-archive');
+    for (let i = 1; i <= 5; i++) {
+      await writeFileEnsuringDir(path.join(limArchive, 'custom', `f-${i}.txt`), 'x'.repeat(200));
+    }
+
+    // 5 files + 1 manifest = 6 ZIP entries. maxEntries=5 must fail at CREATE time, not only restore!
+    await assert.rejects(
+      () => createArchiveBackup(limArchive, { maxEntries: 5 }),
+      (err) => err && err.statusCode === 400
+    );
+
+    // maxEntries=6 succeeds at create AND succeeds at inspect!
+    const okEntries = await createArchiveBackup(limArchive, { maxEntries: 6 });
+    const inspOk = await inspectBackup(okEntries.buffer, { maxEntries: 6 });
+    assert.equal(inspOk.ok, true);
+    assert.equal(inspOk.fileCount, 5);
+
+    // Byte limit includes manifest + files: create must reject before emitting an un-restorable backup!
+    await assert.rejects(
+      () => createArchiveBackup(limArchive, { maxBytes: 1000 }),
+      (err) => err && err.statusCode === 400
+    );
+
+    const exactBudget = okEntries.totalBytes + 4096;
+    const okBytes = await createArchiveBackup(limArchive, { maxBytes: exactBudget });
+    const inspBytes = await inspectBackup(okBytes.buffer, { maxBytes: exactBudget });
+    assert.equal(inspBytes.ok, true);
+
+    // Valid ZIP64 EOCD archive is parsed and verified cleanly.
+    const emptyManifest = JSON.stringify({
+      format: 'alexandria-archive-backup',
+      version: 1,
+      createdAt: '2026-06-15T00:00:00.000Z',
+      counts: { works: 0, manuscripts: 0, annotations: 0, memories: 0, summons: 0, files: 0 },
+      files: [],
+    });
+    const validZip64 = buildRawZip([{ name: 'backup-manifest.json', data: emptyManifest }], { zip64Entries: 1 });
+    const inspZip64 = await inspectBackup(validZip64);
+    assert.equal(inspZip64.ok, true);
+    assert.equal(inspZip64.fileCount, 0);
+  });
+
+  await check('linked directories (symlinks / Windows junctions) are backed up, cycles are skipped safely, broken links fail loudly', async () => {
+    const a = path.join(rootTmp, 'symlink-archive');
+    const ext = path.join(rootTmp, 'symlink-ext-manuscripts');
+    const dst = path.join(rootTmp, 'symlink-restored');
+
+    await writeFileEnsuringDir(path.join(a, 'state.json'), '{"theme":"mordant"}\n');
+    await writeFileEnsuringDir(path.join(ext, 'ms-a', '01-a.md'), 'my novel lives on another drive\n');
+
+    const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+    await fs.symlink(ext, path.join(a, 'manuscripts'), linkType);
+    // Add a symlink cycle pointing back to the archive root inside ext; must not infinite-loop!
+    await fs.symlink(a, path.join(ext, 'loop-back'), linkType);
+
+    const backup = await createArchiveBackup(a);
+    const paths = backup.manifest.files.map((f) => f.path);
+    assert.ok(paths.includes('state.json'));
+    assert.ok(paths.includes('manuscripts/ms-a/01-a.md'), 'Linked manuscripts folder must be included in backup');
+
+    const restored = await restoreArchiveBackup(dst, backup.buffer);
+    assert.equal(restored.ok, true);
+    assert.equal(
+      await fs.readFile(path.join(dst, 'manuscripts', 'ms-a', '01-a.md'), 'utf8'),
+      'my novel lives on another drive\n'
+    );
+
+    // Broken symlink must fail loudly with statusCode 400 instead of silently dropping files.
+    const brokenArchive = path.join(rootTmp, 'broken-symlink-archive');
+    await writeFileEnsuringDir(path.join(brokenArchive, 'state.json'), '{}\n');
+    await fs.symlink(
+      path.join(rootTmp, 'does-not-exist-target'),
+      path.join(brokenArchive, 'manuscripts'),
+      linkType
+    );
+    await assert.rejects(
+      () => createArchiveBackup(brokenArchive),
+      (err) => err && err.statusCode === 400 && /broken symlink/i.test(err.message)
+    );
+  });
+
+  await check('two archives sharing one backup folder never block or thin each other', async () => {
+    const archA = path.join(rootTmp, 'shared-arch-a');
+    const archB = path.join(rootTmp, 'shared-arch-b');
+    const sharedDir = path.join(rootTmp, 'shared-backup-dir');
+
+    await writeFileEnsuringDir(path.join(archA, 'custom', 'a.txt'), 'archive A\n');
+    await writeFileEnsuringDir(path.join(archB, 'custom', 'b.txt'), 'archive B\n');
+
+    const setA = await updateBackupSettings(archA, { enabled: true, folder: sharedDir, keepDaily: 1, keepWeekly: 1, keepMonthly: 1 });
+    const setB = await updateBackupSettings(archB, { enabled: true, folder: sharedDir, keepDaily: 1, keepWeekly: 1, keepMonthly: 1 });
+    assert.notEqual(setA.archiveId, setB.archiveId);
+
+    const day1 = new Date('2026-09-01T10:00:00Z');
+    const runA1 = await runScheduledBackupIfDue(archA, { now: day1 });
+    const runB1 = await runScheduledBackupIfDue(archB, { now: day1 });
+    assert.equal(runA1.ran, true);
+    assert.equal(runB1.ran, true, 'Second archive sharing folder must also back up on same day');
+    assert.notEqual(runA1.backup.filename, runB1.backup.filename);
+
+    // Running again on day 2 for A thins only A's older backup and NEVER removes B's backup!
+    const day2 = new Date('2026-09-02T10:00:00Z');
+    const runA2 = await runScheduledBackupIfDue(archA, { now: day2 });
+    assert.equal(runA2.ran, true);
+
+    const listA = await listBackups(sharedDir, { archiveId: setA.archiveId });
+    const listB = await listBackups(sharedDir, { archiveId: setB.archiveId });
+    assert.equal(listA.length, 1);
+    assert.equal(listA[0].date, '2026-09-02');
+    assert.equal(listB.length, 1, 'Archive B backup must survive Archive A thinning');
+    assert.equal(listB[0].date, '2026-09-01');
+  });
+
+  await check('second same-day backup to destDir does not overwrite the earlier good backup by default', async () => {
+    const a = path.join(rootTmp, 'no-overwrite-archive');
+    const destDir = path.join(rootTmp, 'no-overwrite-backups');
+    const now = new Date('2026-10-05T14:20:00Z');
+
+    await writeFileEnsuringDir(path.join(a, 'memory', 'yours', '1.md'), 'first good copy\n');
+    const first = await createArchiveBackup(a, { destDir, now });
+    assert.equal(first.fileCount, 1);
+
+    // Lose the file and back up again on the same day (even at the exact same timestamp!).
+    await fs.unlink(path.join(a, 'memory', 'yours', '1.md'));
+    const second = await createArchiveBackup(a, { destDir, now });
+    const third = await createArchiveBackup(a, { destDir, now });
+
+    assert.notEqual(second.filename, first.filename);
+    assert.notEqual(third.filename, second.filename);
+    assert.equal((await listBackups(destDir)).length, 3);
+
+    // First backup must still exist untouched with the good file!
+    const inspectedFirst = await inspectBackup(first.path);
+    assert.equal(inspectedFirst.fileCount, 1);
+    assert.equal(inspectedFirst.manifest.files[0].path, 'memory/yours/1.md');
+  });
+
+  await check('concurrent updateBackupSettings and putState never lose either write across 50 runs', async () => {
+    const a = path.join(rootTmp, 'concurrent-state-archive');
+    const backupDir = path.join(rootTmp, 'concurrent-state-backups');
+    await writeFileEnsuringDir(path.join(a, 'state.json'), '{}\n');
+
+    for (let i = 0; i < 50; i++) {
+      const placeVal = `library-${i}`;
+      const keepDailyVal = (i % 10) + 1;
+      await Promise.all([
+        updateBackupSettings(a, { enabled: true, folder: backupDir, keepDaily: keepDailyVal }),
+        putState(a, { key: 'place', value: placeVal }),
+      ]);
+      const [{ state }, settings] = await Promise.all([getState(a), getBackupSettings(a)]);
+      assert.equal(state.place, placeVal, `Lost putState write on iteration ${i}`);
+      assert.equal(settings.enabled, true, `Lost backup enabled on iteration ${i}`);
+      assert.equal(settings.keepDaily, keepDailyVal, `Lost backup keepDaily on iteration ${i}`);
+    }
+  });
+
   await check('empty archive backup and restore', async () => {
     const emptyDir = path.join(rootTmp, 'empty-src');
     const dstDir = path.join(rootTmp, 'empty-dst');
@@ -411,7 +745,6 @@ try {
     const restored = await restoreArchiveBackup(dstDir, created.buffer);
     assert.equal(restored.ok, true);
     assert.equal(restored.restoredFiles, 0);
-    // Existing file preserved in .trash, standard layout dirs exist.
     assert.equal(
       await fs.readFile(path.join(restored.preservedAt, 'custom', 'existing.txt'), 'utf8'),
       'existing data\n'
@@ -533,17 +866,17 @@ try {
         buf: buildRawZip([{ name: 'archive/state.json', data: '{}' }]),
       },
       {
-        label: 'zip bomb (> 500MB declared)',
+        label: 'zip bomb (> 4 GiB declared via ZIP64)',
         buf: buildRawZip(
           [{ name: 'backup-manifest.json', data: emptyManifest }],
-          { overrideUncompressedSize: 600 * 1024 * 1024 }
+          { overrideUncompressedSize: 5 * 1024 * 1024 * 1024 }
         ),
       },
       {
-        label: 'zip bomb (> 20,000 entries declared)',
+        label: 'zip bomb (> 100,000 entries declared via ZIP64)',
         buf: buildRawZip(
           [{ name: 'backup-manifest.json', data: emptyManifest }],
-          { overrideEntryCount: 25_000 }
+          { zip64Entries: 150_000 }
         ),
       },
       {
@@ -567,13 +900,12 @@ try {
       );
     }
 
-    // Verify nothing leaked or modified target or its parent.
     assert.deepEqual(await listAllFilesRel(target), ['keep.txt']);
     await assert.rejects(() => fs.access(path.join(rootTmp, 'evil.txt')));
     await assert.rejects(() => fs.access(path.join(target, '.trash')));
   });
 
-  await check('thinBackups GFS retention over 550 daily backups spanning 18 months', async () => {
+  await check('thinBackups GFS retention over 550 daily backups spanning 18 months (including legacy untagged names)', async () => {
     const folder = path.join(rootTmp, 'thin-folder');
     await fs.mkdir(folder, { recursive: true });
 
@@ -650,7 +982,6 @@ try {
     assert.ok(!keptDates.has('2025-07-31'), 'Month 13 should be thinned');
     assert.ok(!keptDates.has('2025-01-01'), 'Month 18 should be thinned');
 
-    // Total kept should be small (around 19-21 out of 551).
     assert.ok(res.kept.length >= 16 && res.kept.length <= 24, `Unexpected kept count: ${res.kept.length}`);
     assert.ok(res.removed.length > 520);
 
@@ -670,7 +1001,7 @@ try {
     assert.equal(await fs.readFile(path.join(singleDir, 'alexandria-backup-2020-01-01.zip'), 'utf8'), 'only one');
   });
 
-  await check('settings validation, runScheduledBackupIfDue once-per-day, and scheduler', async () => {
+  await check('settings validation, legacy state.json.backup fallback, runScheduledBackupIfDue once-per-day, and scheduler', async () => {
     const archiveDir = path.join(rootTmp, 'sched-archive');
     const backupDir = path.join(rootTmp, 'sched-archive-backups'); // sibling sharing string prefix!
     await writeFileEnsuringDir(path.join(archiveDir, 'state.json'), JSON.stringify({ theme: 'mordant' }) + '\n');
@@ -706,6 +1037,16 @@ try {
       );
     }
 
+    // Legacy read-only fallback from state.json.backup when backup-settings.json does not exist.
+    const legacyDir = path.join(rootTmp, 'legacy-settings-archive');
+    await writeFileEnsuringDir(
+      path.join(legacyDir, 'state.json'),
+      JSON.stringify({ theme: 'mordant', backup: { enabled: true, folder: backupDir, keepDaily: 5 } }) + '\n'
+    );
+    const legacyRead = await getBackupSettings(legacyDir);
+    assert.equal(legacyRead.enabled, true);
+    assert.equal(legacyRead.keepDaily, 5);
+
     // Disabled -> does not run.
     const skippedDisabled = await runScheduledBackupIfDue(archiveDir, {
       now: new Date('2026-08-10T09:00:00Z'),
@@ -713,7 +1054,7 @@ try {
     assert.equal(skippedDisabled.ran, false);
     assert.equal(skippedDisabled.reason, 'disabled');
 
-    // Sibling folder sharing string prefix is allowed; preserves other state.json keys.
+    // Sibling folder sharing string prefix is allowed; state.json stays untouched.
     const updated = await updateBackupSettings(archiveDir, {
       enabled: true,
       folder: backupDir,
@@ -732,8 +1073,8 @@ try {
     });
     assert.equal(run1.ran, true);
     assert.equal(run1.date, '2026-08-10');
-    assert.equal(run1.backup.filename, 'alexandria-backup-2026-08-10.zip');
-    assert.equal(run1.settings.lastBackupFile, 'alexandria-backup-2026-08-10.zip');
+    assert.equal(run1.backup.filename, `alexandria-backup-${updated.archiveId}-2026-08-10.zip`);
+    assert.equal(run1.settings.lastBackupFile, run1.backup.filename);
     assert.equal(run1.settings.lastBackupAt, '2026-08-10T09:00:00.000Z');
     const verified = await inspectBackup(run1.backup.path);
     assert.equal(verified.ok, true);
@@ -750,7 +1091,7 @@ try {
       now: new Date('2026-08-11T08:00:00Z'),
     });
     assert.equal(run3.ran, true);
-    assert.equal(run3.backup.filename, 'alexandria-backup-2026-08-11.zip');
+    assert.equal(run3.backup.filename, `alexandria-backup-${updated.archiveId}-2026-08-11.zip`);
     assert.equal((await listBackups(backupDir)).length, 2);
 
     // startBackupScheduler triggers an immediate check and stops cleanly.
