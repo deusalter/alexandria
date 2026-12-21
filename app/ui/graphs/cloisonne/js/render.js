@@ -153,7 +153,7 @@ void main(){
   float hgt = 1.0 - (1.0 - t) * (1.0 - t);
   float slope = 2.0 * (1.0 - t) / bevelPx * clamp(bevelPx, 0.0, 14.0) * 0.55;
   vec3 N = normalize(vec3(-grad * slope, 1.0));
-  // maker's glass (data): 0 book clear, 1 Ines rippled/crown, 2 Claude seeded, 3 Codex reeded, 4 Antigravity crackled
+  // maker's glass (data): 0 book clear, 1 yours rippled/crown, 2 Claude seeded, 3 Codex reeded, 4 Antigravity crackled
   // close-up craft: textures stay fine and optical at maximum zoom (never corrugated washboard moire)
   float prov = h2.x;
   float seed = h3.w;
@@ -165,7 +165,7 @@ void main(){
   float crackGlint = 0.0;
   if (!plain && prov > 0.5){
     if (prov < 1.5){
-      // Ines: hand-blown cylinder/muff glass — delicate drawn striae & tiny elongated seeds, never coarse corrugations
+      // yours: hand-blown cylinder/muff glass — delicate drawn striae & tiny elongated seeds, never coarse corrugations
       float ang = (seed - 0.5) * 0.45;
       mat2 rot = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
       vec2 ruv = rot * uv;
@@ -276,12 +276,12 @@ void main(){
     vec3 potCol = max(hueRot(base, hs * 0.52), vec3(1e-4));
     potCol = mix(potCol, potCol * potCol / max(max(potCol.r, max(potCol.g, potCol.b)), 1e-3), clamp((streak - 0.55) * 0.9, 0.0, 0.3));
     vec3 T = pow(potCol, vec3(thick));
-    // opal (Whiteness): milky pearl-moonstone with subtle iridescent fire at thin edges — never turns peach in warm light
+    // opal glass: milky pearl-moonstone with subtle iridescent fire at thin edges — never turns peach in warm light
     float pale = h3.z > 1.5 ? 1.0 : 0.0;
     if (pale > 0.0 && !plain){
       float m = smoothstep(0.18, 1.05, hgt * 0.65 + pour * 0.65 + (seed - 0.5) * 0.4);
       vec3 opal = mix(vec3(0.84, 0.89, 0.96), vec3(0.97, 0.98, 1.00), m);
-      // in sunlit clerestory, give Whiteness cool moonstone-silver opalescence so it stands cleanly apart from warm-ivory frosted quarries
+      // in sunlit clerestory, give opal glass cool moonstone-silver opalescence so it stands cleanly apart from warm-ivory frosted quarries
       if (uCraft.y > 0.001){
         vec3 moonOpal = mix(vec3(0.70, 0.82, 0.98), vec3(0.92, 0.96, 1.04), m);
         opal = mix(opal, moonOpal, uCraft.y * 0.92);
@@ -352,7 +352,7 @@ void main(){
       // crisp diamond daylight specular on bevel shoulder
       float clSpec = pow(max(dot(N, normalize(vec3(-0.38, 0.58, 0.72))), 0.0), 16.0) * (1.0 - hgt * 0.5);
       clCol += vec3(1.08, 1.06, 1.00) * clSpec * 0.36 * smoothstep(3.5, 12.0, inPx);
-      // darken rim slightly on Whiteness opal panes so every opal pane reads as crisp moonstone against bright quarries
+      // darken rim slightly on opal panes so every opal pane reads as crisp moonstone against bright quarries
       if (pale > 0.5) clCol *= mix(0.68, 1.0, smoothstep(0.0, max(3.0, bevelPx * 0.45), gD));
       g = mix(g, clCol, uCraft.y);
     }
@@ -454,12 +454,12 @@ void main(){
     float lum = dot(col, vec3(0.3, 0.55, 0.15));
     // deep, hushed cathedral-stone shade (~2 stops darker, noticeably calmer saturation)
     vec3 inShade = mix(vec3(lum) * vec3(0.62, 0.66, 0.82), col, 0.44) * 0.21;
-    // luminous warm golden-champagne sunbeam (pure neutral pearl on Whiteness opal so it never turns peach)
+    // luminous warm golden-champagne sunbeam (pure neutral pearl on opal glass so it never turns peach)
     vec3 beamTint = mix(vec3(1.26, 1.10, 0.88), vec3(0.98, 1.00, 1.03), paleCell);
     vec3 inBeam = col * beamTint * 1.38;
     // gathered blooms catch the light warmly even at the beam edge; unrelated blooms outside beams stay in deep quiet shade
     float litMix = clamp(max(shaftBeam, ar.b * 0.42 * uSpotOn), 0.0, 1.0);
-    // delicate golden dust-beam atmosphere crossing coloured blooms & dark plain glass; pearl-neutral over Whiteness
+    // delicate golden dust-beam atmosphere crossing coloured blooms & dark plain glass; pearl-neutral over opal glass
     vec3 rayTint = mix(vec3(0.105, 0.076, 0.032), vec3(0.058, 0.062, 0.068), paleCell);
     vec3 rayAir = rayTint * pow(shaftBeam, 1.35) * (plain ? 0.78 : 0.92);
     col = mix(col, mix(inShade, inBeam, litMix) + rayAir, sK);
@@ -508,7 +508,7 @@ void main(){
     vec3 dimmed = mix(col, vec3(lum) * mix(vec3(0.86, 0.88, 0.94), vec3(0.80, 0.88, 1.0), uNight), 0.34 * uSpotOn) * dimFloor;
     col = mix(col, mix(dimmed, col * liftPeak, ar.b), uSpotOn * (1.0 - max(uWeather.x, uWeather.y) * 0.55));
   }
-  // Whiteness is the subject and must stay white under every light an agent sets: keep its luminance & glow responsive
+  // opal glass stays white under every light an agent sets: keep its luminance & glow responsive
   // while removing warm/coloured cast from the opal glass itself (unless explicitly refired away from white)
   if (paleCell > 0.5 && !plain && decor > 0.01){
     float bMax = max(base.r, max(base.g, base.b)), bMin = min(base.r, min(base.g, base.b));
@@ -615,7 +615,7 @@ void main(){
       float bead = 0.78 + 0.22 * sin((vW.x + vW.y) * uZoom * 0.35);
       vec3 fl = foil * (0.38 + 0.72 * z) * mix(1.0, bead, decor) + foil * pow(z, 8.0) * 0.5 * decor;
       float edgeMask = fw < 0.5 ? (clsNear > 2.5 && clsNear < 3.5 ? 1.0 : 0.22) : 1.0;
-      // on dense tiny inner cames of white opal glass at far zoom, taper warm foil hairlines so they never optically dye Whiteness peach,
+      // on dense tiny inner cames of white opal glass at far zoom, taper warm foil hairlines so they never optically dye opal peach,
       // while keeping full foil on bloom/lot boundaries and every close-up pane
       if (paleCell > 0.5 && clsNear < 1.5 && agentId == 1) edgeMask *= mix(0.22, 1.0, smoothstep(6.0, 16.0, inPx));
       float mixK = mix(0.24, 0.92, fw) * edgeMask;
