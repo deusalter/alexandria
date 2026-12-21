@@ -1,0 +1,126 @@
+# The page
+
+The Reader and the Studio. Built on `frame.md`: its sizes, spaces, words, motion and keys apply here and are not repeated. The measure is a well-made book and a quiet desk.
+
+## One page
+
+Both places are the same page. A leaf with one column of text, your words in the right margin, agents' words in the left margin, a thin line of place along the foot. What differs is whose words stand in the middle. This never swaps, in any theme, on one page or two.
+
+**The setting**
+
+- The text is the person's own size, 17 to 24 (20 to begin with), evened between faces. Leading 1.56, adjustable from 1.45 to 1.8.
+- The measure is counted in characters of the face on the page: 66 to begin with, adjustable from 56 to 72.
+- Lines are justified and broken at syllables, or left ragged: a choice in *Type*. Chromium does not break words by itself, so `ui/reader/hyphenate.js` does. Names, and the last word of a paragraph, are never broken.
+- The first line of an opening is in small capitals drawn as such. A theme whose text face has none names a companion in `--f-sc`. A long first paragraph also takes a large first letter.
+- Paragraphs are indented, not spaced. After a heading, a break or a picture there is no indent.
+- Verse stands in from the edge by half of what its lines leave free; a line too long for the page turns over with a hanging indent.
+- Figures in text are old style. Figures in tables, folios and marks are lining.
+- A chapter opening is five lines down (three when pages turn): the number if the book prints one, the name, two lines of rest, the text. It takes whole lines, so facing pages share their baselines.
+- This is the one place a name stands alone on a page, so it is set larger than `frame.md` sets the thing in hand: `--t-7` up to 26 characters, three quarters of that up to 60, `--t-6` beyond. The longest name in *Moby-Dick* (87 characters) then takes three lines, and the text still begins on the first screen at 1280×800.
+- A block quotation stands in from both edges, a shade smaller, with half a line around it, its source below at the right.
+- A picture is as wide as it was made, never wider than the column nor taller than the page, centred, with its caption below in italics. It is never cut by a turned page: it moves to the next one whole.
+
+**The margins**
+
+- A thing stands beside the line it belongs to. Things never overlap.
+- *Empty*: the margin is paper. No placeholder.
+- *Busy*: things move down to clear each other, and a thin line joins each to its words.
+- *Crowded*: when anything would stand more than 130 px from its line, the longest fold to two lines until everything is near its line again. Pressing one opens it.
+- The book's own notes stand on the right with yours, in the book's face. One longer than about ten lines starts folded.
+- On two pages, a note on the left page stands across the right one. A small number joins it to its words, because a line would cross the text. An agent's words about the right page stand across the left one in the same way.
+- When the window is too narrow for margins, a thing opens under its line instead.
+
+A theme draws at the window's edges. It says how much it needs there with `--rail-l` and `--rail-r`, and the margins keep clear. `ctx.page.seen(el)` tells a theme where a block stands on the open page, or null. These and `--f-sc` go into `THEMES.md` with the code that reads them.
+
+## The Reader
+
+**Moving.** Scrolled or turned, as the person likes; the place is kept to the word when that, the size, the theme or the window changes. Turned at 1920 it opens two pages. Chapters follow on without a stop. `Space`, `PageDown` and the arrows move; `[` and `]` go a chapter back and on.
+
+**The foot.** *Contents*, *Search*, the place, *Bookmark*, *Type*. The four words leave while you read and return when you move the pointer, press Tab, or stop at a chapter's end. The place stays: how far through the book, or which page of the chapter. Along the very edge runs the line of the book: chapters as gaps in it, bookmarks as notches. Pointing at it names the chapter, pressing goes there.
+
+**Contents** (`C`) opens over the left margin at `--list-w`: the book's own list, the open chapter marked, and under the same head *Bookmarks* and *Notes*, each with the words it belongs to. Typing narrows it.
+
+**Search** (`F`) opens in the same place. Hits are whole lines from the book in reading order, under their chapters. Moving through them moves the page behind; `Esc` returns you to where you were, `Enter` stays.
+
+**Going back.** Following a note, a hit, a link or a contents line leaves a way back: `Back to Chapter 41` in the foot, and `Alt` with the left arrow. These moves inside a book make no entries in the app's history. While there is a way back, `Alt` with the left arrow takes it; when there is none, or it has gone because you read on into another chapter, the same keys leave the book for the place you came from, as everywhere.
+
+**Marking.** Select words: four words stand over them: *Mark*, *Note*, *Ask*, *Copy* (`M`, `N`, `A`, `Ctrl C`). *Note* puts the caret in the right margin at that line; there is no box and no Save. Pressing in the empty right margin starts a note on that line's sentence; pressing in the left asks an agent about it. Pressing a mark opens its note, or offers *Note* and *Remove*. Copying takes the words with their citation if *Copy with source* is on.
+
+**Bookmarks** (`B`) hang as a ribbon from the head of the page. They are kept in the archive's `state.json` as `bookmarks.<work-id>`: `[{ textId, block, at, quote, frac, date }]`, where `at` is a place in the block's text and `quote` the words there. They are not notes, so they are not in `notes/` and no agent reads them. The place in each book is kept beside them as `place.<work-id>`.
+
+**Type** (`Y`, because `T` is the next theme everywhere): size, leading, measure, *Even* or *Ragged*, *Scroll* or *Turn*, paragraph numbers. One line of controls above the foot; the page changes as you do, and the panel covers none of the text.
+
+**Keys that would collide.** `K`, `C` and `X` answer an agent's offer while one is open in the margin. When none is, `C` is Contents.
+
+**A PDF.** The printed page stands on the left leaf, its text on the right; they follow each other. In a narrower window one replaces the other (`P`).
+
+## The Studio
+
+**The desk.** The whole manuscript is one run of pages. A novelist can scroll from the first line to the last; an essayist sees one page. Opening it puts the caret where it was left. After a few seconds of typing everything but the words leaves; moving the pointer brings it back. The line being written stays at the same height on the screen if *Hold the line* is on.
+
+**Writing.** Enter makes a paragraph, indented as in the book. Italics, bold, a heading and a quotation are set as they will print; the marks behind them show only where the caret is. Quotes curl. `***` on its own is a scene break. Nothing the person typed is altered on disk.
+
+**Notes to self.** `Ctrl Alt M` leaves one at the caret. It stands in the right margin, in your hand. It is not counted and never exported.
+
+**Contents** (`Alt C`) is the structure: parts, chapters, and the scenes of the open chapter by their first words, with their lengths drawn as lines, so that a long chapter looks long. Dragging, or `Alt` with the arrows, moves any of them; the text moves with it and one undo brings it back. A chapter can exist before it is written, with a line about what happens in it.
+
+**Find and replace** (`Ctrl F`, `Ctrl H`) runs through the whole manuscript, shows each change in its line before it is made, and is undone in one step.
+
+**Targets** are off until set: for the book, for a day. They show in the foot as a number and in the line of the book, and never congratulate.
+
+**Versions.** One is kept each time you sit down to write, and whenever you name one. *Versions* shows the list by day; choosing one sets it beside the present text with what changed marked in both. *Bring back* works for a chapter or the whole, and keeps what was there first.
+
+**Agents** read the manuscript when asked and write in the left margin. No control exists that puts an agent's words into the text; a person can copy them.
+
+**Beside it** (`Alt B`): a book, a note or another chapter open in a second leaf, for the thing being written about. A passage dragged or sent from it arrives as a quotation with its citation.
+
+**Essays** have footnotes beside their lines, citations drawn in the chosen style, and a list of works at the end that writes itself. Sources come from `scholar`.
+
+### What it is built on
+
+CodeMirror 6 (MIT), loaded as plain modules, no build step.
+
+- The Markdown itself is the document, so the words are kept to the character, notes and citations keep their offsets, and an agent, a diff and a plain editor all see the same file. ProseMirror keeps a tree and writes Markdown out again, which rewrites a person's file.
+- It draws only what is on the screen. All of *Moby-Dick* (210,031 words) as one document opened in 121 ms, and a keystroke took 1.4 to 1.6 ms (95th percentile 3.4 ms) at the start, the middle and the end.
+- Its undo history can be written down and read back. ProseMirror's cannot.
+- A hand-made editor would need its own input methods, spelling, selection and screen reader support. No.
+
+### How it is kept
+
+```
+manuscripts/<ms-id>/manuscript.json     title, kind, targets, and the order of parts and chapters
+manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
+manuscripts/<ms-id>/versions/<time>.json        a version: its name if it has one, and the chapters as they stood
+manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
+.alexandria/undo/<ms-id>.json           a cache beside the app's others, not backed up; deleting it loses only the undo history
+```
+
+- `n` in `ms-<slug>/<nn>` is a chapter's name, not its place. It is given once and never reused. The place is the order of `chapters` in `manuscript.json`, so moving a chapter breaks no note, link or citation.
+- `<time>` is like `2026-12-21T14-05-09Z`, with no colons, so it is a valid name on Windows.
+- `targetWords` and `dayTarget` are `null` unless you set them, and `null` turns one off. No default is ever filled in for a manuscript that has none.
+- Scene breaks are `***`. Notes to self are `<!-- ... -->`; those that begin `ax-` belong to `scholar`. Footnotes are `[^1]` with `[^1]: ...` at the chapter's end. Citations are `[@key, 12]`.
+- A chapter changed outside the app is never overwritten: saving says so, and both texts are kept.
+
+| Method and path | Body | Answer |
+| --- | --- | --- |
+| `GET /api/manuscripts/:id/draft` | | `{ manuscript, texts: { "<nn>": { text, rev } }, nextN, undo: { revs, state } or null }` |
+| `PUT /api/manuscripts/:id/draft` | `{ base: { "<nn>": rev }, order: [{ part, title } or { n, title, summary?, target? }], texts: { "<nn>": text } }` | `{ manuscript, revs, words, version? }`, or 409 `{ error, changed: { "<nn>": { text, rev } } }` and nothing written |
+| `PATCH /api/manuscripts/:id` | `{ title?, byline?, targetWords?, dayTarget?, style?, beside? }` | `{ manuscript }` |
+| `PUT /api/manuscripts/:id/undo` | `{ revs, state }` | `{ ok }` |
+| `GET /api/manuscripts/:id/versions` | | `[{ id, at, name, auto, words, chapters }]`, newest first |
+| `POST /api/manuscripts/:id/versions` | `{ name? }` | `{ version }` |
+| `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |
+| `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
+
+`order` is the whole structure, every time: a part's entry, then its chapters, then the next part's. It is written as `parts: [{ n, title }]` and `chapters: [...]` with each chapter's `part`, the shapes `manuscript.json` has now; nothing but chapters ever stands in `chapters`. `texts` carries only the chapters whose words changed. A chapter in `order` and not in `texts` keeps its words, and its file is not touched.
+
+A chapter missing from `order` goes to the archive's trash with its words; putting it back in `order` with its text brings it back under the same name. The older `PUT /api/manuscripts/:id/chapters/:n` stays, for importing drafts.
+
+## What this needs from others
+
+- `import`: blocks as agreed (`h`, `verse`, `quote`, `letter`, `image`, `table`, `speech`, `pdf-page`, `break`), notes as `refs` out of the text, `label` only when the book prints one, `lang` and `dir`.
+- `data`: `chars` for every text, search in reading order with offsets, `clientId` on events. Chapters in the order of `manuscript.json`, never sorted by `n`: `archive.mjs`, `writes.mjs` and the index all sort them today. The change to the first two comes with the storage; the index is `data`'s. A missing or `null` target stays `null`: all three put 80,000 or 30,000 in its place today. The storage changes the first two here as well.
+- `scholar`: citations with exact offsets in the chapter, under 50 ms, numbered on from the chapter before.
+- `export`: leaves `.alexandria/` out of backups and does not put it back when restoring; in a manuscript, leaves out notes to self, sets `***` as a break, takes the order from `chapters`.
+- `server`: room for a whole manuscript (4 MB of text and undo history) in `PUT …/draft` and `PUT …/undo`; the content policy has to allow the import map in `index.html`, which must stand in the page itself.
+- `core`: places as `mount(host, route, ctx)`, finer position in `route.state`, an import map. The open place sees a key before the shell acts on it: `Alt` with the left arrow goes back in the app only when the place has not taken it.
