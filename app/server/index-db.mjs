@@ -1127,6 +1127,9 @@ export class ArchiveIndex extends EventEmitter {
     this._watchTimer = null;
     this._syncQueue = Promise.resolve();
     this._hasSyncedOnce = false;
+    this._warmReconciling = false;
+    this._mutationsInFlight = 0;
+    this._pendingClientId = null;
     this._stmts = null;
   }
 
@@ -1395,9 +1398,14 @@ export class ArchiveIndex extends EventEmitter {
     if (watch) this.startWatching();
     if (this.hasCachedData()) {
       this._hasSyncedOnce = true;
-      this.sync({ force: true }).catch((err) => {
-        if (!this.closed) this.emit('error', err);
-      });
+      this._warmReconciling = true;
+      this.sync({ force: true })
+        .catch((err) => {
+          if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
+        })
+        .finally(() => {
+          this._warmReconciling = false;
+        });
       return { warm: true, revision: this.getRevision() };
     }
     const res = await this.sync({ force: true });
@@ -1433,6 +1441,29 @@ export class ArchiveIndex extends EventEmitter {
    * Automatically recovers and rebuilds if the SQLite file is corrupted mid-file.
    */
   sync(opts = {}) {
+    // On a live watched server whose initial warm background reconciliation is running,
+    // let ordinary read-only sync() checks return immediately from the warm cache so
+    // the first Library load is instant; explicit force/dirty/mutation syncs still serialize.
+    if (
+      this._warmReconciling &&
+      this.watching &&
+      this._hasSyncedOnce &&
+      this._mutationsInFlight === 0 &&
+      !opts.force &&
+      !opts.dirtyPaths &&
+      !this._watchNeedsFullScan &&
+      this._watchDirtyPaths.size === 0
+    ) {
+      return Promise.resolve({
+        changed: false,
+        revision: this.getRevision(),
+        changes: [],
+        filesScanned: 0,
+        filesUpdated: 0,
+        filesRemoved: 0,
+        ms: 0,
+      });
+    }
     const task = this._syncQueue.then(() => this._doSyncWithRecovery(opts));
     this._syncQueue = task.catch(() => {});
     return task;
@@ -1450,6 +1481,23 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
+  beginMutation() {
+    this._mutationsInFlight += 1;
+  }
+
+  finishMutation(dirtyPaths = null, { clientId = null } = {}) {
+    this._mutationsInFlight = Math.max(0, this._mutationsInFlight - 1);
+    if (clientId && typeof clientId === 'string') {
+      this._pendingClientId = clientId;
+    }
+    if (dirtyPaths && dirtyPaths.length > 0) {
+      for (const p of dirtyPaths) this._watchDirtyPaths.add(toPosixRel(p));
+    } else {
+      this._watchNeedsFullScan = true;
+    }
+    return this.sync({ clientId: clientId || null });
+  }
+
   async _doSync(opts = {}) {
     if (this.closed) {
       return { changed: false, revision: 0, changes: [], filesScanned: 0, filesUpdated: 0, filesRemoved: 0, ms: 0 };
@@ -1460,6 +1508,7 @@ export class ArchiveIndex extends EventEmitter {
     if (
       this.watching &&
       this._hasSyncedOnce &&
+      this._mutationsInFlight === 0 &&
       !opts.force &&
       !opts.dirtyPaths &&
       !this._watchNeedsFullScan &&
@@ -1475,6 +1524,9 @@ export class ArchiveIndex extends EventEmitter {
         ms: Math.round((performance.now() - t0) * 100) / 100,
       };
     }
+
+    const clientId = opts.clientId || this._pendingClientId || null;
+    this._pendingClientId = null;
 
     let dirtySet = null;
     if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
@@ -1493,12 +1545,12 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (dirtySet && dirtySet.size > 0) {
-      return this._doTargetedSync(dirtySet, t0);
+      return this._doTargetedSync(dirtySet, t0, clientId);
     }
-    return this._doFullStatSync(t0);
+    return this._doFullStatSync(t0, clientId);
   }
 
-  async _doTargetedSync(dirtySet, t0) {
+  async _doTargetedSync(dirtySet, t0, clientId = null) {
     const existingFiles = new Map();
     for (const row of this._stmts.allFiles.all()) {
       existingFiles.set(row.rel_path, row);
@@ -1513,6 +1565,12 @@ export class ArchiveIndex extends EventEmitter {
     const touchedLinkedNoteRels = new Set();
     const touchedAgents = new Set();
     const touchedSummonFiles = new Set();
+    let scanAllNotes = false;
+    let scanAllManuscripts = false;
+    let scanAllMemories = false;
+    let scanAllLinkedNotes = false;
+    let scanAllAgents = false;
+    let scanAllSummons = false;
     let touchedState = false;
     let needsFallbackFull = false;
 
@@ -1537,37 +1595,40 @@ export class ArchiveIndex extends EventEmitter {
           }
         }
       } else if (parts[0] === 'notes') {
-        if (parts.length === 1) { needsFallbackFull = true; break; }
-        if (parts.length === 2 && parts[1].toLowerCase().endsWith('.jsonl')) {
+        if (parts.length === 1) { scanAllNotes = true; }
+        else if (parts.length === 2 && parts[1].toLowerCase().endsWith('.jsonl')) {
           touchedNoteFiles.add(parts[1]);
         }
       } else if (parts[0] === 'manuscripts') {
-        if (parts.length === 1) { needsFallbackFull = true; break; }
-        touchedMsDirs.add(parts[1]);
+        if (parts.length === 1) { scanAllManuscripts = true; }
+        else touchedMsDirs.add(parts[1]);
       } else if (parts[0] === 'memory') {
-        if (parts.length === 1) { needsFallbackFull = true; break; }
-        const memPrefix = `${parts[0]}/${parts[1]}`;
-        if (MEMORY_DIRS.includes(memPrefix)) {
-          if (parts.length === 2) { needsFallbackFull = true; break; }
-          if (parts.length === 3 && parts[2].toLowerCase().endsWith('.md')) {
+        if (parts.length === 1) {
+          scanAllMemories = true;
+          scanAllLinkedNotes = true;
+          scanAllAgents = true;
+        } else if (MEMORY_DIRS.includes(`${parts[0]}/${parts[1]}`)) {
+          if (parts.length === 2) { scanAllMemories = true; }
+          else if (parts.length === 3 && parts[2].toLowerCase().endsWith('.md')) {
             touchedMemPaths.add(rel);
           }
         } else if (parts[1] === 'notes') {
-          if (parts.length === 2) { needsFallbackFull = true; break; }
-          const ext = path.posix.extname(rel).toLowerCase();
-          if (LINKED_NOTE_EXTS.has(ext)) {
-            touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
-          } else {
-            needsFallbackFull = true;
-            break;
+          if (parts.length === 2) { scanAllLinkedNotes = true; }
+          else {
+            const ext = path.posix.extname(rel).toLowerCase();
+            if (LINKED_NOTE_EXTS.has(ext)) {
+              touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
+            } else {
+              scanAllLinkedNotes = true;
+            }
           }
         } else if (parts[1] === 'agents') {
-          if (parts.length === 2) { needsFallbackFull = true; break; }
-          if (AGENT_IDS.includes(parts[2])) touchedAgents.add(parts[2]);
+          if (parts.length === 2) { scanAllAgents = true; }
+          else if (AGENT_IDS.includes(parts[2])) touchedAgents.add(parts[2]);
         }
       } else if (parts[0] === 'summons') {
-        if (parts.length === 1) { needsFallbackFull = true; break; }
-        if (parts.length === 2 && parts[1].toLowerCase().endsWith('.json')) {
+        if (parts.length === 1) { scanAllSummons = true; }
+        else if (parts.length === 2 && parts[1].toLowerCase().endsWith('.json')) {
           touchedSummonFiles.add(parts[1]);
         }
       } else if (rel === 'state.json') {
@@ -1576,7 +1637,7 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     if (needsFallbackFull) {
-      return this._doFullStatSync(t0);
+      return this._doFullStatSync(t0, clientId);
     }
 
     const changes = [];
@@ -1601,63 +1662,78 @@ export class ArchiveIndex extends EventEmitter {
       changes.push(...stats.changes);
     }
 
-    for (const fileName of touchedNoteFiles) {
-      const stats = await this._syncSingleNoteFile(fileName, existingFiles);
-      filesScanned += stats.scanned;
-      filesUpdated += stats.updated;
-      filesRemoved += stats.removed;
-      changes.push(...stats.changes);
+    if (scanAllNotes) {
+      const st = await this._syncAllNotesDir(existingFiles);
+      filesScanned += st.scanned; filesUpdated += st.updated; filesRemoved += st.removed;
+      changes.push(...st.changes);
+    } else {
+      for (const fileName of touchedNoteFiles) {
+        const stats = await this._syncSingleNoteFile(fileName, existingFiles);
+        filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
+        changes.push(...stats.changes);
+      }
     }
 
     if (booksMutated) {
       this._reconcileAnnotationsIfNeeded();
     }
 
-    for (const dirName of touchedMsDirs) {
-      const stats = await this._syncSingleManuscript(dirName, existingFiles);
-      filesScanned += stats.scanned;
-      filesUpdated += stats.updated;
-      filesRemoved += stats.removed;
-      changes.push(...stats.changes);
+    if (scanAllManuscripts) {
+      const st = await this._syncAllManuscriptsDir(existingFiles);
+      filesScanned += st.scanned; filesUpdated += st.updated; filesRemoved += st.removed;
+      changes.push(...st.changes);
+    } else {
+      for (const dirName of touchedMsDirs) {
+        const stats = await this._syncSingleManuscript(dirName, existingFiles);
+        filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
+        changes.push(...stats.changes);
+      }
     }
 
-    for (const relPath of touchedMemPaths) {
-      const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
-      filesScanned += stats.scanned;
-      filesUpdated += stats.updated;
-      filesRemoved += stats.removed;
-      changes.push(...stats.changes);
+    if (scanAllMemories) {
+      const st = await this._syncAllMemoriesDir(existingFiles);
+      filesScanned += st.scanned; filesUpdated += st.updated; filesRemoved += st.removed;
+      changes.push(...st.changes);
+    } else {
+      for (const relPath of touchedMemPaths) {
+        const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
+        filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
+        changes.push(...stats.changes);
+      }
     }
 
-    if (touchedLinkedNoteRels.size > 0) {
+    if (scanAllLinkedNotes) {
+      const stats = await this._syncLinkedNotes(existingFiles, null);
+      filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
+      changes.push(...stats.changes);
+    } else if (touchedLinkedNoteRels.size > 0) {
       const stats = await this._syncLinkedNotes(existingFiles, [...touchedLinkedNoteRels]);
-      filesScanned += stats.scanned;
-      filesUpdated += stats.updated;
-      filesRemoved += stats.removed;
+      filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
       changes.push(...stats.changes);
     }
 
-    for (const agentId of touchedAgents) {
+    const agentsToSync = scanAllAgents ? AGENT_IDS : [...touchedAgents];
+    for (const agentId of agentsToSync) {
       const stats = await this._syncSingleAgent(agentId, existingFiles);
-      filesScanned += stats.scanned;
-      filesUpdated += stats.updated;
-      filesRemoved += stats.removed;
+      filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
       changes.push(...stats.changes);
     }
 
-    for (const fileName of touchedSummonFiles) {
-      const stats = await this._syncSingleSummonFile(fileName, existingFiles);
-      filesScanned += stats.scanned;
-      filesUpdated += stats.updated;
-      filesRemoved += stats.removed;
-      changes.push(...stats.changes);
+    if (scanAllSummons) {
+      const st = await this._syncAllSummonsDir(existingFiles);
+      filesScanned += st.scanned; filesUpdated += st.updated; filesRemoved += st.removed;
+      changes.push(...st.changes);
+    } else {
+      for (const fileName of touchedSummonFiles) {
+        const stats = await this._syncSingleSummonFile(fileName, existingFiles);
+        filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
+        changes.push(...stats.changes);
+      }
     }
 
     if (touchedState) {
       const stats = await this._syncStateFile(existingFiles);
-      filesScanned += stats.scanned;
-      filesUpdated += stats.updated;
-      filesRemoved += stats.removed;
+      filesScanned += stats.scanned; filesUpdated += stats.updated; filesRemoved += stats.removed;
       changes.push(...stats.changes);
     }
 
@@ -1669,6 +1745,7 @@ export class ArchiveIndex extends EventEmitter {
       changed,
       revision,
       changes,
+      ...(clientId ? { clientId } : {}),
       filesScanned,
       filesUpdated,
       filesRemoved,
@@ -1680,7 +1757,119 @@ export class ArchiveIndex extends EventEmitter {
     return result;
   }
 
-  async _doFullStatSync(t0) {
+  async _syncAllNotesDir(existingFiles) {
+    const notesBase = path.join(this.archiveDir, 'notes');
+    const diskNoteFiles = (await safeReadDir(notesBase))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+    const diskNoteSet = new Set(diskNoteFiles);
+    const indexedNoteFiles = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'notes') indexedNoteFiles.add(rel.slice('notes/'.length));
+    }
+    let scanned = 0; let updated = 0; let removed = 0;
+    const changes = [];
+    for (const fileName of new Set([...diskNoteFiles, ...indexedNoteFiles])) {
+      if (!diskNoteSet.has(fileName)) {
+        const st = this._deleteNoteFileFromDb(fileName);
+        scanned += 1; removed += st.removed; changes.push(...st.changes);
+      } else if (!isSameStat(await safeStat(path.join(notesBase, fileName)), existingFiles.get(`notes/${fileName}`))) {
+        const st = await this._syncSingleNoteFile(fileName, existingFiles);
+        scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
+      } else {
+        scanned += 1;
+      }
+    }
+    return { scanned, updated, removed, changes };
+  }
+
+  async _syncAllManuscriptsDir(existingFiles) {
+    const msBase = path.join(this.archiveDir, 'manuscripts');
+    const diskMsDirs = (await safeReadDir(msBase))
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort(naturalSort);
+    const diskMsSet = new Set(diskMsDirs);
+    const indexedMsDirs = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'ms_meta' || row.kind === 'ms_md') {
+        const parts = rel.split('/');
+        if (parts.length >= 2) indexedMsDirs.add(parts[1]);
+      }
+    }
+    let scanned = 0; let updated = 0; let removed = 0;
+    const changes = [];
+    for (const dirName of indexedMsDirs) {
+      if (!diskMsSet.has(dirName)) {
+        const st = this._deleteManuscriptFromDb(dirName);
+        scanned += 1; removed += st.removed; changes.push(...st.changes);
+      }
+    }
+    for (const dirName of diskMsDirs) {
+      const st = await this._syncSingleManuscript(dirName, existingFiles);
+      scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
+    }
+    return { scanned, updated, removed, changes };
+  }
+
+  async _syncAllMemoriesDir(existingFiles) {
+    const diskMemRels = [];
+    for (const memRelDir of MEMORY_DIRS) {
+      const memDir = path.join(this.archiveDir, ...memRelDir.split('/'));
+      const entries = (await safeReadDir(memDir))
+        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+        .map((d) => `${memRelDir}/${d.name}`)
+        .sort(naturalSort);
+      diskMemRels.push(...entries);
+    }
+    const diskMemSet = new Set(diskMemRels);
+    const indexedMemRels = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'memory') indexedMemRels.add(rel);
+    }
+    let scanned = 0; let updated = 0; let removed = 0;
+    const changes = [];
+    for (const relPath of indexedMemRels) {
+      if (!diskMemSet.has(relPath)) {
+        const st = this._deleteMemoryFromDb(relPath);
+        scanned += 1; removed += st.removed; changes.push(...st.changes);
+      }
+    }
+    for (const relPath of diskMemRels) {
+      const st = await this._syncSingleMemoryFile(relPath, existingFiles);
+      scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
+    }
+    return { scanned, updated, removed, changes };
+  }
+
+  async _syncAllSummonsDir(existingFiles) {
+    const summonsBase = path.join(this.archiveDir, 'summons');
+    const diskSummonFiles = (await safeReadDir(summonsBase))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+    const diskSummonSet = new Set(diskSummonFiles);
+    const indexedSummonFiles = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'summons') indexedSummonFiles.add(rel.slice('summons/'.length));
+    }
+    let scanned = 0; let updated = 0; let removed = 0;
+    const changes = [];
+    for (const fileName of indexedSummonFiles) {
+      if (!diskSummonSet.has(fileName)) {
+        const st = this._deleteSummonFromDb(fileName);
+        scanned += 1; removed += st.removed; changes.push(...st.changes);
+      }
+    }
+    for (const fileName of diskSummonFiles) {
+      const st = await this._syncSingleSummonFile(fileName, existingFiles);
+      scanned += st.scanned; updated += st.updated; removed += st.removed; changes.push(...st.changes);
+    }
+    return { scanned, updated, removed, changes };
+  }
+
+  async _doFullStatSync(t0, clientId = null) {
     const existingFiles = new Map();
     for (const row of this._stmts.allFiles.all()) {
       existingFiles.set(row.rel_path, row);
@@ -1720,10 +1909,12 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     for (let i = 0; i < diskBookDirs.length; i += BOOK_BATCH_SIZE) {
+      if (this.closed || !this.db) return this._emptySyncResult(t0);
       const batch = diskBookDirs.slice(i, i + BOOK_BATCH_SIZE);
       const batchPrepared = await mapConcurrent(batch, 4, (dirName) =>
         this._prepareBookChanges(dirName, existingFiles)
       );
+      if (this.closed || !this.db) return this._emptySyncResult(t0);
       let anyWork = false;
       for (const p of batchPrepared) {
         filesScanned += p.scanned;
@@ -1886,6 +2077,7 @@ export class ArchiveIndex extends EventEmitter {
     filesRemoved += stateSt.removed;
     changes.push(...stateSt.changes);
 
+    if (this.closed || !this.db) return this._emptySyncResult(t0);
     const changed = changes.length > 0 || filesUpdated > 0 || filesRemoved > 0;
     const revision = changed ? this._bumpRevision() : this.getRevision();
     this._hasSyncedOnce = true;
@@ -1894,6 +2086,7 @@ export class ArchiveIndex extends EventEmitter {
       changed,
       revision,
       changes,
+      ...(clientId ? { clientId } : {}),
       filesScanned,
       filesUpdated,
       filesRemoved,
@@ -1905,14 +2098,27 @@ export class ArchiveIndex extends EventEmitter {
     return result;
   }
 
+  _emptySyncResult(t0) {
+    return {
+      changed: false,
+      revision: 0,
+      changes: [],
+      filesScanned: 0,
+      filesUpdated: 0,
+      filesRemoved: 0,
+      ms: Math.round((performance.now() - t0) * 100) / 100,
+    };
+  }
+
   _runTx(fn) {
+    if (this.closed || !this.db) return null;
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const res = fn();
       this.db.exec('COMMIT');
       return res;
     } catch (err) {
-      try { this.db.exec('ROLLBACK'); } catch {}
+      try { if (this.db) this.db.exec('ROLLBACK'); } catch {}
       throw err;
     }
   }
@@ -2319,11 +2525,11 @@ export class ArchiveIndex extends EventEmitter {
 
   async _syncSingleBook(dirName, existingFiles, opts = {}) {
     const prep = await this._prepareBookChanges(dirName, existingFiles, opts);
-    if (!prep.hasChanges) {
+    if (this.closed || !this.db || !prep.hasChanges) {
       return { scanned: prep.scanned, updated: 0, removed: 0, changes: [] };
     }
     const applied = this._runTx(() => this._applyPreparedBook(prep));
-    return { scanned: prep.scanned, ...applied };
+    return applied ? { scanned: prep.scanned, ...applied } : { scanned: prep.scanned, updated: 0, removed: 0, changes: [] };
   }
 
   _resolveAnnotationRow(a, fileWorkId) {
@@ -2710,7 +2916,10 @@ export class ArchiveIndex extends EventEmitter {
       words: totalWords,
       targetWords: typeof ms.targetWords === 'number' && Number.isFinite(ms.targetWords)
         ? ms.targetWords
-        : (kind === 'essay' || kind === 'essays' ? 30000 : 80000),
+        : null,
+      dayTarget: typeof ms.dayTarget === 'number' && Number.isFinite(ms.dayTarget)
+        ? ms.dayTarget
+        : null,
       epigraph: ms.epigraph ?? null,
       premise: typeof ms.premise === 'string' ? ms.premise : '',
       synopsis: Array.isArray(ms.synopsis) ? ms.synopsis : [],
@@ -3883,7 +4092,7 @@ export class ArchiveIndex extends EventEmitter {
       this._watchTimer = null;
       if (this.closed) return;
       this.sync().catch((err) => {
-        this.emit('error', err);
+        if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
       });
     }, WATCH_DEBOUNCE_MS);
     if (typeof this._watchTimer.unref === 'function') {
@@ -4007,11 +4216,22 @@ export function closeAllArchiveIndexes() {
   activeRegistry.clear();
 }
 
-export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null) {
+export function beginArchiveMutation(archiveDir) {
+  const idx = getActiveArchiveIndex(archiveDir);
+  if (idx) idx.beginMutation();
+}
+
+export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {
+  const idx = getActiveArchiveIndex(archiveDir);
+  if (!idx) return null;
+  return idx.finishMutation(dirtyRelPaths, opts);
+}
+
+export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
   if (!idx) return null;
   if (dirtyRelPaths && dirtyRelPaths.length > 0) {
-    return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)) });
+    return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: opts.clientId || null });
   }
-  return idx.sync({ force: true });
+  return idx.sync({ force: true, clientId: opts.clientId || null });
 }
