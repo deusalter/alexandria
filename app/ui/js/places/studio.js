@@ -681,7 +681,9 @@ export function mount(main, r, ctx) {
   P.selbar = selectionBar(P, [['@', 'Ask an agent', openAsk]]);
   let pointer = null; // where the selection was let go, to stand the bar there
   const showBar = () => {
-    if (document.activeElement !== ed || !ed.value.slice(ed.selectionStart, ed.selectionEnd).trim()) return P.selbar.hide();
+    const quote = document.activeElement === ed ? ed.value.slice(ed.selectionStart, ed.selectionEnd).trim() : '';
+    emit('selection', { page: P, quote });
+    if (!quote) return P.selbar.hide();
     const page = P.page.getBoundingClientRect(), box = ed.getBoundingClientRect();
     const x = pointer ? pointer.x : box.left + box.width / 2, y = pointer ? pointer.y - 2 : Math.max(box.top, sc.getBoundingClientRect().top + 52);
     P.selbar.at(x - page.left, y - page.top - 44);

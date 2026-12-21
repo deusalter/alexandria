@@ -570,8 +570,8 @@ hand.requests = function () {
   const nightOf = id => themes[id].conditions.includes('night');
   const notes = A.annotationsOn(r.surface === 'reader' && r.arg ? r.arg : 't-moby-dick-42');
   const withWords = notes.filter(a => a.note).length;
-  const themes = themeOrder.map(id => ({ id, r: ratio(hex2rgb(themes[id].swatch.ink), hex2rgb(themes[id].swatch.leaf)) }));
-  const mostLegible = themes.filter(x => x.r <= BOUNDS.maxContrastRatio).sort((a, b) => b.r - a.r)[0];
+  const legible = themeOrder.map(id => ({ id, r: ratio(hex2rgb(themes[id].swatch.ink), hex2rgb(themes[id].swatch.leaf)) }));
+  const mostLegible = legible.filter(x => x.r <= BOUNDS.maxContrastRatio).sort((a, b) => b.r - a.r)[0];
   const otherThan = (id) => themeOrder.filter(x => x !== id);
   const furthest = cur === 'zwischenraum' ? 'proof' : 'zwischenraum';
   const size = st.tune.size || parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--text-size')) || 19;

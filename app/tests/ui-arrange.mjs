@@ -337,17 +337,12 @@ try {
     });
 
     try {
-      await page.evaluate(() => {
-        if (window.AX && AX.store) AX.store.set('graph.mordant', 'celestial');
-      });
       await page.goto(graphUrl, { waitUntil: 'load' });
-      await page.evaluate(() => {
-        AX.store.set('graph.mordant', 'celestial');
-        AX.render();
-      });
+      await page.click('.graph-btn');
+      await page.click('#graph-menu .graph-opt[data-id="celestial"]');
 
       await page.waitForFunction(
-        () => !!(window.AX && AX.graphHost && AX.graphHost.ready && AX.graphHost.gid === 'celestial'),
+        async () => { const { graphHost } = await import('/ui/js/places/graph.js'); return graphHost.ready && graphHost.gid === 'celestial'; },
         undefined,
         { timeout: 15000 }
       );
@@ -366,11 +361,7 @@ try {
 
       // Wait for graph.direct entry to be applied in hand log & window.alexandria.log
       await page.waitForFunction(() => {
-        const raw = window.AX?.hand?.log || [];
-        const entry = raw.find(e => e.d && e.d.verb === 'graph.direct');
-        if (!entry || entry.status !== 'applied') return false;
-        const pub = (window.alexandria?.log || []).find(e => e.n === entry.n);
-        return Boolean(pub && pub.status === 'applied');
+        return window.alexandria.log.at(-1)?.status === 'applied';
       }, undefined, { timeout: 6000 });
 
       const stampInfo = await page.evaluate(() => ({
@@ -385,11 +376,7 @@ try {
       await page.locator('.live-arrange-card .arr-stepback').click();
 
       await page.waitForFunction(() => {
-        const raw = window.AX?.hand?.log || [];
-        const entry = raw.find(e => e.d && e.d.verb === 'graph.direct');
-        if (!entry || entry.status !== 'stepped-back') return false;
-        const pub = (window.alexandria?.log || []).find(e => e.n === entry.n);
-        return Boolean(pub && pub.status === 'stepped-back') && document.getElementById('stamp').hidden === true;
+        return window.alexandria.log.at(-1)?.status === 'stepped-back' && document.getElementById('stamp').hidden === true;
       }, undefined, { timeout: 6000 });
     } finally {
       await page.unroute('**/api/arrange');

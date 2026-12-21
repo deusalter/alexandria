@@ -1,6 +1,7 @@
 /* Reader: a book open, with your marks and notes on the right and the agents on the left. */
 import { A, AGENTS, agentName, date, defaultText, defaultWork } from '../archive.js';
 import { openAsk } from '../ask.js';
+import { emit } from '../bus.js';
 import { esc, h, lead, md } from '../dom.js';
 import { hand } from '../hand.js';
 import { addNote, changeNote, noteButton, noteError, noteForm, removeNote, whileBusy } from '../notes.js';
@@ -372,6 +373,7 @@ export function mount(main, r, ctx) {
   const onSelect = () => {
     const sel = selected(P);
     if (sel || !P.selbar.el.contains(document.activeElement)) P.lastSelection = sel;
+    emit('selection', { page: P, quote: sel ? sel.quote : '' });
     if (!sel) return P.selbar.hide();
     const at = getSelection().getRangeAt(0).getBoundingClientRect(), page = P.page.getBoundingClientRect();
     P.selbar.at(at.left - page.left + at.width / 2, at.top - page.top - 44);
