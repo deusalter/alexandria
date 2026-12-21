@@ -754,6 +754,8 @@ export async function createImportBatchIndex(archiveDir) {
   }
 
   async function reloadFromDisk() {
+    // Capture generation BEFORE reading disk so any concurrent write during the scan keeps generation stale.
+    const startGen = getArchiveGeneration(archiveDir);
     clearMaps();
     const dir = sourcesDir(archiveDir);
     const entries = (await safeReadDir(dir))
@@ -778,7 +780,7 @@ export async function createImportBatchIndex(archiveDir) {
         indexSource(data, fileId);
       }
     }
-    generation = getArchiveGeneration(archiveDir);
+    generation = startGen;
   }
 
   await reloadFromDisk();
