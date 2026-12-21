@@ -746,6 +746,125 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
         await fs.rm(batchArchive, { recursive: true, force: true });
       }
     });
+
+    // 7. Regression tests for review findings: empty headings, Markdown numbers/tables/frontmatter/perf, Word moves/textboxes/dir/math/tables/title, plain text sentences
+    await check('Regression: no silent text loss across headings, Markdown numbers/tables/rules, Word constructs, and plain text', async () => {
+      // 7a. Empty headings and trailing headings must never vanish (Markdown)
+      const mdHeadings = '# One\n\n## Monday\n\n## Tuesday\n\nWrote a bit.\n\n## Ideas for later\n';
+      const rHead = await importMarkdownBuffer(tmpArchive, Buffer.from(mdHeadings, 'utf8'), 'empty-headings.md');
+      const headTexts = await Promise.all(
+        rHead.work.textIds.map(async (_, idx) =>
+          JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rHead.work.id, 'text', `${String(idx + 1).padStart(3, '0')}.json`), 'utf8'))
+        )
+      );
+      const allHeadStr = headTexts.map((t) => `${t.title} ${t.blocks.map((b) => b.text).join(' ')}`).join(' ');
+      assert.ok(allHeadStr.includes('Monday'), `Lost empty heading Monday: ${allHeadStr}`);
+      assert.ok(allHeadStr.includes('Tuesday'), `Lost Tuesday: ${allHeadStr}`);
+      assert.ok(allHeadStr.includes('Wrote a bit.'), `Lost body text: ${allHeadStr}`);
+      assert.ok(allHeadStr.includes('Ideas for later'), `Lost trailing heading Ideas for later: ${allHeadStr}`);
+
+      // Multiple leading headings without chapter split must not drop the second heading
+      const mdMultiLead = '## First Lead\n\n### Second Lead\n\nBody paragraph here.\n';
+      const rLead = await importMarkdownBuffer(tmpArchive, Buffer.from(mdMultiLead, 'utf8'), 'multi-lead.md');
+      const leadCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rLead.work.id, 'text', '001.json'), 'utf8'));
+      const leadAll = `${leadCh.title} ${leadCh.blocks.map((b) => b.text).join(' ')}`;
+      assert.ok(leadAll.includes('First Lead') && leadAll.includes('Second Lead') && leadAll.includes('Body paragraph here.'));
+
+      // 7b. Markdown preserves years and ordered list numbers, table footnotes, unreferenced notes, leading --- rule, and linear-time unmatched *
+      const mdNums = [
+        '---',
+        '',
+        'Intro paragraph after a leading horizontal rule.',
+        '',
+        '---',
+        '',
+        'My father was born in',
+        '1952. He left school early.',
+        '',
+        '1984. That was the year.',
+        '',
+        '1. Boil water',
+        '2. Add tea',
+        '3. Repeat step 2',
+        '',
+        '| Item | Value |',
+        '| --- | --- |',
+        '| cell[^b] | 2 |',
+        '',
+        '[^b]: table note preserved cleanly',
+        '[^u]: unreferenced note kept in Notes',
+      ].join('\n');
+      const rNums = await importMarkdownBuffer(tmpArchive, Buffer.from(mdNums, 'utf8'), 'md-regressions.md');
+      const numChapters = await Promise.all(
+        rNums.work.textIds.map(async (_, idx) =>
+          JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rNums.work.id, 'text', `${String(idx + 1).padStart(3, '0')}.json`), 'utf8'))
+        )
+      );
+      const numAllText = numChapters.map((c) => c.blocks.map((b) => b.text).join('\n')).join('\n');
+      const numAllFns = numChapters.flatMap((c) => c.footnotes || []).flatMap((f) => f.paragraphs).join('\n');
+      assert.ok(numAllText.includes('Intro paragraph after a leading horizontal rule.'), 'Leading --- rule ate body as frontmatter');
+      assert.ok(numAllText.includes('1952. He left school early.'), `Lost 1952: ${numAllText}`);
+      assert.ok(numAllText.includes('1984. That was the year.'), `Lost 1984: ${numAllText}`);
+      assert.ok(numAllText.includes('1. Boil water') && numAllText.includes('2. Add tea') && numAllText.includes('3. Repeat step 2'), `Lost list numbers: ${numAllText}`);
+      assert.ok(numAllFns.includes('table note preserved cleanly'), `Lost table footnote: ${numAllFns}`);
+      assert.ok(!numAllText.includes('[^b]'), 'Resolved table footnote marker should be stripped from text');
+      assert.ok(numAllText.includes('unreferenced note kept in Notes'), 'Unreferenced footnote should be kept in Notes');
+
+      // Linear-time Markdown inline delimiters on 60 KB of unmatched `*`
+      const t0 = Date.now();
+      const bigUnmatched = '# Stress\n\n' + 'a *a '.repeat(12000) + '\n';
+      await importMarkdownBuffer(tmpArchive, Buffer.from(bigUnmatched, 'utf8'), 'stress-delim.md');
+      assert.ok(Date.now() - t0 < 3000, `Unmatched delimiters took too long: ${Date.now() - t0}ms`);
+
+      // 7c. Plain text sentences starting with "Book one" / "Part two" must not vanish as headings
+      const txtSent = 'Book one flight before Friday.\n\nPart two tickets between us.\nThen pay.\n';
+      const rTxt = await importTextBuffer(tmpArchive, Buffer.from(txtSent, 'utf8'), 'sentences.txt');
+      const txtCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rTxt.work.id, 'text', '001.json'), 'utf8'));
+      const txtAll = txtCh.blocks.map((b) => b.text).join(' ').replace(/\s+/g, ' ');
+      assert.ok(txtAll.includes('Book one flight before Friday.'), `Plain text sentence vanished: ${txtAll}`);
+      assert.ok(txtAll.includes('Part two tickets between us. Then pay.'), `Second sentence mangled: ${txtAll}`);
+
+      // 7d. Word: tracked moves (w:moveTo), text boxes, w:dir, equations (m:oMath), table cell sdt/nested-table/footnote, and visible Title > stale dc:title
+      const zip = new AdmZip();
+      zip.addFile('[Content_Types].xml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>',
+        'utf8'
+      ));
+      zip.addFile('docProps/core.xml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Document1 template</dc:title><dc:creator>Ada</dc:creator></cp:coreProperties>',
+        'utf8'
+      ));
+      zip.addFile('word/footnotes.xml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?><w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:footnote w:id="1"><w:p><w:r><w:t>Cell footnote text.</w:t></w:r></w:p></w:footnote></w:footnotes>',
+        'utf8'
+      ));
+      zip.addFile('word/document.xml', Buffer.from(
+        '<?xml version="1.0" encoding="UTF-8"?>' +
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006">' +
+        '<w:body>' +
+        '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r><w:t>The Real Title</w:t></w:r></w:p>' +
+        '<w:moveFrom><w:p><w:r><w:t>Old moved copy</w:t></w:r></w:p></w:moveFrom>' +
+        '<w:moveTo><w:p><w:r><w:t>Moved paragraph survived.</w:t></w:r></w:p></w:moveTo>' +
+        '<w:p><w:r><w:t xml:space="preserve">Start </w:t></w:r><w:dir w:val="rtl"><w:r><w:t>شالوم</w:t></w:r></w:dir><w:r><w:t xml:space="preserve"> and </w:t></w:r><m:oMath><m:r><m:t>E=mc^2</m:t></m:r></m:oMath><w:r><w:t> end.</w:t></w:r></w:p>' +
+        '<w:p><w:r><mc:AlternateContent><mc:Choice><w:drawing><w:txbxContent><w:p><w:r><w:t>Sidebar box note.</w:t></w:r></w:p></w:txbxContent></w:drawing></mc:Choice></mc:AlternateContent></w:r></w:p>' +
+        '<w:tbl><w:tr><w:tc><w:sdt><w:sdtContent><w:p><w:r><w:t>Wrapped cell</w:t></w:r><w:r><w:footnoteReference w:id="1"/></w:r></w:p></w:sdtContent></w:sdt><w:tbl><w:tr><w:tc><w:p><w:r><w:t>Nested cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl></w:tc></w:tr></w:tbl>' +
+        '</w:body></w:document>',
+        'utf8'
+      ));
+      const rDocx = await importDocxBuffer(tmpArchive, zip.toBuffer(), 'word-regressions.docx');
+      assert.equal(rDocx.work.title, 'The Real Title', 'Visible Title must win over stale core.xml template title');
+      const dCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rDocx.work.id, 'text', '001.json'), 'utf8'));
+      const dText = dCh.blocks.map((b) => b.text).join('\n');
+      const dFns = (dCh.footnotes || []).flatMap((f) => f.paragraphs).join('\n');
+      assert.ok(dText.includes('Moved paragraph survived.'), `Lost w:moveTo: ${dText}`);
+      assert.ok(!dText.includes('Old moved copy'), 'w:moveFrom should not duplicate moved text');
+      assert.ok(dText.includes('شالوم'), `Lost w:dir run: ${dText}`);
+      assert.ok(dText.includes('E=mc^2'), `Lost m:oMath equation: ${dText}`);
+      assert.ok(dText.includes('Sidebar box note.'), `Lost text box: ${dText}`);
+      assert.ok(dText.includes('Wrapped cell'), `Lost w:sdt inside table cell: ${dText}`);
+      assert.ok(dText.includes('Nested cell'), `Lost nested table inside cell: ${dText}`);
+      assert.ok(dFns.includes('Cell footnote text.'), `Lost table-cell footnote: ${dFns}`);
+    });
   } finally {
     await fs.rm(tmpArchive, { recursive: true, force: true });
     await fs.rm(tmpWorkspace, { recursive: true, force: true });

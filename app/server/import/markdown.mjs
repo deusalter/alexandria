@@ -66,6 +66,7 @@ function parseFrontmatter(text) {
   const fm = {};
   const lines = match[1].split('\n');
   let currentListKey = null;
+  let hasValidKey = false;
 
   for (const line of lines) {
     if (!line.trim() || line.trim().startsWith('#')) continue;
@@ -78,6 +79,7 @@ function parseFrontmatter(text) {
     }
     const kvMatch = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
     if (kvMatch) {
+      hasValidKey = true;
       const key = kvMatch[1].toLowerCase();
       const rest = kvMatch[2].trim();
       if (rest === '') {
@@ -87,9 +89,13 @@ function parseFrontmatter(text) {
         fm[key] = parseYamlScalar(rest);
         currentListKey = null;
       }
+    } else {
+      // Non-YAML prose between two `---` rules is document content, not frontmatter!
+      return { fm: {}, body: text };
     }
   }
 
+  if (!hasValidKey) return { fm: {}, body: text };
   return { fm, body: text.slice(match[0].length) };
 }
 
@@ -215,6 +221,8 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
   const segments = [];
 
   function scan(str, flags) {
+    // Memoize unmatched delimiters per scan call so unmatched `*`/`_` stays O(N), never O(N^2)
+    const noMatchDelims = new Set();
     let i = 0;
     while (i < str.length) {
       const ch = str[i];
@@ -283,6 +291,7 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
           let matched = false;
           for (const len of [3, 2, 1]) {
             const delim = ch.repeat(len);
+            if (noMatchDelims.has(delim)) continue;
             if (str.slice(i, i + len) !== delim) continue;
             if (str[i + len] === ch) continue;
             const afterOpen = str[i + len];
@@ -299,6 +308,8 @@ function parseMarkdownInline(rawText, footnoteDefs = null) {
               i = closeIdx + len;
               matched = true;
               break;
+            } else {
+              noMatchDelims.add(delim);
             }
           }
           if (matched) continue;
@@ -752,21 +763,43 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
       continue;
     }
 
-    // GFM Pipe Table
+    // GFM Pipe Table (resolves inline markdown and footnote references inside cells)
     if (line.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
-      const headerCells = splitTableRow(line);
+      const rawHeaderCells = splitTableRow(line);
       i += 2;
-      const rows = [];
+      const rawRows = [];
       while (i < lines.length && lines[i].trim() && lines[i].includes('|') && !isHrLine(lines[i])) {
         const rowCells = splitTableRow(lines[i]);
-        if (rowCells.some(Boolean)) rows.push(rowCells);
+        if (rowCells.some(Boolean)) rawRows.push(rowCells);
         i++;
       }
-      const headers = headerCells.some(Boolean) ? [headerCells] : [];
-      const textLines = [];
-      for (const h of headers) textLines.push(h.filter(Boolean).join(' | '));
-      for (const r of rows) textLines.push(r.filter(Boolean).join(' | '));
-      const text = textLines.filter(Boolean).join('\n');
+
+      const tableRefPoints = [];
+      const parseRowRich = (rawRow) => rawRow.map((cell) => parseMarkdownInline(cell, footnoteDefs));
+      const parsedHeaderRow = rawHeaderCells.some(Boolean) ? parseRowRich(rawHeaderCells) : null;
+      const parsedBodyRows = rawRows.map(parseRowRich);
+
+      const headers = parsedHeaderRow ? [parsedHeaderRow.map((c) => c.text)] : [];
+      const rows = parsedBodyRows.map((r) => r.map((c) => c.text));
+
+      // Assemble table text while tracking exact UTF-16 offsets of any footnote refs inside cells
+      const allRichRows = [...(parsedHeaderRow ? [parsedHeaderRow] : []), ...parsedBodyRows];
+      let text = '';
+      for (const richRow of allRichRows) {
+        const nonEmptyCells = richRow.filter((c) => c.text || c.refPoints.length > 0);
+        if (!nonEmptyCells.length) continue;
+        if (text.length > 0) text += '\n';
+        for (let ci = 0; ci < nonEmptyCells.length; ci++) {
+          if (ci > 0) text += ' | ';
+          const baseOff = text.length;
+          const cell = nonEmptyCells[ci];
+          text += cell.text;
+          for (const rp of cell.refPoints) {
+            tableRefPoints.push({ at: baseOff + rp.at, id: rp.id });
+          }
+        }
+      }
+
       if (text) {
         items.push({
           kind: 'table',
@@ -774,15 +807,21 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
           headers,
           rows,
           text,
+          resolvedRefSpecs: makeResolvedRefs(tableRefPoints),
         });
       }
       continue;
     }
 
     // Unordered or Ordered List item (- / * / + / 1.)
-    const listMatch = /^ {0,3}(?:[-*+]|\d+[.)])[ \t]+(.*)$/.exec(line);
-    if (listMatch) {
-      const itemLines = [listMatch[1].trim()];
+    // Preserve ordered numbers (e.g. "1. Boil water", "1984. That was the year.") so numbers are never deleted!
+    const unorderedMatch = /^ {0,3}[-*+][ \t]+(.*)$/.exec(line);
+    const orderedMatch = !unorderedMatch ? /^ {0,3}(\d+[.)])[ \t]+(.*)$/.exec(line) : null;
+    if (unorderedMatch || orderedMatch) {
+      const firstLine = orderedMatch
+        ? `${orderedMatch[1]} ${orderedMatch[2].trim()}`
+        : unorderedMatch[1].trim();
+      const itemLines = [firstLine];
       i++;
       while (
         i < lines.length &&
@@ -833,7 +872,8 @@ async function parseMarkdownBlocks(bodyText, footnoteDefs, resolveLocalImage) {
         /^ {0,3}>\s?/.test(next) ||
         isHrLine(next) ||
         STANDALONE_IMG_RE.test(next) ||
-        /^ {0,3}(?:[-*+]|\d+[.)])[ \t]+/.test(next) ||
+        // CommonMark: only bullet lists or `1.` can interrupt a paragraph (so "1952. He left..." stays in the paragraph!)
+        /^ {0,3}(?:[-*+]|1[.)])[ \t]+/.test(next) ||
         (next.includes('|') && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
       ) {
         break;
@@ -906,6 +946,36 @@ export async function importMarkdownBuffer(archiveDir, buffer, filename = 'docum
 
   if (sections.length === 0) {
     throw httpError(400, 'No readable text could be extracted from this Markdown file.');
+  }
+
+  // Keep any unreferenced footnote definitions at the end so no note text is silently discarded
+  const referencedFnKeys = new Set();
+  for (const sec of sections) {
+    for (const it of sec.bodyItems || []) {
+      for (const rs of it.resolvedRefSpecs || []) {
+        if (rs && rs.key) referencedFnKeys.add(rs.key);
+      }
+    }
+  }
+  const unreferencedNotes = [];
+  for (const [fnId, fnData] of footnoteDefs.entries()) {
+    if (!referencedFnKeys.has(fnId)) {
+      unreferencedNotes.push({ fnId, fnData });
+    }
+  }
+  if (unreferencedNotes.length > 0) {
+    sections.push({
+      title: 'Notes',
+      label: '',
+      matter: 'back',
+      depth: 0,
+      tocAncestors: [],
+      tocParentGroup: null,
+      bodyItems: unreferencedNotes.map(({ fnId, fnData }) => ({
+        kind: 'p',
+        text: `${fnData.mark || fnId}. ${fnData.paragraphs.join('\n\n')}`,
+      })),
+    });
   }
 
   const finalTitle = fmTitle || detectedDocTitle || fileStem || 'Untitled';

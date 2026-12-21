@@ -71,17 +71,27 @@ function extractProjectGutenbergParts(text) {
 // ---------- Standalone Chapter Heading & Paragraph Classifiers ----------
 
 const CHAPTER_HEADING_RE =
-  /^(?:chapter|chap\.?|part|book|letter|canto|section|stave|act)\s+(?:\d+|[IVXLCDM]+|[A-Za-z]+(?:-[A-Za-z]+)?)\b[\s.:—–-]*(.*)$/i;
+  /^(?:chapter|chap\.?|part|book|letter|canto|section|stave|act)\s+(?:\d+|[IVXLCDM]+|[A-Za-z]+(?:-[A-Za-z]+)?)\b([\s.:—–-]*)(.*)$/i;
 
 function isExplicitChapterHeadingLine(line) {
   const trimmed = collapseProseWhitespace(line);
   if (!trimmed || trimmed.length > 110) return null;
-  if (!CHAPTER_HEADING_RE.test(trimmed)) return null;
+  const m = CHAPTER_HEADING_RE.exec(trimmed);
+  if (!m) return null;
+  const sep = m[1] || '';
   const info = parseExplicitChapterInfo(trimmed);
   if (!info) return null;
-  // Reject ordinary prose sentences that happen to start with "Part one of the plan was..."
-  if (info.rest && info.rest.split(/\s+/).length > 14) return null;
-  if (info.rest && /^(?:of|was|were|is|are|had|have|will|would|could|should)\b/i.test(info.rest)) return null;
+  if (info.rest) {
+    // Reject ordinary prose sentences like "Book one flight before Friday." or "Part two tickets between us."
+    if (info.rest.split(/\s+/).length > 14) return null;
+    if (/^(?:of|was|were|is|are|had|have|will|would|could|should)\b/i.test(info.rest)) return null;
+    const hasPunctSep = /[:.—–-]/.test(sep);
+    const isAllCaps = trimmed === trimmed.toUpperCase() && /[A-Z]/.test(trimmed);
+    // Without an explicit separator (: . — – -) or ALL CAPS, reject sentences ending in punctuation or starting lowercase
+    if (!hasPunctSep && !isAllCaps) {
+      if (/^[a-z]/.test(info.rest) || /[.!?]$/.test(info.rest)) return null;
+    }
+  }
   return info;
 }
 

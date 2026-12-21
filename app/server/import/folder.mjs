@@ -84,6 +84,17 @@ export async function importDocumentFile(archiveDir, filePath, options = {}) {
 async function collectFiles(rootDir, { recursive = true, allowedExts }) {
   const discovered = [];
   const visitedDirs = new Set();
+  let realRootDir;
+  try {
+    realRootDir = await fs.realpath(rootDir);
+  } catch {
+    return discovered;
+  }
+
+  const isInsideRoot = (candidateReal) => {
+    const rel = path.relative(realRootDir, candidateReal);
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  };
 
   async function walk(dir, relPrefix) {
     let realDir;
@@ -92,6 +103,7 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
     } catch {
       return;
     }
+    if (!isInsideRoot(realDir)) return;
     if (visitedDirs.has(realDir)) return;
     visitedDirs.add(realDir);
 
@@ -114,7 +126,9 @@ async function collectFiles(rootDir, { recursive = true, allowedExts }) {
       let isFile = entry.isFile();
       if (entry.isSymbolicLink()) {
         try {
-          const st = await fs.stat(fullPath);
+          const realTarget = await fs.realpath(fullPath);
+          if (!isInsideRoot(realTarget)) continue;
+          const st = await fs.stat(realTarget);
           isDir = st.isDirectory();
           isFile = st.isFile();
         } catch {

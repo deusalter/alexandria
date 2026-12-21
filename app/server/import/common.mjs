@@ -1546,20 +1546,21 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled' } = 
 
   // If no multi-section heading split applies, return a single chapter
   if (!topLevel) {
-    const leadingHeadings = [];
     let bodyStart = 0;
-    while (bodyStart < working.length && working[bodyStart].kind === 'h') {
-      leadingHeadings.push(working[bodyStart].text);
-      bodyStart++;
+    let firstHeading = '';
+    if (working.length > 0 && working[0].kind === 'h') {
+      firstHeading = working[0].text;
+      // Only remove the first heading when body content follows; never drop subsequent headings!
+      if (working.length > 1) bodyStart = 1;
     }
     const bodyItems = working.slice(bodyStart);
     const finalBody = bodyItems.length > 0 ? bodyItems : working;
-    const rawTitle = leadingHeadings[0] || detectedDocTitle || fallbackTitle;
+    const rawTitle = firstHeading || detectedDocTitle || fallbackTitle;
     const explicit = parseExplicitChapterInfo(rawTitle);
     const title = explicit ? (explicit.rest || explicit.label) : (cleanHeadingTitle(rawTitle) || fallbackTitle);
     const label = explicit ? explicit.label : '';
     return {
-      detectedDocTitle: detectedDocTitle || cleanHeadingTitle(leadingHeadings[0] || ''),
+      detectedDocTitle: detectedDocTitle || cleanHeadingTitle(firstHeading || ''),
       sections: [
         {
           title,
@@ -1623,6 +1624,9 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled' } = 
       } else if (current && current.isGroupHeader && !current.hasContent) {
         // Empty parent H1/H2 container before its first child -> keep it as a group header only (no empty chapter!)
         rawChunks.push({ ...current, emptyGroupOnly: true });
+      } else if (current && current.headingText) {
+        // Heading with no body under it before next sibling heading: keep it so no text is ever dropped!
+        rawChunks.push(current);
       }
       current = {
         headingText: it.text,
@@ -1643,11 +1647,11 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled' } = 
       current.hasContent = true;
     }
   }
-  if (current && current.hasContent) {
+  if (current && (current.hasContent || current.headingText || current.items.length > 0)) {
     rawChunks.push(current);
   }
 
-  // Convert non-empty chunks into sections while remembering empty group headers for nested TOC
+  // Convert chunks into sections while remembering empty group headers for nested TOC (never drop headings!)
   const sections = [];
   let pendingEmptyGroup = null;
   for (const ch of rawChunks) {
@@ -1655,13 +1659,17 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled' } = 
       pendingEmptyGroup = ch.tocParentGroup;
       continue;
     }
-    if (!ch.hasContent) continue;
+    if (!ch.hasContent && !ch.headingText && ch.items.length === 0) continue;
     const explicit = parseExplicitChapterInfo(ch.headingText);
     const cleanH = cleanHeadingTitle(ch.headingText);
     const title = explicit
       ? (explicit.rest || explicit.label)
       : (cleanH || (sections.length === 0 ? (detectedDocTitle || fallbackTitle) : `Section ${sections.length + 1}`));
     const label = explicit ? explicit.label : '';
+    const bodyItems = ch.items.length > 0
+      ? ch.items
+      : (ch.headingText ? [{ kind: 'h', level: ch.headingLevel || topLevel || 2, text: ch.headingText }] : []);
+    if (bodyItems.length === 0) continue;
     sections.push({
       title,
       label,
@@ -1670,7 +1678,7 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled' } = 
       tocAncestors: ch.tocAncestors || [],
       tocParentGroup: ch.tocParentGroup || pendingEmptyGroup || null,
       isGroupHeader: Boolean(ch.isGroupHeader),
-      bodyItems: ch.items,
+      bodyItems,
       matter: 'body',
     });
     pendingEmptyGroup = null;
