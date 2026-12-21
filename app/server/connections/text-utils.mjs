@@ -87,7 +87,9 @@ export const BOILERPLATE_CHAPTER_TITLE_RE = new RegExp(
     '^\\s*(?:title page|copyright|colophon|imprint|cover|frontispiece|illustrations|list of illustrations|index)\\s*$',
     '^\\s*(?:notes? to |endnotes|footnotes|glossary|bibliography|errata)\\b',
     '^\\s*(?:new york|london|boston|oxford|cambridge|edinburgh)\\b.*\\b\\d{4}\\s*$',
-    '^\\s*(?:life of [a-z\\s]+|biographical (?:note|sketch|introduction))\\s*$',
+    '^\\s*(?:life of [a-z\\s]+|biographical (?:note|sketch|introduction)|memoir of [a-z\\s]+)\\s*$',
+    '^\\s*(?:critical opinions|opinions of|estimates of|appreciations of)\\b',
+    '^\\s*(?:editor[’\']s (?:note|preface|introduction)|prefatory note)\\s*$',
     '^\\s*introduction\\s*$',
   ].join('|'),
   'i'
@@ -217,26 +219,39 @@ export function extractContentTokens(text, { includeDialogueFiller = false } = {
 }
 
 /**
- * Detect whether a chapter looks like edition frontmatter/backmatter/TOC rather than book prose.
+ * Detect whether a chapter looks like edition frontmatter/backmatter/TOC/editorial commentary
+ * rather than the work's own text.
  */
-export function isBoilerplateChapter(textObj) {
+export function isBoilerplateChapter(textObj, workAuthor = '') {
   if (!textObj || typeof textObj !== 'object') return true;
   const title = String(textObj.title || '').trim();
   const blocks = Array.isArray(textObj.blocks) ? textObj.blocks : [];
   if (blocks.length === 0) return true;
   if (title && BOILERPLATE_CHAPTER_TITLE_RE.test(title)) {
-    // Keep genuine author introductions if they are substantial and not a TOC/imprint,
-    // except explicit "INTRODUCTION" in omnibus editions (editorial intro) when followed by book text,
-    // and always skip Contents / Life of / Imprint / Notes to.
     if (/^introduction$/i.test(title)) {
       const sample = blocks.slice(0, 3).map((b) => b.text || '').join(' ');
-      // Editorial introductions refer to the author in third person or discuss publication history.
       if (/\b(?:treatise|published|edition|author|born in|was written|biography|readers of)\b/i.test(sample)) {
         return true;
       }
       return false;
     }
     return true;
+  }
+
+  // Detect unlabeled editorial introductions/critical commentary written in third person about the work's author
+  // (e.g., Jowett's introduction to Plato's Phaedrus or critics' opinions of Emerson).
+  if (workAuthor && blocks.length >= 4) {
+    const surname = normalizeText(workAuthor).split(/\s+/).filter((p) => p.length >= 4).pop();
+    if (surname) {
+      const opening = blocks.slice(0, 4).map((b) => (b.lines ? b.lines.map((l) => l.text).join(' ') : (b.text || ''))).join(' ');
+      const authorRe = new RegExp(`\\b${surname}\\b`, 'gi');
+      const authorHits = (opening.match(authorRe) || []).length;
+      const commentaryRe = /\b(?:dialogues?|treatise|writings? of|works? of|philosophy of|poetical works|later writings|critic|criticism|biograph|edition|translated)\b/gi;
+      const commentaryHits = (opening.match(commentaryRe) || []).length;
+      if (authorHits >= 2 && commentaryHits >= 2) {
+        return true;
+      }
+    }
   }
 
   // Very short frontmatter chapters like "Section 1" containing only title/author lines

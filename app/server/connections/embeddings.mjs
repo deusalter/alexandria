@@ -8,6 +8,7 @@
 // All cached vectors live under <archive>/.alexandria/connections-cache.json and can be deleted and rebuilt.
 
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { fnv1a, normalizeText, stemWord } from './text-utils.mjs';
@@ -471,10 +472,23 @@ export async function loadLocalModelTable(archiveDir, modelName) {
   const safeName = String(modelName).replace(/[^a-z0-9._-]/gi, '');
   if (!safeName) return null;
   const modelPath = safeResolve(archiveDir, '.alexandria', 'models', `${safeName}.json`);
-  const parsed = await readJsonIfExists(modelPath, null);
+  let raw;
+  try {
+    raw = await fs.readFile(modelPath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
   if (!parsed || typeof parsed !== 'object' || !parsed.vectors || typeof parsed.dim !== 'number') {
     return null;
   }
+  const hash = crypto.createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 16);
   const dim = Math.max(8, Math.min(512, Math.floor(parsed.dim)));
   const scale = typeof parsed.scale === 'number' && parsed.scale > 0 ? parsed.scale : 1;
   const table = new Map();
@@ -484,18 +498,21 @@ export async function loadLocalModelTable(archiveDir, modelName) {
     for (let i = 0; i < dim; i++) f[i] = Number(arr[i]) * scale;
     table.set(word.toLowerCase(), f);
   }
-  return table.size > 0 ? { dim, table, name: safeName, license: parsed.license || 'unknown' } : null;
+  return table.size > 0 ? { dim, table, name: safeName, hash, license: parsed.license || 'unknown' } : null;
 }
 
 /**
  * Explicitly fetch and verify a small permissively licensed static embedding model ONCE
  * on direct user request, saving into <archive>/.alexandria/models/<modelName>.json.
- * Never called automatically.
+ * Requires a valid 64-character SHA-256 checksum. Never called automatically.
  */
 export async function fetchLocalEmbeddingModel(archiveDir, { url, name, sha256, license = 'MIT', fetchImpl = fetch } = {}) {
   if (!archiveDir) throw new Error('archiveDir is required.');
   if (!url || typeof url !== 'string' || !/^https:\/\//i.test(url)) {
     throw new Error('Embedding model URL must be an HTTPS URL.');
+  }
+  if (typeof sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(sha256.trim())) {
+    throw new Error('A 64-character SHA-256 checksum is required to verify the embedding model.');
   }
   const safeName = String(name || 'local-static').replace(/[^a-z0-9._-]/gi, '');
   if (!safeName) throw new Error('Invalid model name.');
@@ -505,11 +522,9 @@ export async function fetchLocalEmbeddingModel(archiveDir, { url, name, sha256, 
     throw new Error(`Failed to fetch embedding model (${res?.status || 'network error'}).`);
   }
   const buf = Buffer.from(await res.arrayBuffer());
-  if (sha256) {
-    const actual = crypto.createHash('sha256').update(buf).digest('hex');
-    if (actual.toLowerCase() !== String(sha256).toLowerCase()) {
-      throw new Error('Embedding model checksum verification failed.');
-    }
+  const actual = crypto.createHash('sha256').update(buf).digest('hex');
+  if (actual.toLowerCase() !== sha256.trim().toLowerCase()) {
+    throw new Error('Embedding model checksum verification failed.');
   }
   const parsed = JSON.parse(buf.toString('utf8'));
   if (!parsed || typeof parsed !== 'object' || !parsed.vectors || typeof parsed.dim !== 'number') {
@@ -520,7 +535,7 @@ export async function fetchLocalEmbeddingModel(archiveDir, { url, name, sha256, 
   await ensureDir(modelsDir);
   const dest = safeResolve(modelsDir, `${safeName}.json`);
   await atomicWriteJson(dest, parsed);
-  return { name: safeName, path: dest, dim: parsed.dim, vocabSize: Object.keys(parsed.vectors).length, license: parsed.license };
+  return { name: safeName, path: dest, dim: parsed.dim, vocabSize: Object.keys(parsed.vectors).length, sha256: actual, license: parsed.license };
 }
 
 /**
@@ -562,8 +577,16 @@ export async function buildUnitEmbeddings(units, opts = {}) {
     idfMap.set(st, idf);
   }
 
+  // Load optional local model table BEFORE checking cache so missing, newly installed,
+  // or replaced models always invalidate stale cache entries cleanly.
+  const localTable = (!embedProvider && archiveDir && localModelName)
+    ? await loadLocalModelTable(archiveDir, localModelName)
+    : null;
+
   const fingerprint = fingerprintUnits(units);
-  const modelTag = embedProvider ? 'custom-provider' : (localModelName || 'builtin-v2');
+  const modelTag = embedProvider
+    ? 'custom-provider'
+    : (localTable ? `${localTable.name}:${localTable.hash}` : 'builtin-v2');
   const cachePath = archiveDir ? safeResolve(archiveDir, '.alexandria', 'connections-cache.json') : null;
 
   if (useCache && cachePath && !embedProvider) {
@@ -571,7 +594,7 @@ export async function buildUnitEmbeddings(units, opts = {}) {
       const cached = await readJsonIfExists(cachePath, null);
       if (
         cached &&
-        cached.version === 2 &&
+        cached.version === 3 &&
         cached.fingerprint === fingerprint &&
         cached.modelTag === modelTag &&
         typeof cached.dim === 'number' &&
@@ -619,10 +642,6 @@ export async function buildUnitEmbeddings(units, opts = {}) {
   if (typeof embedProvider === 'function' && N > 0) {
     externalVectors = await embedProvider(units.map((u) => u.contextText || u.text));
   }
-
-  const localTable = (!externalVectors && archiveDir && localModelName)
-    ? await loadLocalModelTable(archiveDir, localModelName)
-    : null;
 
   const distWordVecs = N > 0 ? trainArchiveDistributionalVectors(units, stemDf, N) : new Map();
 
@@ -725,7 +744,7 @@ export async function buildUnitEmbeddings(units, opts = {}) {
     try {
       await ensureDir(path.dirname(cachePath));
       const payload = {
-        version: 2,
+        version: 3,
         fingerprint,
         modelTag,
         dim: totalDim,

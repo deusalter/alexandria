@@ -3,13 +3,21 @@
 // into addressable passage units whose refs resolve directly via ALEXANDRIA.get(ref)
 // and whose character offsets align strictly with ALEXANDRIA.textOf(ref).
 
+import crypto from 'node:crypto';
 import {
   countWords,
   extractContentTokens,
-  fnv1a,
   isBoilerplateBlock,
   isBoilerplateChapter,
 } from './text-utils.mjs';
+
+const AGENT_NAMES = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  antigravity: 'Antigravity',
+};
+
+const HUMAN_TURN_OWNERS = new Set(['owner', 'you', 'human', 'me', 'self', 'user']);
 
 function blockTextOf(block) {
   if (!block || typeof block !== 'object') return '';
@@ -19,51 +27,47 @@ function blockTextOf(block) {
   return String(block.text || '');
 }
 
+function shortContentHash(text) {
+  return crypto.createHash('sha256').update(String(text || ''), 'utf8').digest('hex').slice(0, 12);
+}
+
 /**
- * Build a deterministic fingerprint of archive text units for cache invalidation.
+ * Build a deterministic SHA-256 fingerprint over the FULL text and contextText
+ * of every extracted archive unit so any edit anywhere invalidates the cache.
  */
 export function fingerprintUnits(units) {
-  let h1 = 2166136261;
-  let h2 = 2166136261;
+  const hash = crypto.createHash('sha256');
+  hash.update(`n=${units.length}\n`);
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
-    const part = `${u.unitId}|${u.ref}|${u.text.length}|${fnv1a(u.text.slice(0, 128))}`;
-    const v = fnv1a(part);
-    h1 = Math.imul(h1 ^ v, 16777619) >>> 0;
-    h2 = Math.imul(h2 ^ (v + i * 31), 2246822519) >>> 0;
+    hash.update(u.unitId);
+    hash.update('\0');
+    hash.update(u.ref);
+    hash.update('\0');
+    hash.update(u.text);
+    hash.update('\0');
+    hash.update(u.contextText || '');
+    hash.update('\n');
   }
-  return `${units.length}:${h1.toString(16)}:${h2.toString(16)}`;
+  return `${units.length}:${hash.digest('hex').slice(0, 32)}`;
 }
 
 /**
  * Extract addressable passage units from a loaded archive (`loadArchive` output).
  *
- * Every unit carries:
- *   unitId       unique id per extracted unit (usually === ref; for multi-para chapters/memories: ref#p<idx>)
- *   ref          canonical ALEXANDRIA id (block id, footnote id, annotation id, chapter id, memory id)
- *   type         'block' | 'footnote' | 'annotation' | 'chapter' | 'memory'
- *   provenance   'book' | 'human' | 'correspondent'
- *   workId       containing work/manuscript id, or 'memory' for human memory entries
- *   textId       containing chapter/text id when applicable
- *   workTitle    display title of book / manuscript / memory
- *   author       author name or 'You'
- *   year         publication/creation year or null
- *   chapterTitle chapter/entry title
- *   chapterIdx   0-based chapter ordinal within work (for character-drift distance)
- *   chapterCount total chapters in work
- *   blockIdx     0-based block/paragraph ordinal
- *   charOffset   start offset of `text` inside `ALEXANDRIA.textOf(ref)` (0 for single-block refs)
- *   text         verbatim text of this passage unit
- *   contextText  richer text used for embedding (includes adjacent tercets for short verse, or quote+note for annotations)
- *   words        word count
- *   tokens       content words (non-stopword)
- *   stems        stemmed content words
+ * Returns an Array of units (with non-enumerable `skippedBlocks` metadata property,
+ * or callers may inspect `extractArchiveUnitsWithStats`).
  */
-export function extractArchiveUnits(archive, opts = {}) {
+export function extractArchiveUnitsWithStats(archive, opts = {}) {
   const {
-    maxBookBlocksPerWork = 2500,
+    maxBookBlocksPerWork = Infinity,
     includeFootnotes = true,
+    mustIncludeRefs = null,
   } = opts;
+
+  const mustInclude = mustIncludeRefs
+    ? new Set(Array.isArray(mustIncludeRefs) || mustIncludeRefs instanceof Set ? mustIncludeRefs : [mustIncludeRefs])
+    : null;
 
   const works = Array.isArray(archive?.works) ? archive.works : [];
   const texts = Array.isArray(archive?.texts) ? archive.texts : [];
@@ -81,6 +85,7 @@ export function extractArchiveUnits(archive, opts = {}) {
   }
 
   const units = [];
+  let skippedBlocks = 0;
 
   // 1. Book blocks and footnotes
   for (const [workId, workTexts] of textsByWork) {
@@ -89,24 +94,21 @@ export function extractArchiveUnits(archive, opts = {}) {
     const author = work?.author || 'Unknown';
     const year = typeof work?.year === 'number' ? work.year : null;
     const chapterCount = workTexts.length;
-    let addedForWork = 0;
 
-    // If a work has huge numbers of short stanzas (e.g., 4,821 Dante tercets), sample evenly if over cap
-    // while keeping every substantive block below cap.
     const rawCandidateBlocks = [];
     for (let ci = 0; ci < workTexts.length; ci++) {
       const t = workTexts[ci];
-      if (isBoilerplateChapter(t)) continue;
+      if (isBoilerplateChapter(t, author)) continue;
       const blocks = Array.isArray(t.blocks) ? t.blocks : [];
 
       for (let bi = 0; bi < blocks.length; bi++) {
         const b = blocks[bi];
         const text = blockTextOf(b);
-        if (isBoilerplateBlock(text, { kind: b.kind || 'p', isHuman: false })) continue;
+        const explicitlyRequested = Boolean(mustInclude && (mustInclude.has(b.id) || mustInclude.has(t.id)));
+        if (!explicitlyRequested && isBoilerplateBlock(text, { kind: b.kind || 'p', isHuman: false })) continue;
         const wc = countWords(text);
+        if (wc === 0) continue;
 
-        // Build richer context for short verse stanzas so embedding captures surrounding tercets
-        // while keeping `text` strictly equal to the block's own verbatim text.
         let contextText = text;
         if ((b.type === 'stanza' || b.kind === 'verse' || t.form === 'verse') && wc < 45) {
           const parts = [];
@@ -135,6 +137,7 @@ export function extractArchiveUnits(archive, opts = {}) {
           text,
           contextText,
           words: wc,
+          explicitlyRequested,
         });
       }
 
@@ -142,7 +145,10 @@ export function extractArchiveUnits(archive, opts = {}) {
         for (let fi = 0; fi < t.footnotes.length; fi++) {
           const fn = t.footnotes[fi];
           const text = Array.isArray(fn.paragraphs) ? fn.paragraphs.join('\n\n') : '';
-          if (isBoilerplateBlock(text, { kind: 'p', isHuman: false })) continue;
+          const explicitlyRequested = Boolean(mustInclude && mustInclude.has(fn.id));
+          if (!explicitlyRequested && isBoilerplateBlock(text, { kind: 'p', isHuman: false })) continue;
+          const wc = countWords(text);
+          if (wc === 0) continue;
           rawCandidateBlocks.push({
             unitId: fn.id,
             ref: fn.id,
@@ -161,36 +167,56 @@ export function extractArchiveUnits(archive, opts = {}) {
             form: 'prose',
             text,
             contextText: text,
-            words: countWords(text),
+            words: wc,
+            explicitlyRequested,
           });
         }
       }
     }
 
-    const step = rawCandidateBlocks.length > maxBookBlocksPerWork
-      ? rawCandidateBlocks.length / maxBookBlocksPerWork
-      : 1;
+    const cap = Number.isFinite(maxBookBlocksPerWork) && maxBookBlocksPerWork > 0
+      ? Math.floor(maxBookBlocksPerWork)
+      : rawCandidateBlocks.length;
 
-    for (let pos = 0; pos < rawCandidateBlocks.length && addedForWork < maxBookBlocksPerWork; pos += step) {
-      const item = rawCandidateBlocks[Math.floor(pos)];
+    const chosenIndices = new Set();
+    if (rawCandidateBlocks.length <= cap) {
+      for (let idx = 0; idx < rawCandidateBlocks.length; idx++) chosenIndices.add(idx);
+    } else {
+      const step = rawCandidateBlocks.length / cap;
+      for (let pos = 0; pos < rawCandidateBlocks.length && chosenIndices.size < cap; pos += step) {
+        chosenIndices.add(Math.floor(pos));
+      }
+      // Always include explicitly requested refs (`about` / `between`) even when a caller sets a cap.
+      for (let idx = 0; idx < rawCandidateBlocks.length; idx++) {
+        if (rawCandidateBlocks[idx].explicitlyRequested) chosenIndices.add(idx);
+      }
+      skippedBlocks += Math.max(0, rawCandidateBlocks.length - chosenIndices.size);
+    }
+
+    const sortedIdx = [...chosenIndices].sort((a, b) => a - b);
+    for (const idx of sortedIdx) {
+      const item = rawCandidateBlocks[idx];
       const { tokens, stems } = extractContentTokens(item.contextText);
-      if (stems.length < 3) continue;
+      if (!item.explicitlyRequested && stems.length < 3) continue;
+      delete item.explicitlyRequested;
       units.push({
         ...item,
+        contentHash: shortContentHash(item.text),
         tokens,
         stems,
       });
-      addedForWork++;
     }
   }
 
   // 2. Annotations (your notes & questions on books)
   for (const a of annotations) {
     if (!a || !a.id) continue;
-    // Match client-runtime.js: textOf(annotation) = a.note || a.quote
-    const primaryText = String(a.note || a.quote || '').trim();
-    if (isBoilerplateBlock(primaryText, { isHuman: true })) continue;
-    const contextText = [a.note, a.quote].filter(Boolean).join('\n');
+    // Match client-runtime.js: textOf(annotation) = a.note || a.quote (untrimmed!)
+    const rawText = String(a.note || a.quote || '');
+    const trimmed = rawText.trim();
+    if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
+    const leadWs = rawText.length - rawText.trimStart().length;
+    const contextText = [trimmed, a.quote].filter(Boolean).join('\n');
     const { tokens, stems } = extractContentTokens(contextText);
     if (stems.length < 2) continue;
 
@@ -213,12 +239,13 @@ export function extractArchiveUnits(archive, opts = {}) {
       chapterIdx: 0,
       chapterCount: 1,
       blockIdx: 0,
-      charOffset: 0,
+      charOffset: leadWs,
       form: 'prose',
-      text: primaryText,
+      text: trimmed,
       contextText,
       quote: a.quote || '',
-      words: countWords(primaryText),
+      words: countWords(trimmed),
+      contentHash: shortContentHash(trimmed),
       tokens,
       stems,
     });
@@ -241,12 +268,14 @@ export function extractArchiveUnits(archive, opts = {}) {
 
       let cursor = 0;
       for (let pi = 0; pi < paras.length; pi++) {
-        const pText = String(paras[pi] || '');
+        const rawPara = String(paras[pi] || '');
         const paraOffset = cursor;
-        cursor += pText.length + 2; // client-runtime joins paragraphs with '\n\n'
+        cursor += rawPara.length + 2; // client-runtime joins paragraphs with '\n\n'
 
-        if (isBoilerplateBlock(pText, { isHuman: true })) continue;
-        const { tokens, stems } = extractContentTokens(pText);
+        const trimmed = rawPara.trim();
+        if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
+        const leadWs = rawPara.length - rawPara.trimStart().length;
+        const { tokens, stems } = extractContentTokens(trimmed);
         if (stems.length < 3) continue;
 
         units.push({
@@ -265,12 +294,13 @@ export function extractArchiveUnits(archive, opts = {}) {
           chapterIdx: ci,
           chapterCount,
           blockIdx: pi,
-          charOffset: paraOffset,
+          charOffset: paraOffset + leadWs,
           declaredCharacters: msCharacters.map((c) => c?.name).filter(Boolean),
           form: 'prose',
-          text: pText,
-          contextText: pText,
-          words: countWords(pText),
+          text: trimmed,
+          contextText: trimmed,
+          words: countWords(trimmed),
+          contentHash: shortContentHash(trimmed),
           tokens,
           stems,
         });
@@ -278,34 +308,72 @@ export function extractArchiveUnits(archive, opts = {}) {
     }
   }
 
-  // 4. Human memory entries (paragraphs with exact offsets into memory textOf)
+  // 4. Human memory entries (honoring entry voice AND individual turn speakers!)
   for (const h of memories) {
     if (!h || !h.id) continue;
     const baseParas = Array.isArray(h.text) ? h.text.map((p) => String(p || '')) : [];
-    const turnTexts = Array.isArray(h.turns) ? h.turns.map((t) => String(t?.text || '')) : [];
-    const allParas = baseParas.concat(turnTexts);
-    if (allParas.length === 0) continue;
+    const turns = Array.isArray(h.turns) ? h.turns : [];
+
+    const segments = [];
+    for (const p of baseParas) {
+      const isCorr = h.voice === 'correspondent';
+      segments.push({
+        raw: p,
+        provenance: isCorr ? 'correspondent' : 'human',
+        author: isCorr ? (h.with || 'Correspondent') : 'You',
+      });
+    }
+    for (const t of turns) {
+      const raw = String(t?.text || '');
+      const whoRaw = String(t?.who || '').trim();
+      const whoLow = whoRaw.toLowerCase();
+      let provenance = h.voice === 'correspondent' ? 'correspondent' : 'human';
+      let author = provenance === 'correspondent' ? (h.with || 'Correspondent') : 'You';
+      if (whoLow && AGENT_NAMES[whoLow]) {
+        provenance = whoLow;
+        author = AGENT_NAMES[whoLow];
+      } else if (whoRaw && !HUMAN_TURN_OWNERS.has(whoLow)) {
+        provenance = 'correspondent';
+        author = whoRaw;
+      } else if (whoLow && HUMAN_TURN_OWNERS.has(whoLow)) {
+        provenance = 'human';
+        author = 'You';
+      }
+      segments.push({ raw, provenance, author });
+    }
+
+    if (segments.length === 0) continue;
 
     let cursor = 0;
-    for (let pi = 0; pi < allParas.length; pi++) {
-      const pText = allParas[pi];
+    for (let pi = 0; pi < segments.length; pi++) {
+      const seg = segments[pi];
       const paraOffset = cursor;
-      cursor += pText.length + 2; // client-runtime joins text.concat(turns) with '\n\n'
+      cursor += seg.raw.length + 2; // client-runtime joins text.concat(turns) with '\n\n'
 
-      if (isBoilerplateBlock(pText, { isHuman: true })) continue;
-      const contextText = h.title ? `${h.title}. ${pText}` : pText;
+      const trimmed = seg.raw.trim();
+      if (isBoilerplateBlock(trimmed, { isHuman: true })) continue;
+      const leadWs = seg.raw.length - seg.raw.trimStart().length;
+      const contextText = h.title ? `${h.title}. ${trimmed}` : trimmed;
       const { tokens, stems } = extractContentTokens(contextText);
       if (stems.length < 2) continue;
+
+      const isCorr = seg.provenance === 'correspondent';
+      const isAgent = Boolean(AGENT_NAMES[seg.provenance]);
+      const workTitle = isAgent
+        ? `${seg.author} (${h.title || h.id})`
+        : isCorr
+          ? (h.title ? `${seg.author}: ${h.title}` : `Letter from ${seg.author}`)
+          : (h.title ? `Memory: ${h.title}` : 'Your memory');
 
       units.push({
         unitId: `${h.id}#p${pi + 1}`,
         ref: h.id,
         type: 'memory',
-        provenance: h.voice === 'correspondent' ? 'correspondent' : 'human',
+        provenance: seg.provenance,
         workId: `memory:${h.id}`,
         textId: h.id,
-        workTitle: h.title ? `Memory: ${h.title}` : 'Your memory',
-        author: h.voice === 'correspondent' ? (h.with || 'Correspondent') : 'You',
+        workTitle,
+        author: seg.author,
         year: typeof h.date === 'string' ? parseInt(h.date.slice(0, 4), 10) || null : null,
         date: h.date || null,
         memoryKind: h.kind || 'journal',
@@ -313,18 +381,23 @@ export function extractArchiveUnits(archive, opts = {}) {
         chapterIdx: 0,
         chapterCount: 1,
         blockIdx: pi,
-        charOffset: paraOffset,
+        charOffset: paraOffset + leadWs,
         form: 'prose',
-        text: pText,
+        text: trimmed,
         contextText,
-        words: countWords(pText),
+        words: countWords(trimmed),
+        contentHash: shortContentHash(trimmed),
         tokens,
         stems,
       });
     }
   }
 
-  return units;
+  return { units, skippedBlocks };
+}
+
+export function extractArchiveUnits(archive, opts = {}) {
+  return extractArchiveUnitsWithStats(archive, opts).units;
 }
 
 /**

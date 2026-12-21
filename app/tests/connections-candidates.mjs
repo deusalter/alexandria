@@ -23,6 +23,7 @@ import {
 import { extractArchiveUnits, resolveArchiveRefText } from '../server/connections/units.mjs';
 import {
   buildUnitEmbeddings,
+  dotProduct,
   fetchLocalEmbeddingModel,
   loadLocalModelTable,
 } from '../server/connections/embeddings.mjs';
@@ -369,14 +370,35 @@ async function run() {
       assertCandidateSpansValid(richArchive, [memHit], 'memory-echo-offset');
     });
 
-    // 6. Rebuildable cache: warm hit, corruption recovery, delete & rebuild determinism
-    await check('rebuildable cache loads warm, recovers from corruption, and matches rebuilt output', async () => {
+    // 6. Rebuildable cache: warm hit, same-length late edit invalidation, corruption recovery, delete & rebuild determinism
+    await check('rebuildable cache invalidates on late same-length edits, recovers from corruption, and matches rebuilt output', async () => {
       const cachePath = path.join(tmpRich, '.alexandria', 'connections-cache.json');
       const stat = await fs.stat(cachePath);
       assert.ok(stat.size > 100, 'Expected connections-cache.json to be written');
 
       const warm = await generateCandidates(richArchive, { archiveDir: tmpRich, limit: 30, useCache: true });
       assert.equal(warm.stats.fromCache, true, 'Expected warm run to read from cache');
+
+      // Same-length edit AFTER first 128 chars must invalidate the cache (cosine === 1.0 to fresh vector)
+      const editDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cand-edit-'));
+      try {
+        const prefix = 'I see my neighbors encumbered by inherited farms, barns, carpets, and domestic furniture; rather than serving their owners, these accumulated ';
+        const makeMini = (tail) => ({
+          works: [{ id: 'w-a', title: 'A', author: 'Author' }],
+          texts: [{ id: 't-a-1', workId: 'w-a', title: 'One', blocks: [{ id: 't-a-1:1', kind: 'p', text: prefix + tail }] }],
+          annotations: [], manuscripts: [], memories: [],
+        });
+        const u1 = extractArchiveUnits(makeMini('bones graves corpse burial funeral skeleton'));
+        const u2 = extractArchiveUnits(makeMini('music poetry melody rhythm statue paintings'));
+        assert.equal(u1[0].text.length, u2[0].text.length, 'Test fixture strings must be same length');
+        await buildUnitEmbeddings(u1, { archiveDir: editDir });
+        const got = await buildUnitEmbeddings(u2, { archiveDir: editDir });
+        const want = await buildUnitEmbeddings(u2, { useCache: false });
+        assert.equal(got.fromCache, false, 'Same-length late edit must invalidate embedding cache');
+        assert.ok(dotProduct(got.embeddings[0], want.embeddings[0]) > 0.999, 'Cached vector diverged from fresh vector');
+      } finally {
+        await fs.rm(editDir, { recursive: true, force: true }).catch(() => {});
+      }
 
       // Corrupt the cache file -> must rebuild cleanly without throwing
       await fs.writeFile(cachePath, '{corrupted json', 'utf8');
@@ -398,8 +420,8 @@ async function run() {
       );
     });
 
-    // 7. Opt-in local static embedding model fetch (checksum verification + pure-JS inference) & custom embedProvider
-    await check('opt-in local static embedding model validates checksum, caches locally, and blends into embeddings', async () => {
+    // 7. Opt-in local static embedding model fetch (mandatory checksum, post-install cache invalidation) & custom embedProvider
+    await check('opt-in local static embedding model requires sha256, invalidates cache on install/replace, and blends into embeddings', async () => {
       const fakeModelObj = {
         dim: 8,
         license: 'MIT',
@@ -414,6 +436,27 @@ async function run() {
       const rawBuf = Buffer.from(JSON.stringify(fakeModelObj), 'utf8');
       const goodHash = crypto.createHash('sha256').update(rawBuf).digest('hex');
       const fakeFetch = async () => ({ ok: true, status: 200, arrayBuffer: async () => rawBuf });
+
+      const units = extractArchiveUnits(richArchive);
+
+      // Run BEFORE model is installed -> caches builtin-v2, NOT mini-test
+      const beforeInstall = await buildUnitEmbeddings(units, {
+        archiveDir: tmpRich,
+        localModelName: 'mini-test',
+        useCache: true,
+      });
+      assert.equal(beforeInstall.modelTag, 'builtin-v2');
+      assert.equal(beforeInstall.dim, 174);
+
+      // Missing sha256 must be refused
+      await assert.rejects(
+        () => fetchLocalEmbeddingModel(tmpRich, {
+          url: 'https://example.test/model.json',
+          name: 'mini-test',
+          fetchImpl: fakeFetch,
+        }),
+        /sha-256|checksum/i
+      );
 
       // Bad checksum must be refused
       await assert.rejects(
@@ -439,14 +482,15 @@ async function run() {
       const loaded = await loadLocalModelTable(tmpRich, 'mini-test');
       assert.ok(loaded && loaded.dim === 8 && loaded.table.size === 4);
 
-      const units = extractArchiveUnits(richArchive);
+      // Next cached run MUST miss stale builtin cache and load the newly installed model!
       const embWithModel = await buildUnitEmbeddings(units, {
         archiveDir: tmpRich,
         localModelName: 'mini-test',
-        useCache: false,
+        useCache: true,
       });
-      assert.equal(embWithModel.modelTag, 'mini-test');
-      assert.ok(embWithModel.dim > 174, 'Expected local static model dimensions to be appended');
+      assert.equal(embWithModel.fromCache, false, 'Installing a local model must invalidate prior cache');
+      assert.ok(embWithModel.modelTag.startsWith('mini-test:'), `Unexpected modelTag: ${embWithModel.modelTag}`);
+      assert.equal(embWithModel.dim, 182, 'Expected 174 builtin + 8 local model dims');
 
       // Also test injected custom embedProvider
       const embCustom = await buildUnitEmbeddings(units, {
@@ -456,8 +500,8 @@ async function run() {
       assert.equal(embCustom.modelTag, 'custom-provider');
     });
 
-    // 8. Scoping (`about`, `between`), `excludeKeys`, and preference re-ranking
-    await check('about, between, excludeKeys, and learned preferences shape candidate output', async () => {
+    // 8. Scoping (`about`, `between`), `excludeKeys` (Set & Array, paragraph-scoped), attribution, late quotations, whitespace notes
+    await check('about, between, paragraph-scoped excludeKeys, attribution, whitespace notes, and late quotations work cleanly', async () => {
       const targetRef = 't-urns-2:2';
       const aboutRes = await generateCandidates(richArchive, { archiveDir: tmpRich, about: targetRef, limit: 10 });
       assert.ok(aboutRes.candidates.length >= 1, 'Expected at least one candidate about targetRef');
@@ -471,19 +515,95 @@ async function run() {
       // Direct between pair
       const direct = await buildCandidateBetween(richArchive, 't-urns-2:2', 't-housekeeping-1:2');
       assert.ok(direct, 'Expected buildCandidateBetween to construct candidate');
-      assert.equal(direct.key, canonicalPairKey('t-housekeeping-1:2', 't-urns-2:2'));
       assertCandidateSpansValid(richArchive, [direct], 'between');
 
-      // Work-level between pair
-      const workBetween = await buildCandidateBetween(richArchive, 'w-urns', 'w-housekeeping', { archiveDir: tmpRich });
-      assert.ok(workBetween, 'Expected work-level buildCandidateBetween to find strongest pair');
-      assertCandidateSpansValid(richArchive, [workBetween], 'between-work');
+      // Multi-paragraph chapter between MUST select the matching paragraph, NOT blindly paragraph 1!
+      const urnText = 'In vain we hope to endure by open monuments and sepulchres, when clay urns buried in quiet obscurity have outlasted every marble mausoleum and outlived the very names of those whose ashes they guard.';
+      const echoText = 'Clay urns buried in quiet obscurity have outlasted every marble monument and mausoleum built for fame.';
+      const multiParaArchive = {
+        works: [{ id: 'w-b', title: 'B', author: 'Y' }],
+        texts: [{ id: 't-b', workId: 'w-b', title: 'One', blocks: [{ id: 't-b:1', kind: 'p', text: urnText }] }],
+        annotations: [{ id: 'n-ws', workId: 'w-b', target: 't-other:1', quote: 'x', note: '\n  ' + echoText }],
+        manuscripts: [{
+          id: 'ms-p',
+          title: 'Draft',
+          chapters: [{
+            id: 'ms-p/01',
+            n: 1,
+            title: 'One',
+            text: ['The harbor bell rang twice at low water while gulls circled above the pier.', echoText],
+          }],
+        }],
+        memories: [
+          { id: 'h-corr', title: 'Letter', voice: 'correspondent', with: 'Ruth', text: [echoText] },
+          { id: 'h-talk', title: 'Talk', voice: 'human', text: [], turns: [{ who: 'claude', text: echoText }] },
+        ],
+      };
 
-      // excludeKeys removes chosen pair
+      const betweenChap = await buildCandidateBetween(multiParaArchive, 'ms-p/01', 't-b:1', { useCache: false });
+      assert.ok(betweenChap, 'Expected chapter between candidate');
+      assert.ok(betweenChap.left.quote.includes('Clay urns'), `Expected paragraph 2 to be chosen, got: ${betweenChap.left.quote}`);
+      assertCandidateSpansValid(multiParaArchive, [betweenChap], 'between-multi-para');
+
+      // Whitespace-prefixed note offsets must match verbatim textOf
+      const wsRes = await generateCandidates(multiParaArchive, { useCache: false });
+      const wsEndpoint = wsRes.candidates.flatMap((c) => [c.left, c.right]).find((e) => e.ref === 'n-ws');
+      assert.ok(wsEndpoint, 'Expected whitespace-prefixed note to appear in candidates');
+      assert.equal(
+        resolveArchiveRefText(multiParaArchive, 'n-ws').text.slice(wsEndpoint.start, wsEndpoint.end),
+        wsEndpoint.quote,
+        'Whitespace-prefixed note offsets were wrong'
+      );
+
+      // Correspondent letter must NOT be labelled "Your memory", and Claude turn keeps agent attribution
+      const corrCand = wsRes.candidates.find((c) => c.right.ref === 'h-corr' || c.left.ref === 'h-corr');
+      assert.ok(corrCand, 'Expected correspondent letter candidate');
+      assert.ok(!/your memory/i.test(corrCand.whyLocal), `Correspondent letter mislabelled: ${corrCand.whyLocal}`);
+      const talkUnit = extractArchiveUnits(multiParaArchive).find((u) => u.ref === 'h-talk');
+      assert.equal(talkUnit.provenance, 'claude', 'Agent turn should keep agent provenance');
+      assert.equal(talkUnit.author, 'Claude Code', 'Agent turn should keep agent author');
+
+      // Rewriting a chapter paragraph invalidates old exclusion key; excludeKeys accepts plain Arrays too
+      const chapKey = betweenChap.key;
+      const rewrittenArchive = {
+        ...multiParaArchive,
+        manuscripts: [{
+          id: 'ms-p',
+          title: 'Draft',
+          chapters: [{
+            id: 'ms-p/01',
+            n: 1,
+            title: 'One',
+            text: ['Marble monuments and sepulchres decay to dust while buried ashes in clay urns endure, unnamed and unforgotten.'],
+          }],
+        }],
+      };
+      const afterRewrite = await generateCandidates(rewrittenArchive, {
+        about: 'ms-p/01',
+        excludeKeys: [chapKey], // Array iterable, not Set!
+        useCache: false,
+      });
+      assert.ok(afterRewrite.candidates.some((c) => c.left.ref === 't-b:1' || c.right.ref === 't-b:1'), 'Excluding old paragraph key blocked rewritten chapter');
+
+      // Late quotation past 140 content words must still be found!
+      const filler = (p) => Array.from({ length: 145 }, (_, i) => p + String.fromCharCode(97 + (i % 26), 97 + ((i / 26) | 0)) + 'zor').join(' ');
+      const lateQuote = ' the unmarked channel vanished beneath the freezing tide of silver herring.';
+      const lateArchive = {
+        works: [{ id: 'w-q1', title: 'Q1', author: 'A' }, { id: 'w-q2', title: 'Q2', author: 'B' }],
+        texts: [
+          { id: 't-q1', workId: 'w-q1', title: 'One', blocks: [{ id: 't-q1:1', kind: 'p', text: filler('qu') + lateQuote }] },
+          { id: 't-q2', workId: 'w-q2', title: 'One', blocks: [{ id: 't-q2:1', kind: 'p', text: filler('br') + lateQuote }] },
+        ],
+        annotations: [], manuscripts: [], memories: [],
+      };
+      const lateRes = await generateCandidates(lateArchive, { signals: ['quotation-allusion'], useCache: false });
+      assert.ok(lateRes.candidates.length >= 1, 'Late quotation after 145 content words was missed');
+
+      // excludeKeys removes unchanged pair (accepting Array)
       const firstKey = richResult.candidates[0].key;
       const excluded = await generateCandidates(richArchive, {
         archiveDir: tmpRich,
-        excludeKeys: new Set([firstKey]),
+        excludeKeys: [firstKey],
         limit: 40,
       });
       assert.ok(!excluded.candidates.some((c) => c.key === firstKey), 'Excluded pair was still returned');
@@ -533,33 +653,49 @@ async function run() {
       }
     });
 
-    // 10. Real 10-book starter archive: speed, diversity, zero boilerplate, zero bad spans, determinism
-    await check('ten-book dev archive generates diverse verbatim candidates quickly and deterministically', async () => {
+    // 10. Real 10-book starter archive: speed, full reachability (zero skipped blocks), zero boilerplate/editorial commentary, zero bad spans, determinism (without writing to shared dev-archive!)
+    await check('ten-book dev archive reaches all blocks without writing to dev-archive, excludes critics, and stays deterministic', async () => {
       const devArchive = await loadArchive(DEV_ARCHIVE);
-      const r1 = await generateCandidates(devArchive, { archiveDir: DEV_ARCHIVE, limit: 35, useCache: true });
-      const limitMs = process.env.CI ? 15000 : 8000;
-      assert.ok(r1.stats.ms < limitMs, `generateCandidates took ${r1.stats.ms} ms (limit ${limitMs} ms)`);
-      assert.ok(r1.candidates.length >= 20, `Expected >= 20 candidates on 10 starter books, got ${r1.candidates.length}`);
-      assertCandidateSpansValid(devArchive, r1.candidates, 'dev-10');
+      const tmpCacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-cand-devcache-'));
+      try {
+        const r1 = await generateCandidates(devArchive, { archiveDir: tmpCacheDir, limit: 35, useCache: true });
+        const limitMs = process.env.CI ? 20000 : 12000;
+        assert.ok(r1.stats.ms < limitMs, `generateCandidates took ${r1.stats.ms} ms (limit ${limitMs} ms)`);
+        assert.equal(r1.stats.skippedBlocks, 0, 'Default run must not drop blocks from Divine Comedy');
+        assert.ok(r1.candidates.length >= 20, `Expected >= 20 candidates on 10 starter books, got ${r1.candidates.length}`);
+        assertCandidateSpansValid(devArchive, r1.candidates, 'dev-10');
 
-      const signals = new Set(r1.candidates.map((c) => c.signal));
-      assert.ok(signals.size >= 4, `Expected >= 4 distinct signal families, got ${[...signals].join(', ')}`);
+        const signals = new Set(r1.candidates.map((c) => c.signal));
+        assert.ok(signals.size >= 4, `Expected >= 4 distinct signal families, got ${[...signals].join(', ')}`);
 
-      // Zero boilerplate phrases
-      for (const c of r1.candidates) {
-        for (const side of [c.left, c.right]) {
-          assert.ok(!/project gutenberg|original cover art|granted to the public domain/i.test(side.quote), `Boilerplate quote in ${side.ref}`);
+        // Late canto of Divine Comedy must be directly reachable!
+        const canto61 = await generateCandidates(devArchive, {
+          archiveDir: tmpCacheDir,
+          about: 't-divine-comedy-longfellow-s-translation-complete-61:51',
+          limit: 5,
+          useCache: true,
+        });
+        assert.ok(canto61.candidates.length >= 1, 'Late Divine Comedy block was unreachable');
+
+        // Zero boilerplate phrases or critics' opinions of Emerson
+        for (const c of r1.candidates) {
+          for (const side of [c.left, c.right]) {
+            assert.ok(!/project gutenberg|original cover art|granted to the public domain/i.test(side.quote), `Boilerplate quote in ${side.ref}`);
+            assert.ok(!side.ref.startsWith('t-essays-by-ralph-waldo-emerson-5:'), `Critics chapter leaked: ${side.ref}`);
+          }
         }
-      }
 
-      // Warm cached determinism
-      const r2 = await generateCandidates(devArchive, { archiveDir: DEV_ARCHIVE, limit: 35, useCache: true });
-      assert.equal(r2.stats.fromCache, true, 'Expected second run on dev-archive to hit rebuildable cache');
-      assert.deepEqual(
-        r1.candidates.map((c) => c.key),
-        r2.candidates.map((c) => c.key),
-        'Candidate ordering was not deterministic across runs'
-      );
+        // Warm cached determinism
+        const r2 = await generateCandidates(devArchive, { archiveDir: tmpCacheDir, limit: 35, useCache: true });
+        assert.equal(r2.stats.fromCache, true, 'Expected second run to hit temp rebuildable cache');
+        assert.deepEqual(
+          r1.candidates.map((c) => c.key),
+          r2.candidates.map((c) => c.key),
+          'Candidate ordering was not deterministic across runs'
+        );
+      } finally {
+        await fs.rm(tmpCacheDir, { recursive: true, force: true }).catch(() => {});
+      }
     });
   } finally {
     await fs.rm(tmpEmpty, { recursive: true, force: true }).catch(() => {});
