@@ -25,10 +25,8 @@ export function markSample(k, real, pv = 0) {
   return `<svg class="ms" width="14" height="14" viewBox="0 0 14 14"><g fill="${real ? '#f4eedc' : 'none'}" stroke="${css(PROV_COL[pv])}" stroke-width="1.15">${P}</g></svg>`;
 }
 
-const HAND = ['from a book', 'in her own hand', 'Claude’s', 'Codex’s', 'Antigravity’s'];
-const HAND_SHORT = ['book', 'her hand', 'Claude', 'Codex', 'Antigravity'];
-const HAND_LIVE = ['from a book', 'your own', 'Claude’s', 'Codex’s', 'Antigravity’s'];
-const HAND_SHORT_LIVE = ['book', 'yours', 'Claude', 'Codex', 'Antigravity'];
+const HAND = ['from a book', 'your own', 'Claude’s', 'Codex’s', 'Antigravity’s'];
+const HAND_SHORT = ['book', 'yours', 'Claude', 'Codex', 'Antigravity'];
 const TYPE_WORD = { work: 'a work', author: 'an author', passage: 'a passage', note: 'a note', memory: 'a memory', scene: 'a scene', character: 'a character', motif: 'a motif', hypothesis: 'a hypothesis', discovery: 'a discovery' };
 const REF_TYPE_WORD = { work: 'a work', text: 'a chapter', passage: 'a passage', block: 'a passage', footnote: 'a footnote', manuscript: 'a manuscript', chapter: 'a manuscript chapter', character: 'a character', annotation: 'a note', memory: 'a memory', motif: 'a motif', hypothesis: 'a hypothesis', discovery: 'a discovery', interpretation: 'an interpretation', research: 'a research note', understanding: 'an agent note', summons: 'a summon' };
 const BOILERPLATE_RE = /project gutenberg|gutenberg\.org|gutenberg-tm|pglaf|distributed proofreading/i;
@@ -36,21 +34,16 @@ export const fmtYear = (y) => (typeof y === 'number' && isFinite(y) ? (y < 0 ? `
 
 export function fieldBook(W, i, rels, { fmt, hosted = false }) {
   const n = W.g.nodes[i], ref = n.ref, A = W.A;
-  const isLive = !!W.isLive;
   const pv = W.prov[i], h = W.heads[W.headIndex[W.head[i]]], massif = W.massifs[W.cl[i]];
   const onSlopes = W.head[i] === i ? `a summit of ${escH(massif.name)} (${fmt(h.count)} records on its slopes)` : `on the slopes of ${escH(short(W.g.nodes[h.node].label, 40))}, ${escH(massif.name)}`;
   let body;
-  if (ref) body = realText(A, ref, isLive);
-  else body = `<p class="gen">A generated survey point. Its name is plausible, not true: it was grown around the real records to give the land its true density, and no text stands behind it.</p>`;
-  const handArr = isLive ? HAND_LIVE : HAND;
-  const handShort = isLive ? HAND_SHORT_LIVE : HAND_SHORT;
-  const refType = isLive && ref ? A.typeOf(ref) : null;
-  const typeWord = (isLive && refType && REF_TYPE_WORD[refType]) || TYPE_WORD[TYPE_NAMES[W.type[i]]];
+  if (ref) body = realText(A, ref);
+  else body = '<p class="gen">This record has no text of its own.</p>';
+  const refType = ref ? A.typeOf(ref) : null;
+  const typeWord = (refType && REF_TYPE_WORD[refType]) || TYPE_WORD[TYPE_NAMES[W.type[i]]];
   const yrStr = fmtYear(n.year);
-  const kindMeta = isLive
-    ? `${typeWord}, ${handArr[pv]}${yrStr ? ` · ${pv === 0 ? yrStr : 'entered ' + yrStr}` : ''}`
-    : `${typeWord}, ${handArr[pv]} · entered ${n.year} · ${W.real[i] ? 'a real record' : 'generated'}`;
-  const openBtn = hosted && isLive && (n.ref || n.id)
+  const kindMeta = `${typeWord}, ${HAND[pv]}${yrStr ? ` · ${pv === 0 ? yrStr : 'entered ' + yrStr}` : ''}`;
+  const openBtn = hosted && (n.ref || n.id)
     ? `<div class="actions"><button type="button" class="open-btn" data-open>Open in archive →</button></div>`
     : '';
   // relations: the drawn forty grouped by kind, the rest counted by kind and destination
@@ -66,9 +59,9 @@ export function fieldBook(W, i, rels, { fmt, hosted = false }) {
       const away = W.cl[j] !== W.cl[i] ? ` <span class="away" data-m="${W.cl[j]}">${escH(W.massifs[W.cl[j]].name)}</span>` : '';
       const conf = k === KIND.inferred ? `, confidence ${W.conf[e].toFixed(2)}` : '';
       const edgeObj = W.g.edges[e];
-      const showWhy = isLive && edgeObj && edgeObj.why && (W.cl[j] !== W.cl[i] || ep !== 0 || (k !== KIND.contains && !/^Sequential chapters in /.test(edgeObj.why)));
+      const showWhy = edgeObj && edgeObj.why && (W.cl[j] !== W.cl[i] || ep !== 0 || (k !== KIND.contains && !/^Sequential chapters in /.test(edgeObj.why)));
       const whyHtml = showWhy ? `<div class="why">${escH(edgeObj.why)}</div>` : '';
-      rel += `<li data-j="${j}">${markSample(W.type[j], W.real[j], W.prov[j])}<span class="dir">${out ? '→' : '←'}</span> <span class="nm p${W.prov[j]}${W.real[j] ? '' : ' gen'}">${escH(short(other.label, 58))}</span>${away}<span class="how"> · ${handShort[ep]}${conf}</span>${whyHtml}</li>`;
+      rel += `<li data-j="${j}">${markSample(W.type[j], W.real[j], W.prov[j])}<span class="dir">${out ? '→' : '←'}</span> <span class="nm p${W.prov[j]}${W.real[j] ? '' : ' gen'}">${escH(short(other.label, 58))}</span>${away}<span class="how"> · ${HAND_SHORT[ep]}${conf}</span>${whyHtml}</li>`;
     }
     rel += '</ul>';
   }
@@ -79,7 +72,7 @@ export function fieldBook(W, i, rels, { fmt, hosted = false }) {
     const more = agg.size > 8 ? ', and a few more' : '';
     rel += `<p class="rest">Not drawn, to keep the land readable: ${fmt(rest.length)} more — ${parts.join('; ')}${more}.</p>`;
   }
-  const closeHint = hosted && isLive ? 'Enter opens in archive · Esc closes · a line walks you there' : 'Esc closes the book · a line walks you there';
+  const closeHint = hosted ? 'Enter opens in archive · Esc closes · a line walks you there' : 'Esc closes the book · a line walks you there';
   return `<div class="leaf">
     <div class="hd">Survey point ${fmt(i + 1)} · ${onSlopes}</div>
     <h2 class="p${pv}${W.real[i] ? '' : ' gen'}">${escH(n.label)}</h2>
@@ -108,7 +101,7 @@ function excerptFromBlocks(blocks, maxChars = 480) {
   return out;
 }
 
-function realText(A, ref, isLive = false) {
+function realText(A, ref) {
   const type = A.typeOf(ref), it = A.get(ref);
   if (!it) return `<p class="src">${escH(A.label(ref) || ref)}</p>`;
   const P = (s) => (s ? `<p>${md(s)}</p>` : '');
@@ -117,12 +110,12 @@ function realText(A, ref, isLive = false) {
   try {
     if (type === 'work') {
       const yStr = yrOf(it);
-      const chCount = isLive && Array.isArray(A.texts) ? A.texts.filter((t) => t.workId === it.id).length : 0;
+      const chCount = Array.isArray(A.texts) ? A.texts.filter((t) => t.workId === it.id).length : 0;
       const meta = [it.author, yStr, it.translator ? 'tr. ' + it.translator : '', it.status, chCount ? `${chCount} ${chCount === 1 ? 'chapter' : 'chapters'}` : ''].filter(Boolean).map(escH).join(' · ');
       h += (meta ? `<p class="src">${meta}</p>` : '') + (it.note ? `<p class="hand">${md(it.note)}</p>` : '');
       if (it.passages && it.passages[0]) {
         h += `<blockquote>${md(trunc(it.passages[0].text, 420))}</blockquote>`;
-      } else if (isLive && Array.isArray(A.texts)) {
+      } else if (Array.isArray(A.texts)) {
         const firstCh = A.texts.find((t) => t.workId === it.id && t.blocks && t.blocks.length);
         const ex = firstCh ? excerptFromBlocks(firstCh.blocks, 420) : [];
         if (ex.length) h += ex.map((p) => `<blockquote>${md(p)}</blockquote>`).join('');
@@ -138,14 +131,14 @@ function realText(A, ref, isLive = false) {
     } else if (type === 'manuscript') {
       h += (it.premise ? `<p class="hand">${md(it.premise)}</p>` : '') + `<p class="src">${[it.kind, it.status, it.words ? `${it.words.toLocaleString('en-GB')} words` : ''].filter(Boolean).map(escH).join(' · ')}</p>`;
     } else if (type === 'motif') {
-      h += (it.gloss ? `<p class="hand">${md(it.gloss)}</p>` : '') + `<p class="src">${isLive ? 'in your notes since' : 'in her notes since'} ${escH(it.since)}</p>`;
+      h += (it.gloss ? `<p class="hand">${md(it.gloss)}</p>` : '') + `<p class="src">in your notes since ${escH(it.since)}</p>`;
     } else if (type === 'annotation') {
       h += (it.quote ? `<blockquote>${md(it.quote)}</blockquote>` : '') + (it.note ? `<p class="hand">${md(it.note)}</p>` : '') + `<p class="src">${escH(it.kind || 'note')}${it.target ? ' on ' + escH(A.label(it.target) || '') : ''}${it.date ? ', ' + A.formatDate(it.date) : ''}</p>`;
     } else if (type === 'hypothesis') {
       const c = it.history && it.history.length ? it.history[it.history.length - 1].confidence : it.confidence;
-      h += P(it.claim) + `<p class="src">${escH(it.status || 'hypothesis')}${c != null ? `, confidence ${(+c).toFixed(2)}` : ''}</p>` + (it.human ? `<p class="hand">${isLive ? 'Your reply:' : 'Her reply:'} ${md(it.human.text)}</p>` : '');
+      h += P(it.claim) + `<p class="src">${escH(it.status || 'hypothesis')}${c != null ? `, confidence ${(+c).toFixed(2)}` : ''}</p>` + (it.human ? `<p class="hand">Your reply: ${md(it.human.text)}</p>` : '');
     } else if (type === 'discovery') {
-      h += (it.thesis ? `<p><em>${md(it.thesis)}</em></p>` : '') + P(trunc(it.explanation, 600)) + `<p class="src">${[it.kind, it.status, it.strength != null ? `strength ${(+it.strength).toFixed(2)}` : ''].filter(Boolean).map(escH).join(' · ')}</p>` + (it.response ? `<p class="hand">${isLive ? 'Your answer:' : 'Her answer:'} ${md(it.response.text)}</p>` : '');
+      h += (it.thesis ? `<p><em>${md(it.thesis)}</em></p>` : '') + P(trunc(it.explanation, 600)) + `<p class="src">${[it.kind, it.status, it.strength != null ? `strength ${(+it.strength).toFixed(2)}` : ''].filter(Boolean).map(escH).join(' · ')}</p>` + (it.response ? `<p class="hand">Your answer: ${md(it.response.text)}</p>` : '');
     } else if (type === 'chapter') {
       h += P(it.summary) + (it.opening && it.opening[0] ? `<blockquote>${md(trunc(it.opening[0], 420))}</blockquote>` : it.text && it.text[0] ? `<blockquote>${md(trunc(it.text[0], 420))}</blockquote>` : '') + `<p class="src">${[it.status, it.words ? `${it.words.toLocaleString('en-GB')} words` : ''].filter(Boolean).map(escH).join(', ')}</p>`;
     } else if (type === 'character') {
@@ -167,14 +160,13 @@ function realText(A, ref, isLive = false) {
 export function quoteFor(A, ref) {
   if (!ref) return null;
   const type = A.typeOf(ref), it = A.get(ref); if (!it) return null;
-  const isLive = Boolean(A && A.meta && A.meta.live);
   let text = '', who = '';
-  if (type === 'motif') { text = it.gloss; who = `${isLive ? 'your' : 'her'} gloss on ${it.name}`; }
-  else if (type === 'annotation') { text = it.note || it.quote; who = it.note ? `${isLive ? 'your' : 'her'} note in the margin, ${A.formatDate(it.date)}` : A.label(it.target); }
+  if (type === 'motif') { text = it.gloss; who = `your gloss on ${it.name}`; }
+  else if (type === 'annotation') { text = it.note || it.quote; who = it.note ? `your note in the margin, ${A.formatDate(it.date)}` : A.label(it.target); }
   else if (type === 'memory') { text = (it.text || [])[0] || ''; who = `${it.kind}, ${A.formatDate(it.date)}${it.title ? ' — ' + it.title : ''}`; }
   else if (type === 'discovery') { text = it.thesis; who = `discovery by ${it.agent}, ${A.formatDate(it.date)} (${it.status})`; }
   else if (type === 'hypothesis') { text = it.claim; who = `${it.agent || A.provenanceOf(ref)}’s hypothesis, ${it.status}`; }
-  else if (type === 'work') { text = it.note || ''; who = `${isLive ? 'your' : 'her'} note on ${it.short || it.title}`; }
+  else if (type === 'work') { text = it.note || ''; who = `your note on ${it.short || it.title}`; }
   else if (type === 'chapter') { text = it.summary || (it.text && it.text[0]) || (it.opening && it.opening[0]) || ''; who = A.label(ref); }
   else if (type === 'text') { const ex = excerptFromBlocks(it.blocks, 240); text = ex[0] || ''; who = A.label(ref); }
   else if (type === 'passage' || type === 'block') { text = A.textOf(ref) || ''; who = A.label(ref); }

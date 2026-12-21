@@ -618,7 +618,7 @@ float vn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
 float fbm2(vec2 p){ float s = 0.0, a = 0.5; for (int k = 0; k < 5; k++) { s += a * vn2(p); p = p * 2.03 + vec2(17.1, 5.3); a *= 0.5; } return s; }
 vec2 uvOf(vec3 rd){ float f = dot(rd, uFwd); return vec2(dot(rd, uRight) / (f * uTanH * uAspect), dot(rd, uUp) / (f * uTanH)) * 0.5 + 0.5; }
-// the sky above the water for any ray at or above the horizon: twilight scattering, crepuscular fan, aurora curtains, layered clouds, sea-haar & three Fife ridges
+// the sky above the water for any ray at or above the horizon: twilight scattering, crepuscular fan, aurora curtains, layered clouds, sea-haar & three distant hill ridges
 vec3 skyLand(vec3 rd, float pxEl, out float landM){
   vec3 sky = texture(uSky, clamp(uvOf(rd), vec2(0.0), vec2(1.0))).rgb * uWB;
   float el = asin(clamp(rd.y, -1.0, 1.0)), az = atan(rd.x, -rd.z);
@@ -629,7 +629,7 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
   float sunVis = clamp(1.0 + uSun.y * 6.5, 0.0, 1.0);
   float sunFan = pow(toSun, 4.2) * exp(-max(rd.y, 0.0) * 6.0) * sunVis;
   sky += uCloudWarm * sunFan * (0.34 + 0.18 * uGlint) * (1.0 - uMist * 0.55);
-  // subtle physical crepuscular dusk rays fanning upward from behind the western Fife hills
+  // subtle physical crepuscular dusk rays fanning upward from behind the western hills
   if (sunVis > 0.08 && uCloud > 0.12 && uMist < 0.7 && rd.y > 0.0) {
     vec2 sunTan = vec2(-uSun.z, uSun.x);
     float rAng = atan(rd.y + 0.032, dot(rd.xz, normalize(sunTan)) + 0.001);
@@ -647,7 +647,7 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
     vec3 sCol = mix(vec3(0.84, 0.90, 1.0), vec3(1.0, 0.92, 0.80), step(0.9965, sv));
     sky += sCol * star * tw * (uNight - 0.22) * (0.90 + 0.65 * uAurora) * (1.0 - uCloud * 0.65);
   }
-  // Firth of Forth northern lights (aurora borealis): sculpted emerald-jade & violet curtains sitting cleanly behind dense dark flocks
+  // northern lights (aurora borealis): sculpted emerald-jade & violet curtains sitting cleanly behind dense dark flocks
   if (uAurora > 0.01 && rd.y > 0.015) {
     float tA = uTime * 0.055;
     vec2 ap = vec2(az * 1.75, rd.y);
@@ -700,7 +700,7 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
     float litMix = clamp(lit * (0.38 + 0.80 * sunSlope) + rimEdge * lit * 0.78, 0.0, 1.0);
     sky = mix(sky, mix(under, glowc, litMix), cov * 0.90 * (1.0 - uMist * 0.55));
   }
-  // Scottish sea-haar: luminous pearl-silver coastal fog rolling across the lower sky
+  // sea-haar: luminous pearl-silver coastal fog rolling across the lower sky
   vec3 mistCol = mix(vec3(0.76, 0.79, 0.81), uSkyLow * 0.82, 0.45) * max(0.35, dot(sky, vec3(0.30, 0.50, 0.20)) * 1.15);
   if (uMist > 0.01) {
     float mBank = fbm2(vec2(az * 2.6 + uTime * 0.012, el * 22.0 + 3.1));
@@ -708,7 +708,7 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
     sky = mix(sky, mistCol, clamp(mVeil * 0.78, 0.0, 0.82));
   }
   float pxE = pxEl;
-  // three receding Fife hill ridges: distant misty Lomond ridge, middle slate hills, dark near pine-shore
+  // three receding hill ridges: distant misty ridge, middle slate hills, dark near pine-shore
   float hLomond = radians(0.45 + 2.75 * pow(fbm1(az * 3.1 + 1.4), 2.2));
   float hFar = radians(0.22 + 1.78 * pow(fbm1(az * 4.6 + 5.2), 2.3));
   float hNear = radians(0.05 + 0.54 * pow(fbm1(az * 11.5 + 9.0), 1.8));
@@ -719,7 +719,7 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
   vec3 lomCol = mix(sky, haze, 0.58 - 0.18 * uHaze) * (0.44 - 0.08 * uHaze);
   vec3 farCol = mix(sky, haze, 0.44 - 0.18 * uHaze) * (0.24 - 0.06 * uHaze);
   vec3 nearCol = haze * 0.055 + vec3(0.0016, 0.0020, 0.0038);
-  // in sea-haar, distant Fife ridges dissolve softly like sumi-e ink washes
+  // in sea-haar, distant ridges dissolve softly like sumi-e ink washes
   if (uMist > 0.01) {
     lomCol = mix(lomCol, mistCol * 0.88, uMist * 0.78);
     farCol = mix(farCol, mistCol * 0.68, uMist * 0.64);
@@ -731,14 +731,14 @@ vec3 skyLand(vec3 rd, float pxEl, out float landM){
   // subtle coastal mist hugging the valley between the near shore and far hills
   float bayMist = smoothstep(0.020, 0.0, abs(el - hNear)) * (1.0 - mNear) * (0.16 + 0.24 * uHaze + 0.38 * uMist) * (1.0 - uNight * 0.60);
   sky = mix(sky, mix(haze, mix(uCloudWarm * 0.65, mistCol, uMist), 0.38), clamp(bayMist, 0.0, 0.85));
-  // twinkling distant Fife harbour & shore lights + quiet headland lighthouse pulse as dusk deepens
+  // twinkling distant harbour & shore lights + quiet headland lighthouse pulse as dusk deepens
   float lightGate = max(uNight, uLights);
   if (lightGate > 0.01) {
     float cell = floor(az * 860.0);
     float tw = 0.72 + 0.28 * sin(uTime * (1.4 + 2.0 * hn(cell * 3.1)) + cell * 19.0);
     float lights = step(0.9955, hn(cell)) * mNear * smoothstep(0.0, 1.5 * pxE, hNear - el) * (1.0 - smoothstep(3.5 * pxE, 8.0 * pxE, hNear - el));
     land += vec3(1.0, 0.75, 0.42) * lights * lightGate * tw * 0.88 * (1.0 - uMist * 0.55);
-    // distant Inchkeith / Fife headland beacon: one tiny warm periodic gleam on the eastern ridge
+    // distant headland beacon: one tiny warm periodic gleam on the eastern ridge
     float bAz = az - 0.145;
     float bEl = el - hNear * 0.78;
     float bPulse = pow(max(0.0, sin(uTime * 0.95)), 12.0);
@@ -761,13 +761,13 @@ void main(){
     vec3 r2 = rd; if (uWater < 0.5) r2.y = max(r2.y, 0.0);
     scene = skyLand(r2, pxEl, lm);
   } else {
-    // the Forth: a deep, luminous rippled mirror reflecting the twilight sky, aurora/clouds, shore, sun-path and flocks
+    // the water: a deep, luminous rippled mirror reflecting the twilight sky, aurora/clouds, shore, sun-path and flocks
     float hUv = clamp(uvOf(normalize(vec3(rd.x, 0.0, rd.z))).y, 0.02, 0.95);
     float wFrac = clamp((hUv - vUv.y) / max(hUv, 0.01), 0.0, 1.0);
     float dn = 1.0 / max(-rd.y, 0.004);
     vec2 wp = rd.xz * dn;
     float t = uTime * (0.20 + 0.64 * uWind);
-    // anisotropic horizontal Firth wavelets + swell
+    // anisotropic horizontal wavelets + swell
     vec2 g = vec2(fbm2(wp * vec2(0.65, 3.4) + vec2(t * 0.22, t)) - 0.5,
                   fbm2(wp * vec2(1.10, 4.8) - vec2(0.0, t * 0.74) + 9.0) - 0.5);
     float fineRipple = vn2(wp * vec2(2.8, 15.0) + vec2(t * 0.42, -t * 1.15)) - 0.5;
@@ -782,13 +782,13 @@ void main(){
     // crisp horizontal wave-crest & trough shading so water reads as living liquid, not a flat smudge
     float crest = (g.y * 0.80 + fineRipple * 0.55) * (0.40 + 0.60 * wFrac) * (0.45 + 0.85 * uWind);
     scene *= 0.90 + 0.20 * crest;
-    // shimmering golden sun-path across the rippled Firth below the western sun
+    // shimmering golden sun-path across the rippled water below the western sun
     float sunAzAlign = max(0.0, dot(normalize(rd.xz), normalize(uSun.xz)));
     float glitterMask = pow(sunAzAlign, 12.0 + 16.0 * (1.0 - uWind));
     float facet = smoothstep(0.06, 0.34, fineRipple * 0.90 + g.y * 0.58);
     float sunVis = clamp(1.0 + uSun.y * 5.2, 0.0, 1.0);
     scene += uCloudWarm * glitterMask * (0.20 + 0.85 * facet) * sunVis * smoothstep(0.0, 0.06, wFrac) * (1.0 - 0.35 * wFrac) * (0.68 + 0.45 * uGlint) * (1.0 - uMist * 0.65);
-    // in aurora mode, catch subtle emerald-cyan glint facets across the rippled Forth without washing out flock reflections
+    // in aurora mode, catch subtle emerald-cyan glint facets across the rippled water without washing out flock reflections
     if (uAurora > 0.01) {
       float auFacet = smoothstep(0.12, 0.40, fineRipple * 0.85 + g.y * 0.55);
       scene += vec3(0.10, 0.76, 0.56) * auFacet * uAurora * smoothstep(0.0, 0.08, wFrac) * (0.14 + 0.22 * uWind);
