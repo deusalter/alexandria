@@ -465,7 +465,7 @@ function relationsOf(i) {
 let focusRel = null;
 function setFocusNode(i) {
   if (i === focusNode) return;
-  focusNode = i;
+  focusNode = i; if (sched) sched.nudge();   // one more frame: the plate and its names follow what is in focus
   if (i < 0) { focusRel = null; focus.fill(128); R.setFocus(focus); R.setFocusEdges([]); return; }
   focus.fill(60);
   focusRel = relationsOf(i);
