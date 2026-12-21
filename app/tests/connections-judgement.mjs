@@ -19,12 +19,15 @@ import { createAnnotation, createMemoryEntry } from '../server/writes.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { buildCandidateBetween, generateCandidates } from '../server/connections/candidates.mjs';
 import { resolveArchiveRefText, extractArchiveUnits } from '../server/connections/units.mjs';
+import { locateVerbatimQuote } from '../server/connections/text-utils.mjs';
 import {
   answerContestedDiscovery,
   buildJudgePrompt,
   checkRefsPrivacy,
   extractJsonObjectWithPredicate,
   judgeCandidate,
+  JUDGE_AGENT_IDS,
+  runIsolatedAgentPrompt,
   strengthLabel,
   validateJudgementOutput,
 } from '../server/connections/judge.mjs';
@@ -557,6 +560,168 @@ async function run() {
       );
       const afterCount = (await readOutbound(tmpDir)).length;
       assert.equal(afterCount, beforeCount, 'Aborted call must not log a fake outbound record');
+    });
+
+    // 9. Unisolatable live CLIs (codex, antigravity) are refused cleanly with zero outbound logged
+    await check('live CLI judging permits only tool-less claude and refuses codex/antigravity cleanly', async () => {
+      assert.deepEqual(JUDGE_AGENT_IDS, ['claude']);
+      const beforeOut = (await readOutbound(tmpDir)).length;
+      for (const unsafe of ['codex', 'antigravity']) {
+        await assert.rejects(
+          () => runIsolatedAgentPrompt({ agent: unsafe, prompt: 'test' }),
+          /cannot be restricted to the two passages alone/i
+        );
+        await assert.rejects(
+          () => judgeCandidate(tmpDir, archive, cand, { agent: unsafe }),
+          /cannot be restricted to the two passages alone/i
+        );
+      }
+      assert.equal((await readOutbound(tmpDir)).length, beforeOut, 'Refused agent wrote to outbound ledger');
+    });
+
+    // 10. Timeout settles promptly even when a detached helper outlives the CLI; UTF-8 chunks stay intact
+    await check('runIsolatedAgentPrompt times out promptly despite lingering helper processes and decodes split UTF-8 chunks cleanly', async () => {
+      const stubDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-judge-stub-'));
+      let helperPid = null;
+      try {
+        const pidFile = path.join(stubDir, 'helper.pid');
+        const hangStub = path.join(stubDir, 'hang.mjs');
+        await fs.writeFile(
+          hangStub,
+          `import fs from 'node:fs'; import { spawn } from 'node:child_process';\n` +
+          `const h = spawn(process.execPath, ['-e', 'setTimeout(()=>{}, 20000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });\n` +
+          `fs.writeFileSync(${JSON.stringify(pidFile)}, String(h.pid));\n` +
+          `h.unref();\n` +
+          `setTimeout(() => process.exit(1), 80);\n`,
+          'utf8'
+        );
+
+        const t0 = Date.now();
+        await assert.rejects(
+          () => runIsolatedAgentPrompt({
+            agent: 'claude',
+            prompt: 'x',
+            timeoutMs: 500,
+            bin: { executable: process.execPath, prefixArgs: [hangStub] },
+          }),
+          /timed out/i
+        );
+        const elapsed = Date.now() - t0;
+        assert.ok(elapsed < 4000, `Timeout hung on lingering helper process (${elapsed} ms)`);
+
+        const pidStr = await fs.readFile(pidFile, 'utf8').catch(() => '');
+        helperPid = Number(pidStr.trim()) || null;
+        if (helperPid) {
+          try { process.kill(helperPid, 'SIGKILL'); } catch {}
+        }
+
+        // Multi-byte curly apostrophe (0xE2 0x80 0x99) split across stdout chunks must not corrupt!
+        const utf8Stub = path.join(stubDir, 'utf8.mjs');
+        await fs.writeFile(
+          utf8Stub,
+          `const line = JSON.stringify({ type: 'result', result: 'my father\\u2019s name' }) + '\\n';\n` +
+          `const buf = Buffer.from(line, 'utf8');\n` +
+          `const cut = buf.indexOf(0xE2) + 1;\n` +
+          `process.stdout.write(buf.subarray(0, cut));\n` +
+          `setTimeout(() => { process.stdout.write(buf.subarray(cut)); }, 25);\n`,
+          'utf8'
+        );
+        const decoded = await runIsolatedAgentPrompt({
+          agent: 'claude',
+          prompt: 'x',
+          timeoutMs: 5000,
+          bin: { executable: process.execPath, prefixArgs: [utf8Stub] },
+        });
+        assert.equal(decoded, 'my father’s name');
+        assert.ok(!decoded.includes('\uFFFD'), 'Multi-byte UTF-8 sequence corrupted across chunks');
+      } finally {
+        if (helperPid) { try { process.kill(helperPid, 'SIGKILL'); } catch {} }
+        await fs.rm(stubDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    // 11. Same-book character drift across chapters, tasteEntries privacy+outbound logging, word boundaries, İ offset safety, draft opening, and strict contest stance
+    await check('character drift kind fallback, taste privacy/logging, Unicode/word-boundary quotes, draft opening, and strict contest stance all work', async () => {
+      // Unicode İ lowercase expansion (1 -> 2 code units) must NOT shift offsets!
+      const uniText = 'İİ came home. The sea was calm and the men slept well.';
+      const uniLoc = locateVerbatimQuote(uniText, 'the sea was calm and', { wholeWords: true });
+      assert.ok(uniLoc, 'Expected quote match after İ characters');
+      assert.equal(uniLoc.quote, 'The sea was calm and');
+      assert.equal(uniText.slice(uniLoc.start, uniLoc.end), 'The sea was calm and');
+
+      // Mid-word quote must be rejected when wholeWords: true
+      assert.equal(locateVerbatimQuote('The weather was calm and good', 'eather was calm and goo', { wholeWords: true }), null);
+
+      // Draft chapter with text: [] and non-empty opening must resolve its opening text!
+      const openingArchive = {
+        works: [{ id: 'w-drift', title: 'Northern Survey', author: 'Mary Chronicler', year: 1818 }],
+        texts: [
+          { id: 't-drift-1', workId: 'w-drift', title: 'Ch 1', blocks: [{ id: 't-drift-1:1', kind: 'p', text: 'Clara spoke with bright ardour and bold confidence before the northern voyage.' }] },
+          { id: 't-drift-2', workId: 'w-drift', title: 'Ch 4', blocks: [{ id: 't-drift-2:1', kind: 'p', text: 'Clara wandered alone in bitter remorse and quiet dread after the wreck.' }] },
+        ],
+        annotations: [],
+        manuscripts: [{
+          id: 'ms-open',
+          title: 'Draft',
+          chapters: [{ id: 'ms-open/01', n: 1, title: 'First', text: [], opening: ['The tide retreated past the harbour posts at dawn.'] }],
+        }],
+        memories: [],
+      };
+      const openResolved = resolveArchiveRefText(openingArchive, 'ms-open/01');
+      assert.equal(openResolved.text, 'The tide retreated past the harbour posts at dawn.');
+
+      // Same-book character-drift candidate accepted even if agent picks kind: 'tension' (normalized to character-drift)
+      const driftCand = {
+        key: 't-drift-1:1@a\0t-drift-2:1@b',
+        signal: 'character-drift',
+        left: { ref: 't-drift-1:1', text: 'Clara spoke with bright ardour and bold confidence before the northern voyage.', start: 0, end: 40 },
+        right: { ref: 't-drift-2:1', text: 'Clara wandered alone in bitter remorse and quiet dread after the wreck.', start: 0, end: 40 },
+      };
+      const driftVal = validateJudgementOutput({
+        connect: true,
+        title: 'Clara Loses Early Confidence',
+        kind: 'tension',
+        thesis: 'Clara moves from bold confidence before departure to solitary remorse after the wreck.',
+        explanation: 'Chapter 1 shows Clara eager and confident; Chapter 4 shows the same figure isolated in remorse and dread.',
+        strength: 0.82,
+        wrongIf: 'This fails if the two chapters describe two different people named Clara.',
+        leftQuote: 'Clara spoke with bright ardour and bold confidence',
+        rightQuote: 'Clara wandered alone in bitter remorse and quiet dread',
+      }, driftCand, openingArchive, { agent: 'claude' });
+      assert.equal(driftVal.accepted, true, `Expected drift accepted: ${driftVal.reason}`);
+      assert.equal(driftVal.discovery.kind, 'character-drift');
+
+      // tasteEntries privacy-filtered against exclusions AND recorded in privacy/outbound.jsonl
+      let seenTastePrompt = '';
+      await judgeCandidate(tmpDir, archive, cand, {
+        agent: 'claude',
+        tasteEntries: [
+          { refs: ['t-private-1:1', 't-urns-1:1'], line: '- Secret Kept Line About Private Letters' },
+          { refs: ['t-urns-1:1', 't-walden-1:1'], line: '- Public Kept Line About Custody' },
+        ],
+        runner: async ({ prompt }) => { seenTastePrompt = prompt; return '{"connect": false, "reason": "No."}'; },
+      });
+      assert.ok(!seenTastePrompt.includes('Secret Kept Line'), 'Excluded taste entry leaked into prompt');
+      assert.ok(seenTastePrompt.includes('Public Kept Line'), 'Allowed taste entry missing from prompt');
+      const lastOut = (await readOutbound(tmpDir)).at(-1);
+      assert.ok(lastOut.items.some((it) => it.kind === 'taste-summary' && it.text.includes('Public Kept Line')), 'Taste summary not logged in privacy/outbound.jsonl');
+
+      // Contest answer with missing stance must NOT silently become 'defend'
+      const missingStance = await answerContestedDiscovery(tmpDir, archive, {
+        id: 'd-999',
+        agent: 'claude',
+        title: 'Test',
+        thesis: 'Claim.',
+        wrongIf: 'Fails if wrong.',
+        response: { date: '2026-12-21', text: 'These passages are unrelated.' },
+        nodes: [
+          { ref: 't-urns-1:1', start: 0, end: 20, quote: '“In vain we hope to ' },
+          { ref: 't-walden-1:1', start: 0, end: 20, quote: 'I see young men, my ' },
+        ],
+      }, {
+        runner: async () => JSON.stringify({ text: 'You are right and the claim does not hold here.' }),
+      });
+      assert.equal(missingStance.ok, false, 'Missing stance should be rejected instead of silently saved as defend');
     });
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});

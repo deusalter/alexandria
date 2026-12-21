@@ -511,7 +511,11 @@ export function resolveArchiveRefText(archive, ref) {
   for (const ms of archive.manuscripts || []) {
     for (const ch of ms.chapters || []) {
       if (ch.id === ref) {
-        const arr = ch.text || ch.opening || (ch.summary ? [ch.summary] : []);
+        const arr = Array.isArray(ch.text) && ch.text.length > 0
+          ? ch.text
+          : (Array.isArray(ch.opening) && ch.opening.length > 0
+            ? ch.opening
+            : (ch.summary ? [ch.summary] : []));
         return {
           ref,
           type: 'chapter',

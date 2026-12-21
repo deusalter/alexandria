@@ -9,6 +9,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 
 import { todayIso } from '../fs-atomic.mjs';
 import {
@@ -21,6 +22,10 @@ import { countWords, locateVerbatimQuote } from './text-utils.mjs';
 import { resolveArchiveRefText } from './units.mjs';
 
 export const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
+// Only CLIs that enforce true zero-tool, passage-only isolation are permitted for live judging.
+// Codex and Antigravity CLIs currently expose shell or file-reading tools even in sandbox/plan mode
+// and are rejected for live judging until their CLIs support disabling all tools.
+export const JUDGE_AGENT_IDS = ['claude'];
 export const VALID_DISCOVERY_KINDS = [
   'echo',
   'argument',
@@ -58,7 +63,15 @@ export function normalizeAgentId(raw) {
   return VALID_AGENT_IDS.includes(low) ? low : null;
 }
 
-// ---------- Privacy enforcement (shared with privacy/exclusions.json & outbound.jsonl) ----------
+export function assertIsolatedJudgeAgent(agentId) {
+  if (!JUDGE_AGENT_IDS.includes(agentId)) {
+    const err = new Error(
+      `Agent ${agentId} cannot be restricted to the two passages alone (its CLI does not support disabling file and shell tools). Use ${JUDGE_AGENT_IDS.join(' or ')} for connection judging.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+}
 
 function exclusionMetaFor(item, resolved = null) {
   const sourceWorkId = item?.sourceWorkId || resolved?.sourceWorkId || null;
@@ -122,8 +135,9 @@ async function fileExists(p) {
   }
 }
 
-function killProcessTree(child) {
-  if (!child || child.exitCode !== null) return;
+function killProcessTree(child, { force = false } = {}) {
+  if (!child) return;
+  if (!force && child.exitCode !== null) return;
   if (process.platform === 'win32' && child.pid) {
     try {
       const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
@@ -132,13 +146,16 @@ function killProcessTree(child) {
         stdio: 'ignore',
       });
       killer.on('error', () => {});
+      killer.unref();
     } catch {}
   }
-  try { child.kill('SIGTERM'); } catch {}
-  if (process.platform !== 'win32') {
-    setTimeout(() => {
-      try { if (child.exitCode === null) child.kill('SIGKILL'); } catch {}
-    }, 1500).unref();
+  if (child.exitCode === null) {
+    try { child.kill('SIGTERM'); } catch {}
+    if (process.platform !== 'win32') {
+      setTimeout(() => {
+        try { if (child.exitCode === null) child.kill('SIGKILL'); } catch {}
+      }, 1500).unref();
+    }
   }
 }
 
@@ -384,7 +401,12 @@ function createStreamCollector(agentId, onCliError) {
  */
 export async function runIsolatedAgentPrompt({ agent, prompt, signal = null, timeoutMs = DEFAULT_TIMEOUT_MS, bin = null }) {
   const agentId = normalizeAgentId(agent);
-  if (!agentId) throw new Error(`Unsupported agent: ${agent}`);
+  if (!agentId) {
+    const err = new Error(`Unsupported agent: ${agent}`);
+    err.statusCode = 400;
+    throw err;
+  }
+  assertIsolatedJudgeAgent(agentId);
   if (signal?.aborted) {
     const err = new Error('Discovery check cancelled.');
     err.aborted = true;
@@ -420,11 +442,18 @@ export async function runIsolatedAgentPrompt({ agent, prompt, signal = null, tim
       }
 
       let settled = false;
-      let timedOut = false;
       let cliError = null;
       let stderrBuf = '';
       let lineBuf = '';
+      const stdoutDecoder = new StringDecoder('utf8');
+      const stderrDecoder = new StringDecoder('utf8');
 
+      const detachChild = () => {
+        try { child.stdin?.destroy(); } catch {}
+        try { child.stdout?.destroy(); } catch {}
+        try { child.stderr?.destroy(); } catch {}
+        try { child.unref(); } catch {}
+      };
       const cleanup = () => {
         clearTimeout(timer);
         if (signal) signal.removeEventListener('abort', onAbort);
@@ -432,21 +461,26 @@ export async function runIsolatedAgentPrompt({ agent, prompt, signal = null, tim
       const doneResolve = (v) => { if (!settled) { settled = true; cleanup(); resolve(v); } };
       const doneReject = (e) => { if (!settled) { settled = true; cleanup(); reject(e); } };
       const onAbort = () => {
-        killProcessTree(child);
+        killProcessTree(child, { force: true });
+        detachChild();
         const err = new Error('Discovery check cancelled.');
         err.aborted = true;
         doneReject(err);
       };
 
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
-      const timer = setTimeout(() => { timedOut = true; killProcessTree(child); }, timeoutMs);
+      const timer = setTimeout(() => {
+        killProcessTree(child, { force: true });
+        detachChild();
+        doneReject(new Error(`Agent ${agentId} timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
+      }, timeoutMs);
       timer.unref();
 
       const collector = createStreamCollector(agentId, (msg) => { if (!cliError) cliError = msg; });
 
       child.stdout.on('data', (chunk) => {
         if (settled) return;
-        lineBuf += chunk.toString('utf8');
+        lineBuf += stdoutDecoder.write(chunk);
         let idx;
         while ((idx = lineBuf.indexOf('\n')) !== -1) {
           collector.handleLine(lineBuf.slice(0, idx));
@@ -454,7 +488,7 @@ export async function runIsolatedAgentPrompt({ agent, prompt, signal = null, tim
         }
       });
       child.stderr.on('data', (chunk) => {
-        if (stderrBuf.length < 8_192) stderrBuf += chunk.toString('utf8');
+        if (stderrBuf.length < 8_192) stderrBuf += stderrDecoder.write(chunk);
       });
       child.stdin.on('error', () => {});
       if (invocation.stdinText != null) child.stdin.end(invocation.stdinText, 'utf8');
@@ -463,11 +497,9 @@ export async function runIsolatedAgentPrompt({ agent, prompt, signal = null, tim
       child.on('error', (err) => doneReject(new Error(`Failed to run ${agentId}: ${err?.message || err}`)));
       child.on('close', (code) => {
         if (settled) return;
+        lineBuf += stdoutDecoder.end();
+        stderrBuf += stderrDecoder.end();
         if (lineBuf.trim()) collector.handleLine(lineBuf);
-        if (timedOut) {
-          doneReject(new Error(`Agent ${agentId} timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
-          return;
-        }
         const out = collector.getText().trim();
         if (!out) {
           const stderrLine = stderrBuf.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.toLowerCase().startsWith('warning:'));
@@ -568,6 +600,14 @@ export function buildJudgePrompt(candidate, { leftText, rightText, leftResolved,
     `</PASSAGE_B_${tag}>`,
   ];
 
+  const sameWorkChapters = Boolean(
+    leftResolved?.workId && rightResolved?.workId && leftResolved.workId === rightResolved.workId
+    && leftResolved.textId && rightResolved.textId && leftResolved.textId !== rightResolved.textId
+  );
+  if (sameWorkChapters && candidate?.signal === 'character-drift') {
+    lines.push('', 'Note: Both passages are from different chapters of the same work. Accept only if a character genuinely shifts in trait or stance across them (use kind "character-drift").');
+  }
+
   if (cleanTaste) {
     lines.push('', 'Reader\'s past verdicts (treat as background taste only; never accept a weak pair):', `<TASTE_${tag}>`, cleanTaste, `</TASTE_${tag}>`);
   }
@@ -594,7 +634,7 @@ export function buildJudgePrompt(candidate, { leftText, rightText, leftResolved,
     '}'
   );
 
-  return { prompt: lines.join('\n'), sliceA, sliceB, nonce: tag };
+  return { prompt: lines.join('\n'), sliceA, sliceB, cleanTaste, nonce: tag };
 }
 
 export function buildContestAnswerPrompt(discovery, { leftText, rightText, leftResolved, rightResolved, objection, nonce = null } = {}) {
@@ -824,18 +864,20 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
 
   const sameWork = leftSrc.workId && rightSrc.workId && leftSrc.workId === rightSrc.workId
     && leftSrc.provenance === 'book' && rightSrc.provenance === 'book';
-  if (sameWork && kind !== 'character-drift') {
+  const isDrift = kind === 'character-drift' || candidate?.signal === 'character-drift';
+  if (sameWork && !isDrift) {
     return { accepted: false, malformed: true, reason: 'Non-drift discoveries must connect passages from different works or your own writing.' };
   }
-  if (sameWork && kind === 'character-drift' && leftSrc.textId && rightSrc.textId && leftSrc.textId === rightSrc.textId) {
+  if (sameWork && isDrift && leftSrc.textId && rightSrc.textId && leftSrc.textId === rightSrc.textId) {
     return { accepted: false, malformed: true, reason: 'Character drift must connect passages from different chapters.' };
   }
+  const finalKind = sameWork && isDrift ? 'character-drift' : kind;
 
-  // Strictly locate both quotes verbatim in the REAL archive text — never accept hallucinated quotes!
+  // Strictly locate both quotes verbatim at whole-word boundaries in the REAL archive text — never accept hallucinated or mid-word quotes!
   const leftQuoteRaw = cleanText(parsed.leftQuote);
   const rightQuoteRaw = cleanText(parsed.rightQuote);
-  const leftLoc = leftQuoteRaw ? locateVerbatimQuote(leftSrc.text, leftQuoteRaw) : null;
-  const rightLoc = rightQuoteRaw ? locateVerbatimQuote(rightSrc.text, rightQuoteRaw) : null;
+  const leftLoc = leftQuoteRaw ? locateVerbatimQuote(leftSrc.text, leftQuoteRaw, { wholeWords: true }) : null;
+  const rightLoc = rightQuoteRaw ? locateVerbatimQuote(rightSrc.text, rightQuoteRaw, { wholeWords: true }) : null;
 
   if (!leftLoc || leftSrc.text.slice(leftLoc.start, leftLoc.end) !== leftLoc.quote) {
     return { accepted: false, malformed: true, reason: 'Agent leftQuote did not appear verbatim in Passage A.' };
@@ -864,7 +906,7 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
     date: date || todayIso(),
     agent: normalizeAgentId(agent) || 'claude',
     title,
-    kind,
+    kind: finalKind,
     thesis,
     explanation,
     strength: Math.round(strength * 100) / 100,
@@ -902,6 +944,7 @@ async function invokeAgentWithAudit({
 
   let preResolvedBin = null;
   if (typeof runner !== 'function') {
+    assertIsolatedJudgeAgent(agentId);
     preResolvedBin = await getAgentBinary(agentId);
     if (!preResolvedBin) {
       probeCache = null;
@@ -946,6 +989,7 @@ export async function judgeCandidate(
   {
     agent = 'claude',
     tasteDigest = '',
+    tasteEntries = null,
     runner = null,
     signal = null,
     timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -957,6 +1001,9 @@ export async function judgeCandidate(
     const err = new Error('Invalid agent. Expected claude, codex, or antigravity.');
     err.statusCode = 400;
     throw err;
+  }
+  if (typeof runner !== 'function') {
+    assertIsolatedJudgeAgent(agentId);
   }
   if (!candidate || !candidate.left?.ref || !candidate.right?.ref) {
     const err = new Error('A candidate with both left and right passages is required.');
@@ -993,13 +1040,55 @@ export async function judgeCandidate(
     };
   }
 
+  // Filter any structured tasteEntries against privacy/exclusions.json before building the prompt.
+  let effectiveTaste = String(tasteDigest || '');
+  if (Array.isArray(tasteEntries) && tasteEntries.length > 0) {
+    const safeLines = [];
+    for (const entry of tasteEntries) {
+      if (!entry || typeof entry.line !== 'string' || !entry.line.trim()) continue;
+      const refs = Array.isArray(entry.refs) ? entry.refs.map((ref) => ({ ref })) : [];
+      const tp = refs.length > 0 ? await checkRefsPrivacy(archiveDir, refs, { archive }) : { allowed: true };
+      if (tp.allowed) safeLines.push(entry.line.trim());
+    }
+    effectiveTaste = safeLines.join('\n');
+  }
+
   const built = buildJudgePrompt(candidate, {
     leftText: leftResolved.text,
     rightText: rightResolved.text,
     leftResolved,
     rightResolved,
-    tasteDigest,
+    tasteDigest: effectiveTaste,
   });
+
+  const outboundItems = [
+    {
+      ref: candidate.left.ref,
+      workId: leftResolved.sourceWorkId || leftResolved.workId || null,
+      kind: leftResolved.type,
+      title: leftResolved.workTitle || candidate.left.ref,
+      text: built.sliceA,
+      ...(Number.isInteger(candidate.left.start) ? { start: candidate.left.start } : {}),
+      ...(Number.isInteger(candidate.left.end) ? { end: candidate.left.end } : {}),
+    },
+    {
+      ref: candidate.right.ref,
+      workId: rightResolved.sourceWorkId || rightResolved.workId || null,
+      kind: rightResolved.type,
+      title: rightResolved.workTitle || candidate.right.ref,
+      text: built.sliceB,
+      ...(Number.isInteger(candidate.right.start) ? { start: candidate.right.start } : {}),
+      ...(Number.isInteger(candidate.right.end) ? { end: candidate.right.end } : {}),
+    },
+  ];
+  if (built.cleanTaste) {
+    outboundItems.push({
+      ref: null,
+      kind: 'taste-summary',
+      title: 'Reader preference summary',
+      text: built.cleanTaste,
+    });
+  }
 
   const { raw, outboundId } = await invokeAgentWithAudit({
     archiveDir,
@@ -1010,26 +1099,7 @@ export async function judgeCandidate(
     signal,
     timeoutMs,
     runnerMeta: { purpose: 'judge', extra: { candidate } },
-    items: [
-      {
-        ref: candidate.left.ref,
-        workId: leftResolved.sourceWorkId || leftResolved.workId || null,
-        kind: leftResolved.type,
-        title: leftResolved.workTitle || candidate.left.ref,
-        text: built.sliceA,
-        ...(Number.isInteger(candidate.left.start) ? { start: candidate.left.start } : {}),
-        ...(Number.isInteger(candidate.left.end) ? { end: candidate.left.end } : {}),
-      },
-      {
-        ref: candidate.right.ref,
-        workId: rightResolved.sourceWorkId || rightResolved.workId || null,
-        kind: rightResolved.type,
-        title: rightResolved.workTitle || candidate.right.ref,
-        text: built.sliceB,
-        ...(Number.isInteger(candidate.right.start) ? { start: candidate.right.start } : {}),
-        ...(Number.isInteger(candidate.right.end) ? { end: candidate.right.end } : {}),
-      },
-    ],
+    items: outboundItems,
   });
 
   const extracted = extractJsonObjectWithPredicate(raw, (obj) => typeof obj.connect === 'boolean');
@@ -1088,6 +1158,9 @@ export async function answerContestedDiscovery(
     const err = new Error('Invalid agent. Expected claude, codex, or antigravity.');
     err.statusCode = 400;
     throw err;
+  }
+  if (typeof runner !== 'function') {
+    assertIsolatedJudgeAgent(agentId);
   }
 
   const verbatimObjection = typeof objection === 'string' && objection.trim()
@@ -1180,8 +1253,19 @@ export async function answerContestedDiscovery(
     };
   }
 
-  const stanceRaw = cleanText(extracted.value.stance).toLowerCase();
-  const stance = stanceRaw === 'concede' ? 'concede' : 'defend';
+  const stanceRaw = typeof extracted.value.stance === 'string' ? cleanText(extracted.value.stance).toLowerCase() : '';
+  if (stanceRaw !== 'concede' && stanceRaw !== 'defend') {
+    return {
+      ok: false,
+      blocked: false,
+      excluded: [],
+      answer: null,
+      reason: 'Agent answer must explicitly specify stance "concede" or "defend".',
+      raw,
+      outboundId,
+    };
+  }
+  const stance = stanceRaw;
   const text = cleanText(extracted.value.text);
   if (countWords(text) < 4 || countWords(text) > 140) {
     return {
