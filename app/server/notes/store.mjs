@@ -14,6 +14,9 @@ import {
   openNoteIndex,
   syncNoteIndex,
   ensureNoteIndexReady,
+  enqueueArchiveOp,
+  bumpArchiveWriteGen,
+  escapeSqlLike,
   recordIndexedFolder,
   isFullSyncDone,
   indexSingleFile,
@@ -42,14 +45,11 @@ const MARKDOWN_EXT_RE = /\.(?:md|markdown)$/i;
 // ignoreBOM: true preserves any leading UTF-8 BOM (\uFEFF) verbatim on read/rewrite
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-const writeQueues = new Map();
-
 function enqueueWrite(archiveDir, fn) {
-  const key = path.resolve(archiveDir);
-  const prev = writeQueues.get(key) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  writeQueues.set(key, next.catch(() => {}));
-  return next;
+  return enqueueArchiveOp(archiveDir, async () => {
+    bumpArchiveWriteGen(archiveDir);
+    return fn();
+  });
 }
 
 function isMarkdownPath(p) {
@@ -417,7 +417,7 @@ function safeNotifyDataIndex(archiveDir, relNotePaths = null) {
     const dirty = Array.isArray(relNotePaths)
       ? relNotePaths.map((p) => `memory/notes/${String(p).replace(/^\/+/, '')}`)
       : null;
-    notifyArchiveChanged(archiveDir, dirty);
+    Promise.resolve(notifyArchiveChanged(archiveDir, dirty)).catch(() => {});
   } catch {
     // Non-fatal if unified archive index is not active
   }
@@ -461,9 +461,9 @@ export async function getNotesTree(
           SUM(words) AS words,
           MAX(mtime_ms) AS max_mtime
         FROM files
-        WHERE folder = ? OR folder LIKE ?
+        WHERE folder = ? OR folder LIKE ? ESCAPE '\\'
         GROUP BY folder
-      `).all(folderNorm, `${folderNorm}/%`)
+      `).all(folderNorm, `${escapeSqlLike(folderNorm)}/%`)
     : db.prepare(`
         SELECT
           folder,
@@ -685,8 +685,8 @@ export async function listNotes(
 
   if (folderNorm) {
     if (recursive) {
-      where.push('(f.folder = ? OR f.folder LIKE ?)');
-      params.push(folderNorm, `${folderNorm}/%`);
+      where.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+      params.push(folderNorm, `${escapeSqlLike(folderNorm)}/%`);
     } else {
       where.push('f.folder = ?');
       params.push(folderNorm);
@@ -753,7 +753,7 @@ export async function listNotes(
  * walking the full archive, parses Markdown metadata on demand, and attaches
  * cached backlinks + outgoing link resolutions + agent privacy state.
  */
-export async function getNote(archiveDir, relPath) {
+export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {}) {
   const requestedPath = validateRelPath(relPath);
   const root = notesRootDir(archiveDir);
   await assertNoSymlinkEscape(root, requestedPath);
@@ -783,7 +783,7 @@ export async function getNote(archiveDir, relPath) {
   // If a full sync has never run on this cache yet, sync once so backlinks are complete.
   const db = await openNoteIndex(archiveDir);
   if (!isFullSyncDone(db)) {
-    await syncNoteIndex(archiveDir);
+    await syncNoteIndex(archiveDir, { alreadyQueued });
   }
   const backlinks = queryBacklinks(db, normPath);
 
@@ -990,6 +990,15 @@ export async function getNote(archiveDir, relPath) {
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
 export async function createNote(archiveDir, { path: rawPath, folder = '', title = '', content = '' } = {}) {
+  if (rawPath !== undefined && rawPath !== null && typeof rawPath !== 'string') {
+    throw httpError(400, 'Note path must be a string.');
+  }
+  if (title !== undefined && title !== null && typeof title !== 'string') {
+    throw httpError(400, 'Note title must be a string.');
+  }
+  if (folder !== undefined && folder !== null && typeof folder !== 'string') {
+    throw httpError(400, 'Folder path must be a string.');
+  }
   if (typeof content !== 'string') {
     throw httpError(400, 'Note content must be a string.');
   }
@@ -1032,7 +1041,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     await atomicWriteFile(absPath, content, 'utf8');
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
-    return getNote(archiveDir, relPath);
+    return getNote(archiveDir, relPath, { alreadyQueued: true });
   });
 }
 
@@ -1095,7 +1104,7 @@ export async function saveNote(
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
-    return getNote(archiveDir, normPath);
+    return getNote(archiveDir, normPath, { alreadyQueued: true });
   });
 }
 
@@ -1133,7 +1142,7 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
     await atomicWriteFile(absPath, buffer);
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
-    return getNote(archiveDir, normPath);
+    return getNote(archiveDir, normPath, { alreadyQueued: true });
   });
 }
 
@@ -1310,7 +1319,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Ensure index is current BEFORE the move so we know exact pre-move link resolutions!
-    const { db } = await syncNoteIndex(archiveDir);
+    const { db } = await syncNoteIndex(archiveDir, { alreadyQueued: true });
     const preLookup = buildLookupFromDb(db);
 
     // Build map of every moved file: oldRelPath -> newRelPath
@@ -1572,7 +1581,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Resync index cleanly after move + rewrites
-    await syncNoteIndex(archiveDir);
+    await syncNoteIndex(archiveDir, { alreadyQueued: true });
     safeNotifyDataIndex(archiveDir, [
       ...movedMap.keys(),
       ...movedMap.values(),
@@ -1660,7 +1669,7 @@ export async function trashPath(archiveDir, relPath) {
     await writeTrashEntries(archiveDir, entries);
 
     if (isDir) {
-      await syncNoteIndex(archiveDir);
+      await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
       await removeIndexedPaths(archiveDir, [normPath]);
     }
@@ -1709,7 +1718,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     await writeTrashEntries(archiveDir, entries);
 
     if (entry.isDir) {
-      await syncNoteIndex(archiveDir);
+      await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
       await indexSingleFile(archiveDir, destRel, { reResolveAll: true });
     }
@@ -1770,8 +1779,8 @@ export async function listTasks(archiveDir, { status = 'all', folder = '', tag =
     where.push('t.done = 1');
   }
   if (folderNorm) {
-    where.push('(f.folder = ? OR f.folder LIKE ?)');
-    params.push(folderNorm, `${folderNorm}/%`);
+    where.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+    params.push(folderNorm, `${escapeSqlLike(folderNorm)}/%`);
   }
   if (tag) {
     const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();

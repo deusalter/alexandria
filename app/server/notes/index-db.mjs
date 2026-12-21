@@ -15,7 +15,36 @@ const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.mkv']);
 const WORD_EXTS = new Set(['.docx', '.doc']);
 const TABLE_EXTS = new Set(['.csv', '.tsv']);
 
-const dbCache = new Map(); // resolvedArchiveDir -> { db, dbPath }
+const dbCache = new Map(); // resolvedArchiveDir -> { db, dbPath, lastSyncMs, bgSync }
+const archiveQueues = new Map(); // resolvedArchiveDir -> Promise chain (shared with store.mjs)
+const archiveWriteGen = new Map(); // resolvedArchiveDir -> monotonic mutation counter
+
+/**
+ * Serialize archive note index and filesystem mutations per archive so background
+ * syncs and concurrent writes can never race or drop newly created notes.
+ */
+export function enqueueArchiveOp(archiveDir, fn) {
+  const key = path.resolve(archiveDir);
+  const prev = archiveQueues.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  archiveQueues.set(key, next.catch(() => {}));
+  return next;
+}
+
+export function bumpArchiveWriteGen(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const next = (archiveWriteGen.get(key) || 0) + 1;
+  archiveWriteGen.set(key, next);
+  return next;
+}
+
+export function getArchiveWriteGen(archiveDir) {
+  return archiveWriteGen.get(path.resolve(archiveDir)) || 0;
+}
+
+export function escapeSqlLike(str) {
+  return String(str || '').replace(/[\\%_]/g, '\\$&');
+}
 
 export function classifyExtension(ext) {
   const e = String(ext || '').toLowerCase();
@@ -769,98 +798,104 @@ async function mapConcurrent(items, limit, fn) {
 /**
  * Incrementally sync `<archive>/.alexandria/notes.db` with `<archive>/memory/notes/`.
  * Only reads & parses files whose `(mtimeMs, size)` changed since the last sync.
+ * Uses the per-archive write generation and queue so concurrent creates/saves can
+ * never be deleted or overwritten by a stale walk.
  */
-export async function syncNoteIndex(archiveDir) {
-  const db = await openNoteIndex(archiveDir);
-  const { files, folders } = await walkNotesRoot(archiveDir);
+export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) {
+  const runSync = async () => {
+    const db = await openNoteIndex(archiveDir);
+    const { files, folders } = await walkNotesRoot(archiveDir);
 
-  const existingRows = db.prepare('SELECT path, mtime_ms, size FROM files').all();
-  const existing = new Map();
-  for (const r of existingRows) {
-    existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
-  }
-
-  const seenPaths = new Set();
-  const toParse = [];
-  let structuralChange = false;
-
-  for (const f of files) {
-    seenPaths.add(f.path);
-    const prev = existing.get(f.path);
-    if (!prev) {
-      structuralChange = true;
-      toParse.push(f);
-    } else if (prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
-      toParse.push(f);
+    const existingRows = db.prepare('SELECT path, mtime_ms, size FROM files').all();
+    const existing = new Map();
+    for (const r of existingRows) {
+      existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
     }
-  }
 
-  const toDelete = [];
-  for (const p of existing.keys()) {
-    if (!seenPaths.has(p)) {
-      structuralChange = true;
-      toDelete.push(p);
+    const seenPaths = new Set();
+    const toParse = [];
+    let structuralChange = false;
+
+    for (const f of files) {
+      seenPaths.add(f.path);
+      const prev = existing.get(f.path);
+      if (!prev) {
+        structuralChange = true;
+        toParse.push(f);
+      } else if (prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
+        toParse.push(f);
+      }
     }
-  }
 
-  if (toParse.length === 0 && toDelete.length === 0) {
+    const toDelete = [];
+    for (const p of existing.keys()) {
+      if (!seenPaths.has(p)) {
+        structuralChange = true;
+        toDelete.push(p);
+      }
+    }
+
+    if (toParse.length === 0 && toDelete.length === 0) {
+      const stmts = prepareStatements(db);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        stmts.clearFolders.run();
+        for (const fl of folders) stmts.upsertFolder.run(fl);
+        db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
+      const entry = dbCache.get(path.resolve(archiveDir));
+      if (entry) entry.lastSyncMs = Date.now();
+      return { db, folders, addedOrUpdated: 0, deleted: 0 };
+    }
+
+    const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
+      try {
+        return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
+      } catch (err) {
+        if (err && err.code === 'ENOENT') return null; // File vanished concurrently during scan
+        throw err;
+      }
+    });
+    const parsed = parsedRaw.filter(Boolean);
+
     const stmts = prepareStatements(db);
     db.exec('BEGIN IMMEDIATE');
     try {
       stmts.clearFolders.run();
       for (const fl of folders) stmts.upsertFolder.run(fl);
+
+      for (const delPath of toDelete) {
+        stmts.deleteFile.run(delPath);
+        stmts.deleteLinksForSource.run(delPath);
+        stmts.deleteTagsForSource.run(delPath);
+        stmts.deleteTasksForSource.run(delPath);
+        stmts.deleteFts.run(delPath);
+      }
+      for (const rec of parsed) {
+        writeFileRecordToDb(db, stmts, rec);
+      }
+
+      if (structuralChange || parsed.length > 0) {
+        resolveLinksInDb(db, stmts, null);
+      }
       db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
       db.exec('COMMIT');
     } catch (err) {
       try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
+
     const entry = dbCache.get(path.resolve(archiveDir));
     if (entry) entry.lastSyncMs = Date.now();
-    return { db, folders, addedOrUpdated: 0, deleted: 0 };
-  }
+    return { db, folders, addedOrUpdated: parsed.length, deleted: toDelete.length };
+  };
 
-  const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
-    try {
-      return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
-    } catch (err) {
-      if (err && err.code === 'ENOENT') return null; // File vanished concurrently during scan
-      throw err;
-    }
-  });
-  const parsed = parsedRaw.filter(Boolean);
-
-  const stmts = prepareStatements(db);
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    stmts.clearFolders.run();
-    for (const fl of folders) stmts.upsertFolder.run(fl);
-
-    for (const delPath of toDelete) {
-      stmts.deleteFile.run(delPath);
-      stmts.deleteLinksForSource.run(delPath);
-      stmts.deleteTagsForSource.run(delPath);
-      stmts.deleteTasksForSource.run(delPath);
-      stmts.deleteFts.run(delPath);
-    }
-    for (const rec of parsed) {
-      writeFileRecordToDb(db, stmts, rec);
-    }
-
-    // Re-resolve all links if files were added/deleted, or if any modified file could affect heading/block/alias targets
-    if (structuralChange || parsed.length > 0) {
-      resolveLinksInDb(db, stmts, null);
-    }
-    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
-    db.exec('COMMIT');
-  } catch (err) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw err;
-  }
-
-  const entry = dbCache.get(path.resolve(archiveDir));
-  if (entry) entry.lastSyncMs = Date.now();
-  return { db, folders, addedOrUpdated: parsed.length, deleted: toDelete.length };
+  if (alreadyQueued) return runSync();
+  return enqueueArchiveOp(archiveDir, runSync);
 }
 
 export function isFullSyncDone(db) {
@@ -1054,7 +1089,7 @@ export function queryOutgoingLinks(db, relPath) {
 export function queryUnresolvedLinks(db, { folder = null, limit = 5000 } = {}) {
   const cap = Math.max(1, Math.min(50000, Number(limit) || 5000));
   if (folder) {
-    const prefix = `${folder}/%`;
+    const prefix = `${escapeSqlLike(folder)}/%`;
     return db.prepare(`
       SELECT
         source_path AS sourcePath,
@@ -1066,7 +1101,7 @@ export function queryUnresolvedLinks(db, { folder = null, limit = 5000 } = {}) {
         status
       FROM links
       WHERE status IN ('unresolved', 'ambiguous', 'missing-heading', 'missing-block')
-        AND (source_path LIKE ? OR source_path = ?)
+        AND (source_path LIKE ? ESCAPE '\\' OR source_path = ?)
       ORDER BY source_path ASC, line ASC
       LIMIT ?
     `).all(prefix, folder, cap);
@@ -1131,8 +1166,8 @@ export function queryListSearch(
   const scopeParams = [];
   if (folder) {
     if (recursive) {
-      scopeConds.push('(f.folder = ? OR f.folder LIKE ?)');
-      scopeParams.push(folder, `${folder}/%`);
+      scopeConds.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+      scopeParams.push(folder, `${escapeSqlLike(folder)}/%`);
     } else {
       scopeConds.push('f.folder = ?');
       scopeParams.push(folder);
@@ -1222,8 +1257,8 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
   const params = [matchExpr];
 
   if (folder) {
-    conditions.push('(f.folder = ? OR f.folder LIKE ?)');
-    params.push(folder, `${folder}/%`);
+    conditions.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+    params.push(folder, `${escapeSqlLike(folder)}/%`);
   }
   if (tag) {
     const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();

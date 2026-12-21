@@ -244,18 +244,77 @@ async function run() {
       assert.equal(m405.status, 405);
     });
 
-    // 6. Server restart persistence
-    await check('server restart serves warm notes tree and content cleanly', async () => {
+    // 6. Server restart persistence + regression for background sync racing with createNote
+    await check('server restart serves warm notes tree and concurrent create during startup sync never vanishes', async () => {
+      // Seed 300 notes across 10 folders so background sync has a measurable walk window
+      const notesDir = path.join(tmpArchive, 'memory', 'notes');
+      for (let f = 0; f < 10; f++) {
+        const fd = path.join(notesDir, `Batch${f}`);
+        await fsp.mkdir(fd, { recursive: true });
+        await Promise.all(
+          Array.from({ length: 30 }, (_, j) =>
+            fsp.writeFile(path.join(fd, `n-${j}.md`), `# Note ${f}-${j}\n\nBody text.\n`, 'utf8')
+          )
+        );
+      }
+      // Build warm index on disk
+      const warmSync = await apiJson(base, 'GET', '/api/notes/tree?sync=1');
+      assert.equal(warmSync.status, 200);
+
       await srv.close();
       closeNoteIndex(tmpArchive);
       srv = await startServer({ archiveDir: tmpArchive, port: 0, host: '127.0.0.1' });
       const newBase = `http://127.0.0.1:${srv.port}`;
 
-      const tree = await apiJson(newBase, 'GET', '/api/notes/tree');
+      // First GET triggers background sync; immediately create notes concurrently during the walk
+      const [tree, cA, cB] = await Promise.all([
+        apiJson(newBase, 'GET', '/api/notes/tree'),
+        apiJson(newBase, 'POST', '/api/notes/file', { folder: 'Batch1' }),
+        apiJson(newBase, 'POST', '/api/notes/file', { folder: 'Batch2', title: 'Fresh Note', content: 'Brand new note.\n' }),
+      ]);
       assert.equal(tree.status, 200);
-      assert.ok(tree.json.counts.notes >= 3);
+      assert.equal(cA.status, 201);
+      assert.equal(cB.status, 201);
+
+      // Give background sync plenty of time to finish, then confirm both new notes stay indexed
+      await new Promise((r) => setTimeout(r, 400));
+      const b1Tree = await apiJson(newBase, 'GET', '/api/notes/tree?folder=Batch1');
+      assert.ok(b1Tree.json.files.some((f) => f.path === 'Batch1/Untitled.md'), 'New Untitled.md must not vanish after startup bgSync');
+      const b2List = await apiJson(newBase, 'GET', '/api/notes/list?folder=Batch2&q=Fresh');
+      assert.ok(b2List.json.notes.some((n) => n.path === 'Batch2/Fresh Note.md'), 'New Fresh Note.md must remain searchable after startup bgSync');
+
       const priv = await apiJson(newBase, 'GET', '/api/notes/privacy');
       assert.ok(priv.json.folders.some((f) => f.folder === 'Work' && f.allowAgents === false));
+    });
+
+    // 7. Regression: SQL LIKE wildcards (`_` and `%`) in folder names, bulk privacy validation, non-string title
+    await check('regression: _ and % folder names do not match wildcard folders; invalid privacy and non-string title return 400', async () => {
+      const curBase = `http://127.0.0.1:${srv.port}`;
+      await apiJson(curBase, 'POST', '/api/notes/file', { path: 'a_b/own.md', content: 'one\n' });
+      await apiJson(curBase, 'POST', '/api/notes/file', { path: 'a_b/sub/own2.md', content: 'two\n' });
+      await apiJson(curBase, 'POST', '/api/notes/file', { path: 'axb/sub/other.md', content: 'three\n' });
+
+      const listAb = await apiJson(curBase, 'GET', '/api/notes/list?folder=a_b');
+      assert.equal(listAb.status, 200);
+      assert.equal(listAb.json.total, 2, `Expected 2 notes in a_b (not axb), got ${listAb.json.total}`);
+
+      const treeAb = await apiJson(curBase, 'GET', '/api/notes/tree?folder=a_b');
+      assert.equal(treeAb.status, 200);
+      assert.equal(treeAb.json.counts.notes, 2, `Expected 2 notes in tree(a_b), got ${treeAb.json.counts.notes}`);
+
+      // Bulk privacy rejects string "false" and null entries
+      const badPriv1 = await apiJson(curBase, 'PUT', '/api/notes/privacy', {
+        folders: [{ folder: 'Work', allowAgents: 'false' }],
+      });
+      assert.equal(badPriv1.status, 400);
+      const badPriv2 = await apiJson(curBase, 'PUT', '/api/notes/privacy', {
+        folders: [null],
+      });
+      assert.equal(badPriv2.status, 400);
+
+      // Non-string title rejected with 400 instead of silently making Untitled.md
+      const badTitle = await apiJson(curBase, 'POST', '/api/notes/file', { title: 5 });
+      assert.equal(badTitle.status, 400);
     });
   } finally {
     if (srv) await srv.close().catch(() => {});

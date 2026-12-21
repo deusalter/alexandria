@@ -302,6 +302,17 @@ export const routes = [
     async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
       const body = await readJsonBody(req);
       if (Array.isArray(body.folders)) {
+        for (const item of body.folders) {
+          if (
+            !item ||
+            typeof item !== 'object' ||
+            Array.isArray(item) ||
+            typeof item.folder !== 'string' ||
+            typeof item.allowAgents !== 'boolean'
+          ) {
+            throw httpError(400, 'Each entry in "folders" must be { folder: string, allowAgents: boolean }.');
+          }
+        }
         const result = await setFoldersAgentAccess(archiveDir, body.folders);
         sendJson(res, 200, result);
         return;
