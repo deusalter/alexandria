@@ -110,7 +110,7 @@ const NON_CHARACTER_CAPS = new Set([
   'Each', 'Every', 'Such', 'Only', 'Even', 'Still', 'After', 'Before', 'During', 'Since', 'Until', 'Upon',
   'Into', 'From', 'With', 'Without', 'Within', 'Under', 'Over', 'Between', 'Through', 'Though', 'Although',
   'Because', 'However', 'Therefore', 'Indeed', 'Perhaps', 'Surely', 'Truly', 'Alas', 'Behold', 'Come', 'Look',
-  'Well', 'Yes', 'No', 'Oh', 'Ah', 'My', 'Our', 'Your', 'His', 'Her', 'Its', 'Their', 'One', 'Two', 'Three',
+  'Well', 'Your', 'Their', 'Three',
   'First', 'Second', 'Third', 'Chapter', 'Canto', 'Book', 'Part', 'Letter', 'Section', 'Note', 'God', 'Lord',
   'Heaven', 'Hell', 'Earth', 'Nature', 'Time', 'Death', 'Life', 'Truth', 'Love', 'Man', 'Men', 'King', 'Queen',
   'Sir', 'Mr', 'Mrs', 'Miss', 'Doctor', 'Captain', 'Professor', 'Saint', 'Father', 'Mother', 'Brother', 'Sister',

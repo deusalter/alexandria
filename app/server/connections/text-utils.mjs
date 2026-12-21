@@ -9,8 +9,9 @@ export const STOP_WORDS = new Set(
     'course cried did do does doing done down during each early either else enough even ever every everyone everything ' +
     'eyes face fact family feel felt few field figure filled final find first five floor followed following for force ' +
     'form former forth found four friend from front full further gave general get give given go goes going good great ' +
-    'green ground group had hand hands happen happened hard has have having he head hear heard heart help her here ' +
-    'herself high him himself his hold home hope hour hours house how however human hundred i idea if immediately ' +
+    'green ground group had has have he him his hand hands happen ' +
+    'happened hard having head hear heard heart help her here herself high himself hold home hope hour hours house ' +
+    'how however human hundred i idea if immediately ' +
     'important in indeed inside instead into is it its itself just keep kept kind knew know known land large last late ' +
     'later least leave left less let letter life light like likely line little live lived living long look looked ' +
     'looking lose lost love made make makes making man manner many matter may me mean means meant men might mind mine ' +
@@ -139,11 +140,12 @@ export function stemWord(raw) {
   if (w.length >= 7 && w.endsWith('ation')) {
     return w.slice(0, -5);
   }
-  if (w.length >= 7 && w.endsWith('iness')) {
-    return w.slice(0, -5) + 'y';
-  }
   if (w.length >= 6 && w.endsWith('ness')) {
-    return w.slice(0, -4);
+    const base = w.slice(0, -4);
+    if (base.length >= 3 && base.endsWith('i')) {
+      return base.slice(0, -1) + 'y';
+    }
+    return base;
   }
   if (w.length >= 6 && w.endsWith('ment')) {
     return w.slice(0, -4);
