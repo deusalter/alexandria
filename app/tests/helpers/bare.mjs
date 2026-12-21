@@ -11,8 +11,8 @@ export async function openBare(styles = []) {
   const browser = await launchBrowser(), runner = createRunner(), errors = [];
   return {
     runner,
-    async page({ w = 1280, h = 800, body = '' } = {}) {
-      const p = await (await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: 'reduce' })).newPage(); p.setDefaultTimeout(10000); p.on('pageerror', (e) => errors.push(e.message));
+    async page({ w = 1280, h = 800, body = '', reduced = true } = {}) {
+      const p = await (await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference' })).newPage(); p.setDefaultTimeout(10000); p.on('pageerror', (e) => errors.push(e.message));
       await p.route('**/*', (route) => {
         const at = decodeURIComponent(new URL(route.request().url()).pathname), file = path.join(APP, at);
         if (at === '/') return route.fulfill({ contentType: 'text/html', body: `<!doctype html><html lang="en" data-theme="none"><meta charset="utf-8">${styles.map((s) => `<link rel="stylesheet" href="/ui/${s}">`).join('')}<body style="margin:0">${body}` });
@@ -23,7 +23,10 @@ export async function openBare(styles = []) {
     async finish() { if (errors.length) console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | ')); await browser.close(); process.exit(runner.finish() || errors.length ? 1 : 0); },
   };
 }
-// Chapters of a seeded book, as they are kept.
-export const chapters = (book, ...files) => files.map((f) => JSON.parse(fs.readFileSync(path.join(SEED, book, 'text', f + '.json'), 'utf8')));
+// Chapters of a seeded book, as they are kept, by their ids; or the first so many of them.
+export function chapters(book, ...ids) {
+  const dir = path.join(SEED, book, 'text'), all = fs.readdirSync(dir).sort(), read = (f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')); if (typeof ids[0] === 'number') return all.slice(0, ids[0]).map(read);
+  const got = new Map(); for (const f of all) { const c = read(f); if (ids.includes(c.id)) got.set(c.id, c); } return ids.map((id) => { if (!got.has(id)) throw new Error('not in the seeded books: ' + id); return got.get(id); });
+}
 export const equal = (a, b, what) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${what}: ${JSON.stringify(a)} instead of ${JSON.stringify(b)}`); };
 export const ok = (v, what) => { if (!v) throw new Error(what); };

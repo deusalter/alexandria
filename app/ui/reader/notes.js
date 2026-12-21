@@ -1,6 +1,7 @@
 // Marking and annotating in the fewest moves. Your words go into the right margin where they will stand; there is
 // no box to fill in and nothing to save. The words of the book are never touched.
 import { h } from './set.js';
+import { SHY } from './hyphenate.js';
 import { rangeOf, blockAt, offsetAt, selected, sentenceAt } from './offsets.js';
 
 const EDIT = '[contenteditable], input, textarea, select';
@@ -92,7 +93,8 @@ export function makeNotes(o) {
     const r = document.createRange(); r.selectNodeContents(m._words); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r);
   }
   function ask(sel = current()) { if (sel) { hide(); ctx.ask?.(sel); } }
-  async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(sel.quote)); hide(); o.say('Copied.'); }
+  async function copy(sel = current()) { if (!sel) return; await navigator.clipboard.writeText(sourced(said(sel))); hide(); o.say('Copied.'); }
+  const said = (sel) => sel.other ? getSelection().toString().replaceAll(SHY, '') : sel.quote;   // with a table in it: as the browser gives it
   const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
 
   // ---- the four words over a selection, and over a mark ----
@@ -153,7 +155,7 @@ export function makeNotes(o) {
   });
 
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
-  on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(sel.quote)); });
+  on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
   return { items, mark, note, ask, copy, hide, current, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; },

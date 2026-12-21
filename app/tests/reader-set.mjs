@@ -3,14 +3,14 @@
 import { openBare, chapters, equal, ok } from './helpers/bare.mjs';
 
 const t = await openBare(['fonts/fonts.css', 'css/shell.css', 'css/scale.css', 'css/page.css']), HOST = '<div style="position:fixed;inset:0"><div class="page-run" style="position:absolute;inset:0;overflow:hidden auto;overflow-anchor:none"></div></div>';
-const whale = chapters('w-moby-dick', '040', '041', '042', '043', '044', '045'), dante = chapters('w-divine-comedy-longfellow-s-translation-complete', '003');
+const whale = chapters('w-moby-dick', ...[40, 41, 42, 43, 44, 45].map((n) => 't-moby-dick-' + n)), dante = chapters('w-divine-comedy-longfellow-s-translation-complete', 't-divine-comedy-longfellow-s-translation-complete-3');
 const p = await t.page();
 const check = (name, fn, want) => t.runner.check(name, async () => equal(await p.evaluate(fn), want, name));
 
 await check('words are broken only where the language allows, and nothing is lost', async () => {
-  const { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'); const hy = await hyphenatorFor('en'), s = 'An extraordinary consideration; Ahab, Nantucketer, hyphenation, water. The considerable';
+  const { hyphenatorFor, SHY } = await import('/ui/reader/hyphenate.js'); const hy = await hyphenatorFor('en'), s = 'An extraordinary consideration; Ahab, Nantucketer, hyphenation, water. ‘Nantucketer’ ’consideration’ The considerable';
   const soft = hy.soften(s); return [soft.replaceAll(SHY, '') === s, soft.replaceAll(SHY, '-').split(' ')];
-}, [true, ['An', 'ex-tra-or-di-nary', 'con-sid-er-a-tion;', 'Ahab,', 'Nantucketer,', 'hy-phen-ation,', 'water.', 'The', 'considerable']]);
+}, [true, ['An', 'ex-tra-or-di-nary', 'con-sid-er-a-tion;', 'Ahab,', 'Nantucketer,', 'hy-phen-ation,', 'water.', '‘Nantucketer’', '’con-sid-er-a-tion’', 'The', 'considerable']]);
 
 await check('a language without patterns is left whole', async () => { const { hyphenatorFor } = await import('/ui/reader/hyphenate.js'); return (await hyphenatorFor('fi')).soften('kirjastonhoitaja'); }, 'kirjastonhoitaja');
 
@@ -24,6 +24,7 @@ await check('every offset in every kind of block goes to the page and back', asy
     { id: 'd', kind: 'letter', dateline: 'London', salutation: 'Dear Sir,', text: 'First paragraph here.\nSecond paragraph here.', signature: 'J.' },
     { id: 'e', kind: 'p', text: 'A text with its own soft\u00ADhyphen\u00ADated words, counted.' },
     { id: 'g', kind: 'p', text: 'שלום considerable 😀 extraordinary' },
+    { id: 'i', kind: 'letter', text: 'Its own soft\u00ADhyphen here\nconsiderable extraordinary' },
   ];
   for (const b of blocks) for (const marks of [[], [{ id: 'm', start: 5, end: 17, note: 'x' }, { id: 'n', start: 12, end: 25 }]]) {
     const el = setBlock(b, { soften, marks, n: 7 }); document.body.append(el); const s = el._text;
@@ -32,6 +33,12 @@ await check('every offset in every kind of block goes to the page and back', asy
   }
   return bad.slice(0, 5);
 }, []);
+
+await check('a speech keeps its speaker whatever else the block is called, a note mark stands at the start of a line, an empty line is a place', async () => {
+  const { setBlock } = await import('/ui/reader/set.js'), { offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), speech = setBlock({ type: 'speech', kind: 'p', speaker: 'Socrates', text: 'Where from?' });
+  const v = setBlock({ kind: 'verse', lines: ['First line', 'Second line'], refs: [{ at: 11, id: 'f', mark: '1' }] }), e = setBlock({ kind: 'verse', text: 'abc\n\ndef' }), r = rangeOf(e, 4, 5);
+  return [speech.className, speech.querySelector('.speaker').textContent, v.children[1].firstElementChild.className, offsetAt(v, v.children[1], 0), offsetAt(v, v.children[0], v.children[0].childNodes.length), r.collapsed, offsetAt(e, r.startContainer, r.startOffset)];
+}, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
 
 await check('finding: plain typing finds curly quotes, accents, dashes and broken lines', async () => {
   const { pattern } = await import('/ui/reader/book.js'); const f = (q, s) => [...s.matchAll(pattern(q))].map((m) => m[0]);
@@ -75,6 +82,19 @@ await Promise.all([
       equal(r, [whale[3].id, spread, 0], w + ' wide'); await p.close();
     }
   }),
+  t.runner.check('a small window: the text takes the middle at its full width, scrolled and turned', async () => {
+    for (const w of [700, 900]) for (const turned of [false, true]) { const p = await run({ w, h: 800 }, { turned }); const [l, r, m] = await p.evaluate(() => { const c = flow.active.col.getBoundingClientRect(); return [c.left, innerWidth - c.right, c.width - flow.geo.measure]; }); ok(Math.abs(m) < 2 && Math.abs(l - r) < 20, [w, turned, l, r, m].join(' ')); await p.close(); }
+  }),
+  t.runner.check('pages that slide: the place told is the page arrived at, and going elsewhere ends the slide', async () => {
+    const p = await run({ reduced: false }, { turned: true }), id = whale[2].id, there = () => p.evaluate(() => new Promise((r) => setTimeout(() => { const x = flow.place(); r([told.block, told.sheet, x.block, x.sheet, Math.round(flow.active.col.scrollLeft / (flow.geo.measure + flow.geo.fold)) + 1]); }, 400)));
+    await p.evaluate(() => flow.turn(1)); let r = await there(); ok(r[0] && r[0] === r[2] && r[1] === 2 && r[4] === 2, 'after a turn: ' + r);
+    await p.evaluate(async ([id, b]) => { flow.turn(1); await new Promise((r) => setTimeout(r, 40)); await flow.go(id, { block: b }); }, [id, whale[2].blocks[25].id]); r = await there(); ok(r[0] === whale[2].blocks[25].id && r[1] === r[4] && r[1] > 5, 'gone elsewhere meanwhile: ' + r);
+  }),
+  t.runner.check('a chapter written from right to left turns the other way', async () => {
+    const far = { id: 'x-9', title: 'שיר', lang: 'he', dir: 'rtl', blocks: Array.from({ length: 30 }, (_, i) => ({ id: 'x-9:' + i, kind: 'p', text: 'שלום עולם '.repeat(60) })) }, p = await run({ chapters: [far] }, { turned: true }, 0);
+    await p.evaluate(async () => { await flow.turn(1); await flow.turn(1); }); await rest(p); const r = await p.evaluate(() => [flow.place().sheet, flow.active.col.scrollLeft < -100, flow.place().block !== null]); equal(r, [3, true, true], 'third page');
+    const b = await block(p); await p.evaluate(async (b) => { await flow.go('x-9'); await flow.go('x-9', { block: b, at: flow.place().at }); }, b); ok(await p.evaluate(() => flow.place().sheet >= 2), 'gone back to');
+  }),
   t.runner.check('margins: beside the line, never over each other; many fold and keep their first words; under the line when narrow', async () => {
     const q = await run({}, {}, 0);
     await q.evaluate(async (id) => {
@@ -82,7 +102,14 @@ await Promise.all([
       await flow.go(id);
     }, whale[4].id); await rest(q);
     const r = await q.evaluate(() => { const P = flow.active, e = [...P.left.children].map((x) => x.getBoundingClientRect()).sort((a, b) => a.top - b.top); return [e.length, e.every((x, i) => !i || x.top >= e[i - 1].bottom), e.every((x) => x.right < P.col.getBoundingClientRect().left), [...P.left.querySelectorAll('.folded')].every((x) => x.querySelector('.gx').offsetHeight > 10)]; }); equal(r, [9, true, true, true], 'nine');
-    await q.setViewportSize({ width: 640, height: 800 }); await rest(q); equal(await q.evaluate(() => [...document.querySelectorAll('.gloss')].every((x) => x.classList.contains('under') && x.closest('.column'))), true, 'under');
+    await q.evaluate(() => flow.setType({ turned: true })); await q.setViewportSize({ width: 1280, height: 480 }); await rest(q);
+    await q.evaluate(async () => { const x = flow.active.blocks.values().next().value; for (let i = 0; i < 6; i++) { const el = flow.active.left.firstElementChild.cloneNode(true); flow.add(flow.active, 'left', { el, anchor: x.el, block: x.b.id, kind: 'agent' }); } await flow.go(flow.active.id); });
+    equal(await q.evaluate(() => { const m = flow.active.left, e = [...m.children].filter((x) => !x.hidden).map((x) => x.getBoundingClientRect()).sort((a, b) => a.top - b.top); return [e.length > 7, e.every((x, i) => !i || x.top >= e[i - 1].bottom), m.scrollHeight > m.clientHeight && getComputedStyle(m).overflowY === 'auto']; }), [true, true, true], 'more than a small page holds');
+    await q.evaluate(() => flow.setType({ turned: false })); await q.setViewportSize({ width: 640, height: 800 }); await rest(q); equal(await q.evaluate(() => [...document.querySelectorAll('.gloss')].every((x) => x.classList.contains('under') && x.closest('.column'))), true, 'under');
+  }),
+  t.runner.check('a chapter that stands ready is set again with the open one', async () => {
+    const q = await run({}, {}, 0); await q.evaluate(async ([a, b]) => { window.items = (P) => { const el = document.createElement('div'); el.className = 'note'; el.textContent = 'Mine'; const x = P.blocks.values().next().value; flow.add(P, 'right', { el, anchor: x.el, block: x.b.id, kind: 'yours', id: 'n' + P.id }); }; await flow.go(a); }, [whale[4].id]); await rest(q);
+    await q.setViewportSize({ width: 640, height: 800 }); await rest(q); equal(await q.evaluate(() => [...document.querySelectorAll('.book')].map((x) => !!x.querySelector('.note.under')?.offsetHeight)), [true, true, true], 'every chapter on the page');
   }),
   t.runner.check('odd chapters: none of these breaks the page', async () => {
     const odd = [{ id: 'x-1', title: '', blocks: [] }, { id: 'x-2', title: 'Of Whales in Paint; in Teeth; in Wood; in Sheet-Iron; in Stone; in Mountains; in Stars', blocks: [{ id: 'x-2:1', kind: 'p', text: '' }, { id: 'x-2:2', kind: 'nothing-known', text: 'Still words.' }, { id: 'x-2:3', kind: 'p', text: 'W'.repeat(400) }] }, { id: 'x-3', title: 'שיר', lang: 'he', dir: 'rtl', blocks: [{ id: 'x-3:1', kind: 'p', text: 'שלום '.repeat(80) }], footnotes: [{ id: 'gone', text: 'A note nobody points at.' }] }];

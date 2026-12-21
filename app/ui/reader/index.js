@@ -24,7 +24,7 @@ export function mount(host, route, ctx) {
   const buttons = { contents: word('Contents', 'C', (b) => togglePanel('contents', b)), search: word('Search', 'F', (b) => togglePanel('search', b)), mark: word('Bookmark', 'B', () => bookmark()), type: word('Type', 'Y', (b) => toggleType(b)) };
   const foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.search), h('div', { class: 'middle' }, place, status), h('div', { class: 'acts far' }, buttons.mark, buttons.type));
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), ribbon = h('div', { class: 'ribbon', 'aria-hidden': 'true', hidden: true });
-  const turns = [-1, 1].map((d) => h('button', { type: 'button', class: 'turner ' + (d < 0 ? 'prev' : 'next'), tabindex: '-1', 'aria-label': d < 0 ? 'Page back' : 'Page on', onclick: () => flow.turn(d) }, d < 0 ? '‹' : '›'));
+  const turns = [-1, 1].map((d) => h('button', { type: 'button', class: 'turner ' + (d < 0 ? 'prev' : 'next'), tabindex: '-1', 'aria-label': d < 0 ? 'Page back' : 'Page on', onclick: () => flow.turn(flow.rtl ? -d : d) }, d < 0 ? '‹' : '›'));
   const root = h('div', { class: 'reading-host' }, scroller, ...turns, ribbon, foot, thread, label); host.append(root);
 
   // ---- the page ----
@@ -139,7 +139,7 @@ export function mount(host, route, ctx) {
     if (root.contains(e.target) && e.target.closest('.page-panel, .type-line') && !e.altKey) return;
     if (e.target.closest?.('button, a, summary') && (k === ' ' || k === 'Enter')) return;
     const mv = flow.type.turned ? { ' ': e.shiftKey ? -1 : 1, PageDown: 1, PageUp: -1, ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[k] : { ' ': e.shiftKey ? -1 : 1, PageDown: 1, PageUp: -1 }[k];
-    if (mv && !e.altKey) { if (e.shiftKey && k !== ' ') return; done(); away(true); return flow.turn(mv); }
+    if (mv && !e.altKey) { if (e.shiftKey && k !== ' ') return; done(); away(true); return flow.turn(flow.rtl && /^Arrow(Left|Right)$/.test(k) ? -mv : mv); }
     if (!flow.type.turned && !e.shiftKey && !e.altKey && (k === 'ArrowDown' || k === 'ArrowUp')) { done(); away(true); scroller.scrollBy({ top: (k === 'ArrowDown' ? 2 : -2) * flow.geo.line }); return; }
     if ((k === 'Home' || k === 'End') && !e.shiftKey) { done(); flow.edge(k === 'End'); return; }
     if (letters[low] && !e.shiftKey) { done(); letters[low](); }
@@ -147,7 +147,7 @@ export function mount(host, route, ctx) {
   document.addEventListener('keydown', onKey, true);
   let rolled = 0, rolledAt = 0;
   scroller.addEventListener('wheel', (e) => {
-    if (!flow.type.turned || e.ctrlKey) return; e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
+    if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return; e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
     rolled += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX; if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
   }, { passive: false });
   const ro = new ResizeObserver(() => { paint(); panel.resize(); }); ro.observe(root);
@@ -170,7 +170,7 @@ export function mount(host, route, ctx) {
     show(r) { const other = openBook(ctx, r.arg); if (!other || other.work.id !== book.work.id) return false; if (r.arg !== flow.active?.id || r.query?.get?.('at')) { leave(r.arg); show(r); } return true; },
     // Drawn again in the same place (another theme, a window opened over it): the same words stay under the eye.
     again() { const p = at; flow.setType(tuned(), p); if (p && p.block == null && !flow.type.turned) flow.edge(false); tellPlace(); paint(); },
-    retune() { flow.setType(tuned()); }, relayout() { flow.settle(); },
+    retune() { flow.setType(tuned()); }, relayout() { flow.reflow(); },
     focus() { (flow.active?.col || scroller).focus({ preventScroll: true }); },
     destroy() { dead = true; clearTimeout(resting); clearTimeout(sheetKept); clearTimeout(sayTimer); if (at) store.set(KEY.place, { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 }); document.removeEventListener('pointermove', onMove); document.removeEventListener('keydown', onKey, true); ro.disconnect(); if (words) CSS.highlights.delete('page-find'); notes.destroy(); panel.destroy(); line.destroy(); flow.destroy(); ctx.quiet?.(false); root.remove(); },
   };

@@ -5,7 +5,7 @@ export const SHY = '\u00AD';
 const LOAD = { en: () => import('../vendor/hyphen/en-us.js') };
 const ready = new Map();
 
-const WORD = /[\p{L}\p{M}'’]+/gu;
+const WORD = /[\p{L}\p{M}](?:[\p{L}\p{M}'’]*[\p{L}\p{M}])?/gu;   // without the quotation marks around it
 const MIN_WORD = 6, MIN_START = 2, MIN_END = 3;
 
 // Liang's algorithm over a trie whose nodes are {letter: next}, a level index, or [next, level index].
