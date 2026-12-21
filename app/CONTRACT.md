@@ -32,7 +32,7 @@ Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotat
 
 ## Endpoints
 
-All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx status.
+All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx status. Write faults return `507` (disk full), `403` (read-only or permission denied), or `503` (file locked by another program) without partial writes. Chapter revision conflicts (`409`) return `{ error, conflict: true, currentRevision, currentText }`. Replaced or deleted files are moved or backed up into `<archive>/.trash/` instead of being permanently deleted.
 
 | Method and path | Body | Answer |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `PATCH /api/annotations/:id` | `{ note?, kind? }` | `{ annotation }` |
 | `DELETE /api/annotations/:id` | | `{ ok }` |
 | `POST /api/manuscripts` | `{ title, kind: 'novel'|'essay' }` | `{ manuscript }` |
-| `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text }` (Markdown) | `{ chapter, words }` |
+| `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
 | `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
 | `POST /api/summon` | `{ agent, prompt, anchor: { textId, block, quote } | null, place }` | `text/event-stream`: `delta { text }` repeated, then `done { summon }` or `error { message }`. The finished summon is saved under `summons/`. |

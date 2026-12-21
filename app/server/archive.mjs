@@ -1,6 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ensureDir, readJsonIfExists, slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import {
+  cleanupStaleTempFiles,
+  contentRevision,
+  ensureDir,
+  readJsonIfExists,
+  slugify,
+  todayIso,
+  wordCount,
+} from './fs-atomic.mjs';
 
 const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 
@@ -335,6 +343,7 @@ export async function ensureArchiveLayout(archiveDir) {
   await ensureDir(base);
   await moveOldMemoryFolder(base);
   await Promise.all(ARCHIVE_DIRS.map((rel) => ensureDir(path.join(base, rel))));
+  await cleanupStaleTempFiles(base).catch(() => {});
   return base;
 }
 
@@ -619,6 +628,7 @@ export async function loadArchive(archiveDir) {
         hasFullText: true,
         text: paragraphs,
         rawText: rawMarkdown,
+        revision: matchedFile ? contentRevision(rawMarkdown) : null,
         ...(matchedFile ? { file: matchedFile } : {}),
         ...(ch.formerTitle ? { formerTitle: ch.formerTitle } : {}),
         ...(ch.published ? { published: ch.published } : {}),
@@ -655,6 +665,7 @@ export async function loadArchive(archiveDir) {
         hasFullText: true,
         text: paragraphs,
         rawText: rawMarkdown,
+        revision: contentRevision(rawMarkdown),
         file: fileName,
       });
     }

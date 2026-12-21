@@ -80,6 +80,37 @@ try {
     await page.waitForFunction(() => /Saved/i.test(document.querySelector('.studio-foot .live-save-mark')?.textContent || ''), { timeout: 5000 });
   });
 
+  await runner.check('two Studio windows editing the same chapter detect conflict without losing either text', async () => {
+    const chUrl = page.url();
+    const page2 = await ctx.newPage();
+    page2.on('pageerror', e => pageErrors.push(e.message));
+    try {
+      await page2.goto(chUrl, { waitUntil: 'load' });
+      await page2.waitForSelector('textarea.live-editor', { timeout: 6000 });
+
+      const tab1Text = 'Saved from window one after both tabs opened.';
+      const tab2Text = 'Draft typed in stale window two.';
+
+      await page.locator('textarea.live-editor').fill(tab1Text);
+      await page.waitForFunction(() => /Saved/i.test(document.querySelector('.studio-foot .live-save-mark')?.textContent || ''), { timeout: 5000 });
+
+      await page2.locator('textarea.live-editor').fill(tab2Text);
+      await page2.waitForFunction(
+        () => /This chapter changed since you opened it/i.test(document.querySelector('.studio-foot .live-save-mark')?.textContent || ''),
+        { timeout: 5000 }
+      );
+      const tab2Val = await page2.locator('textarea.live-editor').inputValue();
+      if (tab2Val !== tab2Text) throw new Error('Stale tab lost typed text on 409 conflict');
+
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('textarea.live-editor', { timeout: 6000 });
+      const diskVal = await page.locator('textarea.live-editor').inputValue();
+      if (diskVal !== tab1Text) throw new Error('Window one text was clobbered by stale window two: ' + diskVal);
+    } finally {
+      await page2.close();
+    }
+  });
+
   await runner.check('zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
   });

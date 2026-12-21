@@ -4,6 +4,8 @@ import crypto from 'node:crypto';
 
 const DEFAULT_MAX_RENAME_ATTEMPTS = 8;
 const DEFAULT_RETRY_BASE_MS = 15;
+const DEFAULT_STALE_TMP_AGE_MS = 10 * 60 * 1000;
+const ATOMIC_TMP_RE = /^\..+\.(\d+)\.[0-9a-f]{8,16}\.tmp$/i;
 const TRANSIENT_LOCK_CODES = new Set(['EBUSY', 'EPERM', 'EACCES']);
 const IMMEDIATE_FAIL_CODES = new Set(['ENOSPC', 'EDQUOT', 'EROFS']);
 const IGNORABLE_DIR_SYNC_CODES = new Set([
@@ -195,6 +197,7 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     typeof options?.retryBaseMs === 'number' && options.retryBaseMs >= 0
       ? options.retryBaseMs
       : DEFAULT_RETRY_BASE_MS;
+  const beforeRename = typeof options?.beforeRename === 'function' ? options.beforeRename : null;
 
   let fh = null;
   let tmpPath = null;
@@ -225,12 +228,18 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
     let lastErr = null;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       try {
+        if (beforeRename) {
+          await beforeRename({ attempt, filePath, tmpPath });
+        }
         await ops.rename(tmpPath, filePath);
         tmpCreated = false;
         lastErr = null;
         break;
       } catch (err) {
         lastErr = err;
+        if (typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) {
+          throw err;
+        }
         const code = err && err.code;
         if (IMMEDIATE_FAIL_CODES.has(code)) {
           throw err;
@@ -260,6 +269,196 @@ export async function atomicWriteFile(filePath, data, encoding = 'utf8', opts = 
 
 export async function atomicWriteJson(filePath, obj, opts = {}) {
   await atomicWriteFile(filePath, JSON.stringify(obj, null, 2) + '\n', 'utf8', opts);
+}
+
+/**
+ * Check whether two paths refer to the same underlying file (handling case-insensitive
+ * filesystems on both Windows and macOS via device/inode comparison).
+ */
+export async function areSameFile(pathA, pathB) {
+  if (!pathA || !pathB) return false;
+  const absA = path.resolve(pathA);
+  const absB = path.resolve(pathB);
+  if (absA === absB) return true;
+  try {
+    const [stA, stB] = await Promise.all([
+      fs.lstat(absA, { bigint: true }),
+      fs.lstat(absB, { bigint: true }),
+    ]);
+    if (stA.ino !== 0n && stB.ino !== 0n) {
+      return stA.dev === stB.dev && stA.ino === stB.ino;
+    }
+  } catch {
+    // Fall back when either path is absent or lstat fails.
+  }
+  if (process.platform === 'win32' || process.platform === 'darwin') {
+    return absA.toLowerCase() === absB.toLowerCase();
+  }
+  return false;
+}
+
+/**
+ * Rename srcPath -> dstPath with transient lock retries and optional beforeRename check.
+ */
+export async function renameWithRetry(srcPath, dstPath, opts = {}) {
+  const ops = resolveFsOps(opts);
+  const maxAttempts =
+    Number.isInteger(opts?.maxRenameAttempts) && opts.maxRenameAttempts > 0
+      ? opts.maxRenameAttempts
+      : DEFAULT_MAX_RENAME_ATTEMPTS;
+  const retryBaseMs =
+    typeof opts?.retryBaseMs === 'number' && opts.retryBaseMs >= 0
+      ? opts.retryBaseMs
+      : DEFAULT_RETRY_BASE_MS;
+  const beforeRename = typeof opts?.beforeRename === 'function' ? opts.beforeRename : null;
+
+  try {
+    let lastErr = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        if (beforeRename) {
+          await beforeRename({ attempt, srcPath, dstPath });
+        }
+        await ops.rename(srcPath, dstPath);
+        lastErr = null;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (typeof err?.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600) {
+          throw err;
+        }
+        const code = err && err.code;
+        if (IMMEDIATE_FAIL_CODES.has(code)) {
+          throw err;
+        }
+        if (TRANSIENT_LOCK_CODES.has(code) && attempt + 1 < maxAttempts) {
+          await ops.sleep(retryBaseMs * (attempt + 1));
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (lastErr) throw lastErr;
+
+    const dstDir = path.dirname(dstPath);
+    const srcDir = path.dirname(srcPath);
+    await ops.syncDir(dstDir);
+    if (srcDir !== dstDir) {
+      await ops.syncDir(srcDir);
+    }
+  } catch (err) {
+    throw translateWriteError(err);
+  }
+}
+
+/**
+ * Atomically copy an existing file into <archive>/.trash/<timestamp>-<unique>-<relative-path>
+ * without modifying or removing the source file.
+ * Returns the trash path if copied, or null if the source file did not exist.
+ */
+export async function copyToTrash(archiveDir, targetPath, opts = {}) {
+  const base = path.resolve(archiveDir);
+  const resolvedTarget = path.resolve(targetPath);
+  const rel = path.relative(base, resolvedTarget);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+    const err = new Error('Path escapes allowed directory.');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  let buf;
+  try {
+    buf = await fs.readFile(resolvedTarget);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw translateWriteError(err);
+  }
+
+  const trashDir = safeResolve(base, '.trash');
+  const timestamp = new Date().toISOString().replace(/[-:.]/g, '');
+  const unique = crypto.randomBytes(4).toString('hex');
+  const flatRel = rel.replace(/[\\/]+/g, '__');
+  const trashPath = safeResolve(trashDir, `${timestamp}-${unique}-${flatRel}`);
+
+  const writeOpts = opts && typeof opts === 'object' ? { ...opts } : {};
+  delete writeOpts.beforeRename;
+  await atomicWriteFile(trashPath, buf, writeOpts);
+  return trashPath;
+}
+
+function isProcessDead(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return Boolean(err && err.code === 'ESRCH');
+  }
+}
+
+/**
+ * Remove orphaned atomic temp files (.<name>.<pid>.<hex>.tmp) left behind by
+ * crashed processes or older than maxAgeMs. Never touches normal archive files
+ * or active temp files from live processes younger than maxAgeMs.
+ */
+export async function cleanupStaleTempFiles(dirPath, opts = {}) {
+  const maxAgeMs =
+    typeof opts?.maxAgeMs === 'number' && opts.maxAgeMs >= 0
+      ? opts.maxAgeMs
+      : DEFAULT_STALE_TMP_AGE_MS;
+  const recursive = opts?.recursive !== false;
+  const removed = [];
+  const now = Date.now();
+
+  async function walk(currentDir) {
+    let entries;
+    try {
+      entries = await fs.readdir(currentDir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+
+    for (const entry of entries) {
+      const fullPath = path.join(currentDir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        if (recursive) await walk(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+
+      const match = ATOMIC_TMP_RE.exec(entry.name);
+      if (!match) continue;
+
+      const pid = Number(match[1]);
+      let stale = isProcessDead(pid);
+      if (!stale) {
+        if (maxAgeMs === 0) {
+          stale = true;
+        } else {
+          try {
+            const st = await fs.lstat(fullPath);
+            if (now - st.mtimeMs >= maxAgeMs) stale = true;
+          } catch {
+            continue;
+          }
+        }
+      }
+
+      if (stale) {
+        try {
+          await fs.unlink(fullPath);
+          removed.push(fullPath);
+        } catch {
+          // Best-effort cleanup; ignore ENOENT or locked files.
+        }
+      }
+    }
+  }
+
+  await walk(path.resolve(dirPath));
+  return { removed };
 }
 
 /**
