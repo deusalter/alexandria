@@ -18,11 +18,10 @@ function books(g, { detail, scale: k, cx = N / 2, cy }) {
     const cover = paint([{ color: rgb(cloth), blobs: [[X, Y, hw + 60, hh + 60, 10, a, 1]], dens: 1, edge: 0, gran: .55, bloom: .14, wob: 1, soft: .03, seed }]);
     g.save(); cut(g, [at(-hw, -hh), at(hw, -hh), at(hw, hh), at(-hw, hh)]); g.fillStyle = PAPER; g.fill(); g.clip(); g.drawImage(cover, 0, 0);
     const round = g.createLinearGradient(...at(-hw, 0), ...at(hw, 0)); [[0, 'rgba(0,0,0,.22)'], [.3, 'rgba(255,255,255,.08)'], [.7, 'rgba(0,0,0,0)'], [1, 'rgba(0,0,0,.25)']].forEach((s) => round.addColorStop(...s));
-    g.fillStyle = round; g.fillRect(0, 0, N, N); g.restore();
-    const strokes = bands.filter(([, w]) => detail === 2 || (detail === 1 && w > 10)).map(([v, w]) => G.line(...at(-hw + 2, -hh + v * k), ...at(hw - 2, -hh + v * k), w * k * (detail === 1 ? 1.7 : 1), w * k * (detail === 1 ? 1.6 : .95), '#EBCB82'));
-    strokes.push(G.line(...at(-hw, -hh - 3), ...at(-hw, hh + 3), line, line * .8, 'type'), G.line(...at(hw, -hh - 3), ...at(hw, hh + 3), line * .85, line, 'type'),
-      G.line(...at(-hw - 4, -hh), ...at(hw + 4, -hh), line, line * .8, 'type'), G.line(...at(-hw - 4, hh), ...at(hw + 4, hh), line * .8, line, 'type'));
-    G.draw(g, strokes, { inks: INK });
+    g.fillStyle = round; g.fillRect(0, 0, N, N);
+    G.draw(g, bands.filter(([, w]) => detail === 2 || (detail === 1 && w > 10)).map(([v, w]) => G.line(...at(-hw + 2, -hh + v * k), ...at(hw - 2, -hh + v * k), w * k * (detail === 1 ? 1.7 : 1), w * k * (detail === 1 ? 1.6 : .95), '#EBCB82')), { inks: INK }); g.restore(); // the bands are cut off with the cloth
+    G.draw(g, [G.line(...at(-hw, -hh - 3), ...at(-hw, hh + 3), line, line * .8, 'type'), G.line(...at(hw, -hh - 3), ...at(hw, hh + 3), line * .85, line, 'type'),
+      G.line(...at(-hw - 4, -hh), ...at(hw + 4, -hh), line, line * .8, 'type'), G.line(...at(-hw - 4, hh), ...at(hw + 4, hh), line * .8, line, 'type')], { inks: INK });
   };
   book(480, detail === 2 ? 640 : 650, 210, [58, 46, 36][detail], 0, '#C9952F', [], 3);
   book(336, 540, 62, 392, 20.5, '#A3262F', [[70, 20], [102, 7], [712, 20], [680, 7]], 6);
@@ -48,7 +47,7 @@ function file({ detail, scale }) {
   G.draw(g, [l(L, T, R - F, T), l(R - F, T, R, T + F), l(R, T + F, R, B), l(R, B, L, B), l(L, B, L, T), l(R - F, T, R - F, T + F), l(R - F, T + F, R, T + F)], { inks: INK }); return c;
 }
 function down(c, size) { // halved again and again, so that nothing is skipped
-  for (let n = N; ;) { const s = n / 2 >= size ? n / 2 : size, t = blank(s), g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, s, s); if (s === size) return t.toDataURL('image/png'); c = t; n = s; }
+  for (let n = N; ;) { const s = n / 2 >= size ? n / 2 : size, t = blank(s), g = t.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, s, s); if (s === size) return { png: t.toDataURL('image/png').split(',')[1], rgba: size < 256 ? btoa(Array.from(g.getImageData(0, 0, s, s).data, (v) => String.fromCharCode(v)).join('')) : null }; c = t; n = s; }
 }
 const set = (sheets, sizes) => Object.fromEntries(sizes.map((s) => [s, down(sheets[s < 32 ? 0 : s < 128 ? 1 : 2], s)]));
 const all = (f) => [0, 1, 2].map(f);
