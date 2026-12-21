@@ -1,4 +1,5 @@
 import {
+  createImportBatchIndex,
   importSingleSource,
   listSources,
   stripInternalFields,
@@ -295,16 +296,17 @@ export function parseBibtex(text) {
       scan += 1;
     }
 
-    if (depth === 0 && !crossedNewEntry) {
+    if (depth === 0) {
       // Check if the closing '}' was actually the entry's own closing brace (on its own line,
       // followed directly by EOF or a new @entry{ with no remaining '}' for the entry).
       const closeIdx = scan - 1;
       const lineStart = src.lastIndexOf('\n', closeIdx - 1) + 1;
       const afterClose = src.slice(scan).trimStart();
+      const continuesSameEntry = afterClose.startsWith(',') || afterClose.startsWith('#');
       const stoleEntryClose =
         looksLikeEntryCloseLineAt(lineStart) &&
         (!afterClose || /^@[A-Za-z][A-Za-z0-9_-]*\s*[{(]/.test(afterClose));
-      if (!stoleEntryClose) {
+      if ((!crossedNewEntry && !stoleEntryClose) || (crossedNewEntry && continuesSameEntry)) {
         pos = scan;
         return src.slice(start, closeIdx);
       }
@@ -1034,7 +1036,7 @@ export async function importSourcesFromText(
   const skipped = [];
   const errors = [];
   const warnings = [...parsed.warnings];
-  const batchCreatedIds = new Set();
+  const batchIndex = await createImportBatchIndex(archiveDir);
 
   for (const rawItem of parsed.items) {
     const cleanItem = { ...rawItem };
@@ -1049,7 +1051,7 @@ export async function importSourcesFromText(
             importedFrom: resolvedFormat,
           },
         },
-        { onDuplicate, batchCreatedIds, replaceAttachments: false }
+        { onDuplicate, batchIndex, replaceAttachments: false }
       );
       imported.push(source);
     } catch (err) {

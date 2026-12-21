@@ -225,7 +225,7 @@ export function createAgents(ctx) {
         if (folds.length) out.push(D({ verb: 'fold', target: { massifs: folds.map((q) => W.massifs[q].name) }, params: { over: 1.2 }, reason: `Unconnected neighbours veiled in twilight mist.` }));
       }
       out.push(D({ verb: 'promote', target: { massif: m.name }, params: {}, reason: { 'claude-code': `${m.name} foregrounded; the rest recedes.`, codex: `${m.name} lettered one size larger.`, antigravity: `${m.name} and its roads foregrounded.` }[k] }));
-      out.push(D({ verb: 'name', target: { massif: m.name }, params: { kind: 'range', text: rangeName(k, c) }, reason: { 'claude-code': 'Named from her recurring words here.', codex: 'Named by its survey rank.', antigravity: 'Named from its own literary seam.' }[k] }));
+      out.push(D({ verb: 'name', target: { massif: m.name }, params: { kind: 'range', text: rangeName(k, c) }, reason: { 'claude-code': 'Named from recurring words here.', codex: 'Named by its survey rank.', antigravity: 'Named from its own literary seam.' }[k] }));
       const sk = seaNear(m.dir); if (sk >= 0) out.push(D({ verb: 'name', target: { sea: sk }, params: { kind: 'sea', text: seaName(k, sk, used) }, reason: 'Nearest unnamed open water.' }));
       if (t.i >= 0) out.push(D({ verb: 'annotate', target: tgt, params: { text: noteFor(k, t.i) }, reason: 'Marginal note on this record.' }));
       if (ask === 'sheet') out.push(D({ verb: 'publish', params: { title: sheetTitle(k, c) }, reason: 'Saved as a titled sheet.' }));
@@ -233,7 +233,7 @@ export function createAgents(ctx) {
       const legs = expedition(k, c);
       out.push(D({ verb: 'orient', target: { massif: m.name }, params: { distance: k === 'antigravity' ? 'orbit' : 1.22, heading: k === 'codex' ? 'north' : 'route', over: 2.8 }, reason: 'Start of the expedition.' }));
       if (k === 'claude-code') {
-        out.push(D({ verb: 'atmosphere', params: { kind: 'nocturne', over: 2.0 }, reason: 'Lantern-lit nocturne: 2025–26 writing lights guide the crossing.' }));
+        out.push(D({ verb: 'atmosphere', params: { kind: 'nocturne', over: 2.0 }, reason: 'Lantern-lit nocturne: recent writing lights guide the crossing.' }));
         out.push(D({ verb: 'light', params: { az: 195, alt: 4, warmth: 0.85, season: -0.1, over: 1.8 }, reason: 'Low twilight rim across the expedition route.' }));
       }
       if (k === 'codex') {
@@ -269,7 +269,7 @@ export function createAgents(ctx) {
         out.push(D({ verb: 'plate', params: { as: 'copperplate', over: 1.8 }, reason: 'Smoked copperplate chiaroscuro engraving across the rising strata.' }));
         out.push(D({ verb: 'exaggerate', params: { factor: 1.8, over: 1.5 }, reason: 'Stood up to separate thin years.' }));
       }
-      out.push(D({ verb: 'years', params: { from: 2011, to: 2026, over: k === 'codex' ? 8 : 12 }, reason: W.isLive ? { 'claude-code': `${m.name} rising through the archive.`, codex: 'Steady sweep across the archive.', antigravity: 'The archive in one sweep.' }[k] : { 'claude-code': `${m.name} rising from 2011 to 2026.`, codex: '2011 to 2026 at a steady rate.', antigravity: 'Sixteen years in one sweep.' }[k] }));
+      out.push(D({ verb: 'years', params: { from: 2011, to: 2026, over: k === 'codex' ? 8 : 12 }, reason: { 'claude-code': `${m.name} rising through the archive.`, codex: 'Steady sweep across the archive.', antigravity: 'The archive in one sweep.' }[k] }));
       if (t.i >= 0) out.push(D({ verb: 'annotate', target: tgt, params: { text: `laid down in ${W.g.nodes[t.i].year}` }, reason: 'The year this record was laid down.' }));
     } else if (ask === 'waters') {
       out.push(D({ verb: 'orient', target: tgt, params: { distance: 'orbit', heading, over: 3 }, reason: 'Far enough to frame the surrounding water.' }));
@@ -423,7 +423,7 @@ export function createAgents(ctx) {
         entry.say = `inked an expedition, “${p.title || 'untitled'}”, over ${legs.length} real ${legs.length === 1 ? 'road' : 'roads'} (${legs.reduce((s, k) => s + W.routes[k].count, 0)} relations)`; break;
       }
       case 'annotate': { const t = resolve(d.target); a.notes.push({ d: t.d, i: t.i, text: String(p.text || '').slice(0, 140), agent: ag.key }); entry.say = `noted at ${t.what}: “${String(p.text || '').slice(0, 60)}${String(p.text || '').length > 60 ? '…' : ''}”`; break; }
-      case 'publish': { const title = String(p.title || 'Untitled sheet').slice(0, 80); const dt = W.isLive ? ((window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toISOString().slice(0, 10)) : '19 Dec 2026'; const sh = { title, agent: ag.key, arr: clone(a), cam: ctx.camState(), date: dt, n: G.log.filter((e) => e.ok && !e.d.verb.match(/^(wait|publish)$/)).length + 1 }; G.sheets.push(sh); a.sheet = { title, agent: ag.key, n: G.sheets.length, date: dt }; saveViews(); entry.say = `published Sheet ${roman(G.sheets.length)}: “${title}”`; break; }
+      case 'publish': { const title = String(p.title || 'Untitled sheet').slice(0, 80); const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toISOString().slice(0, 10); const sh = { title, agent: ag.key, arr: clone(a), cam: ctx.camState(), date: dt, n: G.log.filter((e) => e.ok && !e.d.verb.match(/^(wait|publish)$/)).length + 1 }; G.sheets.push(sh); a.sheet = { title, agent: ag.key, n: G.sheets.length, date: dt }; saveViews(); entry.say = `published Sheet ${roman(G.sheets.length)}: “${title}”`; break; }
     }
     if (ok && !entry.quiet) {
       a.n = (a.n || 0) + 1; a.by = ag.key;
@@ -492,7 +492,7 @@ export function createAgents(ctx) {
     else ctx.clearOwnerProjection && ctx.clearOwnerProjection();
     changed();
   }
-  function keep(name) { const dt = W.isLive ? ((window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toISOString().slice(0, 10)) : '19 Dec 2026'; const v = { name: String(name || `View ${G.views.length + 1}`).slice(0, 60), arr: clone(G.arr), cam: ctx.camState(), agent: G.arr.by, at: dt }; G.views.push(v); saveViews(); changed(); return v; }
+  function keep(name) { const dt = (window.ALEXANDRIA && window.ALEXANDRIA.meta && window.ALEXANDRIA.meta.today) || new Date().toISOString().slice(0, 10); const v = { name: String(name || `View ${G.views.length + 1}`).slice(0, 60), arr: clone(G.arr), cam: ctx.camState(), agent: G.arr.by, at: dt }; G.views.push(v); saveViews(); changed(); return v; }
   function openView(v) { G.arr = clone(v.arr); ctx.fadeAll(REDUCED ? 0.2 : 1); ctx.restoreCam(v.cam); changed(); }
   function json() { return JSON.stringify(G.log.map((e) => e.d), null, 2); }
   function loadViews() { try { return JSON.parse(localStorage.getItem('planet.views') || '[]'); } catch (e) { return []; } }
@@ -514,15 +514,13 @@ export function createAgents(ctx) {
     const yk = ctx.yearIndex(); const h = ctx.here(); const L = [];
     const pct = Math.round(W.landShare * 100);
     const fmtYr = (y) => (typeof y === 'number' && y < 0 ? `${Math.abs(y)} BC` : String(y));
-    const yrSpan = W.isLive
-      ? (W.N > 0 && W.g.stats && W.g.stats.yearRange ? ` · ${fmtYr(W.g.stats.yearRange[0])}${W.g.stats.yearRange[0] !== W.g.stats.yearRange[1] ? '–' + fmtYr(W.g.stats.yearRange[1]) : ''}` : '')
-      : ` · 2011–${Math.min(2026, Math.floor(S.year))} shown`;
+    const yrSpan = W.N > 0 && W.g.stats && W.g.stats.yearRange ? ` · ${fmtYr(W.g.stats.yearRange[0])}${W.g.stats.yearRange[0] !== W.g.stats.yearRange[1] ? '–' + fmtYr(W.g.stats.yearRange[1]) : ''}` : '';
     L.push(`WORLD   ${W.N} records · ${W.E} relations · ${W.C} massifs${yrSpan}`);
     L.push(`LAND    ${pct}% of the globe · sea where nothing is written (e < ${W.seaLevel.toFixed(2)}) · height = √(records/ref)`);
     L.push(`VIEW    ${ctx.band()} · over ${h.c >= 0 && W.massifs[h.c] ? W.massifs[h.c].name : 'open water'} · ${S.morph > 0.5 ? 'unrolled sheet' : 'globe'} · D ${ctx.cam().D.toFixed(3)} · ${ctx.latlon(h.d)}`);
     const vis = ctx.visibleMassifs();
     L.push(`IN VIEW ${vis.length} massifs: ${vis.slice(0, 8).map((c) => `${W.massifs[c].name} ${W.massifYear[c][yk]}`).join(', ')}${vis.length > 8 ? ', …' : ''}`);
-    if (S.selected >= 0) { const i = S.selected, n = W.g.nodes[i]; L.push(`HELD    “${n.label}” · ${n.type} · ${n.year} · ${W.deg[i]} relations · ${W.real[i] ? 'real' : 'generated'} · in ${W.massifs[W.cl[i]].name}`); }
+    if (S.selected >= 0) { const i = S.selected, n = W.g.nodes[i]; L.push(`HELD    “${n.label}” · ${n.type} · ${n.year} · ${W.deg[i]} relations · in ${W.massifs[W.cl[i]].name}`); }
     L.push('MASSIFS (records · roads · crest · facing the eye)');
     const ms = W.massifs.slice().sort((p, q) => q.count - p.count).slice(0, 10);
     for (const m of ms) L.push(`  ${m.name.padEnd(22).slice(0, 22)} ${String(W.massifYear[m.c][yk]).padStart(5)} · ${String(W.routesOfMassif[m.c].length).padStart(2)} · ${m.top.e.toFixed(2)} · ${vis.includes(m.c) ? 'yes' : 'no'}`);

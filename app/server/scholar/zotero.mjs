@@ -8,7 +8,7 @@ import {
   safeResolve,
   slugify,
 } from '../fs-atomic.mjs';
-import { importSingleSource, updateSource } from './sources.mjs';
+import { createImportBatchIndex, importSingleSource, updateSource } from './sources.mjs';
 import { parseBibtex, parseCslJson, parseRis } from './formats.mjs';
 import { httpError, moveToTrash, normalizeDate, normalizeName, pathExists } from './util.mjs';
 
@@ -52,13 +52,15 @@ function toArray(val) {
 
 function textOfXml(node) {
   if (node == null) return '';
-  if (typeof node === 'string' || typeof node === 'number') return String(node).trim();
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node).replace(/\r\n?/g, '\n').trim();
+  }
   if (typeof node === 'object') {
     if (typeof node['#text'] === 'string' || typeof node['#text'] === 'number') {
-      return String(node['#text']).trim();
+      return String(node['#text']).replace(/\r\n?/g, '\n').trim();
     }
     if (typeof node['rdf:value'] === 'string' || typeof node['rdf:value'] === 'number') {
-      return String(node['rdf:value']).trim();
+      return String(node['rdf:value']).replace(/\r\n?/g, '\n').trim();
     }
   }
   return '';
@@ -128,32 +130,48 @@ const ZOTERO_ITEM_TYPE_TO_CSL = {
 };
 
 const HTML_NAMED_ENTITIES = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  ndash: '–',
-  mdash: '—',
-  lsquo: '‘',
-  rsquo: '’',
-  ldquo: '“',
-  rdquo: '”',
-  hellip: '…',
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
+  ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”',
+  hellip: '…', laquo: '«', raquo: '»', sbquo: '‚', bdquo: '„', lsaquo: '‹', rsaquo: '›',
+  copy: '©', reg: '®', trade: '™', deg: '°', plusmn: '±', times: '×', divide: '÷',
+  sect: '§', para: '¶', middot: '·', bull: '•', dagger: '†', Dagger: '‡', permil: '‰',
+  prime: '′', Prime: '″', euro: '€', pound: '£', yen: '¥', cent: '¢',
+  ensp: ' ', emsp: ' ', thinsp: ' ', shy: '',
+  Agrave: 'À', Aacute: 'Á', Acirc: 'Â', Atilde: 'Ã', Auml: 'Ä', Aring: 'Å', AElig: 'Æ',
+  Ccedil: 'Ç', Egrave: 'È', Eacute: 'É', Ecirc: 'Ê', Euml: 'Ë',
+  Igrave: 'Ì', Iacute: 'Í', Icirc: 'Î', Iuml: 'Ï', ETH: 'Ð', Ntilde: 'Ñ',
+  Ograve: 'Ò', Oacute: 'Ó', Ocirc: 'Ô', Otilde: 'Õ', Ouml: 'Ö', Oslash: 'Ø', OElig: 'Œ',
+  Ugrave: 'Ù', Uacute: 'Ú', Ucirc: 'Û', Uuml: 'Ü', Yacute: 'Ý', THORN: 'Þ', szlig: 'ß',
+  agrave: 'à', aacute: 'á', acirc: 'â', atilde: 'ã', auml: 'ä', aring: 'å', aelig: 'æ',
+  ccedil: 'ç', egrave: 'è', eacute: 'é', ecirc: 'ê', euml: 'ë',
+  igrave: 'ì', iacute: 'í', icirc: 'î', iuml: 'ï', eth: 'ð', ntilde: 'ñ',
+  ograve: 'ò', oacute: 'ó', ocirc: 'ô', otilde: 'õ', ouml: 'ö', oslash: 'ø', oelig: 'œ',
+  ugrave: 'ù', uacute: 'ú', ucirc: 'û', uuml: 'ü', yacute: 'ý', thorn: 'þ', yuml: 'ÿ',
+  Scaron: 'Š', scaron: 'š', Yuml: 'Ÿ',
 };
+
+function safeCodePoint(cp, fallback) {
+  if (!Number.isInteger(cp) || cp < 1 || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+    return fallback;
+  }
+  return String.fromCodePoint(cp);
+}
 
 function decodeHtmlEntities(str) {
   return String(str || '').replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, code) => {
     if (code.startsWith('#x') || code.startsWith('#X')) {
-      const cp = parseInt(code.slice(2), 16);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+      return safeCodePoint(parseInt(code.slice(2), 16), m);
     }
     if (code.startsWith('#')) {
-      const cp = parseInt(code.slice(1), 10);
-      return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+      return safeCodePoint(parseInt(code.slice(1), 10), m);
     }
-    return HTML_NAMED_ENTITIES[code.toLowerCase()] ?? m;
+    if (Object.prototype.hasOwnProperty.call(HTML_NAMED_ENTITIES, code)) {
+      return HTML_NAMED_ENTITIES[code];
+    }
+    const lower = code.toLowerCase();
+    return Object.prototype.hasOwnProperty.call(HTML_NAMED_ENTITIES, lower)
+      ? HTML_NAMED_ENTITIES[lower]
+      : m;
   });
 }
 
@@ -189,7 +207,8 @@ export function parseZoteroRdf(xmlText) {
     attributeNamePrefix: '@_',
     trimValues: true,
     parseTagValue: false,
-    // DOCTYPE/ENTITY declarations are rejected above; allow large libraries with many standard XML entities (&amp;, &lt;, etc.).
+    htmlEntities: true,
+    // DOCTYPE/ENTITY declarations are rejected above; allow large libraries with many standard XML entities (&amp;, &#233;, etc.).
     processEntities: { enabled: true, maxTotalExpansions: 1_000_000 },
   });
 
@@ -479,7 +498,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
   const skipped = [];
   const errors = [];
   const warnings = [];
-  const batchCreatedIds = new Set();
+  const batchIndex = await createImportBatchIndex(archiveDir);
   let totalCopiedBytes = 0;
 
   for (const rawItem of parsedItems) {
@@ -490,6 +509,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
     let saved;
     let replacedId = null;
     try {
+      // Preserve existing attachments initially; only replace them if at least one new attachment file is actually read.
       const res = await importSingleSource(
         archiveDir,
         {
@@ -499,7 +519,7 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
             importedFrom: `zotero:${sourceFormat}`,
           },
         },
-        { onDuplicate, batchCreatedIds, replaceAttachments: rawAttachments.length > 0 }
+        { onDuplicate, batchIndex, replaceAttachments: false }
       );
       saved = res.source;
       replacedId = res.replacedId;
@@ -512,15 +532,8 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
       continue;
     }
 
-    // If overwriting an existing source and importing new attachments, move old files to archive trash first.
-    if (replacedId && rawAttachments.length > 0) {
-      const oldFilesDir = safeResolve(archiveDir, 'scholar', 'files', replacedId);
-      if (await pathExists(oldFilesDir)) {
-        await moveToTrash(archiveDir, oldFilesDir, 'files');
-      }
-    }
-
-    const copiedAttachments = [];
+    // Read and validate replacement attachment files BEFORE touching any existing attachments on disk.
+    const loadedAttachments = [];
     const usedNames = new Set();
 
     for (const att of rawAttachments) {
@@ -559,25 +572,42 @@ async function persistZoteroItems(archiveDir, parsedItems, readAttachmentFn, { o
         filename = `${stem}-${n}${ext}`;
       }
       usedNames.add(filename);
+      loadedAttachments.push({ filename, buf, att });
+    }
+
+    if (loadedAttachments.length > 0) {
+      if (replacedId) {
+        const oldFilesDir = safeResolve(archiveDir, 'scholar', 'files', saved.id);
+        if (await pathExists(oldFilesDir)) {
+          await moveToTrash(archiveDir, oldFilesDir, 'files');
+        }
+        if (replacedId !== saved.id) {
+          const origFilesDir = safeResolve(archiveDir, 'scholar', 'files', replacedId);
+          if (await pathExists(origFilesDir)) {
+            await moveToTrash(archiveDir, origFilesDir, 'files');
+          }
+        }
+      }
 
       const destDir = safeResolve(archiveDir, 'scholar', 'files', saved.id);
       await ensureDir(destDir);
-      const destPath = safeResolve(destDir, filename);
-      await atomicWriteFile(destPath, buf);
+      const copiedAttachments = [];
+      for (const { filename, buf, att } of loadedAttachments) {
+        const destPath = safeResolve(destDir, filename);
+        await atomicWriteFile(destPath, buf);
+        copiedAttachments.push({
+          filename,
+          path: `scholar/files/${saved.id}/${filename}`,
+          mimeType: att.mimeType || guessMimeType(filename),
+          size: buf.length,
+          ...(att.title ? { title: att.title } : {}),
+        });
+      }
 
-      copiedAttachments.push({
-        filename,
-        path: `scholar/files/${saved.id}/${filename}`,
-        mimeType: att.mimeType || guessMimeType(filename),
-        size: buf.length,
-        ...(att.title ? { title: att.title } : {}),
-      });
-    }
-
-    if (copiedAttachments.length) {
       saved = await updateSource(archiveDir, saved.id, {
         attachments: copiedAttachments,
       });
+      batchIndex.update(saved);
     }
 
     imported.push(saved);

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildArchiveRefIndex } from './archive-index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -238,7 +239,7 @@ function validateValue(val, rawSpec, paramPath, verb, index, extraRefused) {
       const nestedRefused = [];
       const refusedKeys = new Set();
       for (const [fk, fv] of Object.entries(val)) {
-        if (!(fk in spec.fields)) {
+        if (!Object.prototype.hasOwnProperty.call(spec.fields, fk)) {
           if (spec.allowExtra) {
             cleaned[fk] = clone(fv);
           } else {
@@ -271,6 +272,13 @@ function validateValue(val, rawSpec, paramPath, verb, index, extraRefused) {
       }
       if (nestedRefused.length > 0 && extraRefused) {
         extraRefused.push(...nestedRefused);
+      }
+      if (spec.strictFields && nestedRefused.length > 0) {
+        return {
+          ok: false,
+          alreadyRecorded: Boolean(extraRefused),
+          reason: nestedRefused[0].reason || `Parameter "${paramPath}" contains invalid fields.`,
+        };
       }
       const requiredFields = new Set(Array.isArray(spec.requiredFields) ? spec.requiredFields : []);
       for (const [fk, fSpec] of Object.entries(spec.fields)) {
@@ -332,7 +340,7 @@ function matchTargetShape(target, shape, verb) {
     }
   }
   for (const [k, v] of Object.entries(target)) {
-    if (!(k in fields)) {
+    if (!Object.prototype.hasOwnProperty.call(fields, k)) {
       if (!allowExtra) {
         return { ok: false, reason: `Unknown target field "${k}" for ${verb}.` };
       }
@@ -568,6 +576,280 @@ function checkTargetMotifsAgainstState(target, verb, matcher) {
   return null;
 }
 
+function checkSpanConsistency(item, label) {
+  const hasStart = item.start !== undefined && item.start !== null;
+  const hasEnd = item.end !== undefined && item.end !== null;
+  if (hasStart !== hasEnd) {
+    return `${label} must specify both start and end offsets together.`;
+  }
+  if (hasStart && hasEnd && item.end <= item.start) {
+    return `${label} end (${item.end}) must be greater than start (${item.start}).`;
+  }
+  return null;
+}
+
+function resolveArchiveIndex(opts) {
+  const raw = opts.archiveIndex || opts.archive || null;
+  if (!raw || typeof raw !== 'object') return null;
+  if (raw.isArchiveRefIndex) return raw;
+  return buildArchiveRefIndex(raw);
+}
+
+function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused) {
+  if (verb === 'passages.gather') {
+    const passages = Array.isArray(cleanParams.passages) ? cleanParams.passages : [];
+    const kept = [];
+    const seenKeys = new Set();
+    for (let i = 0; i < passages.length; i++) {
+      const p = passages[i];
+      const spanErr = checkSpanConsistency(p, `passages[${i}]`);
+      if (spanErr) {
+        refused.push({ index, verb, param: `passages[${i}]`, value: p, reason: spanErr });
+        continue;
+      }
+      const key = `${p.ref}::${p.start ?? ''}::${p.end ?? ''}`;
+      if (seenKeys.has(key)) {
+        refused.push({
+          index,
+          verb,
+          param: `passages[${i}]`,
+          value: p.ref,
+          reason: `Passage "${p.ref}" is duplicated in this spread.`,
+        });
+        continue;
+      }
+      if (archiveIdx) {
+        const res = archiveIdx.checkSpan(p.ref, { start: p.start, end: p.end, quote: p.quote });
+        if (!res.ok) {
+          refused.push({ index, verb, param: `passages[${i}]`, value: p, reason: res.reason });
+          continue;
+        }
+      }
+      seenKeys.add(key);
+      kept.push(p);
+    }
+    if (kept.length < 2) {
+      refused.push({
+        index,
+        verb,
+        param: 'passages',
+        reason: `passages.gather needs at least 2 distinct valid archive passages (only ${kept.length} survived).`,
+      });
+      return false;
+    }
+    cleanParams.passages = kept;
+    return true;
+  }
+
+  if (verb === 'thread.follow') {
+    const stops = Array.isArray(cleanParams.stops) ? cleanParams.stops : [];
+    const kept = [];
+    const seenKeys = new Set();
+    for (let i = 0; i < stops.length; i++) {
+      const s = stops[i];
+      const spanErr = checkSpanConsistency(s, `stops[${i}]`);
+      if (spanErr) {
+        refused.push({ index, verb, param: `stops[${i}]`, value: s, reason: spanErr });
+        continue;
+      }
+      const key = `${s.ref}::${s.start ?? ''}::${s.end ?? ''}`;
+      if (seenKeys.has(key)) {
+        refused.push({
+          index,
+          verb,
+          param: `stops[${i}]`,
+          value: s.ref,
+          reason: `Stop "${s.ref}" is duplicated in this thread.`,
+        });
+        continue;
+      }
+      if (archiveIdx) {
+        const res = archiveIdx.checkSpan(s.ref, { start: s.start, end: s.end, quote: s.quote });
+        if (!res.ok) {
+          refused.push({ index, verb, param: `stops[${i}]`, value: s, reason: res.reason });
+          continue;
+        }
+      }
+      seenKeys.add(key);
+      kept.push(s);
+    }
+    if (kept.length < 3) {
+      refused.push({
+        index,
+        verb,
+        param: 'stops',
+        reason: `thread.follow needs at least 3 distinct valid stops (only ${kept.length} survived).`,
+      });
+      return false;
+    }
+    cleanParams.stops = kept;
+    return true;
+  }
+
+  if (verb === 'page.fold') {
+    const textId = cleanParams.text;
+    const rawKeep = Array.isArray(cleanParams.keep) ? cleanParams.keep : [];
+    if (archiveIdx && !archiveIdx.hasText(textId)) {
+      refused.push({
+        index,
+        verb,
+        param: 'text',
+        value: textId,
+        reason: `Chapter or text "${textId}" does not exist in this archive.`,
+      });
+      return false;
+    }
+    const seen = new Set();
+    const kept = [];
+    for (let i = 0; i < rawKeep.length; i++) {
+      const bid = rawKeep[i];
+      if (seen.has(bid)) continue;
+      if (archiveIdx && !archiveIdx.hasBlockInText(textId, bid)) {
+        refused.push({
+          index,
+          verb,
+          param: `keep[${i}]`,
+          value: bid,
+          reason: `Block "${bid}" does not exist in "${textId}".`,
+        });
+        continue;
+      }
+      seen.add(bid);
+      kept.push(bid);
+    }
+    if (kept.length === 0) {
+      refused.push({
+        index,
+        verb,
+        param: 'keep',
+        reason: `page.fold needs at least 1 valid block id belonging to "${textId}".`,
+      });
+      return false;
+    }
+    cleanParams.keep = kept;
+    return true;
+  }
+
+  if (verb === 'library.group') {
+    const groups = Array.isArray(cleanParams.groups) ? cleanParams.groups : [];
+    const seenWorkIds = new Set();
+    const seenGroupNames = new Set();
+    const keptGroups = [];
+    for (let gi = 0; gi < groups.length; gi++) {
+      const g = groups[gi];
+      const normName = String(g.name || '').trim().toLowerCase();
+      if (seenGroupNames.has(normName)) {
+        refused.push({
+          index,
+          verb,
+          param: `groups[${gi}].name`,
+          value: g.name,
+          reason: `Group name "${g.name}" is already used in this grouping.`,
+        });
+        continue;
+      }
+      const keptIds = [];
+      for (let ii = 0; ii < g.ids.length; ii++) {
+        const id = g.ids[ii];
+        if (seenWorkIds.has(id)) {
+          refused.push({
+            index,
+            verb,
+            param: `groups[${gi}].ids[${ii}]`,
+            value: id,
+            reason: `Work "${id}" cannot appear in more than one group.`,
+          });
+          continue;
+        }
+        if (archiveIdx && !archiveIdx.hasLibraryItem(id)) {
+          refused.push({
+            index,
+            verb,
+            param: `groups[${gi}].ids[${ii}]`,
+            value: id,
+            reason: `Library item "${id}" does not exist in this archive.`,
+          });
+          continue;
+        }
+        seenWorkIds.add(id);
+        keptIds.push(id);
+      }
+      if (keptIds.length > 0) {
+        seenGroupNames.add(normName);
+        keptGroups.push({ name: g.name, ids: keptIds });
+      } else {
+        refused.push({
+          index,
+          verb,
+          param: `groups[${gi}]`,
+          value: g.name,
+          reason: `Group "${g.name}" has no valid books in it.`,
+        });
+      }
+    }
+    if (keptGroups.length < 2) {
+      refused.push({
+        index,
+        verb,
+        param: 'groups',
+        reason: `library.group needs at least 2 non-empty groups of real works (only ${keptGroups.length} survived).`,
+      });
+      return false;
+    }
+    cleanParams.groups = keptGroups;
+    return true;
+  }
+
+  if (verb === 'desk.set') {
+    const chapter = cleanParams.chapter;
+    const rawBeside = Array.isArray(cleanParams.beside) ? cleanParams.beside : [];
+    if (archiveIdx && !archiveIdx.hasChapter(chapter)) {
+      refused.push({
+        index,
+        verb,
+        param: 'chapter',
+        value: chapter,
+        reason: `Manuscript chapter "${chapter}" does not exist in this archive.`,
+      });
+      return false;
+    }
+    const seen = new Set();
+    const kept = [];
+    for (let i = 0; i < rawBeside.length; i++) {
+      const ref = rawBeside[i];
+      if (seen.has(ref)) continue;
+      if (archiveIdx && !archiveIdx.hasBesideRef(ref)) {
+        const existing = archiveIdx.get(ref);
+        refused.push({
+          index,
+          verb,
+          param: `beside[${i}]`,
+          value: ref,
+          reason: existing
+            ? `Reference "${ref}" is a ${existing.type}, not a passage, note, chapter, or memory.`
+            : `Reference "${ref}" does not exist in this archive.`,
+        });
+        continue;
+      }
+      seen.add(ref);
+      kept.push(ref);
+    }
+    if (kept.length === 0) {
+      refused.push({
+        index,
+        verb,
+        param: 'beside',
+        reason: 'desk.set needs at least 1 valid archive reference in beside.',
+      });
+      return false;
+    }
+    cleanParams.beside = kept;
+    return true;
+  }
+
+  return true;
+}
+
 export function validateDirectives(list, options = {}) {
   const opts = isPlainObject(options) ? options : {};
   const scope = opts.scope ?? 'shell';
@@ -575,6 +857,7 @@ export function validateDirectives(list, options = {}) {
   const defaultAgentOpt = opts.agent ?? null;
   const stateOpt = isPlainObject(opts.state) ? opts.state : null;
   const motifMatcher = buildKnownMotifMatcher(stateOpt);
+  const archiveIdx = resolveArchiveIndex(opts);
 
   let vocabId = null;
   if (scope === 'shell') {
@@ -775,12 +1058,17 @@ export function validateDirectives(list, options = {}) {
       }
 
       outerCleanParams.list = inner.valid;
+      const reasonText =
+        typeof d.why === 'string' && d.why.trim()
+          ? d.why.trim()
+          : (typeof d.reason === 'string' ? d.reason.trim() : '');
       const outDir = {};
       if (outAgent !== undefined) outDir.agent = outAgent;
       outDir.verb = verb;
       outDir.target = { graph: targetGraph };
       outDir.params = outerCleanParams;
-      outDir.reason = typeof d.reason === 'string' ? d.reason : '';
+      outDir.why = reasonText;
+      outDir.reason = reasonText;
       valid.push(outDir);
       continue;
     }
@@ -832,7 +1120,7 @@ export function validateDirectives(list, options = {}) {
 
     for (const k of incomingKeys) {
       const v = rawParams[k];
-      if (!(k in activeParams)) {
+      if (!Object.prototype.hasOwnProperty.call(activeParams, k)) {
         refusedParamKeys.add(k);
         refused.push({
           index,
@@ -935,13 +1223,31 @@ export function validateDirectives(list, options = {}) {
       continue;
     }
 
+    // 8b. Archive reference and span verification for the five page/library rearranging verbs.
+    if (
+      isShell &&
+      (verb === 'passages.gather' ||
+        verb === 'thread.follow' ||
+        verb === 'page.fold' ||
+        verb === 'library.group' ||
+        verb === 'desk.set')
+    ) {
+      const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused);
+      if (!okSemantics) continue;
+    }
+
     // 9. Keep clean directive.
+    const reasonText =
+      typeof d.why === 'string' && d.why.trim()
+        ? d.why.trim()
+        : (typeof d.reason === 'string' ? d.reason.trim() : '');
     const outDir = {};
     if (outAgent !== undefined) outDir.agent = outAgent;
     outDir.verb = verb;
     outDir.target = cleanTarget;
     outDir.params = cleanParams;
-    outDir.reason = typeof d.reason === 'string' ? d.reason : '';
+    outDir.why = reasonText;
+    outDir.reason = reasonText;
     valid.push(outDir);
   }
 

@@ -970,6 +970,141 @@ await check('Regression pass 3: Cyrillic/slug-colliding keyed batches, chapter I
   });
 });
 
+await check('Regression pass 4: re-import overwrite stability, safe-vs-slugified keys, unkeyed container/volume/issue/page, Zotero missing-file overwrite, RDF numeric & HTML entities, BibTeX embedded @entry, case-only folder rename, and O(N) large batch performance', async () => {
+  await withTempDir(async (archiveDir) => {
+    // A. Re-importing slug-colliding keys (a:b / a/b and Cyrillic) with overwrite keeps every record distinct
+    const slugPair = '@book{a:b, title={First}}\n@book{a/b, title={Second}}\n';
+    const r1 = await importSourcesFromText(archiveDir, { format: 'bibtex', content: slugPair });
+    assert.equal(r1.imported.length, 2);
+    const r2 = await importSourcesFromText(archiveDir, { format: 'bibtex', content: slugPair, onDuplicate: 'overwrite' });
+    assert.equal(r2.imported.length, 2);
+    assert.equal(new Set(r2.imported.map((s) => s.id)).size, 2);
+    const allAb = (await listSources(archiveDir)).filter((s) => s['citation-key'] === 'a:b' || s['citation-key'] === 'a/b');
+    assert.equal(allAb.length, 2);
+
+    const cyrPair = '@book{Толстой1869, title={Война и мир}}\n@book{Достоевский1869, title={Идиот}}\n';
+    await importSourcesFromText(archiveDir, { format: 'bibtex', content: cyrPair });
+    const cyr2 = await importSourcesFromText(archiveDir, { format: 'bibtex', content: cyrPair, onDuplicate: 'overwrite' });
+    assert.equal(cyr2.imported.length, 2);
+    assert.equal(new Set(cyr2.imported.map((s) => s.id)).size, 2);
+
+    // B. Safe key a-b never overwrites slugified key a:b
+    await importSourcesFromText(archiveDir, { format: 'bibtex', content: '@book{a-b, title={Unrelated}}', onDuplicate: 'overwrite' });
+    const allA = (await listSources(archiveDir)).filter((s) => s.title === 'First' || s.title === 'Second' || s.title === 'Unrelated');
+    assert.equal(allA.length, 3);
+
+    // C. Unkeyed matching distinguishes container-title, issue, and ISBN + volume
+    await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ type: 'chapter', title: 'Introduction', author: [{ family: 'Smith' }], issued: { 'date-parts': [[2020]] }, 'container-title': 'Book One' }]),
+    });
+    await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ type: 'chapter', title: 'Introduction', author: [{ family: 'Smith' }], issued: { 'date-parts': [[2020]] }, 'container-title': 'Book Two' }]),
+    });
+    assert.equal((await listSources(archiveDir, { q: 'Introduction' })).length, 2);
+
+    await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ type: 'article-journal', title: 'Editorial', author: [{ family: 'Jones' }], issued: { 'date-parts': [[2021]] }, 'container-title': 'J1', issue: '1' }]),
+    });
+    await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ type: 'article-journal', title: 'Editorial', author: [{ family: 'Jones' }], issued: { 'date-parts': [[2021]] }, 'container-title': 'J2', issue: '2' }]),
+    });
+    assert.equal((await listSources(archiveDir, { q: 'Editorial' })).length, 2);
+
+    await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ type: 'book', title: 'History', ISBN: '9780140449334', volume: '1' }]),
+    });
+    await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ type: 'book', title: 'History', ISBN: '9780140449334', volume: '2' }]),
+    });
+    assert.equal((await listSources(archiveDir, { q: 'History' })).length, 2);
+
+    // D. Zotero overwrite with missing files/ preserves existing attachments instead of trashing them
+    const zDir = path.join(archiveDir, '_zotero_missing_test');
+    await fs.mkdir(path.join(zDir, 'files', '1'), { recursive: true });
+    await fs.writeFile(path.join(zDir, 'files', '1', 'p.pdf'), Buffer.from('%PDF-1.4\nhello'));
+    const zRdf = `<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:z="http://www.zotero.org/namespaces/export#" xmlns:bib="http://purl.org/net/biblio#" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:link="http://purl.org/rss/1.0/modules/link#">
+  <bib:Book rdf:about="#b1">
+    <dc:title>Attached Book</dc:title>
+    <link:link rdf:resource="#att1"/>
+  </bib:Book>
+  <z:Attachment rdf:about="#att1">
+    <dc:title>Paper PDF</dc:title>
+    <rdf:resource rdf:resource="files/1/p.pdf"/>
+    <link:type>application/pdf</link:type>
+  </z:Attachment>
+</rdf:RDF>`;
+    await fs.writeFile(path.join(zDir, 'export.rdf'), zRdf, 'utf8');
+    const zFirst = await importZoteroDirectory(archiveDir, zDir, { onDuplicate: 'overwrite' });
+    assert.equal(zFirst.imported[0]['x-alexandria'].attachments.length, 1);
+
+    await fs.rm(path.join(zDir, 'files'), { recursive: true, force: true });
+    const zSecond = await importZoteroDirectory(archiveDir, zDir, { onDuplicate: 'overwrite' });
+    assert.equal(zSecond.imported[0]['x-alexandria'].attachments.length, 1, 'Existing attachments must be preserved when replacement files are missing');
+    assert.ok(zSecond.warnings.some((w) => w.includes('not found in the export')));
+    const keptPdf = path.join(archiveDir, zSecond.imported[0]['x-alexandria'].attachments[0].path);
+    assert.equal((await fs.readFile(keptPdf, 'utf8')), '%PDF-1.4\nhello');
+
+    // E. Zotero RDF decodes numeric XML refs, HTML named entities in notes, and ignores invalid code points safely
+    const rdfEnt = `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:bib="http://purl.org/net/biblio#" xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <bib:Book rdf:about="#e1">
+        <dc:title>Caf&#233; &#x4E2D; &amp;</dc:title>
+        <dcterms:isReferencedBy rdf:resource="#m1"/>
+      </bib:Book>
+      <bib:Memo rdf:about="#m1">
+        <rdf:value>&lt;p&gt;R&amp;amp;eacute;sum&amp;eacute; &amp;#99999999;&lt;/p&gt;</rdf:value>
+      </bib:Memo>
+    </rdf:RDF>`;
+    const entParsed = parseZoteroRdf(rdfEnt);
+    assert.equal(entParsed.items[0].title, 'Café 中 &');
+    assert.ok(entParsed.items[0].note.includes('é') && entParsed.items[0].note.includes('&#99999999;'));
+
+    // F. Balanced BibTeX value containing an @misc{...} example is NOT cut off
+    const bibEx = parseBibtex('@book{k,\n title={T},\n note={Cite as:\n@misc{x, title={Y}}\nthanks},\n year={2000}\n}');
+    assert.equal(bibEx.items.length, 1);
+    assert.equal(bibEx.items[0].issued['date-parts'][0][0], 2000);
+    assert.ok(bibEx.items[0].note.includes('Cite as:') && bibEx.items[0].note.includes('thanks'));
+
+    // G. Case-only overwrite actually renames the scholar/files/<id> folder on disk
+    const caseDir = path.join(archiveDir, 'scholar', 'files', 'UpperCase');
+    await fs.mkdir(caseDir, { recursive: true });
+    await fs.writeFile(path.join(caseDir, 'p.pdf'), 'pdf-bytes', 'utf8');
+    await createSource(archiveDir, {
+      id: 'UpperCase',
+      title: 'Upper',
+      attachments: [{ filename: 'p.pdf', path: 'scholar/files/UpperCase/p.pdf' }],
+    });
+    await importSourcesFromText(archiveDir, {
+      format: 'bibtex',
+      content: '@book{uppercase, title={Lower}}',
+      onDuplicate: 'overwrite',
+    });
+    const fileFolders = await fs.readdir(path.join(archiveDir, 'scholar', 'files'));
+    assert.ok(fileFolders.includes('uppercase'), `Expected folder "uppercase" on disk, got: ${fileFolders.join(', ')}`);
+
+    // H. Large batch import (200 entries) runs in linear time, not quadratic
+    const bigDir = path.join(archiveDir, '_big_batch');
+    const bigBib = Array.from({ length: 200 }, (_, i) => `@book{k${i}, title={Title ${i}}, year={2000}}`).join('\n');
+    const t0 = Date.now();
+    const bigRes = await importSourcesFromText(bigDir, { format: 'bibtex', content: bigBib });
+    const elapsed = Date.now() - t0;
+    assert.equal(bigRes.imported.length, 200);
+    assert.ok(elapsed < 10000, `Expected 200-entry import under 10s, took ${elapsed}ms`);
+  });
+});
+
 await check('Bad inputs produce clean 400 errors instead of crashing', async () => {
   await withTempDir(async (archiveDir) => {
     await assert.rejects(() => createSource(archiveDir, { type: 'book' }), (e) => e.statusCode === 400);

@@ -1,4 +1,6 @@
+import fs from 'node:fs/promises';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import {
   atomicWriteJson,
   ensureDir,
@@ -589,6 +591,10 @@ function translatorsKey(src) {
     .join('|');
 }
 
+function normField(val) {
+  return foldText(val || '').trim();
+}
+
 function isSameWork(existing, candidate) {
   const eDoi = normDoiForMatch(existing.DOI);
   const cDoi = normDoiForMatch(candidate.DOI);
@@ -596,34 +602,173 @@ function isSameWork(existing, candidate) {
     if (eDoi !== cDoi) return false;
     // Different chapters in a book can share a book DOI; require matching title for chapters
     if (existing.type === 'chapter' || candidate.type === 'chapter') {
-      return foldText(existing.title).trim() === foldText(candidate.title).trim();
+      if (normField(existing.title) !== normField(candidate.title)) return false;
     }
+    if (normField(existing.volume) !== normField(candidate.volume)) return false;
+    if (normField(existing.edition) !== normField(candidate.edition)) return false;
+    const ePage = normField(existing.page);
+    const cPage = normField(candidate.page);
+    if (ePage && cPage && ePage !== cPage) return false;
     return true;
   }
 
-  const eTitle = foldText(existing.title).trim();
-  const cTitle = foldText(candidate.title).trim();
+  const eTitle = normField(existing.title);
+  const cTitle = normField(candidate.title);
   if (!eTitle || eTitle !== cTitle) return false;
 
   if (existing.type !== candidate.type) return false;
+  if (translatorsKey(existing) !== translatorsKey(candidate)) return false;
+  if (normField(existing['container-title']) !== normField(candidate['container-title'])) return false;
+  if (normField(existing.volume) !== normField(candidate.volume)) return false;
+  if (normField(existing.issue) !== normField(candidate.issue)) return false;
+  if (normField(existing.edition) !== normField(candidate.edition)) return false;
+  const ePage = normField(existing.page);
+  const cPage = normField(candidate.page);
+  if (ePage && cPage && ePage !== cPage) return false;
 
   const eIsbn = normIsbnForMatch(existing.ISBN);
   const cIsbn = normIsbnForMatch(candidate.ISBN);
-  if (eIsbn && cIsbn && eIsbn === cIsbn && existing.type !== 'chapter') {
-    return translatorsKey(existing) === translatorsKey(candidate);
+  if (eIsbn && cIsbn) {
+    if (eIsbn !== cIsbn) return false;
+    if (existing.type !== 'chapter') return true;
   }
 
   if (firstAuthorKey(existing) !== firstAuthorKey(candidate)) return false;
-  if (translatorsKey(existing) !== translatorsKey(candidate)) return false;
 
   const eYear = extractYear(existing.issued) ?? extractYear(existing['original-date']);
   const cYear = extractYear(candidate.issued) ?? extractYear(candidate['original-date']);
-  if (eYear !== cYear) return false;
+  return eYear === cYear;
+}
 
-  if (String(existing.volume || '').trim().toLowerCase() !== String(candidate.volume || '').trim().toLowerCase()) {
-    return false;
+async function renameDirCaseSafe(oldDir, newDir) {
+  if (oldDir === newDir) return;
+  const parent = path.dirname(newDir);
+  const tmpDir = path.join(parent, `.tmp-case-${crypto.randomBytes(6).toString('hex')}`);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await fs.rename(oldDir, tmpDir);
+      await fs.rename(tmpDir, newDir);
+      return;
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY') && attempt < 5) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
   }
-  return String(existing.edition || '').trim().toLowerCase() === String(candidate.edition || '').trim().toLowerCase();
+}
+
+/**
+ * In-memory index of existing sources for O(1) duplicate matching across large batch imports.
+ */
+export async function createImportBatchIndex(archiveDir) {
+  const existingList = await listSources(archiveDir);
+  const idMap = new Map();
+  const byId = new Map();
+  const byKey = new Map();
+  const byDoi = new Map();
+  const byTitle = new Map();
+  const batchCreatedIds = new Set();
+
+  function indexSource(src) {
+    if (!src || !src.id) return;
+    const lowerId = src.id.toLowerCase();
+    idMap.set(lowerId, src.id);
+    byId.set(lowerId, src);
+
+    const key = String(src['citation-key'] || src.id).trim().toLowerCase();
+    if (key) byKey.set(key, src);
+
+    const doi = normDoiForMatch(src.DOI);
+    if (doi) {
+      let bucket = byDoi.get(doi);
+      if (!bucket) { bucket = new Set(); byDoi.set(doi, bucket); }
+      bucket.add(src);
+    }
+
+    const title = normField(src.title);
+    if (title) {
+      let bucket = byTitle.get(title);
+      if (!bucket) { bucket = new Set(); byTitle.set(title, bucket); }
+      bucket.add(src);
+    }
+  }
+
+  function removeSourceById(id) {
+    if (!id) return;
+    const lowerId = id.toLowerCase();
+    const prev = byId.get(lowerId);
+    if (!prev) return;
+    idMap.delete(lowerId);
+    byId.delete(lowerId);
+
+    const prevKey = String(prev['citation-key'] || prev.id).trim().toLowerCase();
+    if (prevKey && byKey.get(prevKey) === prev) byKey.delete(prevKey);
+
+    const prevDoi = normDoiForMatch(prev.DOI);
+    if (prevDoi) {
+      const bucket = byDoi.get(prevDoi);
+      if (bucket) {
+        bucket.delete(prev);
+        if (bucket.size === 0) byDoi.delete(prevDoi);
+      }
+    }
+
+    const prevTitle = normField(prev.title);
+    if (prevTitle) {
+      const bucket = byTitle.get(prevTitle);
+      if (bucket) {
+        bucket.delete(prev);
+        if (bucket.size === 0) byTitle.delete(prevTitle);
+      }
+    }
+  }
+
+  for (const s of existingList) indexSource(s);
+
+  return {
+    idMap,
+    batchCreatedIds,
+    findByExplicitKey(rawKey, extraExcluded = null) {
+      const k = String(rawKey || '').trim().toLowerCase();
+      if (!k) return null;
+      const found = byKey.get(k) || null;
+      if (!found) return null;
+      const fid = found.id.toLowerCase();
+      if (batchCreatedIds.has(fid)) return null;
+      if (extraExcluded && extraExcluded.has(fid)) return null;
+      return found;
+    },
+    findSameWork(candidate, extraExcluded = null) {
+      const candidates = new Set();
+      const doi = normDoiForMatch(candidate.DOI);
+      if (doi && byDoi.has(doi)) {
+        for (const s of byDoi.get(doi)) candidates.add(s);
+      }
+      const title = normField(candidate.title);
+      if (title && byTitle.has(title)) {
+        for (const s of byTitle.get(title)) candidates.add(s);
+      }
+      for (const s of candidates) {
+        const sid = s.id.toLowerCase();
+        if (batchCreatedIds.has(sid)) continue;
+        if (extraExcluded && extraExcluded.has(sid)) continue;
+        if (isSameWork(s, candidate)) return s;
+      }
+      return null;
+    },
+    recordWrite(saved, replacedId = null) {
+      if (replacedId) removeSourceById(replacedId);
+      removeSourceById(saved.id);
+      indexSource(saved);
+      batchCreatedIds.add(saved.id.toLowerCase());
+    },
+    update(saved) {
+      removeSourceById(saved.id);
+      indexSource(saved);
+    },
+  };
 }
 
 async function createSourceUnlocked(archiveDir, input, { overwrite = false, renameOnDuplicate = false } = {}) {
@@ -681,41 +826,22 @@ export async function createSource(archiveDir, input, options = {}) {
 export async function importSingleSource(
   archiveDir,
   input,
-  { onDuplicate = 'rename', batchCreatedIds = null, replaceAttachments = false } = {}
+  { onDuplicate = 'rename', batchCreatedIds = null, batchIndex = null, replaceAttachments = false } = {}
 ) {
   return withArchiveLock(archiveDir, async () => {
-    const idMap = await getSourceIdMap(archiveDir);
-    const hasExplicitId = Boolean(
-      (input?.id != null && String(input.id).trim() !== '') ||
-      (input?.['citation-key'] != null && String(input['citation-key']).trim() !== '')
-    );
+    const idx = batchIndex || (await createImportBatchIndex(archiveDir));
+    const idMap = idx.idMap;
+    const rawKey = String(input?.id ?? input?.['citation-key'] ?? '').trim();
+    const hasExplicitId = rawKey !== '';
 
     const normalized = normalizeSource(input, { existingIds: new Set() });
+    const wasSlugified = Boolean(normalized['citation-key'] && normalized['citation-key'] === rawKey);
     let matchedExisting = null;
 
     if (hasExplicitId) {
-      const existingList = await listSources(archiveDir);
-      const rawKey = String(input?.id ?? input?.['citation-key'] ?? '').trim();
-      const rawKeyLower = rawKey.toLowerCase();
-      const wasSlugified = Boolean(normalized['citation-key'] && normalized['citation-key'] === rawKey);
-
-      matchedExisting = existingList.find((s) => {
-        if (batchCreatedIds && batchCreatedIds.has(s.id.toLowerCase())) return false;
-        if (wasSlugified) {
-          // For slugified keys (e.g. Cyrillic or DBLP:a/b), match ONLY on exact original citation-key (or exact id),
-          // never colliding two distinct keys that happened to slugify to the same ASCII filename.
-          const sKey = String(s['citation-key'] || s.id || '').toLowerCase();
-          return sKey === rawKeyLower;
-        }
-        return s.id.toLowerCase() === normalized.id.toLowerCase();
-      }) || null;
+      matchedExisting = idx.findByExplicitKey(rawKey, batchCreatedIds);
     } else {
-      // Unkeyed import item: only match an existing source from BEFORE this batch that is truly the same work.
-      const existingList = await listSources(archiveDir);
-      matchedExisting = existingList.find((s) => {
-        if (batchCreatedIds && batchCreatedIds.has(s.id.toLowerCase())) return false;
-        return isSameWork(s, normalized);
-      }) || null;
+      matchedExisting = idx.findSameWork(normalized, batchCreatedIds);
     }
 
     let replacedId = null;
@@ -725,16 +851,32 @@ export async function importSingleSource(
         throw httpError(409, `A source matching "${matchedExisting.id}" already exists.`);
       }
       if (onDuplicate === 'overwrite') {
-        const targetId = hasExplicitId ? normalized.id : matchedExisting.id;
+        const isCaseOnlyRename =
+          hasExplicitId &&
+          !wasSlugified &&
+          matchedExisting.id.toLowerCase() === normalized.id.toLowerCase() &&
+          matchedExisting.id !== normalized.id;
+        const targetId = isCaseOnlyRename ? normalized.id : matchedExisting.id;
         normalized.id = targetId;
         replacedId = matchedExisting.id;
+
+        // Preserve original citation-key if the stored record lived under a suffixed filename
+        if (hasExplicitId && !normalized['citation-key'] && targetId.toLowerCase() !== rawKey.toLowerCase()) {
+          normalized['citation-key'] = rawKey;
+        }
 
         // Preserve existing Library link and attachments unless explicitly replaced
         if (!normalized['x-alexandria'].workId && matchedExisting['x-alexandria']?.workId) {
           normalized['x-alexandria'].workId = matchedExisting['x-alexandria'].workId;
         }
         if (!replaceAttachments && !normalized['x-alexandria'].attachments && matchedExisting['x-alexandria']?.attachments?.length) {
-          // Rebase attachment path prefix if key changed only in case (e.g. Smith -> smith)
+          if (isCaseOnlyRename) {
+            const oldFilesDir = safeResolve(archiveDir, 'scholar', 'files', matchedExisting.id);
+            const newFilesDir = safeResolve(archiveDir, 'scholar', 'files', targetId);
+            if (await pathExists(oldFilesDir)) {
+              await renameDirCaseSafe(oldFilesDir, newFilesDir);
+            }
+          }
           const oldPrefix = `scholar/files/${matchedExisting.id}/`;
           const newPrefix = `scholar/files/${targetId}/`;
           const rebased = matchedExisting['x-alexandria'].attachments.map((att) => ({
@@ -764,12 +906,15 @@ export async function importSingleSource(
         }
       }
     } else if (idMap.has(normalized.id.toLowerCase())) {
-      // Distinct work whose generated key happens to collide with an existing file (e.g. Vol 2 or non-Latin title):
-      // never overwrite or skip it; simply assign the next free suffixed key.
+      // Distinct work whose generated or safe key collides with another record's filename:
+      // assign the next free suffixed id and preserve the explicit citation-key so it stays addressable.
       const base = normalized.id;
       let n = 2;
       while (idMap.has(`${base}-${n}`.toLowerCase())) n += 1;
       normalized.id = `${base}-${n}`;
+      if (hasExplicitId && !normalized['citation-key']) {
+        normalized['citation-key'] = rawKey;
+      }
       if (normalized['x-alexandria']?.attachments) {
         const valid = normalizeAttachments(normalized['x-alexandria'].attachments, normalized.id);
         if (valid.length) normalized['x-alexandria'].attachments = valid;
@@ -780,6 +925,7 @@ export async function importSingleSource(
     await ensureDir(sourcesDir(archiveDir));
     const filePath = sourceFilePath(archiveDir, normalized.id);
     await atomicWriteJson(filePath, normalized);
+    idx.recordWrite(normalized, replacedId);
     if (batchCreatedIds) batchCreatedIds.add(normalized.id.toLowerCase());
     return { source: normalized, replacedId };
   });
