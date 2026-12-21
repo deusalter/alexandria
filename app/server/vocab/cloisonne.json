@@ -85,7 +85,7 @@
               "provenance": {
                 "type": "enum",
                 "required": true,
-                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "values": ["book", "books", "human", "yours", "claude", "claude-code", "codex", "antigravity"],
                 "description": "Maker provenance alias (case-insensitive)."
               }
             }
@@ -218,7 +218,7 @@
               "provenance": {
                 "type": "enum",
                 "required": true,
-                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "values": ["book", "books", "human", "yours", "claude", "claude-code", "codex", "antigravity"],
                 "description": "Maker provenance alias."
               }
             }
@@ -339,7 +339,7 @@
               "provenance": {
                 "type": "enum",
                 "required": true,
-                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "values": ["book", "books", "human", "yours", "claude", "claude-code", "codex", "antigravity"],
                 "description": "Maker provenance alias."
               }
             }
@@ -452,7 +452,7 @@
               "provenance": {
                 "type": "enum",
                 "required": true,
-                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "values": ["book", "books", "human", "yours", "claude", "claude-code", "codex", "antigravity"],
                 "description": "Maker provenance alias."
               }
             }
@@ -571,7 +571,7 @@
               "provenance": {
                 "type": "enum",
                 "required": true,
-                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "values": ["book", "books", "human", "yours", "claude", "claude-code", "codex", "antigravity"],
                 "description": "Maker provenance alias."
               }
             }
@@ -711,7 +711,7 @@
               "provenance": {
                 "type": "enum",
                 "required": true,
-                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "values": ["book", "books", "human", "yours", "claude", "claude-code", "codex", "antigravity"],
                 "description": "Maker provenance alias."
               }
             }
@@ -895,7 +895,7 @@
               "provenance": {
                 "type": "enum",
                 "required": true,
-                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "values": ["book", "books", "human", "yours", "claude", "claude-code", "codex", "antigravity"],
                 "description": "Maker provenance alias."
               }
             }
@@ -1002,7 +1002,7 @@
               "provenance": {
                 "type": "enum",
                 "required": true,
-                "values": ["book", "books", "human", "her", "claude", "claude-code", "codex", "antigravity"],
+                "values": ["book", "books", "human", "yours", "claude", "claude-code", "codex", "antigravity"],
                 "description": "Maker provenance alias."
               }
             }
