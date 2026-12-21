@@ -4,6 +4,7 @@
 
    From the app, answered with { type: 'graph.controlled', op, ok }:
      { type: 'graph.control', op: 'light', ids }     these stand out and the rest recedes; ids null: as it was
+     { type: 'graph.control', op: 'find', text }     lights everything called so, and answers graph.found; '': as it was
      { type: 'graph.control', op: 'go', id }         chooses it and brings it into view
      { type: 'graph.control', op: 'link', id }       chooses a link and brings both of its ends into view
      { type: 'graph.control', op: 'clear', back }    nothing is chosen; back: and the view is the one you had before
@@ -12,6 +13,7 @@
    To the app:
      { type: 'graph.ready' }                         from here on it answers
      { type: 'graph.select', node }                  what you pressed, with what it is tied to; null: nothing
+     { type: 'graph.found', text, total, nodes }     what is called so, the best of it first
      { type: 'graph.link', link }                    a link you pressed, with both ends and why it is there
      { type: 'graph.open', id }                      Enter, or a double press
 
@@ -28,21 +30,23 @@
      whole()                    all of it
      pickLink(x, y)             the link under the pointer, or -1 */
 export const HOSTED = new URLSearchParams(location.search).get('hosted') === '1';
+const FOUND = 40;
 const TIES = 200; // more than anyone reads; the card says how many there are
 const clean = kind => String(kind || '').replaceAll('_', ' ');
 
 /* Inside the app the page's own keys are silent. The app's come first (it listens while the key goes down
-   through the page); the few that belong to a graph are answered below. */
+   through the page); the few that belong to a graph are answered below. One the app sends on is let through. */
 let answer = null,
   does = null,
   wake = () => {};
-const OURS = ['light', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further'];
+const OURS = ['light', 'find', 'go', 'link', 'clear', 'room', 'whole', 'nearer', 'further'];
 if (HOSTED) {
   addEventListener('keydown', e => {
+    if (!e.isTrusted) return;
     e.stopImmediatePropagation();
     if (answer && !e.ctrlKey && !e.metaKey && !e.altKey && answer(e)) e.preventDefault();
   });
-  addEventListener('keyup', e => e.stopImmediatePropagation());
+  addEventListener('keyup', e => e.isTrusted && e.stopImmediatePropagation());
   // This file is read before the page's own, so it hears each message first; the page answers for the other operations.
   addEventListener('message', e => {
     const m = e.data;
@@ -75,6 +79,14 @@ export function hosted(g) {
     touching[e.target].push(k);
   });
   const room = { left: 0, top: 0, right: 0, bottom: 0 };
+  const plain = text =>
+    String(text || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ')
+      .trim();
+  let names = null; // what each node is called, for finding
   let chosen = -1,
     chosenLink = -1,
     before = null; // the view you had when you began to follow something
@@ -89,7 +101,12 @@ export function hosted(g) {
   };
   const bring = list => {
     before ??= g.view();
-    g.bring(list, { x: room.left, y: room.top, w: Math.max(80, innerWidth - room.left - room.right), h: Math.max(80, innerHeight - room.top - room.bottom) });
+    g.bring(list, {
+      x: room.left,
+      y: room.top,
+      w: Math.max(80, innerWidth - room.left - room.right),
+      h: Math.max(80, innerHeight - room.top - room.bottom),
+    });
   };
 
   function choose(i, seek = false) {
@@ -123,6 +140,15 @@ export function hosted(g) {
       const lit = Array.isArray(m.ids) ? new Set(m.ids.map(id => where.get(id)).filter(i => i !== undefined)) : null;
       g.light(lit);
       return !m.ids || lit.size > 0;
+    },
+    find(m) {
+      const words = plain(m.text).split(' ').filter(Boolean);
+      names ??= nodes.map(n => plain(n.label));
+      const hits = words.length ? nodes.map((_, i) => i).filter(i => words.every(w => names[i].includes(w))) : [];
+      const starts = i => (names[i].startsWith(words[0]) ? 0 : 1);
+      hits.sort((a, b) => starts(a) - starts(b) || (nodes[b].weight || 0) - (nodes[a].weight || 0));
+      g.light(words.length ? new Set(hits) : null);
+      say({ type: 'graph.found', text: m.text, total: hits.length, nodes: hits.slice(0, FOUND).map(about) });
     },
     go(m) {
       if (!where.has(m.id)) return false;

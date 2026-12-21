@@ -46,7 +46,10 @@ async function open(name) {
     });
   };
   const ask = async m => {
-    await page.evaluate(m => { heard.length = 0; send(m); }, m);
+    await page.evaluate(m => {
+      heard.length = 0;
+      send(m);
+    }, m);
     await until(op => heard.some(h => h.type === 'graph.controlled' && h.op === op), m.op);
     return page.evaluate(op => heard.find(h => h.type === 'graph.controlled' && h.op === op).ok, m.op);
   };
@@ -54,7 +57,11 @@ async function open(name) {
 }
 
 const near = (a, b) => {
-  const [p, q] = [a, b].map(v => JSON.stringify(v).match(/-?\d+(\.\d+)?(e-?\d+)?/g).map(Number));
+  const [p, q] = [a, b].map(v =>
+    JSON.stringify(v)
+      .match(/-?\d+(\.\d+)?(e-?\d+)?/g)
+      .map(Number),
+  );
   return p.length === q.length && p.every((n, i) => Math.abs(n - q[i]) < 0.02 * Math.max(1, Math.abs(n)));
 };
 const must = (ok, what) => {
@@ -105,7 +112,10 @@ async function behaves(name) {
     must(ends[0] && ends[1], `both ends of the link should be in sight: ${ends}`);
 
     // Coming back: Esc gives back the view you had before you went anywhere.
-    await page.evaluate(() => { heard.length = 0; graph().focus(); });
+    await page.evaluate(() => {
+      heard.length = 0;
+      graph().focus();
+    });
     await page.keyboard.press('Escape');
     await until(() => last('graph.select')?.node === null);
     await still();
@@ -133,7 +143,16 @@ async function behaves(name) {
     await until(() => last('graph.select')?.node);
     await page.keyboard.press('/');
     await page.keyboard.press('l');
-    must(!(await page.evaluate(() => [...graph().document.querySelectorAll('input')].some(i => i.offsetParent && i.getClientRects().length))), 'the page opened its own search');
+    must(
+      !(await page.evaluate(() => [...graph().document.querySelectorAll('input')].some(i => i.offsetParent && i.getClientRects().length))),
+      'the page opened its own search',
+    );
+
+    // Finding: by any of its words, accents or not.
+    await ask({ op: 'find', text: node.title.toUpperCase() });
+    const found = await page.evaluate(() => last('graph.found'));
+    must(found.total > 0 && found.nodes.some(n => n.title === node.title), `not found by its name: ${JSON.stringify(found)}`);
+    await ask({ op: 'find', text: '' });
 
     must(await ask({ op: 'light', ids: [id] }), 'light was refused');
     must(await ask({ op: 'light', ids: null }), 'light could not be undone');
@@ -150,17 +169,34 @@ try {
     author: 'Thomas Aldridge',
     year: '1908',
     chapters: [
-      { title: 'Letter I. Winter Tides', body: ['Every coast begins with a benchmark cut into stone above the highest tide, where salt cannot blur the line.'] },
-      { title: 'Letter II. Bearings', body: ['A conscientious hydrographer leaves doubt visible on white paper rather than inventing a shoal.'] },
+      {
+        title: 'Letter I. Winter Tides',
+        body: ['Every coast begins with a benchmark cut into stone above the highest tide, where salt cannot blur the line.'],
+      },
+      {
+        title: 'Letter II. Bearings',
+        body: ['A conscientious hydrographer leaves doubt visible on white paper rather than inventing a shoal.'],
+      },
     ],
   };
-  for (const [file, book] of [['one.epub', undefined], ['two.epub', second]]) {
-    const res = await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file }, body: createSampleEpub(book) });
+  for (const [file, book] of [
+    ['one.epub', undefined],
+    ['two.epub', second],
+  ]) {
+    const res = await fetch(`${srv.baseUrl}/api/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file },
+      body: createSampleEpub(book),
+    });
     if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   }
   browser = await launchBrowser();
   const only = process.argv.slice(2);
-  await Promise.all(GRAPHS.filter(n => !only.length || only.includes(n)).map(name => runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name))));
+  await Promise.all(
+    GRAPHS.filter(n => !only.length || only.includes(n)).map(name =>
+      runner.check(`${name}: choosing, following, coming back, keys`, () => behaves(name)),
+    ),
+  );
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
