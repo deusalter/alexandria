@@ -669,35 +669,126 @@ function checkDocTypes(xmlText, label) {
   }
 }
 
-function checkProcessingInstructions(xmlText, label, { strict = false } = {}) {
-  let idx = 0;
-  while ((idx = xmlText.indexOf('<?', idx)) !== -1) {
-    const end = xmlText.indexOf('?>', idx + 2);
-    if (end === -1) {
-      throw httpError(400, `${label} contains an unclosed XML processing instruction.`);
+function decodeBasicXmlEntities(str) {
+  return String(str || '').replace(/&#(?:x([0-9a-fA-F]+)|(\d+));/g, (_, hex, dec) => {
+    const code = hex ? parseInt(hex, 16) : parseInt(dec, 10);
+    if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return '';
+    try {
+      return String.fromCodePoint(code);
+    } catch {
+      return '';
     }
-    const content = xmlText.slice(idx + 2, end);
-    const trimmed = content.trimStart();
-    const targetMatch = trimmed.match(/^([^\s?>]+)/);
-    const target = targetMatch ? targetMatch[1].toLowerCase() : '';
-    if (target !== 'xml') {
-      if (strict) {
+  });
+}
+
+function isDangerousPiHref(rawHref) {
+  const decoded = decodeBasicXmlEntities(rawHref);
+  // Strip ASCII whitespace and control characters that parsers/browsers ignore before scheme.
+  const normalized = decoded.replace(/[\u0000-\u0020]+/g, '').toLowerCase();
+  if (!normalized) return false;
+  if (/^(?:javascript|vbscript|data|https?|file):/i.test(normalized)) {
+    return true;
+  }
+  if (normalized.startsWith('//')) {
+    return true;
+  }
+  return false;
+}
+
+function parsePiPseudoAttrs(body) {
+  const attrs = [];
+  let i = 0;
+  const len = body.length;
+  while (i < len) {
+    while (i < len && body.charCodeAt(i) <= 0x20) i++;
+    if (i >= len) break;
+    const nameStart = i;
+    while (i < len && !/[\s=?"'<>]/.test(body[i])) i++;
+    const name = body.slice(nameStart, i);
+    if (!name) {
+      i++;
+      continue;
+    }
+    while (i < len && body.charCodeAt(i) <= 0x20) i++;
+    if (i >= len || body[i] !== '=') {
+      continue;
+    }
+    i++; // skip '='
+    while (i < len && body.charCodeAt(i) <= 0x20) i++;
+    if (i >= len) {
+      attrs.push({ name, value: '' });
+      break;
+    }
+    let value = '';
+    const ch = body[i];
+    if (ch === '"' || ch === "'") {
+      const quote = ch;
+      i++;
+      const valStart = i;
+      while (i < len && body[i] !== quote) i++;
+      value = body.slice(valStart, i);
+      if (i < len && body[i] === quote) i++;
+    } else {
+      const valStart = i;
+      while (i < len && body.charCodeAt(i) > 0x20 && body[i] !== '?') i++;
+      value = body.slice(valStart, i);
+    }
+    attrs.push({ name, value });
+  }
+  return attrs;
+}
+
+function checkDangerousPiContent(content) {
+  const trimmed = String(content || '').trimStart();
+  const targetMatch = trimmed.match(/^([^\s?>]+)/);
+  const target = targetMatch ? targetMatch[1].toLowerCase() : '';
+  if (target === 'xml') return null;
+
+  const body = targetMatch ? trimmed.slice(targetMatch[0].length) : '';
+  const attrs = parsePiPseudoAttrs(body);
+  for (const { name, value } of attrs) {
+    if (localName(name) === 'href' && isDangerousPiHref(value)) {
+      return `"<?${target || 'unknown'}?>" with disallowed href scheme`;
+    }
+  }
+  return null;
+}
+
+function checkProcessingInstructions(xmlText, label) {
+  let i = 0;
+  const len = xmlText.length;
+  while (i < len) {
+    const lt = xmlText.indexOf('<', i);
+    if (lt === -1) break;
+    if (xmlText.startsWith('<!--', lt)) {
+      const end = xmlText.indexOf('-->', lt + 4);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    if (xmlText.startsWith('<![CDATA[', lt)) {
+      const end = xmlText.indexOf(']]>', lt + 9);
+      if (end === -1) break;
+      i = end + 3;
+      continue;
+    }
+    if (xmlText.startsWith('<?', lt)) {
+      const end = xmlText.indexOf('?>', lt + 2);
+      if (end === -1) {
+        throw httpError(400, `${label} contains an unclosed XML processing instruction.`);
+      }
+      const content = xmlText.slice(lt + 2, end);
+      const danger = checkDangerousPiContent(content);
+      if (danger) {
         throw httpError(
           400,
-          `${label} contains a disallowed XML processing instruction ("<?${target || 'unknown'}?>").`
+          `${label} contains a disallowed XML processing instruction (${danger}).`
         );
       }
-      if (
-        target === 'xml-stylesheet' ||
-        /\bhref\s*=|(?:javascript|vbscript|data|https?|file)\s*:/i.test(content)
-      ) {
-        throw httpError(
-          400,
-          `${label} contains a disallowed XML processing instruction ("<?${target || 'unknown'}?>").`
-        );
-      }
+      i = end + 2;
+      continue;
     }
-    idx = end + 2;
+    i = lt + 1;
   }
 }
 
@@ -717,7 +808,7 @@ export function assertSafeXml(xmlText, label = 'XML document', limits = {}) {
   }
 
   checkDocTypes(xmlText, label);
-  checkProcessingInstructions(xmlText, label, { strict: Boolean(limits?.strictProcessingInstructions) });
+  checkProcessingInstructions(xmlText, label);
 
   // Count only custom named entity references; numeric character references (&#8217;, &#x2019;)
   // and built-in XML/HTML entities (&amp;, &lt;, &gt;, &quot;, &apos;, &nbsp;) do not amplify.
@@ -1022,11 +1113,14 @@ function parseSvgLengthPx(raw) {
     in: 96,
     cm: 96 / 2.54,
     mm: 96 / 25.4,
+    q: 96 / 101.6,
     em: 16,
     rem: 16,
+    ex: 8,
+    ch: 8,
   };
   const factor = factors[unit];
-  return factor ? Math.ceil(num * factor) : Math.ceil(num);
+  return factor ? Math.ceil(num * factor) : null;
 }
 
 function parseSvgDimensions(svgText) {
@@ -1049,31 +1143,17 @@ function parseSvgDimensions(svgText) {
   const dims = [];
   let attrW = null;
   let attrH = null;
-  let viewBox = '';
 
   for (const [k, v] of Object.entries(svgNode.attribs)) {
     const lk = localName(k);
     if (lk === 'width') attrW = parseSvgLengthPx(v);
     else if (lk === 'height') attrH = parseSvgLengthPx(v);
-    else if (lk === 'viewbox') viewBox = String(v || '');
   }
 
+  // Only cap explicit CSS/physical width & height attributes; viewBox is a
+  // unitless user-space coordinate system (e.g. MathJax or vector artboards).
   if (attrW !== null || attrH !== null) {
     dims.push({ width: attrW || 1, height: attrH || 1, format: 'svg' });
-  }
-
-  if (viewBox) {
-    const nums = viewBox
-      .trim()
-      .split(/[\s,]+/)
-      .map(Number);
-    if (nums.length >= 4 && Number.isFinite(nums[2]) && Number.isFinite(nums[3])) {
-      const vbW = Math.ceil(Math.abs(nums[2]));
-      const vbH = Math.ceil(Math.abs(nums[3]));
-      if (vbW > 0 || vbH > 0) {
-        dims.push({ width: vbW || 1, height: vbH || 1, format: 'svg' });
-      }
-    }
   }
 
   return dims;
@@ -1263,11 +1343,10 @@ function walkSvgDom(node, { sanitize, hazards }) {
       return;
     }
     if (name.startsWith('?') || data.startsWith('?')) {
-      const piTarget = (
-        name.startsWith('?') ? name.slice(1) : data.slice(1).split(/[\s?]/)[0]
-      ).toLowerCase();
-      if (piTarget !== 'xml') {
-        hazards.push(`forbidden XML processing instruction "<?${piTarget || 'unknown'}?>"`);
+      const piContent = data.startsWith('?') ? data.slice(1).replace(/\?$/, '') : name.slice(1);
+      const danger = checkDangerousPiContent(piContent);
+      if (danger) {
+        hazards.push(`forbidden XML processing instruction (${danger})`);
         if (sanitize) removeElement(node);
       }
     }
@@ -1356,8 +1435,8 @@ function walkSvgDom(node, { sanitize, hazards }) {
 }
 
 /**
- * Strip active/dangerous elements, CDATA style payloads, processing instructions,
- * and attributes from SVG markup (accepts string or UTF-8/UTF-16 Buffer).
+ * Strip active/dangerous elements, CDATA style payloads, dangerous processing
+ * instructions, and attributes from SVG markup (accepts string or UTF-8/UTF-16 Buffer).
  */
 export function sanitizeSvg(svgInput) {
   const svgText = Buffer.isBuffer(svgInput) || svgInput instanceof Uint8Array
@@ -1375,14 +1454,14 @@ export function sanitizeSvg(svgInput) {
 
 /**
  * Reject SVG markup containing scripts, event handlers, foreignObject,
- * external/data <use>, dangerous URLs, CDATA CSS payloads, non-xml processing
+ * external/data <use>, dangerous URLs, CDATA CSS payloads, dangerous processing
  * instructions, or href-targeting animations.
  */
 export function assertSafeSvg(svgInput, label = 'SVG') {
   const svgText = Buffer.isBuffer(svgInput) || svgInput instanceof Uint8Array
     ? decodeXmlBuffer(svgInput)
     : svgInput;
-  assertSafeXml(svgText, label, { strictProcessingInstructions: true });
+  assertSafeXml(svgText, label);
   const doc = parseDocument(svgText, { xmlMode: true, decodeEntities: true });
   assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, label);
   const hazards = [];

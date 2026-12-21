@@ -14,6 +14,7 @@ import {
   safeReadZipEntry,
   decodeXmlBuffer,
   assertSafeXml,
+  inspectImageDimensions,
   validateEpubImages,
   sanitizeSvg,
   assertSafeSvg,
@@ -502,9 +503,9 @@ ${BILLION_LAUGHS_DOCTYPE}
           label: 'SVG width/height 50000x50000',
         },
         {
-          name: 'OEBPS/huge-vb.svg',
-          data: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 50000 50000"><rect width="10" height="10"/></svg>',
-          label: 'SVG viewBox 50000x50000',
+          name: 'OEBPS/huge-in.svg',
+          data: '<svg xmlns="http://www.w3.org/2000/svg" width="300in" height="300in"><rect width="10" height="10"/></svg>',
+          label: 'SVG width/height 300in x 300in',
         },
       ];
 
@@ -1147,6 +1148,154 @@ ${BILLION_LAUGHS_DOCTYPE}
         body: buf,
       });
       assert.equal(res.status, 400, `Expected HTTP 400 for 3000 nested divs, got ${res.status}`);
+    });
+
+    // 10. Regression tests for PR #23 second review (harmless XML PIs, XML comments, SVG viewBox)
+    await check('Harmless XML processing instructions, XML comments with <?, and SVG viewBox user-space coordinates accepted; dangerous PIs and huge explicit SVG width/height rejected', async () => {
+      // Case A: Local <?xml-stylesheet href="style.css" type="text/css"?> + XML comment containing <? in chapter
+      const ch1WithLocalPi = `<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet href="style.css" type="text/css"?>
+<!-- <? old processing instruction note -->
+<html xmlns="http://www.w3.org/1999/xhtml">
+  <head><title>Chapter One</title></head>
+  <body><h1>Chapter One</h1><p>Prose with local stylesheet PI and comment.</p></body>
+</html>`;
+      const resA = await importEpubBuffer(
+        archiveDir,
+        buildEpub({ title: 'Case A Local Stylesheet PI', ch1Xml: ch1WithLocalPi }),
+        'case-a-local-pi.epub'
+      );
+      assert.equal(resA.texts.length, 1, 'Case A chapter with local xml-stylesheet PI should import');
+
+      // Case B: <?xml-model href="package.rnc" ...?> in content.opf (including schematypens URI)
+      const opfWithModelPi = `<?xml version="1.0" encoding="UTF-8"?>
+<?xml-model href="package.rnc" type="application/relax-ng-compact-syntax" schematypens="http://relaxng.org/ns/structure/1.0"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Case B XML Model OPF</dc:title></metadata>
+  <manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+      const resB = await importEpubBuffer(
+        archiveDir,
+        buildEpub({ opfXml: opfWithModelPi }),
+        'case-b-xml-model.epub'
+      );
+      assert.equal(resB.texts.length, 1, 'Case B OPF with xml-model PI should import');
+
+      // Case C: Local <?xml-stylesheet href="s.css" type="text/css"?> in standalone SVG
+      const svgLocalPi = `<?xml version="1.0" encoding="UTF-8"?>
+<?xml-stylesheet href="s.css" type="text/css"?>
+<!-- <? draft note -->
+<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120" viewBox="0 0 200 120"><rect width="200" height="120"/></svg>`;
+      const resC = await importEpubBuffer(
+        archiveDir,
+        buildEpub({
+          title: 'Case C SVG Local Stylesheet',
+          extraEntries: [{ name: 'OEBPS/diagram.svg', data: svgLocalPi }],
+        }),
+        'case-c-svg-local-pi.epub'
+      );
+      assert.equal(resC.texts.length, 1, 'Case C SVG with local xml-stylesheet PI should import');
+
+      // Case D: Adobe <?xpacket ...?> PIs inside SVG <metadata>
+      const svgXpacket = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300" viewBox="0 0 400 300">
+  <metadata>
+    <?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>
+    <x:xmpmeta xmlns:x="adobe:ns:meta/"/>
+    <?xpacket end="w"?>
+  </metadata>
+  <circle cx="200" cy="150" r="100"/>
+</svg>`;
+      const resD = await importEpubBuffer(
+        archiveDir,
+        buildEpub({
+          title: 'Case D SVG XPacket Metadata',
+          extraEntries: [{ name: 'OEBPS/xmp.svg', data: svgXpacket }],
+        }),
+        'case-d-svg-xpacket.epub'
+      );
+      assert.equal(resD.texts.length, 1, 'Case D SVG with xpacket metadata PIs should import');
+
+      // Case E: MathJax SVG with width="40ex" height="3ex" and large unitless viewBox="0 -1000 18000 1300"
+      const svgMathJax = `<svg xmlns="http://www.w3.org/2000/svg" width="40ex" height="3ex" viewBox="0 -1000 18000 1300"><path d="M0 0h100"/></svg>`;
+      const mathDims = inspectImageDimensions(Buffer.from(svgMathJax, 'utf8'), 'OEBPS/eq1.svg', 'image/svg+xml');
+      assert.deepEqual(mathDims, { width: 320, height: 24, format: 'svg' });
+      const resE = await importEpubBuffer(
+        archiveDir,
+        buildEpub({
+          title: 'Case E MathJax SVG',
+          extraEntries: [{ name: 'OEBPS/eq1.svg', data: svgMathJax }],
+        }),
+        'case-e-mathjax-svg.epub'
+      );
+      assert.equal(resE.texts.length, 1, 'Case E MathJax SVG should import');
+
+      // Case F: Vector drawing SVG with large unitless viewBox="0 0 10000 8000" (80M coordinate units) and no pixel width/height
+      const svgVectorVb = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10000 8000"><rect width="10000" height="8000"/></svg>`;
+      assert.equal(
+        inspectImageDimensions(Buffer.from(svgVectorVb, 'utf8'), 'OEBPS/art.svg', 'image/svg+xml'),
+        null,
+        'viewBox-only SVG should not report pixel dimensions'
+      );
+      const resF = await importEpubBuffer(
+        archiveDir,
+        buildEpub({
+          title: 'Case F Vector ViewBox SVG',
+          extraEntries: [{ name: 'OEBPS/art.svg', data: svgVectorVb }],
+        }),
+        'case-f-vector-viewbox.epub'
+      );
+      assert.equal(resF.texts.length, 1, 'Case F viewBox-only vector SVG should import');
+
+      // Dangerous PIs still rejected across XHTML, OPF, and SVG
+      const dangerousPis = [
+        '<?xml-stylesheet href="javascript:alert(1)"?>',
+        '<?xml-stylesheet href="data:text/css,body{color:red}" ?>',
+        '<?xml-stylesheet href="http://evil.example/a.xsl" type="text/xsl"?>',
+        '<?xml-stylesheet href="https://evil.example/a.css" type="text/css"?>',
+        '<?xml-stylesheet href="file:///etc/passwd"?>',
+        '<?xml-stylesheet href="vbscript:msgbox(1)"?>',
+        '<?xml-model href="http://evil.example/package.rnc"?>',
+      ];
+      for (const pi of dangerousPis) {
+        await expectStatusError(
+          () => assertSafeXml(`${pi}<html/>`, 'test chapter'),
+          400,
+          `dangerous PI rejected in XML: ${pi}`
+        );
+        await expectStatusError(
+          () =>
+            importEpubBuffer(
+              archiveDir,
+              buildEpub({
+                extraEntries: [
+                  {
+                    name: 'OEBPS/bad-pi.svg',
+                    data: `${pi}<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>`,
+                  },
+                ],
+              }),
+              'bad-pi-svg.epub'
+            ),
+          400,
+          `dangerous PI rejected in SVG: ${pi}`
+        );
+      }
+
+      // Huge explicit width="50000" height="50000" SVG still rejected with 413
+      const hugeExplicitSvg =
+        '<svg xmlns="http://www.w3.org/2000/svg" width="50000" height="50000" viewBox="0 0 100 100"><rect width="10" height="10"/></svg>';
+      await expectStatusError(
+        () =>
+          importEpubBuffer(
+            archiveDir,
+            buildEpub({ extraEntries: [{ name: 'OEBPS/huge-explicit.svg', data: hugeExplicitSvg }] }),
+            'huge-explicit-svg.epub'
+          ),
+        413,
+        'huge explicit width=50000 height=50000 SVG still rejected'
+      );
     });
   } finally {
     if (srv) {
