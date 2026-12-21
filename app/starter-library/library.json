@@ -1,0 +1,82 @@
+{
+  "divine-comedy.epub": {
+    "title": "The Divine Comedy",
+    "short": "The Divine Comedy",
+    "year": 1867,
+    "yearLabel": "1867",
+    "edition": "Longfellow’s translation · Project Gutenberg EPUB",
+    "subtitle": "Longfellow’s translation",
+    "translator": "Henry Wadsworth Longfellow",
+    "translationYear": 1867,
+    "originalTitle": "Divine Comedy, Longfellow's Translation, Complete"
+  },
+  "emerson-essays.epub": {
+    "title": "Essays",
+    "short": "Emerson, Essays",
+    "year": 1841,
+    "yearLabel": "1841",
+    "edition": "Project Gutenberg EPUB",
+    "originalTitle": "Essays by Ralph Waldo Emerson"
+  },
+  "frankenstein.epub": {
+    "title": "Frankenstein; or, The Modern Prometheus",
+    "year": 1818,
+    "yearLabel": "1818",
+    "edition": "Project Gutenberg EPUB",
+    "originalTitle": "Frankenstein; or, The modern Prometheus"
+  },
+  "heart-of-darkness.epub": {
+    "year": 1899,
+    "yearLabel": "1899",
+    "edition": "Project Gutenberg EPUB",
+    "originalTitle": "Heart of Darkness"
+  },
+  "leaves-of-grass.epub": {
+    "year": 1855,
+    "yearLabel": "1855",
+    "edition": "Project Gutenberg EPUB",
+    "originalTitle": "Leaves of Grass"
+  },
+  "moby-dick.epub": {
+    "title": "Moby-Dick; or, The Whale",
+    "short": "Moby-Dick",
+    "year": 1851,
+    "yearLabel": "1851",
+    "edition": "Project Gutenberg EPUB",
+    "originalTitle": "Moby Dick; Or, The Whale"
+  },
+  "origin-of-species.epub": {
+    "title": "On the Origin of Species",
+    "short": "On the Origin of Species",
+    "year": 1859,
+    "yearLabel": "1859",
+    "edition": "Project Gutenberg EPUB",
+    "subtitle": "By Means of Natural Selection",
+    "originalTitle": "On the Origin of Species By Means of Natural Selection / Or, the Preservation of Favoured Races in the Struggle for Life"
+  },
+  "phaedrus.epub": {
+    "year": -370,
+    "yearLabel": "c. 370 BC",
+    "edition": "Jowett translation · Project Gutenberg EPUB",
+    "translator": "Benjamin Jowett",
+    "originalTitle": "Phaedrus"
+  },
+  "urn-burial.epub": {
+    "title": "Religio Medici",
+    "short": "Religio Medici",
+    "year": 1643,
+    "yearLabel": "1643",
+    "edition": "With Hydriotaphia & Letter to a Friend · Project Gutenberg EPUB",
+    "subtitle": "Hydriotaphia, and the Letter to a Friend",
+    "originalTitle": "Religio Medici, Hydriotaphia, and the Letter to a Friend"
+  },
+  "walden.epub": {
+    "title": "Walden",
+    "short": "Walden",
+    "year": 1854,
+    "yearLabel": "1854",
+    "edition": "With Civil Disobedience · Project Gutenberg EPUB",
+    "subtitle": "and On the Duty of Civil Disobedience",
+    "originalTitle": "Walden, and On The Duty Of Civil Disobedience"
+  }
+}

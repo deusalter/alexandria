@@ -1,0 +1,6 @@
+# server
+
+1. **First, within the hour, one small pull request:** split `server/index.mjs` into `server/routes/<area>.mjs`, each exporting its routes, picked up without editing a central list. Six other threads are about to add endpoints; tell nobody, just land it fast.
+2. **Close the door.** The server listens on this machine, but any website open in the person's browser can try to reach it, and so can other accounts. Check `Host`, `Origin` and `Sec-Fetch-Site`; require a per-run secret on `/api/**` that the app's own page carries; defend against DNS rebinding; send a strict Content-Security-Policy (the core thread is moving to ES modules, coordinate) and `nosniff`; limit body sizes; make `POST /api/import { path }` safe. Imported books are hostile input: zip bombs, path escapes, entity expansion, huge images, scripts in SVG.
+3. **Never lose work.** Kill the process in the middle of saves, thousands of times, and show no file is ever half-written or gone. Two windows editing one chapter. A full disk. A read-only folder. An archive in OneDrive or iCloud that changes underneath.
+4. **Tests people trust.** A generator for archives of any size with realistic text (`npm run seed -- --books 500`), the harness, CI under four minutes, and flaky tests found by running the suite fifty times and fixed.

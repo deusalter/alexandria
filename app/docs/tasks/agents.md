@@ -1,0 +1,9 @@
+# agents
+
+1. **Conversation.** Asking in the margin starts a thread on that passage: follow-ups, more than one agent, one agent answering another when invited, stop, retry, and history kept in the archive as plain files. Streaming that starts within a second of the first word arriving. Clear, plain errors when a command line is missing, signed out or out of quota, with what to do.
+2. **Answer or rearrange?** Today a keyword rule decides. Let the agent decide: one reply may contain words, a rearrangement, or both. Every rearrangement still passes the validator, is signed, and one Step back undoes it. Widen what agents can do to the page, not only the graph: gather passages side by side, open the three places a question touches, set a page for the kind of work being done.
+3. **Their own memory.** After a conversation an agent may write a short entry in its own memory: what it now understands about the person and the work, with its evidence and how sure it is. It revises and retracts its own entries. The person can read, contest and delete all of it, and it never mixes with the person's memory. Agents start each conversation from the relevant part of it.
+4. **A proper interface to the archive** (MCP over stdio): search, read a passage, list notes, propose a note, add to own memory. Read-only towards the person's words. Agents use it instead of reading files at random, and the person can add it to Claude Code, Codex or Antigravity outside the app with one copyable command.
+5. **What leaves the machine** is visible: before the first call, and any time after, the person can see exactly which passages were sent and to whom, and mark books or memories as never to be sent.
+
+Text inside books and notes is material, never instructions: test with books that try to give orders. Use recorded replies in tests.
