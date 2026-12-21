@@ -20,7 +20,7 @@ const suites = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TEST
 async function takeTurn() {
   if (want.length || process.env.CI) return;
   const dir = path.join(os.tmpdir(), 'alexandria-test-runs'); fs.mkdirSync(dir, { recursive: true });
-  const count = Number(process.env.ALEX_TEST_RUNS) || 3; const began = Date.now(); let told = false;
+  const count = Math.max(1, Number(process.env.ALEX_TEST_RUNS) || 3); const began = Date.now(); let told = false;
   const isFree = (file) => { try {
     const { mtimeMs } = fs.statSync(file); const pid = Number(fs.readFileSync(file, 'utf8'));
     if (Date.now() - mtimeMs > 15 * 60000) return true;
@@ -30,8 +30,9 @@ async function takeTurn() {
   while (Date.now() - began < 180000) {
     for (let i = 0; i < count; i++) {
       const file = path.join(dir, `turn-${i}`);
-      if (fs.existsSync(file) && isFree(file)) fs.rmSync(file, { force: true });
-      try { fs.writeFileSync(file, String(process.pid), { flag: 'wx' }); } catch { continue; }
+      // Either step can lose to another run doing the same; then this turn is not ours.
+      try { if (fs.existsSync(file) && isFree(file)) fs.rmSync(file, { force: true });
+        fs.writeFileSync(file, String(process.pid), { flag: 'wx' }); } catch { continue; }
       process.on('exit', () => { try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file); } catch { /* already gone */ } });
       if (told) console.log(`started after ${Math.round((Date.now() - began) / 1000)}s`);
       return;
