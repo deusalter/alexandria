@@ -116,53 +116,132 @@
     return out;
   }
 
-  function markup(text, em, anns) {
+  function markup(text, em, anns, extra) {
     const n = text.length;
     if (!n) return '';
+    const strong = (extra && extra.strong) || [];
+    const sc = (extra && extra.sc) || [];
+    const refs = (extra && extra.refs) || [];
+    const dropcap = (extra && extra.dropcap) || null;
     const cuts = new Set([0, n]);
     (em || []).forEach(([s, e]) => { cuts.add(s); cuts.add(e); });
+    strong.forEach(([s, e]) => { cuts.add(s); cuts.add(e); });
+    sc.forEach(([s, e]) => { cuts.add(s); cuts.add(e); });
+    refs.forEach(r => { if (typeof r.at === 'number') cuts.add(r.at); });
+    if (dropcap && dropcap.chars > 0 && dropcap.chars <= n) cuts.add(dropcap.chars);
     anns.forEach(a => { cuts.add(a.s); cuts.add(a.e); });
     const pts = [...cuts].filter(x => x >= 0 && x <= n).sort((a, b) => a - b);
-    let out = '';
+    const refsAt = new Map();
+    refs.forEach(r => {
+      const pos = Math.max(0, Math.min(n, r.at));
+      if (!refsAt.has(pos)) refsAt.set(pos, []);
+      refsAt.get(pos).push(r);
+    });
+    const emitRefs = pos => {
+      const list = refsAt.get(pos);
+      if (!list || !list.length) return '';
+      return list.map(r => `<sup class="fnref" data-fn="${AX.esc(r.id)}">${AX.esc(r.mark || '*')}</sup>`).join('');
+    };
+    let out = emitRefs(0);
     for (let i = 0; i < pts.length - 1; i++) {
       const s = pts[i], e = pts[i + 1];
       if (s === e) continue;
       let seg = AX.esc(text.slice(s, e)).replace(/\n/g, '<br>');
+      if (dropcap && s === 0 && e <= dropcap.chars) seg = '<span class="dropcap">' + seg + '</span>';
+      if (sc.some(([a, b]) => a <= s && e <= b)) seg = '<span class="smcap">' + seg + '</span>';
+      if (strong.some(([a, b]) => a <= s && e <= b)) seg = '<strong>' + seg + '</strong>';
       if ((em || []).some(([a, b]) => a <= s && e <= b)) seg = '<em>' + seg + '</em>';
       const on = anns.filter(a => a.s <= s && e <= a.e);
       if (on.length) {
         const primary = on.find(a => a.kind === 'note' || (a.a && a.a.note)) || on[0];
         seg = `<mark class="hl k-${AX.esc(primary.kind)}" data-a="${on.map(a => AX.esc(a.id)).join(' ')}">${seg}</mark>`;
       }
-      out += seg;
+      out += seg + emitRefs(e);
     }
     return out;
   }
 
   // Supports both CORPUS.md shapes (type: para|speech|stanza, lines, n, em, fn)
-  // and CONTRACT.md shapes (kind: p|h|verse|quote, text without n).
-  function renderBlock(b, idx) {
+  // and rich imported shapes (image, table, letter, break, h with level, refs, sc, strong, dropcap, dir).
+  function renderBlock(b, idx, workId) {
     const rawKind = b.kind || b.type || 'para';
     const plain = blockText(b);
     const anns = annsFor(b.id, plain);
     const num = b.n != null ? b.n : (idx + 1);
+    const extra = { strong: b.strong, sc: b.sc, refs: b.refs, dropcap: b.dropcap };
     let el;
     let showPn = true;
 
-    if (rawKind === 'h' || rawKind === 'heading') {
-      el = h('h2', { class: 'blk blk-h', 'data-block': b.id, html: markup(plain, b.em, anns) });
+    if (rawKind === 'break') {
+      el = h('div', { class: 'blk blk-break', 'data-block': b.id, role: 'separator' }, b.text || '· · ·');
       showPn = false;
+    } else if (rawKind === 'image') {
+      const srcUrl = b.src && workId ? `/api/works/${encodeURIComponent(workId)}/${b.src}` : '';
+      const imgAttrs = {
+        src: srcUrl,
+        alt: b.alt || b.caption || '',
+        loading: 'lazy',
+        ...(b.width ? { width: b.width } : {}),
+        ...(b.height ? { height: b.height } : {}),
+      };
+      el = h('figure', { class: 'blk blk-image', 'data-block': b.id },
+        srcUrl ? h('img', imgAttrs) : null,
+        b.caption ? h('figcaption', { class: 'blk-caption label' }, b.caption) : null
+      );
+      showPn = false;
+    } else if (rawKind === 'table') {
+      const thead = (b.headers && b.headers.length)
+        ? h('thead', null, ...b.headers.map(row => h('tr', null, ...row.map(c => h('th', null, c)))))
+        : null;
+      const tbody = (b.rows && b.rows.length)
+        ? h('tbody', null, ...b.rows.map(row => h('tr', null, ...row.map(c => h('td', null, c)))))
+        : null;
+      el = h('figure', { class: 'blk blk-table', 'data-block': b.id },
+        b.caption ? h('figcaption', { class: 'blk-caption label' }, b.caption) : null,
+        h('div', { class: 'blk-table-wrap' }, h('table', null, thead, tbody))
+      );
+      showPn = false;
+    } else if (rawKind === 'h' || rawKind === 'heading') {
+      const lvl = Math.max(2, Math.min(6, Number(b.level) || 2));
+      el = h('h' + lvl, { class: 'blk blk-h blk-h' + lvl, 'data-block': b.id, html: markup(plain, b.em, anns, extra) });
+      showPn = false;
+    } else if (rawKind === 'letter') {
+      el = h('div', { class: 'blk blk-letter', 'data-block': b.id, html: markup(plain, b.em, anns, extra) });
     } else if (rawKind === 'quote' || rawKind === 'blockquote') {
-      el = h('blockquote', { class: 'blk blk-quote', 'data-block': b.id, html: markup(plain, b.em, anns) });
+      el = h('blockquote', { class: 'blk blk-quote', 'data-block': b.id, html: markup(plain, b.em, anns, extra) });
+      if (b.attribution) el.append(h('footer', { class: 'blk-attrib label' }, '— ' + b.attribution));
     } else if (rawKind === 'stanza' || rawKind === 'verse') {
-      el = h('div', { class: 'blk stanza', 'data-block': b.id, html: markup(plain, b.em, anns) });
+      if (Array.isArray(b.lines) && b.lines.some(l => l && l.indent)) {
+        el = h('div', { class: 'blk stanza', 'data-block': b.id });
+        let off = 0;
+        b.lines.forEach((ln, li) => {
+          const lt = String((ln && ln.text) || '');
+          const end = off + lt.length;
+          const sliceR = arr => (arr || []).filter(([s, e]) => e > off && s < end).map(([s, e]) => [Math.max(0, s - off), Math.min(lt.length, e - off)]);
+          const lineAnns = anns.filter(a => a.e > off && a.s < end).map(a => ({ ...a, s: Math.max(0, a.s - off), e: Math.min(lt.length, a.e - off) }));
+          const lineRefs = (b.refs || []).filter(r => r.at >= off && r.at <= end).map(r => ({ ...r, at: r.at - off }));
+          const lineEl = h('div', {
+            class: 'verse-line',
+            style: ln && ln.indent ? { paddingLeft: (ln.indent * 1.5) + 'em' } : null,
+            html: markup(lt, sliceR(b.em), lineAnns, { strong: sliceR(b.strong), sc: sliceR(b.sc), refs: lineRefs }),
+          });
+          el.append(lineEl);
+          off = end + 1;
+        });
+      } else {
+        el = h('div', { class: 'blk stanza', 'data-block': b.id, html: markup(plain, b.em, anns, extra) });
+      }
     } else if (rawKind === 'speech') {
       const spk = b.speaker ? `<span class="speaker">${AX.esc(b.speaker)} </span>` : '';
-      el = h('p', { class: 'blk speech', 'data-block': b.id, html: spk + markup(plain, b.em, anns) });
+      el = h('p', { class: 'blk speech', 'data-block': b.id, html: spk + markup(plain, b.em, anns, extra) });
     } else {
-      const fnSup = b.fn && b.fn.length ? '<sup class="fnref">*</sup>' : '';
-      el = h('p', { class: 'blk', 'data-block': b.id, html: markup(plain, b.em, anns) + fnSup });
+      const hasInlineRefs = b.refs && b.refs.length > 0;
+      const fnSup = (!hasInlineRefs && b.fn && b.fn.length) ? '<sup class="fnref">*</sup>' : '';
+      el = h('p', { class: 'blk', 'data-block': b.id, html: markup(plain, b.em, anns, extra) + fnSup });
     }
+
+    if (b.dir === 'rtl' || b.dir === 'ltr') el.setAttribute('dir', b.dir);
+    if (b.lang) el.setAttribute('lang', b.lang);
 
     if (showPn) {
       el.prepend(h('span', { class: 'pn', 'aria-hidden': 'true' }, num));
@@ -878,7 +957,7 @@
 
     blocks.forEach((b, idx) => {
       if (b.loc) P.col.append(h('div', { class: 'loc label' }, b.loc));
-      P.col.append(renderBlock(b, idx));
+      P.col.append(renderBlock(b, idx, work && work.id));
     });
 
     if (footnotes.length) {
