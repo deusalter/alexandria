@@ -892,6 +892,9 @@ function resolveVariable(item, name, ctx) {
     return '';
   }
   if (name === 'citation-number') return ctx.citationNumber != null ? String(ctx.citationNumber) : '';
+  if (name === 'first-reference-note-number') {
+    return ctx.firstReferenceNoteNumber != null ? String(ctx.firstReferenceNoteNumber) : '';
+  }
   if (name === 'year-suffix') return ctx.yearSuffix || '';
   if (ctx.textForm === 'short') {
     if (item[`${name}-short`]) return String(item[`${name}-short`]);
@@ -1027,6 +1030,7 @@ function renderNode(el, item, ctx) {
       if (!str) {
         return { runs: [], varsAttempted: 1, varsRendered: 0 };
       }
+      if (ctx.substituteCapture) ctx.substituteCapture.add(attrs.variable);
       return {
         runs: wrapAffixes(makeRun(str), attrs, ctx.locale),
         varsAttempted: 1,
@@ -1055,14 +1059,25 @@ function renderNode(el, item, ctx) {
 
   if (tag === 'names') {
     const vars = String(attrs.variable || '').trim().split(/\s+/).filter(Boolean);
-    const nameEl = children.find((c) => c.tag === 'name') || null;
-    const labelEl = children.find((c) => c.tag === 'label') || null;
-    const etAlEl = children.find((c) => c.tag === 'et-al') || null;
+    const ownNameEl = children.find((c) => c.tag === 'name') || null;
+    const ownLabelEl = children.find((c) => c.tag === 'label') || null;
+    const ownEtAlEl = children.find((c) => c.tag === 'et-al') || null;
+    const inherited = ctx.inheritedNamesKids || null;
+
+    // Inside <substitute>, nested <names> (even via macros) inherit parent <name>/<label>/<et-al> when omitted
+    const nameEl = ownNameEl || inherited?.nameEl || null;
+    const labelEl = ownLabelEl || inherited?.labelEl || null;
+    const etAlEl = ownEtAlEl || inherited?.etAlEl || null;
     const subEl = children.find((c) => c.tag === 'substitute') || null;
-    const labelIdx = children.findIndex((c) => c.tag === 'label');
-    const nameIdx = children.findIndex((c) => c.tag === 'name');
-    // When <name> is omitted, CSL implies <name/> first and <label> after it.
-    const labelBeforeName = labelIdx !== -1 && nameIdx !== -1 && labelIdx < nameIdx;
+
+    let labelBeforeName = false;
+    if (ownLabelEl) {
+      const labelIdx = children.findIndex((c) => c.tag === 'label');
+      const nameIdx = children.findIndex((c) => c.tag === 'name');
+      labelBeforeName = nameIdx !== -1 && labelIdx < nameIdx;
+    } else if (inherited?.labelEl) {
+      labelBeforeName = Boolean(inherited.labelBeforeName);
+    }
 
     const groups = [];
     let varsAttempted = 0;
@@ -1082,6 +1097,7 @@ function renderNode(el, item, ctx) {
         ctx.currentNamesVar = prevVar;
         ctx.labelBeforeName = prevOrder;
         if (formatted.length) {
+          if (ctx.substituteCapture) ctx.substituteCapture.add(v);
           groups.push(formatted);
           varsRendered += 1;
         }
@@ -1089,25 +1105,35 @@ function renderNode(el, item, ctx) {
     }
 
     if (!groups.length && subEl && !(ctx.suppressAuthor && vars.includes('author'))) {
-      for (const candidate of subEl.children) {
-        // In CSL, a <names> inside <substitute> inherits the parent <names>'s <name> and <label> if it doesn't define its own
-        let effCandidate = candidate;
-        if (candidate.tag === 'names' && (!candidate.children || !candidate.children.length)) {
-          const inheritedKids = [nameEl, labelEl, etAlEl].filter(Boolean);
-          effCandidate = { ...candidate, children: inheritedKids };
-        }
-        const subRes = renderNode(effCandidate, item, ctx);
-        varsAttempted += subRes.varsAttempted;
-        if (subRes.runs.length) {
-          groups.push(subRes.runs);
-          varsRendered += Math.max(1, subRes.varsRendered);
-          if (candidate.attrs?.variable) {
-            for (const sv of candidate.attrs.variable.trim().split(/\s+/)) {
+      const prevCapture = ctx.substituteCapture;
+      const prevInherited = ctx.inheritedNamesKids;
+      ctx.inheritedNamesKids = { nameEl, labelEl, etAlEl, labelBeforeName };
+      try {
+        for (const candidate of subEl.children) {
+          const captured = new Set();
+          ctx.substituteCapture = captured;
+          const subRes = renderNode(candidate, item, ctx);
+          varsAttempted += subRes.varsAttempted;
+          if (subRes.runs.length) {
+            groups.push(subRes.runs);
+            varsRendered += Math.max(1, subRes.varsRendered);
+            // Suppress EVERY variable rendered by the winning substitute (including inside macros, <choose>, or <group>)
+            for (const sv of captured) {
               ctx.suppressedVars.add(sv);
+              if (prevCapture) prevCapture.add(sv);
             }
+            if (candidate.attrs?.variable) {
+              for (const sv of candidate.attrs.variable.trim().split(/\s+/)) {
+                ctx.suppressedVars.add(sv);
+                if (prevCapture) prevCapture.add(sv);
+              }
+            }
+            break;
           }
-          break;
         }
+      } finally {
+        ctx.substituteCapture = prevCapture;
+        ctx.inheritedNamesKids = prevInherited;
       }
     }
 
@@ -1377,9 +1403,10 @@ export function createCslProcessor({
   const seenIds = new Set();
   const citedOrder = [];
   const citationNumberMap = new Map();
+  const firstNoteNumberMap = new Map();
   let lastSingleCite = null; // { id, locator, label, suffix }
 
-  function recordClusterHistory(clusterItems) {
+  function recordClusterHistory(clusterItems, { noteNumber = null } = {}) {
     for (const citeItem of clusterItems) {
       const item = resolveSource(citeItem.key);
       if (!item) continue;
@@ -1387,6 +1414,9 @@ export function createCslProcessor({
         seenIds.add(item.id);
         citedOrder.push(item.id);
         citationNumberMap.set(item.id, citedOrder.length);
+        if (noteNumber != null && !firstNoteNumberMap.has(item.id)) {
+          firstNoteNumberMap.set(item.id, noteNumber);
+        }
       }
     }
     if (clusterItems.length === 1) {
@@ -1404,7 +1434,7 @@ export function createCslProcessor({
     lastSingleCite = null;
   }
 
-  function formatCitationCluster(clusterItems, { inText = false } = {}) {
+  function formatCitationCluster(clusterItems, { inText = false, noteNumber = null } = {}) {
     const layoutEl = style.citation?.children.find((c) => c.tag === 'layout') || null;
     const sectionAttrs = style.citation?.attrs || {};
     const renderedItems = [];
@@ -1421,6 +1451,9 @@ export function createCslProcessor({
         seenIds.add(item.id);
         citedOrder.push(item.id);
         citationNumberMap.set(item.id, citedOrder.length);
+        if (noteNumber != null && !firstNoteNumberMap.has(item.id)) {
+          firstNoteNumberMap.set(item.id, noteNumber);
+        }
       }
 
       // Exact CSL 1.0.2 position semantics:
@@ -1455,6 +1488,7 @@ export function createCslProcessor({
         position,
         suppressAuthor,
         citationNumber: citationNumberMap.get(item.id),
+        firstReferenceNoteNumber: firstNoteNumberMap.get(item.id) ?? null,
         yearSuffix: yearSuffixMap.get(item.id) || '',
         suppressedVars: new Set(),
         textForm: 'long',
@@ -1462,6 +1496,8 @@ export function createCslProcessor({
         labelBeforeName: false,
         disambiguate: disambiguateIds.has(item.id),
         macroDepth: 0,
+        substituteCapture: null,
+        inheritedNamesKids: null,
       };
 
       const itemBody = layoutEl

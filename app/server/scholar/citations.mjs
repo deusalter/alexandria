@@ -129,6 +129,21 @@ function parseClusterSegment(segment) {
 }
 
 /**
+ * Returns true if `line` starts a new CommonMark block element that interrupts a lazy continuation
+ * (heading, thematic break, blockquote, code fence, footnote definition, or optionally a list item).
+ */
+function isBlockInterrupter(line, { includeList = false } = {}) {
+  const s = String(line || '');
+  if (/^\s{0,3}#{1,6}(?:\s|$)/.test(s)) return true;
+  if (/^\s{0,3}(?:(?:-\s*){3,}|(?:\*\s*){3,}|(?:_\s*){3,})$/.test(s)) return true;
+  if (/^\s{0,3}>/.test(s)) return true;
+  if (/^\s{0,3}(?:`{3,}|~{3,})/.test(s)) return true;
+  if (/^\s{0,3}\[\^[^\s\]]+\]:/.test(s)) return true;
+  if (includeList && /^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(s)) return true;
+  return false;
+}
+
+/**
  * Compute sorted, non-overlapping ignored ranges using exact UTF-16 code unit offsets into `markdown`:
  * - Fenced code blocks (``` / ~~~)
  * - 4-space / tab indented code blocks (after start of doc or blank line)
@@ -202,26 +217,48 @@ function findIgnoredRanges(markdown) {
         continue;
       }
 
-      // Track whether current line belongs to a list item or footnote definition
-      // (including CommonMark lazy wrapped continuations when !prevLineBlank and indented continuations after blank lines)
-      if (/^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(lineStr) || /^\s{0,3}\[\^[^\s\]]+\]:/.test(lineStr)) {
+      // Track whether current line belongs to a list item or footnote definition.
+      // Lazy wrapped continuations (!prevLineBlank) stay in list/footnote ONLY if the line
+      // does not start a new block element (heading, thematic break, blockquote, fence).
+      const isListStart = /^\s{0,3}(?:[-*+]|\d+[.)])\s+/.test(lineStr);
+      const isFootnoteStart = /^\s{0,3}\[\^[^\s\]]+\]:/.test(lineStr);
+      if (isListStart || isFootnoteStart) {
         inListOrFootnote = true;
-      } else if (inListOrFootnote && (!prevLineBlank || markdown[i] === '\t' || markdown.startsWith('  ', i))) {
+      } else if (
+        inListOrFootnote &&
+        (markdown[i] === '\t' || markdown.startsWith('  ', i))
+      ) {
+        inListOrFootnote = true;
+      } else if (inListOrFootnote && !prevLineBlank && !isBlockInterrupter(lineStr)) {
         inListOrFootnote = true;
       } else {
         inListOrFootnote = false;
       }
 
-      // 2. Fenced code block (``` or ~~~) — allow deeper indentation inside list items or footnotes
+      // 2. Fenced code block (``` or ~~~)
+      //    Outside a list/footnote, CommonMark allows at most 3 leading spaces (never a tab).
+      //    Inside a list/footnote, indented fences are allowed and end if an unindented line ends the item.
       let j = i;
       let spaces = 0;
-      const maxFenceIndent = inListOrFootnote ? 16 : 3;
-      while (j < lineContentEnd && (markdown[j] === ' ' || markdown[j] === '\t') && spaces < maxFenceIndent) {
-        j += 1;
-        spaces += 1;
+      if (inListOrFootnote) {
+        while (j < lineContentEnd && (markdown[j] === ' ' || markdown[j] === '\t') && spaces < 16) {
+          j += 1;
+          spaces += 1;
+        }
+      } else {
+        while (j < lineContentEnd && markdown[j] === ' ' && spaces < 3) {
+          j += 1;
+          spaces += 1;
+        }
       }
-      if (j + 2 < lineContentEnd && (markdown[j] === '`' || markdown[j] === '~')) {
+      const isValidFenceStart =
+        j + 2 < lineContentEnd &&
+        (markdown[j] === '`' || markdown[j] === '~') &&
+        (inListOrFootnote || spaces <= 3);
+
+      if (isValidFenceStart) {
         const fenceChar = markdown[j];
+        const fenceIndent = j - i;
         let fenceLen = 0;
         while (j + fenceLen < lineContentEnd && markdown[j + fenceLen] === fenceChar) fenceLen += 1;
         if (fenceLen >= 3) {
@@ -231,9 +268,24 @@ function findIgnoredRanges(markdown) {
             const le = markdown.indexOf('\n', scan);
             const nls = le === -1 ? len : le + 1;
             const lce = le === -1 ? len : (markdown[le - 1] === '\r' ? le - 1 : le);
+            // If this fence was indented inside a list item/footnote, a non-blank unindented line ends the container & fence!
+            if (inListOrFootnote && fenceIndent >= 2) {
+              let isBlank = true;
+              for (let m = scan; m < lce; m++) {
+                if (markdown[m] !== ' ' && markdown[m] !== '\t') {
+                  isBlank = false;
+                  break;
+                }
+              }
+              if (!isBlank && markdown[scan] !== ' ' && markdown[scan] !== '\t') {
+                closedEnd = scan;
+                break;
+              }
+            }
             let k = scan;
             let sp = 0;
-            while (k < lce && (markdown[k] === ' ' || markdown[k] === '\t') && sp < maxFenceIndent) {
+            const maxClose = inListOrFootnote ? 16 : 3;
+            while (k < lce && (inListOrFootnote ? (markdown[k] === ' ' || markdown[k] === '\t') : markdown[k] === ' ') && sp < maxClose) {
               k += 1;
               sp += 1;
             }
@@ -397,8 +449,9 @@ function scanUserFootnotes(markdown) {
         if (/^(?: {2,}|\t)/.test(nextLine)) {
           endPos = np;
           scan = np;
-        } else if (!/^\s{0,3}\[\^[^\s\]]+\]:/.test(nextLine)) {
+        } else if (!isBlockInterrupter(nextLine, { includeList: true })) {
           // CommonMark lazy wrapped continuation line directly following footnote text
+          // (stops at headings, thematic breaks, blockquotes, code fences, list items, and new footnotes)
           endPos = np;
           scan = np;
         } else {
@@ -666,9 +719,11 @@ export function renderManuscriptCitationsSync(
     citedIds,
   });
 
-  // Replay prior chapter citation history so subsequent / ibid state carries across chapters
+  // Replay prior chapter citation history so subsequent / ibid / first-reference-note-number state carries across chapters
+  let priorNoteNum = 1;
   for (const pc of priorClusters) {
-    processor.recordClusterHistory(pc.items || []);
+    const nNum = pc.inFootnote ? null : priorNoteNum++;
+    processor.recordClusterHistory(pc.items || [], { noteNumber: nNum });
   }
 
   const isNoteStyle = processor.style.isNoteStyle;
@@ -699,8 +754,12 @@ export function renderManuscriptCitationsSync(
       return { ...it, sourceId: src ? src.id : null, missing };
     });
 
-    const formatted = processor.formatCitationCluster(itemsWithStatus, { inText: cluster.inText });
     const inUserFootnote = Boolean(fnDef);
+    const assignedNoteNumber = isNoteStyle && !inUserFootnote ? noteCounter : null;
+    const formatted = processor.formatCitationCluster(itemsWithStatus, {
+      inText: cluster.inText,
+      noteNumber: assignedNoteNumber,
+    });
 
     if (isNoteStyle) {
       if (inUserFootnote) {
@@ -801,8 +860,12 @@ export function renderManuscriptCitationsSync(
 
     if (isNoteStyle) {
       if (c.inFootnote) {
-        mdParts.push(c.text);
-        htmlParts.push(`<span class="ax-cite">${c.html}</span>`);
+        // Avoid double period when an inline footnote citation ending in "." sits directly before "."
+        const followedByPeriod = text[c.end] === '.';
+        const inlineText = followedByPeriod && c.text.endsWith('.') ? c.text.slice(0, -1) : c.text;
+        const inlineHtml = followedByPeriod && c.html.endsWith('.') ? c.html.slice(0, -1) : c.html;
+        mdParts.push(inlineText);
+        htmlParts.push(`<span class="ax-cite">${inlineHtml}</span>`);
       } else {
         const authorPrefix = c.inText ? c.label.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '';
         mdParts.push(`${authorPrefix}[^${c.footnoteLabel}]`);

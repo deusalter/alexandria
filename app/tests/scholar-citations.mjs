@@ -633,6 +633,90 @@ await check('Regression pass 3: lazy wrapped list/footnote continuations, indent
   assert.equal(rSpaces.citations[0].text, 'in T');
 });
 
+await check('Regression pass 4: footnote block interrupters, code blocks after lists, substitute macro suppression, inline footnote period, first-reference-note-number, fence edge cases', async () => {
+  const e = { id: 'e', type: 'book', title: 'Edited', publisher: 'Pub', editor: [{ family: 'Doe', given: 'Jane' }, { family: 'Roe', given: 'Kim' }], issued: { 'date-parts': [[2001]] } };
+  const w = { id: 'w', type: 'webpage', title: 'A Page', URL: 'https://example.org/p' };
+  const m = { id: 'm', type: 'book', title: 'Moby-Dick', author: [{ family: 'Melville', given: 'Herman' }], issued: { 'date-parts': [[1851]] } };
+  const sources = [e, w, m];
+
+  // 1. Headings, lists, blockquotes directly under footnote definition end the footnote
+  const rHead = await renderManuscriptCitations('X.[^1]\n\n[^1]: Note.\n## Heading [@e]\n', { sources });
+  assert.equal(rHead.citations[0].inFootnote, false);
+  const rList = await renderManuscriptCitations('X.[^1]\n\n[^1]: Note.\n- a point [@e]\n', { sources });
+  assert.equal(rList.citations[0].inFootnote, false);
+  const rQuote = await renderManuscriptCitations('X.[^1]\n\n[^1]: Note.\n> As said [@e].\n', { sources });
+  assert.equal(rQuote.citations[0].inFootnote, false);
+
+  // 2. Indented code blocks after heading / thematic break / blockquote following a list stay code
+  assert.equal((await renderManuscriptCitations('- item\n## Code\n\n    x = "[@e]"\n', { sources })).citations.length, 0);
+  assert.equal((await renderManuscriptCitations('- item\n***\n\n    x = "[@e]"\n', { sources })).citations.length, 0);
+  assert.equal((await renderManuscriptCitations('- item\n> quote\n\n    x = "[@e]"\n', { sources })).citations.length, 0);
+
+  // 3. <substitute> via <text macro="..."> suppresses rendered variables & inherits <name>/<label>
+  const subMacroStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>SubMacro</title></info>
+  <macro name="t"><text variable="title"/></macro>
+  <macro name="ed"><names variable="editor"/></macro>
+  <citation>
+    <layout>
+      <group delimiter=". ">
+        <names variable="author">
+          <name and="text" delimiter=", "/>
+          <label form="short" prefix=", "/>
+          <substitute>
+            <text macro="ed"/>
+            <text macro="t"/>
+          </substitute>
+        </names>
+        <text variable="title"/>
+        <names variable="editor"><name and="text"/></names>
+      </group>
+    </layout>
+  </citation>
+</style>`;
+  const rSubWeb = await renderManuscriptCitations('[@w]', { sources, styleXml: subMacroStyle });
+  assert.equal(rSubWeb.citations[0].text, 'A Page');
+  const rSubEd = await renderManuscriptCitations('[@e]', { sources, styleXml: subMacroStyle });
+  assert.equal(rSubEd.citations[0].text, 'Jane Doe and Kim Roe, eds. Edited');
+
+  // 4. Inline footnote citation before "." does not double-period
+  const rFnDot = await renderManuscriptCitations('X.[^1]\n\n[^1]: See [@e].\n', { sources });
+  assert.ok(!rFnDot.renderedMarkdown.includes('..'), `Unexpected double period: ${rFnDot.renderedMarkdown}`);
+
+  // 5. first-reference-note-number works for OSCOLA-style back-references
+  const oscolaBackRef = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="note" version="1.0">
+  <info><title>BackRef</title></info>
+  <citation>
+    <layout suffix=".">
+      <choose>
+        <if position="subsequent">
+          <group delimiter=" ">
+            <names variable="author"><name form="short"/></names>
+            <group prefix="(n " suffix=")"><text variable="first-reference-note-number"/></group>
+            <text variable="locator"/>
+          </group>
+        </if>
+        <else>
+          <group delimiter=" ">
+            <names variable="author"><name/></names>
+            <text variable="title" font-style="italic"/>
+            <text variable="locator"/>
+          </group>
+        </else>
+      </choose>
+    </layout>
+  </citation>
+</style>`;
+  const rBack = await renderManuscriptCitations('One [@m, 5]. Two [@w]. Three [@m, 7].', { sources, styleXml: oscolaBackRef });
+  assert.equal(rBack.notes[2].text, 'Melville (n 1) 7.');
+
+  // 6. Tab-indented ``` after paragraph is prose; unclosed fence inside list ends when list ends
+  assert.equal((await renderManuscriptCitations('A paragraph\n\t```\nstill prose.\n\nLater [@e].\n', { sources })).citations.length, 1);
+  assert.equal((await renderManuscriptCitations('- item\n\n  ```\n  code\n\nAfter the list [@e].\n', { sources })).citations.length, 1);
+});
+
 await check('Performance: 10,000 words with 100 citations renders fast', async () => {
   const paragraph = 'The surveyor measured the headland twice before entering the reef in the register, noting how the chart leaves blank what cannot be verified. ';
   const parts = [];
