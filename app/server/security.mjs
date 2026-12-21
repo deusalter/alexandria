@@ -228,11 +228,7 @@ export const SESSION_CLIENT_SCRIPT = `(function () {
       });
       if (blobCache.size >= MAX_CACHED_BLOBS) {
         var oldestKey = blobCache.keys().next().value;
-        var oldestPromise = blobCache.get(oldestKey);
         blobCache.delete(oldestKey);
-        if (oldestPromise) {
-          oldestPromise.then(function (u) { try { URL.revokeObjectURL(u); } catch (_e) {} }).catch(function () {});
-        }
       }
       blobCache.set(key, pending);
     }
