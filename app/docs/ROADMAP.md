@@ -24,8 +24,8 @@ The goal is an app a person can install, move their books and drafts into, and u
 
 ## Wave 2: the finished interface
 
-The three design threads build their places on the new core and connect the engines to them. Then every theme gets a pass by eye, the five graphs are tuned on real archives, and the app is profiled and made fast.
+The three design threads build their places on the new core and connect the engines to them. Then every theme gets a pass by eye, the five graphs are tuned on real archives, and the app is profiled and made fast ([speed](tasks/speed.md)).
 
 ## Wave 3: proof
 
-Threads that built nothing here use the app for real tasks as a novelist, a scholar and a new user, and file what fails. Security, accessibility, long sessions, large archives, a crash in the middle of a save. Then the release.
+Threads that built nothing here use the app for real tasks as a novelist, a scholar and a new user, and file what fails ([proof](tasks/proof.md)). Security, accessibility, long sessions, large archives, a crash in the middle of a save. Then the release.
