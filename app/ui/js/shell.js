@@ -146,7 +146,8 @@ function wireHead() {
   document.addEventListener('mousemove', e => { if (e.clientY < 70) document.body.classList.remove('quiet'); });
   id('head').addEventListener('focusin', () => document.body.classList.remove('quiet'));
   addEventListener('resize', () => { fitScale(); fitHead(); });
-  document.fonts.ready.then(fitHead);
+  // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
+  document.fonts.addEventListener('loadingdone', fitHead);
 }
 
 /** Starts the app: what it remembers, the theme, then the place you left. */

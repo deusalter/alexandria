@@ -1,0 +1,216 @@
+import path from 'node:path';
+import { atomicWriteJson, ensureDir, readJsonIfExists } from '../server/fs-atomic.mjs';
+
+const STATE_FILENAME = 'window-state.json';
+export const DEFAULT_WINDOW_WIDTH = 1440;
+export const DEFAULT_WINDOW_HEIGHT = 920;
+export const MIN_WINDOW_WIDTH = 960;
+export const MIN_WINDOW_HEIGHT = 640;
+
+const MIN_VISIBLE_WIDTH = 120;
+const MIN_VISIBLE_TITLE_HEIGHT = 40;
+
+function isFiniteNumber(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function normalizeWorkArea(display) {
+  const wa = (display && (display.workArea || display.bounds)) || {};
+  return {
+    x: isFiniteNumber(wa.x) ? Math.round(wa.x) : 0,
+    y: isFiniteNumber(wa.y) ? Math.round(wa.y) : 0,
+    width: isFiniteNumber(wa.width) && wa.width > 0 ? Math.round(wa.width) : 1440,
+    height: isFiniteNumber(wa.height) && wa.height > 0 ? Math.round(wa.height) : 900,
+  };
+}
+
+function intersectionArea(a, b) {
+  const left = Math.max(a.x, b.x);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const top = Math.max(a.y, b.y);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  if (right <= left || bottom <= top) return { width: 0, height: 0, area: 0 };
+  const width = right - left;
+  const height = bottom - top;
+  return { width, height, area: width * height };
+}
+
+function clampToWorkArea(rect, wa) {
+  const maxW = Math.max(320, wa.width);
+  const maxH = Math.max(240, wa.height);
+  const width = Math.min(Math.max(Math.min(MIN_WINDOW_WIDTH, maxW), Math.round(rect.width)), maxW);
+  const height = Math.min(Math.max(Math.min(MIN_WINDOW_HEIGHT, maxH), Math.round(rect.height)), maxH);
+  const minX = wa.x;
+  const maxX = wa.x + wa.width - width;
+  const minY = wa.y;
+  const maxY = wa.y + wa.height - height;
+  const x = Math.min(Math.max(Math.round(rect.x), minX), Math.max(minX, maxX));
+  const y = Math.min(Math.max(Math.round(rect.y), minY), Math.max(minY, maxY));
+  return { x, y, width, height };
+}
+
+function centerInWorkArea(width, height, wa) {
+  const maxW = Math.max(320, wa.width);
+  const maxH = Math.max(240, wa.height);
+  const w = Math.min(Math.max(Math.min(MIN_WINDOW_WIDTH, maxW), Math.round(width)), maxW);
+  const h = Math.min(Math.max(Math.min(MIN_WINDOW_HEIGHT, maxH), Math.round(height)), maxH);
+  return {
+    x: Math.round(wa.x + (wa.width - w) / 2),
+    y: Math.round(wa.y + (wa.height - h) / 2),
+    width: w,
+    height: h,
+  };
+}
+
+/**
+ * Resolve saved window state against currently connected displays.
+ * Guarantees the window opens on a visible monitor with its title bar reachable.
+ */
+export function resolveWindowBounds(saved, displays = [], primaryDisplay = null) {
+  const allDisplays = Array.isArray(displays) && displays.length ? displays : primaryDisplay ? [primaryDisplay] : [{}];
+  const primary = normalizeWorkArea(primaryDisplay || allDisplays[0]);
+
+  const rawWidth = saved && isFiniteNumber(saved.width) ? saved.width : DEFAULT_WINDOW_WIDTH;
+  const rawHeight = saved && isFiniteNumber(saved.height) ? saved.height : DEFAULT_WINDOW_HEIGHT;
+  const hasPos = saved && isFiniteNumber(saved.x) && isFiniteNumber(saved.y);
+  const isMaximized = Boolean(saved && saved.isMaximized);
+  const isFullScreen = Boolean(saved && saved.isFullScreen);
+
+  if (!hasPos) {
+    return {
+      ...centerInWorkArea(rawWidth, rawHeight, primary),
+      isMaximized,
+      isFullScreen,
+    };
+  }
+
+  const candidate = {
+    x: Math.round(saved.x),
+    y: Math.round(saved.y),
+    width: Math.max(MIN_WINDOW_WIDTH, Math.round(rawWidth)),
+    height: Math.max(MIN_WINDOW_HEIGHT, Math.round(rawHeight)),
+  };
+
+  // Title bar band at top of window must intersect a live display so the user can always drag/close it.
+  const titleBand = {
+    x: candidate.x,
+    y: candidate.y,
+    width: candidate.width,
+    height: Math.min(candidate.height, 48),
+  };
+
+  let bestDisplay = null;
+  let bestScore = 0;
+
+  for (const d of allDisplays) {
+    const wa = normalizeWorkArea(d);
+    const titleHit = intersectionArea(titleBand, wa);
+    const bodyHit = intersectionArea(candidate, wa);
+    if (titleHit.width >= MIN_VISIBLE_WIDTH && titleHit.height >= MIN_VISIBLE_TITLE_HEIGHT && bodyHit.area > bestScore) {
+      bestScore = bodyHit.area;
+      bestDisplay = wa;
+    }
+  }
+
+  if (bestDisplay) {
+    const clamped = clampToWorkArea(candidate, bestDisplay);
+    return {
+      ...clamped,
+      isMaximized,
+      isFullScreen,
+    };
+  }
+
+  // Saved monitor is gone or window is off-screen: place cleanly on primary display.
+  return {
+    ...centerInWorkArea(candidate.width, candidate.height, primary),
+    isMaximized,
+    isFullScreen,
+  };
+}
+
+export function windowStatePath(userDataDir) {
+  return path.join(path.resolve(userDataDir), STATE_FILENAME);
+}
+
+export async function loadWindowState(userDataDir) {
+  try {
+    const data = await readJsonIfExists(windowStatePath(userDataDir), null);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveWindowState(userDataDir, state) {
+  if (!state || typeof state !== 'object') return;
+  await ensureDir(userDataDir);
+  await atomicWriteJson(windowStatePath(userDataDir), {
+    x: Math.round(state.x),
+    y: Math.round(state.y),
+    width: Math.round(state.width),
+    height: Math.round(state.height),
+    isMaximized: Boolean(state.isMaximized),
+    isFullScreen: Boolean(state.isFullScreen),
+  });
+}
+
+/**
+ * Attach move/resize/state listeners to a BrowserWindow and persist atomically.
+ */
+export function trackWindowState(win, userDataDir, initialBounds) {
+  let lastNormalBounds = {
+    x: initialBounds.x,
+    y: initialBounds.y,
+    width: initialBounds.width,
+    height: initialBounds.height,
+  };
+  let isMaximized = Boolean(initialBounds.isMaximized);
+  let isFullScreen = Boolean(initialBounds.isFullScreen);
+  let timer = null;
+
+  const capture = () => {
+    if (!win || win.isDestroyed()) return;
+    isMaximized = win.isMaximized();
+    isFullScreen = win.isFullScreen();
+    if (!isMaximized && !isFullScreen && !win.isMinimized()) {
+      const b = typeof win.getNormalBounds === 'function' ? win.getNormalBounds() : win.getBounds();
+      if (b && isFiniteNumber(b.width) && b.width >= 320 && isFiniteNumber(b.height) && b.height >= 240) {
+        lastNormalBounds = { x: b.x, y: b.y, width: b.width, height: b.height };
+      }
+    }
+  };
+
+  const snapshot = () => ({
+    ...lastNormalBounds,
+    isMaximized,
+    isFullScreen,
+  });
+
+  const scheduleSave = () => {
+    capture();
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      timer = null;
+      void saveWindowState(userDataDir, snapshot()).catch(() => {});
+    }, 300);
+  };
+
+  const flush = async () => {
+    clearTimeout(timer);
+    timer = null;
+    capture();
+    try {
+      await saveWindowState(userDataDir, snapshot());
+    } catch {
+      // Ignore disk errors on shutdown.
+    }
+  };
+
+  for (const evt of ['resize', 'move', 'maximize', 'unmaximize', 'enter-full-screen', 'leave-full-screen']) {
+    win.on(evt, scheduleSave);
+  }
+
+  return { flush, snapshot };
+}

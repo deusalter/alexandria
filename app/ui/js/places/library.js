@@ -40,10 +40,8 @@ async function importBook(file) {
     });
     await refresh();
     store.set('libSel', work.id);
-    if (state.route.surface === 'library') {
-      if (state.route.arg) replace('#library/' + work.id);
-      redraw();
-    }
+    if (state.route.surface === 'library' && state.route.arg) replace('#library/' + work.id);
+    if (['library', 'reader'].includes(state.route.surface)) redraw();
     toast('Imported “' + (work.title || file.name) + '”.');
   } catch (e) { toast(e.message); } finally { setImporting(false); }
 }
@@ -162,12 +160,14 @@ export function mount(main, r, app) {
       h('div', { class: 'live-empty-actions' }, importButton(), h('a', { class: 'live-empty-link', href: '#studio' }, 'Start a manuscript'))));
   }
 
-  // One Tab stop for the shelf, however many spines a theme draws: arrows choose, Enter opens.
+  // One Tab stop for the shelf, however many spines a theme draws, and one for each button that turns it:
+  // arrows choose, Enter opens.
+  const PAGERS = '.m-more, .luc-more, .gl-pg-btn, .hb-pg, .p-pg, .sv-edge-turn, .sv-bay-btn';
   shelf.tabIndex = 0;
   shelf.setAttribute('role', 'group');
   shelf.setAttribute('aria-label', 'Shelf: arrows choose a book, Enter opens it');
   const tame = () => shelf.querySelectorAll('button, a[href], input, [tabindex]:not([tabindex="-1"])').forEach(el => {
-    if (!el.closest('.live-lib-empty, .live-ms-shelf-foot')) el.tabIndex = -1;
+    if (!el.closest('.live-lib-empty, .live-ms-shelf-foot') && !el.matches(PAGERS)) el.tabIndex = -1;
   });
   tame();
   const watch = new MutationObserver(tame);

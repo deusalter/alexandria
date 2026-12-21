@@ -1,5 +1,6 @@
 import { listAgents, handleSummon } from '../agents.mjs';
 import { handleArrange } from '../arrange.mjs';
+import { buildMcpCommands } from '../mcp/index.mjs';
 
 export const routes = [
   {
@@ -8,6 +9,13 @@ export const routes = [
     async handler(_req, res, { sendJson }) {
       const agents = await listAgents();
       sendJson(res, 200, agents);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/mcp/commands',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      sendJson(res, 200, buildMcpCommands(archiveDir));
     },
   },
   {
