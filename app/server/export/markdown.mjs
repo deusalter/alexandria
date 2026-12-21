@@ -9,6 +9,7 @@ import {
   loadManuscriptForExport,
   parseAuthorField,
   parseMarkdown,
+  stripHtmlComments,
 } from './markdown-ast.mjs';
 import { buildZip } from './zip.mjs';
 
@@ -297,28 +298,29 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     if (ms.author) readmeLines.push('', `By ${ms.author}`);
     readmeLines.push('', '## Contents', '');
     for (const ch of ms.chapters) {
-      readmeLines.push(`${ch.n}. [${ch.title}](${ch.file})`);
+      readmeLines.push(`${ch.order}. [${ch.title || `Chapter ${ch.order}`}](${ch.file})`);
     }
     const readmeContent = readmeLines.join('\n') + '\n';
     files['README.md'] = readmeContent;
     zipEntries.push({ name: `${slug}/README.md`, data: readmeContent });
 
     for (const ch of ms.chapters) {
-      let body = String(ch.rawText || '').replace(/\r\n?/g, '\n');
+      let body = stripHtmlComments(ch.rawText || '', { keepScholar: true }).replace(/\r\n?/g, '\n');
       if (!includeFootnotes) body = stripFootnotesFromMarkdown(body);
+      const chHeading = ch.title || `Chapter ${ch.order}`;
       let chDoc = '';
       if (includeFrontMatter) {
         chDoc += [
           '---',
-          `title: ${yamlScalar(ch.title)}`,
-          `chapter: ${ch.n}`,
+          `title: ${yamlScalar(chHeading)}`,
+          `chapter: ${ch.order}`,
           ...(ch.part != null ? [`part: ${ch.part}`] : []),
           `words: ${ch.words}`,
           '---',
           '',
         ].join('\n');
       }
-      if (includeChapterHeadings && !/^#\s+/.test(body.trimStart())) {
+      if (includeChapterHeadings && ch.title && !/^#\s+/.test(body.trimStart())) {
         chDoc += `# ${ch.title}\n\n`;
       }
       chDoc += body.endsWith('\n') || !body ? body : `${body}\n`;
@@ -374,17 +376,19 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
       lastPart = ch.part;
       sections.push(`## Part ${ch.part}: ${partTitles.get(Number(ch.part))}`);
     }
-    let cleanBody = includeChapterHeadings
-      ? stripLeadingDuplicateTitle(ch.rawText, ch.title).trimEnd()
-      : String(ch.rawText || '').replace(/\r\n?/g, '\n').trimEnd();
+    const stripped = stripHtmlComments(ch.rawText || '', { keepScholar: true });
+    let cleanBody = includeChapterHeadings && ch.title
+      ? stripLeadingDuplicateTitle(stripped, ch.title).trimEnd()
+      : stripped.trimEnd();
     if (!includeFootnotes) {
       cleanBody = stripFootnotesFromMarkdown(cleanBody);
     } else if (ms.chapters.length > 1) {
-      cleanBody = scopeChapterFootnotes(cleanBody, ch.n, usedFootnoteLabels);
+      cleanBody = scopeChapterFootnotes(cleanBody, ch.order, usedFootnoteLabels);
     }
-    if (includeChapterHeadings) {
+    if (includeChapterHeadings && (ch.title || ms.chapters.length > 1)) {
       const headingLevel = partTitles.size > 0 ? '###' : '##';
-      sections.push(cleanBody ? `${headingLevel} ${ch.title}\n\n${cleanBody}` : `${headingLevel} ${ch.title}`);
+      const headingLabel = ch.title || `Chapter ${ch.order}`;
+      sections.push(cleanBody ? `${headingLevel} ${headingLabel}\n\n${cleanBody}` : `${headingLevel} ${headingLabel}`);
     } else if (cleanBody) {
       sections.push(cleanBody);
     }

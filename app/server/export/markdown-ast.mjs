@@ -783,13 +783,15 @@ function parseBlocksFromLines(lines, options) {
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`, including blank lines inside)
  * outside fenced code blocks and inline code spans.
+ * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
-function stripHtmlComments(text) {
-  const lines = text.split('\n');
+export function stripHtmlComments(text, { keepScholar = false } = {}) {
+  const lines = String(text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out = [];
   let inFence = false;
   let fenceChar = '';
   let inComment = false;
+  let keepCurrentComment = false;
 
   for (const line of lines) {
     if (!inComment) {
@@ -813,9 +815,12 @@ function stripHtmlComments(text) {
       if (inComment) {
         const end = line.indexOf('-->', i);
         if (end === -1) {
+          if (keepCurrentComment) res += line.slice(i);
           i = line.length;
         } else {
+          if (keepCurrentComment) res += line.slice(i, end + 3);
           inComment = false;
+          keepCurrentComment = false;
           i = end + 3;
         }
         continue;
@@ -838,11 +843,15 @@ function stripHtmlComments(text) {
       }
 
       if (codeTicks === 0 && line.startsWith('<!--', i)) {
+        const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
         const end = line.indexOf('-->', i + 4);
         if (end !== -1) {
+          if (isScholar) res += line.slice(i, end + 3);
           i = end + 3;
         } else {
           inComment = true;
+          keepCurrentComment = isScholar;
+          if (isScholar) res += line.slice(i);
           i = line.length;
         }
         continue;
@@ -852,7 +861,7 @@ function stripHtmlComments(text) {
       i++;
     }
 
-    // If the entire line was inside/only a comment, keep blank line only if it wasn't comment-only
+    // If the entire line was inside/only a stripped comment, omit it; otherwise preserve blank lines.
     if (res.trim() !== '' || (line.trim() === '' && !inComment)) {
       out.push(res);
     }
@@ -1249,20 +1258,25 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     }
     if (file) usedFiles.add(file);
 
+    // Preserve explicit empty string title (`""`) when the author leaves a chapter untitled.
+    const chTitle = typeof ch.title === 'string' ? ch.title : `Chapter ${i + 1}`;
+    const countableText = stripHtmlComments(rawText);
+
     chapters.push({
       id: ch.id || `${msId}/${String(n).padStart(2, '0')}`,
       n,
-      title: ch.title || `Chapter ${n}`,
+      order: i + 1,
+      title: chTitle,
       part: ch.part ?? null,
       status: ch.status || 'drafting',
       lastEdited: ch.lastEdited || meta.started || todayIso(),
-      file: file || `${String(n).padStart(2, '0')}-${slugify(ch.title || `chapter-${n}`)}.md`,
+      file: file || `${String(n).padStart(2, '0')}-${slugify(chTitle || `chapter-${n}`)}.md`,
       rawText,
-      words: wordCount(rawText),
+      words: wordCount(countableText),
     });
   }
 
-  // Pick up any stray .md files in the manuscript directory not listed in manuscript.json.
+  // Pick up any stray .md files in the manuscript directory not listed in manuscript.json (append in natural order).
   const usedNums = new Set(chapters.map((c) => c.n));
   for (const fileName of mdFiles) {
     if (usedFiles.has(fileName)) continue;
@@ -1276,29 +1290,33 @@ export async function loadManuscriptForExport(archiveDir, msId, options = {}) {
     chapters.push({
       id: `${msId}/${String(n).padStart(2, '0')}`,
       n,
+      order: chapters.length + 1,
       title,
       part: null,
       status: 'drafting',
       lastEdited: meta.started || todayIso(),
       file: fileName,
       rawText,
-      words: wordCount(rawText),
+      words: wordCount(stripHtmlComments(rawText)),
     });
   }
 
-  chapters.sort((a, b) => a.n - b.n);
-
+  // Book order is the order of the chapters array in manuscript.json (never re-sorted by permanent id `n`).
   let selectedChapters = chapters;
   if (Array.isArray(options.chapterNumbers) && options.chapterNumbers.length > 0) {
     const wanted = new Set(options.chapterNumbers.map(Number));
     selectedChapters = chapters.filter((c) => wanted.has(c.n));
   }
+  selectedChapters = selectedChapters.map((ch, idx) => ({ ...ch, order: idx + 1 }));
 
   const totalWords = selectedChapters.reduce((sum, c) => sum + c.words, 0);
   const parts = Array.isArray(meta.parts) ? meta.parts : [];
+  const metaAuthor = typeof meta.byline === 'string' && meta.byline.trim()
+    ? meta.byline.trim()
+    : (typeof meta.author === 'string' ? meta.author.trim() : '');
   const author = typeof options.author === 'string' && options.author.trim()
     ? options.author.trim()
-    : (typeof meta.author === 'string' ? meta.author.trim() : '');
+    : metaAuthor;
 
   return {
     id: meta.id || msId,

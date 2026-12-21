@@ -539,6 +539,42 @@ try {
     assert.ok(mdNoFn.content.includes('`[^0-9]+`'), 'includeFootnotes: false deleted [^0-9] inside inline code');
     assert.ok(!mdNoFn.content.includes('The note that matters.') && !mdNoFn.content.includes('onto a second line.'), 'Hard-wrapped footnote definition remained when includeFootnotes: false');
   });
+
+  await check('Studio manuscript contract: array chapter order, untitled chapters, byline, and notes-to-self excluded from counts and exports', async () => {
+    const msId = 'ms-reordered';
+    const msDir = safeResolve(tmpDir, 'manuscripts', msId);
+    await atomicWriteJson(safeResolve(msDir, 'manuscript.json'), {
+      id: msId,
+      title: 'Sea Marks',
+      byline: 'M. Haldane',
+      kind: 'novel',
+      chapters: [
+        { n: 3, title: 'Opening', file: '03-opening.md' },
+        { n: 1, title: '', file: '01-untitled.md' },
+        { n: 7, title: 'Closing', file: '07-closing.md' },
+      ],
+    });
+    await fs.writeFile(safeResolve(msDir, '03-opening.md'), 'Three words here. <!-- note to self not counted -->\n', 'utf8');
+    await fs.writeFile(safeResolve(msDir, '01-untitled.md'), 'Two words.\n', 'utf8');
+    await fs.writeFile(safeResolve(msDir, '07-closing.md'), 'One.\n', 'utf8');
+
+    const md = await exportManuscriptMarkdown(tmpDir, msId);
+    assert.equal(md.wordCount, 6, `Notes to self should not be counted; got ${md.wordCount}`);
+    assert.ok(!md.content.includes('note to self'), 'Notes to self leaked into Markdown export');
+    assert.ok(md.content.includes('author: M. Haldane'), 'byline missing from Markdown front matter');
+    const idxOpen = md.content.indexOf('Three words here.');
+    const idxTwo = md.content.indexOf('Two words.');
+    const idxOne = md.content.indexOf('One.');
+    assert.ok(idxOpen < idxTwo && idxTwo < idxOne, 'Chapters were sorted by n instead of manuscript.json array order');
+
+    const docx = await exportManuscriptDocx(tmpDir, msId, { preset: 'manuscript' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    assert.ok(docXml.includes('M. Haldane'), 'byline missing from DOCX title page');
+    assert.ok(docXml.includes('Chapter 1 \u2014 Opening'), 'Printed chapter number should reflect array position 1');
+    assert.ok(docXml.includes('Chapter 2</w:t>'), 'Untitled second chapter should print as Chapter 2');
+    assert.ok(docXml.includes('Chapter 3 \u2014 Closing'), 'Printed chapter number should reflect array position 3');
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

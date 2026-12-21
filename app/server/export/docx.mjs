@@ -1078,12 +1078,16 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     const showChapterHeading = preset === 'manuscript' || ms.chapters.length > 1 || (ch.title && ch.title.toLowerCase() !== ms.title.toLowerCase());
     if (showChapterHeading) {
       if (preset === 'manuscript') {
-        const headingText = /^chapter\b/i.test(chTitle) ? chTitle : `Chapter ${ch.n} \u2014 ${chTitle}`;
+        const headingText = !chTitle
+          ? `Chapter ${ch.order}`
+          : /^chapter\b/i.test(chTitle)
+            ? chTitle
+            : `Chapter ${ch.order} \u2014 ${chTitle}`;
         bodyParas.push(renderParagraph(renderTextRun(headingText), {
           pStyle: 'Heading1',
           pageBreakBefore: idx > 0,
         }));
-      } else {
+      } else if (chTitle) {
         bodyParas.push(renderParagraph(renderTextRun(chTitle), {
           pStyle: 'Heading1',
           pageBreakBefore: idx > 0 && Boolean(options.pageBreakChapters),
