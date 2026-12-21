@@ -402,13 +402,14 @@
     }
     if (cur.kind === 'hypothesis') {
       art.append(AX.confMeter(conf(cur)), h('div', { class: 'label am-status' }, cur.status.replace(/-/g, ' ')));
-      const ev = (w, t) => { const xs = cur.evidence.filter(e => (w > 0 ? e.weight > 0 : e.weight < 0)); return xs.length ? sec(t, h('ul', { class: 'am-ev' }, xs.map(e => h('li', null, h('span', { html: md(e.note) }), ' ', linkTo(e.ref))))) : null; };
+      const ev = (w, t) => { const xs = cur.evidence.filter(e => (w > 0 ? e.weight > 0 : e.weight < 0)); return xs.length ? sec(t, h('ul', { class: 'am-ev' }, xs.map(e => h('li', null, h('span', { html: md(e.note) }), e.ref ? ' ' : null, e.ref ? linkTo(e.ref) : null)))) : null; };
       art.append(...[ev(1, 'For'), ev(-1, 'Against')].filter(Boolean));
       art.append(sec('Confidence over time', h('ol', { class: 'am-hist' }, cur.history.map(v => h('li', null, h('span', { class: 'label' }, date(v.date)), ' ', AX.confMeter(v.confidence), ' ', h('span', { class: 'am-n', html: md(v.note) }))))));
       if (cur.human) art.append(h('aside', { class: 'am-you mk-you' }, h('div', { class: 'label' }, 'You replied, ' + date(cur.human.date)), h('p', { html: md(cur.human.text) })));
     }
     if (cur.kind === 'interpretation') {
-      art.append(h('div', { class: 'am-on label' }, 'on ', linkTo(cur.target)), voice([cur.text]), AX.confMeter(cur.confidence));
+      if (cur.target) art.append(h('div', { class: 'am-on label' }, 'on ', linkTo(cur.target)));
+      art.append(voice([cur.text]), AX.confMeter(cur.confidence));
     }
     if (cur.kind === 'research') {
       art.append(voice([cur.summary]));
