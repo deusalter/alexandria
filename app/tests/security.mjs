@@ -4,8 +4,81 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
 import { launchBrowser } from './ui-harness.mjs';
+
+function makeTinyPng(width, height) {
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type, 'ascii'), data]);
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length, 0);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body), 0);
+    return Buffer.concat([len, body, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0);
+  ihdr.writeUInt32BE(height, 4);
+  ihdr[8] = 8;
+  ihdr[9] = 2;
+  const raw = Buffer.alloc((1 + width * 3) * height);
+  for (let y = 0; y < height; y++) {
+    const off = y * (1 + width * 3);
+    raw[off] = 0;
+    for (let x = 0; x < width; x++) {
+      raw[off + 1 + x * 3] = 48;
+      raw[off + 1 + x * 3 + 1] = 96;
+      raw[off + 1 + x * 3 + 2] = 144;
+    }
+  }
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', ihdr),
+    chunk('IDAT', zlib.deflateSync(raw)),
+    chunk('IEND', Buffer.alloc(0)),
+  ]);
+}
+
+function makeIllustratedEpub() {
+  const zip = new AdmZip();
+  zip.addFile('mimetype', Buffer.from('application/epub+zip', 'utf8'));
+  zip.addFile(
+    'META-INF/container.xml',
+    Buffer.from(
+      '<?xml version="1.0" encoding="UTF-8"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+      'utf8'
+    )
+  );
+  zip.addFile(
+    'OEBPS/content.opf',
+    Buffer.from(
+      '<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="uid">urn:uuid:illustrated-sec</dc:identifier><dc:title>Illustrated Atlas</dc:title><dc:creator>Ada Lovelace</dc:creator><dc:language>en</dc:language></metadata><manifest><item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="fig" href="fig.png" media-type="image/png"/></manifest><spine><itemref idref="ch1"/></spine></package>',
+      'utf8'
+    )
+  );
+  zip.addFile('OEBPS/fig.png', makeTinyPng(48, 32));
+  zip.addFile(
+    'OEBPS/ch1.xhtml',
+    Buffer.from(
+      '<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter 1. Plate</h1><p>An illustrated plate appears below.</p><figure><img src="fig.png" alt="Plate One"/><figcaption>Fig. 1. Plate One.</figcaption></figure></body></html>',
+      'utf8'
+    )
+  );
+  return zip.toBuffer();
+}
 
 let failed = 0;
 
@@ -488,6 +561,66 @@ async function run() {
           return r.status;
         });
         assert.equal(saveAfterRestart, 200, `Open tab failed to save after restart (${saveAfterRestart})`);
+
+        // Imported book pictures load in the reader via authenticated fetch -> blob: URL,
+        // while direct unauthenticated /api/works/:id/assets/:name stays 403.
+        const epubBuf = makeIllustratedEpub();
+        const importRes = await rawRequest(srv.port, {
+          method: 'POST',
+          path: '/api/import',
+          headers: {
+            'Content-Type': 'application/epub+zip',
+            'X-Filename': 'illustrated-atlas.epub',
+            'X-Alexandria-Token': srv.token,
+          },
+          body: epubBuf,
+        });
+        assert.equal(importRes.status, 200, `Expected 200 importing illustrated EPUB, got ${importRes.status}: ${importRes.body}`);
+        const imported = JSON.parse(importRes.body);
+        const workId = imported.work.id;
+        const textId = imported.texts[0];
+        const chFile = JSON.parse(
+          await fs.readFile(path.join(tmpArchive, 'books', workId, 'text', '001.json'), 'utf8')
+        );
+        const imgBlk = chFile.blocks.find((b) => b.kind === 'image');
+        assert.ok(imgBlk && imgBlk.src, 'Expected imported image block');
+
+        const unauthAsset = await rawRequest(srv.port, {
+          method: 'GET',
+          path: `/api/works/${encodeURIComponent(workId)}/${imgBlk.src}`,
+        });
+        assert.equal(unauthAsset.status, 403, `Expected 403 for unauthenticated book asset, got ${unauthAsset.status}`);
+
+        const failedAssetStatuses = [];
+        page1.on('response', (resp) => {
+          if (resp.url().includes('/api/works/') && resp.status() >= 400) {
+            failedAssetStatuses.push(`${resp.status()} ${resp.url()}`);
+          }
+        });
+        await page1.evaluate(() => window.AX.live.refreshCorpus());
+        await page1.evaluate((tid) => {
+          window.AX.go(`#reader/${tid}`);
+        }, textId);
+        await page1.waitForSelector('.blk-image img', { timeout: 8000 });
+        await page1.waitForFunction(
+          () => {
+            const img = document.querySelector('.blk-image img');
+            return Boolean(img && img.complete && img.naturalWidth > 0);
+          },
+          { timeout: 8000 }
+        );
+        const imgState = await page1.evaluate(() => {
+          const img = document.querySelector('.blk-image img');
+          return {
+            src: img?.getAttribute('src') || '',
+            naturalWidth: img?.naturalWidth || 0,
+            naturalHeight: img?.naturalHeight || 0,
+          };
+        });
+        assert.equal(imgState.naturalWidth, 48, `Expected loaded picture width 48, got ${imgState.naturalWidth}`);
+        assert.equal(imgState.naturalHeight, 32, `Expected loaded picture height 32, got ${imgState.naturalHeight}`);
+        assert.ok(imgState.src.startsWith('blob:'), `Expected blob: URL on reader img, got ${imgState.src}`);
+        assert.equal(failedAssetStatuses.length, 0, `Reader image triggered 4xx/5xx: ${failedAssetStatuses.join(', ')}`);
 
         assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(' | ')}`);
         const rawViolations = await page1.evaluate(() => window.__cspViolations || []);

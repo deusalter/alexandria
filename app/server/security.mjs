@@ -202,10 +202,43 @@ export const SESSION_CLIENT_SCRIPT = `(function () {
         var merged = init ? Object.assign({}, init, { headers: headers }) : { headers: headers };
         return origFetch.call(this, input, merged);
       }
+      return origFetch.call(this, input, init);
     } catch (_err) {
       // Fall through to native fetch on unparseable URLs.
     }
     return origFetch.call(this, input, init);
+  };
+
+  var blobCache = new Map();
+  var MAX_CACHED_BLOBS = 128;
+
+  window.__alexandriaLoadImage = function (imgEl, url) {
+    if (!imgEl || !url) return;
+    var key = String(url);
+    var pending = blobCache.get(key);
+    if (!pending) {
+      pending = window.fetch(key).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.blob();
+      }).then(function (blob) {
+        return URL.createObjectURL(blob);
+      }).catch(function (err) {
+        blobCache.delete(key);
+        throw err;
+      });
+      if (blobCache.size >= MAX_CACHED_BLOBS) {
+        var oldestKey = blobCache.keys().next().value;
+        var oldestPromise = blobCache.get(oldestKey);
+        blobCache.delete(oldestKey);
+        if (oldestPromise) {
+          oldestPromise.then(function (u) { try { URL.revokeObjectURL(u); } catch (_e) {} }).catch(function () {});
+        }
+      }
+      blobCache.set(key, pending);
+    }
+    pending.then(function (blobUrl) {
+      imgEl.src = blobUrl;
+    }).catch(function () {});
   };
 })();
 `;

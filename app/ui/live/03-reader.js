@@ -177,15 +177,23 @@
       showPn = false;
     } else if (rawKind === 'image') {
       const srcUrl = b.src && workId ? `/api/works/${encodeURIComponent(workId)}/${b.src}` : '';
-      const imgAttrs = {
-        src: srcUrl,
-        alt: b.alt || b.caption || '',
-        loading: 'lazy',
-        ...(b.width ? { width: b.width } : {}),
-        ...(b.height ? { height: b.height } : {}),
-      };
+      let imgEl = null;
+      if (srcUrl) {
+        const imgAttrs = {
+          alt: b.alt || b.caption || '',
+          loading: 'lazy',
+          ...(b.width ? { width: b.width } : {}),
+          ...(b.height ? { height: b.height } : {}),
+        };
+        if (typeof window.__alexandriaLoadImage === 'function') {
+          imgEl = h('img', imgAttrs);
+          window.__alexandriaLoadImage(imgEl, srcUrl);
+        } else {
+          imgEl = h('img', { ...imgAttrs, src: srcUrl });
+        }
+      }
       el = h('figure', { class: 'blk blk-image', 'data-block': b.id },
-        srcUrl ? h('img', imgAttrs) : null,
+        imgEl,
         b.caption ? h('figcaption', { class: 'blk-caption label' }, b.caption) : null
       );
       showPn = false;
