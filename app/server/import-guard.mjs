@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { parseDocument } from 'htmlparser2';
 import { getOuterHTML, removeElement } from 'domutils';
 import { safeResolve } from './fs-atomic.mjs';
@@ -8,7 +9,8 @@ import { httpError, MAX_UPLOAD_BYTES } from './http.mjs';
 export const IMPORT_LIMITS = Object.freeze({
   maxArchiveBytes: MAX_UPLOAD_BYTES, // 100 MB
   maxEntries: 5000,
-  maxEntryBytes: 20 * 1024 * 1024, // 20 MB
+  maxEntryBytes: 20 * 1024 * 1024, // 20 MB for text/XML/HTML entries read by the importer
+  maxMediaEntryBytes: MAX_UPLOAD_BYTES, // 100 MB for unread fonts/audio/video entries
   maxTotalUncompressedBytes: 200 * 1024 * 1024, // 200 MB
   maxCompressionRatio: 100,
   ratioCheckMinBytes: 64 * 1024, // 64 KB
@@ -16,9 +18,31 @@ export const IMPORT_LIMITS = Object.freeze({
   maxImageBytes: 15 * 1024 * 1024, // 15 MB
   maxImageDimension: 16384,
   maxImagePixels: 64_000_000,
+  maxRawSpineRefs: 5000,
+  maxSpineItems: 2000,
+  maxTotalParsedHtmlBytes: 64 * 1024 * 1024, // 64 MB
+  maxExtractedChars: 30_000_000,
+  maxExtractedBlocks: 200_000,
+  maxDomDepth: 256,
 });
 
-const IMAGE_EXT_RE = /\.(png|jpe?g|gif|webp|svg|bmp|tiff?)$/i;
+const IMAGE_EXT_RE = /\.(png|jpe?g|jfif|gif|webp|svg|bmp|tiff?|avif|heif|heic)$/i;
+const UNREAD_MEDIA_EXT_RE = /\.(otf|ttf|ttc|woff2?|eot|mp3|mp4|m4a|m4v|ogg|ogv|webm|wav|flac|aac|opus)$/i;
+const BUILTIN_XML_ENTITIES = new Set(['amp', 'lt', 'gt', 'quot', 'apos', 'nbsp']);
+const ISOBMFF_IMAGE_BRANDS = new Set([
+  'avif',
+  'avis',
+  'heic',
+  'heix',
+  'hevc',
+  'hevx',
+  'heim',
+  'heis',
+  'hevm',
+  'hevs',
+  'mif1',
+  'msf1',
+]);
 
 const FORBIDDEN_SVG_TAGS = new Set([
   'script',
@@ -347,7 +371,10 @@ export function validateEpubZip(buf, zip, limits = {}) {
       throw httpError(400, `EPUB entry "${entry.entryName}" has malformed compressed size.`);
     }
     const effectiveSize = entry.header?.method === 0 ? Math.max(uncompressed, compressed) : uncompressed;
-    if (effectiveSize > lim.maxEntryBytes || compressed > lim.maxEntryBytes + 1024) {
+    const entryCap = UNREAD_MEDIA_EXT_RE.test(entry.entryName)
+      ? lim.maxMediaEntryBytes
+      : lim.maxEntryBytes;
+    if (effectiveSize > entryCap || compressed > entryCap + 1024) {
       throw httpError(
         413,
         `EPUB entry "${entry.entryName}" exceeds maximum uncompressed entry size.`
@@ -458,14 +485,141 @@ function findZipEntry(zip, entryPath) {
 }
 
 /**
- * Safely locate and read a UTF-8 text entry from a ZIP archive.
+ * Decode an XML/SVG/HTML buffer to a JS string, handling UTF-8/UTF-16/UTF-32 BOMs
+ * as well as BOM-less UTF-16LE/BE null-byte patterns.
+ */
+export function decodeXmlBuffer(buf) {
+  if (typeof buf === 'string') {
+    return buf.charCodeAt(0) === 0xfeff ? buf.slice(1) : buf;
+  }
+  if (!buf || buf.length === 0) return '';
+  const b = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+
+  // UTF-8 BOM: EF BB BF
+  if (b.length >= 3 && b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf) {
+    return b.subarray(3).toString('utf8');
+  }
+
+  // UTF-32LE BOM: FF FE 00 00
+  if (b.length >= 4 && b[0] === 0xff && b[1] === 0xfe && b[2] === 0x00 && b[3] === 0x00) {
+    const chars = [];
+    for (let i = 4; i + 3 < b.length; i += 4) {
+      const cp = b.readUInt32LE(i);
+      if (cp <= 0x10ffff) chars.push(String.fromCodePoint(cp));
+    }
+    return chars.join('');
+  }
+
+  // UTF-32BE BOM: 00 00 FE FF
+  if (b.length >= 4 && b[0] === 0x00 && b[1] === 0x00 && b[2] === 0xfe && b[3] === 0xff) {
+    const chars = [];
+    for (let i = 4; i + 3 < b.length; i += 4) {
+      const cp = b.readUInt32BE(i);
+      if (cp <= 0x10ffff) chars.push(String.fromCodePoint(cp));
+    }
+    return chars.join('');
+  }
+
+  // UTF-16LE BOM: FF FE
+  if (b.length >= 2 && b[0] === 0xff && b[1] === 0xfe) {
+    const payload = b.subarray(2, b.length - ((b.length - 2) % 2));
+    return payload.toString('utf16le');
+  }
+
+  // UTF-16BE BOM: FE FF
+  if (b.length >= 2 && b[0] === 0xfe && b[1] === 0xff) {
+    const evenLen = b.length - 2 - ((b.length - 2) % 2);
+    const swapped = Buffer.allocUnsafe(evenLen);
+    for (let i = 0; i < evenLen; i += 2) {
+      swapped[i] = b[2 + i + 1];
+      swapped[i + 1] = b[2 + i];
+    }
+    return swapped.toString('utf16le');
+  }
+
+  // BOM-less UTF-16LE / UTF-16BE auto-detection (XML 1.0 Appendix F & null-byte pattern)
+  if (b.length >= 4) {
+    const explicitLe = b[0] === 0x3c && b[1] === 0x00 && b[3] === 0x00;
+    const explicitBe = b[0] === 0x00 && b[1] === 0x3c && b[2] === 0x00;
+
+    let isLe = explicitLe;
+    let isBe = explicitBe;
+    if (!isLe && !isBe && b.length >= 8) {
+      const samplePairs = Math.min(Math.floor(b.length / 2), 32);
+      let leHits = 0;
+      let beHits = 0;
+      for (let i = 0; i < samplePairs; i++) {
+        const b0 = b[i * 2];
+        const b1 = b[i * 2 + 1];
+        if (b0 >= 0x09 && b0 <= 0x7e && b1 === 0x00) leHits++;
+        if (b0 === 0x00 && b1 >= 0x09 && b1 <= 0x7e) beHits++;
+      }
+      if (leHits >= Math.ceil(samplePairs * 0.75)) isLe = true;
+      else if (beHits >= Math.ceil(samplePairs * 0.75)) isBe = true;
+    }
+
+    if (isLe) {
+      const evenLen = b.length - (b.length % 2);
+      return b.subarray(0, evenLen).toString('utf16le');
+    }
+    if (isBe) {
+      const evenLen = b.length - (b.length % 2);
+      const swapped = Buffer.allocUnsafe(evenLen);
+      for (let i = 0; i < evenLen; i += 2) {
+        swapped[i] = b[i + 1];
+        swapped[i + 1] = b[i];
+      }
+      return swapped.toString('utf16le');
+    }
+  }
+
+  return b.toString('utf8');
+}
+
+/**
+ * Safely locate and read a text entry from a ZIP archive (UTF-8 or UTF-16/32).
  */
 export function safeReadZipText(zip, entryPath, maxBytes = IMPORT_LIMITS.maxEntryBytes, limits = {}) {
   assertSafeZipEntryPath(entryPath, 'EPUB entry path');
   const entry = findZipEntry(zip, entryPath);
   if (!entry) return null;
   const data = safeReadZipEntry(entry, maxBytes, limits);
-  return data ? data.toString('utf8') : null;
+  return data ? decodeXmlBuffer(data) : null;
+}
+
+/**
+ * Iteratively verify that a parsed DOM tree does not exceed maxDepth,
+ * preventing RangeError stack overflows on pathologically nested markup.
+ */
+export function assertSafeDomDepth(
+  root,
+  maxDepth = IMPORT_LIMITS.maxDomDepth,
+  label = 'HTML document'
+) {
+  if (!root) return;
+  const stack = [{ node: root, depth: 0 }];
+  while (stack.length > 0) {
+    const { node, depth } = stack.pop();
+    if (depth > maxDepth) {
+      throw httpError(
+        400,
+        `${label} exceeds the maximum allowed element nesting depth (${maxDepth}).`
+      );
+    }
+    if (node.children && node.children.length > 0) {
+      for (let i = node.children.length - 1; i >= 0; i--) {
+        const ch = node.children[i];
+        if (ch && ch.children && ch.children.length > 0) {
+          stack.push({ node: ch, depth: depth + 1 });
+        } else if (ch && depth + 1 > maxDepth) {
+          throw httpError(
+            400,
+            `${label} exceeds the maximum allowed element nesting depth (${maxDepth}).`
+          );
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -515,9 +669,42 @@ function checkDocTypes(xmlText, label) {
   }
 }
 
+function checkProcessingInstructions(xmlText, label, { strict = false } = {}) {
+  let idx = 0;
+  while ((idx = xmlText.indexOf('<?', idx)) !== -1) {
+    const end = xmlText.indexOf('?>', idx + 2);
+    if (end === -1) {
+      throw httpError(400, `${label} contains an unclosed XML processing instruction.`);
+    }
+    const content = xmlText.slice(idx + 2, end);
+    const trimmed = content.trimStart();
+    const targetMatch = trimmed.match(/^([^\s?>]+)/);
+    const target = targetMatch ? targetMatch[1].toLowerCase() : '';
+    if (target !== 'xml') {
+      if (strict) {
+        throw httpError(
+          400,
+          `${label} contains a disallowed XML processing instruction ("<?${target || 'unknown'}?>").`
+        );
+      }
+      if (
+        target === 'xml-stylesheet' ||
+        /\bhref\s*=|(?:javascript|vbscript|data|https?|file)\s*:/i.test(content)
+      ) {
+        throw httpError(
+          400,
+          `${label} contains a disallowed XML processing instruction ("<?${target || 'unknown'}?>").`
+        );
+      }
+    }
+    idx = end + 2;
+  }
+}
+
 /**
  * Guard XML/XHTML/SVG text against Billion Laughs entity expansion, XXE,
- * DOCTYPE internal subsets, and excessive entity reference counts.
+ * DOCTYPE internal subsets, dangerous processing instructions, and excessive
+ * custom named entity reference counts.
  */
 export function assertSafeXml(xmlText, label = 'XML document', limits = {}) {
   const lim = mergeLimits(limits);
@@ -530,11 +717,15 @@ export function assertSafeXml(xmlText, label = 'XML document', limits = {}) {
   }
 
   checkDocTypes(xmlText, label);
+  checkProcessingInstructions(xmlText, label, { strict: Boolean(limits?.strictProcessingInstructions) });
 
-  // Count entity / character references without catastrophic regex backtracking.
-  const entityRe = /&(?:#\d{1,8}|#x[0-9a-fA-F]{1,8}|[A-Za-z_][\w.-]{0,63});/g;
+  // Count only custom named entity references; numeric character references (&#8217;, &#x2019;)
+  // and built-in XML/HTML entities (&amp;, &lt;, &gt;, &quot;, &apos;, &nbsp;) do not amplify.
+  const namedEntityRe = /&([A-Za-z_][\w.-]{0,63});/g;
   let count = 0;
-  while (entityRe.exec(xmlText) !== null) {
+  let match;
+  while ((match = namedEntityRe.exec(xmlText)) !== null) {
+    if (BUILTIN_XML_ENTITIES.has(match[1].toLowerCase())) continue;
     count++;
     if (count > lim.maxXmlEntityRefs) {
       throw httpError(
@@ -664,11 +855,12 @@ function parseWebpDimensions(buf) {
 
 function parseBmpDimensions(buf) {
   if (buf.length < 26 || buf[0] !== 0x42 || buf[1] !== 0x4d) return null;
+  if (buf.readUInt32LE(6) !== 0) return null;
   const dibSize = buf.readUInt32LE(14);
   if (dibSize === 12) {
     return { width: buf.readUInt16LE(18), height: buf.readUInt16LE(20), format: 'bmp' };
   }
-  if (dibSize >= 40) {
+  if (dibSize === 40 || dibSize === 52 || dibSize === 56 || dibSize === 108 || dibSize === 124) {
     return {
       width: Math.abs(buf.readInt32LE(18)),
       height: Math.abs(buf.readInt32LE(22)),
@@ -676,6 +868,113 @@ function parseBmpDimensions(buf) {
     };
   }
   return null;
+}
+
+function isIsobmffImageMagic(buf) {
+  if (!buf || buf.length < 16) return false;
+  if (buf.toString('ascii', 4, 8) !== 'ftyp') return false;
+  const ftypSize = buf.readUInt32BE(0);
+  if (ftypSize < 16 || ftypSize > buf.length) return false;
+  const major = buf.toString('ascii', 8, 12);
+  if (ISOBMFF_IMAGE_BRANDS.has(major)) return true;
+  for (let off = 16; off + 4 <= ftypSize; off += 4) {
+    const brand = buf.toString('ascii', off, off + 4);
+    if (ISOBMFF_IMAGE_BRANDS.has(brand)) return true;
+  }
+  return false;
+}
+
+function parseIsobmffImageDimensions(buf) {
+  if (!isIsobmffImageMagic(buf)) return null;
+  let maxW = 0;
+  let maxH = 0;
+  let boxesVisited = 0;
+
+  function walkBoxes(start, end, depth) {
+    if (depth > 8) return;
+    let offset = start;
+    while (offset + 8 <= end && boxesVisited < 2048) {
+      boxesVisited++;
+      let size = buf.readUInt32BE(offset);
+      const type = buf.toString('ascii', offset + 4, offset + 8);
+      let headerLen = 8;
+      if (size === 1) {
+        if (offset + 16 > end) break;
+        const hi = buf.readUInt32BE(offset + 8);
+        const lo = buf.readUInt32BE(offset + 12);
+        if (hi > 0) break;
+        size = lo;
+        headerLen = 16;
+      } else if (size === 0) {
+        size = end - offset;
+      }
+      if (size < headerLen || offset + size > end) break;
+
+      const payloadStart = offset + headerLen;
+      const payloadEnd = offset + size;
+
+      if (type === 'ispe' && payloadEnd - payloadStart >= 12) {
+        const w = buf.readUInt32BE(payloadStart + 4);
+        const h = buf.readUInt32BE(payloadStart + 8);
+        if (w > maxW) maxW = w;
+        if (h > maxH) maxH = h;
+      } else if (type === 'meta' && payloadStart + 4 <= payloadEnd) {
+        walkBoxes(payloadStart + 4, payloadEnd, depth + 1);
+      } else if (type === 'iprp' || type === 'ipco') {
+        walkBoxes(payloadStart, payloadEnd, depth + 1);
+      }
+
+      offset += size;
+    }
+  }
+
+  walkBoxes(0, buf.length, 0);
+  return maxW > 0 || maxH > 0 ? { width: maxW, height: maxH, format: 'avif' } : null;
+}
+
+function detectBinaryImageMagic(buf) {
+  if (!buf || buf.length < 4) return false;
+  // PNG
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return true;
+  }
+  // JPEG
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  // GIF
+  if (buf.length >= 6) {
+    const sig6 = buf.toString('ascii', 0, 6);
+    if (sig6 === 'GIF87a' || sig6 === 'GIF89a') return true;
+  }
+  // WebP
+  if (
+    buf.length >= 12 &&
+    buf.toString('ascii', 0, 4) === 'RIFF' &&
+    buf.toString('ascii', 8, 12) === 'WEBP'
+  ) {
+    return true;
+  }
+  // BMP
+  if (parseBmpDimensions(buf)) return true;
+  // TIFF
+  if (
+    (buf[0] === 0x49 && buf[1] === 0x49 && buf[2] === 0x2a && buf[3] === 0x00) ||
+    (buf[0] === 0x4d && buf[1] === 0x4d && buf[2] === 0x00 && buf[3] === 0x2a)
+  ) {
+    return true;
+  }
+  // AVIF / HEIF
+  if (isIsobmffImageMagic(buf)) return true;
+  return false;
 }
 
 function parseTiffDimensions(buf) {
@@ -732,6 +1031,7 @@ function parseSvgLengthPx(raw) {
 
 function parseSvgDimensions(svgText) {
   const doc = parseDocument(svgText, { xmlMode: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, 'SVG');
   let svgNode = null;
   function findSvg(node) {
     if (!node || svgNode) return;
@@ -779,16 +1079,85 @@ function parseSvgDimensions(svgText) {
   return dims;
 }
 
-function looksLikeSvgBuffer(buf, entryName) {
+function classifySvgRoot(text) {
+  if (typeof text !== 'string' || !text) return 'no';
+  let i = 0;
+  const len = text.length;
+  // Skip XML prolog (whitespace, BOM, comments, processing instructions, DOCTYPE)
+  // to inspect the root element tag without matching inline <svg> inside <html>.
+  while (i < len) {
+    while (i < len && (text.charCodeAt(i) <= 0x20 || text.charCodeAt(i) === 0xfeff)) i++;
+    if (i >= len) return 'incomplete';
+
+    if (text.startsWith('<!--', i)) {
+      const end = text.indexOf('-->', i + 4);
+      if (end === -1) return 'incomplete';
+      i = end + 3;
+      continue;
+    }
+
+    if (text.startsWith('<?', i)) {
+      const end = text.indexOf('?>', i + 2);
+      if (end === -1) return 'incomplete';
+      i = end + 2;
+      continue;
+    }
+
+    if (/^<!\s*doctype\b/i.test(text.slice(i, i + 16))) {
+      let j = i + 9;
+      let quote = null;
+      let bracketDepth = 0;
+      let closed = false;
+      for (; j < len; j++) {
+        const ch = text[j];
+        if (quote !== null) {
+          if (ch === quote) quote = null;
+          continue;
+        }
+        if (ch === '"' || ch === "'") {
+          quote = ch;
+          continue;
+        }
+        if (ch === '[') {
+          bracketDepth++;
+          continue;
+        }
+        if (ch === ']' && bracketDepth > 0) {
+          bracketDepth--;
+          continue;
+        }
+        if (ch === '>' && bracketDepth === 0) {
+          i = j + 1;
+          closed = true;
+          break;
+        }
+      }
+      if (!closed) return 'incomplete';
+      continue;
+    }
+
+    if (text[i] !== '<') return 'no';
+    return /^<(?:[a-zA-Z_][\w.-]*:)?svg(?=[\s/>])/i.test(text.slice(i, i + 64)) ? 'yes' : 'no';
+  }
+  return 'incomplete';
+}
+
+function looksLikeSvgBuffer(buf, entryName, mediaType = '') {
+  if (String(mediaType || '').toLowerCase() === 'image/svg+xml') return true;
   if (/\.svg$/i.test(String(entryName || ''))) return true;
-  const head = buf.subarray(0, Math.min(buf.length, 512)).toString('utf8').trimStart();
-  return /^<(?:\?xml[\s\S]*?<)?(?:[a-zA-Z0-9_-]+:)?svg\b/i.test(head);
+  if (!buf || buf.length === 0) return false;
+  // Inspect leading 4 KB first; only decode the full buffer if the XML prolog extends past 4 KB.
+  const prefix = buf.length > 4096 ? buf.subarray(0, 4096) : buf;
+  const firstPass = classifySvgRoot(decodeXmlBuffer(prefix));
+  if (firstPass === 'yes') return true;
+  if (firstPass === 'no' || buf.length <= 4096) return false;
+  return classifySvgRoot(decodeXmlBuffer(buf)) === 'yes';
 }
 
 /**
- * Inspect image dimensions from header bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, SVG).
+ * Inspect image dimensions from header bytes (PNG, JPEG, GIF, WebP, BMP, TIFF, AVIF/HEIF, SVG).
  */
-export function inspectImageDimensions(buf, entryName = '') {
+export function inspectImageDimensions(buf, entryName = '', mediaType = '') {
   if (!buf || !buf.length) return null;
   const binary =
     parsePngDimensions(buf) ||
@@ -796,10 +1165,11 @@ export function inspectImageDimensions(buf, entryName = '') {
     parseGifDimensions(buf) ||
     parseWebpDimensions(buf) ||
     parseBmpDimensions(buf) ||
-    parseTiffDimensions(buf);
+    parseTiffDimensions(buf) ||
+    parseIsobmffImageDimensions(buf);
   if (binary) return binary;
-  if (looksLikeSvgBuffer(buf, entryName)) {
-    const svgDims = parseSvgDimensions(buf.toString('utf8'));
+  if (looksLikeSvgBuffer(buf, entryName, mediaType)) {
+    const svgDims = parseSvgDimensions(decodeXmlBuffer(buf));
     if (svgDims.length) {
       let maxW = 0;
       let maxH = 0;
@@ -829,13 +1199,36 @@ function isDangerousUrlValue(val) {
 }
 
 function isDangerousCssValue(val) {
-  const s = String(val || '').toLowerCase();
+  const s = String(val || '')
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .toLowerCase();
   return (
     /(?:javascript|vbscript)\s*:/i.test(s) ||
     /data\s*:\s*(?:text\/html|image\/svg\+xml)/i.test(s) ||
     /expression\s*\(/i.test(s) ||
-    /@import\b/i.test(s)
+    /@import\b/i.test(s) ||
+    /(?:behavior|-moz-binding)\s*:/i.test(s)
   );
+}
+
+function extractNodeTextWithCdata(node) {
+  if (!node) return '';
+  if (node.type === 'text') return node.data || '';
+  if (!node.children || node.children.length === 0) return '';
+  const parts = [];
+  const stack = [...node.children].reverse();
+  while (stack.length > 0) {
+    const cur = stack.pop();
+    if (!cur) continue;
+    if (cur.type === 'text') {
+      parts.push(cur.data || '');
+    } else if (cur.children && cur.children.length > 0) {
+      for (let i = cur.children.length - 1; i >= 0; i--) {
+        stack.push(cur.children[i]);
+      }
+    }
+  }
+  return parts.join('');
 }
 
 function isExternalOrDataUseHref(val) {
@@ -862,10 +1255,21 @@ function walkSvgDom(node, { sanitize, hazards }) {
   if (!node) return;
 
   if (node.type === 'directive') {
-    const data = String(node.data || '');
+    const name = String(node.name || '').trim().toLowerCase();
+    const data = String(node.data || '').trim();
     if (/<!\s*entity\b/i.test(data) || (/<!\s*doctype\b/i.test(data) && data.includes('['))) {
       hazards.push('forbidden XML DOCTYPE/ENTITY directive');
       if (sanitize) removeElement(node);
+      return;
+    }
+    if (name.startsWith('?') || data.startsWith('?')) {
+      const piTarget = (
+        name.startsWith('?') ? name.slice(1) : data.slice(1).split(/[\s?]/)[0]
+      ).toLowerCase();
+      if (piTarget !== 'xml') {
+        hazards.push(`forbidden XML processing instruction "<?${piTarget || 'unknown'}?>"`);
+        if (sanitize) removeElement(node);
+      }
     }
     return;
   }
@@ -907,7 +1311,7 @@ function walkSvgDom(node, { sanitize, hazards }) {
     }
 
     if (tag === 'style' && node.children) {
-      const css = node.children.map((c) => (c.type === 'text' ? c.data || '' : '')).join('');
+      const css = extractNodeTextWithCdata(node);
       if (isDangerousCssValue(css)) {
         hazards.push('active content in <style>');
         if (sanitize) {
@@ -952,11 +1356,18 @@ function walkSvgDom(node, { sanitize, hazards }) {
 }
 
 /**
- * Strip active/dangerous elements and attributes from SVG markup.
+ * Strip active/dangerous elements, CDATA style payloads, processing instructions,
+ * and attributes from SVG markup (accepts string or UTF-8/UTF-16 Buffer).
  */
-export function sanitizeSvg(svgText) {
-  if (typeof svgText !== 'string') return '';
+export function sanitizeSvg(svgInput) {
+  const svgText = Buffer.isBuffer(svgInput) || svgInput instanceof Uint8Array
+    ? decodeXmlBuffer(svgInput)
+    : typeof svgInput === 'string'
+      ? svgInput
+      : '';
+  if (!svgText) return '';
   const doc = parseDocument(svgText, { xmlMode: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, 'SVG');
   const hazards = [];
   walkSvgDom(doc, { sanitize: true, hazards });
   return getOuterHTML(doc, { xmlMode: true });
@@ -964,11 +1375,16 @@ export function sanitizeSvg(svgText) {
 
 /**
  * Reject SVG markup containing scripts, event handlers, foreignObject,
- * external/data <use>, dangerous URLs, or href-targeting animations.
+ * external/data <use>, dangerous URLs, CDATA CSS payloads, non-xml processing
+ * instructions, or href-targeting animations.
  */
-export function assertSafeSvg(svgText, label = 'SVG') {
-  assertSafeXml(svgText, label);
+export function assertSafeSvg(svgInput, label = 'SVG') {
+  const svgText = Buffer.isBuffer(svgInput) || svgInput instanceof Uint8Array
+    ? decodeXmlBuffer(svgInput)
+    : svgInput;
+  assertSafeXml(svgText, label, { strictProcessingInstructions: true });
   const doc = parseDocument(svgText, { xmlMode: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, label);
   const hazards = [];
   walkSvgDom(doc, { sanitize: false, hazards });
   if (hazards.length > 0) {
@@ -976,34 +1392,88 @@ export function assertSafeSvg(svgText, label = 'SVG') {
   }
 }
 
+function readZipEntryPrefix(entry, maxPrefixBytes = 4096) {
+  if (!entry || entry.isDirectory) return Buffer.alloc(0);
+  const method = entry.header?.method ?? 0;
+  let comp;
+  try {
+    comp = entry.getCompressedData();
+  } catch {
+    return Buffer.alloc(0);
+  }
+  if (!comp || comp.length === 0) return Buffer.alloc(0);
+  if (method === 0) {
+    return comp.subarray(0, Math.min(comp.length, maxPrefixBytes));
+  }
+  if (method === 8) {
+    const sliceSizes = [Math.min(comp.length, maxPrefixBytes), 1024, 256, 64];
+    for (const sliceLen of sliceSizes) {
+      if (sliceLen <= 0) continue;
+      try {
+        const out = zlib.inflateRawSync(comp.subarray(0, sliceLen), {
+          finishFlush: zlib.constants.Z_SYNC_FLUSH,
+          maxOutputLength: maxPrefixBytes * 16,
+        });
+        if (out && out.length > 0) {
+          return out.subarray(0, Math.min(out.length, maxPrefixBytes));
+        }
+      } catch (err) {
+        if (err && err.code === 'ERR_BUFFER_TOO_LARGE') continue;
+        break;
+      }
+    }
+  }
+  return Buffer.alloc(0);
+}
+
 /**
- * Inspect all image entries in an EPUB ZIP archive:
- * - enforces per-image byte cap
- * - parses binary/SVG headers (by magic bytes as well as extension) to block pixel floods
- * - enforces XML and active-content safety on standalone SVG entries
+ * Inspect EVERY non-directory entry in an EPUB ZIP archive (regardless of filename extension):
+ * - enforces per-image byte cap without fully decompressing large non-image media (e.g. CJK fonts)
+ * - parses binary/SVG headers by magic bytes, manifest media-type, and extension to block pixel floods
+ * - decodes UTF-8/UTF-16 and enforces XML and active-content safety on standalone SVG entries
  */
-export function validateEpubImages(zip, limits = {}) {
+export function validateEpubImages(zip, limits = {}, opts = {}) {
   const lim = mergeLimits(limits);
   if (!zip || typeof zip.getEntries !== 'function') {
     throw httpError(400, 'Invalid EPUB archive.');
   }
+  const mediaTypesByPath = opts?.mediaTypesByPath instanceof Map ? opts.mediaTypesByPath : null;
 
   for (const entry of zip.getEntries()) {
     if (entry.isDirectory) continue;
-    if (!IMAGE_EXT_RE.test(entry.entryName)) continue;
+
+    const normLower = normalizeLookupPath(entry.entryName).toLowerCase();
+    const declaredMediaType = mediaTypesByPath ? String(mediaTypesByPath.get(normLower) || '').toLowerCase() : '';
+    const isDeclaredImage = IMAGE_EXT_RE.test(entry.entryName) || declaredMediaType.startsWith('image/');
 
     const declaredSize = Number(entry.header?.size ?? 0);
-    if (declaredSize > lim.maxImageBytes) {
-      throw httpError(
-        413,
-        `EPUB image "${entry.entryName}" exceeds the maximum allowed image size.`
-      );
+    const compressedSize = Number(entry.header?.compressedSize ?? 0);
+    const effectiveSize =
+      entry.header?.method === 0 ? Math.max(declaredSize, compressedSize) : declaredSize;
+
+    if (effectiveSize > lim.maxImageBytes) {
+      if (isDeclaredImage) {
+        throw httpError(
+          413,
+          `EPUB image "${entry.entryName}" exceeds the maximum allowed image size.`
+        );
+      }
+      // Large non-image entry (e.g. embedded CJK font): sniff leading bytes only so we
+      // never allocate tens of MB for fonts, while still catching disguised oversized images/SVGs.
+      const prefix = readZipEntryPrefix(entry, 4096);
+      if (detectBinaryImageMagic(prefix) || looksLikeSvgBuffer(prefix, entry.entryName, declaredMediaType)) {
+        throw httpError(
+          413,
+          `EPUB image "${entry.entryName}" exceeds the maximum allowed image size.`
+        );
+      }
+      continue;
     }
 
     const buf = safeReadZipEntry(entry, lim.maxImageBytes, lim);
     if (!buf || buf.length === 0) continue;
 
-    if (buf.length > lim.maxImageBytes) {
+    if (buf.length > lim.maxImageBytes && (isDeclaredImage || detectBinaryImageMagic(buf) || looksLikeSvgBuffer(buf, entry.entryName, declaredMediaType))) {
       throw httpError(
         413,
         `EPUB image "${entry.entryName}" exceeds the maximum allowed image size.`
@@ -1017,15 +1487,16 @@ export function validateEpubImages(zip, limits = {}) {
       parseGifDimensions(buf) ||
       parseWebpDimensions(buf) ||
       parseBmpDimensions(buf) ||
-      parseTiffDimensions(buf);
+      parseTiffDimensions(buf) ||
+      parseIsobmffImageDimensions(buf);
 
     if (binaryDims) {
       checkImageDimensions(binaryDims.width, binaryDims.height, entry.entryName, lim);
       continue;
     }
 
-    if (looksLikeSvgBuffer(buf, entry.entryName)) {
-      const svgText = buf.toString('utf8');
+    if (looksLikeSvgBuffer(buf, entry.entryName, declaredMediaType)) {
+      const svgText = decodeXmlBuffer(buf);
       assertSafeSvg(svgText, `EPUB SVG image "${entry.entryName}"`);
       const svgDims = parseSvgDimensions(svgText);
       for (const dim of svgDims) {

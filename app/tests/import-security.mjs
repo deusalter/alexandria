@@ -12,6 +12,7 @@ import {
   resolveSafeImportPath,
   validateEpubZip,
   safeReadZipEntry,
+  decodeXmlBuffer,
   assertSafeXml,
   validateEpubImages,
   sanitizeSvg,
@@ -186,6 +187,25 @@ function makeFakeWebpVp8x(width, height) {
   return buf;
 }
 
+function makeFakeAvif(width, height) {
+  function box(type, payload) {
+    const out = Buffer.alloc(8 + payload.length);
+    out.writeUInt32BE(out.length, 0);
+    out.write(type, 4, 'ascii');
+    payload.copy(out, 8);
+    return out;
+  }
+  const ftyp = box('ftyp', Buffer.from('avif\0\0\0\0mif1avif', 'ascii'));
+  const ispePayload = Buffer.alloc(12);
+  ispePayload.writeUInt32BE(width, 4);
+  ispePayload.writeUInt32BE(height, 8);
+  const ispe = box('ispe', ispePayload);
+  const ipco = box('ipco', ispe);
+  const iprp = box('iprp', ipco);
+  const meta = box('meta', Buffer.concat([Buffer.alloc(4), iprp]));
+  return Buffer.concat([ftyp, meta]);
+}
+
 const BILLION_LAUGHS_DOCTYPE = `<!DOCTYPE lolz [
   <!ENTITY lol "lol">
   <!ENTITY lol2 "&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;&lol;">
@@ -341,25 +361,26 @@ async function run() {
 
     // 3. OPF / manifest / container path escapes
     await check('OPF/manifest/container path escapes rejected with 400', async () => {
-      // Manifest ../outside.xhtml from OEBPS/content.opf
+      // Manifest ../../outside.xhtml escaping archive root from OEBPS/content.opf
       const opfEscape1 = `<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="2.0">
   <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Escape</dc:title></metadata>
-  <manifest><item id="ch1" href="../outside.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <manifest><item id="ch1" href="../../outside.xhtml" media-type="application/xhtml+xml"/></manifest>
   <spine><itemref idref="ch1"/></spine>
 </package>`;
       await expectStatusError(
         () => importEpubBuffer(archiveDir, buildEpub({ opfXml: opfEscape1 }), 'opf-escape-1.epub'),
         400,
-        'manifest ../outside.xhtml from OEBPS'
+        'manifest ../../outside.xhtml from OEBPS'
       );
 
-      // Manifest ../outside.xhtml from archive-root content.opf
+      // Manifest ../outside.xhtml escaping archive root from root content.opf
+      const opfEscapeRoot = opfEscape1.replace('../../outside.xhtml', '../outside.xhtml');
       await expectStatusError(
         () =>
           importEpubBuffer(
             archiveDir,
-            buildEpub({ opfPath: 'content.opf', opfXml: opfEscape1 }),
+            buildEpub({ opfPath: 'content.opf', opfXml: opfEscapeRoot }),
             'opf-escape-root.epub'
           ),
         400,
@@ -380,7 +401,7 @@ async function run() {
       );
 
       // Manifest file:// URI scheme
-      const opfFileUri = opfEscape1.replace('../outside.xhtml', 'file:///etc/passwd');
+      const opfFileUri = opfEscape1.replace('../../outside.xhtml', 'file:///etc/passwd');
       await expectStatusError(
         () => importEpubBuffer(archiveDir, buildEpub({ opfXml: opfFileUri }), 'opf-file-uri.epub'),
         400,
@@ -460,9 +481,9 @@ ${BILLION_LAUGHS_DOCTYPE}
       );
 
       await expectStatusError(
-        () => assertSafeXml('<p>' + '&amp;'.repeat(IMPORT_LIMITS.maxXmlEntityRefs + 5) + '</p>', 'test'),
+        () => assertSafeXml('<p>' + '&customent;'.repeat(IMPORT_LIMITS.maxXmlEntityRefs + 5) + '</p>', 'test'),
         400,
-        'excessive entity count'
+        'excessive custom named entity count'
       );
     });
 
@@ -744,6 +765,388 @@ ${BILLION_LAUGHS_DOCTYPE}
         assert.ok(res?.work?.id, `${f}: missing work.id`);
         assert.ok(Array.isArray(res?.texts) && res.texts.length > 0, `${f}: no extracted chapters`);
       }
+    });
+
+    // 9. Regression tests for blind review findings (PR #23)
+
+    await check('Spine repetition bomb: 60k <p> repeated 600x, aliased manifest ids, 1MB x 200 refs, and excessive spine/blocks', async () => {
+      // (a) 60,000 <p> tags repeated 600 times via <itemref idref="c1"/>
+      const manyPs = Array.from(
+        { length: 60000 },
+        (_, i) => `<p>p${i.toString(36)} ${crypto.randomBytes(2).toString('hex')}</p>`
+      ).join('');
+      const opf600 = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Spine Repeat 600</dc:title></metadata>
+  <manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine>${'<itemref idref="c1"/>'.repeat(600)}</spine>
+</package>`;
+      const buf600 = buildEpub({
+        opfXml: opf600,
+        ch1Xml: `<html><body>${manyPs}</body></html>`,
+      });
+      const t0 = Date.now();
+      const res600 = await importEpubBuffer(archiveDir, buf600, 'spine-repeat-600.epub');
+      const elapsed600 = Date.now() - t0;
+      assert.ok(elapsed600 < 10000, `Spine repeat 600 took too long (${elapsed600} ms)`);
+      assert.equal(res600.texts.length, 1, 'Repeated spine refs must deduplicate to 1 document');
+      const chJson600 = JSON.parse(
+        await fs.readFile(path.join(archiveDir, 'books', res600.work.id, 'text', '001.json'), 'utf8')
+      );
+      assert.equal(chJson600.blocks.length, 60000, 'Deduplicated spine should contain 60,000 blocks, not 36M');
+
+      // (b) Multiple manifest IDs pointing at the same file via relative/case/encoded aliases
+      const aliasItems = [
+        '<item id="a0" href="ch1.xhtml" media-type="application/xhtml+xml"/>',
+        '<item id="a1" href="./ch1.xhtml" media-type="application/xhtml+xml"/>',
+        '<item id="a2" href="CH1.XHTML" media-type="application/xhtml+xml"/>',
+        '<item id="a3" href="sub/../ch1.xhtml" media-type="application/xhtml+xml"/>',
+        '<item id="a4" href="ch1%2exhtml" media-type="application/xhtml+xml"/>',
+        ...Array.from(
+          { length: 200 },
+          (_, i) => `<item id="m${i}" href="ch1.xhtml" media-type="application/xhtml+xml"/>`
+        ),
+      ].join('');
+      const aliasRefs = [
+        '<itemref idref="a0"/><itemref idref="a1"/><itemref idref="a2"/><itemref idref="a3"/><itemref idref="a4"/>',
+        ...Array.from({ length: 200 }, (_, i) => `<itemref idref="m${i}"/>`),
+      ].join('');
+      const opfAliases = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Spine Aliases</dc:title></metadata>
+  <manifest>${aliasItems}</manifest>
+  <spine>${aliasRefs}</spine>
+</package>`;
+      const oneMbPara = `<p>${crypto.randomBytes(512 * 1024).toString('hex')}</p>`;
+      const bufAliases = buildEpub({
+        opfXml: opfAliases,
+        ch1Xml: `<html><body>${oneMbPara}</body></html>`,
+      });
+      const t1 = Date.now();
+      const resAliases = await importEpubBuffer(archiveDir, bufAliases, 'spine-aliases.epub');
+      assert.ok(Date.now() - t1 < 5000, 'Aliased 1MB x 205 refs took too long');
+      const chJsonAlias = JSON.parse(
+        await fs.readFile(path.join(archiveDir, 'books', resAliases.work.id, 'text', '001.json'), 'utf8')
+      );
+      assert.equal(chJsonAlias.blocks.length, 1, 'Aliased manifest items must deduplicate to 1 block');
+
+      // (c) Excessive raw <itemref> count (> maxRawSpineRefs) rejected with 413
+      const opfTooManyRefs = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Too Many Refs</dc:title></metadata>
+  <manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest>
+  <spine>${'<itemref idref="c1"/>'.repeat(IMPORT_LIMITS.maxRawSpineRefs + 10)}</spine>
+</package>`;
+      await expectStatusError(
+        () => importEpubBuffer(archiveDir, buildEpub({ opfXml: opfTooManyRefs }), 'too-many-refs.epub'),
+        413,
+        'excessive raw itemref count'
+      );
+
+      // (d) Excessive extracted block count across distinct spine files rejected with 413
+      const chunkPs = Array.from(
+        { length: 55000 },
+        (_, i) => `<p>b${i}</p>`
+      ).join('');
+      const chunkHtml = `<html><body>${chunkPs}</body></html>`;
+      // Add incompressible padding so compression ratio stays well under 100:1
+      const pad = crypto.randomBytes(12000).toString('hex');
+      const chunkHtmlPadded = `<html><body><p>${pad}</p>${chunkPs}</body></html>`;
+      const multiItems = [1, 2, 3, 4]
+        .map((n) => `<item id="c${n}" href="part${n}.xhtml" media-type="application/xhtml+xml"/>`)
+        .join('');
+      const multiRefs = [1, 2, 3, 4].map((n) => `<itemref idref="c${n}"/>`).join('');
+      const opfBlocks = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Block Cap</dc:title></metadata>
+  <manifest>${multiItems}</manifest>
+  <spine>${multiRefs}</spine>
+</package>`;
+      const bufBlocks = buildEpub({
+        opfXml: opfBlocks,
+        extraEntries: [1, 2, 3, 4].map((n) => ({
+          name: `OEBPS/part${n}.xhtml`,
+          data: chunkHtmlPadded,
+        })),
+      });
+      assert.ok(chunkHtml.length > 0);
+      await expectStatusError(
+        () => importEpubBuffer(archiveDir, bufBlocks, 'block-cap.epub'),
+        413,
+        'excessive extracted block count across distinct files'
+      );
+    });
+
+    await check('Huge images rejected regardless of missing or unusual extension (cover, .jfif, .dat, .avif, real AVIF, disguised .otf)', async () => {
+      const hugePng = makeFakePng(100000, 100000);
+      const hugeAvif = makeFakeAvif(50000, 50000);
+      const cases = [
+        { name: 'OEBPS/cover', data: hugePng, label: 'extensionless PNG' },
+        { name: 'OEBPS/cover.jfif', data: hugePng, label: 'PNG as .jfif' },
+        { name: 'OEBPS/x.dat', data: hugePng, label: 'PNG as .dat' },
+        { name: 'OEBPS/a.avif', data: hugePng, label: 'PNG as .avif' },
+        { name: 'OEBPS/real.avif', data: hugeAvif, label: 'real AVIF 50000x50000' },
+        { name: 'OEBPS/avif-blob.dat', data: hugeAvif, label: 'real AVIF as .dat' },
+        {
+          name: 'OEBPS/huge-png.otf',
+          data: Buffer.concat([makeFakePng(100, 100), crypto.randomBytes(15 * 1024 * 1024 + 1024)]),
+          stored: true,
+          label: 'oversized >15MB PNG disguised as .otf',
+        },
+      ];
+      for (const c of cases) {
+        const buf = buildEpub({
+          extraEntries: [{ name: c.name, data: c.data, stored: Boolean(c.stored) }],
+        });
+        await expectStatusError(
+          () => importEpubBuffer(archiveDir, buf, `${c.label}.epub`),
+          [400, 413],
+          c.label
+        );
+      }
+    });
+
+    await check('Active SVG bypasses rejected: UTF-16LE/BE (BOM and BOM-less), non-.svg filenames, CDATA in <style>, and <?xml-stylesheet?> PIs', async () => {
+      const evilSvgStr = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+      const utf16leNoBom = Buffer.from(evilSvgStr, 'utf16le');
+      const utf16leBom = Buffer.concat([Buffer.from([0xff, 0xfe]), utf16leNoBom]);
+      const utf16beNoBom = Buffer.alloc(utf16leNoBom.length);
+      for (let i = 0; i < utf16leNoBom.length; i += 2) {
+        utf16beNoBom[i] = utf16leNoBom[i + 1];
+        utf16beNoBom[i + 1] = utf16leNoBom[i];
+      }
+      const utf16beBom = Buffer.concat([Buffer.from([0xfe, 0xff]), utf16beNoBom]);
+
+      assert.equal(decodeXmlBuffer(utf16leBom), evilSvgStr);
+      assert.equal(decodeXmlBuffer(utf16beBom), evilSvgStr);
+      assert.equal(decodeXmlBuffer(utf16leNoBom), evilSvgStr);
+      assert.equal(decodeXmlBuffer(utf16beNoBom), evilSvgStr);
+
+      // (a) UTF-16LE/BE with and without BOM
+      for (const [label, data] of [
+        ['UTF-16LE BOM .svg', utf16leBom],
+        ['UTF-16BE BOM .svg', utf16beBom],
+        ['UTF-16LE no-BOM .svg', utf16leNoBom],
+        ['UTF-16BE no-BOM .svg', utf16beNoBom],
+      ]) {
+        const buf = buildEpub({ extraEntries: [{ name: 'OEBPS/a.svg', data }] });
+        await expectStatusError(() => importEpubBuffer(archiveDir, buf, `${label}.epub`), 400, label);
+      }
+
+      // (b) Non-.svg filename: declared image/svg+xml in manifest (a.xml) and undeclared (pic.dat, utf16.xml)
+      const opfSvgXml = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>SVG as XML</dc:title></metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="s" href="a.xml" media-type="image/svg+xml"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+      await expectStatusError(
+        () =>
+          importEpubBuffer(
+            archiveDir,
+            buildEpub({ opfXml: opfSvgXml, extraEntries: [{ name: 'OEBPS/a.xml', data: evilSvgStr }] }),
+            'svg-as-xml-manifest.epub'
+          ),
+        400,
+        'active SVG declared image/svg+xml as a.xml'
+      );
+
+      await expectStatusError(
+        () =>
+          importEpubBuffer(
+            archiveDir,
+            buildEpub({ extraEntries: [{ name: 'OEBPS/pic.dat', data: evilSvgStr }] }),
+            'svg-as-dat.epub'
+          ),
+        400,
+        'active SVG disguised as pic.dat'
+      );
+
+      await expectStatusError(
+        () =>
+          importEpubBuffer(
+            archiveDir,
+            buildEpub({ extraEntries: [{ name: 'OEBPS/utf16.xml', data: utf16leBom }] }),
+            'svg-utf16-xml.epub'
+          ),
+        400,
+        'UTF-16 active SVG disguised as .xml'
+      );
+
+      // (c) CDATA inside <style>
+      const cdataStyleSvg =
+        '<svg xmlns="http://www.w3.org/2000/svg"><style><![CDATA[@import url(http://evil.example/x.css);]]></style><rect width="10" height="10"/></svg>';
+      await expectStatusError(
+        () =>
+          importEpubBuffer(
+            archiveDir,
+            buildEpub({ extraEntries: [{ name: 'OEBPS/cdata.svg', data: cdataStyleSvg }] }),
+            'svg-cdata-style.epub'
+          ),
+        400,
+        'SVG CDATA @import inside <style>'
+      );
+
+      // (d) Processing instruction <?xml-stylesheet ...?>
+      const piSvg =
+        '<?xml-stylesheet href="javascript:alert(1)"?><svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>';
+      await expectStatusError(
+        () =>
+          importEpubBuffer(
+            archiveDir,
+            buildEpub({ extraEntries: [{ name: 'OEBPS/pi.svg', data: piSvg }] }),
+            'svg-pi.epub'
+          ),
+        400,
+        'SVG <?xml-stylesheet?> PI'
+      );
+      await expectStatusError(
+        () =>
+          importEpubBuffer(
+            archiveDir,
+            buildEpub({ extraEntries: [{ name: 'OEBPS/pi.xml', data: piSvg }] }),
+            'svg-pi-xml.epub'
+          ),
+        400,
+        'SVG <?xml-stylesheet?> PI in .xml'
+      );
+
+      // Verify sanitizeSvg strips all of these vectors and produces clean SVG passing assertSafeSvg
+      for (const dirty of [utf16leBom, cdataStyleSvg, piSvg]) {
+        const clean = sanitizeSvg(dirty);
+        assert.ok(!/<script/i.test(clean), `sanitizeSvg left <script>: ${clean}`);
+        assert.ok(!/@import/i.test(clean), `sanitizeSvg left @import: ${clean}`);
+        assert.ok(!/xml-stylesheet/i.test(clean), `sanitizeSvg left xml-stylesheet: ${clean}`);
+        assertSafeSvg(clean, 'sanitized SVG');
+      }
+    });
+
+    await check('Ordinary books accepted: remote manifest media, ../Images inside archive, tel:/ftp:/urn: TOC links, >20MB font, >50k numeric entities', async () => {
+      // (a) Remote audio/video in manifest (EPUB 3)
+      const opfRemote = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Remote Media Book</dc:title></metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="v" href="https://example.org/v.mp4" media-type="video/mp4"/>
+    <item id="a" href="http://example.org/a.mp3" media-type="audio/mpeg"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+      const rRemote = await importEpubBuffer(archiveDir, buildEpub({ opfXml: opfRemote }), 'remote-media.epub');
+      assert.equal(rRemote.texts.length, 1);
+
+      // (b) File outside OPF directory (../Images/c.jpg) but inside archive root
+      const opfSiblingImg = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Sibling Images Book</dc:title></metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="img1" href="../Images/c.jpg" media-type="image/jpeg"/>
+  </manifest>
+  <spine><itemref idref="ch1"/></spine>
+</package>`;
+      const rImg = await importEpubBuffer(
+        archiveDir,
+        buildEpub({
+          opfXml: opfSiblingImg,
+          extraEntries: [{ name: 'Images/c.jpg', data: makeFakeJpeg(100, 100) }],
+        }),
+        'sibling-img.epub'
+      );
+      assert.equal(rImg.texts.length, 1);
+
+      // (c) External/non-file links in EPUB3 nav.xhtml, toc.ncx, and chapter HTML
+      const opfTocLinks = `<?xml version="1.0" encoding="UTF-8"?>
+<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>External TOC Links Book</dc:title></metadata>
+  <manifest>
+    <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+    <item id="n" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/>
+    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+  </manifest>
+  <spine toc="ncx"><itemref idref="ch1"/></spine>
+</package>`;
+      const navWithExternal = `<html><body><nav epub:type="toc"><ol>
+        <li><a href="ch1.xhtml">Chapter One</a></li>
+        <li><a href="tel:123">Call</a></li>
+        <li><a href="ftp://example.org/pub">FTP</a></li>
+        <li><a href="urn:isbn:0451450523">ISBN</a></li>
+        <li><a href="mailto:author@example.org">Email</a></li>
+        <li><a href="https://example.org">Web</a></li>
+      </ol></nav></body></html>`;
+      const ncxWithExternal = `<?xml version="1.0" encoding="UTF-8"?>
+<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">
+  <navMap>
+    <navPoint id="n1"><navLabel><text>Chapter One</text></navLabel><content src="ch1.xhtml"/></navPoint>
+    <navPoint id="n2"><navLabel><text>Phone</text></navLabel><content src="tel:123"/></navPoint>
+    <navPoint id="n3"><navLabel><text>URN</text></navLabel><content src="urn:isbn:0451450523"/></navPoint>
+  </navMap>
+</ncx>`;
+      const chWithLinks = `<html><body><h1>Chapter One</h1><p>Call <a href="tel:123">us</a> or visit <a href="urn:example:1">ref</a>.</p></body></html>`;
+      const rToc = await importEpubBuffer(
+        archiveDir,
+        buildEpub({
+          opfXml: opfTocLinks,
+          ch1Xml: chWithLinks,
+          ncxXml: ncxWithExternal,
+          extraEntries: [{ name: 'OEBPS/nav.xhtml', data: navWithExternal }],
+        }),
+        'toc-links.epub'
+      );
+      assert.equal(rToc.texts.length, 1);
+
+      // (d) Embedded font over 20 MB (CJK font) accepted; zero-filled 22 MB font zip bomb still rejected
+      const bigFontBuf = buildEpub({
+        title: 'CJK Font Book',
+        extraEntries: [{ name: 'OEBPS/f.otf', data: crypto.randomBytes(22 * 1024 * 1024), stored: true }],
+      });
+      const rFont = await importEpubBuffer(archiveDir, bigFontBuf, 'cjk-font.epub');
+      assert.equal(rFont.texts.length, 1);
+
+      const bombFontBuf = buildEpub({
+        title: 'Zip Bomb Font',
+        extraEntries: [{ name: 'OEBPS/f.otf', data: Buffer.alloc(22 * 1024 * 1024, 0) }],
+      });
+      await expectStatusError(
+        () => importEpubBuffer(archiveDir, bombFontBuf, 'bomb-font.epub'),
+        413,
+        '22 MB zero-filled zip bomb disguised as .otf font'
+      );
+
+      // (e) Long single-file book with > 50,000 numeric & built-in character references
+      const manyEntitiesCh1 =
+        '<html><body><h1>Long Book</h1><p>' +
+        'it&#8217;s '.repeat(20000) +
+        crypto.randomBytes(100000).toString('base64') +
+        '&#8217;'.repeat(30001) +
+        ' &#x2019; &amp; &lt; &gt; &quot; &apos; &nbsp;</p></body></html>';
+      const rEnt = await importEpubBuffer(
+        archiveDir,
+        buildEpub({ title: 'Numeric Entities Book', ch1Xml: manyEntitiesCh1 }),
+        'numeric-entities.epub'
+      );
+      assert.equal(rEnt.texts.length, 1);
+    });
+
+    await check('Deeply nested HTML (3,000 nested <div>s) returns clean 400 instead of 500 RangeError', async () => {
+      const nestedCh1 = `<html><body>${'<div>'.repeat(3000)}<p>Deep text</p>${'</div>'.repeat(3000)}</body></html>`;
+      const buf = buildEpub({ title: 'Deep Nesting', ch1Xml: nestedCh1 });
+      await expectStatusError(
+        () => importEpubBuffer(archiveDir, buf, 'deep-nesting.epub'),
+        400,
+        '3000 nested divs direct'
+      );
+
+      const res = await fetch(`${srv.baseUrl}/api/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'deep-nesting.epub' },
+        body: buf,
+      });
+      assert.equal(res.status, 400, `Expected HTTP 400 for 3000 nested divs, got ${res.status}`);
     });
   } finally {
     if (srv) {

@@ -22,8 +22,10 @@ import {
   validateEpubZip,
   safeReadZipText,
   assertSafeXml,
+  assertSafeDomDepth,
   validateEpubImages,
 } from './import-guard.mjs';
+import { httpError } from './http.mjs';
 
 const FORBIDDEN_TAGS = new Set([
   'script',
@@ -187,6 +189,17 @@ function readZipText(zip, entryPath) {
 
 function resolveRelativePath(baseDir, href, opts) {
   return resolveSafeZipPath(baseDir, href, opts);
+}
+
+function isIgnoredExternalUri(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return false;
+  // Match multi-character URI schemes (http:, https:, mailto:, tel:, ftp:, urn:, etc.)
+  // while leaving single-letter Windows drive prefixes (C:\...) to be rejected.
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(trimmed)) return false;
+  // Never silently ignore file: URIs.
+  if (/^file:/i.test(trimmed)) return false;
+  return true;
 }
 
 function collapseProseWhitespace(text) {
@@ -708,7 +721,10 @@ function looksLikeVerseParagraph(pNode) {
   const lines = textWithBreaks.split('\n').map((l) => l.trim()).filter(Boolean);
   if (lines.length < 3) return false;
   const avgLen = lines.reduce((sum, l) => sum + l.length, 0) / lines.length;
-  const maxLen = Math.max(...lines.map((l) => l.length));
+  let maxLen = 0;
+  for (const l of lines) {
+    if (l.length > maxLen) maxLen = l.length;
+  }
   // Verse lines are typically short (< 95 chars avg, < 160 max)
   return avgLen < 95 && maxLen < 160;
 }
@@ -799,9 +815,15 @@ function parseNcxToc(zip, ncxPath) {
 
   function walkNavPoint(np, depth) {
     if (!np || typeof np !== 'object') return;
+    if (depth > IMPORT_LIMITS.maxDomDepth) {
+      throw httpError(
+        400,
+        `${ncxPath} exceeds the maximum allowed navigation nesting depth (${IMPORT_LIMITS.maxDomDepth}).`
+      );
+    }
     const label = collapseProseWhitespace(extractXmlText(np.navLabel?.text));
     const src = np.content?.['@_src'];
-    if (src) {
+    if (src && !isIgnoredExternalUri(src)) {
       const { fullPath, fragment } = resolveRelativePath(dir, src);
       entries.push({ label, fullPath, fragment, depth });
     }
@@ -823,6 +845,7 @@ function parseEpub3NavToc(zip, navPath) {
   const baseDir = path.posix.dirname(navPath);
   const dir = baseDir === '.' ? '' : baseDir;
   const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, navPath);
 
   // Find <nav epub:type="toc"> or first <nav>
   let tocNav = null;
@@ -848,7 +871,7 @@ function parseEpub3NavToc(zip, navPath) {
       if (tagName(n) === 'a') {
         const href = getAttr(n, 'href').trim();
         const label = extractInlineText(n);
-        if (href && !/^(?:https?|mailto):/i.test(href)) {
+        if (href && !isIgnoredExternalUri(href)) {
           const { fullPath, fragment } = resolveRelativePath(dir, href);
           entries.push({ label, fullPath, fragment, depth });
         }
@@ -903,15 +926,45 @@ function isFrontmatterBoilerplateDoc(fullPath, items, tocLabel) {
   return false;
 }
 
-function extractDocumentItems(html, fullPath, tocByFrag) {
+function extractDocumentItems(html, fullPath, tocByFrag, budget = null) {
   const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, fullPath);
   const body = findFirstTag(doc, 'body') || doc;
+
+  function chargeBudget(blocksDelta, charsDelta) {
+    if (!budget) return;
+    budget.blocks += blocksDelta;
+    budget.chars += charsDelta;
+    if (budget.blocks > budget.maxBlocks) {
+      throw httpError(
+        413,
+        `EPUB exceeds maximum extracted block count (${budget.maxBlocks}).`
+      );
+    }
+    if (budget.chars > budget.maxChars) {
+      throw httpError(
+        413,
+        `EPUB exceeds maximum extracted text size (${budget.maxChars} characters).`
+      );
+    }
+  }
 
   // Step 1: Collect all footnote nodes in the document so we never duplicate them inline
   const footnoteNodeSet = new Set();
   const footnoteEntries = []; // { htmlId, allIds, mark, paragraphs, domOrder }
   const footnoteById = new Map();
   let domCounter = 0;
+
+  function recordFootnoteEntry(entry) {
+    if (!entry) return;
+    const fnChars = entry.paragraphs.reduce((sum, p) => sum + p.length, 0);
+    chargeBudget(entry.paragraphs.length, fnChars);
+    entry.domOrder = ++domCounter;
+    footnoteEntries.push(entry);
+    for (const aid of entry.allIds) {
+      footnoteById.set(aid, entry);
+    }
+  }
 
   function collectFootnotes(n) {
     if (!n) return;
@@ -921,14 +974,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
 
       if (isFootnoteContainerNode(n)) {
         footnoteNodeSet.add(n);
-        const entry = extractFootnoteEntry(n);
-        if (entry) {
-          entry.domOrder = ++domCounter;
-          footnoteEntries.push(entry);
-          for (const aid of entry.allIds) {
-            footnoteById.set(aid, entry);
-          }
-        }
+        recordFootnoteEntry(extractFootnoteEntry(n));
         return;
       }
 
@@ -941,20 +987,10 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
           if (kt === 'h1' || kt === 'h2' || kt === 'h3' || kt === 'h4' || kt === 'hr') continue;
           if (kt === 'ol' || kt === 'ul') {
             for (const li of (kid.children || []).filter((c) => isElement(c) && tagName(c) === 'li')) {
-              const entry = extractFootnoteEntry(li);
-              if (entry) {
-                entry.domOrder = ++domCounter;
-                footnoteEntries.push(entry);
-                for (const aid of entry.allIds) footnoteById.set(aid, entry);
-              }
+              recordFootnoteEntry(extractFootnoteEntry(li));
             }
           } else {
-            const entry = extractFootnoteEntry(kid);
-            if (entry) {
-              entry.domOrder = ++domCounter;
-              footnoteEntries.push(entry);
-              for (const aid of entry.allIds) footnoteById.set(aid, entry);
-            }
+            recordFootnoteEntry(extractFootnoteEntry(kid));
           }
         }
         return;
@@ -969,6 +1005,13 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
   // Step 2: Walk DOM in document order to emit blocks + inline footnote order markers
   const items = []; // { kind: 'h'|'p'|'verse'|'quote'|'fn-inline'|'chapter-marker', text, tag?, ids?, fnRefs?, fnEntry? }
   let pendingIds = new Set();
+
+  function pushItem(item) {
+    if (item.kind !== 'chapter-marker' && item.kind !== 'fn-inline') {
+      chargeBudget(1, item.text ? item.text.length : 0);
+    }
+    items.push(item);
+  }
 
   function flushPendingIds(extraIds) {
     const out = new Set(pendingIds);
@@ -1005,7 +1048,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
         const text = extractInlineText(st, { preserveBreaks: true, isPreformatted: false, skipNodeSet: footnoteNodeSet, fnHrefs });
         const ids = flushPendingIds(collectAnchorIds(st));
         if (text && !isPgLicenseText(text)) {
-          items.push({ kind: 'verse', text, ids, fnHrefs });
+          pushItem({ kind: 'verse', text, ids, fnHrefs });
         }
       }
       return;
@@ -1017,7 +1060,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
     if (text && !isPgLicenseText(text)) {
       const parts = text.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean);
       parts.forEach((part, idx) => {
-        items.push({ kind: 'verse', text: part, ids: idx === 0 ? ids : [], fnHrefs: idx === 0 ? fnHrefs : [] });
+        pushItem({ kind: 'verse', text: part, ids: idx === 0 ? ids : [], fnHrefs: idx === 0 ? fnHrefs : [] });
       });
     }
   }
@@ -1057,7 +1100,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
         const ids = flushPendingIds(first ? ownIds : collectAnchorIds(cb.node));
         first = false;
         if (text && !isPgLicenseText(text)) {
-          items.push({ kind: cb.type, text, ids, fnHrefs });
+          pushItem({ kind: cb.type, text, ids, fnHrefs });
         }
       }
       return;
@@ -1067,7 +1110,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
     const text = extractInlineText(node, { preserveBreaks: false, skipNodeSet: footnoteNodeSet, fnHrefs });
     const ids = flushPendingIds(ownIds);
     if (text && !isPgLicenseText(text)) {
-      items.push({ kind: 'quote', text, ids, fnHrefs });
+      pushItem({ kind: 'quote', text, ids, fnHrefs });
     }
   }
 
@@ -1084,7 +1127,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
       const id = getAttr(node, 'id').trim();
       const entry = id ? footnoteById.get(id) : footnoteEntries.find((e) => e.allIds.some((x) => collectAnchorIds(node).has(x)));
       if (entry) {
-        items.push({ kind: 'fn-inline', fnEntry: entry });
+        pushItem({ kind: 'fn-inline', fnEntry: entry });
       }
       return;
     }
@@ -1098,7 +1141,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
 
     const classes = getClasses(node);
     if ((tag === 'div' || tag === 'section') && classes.includes('chapter')) {
-      items.push({ kind: 'chapter-marker', ids: flushPendingIds(nodeId ? [nodeId] : []) });
+      pushItem({ kind: 'chapter-marker', ids: flushPendingIds(nodeId ? [nodeId] : []) });
       if (node.children) for (const ch of node.children) walk(ch);
       return;
     }
@@ -1108,7 +1151,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
       const text = extractInlineText(node, { skipNodeSet: footnoteNodeSet, fnHrefs });
       const ids = flushPendingIds(collectAnchorIds(node));
       if (text) {
-        items.push({ kind: 'h', tag, text, ids, fnHrefs });
+        pushItem({ kind: 'h', tag, text, ids, fnHrefs });
       }
       return;
     }
@@ -1133,7 +1176,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
       });
       const ids = flushPendingIds(collectAnchorIds(node));
       if (text && !isPgLicenseText(text)) {
-        items.push({ kind: isVerse ? 'verse' : 'p', text, ids, fnHrefs });
+        pushItem({ kind: isVerse ? 'verse' : 'p', text, ids, fnHrefs });
       }
       return;
     }
@@ -1144,7 +1187,7 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
         const text = extractInlineText(node, { skipNodeSet: footnoteNodeSet, fnHrefs });
         const ids = flushPendingIds(collectAnchorIds(node));
         if (text && !isPgLicenseText(text)) {
-          items.push({ kind: 'p', text, ids, fnHrefs });
+          pushItem({ kind: 'p', text, ids, fnHrefs });
         }
         return;
       }
@@ -1164,10 +1207,10 @@ function extractDocumentItems(html, fullPath, tocByFrag) {
           if (isVerse) {
             const parts = text.split(/\n{2,}/).map((s) => s.trim()).filter(Boolean);
             parts.forEach((part, idx) => {
-              items.push({ kind: 'verse', text: part, ids: idx === 0 ? ids : [], fnHrefs: idx === 0 ? fnHrefs : [] });
+              pushItem({ kind: 'verse', text: part, ids: idx === 0 ? ids : [], fnHrefs: idx === 0 ? fnHrefs : [] });
             });
           } else {
-            items.push({ kind: 'p', text, ids, fnHrefs });
+            pushItem({ kind: 'p', text, ids, fnHrefs });
           }
         }
         return;
@@ -1399,7 +1442,6 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   }
 
   validateEpubZip(buf, zip);
-  validateEpubImages(zip);
 
   // 1. Read META-INF/container.xml
   const containerXml = readZipText(zip, 'META-INF/container.xml');
@@ -1479,6 +1521,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   // Manifest
   const manifestNode = pkg.manifest || pkg['opf:manifest'] || {};
   const manifest = new Map();
+  const mediaTypesByPath = new Map();
   let navFullPath = null;
   let ncxFullPath = null;
 
@@ -1488,9 +1531,17 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     if (!id || !href) continue;
     const mediaType = String(item?.['@_media-type'] || '').toLowerCase();
     const properties = String(item?.['@_properties'] || '').toLowerCase();
-    const { fullPath } = resolveRelativePath(opfDir, href, { confineToBase: true });
-    const entry = { id, href, fullPath, mediaType, properties };
+    const trimmedHref = String(href).trim();
+    // EPUB 3 allows remote resources (audio, video, etc.) in the manifest; Alexandria never fetches them.
+    if (/^https?:\/\//i.test(trimmedHref)) {
+      continue;
+    }
+    const { fullPath } = resolveRelativePath(opfDir, trimmedHref);
+    const entry = { id, href: trimmedHref, fullPath, mediaType, properties };
     manifest.set(id, entry);
+    if (fullPath && mediaType) {
+      mediaTypesByPath.set(normalizeZipPath(fullPath).toLowerCase(), mediaType);
+    }
 
     if (properties.split(/\s+/).includes('nav')) {
       navFullPath = fullPath;
@@ -1500,6 +1551,10 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     }
   }
 
+  // Validate all archive entries for oversized/pixel-flood images and active SVGs
+  // (using magic bytes, content sniffing, extensions, and declared manifest media-types).
+  validateEpubImages(zip, {}, { mediaTypesByPath });
+
   // Spine
   const spineNode = pkg.spine || pkg['opf:spine'] || {};
   const spineTocId = spineNode?.['@_toc'];
@@ -1507,8 +1562,17 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     ncxFullPath = manifest.get(spineTocId).fullPath;
   }
 
+  const rawSpineRefs = toArray(spineNode.itemref);
+  if (rawSpineRefs.length > IMPORT_LIMITS.maxRawSpineRefs) {
+    throw httpError(
+      413,
+      `EPUB spine contains too many item references (${rawSpineRefs.length} > ${IMPORT_LIMITS.maxRawSpineRefs}).`
+    );
+  }
+
   const spineItems = [];
-  for (const ref of toArray(spineNode.itemref)) {
+  const seenSpinePaths = new Set();
+  for (const ref of rawSpineRefs) {
     const idref = ref?.['@_idref'];
     if (!idref || !manifest.has(idref)) continue;
     const m = manifest.get(idref);
@@ -1519,7 +1583,18 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     if (!isHtml) continue;
     // Skip EPUB3 pure nav document if marked properties="nav"
     if (m.properties.split(/\s+/).includes('nav')) continue;
+    // Deduplicate spine documents by normalized archive path (case-insensitive)
+    // to stop spine-repetition amplification bombs across repeated idrefs or aliased manifest items.
+    const normPathKey = normalizeZipPath(m.fullPath).toLowerCase();
+    if (seenSpinePaths.has(normPathKey)) continue;
+    seenSpinePaths.add(normPathKey);
     spineItems.push(m);
+    if (spineItems.length > IMPORT_LIMITS.maxSpineItems) {
+      throw httpError(
+        413,
+        `EPUB spine contains too many documents (>${IMPORT_LIMITS.maxSpineItems}).`
+      );
+    }
   }
 
   if (spineItems.length === 0) {
@@ -1542,9 +1617,23 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
 
   // 3. Extract sections across spine documents, merging spine-chunk continuations
   const rawSections = [];
+  let totalParsedHtmlBytes = 0;
+  const extractionBudget = {
+    blocks: 0,
+    chars: 0,
+    maxBlocks: IMPORT_LIMITS.maxExtractedBlocks,
+    maxChars: IMPORT_LIMITS.maxExtractedChars,
+  };
   for (const spineItem of spineItems) {
     const html = readZipText(zip, spineItem.fullPath);
     if (!html) continue;
+    totalParsedHtmlBytes += Buffer.byteLength(html, 'utf8');
+    if (totalParsedHtmlBytes > IMPORT_LIMITS.maxTotalParsedHtmlBytes) {
+      throw httpError(
+        413,
+        'EPUB total parsed HTML size across spine documents exceeds the safe limit.'
+      );
+    }
     assertSafeXml(html, spineItem.fullPath);
     const fileToc = tocByFile.get(spineItem.fullPath.toLowerCase()) || [];
     const tocByFrag = new Map();
@@ -1553,7 +1642,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
         tocByFrag.set(te.fragment, te.label);
       }
     }
-    const docData = extractDocumentItems(html, spineItem.fullPath, tocByFrag);
+    const docData = extractDocumentItems(html, spineItem.fullPath, tocByFrag, extractionBudget);
     const sections = splitDocumentIntoSections(docData, spineItem.fullPath, fileToc);
     for (let si = 0; si < sections.length; si++) {
       const sec = sections[si];
@@ -1566,11 +1655,11 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
         !sec.tocTitle
       ) {
         const prev = rawSections[rawSections.length - 1];
-        prev.bodyItems.push(...sec.bodyItems);
+        for (const item of sec.bodyItems) prev.bodyItems.push(item);
         for (const [k, v] of sec.footnoteById.entries()) {
           if (!prev.footnoteById.has(k)) prev.footnoteById.set(k, v);
         }
-        prev.footnoteEntries.push(...sec.footnoteEntries);
+        for (const fnEntry of sec.footnoteEntries) prev.footnoteEntries.push(fnEntry);
       } else {
         rawSections.push(sec);
       }
