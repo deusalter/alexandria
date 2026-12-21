@@ -58,10 +58,6 @@ function sqlStr(v, fallback = '') {
   return fallback;
 }
 
-function likePrefix(prefix) {
-  return String(prefix).replace(/[\\%_]/g, '\\$&') + '%';
-}
-
 function parseCachedJson(raw) {
   try {
     return JSON.parse(raw);
@@ -269,7 +265,7 @@ export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
   return { blocks, footnotes };
 }
 
-function normalizeAgentEntry(agentId, category, entry, idx) {
+function normalizeAgentEntry(agentId, category, entry, idx, usedIds = null) {
   const kindMap = {
     understanding: 'understanding',
     interpretations: 'interpretation',
@@ -281,7 +277,16 @@ function normalizeAgentEntry(agentId, category, entry, idx) {
   const singularKind = kindMap[category] || 'understanding';
   const prefix = { claude: 'cl', codex: 'cx', antigravity: 'ag' }[agentId] || agentId.slice(0, 2);
   const kindChar = { understanding: 'u', interpretation: 'i', hypothesis: 'h', research: 'r' }[singularKind] || 'u';
-  const id = entry.id || `${prefix}-${kindChar}-${String(idx + 1).padStart(2, '0')}`;
+  let id = (typeof entry.id === 'string' && entry.id.trim()) ? entry.id.trim() : '';
+  if (!id) {
+    let n = idx + 1;
+    id = `${prefix}-${kindChar}-${String(n).padStart(2, '0')}`;
+    while (usedIds && usedIds.has(id)) {
+      n += 1;
+      id = `${prefix}-${kindChar}-${String(n).padStart(2, '0')}`;
+    }
+  }
+  if (usedIds) usedIds.add(id);
 
   if (singularKind === 'understanding') {
     return {
@@ -1235,7 +1240,7 @@ export class ArchiveIndex extends EventEmitter {
         'INSERT OR REPLACE INTO files (rel_path, kind, entity_id, mtime_ms, size) VALUES (?, ?, ?, ?, ?)'
       ),
       deleteFile: db.prepare('DELETE FROM files WHERE rel_path = ?'),
-      deleteFilesByPrefix: db.prepare("DELETE FROM files WHERE rel_path LIKE ? ESCAPE '\\'"),
+      deleteFilesByPrefix: db.prepare('DELETE FROM files WHERE substr(rel_path, 1, length(?)) = ?'),
 
       upsertSearch: db.prepare(`
         INSERT INTO search_docs (ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date, content)
@@ -1253,7 +1258,7 @@ export class ArchiveIndex extends EventEmitter {
           content = excluded.content
       `),
       deleteSearchByKey: db.prepare('DELETE FROM search_docs WHERE ref_key = ?'),
-      deleteSearchByPrefix: db.prepare("DELETE FROM search_docs WHERE ref_key LIKE ? ESCAPE '\\'"),
+      deleteSearchByPrefix: db.prepare('DELETE FROM search_docs WHERE substr(ref_key, 1, length(?)) = ?'),
 
       getWorkByDir: db.prepare('SELECT * FROM works WHERE dir_name = ?'),
       getWorkById: db.prepare('SELECT * FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1'),
@@ -1751,7 +1756,12 @@ export class ArchiveIndex extends EventEmitter {
     }
     const allNoteFiles = new Set([...diskNoteFiles, ...indexedNoteFiles]);
     for (const fileName of allNoteFiles) {
-      if (!diskNoteSet.has(fileName) || !isSameStat(await safeStat(path.join(notesBase, fileName)), existingFiles.get(`notes/${fileName}`))) {
+      if (!diskNoteSet.has(fileName)) {
+        const st = this._deleteNoteFileFromDb(fileName);
+        filesScanned += 1;
+        filesRemoved += st.removed;
+        changes.push(...st.changes);
+      } else if (!isSameStat(await safeStat(path.join(notesBase, fileName)), existingFiles.get(`notes/${fileName}`))) {
         const st = await this._syncSingleNoteFile(fileName, existingFiles);
         filesScanned += st.scanned;
         filesUpdated += st.updated;
@@ -1772,6 +1782,7 @@ export class ArchiveIndex extends EventEmitter {
       .filter((d) => d.isDirectory())
       .map((d) => d.name)
       .sort(naturalSort);
+    const diskMsSet = new Set(diskMsDirs);
     const indexedMsDirs = new Set();
     for (const [rel, row] of existingFiles) {
       if (row.kind === 'ms_meta' || row.kind === 'ms_md') {
@@ -1779,7 +1790,14 @@ export class ArchiveIndex extends EventEmitter {
         if (parts.length >= 2) indexedMsDirs.add(parts[1]);
       }
     }
-    for (const dirName of new Set([...diskMsDirs, ...indexedMsDirs])) {
+    const removedMsDirs = [...indexedMsDirs].filter((d) => !diskMsSet.has(d));
+    for (const dirName of removedMsDirs) {
+      const st = this._deleteManuscriptFromDb(dirName);
+      filesScanned += 1;
+      filesRemoved += st.removed;
+      changes.push(...st.changes);
+    }
+    for (const dirName of diskMsDirs) {
       const st = await this._syncSingleManuscript(dirName, existingFiles);
       filesScanned += st.scanned;
       filesUpdated += st.updated;
@@ -1797,11 +1815,20 @@ export class ArchiveIndex extends EventEmitter {
         .sort(naturalSort);
       diskMemRels.push(...entries);
     }
+    const diskMemSet = new Set(diskMemRels);
     const indexedMemRels = new Set();
     for (const [rel, row] of existingFiles) {
       if (row.kind === 'memory') indexedMemRels.add(rel);
     }
-    for (const relPath of new Set([...diskMemRels, ...indexedMemRels])) {
+    for (const relPath of indexedMemRels) {
+      if (!diskMemSet.has(relPath)) {
+        const st = this._deleteMemoryFromDb(relPath);
+        filesScanned += 1;
+        filesRemoved += st.removed;
+        changes.push(...st.changes);
+      }
+    }
+    for (const relPath of diskMemRels) {
       const st = await this._syncSingleMemoryFile(relPath, existingFiles);
       filesScanned += st.scanned;
       filesUpdated += st.updated;
@@ -1831,11 +1858,20 @@ export class ArchiveIndex extends EventEmitter {
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
       .map((d) => d.name)
       .sort(naturalSort);
+    const diskSummonSet = new Set(diskSummonFiles);
     const indexedSummonFiles = new Set();
     for (const [rel, row] of existingFiles) {
       if (row.kind === 'summons') indexedSummonFiles.add(rel.slice('summons/'.length));
     }
-    for (const fileName of new Set([...diskSummonFiles, ...indexedSummonFiles])) {
+    for (const fileName of indexedSummonFiles) {
+      if (!diskSummonSet.has(fileName)) {
+        const st = this._deleteSummonFromDb(fileName);
+        filesScanned += 1;
+        filesRemoved += st.removed;
+        changes.push(...st.changes);
+      }
+    }
+    for (const fileName of diskSummonFiles) {
       const st = await this._syncSingleSummonFile(fileName, existingFiles);
       filesScanned += st.scanned;
       filesUpdated += st.updated;
@@ -1902,8 +1938,71 @@ export class ArchiveIndex extends EventEmitter {
       removed++;
     }
 
-    this._stmts.deleteFilesByPrefix.run(likePrefix(`books/${dirName}/`));
+    const bookPrefix = `books/${dirName}/`;
+    this._stmts.deleteFilesByPrefix.run(bookPrefix, bookPrefix);
     return { removed, changes };
+  }
+
+  _deleteNoteFileFromDb(fileName) {
+    const rel = `notes/${fileName}`;
+    const changes = [];
+    this._runTx(() => {
+      const oldRows = this._stmts.selectAnnotationsByFile.all(fileName);
+      for (const r of oldRows) {
+        this._stmts.deleteSearchByKey.run(`note-row:${fileName}:${r.seq}`);
+        changes.push({ kind: 'annotation', action: 'removed', id: r.id, workId: path.basename(fileName, '.jsonl') });
+      }
+      this._stmts.deleteAnnotationsByFile.run(fileName);
+      this._stmts.deleteFile.run(rel);
+    });
+    return { removed: 1, changes };
+  }
+
+  _deleteManuscriptFromDb(dirName) {
+    const changes = [];
+    const chPrefix = `ms-ch:${dirName}:`;
+    const filePrefix = `manuscripts/${dirName}/`;
+    this._runTx(() => {
+      const oldMs = this._stmts.getManuscriptByDir.get(dirName);
+      this._stmts.deleteSearchByPrefix.run(chPrefix, chPrefix);
+      this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
+      if (oldMs) {
+        changes.push({ kind: 'manuscript', action: 'removed', id: oldMs.id });
+      }
+      this._stmts.deleteMsChaptersByDir.run(dirName);
+      this._stmts.deleteManuscriptByDir.run(dirName);
+      this._stmts.deleteFilesByPrefix.run(filePrefix, filePrefix);
+    });
+    return { removed: 1, changes };
+  }
+
+  _deleteMemoryFromDb(relPath) {
+    const changes = [];
+    this._runTx(() => {
+      const oldMem = this._stmts.getMemoryByRel.get(relPath);
+      if (oldMem) {
+        this._stmts.deleteSearchByKey.run(`mem-file:${relPath}`);
+        this._stmts.deleteMemoryByRel.run(relPath);
+        changes.push({ kind: 'memory', action: 'removed', id: oldMem.id });
+      }
+      this._stmts.deleteFile.run(relPath);
+    });
+    return { removed: 1, changes };
+  }
+
+  _deleteSummonFromDb(fileName) {
+    const rel = `summons/${fileName}`;
+    const changes = [];
+    this._runTx(() => {
+      const oldS = this._stmts.getSummonByFile.get(fileName);
+      if (oldS) {
+        this._stmts.deleteSearchByKey.run(`summon-file:${fileName}`);
+        this._stmts.deleteSummonByFile.run(fileName);
+        changes.push({ kind: 'summons', action: 'removed', id: oldS.id });
+      }
+      this._stmts.deleteFile.run(rel);
+    });
+    return { removed: 1, changes };
   }
 
   async _prepareBookChanges(dirName, existingFiles, opts = {}) {
@@ -2183,8 +2282,10 @@ export class ArchiveIndex extends EventEmitter {
     }
 
     const workContentParts = [];
-    if (cleanWorkObj.note) workContentParts.push(cleanWorkObj.note);
-    if (cleanWorkObj.subjects?.length) workContentParts.push(cleanWorkObj.subjects.join(' '));
+    if (cleanWorkObj.note) workContentParts.push(safeToString(cleanWorkObj.note));
+    if (cleanWorkObj.subjects?.length) {
+      workContentParts.push(cleanWorkObj.subjects.map((x) => safeToString(x)).filter(Boolean).join(' '));
+    }
     for (const p of cleanWorkObj.passages || []) {
       if (p && p.text) workContentParts.push(safeToString(p.text));
     }
@@ -2472,19 +2573,8 @@ export class ArchiveIndex extends EventEmitter {
       if (prevRels.length === 0 && !this._stmts.getManuscriptByDir.get(dirName)) {
         return { scanned, updated: 0, removed: 0, changes: [] };
       }
-      const changes = [];
-      this._runTx(() => {
-        const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-        this._stmts.deleteSearchByPrefix.run(likePrefix(`ms-ch:${dirName}:`));
-        this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
-        if (oldMs) {
-          changes.push({ kind: 'manuscript', action: 'removed', id: oldMs.id });
-        }
-        this._stmts.deleteMsChaptersByDir.run(dirName);
-        this._stmts.deleteManuscriptByDir.run(dirName);
-        this._stmts.deleteFilesByPrefix.run(likePrefix(`manuscripts/${dirName}/`));
-      });
-      return { scanned, updated: 0, removed: prevRels.length || 1, changes };
+      const st = this._deleteManuscriptFromDb(dirName);
+      return { scanned, updated: 0, removed: prevRels.length || st.removed, changes: st.changes };
     }
 
     const currentRelSet = new Set(mdStats.map((m) => m.rel));
@@ -2645,13 +2735,15 @@ export class ArchiveIndex extends EventEmitter {
     };
 
     const changes = [];
+    const msChPrefix = `ms-ch:${dirName}:`;
+    const msFilePrefix = `manuscripts/${dirName}/`;
     this._runTx(() => {
       const oldMs = this._stmts.getManuscriptByDir.get(dirName);
-      this._stmts.deleteSearchByPrefix.run(likePrefix(`ms-ch:${dirName}:`));
+      this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
       this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
       this._stmts.deleteMsChaptersByDir.run(dirName);
       this._stmts.deleteManuscriptByDir.run(dirName);
-      this._stmts.deleteFilesByPrefix.run(likePrefix(`manuscripts/${dirName}/`));
+      this._stmts.deleteFilesByPrefix.run(msFilePrefix, msFilePrefix);
 
       this._stmts.upsertManuscript.run(
         sqlStr(dirName),
@@ -2674,7 +2766,7 @@ export class ArchiveIndex extends EventEmitter {
         sqlStr(msMetaObj.title),
         sqlStr(msMetaObj.subtitle || msMetaObj.kind),
         sqlStr(msMetaObj.started),
-        sqlStr([msMetaObj.premise, ...(msMetaObj.synopsis || [])].filter(Boolean).join('\n\n'))
+        sqlStr([msMetaObj.premise, ...(msMetaObj.synopsis || [])].map((x) => safeToString(x)).filter(Boolean).join('\n\n'))
       );
 
       for (let i = 0; i < chapters.length; i++) {
@@ -2880,24 +2972,44 @@ export class ArchiveIndex extends EventEmitter {
 
     const buckets = { understanding: [], interpretations: [], hypotheses: [], research: [] };
     const entries = [];
+    const allFileRows = [];
+    const usedIds = new Set();
+    const trashEntries = await safeReadDir(path.join(this.archiveDir, 'trash', 'agent-memory'));
+    const agentPrefix = { claude: 'cl', codex: 'cx', antigravity: 'ag' }[agentId] || agentId.slice(0, 2);
+    const trashIdRe = new RegExp(`-(${agentPrefix}-[uihr]-\\d+)\\.json$`);
+    for (const td of trashEntries) {
+      if (!td.isFile()) continue;
+      const m = trashIdRe.exec(td.name);
+      if (m) usedIds.add(m[1]);
+    }
     for (const f of fileStats) {
       const raw = await safeReadText(path.join(agentDir, f.fileName));
       const rows = parseJsonl(raw);
+      allFileRows.push({ fileName: f.fileName, rows });
+      for (const entry of rows) {
+        if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.id === 'string' && entry.id.trim()) {
+          usedIds.add(entry.id.trim());
+        }
+      }
+    }
+    for (const { fileName, rows } of allFileRows) {
       let fileSeq = 0;
       for (const entry of rows) {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-        const bucket = bucketForEntry(entry, f.fileName);
-        const norm = normalizeAgentEntry(agentId, bucket, entry, buckets[bucket].length);
+        const bucket = bucketForEntry(entry, fileName);
+        const norm = normalizeAgentEntry(agentId, bucket, entry, buckets[bucket].length, usedIds);
         buckets[bucket].push(norm);
-        entries.push({ bucket, fileName: f.fileName, seq: fileSeq++, norm });
+        entries.push({ bucket, fileName, seq: fileSeq++, norm });
       }
     }
 
     const changes = [];
+    const agentSearchPrefix = `agent-row:${agentId}:`;
+    const agentFilePrefix = `memory/agents/${agentId}/`;
     this._runTx(() => {
-      this._stmts.deleteSearchByPrefix.run(likePrefix(`agent-row:${agentId}:`));
+      this._stmts.deleteSearchByPrefix.run(agentSearchPrefix, agentSearchPrefix);
       this._stmts.deleteAgentMemoryByAgent.run(agentId);
-      this._stmts.deleteFilesByPrefix.run(likePrefix(`memory/agents/${agentId}/`));
+      this._stmts.deleteFilesByPrefix.run(agentFilePrefix, agentFilePrefix);
 
       for (const { bucket, fileName, seq, norm } of entries) {
         const dt = sqlStr(norm.date || norm.updated || norm.created, '');

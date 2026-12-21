@@ -607,17 +607,30 @@ async function run() {
         assert.deepEqual(afterRm.manuscripts, [], 'Lookalike manuscripts remained after removing underscore/percent sibling');
 
         // 10b. Hostile objects with { toString: 1, valueOf: 1 } must not crash loading
-        await writeRel('books/w-hostile/meta.json', { id: 'w-hostile', title: 'Hostile' });
+        await writeRel('books/w-hostile/meta.json', { id: 'w-hostile', title: 'Hostile', subjects: [{ toString: 1, valueOf: 1 }] });
         await writeRel('books/w-hostile/text/001.json', {
           id: 't-hostile-1',
           blocks: [{ text: 'ok', caption: { toString: 1, valueOf: 1 } }],
         });
+        await writeRel('manuscripts/ms-hostile/manuscript.json', { id: 'ms-hostile', title: 'Hostile MS', synopsis: [{ toString: 1, valueOf: 1 }] });
         await writeRel('notes/w-hostile.jsonl', '{"id":"a-h1","quote":{"toString":1,"valueOf":1},"note":{"toString":1,"valueOf":1},"target":{"toString":1,"valueOf":1}}\n');
         await writeRel('memory/agents/claude/understanding.jsonl', '{"id":"u-h1","text":{"toString":1,"valueOf":1}}\n');
         const hostileData = await loadArchive(tmpW);
         assert.equal(hostileData.works.length, 1);
+        assert.equal(hostileData.manuscripts.length, 1);
         assert.equal(hostileData.annotations.length, 1);
         assert.equal(hostileData.agentMemory.claude.understanding.length, 1);
+
+        // 10b2. Case-only folder rename on Windows (essay -> Essay, then delete Essay)
+        await writeRel('manuscripts/essay/manuscript.json', { id: 'ms-case', title: 'Case Test', chapters: [{ file: '01.md', title: 'One' }] });
+        await writeRel('manuscripts/essay/01.md', 'hello');
+        await loadArchive(tmpW);
+        await fs.rename(path.join(tmpW, 'manuscripts', 'essay'), path.join(tmpW, 'manuscripts', 'Essay'));
+        const afterCaseRename = await loadArchive(tmpW);
+        assert.equal(afterCaseRename.manuscripts.filter((m) => m.id === 'ms-case').length, 1, 'Case-only rename duplicated manuscript');
+        await fs.rm(path.join(tmpW, 'manuscripts', 'Essay'), { recursive: true });
+        const afterCaseDel = await loadArchive(tmpW);
+        assert.equal(afterCaseDel.manuscripts.filter((m) => m.id === 'ms-case').length, 0, 'Case-renamed manuscript remained after delete');
 
         // 10c. Damaged JSON inside SQLite cache must auto-rebuild without touching sibling .alexandria/undo/
         const undoPath = path.join(tmpW, '.alexandria', 'undo', 'ms-test.json');
