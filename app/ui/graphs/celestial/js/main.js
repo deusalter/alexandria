@@ -4,6 +4,7 @@ import * as S from './shaders.js';
 import { compile, target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest } from '../../rest.js';
+import { HOSTED, hosted } from '../../hosted.js';
 
 const A = window.ALEXANDRIA;
 const fmtYear = (y) => (y < 0 ? `${Math.abs(y)} BC` : String(y));
@@ -15,7 +16,6 @@ const PINNED_T = Q.has('t') ? parseFloat(Q.get('t')) : null;
 let TODAY_EPOCH = new Date().getFullYear() + 0.95;
 const OFF = new Set((Q.get('off') || '').split(','));   // debugging: skip passes
 const EMBED = Q.get('embed') === '1';
-const HOSTED = Q.get('hosted') === '1';
 const DEG = Math.PI / 180;
 const THETA_CHART = 118 * DEG, THETA_DOME = 1.36;
 
@@ -26,8 +26,8 @@ const st = {
   dome: Q.get('view') === 'dome',
   hud: Q.get('hud') === '1', legend: Q.get('legend') === '1',
   ambient: Q.get('ambient') === '1',
-  epoch: TODAY_EPOCH, epochShown: 2010.0, growT: Q.get('still') === '1' || PINNED_T !== null ? 99 : 0,
-  hover: -1, sel: -1, focusCluster: -1, focusOn: 0, focusClusterOn: 0,
+  epoch: TODAY_EPOCH, epochShown: 2010.0, growT: Q.get('still') === '1' || PINNED_T !== null || HOSTED ? 99 : 0,
+  hover: -1, sel: -1, link: -1, lit: null, focusCluster: -1, focusOn: 0, focusClusterOn: 0, hostOff: [0, 0],
   lastInput: -1e9, time: 0, decoTime: 0,
 };
 
@@ -66,6 +66,7 @@ const maxYr = Math.max(
 );
 TODAY_EPOCH = maxYr + 0.95;
 st.epoch = TODAY_EPOCH;
+if (HOSTED) st.epochShown = TODAY_EPOCH;
 const liveYears = [...new Set(Array.from(T.nodeYear))].sort((a, b) => a - b);
 const texW = Math.max(1, Math.ceil(Math.sqrt(n)));
 const clusterName = g.clusters.map((c) => c.name);
@@ -610,8 +611,9 @@ function updateCamera(dt) {
     const f = cam.fly; f.t = reduceMotion ? 1 : Math.min(1, f.t + dt / f.T); const e = smoother(f.t);
     cam.q = qNorm(qSlerp(f.q0, f.q1, e)); cam.logS = cam.logST = f.l0 + (f.l1 - f.l0) * e;
     if (f.k1 != null) cam.k = f.k0 + (f.k1 - f.k0) * e;
+    if (f.off1) { cam.off[0] = f.off0[0] + (f.off1[0] - f.off0[0]) * e; cam.off[1] = f.off0[1] + (f.off1[1] - f.off0[1]) * e; }
     basis();
-    if (f.t >= 1) { if (f.k1 != null) cam.k = f.k1; cam.fly = null; }
+    if (f.t >= 1) { if (f.k1 != null) cam.k = f.k1; if (f.off1) { cam.off[0] = f.off1[0]; cam.off[1] = f.off1[1]; } cam.fly = null; }
   } else if (cam.fly) {
     const f = cam.fly; f.t = reduceMotion ? 1 : Math.min(1, f.t + dt / f.T);
     const p = f.path.at(smoother(f.t));
@@ -643,7 +645,7 @@ function updateCamera(dt) {
       if (a < 1e-4) cam.omega = null;
     }
   }
-  const zlo = Math.log(scaleFar() * 0.88), zhi = Math.log(scaleFar() * ZMAX);
+  const zlo = Math.log(scaleFar() * (HOSTED ? 0.45 : 0.88)), zhi = Math.log(scaleFar() * ZMAX);
   cam.logST = Math.max(zlo, Math.min(zhi, cam.logST)); cam.logS = Math.max(zlo, Math.min(zhi, cam.logS));
 }
 
@@ -666,7 +668,7 @@ function qSlerp(a, b, t) {
   return a.map((x, k) => x * s0 + b[k] * s1);
 }
 function domeQ() { const h = horizonBasis(); const a = 32 * DEG; return lookUpQ([-h.N[0] * Math.cos(a) + h.Z[0] * Math.sin(a), -h.N[1] * Math.cos(a) + h.Z[1] * Math.sin(a), -h.N[2] * Math.cos(a) + h.Z[2] * Math.sin(a)], h.Z); }
-function turnTo(q1, s1, T = 1.8, k1 = null) { cam.fly = { turn: true, q0: cam.q.slice(), q1, l0: cam.logS, l1: Math.log(s1), k0: cam.k, k1, t: 0, T }; cam.anchor = null; cam.omega = null; }
+function turnTo(q1, s1, T = 1.8, k1 = null, off1 = null) { cam.fly = { turn: true, q0: cam.q.slice(), q1, l0: cam.logS, l1: Math.log(s1), k0: cam.k, k1, off0: cam.off.slice(), off1, t: 0, T }; cam.anchor = null; cam.omega = null; }
 // sidereal sign: make the sky turn counter-clockwise about the pole as seen in the sky view
 let siderealSign = 1;
 {
@@ -701,8 +703,13 @@ function chooseDrawn(node) {
   }
   return out;
 }
+const alone = () => (st.link >= 0 ? new Set([sky.src[st.link], sky.dst[st.link]]) : st.sel < 0 ? st.lit : null);
 function setFocus(node) {
-  if (node < 0) { focusTarget.fill(128); drawnSet = new Set(); }
+  const al = alone();
+  if (al) {
+    focusTarget.fill(26); drawnSet = new Set();
+    for (const i of al) if (i >= 0 && i < n) focusTarget[i] = 255;
+  } else if (node < 0) { focusTarget.fill(128); drawnSet = new Set(); }
   else {
     focusTarget.fill(26);
     drawnSet = chooseDrawn(node);
@@ -723,7 +730,7 @@ function updateFocus(dt) {
   gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, texW, texW, gl.RED, gl.UNSIGNED_BYTE, focusData);
   if (!moving) focusDirty = false;
 }
-const focusNode = () => (st.sel >= 0 ? st.sel : st.hover);
+const focusNode = () => (st.sel >= 0 ? st.sel : alone() ? -1 : st.hover);
 
 // ------------------------------------------------------------------------------------------ per-frame projection cache (labels, picking)
 const sx = new Float32Array(n), sy = new Float32Array(n), sth = new Float32Array(n);
@@ -933,7 +940,7 @@ entry.addEventListener('click', (e) => {
 });
 function selectNode(i, { fly = true, open = true } = {}) {
   st.sel = i; setFocus(i); st.focusCluster = comm[i];
-  if (open) openEntry(i);
+  if (open && !HOSTED) openEntry(i);
   if (fly) {
     const s = Math.max(scale(), scaleFar() * 26);
     flyTo([pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]], s);
@@ -1191,7 +1198,8 @@ canvas.addEventListener('pointerup', (e) => {
   if (down && !down.moved) {
     cam.omega = null;
     const i = pick(e.clientX, e.clientY);
-    if (i >= 0) selectNode(i);
+    if (i >= 0) { if (app) app.pressed(i, e.clientX, e.clientY); else selectNode(i); }
+    else if (app && (st.sel >= 0 || st.link >= 0 || pickLink(e.clientX, e.clientY) >= 0)) app.pressed(-1, e.clientX, e.clientY);
     else {
       const c = clusterAt(e.clientX, e.clientY);
       if (c >= 0 && zl < 2.2) goCluster(c);
@@ -1200,6 +1208,7 @@ canvas.addEventListener('pointerup', (e) => {
   } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
+canvas.addEventListener('dblclick', (e) => { if (!app) return; const i = pick(e.clientX, e.clientY); if (i >= 0) app.opened(i); });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault(); noteInput(); clearHover();
   cam.fly = null; basis();
@@ -1259,7 +1268,7 @@ function hoverAt(x, y) {
 function applyHover() {
   if (hoverCand !== st.hover && st.time - hoverTimer > 0.07) {
     st.hover = hoverCand;
-    if (st.sel < 0) setFocus(st.hover);
+    if (st.sel < 0 && !alone()) setFocus(st.hover);
   }
 }
 const keys = new Set();
@@ -2224,6 +2233,7 @@ function drawOverlay() {
       }
     }
   }
+  const al = alone(), alC = al ? new Set([...al].map((i) => comm[i])) : null;
   const aCur = arrNow();
   const byRho = Array.from({ length: C }, (_, c) => c).sort((x, y) => {
     const fx = (x === st.focusCluster ? 4 : 0) + (aCur.names[x] ? 2 : 0);
@@ -2244,7 +2254,8 @@ function drawOverlay() {
     const plateScale = alongParallels ? Math.max(0.84, Math.min(1, Math.min(W, H) / 900)) : 1;
     const fs = Math.round(Math.max(alongParallels ? 9.5 : 11, Math.min(32, (alongParallels ? (7.5 + 8 * big) * lenScale * plateScale : 9 + 11.5 * big) * us * Math.min(2.15, 1 + 0.30 * Math.max(0, zl)))));
     let alpha = nameA * (st.focusClusterOn > 0.01 ? (c === st.focusCluster ? 1 : 1 - 0.55 * st.focusClusterOn) : 1);
-    if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 0.45;
+    if (al) alpha *= alC.has(c) ? 0.85 : 0.35;
+    else if (st.focusOn > 0.01 && focusNode() >= 0) alpha *= c === comm[focusNode()] ? 1 : 0.45;
     if (R > Math.max(W, H) * 1.45) alpha = 0;
     if (c !== sky.pole) alpha *= Math.max(0, Math.min(1, (st.epochShown - Math.max(0, sky.since[c]) + 0.1) / 0.6));
     if (alpha < 0.02) continue;
@@ -2367,7 +2378,7 @@ function drawOverlay() {
   }
 
   // ---- bundles: between constellations, one engraved band per pair (geometry first; counts checked against occ)
-  const bundA = grow * smooth(0.7, 1.5, zl) * (1 - smooth(3.0, 4.0, zl)) * (st.focusOn > 0.5 ? 0.35 : 1);
+  const bundA = al ? 0 : grow * smooth(0.7, 1.5, zl) * (1 - smooth(3.0, 4.0, zl)) * (st.focusOn > 0.5 ? 0.35 : 1);
   const bundleCounts = [];
   if (bundA > 0.02 && bundles.length) {
     const maxN = bundles[0].n, tmB = tm - 0.04;
@@ -2435,58 +2446,51 @@ function drawOverlay() {
   // ---- Priority 3: compass card for held constellation's out-of-view bundles
   drawCompass(cl, tm, grow * smooth(0.7, 1.4, zl) * (1 - smooth(3.4, 4.2, zl)), occ, titleRects);
 
-  // ---- Priority 4: star names (brightest/real first, 4 candidate positions, unified occ + star disc avoidance)
-  const fN = focusNode();
-  const labelWeight = smooth(1.1, 2.0, zl);
-  const eligible = Math.min(n, Math.floor(40 * Math.pow(4, Math.max(0, zl - 1.2))));
-  const fsName = Math.round((zl > 3.5 ? 13.5 : 12.5) * us);
-  const fontName = `${fsName}px "IM Fell English"`, fontIt = 'italic ' + fontName;
-  const fontGreek = `${Math.round((zl > 1.4 ? 14 : 11) * us)}px "GFS Didot"`;
-  const max = Math.round(32 + 64 * smooth(1.5, 4.5, zl) + 38 * smooth(5, 6.5, zl));
-  const next = new Map();
+  // ---- chosen link arc & endpoint rings (when following a link)
+  const linkPts = st.link >= 0 ? drawChosenLink(cl, tm, us) : null;
+
+  // ---- Priority 4: star names (brightest/real first, 6 candidate positions, unified occ + star disc avoidance)
+  const fN = focusNode(), labelWeight = smooth(1.1, 2.0, zl), eligible = Math.min(n, Math.floor(40 * Math.pow(4, Math.max(0, zl - 1.2))));
+  const fsName = Math.round((zl > 3.5 ? 13.5 : 12.5) * us), fontName = `${fsName}px "IM Fell English"`, fontIt = 'italic ' + fontName, fontGreek = `${Math.round((zl > 1.4 ? 14 : 11) * us)}px "GFS Didot"`;
+  const max = Math.round(32 + 64 * smooth(1.5, 4.5, zl) + 38 * smooth(5, 6.5, zl)), next = new Map();
   let nLab = 0;
+  const lim = hostFree && (st.sel >= 0 || st.link >= 0) ? [Math.max(6, hostFree.x + 6), Math.max(6, hostFree.y + 6), Math.min(W - 6, hostFree.x + hostFree.w - 6), Math.min(H - 6, hostFree.y + hostFree.h - 6)] : [6, 6, W - 6, H - 6];
+  const hitsLink = (x0, y0, x1, y1) => { if (!linkPts) return false; for (const p of linkPts) if (p.x > x0 - 4 && p.x < x1 + 4 && p.y > y0 - 4 && p.y < y1 + 4) return true; return false; };
   const tryName = (i, force) => {
     if (!inView(i) || next.has(i)) return false;
-    const r = starR(i, zoomF) + 4;
-    const real = !!g.nodes[i].ref;
-    const font = real ? fontName : fontIt;
-    const txt = short(nodeLabel(i), zl > 3.8 ? 44 : 32);
-    const w = measure(font, txt), h = Math.ceil(fsName * 1.12);
-    const padX = 5, padY = 4;
-    const cands = [
-      [sx[i] + r, sy[i] + h * 0.32, 1],
-      [sx[i] - r - w, sy[i] + h * 0.32, -1],
-      [sx[i] + r * 0.6, sy[i] - r - 3, 1],
-      [sx[i] - w - r * 0.6, sy[i] - r - 3, -1],
-      [sx[i] + r * 0.6, sy[i] + r + h * 0.9, 1],
-    ];
-    for (const [tx, ty, side] of cands) {
-      const bx0 = tx - padX, by0 = ty - h * 0.88 - padY, bx1 = tx + w + padX, by1 = ty + h * 0.25 + padY;
-      if (bx0 < 6 || bx1 > W - 6 || by0 < 6 || by1 > H - 6) continue;
-      if (occFree(bx0, by0, bx1, by1) && !discHits(bx0 + 2, by0 + 2, bx1 - 2, by1 - 2, i)) {
-        const rec = [i, tx, ty, bx0, by0, bx1, by1, txt, font, side];
-        occClaim(bx0, by0, bx1, by1);
-        next.set(i, rec); nLab++; return true;
+    const r = starR(i, zoomF) + (st.link >= 0 ? 10 : 4), font = g.nodes[i].ref ? fontName : fontIt, txt = short(nodeLabel(i), zl > 3.8 || st.link >= 0 ? 44 : 32);
+    const w = measure(font, txt), h = Math.ceil(fsName * 1.12), padX = 5, padY = 4;
+    const base = [[sx[i] + r, sy[i] + h * 0.32, 1], [sx[i] - r - w, sy[i] + h * 0.32, -1], [sx[i] + r * 0.6, sy[i] - r - 3, 1], [sx[i] - w - r * 0.6, sy[i] - r - 3, -1], [sx[i] + r * 0.6, sy[i] + r + h * 0.9, 1], [sx[i] - w - r * 0.6, sy[i] + r + h * 0.9, -1]];
+    const cands = st.link >= 0 ? [[sx[i] - w / 2, sy[i] - r - 5, 0], [sx[i] - w / 2, sy[i] + r + h * 1.05, 0], ...base.slice(2), ...base.slice(0, 2)] : base;
+    for (const pass of force ? [0, 1, 2] : [0]) {
+      for (const [tx, ty, side] of cands) {
+        const bx0 = tx - padX, by0 = ty - h * 0.88 - padY, bx1 = tx + w + padX, by1 = ty + h * 0.25 + padY;
+        if (bx0 < lim[0] || bx1 > lim[2] || by0 < lim[1] || by1 > lim[3]) continue;
+        if (pass < 2 && hitsLink(bx0, by0, bx1, by1)) continue;
+        if (occFree(bx0, by0, bx1, by1) && (pass > 0 || !discHits(bx0 + 2, by0 + 2, bx1 - 2, by1 - 2, i))) {
+          occClaim(bx0, by0, bx1, by1); next.set(i, [i, tx, ty, bx0, by0, bx1, by1, txt, font, side]); nLab++; return true;
+        }
       }
     }
     if (force) {
-      const [tx, ty, side] = cands[0];
+      let [tx, ty, side] = cands[0];
+      tx = Math.max(lim[0] + padX, Math.min(lim[2] - w - padX, tx)); ty = Math.max(lim[1] + h * 0.88 + padY, Math.min(lim[3] - h * 0.25 - padY, ty));
       const bx0 = tx - padX, by0 = ty - h * 0.88 - padY, bx1 = tx + w + padX, by1 = ty + h * 0.25 + padY;
-      const rec = [i, tx, ty, bx0, by0, bx1, by1, txt, font, side];
-      occClaim(bx0, by0, bx1, by1);
-      next.set(i, rec); nLab++; return true;
+      occClaim(bx0, by0, bx1, by1); next.set(i, [i, tx, ty, bx0, by0, bx1, by1, txt, font, side]); nLab++; return true;
     }
     return false;
   };
-  if (labelWeight > 0.01 || fN >= 0) {
+  if (al) {
+    const list = [...al].sort((a, b) => rankOf[a] - rankOf[b]);
+    for (const j of list) { if (nLab >= 24) break; tryName(j, st.link >= 0 || list.length <= 2); }
+  } else if (labelWeight > 0.01 || fN >= 0) {
     if (fN >= 0) {
       tryName(fN, true);
       const nb = []; for (let k = adjO[fN]; k < adjO[fN + 1]; k++) nb.push(adjN[k]);
-      nb.sort((a, b) => rankOf[a] - rankOf[b]);
+      nb.sort((a, b) => (drawnSet.has(b) - drawnSet.has(a)) || (rankOf[a] - rankOf[b]));
       for (const j of nb) { if (nLab >= 24) break; tryName(j, false); }
     }
-    if (labelWeight > 0.01) {
-      // keep currently visible real/bright labels first for temporal stability, then fill by rank
+    if (labelWeight > 0.01 && st.sel < 0) {
       for (const i of shown.keys()) if (rankOf[i] < eligible && nLab < max) tryName(i, false);
       for (let k = 0; k < eligible && nLab < max; k++) { const i = order[k]; if (!shown.has(i)) tryName(i, false); }
     }
@@ -2510,14 +2514,14 @@ function drawOverlay() {
   ctx.lineJoin = 'round';
   for (const [i, v] of labelAlpha) {
     const a = labelRec.get(i); if (!a) continue;
-    const fo = fN >= 0 ? (i === fN ? 1 : (focusTarget[i] > 150 ? 0.95 : 0.35)) : 1;
-    const alpha = v * fo * Math.max(labelWeight, fN >= 0 ? 1 : 0);
+    const fo = al ? (al.has(i) ? 1 : 0) : fN >= 0 ? (i === fN ? 1 : (focusTarget[i] > 150 ? 0.95 : (st.sel >= 0 ? 0 : 0.35))) : 1;
+    const alpha = v * fo * Math.max(labelWeight, fN >= 0 || al ? 1 : 0);
     if (alpha < 0.02) continue;
     drawLabelSprite(a[7], a[1], a[2], a[8], fsName, cl.star[provIdx[i]] + '0.94)', cl.halo + '0.94)', alpha, 4.2);
   }
 
   // ---- Priority 5: asterism labels (after star names so they NEVER sit on titles, compass, or stars)
-  drawAsterismLabels(cl, tm, arrNow(), occ);
+  if (!al) drawAsterismLabels(cl, tm, arrNow(), occ);
 
   // ---- Priority 6: Bayer Greek letters (checked against ALL claimed labels in occ)
   const greekMax = zl < 1.2 ? 3 : zl < 3 ? 12 : 24;
@@ -2535,7 +2539,7 @@ function drawOverlay() {
       const x = side < 0 ? sx[i] - r - gw_ - 1 : sx[i] + r + 1, y = sy[i] - r + 2;
       if (!occFree(x - 2, y - 13 * us, x + gw_ + 2, y + 3)) continue;
       occClaim(x - 2, y - 13 * us, x + gw_ + 2, y + 3);
-      let alpha = greekA * (fN >= 0 ? (focusTarget[i] > 150 ? 1 : 0.35) : 1) * (b < 3 ? 1 : 0.85);
+      let alpha = greekA * (al ? (al.has(i) ? 1 : 0.2) : fN >= 0 ? (focusTarget[i] > 150 ? 1 : 0.35) : 1) * (b < 3 ? 1 : 0.85);
       const sp = getCharSprite(GREEK[b], greekCanonFont, 16, greekFg, greekHalo, 3.0);
       ctx.globalAlpha = Math.min(1, alpha);
       ctx.drawImage(sp.cv, Math.round(x - sp.pad * greekSc), Math.round(y - sp.asc * greekSc), sp.cw * greekSc, sp.chH * greekSc);
@@ -2776,7 +2780,7 @@ function render() {
   bindTex(0, posTex); bindTex(1, attrTex); bindTex(2, focusTex);
   gl.uniform1i(E_.u.uPos, 0); gl.uniform1i(E_.u.uAttr, 1); gl.uniform1i(E_.u.uFocus, 2); gl.uniform1i(E_.u.uTexW, texW);
   gl.uniform1f(E_.u.uZoomF, zoomF); gl.uniform1f(E_.u.uZoomL, zl); gl.uniform1f(E_.u.uDpr, dpr); gl.uniform1f(E_.u.uEpoch, st.epochShown);
-  gl.uniform1f(E_.u.uTheme, st.theme); gl.uniform1f(E_.u.uFocusOn, st.focusOn); { const f = focusNode(); const d = f >= 0 ? adjO[f + 1] - adjO[f] : 1; gl.uniform1f(E_.u.uHotGain, Math.max(0.22, Math.min(1, 4.5 / Math.sqrt(Math.max(1, d))))); } gl.uniform1f(E_.u.uTime, mt); gl.uniform1f(E_.u.uDeco, deco);
+  gl.uniform1f(E_.u.uTheme, st.theme); gl.uniform1f(E_.u.uFocusOn, st.focusOn); { const f = focusNode(); const d = f >= 0 ? adjO[f + 1] - adjO[f] : 1; gl.uniform1f(E_.u.uHotGain, st.link >= 0 ? 0 : st.lit ? 0.25 : Math.max(0.22, Math.min(1, 4.5 / Math.sqrt(Math.max(1, d))))); } gl.uniform1f(E_.u.uTime, mt); gl.uniform1f(E_.u.uDeco, deco);
   const lt = st.theme ? 1.0 : 1.0;
   gl.uniform1f(E_.u.uCon, grow * (0.95 - 0.25 * wNear) * lt);
   gl.uniform1f(E_.u.uAster, (0.0 * wFar + 0.03 * wMid + 0.2 * wNear) * (st.theme ? 0.75 : 1));
@@ -4042,7 +4046,7 @@ function frame(now, dt, wind) {
   zl = Math.log2(scale() / scaleFar());
   wFar = 1 - smooth(0.6, 1.8, zl); wNear = smooth(3.2, 4.4, zl); wMid = Math.max(0, 1 - wFar - wNear);
   zoomF = Math.pow(2, 0.36 * Math.max(0, Math.min(zl, 6.5)));
-  const scopeT = (st.sel >= 0 ? 1 : 0) * smooth(2.8, 4.0, zl);
+  const scopeT = (!HOSTED && st.sel >= 0 ? 1 : 0) * smooth(2.8, 4.0, zl);
   lastScopeT = scopeT;
   cam.scope += (scopeT - cam.scope) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.3));
   if (Math.abs(scopeT - cam.scope) < 1e-3) cam.scope = scopeT;
@@ -4055,26 +4059,29 @@ function frame(now, dt, wind) {
   }
   const erW = errataOpen ? (cachedErrataW + 24) : 0;
   const offT0 = dissolveA > 0.01 ? cam.off[0] : (
-    st.ambient ? 0.075 * W * wFar * (1 - cam.k)
+    HOSTED ? st.hostOff[0]
+      : st.ambient ? 0.075 * W * wFar * (1 - cam.k)
       : st.sel >= 0 ? -0.2 * W
       : errataOpen ? Math.min(erW * 0.5, W * 0.22) * (1 - cam.k)
       : 0
   );
-  const offT1 = dissolveA > 0.01 ? cam.off[1] : 0;
+  const offT1 = dissolveA > 0.01 ? cam.off[1] : (HOSTED ? st.hostOff[1] : 0);
   lastOffT0 = offT0; lastOffT1 = offT1;
-  const offK = reduceMotion ? 1 : 1 - Math.exp(-dt / 0.35);
-  cam.off[0] += (offT0 - cam.off[0]) * offK;
-  cam.off[1] += (offT1 - cam.off[1]) * offK;
-  if (Math.abs(offT0 - cam.off[0]) < 0.2) cam.off[0] = offT0;
-  if (Math.abs(offT1 - cam.off[1]) < 0.2) cam.off[1] = offT1;
+  if (!(cam.fly && cam.fly.turn && cam.fly.off1)) {
+    const offK = reduceMotion ? 1 : 1 - Math.exp(-dt / 0.35);
+    cam.off[0] += (offT0 - cam.off[0]) * offK;
+    cam.off[1] += (offT1 - cam.off[1]) * offK;
+    if (Math.abs(offT0 - cam.off[0]) < 0.2) cam.off[0] = offT0;
+    if (Math.abs(offT1 - cam.off[1]) < 0.2) cam.off[1] = offT1;
+  }
   // the sky turns when nobody is touching it (decoration); a held star is tracked (clock drive)
-  const idle = st.time - st.lastInput > 3 && !cam.fly && !cam.dragging && st.sel < 0 && !pointer.near && !(st.ambient && ACTS[amb.act] === 'dome') && !leafOpen && !reduceMotion && !st.pristine;
+  const idle = st.time - st.lastInput > 3 && !cam.fly && !cam.dragging && st.sel < 0 && !alone() && !pointer.near && !(st.ambient && ACTS[amb.act] === 'dome') && !leafOpen && !reduceMotion && !st.pristine;
   if (idle && st.decoShown > 0.01 && wind > 0 && PINNED_T === null && Q.get('turn') !== '0') {
     const rate = (2 * Math.PI / 3600) * (wFar + 0.12 * (1 - wFar)) * st.decoShown * wind;
     cam.q = qNorm(qMul(qAxis([0, 0, 1], siderealSign * rate * dt), cam.q)); basis();
     st.lst += siderealSign * rate * dt;
   }
-  const fT = focusNode() >= 0 ? 1 : 0; lastFT = fT;
+  const fT = focusNode() >= 0 || alone() ? 1 : 0; lastFT = fT;
   st.focusOn += (fT - st.focusOn) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.15));
   if (Math.abs(fT - st.focusOn) < 0.003) st.focusOn = fT;
   const fcT = st.focusCluster >= 0 ? 1 : 0; lastFcT = fcT;
@@ -4132,6 +4139,85 @@ sched = createRest({
   onResize: resize,
   onShow: () => { uiBoxesDirty = true; },
 });
+// ------------------------------------------------------------------------------------------ inside the app (../../hosted.js)
+let app = null, hostFree = null;
+function edgeArcPts(e, steps = 48) {
+  const a = sky.src[e], b = sky.dst[e], P0 = [pos[3 * a], pos[3 * a + 1], pos[3 * a + 2]], P1 = [pos[3 * b], pos[3 * b + 1], pos[3 * b + 2]];
+  const om = Math.acos(Math.max(-1, Math.min(1, dot3(P0, P1)))), si = Math.sin(om) || 1e-9, out = [];
+  for (let k = 0; k <= steps; k++) { const t = k / steps, w = om < 1e-4 ? P0 : [0, 1, 2].map((d) => (P0[d] * Math.sin((1 - t) * om) + P1[d] * Math.sin(t * om)) / si); out.push(project(w[0], w[1], w[2], {})); }
+  return out;
+}
+function drawChosenLink(cl, tm, us) {
+  const e = st.link; if (e < 0 || e >= E) return null;
+  const a = sky.src[e], b = sky.dst[e], pts = edgeArcPts(e, 64).filter((p) => p.th < tm - 0.02);
+  if (pts.length >= 2) {
+    const kn = KINDS[T.edgeKind[e]], pv = T.edgeProvenance[e], cf = T.edgeConfidence[e];
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    ctx.strokeStyle = cl.halo + '0.88)'; ctx.lineWidth = 5.4 * us;
+    ctx.beginPath(); pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke();
+    ctx.strokeStyle = kn === 'bridges' ? (st.theme ? '#6c3a8a' : '#cbb8ff') : (cl.star[pv] + '1)'); ctx.lineWidth = (kn === 'contains' || kn === 'bridges' ? 2.4 : 1.9) * us;
+    ctx.setLineDash(kn === 'inferred' ? [2 * us, 4 * us] : cf < 0.999 ? [8 * us, 4 * us] : (KIND_DASH[kn] || []).map((v) => v * us));
+    ctx.beginPath(); pts.forEach((p, k) => (k ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y))); ctx.stroke(); ctx.setLineDash([]); ctx.restore();
+  }
+  for (const i of [a, b]) {
+    if (sth[i] >= tm - 0.04) continue;
+    const r = Math.max(starR(i, zoomF) + 5.5, 9.5) * us;
+    ctx.save(); ctx.strokeStyle = cl.halo + '0.85)'; ctx.lineWidth = 3.4 * us; ctx.beginPath(); ctx.arc(sx[i], sy[i], r, 0, 7); ctx.stroke();
+    ctx.strokeStyle = cl.star[provIdx[i]] + '0.96)'; ctx.lineWidth = 1.3 * us; ctx.beginPath(); ctx.arc(sx[i], sy[i], r, 0, 7); ctx.stroke(); ctx.restore();
+  }
+  return pts;
+}
+function pickLink(x, y) {
+  const tm = thetaMax() - 0.04; let best = -1, bd = 49;
+  const test = (e, steps) => {
+    const a = sky.src[e], b = sky.dst[e]; if (!epochVis(a) || !epochVis(b) || (sth[a] > tm && sth[b] > tm)) return;
+    const pts = edgeArcPts(e, steps);
+    for (let k = 1; k < pts.length; k++) if (pts[k - 1].th <= tm && pts[k].th <= tm) { const d2 = ptSegD2(x, y, pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y); if (d2 < bd) { bd = d2; best = e; } }
+  };
+  if (st.link >= 0) { test(st.link, 48); return best; }
+  const f = focusNode(); if (f >= 0) { for (let k = adjO[f]; k < adjO[f + 1]; k++) if (drawnSet.has(adjN[k])) test(adjE[k], 16); return best; }
+  if (st.lit) return -1;
+  const onS = (i) => sth[i] < tm && sx[i] > -30 && sx[i] < W + 30 && sy[i] > -30 && sy[i] < H + 30;
+  for (let e = 0; e < E; e++) {
+    const fl = sky.edgeFlags[e], con = fl & 1, br = fl & 2, ac = fl & 4, a = sky.src[e], b = sky.dst[e];
+    if (!con && !(onS(a) && onS(b))) continue;
+    if (!con && !br && (zl < 1.5 || (ac && zl < 3.6) || (Math.min(sky.mag[a], sky.mag[b]) >= 3.5 && zl < 3.0))) continue;
+    const pad = br ? 80 : 20;
+    if (x < Math.min(sx[a], sx[b]) - pad || x > Math.max(sx[a], sx[b]) + pad || y < Math.min(sy[a], sy[b]) - pad || y > Math.max(sy[a], sy[b]) + pad) continue;
+    test(e, br ? 24 : 8);
+  }
+  return best;
+}
+const joinApp = () => hosted({
+  graph: g, sched, pickLink,
+  choose: (i) => { st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
+  chooseLink: (e) => { st.link = e; st.focusCluster = -1; setFocus(-1); },
+  light: (set) => { st.lit = set; setFocus(-1); },
+  bring(list, free) {
+    hostFree = free; st.dome = false;
+    const pts = list.map((i) => [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]), sum = pts.reduce((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]);
+    const c = Math.hypot(...sum) > 1e-5 ? norm3(sum) : norm3(cross3(pts[0], Math.abs(pts[0][2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+    const q1 = lookQ(c), R1 = qRot(q1, [1, 0, 0]), U1 = qRot(q1, [0, 1, 0]);
+    const pad = Math.min(list.length > 1 ? 82 : 60, 0.12 * Math.min(free.w, free.h)), hw = Math.max(10, free.w / 2 - pad), hh = Math.max(10, free.h / 2 - pad);
+    let s1;
+    if (list.length === 1) s1 = Math.max(scaleFar() * 3.0, Math.min(scaleFar() * 6.5, Math.min(hw, hh) * 2 / ((sky.rho[comm[list[0]]] || 0.25) * 2.4)));
+    else {
+      let mx = 0, my = 0;
+      for (const p of pts) { const vx = dot3(p, R1), vy = dot3(p, U1), th = Math.acos(Math.max(-1, Math.min(1, dot3(p, c)))), q = Math.hypot(vx, vy); if (q > 1e-9) { mx = Math.max(mx, Math.abs(vx / q * th)); my = Math.max(my, Math.abs(vy / q * th)); } }
+      s1 = Math.max(scaleFar() * 0.45, Math.min(scaleFar() * 12, Math.min(mx > 1e-4 ? hw / mx : 1e9, my > 1e-4 ? hh / my : 1e9)));
+    }
+    st.hostOff = [free.x + free.w / 2 - W / 2, H / 2 - (free.y + free.h / 2)];
+    turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
+  },
+  at(i) { if (i < 0 || i >= n || !epochVis(i)) return null; basis(); const p = project(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], {}); return p.th < thetaMax() - 0.05 && p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H ? [p.x, p.y] : null; },
+  view: () => { if (cam.fly && cam.fly.turn) { const q = cam.fly.q1; return { F: qRot(q, [0, 0, 1]), U: qRot(q, [0, 1, 0]), s: Math.exp(cam.fly.l1), k: cam.fly.k1 ?? cam.k, off: (cam.fly.off1 || cam.off).slice() }; } basis(); return { F: B.F.slice(), U: B.U.slice(), s: scale(), k: cam.k, off: cam.off.slice() }; },
+  giveBack: (v) => { hostFree = null; st.dome = v.k > 0.5; st.hostOff = v.off ? v.off.slice() : [0, 0]; turnTo(lookUpQ(v.F, v.U), v.s, 1.0, v.k, st.hostOff.slice()); },
+  move(dx, dy) { cam.fly = null; cam.anchor = null; basis(); const cx = W / 2 + cam.off[0], cy = H / 2 - cam.off[1]; pin(unproject(cx, cy), cx - dx * W, cy - dy * H); },
+  zoom: (times) => zoomBy(Math.log(times)),
+  whole: () => { hostFree = null; st.focusCluster = -1; st.dome = false; st.hostOff = [0, 0]; turnTo(lookQ([0, 0, 1]), scaleFar(), 1.0, 0, [0, 0]); },
+});
+basis(); projectAll();
+if (HOSTED) app = joinApp();
 sched.loop(frame);
 
 // shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on }

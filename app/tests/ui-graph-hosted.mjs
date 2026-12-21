@@ -3,7 +3,7 @@
 // its ends, going back to exactly where you were, letting some stand out, and the keys.
 import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
 
-const GRAPHS = ['planet'];
+const GRAPHS = ['planet', 'celestial', 'cloisonne'];
 const PATIENCE = process.env.CI ? 40000 : 9000; // a machine without a graphics card draws slowly
 const SIZE = { width: 520, height: 360 },
   ROOM = { left: 0, top: 0, right: 180, bottom: 0 };
@@ -42,7 +42,7 @@ async function open(name) {
       const now = JSON.stringify([graph().graph.view(), graph().graph.at(0)]);
       const same = window.was === now;
       window.was = now;
-      return same;
+      return same && (!graph().graph.resting || graph().graph.resting());
     });
   };
   const ask = async m => {
