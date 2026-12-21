@@ -25,7 +25,7 @@ export function normalizeHref(url) {
   try {
     const parsed = new URL(s);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
-      return parsed.href;
+      return parsed.href.replace(/%(?![0-9A-Fa-f]{2})/g, '%25');
     }
     return null;
   } catch {
@@ -810,12 +810,51 @@ function parseBlocksFromLines(lines, options) {
   return blocks;
 }
 
-function hasClosingCommentAhead(lines, startLineIdx) {
+/**
+ * Find the end of a backtick code span starting at `pos` on `line`, or -1 if unclosed on this line.
+ */
+function findCodeSpanEnd(line, pos) {
+  let count = 1;
+  while (line[pos + count] === '`') count++;
+  let j = pos + count;
+  while (j < line.length) {
+    if (line[j] === '`') {
+      let run = 1;
+      while (line[j + run] === '`') run++;
+      if (run === count) return j + run;
+      j += run;
+      continue;
+    }
+    j++;
+  }
+  return -1;
+}
+
+/**
+ * Find the index of `-->` on `line` starting at `startIdx`, skipping inline code spans
+ * and stopping if a nested `<!--` appears first. Returns -1 if not found cleanly.
+ */
+function findCommentCloseOnLine(line, startIdx) {
+  let i = startIdx;
+  while (i < line.length) {
+    if (line[i] === '`') {
+      const endCode = findCodeSpanEnd(line, i);
+      if (endCode !== -1) { i = endCode; continue; }
+    }
+    if (line.startsWith('<!--', i)) return -1;
+    if (line.startsWith('-->', i)) return i;
+    i++;
+  }
+  return -1;
+}
+
+function hasClosingCommentAhead(lines, startLineIdx, allowBlankLines) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
   for (let li = startLineIdx; li < lines.length; li++) {
     const line = lines[li];
+    if (!allowBlankLines && line.trim() === '') return false;
     const fence = isFenceLine(line, { allowQuoted: true });
     if (fence) {
       if (!inFence) {
@@ -827,15 +866,29 @@ function hasClosingCommentAhead(lines, startLineIdx) {
       }
       continue;
     }
-    if (!inFence && line.includes('-->')) return true;
+    if (inFence) continue;
+
+    // Scan line skipping inline code spans; abort if another `<!--` appears before `-->`.
+    let i = 0;
+    while (i < line.length) {
+      if (line[i] === '`') {
+        const endCode = findCodeSpanEnd(line, i);
+        if (endCode !== -1) { i = endCode; continue; }
+      }
+      if (line.startsWith('<!--', i)) return false;
+      if (line.startsWith('-->', i)) return true;
+      i++;
+    }
   }
   return false;
 }
 
 /**
- * Strip single- and multi-line HTML comments (`<!-- ... -->`, including blank lines inside)
- * outside fenced code blocks and inline code spans.
- * An unclosed `<!--` with no matching `-->` is left untouched as ordinary text.
+ * Strip single- and multi-line HTML comments (`<!-- ... -->`) outside fenced code blocks
+ * and inline code spans.
+ * - An unclosed `<!--` (or one whose only later `-->` is inside code, after a nested `<!--`,
+ *   or across a blank line from an inline opener) is left untouched as ordinary text.
+ * - A lone stray backtick with no matching closing backtick does not disable comment stripping.
  * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
 export function stripHtmlComments(text, { keepScholar = false } = {}) {
@@ -872,7 +925,6 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
     let res = '';
     let i = 0;
-    let codeTicks = 0;
     while (i < line.length) {
       if (inComment) {
         const end = line.indexOf('-->', i);
@@ -888,29 +940,33 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
         continue;
       }
 
-      if (line[i] === '\\' && codeTicks === 0 && i + 1 < line.length) {
+      if (line[i] === '\\' && i + 1 < line.length) {
         res += line[i] + line[i + 1];
         i += 2;
         continue;
       }
 
       if (line[i] === '`') {
-        let count = 1;
-        while (line[i + count] === '`') count++;
-        if (codeTicks === 0) codeTicks = count;
-        else if (codeTicks === count) codeTicks = 0;
-        res += line.slice(i, i + count);
-        i += count;
+        const endCode = findCodeSpanEnd(line, i);
+        if (endCode !== -1) {
+          res += line.slice(i, endCode);
+          i = endCode;
+          continue;
+        }
+        // Stray unclosed backtick: emit literally and do not enter code-span mode.
+        res += '`';
+        i += 1;
         continue;
       }
 
-      if (codeTicks === 0 && line.startsWith('<!--', i)) {
+      if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
-        const end = line.indexOf('-->', i + 4);
-        if (end !== -1) {
-          if (isScholar) res += line.slice(i, end + 3);
-          i = end + 3;
-        } else if (hasClosingCommentAhead(lines, lineIdx + 1)) {
+        const sameLineEnd = findCommentCloseOnLine(line, i + 4);
+        const isBlockStart = line.slice(0, i).trim() === '';
+        if (sameLineEnd !== -1) {
+          if (isScholar) res += line.slice(i, sameLineEnd + 3);
+          i = sameLineEnd + 3;
+        } else if (hasClosingCommentAhead(lines, lineIdx + 1, isBlockStart)) {
           inComment = true;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);

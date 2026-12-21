@@ -649,6 +649,45 @@ try {
     });
     assert.ok(!openingQuote.text.startsWith('\u201C\u201C'), `Double-wrapped opening quote: ${openingQuote.text}`);
   });
+
+  await check('stray <!-- before arrow, later comment, or code --> never deletes prose; stray backtick and bare % URL handled', async () => {
+    const { manuscript: m3 } = await createManuscript(tmpDir, { title: 'Comment Guards', kind: 'essay' });
+    const body = [
+      'Type <!-- to open a comment.',
+      '',
+      'First kept paragraph.',
+      '',
+      'A --> B arrow.',
+      '',
+      'Second kept paragraph.',
+      '',
+      '<!-- real private note -->',
+      '',
+      'Type <!-- again with `-->` in code.',
+      '',
+      'Third kept paragraph.',
+      '',
+      'Stray ` backtick then <!-- hidden note --> after.',
+      '',
+      'Link [pct](https://example.com/100%_pure) done.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, m3.id, 1, { title: 'Guards', text: body });
+
+    const docx = await exportManuscriptDocx(tmpDir, m3.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+
+    assert.ok(docXml.includes('First kept paragraph.'), 'Stray <!-- before arrow deleted paragraph');
+    assert.ok(docXml.includes('Second kept paragraph.'), 'Stray <!-- before later comment deleted paragraph');
+    assert.ok(docXml.includes('Third kept paragraph.'), 'Stray <!-- before code --> deleted paragraph');
+    assert.ok(!docXml.includes('real private note') && !docXml.includes('hidden note'), 'Real comment leaked into Word');
+    assert.ok(docRels.includes('Target="https://example.com/100%25_pure"'), `Bare % in URL not encoded: ${docRels}`);
+
+    const md = await exportManuscriptMarkdown(tmpDir, m3.id);
+    assert.ok(md.content.includes('First kept paragraph.') && md.content.includes('Second kept paragraph.') && md.content.includes('Third kept paragraph.'), 'Stray <!-- deleted text in Markdown');
+    assert.ok(!md.content.includes('real private note') && !md.content.includes('hidden note'), 'Real comment leaked into Markdown after stray backtick');
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }
