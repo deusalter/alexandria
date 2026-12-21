@@ -115,11 +115,21 @@
 
   <macro name="issued-year">
     <choose>
-      <if variable="issued">
+      <if variable="issued original-date" match="all">
+        <group delimiter=" ">
+          <date variable="original-date" prefix="[" suffix="]">
+            <date-part name="year"/>
+          </date>
+          <date variable="issued">
+            <date-part name="year"/>
+          </date>
+        </group>
+      </if>
+      <else-if variable="issued">
         <date variable="issued">
           <date-part name="year"/>
         </date>
-      </if>
+      </else-if>
       <else-if variable="original-date">
         <date variable="original-date">
           <date-part name="year"/>
@@ -172,6 +182,23 @@
         <group delimiter=" ">
           <text term="in"/>
           <text variable="container-title" font-style="italic"/>
+        </group>
+      </else-if>
+    </choose>
+  </macro>
+
+  <macro name="container-bib">
+    <choose>
+      <if type="article-journal article-magazine article-newspaper" match="any">
+        <text macro="container-note"/>
+      </if>
+      <else-if type="chapter paper-conference entry-encyclopedia entry-dictionary" match="any">
+        <group delimiter=", ">
+          <group delimiter=" ">
+            <text term="in" text-case="capitalize-first"/>
+            <text variable="container-title" font-style="italic"/>
+          </group>
+          <text variable="page"/>
         </group>
       </else-if>
     </choose>
@@ -274,7 +301,7 @@
           <group delimiter=". ">
             <text macro="author-bib"/>
             <text macro="title-note"/>
-            <text macro="container-note"/>
+            <text macro="container-bib"/>
             <text macro="secondary-contributors-bib"/>
             <text macro="edition-note"/>
             <text macro="publisher-bib"/>

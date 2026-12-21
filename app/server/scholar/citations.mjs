@@ -8,77 +8,103 @@ import { getStyleXml } from './styles.mjs';
 const AGENT_HANDLES = new Set(['claude', 'codex', 'antigravity']);
 
 const LOCATOR_LABEL_PATTERNS = [
-  [/^(?:pp?\.|pages?)\s*/i, 'page'],
-  [/^(?:chs?\.|chap(?:ter)?s?\.?)\s*/i, 'chapter'],
-  [/^(?:secs?\.|sect(?:ion)?s?\.?|§§?)\s*/i, 'section'],
-  [/^(?:paras?\.|paragraphs?\.?|¶¶?)\s*/i, 'paragraph'],
-  [/^(?:ll?\.|lines?)\s*/i, 'line'],
-  [/^(?:bks?\.|books?)\s*/i, 'book'],
-  [/^(?:pts?\.|parts?)\s*/i, 'part'],
-  [/^(?:vols?\.|volumes?)\s*/i, 'volume'],
-  [/^(?:nn?\.|notes?)\s*/i, 'note'],
-  [/^(?:fols?\.|folios?)\s*/i, 'folio'],
-  [/^(?:vv?\.|verses?)\s*/i, 'verse'],
-  [/^(?:figs?\.|figures?)\s*/i, 'figure'],
-  [/^(?:cols?\.|columns?)\s*/i, 'column'],
-  [/^(?:nos?\.|numbers?)\s*/i, 'number'],
-  [/^(?:s\.vv?\.|sub\s+verb(?:o|is))\s*/i, 'sub-verbo'],
+  [/^(pp\.|pages)\s*/i, 'page', true],
+  [/^(p\.|page)\s*/i, 'page', false],
+  [/^(chs\.|chap(?:ter)?s\.?)\s*/i, 'chapter', true],
+  [/^(ch\.|chap(?:ter)?\.?)\s*/i, 'chapter', false],
+  [/^(secs\.|sect(?:ion)?s\.?|§§)\s*/i, 'section', true],
+  [/^(sec\.|sect(?:ion)?\.?|§)\s*/i, 'section', false],
+  [/^(paras\.|paragraphs\.?|¶¶)\s*/i, 'paragraph', true],
+  [/^(para\.|paragraph\.?|¶)\s*/i, 'paragraph', false],
+  [/^(ll\.|lines)\s*/i, 'line', true],
+  [/^(l\.|line)\s*/i, 'line', false],
+  [/^(bks\.|books)\s*/i, 'book', true],
+  [/^(bk\.|book)\s*/i, 'book', false],
+  [/^(pts\.|parts)\s*/i, 'part', true],
+  [/^(pt\.|part)\s*/i, 'part', false],
+  [/^(vols\.|volumes)\s*/i, 'volume', true],
+  [/^(vol\.|volume)\s*/i, 'volume', false],
+  [/^(nn\.|notes)\s*/i, 'note', true],
+  [/^(n\.|note)\s*/i, 'note', false],
+  [/^(fols\.|folios)\s*/i, 'folio', true],
+  [/^(fol\.|folio)\s*/i, 'folio', false],
+  [/^(vv\.|verses)\s*/i, 'verse', true],
+  [/^(v\.|verse)\s*/i, 'verse', false],
+  [/^(figs\.|figures)\s*/i, 'figure', true],
+  [/^(fig\.|figure)\s*/i, 'figure', false],
+  [/^(cols\.|columns)\s*/i, 'column', true],
+  [/^(col\.|column)\s*/i, 'column', false],
+  [/^(nos\.|numbers)\s*/i, 'number', true],
+  [/^(no\.|number)\s*/i, 'number', false],
+  [/^(s\.vv\.|sub\s+verbis)\s*/i, 'sub-verbo', true],
+  [/^(s\.v\.|sub\s+verbo)\s*/i, 'sub-verbo', false],
 ];
 
-// Pattern for a locator token such as "274b", "42-45", "42–45", "iv-vi", "X.viii", "274b–275a", "3.2.1"
-const BARE_LOCATOR_RE = /^([0-9]+(?:[a-zA-Z]|(?:\.[0-9a-zA-Z]+)*)?(?:\s*[-–—]\s*[0-9]+(?:[a-zA-Z]|(?:\.[0-9a-zA-Z]+)*)?)?(?:\s*ff\.?)?|[ivxlcdmIVXLCDM]+(?:\.[ivxlcdmIVXLCDM0-9]+)*(?:\s*[-–—]\s*[ivxlcdmIVXLCDM]+(?:\.[ivxlcdmIVXLCDM0-9]+)*)?)(?:\s*,\s*(.*))?$/;
+// Single locator unit: "274b", "42-45", "42–45", "iv-vi", "X.viii", "3.2.1", "42ff."
+const LOCATOR_UNIT_SRC =
+  '(?:[0-9]+(?:[a-zA-Z]|(?:\\.[0-9a-zA-Z]+)*)?(?:\\s*[-–—]\\s*[0-9]+(?:[a-zA-Z]|(?:\\.[0-9a-zA-Z]+)*)?)?(?:\\s*ff\\.?)?|[ivxlcdmIVXLCDM]+(?:\\.[ivxlcdmIVXLCDM0-9]+)*(?:\\s*[-–—]\\s*[ivxlcdmIVXLCDM]+(?:\\.[ivxlcdmIVXLCDM0-9]+)*)?)';
 
-/**
- * Parse locator + suffix from the text following a citation key inside brackets.
- */
+// Supports comma-separated locator lists like "33, 35-37" followed by optional prose suffix ", on whiteness"
+const LOCATOR_LIST_RE = new RegExp(`^(${LOCATOR_UNIT_SRC}(?:\\s*,\\s*${LOCATOR_UNIT_SRC})*)(?:\\s*,\\s*(.*))?$`);
+
+// Pandoc-compatible Unicode citation key: starts with Unicode letter/digit/underscore,
+// allows letters, digits, and internal/trailing key characters (_ . : - + # $ % & * / < > ? ~)
+const BRACKET_KEY_RE = /^([\s\S]*?)(?:^|(?<=[\s(\[]))(-?)@(?:([\p{L}\p{N}_][\p{L}\p{N}_.:+#$%&*/<>?~-]*[\p{L}\p{N}_]|[\p{L}\p{N}_])|\{([^}\r\n]+)\})([\s\S]*)$/u;
+const NARRATIVE_KEY_RE = /^@([\p{L}\p{N}_][\p{L}\p{N}_.:+#$%&*~-]*)/u;
+
 function parseLocatorAndSuffix(afterKeyRaw) {
   let rest = String(afterKeyRaw || '').trim();
-  if (!rest) return { locator: '', label: 'page', suffix: '' };
+  if (!rest) return { locator: '', label: 'page', locatorPlural: false, suffix: '' };
 
   if (rest.startsWith(',')) {
     rest = rest.slice(1).trim();
   }
-  if (!rest) return { locator: '', label: 'page', suffix: '' };
+  if (!rest) return { locator: '', label: 'page', locatorPlural: false, suffix: '' };
 
-  // Explicit locator label (e.g. "p. 42", "pp. 42-45", "ch. 42, on whiteness")
-  for (const [regex, label] of LOCATOR_LABEL_PATTERNS) {
+  for (const [regex, label, isPluralLabel] of LOCATOR_LABEL_PATTERNS) {
     const m = regex.exec(rest);
     if (m) {
       const afterLabel = rest.slice(m[0].length).trim();
-      const valMatch = /^([^,;]+?)(?:\s*,\s*(.*))?$/.exec(afterLabel);
-      if (valMatch && valMatch[1].trim()) {
+      const listMatch = LOCATOR_LIST_RE.exec(afterLabel);
+      if (listMatch && listMatch[1]) {
         return {
-          locator: valMatch[1].trim(),
+          locator: listMatch[1].trim(),
           label,
-          suffix: (valMatch[2] || '').trim(),
+          locatorPlural: isPluralLabel || /[,–—-]/.test(listMatch[1]),
+          suffix: (listMatch[2] || '').trim(),
         };
       }
-      return { locator: afterLabel, label, suffix: '' };
+      const fallback = /^([^,;]+?)(?:\s*,\s*(.*))?$/.exec(afterLabel);
+      if (fallback && fallback[1].trim()) {
+        return {
+          locator: fallback[1].trim(),
+          label,
+          locatorPlural: isPluralLabel,
+          suffix: (fallback[2] || '').trim(),
+        };
+      }
+      return { locator: afterLabel, label, locatorPlural: isPluralLabel, suffix: '' };
     }
   }
 
-  // Bare locator (e.g. "274b", "42-45", "X.viii", "274b, for the myth of Theuth")
-  const bareMatch = BARE_LOCATOR_RE.exec(rest);
+  const bareMatch = LOCATOR_LIST_RE.exec(rest);
   if (bareMatch && bareMatch[1]) {
     return {
       locator: bareMatch[1].trim(),
       label: 'page',
+      locatorPlural: /[,–—-]/.test(bareMatch[1]),
       suffix: (bareMatch[2] || '').trim(),
     };
   }
 
-  return { locator: '', label: 'page', suffix: rest };
+  return { locator: '', label: 'page', locatorPlural: false, suffix: rest };
 }
 
-/**
- * Parse one semicolon-separated citation item inside a bracketed cluster.
- */
 function parseClusterSegment(segment) {
   const s = String(segment || '').trim();
   if (!s) return null;
 
-  // Match optional prefix, optional "-", "@key" or "@{key}", and trailing locator/suffix.
-  const m = /^([\s\S]*?)(?:^|(?<=[\s(\[]))(-?)@(?:([a-zA-Z0-9][a-zA-Z0-9_.:-]*[a-zA-Z0-9]|[a-zA-Z0-9])|\{([^}\r\n]+)\})([\s\S]*)$/.exec(s);
+  const m = BRACKET_KEY_RE.exec(s);
   if (!m) return null;
 
   const prefix = m[1].trim();
@@ -87,7 +113,7 @@ function parseClusterSegment(segment) {
   if (!key) return null;
 
   const afterKey = m[5] || '';
-  const { locator, label, suffix } = parseLocatorAndSuffix(afterKey);
+  const { locator, label, locatorPlural, suffix } = parseLocatorAndSuffix(afterKey);
 
   return {
     key,
@@ -95,71 +121,147 @@ function parseClusterSegment(segment) {
     suffix,
     locator,
     label,
+    locatorPlural,
     suppressAuthor,
   };
 }
 
 /**
- * Compute sorted, non-overlapping ignored ranges (code fences, inline code spans, HTML comments)
- * using exact UTF-16 code unit offsets into `markdown`.
+ * Compute sorted, non-overlapping ignored ranges using exact UTF-16 code unit offsets into `markdown`:
+ * - Fenced code blocks (``` / ~~~)
+ * - 4-space / tab indented code blocks (after start of doc or blank line)
+ * - Markdown link reference definitions (`[label]: url`)
+ * - HTML comments (`<!-- ... -->`)
+ * - Inline code spans (`` `...` ``)
+ * - Autolinks (`<https://...>`, `<@user>`, `<a@b.c>`) and bare URLs (`https?://...`)
  */
 function findIgnoredRanges(markdown) {
   const ranges = [];
   const len = markdown.length;
   let i = 0;
+  let prevLineBlank = true;
 
   while (i < len) {
-    // 1. Fenced code block at start of line (``` or ~~~)
-    if (i === 0 || markdown[i - 1] === '\n') {
-      let lineStart = i;
+    const atLineStart = i === 0 || markdown[i - 1] === '\n';
+
+    if (atLineStart) {
+      const lineEnd = markdown.indexOf('\n', i);
+      const nextLineStart = lineEnd === -1 ? len : lineEnd + 1;
+      const lineContentEnd = lineEnd === -1 ? len : (markdown[lineEnd - 1] === '\r' ? lineEnd - 1 : lineEnd);
+
+      // Check blank line
+      let blank = true;
+      for (let k = i; k < lineContentEnd; k++) {
+        if (markdown[k] !== ' ' && markdown[k] !== '\t') {
+          blank = false;
+          break;
+        }
+      }
+      if (blank) {
+        prevLineBlank = true;
+        i = nextLineStart;
+        continue;
+      }
+
+      // 1. 4-space / tab indented code block (when preceded by a blank line or start of doc)
+      if (prevLineBlank && (markdown[i] === '\t' || markdown.startsWith('    ', i))) {
+        let blockEnd = nextLineStart;
+        let scan = nextLineStart;
+        while (scan < len) {
+          const le = markdown.indexOf('\n', scan);
+          const nls = le === -1 ? len : le + 1;
+          const lce = le === -1 ? len : (markdown[le - 1] === '\r' ? le - 1 : le);
+          let isEmpty = true;
+          for (let k = scan; k < lce; k++) {
+            if (markdown[k] !== ' ' && markdown[k] !== '\t') {
+              isEmpty = false;
+              break;
+            }
+          }
+          if (isEmpty) {
+            scan = nls;
+            continue;
+          }
+          if (markdown[scan] === '\t' || markdown.startsWith('    ', scan)) {
+            blockEnd = nls;
+            scan = nls;
+          } else {
+            break;
+          }
+        }
+        ranges.push([i, blockEnd]);
+        prevLineBlank = false;
+        i = blockEnd;
+        continue;
+      }
+
+      // 2. Fenced code block (``` or ~~~)
       let j = i;
       let spaces = 0;
-      while (j < len && markdown[j] === ' ' && spaces < 3) {
+      while (j < lineContentEnd && markdown[j] === ' ' && spaces < 3) {
         j += 1;
         spaces += 1;
       }
-      if (j + 2 < len && (markdown[j] === '`' || markdown[j] === '~')) {
+      if (j + 2 < lineContentEnd && (markdown[j] === '`' || markdown[j] === '~')) {
         const fenceChar = markdown[j];
         let fenceLen = 0;
-        while (j + fenceLen < len && markdown[j + fenceLen] === fenceChar) fenceLen += 1;
+        while (j + fenceLen < lineContentEnd && markdown[j + fenceLen] === fenceChar) fenceLen += 1;
         if (fenceLen >= 3) {
-          let nl = markdown.indexOf('\n', j + fenceLen);
-          if (nl === -1) {
-            ranges.push([lineStart, len]);
-            break;
-          }
-          let scan = nl + 1;
-          let closed = false;
+          let scan = nextLineStart;
+          let closedEnd = len;
           while (scan < len) {
+            const le = markdown.indexOf('\n', scan);
+            const nls = le === -1 ? len : le + 1;
+            const lce = le === -1 ? len : (markdown[le - 1] === '\r' ? le - 1 : le);
             let k = scan;
             let sp = 0;
-            while (k < len && markdown[k] === ' ' && sp < 3) {
+            while (k < lce && markdown[k] === ' ' && sp < 3) {
               k += 1;
               sp += 1;
             }
             let closeLen = 0;
-            while (k + closeLen < len && markdown[k + closeLen] === fenceChar) closeLen += 1;
-            const lineEnd = markdown.indexOf('\n', scan);
-            const afterFence = markdown.slice(k + closeLen, lineEnd === -1 ? len : lineEnd);
-            if (closeLen >= fenceLen && /^\s*$/.test(afterFence)) {
-              const endOffset = lineEnd === -1 ? len : lineEnd + 1;
-              ranges.push([lineStart, endOffset]);
-              i = endOffset;
-              closed = true;
+            while (k + closeLen < lce && markdown[k + closeLen] === fenceChar) closeLen += 1;
+            let trailingWs = true;
+            for (let m = k + closeLen; m < lce; m++) {
+              if (markdown[m] !== ' ' && markdown[m] !== '\t') {
+                trailingWs = false;
+                break;
+              }
+            }
+            if (closeLen >= fenceLen && trailingWs) {
+              closedEnd = nls;
               break;
             }
-            if (lineEnd === -1) break;
-            scan = lineEnd + 1;
+            scan = nls;
           }
-          if (closed) continue;
-          ranges.push([lineStart, len]);
-          break;
+          ranges.push([i, closedEnd]);
+          prevLineBlank = false;
+          i = closedEnd;
+          continue;
         }
       }
+
+      // 3. Markdown link reference definition: [label]: url (NOT footnote def [^id]: text)
+      if (markdown[j] === '[' && markdown[j + 1] !== '^') {
+        const closeBracket = markdown.indexOf(']:', j + 1);
+        if (closeBracket !== -1 && closeBracket < lineContentEnd) {
+          const afterColon = markdown.slice(closeBracket + 2, lineContentEnd).trim();
+          if (afterColon && !afterColon.startsWith('[')) {
+            ranges.push([i, nextLineStart]);
+            prevLineBlank = false;
+            i = nextLineStart;
+            continue;
+          }
+        }
+      }
+
+      prevLineBlank = false;
     }
 
-    // 2. HTML comment <!-- ... -->
-    if (markdown[i] === '<' && markdown.startsWith('<!--', i)) {
+    const ch = markdown[i];
+
+    // 4. HTML comment <!-- ... -->
+    if (ch === '<' && markdown.startsWith('<!--', i)) {
       const end = markdown.indexOf('-->', i + 4);
       const endOffset = end === -1 ? len : end + 3;
       ranges.push([i, endOffset]);
@@ -167,8 +269,30 @@ function findIgnoredRanges(markdown) {
       continue;
     }
 
-    // 3. Inline code span (`...`, ``...``)
-    if (markdown[i] === '`') {
+    // 5. Autolink / angle-bracketed token containing @ or :// (e.g. <@pl>, <https://x.com/@pl>, <user@host>)
+    if (ch === '<') {
+      const gt = markdown.indexOf('>', i + 1);
+      if (gt !== -1 && gt - i < 2048) {
+        const inner = markdown.slice(i + 1, gt);
+        if (!/[\s<>]/.test(inner) && (inner.includes('@') || inner.includes('://'))) {
+          ranges.push([i, gt + 1]);
+          i = gt + 1;
+          continue;
+        }
+      }
+    }
+
+    // 6. Bare URLs: http://... or https://...
+    if ((ch === 'h' || ch === 'H') && (markdown.startsWith('http://', i) || markdown.startsWith('https://', i))) {
+      let end = i + 7;
+      while (end < len && !/[\s<>"'\])]/.test(markdown[end])) end += 1;
+      ranges.push([i, end]);
+      i = end;
+      continue;
+    }
+
+    // 7. Inline code span (`...`, ``...``)
+    if (ch === '`') {
       let tickLen = 0;
       while (i + tickLen < len && markdown[i + tickLen] === '`') tickLen += 1;
       const closeDelim = '`'.repeat(tickLen);
@@ -177,7 +301,6 @@ function findIgnoredRanges(markdown) {
       while (searchFrom < len) {
         const idx = markdown.indexOf(closeDelim, searchFrom);
         if (idx === -1) break;
-        // Must be exact tick count (not part of a longer run)
         const beforeOk = idx === i + tickLen || markdown[idx - 1] !== '`';
         const afterOk = idx + tickLen >= len || markdown[idx + tickLen] !== '`';
         if (beforeOk && afterOk) {
@@ -202,13 +325,63 @@ function findIgnoredRanges(markdown) {
 }
 
 /**
+ * Find ranges of existing Markdown footnote definitions (`[^label]: ...`) and existing footnote labels
+ * so generated notes never collide with or nest inside the user's own footnotes.
+ */
+function scanUserFootnotes(markdown) {
+  const existingLabels = new Set();
+  const defRanges = [];
+  const len = markdown.length;
+
+  // All existing [^label] references
+  const refRe = /\[\^([^\s\]\r\n]+)\]/g;
+  let m;
+  while ((m = refRe.exec(markdown)) !== null) {
+    existingLabels.add(m[1]);
+  }
+
+  // Footnote definition blocks: `[^label]: ...` plus indented continuation lines
+  let pos = 0;
+  while (pos < len) {
+    const lineEnd = markdown.indexOf('\n', pos);
+    const nextPos = lineEnd === -1 ? len : lineEnd + 1;
+    const line = markdown.slice(pos, lineEnd === -1 ? len : lineEnd);
+    const defMatch = /^\s{0,3}\[\^([^\s\]]+)\]:/.exec(line);
+    if (defMatch) {
+      existingLabels.add(defMatch[1]);
+      let endPos = nextPos;
+      let scan = nextPos;
+      while (scan < len) {
+        const le = markdown.indexOf('\n', scan);
+        const np = le === -1 ? len : le + 1;
+        const nextLine = markdown.slice(scan, le === -1 ? len : le);
+        if (/^(?: {2,}|\t)/.test(nextLine)) {
+          endPos = np;
+          scan = np;
+        } else {
+          break;
+        }
+      }
+      defRanges.push([pos, endPos]);
+      pos = endPos;
+      continue;
+    }
+    pos = nextPos;
+  }
+
+  return { existingLabels, defRanges };
+}
+
+function isInsideRanges(offset, ranges) {
+  for (const [start, end] of ranges) {
+    if (offset >= start && offset < end) return true;
+  }
+  return false;
+}
+
+/**
  * Parse all Pandoc-compatible citations in `markdown`.
  * Returns exact UTF-16 `start` and `end` offsets into the unmodified `markdown` string.
- * Never mutates `markdown`.
- *
- * Options:
- * - knownKeys: optional Set<string> used to resolve bare narrative `@key` citations safely
- *   (bracketed `[@key]` citations are ALWAYS parsed even if the key is missing so missing keys are reported).
  */
 export function parseCitations(markdown, { knownKeys = null } = {}) {
   const text = String(markdown ?? '');
@@ -235,15 +408,13 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
 
     const ch = text[i];
 
-    // Escaped character (e.g. \[@not-a-cite] or \@not-a-cite)
     if (ch === '\\' && i + 1 < len) {
       i += 2;
       continue;
     }
 
-    // 1. Bracketed citation cluster: [@key, ...] or [see @key1; cf. @key2]
+    // 1. Bracketed citation cluster: [@key, ...]
     if (ch === '[') {
-      // Find matching closing ']' on same paragraph (no unescaped newline-blank-line break)
       let close = -1;
       let j = i + 1;
       let braceDepth = 0;
@@ -259,7 +430,6 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
           close = j;
           break;
         } else if (c === '[' && braceDepth === 0) {
-          // Nested '[' means outer '[' wasn't a citation bracket
           break;
         } else if (c === '\n' && text[j + 1] === '\n') {
           break;
@@ -269,7 +439,6 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
 
       if (close !== -1) {
         if (text[close + 1] === '(') {
-          // Markdown link [label](url): skip past the entire link so @key inside link text isn't matched as narrative.
           const parenClose = text.indexOf(')', close + 2);
           const nextNl = text.indexOf('\n', close + 2);
           i = (parenClose !== -1 && (nextNl === -1 || parenClose < nextNl))
@@ -307,31 +476,31 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
     }
 
     // 2. Narrative / in-text citation: @key or @key [274b]
-    // Only matched when `knownKeys` contains `key` and `key` is not an agent handle.
     if (ch === '@' && knownKeys && knownKeys.size > 0) {
       const prev = i > 0 ? text[i - 1] : '';
-      const validBefore = !prev || !/[a-zA-Z0-9_.-]/.test(prev);
+      const validBefore = !prev || !/[\p{L}\p{N}_.<:/-]/u.test(prev);
       if (validBefore) {
-        const keyMatch = /^@([a-zA-Z0-9][a-zA-Z0-9_.:-]*[a-zA-Z0-9]|[a-zA-Z0-9])/.exec(text.slice(i));
+        const windowStr = text.slice(i, Math.min(len, i + 160));
+        const keyMatch = NARRATIVE_KEY_RE.exec(windowStr);
         if (keyMatch) {
           let key = keyMatch[1];
-          // Trim trailing sentence punctuation (e.g. "@plato-phaedrus." or "@plato-phaedrus:")
-          while (key.length > 1 && /[.:]$/.test(key) && !knownKeys.has(key)) {
+          while (key.length > 1 && /[.:,;!?]$/.test(key) && !knownKeys.has(key)) {
             key = key.slice(0, -1);
           }
           if (!AGENT_HANDLES.has(key.toLowerCase()) && knownKeys.has(key)) {
             let endPos = i + 1 + key.length;
             let locator = '';
             let label = 'page';
+            let locatorPlural = false;
             let suffix = '';
 
-            // Optional trailing locator bracket: @plato-phaedrus [274b]
-            const afterSlice = text.slice(endPos);
+            const afterSlice = text.slice(endPos, Math.min(len, endPos + 160));
             const locBracket = /^(\s*)\[([^\[\]\n]+)\]/.exec(afterSlice);
             if (locBracket && afterSlice[locBracket[0].length] !== '(') {
               const parsedLoc = parseLocatorAndSuffix(locBracket[2]);
               locator = parsedLoc.locator;
               label = parsedLoc.label;
+              locatorPlural = parsedLoc.locatorPlural;
               suffix = parsedLoc.suffix;
               endPos += locBracket[0].length;
             }
@@ -349,6 +518,7 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
                   suffix,
                   locator,
                   label,
+                  locatorPlural,
                   suppressAuthor: false,
                 },
               ],
@@ -367,7 +537,7 @@ export function parseCitations(markdown, { knownKeys = null } = {}) {
 }
 
 /**
- * Render all citations and bibliography for a Markdown text string synchronously (when `styleXml` is provided).
+ * Render all citations and bibliography for a Markdown text string synchronously.
  * Preserves exact UTF-16 `start`/`end` offsets into `markdown`.
  */
 export function renderManuscriptCitationsSync(
@@ -378,31 +548,74 @@ export function renderManuscriptCitationsSync(
     styleXml,
     localeXml = null,
     firstNote = 1,
+    priorClusters = [],
   } = {}
 ) {
   const t0 = performance.now();
   const text = String(markdown ?? '');
   const startNote = Number.isInteger(Number(firstNote)) && Number(firstNote) >= 1 ? Number(firstNote) : 1;
 
-  const sourceMap = sources instanceof Map
-    ? sources
-    : new Map((Array.isArray(sources) ? sources : Object.values(sources || {})).filter(Boolean).map((s) => [s.id, s]));
+  let sourceMap;
+  if (sources instanceof Map) {
+    sourceMap = sources;
+  } else {
+    sourceMap = new Map();
+    for (const s of (Array.isArray(sources) ? sources : Object.values(sources || {}))) {
+      if (!s || !s.id) continue;
+      sourceMap.set(s.id, s);
+      if (typeof s['citation-key'] === 'string' && s['citation-key'].trim() && !sourceMap.has(s['citation-key'].trim())) {
+        sourceMap.set(s['citation-key'].trim(), s);
+      }
+    }
+  }
 
   const knownKeys = new Set(sourceMap.keys());
   const parsedClusters = parseCitations(text, { knownKeys });
+
+  // Collect all cited IDs (including prior chapters) so disambiguation never leaks uncited library items
+  const citedIds = new Set();
+  const chapterCitedIds = [];
+  const chapterCitedSet = new Set();
+
+  for (const pc of priorClusters) {
+    for (const it of pc.items || []) {
+      if (sourceMap.has(it.key)) citedIds.add(it.key);
+    }
+  }
+  for (const cluster of parsedClusters) {
+    for (const it of cluster.items) {
+      if (sourceMap.has(it.key)) {
+        citedIds.add(it.key);
+        if (!chapterCitedSet.has(it.key)) {
+          chapterCitedSet.add(it.key);
+          chapterCitedIds.push(it.key);
+        }
+      }
+    }
+  }
 
   const processor = createCslProcessor({
     styleXml,
     styleId,
     sources: sourceMap,
     localeXml,
+    citedIds,
   });
+
+  // Replay prior chapter citation history so subsequent / ibid state carries across chapters
+  for (const pc of priorClusters) {
+    processor.recordClusterHistory(pc.items || []);
+  }
 
   const isNoteStyle = processor.style.isNoteStyle;
   const missingSet = new Set();
   const renderedCitations = [];
   const notes = [];
   let noteCounter = startNote;
+
+  const { existingLabels, defRanges } = scanUserFootnotes(text);
+  const useCitePrefix = existingLabels.size > 0;
+  const generatedNoteDefs = [];
 
   for (const cluster of parsedClusters) {
     const itemsWithStatus = cluster.items.map((it) => {
@@ -412,37 +625,68 @@ export function renderManuscriptCitationsSync(
     });
 
     const formatted = processor.formatCitationCluster(itemsWithStatus, { inText: cluster.inText });
+    const inUserFootnote = isInsideRanges(cluster.start, defRanges);
 
     if (isNoteStyle) {
-      const noteNumber = noteCounter++;
-      notes.push({
-        number: noteNumber,
-        text: formatted.text,
-        html: formatted.html,
-        runs: formatted.runs,
-        citationIndex: cluster.index,
-      });
+      if (inUserFootnote) {
+        // Citation inside the person's own footnote definition: render inline note text, never nest a footnote.
+        renderedCitations.push({
+          index: cluster.index,
+          start: cluster.start,
+          end: cluster.end,
+          raw: cluster.raw,
+          inText: cluster.inText,
+          inFootnote: true,
+          items: itemsWithStatus,
+          label: formatted.text,
+          text: formatted.text,
+          html: formatted.html,
+          runs: formatted.runs,
+          noteNumber: null,
+          noteText: formatted.text,
+          noteHtml: formatted.html,
+          noteRuns: formatted.runs,
+        });
+      } else {
+        const noteNumber = noteCounter++;
+        notes.push({
+          number: noteNumber,
+          text: formatted.text,
+          html: formatted.html,
+          runs: formatted.runs,
+          citationIndex: cluster.index,
+        });
 
-      const inlineMarker = cluster.inText && itemsWithStatus.length === 1 && !itemsWithStatus[0].missing
-        ? `${formatInlineAuthorForNote(sourceMap.get(itemsWithStatus[0].key))}${toSuperscript(noteNumber)}`
-        : String(noteNumber);
+        let fnLabel = useCitePrefix ? `cite-${noteNumber}` : String(noteNumber);
+        while (existingLabels.has(fnLabel)) {
+          fnLabel = `cite-${fnLabel}`;
+        }
+        existingLabels.add(fnLabel);
+        generatedNoteDefs.push({ label: fnLabel, text: formatted.text, number: noteNumber });
 
-      renderedCitations.push({
-        index: cluster.index,
-        start: cluster.start,
-        end: cluster.end,
-        raw: cluster.raw,
-        inText: cluster.inText,
-        items: itemsWithStatus,
-        label: inlineMarker,
-        text: formatted.text,
-        html: formatted.html,
-        runs: formatted.runs,
-        noteNumber,
-        noteText: formatted.text,
-        noteHtml: formatted.html,
-        noteRuns: formatted.runs,
-      });
+        const inlineMarker = cluster.inText && itemsWithStatus.length === 1 && !itemsWithStatus[0].missing
+          ? `${formatInlineAuthorForNote(sourceMap.get(itemsWithStatus[0].key))}${toSuperscript(noteNumber)}`
+          : String(noteNumber);
+
+        renderedCitations.push({
+          index: cluster.index,
+          start: cluster.start,
+          end: cluster.end,
+          raw: cluster.raw,
+          inText: cluster.inText,
+          inFootnote: false,
+          footnoteLabel: fnLabel,
+          items: itemsWithStatus,
+          label: inlineMarker,
+          text: formatted.text,
+          html: formatted.html,
+          runs: formatted.runs,
+          noteNumber,
+          noteText: formatted.text,
+          noteHtml: formatted.html,
+          noteRuns: formatted.runs,
+        });
+      }
     } else {
       renderedCitations.push({
         index: cluster.index,
@@ -450,6 +694,7 @@ export function renderManuscriptCitationsSync(
         end: cluster.end,
         raw: cluster.raw,
         inText: cluster.inText,
+        inFootnote: inUserFootnote,
         items: itemsWithStatus,
         label: formatted.text,
         text: formatted.text,
@@ -463,25 +708,50 @@ export function renderManuscriptCitationsSync(
     }
   }
 
-  const bibliography = processor.formatBibliography();
+  const bibliography = processor.formatBibliography(chapterCitedIds);
+  const manuscriptBibliography = priorClusters.length ? processor.formatBibliography() : bibliography;
 
-  // Build convenience renderedMarkdown and renderedHtml by splicing from right to left
-  let renderedMarkdown = text;
-  let renderedHtml = text;
-  for (let idx = renderedCitations.length - 1; idx >= 0; idx--) {
-    const c = renderedCitations[idx];
-    const mdReplacement = isNoteStyle
-      ? (c.inText ? `${c.label.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '')}[^${c.noteNumber}]` : `[^${c.noteNumber}]`)
-      : c.text;
-    const htmlReplacement = isNoteStyle
-      ? (c.inText
-        ? `${escapeHtmlInline(c.label.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, ''))}<sup class="ax-cite-note" data-note="${c.noteNumber}">${c.noteNumber}</sup>`
-        : `<sup class="ax-cite-note" data-note="${c.noteNumber}">${c.noteNumber}</sup>`)
-      : `<span class="ax-cite">${c.html}</span>`;
+  // Build renderedMarkdown (preserving user text verbatim, splicing citations)
+  // and safely escaped renderedHtml (escaping all non-citation user text so raw HTML cannot execute)
+  const mdParts = [];
+  const htmlParts = [];
+  let cursor = 0;
 
-    renderedMarkdown = renderedMarkdown.slice(0, c.start) + mdReplacement + renderedMarkdown.slice(c.end);
-    renderedHtml = renderedHtml.slice(0, c.start) + htmlReplacement + renderedHtml.slice(c.end);
+  for (const c of renderedCitations) {
+    const plainChunk = text.slice(cursor, c.start);
+    mdParts.push(plainChunk);
+    htmlParts.push(escapeHtmlInline(plainChunk));
+
+    if (isNoteStyle) {
+      if (c.inFootnote) {
+        mdParts.push(c.text);
+        htmlParts.push(`<span class="ax-cite">${c.html}</span>`);
+      } else {
+        const authorPrefix = c.inText ? c.label.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]+$/, '') : '';
+        mdParts.push(`${authorPrefix}[^${c.footnoteLabel}]`);
+        htmlParts.push(
+          `${escapeHtmlInline(authorPrefix)}<sup class="ax-cite-note" data-note="${c.noteNumber}">${c.noteNumber}</sup>`
+        );
+      }
+    } else {
+      mdParts.push(c.text);
+      htmlParts.push(`<span class="ax-cite">${c.html}</span>`);
+    }
+    cursor = c.end;
   }
+
+  const tail = text.slice(cursor);
+  mdParts.push(tail);
+  htmlParts.push(escapeHtmlInline(tail));
+
+  let renderedMarkdown = mdParts.join('');
+  if (generatedNoteDefs.length) {
+    const defBlock = generatedNoteDefs.map((d) => `[^${d.label}]: ${d.text}`).join('\n');
+    const sep = renderedMarkdown.endsWith('\n') ? '\n' : '\n\n';
+    renderedMarkdown += sep + defBlock + '\n';
+  }
+
+  const renderedHtml = htmlParts.join('');
 
   return {
     style: processor.style,
@@ -490,6 +760,7 @@ export function renderManuscriptCitationsSync(
     citations: renderedCitations,
     notes,
     bibliography,
+    manuscriptBibliography,
     missing: [...missingSet],
     renderedMarkdown,
     renderedHtml,
@@ -513,7 +784,11 @@ function toSuperscript(n) {
 }
 
 function escapeHtmlInline(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
 }
 
 /**
@@ -528,6 +803,7 @@ export async function renderManuscriptCitations(
     styleXml = null,
     localeXml = null,
     firstNote = 1,
+    priorClusters = [],
     archiveDir = null,
   } = {}
 ) {
@@ -544,12 +820,22 @@ export async function renderManuscriptCitations(
     styleXml: xml,
     localeXml,
     firstNote,
+    priorClusters,
   });
+}
+
+async function readJsonBomSafe(filePath) {
+  try {
+    const raw = await fs.readFile(filePath, 'utf8');
+    return JSON.parse(raw.replace(/^\uFEFF/, ''));
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
 }
 
 async function loadArchiveSourcesMap(archiveDir) {
   const map = new Map();
-  // Support both <archive>/scholar/sources/ and <archive>/sources/ (aligned with export)
   const dirs = [
     safeResolve(archiveDir, 'sources'),
     safeResolve(archiveDir, 'scholar', 'sources'),
@@ -564,10 +850,14 @@ async function loadArchiveSourcesMap(archiveDir) {
     for (const d of entries) {
       if (!d.isFile() || !d.name.toLowerCase().endsWith('.json')) continue;
       try {
-        const data = await readJsonIfExists(safeResolve(dir, d.name), null);
+        const data = await readJsonBomSafe(safeResolve(dir, d.name));
         if (data && typeof data === 'object' && !Array.isArray(data)) {
           const id = data.id || path.basename(d.name, '.json');
-          map.set(id, { ...data, id });
+          const record = { ...data, id };
+          map.set(id, record);
+          if (typeof data['citation-key'] === 'string' && data['citation-key'].trim() && !map.has(data['citation-key'].trim())) {
+            map.set(data['citation-key'].trim(), record);
+          }
         }
       } catch {
         // Ignore malformed source JSON files
@@ -578,16 +868,23 @@ async function loadArchiveSourcesMap(archiveDir) {
 }
 
 /**
- * Compute starting note number for a chapter by counting citations in earlier chapters of a manuscript.
+ * Collect citation clusters and note count from all chapters preceding `chapterId` in a manuscript
+ * so note numbers, subsequent/ibid position state, and manuscriptBibliography carry cleanly across chapters.
  */
-export async function computeFirstNoteForChapter(archiveDir, manuscriptId, chapterId, knownKeys) {
-  if (!archiveDir || !manuscriptId || !chapterId) return 1;
+export async function collectPriorChapterState(archiveDir, manuscriptId, chapterId, knownKeys) {
+  if (!archiveDir || !manuscriptId || !chapterId) {
+    return { firstNote: 1, priorClusters: [] };
+  }
   const msDir = safeResolve(archiveDir, 'manuscripts', manuscriptId);
   const meta = await readJsonIfExists(safeResolve(msDir, 'manuscript.json'), null);
-  if (!meta || !Array.isArray(meta.chapters)) return 1;
+  if (!meta || !Array.isArray(meta.chapters)) {
+    return { firstNote: 1, priorClusters: [] };
+  }
 
   const sorted = [...meta.chapters].sort((a, b) => (Number(a.n) || 0) - (Number(b.n) || 0));
   let noteOffset = 1;
+  const priorClusters = [];
+
   for (const ch of sorted) {
     if (ch.id === chapterId || String(ch.n) === String(chapterId)) {
       break;
@@ -596,17 +893,24 @@ export async function computeFirstNoteForChapter(archiveDir, manuscriptId, chapt
     try {
       const md = await fs.readFile(safeResolve(msDir, ch.file), 'utf8');
       const cites = parseCitations(md, { knownKeys });
-      noteOffset += cites.length;
+      const { defRanges } = scanUserFootnotes(md);
+      for (const c of cites) {
+        priorClusters.push(c);
+        if (!isInsideRanges(c.start, defRanges)) {
+          noteOffset += 1;
+        }
+      }
     } catch {
       // Skip unreadable chapter
     }
   }
-  return noteOffset;
+  return { firstNote: noteOffset, priorClusters };
 }
 
 /**
  * Render citations for a chapter or markdown buffer against an archive's sources and styles.
- * Supports explicit `firstNote`, or computes it automatically when `manuscriptId` and `chapterId` are provided.
+ * Supports explicit `firstNote`, or carries full note numbering and citation history from earlier chapters
+ * when `manuscriptId` and `chapterId` are provided.
  */
 export async function renderManuscriptCitationsForArchive(
   archiveDir,
@@ -621,13 +925,21 @@ export async function renderManuscriptCitationsForArchive(
   const sources = await loadArchiveSourcesMap(archiveDir);
   const knownKeys = new Set(sources.keys());
   let resolvedFirstNote = firstNote;
-  if (resolvedFirstNote == null && manuscriptId && chapterId) {
-    resolvedFirstNote = await computeFirstNoteForChapter(archiveDir, manuscriptId, chapterId, knownKeys);
+  let priorClusters = [];
+
+  if (manuscriptId && chapterId) {
+    const prior = await collectPriorChapterState(archiveDir, manuscriptId, chapterId, knownKeys);
+    priorClusters = prior.priorClusters;
+    if (resolvedFirstNote == null) {
+      resolvedFirstNote = prior.firstNote;
+    }
   }
+
   return renderManuscriptCitations(markdown, {
     sources,
     styleId,
     firstNote: resolvedFirstNote ?? 1,
+    priorClusters,
     archiveDir,
   });
 }

@@ -1,10 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { XMLParser } from 'fast-xml-parser';
+import { XMLParser, XMLValidator } from 'fast-xml-parser';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_LOCALE_PATH = path.join(HERE, 'styles', 'locale-en-us.xml');
+const MAX_MACRO_DEPTH = 32;
 
 const xmlParser = new XMLParser({
   preserveOrder: true,
@@ -15,7 +16,6 @@ const xmlParser = new XMLParser({
   processEntities: { enabled: true, maxTotalExpansions: 1000 },
 });
 
-// Cache compiled style ASTs and locales by raw XML string (bounded LRU-ish map)
 const STYLE_CACHE = new Map();
 const MAX_STYLE_CACHE = 64;
 let defaultLocaleCache = null;
@@ -32,7 +32,7 @@ function httpError(statusCode, message) {
 
 function nodeTag(node) {
   for (const k of Object.keys(node)) {
-    if (k !== ':@' && k !== '#text' && k !== '?xml') return k;
+    if (k !== ':@' && k !== '#text' && k !== '?xml' && k !== '#comment') return k;
   }
   return null;
 }
@@ -64,15 +64,9 @@ function nodeText(node, tag) {
 // Locale parsing
 // ---------------------------------------------------------------------------
 
-export function parseLocaleXml(xmlString) {
-  const parsed = xmlParser.parse(String(xmlString || ''));
-  const localeNode = parsed.find((n) => nodeTag(n) === 'locale');
+function parseLocaleNode(localeNode) {
   const terms = new Map();
-  let punctuationInQuote = true;
-
-  if (!localeNode) {
-    return { terms, punctuationInQuote };
-  }
+  let punctuationInQuote = null;
 
   for (const child of nodeChildren(localeNode, 'locale')) {
     const tag = nodeTag(child);
@@ -107,8 +101,22 @@ export function parseLocaleXml(xmlString) {
       }
     }
   }
-
   return { terms, punctuationInQuote };
+}
+
+export function parseLocaleXml(xmlString) {
+  const raw = String(xmlString || '');
+  if (/<!(?:DOCTYPE|ENTITY)\b/i.test(raw)) {
+    throw httpError(400, 'CSL locale XML must not contain DOCTYPE or ENTITY declarations.');
+  }
+  const parsed = xmlParser.parse(raw);
+  const localeNode = parsed.find((n) => nodeTag(n) === 'locale');
+  if (!localeNode) return { terms: new Map(), punctuationInQuote: true };
+  const res = parseLocaleNode(localeNode);
+  return {
+    terms: res.terms,
+    punctuationInQuote: res.punctuationInQuote ?? true,
+  };
 }
 
 export function getDefaultLocale() {
@@ -149,7 +157,7 @@ function lookupTerm(locale, name, form = 'long', plural = false) {
 }
 
 // ---------------------------------------------------------------------------
-// Style compilation (XML -> lightweight AST)
+// Style compilation (XML -> lightweight AST with validation & cycle checks)
 // ---------------------------------------------------------------------------
 
 function compileElement(node) {
@@ -164,13 +172,61 @@ function compileElement(node) {
   return { tag, attrs, children };
 }
 
+function collectMacroCalls(nodes, out = new Set()) {
+  for (const el of nodes) {
+    if (el.tag === 'text' && el.attrs.macro) {
+      out.add(el.attrs.macro);
+    }
+    if (el.children?.length) {
+      collectMacroCalls(el.children, out);
+    }
+  }
+  return out;
+}
+
+function assertNoMacroCycles(macros) {
+  const edges = new Map();
+  for (const [name, nodes] of macros.entries()) {
+    edges.set(name, collectMacroCalls(nodes));
+  }
+
+  // 0 = unvisited, 1 = visiting, 2 = done
+  const state = new Map();
+  function dfs(name) {
+    state.set(name, 1);
+    for (const next of edges.get(name) || []) {
+      if (!macros.has(next)) continue;
+      const st = state.get(next) || 0;
+      if (st === 1) {
+        throw httpError(400, `CSL style contains a cyclic macro reference involving "${name}" and "${next}".`);
+      }
+      if (st === 0) dfs(next);
+    }
+    state.set(name, 2);
+  }
+
+  for (const name of macros.keys()) {
+    if ((state.get(name) || 0) === 0) dfs(name);
+  }
+}
+
 export function compileCslStyle(xmlString, fallbackId = 'custom') {
   const key = String(xmlString || '');
+  if (!key.trim()) {
+    throw httpError(400, 'CSL style XML is empty.');
+  }
   if (/<!(?:DOCTYPE|ENTITY)\b/i.test(key)) {
     throw httpError(400, 'CSL XML must not contain DOCTYPE or ENTITY declarations.');
   }
+
   const cached = STYLE_CACHE.get(key);
   if (cached) return cached;
+
+  const valid = XMLValidator.validate(key);
+  if (valid !== true) {
+    const reason = valid?.err?.msg || 'Malformed XML.';
+    throw httpError(400, `Invalid CSL XML style: ${reason}`);
+  }
 
   let parsed;
   try {
@@ -188,6 +244,7 @@ export function compileCslStyle(xmlString, fallbackId = 'custom') {
   const styleClass = rootAttrs.class === 'note' ? 'note' : 'in-text';
   let title = fallbackId;
   let id = fallbackId;
+  let isDependent = false;
   const macros = new Map();
   let citation = null;
   let bibliography = null;
@@ -200,45 +257,16 @@ export function compileCslStyle(xmlString, fallbackId = 'custom') {
         const it = nodeTag(infoChild);
         if (it === 'title') title = nodeText(infoChild, 'title').trim() || title;
         else if (it === 'id') id = nodeText(infoChild, 'id').trim() || id;
+        else if (it === 'link') {
+          const la = nodeAttrs(infoChild);
+          if (la.rel === 'independent-parent') isDependent = true;
+        }
       }
     } else if (tag === 'locale') {
       const attrs = nodeAttrs(child);
       if (!attrs['xml:lang'] || attrs['xml:lang'].toLowerCase().startsWith('en')) {
-        const partial = parseLocaleXml(`<locale>${''}</locale>`);
-        // Parse inline locale node directly
-        const inlineTerms = new Map();
-        let piq = null;
-        for (const lc of nodeChildren(child, 'locale')) {
-          const lt = nodeTag(lc);
-          if (lt === 'style-options') {
-            const la = nodeAttrs(lc);
-            if (la['punctuation-in-quote'] !== undefined) piq = la['punctuation-in-quote'] === 'true';
-          } else if (lt === 'terms') {
-            for (const tn of nodeChildren(lc, 'terms')) {
-              if (nodeTag(tn) !== 'term') continue;
-              const ta = nodeAttrs(tn);
-              if (!ta.name) continue;
-              const tf = ta.form || 'long';
-              const tk = `${ta.name}|${tf}`;
-              let s = null;
-              let m = null;
-              let p = '';
-              for (const k of nodeChildren(tn, 'term')) {
-                const kt = nodeTag(k);
-                if (kt === 'single') s = nodeText(k, 'single');
-                else if (kt === 'multiple') m = nodeText(k, 'multiple');
-                else if (k['#text'] !== undefined) p += String(k['#text']);
-              }
-              inlineTerms.set(tk, s !== null || m !== null
-                ? { single: s ?? m ?? '', multiple: m ?? s ?? '' }
-                : { single: p, multiple: p });
-            }
-          }
-        }
-        styleLocale = {
-          terms: inlineTerms,
-          punctuationInQuote: piq ?? partial.punctuationInQuote,
-        };
+        const parsedLoc = parseLocaleNode(child);
+        styleLocale = styleLocale ? mergeLocales(styleLocale, parsedLoc) : parsedLoc;
       }
     } else if (tag === 'macro') {
       const attrs = nodeAttrs(child);
@@ -256,6 +284,16 @@ export function compileCslStyle(xmlString, fallbackId = 'custom') {
       bibliography = compileElement(child);
     }
   }
+
+  if (isDependent) {
+    throw httpError(400, 'Dependent CSL styles (with an independent-parent link) are not supported. Add the independent parent .csl file instead.');
+  }
+  const hasCitationLayout = Boolean(citation?.children?.some((c) => c.tag === 'layout'));
+  if (!citation || !hasCitationLayout) {
+    throw httpError(400, 'CSL style must define a <citation> element with a <layout>.');
+  }
+
+  assertNoMacroCycles(macros);
 
   const compiled = {
     id,
@@ -408,9 +446,22 @@ export function runsToHtml(runs) {
     .join('');
 }
 
-/**
- * Cleanly join segments with delimiter and punctuation deduplication (CSL punctuation folding).
- */
+function getLastTwoChars(runs) {
+  let last = '';
+  let secondLast = '';
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const t = runs[i]?.text || '';
+    for (let j = t.length - 1; j >= 0; j--) {
+      if (!last) last = t[j];
+      else {
+        secondLast = t[j];
+        return [secondLast, last];
+      }
+    }
+  }
+  return [secondLast, last];
+}
+
 function joinRunGroups(groups, delimiter = '', punctuationInQuote = true) {
   const out = [];
   for (const g of groups) {
@@ -434,18 +485,17 @@ function appendSmartRun(runs, run, punctuationInQuote) {
   if (!run || !run.text) return;
   let text = run.text;
   if (runs.length) {
-    const prev = runs[runs.length - 1];
-    const pText = prev.text;
-    const pLast = pText[pText.length - 1];
+    const [prevChar, pLast] = getLastTwoChars(runs);
     const nFirst = text[0];
 
-    // Move comma/period inside closing American quotation mark if enabled
-    if (punctuationInQuote && pLast === '”' && (nFirst === ',' || nFirst === '.')) {
-      const prevChar = pText.length >= 2 ? pText[pText.length - 2] : '';
-      if (prevChar === nFirst || (prevChar === '?' || prevChar === '!')) {
+    // Move comma/period inside closing American quotation mark if enabled,
+    // and never insert ',' or '.' after '?' or '!' inside a closing quote.
+    if (pLast === '”' && (nFirst === ',' || nFirst === '.')) {
+      if (prevChar === nFirst || prevChar === '?' || prevChar === '!') {
         text = text.slice(1);
-      } else {
-        prev.text = pText.slice(0, -1) + nFirst + '”';
+      } else if (punctuationInQuote) {
+        const lastRun = runs[runs.length - 1];
+        lastRun.text = lastRun.text.slice(0, -1) + nFirst + '”';
         text = text.slice(1);
       }
     } else if (
@@ -455,7 +505,7 @@ function appendSmartRun(runs, run, punctuationInQuote) {
       (pLast === ':' && nFirst === ':')
     ) {
       text = text.slice(1);
-    } else if ((pLast === '?' || pLast === '!') && nFirst === '.') {
+    } else if ((pLast === '?' || pLast === '!') && (nFirst === '.' || nFirst === ',')) {
       text = text.slice(1);
     }
   }
@@ -492,6 +542,41 @@ function wrapAffixes(runs, attrs, locale) {
 }
 
 // ---------------------------------------------------------------------------
+// Inheritable name options cascade (<style> -> <citation|bibliography> -> <name>)
+// ---------------------------------------------------------------------------
+
+const INHERITABLE_NAME_ATTRS = [
+  'and',
+  'delimiter-precedes-et-al',
+  'delimiter-precedes-last',
+  'et-al-min',
+  'et-al-use-first',
+  'et-al-subsequent-min',
+  'et-al-subsequent-use-first',
+  'et-al-use-last',
+  'initialize',
+  'initialize-with',
+  'name-as-sort-order',
+  'sort-separator',
+];
+
+function buildInheritedNameOptions(styleRootAttrs, sectionAttrs, nameElAttrs) {
+  const out = {};
+  const layers = [styleRootAttrs || {}, sectionAttrs || {}, nameElAttrs || {}];
+
+  for (const layer of layers) {
+    for (const k of INHERITABLE_NAME_ATTRS) {
+      if (layer[k] !== undefined) out[k] = layer[k];
+    }
+    if (layer['name-form'] !== undefined) out.form = layer['name-form'];
+    if (layer['name-delimiter'] !== undefined) out.delimiter = layer['name-delimiter'];
+  }
+  if (nameElAttrs?.form !== undefined) out.form = nameElAttrs.form;
+  if (nameElAttrs?.delimiter !== undefined) out.delimiter = nameElAttrs.delimiter;
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Formatting helpers for names, dates, numbers, labels
 // ---------------------------------------------------------------------------
 
@@ -515,10 +600,10 @@ function formatSingleName(name, opts, isFirst) {
   const form = opts.form || 'long';
   const familyPart = [name['non-dropping-particle'], name.family].filter(Boolean).join(' ').trim();
   const givenRaw = name.given ? String(name.given).trim() : '';
-  const givenPart =
-    opts['initialize-with'] !== undefined && givenRaw
-      ? formatInitials(givenRaw, opts['initialize-with'])
-      : givenRaw;
+  const shouldInitialize = opts['initialize-with'] !== undefined && opts.initialize !== 'false';
+  const givenPart = shouldInitialize && givenRaw
+    ? formatInitials(givenRaw, opts['initialize-with'])
+    : givenRaw;
 
   if (form === 'short') {
     return familyPart || givenPart || '';
@@ -542,12 +627,11 @@ function formatSingleName(name, opts, isFirst) {
   return parts.join(' ').trim();
 }
 
-function formatNameListNode(names, nameEl, labelEl, ctx) {
+function formatNameListNode(names, nameEl, labelEl, etAlEl, ctx) {
   const list = Array.isArray(names) ? names : [];
   if (!list.length) return [];
 
-  const inherited = ctx.sectionAttrs || {};
-  const attrs = { ...inherited, ...(nameEl?.attrs || {}) };
+  const attrs = buildInheritedNameOptions(ctx.style.rootAttrs, ctx.sectionAttrs, nameEl?.attrs);
 
   const form = attrs.form || 'long';
   if (form === 'count') {
@@ -582,20 +666,31 @@ function formatNameListNode(names, nameEl, labelEl, ctx) {
   const formatted = visible.map((n, idx) => formatSingleName(n, attrs, idx === 0)).filter(Boolean);
   if (!formatted.length) return [];
 
-  let text = '';
+  let nameRuns = [];
   if (truncated) {
-    const etAl = lookupTerm(ctx.locale, 'et-al') || 'et al.';
-    text = formatted.join(delimiter) + ' ' + etAl;
+    const etAlTerm = lookupTerm(ctx.locale, etAlEl?.attrs?.term || 'et-al') || 'et al.';
+    const dpe = attrs['delimiter-precedes-et-al'] || 'contextual';
+    const sep = dpe === 'always' || (dpe === 'contextual' && formatted.length >= 2) ? delimiter : ' ';
+    nameRuns = [
+      ...makeRun(formatted.join(delimiter) + sep),
+      ...wrapAffixes(makeRun(etAlTerm), etAlEl?.attrs || {}, ctx.locale),
+    ];
   } else if (formatted.length === 1) {
-    text = formatted[0];
+    nameRuns = makeRun(formatted[0]);
   } else if (formatted.length === 2) {
     if (andWord) {
-      const needsComma = attrs['delimiter-precedes-last'] === 'always' && attrs['name-as-sort-order'] === 'all';
-      text = needsComma
-        ? `${formatted[0]}${delimiter}${andWord} ${formatted[1]}`
-        : `${formatted[0]} ${andWord} ${formatted[1]}`;
+      const dpl = attrs['delimiter-precedes-last'] || 'contextual';
+      const firstInverted = attrs['name-as-sort-order'] === 'all' || attrs['name-as-sort-order'] === 'first';
+      const needsComma =
+        dpl === 'always' ||
+        (dpl === 'after-inverted-name' && firstInverted);
+      nameRuns = makeRun(
+        needsComma
+          ? `${formatted[0]}${delimiter}${andWord} ${formatted[1]}`
+          : `${formatted[0]} ${andWord} ${formatted[1]}`
+      );
     } else {
-      text = formatted.join(delimiter);
+      nameRuns = makeRun(formatted.join(delimiter));
     }
   } else {
     const head = formatted.slice(0, -1).join(delimiter);
@@ -603,13 +698,12 @@ function formatNameListNode(names, nameEl, labelEl, ctx) {
     if (andWord) {
       const dpl = attrs['delimiter-precedes-last'] || 'contextual';
       const sep = dpl === 'never' ? ` ${andWord} ` : `${delimiter}${andWord} `;
-      text = `${head}${sep}${tail}`;
+      nameRuns = makeRun(`${head}${sep}${tail}`);
     } else {
-      text = `${head}${delimiter}${tail}`;
+      nameRuns = makeRun(`${head}${delimiter}${tail}`);
     }
   }
 
-  let nameRuns = makeRun(text);
   if (nameEl) {
     nameRuns = wrapAffixes(nameRuns, nameEl.attrs, ctx.locale);
   }
@@ -619,7 +713,6 @@ function formatNameListNode(names, nameEl, labelEl, ctx) {
     const roleTerm = lookupTerm(ctx.locale, ctx.currentNamesVar, labelEl.attrs.form || 'long', plural);
     if (roleTerm) {
       const labelRuns = wrapAffixes(makeRun(roleTerm), labelEl.attrs, ctx.locale);
-      // Respect order of <label> vs <name> inside <names>
       if (ctx.labelBeforeName) {
         return joinRunGroups([labelRuns, nameRuns], '', ctx.locale.punctuationInQuote);
       }
@@ -668,8 +761,80 @@ function formatYearNumber(y) {
   return num < 0 ? `${-num} BC` : String(num);
 }
 
-function formatDateTuple(tuple, parts, locale) {
+function buildLocalizedDateParts(form, datePartsAttr, overrideParts) {
+  const allowed =
+    datePartsAttr === 'year' ? new Set(['year'])
+      : datePartsAttr === 'year-month' ? new Set(['year', 'month'])
+        : new Set(['year', 'month', 'day']);
+
+  const overrides = new Map();
+  for (const dp of overrideParts || []) {
+    if (dp.attrs?.name) overrides.set(dp.attrs.name, dp.attrs);
+  }
+
+  if (form === 'numeric') {
+    const seq = [];
+    if (allowed.has('month')) seq.push({ name: 'month', attrs: { name: 'month', form: 'numeric', ...(overrides.get('month') || {}) } });
+    if (allowed.has('day')) seq.push({ name: 'day', attrs: { name: 'day', form: 'numeric', ...(overrides.get('day') || {}) } });
+    if (allowed.has('year')) seq.push({ name: 'year', attrs: { name: 'year', ...(overrides.get('year') || {}) } });
+    return { seq, localizedForm: 'numeric' };
+  }
+
+  // Localized 'text' (en-US): "Month Day, Year" / "Month Year" / "Year"
+  const seq = [];
+  if (allowed.has('month')) seq.push({ name: 'month', attrs: { name: 'month', form: 'long', ...(overrides.get('month') || {}) } });
+  if (allowed.has('day')) seq.push({ name: 'day', attrs: { name: 'day', ...(overrides.get('day') || {}) } });
+  if (allowed.has('year')) seq.push({ name: 'year', attrs: { name: 'year', ...(overrides.get('year') || {}) } });
+  return { seq, localizedForm: 'text' };
+}
+
+function formatDateTuple(tuple, parts, dateElAttrs, locale) {
   const [year, month, day] = tuple;
+  const form = dateElAttrs.form || '';
+
+  if (form === 'numeric' || form === 'text' || !parts.length) {
+    const { seq, localizedForm } = buildLocalizedDateParts(
+      form || 'text',
+      dateElAttrs['date-parts'] || 'year-month-day',
+      parts
+    );
+    const rendered = [];
+    for (const entry of seq) {
+      const dp = entry.attrs;
+      let val = '';
+      if (dp.name === 'year' && year != null) {
+        val = dp.form === 'short' && year >= 1000 ? String(year).slice(-2) : formatYearNumber(year);
+      } else if (dp.name === 'month' && month != null) {
+        if (dp.form === 'numeric') val = String(month);
+        else if (dp.form === 'numeric-leading-zeros') val = String(month).padStart(2, '0');
+        else val = lookupTerm(locale, `month-${String(month).padStart(2, '0')}`, dp.form || 'long') || String(month);
+      } else if (dp.name === 'day' && day != null) {
+        val = dp.form === 'numeric-leading-zeros'
+          ? String(day).padStart(2, '0')
+          : (dp.form === 'ordinal' ? formatOrdinal(day) : String(day));
+      }
+      if (val) rendered.push({ name: dp.name, runs: wrapAffixes(makeRun(val), dp, locale) });
+    }
+    if (!rendered.length) return [];
+
+    if (localizedForm === 'numeric') {
+      return joinRunGroups(rendered.map((r) => r.runs), '/', locale.punctuationInQuote);
+    }
+    // Text form (en-US): "January 2, 2024" or "January 2024" or "2024"
+    const out = [];
+    for (let i = 0; i < rendered.length; i++) {
+      const cur = rendered[i];
+      if (i > 0) {
+        const prev = rendered[i - 1];
+        const sep = prev.name === 'day' && cur.name === 'year' ? ', ' : ' ';
+        appendSmartText(out, sep, locale.punctuationInQuote);
+      }
+      for (const r of cur.runs) appendSmartRun(out, r, locale.punctuationInQuote);
+    }
+    return out;
+  }
+
+  // Explicit <date-part> children without localized form
   const groups = [];
   for (const dp of parts) {
     const name = dp.attrs.name;
@@ -692,7 +857,7 @@ function formatDateTuple(tuple, parts, locale) {
       groups.push(wrapAffixes(makeRun(val), dp.attrs, locale));
     }
   }
-  return joinRunGroups(groups, '', locale.punctuationInQuote);
+  return joinRunGroups(groups, dateElAttrs.delimiter || '', locale.punctuationInQuote);
 }
 
 function isPluralLocatorOrPage(val) {
@@ -714,11 +879,9 @@ function resolveVariable(item, name, ctx) {
   if (name === 'locator') return ctx.citeItem?.locator || '';
   if (name === 'citation-number') return ctx.citationNumber != null ? String(ctx.citationNumber) : '';
   if (name === 'year-suffix') return ctx.yearSuffix || '';
-  if (name === 'title' && ctx.textForm === 'short') {
-    return item['title-short'] || shortTitleFallback(item.title);
-  }
-  if (name === 'container-title' && ctx.textForm === 'short') {
-    return item['container-title-short'] || item['container-title'] || '';
+  if (ctx.textForm === 'short') {
+    if (item[`${name}-short`]) return String(item[`${name}-short`]);
+    if (name === 'title') return shortTitleFallback(item.title);
   }
   const val = item[name];
   if (val == null) return '';
@@ -753,41 +916,35 @@ function evaluateCondition(attrs, item, ctx) {
 
   if (attrs.type) {
     const types = attrs.type.trim().split(/\s+/);
-    const hits = types.map((t) => item.type === t);
-    results.push(...hits);
+    results.push(...types.map((t) => item.type === t));
   }
   if (attrs.variable) {
     const vars = attrs.variable.trim().split(/\s+/);
-    const hits = vars.map((v) => hasVariable(item, v, ctx));
-    results.push(...hits);
+    results.push(...vars.map((v) => hasVariable(item, v, ctx)));
   }
   if (attrs.position) {
     const positions = attrs.position.trim().split(/\s+/);
     const cur = ctx.position || 'first';
-    const hits = positions.map((p) => {
+    results.push(...positions.map((p) => {
       if (p === cur) return true;
       if (p === 'subsequent' && (cur === 'ibid' || cur === 'ibid-with-locator' || cur === 'near-note')) return true;
       if (p === 'ibid' && cur === 'ibid-with-locator') return true;
       return false;
-    });
-    results.push(...hits);
+    }));
   }
   if (attrs.locator) {
     const locs = attrs.locator.trim().split(/\s+/);
     const curLabel = ctx.citeItem?.label || 'page';
     const hasLoc = Boolean(ctx.citeItem?.locator);
-    const hits = locs.map((l) => hasLoc && curLabel === l);
-    results.push(...hits);
+    results.push(...locs.map((l) => hasLoc && curLabel === l));
   }
   if (attrs['is-numeric']) {
     const vars = attrs['is-numeric'].trim().split(/\s+/);
-    const hits = vars.map((v) => isNumericValue(resolveVariable(item, v, ctx)));
-    results.push(...hits);
+    results.push(...vars.map((v) => isNumericValue(resolveVariable(item, v, ctx))));
   }
   if (attrs['is-uncertain-date']) {
     const vars = attrs['is-uncertain-date'].trim().split(/\s+/);
-    const hits = vars.map((v) => Boolean(item[v]?.circa));
-    results.push(...hits);
+    results.push(...vars.map((v) => Boolean(item[v]?.circa)));
   }
   if (attrs.disambiguate) {
     results.push(Boolean(ctx.disambiguate));
@@ -800,9 +957,31 @@ function evaluateCondition(attrs, item, ctx) {
 }
 
 /**
- * Render an AST node, returning { runs, varsAttempted, varsRendered }.
- * Tracking varsAttempted / varsRendered implements CSL <group> implicit suppression accurately.
+ * Resolve <choose> nodes transparently so selected branch children participate directly
+ * in the enclosing <group> or <layout> delimiter (CSL 1.0.2 specification).
  */
+function expandTransparentNodes(nodes, item, ctx) {
+  const flat = [];
+  for (const child of nodes) {
+    if (child.tag === 'choose') {
+      for (const branch of child.children) {
+        if (branch.tag === 'if' || branch.tag === 'else-if') {
+          if (evaluateCondition(branch.attrs, item, ctx)) {
+            flat.push(...expandTransparentNodes(branch.children, item, ctx));
+            break;
+          }
+        } else if (branch.tag === 'else') {
+          flat.push(...expandTransparentNodes(branch.children, item, ctx));
+          break;
+        }
+      }
+    } else {
+      flat.push(child);
+    }
+  }
+  return flat;
+}
+
 function renderNode(el, item, ctx) {
   const { tag, attrs, children } = el;
 
@@ -810,9 +989,17 @@ function renderNode(el, item, ctx) {
     if (attrs.macro) {
       const macroNodes = ctx.style.macros.get(attrs.macro);
       if (!macroNodes) return { runs: [], varsAttempted: 0, varsRendered: 0 };
-      const inner = renderSequence(macroNodes, item, ctx, '');
-      const runs = wrapAffixes(inner.runs, attrs, ctx.locale);
-      return { runs, varsAttempted: inner.varsAttempted, varsRendered: inner.varsRendered };
+      if (ctx.macroDepth >= MAX_MACRO_DEPTH) {
+        throw httpError(400, `CSL macro recursion limit exceeded at "${attrs.macro}".`);
+      }
+      ctx.macroDepth += 1;
+      try {
+        const inner = renderSequence(macroNodes, item, ctx, '');
+        const runs = wrapAffixes(inner.runs, attrs, ctx.locale);
+        return { runs, varsAttempted: inner.varsAttempted, varsRendered: inner.varsRendered };
+      } finally {
+        ctx.macroDepth -= 1;
+      }
     }
     if (attrs.variable) {
       if (ctx.suppressedVars.has(attrs.variable)) {
@@ -856,6 +1043,7 @@ function renderNode(el, item, ctx) {
     const vars = String(attrs.variable || '').trim().split(/\s+/).filter(Boolean);
     const nameEl = children.find((c) => c.tag === 'name') || null;
     const labelEl = children.find((c) => c.tag === 'label') || null;
+    const etAlEl = children.find((c) => c.tag === 'et-al') || null;
     const subEl = children.find((c) => c.tag === 'substitute') || null;
     const labelIdx = children.findIndex((c) => c.tag === 'label');
     const nameIdx = children.findIndex((c) => c.tag === 'name');
@@ -875,7 +1063,7 @@ function renderNode(el, item, ctx) {
         const prevOrder = ctx.labelBeforeName;
         ctx.currentNamesVar = v;
         ctx.labelBeforeName = labelBeforeName;
-        const formatted = formatNameListNode(val, nameEl, labelEl, ctx);
+        const formatted = formatNameListNode(val, nameEl, labelEl, etAlEl, ctx);
         ctx.currentNamesVar = prevVar;
         ctx.labelBeforeName = prevOrder;
         if (formatted.length) {
@@ -887,12 +1075,17 @@ function renderNode(el, item, ctx) {
 
     if (!groups.length && subEl && !(ctx.suppressAuthor && vars.includes('author'))) {
       for (const candidate of subEl.children) {
-        const subRes = renderNode(candidate, item, ctx);
+        // In CSL, a <names> inside <substitute> inherits the parent <names>'s <name> and <label> if it doesn't define its own
+        let effCandidate = candidate;
+        if (candidate.tag === 'names' && (!candidate.children || !candidate.children.length)) {
+          const inheritedKids = [nameEl, labelEl, etAlEl].filter(Boolean);
+          effCandidate = { ...candidate, children: inheritedKids };
+        }
+        const subRes = renderNode(effCandidate, item, ctx);
         varsAttempted += subRes.varsAttempted;
         if (subRes.runs.length) {
           groups.push(subRes.runs);
           varsRendered += Math.max(1, subRes.varsRendered);
-          // CSL substitution suppresses the substituted variable later in the same item
           if (candidate.attrs?.variable) {
             for (const sv of candidate.attrs.variable.trim().split(/\s+/)) {
               ctx.suppressedVars.add(sv);
@@ -903,7 +1096,12 @@ function renderNode(el, item, ctx) {
       }
     }
 
-    const joined = joinRunGroups(groups, attrs.delimiter ?? ', ', ctx.locale.punctuationInQuote);
+    const namesDelimiter =
+      attrs.delimiter ??
+      ctx.sectionAttrs?.['names-delimiter'] ??
+      ctx.style.rootAttrs?.['names-delimiter'] ??
+      ', ';
+    const joined = joinRunGroups(groups, namesDelimiter, ctx.locale.punctuationInQuote);
     return {
       runs: wrapAffixes(joined, attrs, ctx.locale),
       varsAttempted: Math.max(1, varsAttempted),
@@ -923,22 +1121,12 @@ function renderNode(el, item, ctx) {
     const parts = children.filter((c) => c.tag === 'date-part');
     let runs = [];
     if (Array.isArray(dateVal['date-parts']) && dateVal['date-parts'].length) {
-      const effectiveParts = parts.length
-        ? parts
-        : (attrs.dateParts === 'year' || attrs['date-parts'] === 'year'
-          ? [{ tag: 'date-part', attrs: { name: 'year' }, children: [] }]
-          : [
-            { tag: 'date-part', attrs: { name: 'month', form: 'long', suffix: ' ' }, children: [] },
-            { tag: 'date-part', attrs: { name: 'day', suffix: ', ' }, children: [] },
-            { tag: 'date-part', attrs: { name: 'year' }, children: [] },
-          ]);
-
       if (dateVal['date-parts'].length >= 2) {
-        const startRuns = formatDateTuple(dateVal['date-parts'][0], effectiveParts, ctx.locale);
-        const endRuns = formatDateTuple(dateVal['date-parts'][1], effectiveParts, ctx.locale);
+        const startRuns = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale);
+        const endRuns = formatDateTuple(dateVal['date-parts'][1], parts, attrs, ctx.locale);
         runs = joinRunGroups([startRuns, endRuns], '–', ctx.locale.punctuationInQuote);
       } else {
-        runs = formatDateTuple(dateVal['date-parts'][0], effectiveParts, ctx.locale);
+        runs = formatDateTuple(dateVal['date-parts'][0], parts, attrs, ctx.locale);
       }
     } else if (typeof dateVal.literal === 'string' && dateVal.literal.trim()) {
       runs = makeRun(dateVal.literal.trim());
@@ -985,7 +1173,9 @@ function renderNode(el, item, ctx) {
     const plural =
       pluralAttr === 'always'
         ? true
-        : (pluralAttr === 'never' ? false : isPluralLocatorOrPage(val));
+        : (pluralAttr === 'never'
+          ? false
+          : Boolean((varName === 'locator' && ctx.citeItem?.locatorPlural) || isPluralLocatorOrPage(val)));
     const term = lookupTerm(ctx.locale, termName, attrs.form || 'long', plural);
     if (!term) return { runs: [], varsAttempted: 1, varsRendered: 0 };
     return {
@@ -996,21 +1186,12 @@ function renderNode(el, item, ctx) {
   }
 
   if (tag === 'choose') {
-    for (const branch of children) {
-      if (branch.tag === 'if' || branch.tag === 'else-if') {
-        if (evaluateCondition(branch.attrs, item, ctx)) {
-          return renderSequence(branch.children, item, ctx, '');
-        }
-      } else if (branch.tag === 'else') {
-        return renderSequence(branch.children, item, ctx, '');
-      }
-    }
-    return { runs: [], varsAttempted: 0, varsRendered: 0 };
+    const expanded = expandTransparentNodes([el], item, ctx);
+    return renderSequence(expanded, item, ctx, '');
   }
 
   if (tag === 'group') {
     const res = renderSequence(children, item, ctx, attrs.delimiter || '');
-    // CSL rule: if a group calls variables/macros that read variables and NONE rendered, suppress the whole group!
     if (res.varsAttempted > 0 && res.varsRendered === 0) {
       return { runs: [], varsAttempted: res.varsAttempted, varsRendered: 0 };
     }
@@ -1025,11 +1206,12 @@ function renderNode(el, item, ctx) {
 }
 
 function renderSequence(nodes, item, ctx, delimiter = '') {
+  const expanded = expandTransparentNodes(nodes, item, ctx);
   const groups = [];
   let varsAttempted = 0;
   let varsRendered = 0;
 
-  for (const child of nodes) {
+  for (const child of expanded) {
     const res = renderNode(child, item, ctx);
     varsAttempted += res.varsAttempted;
     varsRendered += res.varsRendered;
@@ -1089,10 +1271,24 @@ function compareSortKeys(a, b) {
   return 0;
 }
 
+function authorGroupKey(item) {
+  return (item.author || item.editor || [])
+    .map((n) => (n.family || n.literal || '').toLowerCase())
+    .join('|');
+}
+
 /**
  * Create a CSL engine instance for a compiled style, a map of sources, and optional locale XML.
+ * `citedIds` (optional iterable) restricts year-suffix and author-title disambiguation strictly
+ * to works actually cited in the manuscript, never leaking uncited library entries.
  */
-export function createCslProcessor({ styleXml, styleId = 'custom', sources = new Map(), localeXml = null }) {
+export function createCslProcessor({
+  styleXml,
+  styleId = 'custom',
+  sources = new Map(),
+  localeXml = null,
+  citedIds = null,
+}) {
   const style = compileCslStyle(styleXml, styleId);
   const baseLocale = localeXml ? mergeLocales(getDefaultLocale(), parseLocaleXml(localeXml)) : getDefaultLocale();
   const locale = mergeLocales(baseLocale, style.styleLocale);
@@ -1101,17 +1297,21 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
     ? sources
     : new Map((Array.isArray(sources) ? sources : Object.values(sources || {})).filter(Boolean).map((s) => [s.id, s]));
 
-  // Pre-compute year-suffix disambiguation for in-text author-date styles
+  // Scope disambiguation strictly to the cited set when provided
+  const disambigScopeIds = citedIds
+    ? [...new Set([...citedIds].filter((id) => sourceMap.has(id)))]
+    : [...sourceMap.keys()];
+
+  // 1. Year-suffix disambiguation (same author + same year among cited works)
   const yearSuffixMap = new Map();
   if (style.citation?.attrs?.['disambiguate-add-year-suffix'] === 'true') {
     const groups = new Map();
-    for (const [id, item] of sourceMap.entries()) {
-      const authorKey = (item.author || item.editor || [])
-        .map((n) => (n.family || n.literal || '').toLowerCase())
-        .join('|');
+    for (const id of disambigScopeIds) {
+      const item = sourceMap.get(id);
+      const aKey = authorGroupKey(item);
       const year = item.issued?.['date-parts']?.[0]?.[0];
-      if (!authorKey || year == null) continue;
-      const gk = `${authorKey}::${year}`;
+      if (!aKey || year == null) continue;
+      const gk = `${aKey}::${year}`;
       if (!groups.has(gk)) groups.set(gk, []);
       groups.get(gk).push(id);
     }
@@ -1119,16 +1319,54 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
       if (ids.length < 2) continue;
       ids.sort((a, b) => (sourceMap.get(a)?.title || '').localeCompare(sourceMap.get(b)?.title || ''));
       ids.forEach((id, idx) => {
-        const letter = String.fromCharCode(97 + (idx % 26));
-        yearSuffixMap.set(id, letter);
+        yearSuffixMap.set(id, String.fromCharCode(97 + (idx % 26)));
       });
+    }
+  }
+
+  // 2. Title disambiguation (e.g. MLA: same author across >= 2 cited works)
+  const disambiguateIds = new Set();
+  if (style.citation?.attrs?.['disambiguate-add-title'] === 'true') {
+    const byAuthor = new Map();
+    for (const id of disambigScopeIds) {
+      const item = sourceMap.get(id);
+      const aKey = authorGroupKey(item);
+      if (!aKey) continue;
+      if (!byAuthor.has(aKey)) byAuthor.set(aKey, []);
+      byAuthor.get(aKey).push(id);
+    }
+    for (const ids of byAuthor.values()) {
+      if (ids.length >= 2) {
+        for (const id of ids) disambiguateIds.add(id);
+      }
     }
   }
 
   const seenIds = new Set();
   const citedOrder = [];
   const citationNumberMap = new Map();
-  let lastSingleCitedId = null;
+  let lastSingleCite = null; // { id, locator, label }
+
+  function recordClusterHistory(clusterItems) {
+    for (const citeItem of clusterItems) {
+      const item = sourceMap.get(citeItem.key);
+      if (!item) continue;
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id);
+        citedOrder.push(item.id);
+        citationNumberMap.set(item.id, citedOrder.length);
+      }
+    }
+    if (clusterItems.length === 1 && sourceMap.has(clusterItems[0].key)) {
+      lastSingleCite = {
+        id: clusterItems[0].key,
+        locator: clusterItems[0].locator || '',
+        label: clusterItems[0].label || 'page',
+      };
+    } else {
+      lastSingleCite = null;
+    }
+  }
 
   function formatCitationCluster(clusterItems, { inText = false } = {}) {
     const layoutEl = style.citation?.children.find((c) => c.tag === 'layout') || null;
@@ -1138,12 +1376,10 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
     for (const citeItem of clusterItems) {
       const item = sourceMap.get(citeItem.key);
       if (!item) {
-        const missingRuns = makeRun(`[?${citeItem.key}]`);
-        renderedItems.push(missingRuns);
+        renderedItems.push(makeRun(`[?${citeItem.key}]`));
         continue;
       }
 
-      // Track citation order & position (check prior presence BEFORE marking seen)
       const alreadySeen = seenIds.has(item.id);
       if (!alreadySeen) {
         seenIds.add(item.id);
@@ -1151,14 +1387,25 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
         citationNumberMap.set(item.id, citedOrder.length);
       }
 
+      // Exact CSL 1.0.2 position semantics:
+      // - If previous single cite had a locator and current has NO locator -> 'subsequent' (NOT 'ibid', which would falsely imply the previous page!)
       let position = 'first';
-      if (clusterItems.length === 1 && lastSingleCitedId === item.id) {
-        position = citeItem.locator ? 'ibid-with-locator' : 'ibid';
+      if (clusterItems.length === 1 && lastSingleCite && lastSingleCite.id === item.id) {
+        const curLoc = citeItem.locator || '';
+        const curLbl = citeItem.label || 'page';
+        if (curLoc) {
+          position = (curLoc === lastSingleCite.locator && curLbl === lastSingleCite.label)
+            ? 'ibid'
+            : 'ibid-with-locator';
+        } else if (!lastSingleCite.locator) {
+          position = 'ibid';
+        } else {
+          position = 'subsequent';
+        }
       } else if (alreadySeen) {
         position = 'subsequent';
       }
 
-      // For narrative in-text citations on in-text styles: "Plato (2011, 274b)"
       const suppressAuthor = Boolean(citeItem.suppressAuthor || (inText && !style.isNoteStyle));
 
       const ctx = {
@@ -1174,7 +1421,8 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
         textForm: 'long',
         currentNamesVar: '',
         labelBeforeName: false,
-        disambiguate: false,
+        disambiguate: disambiguateIds.has(item.id),
+        macroDepth: 0,
       };
 
       const itemBody = layoutEl
@@ -1191,11 +1439,14 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
       renderedItems.push(joinRunGroups(pieces, '', locale.punctuationInQuote));
     }
 
-    // Update lastSingleCitedId for ibid tracking
     if (clusterItems.length === 1 && sourceMap.has(clusterItems[0].key)) {
-      lastSingleCitedId = clusterItems[0].key;
+      lastSingleCite = {
+        id: clusterItems[0].key,
+        locator: clusterItems[0].locator || '',
+        label: clusterItems[0].label || 'page',
+      };
     } else {
-      lastSingleCitedId = null;
+      lastSingleCite = null;
     }
 
     const delimiter = layoutEl?.attrs?.delimiter ?? '; ';
@@ -1204,7 +1455,6 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
       innerRuns = wrapAffixes(innerRuns, layoutEl.attrs, locale);
     }
 
-    // Narrative in-text prefix: "Plato (2011, 274b)"
     if (inText && !style.isNoteStyle && clusterItems.length === 1 && sourceMap.has(clusterItems[0].key)) {
       const item = sourceMap.get(clusterItems[0].key);
       const authorMacro = style.macros.get('author-short');
@@ -1221,7 +1471,8 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
         textForm: 'long',
         currentNamesVar: '',
         labelBeforeName: false,
-        disambiguate: false,
+        disambiguate: disambiguateIds.has(item.id),
+        macroDepth: 0,
       };
       const authorRuns = authorMacro
         ? renderSequence(authorMacro, item, ctx, '').runs
@@ -1270,6 +1521,7 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
       currentNamesVar: '',
       labelBeforeName: false,
       disambiguate: false,
+      macroDepth: 0,
     };
 
     const withSortKeys = uniqueItems.map((item) => ({
@@ -1287,6 +1539,7 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
         citationNumber: citationNumberMap.get(item.id) || null,
         yearSuffix: yearSuffixMap.get(item.id) || '',
         suppressedVars: new Set(),
+        macroDepth: 0,
       };
       let runs = layoutEl
         ? renderSequence(layoutEl.children, item, ctx, '').runs
@@ -1311,6 +1564,7 @@ export function createCslProcessor({ styleXml, styleId = 'custom', sources = new
       class: style.styleClass,
       isNoteStyle: style.isNoteStyle,
     },
+    recordClusterHistory,
     formatCitationCluster,
     formatBibliography,
   };

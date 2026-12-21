@@ -23,14 +23,46 @@
       <substitute>
         <names variable="editor">
           <name name-as-sort-order="all" and="symbol" sort-separator=", " initialize-with=". " delimiter=", " delimiter-precedes-last="always"/>
-          <label form="short" prefix=" (" suffix=")"/>
+          <label form="short" text-case="capitalize-first" prefix=" (" suffix=")"/>
         </names>
         <text variable="title" font-style="italic"/>
       </substitute>
     </names>
   </macro>
 
-  <macro name="issued-year">
+  <macro name="issued-year-cite">
+    <choose>
+      <if variable="issued original-date" match="all">
+        <group delimiter="/">
+          <date variable="original-date">
+            <date-part name="year"/>
+          </date>
+          <group>
+            <date variable="issued">
+              <date-part name="year"/>
+            </date>
+            <text variable="year-suffix"/>
+          </group>
+        </group>
+      </if>
+      <else-if variable="issued">
+        <date variable="issued">
+          <date-part name="year"/>
+        </date>
+        <text variable="year-suffix"/>
+      </else-if>
+      <else-if variable="original-date">
+        <date variable="original-date">
+          <date-part name="year"/>
+        </date>
+      </else-if>
+      <else>
+        <text term="no date" form="short"/>
+      </else>
+    </choose>
+  </macro>
+
+  <macro name="issued-year-bib">
     <choose>
       <if variable="issued">
         <date variable="issued">
@@ -45,6 +77,20 @@
       </else-if>
       <else>
         <text term="no date" form="short"/>
+      </else>
+    </choose>
+  </macro>
+
+  <macro name="edition-bib">
+    <choose>
+      <if is-numeric="edition">
+        <group delimiter=" ">
+          <number variable="edition" form="ordinal"/>
+          <text term="edition" form="short"/>
+        </group>
+      </if>
+      <else>
+        <text variable="edition"/>
       </else>
     </choose>
   </macro>
@@ -67,11 +113,23 @@
     </group>
   </macro>
 
+  <macro name="original-work-note">
+    <choose>
+      <if variable="issued original-date" match="all">
+        <group prefix="(Original work published " suffix=")">
+          <date variable="original-date">
+            <date-part name="year"/>
+          </date>
+        </group>
+      </if>
+    </choose>
+  </macro>
+
   <citation et-al-min="3" et-al-use-first="1" disambiguate-add-year-suffix="true">
     <layout prefix="(" suffix=")" delimiter="; ">
       <group delimiter=", ">
         <text macro="author-short"/>
-        <text macro="issued-year"/>
+        <text macro="issued-year-cite"/>
         <text macro="locator-cite"/>
       </group>
     </layout>
@@ -86,7 +144,7 @@
     <layout>
       <group delimiter=" ">
         <text macro="author-bib"/>
-        <text macro="issued-year" prefix="(" suffix=")."/>
+        <text macro="issued-year-bib" prefix="(" suffix=")."/>
         <choose>
           <if type="article-journal article-magazine article-newspaper" match="any">
             <group delimiter=". " suffix=".">
@@ -108,12 +166,15 @@
                 <text term="in" text-case="capitalize-first"/>
                 <names variable="editor">
                   <name and="symbol" initialize-with=". " delimiter=", "/>
-                  <label form="short" prefix=" (" suffix="),"/>
+                  <label form="short" text-case="capitalize-first" prefix=" (" suffix="),"/>
                 </names>
                 <text variable="container-title" font-style="italic"/>
-                <group prefix="(" suffix=")" delimiter=" ">
-                  <label variable="page" form="short"/>
-                  <text variable="page"/>
+                <group prefix="(" suffix=")" delimiter=", ">
+                  <text macro="edition-bib"/>
+                  <group delimiter=" ">
+                    <label variable="page" form="short"/>
+                    <text variable="page"/>
+                  </group>
                 </group>
               </group>
               <text variable="publisher"/>
@@ -123,10 +184,13 @@
             <group delimiter=". " suffix=".">
               <group delimiter=" ">
                 <text macro="title-bib"/>
-                <names variable="translator" prefix="(" suffix=")">
-                  <name and="symbol" initialize-with=". " delimiter=", "/>
-                  <label form="short" prefix=", "/>
-                </names>
+                <group prefix="(" suffix=")" delimiter=", ">
+                  <text macro="edition-bib"/>
+                  <names variable="translator">
+                    <name and="symbol" initialize-with=". " delimiter=", "/>
+                    <label form="short" text-case="capitalize-first" prefix=", "/>
+                  </names>
+                </group>
               </group>
               <text variable="publisher"/>
             </group>
@@ -138,6 +202,7 @@
             <text variable="URL"/>
           </if>
         </choose>
+        <text macro="original-work-note"/>
       </group>
     </layout>
   </bibliography>

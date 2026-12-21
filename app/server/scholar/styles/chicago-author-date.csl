@@ -32,12 +32,25 @@
 
   <macro name="issued-year">
     <choose>
-      <if variable="issued">
+      <if variable="issued original-date" match="all">
+        <group delimiter=" ">
+          <date variable="original-date" prefix="[" suffix="]">
+            <date-part name="year"/>
+          </date>
+          <group>
+            <date variable="issued">
+              <date-part name="year"/>
+            </date>
+            <text variable="year-suffix"/>
+          </group>
+        </group>
+      </if>
+      <else-if variable="issued">
         <date variable="issued">
           <date-part name="year"/>
         </date>
         <text variable="year-suffix"/>
-      </if>
+      </else-if>
       <else-if variable="original-date">
         <date variable="original-date">
           <date-part name="year"/>
@@ -56,6 +69,20 @@
       </if>
       <else>
         <text variable="title" font-style="italic"/>
+      </else>
+    </choose>
+  </macro>
+
+  <macro name="edition-bib">
+    <choose>
+      <if is-numeric="edition">
+        <group delimiter=" ">
+          <number variable="edition" form="ordinal"/>
+          <text term="edition" form="short"/>
+        </group>
+      </if>
+      <else>
+        <text variable="edition"/>
       </else>
     </choose>
   </macro>
@@ -125,11 +152,15 @@
           </if>
           <else>
             <group delimiter=". ">
-              <group delimiter=" ">
-                <text term="in" text-case="capitalize-first"/>
-                <text variable="container-title" font-style="italic"/>
+              <group delimiter=", ">
+                <group delimiter=" ">
+                  <text term="in" text-case="capitalize-first"/>
+                  <text variable="container-title" font-style="italic"/>
+                </group>
+                <text variable="page"/>
               </group>
               <text macro="secondary-bib"/>
+              <text macro="edition-bib"/>
               <group delimiter=": ">
                 <text variable="publisher-place"/>
                 <text variable="publisher"/>

@@ -41,6 +41,31 @@
     </choose>
   </macro>
 
+  <macro name="title-short">
+    <choose>
+      <if type="article-journal article-magazine article-newspaper chapter paper-conference entry-encyclopedia entry-dictionary webpage" match="any">
+        <text variable="title" form="short" quotes="true"/>
+      </if>
+      <else>
+        <text variable="title" form="short" font-style="italic"/>
+      </else>
+    </choose>
+  </macro>
+
+  <macro name="edition-bib">
+    <choose>
+      <if is-numeric="edition">
+        <group delimiter=" ">
+          <number variable="edition" form="ordinal"/>
+          <text term="edition" form="short"/>
+        </group>
+      </if>
+      <else>
+        <text variable="edition"/>
+      </else>
+    </choose>
+  </macro>
+
   <macro name="issued-year">
     <choose>
       <if variable="issued">
@@ -53,6 +78,16 @@
           <date-part name="year"/>
         </date>
       </else-if>
+    </choose>
+  </macro>
+
+  <macro name="original-year-bib">
+    <choose>
+      <if variable="issued original-date" match="all">
+        <date variable="original-date">
+          <date-part name="year"/>
+        </date>
+      </if>
     </choose>
   </macro>
 
@@ -70,10 +105,20 @@
     </choose>
   </macro>
 
-  <citation et-al-min="3" et-al-use-first="1">
+  <citation et-al-min="3" et-al-use-first="1" disambiguate-add-title="true">
     <layout prefix="(" suffix=")" delimiter="; ">
       <group delimiter=" ">
-        <text macro="author-short"/>
+        <choose>
+          <if disambiguate="true">
+            <group delimiter=", ">
+              <text macro="author-short"/>
+              <text macro="title-short"/>
+            </group>
+          </if>
+          <else>
+            <text macro="author-short"/>
+          </else>
+        </choose>
         <text macro="locator-cite"/>
       </group>
     </layout>
@@ -88,16 +133,18 @@
       <group delimiter=". ">
         <text macro="author-bib"/>
         <text macro="title-bib"/>
+        <text macro="original-year-bib"/>
         <group delimiter=", ">
           <text variable="container-title" font-style="italic"/>
           <names variable="translator">
-            <label form="verb" text-case="capitalize-first" suffix=" "/>
+            <label form="verb" suffix=" "/>
             <name and="text" delimiter=", "/>
           </names>
           <names variable="editor">
-            <label form="verb" text-case="capitalize-first" suffix=" "/>
+            <label form="verb" suffix=" "/>
             <name and="text" delimiter=", "/>
           </names>
+          <text macro="edition-bib"/>
           <group delimiter=" ">
             <text term="volume" form="short"/>
             <text variable="volume"/>
