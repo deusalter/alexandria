@@ -291,6 +291,25 @@ async function main() {
         (err) => err && err.statusCode === 403
       );
 
+      // Status-only confirmed-by-human / rejected-by-human (with no human.stance field) stays protected across retract & restore.
+      const hypPath = path.join(archiveDir, 'memory', 'agents', 'codex', 'hypotheses.jsonl');
+      await fs.appendFile(
+        hypPath,
+        JSON.stringify({ id: 'cx-h-77', kind: 'hypothesis', claim: 'Status-only confirmed.', confidence: 0.9, status: 'confirmed-by-human' }) + '\n',
+        'utf8'
+      );
+      await retractMemoryEntry(archiveDir, 'codex', 'cx-h-77', 'Retracting.');
+      await assert.rejects(
+        () => reviseMemoryEntry(archiveDir, 'codex', 'cx-h-77', { claim: 'Rewritten while withdrawn.' }),
+        (err) => err && err.statusCode === 403
+      );
+      const restoredStatusOnly = await restoreMemoryEntry(archiveDir, 'cx-h-77');
+      assert.equal(restoredStatusOnly.rawStatus, 'confirmed-by-human');
+      await assert.rejects(
+        () => reviseMemoryEntry(archiveDir, 'codex', 'cx-h-77', { claim: 'Rewritten after restore.' }),
+        (err) => err && err.statusCode === 403
+      );
+
       const confRes = await addMemoryEntry(archiveDir, 'claude', {
         kind: 'research',
         claim: 'Research Q',

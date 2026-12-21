@@ -411,6 +411,8 @@ function isContestedOrRejected(rawEntry) {
 function isHumanDecided(rawEntry) {
   const st = String(rawEntry?.status || '').toLowerCase();
   if (HUMAN_DECIDED_STATUSES.has(st)) return true;
+  const prevSt = String(rawEntry?.statusBeforeWithdraw || '').toLowerCase();
+  if (prevSt === 'confirmed-by-human' || prevSt === 'rejected-by-human') return true;
   const stance = String(rawEntry?.human?.stance || '').toLowerCase();
   if (stance === 'contested' || stance === 'confirmed' || stance === 'rejected') return true;
   if (rawEntry?.reply && typeof rawEntry.reply.text === 'string' && rawEntry.reply.text.length > 0) return true;
@@ -874,11 +876,19 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
       note,
       action: 'withdrawn',
     };
+    const rawStatusLower = String(raw.status || '').toLowerCase();
+    const preservedStatus =
+      raw.statusBeforeWithdraw ||
+      (rawStatusLower === 'confirmed-by-human' || rawStatusLower === 'rejected-by-human'
+        ? rawStatusLower
+        : undefined);
+
     const next = {
       ...raw,
       id: found.id,
       agent,
       status: 'withdrawn',
+      ...(preservedStatus ? { statusBeforeWithdraw: preservedStatus } : {}),
       sure: 0,
       confidence: 0,
       updated: today,
@@ -1051,6 +1061,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
 
     const wasConfirmed = !clearReply && (
       String(raw.status || '').toLowerCase() === 'confirmed-by-human' ||
+      String(raw.statusBeforeWithdraw || '').toLowerCase() === 'confirmed-by-human' ||
       String(raw.human?.stance || '').toLowerCase() === 'confirmed'
     );
 
@@ -1066,6 +1077,7 @@ export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, n
       replies: existingReplies,
       history: [...existingHistory, historyItem],
     };
+    delete next.statusBeforeWithdraw;
     if (clearReply) {
       delete next.human;
     } else if (wasConfirmed) {
