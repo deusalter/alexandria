@@ -1,0 +1,280 @@
+import path from 'node:path';
+
+const COMMON_SPELLING_LANGUAGES = [
+  'en-US', 'en-GB', 'en-CA', 'en-AU',
+  'fr', 'de', 'es', 'it', 'pt-BR', 'pt-PT',
+  'nl', 'sv', 'da', 'nb', 'pl', 'ru', 'uk',
+];
+
+function formatLanguageLabel(code) {
+  try {
+    const dn = new Intl.DisplayNames(['en'], { type: 'language' });
+    const name = dn.of(code);
+    return name ? `${name} (${code})` : code;
+  } catch {
+    return code;
+  }
+}
+
+/**
+ * Build the native application menu template with platform-idiomatic shortcuts.
+ */
+export function buildApplicationMenuTemplate({
+  platform = process.platform,
+  recentFiles = [],
+  spellcheck = { enabled: true, languages: [], available: [] },
+  focusMode = false,
+  isPackaged = false,
+  actions = {},
+} = {}) {
+  const isMac = platform === 'darwin';
+  const call = (name, ...args) => () => {
+    if (typeof actions[name] === 'function') {
+      actions[name](...args);
+    }
+  };
+
+  const recentFileItems = recentFiles.length
+    ? [
+        ...recentFiles.map((filePath) => ({
+          label: path.basename(filePath),
+          sublabel: path.dirname(filePath),
+          click: call('openRecentFile', filePath),
+        })),
+        { type: 'separator' },
+        { label: 'Clear Recently Opened', click: call('clearRecentFiles') },
+      ]
+    : [{ label: 'No Recent Files', enabled: false }];
+
+  const availableSpell = Array.isArray(spellcheck.available) ? spellcheck.available : [];
+  const activeSpell = new Set(Array.isArray(spellcheck.languages) ? spellcheck.languages : []);
+  const shownLanguages = availableSpell.length
+    ? [
+        ...activeSpell,
+        ...COMMON_SPELLING_LANGUAGES.filter((code) => availableSpell.includes(code) && !activeSpell.has(code)),
+      ].filter((code) => availableSpell.includes(code))
+    : [];
+
+  const spellingSubmenu = [
+    {
+      label: 'Check Spelling While Typing',
+      type: 'checkbox',
+      checked: Boolean(spellcheck.enabled),
+      click: call('toggleSpellcheck'),
+    },
+    ...(shownLanguages.length
+      ? [
+          { type: 'separator' },
+          ...shownLanguages.map((code) => ({
+            label: formatLanguageLabel(code),
+            type: 'checkbox',
+            checked: activeSpell.has(code),
+            click: call('toggleSpellLanguage', code),
+          })),
+        ]
+      : []),
+  ];
+
+  const appMenu = isMac
+    ? [
+        {
+          label: 'Alexandria',
+          submenu: [
+            { role: 'about', label: 'About Alexandria' },
+            { label: 'Check for Updates…', click: call('checkForUpdates') },
+            { type: 'separator' },
+            { role: 'services' },
+            { type: 'separator' },
+            { role: 'hide', label: 'Hide Alexandria' },
+            { role: 'hideOthers' },
+            { role: 'unhide' },
+            { type: 'separator' },
+            { role: 'quit', label: 'Quit Alexandria' },
+          ],
+        },
+      ]
+    : [];
+
+  const fileMenu = {
+    label: 'File',
+    submenu: [
+      {
+        label: 'Open Book (EPUB or PDF)…',
+        accelerator: 'CmdOrCtrl+O',
+        click: call('openBookDialog'),
+      },
+      {
+        label: 'Open Recent',
+        submenu: recentFileItems,
+      },
+      { type: 'separator' },
+      {
+        label: 'New Manuscript',
+        accelerator: 'CmdOrCtrl+N',
+        click: call('newManuscript'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Reveal Archive Folder',
+        click: call('revealArchiveFolder'),
+      },
+      { type: 'separator' },
+      isMac ? { role: 'close' } : { role: 'quit', label: 'Exit', accelerator: 'CmdOrCtrl+Q' },
+    ],
+  };
+
+  const editMenu = {
+    label: 'Edit',
+    submenu: [
+      { role: 'undo' },
+      { role: 'redo' },
+      { type: 'separator' },
+      { role: 'cut' },
+      { role: 'copy' },
+      { role: 'paste' },
+      ...(isMac
+        ? [{ role: 'pasteAndMatchStyle' }, { role: 'delete' }, { role: 'selectAll' }]
+        : [{ role: 'delete' }, { type: 'separator' }, { role: 'selectAll' }]),
+      { type: 'separator' },
+      {
+        label: 'Spelling',
+        submenu: spellingSubmenu,
+      },
+    ],
+  };
+
+  const viewMenu = {
+    label: 'View',
+    submenu: [
+      {
+        label: 'Focus Full Screen (Writing & Graph)',
+        type: 'checkbox',
+        checked: Boolean(focusMode),
+        accelerator: 'CmdOrCtrl+Shift+F',
+        click: call('toggleFocusMode'),
+      },
+      {
+        role: 'togglefullscreen',
+        accelerator: isMac ? 'Ctrl+Command+F' : 'F11',
+      },
+      { type: 'separator' },
+      {
+        label: 'Toggle Day / Night',
+        accelerator: 'CmdOrCtrl+Shift+D',
+        click: call('toggleLight'),
+      },
+      { type: 'separator' },
+      { role: 'resetZoom' },
+      { role: 'zoomIn' },
+      { role: 'zoomOut' },
+      { type: 'separator' },
+      { role: 'reload' },
+      ...(!isPackaged ? [{ role: 'toggleDevTools' }] : []),
+    ],
+  };
+
+  const goMenu = {
+    label: 'Go',
+    submenu: [
+      {
+        label: 'Back',
+        accelerator: isMac ? 'Cmd+[' : 'Alt+Left',
+        click: call('goBack'),
+      },
+      {
+        label: 'Forward',
+        accelerator: isMac ? 'Cmd+]' : 'Alt+Right',
+        click: call('goForward'),
+      },
+      { type: 'separator' },
+      {
+        label: 'Go to…',
+        accelerator: 'CmdOrCtrl+K',
+        click: call('openGoto'),
+      },
+      { type: 'separator' },
+      { label: 'Library', accelerator: 'CmdOrCtrl+1', click: call('navigate', '#library') },
+      { label: 'Reader', accelerator: 'CmdOrCtrl+2', click: call('navigate', '#reader') },
+      { label: 'Studio', accelerator: 'CmdOrCtrl+3', click: call('navigate', '#studio') },
+      { label: 'Your Memory', accelerator: 'CmdOrCtrl+4', click: call('navigate', '#human-memory') },
+      { label: 'Agents’ Memory', accelerator: 'CmdOrCtrl+5', click: call('navigate', '#agent-memory') },
+      { label: 'Discoveries', accelerator: 'CmdOrCtrl+6', click: call('navigate', '#discovery') },
+      { label: 'Graph', accelerator: 'CmdOrCtrl+7', click: call('navigate', '#graph') },
+    ],
+  };
+
+  const windowMenu = {
+    label: 'Window',
+    submenu: isMac
+      ? [{ role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' }]
+      : [{ role: 'minimize' }, { role: 'close' }],
+  };
+
+  const helpMenu = {
+    role: 'help',
+    label: 'Help',
+    submenu: [
+      {
+        label: 'Keyboard Shortcuts',
+        accelerator: 'CmdOrCtrl+/',
+        click: call('openHelp'),
+      },
+      {
+        label: 'Reveal Logs Folder',
+        click: call('revealLogsFolder'),
+      },
+      ...(!isMac
+        ? [
+            { type: 'separator' },
+            { label: 'Check for Updates…', click: call('checkForUpdates') },
+            { label: 'About Alexandria', click: call('about') },
+          ]
+        : []),
+    ],
+  };
+
+  return [...appMenu, fileMenu, editMenu, viewMenu, goMenu, windowMenu, helpMenu];
+}
+
+/**
+ * Build a context menu for spelling suggestions and standard text editing.
+ */
+export function buildContextMenuTemplate(params, { replaceMisspelling, addToDictionary } = {}) {
+  const items = [];
+
+  if (params && params.misspelledWord) {
+    const suggestions = Array.isArray(params.dictionarySuggestions) ? params.dictionarySuggestions : [];
+    if (suggestions.length) {
+      for (const word of suggestions.slice(0, 6)) {
+        items.push({
+          label: word,
+          click: () => replaceMisspelling && replaceMisspelling(word),
+        });
+      }
+    } else {
+      items.push({ label: 'No spelling suggestions', enabled: false });
+    }
+    items.push({ type: 'separator' });
+    items.push({
+      label: `Add “${params.misspelledWord}” to Dictionary`,
+      click: () => addToDictionary && addToDictionary(params.misspelledWord),
+    });
+    items.push({ type: 'separator' });
+  }
+
+  if (params && params.isEditable) {
+    items.push(
+      { role: 'undo' },
+      { role: 'redo' },
+      { type: 'separator' },
+      { role: 'cut' },
+      { role: 'copy' },
+      { role: 'paste' },
+      { role: 'selectAll' }
+    );
+  } else if (params && params.selectionText && params.selectionText.trim()) {
+    items.push({ role: 'copy' }, { role: 'selectAll' });
+  }
+
+  return items;
+}

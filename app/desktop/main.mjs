@@ -1,10 +1,41 @@
-import { app, BrowserWindow, shell } from 'electron';
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
 import { startServer } from '../server/index.mjs';
+import {
+  clearRecentFiles,
+  loadDesktopConfig,
+  pruneMissingRecentFiles,
+  recordRecentFile,
+  saveDesktopConfig,
+} from './config.mjs';
+import { extractDocumentPathsFromArgv, importDocumentViaServer, isSupportedDocumentPath } from './file-open.mjs';
+import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.mjs';
+import { RecoveryStore } from './recovery.mjs';
+import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
+import { applySpellcheckSettings } from './spelling.mjs';
+import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
+
+const FOCUS_MODE_CSS = `
+html.desktop-focus-mode #head { display: none !important; }
+html.desktop-focus-mode #main { top: 0 !important; }
+html.desktop-focus-mode[data-surface="graph"] .graph-bar { display: none !important; }
+`;
 
 function parseDesktopArgs(argv, env = process.env) {
   let archiveDir =
     typeof env.ALEXANDRIA_ARCHIVE === 'string' && env.ALEXANDRIA_ARCHIVE.trim()
       ? env.ALEXANDRIA_ARCHIVE.trim()
+      : undefined;
+  let userDataDir =
+    typeof env.ALEXANDRIA_USER_DATA === 'string' && env.ALEXANDRIA_USER_DATA.trim()
+      ? env.ALEXANDRIA_USER_DATA.trim()
       : undefined;
   let smokeTest =
     env.ALEXANDRIA_SMOKE_TEST === '1' ||
@@ -20,40 +51,82 @@ function parseDesktopArgs(argv, env = process.env) {
       const value = arg.slice('--archive='.length);
       if (!value) throw new Error('Missing value for --archive.');
       archiveDir = value;
+    } else if (arg === '--user-data-dir') {
+      const value = argv[++i];
+      if (!value) throw new Error('Missing value for --user-data-dir.');
+      userDataDir = value;
+    } else if (arg.startsWith('--user-data-dir=')) {
+      const value = arg.slice('--user-data-dir='.length);
+      if (!value) throw new Error('Missing value for --user-data-dir.');
+      userDataDir = value;
     } else if (arg === '--smoke-test') {
       smokeTest = true;
     }
   }
 
-  return { archiveDir, smokeTest };
+  const openFiles = extractDocumentPathsFromArgv(argv);
+  return { archiveDir, userDataDir, smokeTest, openFiles };
 }
 
-function isAllowedOrigin(targetUrl, allowedOrigin) {
-  try {
-    return new URL(targetUrl).origin === allowedOrigin;
-  } catch {
-    return false;
+function cssColorToHex(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (/^#[0-9a-fA-F]{6}$/.test(trimmed)) return trimmed;
+  if (/^#[0-9a-fA-F]{3}$/.test(trimmed)) {
+    return (
+      '#' +
+      trimmed[1] + trimmed[1] +
+      trimmed[2] + trimmed[2] +
+      trimmed[3] + trimmed[3]
+    );
   }
-}
-
-function openExternalIfHttp(targetUrl) {
-  try {
-    const parsed = new URL(targetUrl);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      void shell.openExternal(parsed.toString());
-    }
-  } catch {
-    // Ignore malformed external URLs.
+  const rgb = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/.exec(trimmed);
+  if (rgb) {
+    const hex = (n) => Math.max(0, Math.min(255, Number(n))).toString(16).padStart(2, '0');
+    return `#${hex(rgb[1])}${hex(rgb[2])}${hex(rgb[3])}`;
   }
+  return null;
 }
 
 const cliArgs = process.argv.slice(process.defaultApp ? 2 : 1);
-const { archiveDir, smokeTest } = parseDesktopArgs(cliArgs, process.env);
+const { archiveDir, userDataDir, smokeTest, openFiles: initialCliFiles } = parseDesktopArgs(cliArgs, process.env);
+
+let tempSmokeUserDataDir = null;
+if (userDataDir) {
+  app.setPath('userData', path.resolve(userDataDir));
+} else if (smokeTest) {
+  tempSmokeUserDataDir = fsSync.mkdtempSync(path.join(os.tmpdir(), 'alexandria-smoke-ud-'));
+  app.setPath('userData', tempSmokeUserDataDir);
+}
 
 let started = null;
 let closingPromise = null;
 let serverClosedForQuit = false;
 let mainWindow = null;
+let windowStateTracker = null;
+let desktopConfig = null;
+let recoveryStore = null;
+let spellState = { enabled: true, languages: [], available: [] };
+let focusMode = false;
+let currentLight = 'day';
+let currentSurface = 'library';
+let pendingOpenFiles = [...initialCliFiles];
+let flushingClose = false;
+let closeFlushed = false;
+let crashReloadCount = 0;
+
+function getAllowedOrigins() {
+  return started ? [`http://${started.host}:${started.port}`] : [];
+}
+
+function getUserDataDir() {
+  return app.getPath('userData');
+}
+
+function sendMenuAction(payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send('desktop:menu-action', payload);
+}
 
 async function closeServer() {
   if (!started) return;
@@ -63,6 +136,7 @@ async function closeServer() {
     closingPromise = instance.close().catch(() => {});
   }
   await closingPromise;
+  closingPromise = null;
 }
 
 function focusMainWindow() {
@@ -76,56 +150,521 @@ function focusMainWindow() {
   mainWindow.focus();
 }
 
-function createMainWindow(serverInfo) {
-  const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
-  const startUrl = `${allowedOrigin}/`;
+function syncThemeToChrome({ light, ground } = {}) {
+  const nextLight = light === 'night' ? 'night' : 'day';
+  currentLight = nextLight;
+  nativeTheme.themeSource = nextLight === 'night' ? 'dark' : 'light';
 
-  const win = new BrowserWindow({
-    width: 1440,
-    height: 920,
-    minWidth: 960,
-    minHeight: 640,
-    title: 'Alexandria',
-    show: false,
-    webPreferences: {
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const bgHex = cssColorToHex(ground) || (nextLight === 'night' ? '#171614' : '#efece4');
+    try {
+      mainWindow.setBackgroundColor(bgHex);
+    } catch {
+      // Ignore invalid color strings.
+    }
+  }
+}
+
+function setFocusMode(next) {
+  const active = Boolean(next);
+  focusMode = active;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (active && !mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(true);
+    } else if (!active && mainWindow.isFullScreen()) {
+      mainWindow.setFullScreen(false);
+    }
+    sendMenuAction({ action: 'focus-mode-changed', active });
+  }
+  rebuildMenu();
+}
+
+function toggleLightInRenderer() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  void mainWindow.webContents
+    .executeJavaScript(
+      `(() => {
+        if (window.AX && typeof window.AX.toggleLight === 'function') {
+          window.AX.toggleLight();
+          return true;
+        }
+        return false;
+      })()`,
+      true
+    )
+    .catch(() => {});
+}
+
+async function persistRecentFile(filePath) {
+  if (!desktopConfig || !filePath) return;
+  desktopConfig = recordRecentFile(desktopConfig, filePath);
+  try {
+    app.addRecentDocument(path.resolve(filePath));
+  } catch {
+    // Ignore on platforms/environments without OS recent documents support.
+  }
+  await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
+  rebuildMenu();
+}
+
+async function importFilesAndReveal(filePaths) {
+  if (!started || !Array.isArray(filePaths) || !filePaths.length) return;
+  const origin = `http://${started.host}:${started.port}`;
+  let lastWork = null;
+
+  for (const filePath of filePaths) {
+    if (!isSupportedDocumentPath(filePath)) continue;
+    try {
+      const result = await importDocumentViaServer({
+        filePath,
+        serverOrigin: origin,
+        authToken: started.token || null,
+      });
+      await persistRecentFile(filePath);
+      if (result && result.work) {
+        lastWork = result.work;
+      }
+      const title = (result && result.work && (result.work.title || result.work.short)) || path.basename(filePath);
+      sendMenuAction({ action: 'import-status', message: `Imported “${title}”.` });
+    } catch (err) {
+      const msg = err && err.message ? err.message : `Could not import ${path.basename(filePath)}.`;
+      sendMenuAction({ action: 'import-status', message: msg });
+      if (!smokeTest && mainWindow && !mainWindow.isDestroyed()) {
+        void dialog.showMessageBox(mainWindow, {
+          type: 'warning',
+          title: 'Could not open file',
+          message: path.basename(filePath),
+          detail: msg,
+        });
+      }
+    }
+  }
+
+  if (lastWork && lastWork.id && mainWindow && !mainWindow.isDestroyed()) {
+    const workId = String(lastWork.id);
+    const refreshed = await mainWindow.webContents
+      .executeJavaScript(
+        `(async (id) => {
+          try {
+            if (window.AX && window.AX.live && typeof window.AX.live.refreshCorpus === 'function') {
+              await window.AX.live.refreshCorpus();
+              if (window.AX.store) window.AX.store.set('libSel', id);
+              if (typeof window.AX.go === 'function') window.AX.go('#library/' + id);
+              else window.location.hash = '#library/' + id;
+              if (typeof window.AX.render === 'function') window.AX.render();
+              return true;
+            }
+          } catch {}
+          return false;
+        })(${JSON.stringify(workId)})`,
+        true
+      )
+      .catch(() => false);
+
+    if (!refreshed && !mainWindow.isDestroyed()) {
+      const targetUrl = `${origin}/ui/index.html#library/${encodeURIComponent(workId)}`;
+      await mainWindow.loadURL(targetUrl).catch(() => {});
+      if (!mainWindow.isDestroyed()) {
+        mainWindow.webContents.reload();
+      }
+    }
+  }
+}
+
+async function flushPendingOpenFiles() {
+  if (!pendingOpenFiles.length || !started || !mainWindow || mainWindow.isDestroyed()) return;
+  const queued = pendingOpenFiles.splice(0, pendingOpenFiles.length);
+  await importFilesAndReveal(queued);
+}
+
+async function openBookPickerDialog() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const result = await dialog.showOpenDialog(mainWindow, {
+    title: 'Open Book',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: 'Books (EPUB, PDF)', extensions: ['epub', 'pdf'] },
+      { name: 'EPUB Books', extensions: ['epub'] },
+      { name: 'PDF Documents', extensions: ['pdf'] },
+    ],
+  });
+  if (!result.canceled && result.filePaths.length) {
+    await importFilesAndReveal(result.filePaths);
+  }
+}
+
+function getSystemLocales() {
+  const locales = [];
+  if (typeof app.getPreferredSystemLanguages === 'function') {
+    try {
+      locales.push(...app.getPreferredSystemLanguages());
+    } catch {
+      // Ignore.
+    }
+  }
+  if (typeof app.getLocale === 'function') {
+    try {
+      const loc = app.getLocale();
+      if (loc) locales.push(loc);
+    } catch {
+      // Ignore.
+    }
+  }
+  return locales;
+}
+
+function applyAndRefreshSpellcheck() {
+  spellState = applySpellcheckSettings(session.defaultSession, {
+    enabled: desktopConfig ? desktopConfig.spellcheck.enabled : true,
+    savedLanguages: desktopConfig ? desktopConfig.spellcheck.languages : null,
+    preferredLocales: getSystemLocales(),
+  });
+}
+
+function rebuildMenu() {
+  if (smokeTest) return;
+  const template = buildApplicationMenuTemplate({
+    platform: process.platform,
+    recentFiles: desktopConfig ? desktopConfig.recentFiles : [],
+    spellcheck: spellState,
+    focusMode,
+    isPackaged: app.isPackaged,
+    actions: {
+      openBookDialog: () => void openBookPickerDialog(),
+      openRecentFile: (filePath) => void importFilesAndReveal([filePath]),
+      clearRecentFiles: async () => {
+        if (!desktopConfig) return;
+        desktopConfig = clearRecentFiles(desktopConfig);
+        try {
+          app.clearRecentDocuments();
+        } catch {
+          // Ignore.
+        }
+        await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
+        rebuildMenu();
+      },
+      newManuscript: () => sendMenuAction({ action: 'new-manuscript' }),
+      revealArchiveFolder: () => {
+        if (started && started.archiveDir) {
+          void shell.openPath(started.archiveDir);
+        }
+      },
+      revealLogsFolder: async () => {
+        const logsDir = path.join(getUserDataDir(), 'logs');
+        await fs.mkdir(logsDir, { recursive: true }).catch(() => {});
+        void shell.openPath(logsDir);
+      },
+      toggleSpellcheck: async () => {
+        if (!desktopConfig) return;
+        desktopConfig = {
+          ...desktopConfig,
+          spellcheck: {
+            ...desktopConfig.spellcheck,
+            enabled: !desktopConfig.spellcheck.enabled,
+          },
+        };
+        applyAndRefreshSpellcheck();
+        await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
+        rebuildMenu();
+      },
+      toggleSpellLanguage: async (code) => {
+        if (!desktopConfig) return;
+        const current = new Set(spellState.languages || []);
+        if (current.has(code) && current.size > 1) {
+          current.delete(code);
+        } else {
+          current.add(code);
+        }
+        desktopConfig = {
+          ...desktopConfig,
+          spellcheck: {
+            enabled: true,
+            languages: [...current],
+          },
+        };
+        applyAndRefreshSpellcheck();
+        await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
+        rebuildMenu();
+      },
+      toggleFocusMode: () => setFocusMode(!focusMode),
+      toggleLight: () => toggleLightInRenderer(),
+      goBack: () => sendMenuAction({ action: 'go-back' }),
+      goForward: () => sendMenuAction({ action: 'go-forward' }),
+      openGoto: () => sendMenuAction({ action: 'open-goto' }),
+      openHelp: () => sendMenuAction({ action: 'open-help' }),
+      navigate: (hash) => sendMenuAction({ action: 'navigate', hash }),
+      checkForUpdates: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        void dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'Check for Updates',
+          message: `Alexandria ${app.getVersion()}`,
+          detail: 'Automatic updates are not enabled while this repository is private.',
+        });
+      },
+      about: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        void dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'About Alexandria',
+          message: `Alexandria ${app.getVersion()}`,
+          detail: 'A local-first desktop app for reading, long-form writing, research, and memory.',
+        });
+      },
     },
   });
 
-  if (!smokeTest) {
-    win.once('ready-to-show', () => {
-      if (!win.isDestroyed()) {
-        win.show();
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function flushRendererSaves(win) {
+  return new Promise((resolve) => {
+    if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
+      resolve();
+      return;
+    }
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('desktop:close-ready', onReady);
+      resolve();
+    };
+    const onReady = (event) => {
+      if (event.sender !== win.webContents) return;
+      finish();
+    };
+    const timer = setTimeout(finish, 2400);
+    ipcMain.on('desktop:close-ready', onReady);
+    try {
+      win.webContents.send('desktop:prepare-close');
+    } catch {
+      finish();
+    }
+  });
+}
+
+function isMainSender(event) {
+  return Boolean(mainWindow && !mainWindow.isDestroyed() && event && event.sender === mainWindow.webContents);
+}
+
+function registerIpcHandlers() {
+  ipcMain.handle('desktop:get-state', (event) => {
+    if (!isMainSender(event)) return null;
+    return {
+      fullScreen: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()),
+      focusMode,
+      light: currentLight,
+      surface: currentSurface,
+      archiveDir: started ? started.archiveDir : null,
+      version: app.getVersion(),
+    };
+  });
+
+  ipcMain.handle('desktop:toggle-focus-mode', (event) => {
+    if (!isMainSender(event)) return { focusMode: false };
+    setFocusMode(!focusMode);
+    return { focusMode };
+  });
+
+  ipcMain.handle('desktop:open-book-dialog', async (event) => {
+    if (!isMainSender(event)) return { ok: false };
+    await openBookPickerDialog();
+    return { ok: true };
+  });
+
+  ipcMain.on('desktop:theme-changed', (event, payload) => {
+    if (!isMainSender(event)) return;
+    if (!payload || typeof payload !== 'object') return;
+    if (typeof payload.surface === 'string') {
+      currentSurface = payload.surface;
+    }
+    syncThemeToChrome({ light: payload.light, ground: payload.ground });
+  });
+
+  ipcMain.on('desktop:get-recovery-drafts-sync', (event) => {
+    if (!isMainSender(event) || !recoveryStore || !started) {
+      event.returnValue = {};
+      return;
+    }
+    try {
+      event.returnValue = recoveryStore.getDraftsForArchiveSync(started.archiveDir);
+    } catch {
+      event.returnValue = {};
+    }
+  });
+
+  ipcMain.on('desktop:save-draft', (event, payload) => {
+    if (!isMainSender(event) || !recoveryStore || !started || !payload || typeof payload !== 'object') return;
+    void recoveryStore.saveDraft(started.archiveDir, payload.key, payload).catch(() => {});
+  });
+
+  ipcMain.on('desktop:save-draft-sync', (event, payload) => {
+    if (!isMainSender(event) || !recoveryStore || !started || !payload || typeof payload !== 'object') {
+      event.returnValue = false;
+      return;
+    }
+    try {
+      event.returnValue = recoveryStore.saveDraftSync(started.archiveDir, payload.key, payload);
+    } catch {
+      event.returnValue = false;
+    }
+  });
+
+  ipcMain.on('desktop:clear-draft', (event, payload) => {
+    if (!isMainSender(event) || !recoveryStore || !started || !payload || typeof payload !== 'object') return;
+    void recoveryStore.clearDraft(started.archiveDir, payload.key).catch(() => {});
+  });
+
+  ipcMain.on('desktop:open-dropped-files', (event, filePaths) => {
+    if (!isMainSender(event) || !Array.isArray(filePaths)) return;
+    const valid = filePaths.filter((p) => typeof p === 'string' && isSupportedDocumentPath(p));
+    if (valid.length) {
+      void importFilesAndReveal(valid);
+    }
+  });
+
+  ipcMain.on('desktop:record-recent-files', (event, filePaths) => {
+    if (!isMainSender(event) || !Array.isArray(filePaths)) return;
+    for (const p of filePaths) {
+      if (typeof p === 'string' && isSupportedDocumentPath(p)) {
+        void persistRecentFile(p);
       }
+    }
+  });
+}
+
+async function createMainWindow(serverInfo) {
+  const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
+  const startUrl = `${allowedOrigin}/`;
+
+  const savedBounds = smokeTest ? null : await loadWindowState(getUserDataDir());
+  const resolvedBounds = resolveWindowBounds(
+    savedBounds,
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay()
+  );
+
+  const win = new BrowserWindow({
+    x: resolvedBounds.x,
+    y: resolvedBounds.y,
+    width: resolvedBounds.width,
+    height: resolvedBounds.height,
+    minWidth: MIN_WINDOW_WIDTH,
+    minHeight: MIN_WINDOW_HEIGHT,
+    title: 'Alexandria',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#171614' : '#efece4',
+    show: false,
+    webPreferences: getSecureWebPreferences(PRELOAD_PATH),
+  });
+
+  // Inject focus-mode CSS cleanly without modifying app/ui/ files.
+  win.webContents.on('did-finish-load', () => {
+    void win.webContents.insertCSS(FOCUS_MODE_CSS).catch(() => {});
+    if (focusMode) {
+      sendMenuAction({ action: 'focus-mode-changed', active: true });
+    }
+    if (!smokeTest) {
+      void flushPendingOpenFiles();
+    }
+  });
+
+  // Right-click spelling suggestions + edit context menu.
+  win.webContents.on('context-menu', (_event, params) => {
+    const items = buildContextMenuTemplate(params, {
+      replaceMisspelling: (word) => win.webContents.replaceMisspelling(word),
+      addToDictionary: (word) => win.webContents.session.addWordToSpellCheckerDictionary(word),
+    });
+    if (!items.length) return;
+    Menu.buildFromTemplate(items).popup({ window: win });
+  });
+
+  // Ensure leaving fullscreen always restores chrome cleanly.
+  win.on('leave-full-screen', () => {
+    if (focusMode) {
+      focusMode = false;
+      sendMenuAction({ action: 'focus-mode-changed', active: false });
+      rebuildMenu();
+    }
+  });
+
+  // Crash recovery: log locally and reload while preserving recovery drafts.
+  win.webContents.on('render-process-gone', (_event, details) => {
+    const reason = (details && details.reason) || 'unknown';
+    const exitCode = details && typeof details.exitCode === 'number' ? details.exitCode : null;
+    if (recoveryStore) {
+      void recoveryStore.recordCrash({
+        kind: 'render-process-gone',
+        reason,
+        exitCode,
+        route: currentSurface,
+      });
+    }
+    if (reason === 'clean-exit' || smokeTest || win.isDestroyed()) return;
+    crashReloadCount++;
+    if (crashReloadCount <= 3) {
+      void win.loadURL(startUrl).catch(() => {});
+    } else {
+      void dialog
+        .showMessageBox(win, {
+          type: 'error',
+          title: 'Alexandria reloaded after a crash',
+          message: 'The page stopped unexpectedly.',
+          detail: 'Any unsaved writing has been kept for recovery. Click Reload to open Alexandria again.',
+          buttons: ['Reload', 'Quit'],
+          defaultId: 0,
+        })
+        .then(({ response }) => {
+          if (response === 0 && !win.isDestroyed()) {
+            crashReloadCount = 0;
+            void win.loadURL(startUrl).catch(() => {});
+          } else {
+            app.quit();
+          }
+        });
+    }
+  });
+
+  if (!smokeTest) {
+    windowStateTracker = trackWindowState(win, getUserDataDir(), resolvedBounds);
+
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return;
+      if (resolvedBounds.isMaximized) {
+        win.maximize();
+      }
+      if (resolvedBounds.isFullScreen) {
+        win.setFullScreen(true);
+      }
+      win.show();
+    });
+
+    win.on('close', (event) => {
+      if (closeFlushed) return;
+      event.preventDefault();
+      if (flushingClose) return;
+      flushingClose = true;
+      void (async () => {
+        await flushRendererSaves(win);
+        if (windowStateTracker) {
+          await windowStateTracker.flush();
+        }
+        closeFlushed = true;
+        flushingClose = false;
+        if (!win.isDestroyed()) {
+          win.close();
+        }
+      })();
     });
   }
-
-  win.webContents.setWindowOpenHandler(({ url }) => {
-    if (!isAllowedOrigin(url, allowedOrigin)) {
-      openExternalIfHttp(url);
-    }
-    return { action: 'deny' };
-  });
-
-  win.webContents.on('will-navigate', (event, url) => {
-    if (!isAllowedOrigin(url, allowedOrigin)) {
-      event.preventDefault();
-      openExternalIfHttp(url);
-    }
-  });
-
-  win.webContents.on('will-redirect', (event, url) => {
-    if (!isAllowedOrigin(url, allowedOrigin)) {
-      event.preventDefault();
-      openExternalIfHttp(url);
-    }
-  });
 
   win.on('closed', () => {
     if (mainWindow === win) {
       mainWindow = null;
+      windowStateTracker = null;
+      closeFlushed = false;
+      flushingClose = false;
     }
   });
 
@@ -151,7 +690,17 @@ function runSmokeTest(win, serverInfo, startUrl) {
     if (!win.isDestroyed()) {
       win.destroy();
     }
+    if (recoveryStore) {
+      await recoveryStore.markCleanShutdown().catch(() => {});
+    }
     await closeServer();
+    if (tempSmokeUserDataDir) {
+      try {
+        fsSync.rmSync(tempSmokeUserDataDir, { recursive: true, force: true });
+      } catch {
+        // Ignore temp cleanup failure on Windows file locks.
+      }
+    }
     serverClosedForQuit = true;
     app.exit(exitCode);
   };
@@ -166,7 +715,7 @@ function runSmokeTest(win, serverInfo, startUrl) {
       },
       1
     );
-  }, 15000);
+  }, 20000);
 
   win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame) return;
@@ -184,9 +733,56 @@ function runSmokeTest(win, serverInfo, startUrl) {
 
   win.webContents.once('did-finish-load', async () => {
     try {
+      // Allow preload MutationObserver + initial IPC to settle.
+      await new Promise((r) => setTimeout(r, 120));
+
+      // If CLI documents were supplied (e.g. Explorer "Open with"), import them now.
+      if (pendingOpenFiles.length) {
+        await flushPendingOpenFiles();
+        await new Promise((r) => setTimeout(r, 120));
+      }
+
+      const dayThemeSource = nativeTheme.themeSource;
+
+      // Switch to night mode and verify dark titlebar follows the theme.
+      await win.webContents.executeJavaScript(
+        `(() => { if (window.AX && typeof window.AX.setLight === 'function') window.AX.setLight('night'); })()`,
+        true
+      );
+      await new Promise((r) => setTimeout(r, 120));
+      const nightThemeSource = nativeTheme.themeSource;
+
+      // Switch back to day mode.
+      await win.webContents.executeJavaScript(
+        `(() => { if (window.AX && typeof window.AX.setLight === 'function') window.AX.setLight('day'); })()`,
+        true
+      );
+      await new Promise((r) => setTimeout(r, 120));
+
       const check = await win.webContents.executeJavaScript(
-        `(() => {
+        `(async () => {
           const A = window.ALEXANDRIA;
+          const desktop = window.alexandriaDesktop;
+          const state = desktop && typeof desktop.getState === 'function' ? await desktop.getState() : null;
+          let remoteBlocked = false;
+          try {
+            await fetch('https://example.com/', { mode: 'no-cors' });
+          } catch {
+            remoteBlocked = true;
+          }
+          let notificationPermission = 'unknown';
+          try {
+            if (typeof Notification !== 'undefined' && typeof Notification.requestPermission === 'function') {
+              notificationPermission = await Notification.requestPermission();
+            }
+          } catch {
+            notificationPermission = 'denied';
+          }
+          const recoveredKeys = [];
+          for (let i = 0; i < sessionStorage.length; i++) {
+            const k = sessionStorage.key(i);
+            if (k && k.startsWith('alexandria.draft.')) recoveredKeys.push(k);
+          }
           return {
             title: document.title,
             url: window.location.href,
@@ -195,7 +791,14 @@ function runSmokeTest(win, serverInfo, startUrl) {
             works: Array.isArray(A?.works) ? A.works.length : -1,
             texts: Array.isArray(A?.texts) ? A.texts.length : -1,
             manuscripts: Array.isArray(A?.manuscripts) ? A.manuscripts.length : -1,
-            annotations: Array.isArray(A?.annotations) ? A.annotations.length : -1
+            annotations: Array.isArray(A?.annotations) ? A.annotations.length : -1,
+            hasDesktopApi: Boolean(desktop && desktop.isDesktop === true),
+            desktopKeys: desktop ? Object.keys(desktop).sort() : [],
+            noNodeLeak: typeof window.require === 'undefined' && typeof window.process === 'undefined' && typeof window.ipcRenderer === 'undefined',
+            remoteBlocked,
+            notificationPermission,
+            recoveredKeys,
+            desktopState: state
           };
         })()`,
         true
@@ -205,7 +808,13 @@ function runSmokeTest(win, serverInfo, startUrl) {
         check.live === true &&
         typeof check.title === 'string' &&
         check.title.includes('Alexandria') &&
-        check.works >= 0;
+        check.works >= 0 &&
+        check.hasDesktopApi === true &&
+        check.noNodeLeak === true &&
+        check.remoteBlocked === true &&
+        check.notificationPermission === 'denied' &&
+        dayThemeSource === 'light' &&
+        nightThemeSource === 'dark';
 
       await finish(
         {
@@ -219,6 +828,16 @@ function runSmokeTest(win, serverInfo, startUrl) {
           texts: check.texts,
           manuscripts: check.manuscripts,
           annotations: check.annotations,
+          hasDesktopApi: check.hasDesktopApi,
+          desktopKeys: check.desktopKeys,
+          noNodeLeak: check.noNodeLeak,
+          remoteBlocked: check.remoteBlocked,
+          notificationPermission: check.notificationPermission,
+          recoveredKeys: check.recoveredKeys,
+          dayThemeSource,
+          nightThemeSource,
+          recentFiles: desktopConfig ? desktopConfig.recentFiles : [],
+          spellLanguages: spellState.languages,
         },
         ok ? 0 : 1
       );
@@ -248,46 +867,117 @@ function runSmokeTest(win, serverInfo, startUrl) {
   });
 }
 
+// Handle macOS open-file before ready as well as after ready.
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  if (!isSupportedDocumentPath(filePath)) return;
+  if (started && mainWindow && !mainWindow.isDestroyed()) {
+    focusMainWindow();
+    void importFilesAndReveal([filePath]);
+  } else {
+    pendingOpenFiles.push(path.resolve(filePath));
+  }
+});
+
 const gotSingleInstanceLock = smokeTest ? true : app.requestSingleInstanceLock();
 
 if (!gotSingleInstanceLock) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, commandLine, workingDirectory) => {
     focusMainWindow();
+    const incomingFiles = extractDocumentPathsFromArgv(commandLine.slice(1), workingDirectory || process.cwd());
+    if (incomingFiles.length) {
+      if (started && mainWindow && !mainWindow.isDestroyed()) {
+        void importFilesAndReveal(incomingFiles);
+      } else {
+        pendingOpenFiles.push(...incomingFiles);
+      }
+    }
   });
 
   app.on('before-quit', (event) => {
-    if (serverClosedForQuit || !started) return;
+    if (serverClosedForQuit) return;
+    if (!started && !recoveryStore) return;
     event.preventDefault();
-    void closeServer().finally(() => {
+    void (async () => {
+      if (windowStateTracker) {
+        await windowStateTracker.flush().catch(() => {});
+      }
+      if (recoveryStore) {
+        await recoveryStore.markCleanShutdown().catch(() => {});
+      }
+      await closeServer();
       serverClosedForQuit = true;
       app.quit();
-    });
+    })();
   });
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin' || smokeTest) {
-      void closeServer().finally(() => {
+      void (async () => {
+        if (recoveryStore) {
+          await recoveryStore.markCleanShutdown().catch(() => {});
+        }
+        await closeServer();
         serverClosedForQuit = true;
         app.quit();
-      });
+      })();
     }
   });
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0 && started) {
-      createMainWindow(started);
+      void createMainWindow(started);
     } else {
       focusMainWindow();
     }
   });
 
+  app.on('web-contents-created', (_event, contents) => {
+    hardenWebContents(contents, {
+      getAllowedOrigins,
+      openExternal: (url) => shell.openExternal(url),
+    });
+  });
+
   app
     .whenReady()
     .then(async () => {
-      started = await startServer({ archiveDir, port: 0 });
-      createMainWindow(started);
+      const udDir = getUserDataDir();
+      recoveryStore = new RecoveryStore(udDir);
+
+      hardenSession(session.defaultSession, {
+        getAllowedOrigins,
+        allowDevTools: !app.isPackaged,
+      });
+
+      const [loadedConfig, startedServer] = await Promise.all([
+        loadDesktopConfig(udDir),
+        startServer({ archiveDir, port: 0 }),
+        recoveryStore.init(),
+      ]);
+
+      desktopConfig = loadedConfig;
+      started = startedServer;
+
+      applyAndRefreshSpellcheck();
+      registerIpcHandlers();
+      rebuildMenu();
+
+      await recoveryStore.markSessionStart(started.archiveDir).catch(() => {});
+      await createMainWindow(started);
+
+      // Prune stale recent files lazily in the background after window creation.
+      void pruneMissingRecentFiles(desktopConfig)
+        .then(async (pruned) => {
+          if (pruned.recentFiles.length !== desktopConfig.recentFiles.length) {
+            desktopConfig = pruned;
+            await saveDesktopConfig(udDir, desktopConfig).catch(() => {});
+            rebuildMenu();
+          }
+        })
+        .catch(() => {});
     })
     .catch(async (err) => {
       const message = err?.message || String(err);
