@@ -32,11 +32,14 @@ export function normalizeHref(url) {
   try {
     const parsed = new URL(s);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      const origin = parsed.origin;
+      const auth = parsed.username
+        ? `${parsed.username}${parsed.password ? `:${parsed.password}` : ''}@`
+        : '';
+      const authority = `${parsed.protocol}//${auth}${parsed.host}`;
       const pathname = encodeUriPart(parsed.pathname);
       const search = parsed.search ? '?' + encodeUriPart(parsed.search.slice(1)) : '';
       const hash = parsed.hash ? '#' + encodeUriPart(parsed.hash.slice(1), { encodeHash: true }) : '';
-      return `${origin}${pathname}${search}${hash}`;
+      return `${authority}${pathname}${search}${hash}`;
     }
     if (parsed.protocol === 'mailto:') {
       return encodeUriPart(parsed.href);
@@ -850,7 +853,7 @@ function findCodeSpanEnd(line, pos) {
  * When `requireLineEnd` is true (multi-line block comments), `-->` must end the line (trailing whitespace allowed),
  * so an ordinary arrow like `A --> B` never closes an unclosed line-start `<!--`.
  */
-function findCommentCloseOnLine(line, startIdx, { requireLineEnd = false } = {}) {
+function findCommentCloseOnLine(line, startIdx) {
   let i = startIdx;
   while (i < line.length) {
     if (line[i] === '`') {
@@ -858,9 +861,7 @@ function findCommentCloseOnLine(line, startIdx, { requireLineEnd = false } = {})
       if (endCode !== -1) { i = endCode; continue; }
     }
     if (line.startsWith('<!--', i)) return -1;
-    if (line.startsWith('-->', i)) {
-      if (!requireLineEnd || line.slice(i + 3).trim() === '') return i;
-    }
+    if (line.startsWith('-->', i)) return i;
     i++;
   }
   return -1;
@@ -902,6 +903,8 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
     if (inFence) continue;
 
     // Scan line using the exact same closer rule as the stripping loop.
+    if (findCommentCloseOnLine(line, 0) !== -1) return true;
+    // Abort if a nested `<!--` appears before any closer on this line.
     let i = 0;
     while (i < line.length) {
       if (line[i] === '`') {
@@ -909,9 +912,6 @@ function hasClosingCommentAhead(lines, startLineIdx, isBlockComment) {
         if (endCode !== -1) { i = endCode; continue; }
       }
       if (line.startsWith('<!--', i)) return false;
-      if (line.startsWith('-->', i)) {
-        if (!isBlockComment || line.slice(i + 3).trim() === '') return true;
-      }
       i++;
     }
   }
@@ -965,7 +965,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
     let i = 0;
     while (i < line.length) {
       if (inComment) {
-        const end = findCommentCloseOnLine(line, i, { requireLineEnd: inBlockComment });
+        const end = findCommentCloseOnLine(line, i);
         if (end === -1) {
           if (keepCurrentComment) res += line.slice(i);
           i = line.length;
@@ -1000,7 +1000,7 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
 
       if (line.startsWith('<!--', i)) {
         const isScholar = keepScholar && /^<!--\s*ax-/.test(line.slice(i));
-        const sameLineEnd = findCommentCloseOnLine(line, i + 4, { requireLineEnd: false });
+        const sameLineEnd = findCommentCloseOnLine(line, i + 4);
         const isBlockStart = line.slice(0, i).trim() === '';
         if (sameLineEnd !== -1) {
           if (isScholar) res += line.slice(i, sameLineEnd + 3);

@@ -689,14 +689,12 @@ try {
     assert.ok(!md.content.includes('real private note') && !md.content.includes('hidden note'), 'Real comment leaked into Markdown after stray backtick');
   });
 
-  await check('line-start stray <!-- before arrow, mid-line <!-- across headings/quotes, code --> inside comment, and strict URI encoding', async () => {
+  await check('multiline comment closing mid-line, mid-line <!-- across headings/quotes, code --> inside comment, and strict URI encoding', async () => {
     const { manuscript: m4 } = await createManuscript(tmpDir, { title: 'Comment Boundaries', kind: 'essay' });
     const body = [
-      '<!-- is how a comment opens.',
+      '<!-- Old opening, cut.',
       '',
-      'Two.',
-      '',
-      'The road goes A --> B.',
+      'SECRET second old paragraph. --> The sentence that stays.',
       '',
       'Type <!-- once.',
       '## A heading',
@@ -726,7 +724,8 @@ try {
     const docXml = xmlText.get('word/document.xml');
     const docRels = xmlText.get('word/_rels/document.xml.rels');
 
-    assert.ok(docXml.includes('Two.'), 'Line-start stray <!-- before A --> B deleted Two.');
+    assert.ok(!docXml.includes('Old opening') && !docXml.includes('SECRET'), 'Multiline block comment closing mid-line leaked private text');
+    assert.ok(docXml.includes('The sentence that stays.'), 'Text after multiline comment closer was lost');
     assert.ok(docXml.includes('A heading') && docXml.includes('item one'), 'Mid-line stray <!-- deleted heading/list');
     assert.ok(docXml.includes('Kept quoted paragraph.'), 'Mid-line stray <!-- deleted quoted paragraph across >');
     assert.ok(!docXml.includes('secret') && docXml.includes('Text ') && docXml.includes('more.'), 'Code --> inside multiline comment leaked private text');
@@ -735,7 +734,8 @@ try {
     assert.ok(docRels.includes('Target="https://example.com/?a=x%7Cy%5B1%5D%7B2%7D"'), `Invalid URI chars not encoded: ${docRels}`);
 
     const md = await exportManuscriptMarkdown(tmpDir, m4.id);
-    assert.ok(md.content.includes('Two.') && md.content.includes('Kept quoted paragraph.'), 'Stray <!-- deleted text in Markdown');
+    assert.ok(!md.content.includes('SECRET') && md.content.includes('The sentence that stays.'), 'Multiline comment closing mid-line failed in Markdown');
+    assert.ok(md.content.includes('Kept quoted paragraph.'), 'Stray <!-- deleted text in Markdown');
     assert.ok(!md.content.includes('secret') && !md.content.includes('second private para'), 'Private comments leaked in Markdown');
   });
 } finally {
