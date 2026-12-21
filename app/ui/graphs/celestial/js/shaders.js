@@ -397,7 +397,7 @@ void main(){
     float tide = iso(F, 0.47, 3.0 * uDpr) * 0.5;
     c = uWash[vC % 8] * (wash * 0.55 + tide * 0.6) + uInk * ink * 0.95;
   }
-  c *= uFig * vVis * focusK * cl.w * (uMode == 1 ? cl.y : 1.0 - cl.y) * smoothstep(-0.1, 0.7, uEpochF - cl.x);   // a figure exists only once its motif has entered her notes
+  c *= uFig * vVis * focusK * cl.w * (uMode == 1 ? cl.y : 1.0 - cl.y) * smoothstep(-0.1, 0.7, uEpochF - cl.x);   // a figure exists only once its motif has entered your notes
   if (max(c.r, max(c.g, c.b)) < 1e-5) discard;
   o = vec4(c, 1.0);
 }`;
@@ -578,7 +578,7 @@ void main(){
     rim += blk * 0.85 * uRimTicks;
     rim *= uPlate;
   }
-  // the dome: a horizon (Leith, 55° 59′ N) with a low skyline; below it the stars are still there, dimmed
+  // the dome: a northern horizon (55° 59′ N) with a low skyline; below it the stars are still there, dimmed
   float ground = 0.0, horizon = 0.0, alt = 1.0;
   if (uDome > 0.001) {
     vec2 qq = vec2(q.x * uMirror, q.y) / uScaleD;
