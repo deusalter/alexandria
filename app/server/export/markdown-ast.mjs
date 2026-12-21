@@ -67,8 +67,10 @@ export function smartenText(input) {
   // Ellipsis
   s = s.replace(/\.\.\./g, '\u2026');
 
-  // Opening double quotes after start, whitespace, opening brackets, or dashes.
-  s = s.replace(/(^|[\s(\[{\u2014\u2013\u2018])"(?=\S)/g, '$1\u201C');
+  // Opening double quotes: after start/whitespace/open-bracket before non-whitespace,
+  // or after em/en-dash only when starting a word (so `"What the--"?` and `(he cried "No--")` close properly).
+  s = s.replace(/(^|[\s(\[{\u2018])"(?=\S)/g, '$1\u201C');
+  s = s.replace(/([\u2014\u2013])"(?=[A-Za-z0-9\u00C0-\u024F\u2018'])/g, '$1\u201C');
   // Remaining double quotes are closing.
   s = s.replace(/"/g, '\u201D');
 
@@ -76,8 +78,9 @@ export function smartenText(input) {
   s = s.replace(/([A-Za-z0-9\u00C0-\u024F])'(?=[A-Za-z0-9\u00C0-\u024F])/g, '$1\u2019');
   // Leading apostrophe for elided years or words ('90s, 'tis, 'twas, 'em)
   s = s.replace(/(^|[\s(\[{\u2014\u2013\u201C])'(?=\d{2}s?\b|(?:tis|twas|twere|twill|em|cause|round|til)\b)/gi, '$1\u2019');
-  // Opening single quotes
-  s = s.replace(/(^|[\s(\[{\u2014\u2013\u201C])'(?=\S)/g, '$1\u2018');
+  // Opening single quotes (same dash rule)
+  s = s.replace(/(^|[\s(\[{\u201C])'(?=\S)/g, '$1\u2018');
+  s = s.replace(/([\u2014\u2013])'(?=[A-Za-z0-9\u00C0-\u024F\u201C"])/g, '$1\u2018');
   // Remaining single quotes are closing / apostrophes
   s = s.replace(/'/g, '\u2019');
 
@@ -157,15 +160,17 @@ function applySmartTypographyToInlines(nodes) {
     s = s.replace(/(\d)--(\d)/g, '$1\u2013$2');
     s = s.replace(/(^|[^-])--([^-]|$)/g, '$1\u2014$2');
     s = s.replace(/\.\.\./g, '\u2026');
-    // Opening double quote before non-whitespace (even across a SEP formatting boundary)
-    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2014\\u2013\\u2018${SEP}])"(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u201C');
+    // Opening double quote before non-whitespace (after dashes only before a word start so `"No--"?` closes).
+    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2018${SEP}])"(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u201C');
+    s = s.replace(new RegExp(`([\\u2014\\u2013]${SEP}*)"(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F\\u2018'])`, 'g'), '$1\u201C');
     s = s.replace(/"/g, '\u201D');
     // Apostrophe inside words (possibly across SEP)
     s = s.replace(new RegExp(`([A-Za-z0-9\\u00C0-\\u024F]${SEP}*)'(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F])`, 'g'), '$1\u2019');
     // Elided leading apostrophe ('90s, 'tis, etc.)
     s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2014\\u2013\\u201C${SEP}])'(?=${SEP}*(?:\\d{2}s?\\b|(?:tis|twas|twere|twill|em|cause|round|til)\\b))`, 'gi'), '$1\u2019');
     // Opening single quote
-    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u2014\\u2013\\u201C${SEP}])'(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u2018');
+    s = s.replace(new RegExp(`(^|[\\s(\\[{\\u201C${SEP}])'(?=${SEP}*[^\\s${SEP}])`, 'g'), '$1\u2018');
+    s = s.replace(new RegExp(`([\\u2014\\u2013]${SEP}*)'(?=${SEP}*[A-Za-z0-9\\u00C0-\\u024F\\u201C"])`, 'g'), '$1\u2018');
     s = s.replace(/'/g, '\u2019');
 
     const split = s.split(SEP);
@@ -177,14 +182,40 @@ function applySmartTypographyToInlines(nodes) {
 }
 
 /**
+ * Parse link destination and optional title from inside `(...)`.
+ * Examples: `https://example.com/a "A title"`, `<https://example.com/a> 'Title'`, `https://en.wikipedia.org/wiki/Mercury_(planet)`
+ */
+function parseLinkTarget(rawInsideParens) {
+  const trimmed = String(rawInsideParens || '').trim();
+  if (!trimmed) return { href: '', title: '' };
+  if (trimmed.startsWith('<')) {
+    const endAngle = trimmed.indexOf('>');
+    if (endAngle !== -1) {
+      const href = trimmed.slice(1, endAngle).trim();
+      const rest = trimmed.slice(endAngle + 1).trim();
+      const title = rest.replace(/^["'(]|["')]$/g, '');
+      return { href, title };
+    }
+  }
+  const titleMatch = /^(\S+)\s+(?:"([\s\S]*)"|'([\s\S]*)'|\(([\s\S]*)\))$/.exec(trimmed);
+  if (titleMatch) {
+    return {
+      href: titleMatch[1],
+      title: titleMatch[2] ?? titleMatch[3] ?? titleMatch[4] ?? '',
+    };
+  }
+  return { href: trimmed, title: '' };
+}
+
+/**
  * Parse inline Markdown formatting into AST nodes.
  */
-export function parseInlines(raw, { smartTypography = false } = {}) {
-  const nodes = parseInlinesRaw(raw);
+export function parseInlines(raw, { smartTypography = false, disableCitations = false } = {}) {
+  const nodes = parseInlinesRaw(raw, { disableCitations });
   return smartTypography ? applySmartTypographyToInlines(nodes) : nodes;
 }
 
-function parseInlinesRaw(raw) {
+function parseInlinesRaw(raw, { disableCitations = false } = {}) {
   const s = String(raw ?? '');
   const nodes = [];
   let buf = '';
@@ -275,28 +306,45 @@ function parseInlinesRaw(raw) {
       }
     }
 
-    // Citation [@key, locator] or Link [label](url)
+    // Image ![alt](src "title")
+    if (ch === '!' && s[i + 1] === '[') {
+      const closeBracket = findMatchingBracket(s, i + 1);
+      if (closeBracket !== -1 && s[closeBracket + 1] === '(') {
+        const closeParen = findMatchingParen(s, closeBracket + 1);
+        if (closeParen !== -1) {
+          const alt = s.slice(i + 2, closeBracket);
+          const { href: src, title } = parseLinkTarget(s.slice(closeBracket + 2, closeParen));
+          flush();
+          nodes.push({ type: 'image', alt, src, title });
+          i = closeParen + 1;
+          continue;
+        }
+      }
+    }
+
+    // Citation [@key, locator] or Link [label](url "title")
     if (ch === '[') {
       const closeBracket = findMatchingBracket(s, i);
       if (closeBracket !== -1) {
         const inner = s.slice(i + 1, closeBracket);
-        // Check link [label](url) supporting balanced parentheses inside URLs
+        // Check link [label](url) supporting balanced parentheses and optional title
         if (s[closeBracket + 1] === '(') {
           const closeParen = findMatchingParen(s, closeBracket + 1);
           if (closeParen !== -1) {
-            const href = s.slice(closeBracket + 2, closeParen).trim().replace(/^<|>$/g, '');
+            const { href, title } = parseLinkTarget(s.slice(closeBracket + 2, closeParen));
             flush();
             nodes.push({
               type: 'link',
               href,
-              children: parseInlinesRaw(inner),
+              ...(title ? { title } : {}),
+              children: parseInlinesRaw(inner, { disableCitations }),
             });
             i = closeParen + 1;
             continue;
           }
         }
         // Check citation [@key...]
-        if (inner.includes('@')) {
+        if (!disableCitations && inner.includes('@')) {
           const citationItems = parseCitationGroup(inner);
           if (citationItems) {
             flush();
@@ -319,7 +367,7 @@ function parseInlinesRaw(raw) {
         flush();
         nodes.push({
           type: 'strongEm',
-          children: parseInlinesRaw(s.slice(i + 3, close)),
+          children: parseInlinesRaw(s.slice(i + 3, close), { disableCitations }),
         });
         i = close + 3;
         continue;
@@ -334,7 +382,7 @@ function parseInlinesRaw(raw) {
         flush();
         nodes.push({
           type: 'strong',
-          children: parseInlinesRaw(s.slice(i + 2, close)),
+          children: parseInlinesRaw(s.slice(i + 2, close), { disableCitations }),
         });
         i = close + 2;
         continue;
@@ -348,7 +396,7 @@ function parseInlinesRaw(raw) {
         flush();
         nodes.push({
           type: 'strike',
-          children: parseInlinesRaw(s.slice(i + 2, close)),
+          children: parseInlinesRaw(s.slice(i + 2, close), { disableCitations }),
         });
         i = close + 2;
         continue;
@@ -362,7 +410,7 @@ function parseInlinesRaw(raw) {
         flush();
         nodes.push({
           type: 'em',
-          children: parseInlinesRaw(s.slice(i + 1, close)),
+          children: parseInlinesRaw(s.slice(i + 1, close), { disableCitations }),
         });
         i = close + 1;
         continue;
@@ -514,21 +562,38 @@ function extractFootnoteDefinitions(lines) {
         const label = def[1];
         const parts = [def[2]];
         i++;
+        let sawBlank = false;
         while (i < lines.length) {
           const next = lines[i];
           if (/^(?: {2,4}|\t)(.*)$/.test(next)) {
             parts.push(next.replace(/^(?: {2,4}|\t)/, ''));
+            sawBlank = false;
             i++;
           } else if (next.trim() === '') {
-            // Check if followed by an indented continuation paragraph
+            // Keep blank line if followed by an indented continuation paragraph
             let peek = i + 1;
             while (peek < lines.length && lines[peek].trim() === '') peek++;
             if (peek < lines.length && /^(?: {2,4}|\t)/.test(lines[peek])) {
               parts.push('');
+              sawBlank = true;
               i++;
             } else {
               break;
             }
+          } else if (
+            !sawBlank &&
+            !isFootnoteDefLine(next) &&
+            !isFenceLine(next) &&
+            !isHeadingLine(next) &&
+            !isSceneBreakLine(next) &&
+            !isBlockquoteLine(next) &&
+            !isUnorderedListLine(next) &&
+            !isOrderedListLine(next) &&
+            !isVerseLine(next)
+          ) {
+            // Lazy continuation line of a hard-wrapped footnote paragraph
+            parts.push(next.trim());
+            i++;
           } else {
             break;
           }
@@ -687,9 +752,16 @@ function parseBlocksFromLines(lines, options) {
         i++;
         break;
       }
+      const omCur = isOrderedListLine(cur);
       if (
         paraLines.length > 0 &&
-        (isFenceLine(cur) || isHeadingLine(cur) || isSceneBreakLine(cur) || isBlockquoteLine(cur) || isUnorderedListLine(cur) || isOrderedListLine(cur) || isVerseLine(cur))
+        (isFenceLine(cur) ||
+          isHeadingLine(cur) ||
+          isSceneBreakLine(cur) ||
+          isBlockquoteLine(cur) ||
+          isUnorderedListLine(cur) ||
+          (omCur && parseInt(omCur[2], 10) === 1) ||
+          isVerseLine(cur))
       ) {
         break;
       }
@@ -709,10 +781,90 @@ function parseBlocksFromLines(lines, options) {
 }
 
 /**
+ * Strip single- and multi-line HTML comments (`<!-- ... -->`, including blank lines inside)
+ * outside fenced code blocks and inline code spans.
+ */
+function stripHtmlComments(text) {
+  const lines = text.split('\n');
+  const out = [];
+  let inFence = false;
+  let fenceChar = '';
+  let inComment = false;
+
+  for (const line of lines) {
+    if (!inComment) {
+      const fence = isFenceLine(line);
+      if (fence) {
+        if (!inFence) { inFence = true; fenceChar = fence[1][0]; }
+        else if (fence[1][0] === fenceChar) { inFence = false; fenceChar = ''; }
+        out.push(line);
+        continue;
+      }
+      if (inFence) {
+        out.push(line);
+        continue;
+      }
+    }
+
+    let res = '';
+    let i = 0;
+    let codeTicks = 0;
+    while (i < line.length) {
+      if (inComment) {
+        const end = line.indexOf('-->', i);
+        if (end === -1) {
+          i = line.length;
+        } else {
+          inComment = false;
+          i = end + 3;
+        }
+        continue;
+      }
+
+      if (line[i] === '\\' && codeTicks === 0 && i + 1 < line.length) {
+        res += line[i] + line[i + 1];
+        i += 2;
+        continue;
+      }
+
+      if (line[i] === '`') {
+        let count = 1;
+        while (line[i + count] === '`') count++;
+        if (codeTicks === 0) codeTicks = count;
+        else if (codeTicks === count) codeTicks = 0;
+        res += line.slice(i, i + count);
+        i += count;
+        continue;
+      }
+
+      if (codeTicks === 0 && line.startsWith('<!--', i)) {
+        const end = line.indexOf('-->', i + 4);
+        if (end !== -1) {
+          i = end + 3;
+        } else {
+          inComment = true;
+          i = line.length;
+        }
+        continue;
+      }
+
+      res += line[i];
+      i++;
+    }
+
+    // If the entire line was inside/only a comment, keep blank line only if it wasn't comment-only
+    if (res.trim() !== '' || (line.trim() === '' && !inComment)) {
+      out.push(res);
+    }
+  }
+  return out.join('\n');
+}
+
+/**
  * Parse a chapter's Markdown into `{ blocks, footnotes }`.
  */
 export function parseMarkdown(raw, { smartTypography = true } = {}) {
-  const normalized = String(raw ?? '').replace(/\r\n?/g, '\n');
+  const normalized = stripHtmlComments(String(raw ?? '').replace(/\r\n?/g, '\n'));
   const lines = normalized.split('\n');
   const { bodyLines, footnoteRaw } = extractFootnoteDefinitions(lines);
   const blocks = parseBlocksFromLines(bodyLines, { smartTypography });
@@ -732,6 +884,7 @@ export function inlinesToPlainText(inlines) {
   let out = '';
   for (const node of inlines || []) {
     if (node.type === 'text' || node.type === 'code') out += node.text;
+    else if (node.type === 'image') out += node.alt || '';
     else if (node.type === 'lineBreak') out += '\n';
     else if (node.children) out += inlinesToPlainText(node.children);
     else if (node.type === 'citation') out += node.raw || '';

@@ -99,8 +99,68 @@ function stripLeadingDuplicateTitle(rawText, chapterTitle) {
   return trimmed;
 }
 
+/**
+ * Apply a string transform to non-code, non-escaped portions of a single Markdown line.
+ */
+function transformOutsideCodeSpans(line, transform) {
+  let out = '';
+  let plain = '';
+  let i = 0;
+
+  const flushPlain = () => {
+    if (!plain) return;
+    out += transform(plain);
+    plain = '';
+  };
+
+  while (i < line.length) {
+    if (line[i] === '\\' && i + 1 < line.length) {
+      flushPlain();
+      out += line[i] + line[i + 1];
+      i += 2;
+      continue;
+    }
+    if (line[i] === '`') {
+      let tickCount = 1;
+      while (line[i + tickCount] === '`') tickCount++;
+      const delim = '`'.repeat(tickCount);
+      const close = line.indexOf(delim, i + tickCount);
+      if (close !== -1) {
+        flushPlain();
+        out += line.slice(i, close + tickCount);
+        i = close + tickCount;
+        continue;
+      }
+    }
+    plain += line[i];
+    i++;
+  }
+  flushPlain();
+  return out;
+}
+
+function collectDefinedFootnoteLabels(lines) {
+  const defined = new Set();
+  let inFence = false;
+  let fenceChar = '';
+  for (const line of lines) {
+    const fence = /^(`{3,}|~{3,})/.exec(line.trim());
+    if (fence) {
+      if (!inFence) { inFence = true; fenceChar = fence[1][0]; }
+      else if (fence[1][0] === fenceChar) { inFence = false; fenceChar = ''; }
+      continue;
+    }
+    if (!inFence) {
+      const def = /^\[\^([^\s\]]+)\]:/.exec(line);
+      if (def) defined.add(def[1]);
+    }
+  }
+  return defined;
+}
+
 function stripFootnotesFromMarkdown(raw) {
   const lines = String(raw || '').replace(/\r\n?/g, '\n').split('\n');
+  const definedLabels = collectDefinedFootnoteLabels(lines);
   const out = [];
   let inFence = false;
   let fenceChar = '';
@@ -117,45 +177,58 @@ function stripFootnotesFromMarkdown(raw) {
     }
     if (!inFence && /^\[\^([^\s\]]+)\]:\s*/.test(line)) {
       i++;
+      let sawBlank = false;
       while (i < lines.length) {
         const next = lines[i];
         if (/^(?: {2,4}|\t)/.test(next)) {
+          sawBlank = false;
           i++;
         } else if (next.trim() === '') {
           let peek = i + 1;
           while (peek < lines.length && lines[peek].trim() === '') peek++;
           if (peek < lines.length && /^(?: {2,4}|\t)/.test(lines[peek])) {
+            sawBlank = true;
             i++;
           } else {
             break;
           }
+        } else if (!sawBlank && !/^(?:\[\^[^\s\]]+\]:|#{1,6}\s|>|[-*+]\s|\d+[.)]\s|```|~~~|\*\s*\*\s*\*|-\s*-\s*-|_\s*_\s*_|\|)/.test(next)) {
+          i++;
         } else {
           break;
         }
       }
       continue;
     }
-    out.push(inFence ? line : line.replace(/\[\^([^\s\]]+)\]/g, ''));
+    if (inFence) {
+      out.push(line);
+    } else {
+      out.push(
+        transformOutsideCodeSpans(line, (chunk) =>
+          chunk.replace(/\[\^([^\s\]]+)\]/g, (full, lbl) => (definedLabels.has(lbl) ? '' : full))
+        )
+      );
+    }
     i++;
   }
   return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
 }
 
 /**
- * Scope chapter footnote labels so two chapters using `[^1]` do not collide in a single combined file.
+ * Scope chapter footnote labels so two chapters defining `[^1]` do not collide in a single combined file.
+ * Only touches labels that are actually defined as footnotes, skipping fenced and inline code.
  */
 function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
   const text = String(raw || '').replace(/\r\n?/g, '\n');
-  const labelsInChapter = new Set();
-  for (const m of text.matchAll(/\[\^([^\s\]]+)\]/g)) {
-    labelsInChapter.add(m[1]);
-  }
+  const lines = text.split('\n');
+  const definedLabels = collectDefinedFootnoteLabels(lines);
+
   const renameMap = new Map();
-  for (const label of labelsInChapter) {
+  for (const label of definedLabels) {
     if (usedLabels.has(label)) {
       let candidate = `ch${chapterNum}-${label}`;
       let suffix = 2;
-      while (usedLabels.has(candidate) || labelsInChapter.has(candidate)) {
+      while (usedLabels.has(candidate) || definedLabels.has(candidate)) {
         candidate = `ch${chapterNum}-${label}-${suffix++}`;
       }
       renameMap.set(label, candidate);
@@ -166,7 +239,6 @@ function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
   }
   if (renameMap.size === 0) return text;
 
-  const lines = text.split('\n');
   let inFence = false;
   let fenceChar = '';
   return lines
@@ -178,10 +250,12 @@ function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
         return line;
       }
       if (inFence) return line;
-      return line.replace(/\[\^([^\s\]]+)\]/g, (full, lbl) => {
-        const next = renameMap.get(lbl);
-        return next ? `[^${next}]` : full;
-      });
+      return transformOutsideCodeSpans(line, (chunk) =>
+        chunk.replace(/\[\^([^\s\]]+)\]/g, (full, lbl) => {
+          const next = renameMap.get(lbl);
+          return next ? `[^${next}]` : full;
+        })
+      );
     })
     .join('\n');
 }
@@ -524,12 +598,24 @@ export async function formatPassageCitation(archiveDir, params = {}) {
   const locSpec = [chapter && !locator ? chapter : '', locator].filter(Boolean).join(', ');
   const citeTag = locSpec ? `[@${citeKey}, ${locSpec}]` : `[@${citeKey}]`;
 
+  const alreadyQuoted =
+    (quote.startsWith('\u201C') && quote.endsWith('\u201D')) ||
+    (quote.startsWith('"') && quote.endsWith('"')) ||
+    (quote.startsWith('\u2018') && quote.endsWith('\u2019'));
+  const wrappedQuote = alreadyQuoted ? quote : `\u201C${quote}\u201D`;
+
   const isParenthetical = style === 'mla' || style === 'apa';
   const text = isParenthetical
-    ? `\u201C${quote}\u201D ${citationPlain}`.trim()
-    : (citationPlain ? `\u201C${quote}\u201D \u2014 ${citationPlain}` : `\u201C${quote}\u201D`);
+    ? `${wrappedQuote} ${citationPlain}`.trim()
+    : (citationPlain ? `${wrappedQuote} \u2014 ${citationPlain}` : wrappedQuote);
 
-  const quotedMdLines = quote.split(/\r?\n/).map((line) => `> ${line}`).join('\n');
+  const mdParas = quote.split(/\r?\n\s*\r?\n/).map((para) => {
+    const pLines = para.split(/\r?\n/);
+    return pLines
+      .map((line, idx) => (idx < pLines.length - 1 ? `> ${line}  ` : `> ${line}`))
+      .join('\n');
+  });
+  const quotedMdLines = mdParas.join('\n>\n');
   const markdown = citationMd
     ? `${quotedMdLines}\n>\n> \u2014 ${citationMd}`
     : quotedMdLines;

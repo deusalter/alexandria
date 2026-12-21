@@ -464,6 +464,80 @@ try {
     assert.ok(cited.citation.includes('Inferno (1320)'));
     assert.ok(cited.citation.includes('Canto I'));
     assert.ok(cited.html.includes('<br/>'), `Expected <br/> for verse line breaks in HTML: ${cited.html}`);
+    assert.ok(cited.markdown.includes('Midway upon the journey of our life  \n> I found myself'), `Expected hard breaks in Markdown verse citation: ${cited.markdown}`);
+
+    // Already-quoted passage must not be double-wrapped
+    const preQuoted = await formatPassageCitation(tmpDir, {
+      quote: '\u201CThrough me the way.\u201D',
+      title: 'Inferno',
+      author: 'Dante Alighieri',
+    });
+    assert.ok(!preQuoted.text.startsWith('\u201C\u201C'), `Double-wrapped quotes: ${preQuoted.text}`);
+  });
+
+  await check('re-review edge cases: code spans, hard-wrapped footnotes, multiline comments, unresolved brackets, years, link titles, dash quotes, images, sceneBreak', async () => {
+    const { manuscript: edge } = await createManuscript(tmpDir, { title: 'Re-review Edge Cases', kind: 'essay' });
+    const ch1 = [
+      'Match `[^0-9]+` here.',
+      '',
+      'B.[^b]',
+      '',
+      '<!-- private note',
+      '',
+      'second thought -->',
+      '',
+      '[Editor: *do not* mail "them" @alice -- ever.]',
+      '',
+      '[ask @alice first.[^note1]]',
+      '',
+      'He was born in the spring of',
+      '1984. It was cold.',
+      '',
+      'See [T](https://example.com/a "A title") and ![a map](map.png) here.',
+      '',
+      '"What the--"? (he cried "No--") He paused--"Well."',
+      '',
+      '***',
+      '',
+      '[^b]: A footnote hard wrapped',
+      'onto a second line.',
+      '',
+      '[^note1]: The note that matters.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, edge.id, 1, { title: 'First', text: ch1 });
+    await saveManuscriptChapter(tmpDir, edge.id, 2, {
+      title: 'Second',
+      text: 'And `[^0-9]` again.',
+    });
+
+    const docx = await exportManuscriptDocx(tmpDir, edge.id, { preset: 'essay', sceneBreak: '***' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+    const fnXml = xmlText.get('word/footnotes.xml');
+
+    assert.ok(!docXml.includes('private note') && !docXml.includes('second thought'), 'Multiline HTML comment leaked into Word');
+    assert.ok(fnXml.includes('onto a second line.'), 'Hard-wrapped footnote continuation moved out of footnote');
+    assert.ok(!docXml.includes('onto a second line.'), 'Hard-wrapped footnote continuation leaked into body');
+    assert.ok(fnXml.includes('The note that matters.'), 'Footnote inside unresolved bracketed @ text was lost');
+    assert.ok(!docXml.includes('*do not*') && docXml.includes('<w:i/>') && docXml.includes('do not'), 'Unresolved bracketed @ text was not parsed as Markdown');
+    assert.ok(docXml.includes('spring of 1984. It was cold.'), 'Wrapped line starting with year turned into a list');
+    assert.ok(docRels.includes('Target="https://example.com/a"'), `Link title corrupted URI in rels: ${docRels}`);
+    assert.ok(!docXml.includes('!a map'), 'Image left stray ! in text');
+    assert.ok(docXml.includes('See ') && docXml.includes('a map'), 'Image alt text missing');
+    assert.ok(docXml.includes('\u201CWhat the\u2014\u201D?'), `Wrong closing quote after em-dash + ?: ${docXml}`);
+    assert.ok(docXml.includes('(he cried \u201CNo\u2014\u201D)'), `Wrong closing quote after em-dash + ): ${docXml}`);
+    assert.ok(docXml.includes('He paused\u2014\u201CWell.\u201D'), `Opening quote after em-dash failed: ${docXml}`);
+    assert.ok(docXml.includes('<w:t xml:space="preserve">* * *</w:t>'), 'sceneBreak: "***" did not print "* * *"');
+
+    // Single-file Markdown must NOT rewrite `[^0-9]` in code spans, and includeFootnotes: false must preserve code spans
+    const md = await exportManuscriptMarkdown(tmpDir, edge.id);
+    assert.ok(md.content.includes('`[^0-9]+`') && md.content.includes('`[^0-9]`'), 'Markdown rewrote [^0-9] inside inline code');
+    assert.ok(!md.content.includes('ch2-0-9'), 'Code span [^0-9] was treated as colliding footnote');
+
+    const mdNoFn = await exportManuscriptMarkdown(tmpDir, edge.id, { includeFootnotes: false });
+    assert.ok(mdNoFn.content.includes('`[^0-9]+`'), 'includeFootnotes: false deleted [^0-9] inside inline code');
+    assert.ok(!mdNoFn.content.includes('The note that matters.') && !mdNoFn.content.includes('onto a second line.'), 'Hard-wrapped footnote definition remained when includeFootnotes: false');
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });

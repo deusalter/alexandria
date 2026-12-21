@@ -7,6 +7,7 @@ import {
   isSafeHref,
   loadArchiveSources,
   loadManuscriptForExport,
+  parseInlines,
   parseMarkdown,
   smartenText,
   surnameOf,
@@ -34,7 +35,10 @@ function resolveFont(preset, options) {
 }
 
 function resolveSceneBreak(preset, options) {
-  if (options.sceneBreak && options.sceneBreak !== 'auto') return options.sceneBreak;
+  if (options.sceneBreak && options.sceneBreak !== 'auto') {
+    if (options.sceneBreak === '***') return '* * *';
+    return options.sceneBreak;
+  }
   return preset === 'manuscript' ? '#' : '* * *';
 }
 
@@ -120,7 +124,7 @@ function renderPageBreak() {
   return '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 }
 
-function createDocxContext({ preset, font, citationStyle, sourcesMap }) {
+function createDocxContext({ preset, font, citationStyle, sourcesMap, smartTypography }) {
   const footnotes = []; // { id, blocks }
   const hyperlinks = []; // { rId, href } in document.xml
   const hyperlinkByUrl = new Map();
@@ -170,6 +174,7 @@ function createDocxContext({ preset, font, citationStyle, sourcesMap }) {
     font,
     citationStyle,
     sourcesMap,
+    smartTypography,
     footnotes,
     hyperlinks,
     footnoteHyperlinks,
@@ -201,6 +206,8 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
       xml += renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, strike: true }, allowFootnotes);
     } else if (node.type === 'code') {
       xml += renderTextRun(node.text, { ...styleState, rStyle: 'InlineCode' });
+    } else if (node.type === 'image') {
+      if (node.alt) xml += renderTextRun(node.alt, styleState);
     } else if (node.type === 'lineBreak') {
       xml += '<w:r><w:br/></w:r>';
     } else if (node.type === 'link') {
@@ -222,8 +229,12 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
     } else if (node.type === 'citation') {
       const { inlines: citeInlines, citedSources, resolvedCount } = formatCitationInlines(node, ctx.sourcesMap, ctx.citationStyle);
       if (resolvedCount === 0) {
-        // Leave unresolved bracketed @ text verbatim so ordinary prose/emails are never altered.
-        xml += renderTextRun(node.raw, styleState);
+        // Parse unresolved bracketed @ text as ordinary inline Markdown so formatting, quotes, and footnotes work normally.
+        const fallbackNodes = parseInlines(node.raw, {
+          smartTypography: ctx.smartTypography,
+          disableCitations: true,
+        });
+        xml += renderInlines(fallbackNodes, ctx, chapterFootnotes, styleState, allowFootnotes);
         continue;
       }
       for (const s of citedSources) ctx.recordSource(s);
@@ -1032,7 +1043,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     : preset === 'manuscript';
 
   const sourcesMap = await loadArchiveSources(archiveDir, options.sources);
-  const ctx = createDocxContext({ preset, font, citationStyle, sourcesMap });
+  const ctx = createDocxContext({ preset, font, citationStyle, sourcesMap, smartTypography });
 
   const bodyParas = [];
 
