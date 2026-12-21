@@ -1,5 +1,11 @@
 # Theme contract
 
+## Changed (21 Dec 2026), for theme authors
+
+- **Sizes, spaces, times and states come from `ui/css/scale.css`**, by the rules in `design/frame.md`. As each place is
+  rebuilt it takes the class `even` and those steps; from then on a theme sets no size, space or time in that place.
+  `--label-size`, `--title-size` and `--dur` stay for the places not yet rebuilt.
+
 ## Changed (20 Dec 2026, tenth pass — Intelligent UI & final-round review), for theme authors
 
 - **Graph Commission control (`.commission-switch`, `#commission-menu`).** Shown in `.graph-bar` beside the graph chooser only on the five standalone WebGL graphs (`embed: true`); omitted on direction graphs. Styled purely from `--ground-ink`, `--leaf`, `--ink`, `--ink-soft`, `--rule`, `--accent`, and `--p-<agent>`. Offers each agent's named whole-image looks (2–3 words), fresh manner-specific improvisation (`Improvise`), and opt-in idle turn-taking (`Let them take turns`, off by default, disabled under `prefers-reduced-motion`).
@@ -217,6 +223,7 @@ Every theme sets all of these on `html[data-theme=<id>]`.
 | Rule and accent | `--rule`, `--accent` | `--accent` marks the current place, the Open action and focus. |
 | Provenance | `--p-book`, `--p-you`, `--ink-you`, `--p-correspondent`, `--p-claude`, `--p-codex`, `--p-antigravity` | One colour per voice. A theme may give the three agents one hue if it tells them apart by something else (Proof does: one vermilion, three screens). |
 | Agent grounds | `--g-claude`, `--g-codex`, `--g-antigravity`, `--on-agent` | For themes whose agents speak out of a block. |
+| Agent inks on the bare ground | `--v-claude`, `--v-codex`, `--v-antigravity` | `--p-<agent>` unless a theme sets them. At least 4.5:1 on `--ground`. |
 | Highlight | `--hl` | Your highlight. May be `transparent` if the theme underlines instead. |
 | Head | `--head-bg`, `--head-ink` | The navigation strip's ground and ink. |
 | Type | `--f-text` (the book), `--f-you` (your writing and notes), `--f-display` (place and chapter titles), `--f-label` (furniture), `--f-mono`, `--f-claude`, `--f-codex`, `--f-antigravity`, `--label-size`, `--label-case`, `--label-track` | From `design/shared/fonts/` only. |
@@ -235,12 +242,12 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 | `.mk-you` | Your words (notes, memory, manuscript) | Differ from the book by face or ink, legibly in greyscale. |
 | `.mk-correspondent` | Words you received | Differ from yours. |
 | `.mk-agent[data-agent=…]` | An agent's words; always carries the agent's name in words | Tell the three agents apart without relying on hue alone (face, texture, edge, screen). |
-| `.mk-inferred` | An agent's inference, as opposed to a record; always shows a confidence number | Mark it visibly (Mordant: dotted edge; Zwischenraum: dashed film edge; Proof: a screen glyph). |
+| `.mk-inferred` | An agent's inference, as opposed to a record; always says how sure the agent is, in a word (*sure*, *fairly sure*, *a guess*: `docs/design/mind.md`) | Mark it visibly (Mordant: dotted edge; Zwischenraum: dashed film edge; Proof: a screen glyph). |
 | `mark.hl.k-<kind>` | Your highlight; kinds `highlight note crossref objection question` | Keep it under or beside the words; no colour that harms reading. |
 | `.note` (right margin) | Your marginal note | Your face and ink. |
 | `.gloss`, `.summon` (left margin) | An agent's gloss or answer | Its agent's mark. |
 | `.tether.you` / `.tether.agent` | The line from a margin item to its words | Yours solid; an agent's dotted. |
-| `.conf` | A confidence meter with its number | Any form; the number stays. |
+| `.conf` | A confidence meter with its number, on places not yet rebuilt to `docs/design/mind.md`, which uses a word | Any form; the number stays while the meter does. |
 | `#stamp`, `[data-arranged-by]`, `#theme-name[data-chosen-by]` | An agent arranged this | Visible, naming the agent, in a still. |
 
 ## 4. Slots: where a theme may bring a whole component
