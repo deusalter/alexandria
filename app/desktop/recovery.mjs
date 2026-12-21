@@ -17,7 +17,7 @@ function archiveKey(archiveDir) {
 }
 
 export function hashDraftContent(title, text) {
-  const normTitle = String(title ?? '').replace(/\r\n/g, '\n');
+  const normTitle = String(title ?? '').replace(/\r\n/g, '\n').trim();
   const normText = String(text ?? '').replace(/\r\n/g, '\n');
   return crypto.createHash('sha256').update(`${normTitle}\0${normText}`, 'utf8').digest('hex');
 }
@@ -193,20 +193,42 @@ export class RecoveryStore {
     });
   }
 
-  _buildDraftRecord(key, draft) {
+  _resolveBaseHashForDraft(archiveDir, key, draft, existingDraft) {
+    // Always anchor Studio recovery drafts to the real file on disk (never renderer DOM guesses),
+    // preserving the original baseHash if the file is still unchanged or if already anchored.
+    if (key.startsWith('studio:')) {
+      const chId = key.slice('studio:'.length);
+      const disk = readArchiveChapterSync(archiveDir, chId);
+      if (disk) {
+        return hashDraftContent(disk.title, disk.text);
+      }
+    }
+    if (existingDraft && typeof existingDraft.baseHash === 'string' && existingDraft.baseHash) {
+      return existingDraft.baseHash;
+    }
+    if (typeof draft.baseHash === 'string' && draft.baseHash) {
+      return draft.baseHash;
+    }
+    if (typeof draft.baseText === 'string' || typeof draft.baseTitle === 'string') {
+      return hashDraftContent(draft.baseTitle || '', draft.baseText || '');
+    }
+    return null;
+  }
+
+  _buildDraftRecord(archiveDir, key, draft, existingDraft = null) {
     const title = typeof draft.title === 'string' ? draft.title : '';
     const text = draft.text;
-    let baseHash = typeof draft.baseHash === 'string' && draft.baseHash ? draft.baseHash : null;
-    if (!baseHash && (typeof draft.baseText === 'string' || typeof draft.baseTitle === 'string')) {
-      baseHash = hashDraftContent(draft.baseTitle || '', draft.baseText || '');
-    }
+    const baseHash = this._resolveBaseHashForDraft(archiveDir, key, draft, existingDraft);
+    const now = Date.now();
+    const capturedAt = typeof draft.capturedAt === 'number' && Number.isFinite(draft.capturedAt) ? draft.capturedAt : now;
     return {
       key,
       title,
       text,
       baseHash,
       route: typeof draft.route === 'string' ? draft.route : '',
-      updatedAt: Date.now(),
+      capturedAt,
+      updatedAt: now,
     };
   }
 
@@ -220,7 +242,7 @@ export class RecoveryStore {
     if (!map[aKey] || typeof map[aKey] !== 'object') {
       map[aKey] = {};
     }
-    map[aKey][key] = this._buildDraftRecord(key, draft);
+    map[aKey][key] = this._buildDraftRecord(archiveDir, key, draft, map[aKey][key] || null);
     atomicWriteJsonSync(this.draftsPath, map);
     return true;
   }
@@ -237,7 +259,29 @@ export class RecoveryStore {
       if (!map[aKey] || typeof map[aKey] !== 'object') {
         map[aKey] = {};
       }
-      map[aKey][key] = this._buildDraftRecord(key, draft);
+      map[aKey][key] = this._buildDraftRecord(archiveDir, key, draft, map[aKey][key] || null);
+      await ensureDir(this.recoveryDir);
+      await atomicWriteJson(this.draftsPath, map);
+    });
+  }
+
+  clearDraftIfOlder(archiveDir, draftKey, maxUpdatedAt) {
+    if (!archiveDir || typeof draftKey !== 'string' || !draftKey.trim()) return Promise.resolve();
+    const aKey = archiveKey(archiveDir);
+    const key = draftKey.trim();
+
+    return this._enqueue(async () => {
+      const map = await this._readDraftMap();
+      const existing = map[aKey] && map[aKey][key];
+      if (!existing) return;
+      const ts = typeof existing.capturedAt === 'number' ? existing.capturedAt : existing.updatedAt;
+      if (typeof maxUpdatedAt === 'number' && typeof ts === 'number' && ts > maxUpdatedAt) {
+        return;
+      }
+      delete map[aKey][key];
+      if (Object.keys(map[aKey]).length === 0) {
+        delete map[aKey];
+      }
       await ensureDir(this.recoveryDir);
       await atomicWriteJson(this.draftsPath, map);
     });
@@ -337,8 +381,9 @@ export class RecoveryStore {
         continue;
       }
 
-      // If we recorded what disk looked like before the user edited, check if disk moved underneath us.
-      if (draft.baseHash && draft.baseHash !== diskNormHash && draft.baseHash !== diskRawHash) {
+      // A draft without a recorded baseHash, or whose baseHash no longer matches disk,
+      // must NEVER auto-hydrate over a different file on disk: keep disk untouched and save a conflict copy.
+      if (!draft.baseHash || (draft.baseHash !== diskNormHash && draft.baseHash !== diskRawHash)) {
         const conflictPath = this._saveConflictCopySync(key, draft);
         conflicts.push({ key, chId, conflictPath, title: draft.title || disk.title });
         delete bucket[key];

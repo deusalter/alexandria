@@ -394,19 +394,81 @@ try {
     await store2.saveDraft(archiveDir, `studio:${chId}`, {
       title: 'Chapter 1',
       text: 'Start. REWRITTEN OUTSIDE THE APP.',
-      baseHash: hashDraftContent('Chapter 1', 'Start. REWRITTEN OUTSIDE THE APP.'),
     });
     const rec3 = store2.reconcileDraftsForArchiveSync(archiveDir);
     assert.equal(Object.keys(rec3.safeDrafts).length, 0);
     assert.equal(rec3.conflicts.length, 0);
 
-    await store2.recordCrash({ kind: 'render-process-gone', reason: 'crashed', exitCode: 1, route: 'studio' });
-    const logText = await fsp.readFile(store2.crashLogPath, 'utf8');
-    assert.ok(logText.includes('"render-process-gone"'));
-    assert.ok(!logText.includes('Unsaved crash words'), 'Crash log must never contain user prose');
+    // 4. Trailing space in title still matches trimmed title on disk and recovers cleanly.
+    await saveManuscriptChapter(archiveDir, chId.split('/')[0], 1, {
+      title: 'Chapter 1 of the ',
+      text: 'Start.',
+    });
+    await store2.saveDraft(archiveDir, `studio:${chId}`, {
+      title: 'Chapter 1 of the ',
+      text: 'Start. CRASHWORDS',
+      baseTitle: 'Chapter 1 of the ',
+      baseText: 'Start.',
+    });
+    const rec4 = store2.reconcileDraftsForArchiveSync(archiveDir);
+    assert.ok(rec4.safeDrafts[`studio:${chId}`], 'Trailing space in title must not block crash recovery');
+    assert.equal(rec4.conflicts.length, 0);
 
-    await store2.markCleanShutdown();
-    assert.equal(await store2.wasUncleanShutdown(), false);
+    // 5. Draft without baseHash must NOT auto-hydrate over a different file on disk.
+    const rawMap = JSON.parse(await fsp.readFile(store2.draftsPath, 'utf8'));
+    for (const bucket of Object.values(rawMap)) {
+      if (bucket[`studio:${chId}`]) bucket[`studio:${chId}`].baseHash = null;
+    }
+    await fsp.writeFile(store2.draftsPath, JSON.stringify(rawMap), 'utf8');
+    const store3 = new RecoveryStore(udDir);
+    await store3.init();
+    const rec5 = store3.reconcileDraftsForArchiveSync(archiveDir);
+    assert.equal(Object.keys(rec5.safeDrafts).length, 0, 'Draft with null baseHash must not overwrite existing disk file');
+    assert.equal(rec5.conflicts.length, 1);
+
+    // 6. Double-recovery: saving again without renderer baseText still anchors baseHash to disk.
+    await store3.saveDraft(archiveDir, `studio:${chId}`, {
+      title: 'Chapter 1 of the',
+      text: 'Start. one two',
+    });
+    const anchored = store3.getDraftsForArchiveSync(archiveDir)[`studio:${chId}`];
+    assert.ok(anchored && anchored.baseHash, 'Draft saved during recovery must retain disk baseHash');
+    const msJson = JSON.parse(await fsp.readFile(path.join(path.dirname(chapterFile), 'manuscript.json'), 'utf8'));
+    const currentChapterFile = path.join(path.dirname(chapterFile), msJson.chapters[0].file);
+    await fsp.writeFile(currentChapterFile, 'REWRITTEN OUTSIDE AGAIN.\n', 'utf8');
+    const rec6 = store3.reconcileDraftsForArchiveSync(archiveDir);
+    assert.equal(Object.keys(rec6.safeDrafts).length, 0, 'External edit after second crash must not be overwritten');
+    assert.equal(rec6.conflicts.length, 1);
+
+    await store3.recordCrash({ kind: 'render-process-gone', reason: 'crashed', exitCode: 1, route: 'studio' });
+    const logText = await fsp.readFile(store3.crashLogPath, 'utf8');
+    assert.ok(logText.includes('"render-process-gone"'));
+    assert.ok(!logText.includes('CRASHWORDS'), 'Crash log must never contain user prose');
+
+    await store3.markCleanShutdown();
+    assert.equal(await store3.wasUncleanShutdown(), false);
+  });
+
+  await runner.check('state: concurrent PUT /api/state writes never overwrite each other', async () => {
+    const archiveDir = path.join(tempRoot, 'concurrent-state');
+    const server = await startServer({ archiveDir, port: 0 });
+    try {
+      const origin = `http://${server.host}:${server.port}`;
+      const puts = [
+        fetch(`${origin}/api/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'theme', value: 'proof' }) }),
+        fetch(`${origin}/api/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#studio' }) }),
+        fetch(`${origin}/api/state`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: 'libSel', value: 'w-moby' }) }),
+      ];
+      const responses = await Promise.all(puts);
+      for (const r of responses) assert.equal(r.status, 200);
+      const stateRes = await fetch(`${origin}/api/state`);
+      const data = await stateRes.json();
+      assert.equal(data.state.theme, 'proof');
+      assert.equal(data.state.lastPlace, '#studio');
+      assert.equal(data.state.libSel, 'w-moby');
+    } finally {
+      await server.close();
+    }
   });
 
   await runner.check('menu: builds platform-specific menus and spelling context menu', () => {
@@ -541,14 +603,24 @@ try {
           `Recovery draft should contain post-autosave typing, got: ${JSON.stringify(allDrafts)}`
         );
 
-        // 5. Type QUITWORDS and immediately trigger app.quit() (Ctrl+Q path) -> saves cleanly to disk and exits.
-        await page.keyboard.type(' QUITWORDS');
-        await electronApp.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
+        // 5. Type abc, wait 300ms (draft written), type LAST, press Library AND immediately quit:
+        //    save must finish with no stray .tmp files, no stale draft, and no false conflict on restart.
+        await page.keyboard.type(' abc');
+        await page.waitForTimeout(300);
+        await page.keyboard.type(' LAST');
+        await page.evaluate(() => { window.location.hash = '#library'; });
+        await electronApp.evaluate(({ app }) => { setTimeout(() => app.quit(), 10); });
         const exited = await waitForExit(proc, 8000);
-        assert.equal(exited, true, 'App must exit cleanly after quitting right after typing');
+        assert.equal(exited, true, 'App must exit cleanly after leaving chapter and quitting');
 
         const disk = await fsp.readFile(chapterFile, 'utf8');
-        assert.ok(disk.includes('QUITWORDS'), `Expected QUITWORDS on disk, got: ${disk}`);
+        assert.ok(disk.includes('LAST'), `Expected LAST on disk, got: ${disk}`);
+        const msFiles = await fsp.readdir(path.dirname(chapterFile));
+        assert.equal(
+          msFiles.filter((f) => f.endsWith('.tmp')).length,
+          0,
+          `No stray .tmp files should remain in manuscript folder, found: ${msFiles.join(', ')}`
+        );
       } finally {
         if (proc && proc.exitCode === null) await electronApp.close().catch(() => {});
       }
@@ -566,28 +638,55 @@ try {
           'Desktop restart must remember saved theme'
         );
 
-        // 7. No stale recovery draft overwrites external edits on disk.
+        // 7. No stale recovery draft or false conflict overwrites external edits on disk.
         await run2.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
         const editor = run2.page.locator('textarea.live-editor');
         await editor.waitFor({ state: 'visible', timeout: 8000 });
         assert.equal(await editor.inputValue(), externalText);
         assert.equal(await run2.page.locator('.live-recovery').count(), 0);
 
-        // 8. When chapter PUT fails with 500, closing prompts the person and allows closing with recovery copy on disk.
-        await run2.page.route('**/api/manuscripts/**/chapters/**', (route) => {
-          route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full' }) });
-        });
+        // 8. View > Reload right after typing flushes cleanly without a false "could not be saved" dialog.
         await run2.electronApp.evaluate(({ dialog }) => {
-          globalThis.__unloadDialogs = [];
+          globalThis.__dialogs = [];
           dialog.showMessageBoxSync = (_win, opts) => {
-            globalThis.__unloadDialogs.push(opts);
+            globalThis.__dialogs.push(opts);
             return 0;
           };
         });
         await editor.click();
         await run2.page.keyboard.press('End');
-        await run2.page.keyboard.type(' UNSAVED_ON_500');
+        await run2.page.keyboard.type(' RELOAD_OK');
+        await Promise.all([
+          run2.page.waitForEvent('load', { timeout: 8000 }),
+          run2.electronApp.evaluate(({ Menu }) => {
+            const view = Menu.getApplicationMenu().items.find((m) => m.label === 'View');
+            const reloadItem = view && view.submenu.items.find((i) => i.label === 'Reload');
+            if (reloadItem && typeof reloadItem.click === 'function') reloadItem.click();
+          }),
+        ]);
+        await run2.page.locator('textarea.live-editor').waitFor({ state: 'visible', timeout: 8000 });
+        const reloadDialogs = await run2.electronApp.evaluate(() => globalThis.__dialogs.length);
+        assert.equal(reloadDialogs, 0, 'View > Reload right after typing must flush cleanly without an error dialog');
+        const afterReloadDisk = await fsp.readFile(chapterFile, 'utf8');
+        assert.ok(afterReloadDisk.includes('RELOAD_OK'), `Expected RELOAD_OK on disk after Reload, got: ${afterReloadDisk}`);
+
+        // 9. Failed save -> leave chapter -> return -> type more -> close anyway -> restart recovers BOTH additions.
+        await run2.page.route('**/api/manuscripts/**/chapters/**', (route) => {
+          route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full' }) });
+        });
+        const ed2 = run2.page.locator('textarea.live-editor');
+        await ed2.click();
+        await run2.page.keyboard.press('End');
+        await run2.page.keyboard.type(' FIRST_FAIL');
         await run2.page.locator('.live-save-mark.is-error').waitFor({ state: 'visible', timeout: 5000 });
+        await run2.page.evaluate(() => { window.location.hash = '#library'; });
+        await run2.page.waitForTimeout(150);
+        await run2.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
+        await ed2.waitFor({ state: 'visible', timeout: 8000 });
+        await ed2.click();
+        await run2.page.keyboard.press('End');
+        await run2.page.keyboard.type(' MORE_FAIL');
+        await run2.page.waitForTimeout(250);
 
         await run2.electronApp.evaluate(({ BrowserWindow }) => {
           const w = BrowserWindow.getAllWindows()[0];
@@ -595,14 +694,22 @@ try {
         });
         const exited2 = await waitForExit(run2.proc, 8000);
         assert.equal(exited2, true, 'Window must close when user chooses Close Anyway after save failure');
-
-        const draftsAfterFail = JSON.parse(await fsp.readFile(path.join(udDir, 'recovery', 'drafts.json'), 'utf8'));
-        const failDrafts = Object.values(draftsAfterFail).flatMap((b) => Object.values(b));
-        assert.ok(failDrafts.some((d) => d.text && d.text.includes('UNSAVED_ON_500')));
-        const diskStillExternal = (await fsp.readFile(chapterFile, 'utf8')).trim();
-        assert.equal(diskStillExternal, externalText, 'External edits must stay untouched on failed save');
       } finally {
         if (run2.proc && run2.proc.exitCode === null) await run2.electronApp.close().catch(() => {});
+      }
+
+      // Restart with saving working again -> BOTH FIRST_FAIL and MORE_FAIL must be restored right in the editor!
+      const run3 = await launchElectronApp({ archiveDir, userDataDir: udDir });
+      try {
+        await run3.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
+        const ed3 = run3.page.locator('textarea.live-editor');
+        await ed3.waitFor({ state: 'visible', timeout: 8000 });
+        const recoveredVal = await ed3.inputValue();
+        assert.ok(recoveredVal.includes('FIRST_FAIL') && recoveredVal.includes('MORE_FAIL'),
+          `Expected both failed-save edits recovered in editor, got: ${recoveredVal}`);
+        await run3.electronApp.close();
+      } finally {
+        if (run3.proc && run3.proc.exitCode === null) await run3.electronApp.close().catch(() => {});
       }
     });
   } else {

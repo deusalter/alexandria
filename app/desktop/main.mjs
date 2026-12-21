@@ -116,9 +116,12 @@ let currentSurface = 'library';
 let pendingOpenFiles = [...initialCliFiles];
 let flushingClose = false;
 let closeFlushed = false;
+let lastCloseSaveFailed = false;
 let quitRequested = false;
 let crashReloadCount = 0;
 let pendingRecoveryConflicts = [];
+let inFlightWrites = 0;
+const inFlightWriteWaiters = [];
 
 function getAllowedOrigins() {
   return started ? [`http://${started.host}:${started.port}`] : [];
@@ -133,12 +136,81 @@ function sendMenuAction(payload) {
   mainWindow.webContents.send('desktop:menu-action', payload);
 }
 
+function waitForInFlightWrites(timeoutMs = 4000) {
+  if (inFlightWrites <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      const idx = inFlightWriteWaiters.indexOf(done);
+      if (idx >= 0) inFlightWriteWaiters.splice(idx, 1);
+      resolve();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    inFlightWriteWaiters.push(done);
+  });
+}
+
+function attachServerWriteObserver(serverInfo) {
+  if (!serverInfo || !serverInfo.server) return;
+  const archivePath = serverInfo.archiveDir;
+
+  serverInfo.server.on('request', (req, res) => {
+    const method = (req.method || 'GET').toUpperCase();
+    if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return;
+
+    const rawUrl = req.url || '/';
+    const pathname = rawUrl.split('?')[0].split('#')[0];
+    if (!pathname.startsWith('/api/')) return;
+
+    const reqStartedAt = Date.now();
+    inFlightWrites++;
+    let settled = false;
+    const onDone = (succeeded) => {
+      if (settled) return;
+      settled = true;
+      inFlightWrites = Math.max(0, inFlightWrites - 1);
+
+      if (succeeded && method === 'PUT' && recoveryStore) {
+        const m = /^\/api\/manuscripts\/([^/]+)\/chapters\/([^/]+)$/.exec(pathname);
+        if (m) {
+          try {
+            const msId = decodeURIComponent(m[1]);
+            const rawN = decodeURIComponent(m[2]);
+            const num = parseInt(rawN, 10);
+            const padded = Number.isFinite(num) ? String(num).padStart(2, '0') : rawN;
+            void recoveryStore.clearDraftIfOlder(archivePath, `studio:${msId}/${padded}`, reqStartedAt);
+            if (padded !== rawN) {
+              void recoveryStore.clearDraftIfOlder(archivePath, `studio:${msId}/${rawN}`, reqStartedAt);
+            }
+          } catch {
+            // Ignore malformed URL segments.
+          }
+        }
+      }
+
+      if (inFlightWrites === 0 && inFlightWriteWaiters.length) {
+        const waiters = inFlightWriteWaiters.splice(0, inFlightWriteWaiters.length);
+        for (const fn of waiters) fn();
+      }
+    };
+
+    res.once('finish', () => onDone(res.statusCode >= 200 && res.statusCode < 300));
+    res.once('close', () => onDone(false));
+  });
+}
+
 async function closeServer() {
   if (!started) return;
   if (!closingPromise) {
     const instance = started;
-    started = null;
-    closingPromise = instance.close().catch(() => {});
+    closingPromise = (async () => {
+      await waitForInFlightWrites(4000);
+      started = null;
+      await instance.close().catch(() => {});
+    })();
   }
   await closingPromise;
   closingPromise = null;
@@ -400,6 +472,18 @@ function rebuildMenu() {
       },
       toggleFocusMode: () => setFocusMode(!focusMode),
       toggleLight: () => toggleLightInRenderer(),
+      reload: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        const win = mainWindow;
+        void (async () => {
+          const flushResult = await flushRendererSaves(win);
+          lastCloseSaveFailed = Boolean(flushResult && flushResult.saved === false && flushResult.dirty === true);
+          await waitForInFlightWrites(4000);
+          if (!win.isDestroyed()) {
+            win.webContents.reload();
+          }
+        })();
+      },
       goBack: () => sendMenuAction({ action: 'go-back' }),
       goForward: () => sendMenuAction({ action: 'go-forward' }),
       openGoto: () => sendMenuAction({ action: 'open-goto' }),
@@ -432,27 +516,28 @@ function rebuildMenu() {
 function flushRendererSaves(win) {
   return new Promise((resolve) => {
     if (!win || win.isDestroyed() || win.webContents.isDestroyed()) {
-      resolve();
+      resolve({ saved: true, dirty: false });
       return;
     }
     let done = false;
-    const finish = () => {
+    const finish = (result = { saved: true, dirty: false }) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
       ipcMain.removeListener('desktop:close-ready', onReady);
-      resolve();
+      resolve(result);
     };
-    const onReady = (event) => {
+    const onReady = (event, payload) => {
       if (event.sender !== win.webContents) return;
-      finish();
+      const res = payload && typeof payload === 'object' ? payload : { saved: true, dirty: false };
+      finish(res);
     };
-    const timer = setTimeout(finish, 2400);
+    const timer = setTimeout(() => finish({ saved: false, dirty: true }), 2400);
     ipcMain.on('desktop:close-ready', onReady);
     try {
       win.webContents.send('desktop:prepare-close');
     } catch {
-      finish();
+      finish({ saved: false, dirty: true });
     }
   });
 }
@@ -599,19 +684,23 @@ async function createMainWindow(serverInfo) {
     }
   });
 
-  // If Studio blocks unload because saving to the archive failed, give the person a clear choice.
+  // If Studio blocks unload (save failed or unexpected reload while dirty), give the person an accurate choice.
   win.webContents.on('will-prevent-unload', (event) => {
     if (smokeTest) {
       event.preventDefault();
       return;
     }
+    const saveFailed = lastCloseSaveFailed;
     const response = dialog.showMessageBoxSync(win, {
       type: 'warning',
       title: 'Unsaved writing',
-      message: 'Your latest changes could not be saved to the archive.',
-      detail:
-        'A recovery copy has been kept safely on this computer. You can close now and recover it next time you open Alexandria, or stay and retry saving.',
-      buttons: ['Close Anyway (Keep Recovery Copy)', 'Stay and Retry'],
+      message: saveFailed
+        ? 'Your latest changes could not be saved to the archive.'
+        : 'Your latest changes are still being saved.',
+      detail: saveFailed
+        ? 'A recovery copy has been kept safely on this computer. You can close now and recover it next time you open Alexandria, or stay and retry saving.'
+        : 'A recovery copy has been kept safely on this computer. Stay for a moment to finish saving, or leave now and recover it when you return.',
+      buttons: [saveFailed ? 'Close Anyway (Keep Recovery Copy)' : 'Leave Anyway (Keep Recovery Copy)', 'Stay'],
       defaultId: 1,
       cancelId: 1,
     });
@@ -619,6 +708,7 @@ async function createMainWindow(serverInfo) {
       event.preventDefault();
     } else {
       closeFlushed = false;
+      lastCloseSaveFailed = false;
       quitRequested = false;
     }
   });
@@ -699,7 +789,10 @@ async function createMainWindow(serverInfo) {
       if (flushingClose) return;
       flushingClose = true;
       void (async () => {
-        await flushRendererSaves(win);
+        const flushResult = await flushRendererSaves(win);
+        lastCloseSaveFailed = Boolean(flushResult && flushResult.saved === false && flushResult.dirty === true);
+        await new Promise((r) => setTimeout(r, 30));
+        await waitForInFlightWrites(4000);
         if (windowStateTracker) {
           await windowStateTracker.flush();
         }
@@ -717,6 +810,7 @@ async function createMainWindow(serverInfo) {
       mainWindow = null;
       windowStateTracker = null;
       closeFlushed = false;
+      lastCloseSaveFailed = false;
       flushingClose = false;
     }
   });
@@ -1020,6 +1114,7 @@ if (!gotSingleInstanceLock) {
 
       desktopConfig = loadedConfig;
       started = startedServer;
+      attachServerWriteObserver(started);
 
       applyAndRefreshSpellcheck();
       registerIpcHandlers();

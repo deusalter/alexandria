@@ -168,7 +168,7 @@ export function buildApplicationMenuTemplate({
       { role: 'zoomIn' },
       { role: 'zoomOut' },
       { type: 'separator' },
-      { role: 'reload' },
+      { label: 'Reload', accelerator: 'CmdOrCtrl+R', click: call('reload') },
       ...(!isPackaged ? [{ role: 'toggleDevTools' }] : []),
     ],
   };

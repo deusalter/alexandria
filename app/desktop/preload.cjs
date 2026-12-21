@@ -234,6 +234,7 @@ function flushDraftToMain(sync = false) {
     baseTitle: baseline ? baseline.title : undefined,
     baseText: baseline ? baseline.text : undefined,
     route: info.route,
+    capturedAt: Date.now(),
   };
 
   if (sync) {
