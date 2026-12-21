@@ -1,5 +1,6 @@
 /* The keyboard: one table for every place and theme, the keys the open place adds, and the help sheet. */
 import { answerVerdict, askOpen, closeAsk, openAsk } from './ask.js';
+import { dialogOpen, menuOpen } from './controls.js';
 import { h } from './dom.js';
 import { goTo, goToOpen } from './goto.js';
 import { hand } from './hand.js';
@@ -70,6 +71,7 @@ function typingBurst(e) {
 }
 const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pending = null; fn(); }, 380); };
 document.addEventListener('keydown', e => {
+  if (menuOpen() || dialogOpen()) return; // they have the keyboard to themselves
   if (menuKeys(e)) return;
   // The open place sees every key first, unless something lies over it.
   if (state.place?.key && !goToOpen() && document.getElementById('keys').hidden && state.place.key(e)) { e.preventDefault(); return; }

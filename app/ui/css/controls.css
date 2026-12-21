@@ -1,0 +1,36 @@
+/* The shared controls (js/controls.js). Plain: a theme gives them its faces and inks through its tokens. */
+.c-button, .c-input, .c-menu, .c-dialog, .c-label, .c-wrong { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); font-size-adjust: .47; }
+
+.c-button { min-height: var(--control-h); padding: 0 var(--s-3); border: 1px solid var(--rule); border-radius: 0; background: none; color: var(--ink); cursor: pointer; text-decoration: none; transition: background-color var(--m-1); }
+.c-button:hover { background: var(--wash-1); }
+.c-button:active { background: var(--wash-2); }
+a.c-button { display: inline-flex; align-items: center; }
+.c-button.main { border-color: var(--accent); box-shadow: inset 0 -2px var(--accent); }
+.c-button:disabled { color: var(--ink-soft); cursor: default; background: none; }
+
+.c-field { display: grid; gap: var(--s-1); }
+.c-label { color: var(--ink-soft); }
+.c-input { box-sizing: border-box; width: 100%; min-height: var(--control-h); padding: var(--s-1) var(--s-2); border: 0; border-bottom: 1px solid var(--ink-soft); border-radius: 0; background: var(--wash-1); color: var(--ink); field-sizing: content; }
+.c-input::placeholder { color: var(--ink-soft); opacity: 1; }
+textarea.c-input { padding: var(--s-2); resize: none; max-height: 40vh; }
+.c-input[aria-invalid] { border-bottom-width: 2px; }
+.c-wrong { color: var(--ink); margin: 0; }
+.c-wrong::before { content: '! '; font-weight: bold; }
+
+.c-menu { position: fixed; inset: auto; margin: 0; box-sizing: border-box; min-width: var(--menu-w); max-height: calc(100vh - 8px); overflow: auto; padding: var(--s-1) 0; border: 1px solid var(--ink-soft); background: var(--leaf); color: var(--ink); }
+.c-item { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); width: 100%; min-height: var(--control-h); padding: 0 var(--s-3); border: 0; background: none; color: inherit; font: inherit; font-size-adjust: inherit; text-align: left; cursor: pointer; }
+.c-item:hover { background: var(--wash-1); }
+.c-item:focus-visible { background: var(--wash-2); outline-offset: -2px; }
+.c-item[aria-checked="true"] { box-shadow: inset 3px 0 var(--accent); }
+.c-item small { font-size: var(--t-1); color: var(--ink-soft); }
+.c-menu hr { margin: var(--s-1) 0; border: 0; border-top: 1px solid var(--rule); }
+
+.c-dialog { box-sizing: border-box; width: min(var(--dialog-w), calc(100vw - 2 * var(--s-5))); max-height: calc(100vh - 2 * var(--s-5)); overflow: auto; padding: var(--s-5); border: 1px solid var(--ink-soft); background: var(--leaf); color: var(--ink); }
+.c-dialog::backdrop { background: color-mix(in srgb, var(--ground) 70%, transparent); }
+.c-dialog form { display: grid; gap: var(--s-4); }
+.c-dialog h2 { margin: 0; font-family: var(--f-display); font-weight: var(--title-weight, normal); font-size: var(--t-5); line-height: var(--l-5); }
+.c-dialog p { margin: 0; font-size: var(--t-3); line-height: var(--l-prose); }
+.c-acts { display: flex; gap: var(--s-3); }
+
+/* A message says a state once. With something still to do about it, it can be reached and pressed. */
+#toast .c-button { min-height: 0; margin-left: var(--s-3); border: 0; padding: 0; background: none; color: inherit; text-decoration: underline; text-underline-offset: .2em; }

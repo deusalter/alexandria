@@ -69,3 +69,18 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 A place never imports another place's inside, except the Reader, which borrows the Library's file chooser.
 
 Stylesheets are in `ui/css/`: `shell.css`, then one for each place or part.
+
+## Controls
+
+`ui/js/controls.js` and `ui/js/pieces.js` have one of each. Use them rather than making another; a theme changes how they look through its tokens, in `css/controls.css`.
+
+| | |
+|---|---|
+| `button(label, run, { main })` | `main` is the one main act on the screen. |
+| `field(label, { value, placeholder, rows, hideLabel, enter })` | `rows` makes a longer field that grows. `.input` is the field; `.fail(sentence)` says what is wrong. |
+| `openMenu(from, items, { label })` | `items`: `{ label, run, note, key, on }`, or `null` for a line. Arrows, first letters, Enter, Esc. |
+| `openDialog(title, body, { label, run }, { close })` | Asks one thing. Resolves to what `run` returned, or `null` when it was closed. If `run` fails, its sentence shows and the dialog stays. |
+| `toast(words, { label, run })` | Says a state once. The act (`Undo`) is optional. |
+| `emptyState(words, { label, href or onclick })` | One line and one act. |
+
+While a menu or a dialog is open the shell's keys, and the place's, are off. Closing either puts the focus back where it was.

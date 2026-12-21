@@ -1,23 +1,27 @@
 /* Pieces every place shares: a short message, an empty place, a place's title, a link to anything in the
    archive, a list that rests on whole rows, and an agent's confidence. */
 import { A, provLabel } from './archive.js';
+import { button } from './controls.js';
 import { h } from './dom.js';
 import { PLACES, hrefFor } from './router.js';
 
 let toastTimer = null;
-/** A short message at the foot of the window. */
-export function toast(msg, ms = 2600) {
+/** A short message at the foot of the window. act: { label, run }, something still to be done about it
+    ("Removed. Undo"); the message then stays longer, and as long as the pointer or the focus is on it. */
+export function toast(msg, act = null) {
   const t = document.getElementById('toast');
-  t.textContent = msg; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms);
+  const hide = () => { if (act && t.matches(':hover, :focus-within')) wait(); else t.hidden = true; };
+  const wait = () => { clearTimeout(toastTimer); toastTimer = setTimeout(hide, act ? 8000 : 2600); };
+  t.replaceChildren(msg, ...(act ? [button(act.label, () => { t.hidden = true; act.run(); })] : []));
+  t.hidden = false; wait();
 }
 
 /** One line, and the one thing to do about it: { label, href } or { label, onclick }. */
 export function emptyState(line, action) {
   return h('div', { class: 'live-empty' },
     h('p', { class: 'live-empty-line' }, line),
-    action && action.href ? h('a', { class: 'live-action', href: action.href }, action.label) : null,
-    action && action.onclick ? h('button', { type: 'button', class: 'live-action', onclick: action.onclick }, action.label) : null);
+    action && action.href ? h('a', { class: 'c-button main', href: action.href }, action.label) : null,
+    action && action.onclick ? button(action.label, action.onclick, { main: true }) : null);
 }
 
 /** The place's title, in the same position everywhere. extra: controls that belong beside it. */
