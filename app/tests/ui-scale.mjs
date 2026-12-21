@@ -3,7 +3,7 @@
 // window but not twice on the zoomed reading page, and every face of every theme is drawn at the same height.
 import fs from 'node:fs';
 import path from 'node:path';
-import { startRealServer, launchBrowser, createRunner, REPO_ROOT } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, authenticateContext, createRunner, REPO_ROOT } from './ui-harness.mjs';
 
 const runner = createRunner();
 const doc = fs.readFileSync(path.join(REPO_ROOT, 'app', 'docs', 'design', 'frame.md'), 'utf8');
@@ -16,6 +16,7 @@ const browser = await launchBrowser();
 try {
   const open = async (width, height, deviceScaleFactor = 1) => {
     const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
+    await authenticateContext(page.context(), srv);
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
     return page;
   };
