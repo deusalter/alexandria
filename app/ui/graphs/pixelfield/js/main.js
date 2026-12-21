@@ -4,7 +4,6 @@ import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
 
 const A = window.ALEXANDRIA;
-const LIVE = !!(A && A.meta && A.meta.live);
 const Q = new URLSearchParams(location.search);
 const HOSTED = Q.get('hosted') === '1';
 const EMBED = Q.get('embed') === '1' || HOSTED;
@@ -35,19 +34,19 @@ const KIND = T.edgeKinds, TYPES = T.types, PROVS = T.provenances;
 if (KIND[7] !== 'inferred' || KIND[8] !== 'bridges' || TYPES[9] !== 'discovery') console.warn('pixelfield: unexpected enum order');
 
 const WS = 1000;
-const liveDense = LIVE && N > 0 ? clamp(Math.pow(3600 / Math.max(N, 24), 0.44), 1, 3.2) : 1;
+const liveDense = N > 0 ? clamp(Math.pow(3600 / Math.max(N, 24), 0.44), 1, 3.2) : 1;
 const liveK = clamp((liveDense - 1) / 1.5, 0, 1);
-const FS1 = +(Q.get('s1') || (LIVE ? +(4.5 + 8.5 * liveK).toFixed(2) : 4.5));
-const FS2 = +(Q.get('s2') || (LIVE ? Math.round(40 * (1 + 0.55 * liveK)) : 40));
-const FG1 = +(Q.get('g1') || (LIVE ? +(0.45 * (1 + 0.45 * (liveDense - 1))).toFixed(3) : 0.45));
-const FG2 = +(Q.get('g2') || (LIVE ? +(0.03 * Math.pow(liveDense, 1.85)).toFixed(4) : 0.03));
+const FS1 = +(Q.get('s1') || +(4.5 + 8.5 * liveK).toFixed(2));
+const FS2 = +(Q.get('s2') || Math.round(40 * (1 + 0.55 * liveK)));
+const FG1 = +(Q.get('g1') || +(0.45 * (1 + 0.45 * (liveDense - 1))).toFixed(3));
+const FG2 = +(Q.get('g2') || +(0.03 * Math.pow(liveDense, 1.85)).toFixed(4));
 const FGF = +(Q.get('gf') || 1);                                          // world units per seed unit
 const X = new Float32Array(N), Y = new Float32Array(N);
 for (let i = 0; i < N; i++) { X[i] = T.positions[2 * i] * WS; Y[i] = -T.positions[2 * i + 1] * WS; }
 const comm = T.nodeCluster, src = new Uint32Array(E), dst = new Uint32Array(E);
 // spread the continents apart so that the sea has room: the voids are half the picture
-const defaultSpread = LIVE ? (C <= 2 ? 1.0 : C <= 14 ? 1.32 : 1.6) : 1.6;
-const defaultAspect = LIVE ? (C <= 2 ? 1.0 : C <= 14 ? 1.45 : 1.5) : 1.5;
+const defaultSpread = C <= 2 ? 1.0 : C <= 14 ? 1.32 : 1.6;
+const defaultAspect = C <= 2 ? 1.0 : C <= 14 ? 1.45 : 1.5;
 const SPREAD = +(Q.get('spread') || defaultSpread), SX = SPREAD * +(Q.get('aspect') || defaultAspect);
 { const gx = g.clusters.map((c) => c.x * WS), gy = g.clusters.map((c) => -c.y * WS);
   for (let i = 0; i < N; i++) { const c = comm[i]; X[i] += gx[c] * (SX - 1); Y[i] += gy[c] * (SPREAD - 1); } }
@@ -57,7 +56,7 @@ for (let e = 0; e < E; e++) { src[e] = T.edges[2 * e]; dst[e] = T.edges[2 * e + 
 const byW = Array.from({ length: N }, (_, i) => i).sort((a, b) => T.nodeWeight[b] - T.nodeWeight[a] || T.nodeDegree[b] - T.nodeDegree[a] || a - b);
 const rank = new Float32Array(N); byW.forEach((i, k) => { rank[i] = k; });
 
-const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || '2026-12-14');
+const attr = new Uint8Array(N * 4), TODAY = Date.parse(A.meta.today || new Date().toISOString().slice(0, 10));
 for (let i = 0; i < N; i++) {
   attr[4 * i] = T.nodeType[i]; attr[4 * i + 1] = T.nodeProvenance[i];
   attr[4 * i + 2] = Math.round(T.nodeWeight[i] * 255);
@@ -187,7 +186,7 @@ function refreshGeometry() {
   for (let i = 0; i < N; i++) { const c = CL[comm[i]]; dl[c.k].push(Math.hypot(X[i] - c.x, Y[i] - c.y)); }
   for (const c of CL) { const a = dl[c.k].sort((p, q) => p - q); c.core = a[Math.floor(a.length * 0.6)] || 20; }
   { let mx0 = Infinity, my0 = Infinity, mx1 = -Infinity, my1 = -Infinity;
-    const liveMargin = LIVE ? Math.max(38, FS2 * 1.85) : 38;
+    const liveMargin = Math.max(38, FS2 * 1.85);
     for (const c of CL) {
       const r = Math.max(c.r * 1.12, c.core * 1.55, 28) + liveMargin;
       mx0 = Math.min(mx0, c.x - r); mx1 = Math.max(mx1, c.x + r);
@@ -195,7 +194,7 @@ function refreshGeometry() {
     }
     world.mx0 = Math.min(x0 - 24, mx0); world.mx1 = Math.max(x1 + 24, mx1);
     world.my0 = Math.min(y0 - 24, my0); world.my1 = Math.max(y1 + 24, my1); }
-  { const cs = CL.map((c) => c.core).sort((p, q) => p - q); STUBW = Math.max((cs[cs.length >> 1] || 20) * 2.4, LIVE ? FS2 * 3.0 : 0); }
+  { const cs = CL.map((c) => c.core).sort((p, q) => p - q); STUBW = Math.max((cs[cs.length >> 1] || 20) * 2.4, FS2 * 3.0); }
   // spatial grid for picking
   const cell = 24, gw = Math.max(1, Math.ceil((x1 - x0) / cell) + 1), gh = Math.max(1, Math.ceil((y1 - y0) / cell) + 1);
   const head = new Int32Array(gw * gh).fill(-1), nxt = new Int32Array(N);
@@ -294,8 +293,8 @@ function stepAggregates(budget) {
 function splatCurrents() {
   // currents: splat each bundle along its path; cross-section integral of tone proportional to its count
   const pts = [];
-  const maxPairN = LIVE && AGG.pairs.length ? Math.max(...AGG.pairs.map((p) => p.n)) : 0;
-  const liveFlowBoost = LIVE && maxPairN > 0 && maxPairN < 16 ? clamp(14 / maxPairN, 1, 5.5) : 1;
+  const maxPairN = AGG.pairs.length ? Math.max(...AGG.pairs.map((p) => p.n)) : 0;
+  const liveFlowBoost = maxPairN > 0 && maxPairN < 16 ? clamp(14 / maxPairN, 1, 5.5) : 1;
   for (const p of AGG.pairs) {
     const baseSig = FSA + FSB * Math.sqrt(p.n);
     const sig = liveFlowBoost > 1 ? (12 + 5.5 * Math.sqrt(p.n)) : baseSig;
@@ -428,7 +427,7 @@ function semantics(r, P) {
   const routes = P >= 2 ? 1 : 0, flowCell = Math.max(2, Math.round(cellCss / P));
   const maxLen = Math.hypot(Wc, Hc) * (P >= 4 ? 0.12 : P === 2 ? 0.16 : 0.24);   // css px: longer lines print as stubs
   // red traces: at the coarse grains only pairs of motifs joined by two or more bridges; on live archives with single cross-work bridges, show pairs from 1+
-  const routeMinN = LIVE ? (P >= 4 && AGG.red.filter((p) => p.n >= 2).length >= 8 ? 2 : 1) : 2, routeCull = P === 2;
+  const routeMinN = P >= 4 && AGG.red.filter((p) => p.n >= 2).length >= 8 ? 2 : 1, routeCull = P === 2;
   // keep motif titles solid throughout 1:4 and 1:2; fade across 1:2 -> 1:1 where the 1:1 motif header takes over
   return { fieldW, showCount, edgeCount, bridgeCount, maxLen, sizeMin, sizeK, titleFade: 1 - smooth(2.25, 2.62, L2), L2, flowW, routes, flowCell, routeMinN, routeCull };
 }
@@ -459,7 +458,7 @@ const FOCUS_MAX = 40;
 function relationsOf(i) {
   const all = [];
   for (let k = T.adjOffsets[i]; k < T.adjOffsets[i + 1]; k++) all.push([T.adjNeighbors[k], T.adjEdges[k]]);
-  const score = ([j, e]) => (T.edgeKind[e] === 8 ? 4 : 0) + (LIVE && comm[j] !== comm[i] ? 1.5 : 0) + (g.nodes[j].ref ? 2 : 0) + T.nodeWeight[j] + T.edgeWeight[e] * 0.5;
+  const score = ([j, e]) => (T.edgeKind[e] === 8 ? 4 : 0) + (comm[j] !== comm[i] ? 1.5 : 0) + (g.nodes[j].ref ? 2 : 0) + T.nodeWeight[j] + T.edgeWeight[e] * 0.5;
   all.sort((a, b) => score(b) - score(a) || a[0] - b[0]);
   return { drawn: all.slice(0, FOCUS_MAX), rest: all.slice(FOCUS_MAX), all };
 }
@@ -768,7 +767,7 @@ function drawOverlay(v, sem, now) {
         if (bestClean) placed = bestClean;
         else if (bestAny && (!isTitleOpt || oi === options.length - 1)) placed = bestAny;
       }
-      if (!placed && LIVE && C <= 16) {
+      if (!placed && C <= 16) {
         // On small live archives, never drop a work/cluster title if a non-overlapping, in-bounds pocket exists
         const b = options[options.length - 1]();
         const list = cands(rr, b.w, b.h);
@@ -1342,12 +1341,12 @@ function paras(text, max = 1500) {
   return out.map((p) => `<p>${esc(p).replace(/\*([^*]+)\*/g, '<em>$1</em>').replace(/\n/g, '<br>')}</p>`).join('');
 }
 function formatYear(y, item) {
-  if (LIVE && item && item.yearLabel) return String(item.yearLabel);
+  if (item && item.yearLabel) return String(item.yearLabel);
   if (typeof y === 'number' && y < 0) return `${Math.abs(y)} BC`;
   return String(y);
 }
 function realNodeKind(n) {
-  if (!LIVE || !n.ref || !A.typeOf) return n.type;
+  if (!n.ref || !A.typeOf) return n.type;
   const t = A.typeOf(n.ref);
   if (t === 'text' || t === 'chapter') return 'chapter';
   if (t === 'annotation') return 'note';
@@ -1355,9 +1354,8 @@ function realNodeKind(n) {
   return t || n.type;
 }
 function openActionLabel(n) {
-  if (!n.ref) return 'ASK WHAT THIS IS';
-  if (!HOSTED || !LIVE) return 'FALL INTO THE PAGE';
-  const t = A.typeOf && A.typeOf(n.ref);
+  if (!HOSTED) return 'FALL INTO THE PAGE';
+  const t = n.ref && A.typeOf && A.typeOf(n.ref);
   if (t === 'manuscript' || t === 'chapter' || t === 'character') return 'OPEN IN STUDIO';
   if (t === 'memory') return 'OPEN IN MEMORY';
   if (t === 'work' || t === 'text' || t === 'block' || t === 'passage' || t === 'footnote' || t === 'annotation' || t === 'summons') return 'OPEN IN READER';
@@ -1365,8 +1363,8 @@ function openActionLabel(n) {
 }
 function nodeKicker(i) {
   const n = g.nodes[i];
-  const item = LIVE && n.ref ? A.get(n.ref) : null;
-  const yr = LIVE ? formatYear(n.year, item) : n.year;
+  const item = n.ref ? A.get(n.ref) : null;
+  const yr = formatYear(n.year, item);
   return [realNodeKind(n), provLabel(n.provenance), yr, CL[comm[i]].name].map((s) => esc(String(s).toUpperCase())).join(' <i>·</i> ');
 }
 function openPanel(i) {
@@ -1381,7 +1379,7 @@ function openPanel(i) {
     if (item && item.thesis) { text = item.thesis + '\n\n' + (item.explanation || ''); extra = `<div class="meta">STRENGTH ${item.strength} · ${esc((item.status || '').toUpperCase())} · ${esc(A.formatDate(item.date))}</div>`; }
     if (!text && item && item.note) text = item.note;
     if (!text && item && item.gloss) text = item.gloss;
-    if (LIVE && item) {
+    if (item) {
       if (itemType === 'annotation' && item.note && item.quote) {
         text = `${item.note}\n\n“${item.quote}”`;
       } else if (itemType === 'work') {
@@ -1415,7 +1413,7 @@ function openPanel(i) {
     body = (text ? paras(text) : '<p class="quiet">This node is a container; its text lives in the things it holds.</p>') + extra +
       `<div class="src">${esc(ref)}${date ? ' · ' + esc(A.formatDate(date)) : ''} · ${esc(provLabel(A.provenanceOf(ref)))}</div>`;
   } else {
-    body = `<p class="quiet">No text stands behind this particle. It was grown by the generator in the idiom of the archive — a plausible ${esc(n.type)}, not a true one — so it can be counted, but not read.</p>`;
+    body = '<p class="quiet">This record has no text of its own.</p>';
   }
   // true relations: the ones drawn on the plate, one by one; the rest grouped by kind and destination
   const RL = relationsOf(i), rel = RL.all;
@@ -1466,9 +1464,8 @@ function pageHTML(i) {
     return `<li class="${kind === 'bridges' ? 'br' : kind === 'inferred' ? 'inf' : ''}${g.nodes[j].ref ? '' : ' gen'}"><span class="d">${src[e] === i ? '→' : '←'}</span><span class="l">${esc(shortLabel(j, i))}</span><span class="k">${esc(how)}</span>${why}</li>`;
   }).join('');
   if (!n.ref) {
-    return `<div class="main"><div class="kick">${nodeKicker(i)} <i>·</i> GENERATED</div><h1>${esc(n.label)}</h1>
-      <div class="text"><p>This is a <em>generated</em> record. The archive holds ${fmt(g.stats ? g.stats.real : 822)} real records; at this size the generator grows the rest in their idiom so the map can be printed at the scale of a working life. This one is a plausible ${esc(n.type)} in the motif <em>${esc(CL[comm[i]].name)}</em>, dated ${n.year}. Its label is invented, so there is no page behind it to read.</p>
-      <p>What is true about it is where it sits: its ${fmt(RL.all.length)} relations are drawn by the same rules as everything else, and it is counted in every tone it falls inside. On the plate it is half-printed, with every other pixel of its mark left as paper, so you can tell it from a real record before you click.</p></div></div>
+    return `<div class="main"><div class="kick">${nodeKicker(i)}</div><h1>${esc(n.label)}</h1>
+      <div class="text"><p class="quiet">This record has no text of its own.</p></div></div>
       <div class="rels"><div class="h">ITS RELATIONS <b>${fmt(RL.all.length)}</b></div><ul>${rels}</ul></div>`;
   }
   const ref = n.ref, item = A.get(ref);
@@ -1485,7 +1482,7 @@ function pageHTML(i) {
 function openPage(i) {
   const nd = g.nodes[i];
   if (!nd) return;
-  if (HOSTED && LIVE) {
+  if (HOSTED) {
     try { (window.parent || window).postMessage({ type: 'graph.open', id: nd.ref || nd.id }, '*'); } catch (_) {}
     return;
   }
@@ -2462,7 +2459,7 @@ function lookAt(d, ms, opts = {}) {
 
 // --- requests: an agent computes a directive list from the corpus for whatever is held
 function motifStats(c) {
-  let n = 0, real = 0, y0 = 9999, y1 = -9999; for (let i = 0; i < N; i++) if (comm[i] === c) { const yr = LIVE ? g.nodes[i].year : T.nodeYear[i]; n++; if (g.nodes[i].ref) real++; y0 = Math.min(y0, yr); y1 = Math.max(y1, yr); }
+  let n = 0, real = 0, y0 = 9999, y1 = -9999; for (let i = 0; i < N; i++) if (comm[i] === c) { const yr = g.nodes[i].year; n++; if (g.nodes[i].ref) real++; y0 = Math.min(y0, yr); y1 = Math.max(y1, yr); }
   if (n === 0) { y0 = 0; y1 = 0; }
   const nb = AGG.red.filter((p) => p.a === c || p.b === c).map((p) => ({ c: p.a === c ? p.b : p.a, n: p.n })).sort((a, b) => b.n - a.n);
   const rel = AGG.pairs.filter((p) => p.a === c || p.b === c).reduce((s, p) => s + p.n, 0);
@@ -2786,13 +2783,13 @@ function modelBrief() {
   if (v) for (const c of CL) { const [bx, by] = toBuf(v, c.x, c.y); if (bx > 0 && by > 0 && bx < v.w && by < v.h) inView.push(c.name); }
   const st = ARR.st, lines = [];
   lines.push('PLATE      pixelfield · Alexandria · a mind printed as a halftone; zoom is resolution');
-  lines.push(`COUNTS     ${fmt(N)} particles · ${fmt(E)} relations · ${C} motifs · ${fmt(g.stats ? g.stats.real : (LIVE ? N : 822))} real records`);
+  lines.push(`COUNTS     ${fmt(N)} particles · ${fmt(E)} relations · ${C} motifs · ${fmt(g.stats ? g.stats.real : N)} real records`);
   lines.push(`VIEW       1:${v ? v.P : 4} · zoom ×${r.toFixed(2)} · ${inView.length} motifs in view: ${inView.slice(0, 8).join(', ')}${inView.length > 8 ? ', …' : ''}`);
   const tgt = ARR.lockedTarget || currentTarget();
   if (selected >= 0) { const RL = relationsOf(selected); lines.push(`SELECTED   ${shortLabel(selected)} · ${g.nodes[selected].type} · ${CL[comm[selected]].name} · ${fmt(RL.all.length)} relations`); }
   else lines.push(`TARGET     ${tgt.c >= 0 ? CL[tgt.c].name : 'the plate'} (locked while press log is open)`);
   lines.push('MOTIFS     name · particles · real · bridges · years');
-  for (const c of CL.slice().sort((a, b) => b.size - a.size).slice(0, 12)) { const s = motifStats(c.k); const yrStr = LIVE ? (s.y0 === s.y1 ? formatYear(s.y0) : `${formatYear(s.y0)}–${formatYear(s.y1)}`) : `${s.y0}–${s.y1}`; lines.push(`  ${(c.motif || String(c.k)).padEnd(22)} ${c.name.slice(0, 22).padEnd(22)} ${String(s.n).padStart(5)} ${String(s.real).padStart(4)} ${String(s.bridges).padStart(4)}  ${yrStr}`); }
+  for (const c of CL.slice().sort((a, b) => b.size - a.size).slice(0, 12)) { const s = motifStats(c.k); const yrStr = s.y0 === s.y1 ? formatYear(s.y0) : `${formatYear(s.y0)}–${formatYear(s.y1)}`; lines.push(`  ${(c.motif || String(c.k)).padEnd(22)} ${c.name.slice(0, 22).padEnd(22)} ${String(s.n).padStart(5)} ${String(s.real).padStart(4)} ${String(s.bridges).padStart(4)}  ${yrStr}`); }
   lines.push(`ENCODINGS  position = ${st.sort ? 'sorted by ' + st.sort.key : 'motif layout'} · fine dither = particle count · halftone squares = relations between motifs · red = bridges`);
   lines.push(`INK        ${(st.ink || PALETTES[palI]).name} · SCREEN ${SCREEN_NAMES[st.screen]}${st.plate ? ' · PLATE ' + PLATE_NAMES[st.plate] : ''}${st.mask ? ' · MASK on ' + targetName(st.mask.t) : ''}${st.develop ? ' · DEVELOPED ' + targetName(st.develop.t) : ''}`);
   lines.push(`ARRANGED   ${ARR.list.length ? ARR.list.length + ' directives: ' + ARR.list.slice(-6).map((d) => `${d.agent}.${d.verb}`).join(', ') : 'nothing; the plate is as printed'}`);
@@ -2970,7 +2967,7 @@ function applyInitialView() {
 
 // ------------------------------------------------------------------ boot
 window.__pf = { R, frame: 0, aggMs: () => AGG_MS, loupe(on) { state.loupe = !!on; },
-  selectGenerated: () => { const v = state.view; let best = -1, bd = 1e18; for (let i = 0; i < N; i++) { if (g.nodes[i].ref) continue; const d = (X[i] - v.cx) ** 2 + (Y[i] - v.cy) ** 2; if (d < bd) { bd = d; best = i; } } if (best >= 0) { select(best); flyNode(best); } return best >= 0 ? g.nodes[best].label : null; }, get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, proposal: !!ARR.proposal, listLen: ARR.list.length, batches: ARR.batches.length }; },
+  get state() { return { zoom: ratio(), level: LEVELS[lvl], camX: cam.x, camY: cam.y, logZ: cam.logZ, ink: pal().id, screen: ARR.st.screen, plate: ARR.st.plate, selected, hover, deco: state.deco, ambient: state.ambient, embed: EMBED, hosted: HOSTED, N, E, proposal: !!ARR.proposal, listLen: ARR.list.length, batches: ARR.batches.length }; },
   select: (ref) => { const f = findFocus(ref, true); if (f && f.node != null) { select(f.node); flyNode(f.node); } },
   fly: (name) => { const f = findFocus(name); if (f && f.cluster != null) flyCluster(f.cluster); else if (f) flyNode(f.node); },
   propose: (agent) => startProposal(performance.now(), agent),
@@ -2984,12 +2981,7 @@ $('#decoState').textContent = state.deco ? 'ON' : 'OFF';
 document.body.classList.toggle('nodeco', !state.deco);
 if (Q.get('hud') === '0') state.hud = false;
 $('#hud').hidden = !state.hud; $('#colophon').hidden = !state.hud;
-if (LIVE) {
-  const trRow = document.querySelector('#legend canvas[data-m="trace"] + span');
-  if (trRow) trRow.textContent = 'RED TRACE — BRIDGES BETWEEN WORKS (THICK FROM 3)';
-}
 applyPalette(null);
-if (NREQ !== N0) setTimeout(() => flash(`ASKED FOR ${fmt(NREQ)} PARTICLES — PRINTED ${fmt(N0)}, THE GENERATOR'S ${NREQ > N0 ? 'CEILING' : 'FLOOR'}`), 2600);
 function isBusy() {
   const now = performance.now();
   if (!loadDone || AGG.gen) return true;

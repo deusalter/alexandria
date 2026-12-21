@@ -1,4 +1,4 @@
-// Murmuration — the archive of Ines Varley as starlings at dusk. Round three: the agents' hand (see choreo.js).
+// Murmuration — your archive as starlings at dusk. Round three: the agents' hand (see choreo.js).
 // WebGL2. One ping-pong simulation texture holds every bird (real nodes, their followers, and the
 // birds that cross between flocks — each of those IS one real relation). Every bird is tethered by
 // a spring to mix(flight(cluster, sheet-uv, t − delay), true layout position, settle). Relations are
@@ -11,7 +11,6 @@ import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest } from '../../rest.js';
 
 const A = window.ALEXANDRIA;
-const LIVE = !!(A && A.meta && A.meta.live);
 const Q = new URLSearchParams(location.search);
 const qn = (k, d) => (Q.has(k) && Q.get(k) !== '' && isFinite(parseFloat(Q.get(k))) ? parseFloat(Q.get(k)) : d);
 const NASK = Math.round(qn('n', 5000));
@@ -62,11 +61,11 @@ const TYPES = G.types, PROVS = G.provenances, KINDS = G.edgeKinds;
 const adjOff = T.adjOffsets, adjNb = T.adjNeighbors, adjEd = T.adjEdges;
 const isReal = (i) => !!G.nodes[i].ref;
 const provOf = (i) => PROVS[T.nodeProvenance[i]];
-const nodeYearOf = (i) => (LIVE && Number.isFinite(G.nodes[i].year) ? G.nodes[i].year : T.nodeYear[i]);
+const nodeYearOf = (i) => (Number.isFinite(G.nodes[i].year) ? G.nodes[i].year : T.nodeYear[i]);
 
 // ------------------------------------------------------------------------------------------------
 // What each flock is, measured from its records. These drive its place in the sky and its flight.
-//   her years   the mean year of the records she or the agents made in it (books excluded)  -> west…east
+//   years       the mean year of the records in it                                          -> west…east
 //   agents      the agents' share of the made records                                       -> altitude
 //   tightness   relations inside the flock per bird                                         -> how close it flies
 //   outward     the share of its relations that leave it                                    -> stretch toward its partner
@@ -85,7 +84,7 @@ for (let e = 0; e < E; e++) {
   if (a === b) cst[a].intra++; else { cst[a].inter++; cst[b].inter++; W2[a * C + b]++; W2[b * C + a]++; }
 }
 for (const s of cst) {
-  s.year = LIVE ? (s.allYn ? s.allYsum / s.allYn : (s.yn ? s.ysum / s.yn : 2020)) : (s.yn ? s.ysum / s.yn : 2020);
+  s.year = s.allYn ? s.allYsum / s.allYn : (s.yn ? s.ysum / s.yn : 2020);
   s.agentShare = s.agent / Math.max(1, s.agent + s.human);
   s.dens = s.intra / Math.max(1, s.size); s.out = s.inter / Math.max(1, s.intra + s.inter); s.newShare = s.recent / Math.max(1, s.yn);
 }
@@ -106,7 +105,7 @@ for (let c = 0; c < C; c++) {
   const mem = members[c];
   if (!mem.length) continue;
   const Rn = mem.length <= 8 ? 1 : clamp(Math.round(Math.sqrt(mem.length) / 2.6), 2, 12);
-  const byDeg = mem.slice().sort((a, b) => (LIVE ? (hubType(b) - hubType(a)) : 0) || (T.nodeDegree[b] - T.nodeDegree[a]) || a - b);
+  const byDeg = mem.slice().sort((a, b) => (hubType(b) - hubType(a)) || (T.nodeDegree[b] - T.nodeDegree[a]) || a - b);
   const seeds = [], nearSeed = new Set();
   for (const i of byDeg) { if (seeds.length >= Rn) break; if (nearSeed.has(i)) continue; seeds.push(i); for (let k = adjOff[i]; k < adjOff[i + 1]; k++) nearSeed.add(adjNb[k]); }
   for (const i of byDeg) { if (seeds.length >= Rn) break; if (!seeds.includes(i)) seeds.push(i); }
@@ -150,7 +149,7 @@ for (const ro of roosts) {
   ro.R = SPC * Math.sqrt(order.length + 1.1) + SPC * 0.6;
   let ys = 0, yn = 0, ays = 0, ayn = 0, ag = 0, hu = 0;
   for (const i of ro.mem) { const p = provOf(i), yr = nodeYearOf(i); ays += yr; ayn++; if (p !== 'book') { ys += yr; yn++; if (p === 'human') hu++; else ag++; } }
-  ro.year = LIVE ? (ayn ? ays / ayn : cst[ro.c].year) : (yn ? ys / yn : cst[ro.c].year); ro.agent = ag / Math.max(1, ag + hu);
+  ro.year = ayn ? ays / ayn : cst[ro.c].year; ro.agent = ag / Math.max(1, ag + hu);
 }
 // circles: relax to non-overlap, each pulled to a target
 function packCircles(items, gap, iters, pull) {
@@ -186,21 +185,21 @@ for (let c = 0; c < C; c++) {
   let R = 0; for (const r of rs) { r.x -= mx; r.y -= my; R = Math.max(R, Math.hypot(r.x, r.y) + r.R); }
   flockR[c] = R;
 }
-// flocks in the sky: x = her years in it, y = the agents' share (the ground is her hand)
+// flocks in the sky: x = years in it, y = the agents' share
 const flocks = cst.map((s, c) => ({ c, R: flockR[c], x: 0, y: 0, tx: 0, ty: 0 }));
 let areaSum = 0; for (const f of flocks) areaSum += Math.PI * (f.R + SPC * 6) ** 2;
 const SIDE = Math.sqrt(areaSum);
-const SPAN_X = SIDE * (LIVE && C > 2 ? 2.15 : 1.94), SPAN_Y = SIDE * (LIVE && C > 2 ? 0.96 : 0.88);
+const SPAN_X = SIDE * (C > 2 ? 2.15 : 1.94), SPAN_Y = SIDE * (C > 2 ? 0.96 : 0.88);
 // position is monotone in the measure but not linear: half rank, half value, so a crowd of
 // flocks from the same two years still gets room; the year ticks on the shore follow the same curve
 const rankOf = (v) => { const o = v.map((x, c) => [x, c]).sort((p, q) => p[0] - q[0]); const r = new Array(v.length); o.forEach(([, c], k) => (r[c] = v.length > 1 ? k / (v.length - 1) : 0.5)); return r; };
 const rYear = rankOf(cst.map((s) => s.year)), rAgent = rankOf(cst.map((s) => s.agentShare));
-const xW = LIVE && YEAR_HI - YEAR_LO > 40 ? 0.12 : 0.4;
+const xW = YEAR_HI - YEAR_LO > 40 ? 0.12 : 0.4;
 const xN = nYear.map((v, c) => xW * v + (1 - xW) * rYear[c]);
 const hasAgentSpread = C > 1 && Math.max(...cst.map((s) => s.agentShare)) > Math.min(...cst.map((s) => s.agentShare));
 const maxClusterSize = C ? Math.max(...cst.map((s) => s.size)) : 1;
 let yN;
-if (!LIVE || hasAgentSpread) {
+if (hasAgentSpread) {
   yN = nAgent.map((v, c) => 0.45 * v + 0.55 * rAgent[c]);
 } else if (C === 1) {
   yN = [0.5];
@@ -229,7 +228,7 @@ const yearNorm = (y) => {
   const [y0, x0] = Y[k - 1], [y1, x1] = Y[k]; return x0 + (x1 - x0) * (y1 > y0 ? (y - y0) / (y1 - y0) : 0);
 };
 for (const f of flocks) { f.tx = (xN[f.c] - 0.5) * SPAN_X; f.ty = (yN[f.c] - 0.5) * SPAN_Y; f.x = f.tx + (rng() - 0.5); f.y = f.ty + (rng() - 0.5); }
-packCircles(flocks, SPC * (LIVE && C > 1 ? 13.5 : 11), 700, 0.02);
+packCircles(flocks, SPC * (C > 1 ? 13.5 : 11), 700, 0.02);
 const homeX = new Float32Array(N), homeY = new Float32Array(N);
 for (const r of roosts) { r.cx = flocks[r.c].x + r.x; r.cy = flocks[r.c].y + r.y; }
 for (let i = 0; i < N; i++) { const r = roosts[roostOf[i]]; homeX[i] = r.cx + lx[i]; homeY[i] = r.cy + ly[i]; }
@@ -239,9 +238,9 @@ const bcx = N > 0 ? (bx0 + bx1) / 2 : 0, bcy = N > 0 ? (by0 + by1) / 2 : 0;
 for (let i = 0; i < N; i++) { homeX[i] -= bcx; homeY[i] -= bcy; }
 for (const r of roosts) { r.cx -= bcx; r.cy -= bcy; }
 for (const f of flocks) { f.x -= bcx; f.y -= bcy; }
-const liveYearPts = LIVE && C > 0 ? cst.map((s, c) => [s.year, flocks[c].x]).sort((p, q) => p[0] - q[0]) : null;
+const liveYearPts = C > 0 ? cst.map((s, c) => [s.year, flocks[c].x]).sort((p, q) => p[0] - q[0]) : null;
 const yearToX = (y) => {
-  if (LIVE && liveYearPts && liveYearPts.length) {
+  if (liveYearPts && liveYearPts.length) {
     const P0 = liveYearPts;
     if (P0.length === 1 || y <= P0[0][0]) return P0[0][1] + bcx;
     if (y >= P0[P0.length - 1][0]) return P0[P0.length - 1][1] + bcx;
@@ -329,7 +328,7 @@ const NBUN = bundles.length;
 // followers give a flock its mass: about 110,000 of them in all, so a flock reads as a body at far
 const K = N > 0 ? clamp(Math.round(qn('mass', 110000) / N), 2, 22) : 0;
 const kCluster = cst.map((s) => {
-  if (!LIVE || !s.size) return K;
+  if (!s.size) return K;
   const targetMass = Math.max(s.size * (K + 1), Math.round(480 + 180 * Math.sqrt(s.size)));
   return clamp(Math.round(targetMass / s.size) - 1, K, 260);
 });
@@ -351,7 +350,7 @@ const streamRate = Math.min(1, STREAM_BUDGET / Math.max(1, streamTotal));
 let SB = 0;
 // each relation lends the stream between its two flocks the same number of birds, so the
 // stream is as dense as the tie is strong, and reads as one continuous wisp rather than a dotted line
-const SKEIN = clamp(Math.floor(STREAM_BUDGET / Math.max(1, streamTotal)), 1, LIVE && streamTotal < 200 ? 18 : 7);
+const SKEIN = clamp(Math.floor(STREAM_BUDGET / Math.max(1, streamTotal)), 1, streamTotal < 200 ? 18 : 7);
 for (const p of pairs) { p.fly = p.edges.filter(() => streamRate >= 1 || rng() < streamRate); SB += p.fly.length * SKEIN; }
 const NP = pairs.length;
 let totalFollowers = 0;
@@ -506,9 +505,9 @@ let skyDirty = true, fitZoom = 0.4, chromeDirty = true, FIT_X = 0, FIT_Y = 0;
 const FLIGHT_E = qn('fite', 0.86);
 function computeFit() {
   if (!cl.length) { fitZoom = 0.5; FIT_X = 0; FIT_Y = 0; return; }
-  const top = EMBEDQ ? Math.max(LIVE ? 46 : 22, H * (LIVE ? 0.068 : 0.036)) : Math.max(68, Math.min(108, H * 0.078));
+  const top = EMBEDQ ? Math.max(46, H * 0.068) : Math.max(68, Math.min(108, H * 0.078));
   const bot = Math.max(118, H * 0.236);
-  const side = EMBEDQ ? Math.max(LIVE ? 60 : 18, W * (LIVE ? 0.055 : 0.018)) : Math.max(LIVE ? 42 : 26, W * (LIVE ? 0.038 : 0.022));
+  const side = EMBEDQ ? Math.max(60, W * 0.055) : Math.max(42, W * 0.038);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const k of cl) {
     const e = k.r * k.fscale * FLIGHT_E * Math.sqrt(k.stretch) + k.wander * k.r * 1.05;
@@ -516,8 +515,8 @@ function computeFit() {
     x0 = Math.min(x0, k.hx - e + Math.min(0, lx)); x1 = Math.max(x1, k.hx + e + Math.max(0, lx));
     y0 = Math.min(y0, k.hy - e + Math.min(0, ly)); y1 = Math.max(y1, k.hy + e + Math.max(0, ly));
   }
-  const spanX = Math.max(LIVE && C <= 2 ? 420 : 1, x1 - x0);
-  const spanY = Math.max(LIVE && C <= 2 ? 260 : 1, y1 - y0);
+  const spanX = Math.max(C <= 2 ? 420 : 1, x1 - x0);
+  const spanY = Math.max(C <= 2 ? 260 : 1, y1 - y0);
   fitZoom = Math.min((W - 2 * side) / spanX, (H - top - bot) / spanY);
   FIT_X = (x0 + x1) / 2; FIT_Y = (y0 + y1) / 2 + (top - bot) / (2 * fitZoom);
 }
@@ -530,7 +529,7 @@ const ui = { deco: DECOQ, flat: DECOQ ? 0 : 1, hold: false, hud: false, legend: 
 let simTime = 0, wallTime = 0, decoTime = 0, arrivalOn = true, ambClock = HOURQ * 60;
 let sunBase = qn('sun', -2.2);
 const SUN0 = qn('sun', -2.2), sunAz = qn('az', 16), EXPQ = qn('exp', 1);
-// the weather: an agent may change it; the untouched sky is a layered twilight stratus over a calm firth
+// the weather: an agent may change it; the untouched sky is a layered twilight stratus over calm water
 const WX0 = { cloud: qn('cloud', 0.54), haze: 0.30, wind: 0.24 };
 const WX = { ...WX0, sunAdj: 0, top: MOODS.dusk.top.slice(), low: MOODS.dusk.low.slice(), warm: MOODS.dusk.warm.slice(), deep: MOODS.dusk.deep.slice(), glintCol: MOODS.dusk.glintCol.slice(), glint: MOODS.dusk.glint, lights: MOODS.dusk.lights, mist: MOODS.dusk.mist, aurora: MOODS.dusk.aurora };
 let sunEl = SUN0, night = 0;
@@ -560,12 +559,8 @@ function relationsOf(i) {
   const gs = [...groups.values()];
   const score = (it) => (isReal(it.j) ? 4 : 0) + (provOf(it.j) === 'human' ? 1 : 0) + T.nodeWeight[it.j];
   for (const g of gs) g.items.sort((a, b) => score(b) - score(a));
-  if (LIVE) {
-    const pri = (g) => (g.kind === 'bridges' ? 3 : g.c !== T.nodeCluster[i] ? 2 : g.kind === 'annotates' || g.kind === 'inferred' ? 1 : 0);
-    gs.sort((a, b) => (pri(b) - pri(a)) || (b.items.length - a.items.length) || (a.c === T.nodeCluster[i] ? -1 : 1));
-  } else {
-    gs.sort((a, b) => b.items.length - a.items.length || (a.c === T.nodeCluster[i] ? -1 : 1));
-  }
+  const pri = (g) => (g.kind === 'bridges' ? 3 : g.c !== T.nodeCluster[i] ? 2 : g.kind === 'annotates' || g.kind === 'inferred' ? 1 : 0);
+  gs.sort((a, b) => (pri(b) - pri(a)) || (b.items.length - a.items.length) || (a.c === T.nodeCluster[i] ? -1 : 1));
   const drawn = new Set();
   for (let round = 0; drawn.size < FOCUS_MAX; round++) {
     let any = false;
@@ -714,7 +709,7 @@ function renderSky() {
   const rz = relZ();
   const halfV = 19.5 * deg / Math.pow(rz, 0.3);
   const yN = clamp(cam.y / (EXT_H * 0.5), -1.6, 1.6), xN = clamp(cam.x / (EXT_W * 0.5), -1.6, 1.6);
-  // at far the Forth and its far shore take the bottom sixth of the frame; looking up, the water goes
+  // at far the water and its far shore take the bottom sixth of the frame; looking up, the water goes
   const el = Math.max((13.3 + 9 * yN) * deg - (19.5 * deg - halfV) * 0.25, Math.atan(0.54 * Math.tan(halfV)));
   const az = (xN * 9) * deg;
   const key = [halfV.toFixed(4), el.toFixed(4), az.toFixed(4), sunEl.toFixed(3), W, H].join();
@@ -874,7 +869,7 @@ function clampCamera(dt) {
   // 1. Viewport-inset envelope clamp: keep the viewport filled by the flock cloud (no empty half-screen
   //    on any side). At far zoom collapses smoothly to (FIT_X, FIT_Y); while zoomed in, insets the
   //    envelope by a fraction of the viewport half-extent so outer flocks stay inside the frame.
-  const insetScale = LIVE ? 1 - smooth(1.6, 3.0, rz) : 1;
+  const insetScale = 1 - smooth(1.6, 3.0, rz);
   const insetX = hw * 0.72 * insetScale, insetYLo = hh * 0.44 * insetScale, insetYHi = hh * 0.68 * insetScale;
   const envLoX = minX + insetX < maxX - insetX ? minX + insetX : (minX + maxX) * 0.5;
   const envHiX = minX + insetX < maxX - insetX ? maxX - insetX : (minX + maxX) * 0.5;
@@ -1126,8 +1121,8 @@ function measureChrome() {
 const hitsAny = (rects, x0, y0, x1, y1) => { for (const p of rects) if (x0 < p[2] && x1 > p[0] && y0 < p[3] && y1 > p[1]) return true; return false; };
 
 // ------------------------------------------------------------------------------------------------
-// Labels (DOM, decluttered with hysteresis). Provenance is the hand: books in roman, her own notes
-// in her pencil, the agents in tinted italics; generated stand-ins in grey.
+// Labels (DOM, decluttered with hysteresis). Provenance is the hand: books in roman, your own notes
+// in your pencil, the agents in tinted italics.
 const labelHost = $('#labels'), capHost = $('#captions');
 const roostHubs = new Set(roosts.map((r) => r.hub));
 const byWeight = Array.from({ length: N }, (_, i) => i).sort((a, b) => (roostHubs.has(b) - roostHubs.has(a)) || (T.nodeWeight[b] - T.nodeWeight[a]));
@@ -1379,7 +1374,7 @@ function placeCaptions(dt) {
       }
     }
   }
-  const edgeM = LIVE ? 10 : 6;
+  const edgeM = 10;
   const offScreen = (r) => r[0] < edgeM || r[1] < edgeM || r[2] > W - edgeM || r[3] > Math.min(H - 48, HORIZON_Y - 6);          // never down on the shore or the water
   const ke = REDUCED ? 1 : 1 - Math.exp(-dt / 0.25);
   const inkScale = Math.max(1, N / 5000);
@@ -1429,7 +1424,7 @@ function placeCaptions(dt) {
           }
           ends.sort((p, q) => q - p);
           let t = ends.length > skip ? ends[skip] + 1 : 0;
-          if (LIVE && own.length < 25) {
+          if (own.length < 25) {
             const rFlock = Math.min(k.r * k.fscale * 0.56 * cam.zoom, 62 * uiScale);
             const minT = rFlock + Math.abs(dx) * wf * 0.5 + Math.abs(dy) * hf * 0.5 + 8;
             if (t < minT) t = minT;
@@ -1583,20 +1578,16 @@ function capAudit() {
   return { names: vis.filter((v) => !v.line).length, lines: vis.filter((v) => v.line).length, capCap, capChrome, birdsChrome, capsOnBirds, leadersShown, worstNameGap: Math.round(worst), ambiguous, pairs };
 }
 
-// the year scale along the shore: the flocks lie by her years in them
+// the year scale along the shore: the flocks lie by their years
 const yearsHost = $('#years');
 let yearsVisible = 0;
 const yearTicks = [];
 if (C > 0) {
-  if (!LIVE) {
-    for (let y = Math.ceil(YEAR_LO); y <= Math.floor(YEAR_HI); y++) { const el = document.createElement('span'); el.textContent = y; yearsHost.appendChild(el); yearTicks.push([y, el]); }
-  } else {
-    const uniq = [...new Set(cst.map((s) => Math.round(s.year)))].sort((a, b) => a - b);
-    const list = uniq.length > 1 && YEAR_HI - YEAR_LO <= 20
-      ? Array.from({ length: Math.floor(YEAR_HI) - Math.ceil(YEAR_LO) + 1 }, (_, k) => Math.ceil(YEAR_LO) + k)
-      : uniq;
-    for (const y of list) { const el = document.createElement('span'); el.textContent = fmtYear(y); yearsHost.appendChild(el); yearTicks.push([y, el]); }
-  }
+  const uniq = [...new Set(cst.map((s) => Math.round(s.year)))].sort((a, b) => a - b);
+  const list = uniq.length > 1 && YEAR_HI - YEAR_LO <= 20
+    ? Array.from({ length: Math.floor(YEAR_HI) - Math.ceil(YEAR_LO) + 1 }, (_, k) => Math.ceil(YEAR_LO) + k)
+    : uniq;
+  for (const y of list) { const el = document.createElement('span'); el.textContent = fmtYear(y); yearsHost.appendChild(el); yearTicks.push([y, el]); }
 }
 let rulerKey = '';
 const rulerNote = document.createElement('div'); rulerNote.id = 'rulernote';
@@ -1610,7 +1601,7 @@ function placeYears(dt) {
   const topStr = Math.min(HORIZON_Y + 12, H - (EMBEDQ ? 58 : 76)).toFixed(0) + 'px';
   if (yearsHost._top !== topStr) { yearsHost.style.top = topStr; yearsHost.style.bottom = 'auto'; yearsHost._top = topStr; }
   if (yearsVisible < 0.01) return;
-  // when an agent takes the flocks off her years, the shore says so, folding any moved-aside count into one line
+  // when an agent takes the flocks off the years, the shore says so, folding any moved-aside count into one line
   const off = ui.deco ? choreo.offAxis() : null;
   const key = off ? (off.order ? 'o' + off.order.label + off.order.lo + off.order.hi + off.order.by : 'p' + (off.parted || 0) + ':' + off.who.map((a) => a.cls).join()) : '';
   if (key !== rulerKey) {
@@ -1618,43 +1609,28 @@ function placeYears(dt) {
     yearsHost.classList.toggle('off', !!off);
     if (!off) rulerNote.innerHTML = '';
     else if (off.order) { const a = AGENTS[off.order.by]; rulerNote.innerHTML = `<span class="lo">${esc(off.order.lo)}</span><span class="t">west to east: <em>${esc(off.order.label)}</em> · <span class="h-${a.cls}">${a.short}</span></span><span class="hi">${esc(off.order.hi)}</span>`; }
-    else rulerNote.innerHTML = `<span class="t">off ${LIVE ? 'the years' : 'her years'} · arranged by ${off.who.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ')}</span>`;
+    else rulerNote.innerHTML = `<span class="t">off the years · arranged by ${off.who.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ')}</span>`;
   }
-  if (!LIVE) {
-    for (const [y, el] of yearTicks) {
-      const [x] = toScreen(yearToX(y) - bcx, 0);
-      const tr = `translate3d(${x.toFixed(1)}px,0,0) translate(-50%,0)`;
-      if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
-    }
-  } else {
-    const minGap = 62 * uiScale;
-    const xs = yearTicks.map(([y]) => clamp(toScreen(yearToX(y) - bcx, 0)[0], 34, W - 34));
-    const keep = new Array(yearTicks.length).fill(false);
-    let lastIdx = -1;
-    for (let k = 0; k < yearTicks.length; k++) {
-      if (lastIdx < 0 || xs[k] - xs[lastIdx] >= minGap) { keep[k] = true; lastIdx = k; }
-      else if (k === yearTicks.length - 1 && lastIdx > 0) { keep[lastIdx] = false; keep[k] = true; lastIdx = k; }
-    }
-    yearTicks.forEach(([, el], k) => {
-      const disp = keep[k] ? '' : 'none';
-      if (el._disp !== disp) { el.style.display = disp; el._disp = disp; }
-      if (keep[k]) {
-        const tr = `translate3d(${xs[k].toFixed(1)}px,0,0) translate(-50%,0)`;
-        if (el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
-      }
-    });
+  const minGap = 62 * uiScale;
+  const xs = yearTicks.map(([y]) => clamp(toScreen(yearToX(y) - bcx, 0)[0], 34, W - 34));
+  const keep = new Array(yearTicks.length).fill(false);
+  let lastIdx = -1;
+  for (let k = 0; k < yearTicks.length; k++) {
+    if (lastIdx < 0 || xs[k] - xs[lastIdx] >= minGap) { keep[k] = true; lastIdx = k; }
+    else if (k === yearTicks.length - 1 && lastIdx > 0) { keep[lastIdx] = false; keep[k] = true; lastIdx = k; }
   }
+  yearTicks.forEach(([, el], k) => {
+    const disp = keep[k] ? '' : 'none', tr = `translate3d(${xs[k].toFixed(1)}px,0,0) translate(-50%,0)`;
+    if (el._disp !== disp) { el.style.display = disp; el._disp = disp; }
+    if (keep[k] && el._tr !== tr) { el.style.transform = tr; el._tr = tr; }
+  });
 }
 
 // ------------------------------------------------------------------------------------------------
 // The slip (a selected bird) and the page (falling into it)
 const detail = $('#detail');
-const PROV_LABEL = LIVE
-  ? { book: 'from a book', human: 'your hand', claude: 'Claude’s reading', codex: 'Codex’s reading', antigravity: 'Antigravity’s reading', correspondent: 'correspondence' }
-  : { book: 'from a book', human: 'in her hand', claude: 'Claude’s reading', codex: 'Codex’s reading', antigravity: 'Antigravity’s reading', correspondent: 'a letter to her' };
-const HAND = LIVE
-  ? { book: 'a book', human: 'your hand', claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' }
-  : { book: 'a book', human: 'her hand', claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
+const PROV_LABEL = { book: 'from a book', human: 'your hand', claude: 'Claude’s reading', codex: 'Codex’s reading', antigravity: 'Antigravity’s reading', correspondent: 'correspondence' };
+const HAND = { book: 'a book', human: 'your hand', claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 const LIVE_TYPE = { work: 'work', text: 'chapter', block: 'passage', footnote: 'footnote', passage: 'passage', manuscript: 'manuscript', chapter: 'manuscript chapter', character: 'character', annotation: 'note', memory: 'memory', summons: 'summons', hypothesis: 'hypothesis', discovery: 'discovery', interpretation: 'interpretation', understanding: 'understanding', research: 'research', motif: 'motif' };
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const md = (s) => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');
@@ -1663,7 +1639,7 @@ function relLine(i, it) {
   const e = it.e, jn = it.j, p = PROVS[T.edgeProvenance[e]], conf = T.edgeConfidence[e];
   const who = HAND[p] || p;
   const sure = KINDS[T.edgeKind[e]] === 'inferred' || (KINDS[T.edgeKind[e]] === 'bridges' && conf < 0.999) ? `, ${conf.toFixed(2)}` : '';
-  const why = LIVE && G.edges[e] && G.edges[e].why ? G.edges[e].why : '';
+  const why = G.edges[e] && G.edges[e].why ? G.edges[e].why : '';
   return `<li class="${isReal(jn) ? '' : 'gen'}${why ? ' has-why' : ''}"><span class="dir">${it.out ? '→' : '←'}</span> <span class="to h-${provOf(jn)}">${esc(labelText(jn))}</span> <span class="who h-${p}">${who}${sure}</span>${why ? `<span class="why">${esc(why)}</span>` : ''}</li>`;
 }
 function leafHTML(i, info, perGroup, onlyDrawn) {
@@ -1682,10 +1658,10 @@ function leafHTML(i, info, perGroup, onlyDrawn) {
 function nodeKicker(i) {
   const n = G.nodes[i];
   const prov = (n.ref && A.provenanceOf(n.ref)) || provOf(i);
-  const rawType = LIVE && n.ref && A.typeOf(n.ref);
+  const rawType = n.ref && A.typeOf(n.ref);
   const typeWord = (rawType && LIVE_TYPE[rawType]) || TYPES[T.nodeType[i]];
   let date;
-  if (LIVE && prov === 'book') {
+  if (prov === 'book') {
     const w = rawType === 'work' ? A.get(n.ref) : null;
     date = (w && w.yearLabel) || fmtYear(n.year);
   } else {
@@ -1726,14 +1702,14 @@ function openDetail(i) {
   if (n.ref) {
     let txt = A.textOf(n.ref) || '';
     if (txt.length > 420) txt = txt.slice(0, 400).replace(/\s+\S*$/, '') + ' …';
-    body = txt ? txt.split(/\n\n+/).map((p) => `<p>${md(p).replace(/\n/g, '<br>')}</p>`).join('') : (LIVE ? liveFallbackBody(n) : '');
+    body = txt ? txt.split(/\n\n+/).map((p) => `<p>${md(p).replace(/\n/g, '<br>')}</p>`).join('') : liveFallbackBody(n);
   } else {
-    body = `<p class="syn">A generated stand-in — one of ${fmt(G.stats.synthetic)} birds grown around the real archive so that it has its true scale. No record and no text stand behind it.</p>`;
+    body = '<p class="syn">This record has no text of its own.</p>';
   }
   const drawnN = info.drawn.size, rest = info.total - drawnN;
-  const openHtml = HOSTEDQ && LIVE
+  const openHtml = HOSTEDQ
     ? `<div class="open sticky"><button type="button" class="open-btn">Open in archive →</button> <kbd>↵</kbd> · <kbd>esc</kbd> let it go</div>`
-    : `<div class="open"><kbd>↵</kbd> ${n.ref ? 'open the page' : 'what this is'} · <kbd>esc</kbd> let it go</div>`;
+    : `<div class="open"><kbd>↵</kbd> open the page · <kbd>esc</kbd> let it go</div>`;
   detail.innerHTML = `<div class="kick">${nodeKicker(i)}</div>
     <h2 class="${n.ref ? '' : 'gen'}">${esc(n.label)}</h2><div class="body">${body}</div>
     <div class="leafh">${plural(info.total, 'relation')}${rest > 0 ? ` — ${drawnN} drawn on the sky, the rest listed` : ''}</div>
@@ -1752,7 +1728,7 @@ function pageHTML(i) {
     const txt = A.textOf(n.ref) || '';
     body = txt.split(/\n\n+/).map((p) => `<p>${md(p).replace(/\n/g, '<br>')}</p>`).join('') + `<div class="src">${esc(A.label(n.ref))}</div>`;
   } else {
-    body = `<p class="syn">There is no page here. This bird is a generated stand-in: one of ${fmt(G.stats.synthetic)} grown in the idiom of the archive so that the sky has its true scale. No record stands behind “${esc(n.label)}”; its ${plural(info.total, 'relation')}, listed alongside, were generated with it.</p>`;
+    body = '<p class="syn">This record has no text of its own.</p>';
   }
   return `<div class="leafcol"><div class="kick">${nodeKicker(i)}</div><div class="leafh">${plural(info.total, 'relation')}</div><div class="leaf">${leafHTML(i, info, 60, false)}</div></div>
     <article><div class="kick">${esc(cl[T.nodeCluster[i]].name)}</div><h1 class="${n.ref ? '' : 'gen'}">${esc(n.label)}</h1><div class="text">${body}</div>
@@ -1762,7 +1738,7 @@ function pageHTML(i) {
 // title travels to become the page's title (FLIP). Interruptible; a dissolve under reduced motion.
 function openPage(i) {
   if (i < 0) return;
-  if (HOSTEDQ && LIVE) {
+  if (HOSTEDQ) {
     const nd = G.nodes[i];
     if (nd) {
       try { window.parent.postMessage({ type: 'graph.open', id: nd.ref || nd.id }, '*'); } catch (_) {}
@@ -1927,7 +1903,7 @@ window.addEventListener('keydown', (e) => {
       if (!choreo.untouched) { uPress = performance.now(); choreo.toggleUntouched(true); toast('untouched — the sky as it stood before any agent'); }
       else { uPress = 0; choreo.toggleUntouched(false); toast('the arrangement again'); }
       return;
-    case 'z': choreo.revertAll(); toast('reverted — every flock back on her years'); return;
+    case 'z': choreo.revertAll(); toast('reverted — every flock back on the years'); return;
     case 'k': if (choreo.cursor) choreo.direct([{ agent: 'owner', verb: 'keep', params: { name: `${choreo.agentsInPlay().map((a) => a.short).join(' and ') || 'Owner'}: ${choreo.log[choreo.cursor - 1].text.slice(0, 48)}` }, reason: '' }]); return;
     case 'j': ui.json = !ui.json; if (ui.json) { scoreCollapsed = false; scoreLastActAt = performance.now(); } scoreDirty = true; chromeDirty = true; return;
     case 'i': ui.brief = !ui.brief; if (ui.brief) { scoreCollapsed = false; scoreLastActAt = performance.now(); } scoreDirty = true; chromeDirty = true; return;
@@ -1987,7 +1963,7 @@ function renderResults() {
   sIdx = 0;
   sList.innerHTML = sResults.map((r, k) => r.c !== undefined
     ? `<li class="${k === 0 ? 'on' : ''}"><i>${esc(cl[r.c].name)}</i> <span>a flock · ${plural(cl[r.c].size, 'bird')}</span></li>`
-    : `<li class="${k === 0 ? 'on' : ''} ${isReal(r.i) ? '' : 'gen'}">${esc(labelText(r.i))} <span>${TYPES[T.nodeType[r.i]]} · ${esc(cl[T.nodeCluster[r.i]].name)}${isReal(r.i) ? '' : ' · generated'}</span></li>`).join('');
+    : `<li class="${k === 0 ? 'on' : ''}">${esc(labelText(r.i))} <span>${TYPES[T.nodeType[r.i]]} · ${esc(cl[T.nodeCluster[r.i]].name)}</span></li>`).join('');
 }
 function goResult(r) {
   closeSearch();
@@ -2279,8 +2255,8 @@ const choreo = makeChoreo({
   },
   selected: () => ({ node: ui.sel >= 0 ? G.nodes[ui.sel].label : null, flock: targetFlock() }),
   inView: (c) => { if (!cl[c]) return false; const k = cl[c], [x, y] = toScreen(k.cx, k.cy); return x > -k.r * cam.zoom && x < W + k.r * cam.zoom && y > -k.r * cam.zoom && y < H + k.r * cam.zoom; },
-  counts: () => `${plural(N, 'bird')} (${fmt(G.stats.real ?? (N - G.stats.synthetic))} real records) in ${C} flocks, ${R_N} roosts, ${fmt(E)} relations`,
-  yearSpan: () => (C > 0 ? (LIVE ? `${fmtYear(YEAR_LO)}–${fmtYear(YEAR_HI)}` : `${YEAR_LO.toFixed(1)}–${YEAR_HI.toFixed(1)}`) : 'empty'),
+  counts: () => `${plural(N, 'bird')} in ${C} flocks, ${R_N} roosts, ${fmt(E)} relations`,
+  yearSpan: () => (C > 0 ? `${fmtYear(YEAR_LO)}–${fmtYear(YEAR_HI)}` : 'empty'),
   zoomWord: () => (relZ() < 1.6 ? 'far' : relZ() < 6 ? 'mid' : 'near'),
 });
 // the flock an agent is asked about: the selected record's, the hovered, the ambient one, or the featured
@@ -2349,7 +2325,7 @@ function updateArrMark() {
   } else {
     const primary = ags[0];
     arrMarkEl.style.borderLeftColor = primary ? (isNight ? primary.night : primary.col) : 'var(--ink2)';
-    arrMarkEl.innerHTML = `arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'the owner'}${choreo.proposal ? ' (proposal)' : ''} · <button type="button" class="u-btn"><kbd>U</kbd> untouched</button>`;
+    arrMarkEl.innerHTML = `arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'you'}${choreo.proposal ? ' (proposal)' : ''} · <button type="button" class="u-btn"><kbd>U</kbd> untouched</button>`;
   }
   chromeDirty = true;
 }
@@ -2378,10 +2354,10 @@ function renderScore() {
   const stampLabel = choreo.untouched
     ? `Showing untouched sky`
     : cur
-      ? `Arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'the owner'}`
+      ? `Arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'you'}`
       : `As it stood`;
   const stampHtml = `<div class="stamp"><span class="s-dot" style="background:${dotCol}"></span><span>${stampLabel}</span><span class="s-act">· <kbd>S</kbd> score · <button type="button" data-u="1"><kbd>U</kbd> ${choreo.untouched ? 'arranged' : 'untouched'}</button></span></div>`;
-  const head = choreo.untouched ? 'Score · showing the sky untouched' : cur ? `Score · arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'the owner'}` : 'Score · the sky as it stood';
+  const head = choreo.untouched ? 'Score · showing the sky untouched' : cur ? `Score · arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'you'}` : 'Score · the sky as it stood';
   const rows = log.map((e, i) => {
     const ag = AGENTS[e.d.agent === 'claude' ? 'claude-code' : e.d.agent];
     const whoPrefix = multi && ag ? `<span class="h-${ag.cls}">${ag.short}</span> ` : '';
@@ -2410,7 +2386,7 @@ scoreEl.addEventListener('click', (e) => {
   if (scoreEl.classList.contains('collapsed')) { scoreCollapsed = false; scorePinned = true; scoreLastActAt = performance.now(); scoreDirty = true; chromeDirty = true; }
 });
 let briefClock = 0;
-// the summons: one typeset line, "@claude gather what belongs with Whiteness"
+// the summons: one typeset line, "@claude gather"
 // Lock the target flock when the prompt opens so it always acts on what the person chose.
 const cInput = $('#conduct input'), cList = $('#conduct ol');
 let cOpts = [], cIdx = 0, conductTarget = -1;
@@ -2467,21 +2443,15 @@ if (!ui.deco) { document.body.classList.add('nodeco'); }
 if (!HUDQ) document.body.classList.add('nohud');
 if (EMBEDQ) document.body.classList.add('embed');
 if (HOSTEDQ) document.body.classList.add('hosted');
-if (LIVE) {
-  const legStats = $('#legend .stats');
-  if (legStats) legStats.innerHTML = `Your archive at dusk · <span id="count"></span>`;
-  const legEnc = $('#legend .enc');
-  if (legEnc) legEnc.textContent = 'Flocks lie by year, earlier to the west; agent-heavy flocks fly higher. A tight flock is densely bound within; a stretched one leans toward the flock it shares most with. Hover a flock for its count and to bring it down.';
+{
   const legFlock = $('#legend canvas[data-m="flock"]')?.nextElementSibling;
-  if (legFlock) {
-    const exName = cl.length ? cl[0].name : 'one work';
-    legFlock.innerHTML = `<b>a dark flock is one work or theme in the archive</b> (e.g. <i>${esc(exName)}</i>): its records flying together with faint followers; dark folds are where the flock banks edge-on`;
+  if (legFlock && cl.length) {
+    legFlock.innerHTML = `<b>a dark flock is one work or theme in the archive</b> (e.g. <i>${esc(cl[0].name)}</i>): its records flying together with faint followers; dark folds are where the flock banks edge-on`;
   }
 }
-$('#count').textContent = N === 0 && LIVE ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')} · ${fmt(G.stats.real ?? (N - G.stats.synthetic))} real records`;
+$('#count').textContent = N === 0 ? 'empty archive' : `${plural(N, 'bird')} in ${plural(C, 'flock')}, ${plural(R_N, 'roost')} · ${plural(E, 'relation')}`;
 drawLegend();
 document.fonts.ready.then(() => { lw.fill(0); lh.fill(0); lwDom.fill(0); for (const f of fst) f.cw = 0; drawLegend(); chromeDirty = true; if (sched) sched.nudge(); });
-if (!LIVE && NASK !== NREQ) setTimeout(() => { toast(`asked for ${fmt(NASK)} birds — the archive’s generator gives 500 to 20,000; showing ${fmt(N)}`); if (sched) sched.nudge(); }, 400);
 {
   const sr = streamRate < 1 ? `one bird for about every ${Math.round(1 / streamRate)} relations` : SKEIN > 1 ? `${SKEIN} birds for each relation` : 'one bird for each relation';
   const el = $('#streamrate'); if (el) el.textContent = sr;
