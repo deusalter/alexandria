@@ -187,15 +187,21 @@ export async function checkHealth(baseUrl, token) {
 
 export async function authenticateContext(ctx, srv) {
   if (!srv || !srv.token) return;
-  await ctx.addCookies([
-    {
-      name: 'alexandria_session',
-      value: srv.token,
-      url: srv.baseUrl,
-      httpOnly: true,
-      sameSite: 'Strict',
-    },
-  ]);
+  const payload = { token: srv.token, origin: srv.baseUrl };
+  await ctx.addInitScript(({ token, origin }) => {
+    if (window.location.origin === origin) {
+      window.localStorage.setItem('alexandria.token', token);
+    }
+  }, payload);
+  for (const p of ctx.pages()) {
+    try {
+      await p.evaluate(({ token, origin }) => {
+        if (window.location.origin === origin) {
+          window.localStorage.setItem('alexandria.token', token);
+        }
+      }, payload);
+    } catch {}
+  }
 }
 
 export async function startRealServer({ archiveDir, port = 0, keepArchive = false } = {}) {

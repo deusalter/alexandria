@@ -20,7 +20,7 @@ async function check(name, fn) {
   }
 }
 
-function rawRequest(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null, endBody = true } = {}) {
+function rawRequest(port, { method = 'GET', path: reqPath = '/', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const req = http.request(
       {
@@ -42,17 +42,11 @@ function rawRequest(port, { method = 'GET', path: reqPath = '/', headers = {}, b
         });
       }
     );
-    req.on('error', (err) => {
-      // Ignore ECONNRESET/EPIPE when server intentionally closes connection after 413.
-      if (err && (err.code === 'ECONNRESET' || err.code === 'EPIPE')) return;
-      reject(err);
-    });
+    req.on('error', reject);
     if (body !== null && body !== undefined) {
       req.write(body);
     }
-    if (endBody) {
-      req.end();
-    }
+    req.end();
   });
 }
 
@@ -74,6 +68,7 @@ function rawTcpRequest(port, rawHttp) {
 
 async function run() {
   const tmpArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-sec-test-'));
+  const tmpArchive2 = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-sec-test-2-'));
   let srv = null;
 
   try {
@@ -105,7 +100,6 @@ async function run() {
         assert.equal(uiRes.status, 403, `Expected 403 for UI Host "${h}", got ${uiRes.status}`);
       }
 
-      // Empty Host header over raw TCP is also rejected (400 or 403)
       const emptyHost = await rawTcpRequest(
         srv.port,
         `GET /api/health HTTP/1.1\r\nHost:\r\nX-Alexandria-Token: ${srv.token}\r\nConnection: close\r\n\r\n`
@@ -115,7 +109,6 @@ async function run() {
         `Expected 400/403 for empty Host, got ${emptyHost.status}`
       );
 
-      // localhost with matching port is allowed
       const localhostRes = await rawRequest(srv.port, {
         path: '/api/health',
         headers: { Host: `localhost:${srv.port}`, 'X-Alexandria-Token': srv.token },
@@ -168,7 +161,6 @@ async function run() {
       });
       assert.equal(okRes.status, 200);
 
-      // Cross-site subresource load of static script is blocked
       const staticSub = await rawRequest(srv.port, {
         path: '/ui/js/core.js',
         headers: {
@@ -181,14 +173,14 @@ async function run() {
       assert.equal(staticSub.status, 403);
     });
 
-    // 4. Per-run secret enforcement & protection against other OS accounts
-    await check('requires per-run secret on /api/** and gates HTML pages against scraping', async () => {
-      // Unauthenticated API requests fail
+    // 4. Per-run secret enforcement, ticket scoping, no cookies, ADS blocking
+    await check('requires per-run secret on /api/**, sets no cookies, and blocks ADS bypasses', async () => {
       for (const [method, p] of [
         ['GET', '/api/health'],
         ['GET', '/api/corpus.js'],
         ['GET', '/api/state'],
         ['PUT', '/api/state'],
+        ['POST', '/api/session/ticket'],
       ]) {
         const res = await rawRequest(srv.port, {
           method,
@@ -213,20 +205,28 @@ async function run() {
       });
       assert.equal(bearer.status, 200);
 
-      // Unauthenticated HTML page request does NOT hand out the token
-      const unauthHtml = await rawRequest(srv.port, {
+      // Unauthenticated HTML without Accept: text/html gets 403; with Accept: text/html gets secret-free loader
+      const unauthProbe = await rawRequest(srv.port, {
+        path: '/ui/index.html',
+        headers: { Host: validHost },
+      });
+      assert.equal(unauthProbe.status, 403);
+      assert.ok(!unauthProbe.body.includes(srv.token), 'Unauthenticated probe leaked token');
+
+      const unauthNav = await rawRequest(srv.port, {
         path: '/ui/index.html',
         headers: { Host: validHost, Accept: 'text/html' },
       });
-      assert.equal(unauthHtml.status, 403);
-      assert.ok(!unauthHtml.body.includes(srv.token), 'Unauthenticated HTML response leaked token');
+      assert.equal(unauthNav.status, 200);
+      assert.ok(!unauthNav.body.includes(srv.token), 'Loader HTML leaked token');
+      assert.ok(!unauthNav.body.includes('/api/corpus.js'), 'Loader HTML leaked app markup');
 
-      const unauthGraph = await rawRequest(srv.port, {
-        path: '/ui/graphs/celestial/index.html',
+      // Windows NTFS Alternate Data Stream bypass is blocked
+      const adsRes = await rawRequest(srv.port, {
+        path: '/ui/index.html::$DATA',
         headers: { Host: validHost },
       });
-      assert.equal(unauthGraph.status, 403);
-      assert.ok(!unauthGraph.body.includes(srv.token), 'Unauthenticated graph HTML leaked token');
+      assert.equal(adsRes.status, 403, `Expected 403 for ::$DATA, got ${adsRes.status}`);
 
       // Wrong bootstrap token fails
       const badBoot = await rawRequest(srv.port, {
@@ -235,45 +235,57 @@ async function run() {
       });
       assert.equal(badBoot.status, 403);
 
-      // Valid bootstrap sets HttpOnly SameSite=Strict cookie and strips token from Location
+      // Valid bootstrap redirects via URL fragment and sets NO cookies
       const boot = await rawRequest(srv.port, {
         path: `/?token=${encodeURIComponent(srv.token)}`,
         headers: { Host: validHost },
       });
       assert.equal(boot.status, 302);
-      assert.equal(boot.headers.location, '/ui/index.html?theme=mordant&nohint');
-      const setCookie = Array.isArray(boot.headers['set-cookie'])
-        ? boot.headers['set-cookie'][0]
-        : String(boot.headers['set-cookie'] || '');
-      assert.match(setCookie, /alexandria_session=/);
-      assert.match(setCookie, /HttpOnly/i);
-      assert.match(setCookie, /SameSite=Strict/i);
+      assert.equal(boot.headers['set-cookie'], undefined, 'Bootstrap must not set cookies');
+      assert.equal(
+        boot.headers.location,
+        `/ui/index.html?theme=mordant&nohint#alexandria-token=${encodeURIComponent(srv.token)}`
+      );
 
-      // Session cookie alone is NOT accepted on JSON API mutations or reads
-      const cookieHeader = `alexandria_session=${srv.token}`;
-      const cookieState = await rawRequest(srv.port, {
-        method: 'GET',
-        path: '/api/state',
-        headers: { Host: validHost, Cookie: cookieHeader, 'Sec-Fetch-Site': 'same-origin' },
+      // Short-lived ticket works only for same-origin GET /api/corpus.js
+      const ticketRes = await rawRequest(srv.port, {
+        method: 'POST',
+        path: '/api/session/ticket',
+        headers: validHeaders,
       });
-      assert.equal(cookieState.status, 403);
+      assert.equal(ticketRes.status, 200);
+      const { ticket } = JSON.parse(ticketRes.body);
+      assert.ok(typeof ticket === 'string' && ticket.length >= 32);
 
-      // Session cookie IS accepted on same-origin GET /api/corpus.js, rejected on cross-site
-      const cookieCorpusOk = await rawRequest(srv.port, {
-        path: '/api/corpus.js',
-        headers: { Host: validHost, Cookie: cookieHeader, 'Sec-Fetch-Site': 'same-origin' },
+      // Ticket rejected on cross-site Sec-Fetch-Site
+      const crossTicket = await rawRequest(srv.port, {
+        path: `/api/corpus.js?ticket=${encodeURIComponent(ticket)}`,
+        headers: { Host: validHost, 'Sec-Fetch-Site': 'cross-site' },
       });
-      assert.equal(cookieCorpusOk.status, 200);
+      assert.equal(crossTicket.status, 403);
 
-      const cookieCorpusCross = await rawRequest(srv.port, {
-        path: '/api/corpus.js',
-        headers: { Host: validHost, Cookie: cookieHeader, 'Sec-Fetch-Site': 'cross-site' },
+      // Ticket rejected on non-corpus endpoints
+      const wrongEndpointTicket = await rawRequest(srv.port, {
+        path: `/api/state?ticket=${encodeURIComponent(ticket)}`,
+        headers: { Host: validHost, 'Sec-Fetch-Site': 'same-origin' },
       });
-      assert.equal(cookieCorpusCross.status, 403);
+      assert.equal(wrongEndpointTicket.status, 403);
+
+      // Ticket succeeds on same-origin GET /api/corpus.js
+      const okTicket = await rawRequest(srv.port, {
+        path: `/api/corpus.js?ticket=${encodeURIComponent(ticket)}`,
+        headers: { Host: validHost, 'Sec-Fetch-Site': 'same-origin' },
+      });
+      assert.equal(okTicket.status, 200);
     });
 
-    // 5. Strict CSP and nosniff headers
-    await check('sends strict CSP (no unsafe-eval, no unsafe-inline scripts) and nosniff', async () => {
+    // 5. Strict CSP on HTML, JS/worker scripts, and API + nosniff + requestTimeout active
+    await check('sends strict CSP on HTML, JS/workers, and API, plus nosniff and active requestTimeout', async () => {
+      assert.ok(
+        srv.server.requestTimeout > 0,
+        `Expected positive requestTimeout, got ${srv.server.requestTimeout}`
+      );
+
       const htmlRes = await rawRequest(srv.port, {
         path: '/ui/index.html',
         headers: validHeaders,
@@ -291,6 +303,19 @@ async function run() {
       const scriptDirective = csp.split(';').map((s) => s.trim()).find((s) => s.startsWith('script-src')) || '';
       assert.ok(!scriptDirective.includes("'unsafe-inline'"), `script-src must not allow unsafe-inline: ${scriptDirective}`);
 
+      // Worker script and static JS carry strict CSP (no unsafe-eval) and nosniff
+      for (const jsPath of ['/ui/js/core.js', '/ui/graphs/cloisonne/js/worker.js']) {
+        const jsRes = await rawRequest(srv.port, {
+          path: jsPath,
+          headers: { Host: validHost },
+        });
+        assert.equal(jsRes.status, 200);
+        assert.equal(jsRes.headers['x-content-type-options'], 'nosniff');
+        const jsCsp = String(jsRes.headers['content-security-policy'] || '');
+        assert.ok(jsCsp.includes("script-src 'self'"), `Missing script-src 'self' on ${jsPath}: ${jsCsp}`);
+        assert.ok(!jsCsp.includes("'unsafe-eval'"), `${jsPath} CSP must not allow unsafe-eval`);
+      }
+
       const apiRes = await rawRequest(srv.port, {
         path: '/api/health',
         headers: validHeaders,
@@ -298,34 +323,24 @@ async function run() {
       assert.equal(apiRes.status, 200);
       assert.equal(apiRes.headers['x-content-type-options'], 'nosniff');
       assert.equal(apiRes.headers['content-security-policy'], "default-src 'none'; frame-ancestors 'none'");
-
-      const jsRes = await rawRequest(srv.port, {
-        path: '/ui/js/core.js',
-        headers: { Host: validHost },
-      });
-      assert.equal(jsRes.status, 200);
-      assert.equal(jsRes.headers['x-content-type-options'], 'nosniff');
     });
 
-    // 6. Body size and URL length limits
+    // 6. Body size and URL length limits (HTTP)
     await check('enforces body size limits (413) and URL length limits (414)', async () => {
-      // Declared Content-Length exceeding MAX_JSON_BYTES (2 MB) is rejected immediately without buffering
-      const tooBigDeclared = await rawRequest(srv.port, {
+      const bigBody = JSON.stringify({ key: 'big', value: 'x'.repeat(2_200_000) });
+      const tooBig = await rawRequest(srv.port, {
         method: 'PUT',
         path: '/api/state',
         headers: {
           ...validHeaders,
           'Content-Type': 'application/json',
-          'Content-Length': String(3 * 1024 * 1024),
+          'Content-Length': String(Buffer.byteLength(bigBody)),
         },
-        body: '{}',
-        endBody: false,
+        body: bigBody,
       });
-      assert.equal(tooBigDeclared.status, 413, `Expected 413 for declared Content-Length, got ${tooBigDeclared.status}`);
+      assert.equal(tooBig.status, 413, `Expected 413 for oversized body, got ${tooBig.status}`);
 
-      // Chunked body exceeding MAX_JSON_BYTES (2 MB) is rejected during streaming
-      const bigChunk = JSON.stringify({ key: 'big', value: 'x'.repeat(2_200_000) });
-      const tooBigStream = await rawRequest(srv.port, {
+      const tooBigChunked = await rawRequest(srv.port, {
         method: 'PUT',
         path: '/api/state',
         headers: {
@@ -333,11 +348,10 @@ async function run() {
           'Content-Type': 'application/json',
           'Transfer-Encoding': 'chunked',
         },
-        body: bigChunk,
+        body: bigBody,
       });
-      assert.equal(tooBigStream.status, 413, `Expected 413 for chunked body, got ${tooBigStream.status}`);
+      assert.equal(tooBigChunked.status, 413, `Expected 413 for chunked body, got ${tooBigChunked.status}`);
 
-      // Oversized URL is rejected with 414
       const longUrl = await rawRequest(srv.port, {
         path: '/api/health?' + 'a='.repeat(5000),
         headers: validHeaders,
@@ -359,73 +373,111 @@ async function run() {
       assert.equal(oldRes.status, 403);
     });
 
-    // 8. End-to-end Chromium test: bootstrap URL -> clean redirect -> zero CSP violations -> eval blocked
-    await check('browser bootstrap authenticates seamlessly with zero CSP violations and blocks eval', async () => {
+    // 8. End-to-end Chromium tests:
+    //    - bootstrap URL -> clean URL -> zero CSP violations -> eval blocked
+    //    - oversized fetch from browser returns clean 413 JSON (not Failed to fetch)
+    //    - another server on 127.0.0.1 receives ZERO cookies/tokens
+    //    - two running copies of Alexandria on different ports stay completely isolated
+    await check('browser: clean bootstrap, browser 413, zero cross-port cookie leak, and multi-instance isolation', async () => {
+      const srv2 = await startServer({ archiveDir: tmpArchive2, port: 0, host: '127.0.0.1' });
+      let capturedCookieOnOtherPort = null;
+      const otherServer = http.createServer((req, res) => {
+        capturedCookieOnOtherPort = req.headers.cookie || null;
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end('<!DOCTYPE html><title>Other local app</title><p>hi</p>');
+      });
+      await new Promise((resolve) => otherServer.listen(0, '127.0.0.1', resolve));
+      const otherPort = otherServer.address().port;
+
       const browser = await launchBrowser();
       try {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-        const page = await ctx.newPage();
+        const page1 = await ctx.newPage();
         const pageErrors = [];
-        const cspViolations = [];
-
-        page.on('pageerror', (e) => pageErrors.push(e.message));
-        await page.addInitScript(() => {
+        page1.on('pageerror', (e) => pageErrors.push(e.message));
+        await page1.addInitScript(() => {
           window.__cspViolations = [];
           window.addEventListener('securitypolicyviolation', (e) => {
             window.__cspViolations.push(`${e.violatedDirective}: ${e.blockedURI}`);
           });
         });
 
-        await page.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}`, {
+        // Open copy 1 via startup link
+        await page1.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}`, {
           waitUntil: 'load',
         });
-        await page.waitForSelector('.live-empty', { timeout: 8000 });
+        await page1.waitForSelector('.live-empty', { timeout: 8000 });
 
-        const info = await page.evaluate(async () => {
-          // Verify token stripped from URL bar and meta tag removed from DOM
+        const info = await page1.evaluate(async () => {
           const urlHasToken = window.location.href.includes('token=');
-          const metaLeft = Boolean(document.querySelector('meta[name="alexandria-token"]'));
-          // Verify authenticated API call works via /ui/_session.js fetch bridge
           const putRes = await fetch('/api/state', {
             method: 'PUT',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ key: 'theme', value: 'mordant' }),
           });
-          // Verify refreshCorpus works under strict CSP without unsafe-eval
           await window.AX.live.refreshCorpus();
-          // Verify eval is blocked by CSP
+
+          // Oversized fetch from browser must receive 413 JSON, never Failed to fetch
+          const bigRes = await fetch('/api/memory', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: new Uint8Array(3_000_000),
+          });
+          const bigJson = await bigRes.json();
+
           let evalBlocked = false;
           try {
-            // eslint-disable-next-line no-eval
             (0, eval)('1 + 1');
           } catch {
             evalBlocked = true;
           }
           return {
             urlHasToken,
-            metaLeft,
             putStatus: putRes.status,
+            bigStatus: bigRes.status,
+            bigError: bigJson?.error || '',
             live: Boolean(window.ALEXANDRIA?.meta?.live),
             evalBlocked,
           };
         });
 
-        // Give any violation events from our intentional eval test a tick to settle, then check violations
-        // before eval — wait: we only want zero violations from the app itself.
         assert.equal(info.urlHasToken, false, 'Bootstrap token was left in browser URL');
-        assert.equal(info.metaLeft, false, 'Token meta tag was not removed after capture');
         assert.equal(info.putStatus, 200, `Expected PUT /api/state 200, got ${info.putStatus}`);
+        assert.equal(info.bigStatus, 413, `Expected browser oversized fetch 413, got ${info.bigStatus}`);
+        assert.match(info.bigError, /too large/i);
         assert.equal(info.live, true, 'Expected window.ALEXANDRIA.meta.live === true');
         assert.equal(info.evalBlocked, true, 'Expected CSP to block eval()');
-        assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(' | ')}`);
 
-        const rawViolations = await page.evaluate(() => window.__cspViolations);
+        // Visit another server on 127.0.0.1 in the same browser context: must receive NO cookies
+        const otherPage = await ctx.newPage();
+        await otherPage.goto(`http://127.0.0.1:${otherPort}/`, { waitUntil: 'load' });
+        assert.equal(capturedCookieOnOtherPort, null, `Token/cookie leaked to another port: ${capturedCookieOnOtherPort}`);
+        await otherPage.close();
+
+        // Open second Alexandria copy in the same browser context
+        const page2 = await ctx.newPage();
+        await page2.goto(`http://127.0.0.1:${srv2.port}/?token=${encodeURIComponent(srv2.token)}`, {
+          waitUntil: 'load',
+        });
+        await page2.waitForSelector('.live-empty', { timeout: 8000 });
+
+        // First Alexandria copy must STILL work: refreshCorpus() and full reload both succeed
+        await page1.evaluate(() => window.AX.live.refreshCorpus());
+        await page1.reload({ waitUntil: 'load' });
+        await page1.waitForSelector('.live-empty', { timeout: 8000 });
+        const stillLive = await page1.evaluate(() => Boolean(window.ALEXANDRIA?.meta?.live));
+        assert.equal(stillLive, true, 'First copy lost its session after opening second copy');
+
+        assert.equal(pageErrors.length, 0, `Page errors: ${pageErrors.join(' | ')}`);
+        const rawViolations = await page1.evaluate(() => window.__cspViolations || []);
         const unexpected = rawViolations.filter((v) => !v.includes('eval'));
         assert.equal(unexpected.length, 0, `Unexpected CSP violations: ${unexpected.join(' | ')}`);
 
         await ctx.close();
       } finally {
         await browser.close();
+        await srv2.close().catch(() => {});
+        await new Promise((resolve) => otherServer.close(resolve));
       }
     });
   } finally {
@@ -433,6 +485,7 @@ async function run() {
       await srv.close().catch(() => {});
     }
     await fs.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(tmpArchive2, { recursive: true, force: true }).catch(() => {});
   }
 
   console.log(`failed: ${failed}`);

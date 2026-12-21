@@ -112,10 +112,11 @@
   let refreshQueue = Promise.resolve();
   live.refreshCorpus = function () {
     const run = async () => {
+      const { ticket } = await live.api('POST', '/api/session/ticket');
       const fresh = await new Promise((resolve, reject) => {
         const prev = window.ALEXANDRIA;
         const s = document.createElement('script');
-        s.src = '/api/corpus.js?t=' + Date.now();
+        s.src = '/api/corpus.js?ticket=' + encodeURIComponent(ticket) + '&t=' + Date.now();
         s.onload = () => {
           const next = window.ALEXANDRIA;
           window.ALEXANDRIA = prev;

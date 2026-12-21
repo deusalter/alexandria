@@ -280,13 +280,11 @@ async function run() {
       const browser = await launchBrowser();
       try {
         const ctx = await browser.newContext({ viewport: { width: 1280, height: 740 } });
-        await ctx.addCookies([{
-          name: 'alexandria_session',
-          value: srvOne.token,
-          url: `http://127.0.0.1:${srvOne.port}`,
-          httpOnly: true,
-          sameSite: 'Strict',
-        }]);
+        await ctx.addInitScript(({ token, origin }) => {
+          if (window.location.origin === origin) {
+            window.localStorage.setItem('alexandria.token', token);
+          }
+        }, { token: srvOne.token, origin: `http://127.0.0.1:${srvOne.port}` });
         const page = await ctx.newPage();
         const errs = [];
         page.on('pageerror', (e) => errs.push(e.message));

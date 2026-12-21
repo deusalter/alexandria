@@ -24,46 +24,51 @@ export function sendJson(res, statusCode, payload, extraHeaders = {}) {
 }
 
 export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
-  const contentLengthHeader = req.headers['content-length'];
-  if (contentLengthHeader !== undefined) {
-    const declared = Number(contentLengthHeader);
-    if (Number.isFinite(declared) && declared > maxBytes) {
-      req.resume();
-      return Promise.reject(httpError(413, 'Request body is too large.'));
-    }
-  }
-
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
-    let rejected = false;
+    let settled = false;
+    let tooLarge = false;
+
+    const contentLengthHeader = req.headers['content-length'];
+    if (contentLengthHeader !== undefined) {
+      const declared = Number(contentLengthHeader);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        tooLarge = true;
+      }
+    }
 
     req.on('data', (chunk) => {
-      if (rejected) return;
+      if (settled) return;
       total += chunk.length;
-      if (total > maxBytes) {
-        rejected = true;
-        reject(httpError(413, 'Request body is too large.'));
-        req.resume();
+      if (tooLarge || total > maxBytes) {
+        tooLarge = true;
+        // Stop buffering in memory immediately; finish draining so browsers read the 413 response cleanly.
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
 
     req.on('end', () => {
-      if (rejected) return;
+      if (settled) return;
+      settled = true;
+      if (tooLarge) {
+        reject(httpError(413, 'Request body is too large.'));
+        return;
+      }
       resolve(Buffer.concat(chunks, total));
     });
 
     req.on('error', (err) => {
-      if (rejected) return;
-      rejected = true;
+      if (settled) return;
+      settled = true;
       reject(err);
     });
 
     req.on('aborted', () => {
-      if (rejected) return;
-      rejected = true;
+      if (settled) return;
+      settled = true;
       reject(httpError(400, 'Request was aborted.'));
     });
   });

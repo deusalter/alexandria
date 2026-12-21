@@ -3,24 +3,26 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { safeResolve } from './fs-atomic.mjs';
 import {
+  SHELL_HEADER,
   STATIC_SECURITY_HEADERS,
-  LOCKED_HTML_SECURITY_HEADERS,
+  SCRIPT_SECURITY_HEADERS,
+  BOOT_LOADER_SCRIPT,
   SESSION_CLIENT_SCRIPT,
   buildHtmlSecurityHeaders,
-  buildSessionCookie,
-  hasValidPageSession,
-  injectSessionIntoHtml,
+  hasValidHeaderToken,
+  prepareShellHtml,
   tokensEqual,
 } from './security.mjs';
 
 const DEFAULT_UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ui');
 const START_PATH = '/ui/index.html?theme=mordant&nohint';
+const BOOT_SCRIPT_BUF = Buffer.from(BOOT_LOADER_SCRIPT, 'utf8');
 const SESSION_SCRIPT_BUF = Buffer.from(SESSION_CLIENT_SCRIPT, 'utf8');
-const LOCKED_HTML_BUF = Buffer.from(
+const LOADER_HTML_BUF = Buffer.from(
   `<!DOCTYPE html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Alexandria</title><style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:14vh auto;padding:0 1.5rem;line-height:1.5;color:#222;background:#f7f5f0}</style></head>
-<body><h1>Alexandria</h1><p>Open this archive using the link printed when the server started, or through the desktop app.</p></body>
+<head><meta charset="utf-8"><title>Alexandria</title><script src="/ui/_boot.js"></script></head>
+<body><noscript>Alexandria requires JavaScript.</noscript></body>
 </html>`,
   'utf8'
 );
@@ -59,20 +61,6 @@ function sendJson(res, statusCode, payload, { head = false, headers = {} } = {})
   res.end(head ? undefined : body);
 }
 
-function sendLockedPage(req, res, { head = false } = {}) {
-  const accept = String(req.headers.accept || '');
-  if (accept.includes('text/html')) {
-    res.writeHead(403, {
-      ...LOCKED_HTML_SECURITY_HEADERS,
-      'Content-Type': 'text/html; charset=utf-8',
-      'Content-Length': String(LOCKED_HTML_BUF.length),
-    });
-    res.end(head ? undefined : LOCKED_HTML_BUF);
-    return;
-  }
-  sendJson(res, 403, { error: 'Session required. Open Alexandria using the startup link.' }, { head });
-}
-
 function getMimeType(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   return MIME_TYPES[ext] || 'application/octet-stream';
@@ -82,26 +70,31 @@ function isStaticPrefix(p) {
   return p === '/' || p === '/ui' || p.startsWith('/ui/');
 }
 
-function buildCleanRedirectTarget(pathname, rawSearch) {
+function buildTokenRedirectTarget(pathname, rawSearch, token) {
   const params = new URLSearchParams(rawSearch || '');
   params.delete('token');
   const qs = params.toString();
-  if (pathname === '/') {
-    if (!qs) return START_PATH;
-    return `/ui/index.html?${qs}`;
-  }
-  return qs ? `${pathname}?${qs}` : pathname;
+  const base =
+    pathname === '/'
+      ? qs
+        ? `/ui/index.html?${qs}`
+        : START_PATH
+      : qs
+        ? `${pathname}?${qs}`
+        : pathname;
+  return `${base}#alexandria-token=${encodeURIComponent(token)}`;
 }
 
 /**
  * Serve static routes for Alexandria:
- * - GET/HEAD / -> 302 redirect to the interface (sets session cookie when ?token= matches)
+ * - GET/HEAD / -> 302 redirect to the interface (hands valid ?token= over via URL fragment, never cookies)
+ * - GET/HEAD /ui/_boot.js -> origin-scoped localStorage loader
  * - GET/HEAD /ui/_session.js -> client fetch token bridge
- * - GET/HEAD /ui/** -> app/ui/** (HTML pages require session and inject the per-run token)
+ * - GET/HEAD /ui/** -> app/ui/**
  *
  * Returns true if the request was handled, false if not a static path.
  */
-export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = null } = {}) {
+export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = null, ticketStore = null } = {}) {
   const method = (req.method || 'GET').toUpperCase();
   const isHead = method === 'HEAD';
   const rawUrl = req.url || '/';
@@ -155,7 +148,8 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     return true;
   }
 
-  if (decodedPath.includes('\\')) {
+  // Reject backslashes and colons (blocks Windows NTFS Alternate Data Streams such as ::$DATA).
+  if (decodedPath.includes('\\') || decodedPath.includes(':')) {
     sendJson(res, 403, { error: 'Path escapes allowed directory.' }, { head: isHead });
     return true;
   }
@@ -179,11 +173,10 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
       sendJson(res, 403, { error: 'Invalid access token.' }, { head: isHead });
       return true;
     }
-    const target = buildCleanRedirectTarget(normalizedStaticPath, rawSearch);
+    const target = buildTokenRedirectTarget(normalizedStaticPath, rawSearch, token);
     res.writeHead(302, {
       ...STATIC_SECURITY_HEADERS,
       Location: target,
-      'Set-Cookie': buildSessionCookie(token),
       'Cache-Control': 'no-store',
     });
     res.end();
@@ -191,7 +184,7 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
   }
 
   // Root redirect
-  if (decodedPath === '/') {
+  if (normalizedStaticPath === '/') {
     res.writeHead(302, {
       ...STATIC_SECURITY_HEADERS,
       Location: START_PATH,
@@ -201,10 +194,22 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     return true;
   }
 
-  // Per-run client fetch bridge (no secrets inside the script itself)
-  if (decodedPath === '/ui/_session.js') {
+  // Origin-scoped shell loader script (contains zero secrets)
+  if (normalizedStaticPath === '/ui/_boot.js') {
     res.writeHead(200, {
-      ...STATIC_SECURITY_HEADERS,
+      ...SCRIPT_SECURITY_HEADERS,
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Content-Length': String(BOOT_SCRIPT_BUF.length),
+      'Cache-Control': 'no-store',
+    });
+    res.end(isHead ? undefined : BOOT_SCRIPT_BUF);
+    return true;
+  }
+
+  // Client fetch token bridge (reads token from origin-scoped localStorage; contains zero secrets)
+  if (normalizedStaticPath === '/ui/_session.js') {
+    res.writeHead(200, {
+      ...SCRIPT_SECURITY_HEADERS,
       'Content-Type': 'application/javascript; charset=utf-8',
       'Content-Length': String(SESSION_SCRIPT_BUF.length),
       'Cache-Control': 'no-store',
@@ -213,13 +218,8 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     return true;
   }
 
-  const normalizedPath = path.posix.normalize(decodedPath);
-  if (normalizedPath !== '/ui' && !normalizedPath.startsWith('/ui/')) {
-    sendJson(res, 403, { error: 'Path escapes allowed directory.' }, { head: isHead });
-    return true;
-  }
   const baseDir = path.resolve(uiRoot);
-  const relPath = normalizedPath.slice('/ui/'.length);
+  const relPath = normalizedStaticPath.slice('/ui/'.length);
 
   if (!relPath || relPath.startsWith('/')) {
     sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
@@ -259,13 +259,29 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
   const contentType = getMimeType(filePath);
 
   if (ext === '.html') {
-    if (token && !hasValidPageSession(req, token)) {
-      sendLockedPage(req, res, { head: isHead });
+    if (token && !hasValidHeaderToken(req, token)) {
+      const accept = String(req.headers.accept || '');
+      if (accept.includes('text/html')) {
+        res.writeHead(200, {
+          ...buildHtmlSecurityHeaders({ allowBootHash: true }),
+          'Content-Type': contentType,
+          'Content-Length': String(LOADER_HTML_BUF.length),
+          'Cache-Control': 'no-store',
+        });
+        res.end(isHead ? undefined : LOADER_HTML_BUF);
+        return true;
+      }
+      sendJson(res, 403, { error: 'Session required. Open Alexandria using the startup link.' }, { head: isHead });
       return true;
     }
 
     const rawHtml = await fs.readFile(filePath, 'utf8');
-    const html = token ? injectSessionIntoHtml(rawHtml, token) : rawHtml;
+    const isShellFetch = req.headers[SHELL_HEADER] === '1';
+    let html = rawHtml;
+    if (token && isShellFetch) {
+      const corpusTicket = ticketStore ? ticketStore.issue({ pathname: '/api/corpus.js', uses: 4 }) : null;
+      html = prepareShellHtml(rawHtml, corpusTicket);
+    }
     const body = Buffer.from(html, 'utf8');
     const allowBootHash = rawHtml.includes('<script>AX.boot();</script>');
     const headers = {
@@ -279,8 +295,9 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     return true;
   }
 
+  const baseHeaders = ext === '.js' || ext === '.mjs' ? SCRIPT_SECURITY_HEADERS : STATIC_SECURITY_HEADERS;
   const headers = {
-    ...STATIC_SECURITY_HEADERS,
+    ...baseHeaders,
     'Content-Type': contentType,
     'Content-Length': String(stat.size),
     'Cache-Control': 'no-cache',

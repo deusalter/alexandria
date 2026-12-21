@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
 
 export const TOKEN_HEADER = 'x-alexandria-token';
-export const SESSION_COOKIE_NAME = 'alexandria_session';
+export const SHELL_HEADER = 'x-alexandria-shell';
 
 const AX_BOOT_HASH = `'sha256-${crypto.createHash('sha256').update('AX.boot();', 'utf8').digest('base64')}'`;
 
-// Endpoints that browser tags (<script>, EventSource) load without custom headers.
-const COOKIE_GET_ENDPOINTS = new Set(['/api/corpus.js', '/api/events']);
+// Endpoints that browser tags (<script>, EventSource) can load with a short-lived ticket.
+const TICKET_GET_ENDPOINTS = new Set(['/api/corpus.js', '/api/events']);
 
 export const API_SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
@@ -23,13 +23,11 @@ export const STATIC_SECURITY_HEADERS = Object.freeze({
   'X-Frame-Options': 'SAMEORIGIN',
 });
 
-export const LOCKED_HTML_SECURITY_HEADERS = Object.freeze({
-  'X-Content-Type-Options': 'nosniff',
-  'Referrer-Policy': 'no-referrer',
-  'Cross-Origin-Resource-Policy': 'same-origin',
-  'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
-  'Cache-Control': 'no-store',
+export const SCRIPT_SECURITY_HEADERS = Object.freeze({
+  ...STATIC_SECURITY_HEADERS,
+  // Applies to classic scripts, ES modules, and Web Workers (e.g. cloisonne/js/worker.js).
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'",
 });
 
 export function buildHtmlSecurityHeaders({ allowBootHash = false } = {}) {
@@ -53,11 +51,129 @@ export function buildHtmlSecurityHeaders({ allowBootHash = false } = {}) {
   };
 }
 
+/**
+ * Short-lived, per-server ticket store for same-origin <script src="/api/corpus.js?ticket=...">
+ * and EventSource("/api/events?ticket=...") loads without using cross-port cookies.
+ */
+export function createTicketStore({ ttlMs = 30_000, maxEntries = 512 } = {}) {
+  const tickets = new Map();
+
+  function prune(now) {
+    for (const [key, entry] of tickets.entries()) {
+      if (entry.expiresAt <= now || entry.usesLeft <= 0) {
+        tickets.delete(key);
+      }
+    }
+  }
+
+  return {
+    issue({ pathname = '/api/corpus.js', uses = 4 } = {}) {
+      const now = Date.now();
+      if (tickets.size >= maxEntries) {
+        prune(now);
+        while (tickets.size >= maxEntries) {
+          const oldestKey = tickets.keys().next().value;
+          if (!oldestKey) break;
+          tickets.delete(oldestKey);
+        }
+      }
+      const id = crypto.randomBytes(24).toString('hex');
+      tickets.set(id, {
+        pathname,
+        usesLeft: uses,
+        expiresAt: now + ttlMs,
+      });
+      return id;
+    },
+
+    consume(id, pathname) {
+      if (typeof id !== 'string' || !id) return false;
+      const now = Date.now();
+      const entry = tickets.get(id);
+      if (!entry) return false;
+      if (entry.expiresAt <= now || entry.usesLeft <= 0) {
+        tickets.delete(id);
+        return false;
+      }
+      if (entry.pathname !== pathname) {
+        return false;
+      }
+      entry.usesLeft -= 1;
+      if (entry.usesLeft <= 0) {
+        tickets.delete(id);
+      }
+      return true;
+    },
+  };
+}
+
+// Client loader served for unauthenticated HTML navigations: reads the origin-scoped
+// token from localStorage (or handoff URL fragment), fetches the real HTML page with
+// X-Alexandria-Token, and writes it synchronously into the document before load fires.
+export const BOOT_LOADER_SCRIPT = `(function () {
+  'use strict';
+  var STORAGE_KEY = 'alexandria.token';
+  var FRAG_PREFIX = '#alexandria-token=';
+
+  function showLocked() {
+    var msg = '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Alexandria</title>'
+      + '<style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:14vh auto;padding:0 1.5rem;line-height:1.5;color:#222;background:#f7f5f0}</style>'
+      + '</head><body><h1>Alexandria</h1><p>Open this archive using the link printed when the server started, or through the desktop app.</p></body></html>';
+    document.open();
+    document.write(msg);
+    document.close();
+  }
+
+  var token = '';
+  var hash = window.location.hash || '';
+  if (hash.indexOf(FRAG_PREFIX) === 0) {
+    var raw = hash.slice(FRAG_PREFIX.length);
+    var ampIdx = raw.indexOf('&hash=');
+    var extracted = ampIdx >= 0 ? raw.slice(0, ampIdx) : raw;
+    var restHash = ampIdx >= 0 ? decodeURIComponent(raw.slice(ampIdx + 6)) : '';
+    try { token = decodeURIComponent(extracted); } catch (_e) { token = extracted; }
+    if (token) {
+      try { window.localStorage.setItem(STORAGE_KEY, token); } catch (_e) {}
+    }
+    var cleanUrl = window.location.pathname + window.location.search + (restHash && restHash[0] === '#' ? restHash : '');
+    try { window.history.replaceState(window.history.state, '', cleanUrl); } catch (_e) {}
+  }
+
+  if (!token) {
+    try { token = window.localStorage.getItem(STORAGE_KEY) || ''; } catch (_e) { token = ''; }
+  }
+  if (!token) {
+    showLocked();
+    return;
+  }
+
+  try {
+    var xhr = new XMLHttpRequest();
+    xhr.open('GET', window.location.pathname + window.location.search, false);
+    xhr.setRequestHeader('X-Alexandria-Token', token);
+    xhr.setRequestHeader('X-Alexandria-Shell', '1');
+    xhr.send();
+    if (xhr.status === 200 && xhr.responseText) {
+      document.open();
+      document.write(xhr.responseText);
+      document.close();
+      return;
+    }
+    if (xhr.status === 403) {
+      try { window.localStorage.removeItem(STORAGE_KEY); } catch (_e) {}
+    }
+  } catch (_e) {}
+  showLocked();
+})();
+`;
+
+// Injected at top of authenticated HTML pages: reads the origin-scoped token from
+// localStorage and attaches X-Alexandria-Token to every same-origin /api/** fetch().
 export const SESSION_CLIENT_SCRIPT = `(function () {
   'use strict';
-  var meta = document.querySelector('meta[name="alexandria-token"]');
-  var token = meta ? meta.getAttribute('content') : '';
-  if (meta && meta.parentNode) meta.parentNode.removeChild(meta);
+  var STORAGE_KEY = 'alexandria.token';
+  var token = '';
+  try { token = window.localStorage.getItem(STORAGE_KEY) || ''; } catch (_e) { token = ''; }
   if (!token) return;
 
   var origFetch = window.fetch;
@@ -107,25 +223,6 @@ export function tokensEqual(provided, expected) {
   return crypto.timingSafeEqual(a, b);
 }
 
-export function parseCookies(cookieHeader) {
-  const out = Object.create(null);
-  if (typeof cookieHeader !== 'string' || !cookieHeader) return out;
-  for (const part of cookieHeader.split(';')) {
-    const eq = part.indexOf('=');
-    if (eq <= 0) continue;
-    const name = part.slice(0, eq).trim();
-    const val = part.slice(eq + 1).trim();
-    if (name && !(name in out)) {
-      out[name] = val;
-    }
-  }
-  return out;
-}
-
-export function buildSessionCookie(token) {
-  return `${SESSION_COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/`;
-}
-
 export function extractHeaderToken(req) {
   const direct = req.headers[TOKEN_HEADER];
   if (typeof direct === 'string' && direct.trim()) {
@@ -139,21 +236,9 @@ export function extractHeaderToken(req) {
   return null;
 }
 
-export function extractSessionCookieToken(req) {
-  const cookies = parseCookies(req.headers.cookie);
-  return cookies[SESSION_COOKIE_NAME] || null;
-}
-
-export function hasValidPageSession(req, token) {
+export function hasValidHeaderToken(req, token) {
   const headerToken = extractHeaderToken(req);
-  if (headerToken && tokensEqual(headerToken, token)) {
-    return true;
-  }
-  const cookieToken = extractSessionCookieToken(req);
-  if (cookieToken && tokensEqual(cookieToken, token)) {
-    return true;
-  }
-  return false;
+  return Boolean(headerToken && tokensEqual(headerToken, token));
 }
 
 export function isAllowedHost(hostHeader, port) {
@@ -221,17 +306,17 @@ export function checkSecFetchSite(req, { isApi }) {
   return mode === 'navigate' && dest === 'document';
 }
 
-export function validateApiAuth(req, pathname, token) {
-  const headerToken = extractHeaderToken(req);
-  if (headerToken && tokensEqual(headerToken, token)) {
+export function validateApiAuth(req, parsedUrl, token, ticketStore) {
+  if (hasValidHeaderToken(req, token)) {
     return true;
   }
 
   const method = (req.method || 'GET').toUpperCase();
-  if (method === 'GET' && COOKIE_GET_ENDPOINTS.has(pathname)) {
+  const pathname = parsedUrl.pathname;
+  if (method === 'GET' && TICKET_GET_ENDPOINTS.has(pathname) && ticketStore) {
     const site = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
-    const cookieToken = extractSessionCookieToken(req);
-    if (site === 'same-origin' && cookieToken && tokensEqual(cookieToken, token)) {
+    const ticket = parsedUrl.searchParams.get('ticket');
+    if (site === 'same-origin' && ticket && ticketStore.consume(ticket, pathname)) {
       return true;
     }
   }
@@ -239,10 +324,17 @@ export function validateApiAuth(req, pathname, token) {
   return false;
 }
 
-export function injectSessionIntoHtml(html, token) {
-  const snippet = `<meta name="alexandria-token" content="${token}">\n<script src="/ui/_session.js"></script>\n`;
-  if (/<head(?:\s[^>]*)?>/i.test(html)) {
-    return html.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}\n${snippet}`);
+export function prepareShellHtml(html, corpusTicket) {
+  let out = html;
+  if (corpusTicket) {
+    out = out.replace(
+      /<script\s+src="\/api\/corpus\.js"\s*><\/script>/gi,
+      `<script src="/api/corpus.js?ticket=${corpusTicket}"></script>`
+    );
   }
-  return snippet + html;
+  const snippet = '<script src="/ui/_session.js"></script>\n';
+  if (/<head(?:\s[^>]*)?>/i.test(out)) {
+    return out.replace(/<head(?:\s[^>]*)?>/i, (m) => `${m}\n${snippet}`);
+  }
+  return snippet + out;
 }

@@ -8,6 +8,7 @@ import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
 import {
   API_SECURITY_HEADERS,
+  createTicketStore,
   generateToken,
   isValidConfiguredToken,
   isAllowedHost,
@@ -33,6 +34,7 @@ function resolveServerToken(explicitToken) {
 export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   const resolvedArchiveDir = path.resolve(archiveDir || DEFAULT_ARCHIVE);
   const serverToken = resolveServerToken(token);
+  const ticketStore = createTicketStore();
   let loadedRoutes = routes || null;
   let routesPromise = null;
 
@@ -99,19 +101,30 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           sendJson(res, 403, { error: 'Invalid API path.' });
           return;
         }
-        if (!validateApiAuth(req, parsedUrl.pathname, serverToken)) {
+        if (!validateApiAuth(req, parsedUrl, serverToken, ticketStore)) {
           sendJson(res, 403, { error: 'Missing or invalid access token.' });
           return;
         }
         for (const [k, v] of Object.entries(API_SECURITY_HEADERS)) {
           res.setHeader(k, v);
         }
+        if (parsedUrl.pathname === '/api/session/ticket') {
+          const method = (req.method || 'GET').toUpperCase();
+          if (method !== 'POST') {
+            sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: 'POST' });
+            return;
+          }
+          const target = parsedUrl.searchParams.get('target') === 'events' ? '/api/events' : '/api/corpus.js';
+          const ticket = ticketStore.issue({ pathname: target, uses: target === '/api/events' ? 1 : 4 });
+          sendJson(res, 200, { ticket });
+          return;
+        }
         const activeRoutes = await getRoutes();
         await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
         return;
       }
 
-      const handled = await serveStatic(req, res, { token: serverToken });
+      const handled = await serveStatic(req, res, { token: serverToken, ticketStore });
       if (!handled && !res.headersSent) {
         sendJson(res, 404, { error: 'Not found.' });
       }
@@ -126,8 +139,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           : 'Internal server error.';
 
       if (!res.headersSent) {
-        const extra = statusCode === 413 ? { Connection: 'close' } : {};
-        sendJson(res, statusCode, { error: message }, extra);
+        sendJson(res, statusCode, { error: message });
       } else if (!res.writableEnded) {
         res.end();
       }
@@ -137,7 +149,6 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   server.headersTimeout = 15_000;
   server.keepAliveTimeout = 30_000;
   server.maxHeadersCount = 100;
-  server.requestTimeout = 0; // Allow long-lived SSE streams (/api/summon, /api/arrange, /api/events).
   server.alexandriaToken = serverToken;
 
   return server;
