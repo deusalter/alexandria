@@ -84,10 +84,12 @@ export function setBlock(b, o = {}) {
   } else if (kind === 'letter') {
     el = h('div', { class: 'blk letter' });
     const side = (cls, t) => t && el.append(h('div', { class: cls, 'data-x': '' }, t));
-    side('dateline', b.dateline); side('salutation', b.salutation);
+    // Its date, its greeting and its signature are among its lines, or beside them.
+    const said = text.split('\n'), known = ['dateline', 'salutation', 'signature'].map((k) => [k, String(b[k] || '').trim()]).filter(([, v]) => v), among = (v) => said.some((l) => l.trim() === v), beside = (k) => { const v = known.find((x) => x[0] === k)?.[1]; if (v && !among(v)) side(k, v); };
+    beside('dateline'); beside('salutation');
     let from = 0;
-    for (const p of text.split('\n')) { el.append(put(h('span', { class: 'line para' }), from, from + p.length)); from += p.length + 1; }
-    side('signature', b.signature);
+    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0]; el.append(put(h('span', { class: 'line ' + (k || 'para') }), from, from + p.length)); from += p.length + 1; }
+    beside('signature');
   } else if (kind === 'image' || kind === 'pdf-page') {
     const pic = h('img', { src: o.asset ? o.asset(b.src) : b.src, alt: b.alt || '', width: b.width, height: b.height, loading: 'lazy', decoding: 'async' });
     el = h('figure', { class: 'blk plate' + (kind === 'pdf-page' ? ' pdf-page' : '') }, pic, b.caption ? h('figcaption', { 'data-x': '' }, b.caption) : null);
@@ -104,7 +106,7 @@ export function setBlock(b, o = {}) {
   if (text.includes(SHY)) el.dataset.shy = 'own';
   if (b.lang) el.lang = b.lang; if (b.dir) el.dir = b.dir;
   if (b.id) el.dataset.block = b.id;
-  el._text = text;
+  el._text = kind === 'table' || kind === 'image' || kind === 'pdf-page' ? '' : text;   // what cannot be marked by its letters
   // The number goes in front: after the last word it makes Chromium justify the last line too.
   if (o.n != null && !['h', 'break', 'image', 'pdf-page', 'table'].includes(kind)) el.prepend(h('span', { class: 'pn', 'data-x': '', 'aria-hidden': 'true' }, String(o.n)));
   return el;

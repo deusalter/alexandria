@@ -11,7 +11,7 @@ const topOf = (it) => {
 };
 
 // What is folded can be opened by keyboard too.
-const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { it.el.tabIndex = 0; it.el.setAttribute('aria-expanded', 'false'); } else { it.el.tabIndex = -1; it.el.removeAttribute('aria-expanded'); } };
+export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fold = yes; if (yes) { it.el.tabIndex = 0; it.el.setAttribute('aria-expanded', 'false'); } else { it.el.tabIndex = -1; it.el.removeAttribute('aria-expanded'); } };
 
 // view: the part of the column that can be seen when pages are turned (null when it scrolls).
 export function layoutMargins(P, { view = null, tethers = true } = {}) {
@@ -44,8 +44,8 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
       }
     }
     // Still too long for the page: the last ones rise. More than the page holds: they follow each other from its top, and this margin scrolls.
-    const brim = !!view && shown.reduce((n, it) => n + it._h + GAP, -GAP) > height; P[side].classList.toggle('brim', brim);
-    if (brim) { let y = 0; for (const it of shown) { it._top = y; y += it._h + GAP; } }
+    const brim = !!view && shown.reduce((n, it) => n + it._h + GAP, -GAP) > height - off; P[side].classList.toggle('brim', brim);
+    if (brim) { let y = off; for (const it of shown) { it._top = y; y += it._h + GAP; } }
     else if (view && end > height) { let ceil = height; for (const it of [...shown].reverse()) { it._top = Math.min(it._top, ceil - it._h); ceil = it._top - GAP; } }
     for (const it of shown) it.el.style.top = Math.round(it._top - off) + 'px';
     P[side].classList.toggle('empty', !shown.length);
@@ -69,9 +69,10 @@ function drawTethers(P, body, col, view) {
     line(page.right - body.left + 8, it._ar.top - body.top + it._ar.height / 2, it.el.getBoundingClientRect().left - body.left - 6, it._top + 11, 'you');
   }
   // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
+  const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; if (who) { if (far) who.dataset.no = ++no; else delete who.dataset.no; }
-    if (far) { const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + it._ar.height * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
+    if (far) { const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
     line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }
