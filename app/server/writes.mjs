@@ -4,7 +4,10 @@ import {
   safeResolve,
   atomicWriteFile,
   atomicWriteJson,
+  areSameFile,
+  copyToTrash,
   moveToTrash,
+  renameWithRetry,
   contentRevision,
   readJsonIfExists,
   slugify,
@@ -31,7 +34,7 @@ const writeQueues = new Map();
  * read-modify-write sequences never interleave or drop updates.
  */
 export function enqueueWrite(key, fn) {
-  const k = String(key);
+  const k = String(key).toLowerCase();
   const prev = writeQueues.get(k) || Promise.resolve();
   const run = prev.then(() => fn());
   const tail = run
@@ -50,14 +53,37 @@ export function enqueueWrite(key, fn) {
 
 function archiveQueueKey(archiveDir, scope) {
   const resolved = path.resolve(archiveDir);
-  const normalized = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  return `${normalized}::${scope}`;
+  return `${resolved.toLowerCase()}::${String(scope).toLowerCase()}`;
 }
 
 function httpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
+}
+
+function conflictError(currentRevision, currentText, message = 'This chapter changed since you opened it.') {
+  const err = httpError(409, message);
+  err.conflict = true;
+  err.currentRevision = currentRevision;
+  err.currentText = currentText;
+  return err;
+}
+
+async function readTextIfExists(filePath) {
+  try {
+    return await fs.readFile(filePath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function safeUnlink(filePath) {
+  if (!filePath) return;
+  try {
+    await fs.unlink(filePath);
+  } catch {}
 }
 
 function assertObject(value, label = 'Request body') {
@@ -513,10 +539,22 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, `manuscript::${msId}`), async () => {
-    const msDir = safeResolve(archiveDir, 'manuscripts', msId);
+    // Require exact-case directory and meta.id so case-differing ids (e.g. MS-BOOK vs ms-book)
+    // never split state or mix non-canonical ids into manuscript.json.
+    const manuscriptsRoot = safeResolve(archiveDir, 'manuscripts');
+    const msDirs = await listDirEntries(manuscriptsRoot);
+    const hasExactDir = msDirs.some((e) => e.isDirectory() && e.name === msId);
+    if (!hasExactDir) {
+      throw httpError(404, 'Manuscript not found.');
+    }
+
+    const msDir = safeResolve(manuscriptsRoot, msId);
     const metaPath = safeResolve(msDir, 'manuscript.json');
     const meta = await readJsonIfExists(metaPath, null);
     if (!meta) {
+      throw httpError(404, 'Manuscript not found.');
+    }
+    if (typeof meta.id === 'string' && meta.id && meta.id !== msId) {
       throw httpError(404, 'Manuscript not found.');
     }
 
@@ -537,7 +575,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
     const chapterPath = safeResolve(msDir, newFile);
 
-    const { existingPath, currentText: currentDiskText } = await readExistingChapterOnDisk(
+    const { existingPath, existingFile, currentText: currentDiskText } = await readExistingChapterOnDisk(
       msDir,
       chNum,
       oldFile,
@@ -546,15 +584,26 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     const currentRevision = currentDiskText !== null ? contentRevision(currentDiskText) : null;
 
     if (checkRevision && expectedRev !== currentRevision) {
-      const err = httpError(409, 'This chapter changed since you opened it.');
-      err.conflict = true;
-      err.currentRevision = currentRevision;
-      err.currentText = currentDiskText;
-      throw err;
+      throw conflictError(currentRevision, currentDiskText);
     }
 
-    // Write the author's words verbatim, atomically.
-    await atomicWriteFile(chapterPath, body.text, 'utf8');
+    const isSameAsExisting = existingPath ? await areSameFile(existingPath, chapterPath) : false;
+    const isRename = Boolean(existingPath && !isSameAsExisting);
+
+    // Keep the existing on-disk filename when the target is a case-only match on
+    // a case-insensitive filesystem (e.g. 01-Door.md vs 01-door.md on Windows/macOS).
+    const targetFile = isSameAsExisting && existingFile ? existingFile : newFile;
+    const targetPath = safeResolve(msDir, targetFile);
+
+    // If renaming to a distinct filename, check whether the destination already exists on disk
+    // (for instance, synced from another machine via OneDrive or iCloud).
+    let destDiskText = null;
+    if (isRename) {
+      destDiskText = await readTextIfExists(targetPath);
+      if (destDiskText !== null && checkRevision) {
+        throw conflictError(contentRevision(destDiskText), destDiskText);
+      }
+    }
 
     const newRevision = contentRevision(body.text);
     const words = wordCount(body.text);
@@ -564,7 +613,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       manuscriptId: msId,
       n: chNum,
       title,
-      file: newFile,
+      file: targetFile,
       part: existing && existing.part !== undefined ? existing.part : 1,
       words,
       rev: newRevision,
@@ -588,16 +637,198 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       ...(typeof meta.nextN === 'number' ? { nextN: Math.max(meta.nextN, chNum + 1) } : {}),
       words: chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0),
     };
-    await atomicWriteJson(metaPath, updatedMeta);
 
-    const previousPath = oldFile ? safeResolve(msDir, oldFile) : existingPath;
-    if (previousPath) {
-      const samePath =
-        process.platform === 'win32'
-          ? previousPath.toLowerCase() === chapterPath.toLowerCase()
-          : previousPath === chapterPath;
-      if (!samePath) {
-        await moveToTrash(archiveDir, previousPath);
+    if (!isRename) {
+      // Same-file update or new chapter creation.
+      // When no baseRevision was provided and content differs, preserve a backup in .trash/
+      // so another window's work is never silently lost.
+      let trashBackupPath = null;
+      if (!checkRevision && currentDiskText !== null && currentDiskText !== body.text) {
+        trashBackupPath = await copyToTrash(archiveDir, targetPath);
+      }
+
+      const beforeWriteRename = checkRevision
+        ? async () => {
+            const latest = await readExistingChapterOnDisk(msDir, chNum, oldFile, newFile);
+            const latestRev = latest.currentText !== null ? contentRevision(latest.currentText) : null;
+            if (expectedRev !== latestRev) {
+              throw conflictError(latestRev, latest.currentText);
+            }
+          }
+        : undefined;
+
+      // Write the author's words verbatim, atomically.
+      try {
+        await atomicWriteFile(targetPath, body.text, 'utf8', { beforeRename: beforeWriteRename });
+      } catch (writeErr) {
+        await safeUnlink(trashBackupPath);
+        throw writeErr;
+      }
+
+      try {
+        await atomicWriteJson(metaPath, updatedMeta);
+      } catch (metaErr) {
+        let rolledBack = false;
+        try {
+          if (currentDiskText === null) {
+            await fs.unlink(targetPath);
+            rolledBack = true;
+          } else if (currentDiskText === body.text) {
+            rolledBack = true;
+          } else {
+            await atomicWriteFile(targetPath, currentDiskText, 'utf8');
+            rolledBack = true;
+          }
+        } catch {
+          rolledBack = false;
+        }
+
+        if (rolledBack) {
+          await safeUnlink(trashBackupPath);
+          throw metaErr;
+        }
+
+        const partialErr = httpError(
+          typeof metaErr?.statusCode === 'number' ? metaErr.statusCode : 500,
+          `Chapter text was saved, but manuscript metadata could not be updated: ${metaErr?.message || 'write failed.'}`
+        );
+        partialErr.code = metaErr?.code;
+        partialErr.cause = metaErr;
+        throw partialErr;
+      }
+    } else {
+      // Crash-safe chapter rename:
+      // 1. Back up existing destination (if any, only when !checkRevision) and source to .trash/.
+      // 2. Atomically write new text into existingPath in place (if changed).
+      // 3. Atomically rename existingPath -> targetPath (so two <nn>-*.md files never coexist).
+      // 4. Atomically update manuscript.json pointing to targetFile.
+      // Any crash leaves at most one chapter file on disk; any write/rename failure rolls back cleanly.
+      let destBackupPath = null;
+      let srcBackupPath = null;
+      try {
+        if (destDiskText !== null) {
+          destBackupPath = await copyToTrash(archiveDir, targetPath);
+        }
+        srcBackupPath = await copyToTrash(archiveDir, existingPath);
+      } catch (backupErr) {
+        await safeUnlink(destBackupPath);
+        await safeUnlink(srcBackupPath);
+        throw backupErr;
+      }
+
+      const beforeSourceWriteRename = checkRevision
+        ? async () => {
+            const latestSrc = await readTextIfExists(existingPath);
+            const latestRev = latestSrc !== null ? contentRevision(latestSrc) : null;
+            if (expectedRev !== latestRev) {
+              throw conflictError(latestRev, latestSrc);
+            }
+            const latestDest = await readTextIfExists(targetPath);
+            if (latestDest !== null) {
+              throw conflictError(contentRevision(latestDest), latestDest);
+            }
+          }
+        : undefined;
+
+      const textChanged = currentDiskText !== body.text;
+      if (textChanged) {
+        try {
+          await atomicWriteFile(existingPath, body.text, 'utf8', { beforeRename: beforeSourceWriteRename });
+        } catch (writeErr) {
+          await safeUnlink(destBackupPath);
+          await safeUnlink(srcBackupPath);
+          throw writeErr;
+        }
+      }
+
+      const beforeMoveRename = checkRevision
+        ? async () => {
+            const latestSrc = await readTextIfExists(existingPath);
+            const latestRev = latestSrc !== null ? contentRevision(latestSrc) : null;
+            const expectedSrcRev = textChanged ? newRevision : expectedRev;
+            if (latestRev !== expectedSrcRev) {
+              throw conflictError(latestRev, latestSrc);
+            }
+            const latestDest = await readTextIfExists(targetPath);
+            if (latestDest !== null) {
+              throw conflictError(contentRevision(latestDest), latestDest);
+            }
+          }
+        : undefined;
+
+      try {
+        await renameWithRetry(existingPath, targetPath, { beforeRename: beforeMoveRename });
+      } catch (renameErr) {
+        let rolledBack = !textChanged;
+        if (textChanged) {
+          const isExternalConflict = renameErr && renameErr.statusCode === 409 && renameErr.conflict;
+          if (isExternalConflict) {
+            const currentSrc = await readTextIfExists(existingPath);
+            if (currentSrc !== null && contentRevision(currentSrc) === newRevision) {
+              try {
+                await atomicWriteFile(existingPath, currentDiskText, 'utf8');
+                rolledBack = true;
+              } catch {
+                rolledBack = false;
+              }
+            } else {
+              rolledBack = true;
+            }
+          } else {
+            try {
+              await atomicWriteFile(existingPath, currentDiskText, 'utf8');
+              rolledBack = true;
+            } catch {
+              rolledBack = false;
+            }
+          }
+        }
+
+        if (rolledBack) {
+          await safeUnlink(destBackupPath);
+          await safeUnlink(srcBackupPath);
+          throw renameErr;
+        }
+
+        const partialErr = httpError(
+          typeof renameErr?.statusCode === 'number' ? renameErr.statusCode : 500,
+          `Chapter text was updated, but renaming the chapter file failed: ${renameErr?.message || 'rename failed.'}`
+        );
+        partialErr.code = renameErr?.code;
+        partialErr.cause = renameErr;
+        throw partialErr;
+      }
+
+      try {
+        await atomicWriteJson(metaPath, updatedMeta);
+      } catch (metaErr) {
+        let rolledBack = false;
+        try {
+          await renameWithRetry(targetPath, existingPath);
+          if (textChanged) {
+            await atomicWriteFile(existingPath, currentDiskText, 'utf8');
+          }
+          if (destDiskText !== null) {
+            await atomicWriteFile(targetPath, destDiskText, 'utf8');
+          }
+          rolledBack = true;
+        } catch {
+          rolledBack = false;
+        }
+
+        if (rolledBack) {
+          await safeUnlink(destBackupPath);
+          await safeUnlink(srcBackupPath);
+          throw metaErr;
+        }
+
+        const partialErr = httpError(
+          typeof metaErr?.statusCode === 'number' ? metaErr.statusCode : 500,
+          `Chapter text was saved to ${targetFile}, but manuscript metadata could not be updated: ${metaErr?.message || 'write failed.'}`
+        );
+        partialErr.code = metaErr?.code;
+        partialErr.cause = metaErr;
+        throw partialErr;
       }
     }
 
@@ -607,6 +838,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
         ...chapterEntry,
         hasFullText: true,
         text: paragraphs,
+        revision: newRevision,
       },
       words,
       revision: newRevision,

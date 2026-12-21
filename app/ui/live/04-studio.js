@@ -696,6 +696,7 @@
     let saveQueued = false;
     let editVersion = hasRecovered ? 1 : 0;
     let inFlightVersion = -1;
+    let knownRevision = ch.revision !== undefined ? ch.revision : undefined;
     let saveTimer = null;
     let quietTimer = null;
     let tornDown = false;
@@ -750,13 +751,19 @@
       setSaveStatus('saving');
 
       try {
+        const putBody = { title: snapTitle, text: snapText };
+        if (knownRevision !== undefined) putBody.baseRevision = knownRevision;
         const res = await live.api(
           'PUT',
           `/api/manuscripts/${encodeURIComponent(ms.id)}/chapters/${encodeURIComponent(String(chN))}`,
-          { title: snapTitle, text: snapText }
+          putBody
         );
         saving = false;
         inFlightVersion = -1;
+        if (res && typeof res.revision === 'string') {
+          knownRevision = res.revision;
+          ch.revision = res.revision;
+        }
 
         if (editVersion === snapVersion && !saveQueued) {
           // Update in-memory corpus object without re-rendering or moving cursor
@@ -830,7 +837,9 @@
       // Skip duplicate PUT if the exact same version is already in flight
       if (saving && inFlightVersion === editVersion) return;
 
-      const payload = JSON.stringify({ title: snapTitle, text: snapText });
+      const payloadObj = { title: snapTitle, text: snapText };
+      if (knownRevision !== undefined) payloadObj.baseRevision = knownRevision;
+      const payload = JSON.stringify(payloadObj);
       const url = `/api/manuscripts/${encodeURIComponent(ms.id)}/chapters/${encodeURIComponent(String(chN))}`;
       try {
         fetch(url, {
@@ -840,7 +849,12 @@
           keepalive: payload.length <= 60000,
           cache: 'no-store',
         }).then(res => {
-          if (res && res.ok) clearDraft(ch.id);
+          if (res && res.ok) {
+            clearDraft(ch.id);
+            res.json().then(data => {
+              if (data && typeof data.revision === 'string') ch.revision = data.revision;
+            }).catch(() => {});
+          }
         }).catch(() => {});
       } catch (e) {}
     }

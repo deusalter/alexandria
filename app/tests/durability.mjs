@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   atomicWriteFile,
   atomicWriteJson,
+  cleanupStaleTempFiles,
   contentRevision,
   moveToTrash,
   resetAtomicFsHooks,
@@ -19,6 +20,7 @@ import {
   createManuscript,
   createMemoryEntry,
   deleteAnnotation,
+  enqueueWrite,
   putState,
   saveManuscriptChapter,
 } from '../server/writes.mjs';
@@ -69,8 +71,32 @@ async function runCrashWorker(targetFile, startSeq) {
   }
 }
 
-// Inline worker mode so tests/run.mjs does not need to exclude a separate helper file.
+async function runRenameKillWorker(archiveDir, msId, stage) {
+  setAtomicFsHooks({
+    rename: async (src, dst) => {
+      const dstBase = path.basename(dst);
+      const srcBase = path.basename(src);
+      if (stage === 'source-write' && dstBase === '01-door.md') {
+        process.kill(process.pid, 'SIGKILL');
+      }
+      if (stage === 'move' && srcBase === '01-door.md' && dstBase === '01-gate.md') {
+        process.kill(process.pid, 'SIGKILL');
+      }
+      if (stage === 'meta' && dstBase === 'manuscript.json') {
+        process.kill(process.pid, 'SIGKILL');
+      }
+      return fs.rename(src, dst);
+    },
+  });
+  await saveManuscriptChapter(archiveDir, msId, 1, {
+    title: 'Gate',
+    text: 'an hour of new writing',
+  });
+}
+
+// Inline worker modes so tests/run.mjs does not need to exclude helper files.
 const workerFlagIdx = process.argv.indexOf('--crash-worker');
+const renameKillFlagIdx = process.argv.indexOf('--rename-kill-worker');
 if (workerFlagIdx !== -1) {
   const targetFile = process.argv[workerFlagIdx + 1];
   const startSeq = process.argv[workerFlagIdx + 2] || '1';
@@ -79,6 +105,14 @@ if (workerFlagIdx !== -1) {
     process.exit(2);
   }
   runCrashWorker(targetFile, startSeq).catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+} else if (renameKillFlagIdx !== -1) {
+  const archiveDir = process.argv[renameKillFlagIdx + 1];
+  const msId = process.argv[renameKillFlagIdx + 2];
+  const stage = process.argv[renameKillFlagIdx + 3];
+  runRenameKillWorker(archiveDir, msId, stage).catch((err) => {
     console.error(err);
     process.exit(1);
   });
@@ -323,9 +357,12 @@ async function runSuite() {
 
       const naturalTmp = await listTmpFiles(summonsDir);
 
-      // Also plant explicit partial .tmp files across directories to guarantee loadArchive ignores them.
-      await fs.writeFile(path.join(summonsDir, '.s-crash-00.json.99999.deadbeef.tmp'), '{half-written', 'utf8');
-      await fs.writeFile(path.join(crashArchive, 'notes', '.w-test.jsonl.99999.deadbeef.tmp'), '{"broken', 'utf8');
+      // Also plant explicit partial .tmp files across directories to guarantee loadArchive ignores them
+      // and startup cleanup removes dead-PID orphans immediately.
+      const plantedSummonTmp = '.s-crash-00.json.99999999.deadbeef.tmp';
+      const plantedNoteTmp = '.w-test.jsonl.99999999.deadbeef.tmp';
+      await fs.writeFile(path.join(summonsDir, plantedSummonTmp), '{half-written', 'utf8');
+      await fs.writeFile(path.join(crashArchive, 'notes', plantedNoteTmp), '{"broken', 'utf8');
 
       const loaded = await loadArchive(crashArchive);
       assert.equal(loaded.summons.length, concurrency, `Expected ${concurrency} summons loaded, got ${loaded.summons.length}`);
@@ -334,7 +371,21 @@ async function runSuite() {
         assert.ok(loaded.summons.some((item) => item.id === id), `Missing summon ${id} after crash kills`);
       }
 
-      return `kills=${totalKills}, saves=${totalSaves}, natural_tmp=${naturalTmp.length}, corruptions=0`;
+      // Restarting the archive cleans up dead-PID orphaned .tmp files immediately.
+      await ensureArchiveLayout(crashArchive);
+      assert.equal(await fileExists(path.join(summonsDir, plantedSummonTmp)), false, 'Planted dead-PID summons .tmp should be cleaned on startup');
+      assert.equal(await fileExists(path.join(crashArchive, 'notes', plantedNoteTmp)), false, 'Planted dead-PID notes .tmp should be cleaned on startup');
+
+      // On Windows/busy hosts a few killed child PIDs can be immediately recycled by unrelated OS processes;
+      // forcing age sweep (maxAgeMs: 0) once all workers are stopped removes any remaining .tmp files.
+      const remainingAfterStartup = await listTmpFiles(summonsDir);
+      if (remainingAfterStartup.length > 0) {
+        await cleanupStaleTempFiles(crashArchive, { maxAgeMs: 0 });
+      }
+      assert.deepEqual(await listTmpFiles(summonsDir), [], 'All orphaned summons .tmp files should be cleaned');
+      assert.deepEqual(await listTmpFiles(path.join(crashArchive, 'notes')), [], 'All orphaned notes .tmp files should be cleaned');
+
+      return `kills=${totalKills}, saves=${totalSaves}, natural_tmp=${naturalTmp.length}, startup_left=${remainingAfterStartup.length}, corruptions=0`;
     });
 
     // 3. Two windows editing one chapter (optimistic concurrency + HTTP 409)
@@ -411,7 +462,7 @@ async function runSuite() {
         (err) => err && err.statusCode === 409 && err.conflict === true
       );
 
-      // Verify HTTP endpoint returns 409 with plain message and keeps disk intact.
+      // Verify HTTP endpoint returns 409 with conflict metadata and keeps disk intact.
       const srv = await startServer({ archiveDir: archive, port: 0, host: '127.0.0.1' });
       try {
         const res = await fetch(
@@ -425,7 +476,35 @@ async function runSuite() {
         assert.equal(res.status, 409);
         const body = await res.json();
         assert.equal(body.error, 'This chapter changed since you opened it.');
+        assert.equal(body.conflict, true);
+        assert.equal(body.currentRevision, r2);
+        assert.equal(body.currentText, windowAText);
         assert.equal(await fs.readFile(chPath, 'utf8'), windowAText);
+
+        // Over HTTP without baseRevision: replaced text is backed up into .trash/ before overwriting.
+        const unguardedRes = await fetch(
+          `http://127.0.0.1:${srv.port}/api/manuscripts/${encodeURIComponent(manuscript.id)}/chapters/1`,
+          {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: 'Low Tide', text: 'from window 2' }),
+          }
+        );
+        assert.equal(unguardedRes.status, 200);
+        const unguardedJson = await unguardedRes.json();
+        assert.equal(unguardedJson.revision, contentRevision('from window 2'));
+        assert.equal(await fs.readFile(chPath, 'utf8'), 'from window 2');
+
+        const trashFiles = await fs.readdir(path.join(archive, '.trash'));
+        let foundBackup = false;
+        for (const tf of trashFiles) {
+          const content = await fs.readFile(path.join(archive, '.trash', tf), 'utf8');
+          if (content === windowAText) {
+            foundBackup = true;
+            break;
+          }
+        }
+        assert.ok(foundBackup, 'Expected replaced chapter text to be backed up in .trash when no baseRevision is sent');
       } finally {
         await srv.close();
       }
@@ -881,6 +960,356 @@ async function runSuite() {
       assert.equal(loaded.manuscripts.length, 1);
       assert.equal(loaded.manuscripts[0].chapters.length, 1);
       assert.equal(loaded.manuscripts[0].chapters[0].title, 'New Heading');
+    });
+
+    // 9. Title rename into an already-existing destination file never silently destroys it
+    await check('title change colliding with existing destination file conflicts with baseRevision and backs up without it', async () => {
+      const archive = path.join(tmpRoot, 'rename-collision');
+      await ensureArchiveLayout(archive);
+
+      const { manuscript } = await createManuscript(archive, { title: 'Book', kind: 'novel' });
+      const msDir = path.join(archive, 'manuscripts', manuscript.id);
+      const initial = await saveManuscriptChapter(archive, manuscript.id, 1, {
+        title: 'Door',
+        text: 'original words',
+      });
+      const rev = initial.revision;
+
+      // Plant an externally synced destination file (e.g. from OneDrive/iCloud).
+      const gatePath = path.join(msDir, '01-gate.md');
+      const doorPath = path.join(msDir, '01-door.md');
+      await fs.writeFile(gatePath, 'WORDS FROM THE LAPTOP', 'utf8');
+
+      // 9a. With baseRevision: must reject with 409 and preserve both files untouched.
+      await assert.rejects(
+        () =>
+          saveManuscriptChapter(archive, manuscript.id, 1, {
+            title: 'Gate',
+            text: 'desktop words',
+            baseRevision: rev,
+          }),
+        (err) =>
+          err &&
+          err.statusCode === 409 &&
+          err.conflict === true &&
+          err.currentText === 'WORDS FROM THE LAPTOP' &&
+          err.currentRevision === contentRevision('WORDS FROM THE LAPTOP')
+      );
+      assert.equal(await fs.readFile(gatePath, 'utf8'), 'WORDS FROM THE LAPTOP');
+      assert.equal(await fs.readFile(doorPath, 'utf8'), 'original words');
+
+      // 9b. Without baseRevision: preserves both overwritten destination and old source in .trash/.
+      await saveManuscriptChapter(archive, manuscript.id, 1, {
+        title: 'Gate',
+        text: 'desktop words',
+      });
+      assert.equal(await fs.readFile(gatePath, 'utf8'), 'desktop words');
+      assert.equal(await fileExists(doorPath), false);
+
+      const trashDir = path.join(archive, '.trash');
+      const trashNames = await fs.readdir(trashDir);
+      const trashContents = await Promise.all(
+        trashNames.map((f) => fs.readFile(path.join(trashDir, f), 'utf8'))
+      );
+      assert.ok(trashContents.includes('WORDS FROM THE LAPTOP'), 'Expected destination file backup in .trash');
+      assert.ok(trashContents.includes('original words'), 'Expected source file backup in .trash');
+    });
+
+    // 10. Multi-step fault rollback: failed manuscript.json or locked rename rolls back cleanly
+    await check('ENOSPC on manuscript.json and EBUSY on rename roll back cleanly without self-conflict on retry', async () => {
+      const archive = path.join(tmpRoot, 'rollback-check');
+      await ensureArchiveLayout(archive);
+
+      const { manuscript } = await createManuscript(archive, { title: 'Book', kind: 'novel' });
+      const msDir = path.join(archive, 'manuscripts', manuscript.id);
+      const initial = await saveManuscriptChapter(archive, manuscript.id, 1, {
+        title: 'Door',
+        text: 'original words',
+      });
+      const rev = initial.revision;
+      const doorPath = path.join(msDir, '01-door.md');
+      const gatePath = path.join(msDir, '01-gate.md');
+
+      // 10a. Same-file save where rename onto manuscript.json throws ENOSPC
+      setAtomicFsHooks({
+        rename: async (src, dst) => {
+          if (path.basename(dst) === 'manuscript.json') {
+            throw makeFsErr('ENOSPC', 'disk full');
+          }
+          return fs.rename(src, dst);
+        },
+      });
+      await assert.rejects(
+        () =>
+          saveManuscriptChapter(archive, manuscript.id, 1, {
+            text: 'new words',
+            baseRevision: rev,
+          }),
+        (err) => err && err.statusCode === 507
+      );
+      resetAtomicFsHooks();
+      assert.equal(await fs.readFile(doorPath, 'utf8'), 'original words', 'Failed save must roll back chapter text');
+
+      // Retrying with the original baseRevision must succeed (no self-conflict)
+      const retry1 = await saveManuscriptChapter(archive, manuscript.id, 1, {
+        text: 'new words',
+        baseRevision: rev,
+      });
+      const rev2 = retry1.revision;
+      assert.equal(await fs.readFile(doorPath, 'utf8'), 'new words');
+
+      // 10b. Title rename where rename onto manuscript.json throws ENOSPC
+      setAtomicFsHooks({
+        rename: async (src, dst) => {
+          if (path.basename(dst) === 'manuscript.json') {
+            throw makeFsErr('ENOSPC', 'disk full');
+          }
+          return fs.rename(src, dst);
+        },
+      });
+      await assert.rejects(
+        () =>
+          saveManuscriptChapter(archive, manuscript.id, 1, {
+            title: 'Gate',
+            text: 'renamed words',
+            baseRevision: rev2,
+          }),
+        (err) => err && err.statusCode === 507
+      );
+      resetAtomicFsHooks();
+      assert.equal(await fileExists(gatePath), false, 'Rolled-back rename must not leave destination file behind');
+      assert.equal(await fs.readFile(doorPath, 'utf8'), 'new words');
+
+      // 10c. Title rename where rename of 01-door.md throws EBUSY
+      setAtomicFsHooks({
+        sleep: async () => {},
+        rename: async (src, dst) => {
+          if (path.basename(src) === '01-door.md') {
+            throw makeFsErr('EBUSY', 'locked');
+          }
+          return fs.rename(src, dst);
+        },
+      });
+      await assert.rejects(
+        () =>
+          saveManuscriptChapter(archive, manuscript.id, 1, {
+            title: 'Gate',
+            text: 'renamed words',
+            baseRevision: rev2,
+          }),
+        (err) => err && err.statusCode === 503
+      );
+      resetAtomicFsHooks();
+      assert.equal(await fileExists(gatePath), false, 'Failed locked rename must not leave 01-gate.md');
+      assert.equal(await fs.readFile(doorPath, 'utf8'), 'new words');
+      const metaBeforeRetry = JSON.parse(await fs.readFile(path.join(msDir, 'manuscript.json'), 'utf8'));
+      assert.equal(metaBeforeRetry.chapters[0].file, '01-door.md');
+
+      // Retry after lock clears succeeds cleanly
+      const retryRename = await saveManuscriptChapter(archive, manuscript.id, 1, {
+        title: 'Gate',
+        text: 'renamed words',
+        baseRevision: rev2,
+      });
+      assert.equal(retryRename.chapter.file, '01-gate.md');
+      assert.equal(await fs.readFile(gatePath, 'utf8'), 'renamed words');
+      assert.equal(await fileExists(doorPath), false);
+    });
+
+    // 11. SIGKILL at every boundary of a title change leaves exactly ONE chapter 1
+    await check('SIGKILL during a chapter title rename never leaves duplicate chapters', async () => {
+      for (const stage of ['source-write', 'move', 'meta']) {
+        const archive = path.join(tmpRoot, `rename-kill-${stage}`);
+        await ensureArchiveLayout(archive);
+        const { manuscript } = await createManuscript(archive, { title: 'Book', kind: 'novel' });
+        await saveManuscriptChapter(archive, manuscript.id, 1, {
+          title: 'Door',
+          text: 'original words',
+        });
+
+        await new Promise((resolve) => {
+          const child = spawn(
+            process.execPath,
+            [__filename, '--rename-kill-worker', archive, manuscript.id, stage],
+            { stdio: 'ignore' }
+          );
+          child.once('close', resolve);
+          child.once('error', resolve);
+        });
+
+        const loaded = await loadArchive(archive);
+        assert.equal(loaded.manuscripts.length, 1);
+        assert.equal(
+          loaded.manuscripts[0].chapters.length,
+          1,
+          `Kill at stage=${stage} produced ${loaded.manuscripts[0].chapters.length} chapters instead of 1`
+        );
+        const ch = loaded.manuscripts[0].chapters[0];
+        assert.equal(ch.n, 1);
+        if (stage === 'meta') {
+          assert.equal(ch.rawText, 'an hour of new writing', 'Kill at meta stage must preserve new text');
+        }
+
+        // Follow-up save after restart recovers cleanly with a single chapter file.
+        const recovered = await saveManuscriptChapter(archive, manuscript.id, 1, {
+          title: 'Gate',
+          text: 'post-recovery writing',
+        });
+        assert.equal(recovered.chapter.file, '01-gate.md');
+        const loadedAfter = await loadArchive(archive);
+        assert.equal(loadedAfter.manuscripts[0].chapters.length, 1);
+        assert.equal(loadedAfter.manuscripts[0].chapters[0].rawText, 'post-recovery writing');
+      }
+    });
+
+    // 12. External edit arriving during EBUSY rename retries is caught as 409
+    await check('external edit landing during rename retries triggers 409 instead of clobbering', async () => {
+      const archive = path.join(tmpRoot, 'retry-race');
+      await ensureArchiveLayout(archive);
+      const { manuscript } = await createManuscript(archive, { title: 'Book', kind: 'novel' });
+      const initial = await saveManuscriptChapter(archive, manuscript.id, 1, {
+        title: 'Door',
+        text: 'original words',
+      });
+      const rev = initial.revision;
+      const doorPath = path.join(archive, 'manuscripts', manuscript.id, '01-door.md');
+
+      let firstRename = true;
+      setAtomicFsHooks({
+        sleep: async () => {},
+        rename: async (src, dst) => {
+          if (firstRename && path.basename(dst) === '01-door.md') {
+            firstRename = false;
+            await fs.writeFile(doorPath, 'SYNCED EDIT', 'utf8');
+            throw makeFsErr('EBUSY', 'cloud sync lock');
+          }
+          return fs.rename(src, dst);
+        },
+      });
+
+      await assert.rejects(
+        () =>
+          saveManuscriptChapter(archive, manuscript.id, 1, {
+            title: 'Door',
+            text: 'mine',
+            baseRevision: rev,
+          }),
+        (err) =>
+          err &&
+          err.statusCode === 409 &&
+          err.conflict === true &&
+          err.currentText === 'SYNCED EDIT' &&
+          err.currentRevision === contentRevision('SYNCED EDIT')
+      );
+      resetAtomicFsHooks();
+      assert.equal(await fs.readFile(doorPath, 'utf8'), 'SYNCED EDIT');
+      assert.equal(await fileExists(path.join(archive, '.trash')), false);
+    });
+
+    // 13. Case-differing ids serialize in enqueueWrite and non-canonical manuscript ids are rejected
+    await check('case-differing queue keys serialize and non-canonical manuscript ids do not lose chapters', async () => {
+      const order = [];
+      await Promise.all([
+        enqueueWrite('Archive::manuscript::ms-book', async () => {
+          order.push('a-start');
+          await new Promise((r) => setTimeout(r, 25));
+          order.push('a-end');
+        }),
+        enqueueWrite('archive::manuscript::MS-BOOK', async () => {
+          order.push('b-start');
+          order.push('b-end');
+        }),
+      ]);
+      assert.deepEqual(order, ['a-start', 'a-end', 'b-start', 'b-end']);
+
+      const archive = path.join(tmpRoot, 'case-ids');
+      await ensureArchiveLayout(archive);
+      const { manuscript } = await createManuscript(archive, { title: 'Book', kind: 'novel' });
+      await saveManuscriptChapter(archive, manuscript.id, 1, { title: 'One', text: 'ch 1' });
+
+      const upperId = manuscript.id.toUpperCase();
+      const [resLower, resUpper] = await Promise.allSettled([
+        saveManuscriptChapter(archive, manuscript.id, 2, { title: 'Two', text: 'ch 2' }),
+        saveManuscriptChapter(archive, upperId, 3, { title: 'Three', text: 'ch 3' }),
+      ]);
+      assert.equal(resLower.status, 'fulfilled', 'Canonical lowercase id must succeed');
+      assert.equal(resUpper.status, 'rejected', 'Non-canonical uppercase id must be rejected');
+      assert.equal(resUpper.reason?.statusCode, 404);
+
+      const meta = JSON.parse(
+        await fs.readFile(path.join(archive, 'manuscripts', manuscript.id, 'manuscript.json'), 'utf8')
+      );
+      assert.deepEqual(
+        meta.chapters.map((c) => c.n),
+        [1, 2]
+      );
+    });
+
+    // 14. macOS case-only filename (01-Door.md -> 01-door.md) is never trashed
+    await check('macOS case-only filename match keeps the saved chapter in place instead of trashing it', async () => {
+      const archive = path.join(tmpRoot, 'macos-case');
+      await ensureArchiveLayout(archive);
+      const { manuscript } = await createManuscript(archive, { title: 'Book', kind: 'novel' });
+      const msDir = path.join(archive, 'manuscripts', manuscript.id);
+      const initial = await saveManuscriptChapter(archive, manuscript.id, 1, {
+        title: 'Door',
+        text: 'original words',
+      });
+
+      // Rename file and meta.file to mixed case 01-Door.md
+      const lowerPath = path.join(msDir, '01-door.md');
+      const mixedPath = path.join(msDir, '01-Door.md');
+      const tempHop = path.join(msDir, '01-door-hop.md');
+      await fs.rename(lowerPath, tempHop);
+      await fs.rename(tempHop, mixedPath);
+      const metaPath = path.join(msDir, 'manuscript.json');
+      const meta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+      meta.chapters[0].file = '01-Door.md';
+      await atomicWriteJson(metaPath, meta);
+
+      const origPlatformDesc = Object.getOwnPropertyDescriptor(process, 'platform');
+      Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
+      try {
+        await saveManuscriptChapter(archive, manuscript.id, 1, {
+          text: 'latest words',
+          baseRevision: initial.revision,
+        });
+      } finally {
+        if (origPlatformDesc) {
+          Object.defineProperty(process, 'platform', origPlatformDesc);
+        }
+      }
+
+      assert.equal(await fileExists(mixedPath), true, '01-Door.md must remain in manuscript folder');
+      assert.equal(await fs.readFile(mixedPath, 'utf8'), 'latest words');
+      assert.equal(await fileExists(path.join(archive, '.trash')), false, 'Newly saved chapter must not be trashed');
+    });
+
+    // 15. Stale .tmp cleanup removes dead-PID and aged .tmp files while preserving live in-flight .tmp and real files
+    await check('cleanupStaleTempFiles removes orphaned .tmp files and preserves live or real files', async () => {
+      const dir = path.join(tmpRoot, 'tmp-cleanup');
+      const sub = path.join(dir, 'nested');
+      await fs.mkdir(sub, { recursive: true });
+
+      const deadTmp = path.join(dir, '.state.json.99999999.deadbeef0001.tmp');
+      const oldLiveTmp = path.join(sub, `.chapter.md.${process.pid}.deadbeef0002.tmp`);
+      const freshLiveTmp = path.join(sub, `.chapter.md.${process.pid}.deadbeef0003.tmp`);
+      const realFile = path.join(sub, '01-real.md');
+
+      await fs.writeFile(deadTmp, 'partial', 'utf8');
+      await fs.writeFile(oldLiveTmp, 'stale', 'utf8');
+      await fs.writeFile(freshLiveTmp, 'active', 'utf8');
+      await fs.writeFile(realFile, 'real chapter words', 'utf8');
+
+      const twentyMinutesAgo = new Date(Date.now() - 20 * 60 * 1000);
+      await fs.utimes(oldLiveTmp, twentyMinutesAgo, twentyMinutesAgo);
+
+      const { removed } = await cleanupStaleTempFiles(dir);
+      assert.equal(removed.length, 2, `Expected 2 stale .tmp files removed, got ${removed.length}`);
+      assert.equal(await fileExists(deadTmp), false, 'Dead-PID .tmp should be removed');
+      assert.equal(await fileExists(oldLiveTmp), false, 'Aged live-PID .tmp should be removed');
+      assert.equal(await fileExists(freshLiveTmp), true, 'Fresh live-PID .tmp must be preserved');
+      assert.equal(await fileExists(realFile), true, 'Normal archive file must never be removed');
     });
   } finally {
     resetAtomicFsHooks();

@@ -1,0 +1,4029 @@
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { EventEmitter } from 'node:events';
+import { DatabaseSync } from 'node:sqlite';
+import { slugify, todayIso, wordCount } from './fs-atomic.mjs';
+import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
+
+export const SCHEMA_VERSION = 3;
+export const INDEX_DIR_NAME = '.alexandria';
+export const INDEX_FILE_NAME = 'index.db';
+
+const AGENT_IDS = ['claude', 'codex', 'antigravity'];
+const MEMORY_DIRS = ['memory/yours', 'memory/her'];
+const LINKED_NOTE_EXTS = new Set(['.md', '.txt']);
+
+const SPINE_PALETTE = [
+  '#3d4c53', '#6b443a', '#4a5a49', '#5c4f63',
+  '#7a5b3e', '#3b4958', '#6e3e3e', '#4f5d52',
+  '#594c3f', '#484e5e', '#715044', '#3e544f',
+  '#634852', '#52503e', '#44535c', '#6b563c',
+];
+
+const HEIGHT_BY_FORMAT = {
+  'trade paperback': 229,
+  paperback: 198,
+  'small hardback': 178,
+  hardback: 234,
+  'slim hardback': 190,
+  folio: 330,
+  boxed: 250,
+  'slim paperback': 190,
+  pamphlet: 210,
+  scans: 297,
+  epub: 216,
+};
+
+const STAT_CONCURRENCY = 64;
+const BOOK_BATCH_SIZE = 16;
+const WATCH_DEBOUNCE_MS = 50;
+
+// ---------- Safe SQLite parameter coercion ----------
+
+function safeToString(v, fallback = '') {
+  if (typeof v === 'string') return v;
+  if (v === undefined || v === null) return fallback;
+  if (typeof v === 'number' || typeof v === 'boolean' || typeof v === 'bigint') return String(v);
+  try {
+    return String(v);
+  } catch {
+    return fallback;
+  }
+}
+
+function sqlStr(v, fallback = '') {
+  if (typeof v === 'string') return v;
+  if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+  if (typeof v === 'boolean') return v ? 'true' : 'false';
+  return fallback;
+}
+
+function parseCachedJson(raw) {
+  try {
+    return JSON.parse(raw);
+  } catch (err) {
+    const ce = new Error(`Corrupt cached JSON in index: ${err && err.message ? err.message : err}`);
+    ce.isCacheCorrupt = true;
+    throw ce;
+  }
+}
+
+function sqlNullableStr(v) {
+  if (v === undefined || v === null) return null;
+  return sqlStr(v, null);
+}
+
+function sqlInt(v, fallback = 0) {
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+  return fallback;
+}
+
+function sqlNullableInt(v) {
+  if (typeof v === 'number' && Number.isFinite(v)) return Math.trunc(v);
+  return null;
+}
+
+function sqlReal(v, fallback = 0) {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  return fallback;
+}
+
+// ---------- Pure normalization helpers ----------
+
+export function fnv1a(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+export function naturalSort(a, b) {
+  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+}
+
+export function computeAuthorSort(author) {
+  const s = String(author || '').trim();
+  if (!s) return 'Unknown';
+  if (s.includes(',')) return s;
+  const parts = s.split(/\s+/);
+  if (parts.length <= 1) return s;
+  return `${parts[parts.length - 1]}, ${parts.slice(0, -1).join(' ')}`;
+}
+
+export function computeShortTitle(title) {
+  const s = String(title || '').trim();
+  if (!s) return 'Untitled';
+  const short = s.split(/[;:(]/)[0].replace(/,\s*$/, '').trim();
+  return short || s;
+}
+
+export function splitParagraphs(text) {
+  const trimmed = String(text || '').trim();
+  return trimmed ? trimmed.split(/\r?\n\s*\r?\n/).map((p) => p.trim()).filter(Boolean) : [];
+}
+
+function parseYamlScalar(raw) {
+  const v = raw.trim();
+  if (!v || v === 'null' || v === '~') return null;
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+    const inner = v.slice(1, -1);
+    return v.startsWith('"') ? inner.replace(/\\"/g, '"').replace(/\\\\/g, '\\') : inner.replace(/''/g, "'");
+  }
+  if (v.startsWith('[') && v.endsWith(']')) {
+    const inner = v.slice(1, -1).trim();
+    if (!inner) return [];
+    return inner.split(',').map((item) => parseYamlScalar(item)).filter((item) => item !== null && item !== '');
+  }
+  return v;
+}
+
+export function parseFrontMatter(raw) {
+  const text = String(raw || '');
+  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  if (!match) return { fm: {}, body: text };
+
+  const fm = {};
+  const lines = match[1].split(/\r?\n/);
+  let currentListKey = null;
+
+  for (const line of lines) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+    const listMatch = /^\s*-\s+(.*)$/.exec(line);
+    if (listMatch && currentListKey) {
+      if (!Array.isArray(fm[currentListKey])) fm[currentListKey] = [];
+      const val = parseYamlScalar(listMatch[1]);
+      if (val !== null && val !== '') fm[currentListKey].push(val);
+      continue;
+    }
+    const kvMatch = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(line);
+    if (kvMatch) {
+      const key = kvMatch[1];
+      const rest = kvMatch[2].trim();
+      if (rest === '') {
+        fm[key] = [];
+        currentListKey = key;
+      } else {
+        fm[key] = parseYamlScalar(rest);
+        currentListKey = null;
+      }
+    }
+  }
+
+  return { fm, body: text.slice(match[0].length) };
+}
+
+export function normalizeBlocksAndFootnotes(textId, rawBlocks, rawFootnotes) {
+  const footnotes = (Array.isArray(rawFootnotes) ? rawFootnotes : [])
+    .filter((f) => f && typeof f === 'object')
+    .map((f, idx) => {
+      const paragraphs = Array.isArray(f.paragraphs)
+        ? f.paragraphs.map((p) => safeToString(p))
+        : (f.text != null ? splitParagraphs(safeToString(f.text)) : []);
+      const {
+        id: _fId, mark: _fMark, block: _fBlock, paragraphs: _fParas, text: _fText,
+        ...extraFn
+      } = f;
+      return {
+        ...extraFn,
+        id: typeof f.id === 'string' && f.id ? f.id : `${textId}:fn${idx + 1}`,
+        mark: f.mark != null ? safeToString(f.mark, String(idx + 1)) : String(idx + 1),
+        block: f.block || null,
+        paragraphs,
+        ...(f.em ? { em: f.em } : {}),
+      };
+    });
+
+  const fnByBlock = new Map();
+  for (const fn of footnotes) {
+    if (fn.block) {
+      if (!fnByBlock.has(fn.block)) fnByBlock.set(fn.block, []);
+      fnByBlock.get(fn.block).push(fn.id);
+    }
+  }
+
+  const blocks = (Array.isArray(rawBlocks) ? rawBlocks : [])
+    .filter((b) => b && typeof b === 'object')
+    .map((b, idx) => {
+      const n = b.n != null ? b.n : idx + 1;
+      const id = typeof b.id === 'string' && b.id ? b.id : `${textId}:${n}`;
+      const linkedFns = fnByBlock.get(id) || (Array.isArray(b.fn) ? b.fn : []);
+      const {
+        id: _bId, n: _bN, type: _bType, kind: _bKind, text: _bText, lines: _bLines,
+        speaker: _bSpeaker, em: _bEm, fn: _bFn,
+        ...extraBlock
+      } = b;
+
+      if (b.kind === 'verse' || b.type === 'stanza') {
+        const lines = Array.isArray(b.lines)
+          ? b.lines.map((l, li) => (typeof l === 'string' ? { n: li + 1, text: l } : { n: l && l.n != null ? l.n : li + 1, text: safeToString(l && l.text) }))
+          : safeToString(b.text).split('\n').map((t, li) => ({ n: li + 1, text: t }));
+        const text = b.text != null ? safeToString(b.text) : lines.map((l) => l.text).join('\n');
+        return {
+          ...extraBlock,
+          id,
+          n,
+          type: 'stanza',
+          kind: 'verse',
+          text,
+          lines,
+          ...(b.em ? { em: b.em } : {}),
+          ...(linkedFns.length ? { fn: linkedFns } : {}),
+        };
+      }
+
+      if (b.type === 'speech') {
+        return {
+          ...extraBlock,
+          id,
+          n,
+          type: 'speech',
+          kind: b.kind || 'p',
+          speaker: safeToString(b.speaker),
+          text: safeToString(b.text),
+          ...(b.em ? { em: b.em } : {}),
+          ...(linkedFns.length ? { fn: linkedFns } : {}),
+        };
+      }
+
+      return {
+        ...extraBlock,
+        id,
+        n,
+        type: b.type || 'para',
+        kind: b.kind || 'p',
+        text: safeToString(b.text),
+        ...(b.em ? { em: b.em } : {}),
+        ...(linkedFns.length ? { fn: linkedFns } : {}),
+      };
+    });
+
+  return { blocks, footnotes };
+}
+
+function normalizeAgentEntry(agentId, category, entry, idx, usedIds = null) {
+  const kindMap = {
+    understanding: 'understanding',
+    interpretations: 'interpretation',
+    interpretation: 'interpretation',
+    hypotheses: 'hypothesis',
+    hypothesis: 'hypothesis',
+    research: 'research',
+  };
+  const singularKind = kindMap[category] || 'understanding';
+  const prefix = { claude: 'cl', codex: 'cx', antigravity: 'ag' }[agentId] || agentId.slice(0, 2);
+  const kindChar = { understanding: 'u', interpretation: 'i', hypothesis: 'h', research: 'r' }[singularKind] || 'u';
+  let id = (typeof entry.id === 'string' && entry.id.trim()) ? entry.id.trim() : '';
+  if (!id) {
+    let n = idx + 1;
+    id = `${prefix}-${kindChar}-${String(n).padStart(2, '0')}`;
+    while (usedIds && usedIds.has(id)) {
+      n += 1;
+      id = `${prefix}-${kindChar}-${String(n).padStart(2, '0')}`;
+    }
+  }
+  if (usedIds) usedIds.add(id);
+
+  if (singularKind === 'understanding') {
+    return {
+      ...entry,
+      id,
+      agent: agentId,
+      kind: 'understanding',
+      title: entry.title || 'Observation',
+      text: entry.text || '',
+      updated: entry.updated || entry.date || todayIso(),
+      revisions: Array.isArray(entry.revisions) ? entry.revisions : [],
+    };
+  }
+  if (singularKind === 'interpretation') {
+    return {
+      ...entry,
+      id,
+      agent: agentId,
+      kind: 'interpretation',
+      target: entry.target || null,
+      title: entry.title || 'Reading',
+      text: entry.text || '',
+      date: entry.date || todayIso(),
+      confidence: typeof entry.confidence === 'number' ? entry.confidence : 0.5,
+    };
+  }
+  if (singularKind === 'hypothesis') {
+    return {
+      ...entry,
+      id,
+      agent: agentId,
+      kind: 'hypothesis',
+      claim: entry.claim || entry.title || '',
+      confidence: typeof entry.confidence === 'number' ? entry.confidence : 0.5,
+      status: entry.status || 'open',
+      created: entry.created || entry.date || todayIso(),
+      evidence: Array.isArray(entry.evidence) ? entry.evidence : [],
+      history: Array.isArray(entry.history) ? entry.history : [],
+      ...(entry.human ? { human: entry.human } : {}),
+    };
+  }
+  return {
+    ...entry,
+    id,
+    agent: agentId,
+    kind: 'research',
+    question: entry.question || entry.title || '',
+    date: entry.date || todayIso(),
+    summary: entry.summary || entry.text || '',
+    findings: Array.isArray(entry.findings) ? entry.findings : [],
+    sources: Array.isArray(entry.sources) ? entry.sources : [],
+  };
+}
+
+function bucketForEntry(entry, filename) {
+  const raw = String(entry?.kind || '').toLowerCase();
+  if (raw === 'understanding') return 'understanding';
+  if (raw === 'interpretation' || raw === 'interpretations') return 'interpretations';
+  if (raw === 'hypothesis' || raw === 'hypotheses') return 'hypotheses';
+  if (raw === 'research') return 'research';
+
+  const base = path.basename(filename, '.jsonl').toLowerCase();
+  if (base.includes('interpret')) return 'interpretations';
+  if (base.includes('hypothes')) return 'hypotheses';
+  if (base.includes('research')) return 'research';
+  return 'understanding';
+}
+
+function extractPlainBlocksText(blocks, footnotes) {
+  const parts = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (b.lines) {
+      parts.push(b.lines.map((l) => l.text).join('\n'));
+    } else if (b.text) {
+      parts.push(b.text);
+    }
+    if (b.caption) parts.push(safeToString(b.caption));
+    if (b.alt) parts.push(safeToString(b.alt));
+    if (b.attribution) parts.push(safeToString(b.attribution));
+    if (Array.isArray(b.headers) && b.headers.length) parts.push(b.headers.map((x) => safeToString(x)).join(' '));
+    if (Array.isArray(b.rows)) {
+      for (const row of b.rows) {
+        if (Array.isArray(row)) parts.push(row.map((x) => safeToString(x)).join(' '));
+      }
+    }
+  }
+  for (let i = 0; i < footnotes.length; i++) {
+    const fn = footnotes[i];
+    if (fn.paragraphs && fn.paragraphs.length) {
+      parts.push(fn.paragraphs.join('\n'));
+    }
+  }
+  return parts.join('\n\n');
+}
+
+function normalizeWorkRecord(dirName, meta, totalWorkWords) {
+  const workId = typeof meta.id === 'string' && meta.id ? meta.id : dirName;
+  const h = fnv1a(workId);
+  const title = typeof meta.title === 'string' && meta.title ? meta.title : dirName;
+  const author = typeof meta.author === 'string' && meta.author ? meta.author : 'Unknown';
+  const format = typeof meta.format === 'string' && meta.format ? meta.format : 'paperback';
+  const pages = typeof meta.pages === 'number' && Number.isFinite(meta.pages)
+    ? meta.pages
+    : (totalWorkWords > 0 ? Math.max(16, Math.round(totalWorkWords / 280)) : 200);
+  const baseHeight = HEIGHT_BY_FORMAT[String(format).toLowerCase()] || 216;
+  const heightMm = typeof meta.heightMm === 'number' && Number.isFinite(meta.heightMm) ? meta.heightMm : baseHeight + (h % 9) - 4;
+  const spineMm = typeof meta.spineMm === 'number' && Number.isFinite(meta.spineMm)
+    ? meta.spineMm
+    : (format === 'scans' ? 0 : Math.max(8, Math.min(64, Math.round(pages * 0.055 + 4))));
+  const spineColor = typeof meta.spineColor === 'string' && meta.spineColor ? meta.spineColor : SPINE_PALETTE[h % SPINE_PALETTE.length];
+  const yearNum = typeof meta.year === 'number' && Number.isFinite(meta.year)
+    ? meta.year
+    : (meta.year != null && meta.year !== '' && typeof meta.year !== 'boolean' && !Number.isNaN(Number(meta.year)) ? Number(meta.year) : null);
+  const yearLabel = typeof meta.yearLabel === 'string' && meta.yearLabel.trim()
+    ? meta.yearLabel.trim()
+    : (yearNum != null ? (yearNum < 0 ? `${-yearNum} BC` : String(yearNum)) : '');
+  const passages = Array.isArray(meta.passages) ? meta.passages : [];
+
+  const extraMeta = {};
+  for (const key of [
+    'cover', 'collections', 'tags', 'sourceFormat', 'sourceFilename', 'sourceHash',
+    'fingerprint', 'dir', 'toc', 'startTextId', 'pageCount', 'scanned',
+    'hasTextLayer', 'pageSizes',
+  ]) {
+    if (meta[key] !== undefined) extraMeta[key] = meta[key];
+  }
+
+  return {
+    id: workId,
+    title,
+    short: (typeof meta.short === 'string' && meta.short) || computeShortTitle(title),
+    ...(meta.subtitle ? { subtitle: meta.subtitle } : {}),
+    ...(meta.originalTitle ? { originalTitle: meta.originalTitle } : {}),
+    author,
+    authorSort: (typeof meta.authorSort === 'string' && meta.authorSort) || computeAuthorSort(author),
+    year: yearNum,
+    yearLabel,
+    translator: meta.translator ?? null,
+    translationYear: meta.translationYear ?? null,
+    language: (typeof meta.language === 'string' && meta.language) || 'English',
+    originalLanguage: (typeof meta.originalLanguage === 'string' && meta.originalLanguage) || (typeof meta.language === 'string' && meta.language) || 'English',
+    kind: (typeof meta.kind === 'string' && meta.kind) || 'book',
+    subjects: Array.isArray(meta.subjects) ? meta.subjects : [],
+    motifs: Array.isArray(meta.motifs) ? meta.motifs : [],
+    acquired: (typeof meta.acquired === 'string' && meta.acquired) || todayIso(),
+    lastOpened: meta.lastOpened ?? null,
+    status: (typeof meta.status === 'string' && meta.status) || 'reading',
+    progress: typeof meta.progress === 'number' && Number.isFinite(meta.progress) ? meta.progress : 0,
+    timesRead: typeof meta.timesRead === 'number' && Number.isFinite(meta.timesRead) ? meta.timesRead : 0,
+    annotationCount: 0,
+    annotationsInCorpus: 0,
+    note: typeof meta.note === 'string' ? meta.note : '',
+    edition: (typeof meta.edition === 'string' && meta.edition) || 'EPUB',
+    pages,
+    format,
+    heightMm,
+    spineMm,
+    spineColor,
+    rights: (typeof meta.rights === 'string' && meta.rights) || 'personal copy',
+    quotable: meta.quotable !== undefined ? Boolean(meta.quotable) : true,
+    textSource: meta.textSource ?? null,
+    anchorTexts: [],
+    passages,
+    ...extraMeta,
+  };
+}
+
+function normalizeTextRecord(workMeta, dirName, fileName, seq, ch) {
+  const workId = typeof workMeta.id === 'string' && workMeta.id ? workMeta.id : dirName;
+  const title = typeof workMeta.title === 'string' && workMeta.title ? workMeta.title : dirName;
+  const author = typeof workMeta.author === 'string' && workMeta.author ? workMeta.author : 'Unknown';
+  const chNum = typeof ch.n === 'number' && Number.isFinite(ch.n) ? ch.n : seq + 1;
+  const slugPart = workId.replace(/^w-/, '');
+  const textId = typeof ch.id === 'string' && ch.id ? ch.id : `t-${slugPart}-${chNum}`;
+  const { blocks, footnotes } = normalizeBlocksAndFootnotes(textId, ch.blocks, ch.footnotes);
+
+  const paragraphs = blocks.filter((b) => b.type === 'para').length;
+  const speeches = blocks.filter((b) => b.type === 'speech').length;
+  const stanzas = blocks.filter((b) => b.type === 'stanza').length;
+  const lines = blocks.reduce((acc, b) => acc + (b.lines ? b.lines.length : 0), 0);
+  const words = typeof ch.words === 'number' && Number.isFinite(ch.words)
+    ? ch.words
+    : blocks.reduce((acc, b) => acc + wordCount(b.lines ? b.lines.map((l) => l.text) : b.text), 0);
+  const chars = typeof ch.chars === 'number' && Number.isFinite(ch.chars)
+    ? ch.chars
+    : blocks.reduce((acc, b) => acc + (b.lines ? b.lines.map((l) => l.text).join('\n').length : String(b.text || '').length), 0);
+
+  const form = (typeof ch.form === 'string' && ch.form) || (stanzas > 0 && paragraphs === 0 ? 'verse' : speeches > 0 && paragraphs === 0 ? 'dialogue' : 'prose');
+  const workShort = (typeof workMeta.short === 'string' && workMeta.short) || computeShortTitle(title);
+  const textTitle = (typeof ch.title === 'string' && ch.title) || `Chapter ${chNum}`;
+  const textLabel = (typeof ch.label === 'string' && ch.label) || textTitle;
+  let textShort = (typeof ch.short === 'string' && ch.short) || `ch. ${chNum}`;
+  if (workShort && textShort.startsWith(`${workShort} · `)) {
+    textShort = textShort.slice(workShort.length + 3);
+  } else if (typeof ch.label === 'string' && ch.label && textShort.endsWith(` · ${ch.label}`)) {
+    textShort = ch.label;
+  } else if (typeof workMeta.originalTitle === 'string' && workMeta.originalTitle) {
+    const origShort = computeShortTitle(workMeta.originalTitle);
+    if (origShort && textShort.startsWith(`${origShort} · `)) {
+      textShort = textShort.slice(origShort.length + 3);
+    }
+  }
+
+  const extraText = {};
+  for (const key of [
+    'matter', 'depth', 'tocPath', 'dir', 'lang',
+    'pageStart', 'pageEnd', 'pageLabelStart', 'pageLabelEnd',
+  ]) {
+    if (ch[key] !== undefined) extraText[key] = ch[key];
+  }
+
+  // Collect only non-standard block/footnote IDs (standard `${textId}:${n}` and `${textId}:fn${k}` resolve via `texts` PK)
+  const customRefs = [];
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    if (!b.id.startsWith(`${textId}:`) || /^fn/i.test(b.id.slice(textId.length + 1))) {
+      customRefs.push({ targetId: b.id, targetType: 'block' });
+    }
+  }
+  for (let i = 0; i < footnotes.length; i++) {
+    const fn = footnotes[i];
+    if (!fn.id.startsWith(`${textId}:fn`)) {
+      customRefs.push({ targetId: fn.id, targetType: 'footnote' });
+    }
+  }
+
+  return {
+    id: textId,
+    workId,
+    dirName,
+    fileName,
+    seq,
+    n: chNum,
+    title: textTitle,
+    label: textLabel,
+    short: textShort,
+    form,
+    author: (typeof ch.author === 'string' && ch.author) || author,
+    translator: ch.translator ?? workMeta.translator ?? null,
+    source: ch.source || workMeta.textSource || { name: (typeof workMeta.edition === 'string' && workMeta.edition) || 'EPUB', ebook: null, url: null },
+    words,
+    chars,
+    blockCount: blocks.length,
+    paragraphs,
+    speeches,
+    stanzas,
+    lines,
+    blocks,
+    footnotes,
+    extra: extraText,
+    customRefs,
+  };
+}
+
+// ---------- Linked notes parser (memory/notes/**) ----------
+
+function parseLinkedNoteContent(relPath, ext, raw, mtimeMs) {
+  const fileName = path.posix.basename(relPath);
+  const folder = path.posix.dirname(relPath) === '.' ? '' : path.posix.dirname(relPath);
+  const stem = ext ? fileName.slice(0, -ext.length) : fileName;
+
+  let fm = {};
+  let body = String(raw || '');
+  if (ext === '.md') {
+    const parsed = parseFrontMatter(body);
+    fm = parsed.fm;
+    body = parsed.body;
+  }
+
+  const headings = [];
+  const blocks = [];
+  const tasks = [];
+  const rawLinks = [];
+  const inlineTags = new Set();
+
+  let inFence = false;
+  let codeBlocks = 0;
+  let tables = 0;
+  let callouts = 0;
+  let footnotes = 0;
+  let highlights = 0;
+
+  const lines = body.split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineNo = i + 1;
+    const trimmed = line.trim();
+
+    if (/^(`{3,}|~{3,})/.test(trimmed)) {
+      if (!inFence) codeBlocks++;
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+
+    if (ext === '.md') {
+      const hMatch = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
+      if (hMatch) {
+        headings.push({ level: hMatch[1].length, text: hMatch[2].trim(), line: lineNo });
+      }
+
+      const taskMatch = /^[-*+]\s+\[([ xX])\]\s+(.*)$/.exec(trimmed);
+      if (taskMatch) {
+        tasks.push({ done: taskMatch[1].toLowerCase() === 'x', text: taskMatch[2].trim(), line: lineNo });
+      }
+
+      const blockMatch = /\s\^([a-zA-Z0-9-]+)\s*$/.exec(line);
+      if (blockMatch) {
+        blocks.push({ id: blockMatch[1], line: lineNo });
+      }
+
+      if (/^>\s*\[![a-zA-Z0-9_-]+\]/.test(trimmed)) callouts++;
+      if (/^\|.+\|$/.test(trimmed) && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) tables++;
+      if (/^\[\^[^\]]+\]:/.test(trimmed)) footnotes++;
+      if (/==[^=\n]+==/.test(line)) highlights++;
+
+      const wikiRe = /(!)?\[\[([^\]\n]+)\]\]/g;
+      let wm;
+      while ((wm = wikiRe.exec(line)) !== null) {
+        const isEmbed = Boolean(wm[1]);
+        const inner = wm[2];
+        const pipeIdx = inner.indexOf('|');
+        const targetPart = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).trim();
+        const alias = pipeIdx >= 0 ? inner.slice(pipeIdx + 1).trim() : null;
+        if (!targetPart) continue;
+        let targetRaw = targetPart;
+        let heading = null;
+        let blockId = null;
+        const hashIdx = targetPart.indexOf('#');
+        if (hashIdx >= 0) {
+          targetRaw = targetPart.slice(0, hashIdx).trim();
+          const frag = targetPart.slice(hashIdx + 1).trim();
+          if (frag.startsWith('^')) blockId = frag.slice(1);
+          else if (frag) heading = frag;
+        }
+        rawLinks.push({
+          targetRaw,
+          heading,
+          blockId,
+          alias,
+          kind: isEmbed ? 'embed' : 'wikilink',
+          line: lineNo,
+        });
+      }
+
+      const mdRe = /(?<!!)\[([^\]\n]*)\]\(([^)\n]+)\)/g;
+      let mm;
+      while ((mm = mdRe.exec(line)) !== null) {
+        const alias = mm[1].trim() || null;
+        const href = mm[2].trim().replace(/^<|>$/g, '');
+        if (!href) continue;
+        if (/^(https?:|mailto:|tel:)/i.test(href)) {
+          rawLinks.push({ targetRaw: href, heading: null, blockId: null, alias, kind: 'markdown', line: lineNo, external: true });
+        } else {
+          const [pathPart, frag] = href.split('#');
+          let decoded = pathPart;
+          try { decoded = decodeURIComponent(pathPart); } catch {}
+          rawLinks.push({
+            targetRaw: decoded,
+            heading: frag && !frag.startsWith('^') ? frag : null,
+            blockId: frag && frag.startsWith('^') ? frag.slice(1) : null,
+            alias,
+            kind: 'markdown',
+            line: lineNo,
+            external: false,
+          });
+        }
+      }
+
+      const tagRe = /(?:^|[\s(])#([a-zA-Z][a-zA-Z0-9_/-]*)/g;
+      let tm;
+      while ((tm = tagRe.exec(line)) !== null) {
+        inlineTags.add(tm[1]);
+      }
+    }
+  }
+
+  const fmTags = Array.isArray(fm.tags)
+    ? fm.tags.map(String)
+    : (typeof fm.tags === 'string' ? fm.tags.split(/[,\s]+/).filter(Boolean) : []);
+  const tags = [...new Set([...fmTags, ...inlineTags])];
+
+  const aliases = Array.isArray(fm.aliases)
+    ? fm.aliases.map(String)
+    : (typeof fm.aliases === 'string' ? [fm.aliases] : (typeof fm.alias === 'string' ? [fm.alias] : []));
+
+  const title = (typeof fm.title === 'string' && fm.title.trim())
+    || (headings.length > 0 && headings[0].level === 1 ? headings[0].text : stem);
+
+  const isoFromMtime = new Date(mtimeMs || Date.now()).toISOString().slice(0, 10);
+  const created = (typeof fm.created === 'string' && fm.created) || (typeof fm.date === 'string' && fm.date) || isoFromMtime;
+  const updated = (typeof fm.updated === 'string' && fm.updated) || isoFromMtime;
+  const words = wordCount(body);
+
+  return {
+    id: `note:${relPath}`,
+    relPath,
+    folder,
+    fileName,
+    ext,
+    title,
+    created,
+    updated,
+    words,
+    tags,
+    aliases,
+    headings,
+    blocks,
+    tasks,
+    features: {
+      tables,
+      callouts,
+      footnotes,
+      highlights,
+      code: codeBlocks,
+      canvas: ext === '.canvas' ? 1 : 0,
+    },
+    meta: fm,
+    rawLinks,
+    plainText: body,
+  };
+}
+
+// ---------- File system helpers ----------
+
+async function safeReadDir(dirPath) {
+  try {
+    return await fsp.readdir(dirPath, { withFileTypes: true });
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
+    throw err;
+  }
+}
+
+async function safeStat(filePath) {
+  try {
+    return await fsp.stat(filePath);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return null;
+    throw err;
+  }
+}
+
+async function safeReadText(filePath) {
+  try {
+    return await fsp.readFile(filePath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function safeReadJson(filePath) {
+  const raw = await safeReadText(filePath);
+  if (raw == null) return null;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function parseJsonl(raw) {
+  if (raw == null) return [];
+  const items = [];
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      items.push(JSON.parse(trimmed));
+    } catch {
+      // Skip malformed JSONL line so one corrupted line does not break indexing.
+    }
+  }
+  return items;
+}
+
+async function walkLinkedNoteFiles(notesRoot) {
+  const results = [];
+  async function walk(absDir, relPrefix) {
+    const entries = await safeReadDir(absDir);
+    for (const ent of entries) {
+      if (ent.name.startsWith('.') || ent.name.endsWith('.tmp')) continue;
+      const abs = path.join(absDir, ent.name);
+      const rel = relPrefix ? `${relPrefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) {
+        await walk(abs, rel);
+      } else if (ent.isFile()) {
+        const ext = path.extname(ent.name).toLowerCase();
+        if (LINKED_NOTE_EXTS.has(ext)) {
+          results.push({ rel, abs, ext });
+        }
+      }
+    }
+  }
+  await walk(notesRoot, '');
+  results.sort((a, b) => naturalSort(a.rel, b.rel));
+  return results;
+}
+
+async function mapConcurrent(items, limit, fn) {
+  if (!items.length) return [];
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+function isSameStat(stat, row) {
+  return Boolean(row && stat && row.mtime_ms === stat.mtimeMs && row.size === stat.size);
+}
+
+function toPosixRel(relPath) {
+  return String(relPath || '').replace(/\\/g, '/').replace(/^\/+/, '');
+}
+
+function isIgnoredWatchPath(relPosix) {
+  if (!relPosix) return true;
+  if (relPosix === INDEX_DIR_NAME || relPosix.startsWith(`${INDEX_DIR_NAME}/`)) return true;
+  if (relPosix === 'inbox' || relPosix.startsWith('inbox/')) return true;
+  if (relPosix === 'trash' || relPosix.startsWith('trash/')) return true;
+  if (relPosix === 'arrangements' || relPosix.startsWith('arrangements/')) return true;
+  const base = path.posix.basename(relPosix);
+  if (base.startsWith('.') || base.endsWith('.tmp')) return true;
+  return false;
+}
+
+export function isCorruptDbError(err) {
+  if (!err) return false;
+  if (err.isCacheCorrupt) return true;
+  if (err.errcode === 11 || err.errcode === 26) return true; // SQLITE_CORRUPT, SQLITE_NOTADB
+  const msg = String(err.message || err).toLowerCase();
+  const code = String(err.errstr || err.code || '').toLowerCase();
+  return (
+    msg.includes('not a database') ||
+    msg.includes('malformed') ||
+    msg.includes('corrupt') ||
+    msg.includes('file is encrypted') ||
+    code.includes('corrupt') ||
+    code.includes('notadb')
+  );
+}
+
+function isReadOnlyFsError(err) {
+  const code = String(err?.code || '').toUpperCase();
+  const msg = String(err?.message || '').toLowerCase();
+  return (
+    code === 'EACCES' ||
+    code === 'EPERM' ||
+    code === 'EROFS' ||
+    msg.includes('readonly') ||
+    msg.includes('read-only') ||
+    msg.includes('unable to open database file')
+  );
+}
+
+// ---------- SQLite Schema (physical-location keys prevent duplicate-ID clobbering) ----------
+
+const SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS files (
+  rel_path TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  entity_id TEXT,
+  mtime_ms REAL NOT NULL,
+  size INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_files_kind ON files(kind);
+CREATE INDEX IF NOT EXISTS idx_files_entity ON files(entity_id);
+
+CREATE TABLE IF NOT EXISTS works (
+  dir_name TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  short TEXT NOT NULL,
+  author TEXT NOT NULL,
+  author_sort TEXT NOT NULL,
+  year INTEGER,
+  year_label TEXT NOT NULL,
+  acquired TEXT NOT NULL,
+  status TEXT NOT NULL,
+  total_words INTEGER NOT NULL DEFAULT 0,
+  meta_json TEXT NOT NULL,
+  raw_meta_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_works_id ON works(id);
+
+CREATE TABLE IF NOT EXISTS texts (
+  dir_name TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  n INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  label TEXT NOT NULL,
+  short TEXT NOT NULL,
+  form TEXT NOT NULL,
+  author TEXT NOT NULL,
+  translator TEXT,
+  source_json TEXT NOT NULL,
+  words INTEGER NOT NULL,
+  chars INTEGER NOT NULL DEFAULT 0,
+  block_count INTEGER NOT NULL,
+  paragraphs INTEGER NOT NULL,
+  speeches INTEGER NOT NULL,
+  stanzas INTEGER NOT NULL,
+  lines INTEGER NOT NULL,
+  extra_json TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY (dir_name, file_name)
+);
+CREATE INDEX IF NOT EXISTS idx_texts_id ON texts(id);
+CREATE INDEX IF NOT EXISTS idx_texts_work ON texts(work_id, seq);
+CREATE INDEX IF NOT EXISTS idx_texts_dir ON texts(dir_name, seq);
+
+CREATE TABLE IF NOT EXISTS target_refs (
+  dir_name TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
+  text_id TEXT,
+  target_type TEXT NOT NULL,
+  PRIMARY KEY (dir_name, file_name, target_id)
+);
+CREATE INDEX IF NOT EXISTS idx_target_refs_target ON target_refs(target_id);
+CREATE INDEX IF NOT EXISTS idx_target_refs_dir ON target_refs(dir_name);
+
+CREATE TABLE IF NOT EXISTS annotations (
+  file_name TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  id TEXT NOT NULL,
+  has_explicit_id INTEGER NOT NULL DEFAULT 1,
+  file_work_id TEXT NOT NULL,
+  work_id TEXT NOT NULL,
+  text_id TEXT,
+  target TEXT NOT NULL,
+  target_type TEXT NOT NULL,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  quote TEXT NOT NULL,
+  note TEXT NOT NULL,
+  raw_json TEXT NOT NULL,
+  data_json TEXT NOT NULL,
+  PRIMARY KEY (file_name, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_annotations_id ON annotations(id);
+CREATE INDEX IF NOT EXISTS idx_annotations_work ON annotations(work_id);
+CREATE INDEX IF NOT EXISTS idx_annotations_text ON annotations(text_id);
+
+CREATE TABLE IF NOT EXISTS manuscripts (
+  dir_name TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  started TEXT NOT NULL,
+  words INTEGER NOT NULL DEFAULT 0,
+  data_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_manuscripts_id ON manuscripts(id);
+
+CREATE TABLE IF NOT EXISTS manuscript_chapters (
+  dir_name TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  id TEXT NOT NULL,
+  manuscript_id TEXT NOT NULL,
+  n INTEGER NOT NULL,
+  file_name TEXT,
+  title TEXT NOT NULL,
+  words INTEGER NOT NULL,
+  last_edited TEXT NOT NULL,
+  data_json TEXT NOT NULL,
+  raw_text TEXT NOT NULL,
+  PRIMARY KEY (dir_name, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_ms_chapters_ms ON manuscript_chapters(manuscript_id, n);
+
+CREATE TABLE IF NOT EXISTS memories (
+  rel_path TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  raw_id TEXT NOT NULL DEFAULT '',
+  slug TEXT NOT NULL DEFAULT '',
+  file_name TEXT NOT NULL,
+  date TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  voice TEXT NOT NULL,
+  words INTEGER NOT NULL,
+  data_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memories_date ON memories(date, id);
+
+CREATE TABLE IF NOT EXISTS agent_memory (
+  agent_id TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  seq INTEGER NOT NULL,
+  id TEXT NOT NULL,
+  bucket TEXT NOT NULL,
+  date TEXT NOT NULL,
+  title TEXT NOT NULL,
+  data_json TEXT NOT NULL,
+  PRIMARY KEY (agent_id, file_name, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_agent_memory_agent ON agent_memory(agent_id, bucket, seq);
+
+CREATE TABLE IF NOT EXISTS summons (
+  file_name TEXT PRIMARY KEY,
+  id TEXT NOT NULL,
+  date TEXT NOT NULL,
+  agent TEXT NOT NULL,
+  surface TEXT NOT NULL,
+  anchor_ref TEXT,
+  anchor_quote TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  data_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_summons_date ON summons(date, id);
+
+CREATE TABLE IF NOT EXISTS state_cache (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  data_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS search_docs (
+  doc_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ref_key TEXT NOT NULL UNIQUE,
+  kind TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  work_id TEXT,
+  text_id TEXT,
+  block_id TEXT,
+  author TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  subtitle TEXT NOT NULL DEFAULT '',
+  date TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_search_docs_kind ON search_docs(kind);
+CREATE INDEX IF NOT EXISTS idx_search_docs_work ON search_docs(work_id);
+CREATE INDEX IF NOT EXISTS idx_search_docs_text ON search_docs(text_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS search_fts USING fts5(
+  title,
+  author,
+  content,
+  content='search_docs',
+  content_rowid='doc_id',
+  tokenize='unicode61 remove_diacritics 2'
+);
+
+CREATE TRIGGER IF NOT EXISTS search_docs_ai AFTER INSERT ON search_docs BEGIN
+  INSERT INTO search_fts(rowid, title, author, content)
+  VALUES (new.doc_id, new.title, new.author, new.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS search_docs_ad AFTER DELETE ON search_docs BEGIN
+  INSERT INTO search_fts(search_fts, rowid, title, author, content)
+  VALUES ('delete', old.doc_id, old.title, old.author, old.content);
+END;
+
+CREATE TRIGGER IF NOT EXISTS search_docs_au AFTER UPDATE ON search_docs BEGIN
+  INSERT INTO search_fts(search_fts, rowid, title, author, content)
+  VALUES ('delete', old.doc_id, old.title, old.author, old.content);
+  INSERT INTO search_fts(rowid, title, author, content)
+  VALUES (new.doc_id, new.title, new.author, new.content);
+END;
+
+CREATE TABLE IF NOT EXISTS graph_cache (
+  cache_key TEXT PRIMARY KEY,
+  revision INTEGER NOT NULL,
+  value_json TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS linked_notes (
+  id TEXT PRIMARY KEY,
+  rel_path TEXT NOT NULL UNIQUE,
+  folder TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  ext TEXT NOT NULL,
+  title TEXT NOT NULL,
+  created TEXT NOT NULL DEFAULT '',
+  updated TEXT NOT NULL DEFAULT '',
+  mtime_ms REAL NOT NULL,
+  size INTEGER NOT NULL,
+  words INTEGER NOT NULL DEFAULT 0,
+  tags_json TEXT NOT NULL DEFAULT '[]',
+  aliases_json TEXT NOT NULL DEFAULT '[]',
+  headings_json TEXT NOT NULL DEFAULT '[]',
+  blocks_json TEXT NOT NULL DEFAULT '[]',
+  tasks_json TEXT NOT NULL DEFAULT '[]',
+  features_json TEXT NOT NULL DEFAULT '{}',
+  meta_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS idx_linked_notes_folder ON linked_notes(folder);
+CREATE INDEX IF NOT EXISTS idx_linked_notes_updated ON linked_notes(updated);
+
+CREATE TABLE IF NOT EXISTS note_links (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  src_id TEXT NOT NULL,
+  target_raw TEXT NOT NULL,
+  target_id TEXT,
+  heading TEXT,
+  block_id TEXT,
+  alias TEXT,
+  kind TEXT NOT NULL DEFAULT 'wikilink',
+  line INTEGER NOT NULL DEFAULT 1,
+  status TEXT NOT NULL DEFAULT 'unresolved'
+);
+CREATE INDEX IF NOT EXISTS idx_note_links_src ON note_links(src_id);
+CREATE INDEX IF NOT EXISTS idx_note_links_target ON note_links(target_id);
+`;
+
+// ---------- ArchiveIndex ----------
+
+export class ArchiveIndex extends EventEmitter {
+  constructor(archiveDir) {
+    super();
+    this.archiveDir = path.resolve(archiveDir);
+    this.indexDir = path.join(this.archiveDir, INDEX_DIR_NAME);
+    this.dbPath = path.join(this.indexDir, INDEX_FILE_NAME);
+    this.db = null;
+    this.inMemory = false;
+    this.closed = false;
+    this.watching = false;
+    this._watchers = [];
+    this._watchDirtyPaths = new Set();
+    this._watchNeedsFullScan = false;
+    this._watchTimer = null;
+    this._syncQueue = Promise.resolve();
+    this._hasSyncedOnce = false;
+    this._stmts = null;
+  }
+
+  _removeDbFiles() {
+    for (const suffix of ['', '-wal', '-shm']) {
+      try { fs.rmSync(this.dbPath + suffix, { force: true }); } catch {}
+    }
+  }
+
+  _recoverFromCorruption() {
+    if (this.db) {
+      try { this.db.close(); } catch {}
+      this.db = null;
+      this._stmts = null;
+    }
+    this._hasSyncedOnce = false;
+    this._removeDbFiles();
+    this.open();
+  }
+
+  open() {
+    if (this.db && !this.closed) return this;
+    this.closed = false;
+
+    const initDb = (dbPath) => {
+      const db = new DatabaseSync(dbPath);
+      try {
+        if (dbPath !== ':memory:') {
+          db.exec('PRAGMA journal_mode = WAL;');
+          db.exec('PRAGMA synchronous = NORMAL;');
+          db.exec('PRAGMA busy_timeout = 5000;');
+        }
+        db.exec('PRAGMA temp_store = MEMORY;');
+        db.exec('PRAGMA foreign_keys = ON;');
+        db.exec('PRAGMA cache_size = -16000;');
+
+        const hasMeta = db
+          .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='meta'")
+          .get();
+        if (hasMeta) {
+          const row = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get();
+          const currentVer = row ? Number(row.value) : 0;
+          if (currentVer !== SCHEMA_VERSION) {
+            db.close();
+            return { rebuild: true };
+          }
+          const hasFiles = db
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='files'")
+            .get();
+          if (!hasFiles) {
+            db.close();
+            return { rebuild: true };
+          }
+          db.prepare('SELECT 1 FROM files LIMIT 1').get();
+        }
+
+        db.exec(SCHEMA_SQL);
+        db.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES ('schema_version', ?)").run(
+          String(SCHEMA_VERSION)
+        );
+        db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('revision', '0')").run();
+        return { db };
+      } catch (err) {
+        try { db.close(); } catch {}
+        throw err;
+      }
+    };
+
+    try {
+      fs.mkdirSync(this.indexDir, { recursive: true });
+      let res = initDb(this.dbPath);
+      if (res.rebuild) {
+        this._removeDbFiles();
+        res = initDb(this.dbPath);
+      }
+      this.db = res.db;
+      this.inMemory = false;
+    } catch (err) {
+      if (isCorruptDbError(err)) {
+        this._removeDbFiles();
+        try {
+          fs.mkdirSync(this.indexDir, { recursive: true });
+          const res = initDb(this.dbPath);
+          this.db = res.db;
+          this.inMemory = false;
+        } catch {
+          const res = initDb(':memory:');
+          this.db = res.db;
+          this.inMemory = true;
+        }
+      } else if (isReadOnlyFsError(err)) {
+        const res = initDb(':memory:');
+        this.db = res.db;
+        this.inMemory = true;
+      } else {
+        throw err;
+      }
+    }
+
+    this._prepareStatements();
+    return this;
+  }
+
+  _prepareStatements() {
+    const db = this.db;
+    this._stmts = {
+      getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
+      setMeta: db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)'),
+      allFiles: db.prepare('SELECT rel_path, kind, entity_id, mtime_ms, size FROM files'),
+      upsertFile: db.prepare(
+        'INSERT OR REPLACE INTO files (rel_path, kind, entity_id, mtime_ms, size) VALUES (?, ?, ?, ?, ?)'
+      ),
+      deleteFile: db.prepare('DELETE FROM files WHERE rel_path = ?'),
+      deleteFilesByPrefix: db.prepare('DELETE FROM files WHERE substr(rel_path, 1, length(?)) = ?'),
+
+      upsertSearch: db.prepare(`
+        INSERT INTO search_docs (ref_key, kind, entity_id, work_id, text_id, block_id, author, title, subtitle, date, content)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(ref_key) DO UPDATE SET
+          kind = excluded.kind,
+          entity_id = excluded.entity_id,
+          work_id = excluded.work_id,
+          text_id = excluded.text_id,
+          block_id = excluded.block_id,
+          author = excluded.author,
+          title = excluded.title,
+          subtitle = excluded.subtitle,
+          date = excluded.date,
+          content = excluded.content
+      `),
+      deleteSearchByKey: db.prepare('DELETE FROM search_docs WHERE ref_key = ?'),
+      deleteSearchByPrefix: db.prepare('DELETE FROM search_docs WHERE substr(ref_key, 1, length(?)) = ?'),
+
+      getWorkByDir: db.prepare('SELECT * FROM works WHERE dir_name = ?'),
+      getWorkById: db.prepare('SELECT * FROM works WHERE id = ? ORDER BY dir_name ASC LIMIT 1'),
+      upsertWork: db.prepare(`
+        INSERT OR REPLACE INTO works
+          (dir_name, id, title, short, author, author_sort, year, year_label, acquired, status, total_words, meta_json, raw_meta_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+      deleteWorkByDir: db.prepare('DELETE FROM works WHERE dir_name = ?'),
+
+      upsertText: db.prepare(`
+        INSERT OR REPLACE INTO texts
+          (dir_name, file_name, id, work_id, seq, n, title, label, short, form, author, translator, source_json, words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+      getTextByDirFile: db.prepare('SELECT id, work_id FROM texts WHERE dir_name = ? AND file_name = ?'),
+      getTextWorkById: db.prepare('SELECT work_id FROM texts WHERE id = ? ORDER BY dir_name ASC, seq ASC LIMIT 1'),
+      deleteTextByDirFile: db.prepare('DELETE FROM texts WHERE dir_name = ? AND file_name = ?'),
+      deleteTextsByDir: db.prepare('DELETE FROM texts WHERE dir_name = ?'),
+      sumWorkWordsByDir: db.prepare('SELECT COALESCE(SUM(words), 0) AS total FROM texts WHERE dir_name = ?'),
+      listTextsForDir: db.prepare('SELECT dir_name, file_name, id, seq FROM texts WHERE dir_name = ?'),
+      updateTextSeq: db.prepare('UPDATE texts SET seq = ? WHERE dir_name = ? AND file_name = ?'),
+
+      deleteTargetRefsByDir: db.prepare('DELETE FROM target_refs WHERE dir_name = ?'),
+      deleteTargetRefsByDirFile: db.prepare('DELETE FROM target_refs WHERE dir_name = ? AND file_name = ?'),
+      upsertTargetRef: db.prepare(
+        'INSERT OR REPLACE INTO target_refs (dir_name, file_name, target_id, work_id, text_id, target_type) VALUES (?, ?, ?, ?, ?, ?)'
+      ),
+      findTargetRef: db.prepare(
+        'SELECT work_id, text_id, target_type FROM target_refs WHERE target_id = ? ORDER BY dir_name ASC, file_name ASC LIMIT 1'
+      ),
+
+      countAnnotations: db.prepare('SELECT COUNT(*) AS c FROM annotations'),
+      allAnnotationsRaw: db.prepare('SELECT file_name, seq, file_work_id, raw_json FROM annotations'),
+      deleteAnnotationsByFile: db.prepare('DELETE FROM annotations WHERE file_name = ?'),
+      selectAnnotationsByFile: db.prepare('SELECT seq, id FROM annotations WHERE file_name = ?'),
+      upsertAnnotation: db.prepare(`
+        INSERT OR REPLACE INTO annotations
+          (file_name, seq, id, has_explicit_id, file_work_id, work_id, text_id, target, target_type, date, kind, quote, note, raw_json, data_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+
+      getManuscriptByDir: db.prepare('SELECT id FROM manuscripts WHERE dir_name = ?'),
+      deleteManuscriptByDir: db.prepare('DELETE FROM manuscripts WHERE dir_name = ?'),
+      deleteMsChaptersByDir: db.prepare('DELETE FROM manuscript_chapters WHERE dir_name = ?'),
+      upsertManuscript: db.prepare(`
+        INSERT OR REPLACE INTO manuscripts (dir_name, id, title, kind, started, words, data_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `),
+      upsertMsChapter: db.prepare(`
+        INSERT OR REPLACE INTO manuscript_chapters
+          (dir_name, seq, id, manuscript_id, n, file_name, title, words, last_edited, data_json, raw_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+
+      getMemoryByRel: db.prepare('SELECT id FROM memories WHERE rel_path = ?'),
+      allMemoryIds: db.prepare('SELECT id, rel_path FROM memories'),
+      deleteMemoryByRel: db.prepare('DELETE FROM memories WHERE rel_path = ?'),
+      upsertMemory: db.prepare(`
+        INSERT OR REPLACE INTO memories (rel_path, id, raw_id, slug, file_name, date, kind, title, voice, words, data_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+
+      deleteAgentMemoryByAgent: db.prepare('DELETE FROM agent_memory WHERE agent_id = ?'),
+      upsertAgentMemory: db.prepare(`
+        INSERT OR REPLACE INTO agent_memory (agent_id, file_name, seq, id, bucket, date, title, data_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+
+      getSummonByFile: db.prepare('SELECT id FROM summons WHERE file_name = ?'),
+      deleteSummonByFile: db.prepare('DELETE FROM summons WHERE file_name = ?'),
+      upsertSummon: db.prepare(`
+        INSERT OR REPLACE INTO summons (file_name, id, date, agent, surface, anchor_ref, anchor_quote, prompt, data_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+
+      upsertState: db.prepare('INSERT OR REPLACE INTO state_cache (id, data_json) VALUES (1, ?)'),
+      getState: db.prepare('SELECT data_json FROM state_cache WHERE id = 1'),
+
+      getLinkedNoteByRel: db.prepare('SELECT id FROM linked_notes WHERE rel_path = ?'),
+      allLinkedNoteTargets: db.prepare('SELECT id, rel_path, file_name, ext, title, aliases_json FROM linked_notes'),
+      deleteLinkedNoteByRel: db.prepare('DELETE FROM linked_notes WHERE rel_path = ?'),
+      upsertLinkedNote: db.prepare(`
+        INSERT OR REPLACE INTO linked_notes
+          (id, rel_path, folder, file_name, ext, title, created, updated, mtime_ms, size, words, tags_json, aliases_json, headings_json, blocks_json, tasks_json, features_json, meta_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+      deleteNoteLinksBySrc: db.prepare('DELETE FROM note_links WHERE src_id = ?'),
+      insertNoteLink: db.prepare(`
+        INSERT INTO note_links (src_id, target_raw, target_id, heading, block_id, alias, kind, line, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `),
+      allNonExternalNoteLinks: db.prepare("SELECT id, src_id, target_raw, kind, target_id, status FROM note_links WHERE status != 'external'"),
+      updateNoteLinkResolution: db.prepare('UPDATE note_links SET target_id = ?, status = ? WHERE id = ?'),
+    };
+  }
+
+  _ensureOpen() {
+    if (this.closed) {
+      throw new Error('ArchiveIndex is closed.');
+    }
+    if (!this.db) {
+      this.open();
+    } else if (!this.inMemory && !fs.existsSync(this.dbPath)) {
+      try { this.db.close(); } catch {}
+      this.db = null;
+      this._stmts = null;
+      this._hasSyncedOnce = false;
+      this.open();
+    }
+  }
+
+  hasCachedData() {
+    this._ensureOpen();
+    try {
+      const row = this.db.prepare('SELECT 1 AS ok FROM files LIMIT 1').get();
+      return Boolean(row && row.ok === 1);
+    } catch (err) {
+      if (isCorruptDbError(err)) {
+        this._recoverFromCorruption();
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Warm start for a live server: if the SQLite cache already exists on disk, start watching
+   * and reconcile offline edits in the background so the Library is usable immediately.
+   * On a cold archive (no cached files yet), awaits the initial full sync.
+   */
+  async warmStart({ watch = true } = {}) {
+    this._ensureOpen();
+    if (watch) this.startWatching();
+    if (this.hasCachedData()) {
+      this._hasSyncedOnce = true;
+      this.sync({ force: true }).catch((err) => {
+        if (!this.closed) this.emit('error', err);
+      });
+      return { warm: true, revision: this.getRevision() };
+    }
+    const res = await this.sync({ force: true });
+    return { warm: false, ...res };
+  }
+
+  getRevision() {
+    this._ensureOpen();
+    const row = this._stmts.getMeta.get('revision');
+    return row ? Number(row.value) || 0 : 0;
+  }
+
+  _bumpRevision() {
+    const next = this.getRevision() + 1;
+    this._stmts.setMeta.run('revision', String(next));
+    return next;
+  }
+
+  getMeta(key) {
+    this._ensureOpen();
+    const row = this._stmts.getMeta.get(sqlStr(key));
+    return row ? row.value : null;
+  }
+
+  setMeta(key, value) {
+    this._ensureOpen();
+    this._stmts.setMeta.run(sqlStr(key), sqlStr(value));
+  }
+
+  /**
+   * Synchronize the SQLite cache with the plain files on disk.
+   * Only reads and updates files whose mtime or size changed (or that were added/removed).
+   * Automatically recovers and rebuilds if the SQLite file is corrupted mid-file.
+   */
+  sync(opts = {}) {
+    const task = this._syncQueue.then(() => this._doSyncWithRecovery(opts));
+    this._syncQueue = task.catch(() => {});
+    return task;
+  }
+
+  async _doSyncWithRecovery(opts = {}) {
+    try {
+      return await this._doSync(opts);
+    } catch (err) {
+      if (!this.closed && isCorruptDbError(err)) {
+        this._recoverFromCorruption();
+        return this._doSync({ ...opts, force: true, dirtyPaths: null });
+      }
+      throw err;
+    }
+  }
+
+  async _doSync(opts = {}) {
+    if (this.closed) {
+      return { changed: false, revision: 0, changes: [], filesScanned: 0, filesUpdated: 0, filesRemoved: 0, ms: 0 };
+    }
+    const t0 = performance.now();
+    this._ensureOpen();
+
+    if (
+      this.watching &&
+      this._hasSyncedOnce &&
+      !opts.force &&
+      !opts.dirtyPaths &&
+      !this._watchNeedsFullScan &&
+      this._watchDirtyPaths.size === 0
+    ) {
+      return {
+        changed: false,
+        revision: this.getRevision(),
+        changes: [],
+        filesScanned: 0,
+        filesUpdated: 0,
+        filesRemoved: 0,
+        ms: Math.round((performance.now() - t0) * 100) / 100,
+      };
+    }
+
+    let dirtySet = null;
+    if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
+      dirtySet = new Set(opts.dirtyPaths);
+    } else if (
+      this._hasSyncedOnce &&
+      !opts.force &&
+      !this._watchNeedsFullScan &&
+      this._watchDirtyPaths.size > 0
+    ) {
+      dirtySet = new Set(this._watchDirtyPaths);
+      this._watchDirtyPaths.clear();
+    } else {
+      this._watchDirtyPaths.clear();
+      this._watchNeedsFullScan = false;
+    }
+
+    if (dirtySet && dirtySet.size > 0) {
+      return this._doTargetedSync(dirtySet, t0);
+    }
+    return this._doFullStatSync(t0);
+  }
+
+  async _doTargetedSync(dirtySet, t0) {
+    const existingFiles = new Map();
+    for (const row of this._stmts.allFiles.all()) {
+      existingFiles.set(row.rel_path, row);
+    }
+
+    const touchedBookDirs = new Set();
+    const touchedBookMetaDirs = new Set();
+    const touchedBookTextFiles = new Map();
+    const touchedNoteFiles = new Set();
+    const touchedMsDirs = new Set();
+    const touchedMemPaths = new Set();
+    const touchedLinkedNoteRels = new Set();
+    const touchedAgents = new Set();
+    const touchedSummonFiles = new Set();
+    let touchedState = false;
+    let needsFallbackFull = false;
+
+    for (const rawRel of dirtySet) {
+      const rel = toPosixRel(rawRel);
+      if (isIgnoredWatchPath(rel)) continue;
+      const parts = rel.split('/');
+      if (parts[0] === 'books') {
+        if (parts.length === 1) { needsFallbackFull = true; break; }
+        const dirName = parts[1];
+        if (parts.length === 2) {
+          touchedBookDirs.add(dirName);
+          touchedBookMetaDirs.add(dirName);
+        } else if (parts[2] === 'meta.json' && parts.length === 3) {
+          touchedBookMetaDirs.add(dirName);
+        } else if (parts[2] === 'text') {
+          if (parts.length === 3) {
+            touchedBookDirs.add(dirName);
+          } else if (parts.length === 4 && parts[3].toLowerCase().endsWith('.json')) {
+            if (!touchedBookTextFiles.has(dirName)) touchedBookTextFiles.set(dirName, new Set());
+            touchedBookTextFiles.get(dirName).add(parts[3]);
+          }
+        }
+      } else if (parts[0] === 'notes') {
+        if (parts.length === 1) { needsFallbackFull = true; break; }
+        if (parts.length === 2 && parts[1].toLowerCase().endsWith('.jsonl')) {
+          touchedNoteFiles.add(parts[1]);
+        }
+      } else if (parts[0] === 'manuscripts') {
+        if (parts.length === 1) { needsFallbackFull = true; break; }
+        touchedMsDirs.add(parts[1]);
+      } else if (parts[0] === 'memory') {
+        if (parts.length === 1) { needsFallbackFull = true; break; }
+        const memPrefix = `${parts[0]}/${parts[1]}`;
+        if (MEMORY_DIRS.includes(memPrefix)) {
+          if (parts.length === 2) { needsFallbackFull = true; break; }
+          if (parts.length === 3 && parts[2].toLowerCase().endsWith('.md')) {
+            touchedMemPaths.add(rel);
+          }
+        } else if (parts[1] === 'notes') {
+          if (parts.length === 2) { needsFallbackFull = true; break; }
+          const ext = path.posix.extname(rel).toLowerCase();
+          if (LINKED_NOTE_EXTS.has(ext)) {
+            touchedLinkedNoteRels.add(rel.slice('memory/notes/'.length));
+          } else {
+            needsFallbackFull = true;
+            break;
+          }
+        } else if (parts[1] === 'agents') {
+          if (parts.length === 2) { needsFallbackFull = true; break; }
+          if (AGENT_IDS.includes(parts[2])) touchedAgents.add(parts[2]);
+        }
+      } else if (parts[0] === 'summons') {
+        if (parts.length === 1) { needsFallbackFull = true; break; }
+        if (parts.length === 2 && parts[1].toLowerCase().endsWith('.json')) {
+          touchedSummonFiles.add(parts[1]);
+        }
+      } else if (rel === 'state.json') {
+        touchedState = true;
+      }
+    }
+
+    if (needsFallbackFull) {
+      return this._doFullStatSync(t0);
+    }
+
+    const changes = [];
+    let filesScanned = 0;
+    let filesUpdated = 0;
+    let filesRemoved = 0;
+    let booksMutated = false;
+
+    const allBookDirs = new Set([...touchedBookDirs, ...touchedBookMetaDirs, ...touchedBookTextFiles.keys()]);
+    for (const dirName of allBookDirs) {
+      const onlyFiles = !touchedBookDirs.has(dirName) && !touchedBookMetaDirs.has(dirName)
+        ? touchedBookTextFiles.get(dirName)
+        : null;
+      const stats = await this._syncSingleBook(dirName, existingFiles, {
+        onlyTextFiles: onlyFiles,
+        forceMeta: touchedBookMetaDirs.has(dirName),
+      });
+      filesScanned += stats.scanned;
+      filesUpdated += stats.updated;
+      filesRemoved += stats.removed;
+      if (stats.updated > 0 || stats.removed > 0) booksMutated = true;
+      changes.push(...stats.changes);
+    }
+
+    for (const fileName of touchedNoteFiles) {
+      const stats = await this._syncSingleNoteFile(fileName, existingFiles);
+      filesScanned += stats.scanned;
+      filesUpdated += stats.updated;
+      filesRemoved += stats.removed;
+      changes.push(...stats.changes);
+    }
+
+    if (booksMutated) {
+      this._reconcileAnnotationsIfNeeded();
+    }
+
+    for (const dirName of touchedMsDirs) {
+      const stats = await this._syncSingleManuscript(dirName, existingFiles);
+      filesScanned += stats.scanned;
+      filesUpdated += stats.updated;
+      filesRemoved += stats.removed;
+      changes.push(...stats.changes);
+    }
+
+    for (const relPath of touchedMemPaths) {
+      const stats = await this._syncSingleMemoryFile(relPath, existingFiles);
+      filesScanned += stats.scanned;
+      filesUpdated += stats.updated;
+      filesRemoved += stats.removed;
+      changes.push(...stats.changes);
+    }
+
+    if (touchedLinkedNoteRels.size > 0) {
+      const stats = await this._syncLinkedNotes(existingFiles, [...touchedLinkedNoteRels]);
+      filesScanned += stats.scanned;
+      filesUpdated += stats.updated;
+      filesRemoved += stats.removed;
+      changes.push(...stats.changes);
+    }
+
+    for (const agentId of touchedAgents) {
+      const stats = await this._syncSingleAgent(agentId, existingFiles);
+      filesScanned += stats.scanned;
+      filesUpdated += stats.updated;
+      filesRemoved += stats.removed;
+      changes.push(...stats.changes);
+    }
+
+    for (const fileName of touchedSummonFiles) {
+      const stats = await this._syncSingleSummonFile(fileName, existingFiles);
+      filesScanned += stats.scanned;
+      filesUpdated += stats.updated;
+      filesRemoved += stats.removed;
+      changes.push(...stats.changes);
+    }
+
+    if (touchedState) {
+      const stats = await this._syncStateFile(existingFiles);
+      filesScanned += stats.scanned;
+      filesUpdated += stats.updated;
+      filesRemoved += stats.removed;
+      changes.push(...stats.changes);
+    }
+
+    const changed = changes.length > 0 || filesUpdated > 0 || filesRemoved > 0;
+    const revision = changed ? this._bumpRevision() : this.getRevision();
+    this._hasSyncedOnce = true;
+
+    const result = {
+      changed,
+      revision,
+      changes,
+      filesScanned,
+      filesUpdated,
+      filesRemoved,
+      ms: Math.round((performance.now() - t0) * 100) / 100,
+    };
+    if (changed) {
+      this.emit('change', result);
+    }
+    return result;
+  }
+
+  async _doFullStatSync(t0) {
+    const existingFiles = new Map();
+    for (const row of this._stmts.allFiles.all()) {
+      existingFiles.set(row.rel_path, row);
+    }
+
+    const changes = [];
+    let filesScanned = 0;
+    let filesUpdated = 0;
+    let filesRemoved = 0;
+    let booksMutated = false;
+
+    // 1. Books
+    const booksBase = path.join(this.archiveDir, 'books');
+    const diskBookDirs = (await safeReadDir(booksBase))
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort(naturalSort);
+    const diskBookSet = new Set(diskBookDirs);
+
+    const indexedBookDirs = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'book_meta' || row.kind === 'book_text') {
+        const parts = rel.split('/');
+        if (parts.length >= 2) indexedBookDirs.add(parts[1]);
+      }
+    }
+    const removedBookDirs = [...indexedBookDirs].filter((d) => !diskBookSet.has(d));
+    if (removedBookDirs.length > 0) {
+      booksMutated = true;
+      this._runTx(() => {
+        for (const dirName of removedBookDirs) {
+          const r = this._deleteBookFromDb(dirName);
+          filesRemoved += r.removed;
+          changes.push(...r.changes);
+        }
+      });
+    }
+
+    for (let i = 0; i < diskBookDirs.length; i += BOOK_BATCH_SIZE) {
+      const batch = diskBookDirs.slice(i, i + BOOK_BATCH_SIZE);
+      const batchPrepared = await mapConcurrent(batch, 4, (dirName) =>
+        this._prepareBookChanges(dirName, existingFiles)
+      );
+      let anyWork = false;
+      for (const p of batchPrepared) {
+        filesScanned += p.scanned;
+        if (p.hasChanges) anyWork = true;
+      }
+      if (anyWork) {
+        booksMutated = true;
+        this._runTx(() => {
+          for (const p of batchPrepared) {
+            if (!p.hasChanges) continue;
+            const applied = this._applyPreparedBook(p);
+            filesUpdated += applied.updated;
+            filesRemoved += applied.removed;
+            changes.push(...applied.changes);
+          }
+        });
+      }
+    }
+
+    // 2. Notes (notes/*.jsonl)
+    const notesBase = path.join(this.archiveDir, 'notes');
+    const diskNoteFiles = (await safeReadDir(notesBase))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+    const diskNoteSet = new Set(diskNoteFiles);
+    const indexedNoteFiles = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'notes') indexedNoteFiles.add(rel.slice('notes/'.length));
+    }
+    const allNoteFiles = new Set([...diskNoteFiles, ...indexedNoteFiles]);
+    for (const fileName of allNoteFiles) {
+      if (!diskNoteSet.has(fileName)) {
+        const st = this._deleteNoteFileFromDb(fileName);
+        filesScanned += 1;
+        filesRemoved += st.removed;
+        changes.push(...st.changes);
+      } else if (!isSameStat(await safeStat(path.join(notesBase, fileName)), existingFiles.get(`notes/${fileName}`))) {
+        const st = await this._syncSingleNoteFile(fileName, existingFiles);
+        filesScanned += st.scanned;
+        filesUpdated += st.updated;
+        filesRemoved += st.removed;
+        changes.push(...st.changes);
+      } else {
+        filesScanned += 1;
+      }
+    }
+
+    if (booksMutated) {
+      this._reconcileAnnotationsIfNeeded();
+    }
+
+    // 3. Manuscripts
+    const msBase = path.join(this.archiveDir, 'manuscripts');
+    const diskMsDirs = (await safeReadDir(msBase))
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name)
+      .sort(naturalSort);
+    const diskMsSet = new Set(diskMsDirs);
+    const indexedMsDirs = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'ms_meta' || row.kind === 'ms_md') {
+        const parts = rel.split('/');
+        if (parts.length >= 2) indexedMsDirs.add(parts[1]);
+      }
+    }
+    const removedMsDirs = [...indexedMsDirs].filter((d) => !diskMsSet.has(d));
+    for (const dirName of removedMsDirs) {
+      const st = this._deleteManuscriptFromDb(dirName);
+      filesScanned += 1;
+      filesRemoved += st.removed;
+      changes.push(...st.changes);
+    }
+    for (const dirName of diskMsDirs) {
+      const st = await this._syncSingleManuscript(dirName, existingFiles);
+      filesScanned += st.scanned;
+      filesUpdated += st.updated;
+      filesRemoved += st.removed;
+      changes.push(...st.changes);
+    }
+
+    // 4. Human memories (memory/yours/*.md and legacy memory/her/*.md)
+    const diskMemRels = [];
+    for (const memRelDir of MEMORY_DIRS) {
+      const memDir = path.join(this.archiveDir, ...memRelDir.split('/'));
+      const entries = (await safeReadDir(memDir))
+        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+        .map((d) => `${memRelDir}/${d.name}`)
+        .sort(naturalSort);
+      diskMemRels.push(...entries);
+    }
+    const diskMemSet = new Set(diskMemRels);
+    const indexedMemRels = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'memory') indexedMemRels.add(rel);
+    }
+    for (const relPath of indexedMemRels) {
+      if (!diskMemSet.has(relPath)) {
+        const st = this._deleteMemoryFromDb(relPath);
+        filesScanned += 1;
+        filesRemoved += st.removed;
+        changes.push(...st.changes);
+      }
+    }
+    for (const relPath of diskMemRels) {
+      const st = await this._syncSingleMemoryFile(relPath, existingFiles);
+      filesScanned += st.scanned;
+      filesUpdated += st.updated;
+      filesRemoved += st.removed;
+      changes.push(...st.changes);
+    }
+
+    // 4b. Linked notes (memory/notes/**)
+    const lnSt = await this._syncLinkedNotes(existingFiles, null);
+    filesScanned += lnSt.scanned;
+    filesUpdated += lnSt.updated;
+    filesRemoved += lnSt.removed;
+    changes.push(...lnSt.changes);
+
+    // 5. Agent memory
+    for (const agentId of AGENT_IDS) {
+      const st = await this._syncSingleAgent(agentId, existingFiles);
+      filesScanned += st.scanned;
+      filesUpdated += st.updated;
+      filesRemoved += st.removed;
+      changes.push(...st.changes);
+    }
+
+    // 6. Summons
+    const summonsBase = path.join(this.archiveDir, 'summons');
+    const diskSummonFiles = (await safeReadDir(summonsBase))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+    const diskSummonSet = new Set(diskSummonFiles);
+    const indexedSummonFiles = new Set();
+    for (const [rel, row] of existingFiles) {
+      if (row.kind === 'summons') indexedSummonFiles.add(rel.slice('summons/'.length));
+    }
+    for (const fileName of indexedSummonFiles) {
+      if (!diskSummonSet.has(fileName)) {
+        const st = this._deleteSummonFromDb(fileName);
+        filesScanned += 1;
+        filesRemoved += st.removed;
+        changes.push(...st.changes);
+      }
+    }
+    for (const fileName of diskSummonFiles) {
+      const st = await this._syncSingleSummonFile(fileName, existingFiles);
+      filesScanned += st.scanned;
+      filesUpdated += st.updated;
+      filesRemoved += st.removed;
+      changes.push(...st.changes);
+    }
+
+    // 7. State
+    const stateSt = await this._syncStateFile(existingFiles);
+    filesScanned += stateSt.scanned;
+    filesUpdated += stateSt.updated;
+    filesRemoved += stateSt.removed;
+    changes.push(...stateSt.changes);
+
+    const changed = changes.length > 0 || filesUpdated > 0 || filesRemoved > 0;
+    const revision = changed ? this._bumpRevision() : this.getRevision();
+    this._hasSyncedOnce = true;
+
+    const result = {
+      changed,
+      revision,
+      changes,
+      filesScanned,
+      filesUpdated,
+      filesRemoved,
+      ms: Math.round((performance.now() - t0) * 100) / 100,
+    };
+    if (changed) {
+      this.emit('change', result);
+    }
+    return result;
+  }
+
+  _runTx(fn) {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const res = fn();
+      this.db.exec('COMMIT');
+      return res;
+    } catch (err) {
+      try { this.db.exec('ROLLBACK'); } catch {}
+      throw err;
+    }
+  }
+
+  _deleteBookFromDb(dirName) {
+    const changes = [];
+    let removed = 0;
+    const existingWork = this._stmts.getWorkByDir.get(dirName);
+    const existingTexts = this._stmts.listTextsForDir.all(dirName);
+
+    for (const t of existingTexts) {
+      this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${t.file_name}`);
+      changes.push({ kind: 'text', action: 'removed', id: t.id, workId: existingWork?.id || dirName });
+      removed++;
+    }
+    this._stmts.deleteTextsByDir.run(dirName);
+    this._stmts.deleteTargetRefsByDir.run(dirName);
+
+    if (existingWork) {
+      this._stmts.deleteSearchByKey.run(`work-dir:${dirName}`);
+      this._stmts.deleteWorkByDir.run(dirName);
+      changes.push({ kind: 'work', action: 'removed', id: existingWork.id, workId: existingWork.id });
+      removed++;
+    }
+
+    const bookPrefix = `books/${dirName}/`;
+    this._stmts.deleteFilesByPrefix.run(bookPrefix, bookPrefix);
+    return { removed, changes };
+  }
+
+  _deleteNoteFileFromDb(fileName) {
+    const rel = `notes/${fileName}`;
+    const changes = [];
+    this._runTx(() => {
+      const oldRows = this._stmts.selectAnnotationsByFile.all(fileName);
+      for (const r of oldRows) {
+        this._stmts.deleteSearchByKey.run(`note-row:${fileName}:${r.seq}`);
+        changes.push({ kind: 'annotation', action: 'removed', id: r.id, workId: path.basename(fileName, '.jsonl') });
+      }
+      this._stmts.deleteAnnotationsByFile.run(fileName);
+      this._stmts.deleteFile.run(rel);
+    });
+    return { removed: 1, changes };
+  }
+
+  _deleteManuscriptFromDb(dirName) {
+    const changes = [];
+    const chPrefix = `ms-ch:${dirName}:`;
+    const filePrefix = `manuscripts/${dirName}/`;
+    this._runTx(() => {
+      const oldMs = this._stmts.getManuscriptByDir.get(dirName);
+      this._stmts.deleteSearchByPrefix.run(chPrefix, chPrefix);
+      this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
+      if (oldMs) {
+        changes.push({ kind: 'manuscript', action: 'removed', id: oldMs.id });
+      }
+      this._stmts.deleteMsChaptersByDir.run(dirName);
+      this._stmts.deleteManuscriptByDir.run(dirName);
+      this._stmts.deleteFilesByPrefix.run(filePrefix, filePrefix);
+    });
+    return { removed: 1, changes };
+  }
+
+  _deleteMemoryFromDb(relPath) {
+    const changes = [];
+    this._runTx(() => {
+      const oldMem = this._stmts.getMemoryByRel.get(relPath);
+      if (oldMem) {
+        this._stmts.deleteSearchByKey.run(`mem-file:${relPath}`);
+        this._stmts.deleteMemoryByRel.run(relPath);
+        changes.push({ kind: 'memory', action: 'removed', id: oldMem.id });
+      }
+      this._stmts.deleteFile.run(relPath);
+    });
+    return { removed: 1, changes };
+  }
+
+  _deleteSummonFromDb(fileName) {
+    const rel = `summons/${fileName}`;
+    const changes = [];
+    this._runTx(() => {
+      const oldS = this._stmts.getSummonByFile.get(fileName);
+      if (oldS) {
+        this._stmts.deleteSearchByKey.run(`summon-file:${fileName}`);
+        this._stmts.deleteSummonByFile.run(fileName);
+        changes.push({ kind: 'summons', action: 'removed', id: oldS.id });
+      }
+      this._stmts.deleteFile.run(rel);
+    });
+    return { removed: 1, changes };
+  }
+
+  async _prepareBookChanges(dirName, existingFiles, opts = {}) {
+    const bookDir = path.join(this.archiveDir, 'books', dirName);
+    const metaRel = `books/${dirName}/meta.json`;
+    const metaPath = path.join(bookDir, 'meta.json');
+    const metaStat = await safeStat(metaPath);
+    let scanned = 1;
+
+    if (!metaStat || !metaStat.isFile()) {
+      const hadWork = existingFiles.has(metaRel) || Boolean(this._stmts.getWorkByDir.get(dirName));
+      return { dirName, deleted: hadWork, hasChanges: hadWork, scanned };
+    }
+
+    const metaRow = existingFiles.get(metaRel);
+    const metaChanged = opts.forceMeta || !isSameStat(metaStat, metaRow);
+
+    const textDir = path.join(bookDir, 'text');
+    let textFilesToCheck;
+    let allDiskTextFiles = null;
+
+    if (opts.onlyTextFiles && !metaChanged) {
+      textFilesToCheck = [...opts.onlyTextFiles].sort(naturalSort);
+    } else {
+      allDiskTextFiles = (await safeReadDir(textDir))
+        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+        .map((d) => d.name)
+        .sort(naturalSort);
+      textFilesToCheck = allDiskTextFiles;
+    }
+
+    const textStats = await mapConcurrent(textFilesToCheck, STAT_CONCURRENCY, async (fileName) => {
+      const rel = `books/${dirName}/text/${fileName}`;
+      const st = await safeStat(path.join(textDir, fileName));
+      return { fileName, rel, st };
+    });
+    scanned += textStats.length;
+
+    const changedTexts = [];
+    const removedTextFiles = [];
+
+    for (const { fileName, rel, st } of textStats) {
+      if (!st || !st.isFile()) {
+        if (existingFiles.has(rel)) removedTextFiles.push({ fileName, rel });
+        continue;
+      }
+      const prevRow = existingFiles.get(rel);
+      if (metaChanged || !isSameStat(st, prevRow)) {
+        changedTexts.push({ fileName, rel, st });
+      }
+    }
+
+    if (allDiskTextFiles !== null) {
+      const diskSet = new Set(allDiskTextFiles);
+      const prefix = `books/${dirName}/text/`;
+      for (const rel of existingFiles.keys()) {
+        if (rel.startsWith(prefix)) {
+          const fn = rel.slice(prefix.length);
+          if (!fn.includes('/') && !diskSet.has(fn)) {
+            removedTextFiles.push({ fileName: fn, rel });
+          }
+        }
+      }
+    }
+
+    const hasChanges = metaChanged || changedTexts.length > 0 || removedTextFiles.length > 0;
+    if (!hasChanges) {
+      return { dirName, deleted: false, hasChanges: false, scanned };
+    }
+
+    let rawMeta = null;
+    if (metaChanged) {
+      rawMeta = await safeReadJson(metaPath);
+      if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
+        const hadWork = Boolean(this._stmts.getWorkByDir.get(dirName));
+        return { dirName, deleted: hadWork, hasChanges: hadWork, scanned };
+      }
+    } else {
+      const wRow = this._stmts.getWorkByDir.get(dirName);
+      if (!wRow) {
+        rawMeta = await safeReadJson(metaPath);
+        if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) {
+          return { dirName, deleted: false, hasChanges: false, scanned };
+        }
+      } else {
+        rawMeta = parseCachedJson(wRow.raw_meta_json);
+      }
+    }
+
+    const parsedTexts = await mapConcurrent(changedTexts, 32, async ({ fileName, rel, st }) => {
+      const ch = await safeReadJson(path.join(textDir, fileName));
+      return { fileName, rel, st, ch };
+    });
+
+    return {
+      dirName,
+      deleted: false,
+      hasChanges: true,
+      scanned,
+      metaRel,
+      metaStat,
+      metaChanged,
+      rawMeta,
+      allDiskTextFiles,
+      parsedTexts,
+      removedTextFiles,
+    };
+  }
+
+  _applyPreparedBook(prep) {
+    if (prep.deleted) {
+      const r = this._deleteBookFromDb(prep.dirName);
+      return { updated: 0, removed: r.removed, changes: r.changes };
+    }
+
+    const { dirName, metaRel, metaStat, metaChanged, rawMeta, allDiskTextFiles, parsedTexts, removedTextFiles } = prep;
+    const existingWork = this._stmts.getWorkByDir.get(dirName);
+    const workId = typeof rawMeta.id === 'string' && rawMeta.id ? rawMeta.id : dirName;
+    const changes = [];
+    let updated = 0;
+    let removed = 0;
+
+    // Remove deleted chapter files
+    for (const { fileName, rel } of removedTextFiles) {
+      const prevText = this._stmts.getTextByDirFile.get(dirName, fileName);
+      if (prevText) {
+        this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${fileName}`);
+        this._stmts.deleteTargetRefsByDirFile.run(dirName, fileName);
+        this._stmts.deleteTextByDirFile.run(dirName, fileName);
+        changes.push({ kind: 'text', action: 'removed', id: prevText.id, workId });
+      }
+      this._stmts.deleteFile.run(rel);
+      removed++;
+    }
+
+    // Sequence map for chapters within this book directory
+    const seqByFile = new Map();
+    if (allDiskTextFiles) {
+      for (let i = 0; i < allDiskTextFiles.length; i++) seqByFile.set(allDiskTextFiles[i], i);
+    } else {
+      const existing = this._stmts.listTextsForDir.all(dirName).map((r) => r.file_name);
+      const merged = [...new Set([...existing, ...parsedTexts.map((p) => p.fileName)])].sort(naturalSort);
+      for (let i = 0; i < merged.length; i++) seqByFile.set(merged[i], i);
+    }
+
+    const workShort = (typeof rawMeta.short === 'string' && rawMeta.short) || computeShortTitle(rawMeta.title || dirName);
+    const workYearLabel = typeof rawMeta.yearLabel === 'string' && rawMeta.yearLabel.trim()
+      ? rawMeta.yearLabel.trim()
+      : (typeof rawMeta.year === 'number' && Number.isFinite(rawMeta.year)
+        ? (rawMeta.year < 0 ? `${-rawMeta.year} BC` : String(rawMeta.year))
+        : '');
+
+    for (const { fileName, rel, st, ch } of parsedTexts) {
+      if (!ch || typeof ch !== 'object' || Array.isArray(ch)) {
+        const prevText = this._stmts.getTextByDirFile.get(dirName, fileName);
+        if (prevText) {
+          this._stmts.deleteSearchByKey.run(`text-file:${dirName}/${fileName}`);
+          this._stmts.deleteTargetRefsByDirFile.run(dirName, fileName);
+          this._stmts.deleteTextByDirFile.run(dirName, fileName);
+          changes.push({ kind: 'text', action: 'removed', id: prevText.id, workId });
+        }
+        this._stmts.upsertFile.run(rel, 'book_text', sqlStr(workId), sqlReal(st.mtimeMs), sqlInt(st.size));
+        continue;
+      }
+
+      const prevText = this._stmts.getTextByDirFile.get(dirName, fileName);
+      const seq = seqByFile.has(fileName) ? seqByFile.get(fileName) : 0;
+      const rec = normalizeTextRecord(rawMeta, dirName, fileName, seq, ch);
+
+      this._stmts.upsertText.run(
+        sqlStr(rec.dirName),
+        sqlStr(rec.fileName),
+        sqlStr(rec.id),
+        sqlStr(rec.workId),
+        sqlInt(rec.seq),
+        sqlInt(rec.n),
+        sqlStr(rec.title),
+        sqlStr(rec.label),
+        sqlStr(rec.short),
+        sqlStr(rec.form),
+        sqlStr(rec.author),
+        sqlNullableStr(rec.translator),
+        JSON.stringify(rec.source),
+        sqlInt(rec.words),
+        sqlInt(rec.chars),
+        sqlInt(rec.blockCount),
+        sqlInt(rec.paragraphs),
+        sqlInt(rec.speeches),
+        sqlInt(rec.stanzas),
+        sqlInt(rec.lines),
+        JSON.stringify(rec.extra || {})
+      );
+
+      // Update custom target refs for this chapter
+      this._stmts.deleteTargetRefsByDirFile.run(dirName, fileName);
+      for (const ref of rec.customRefs) {
+        this._stmts.upsertTargetRef.run(
+          sqlStr(dirName),
+          sqlStr(fileName),
+          sqlStr(ref.targetId),
+          sqlStr(rec.workId),
+          sqlStr(rec.id),
+          sqlStr(ref.targetType)
+        );
+      }
+
+      const plainText = extractPlainBlocksText(rec.blocks, rec.footnotes);
+      this._stmts.upsertSearch.run(
+        `text-file:${dirName}/${fileName}`,
+        'book',
+        sqlStr(rec.id),
+        sqlStr(rec.workId),
+        sqlStr(rec.id),
+        null,
+        sqlStr(rec.author),
+        sqlStr(`${workShort} · ${rec.short}`),
+        sqlStr(rec.title),
+        sqlStr(workYearLabel),
+        sqlStr(plainText)
+      );
+
+      this._stmts.upsertFile.run(rel, 'book_text', sqlStr(workId), sqlReal(st.mtimeMs), sqlInt(st.size));
+      changes.push({
+        kind: 'text',
+        action: prevText ? 'updated' : 'added',
+        id: rec.id,
+        workId,
+        textId: rec.id,
+      });
+      updated++;
+    }
+
+    if (parsedTexts.length > 0 || removedTextFiles.length > 0) {
+      const currentTexts = this._stmts.listTextsForDir.all(dirName);
+      currentTexts.sort((a, b) => naturalSort(a.file_name, b.file_name));
+      for (let i = 0; i < currentTexts.length; i++) {
+        if (currentTexts[i].seq !== i) {
+          this._stmts.updateTextSeq.run(i, currentTexts[i].dir_name, currentTexts[i].file_name);
+        }
+      }
+    }
+
+    // Recompute work total words for this directory & upsert work record
+    const sumRow = this._stmts.sumWorkWordsByDir.get(dirName);
+    const totalWords = sumRow ? Number(sumRow.total) || 0 : 0;
+    const cleanWorkObj = normalizeWorkRecord(dirName, rawMeta, totalWords);
+
+    this._stmts.upsertWork.run(
+      sqlStr(dirName),
+      sqlStr(cleanWorkObj.id),
+      sqlStr(cleanWorkObj.title),
+      sqlStr(cleanWorkObj.short),
+      sqlStr(cleanWorkObj.author),
+      sqlStr(cleanWorkObj.authorSort),
+      sqlNullableInt(cleanWorkObj.year),
+      sqlStr(cleanWorkObj.yearLabel),
+      sqlStr(cleanWorkObj.acquired),
+      sqlStr(cleanWorkObj.status),
+      sqlInt(totalWords),
+      JSON.stringify(cleanWorkObj),
+      JSON.stringify(rawMeta)
+    );
+
+    // Update passage target refs from meta.json
+    this._stmts.deleteTargetRefsByDirFile.run(dirName, 'meta.json');
+    for (const p of cleanWorkObj.passages || []) {
+      if (p && typeof p.id === 'string' && p.id) {
+        this._stmts.upsertTargetRef.run(
+          sqlStr(dirName),
+          'meta.json',
+          sqlStr(p.id),
+          sqlStr(cleanWorkObj.id),
+          null,
+          'passage'
+        );
+      }
+    }
+
+    const workContentParts = [];
+    if (cleanWorkObj.note) workContentParts.push(safeToString(cleanWorkObj.note));
+    if (cleanWorkObj.subjects?.length) {
+      workContentParts.push(cleanWorkObj.subjects.map((x) => safeToString(x)).filter(Boolean).join(' '));
+    }
+    for (const p of cleanWorkObj.passages || []) {
+      if (p && p.text) workContentParts.push(safeToString(p.text));
+    }
+    this._stmts.upsertSearch.run(
+      `work-dir:${dirName}`,
+      'book',
+      sqlStr(cleanWorkObj.id),
+      sqlStr(cleanWorkObj.id),
+      null,
+      null,
+      sqlStr(cleanWorkObj.author),
+      sqlStr(cleanWorkObj.title),
+      sqlStr(cleanWorkObj.short),
+      sqlStr(cleanWorkObj.yearLabel),
+      sqlStr(workContentParts.join('\n\n'))
+    );
+
+    if (metaChanged) {
+      this._stmts.upsertFile.run(metaRel, 'book_meta', sqlStr(workId), sqlReal(metaStat.mtimeMs), sqlInt(metaStat.size));
+      changes.push({
+        kind: 'work',
+        action: existingWork ? 'updated' : 'added',
+        id: cleanWorkObj.id,
+        workId: cleanWorkObj.id,
+      });
+      updated++;
+    }
+
+    return { updated, removed, changes };
+  }
+
+  async _syncSingleBook(dirName, existingFiles, opts = {}) {
+    const prep = await this._prepareBookChanges(dirName, existingFiles, opts);
+    if (!prep.hasChanges) {
+      return { scanned: prep.scanned, updated: 0, removed: 0, changes: [] };
+    }
+    const applied = this._runTx(() => this._applyPreparedBook(prep));
+    return { scanned: prep.scanned, ...applied };
+  }
+
+  _resolveAnnotationRow(a, fileWorkId) {
+    const rawTarget = a.target ?? a.block ?? a.textId ?? fileWorkId;
+    const target = typeof rawTarget === 'string' ? rawTarget : safeToString(rawTarget, fileWorkId);
+    let textId = typeof a.textId === 'string' && a.textId ? a.textId : null;
+    let targetType = typeof a.targetType === 'string' && a.targetType ? a.targetType : null;
+    let workId = typeof a.workId === 'string' && a.workId ? a.workId : null;
+
+    // 1. Exact lookup in custom target_refs (passages, custom block IDs, custom footnote IDs)
+    const customRef = this._stmts.findTargetRef.get(target);
+    if (customRef) {
+      if (a.textId === undefined || a.textId === null) textId = customRef.text_id ?? null;
+      if (!workId) workId = customRef.work_id;
+      if (!targetType) targetType = customRef.target_type;
+    } else if (target.includes(':')) {
+      // 2. Standard `${textId}:${n}` or `${textId}:fn${k}` lookup
+      const colonIdx = target.lastIndexOf(':');
+      const prefix = target.slice(0, colonIdx);
+      const suffix = target.slice(colonIdx + 1);
+      const tRow = this._stmts.getTextWorkById.get(prefix);
+      if (tRow) {
+        if (a.textId === undefined || a.textId === null) textId = prefix;
+        if (!workId) workId = tRow.work_id;
+        if (!targetType) targetType = suffix.startsWith('fn') ? 'footnote' : 'block';
+      }
+    } else {
+      // 3. Direct chapter text ID lookup
+      const tRow = this._stmts.getTextWorkById.get(target);
+      if (tRow) {
+        if (a.textId === undefined || a.textId === null) textId = target;
+        if (!workId) workId = tRow.work_id;
+        if (!targetType) targetType = 'text';
+      }
+    }
+
+    if (!workId && textId) {
+      const tRow = this._stmts.getTextWorkById.get(textId);
+      if (tRow) workId = tRow.work_id;
+    }
+    if (!workId) workId = fileWorkId;
+    if (!targetType) targetType = 'block';
+
+    const quote = typeof a.quote === 'string' ? a.quote : (a.quote != null ? safeToString(a.quote) : '');
+    const start = typeof a.start === 'number' && Number.isFinite(a.start) ? a.start : 0;
+    const end = typeof a.end === 'number' && Number.isFinite(a.end) ? a.end : start + quote.length;
+    const hasExplicitId = typeof a.id === 'string' && a.id.length > 0;
+    const id = hasExplicitId ? a.id : '';
+    const date = typeof a.date === 'string' && a.date ? a.date : todayIso();
+    const kind = typeof a.kind === 'string' && a.kind ? a.kind : 'note';
+    const note = typeof a.note === 'string' ? a.note : (a.note != null ? safeToString(a.note) : '');
+
+    return {
+      hasExplicitId,
+      norm: {
+        id,
+        date,
+        kind,
+        workId,
+        textId,
+        target,
+        targetType,
+        quote,
+        start,
+        end,
+        note,
+        motifs: Array.isArray(a.motifs) ? a.motifs : [],
+        links: Array.isArray(a.links) ? a.links : [],
+      },
+    };
+  }
+
+  _reconcileAnnotationsIfNeeded() {
+    const countRow = this._stmts.countAnnotations.get();
+    if (!countRow || Number(countRow.c) === 0) return;
+
+    this._runTx(() => {
+      const rows = this._stmts.allAnnotationsRaw.all();
+      for (const r of rows) {
+        let parsed;
+        try { parsed = JSON.parse(r.raw_json); } catch { continue; }
+        if (!parsed || typeof parsed !== 'object') continue;
+        const { hasExplicitId, norm } = this._resolveAnnotationRow(parsed, r.file_work_id);
+        this._stmts.upsertAnnotation.run(
+          sqlStr(r.file_name),
+          sqlInt(r.seq),
+          sqlStr(norm.id),
+          hasExplicitId ? 1 : 0,
+          sqlStr(r.file_work_id),
+          sqlStr(norm.workId),
+          sqlNullableStr(norm.textId),
+          sqlStr(norm.target),
+          sqlStr(norm.targetType),
+          sqlStr(norm.date),
+          sqlStr(norm.kind),
+          sqlStr(norm.quote),
+          sqlStr(norm.note),
+          r.raw_json,
+          JSON.stringify(norm)
+        );
+        const wRow = this._stmts.getWorkById.get(norm.workId);
+        const content = [norm.note, norm.quote].filter(Boolean).join('\n\n');
+        this._stmts.upsertSearch.run(
+          `note-row:${r.file_name}:${r.seq}`,
+          'note',
+          sqlStr(norm.id || `a-${r.file_work_id}-${r.seq}`),
+          sqlStr(norm.workId),
+          sqlNullableStr(norm.textId),
+          sqlStr(norm.target),
+          wRow ? sqlStr(wRow.author) : '',
+          wRow ? sqlStr(wRow.short) : sqlStr(norm.workId),
+          sqlStr(norm.kind),
+          sqlStr(norm.date),
+          sqlStr(content)
+        );
+      }
+    });
+  }
+
+  async _syncSingleNoteFile(fileName, existingFiles) {
+    const rel = `notes/${fileName}`;
+    const filePath = path.join(this.archiveDir, 'notes', fileName);
+    const st = await safeStat(filePath);
+    const prevRow = existingFiles.get(rel);
+
+    if (!st || !st.isFile()) {
+      if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
+      const changes = [];
+      this._runTx(() => {
+        const oldRows = this._stmts.selectAnnotationsByFile.all(fileName);
+        for (const r of oldRows) {
+          this._stmts.deleteSearchByKey.run(`note-row:${fileName}:${r.seq}`);
+          changes.push({ kind: 'annotation', action: 'removed', id: r.id, workId: path.basename(fileName, '.jsonl') });
+        }
+        this._stmts.deleteAnnotationsByFile.run(fileName);
+        this._stmts.deleteFile.run(rel);
+      });
+      return { scanned: 1, updated: 0, removed: 1, changes };
+    }
+
+    if (isSameStat(st, prevRow)) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
+
+    const raw = await safeReadText(filePath);
+    const rows = parseJsonl(raw);
+    const fileWorkId = path.basename(fileName, '.jsonl');
+    const changes = [];
+
+    this._runTx(() => {
+      const oldRows = this._stmts.selectAnnotationsByFile.all(fileName);
+      const oldIds = new Set(oldRows.map((r) => r.id).filter(Boolean));
+      for (const r of oldRows) {
+        this._stmts.deleteSearchByKey.run(`note-row:${fileName}:${r.seq}`);
+      }
+      this._stmts.deleteAnnotationsByFile.run(fileName);
+
+      const newIds = new Set();
+      let seq = 0;
+      for (const a of rows) {
+        if (!a || typeof a !== 'object' || Array.isArray(a)) continue;
+        seq++;
+        const { hasExplicitId, norm } = this._resolveAnnotationRow(a, fileWorkId);
+        const rawJson = JSON.stringify(a);
+
+        this._stmts.upsertAnnotation.run(
+          sqlStr(fileName),
+          sqlInt(seq),
+          sqlStr(norm.id),
+          hasExplicitId ? 1 : 0,
+          sqlStr(fileWorkId),
+          sqlStr(norm.workId),
+          sqlNullableStr(norm.textId),
+          sqlStr(norm.target),
+          sqlStr(norm.targetType),
+          sqlStr(norm.date),
+          sqlStr(norm.kind),
+          sqlStr(norm.quote),
+          sqlStr(norm.note),
+          rawJson,
+          JSON.stringify(norm)
+        );
+
+        const wRow = this._stmts.getWorkById.get(norm.workId);
+        const content = [norm.note, norm.quote].filter(Boolean).join('\n\n');
+        this._stmts.upsertSearch.run(
+          `note-row:${fileName}:${seq}`,
+          'note',
+          sqlStr(norm.id || `a-${fileWorkId}-${seq}`),
+          sqlStr(norm.workId),
+          sqlNullableStr(norm.textId),
+          sqlStr(norm.target),
+          wRow ? sqlStr(wRow.author) : '',
+          wRow ? sqlStr(wRow.short) : sqlStr(norm.workId),
+          sqlStr(norm.kind),
+          sqlStr(norm.date),
+          sqlStr(content)
+        );
+
+        const changeId = norm.id || `a-${fileWorkId}-${seq}`;
+        if (norm.id) newIds.add(norm.id);
+        changes.push({
+          kind: 'annotation',
+          action: oldIds.has(norm.id) ? 'updated' : 'added',
+          id: changeId,
+          workId: norm.workId,
+          textId: norm.textId,
+        });
+      }
+
+      for (const oldId of oldIds) {
+        if (!newIds.has(oldId)) {
+          changes.push({ kind: 'annotation', action: 'removed', id: oldId, workId: fileWorkId });
+        }
+      }
+
+      this._stmts.upsertFile.run(rel, 'notes', sqlStr(fileWorkId), sqlReal(st.mtimeMs), sqlInt(st.size));
+    });
+
+    return { scanned: 1, updated: 1, removed: 0, changes };
+  }
+
+  async _syncSingleManuscript(dirName, existingFiles) {
+    const msDir = path.join(this.archiveDir, 'manuscripts', dirName);
+    const metaRel = `manuscripts/${dirName}/manuscript.json`;
+    const metaStat = await safeStat(path.join(msDir, 'manuscript.json'));
+    const mdEntries = (await safeReadDir(msDir))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+
+    let scanned = 1;
+    const mdStats = [];
+    for (const fn of mdEntries) {
+      const st = await safeStat(path.join(msDir, fn));
+      scanned++;
+      if (st && st.isFile()) mdStats.push({ fileName: fn, rel: `manuscripts/${dirName}/${fn}`, st });
+    }
+
+    const prefix = `manuscripts/${dirName}/`;
+    const prevRels = [];
+    for (const rel of existingFiles.keys()) {
+      if (rel.startsWith(prefix)) prevRels.push(rel);
+    }
+
+    if ((!metaStat || !metaStat.isFile()) && mdStats.length === 0) {
+      if (prevRels.length === 0 && !this._stmts.getManuscriptByDir.get(dirName)) {
+        return { scanned, updated: 0, removed: 0, changes: [] };
+      }
+      const st = this._deleteManuscriptFromDb(dirName);
+      return { scanned, updated: 0, removed: prevRels.length || st.removed, changes: st.changes };
+    }
+
+    const currentRelSet = new Set(mdStats.map((m) => m.rel));
+    if (metaStat && metaStat.isFile()) currentRelSet.add(metaRel);
+
+    let anyChanged = prevRels.length !== currentRelSet.size;
+    if (!anyChanged && metaStat && metaStat.isFile()) {
+      if (!isSameStat(metaStat, existingFiles.get(metaRel))) anyChanged = true;
+    }
+    if (!anyChanged) {
+      for (const m of mdStats) {
+        if (!isSameStat(m.st, existingFiles.get(m.rel))) {
+          anyChanged = true;
+          break;
+        }
+      }
+    }
+    if (!anyChanged) {
+      return { scanned, updated: 0, removed: 0, changes: [] };
+    }
+
+    const msRaw = metaStat && metaStat.isFile() ? await safeReadJson(path.join(msDir, 'manuscript.json')) : null;
+    const ms = msRaw && typeof msRaw === 'object' && !Array.isArray(msRaw) ? msRaw : {};
+    const msId = typeof ms.id === 'string' && ms.id ? ms.id : dirName;
+    const msStarted = typeof ms.started === 'string' && ms.started ? ms.started : todayIso();
+
+    const mdByName = new Map();
+    const mdByNfc = new Map();
+    const mdByNum = new Map();
+    for (const m of mdStats) {
+      const content = (await safeReadText(path.join(msDir, m.fileName))) || '';
+      mdByName.set(m.fileName, content);
+      mdByNfc.set(m.fileName.normalize('NFC'), { fileName: m.fileName, content });
+      const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(m.fileName);
+      if (numMatch) {
+        const num = parseInt(numMatch[1], 10);
+        if (!mdByNum.has(num)) mdByNum.set(num, { fileName: m.fileName, slug: numMatch[2] || '', content });
+      }
+    }
+
+    const usedMdFiles = new Set();
+    const declaredChapters = Array.isArray(ms.chapters) ? ms.chapters : [];
+    const chapters = [];
+
+    for (let i = 0; i < declaredChapters.length; i++) {
+      const ch = declaredChapters[i];
+      if (!ch || typeof ch !== 'object') continue;
+      const n = ch.n != null && !Number.isNaN(Number(ch.n)) ? Number(ch.n) : i + 1;
+      const padded = String(n).padStart(2, '0');
+      const chId = typeof ch.id === 'string' && ch.id ? ch.id : `${msId}/${padded}`;
+
+      let rawMarkdown = '';
+      let matchedFile = null;
+      if (typeof ch.file === 'string' && mdByName.has(ch.file)) {
+        matchedFile = ch.file;
+        rawMarkdown = mdByName.get(ch.file);
+      } else if (typeof ch.file === 'string' && mdByNfc.has(ch.file.normalize('NFC'))) {
+        const hit = mdByNfc.get(ch.file.normalize('NFC'));
+        matchedFile = hit.fileName;
+        rawMarkdown = hit.content;
+      } else if (mdByNum.has(n)) {
+        const hit = mdByNum.get(n);
+        matchedFile = hit.fileName;
+        rawMarkdown = hit.content;
+      } else if (typeof ch.rawText === 'string') {
+        rawMarkdown = ch.rawText;
+      } else if (Array.isArray(ch.text)) {
+        rawMarkdown = ch.text.join('\n\n');
+      }
+
+      if (matchedFile) usedMdFiles.add(matchedFile);
+      const paragraphs = splitParagraphs(rawMarkdown);
+      const words = wordCount(paragraphs);
+
+      chapters.push({
+        id: chId,
+        manuscriptId: msId,
+        n,
+        title: typeof ch.title === 'string' ? ch.title : `Chapter ${n}`,
+        part: ch.part !== undefined ? ch.part : 1,
+        words,
+        status: (typeof ch.status === 'string' && ch.status) || 'drafting',
+        lastEdited: (typeof ch.lastEdited === 'string' && ch.lastEdited) || msStarted,
+        summary: typeof ch.summary === 'string' ? ch.summary : '',
+        motifs: Array.isArray(ch.motifs) ? ch.motifs : [],
+        hasFullText: true,
+        text: paragraphs,
+        rawText: rawMarkdown,
+        ...(matchedFile ? { file: matchedFile } : {}),
+        ...(typeof ch.rev === 'string' ? { rev: ch.rev } : {}),
+        ...(typeof ch.target === 'number' ? { target: ch.target } : {}),
+        ...(ch.formerTitle ? { formerTitle: ch.formerTitle } : {}),
+        ...(ch.published ? { published: ch.published } : {}),
+      });
+    }
+
+    const unlisted = await discoverUnlistedChapters(
+      this.archiveDir,
+      msId,
+      msDir,
+      chapters,
+      usedMdFiles,
+      mdStats.map((m) => m.fileName),
+      typeof ms.nextN === 'number' ? ms.nextN : 1
+    );
+    for (const u of unlisted) {
+      const paragraphs = splitParagraphs(u.text);
+      chapters.push({
+        id: u.id,
+        manuscriptId: msId,
+        n: u.n,
+        title: u.title,
+        part: msRaw ? null : 1,
+        words: wordCount(paragraphs),
+        rev: u.rev,
+        status: 'drafting',
+        lastEdited: msStarted,
+        summary: '',
+        motifs: [],
+        hasFullText: true,
+        text: paragraphs,
+        rawText: u.text,
+        file: u.file,
+      });
+    }
+
+    // Preserve manuscript.json chapters array order; hand-added .md files follow in natural order.
+    const totalWords = chapters.reduce((acc, c) => acc + c.words, 0);
+    const kind = (typeof ms.kind === 'string' && ms.kind) || 'novel';
+
+    const msMetaObj = {
+      id: msId,
+      title: (typeof ms.title === 'string' && ms.title) || dirName,
+      subtitle: typeof ms.subtitle === 'string' ? ms.subtitle : '',
+      ...(typeof ms.byline === 'string' ? { byline: ms.byline } : {}),
+      kind,
+      status: (typeof ms.status === 'string' && ms.status) || 'drafting',
+      started: msStarted,
+      words: totalWords,
+      targetWords: typeof ms.targetWords === 'number' && Number.isFinite(ms.targetWords)
+        ? ms.targetWords
+        : null,
+      dayTarget: typeof ms.dayTarget === 'number' && Number.isFinite(ms.dayTarget)
+        ? ms.dayTarget
+        : null,
+      ...(ms.style !== undefined ? { style: ms.style } : {}),
+      ...(ms.beside !== undefined ? { beside: ms.beside } : {}),
+      epigraph: ms.epigraph ?? null,
+      premise: typeof ms.premise === 'string' ? ms.premise : '',
+      synopsis: Array.isArray(ms.synopsis) ? ms.synopsis : [],
+      repo: ms.repo && typeof ms.repo === 'object' ? ms.repo : {
+        name: msId,
+        path: '',
+        remote: null,
+        branch: 'main',
+        branches: ['main'],
+        commits: 0,
+        firstCommit: null,
+        lastCommit: null,
+        ingested: null,
+        lastSync: null,
+        head: null,
+        recentCommits: [],
+        tree: [],
+      },
+      parts: Array.isArray(ms.parts) ? ms.parts : [],
+      characters: Array.isArray(ms.characters) ? ms.characters : [],
+      motifs: Array.isArray(ms.motifs) ? ms.motifs : [],
+    };
+
+    const changes = [];
+    const msChPrefix = `ms-ch:${dirName}:`;
+    const msFilePrefix = `manuscripts/${dirName}/`;
+    this._runTx(() => {
+      const oldMs = this._stmts.getManuscriptByDir.get(dirName);
+      this._stmts.deleteSearchByPrefix.run(msChPrefix, msChPrefix);
+      this._stmts.deleteSearchByKey.run(`ms-dir:${dirName}`);
+      this._stmts.deleteMsChaptersByDir.run(dirName);
+      this._stmts.deleteManuscriptByDir.run(dirName);
+      this._stmts.deleteFilesByPrefix.run(msFilePrefix, msFilePrefix);
+
+      this._stmts.upsertManuscript.run(
+        sqlStr(dirName),
+        sqlStr(msMetaObj.id),
+        sqlStr(msMetaObj.title),
+        sqlStr(msMetaObj.kind),
+        sqlStr(msMetaObj.started),
+        sqlInt(msMetaObj.words),
+        JSON.stringify(msMetaObj)
+      );
+
+      this._stmts.upsertSearch.run(
+        `ms-dir:${dirName}`,
+        'manuscript',
+        sqlStr(msMetaObj.id),
+        sqlStr(msMetaObj.id),
+        null,
+        null,
+        '',
+        sqlStr(msMetaObj.title),
+        sqlStr(msMetaObj.subtitle || msMetaObj.kind),
+        sqlStr(msMetaObj.started),
+        sqlStr([msMetaObj.premise, ...(msMetaObj.synopsis || [])].map((x) => safeToString(x)).filter(Boolean).join('\n\n'))
+      );
+
+      for (let i = 0; i < chapters.length; i++) {
+        const ch = chapters[i];
+        this._stmts.upsertMsChapter.run(
+          sqlStr(dirName),
+          sqlInt(i),
+          sqlStr(ch.id),
+          sqlStr(msMetaObj.id),
+          sqlInt(ch.n),
+          sqlNullableStr(ch.file),
+          sqlStr(ch.title),
+          sqlInt(ch.words),
+          sqlStr(ch.lastEdited),
+          JSON.stringify(ch),
+          sqlStr(ch.rawText)
+        );
+        this._stmts.upsertSearch.run(
+          `ms-ch:${dirName}:${i}`,
+          'manuscript',
+          sqlStr(ch.id),
+          sqlStr(msMetaObj.id),
+          sqlStr(ch.id),
+          null,
+          '',
+          sqlStr(`${msMetaObj.title} · ${ch.title}`),
+          sqlStr(ch.title),
+          sqlStr(ch.lastEdited),
+          sqlStr(ch.rawText || ch.summary || '')
+        );
+      }
+
+      if (metaStat && metaStat.isFile()) {
+        this._stmts.upsertFile.run(metaRel, 'ms_meta', sqlStr(msMetaObj.id), sqlReal(metaStat.mtimeMs), sqlInt(metaStat.size));
+      }
+      for (const m of mdStats) {
+        this._stmts.upsertFile.run(m.rel, 'ms_md', sqlStr(msMetaObj.id), sqlReal(m.st.mtimeMs), sqlInt(m.st.size));
+      }
+
+      changes.push({
+        kind: 'manuscript',
+        action: oldMs ? 'updated' : 'added',
+        id: msMetaObj.id,
+      });
+    });
+
+    return { scanned, updated: mdStats.length + (metaStat ? 1 : 0), removed: 0, changes };
+  }
+
+  async _syncSingleMemoryFile(relPath, existingFiles) {
+    const absPath = path.join(this.archiveDir, ...relPath.split('/'));
+    const st = await safeStat(absPath);
+    const prevRow = existingFiles.get(relPath);
+
+    if (!st || !st.isFile()) {
+      if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
+      const changes = [];
+      this._runTx(() => {
+        const oldMem = this._stmts.getMemoryByRel.get(relPath);
+        if (oldMem) {
+          this._stmts.deleteSearchByKey.run(`mem-file:${relPath}`);
+          this._stmts.deleteMemoryByRel.run(relPath);
+          changes.push({ kind: 'memory', action: 'removed', id: oldMem.id });
+        }
+        this._stmts.deleteFile.run(relPath);
+      });
+      return { scanned: 1, updated: 0, removed: 1, changes };
+    }
+
+    if (isSameStat(st, prevRow)) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
+
+    const raw = (await safeReadText(absPath)) || '';
+    const fileName = path.posix.basename(relPath);
+    const { fm, body } = parseFrontMatter(raw);
+    const baseName = path.basename(fileName, '.md');
+    const dateMatch = /^(\d{4}-\d{2}-\d{2})(?:-(.+))?$/.exec(baseName);
+    const date = (typeof fm.date === 'string' && fm.date) || (dateMatch ? dateMatch[1] : todayIso());
+    const slug = (dateMatch && dateMatch[2]) ? dateMatch[2] : slugify(typeof fm.title === 'string' ? fm.title : baseName, 'entry');
+
+    const paragraphs = splitParagraphs(body);
+    const title = (typeof fm.title === 'string' && fm.title)
+      || (slug ? slug.replace(/-/g, ' ').replace(/^\w/, (c) => c.toUpperCase()) : `h-${date}`);
+    const links = Array.isArray(fm.links) ? fm.links : (typeof fm.links === 'string' ? [fm.links] : []);
+    const motifs = Array.isArray(fm.motifs) ? fm.motifs : (typeof fm.motifs === 'string' ? [fm.motifs] : []);
+    const turns = Array.isArray(fm.turns) ? fm.turns : null;
+    const words = wordCount(paragraphs) + (turns ? wordCount(turns.map((t) => (t && t.text) || '')) : 0);
+    const rawId = typeof fm.id === 'string' && fm.id ? fm.id : (baseName.startsWith('h-') ? baseName : `h-${date}`);
+
+    const changes = [];
+    this._runTx(() => {
+      const oldMem = this._stmts.getMemoryByRel.get(relPath);
+      const otherIds = new Set(
+        this._stmts.allMemoryIds.all()
+          .filter((r) => r.rel_path !== relPath)
+          .map((r) => r.id)
+      );
+
+      let id = rawId;
+      if (otherIds.has(id)) {
+        id = `h-${date}-${slug}`;
+        let suffix = 2;
+        while (otherIds.has(id)) {
+          id = `h-${date}-${slug}-${suffix++}`;
+        }
+      }
+
+      const memObj = {
+        id,
+        date,
+        kind: (typeof fm.kind === 'string' && fm.kind) || 'journal',
+        title,
+        text: paragraphs,
+        place: typeof fm.place === 'string' ? fm.place : null,
+        source: typeof fm.source === 'string' && fm.source ? fm.source : fileName,
+        with: typeof fm.with === 'string' ? fm.with : null,
+        voice: (typeof fm.voice === 'string' && fm.voice) || 'human',
+        links,
+        motifs,
+        words,
+        ...(turns ? { turns } : {}),
+      };
+
+      this._stmts.upsertMemory.run(
+        sqlStr(relPath),
+        sqlStr(memObj.id),
+        sqlStr(rawId),
+        sqlStr(slug),
+        sqlStr(fileName),
+        sqlStr(memObj.date),
+        sqlStr(memObj.kind),
+        sqlStr(memObj.title),
+        sqlStr(memObj.voice),
+        sqlInt(memObj.words),
+        JSON.stringify(memObj)
+      );
+
+      const contentParts = [...paragraphs];
+      if (turns) {
+        for (const t of turns) {
+          if (t && t.text) contentParts.push(safeToString(t.text));
+        }
+      }
+      this._stmts.upsertSearch.run(
+        `mem-file:${relPath}`,
+        'memory',
+        sqlStr(memObj.id),
+        null,
+        null,
+        null,
+        '',
+        sqlStr(memObj.title),
+        sqlStr(memObj.kind),
+        sqlStr(memObj.date),
+        sqlStr(contentParts.join('\n\n'))
+      );
+
+      this._stmts.upsertFile.run(relPath, 'memory', sqlStr(memObj.id), sqlReal(st.mtimeMs), sqlInt(st.size));
+      changes.push({
+        kind: 'memory',
+        action: oldMem ? 'updated' : 'added',
+        id: memObj.id,
+      });
+    });
+
+    return { scanned: 1, updated: 1, removed: 0, changes };
+  }
+
+  async _syncSingleAgent(agentId, existingFiles) {
+    const agentDir = path.join(this.archiveDir, 'memory', 'agents', agentId);
+    const files = (await safeReadDir(agentDir))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+
+    const fileStats = [];
+    for (const fn of files) {
+      const st = await safeStat(path.join(agentDir, fn));
+      if (st && st.isFile()) {
+        fileStats.push({ fileName: fn, rel: `memory/agents/${agentId}/${fn}`, st });
+      }
+    }
+
+    const prefix = `memory/agents/${agentId}/`;
+    const prevRels = [];
+    for (const rel of existingFiles.keys()) {
+      if (rel.startsWith(prefix)) prevRels.push(rel);
+    }
+
+    let anyChanged = prevRels.length !== fileStats.length;
+    if (!anyChanged) {
+      for (const f of fileStats) {
+        if (!isSameStat(f.st, existingFiles.get(f.rel))) {
+          anyChanged = true;
+          break;
+        }
+      }
+    }
+    if (!anyChanged) {
+      return { scanned: fileStats.length, updated: 0, removed: 0, changes: [] };
+    }
+
+    const buckets = { understanding: [], interpretations: [], hypotheses: [], research: [] };
+    const entries = [];
+    const allFileRows = [];
+    const usedIds = new Set();
+    const trashEntries = await safeReadDir(path.join(this.archiveDir, 'trash', 'agent-memory'));
+    const agentPrefix = { claude: 'cl', codex: 'cx', antigravity: 'ag' }[agentId] || agentId.slice(0, 2);
+    const trashIdRe = new RegExp(`-(${agentPrefix}-[uihr]-\\d+)\\.json$`);
+    for (const td of trashEntries) {
+      if (!td.isFile()) continue;
+      const m = trashIdRe.exec(td.name);
+      if (m) usedIds.add(m[1]);
+    }
+    for (const f of fileStats) {
+      const raw = await safeReadText(path.join(agentDir, f.fileName));
+      const rows = parseJsonl(raw);
+      allFileRows.push({ fileName: f.fileName, rows });
+      for (const entry of rows) {
+        if (entry && typeof entry === 'object' && !Array.isArray(entry) && typeof entry.id === 'string' && entry.id.trim()) {
+          usedIds.add(entry.id.trim());
+        }
+      }
+    }
+    for (const { fileName, rows } of allFileRows) {
+      let fileSeq = 0;
+      for (const entry of rows) {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const bucket = bucketForEntry(entry, fileName);
+        const norm = normalizeAgentEntry(agentId, bucket, entry, buckets[bucket].length, usedIds);
+        buckets[bucket].push(norm);
+        entries.push({ bucket, fileName, seq: fileSeq++, norm });
+      }
+    }
+
+    const changes = [];
+    const agentSearchPrefix = `agent-row:${agentId}:`;
+    const agentFilePrefix = `memory/agents/${agentId}/`;
+    this._runTx(() => {
+      this._stmts.deleteSearchByPrefix.run(agentSearchPrefix, agentSearchPrefix);
+      this._stmts.deleteAgentMemoryByAgent.run(agentId);
+      this._stmts.deleteFilesByPrefix.run(agentFilePrefix, agentFilePrefix);
+
+      for (const { bucket, fileName, seq, norm } of entries) {
+        const dt = sqlStr(norm.date || norm.updated || norm.created, '');
+        const title = sqlStr(norm.title || norm.claim || norm.question || norm.id, '');
+        this._stmts.upsertAgentMemory.run(
+          sqlStr(agentId),
+          sqlStr(fileName),
+          sqlInt(seq),
+          sqlStr(norm.id),
+          sqlStr(bucket),
+          dt,
+          title,
+          JSON.stringify(norm)
+        );
+        const contentParts = [norm.text, norm.claim, norm.summary, ...(Array.isArray(norm.findings) ? norm.findings : [])]
+          .filter((x) => x != null && x !== '')
+          .map((x) => safeToString(x))
+          .filter(Boolean);
+        this._stmts.upsertSearch.run(
+          `agent-row:${agentId}:${fileName}:${seq}`,
+          'agent',
+          sqlStr(norm.id),
+          null,
+          null,
+          sqlNullableStr(norm.target),
+          sqlStr(agentId),
+          title,
+          sqlStr(norm.kind),
+          dt,
+          sqlStr(contentParts.join('\n\n'))
+        );
+      }
+
+      for (const f of fileStats) {
+        this._stmts.upsertFile.run(f.rel, 'agent_memory', sqlStr(agentId), sqlReal(f.st.mtimeMs), sqlInt(f.st.size));
+      }
+
+      changes.push({ kind: 'agent-memory', action: 'updated', id: agentId });
+    });
+
+    return { scanned: fileStats.length, updated: fileStats.length, removed: Math.max(0, prevRels.length - fileStats.length), changes };
+  }
+
+  async _syncSingleSummonFile(fileName, existingFiles) {
+    const rel = `summons/${fileName}`;
+    const filePath = path.join(this.archiveDir, 'summons', fileName);
+    const st = await safeStat(filePath);
+    const prevRow = existingFiles.get(rel);
+
+    if (!st || !st.isFile()) {
+      if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
+      const changes = [];
+      this._runTx(() => {
+        const oldS = this._stmts.getSummonByFile.get(fileName);
+        if (oldS) {
+          this._stmts.deleteSearchByKey.run(`summon-file:${fileName}`);
+          this._stmts.deleteSummonByFile.run(fileName);
+          changes.push({ kind: 'summons', action: 'removed', id: oldS.id });
+        }
+        this._stmts.deleteFile.run(rel);
+      });
+      return { scanned: 1, updated: 0, removed: 1, changes };
+    }
+
+    if (isSameStat(st, prevRow)) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
+
+    const s = await safeReadJson(filePath);
+    const changes = [];
+    this._runTx(() => {
+      const oldS = this._stmts.getSummonByFile.get(fileName);
+      if (!s || typeof s !== 'object' || Array.isArray(s)) {
+        if (oldS) {
+          this._stmts.deleteSearchByKey.run(`summon-file:${fileName}`);
+          this._stmts.deleteSummonByFile.run(fileName);
+          changes.push({ kind: 'summons', action: 'removed', id: oldS.id });
+        }
+        this._stmts.upsertFile.run(rel, 'summons', sqlStr(fileName), sqlReal(st.mtimeMs), sqlInt(st.size));
+        return;
+      }
+
+      const anchorRaw = s.anchor && typeof s.anchor === 'object' ? s.anchor : {};
+      const residueRaw = s.residue && typeof s.residue === 'object' ? s.residue : {};
+      const response = Array.isArray(s.response)
+        ? s.response.map((p) => safeToString(p))
+        : (typeof s.response === 'string' && s.response.trim() ? splitParagraphs(s.response) : []);
+
+      const norm = {
+        id: (typeof s.id === 'string' && s.id) || path.basename(fileName, '.json'),
+        date: (typeof s.date === 'string' && s.date) || todayIso(),
+        surface: (typeof s.surface === 'string' && s.surface) || 'reader',
+        agent: (typeof s.agent === 'string' && s.agent) || 'claude',
+        anchor: {
+          ref: anchorRaw.ref || anchorRaw.block || anchorRaw.textId || null,
+          quote: typeof anchorRaw.quote === 'string' ? anchorRaw.quote : '',
+        },
+        prompt: typeof s.prompt === 'string' ? s.prompt : (Array.isArray(s.prompt) ? s.prompt.map((x) => safeToString(x)).join(' ') : ''),
+        response,
+        followups: Array.isArray(s.followups) ? s.followups : [],
+        residue: {
+          gloss: typeof residueRaw.gloss === 'string' ? residueRaw.gloss : '',
+          crossrefs: Array.isArray(residueRaw.crossrefs) ? residueRaw.crossrefs : [],
+          memory: Array.isArray(residueRaw.memory) ? residueRaw.memory : [],
+          ...(residueRaw.hypothesis ? { hypothesis: residueRaw.hypothesis } : {}),
+        },
+      };
+
+      this._stmts.upsertSummon.run(
+        sqlStr(fileName),
+        sqlStr(norm.id),
+        sqlStr(norm.date),
+        sqlStr(norm.agent),
+        sqlStr(norm.surface),
+        sqlNullableStr(norm.anchor.ref),
+        sqlStr(norm.anchor.quote),
+        sqlStr(norm.prompt),
+        JSON.stringify(norm)
+      );
+
+      const contentParts = [
+        norm.prompt,
+        norm.anchor.quote,
+        norm.residue.gloss,
+        ...norm.response,
+        ...norm.followups.map((f) => (f && f.text ? safeToString(f.text) : '')),
+      ].filter(Boolean);
+
+      this._stmts.upsertSearch.run(
+        `summon-file:${fileName}`,
+        'summons',
+        sqlStr(norm.id),
+        null,
+        null,
+        sqlNullableStr(norm.anchor.ref),
+        sqlStr(norm.agent),
+        sqlStr(norm.residue.gloss || norm.prompt || norm.id),
+        sqlStr(norm.surface),
+        sqlStr(norm.date),
+        sqlStr(contentParts.join('\n\n'))
+      );
+
+      this._stmts.upsertFile.run(rel, 'summons', sqlStr(norm.id), sqlReal(st.mtimeMs), sqlInt(st.size));
+      changes.push({
+        kind: 'summons',
+        action: oldS ? 'updated' : 'added',
+        id: norm.id,
+      });
+    });
+
+    return { scanned: 1, updated: 1, removed: 0, changes };
+  }
+
+  async _syncStateFile(existingFiles) {
+    const rel = 'state.json';
+    const filePath = path.join(this.archiveDir, 'state.json');
+    const st = await safeStat(filePath);
+    const prevRow = existingFiles.get(rel);
+
+    if (!st || !st.isFile()) {
+      if (!prevRow) return { scanned: 1, updated: 0, removed: 0, changes: [] };
+      this._runTx(() => {
+        this._stmts.upsertState.run('{}');
+        this._stmts.deleteFile.run(rel);
+      });
+      return { scanned: 1, updated: 0, removed: 1, changes: [{ kind: 'state', action: 'updated', id: 'state' }] };
+    }
+
+    if (isSameStat(st, prevRow)) {
+      return { scanned: 1, updated: 0, removed: 0, changes: [] };
+    }
+
+    let stateObj = {};
+    const parsed = await safeReadJson(filePath);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      stateObj = parsed;
+    }
+
+    this._runTx(() => {
+      this._stmts.upsertState.run(JSON.stringify(stateObj));
+      this._stmts.upsertFile.run(rel, 'state', 'state', sqlReal(st.mtimeMs), sqlInt(st.size));
+    });
+    return { scanned: 1, updated: 1, removed: 0, changes: [{ kind: 'state', action: 'updated', id: 'state' }] };
+  }
+
+  _resolveAllNoteLinks() {
+    const allNotes = this._stmts.allLinkedNoteTargets.all();
+    const byRelLower = new Map();
+    const byStemLower = new Map();
+    const byAliasLower = new Map();
+
+    const addToBucket = (map, key, id) => {
+      if (!key) return;
+      let arr = map.get(key);
+      if (!arr) { arr = []; map.set(key, arr); }
+      if (!arr.includes(id)) arr.push(id);
+    };
+
+    for (const n of allNotes) {
+      const relLower = n.rel_path.toLowerCase();
+      byRelLower.set(relLower, n.id);
+      if (n.ext && relLower.endsWith(n.ext)) {
+        byRelLower.set(relLower.slice(0, -n.ext.length), n.id);
+      }
+      const stem = (n.ext && n.file_name.toLowerCase().endsWith(n.ext))
+        ? n.file_name.slice(0, -n.ext.length).toLowerCase()
+        : n.file_name.toLowerCase();
+      addToBucket(byStemLower, stem, n.id);
+      addToBucket(byStemLower, n.file_name.toLowerCase(), n.id);
+      if (n.title) addToBucket(byAliasLower, n.title.toLowerCase(), n.id);
+      try {
+        const aliases = JSON.parse(n.aliases_json || '[]');
+        for (const a of aliases) {
+          if (a) addToBucket(byAliasLower, String(a).toLowerCase(), n.id);
+        }
+      } catch {}
+    }
+
+    const resolveTarget = (srcId, targetRaw, kind) => {
+      const raw = String(targetRaw || '').trim();
+      if (!raw) return { targetId: srcId, status: 'resolved' };
+
+      const srcRel = srcId.startsWith('note:') ? srcId.slice(5) : '';
+      const srcDir = path.posix.dirname(srcRel) === '.' ? '' : path.posix.dirname(srcRel);
+      const normRaw = toPosixRel(raw);
+
+      if (kind === 'markdown' || normRaw.startsWith('./') || normRaw.startsWith('../')) {
+        const joined = path.posix.normalize(srcDir ? `${srcDir}/${normRaw}` : normRaw).toLowerCase();
+        if (byRelLower.has(joined)) return { targetId: byRelLower.get(joined), status: 'resolved' };
+      }
+
+      const lower = normRaw.toLowerCase();
+      if (byRelLower.has(lower)) return { targetId: byRelLower.get(lower), status: 'resolved' };
+
+      const stemHits = byStemLower.get(lower);
+      if (stemHits && stemHits.length === 1) return { targetId: stemHits[0], status: 'resolved' };
+      if (stemHits && stemHits.length > 1) return { targetId: null, status: 'ambiguous' };
+
+      const aliasHits = byAliasLower.get(lower);
+      if (aliasHits && aliasHits.length === 1) return { targetId: aliasHits[0], status: 'resolved' };
+      if (aliasHits && aliasHits.length > 1) return { targetId: null, status: 'ambiguous' };
+
+      return { targetId: null, status: 'unresolved' };
+    };
+
+    const links = this._stmts.allNonExternalNoteLinks.all();
+    for (const lnk of links) {
+      const res = resolveTarget(lnk.src_id, lnk.target_raw, lnk.kind);
+      if (res.targetId !== lnk.target_id || res.status !== lnk.status) {
+        this._stmts.updateNoteLinkResolution.run(res.targetId, res.status, lnk.id);
+      }
+    }
+  }
+
+  async _syncLinkedNotes(existingFiles, onlyNoteRels = null) {
+    const notesRoot = path.join(this.archiveDir, 'memory', 'notes');
+    const isFullScan = onlyNoteRels === null;
+    const candidates = isFullScan
+      ? await walkLinkedNoteFiles(notesRoot)
+      : onlyNoteRels.map((rel) => ({
+          rel,
+          abs: path.join(notesRoot, ...rel.split('/')),
+          ext: path.posix.extname(rel).toLowerCase(),
+        }));
+
+    const statted = await mapConcurrent(candidates, STAT_CONCURRENCY, async (c) => {
+      const st = await safeStat(c.abs);
+      return { ...c, fileRel: `memory/notes/${c.rel}`, st };
+    });
+
+    const toUpdate = [];
+    const toRemove = [];
+    for (const item of statted) {
+      if (!item.st || !item.st.isFile()) {
+        if (existingFiles.has(item.fileRel) || this._stmts.getLinkedNoteByRel.get(item.rel)) {
+          toRemove.push(item);
+        }
+        continue;
+      }
+      if (!isSameStat(item.st, existingFiles.get(item.fileRel))) {
+        toUpdate.push(item);
+      }
+    }
+
+    if (isFullScan) {
+      const diskSet = new Set(statted.filter((s) => s.st && s.st.isFile()).map((s) => s.fileRel));
+      for (const [rel, row] of existingFiles) {
+        if (row.kind === 'linked_note' && !diskSet.has(rel)) {
+          const noteRel = rel.slice('memory/notes/'.length);
+          toRemove.push({ rel: noteRel, fileRel: rel });
+        }
+      }
+    }
+
+    if (toUpdate.length === 0 && toRemove.length === 0) {
+      return { scanned: statted.length, updated: 0, removed: 0, changes: [] };
+    }
+
+    const changes = [];
+    let updated = 0;
+    let removed = 0;
+    let noteSetChanged = false;
+
+    if (toRemove.length > 0) {
+      this._runTx(() => {
+        for (const item of toRemove) {
+          const old = this._stmts.getLinkedNoteByRel.get(item.rel);
+          const id = old ? old.id : `note:${item.rel}`;
+          this._stmts.deleteNoteLinksBySrc.run(id);
+          this._stmts.deleteSearchByKey.run(`note-doc:${item.rel}`);
+          this._stmts.deleteLinkedNoteByRel.run(item.rel);
+          this._stmts.deleteFile.run(item.fileRel);
+          changes.push({ kind: 'note-doc', action: 'removed', id, relPath: item.rel });
+          removed++;
+          noteSetChanged = true;
+        }
+      });
+    }
+
+    const NOTE_BATCH = 40;
+    for (let i = 0; i < toUpdate.length; i += NOTE_BATCH) {
+      const batch = toUpdate.slice(i, i + NOTE_BATCH);
+      const parsedBatch = await mapConcurrent(batch, 16, async (item) => {
+        const raw = (await safeReadText(item.abs)) || '';
+        const parsed = parseLinkedNoteContent(item.rel, item.ext, raw, item.st.mtimeMs);
+        return { item, parsed };
+      });
+
+      this._runTx(() => {
+        for (const { item, parsed } of parsedBatch) {
+          const existed = Boolean(this._stmts.getLinkedNoteByRel.get(item.rel));
+          if (!existed) noteSetChanged = true;
+
+          this._stmts.upsertLinkedNote.run(
+            sqlStr(parsed.id),
+            sqlStr(parsed.relPath),
+            sqlStr(parsed.folder),
+            sqlStr(parsed.fileName),
+            sqlStr(parsed.ext),
+            sqlStr(parsed.title),
+            sqlStr(parsed.created),
+            sqlStr(parsed.updated),
+            sqlReal(item.st.mtimeMs),
+            sqlInt(item.st.size),
+            sqlInt(parsed.words),
+            JSON.stringify(parsed.tags),
+            JSON.stringify(parsed.aliases),
+            JSON.stringify(parsed.headings),
+            JSON.stringify(parsed.blocks),
+            JSON.stringify(parsed.tasks),
+            JSON.stringify(parsed.features),
+            JSON.stringify(parsed.meta)
+          );
+
+          this._stmts.deleteNoteLinksBySrc.run(parsed.id);
+          for (const lnk of parsed.rawLinks) {
+            this._stmts.insertNoteLink.run(
+              sqlStr(parsed.id),
+              sqlStr(lnk.targetRaw),
+              null,
+              sqlNullableStr(lnk.heading),
+              sqlNullableStr(lnk.blockId),
+              sqlNullableStr(lnk.alias),
+              sqlStr(lnk.kind),
+              sqlInt(lnk.line, 1),
+              lnk.external ? 'external' : 'unresolved'
+            );
+          }
+
+          this._stmts.upsertSearch.run(
+            `note-doc:${parsed.relPath}`,
+            'note-doc',
+            sqlStr(parsed.id),
+            null,
+            null,
+            null,
+            '',
+            sqlStr(parsed.title),
+            sqlStr(parsed.folder),
+            sqlStr(parsed.updated),
+            sqlStr(parsed.plainText)
+          );
+
+          this._stmts.upsertFile.run(item.fileRel, 'linked_note', sqlStr(parsed.id), sqlReal(item.st.mtimeMs), sqlInt(item.st.size));
+          changes.push({
+            kind: 'note-doc',
+            action: existed ? 'updated' : 'added',
+            id: parsed.id,
+            relPath: parsed.relPath,
+          });
+          updated++;
+        }
+      });
+    }
+
+    if (updated > 0 || noteSetChanged) {
+      this._runTx(() => {
+        this._resolveAllNoteLinks();
+      });
+    }
+
+    return { scanned: statted.length, updated, removed, changes };
+  }
+
+  // ---------- Query methods ----------
+
+  getHealth() {
+    this._ensureOpen();
+    const db = this.db;
+    const countOf = (table) => Number(db.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get()?.c || 0);
+    return {
+      ok: true,
+      archive: this.archiveDir,
+      counts: {
+        works: countOf('works'),
+        texts: countOf('texts'),
+        annotations: countOf('annotations'),
+        manuscripts: countOf('manuscripts'),
+        memory: countOf('memories'),
+        summons: countOf('summons'),
+      },
+    };
+  }
+
+  getState() {
+    this._ensureOpen();
+    const row = this._stmts.getState.get();
+    if (!row) return {};
+    const parsed = parseCachedJson(row.data_json);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  }
+
+  _hydrateLinkedNoteRow(row) {
+    if (!row) return null;
+    return {
+      id: row.id,
+      relPath: row.rel_path,
+      folder: row.folder,
+      fileName: row.file_name,
+      ext: row.ext,
+      title: row.title,
+      created: row.created,
+      updated: row.updated,
+      mtimeMs: row.mtime_ms,
+      size: row.size,
+      words: row.words,
+      tags: parseCachedJson(row.tags_json || '[]'),
+      aliases: parseCachedJson(row.aliases_json || '[]'),
+      headings: parseCachedJson(row.headings_json || '[]'),
+      blocks: parseCachedJson(row.blocks_json || '[]'),
+      tasks: parseCachedJson(row.tasks_json || '[]'),
+      features: parseCachedJson(row.features_json || '{}'),
+      meta: parseCachedJson(row.meta_json || '{}'),
+    };
+  }
+
+  getLinkedNotes({ folder = null } = {}) {
+    this._ensureOpen();
+    const rows = folder !== null
+      ? this.db.prepare('SELECT * FROM linked_notes WHERE folder = ? ORDER BY rel_path ASC').all(folder)
+      : this.db.prepare('SELECT * FROM linked_notes ORDER BY rel_path ASC').all();
+    return rows.map((r) => this._hydrateLinkedNoteRow(r));
+  }
+
+  getLinkedNoteById(id) {
+    this._ensureOpen();
+    const row = this.db.prepare('SELECT * FROM linked_notes WHERE id = ?').get(id);
+    return this._hydrateLinkedNoteRow(row);
+  }
+
+  getNoteLinks(noteId) {
+    this._ensureOpen();
+    return this.db
+      .prepare('SELECT src_id AS srcId, target_raw AS targetRaw, target_id AS targetId, heading, block_id AS blockId, alias, kind, line, status FROM note_links WHERE src_id = ? ORDER BY line ASC, id ASC')
+      .all(noteId);
+  }
+
+  getNoteBacklinks(noteId) {
+    this._ensureOpen();
+    return this.db
+      .prepare('SELECT src_id AS srcId, target_raw AS targetRaw, target_id AS targetId, heading, block_id AS blockId, alias, kind, line, status FROM note_links WHERE target_id = ? ORDER BY src_id ASC, line ASC')
+      .all(noteId);
+  }
+
+  getWorkById(workId) {
+    this._ensureOpen();
+    const row = this._stmts.getWorkById.get(workId);
+    if (!row) return null;
+    const work = parseCachedJson(row.meta_json);
+    const textIds = this.db
+      .prepare('SELECT id FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC')
+      .all(row.dir_name)
+      .map((r) => r.id);
+    const annCount = Number(
+      this.db.prepare('SELECT COUNT(*) AS c FROM annotations WHERE work_id = ?').get(work.id)?.c || 0
+    );
+    work.anchorTexts = textIds;
+    work.annotationsInCorpus = annCount;
+    work.annotationCount = annCount;
+    return work;
+  }
+
+  _readChapterBlocksSync(textId, dirName, fileName) {
+    const filePath = path.join(this.archiveDir, 'books', dirName, 'text', fileName);
+    try {
+      const raw = fs.readFileSync(filePath, 'utf8');
+      const ch = JSON.parse(raw);
+      return normalizeBlocksAndFootnotes(textId, ch.blocks, ch.footnotes);
+    } catch {
+      return { blocks: [], footnotes: [] };
+    }
+  }
+
+  getTextById(textId) {
+    this._ensureOpen();
+    const row = this.db
+      .prepare(
+        `SELECT id, work_id, dir_name, file_name, seq, title, label, short, form, author, translator, source_json,
+                words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
+         FROM texts WHERE id = ? ORDER BY dir_name ASC, seq ASC LIMIT 1`
+      )
+      .get(textId);
+    if (!row) return null;
+
+    const prevRow = this.db
+      .prepare('SELECT id FROM texts WHERE dir_name = ? AND seq < ? ORDER BY seq DESC LIMIT 1')
+      .get(row.dir_name, row.seq);
+    const nextRow = this.db
+      .prepare('SELECT id FROM texts WHERE dir_name = ? AND seq > ? ORDER BY seq ASC LIMIT 1')
+      .get(row.dir_name, row.seq);
+    const annRows = this.db
+      .prepare('SELECT id, date, data_json FROM annotations WHERE text_id = ?')
+      .all(textId);
+    annRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
+    const extra = row.extra_json && row.extra_json !== '{}' ? parseCachedJson(row.extra_json) : {};
+    const { blocks, footnotes } = this._readChapterBlocksSync(row.id, row.dir_name, row.file_name);
+
+    return {
+      ...extra,
+      id: row.id,
+      workId: row.work_id,
+      title: row.title,
+      label: row.label,
+      short: row.short,
+      form: row.form,
+      author: row.author,
+      translator: row.translator,
+      source: parseCachedJson(row.source_json),
+      words: row.words,
+      chars: row.chars,
+      blockCount: row.block_count,
+      paragraphs: row.paragraphs,
+      speeches: row.speeches,
+      stanzas: row.stanzas,
+      lines: row.lines,
+      blocks,
+      footnotes,
+      annotations: annRows.map((r) => parseCachedJson(r.data_json)),
+      prevId: prevRow ? prevRow.id : null,
+      nextId: nextRow ? nextRow.id : null,
+    };
+  }
+
+  getTextsByIds(ids) {
+    this._ensureOpen();
+    if (!Array.isArray(ids) || ids.length === 0) return [];
+    const out = [];
+    for (const id of ids) {
+      const t = this.getTextById(id);
+      if (t) out.push(t);
+    }
+    return out;
+  }
+
+  getWorkTexts(workId, { includeBlocks = false } = {}) {
+    this._ensureOpen();
+    const wRow = this._stmts.getWorkById.get(workId);
+    const rows = wRow
+      ? this.db
+          .prepare(
+            `SELECT id, work_id, dir_name, file_name, title, label, short, form, author, translator, source_json,
+                    words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
+             FROM texts WHERE dir_name = ? ORDER BY seq ASC, file_name ASC`
+          )
+          .all(wRow.dir_name)
+      : this.db
+          .prepare(
+            `SELECT id, work_id, dir_name, file_name, title, label, short, form, author, translator, source_json,
+                    words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
+             FROM texts WHERE work_id = ? ORDER BY dir_name ASC, seq ASC, file_name ASC`
+          )
+          .all(workId);
+
+    const sourceCache = new Map();
+    const parseSource = (s) => {
+      let val = sourceCache.get(s);
+      if (val === undefined) { val = parseCachedJson(s); sourceCache.set(s, val); }
+      return val;
+    };
+    return rows.map((row) => {
+      const extra = row.extra_json && row.extra_json !== '{}' ? parseCachedJson(row.extra_json) : {};
+      const body = includeBlocks
+        ? this._readChapterBlocksSync(row.id, row.dir_name, row.file_name)
+        : { blocks: [], footnotes: [] };
+      return {
+        ...extra,
+        id: row.id,
+        workId: row.work_id,
+        title: row.title,
+        label: row.label,
+        short: row.short,
+        form: row.form,
+        author: row.author,
+        translator: row.translator,
+        source: parseSource(row.source_json),
+        words: row.words,
+        chars: row.chars,
+        blockCount: row.block_count,
+        paragraphs: row.paragraphs,
+        speeches: row.speeches,
+        stanzas: row.stanzas,
+        lines: row.lines,
+        blocks: body.blocks,
+        footnotes: body.footnotes,
+        ...(includeBlocks ? {} : { _blocksLoaded: false }),
+      };
+    });
+  }
+
+  loadArchiveData({ includeBlocks = true } = {}) {
+    this._ensureOpen();
+    const db = this.db;
+
+    // 1. Works (sorted by dir_name naturalSort; keyed by dir_name so duplicate workIds both appear)
+    const workRows = db.prepare('SELECT dir_name, id, meta_json FROM works').all();
+    workRows.sort((a, b) => naturalSort(a.dir_name, b.dir_name));
+
+    const works = [];
+    const workByDir = new Map();
+    const worksById = new Map();
+    const dirOrder = new Map();
+    for (let i = 0; i < workRows.length; i++) {
+      const w = parseCachedJson(workRows[i].meta_json);
+      w.anchorTexts = [];
+      w.annotationsInCorpus = 0;
+      w.annotationCount = 0;
+      works.push(w);
+      workByDir.set(workRows[i].dir_name, w);
+      dirOrder.set(workRows[i].dir_name, i);
+      let list = worksById.get(w.id);
+      if (!list) { list = []; worksById.set(w.id, list); }
+      list.push(w);
+    }
+
+    // 2. Texts (ordered by book dir_name naturalSort, then chapter seq)
+    const textRows = db
+      .prepare(
+        `SELECT dir_name, file_name, id, work_id, seq, title, label, short, form, author, translator, source_json,
+                words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
+         FROM texts`
+      )
+      .all();
+    textRows.sort((a, b) => {
+      const da = dirOrder.get(a.dir_name) ?? 1e9;
+      const dbIdx = dirOrder.get(b.dir_name) ?? 1e9;
+      if (da !== dbIdx) return da - dbIdx;
+      return a.seq - b.seq;
+    });
+
+    const sourceCache = new Map();
+    const texts = new Array(textRows.length);
+    for (let i = 0; i < textRows.length; i++) {
+      const r = textRows[i];
+      let src = sourceCache.get(r.source_json);
+      if (src === undefined) {
+        src = parseCachedJson(r.source_json);
+        sourceCache.set(r.source_json, src);
+      }
+      const extra = r.extra_json && r.extra_json !== '{}' ? parseCachedJson(r.extra_json) : null;
+      const body = includeBlocks
+        ? this._readChapterBlocksSync(r.id, r.dir_name, r.file_name)
+        : null;
+      const obj = {
+        ...(extra || {}),
+        id: r.id,
+        workId: r.work_id,
+        title: r.title,
+        label: r.label,
+        short: r.short,
+        form: r.form,
+        author: r.author,
+        translator: r.translator,
+        source: src,
+        words: r.words,
+        chars: r.chars,
+        blockCount: r.block_count,
+        paragraphs: r.paragraphs,
+        speeches: r.speeches,
+        stanzas: r.stanzas,
+        lines: r.lines,
+        blocks: body ? body.blocks : [],
+        footnotes: body ? body.footnotes : [],
+        ...(includeBlocks ? {} : { _blocksLoaded: false }),
+      };
+      texts[i] = obj;
+      const w = workByDir.get(r.dir_name);
+      if (w) w.anchorTexts.push(r.id);
+    }
+
+    // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
+    const annRows = db.prepare('SELECT file_name, seq, has_explicit_id, data_json FROM annotations').all();
+    annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
+    const annotations = new Array(annRows.length);
+    for (let i = 0; i < annRows.length; i++) {
+      const a = parseCachedJson(annRows[i].data_json);
+      if (!annRows[i].has_explicit_id || !a.id) {
+        a.id = `a-${String(i + 1).padStart(3, '0')}`;
+      }
+      annotations[i] = a;
+      const wList = worksById.get(a.workId);
+      if (wList) {
+        for (const w of wList) {
+          w.annotationsInCorpus += 1;
+          w.annotationCount += 1;
+        }
+      }
+    }
+    annotations.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
+
+    // 4. Manuscripts + chapters (keyed by dir_name)
+    const msRows = db.prepare('SELECT dir_name, id, data_json FROM manuscripts').all();
+    msRows.sort((a, b) => naturalSort(a.dir_name, b.dir_name));
+    const chRows = db
+      .prepare('SELECT dir_name, seq, data_json FROM manuscript_chapters ORDER BY dir_name ASC, seq ASC')
+      .all();
+    const chByDir = new Map();
+    for (const r of chRows) {
+      let arr = chByDir.get(r.dir_name);
+      if (!arr) {
+        arr = [];
+        chByDir.set(r.dir_name, arr);
+      }
+      arr.push(parseCachedJson(r.data_json));
+    }
+    const manuscripts = msRows.map((r) => {
+      const m = parseCachedJson(r.data_json);
+      m.chapters = chByDir.get(r.dir_name) || [];
+      return m;
+    });
+
+    // 5. Memories (deterministic dedup in rel_path naturalSort order)
+    const memRows = db.prepare('SELECT rel_path, raw_id, slug, date, data_json FROM memories').all();
+    memRows.sort((a, b) => naturalSort(a.rel_path, b.rel_path));
+    const seenMemIds = new Set();
+    const memories = memRows.map((r) => {
+      const m = parseCachedJson(r.data_json);
+      let id = r.raw_id || m.id;
+      if (seenMemIds.has(id)) {
+        id = `h-${r.date}-${r.slug || 'entry'}`;
+        let suffix = 2;
+        while (seenMemIds.has(id)) id = `h-${r.date}-${r.slug || 'entry'}-${suffix++}`;
+      }
+      seenMemIds.add(id);
+      m.id = id;
+      return m;
+    });
+    memories.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
+
+    // 6. Agent memory
+    const agentMemory = {};
+    for (const aid of AGENT_IDS) {
+      agentMemory[aid] = { understanding: [], interpretations: [], hypotheses: [], research: [] };
+    }
+    const amRows = db
+      .prepare('SELECT agent_id, file_name, seq, bucket, data_json FROM agent_memory')
+      .all();
+    amRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
+    for (const r of amRows) {
+      if (agentMemory[r.agent_id] && agentMemory[r.agent_id][r.bucket]) {
+        agentMemory[r.agent_id][r.bucket].push(parseCachedJson(r.data_json));
+      }
+    }
+
+    // 7. Summons
+    const sumRows = db.prepare('SELECT id, date, data_json FROM summons').all();
+    sumRows.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : naturalSort(a.id, b.id)));
+    const summons = sumRows.map((r) => parseCachedJson(r.data_json));
+
+    // 8. State
+    const state = this.getState();
+
+    return {
+      works,
+      texts,
+      annotations,
+      manuscripts,
+      memories,
+      agentMemory,
+      summons,
+      state,
+    };
+  }
+
+  // ---------- File Watcher ----------
+
+  startWatching() {
+    if (this.watching || this.closed) return;
+    if (!fs.existsSync(this.archiveDir)) return;
+
+    const onFsEvent = (_eventType, filename) => {
+      if (this.closed) return;
+      if (!filename) {
+        this._watchNeedsFullScan = true;
+      } else {
+        const rel = toPosixRel(String(filename));
+        if (isIgnoredWatchPath(rel)) return;
+        this._watchDirtyPaths.add(rel);
+      }
+      this._scheduleWatchSync();
+    };
+
+    try {
+      const w = fs.watch(this.archiveDir, { recursive: true, persistent: false }, onFsEvent);
+      w.on('error', () => {
+        this._watchNeedsFullScan = true;
+      });
+      this._watchers.push(w);
+      this.watching = true;
+    } catch {
+      const dirsToWatch = [
+        '',
+        'books',
+        'notes',
+        'manuscripts',
+        'memory/yours',
+        'memory/her',
+        'memory/notes',
+        'memory/agents/claude',
+        'memory/agents/codex',
+        'memory/agents/antigravity',
+        'summons',
+      ];
+      for (const sub of dirsToWatch) {
+        const target = sub ? path.join(this.archiveDir, sub) : this.archiveDir;
+        if (!fs.existsSync(target)) continue;
+        try {
+          const w = fs.watch(target, { persistent: false }, (_ev, fn) => {
+            if (this.closed) return;
+            if (!fn) {
+              this._watchNeedsFullScan = true;
+            } else {
+              const rel = toPosixRel(sub ? `${sub}/${fn}` : String(fn));
+              if (isIgnoredWatchPath(rel)) return;
+              this._watchDirtyPaths.add(rel);
+            }
+            this._scheduleWatchSync();
+          });
+          w.on('error', () => {
+            this._watchNeedsFullScan = true;
+          });
+          this._watchers.push(w);
+        } catch {}
+      }
+      this.watching = this._watchers.length > 0;
+    }
+  }
+
+  _scheduleWatchSync() {
+    if (this._watchTimer) clearTimeout(this._watchTimer);
+    this._watchTimer = setTimeout(() => {
+      this._watchTimer = null;
+      if (this.closed) return;
+      this.sync().catch((err) => {
+        this.emit('error', err);
+      });
+    }, WATCH_DEBOUNCE_MS);
+    if (typeof this._watchTimer.unref === 'function') {
+      this._watchTimer.unref();
+    }
+  }
+
+  stopWatching() {
+    if (this._watchTimer) {
+      clearTimeout(this._watchTimer);
+      this._watchTimer = null;
+    }
+    for (const w of this._watchers) {
+      try { w.close(); } catch {}
+    }
+    this._watchers = [];
+    this.watching = false;
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    this.stopWatching();
+    if (this.db) {
+      try {
+        if (!this.inMemory) {
+          this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+        }
+      } catch {}
+      try {
+        this.db.close();
+      } catch {}
+      this.db = null;
+      this._stmts = null;
+    }
+  }
+}
+
+// ---------- Active index registry ----------
+
+const activeRegistry = new Map();
+
+export function retainArchiveIndex(archiveDir, { watch = false } = {}) {
+  const key = path.resolve(archiveDir);
+  let entry = activeRegistry.get(key);
+  if (!entry || entry.index.closed) {
+    const index = new ArchiveIndex(key).open();
+    entry = { index, refs: 0 };
+    activeRegistry.set(key, entry);
+  }
+  entry.refs += 1;
+  if (watch && !entry.index.watching) {
+    entry.index.startWatching();
+  }
+  return entry.index;
+}
+
+export function releaseArchiveIndex(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const entry = activeRegistry.get(key);
+  if (!entry) return;
+  entry.refs -= 1;
+  if (entry.refs <= 0) {
+    activeRegistry.delete(key);
+    entry.index.close();
+  }
+}
+
+export function getActiveArchiveIndex(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const entry = activeRegistry.get(key);
+  if (!entry || entry.index.closed) return null;
+  return entry.index;
+}
+
+export async function withArchiveIndex(archiveDir, fn) {
+  const key = path.resolve(archiveDir);
+  const existing = getActiveArchiveIndex(key);
+  if (existing) {
+    try {
+      return await fn(existing);
+    } catch (err) {
+      if (!existing.closed && isCorruptDbError(err)) {
+        existing._recoverFromCorruption();
+        await existing.sync({ force: true });
+        return await fn(existing);
+      }
+      throw err;
+    }
+  }
+  const temp = new ArchiveIndex(key).open();
+  try {
+    try {
+      return await fn(temp);
+    } catch (err) {
+      if (!temp.closed && isCorruptDbError(err)) {
+        temp._recoverFromCorruption();
+        await temp.sync({ force: true });
+        return await fn(temp);
+      }
+      throw err;
+    }
+  } finally {
+    temp.close();
+  }
+}
+
+export function closeArchiveIndex(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const entry = activeRegistry.get(key);
+  if (entry) {
+    activeRegistry.delete(key);
+    entry.index.close();
+  }
+}
+
+export function closeAllArchiveIndexes() {
+  for (const [, entry] of activeRegistry) {
+    entry.index.close();
+  }
+  activeRegistry.clear();
+}
+
+export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null) {
+  const idx = getActiveArchiveIndex(archiveDir);
+  if (!idx) return null;
+  if (dirtyRelPaths && dirtyRelPaths.length > 0) {
+    return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)) });
+  }
+  return idx.sync({ force: true });
+}
