@@ -5,6 +5,8 @@ import {
   escapeXml,
   formatBibliographyInlines,
   inlinesToPlainText,
+  isFenceLine,
+  isFootnoteLazyContinuation,
   loadArchiveSources,
   loadManuscriptForExport,
   parseAuthorField,
@@ -144,11 +146,12 @@ function collectDefinedFootnoteLabels(lines) {
   const defined = new Set();
   let inFence = false;
   let fenceChar = '';
+  let fenceLen = 0;
   for (const line of lines) {
-    const fence = /^(`{3,}|~{3,})/.exec(line.trim());
+    const fence = isFenceLine(line, { allowQuoted: true });
     if (fence) {
-      if (!inFence) { inFence = true; fenceChar = fence[1][0]; }
-      else if (fence[1][0] === fenceChar) { inFence = false; fenceChar = ''; }
+      if (!inFence) { inFence = true; fenceChar = fence[1][0]; fenceLen = fence[1].length; }
+      else if (fence[1][0] === fenceChar && fence[1].length >= fenceLen && !fence[2]) { inFence = false; fenceChar = ''; fenceLen = 0; }
       continue;
     }
     if (!inFence) {
@@ -165,13 +168,16 @@ function stripFootnotesFromMarkdown(raw) {
   const out = [];
   let inFence = false;
   let fenceChar = '';
+  let fenceLen = 0;
+  let blankRunOutsideFence = 0;
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    const fence = /^(`{3,}|~{3,})/.exec(line.trim());
+    const fence = isFenceLine(line, { allowQuoted: true });
     if (fence) {
-      if (!inFence) { inFence = true; fenceChar = fence[1][0]; }
-      else if (fence[1][0] === fenceChar) { inFence = false; fenceChar = ''; }
+      if (!inFence) { inFence = true; fenceChar = fence[1][0]; fenceLen = fence[1].length; }
+      else if (fence[1][0] === fenceChar && fence[1].length >= fenceLen && !fence[2]) { inFence = false; fenceChar = ''; fenceLen = 0; }
+      blankRunOutsideFence = 0;
       out.push(line);
       i++;
       continue;
@@ -193,7 +199,7 @@ function stripFootnotesFromMarkdown(raw) {
           } else {
             break;
           }
-        } else if (!sawBlank && !/^(?:\[\^[^\s\]]+\]:|#{1,6}\s|>|[-*+]\s|\d+[.)]\s|```|~~~|\*\s*\*\s*\*|-\s*-\s*-|_\s*_\s*_|\|)/.test(next)) {
+        } else if (!sawBlank && isFootnoteLazyContinuation(next)) {
           i++;
         } else {
           break;
@@ -204,20 +210,25 @@ function stripFootnotesFromMarkdown(raw) {
     if (inFence) {
       out.push(line);
     } else {
-      out.push(
-        transformOutsideCodeSpans(line, (chunk) =>
-          chunk.replace(/\[\^([^\s\]]+)\]/g, (full, lbl) => (definedLabels.has(lbl) ? '' : full))
-        )
+      const cleaned = transformOutsideCodeSpans(line, (chunk) =>
+        chunk.replace(/\[\^([^\s\]]+)\]/g, (full, lbl) => (definedLabels.has(lbl) ? '' : full))
       );
+      if (cleaned.trim() === '') {
+        blankRunOutsideFence++;
+        if (blankRunOutsideFence <= 1) out.push(cleaned);
+      } else {
+        blankRunOutsideFence = 0;
+        out.push(cleaned);
+      }
     }
     i++;
   }
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trimEnd();
+  return out.join('\n').trimEnd();
 }
 
 /**
  * Scope chapter footnote labels so two chapters defining `[^1]` do not collide in a single combined file.
- * Only touches labels that are actually defined as footnotes, skipping fenced and inline code.
+ * Only touches labels that are actually defined as footnotes, skipping fenced (including quoted) and inline code.
  */
 function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
   const text = String(raw || '').replace(/\r\n?/g, '\n');
@@ -242,12 +253,13 @@ function scopeChapterFootnotes(raw, chapterNum, usedLabels) {
 
   let inFence = false;
   let fenceChar = '';
+  let fenceLen = 0;
   return lines
     .map((line) => {
-      const fence = /^(`{3,}|~{3,})/.exec(line.trim());
+      const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
-        if (!inFence) { inFence = true; fenceChar = fence[1][0]; }
-        else if (fence[1][0] === fenceChar) { inFence = false; fenceChar = ''; }
+        if (!inFence) { inFence = true; fenceChar = fence[1][0]; fenceLen = fence[1].length; }
+        else if (fence[1][0] === fenceChar && fence[1].length >= fenceLen && !fence[2]) { inFence = false; fenceChar = ''; fenceLen = 0; }
         return line;
       }
       if (inFence) return line;
@@ -602,11 +614,8 @@ export async function formatPassageCitation(archiveDir, params = {}) {
   const locSpec = [chapter && !locator ? chapter : '', locator].filter(Boolean).join(', ');
   const citeTag = locSpec ? `[@${citeKey}, ${locSpec}]` : `[@${citeKey}]`;
 
-  const alreadyQuoted =
-    (quote.startsWith('\u201C') && quote.endsWith('\u201D')) ||
-    (quote.startsWith('"') && quote.endsWith('"')) ||
-    (quote.startsWith('\u2018') && quote.endsWith('\u2019'));
-  const wrappedQuote = alreadyQuoted ? quote : `\u201C${quote}\u201D`;
+  const alreadyOpensQuote = /^[\u201C\u2018"]/.test(quote);
+  const wrappedQuote = alreadyOpensQuote ? quote : `\u201C${quote}\u201D`;
 
   const isParenthetical = style === 'mla' || style === 'apa';
   const text = isParenthetical

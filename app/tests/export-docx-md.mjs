@@ -575,6 +575,80 @@ try {
     assert.ok(docXml.includes('Chapter 2</w:t>'), 'Untitled second chapter should print as Chapter 2');
     assert.ok(docXml.includes('Chapter 3 \u2014 Closing'), 'Printed chapter number should reflect array position 3');
   });
+
+  await check('unclosed HTML comment, year-wrapped footnotes, quoted fences, c++ fences, link title parens, percent-encoded URLs, and opening-quote passages', async () => {
+    const { manuscript: m2 } = await createManuscript(tmpDir, { title: 'Round 3 Edge Cases', kind: 'essay' });
+    const ch1 = [
+      'One.',
+      '',
+      'Type <!-- to open a comment.',
+      '',
+      'Two.',
+      '',
+      'A.[^a]',
+      '',
+      'B.[^b]',
+      '',
+      '```c++',
+      '<!-- keep me -->',
+      'int a;',
+      '',
+      '',
+      'int b;',
+      '```',
+      '',
+      '> ```',
+      '> x[^a]',
+      '> ```',
+      '',
+      'See [T](https://example.com/a "smile :)") and [S](<https://example.com/a b>) end.',
+      '',
+      '[^a]: He was born in the spring of',
+      '1984. It was cold.',
+      '',
+      '[^b]: He said',
+      '***never*** again.',
+    ].join('\n');
+    await saveManuscriptChapter(tmpDir, m2.id, 1, { title: 'One', text: ch1 });
+    await saveManuscriptChapter(tmpDir, m2.id, 2, {
+      title: 'Two',
+      text: '> ```\n> y[^a]\n> ```\n\nC.[^a]\n\n[^a]: Second note.',
+    });
+
+    const docx = await exportManuscriptDocx(tmpDir, m2.id, { preset: 'essay' });
+    const { xmlText } = validateDocxPackage(docx.buffer);
+    const docXml = xmlText.get('word/document.xml');
+    const docRels = xmlText.get('word/_rels/document.xml.rels');
+    const fnXml = xmlText.get('word/footnotes.xml');
+
+    assert.ok(docXml.includes('Two.'), 'Unclosed <!-- deleted rest of chapter in Word');
+    assert.ok(fnXml.includes('1984. It was cold.'), 'Year-wrapped footnote line left the footnote');
+    assert.ok(!docXml.includes('1984. It was cold.'), 'Year-wrapped footnote line leaked into body');
+    assert.ok(docXml.includes('&lt;!-- keep me --&gt;'), 'Comment inside ```c++ fence was stripped');
+    assert.ok(docRels.includes('Target="https://example.com/a"'), `Link title with :) broke URI: ${docRels}`);
+    assert.ok(!docXml.includes('T\u201C) end') && !docXml.includes('smile'), `Link title leaked into prose: ${docXml}`);
+    assert.ok(docRels.includes('Target="https://example.com/a%20b"'), `Space in URL was not percent-encoded: ${docRels}`);
+
+    const md = await exportManuscriptMarkdown(tmpDir, m2.id);
+    assert.ok(md.content.includes('Two.'), 'Unclosed <!-- deleted rest of chapter in Markdown');
+    assert.ok(md.content.includes('<!-- keep me -->'), 'Comment inside ```c++ fence stripped in Markdown');
+    assert.ok(md.content.includes('> y[^a]'), 'Quoted fenced code had footnote label rewritten');
+    assert.ok(md.content.includes('C.[^ch2-a]'), 'Real chapter 2 footnote label was not scoped');
+
+    const mdNoFn = await exportManuscriptMarkdown(tmpDir, m2.id, { includeFootnotes: false });
+    assert.ok(mdNoFn.content.includes('> x[^a]'), 'includeFootnotes: false altered code inside quoted fence');
+    assert.ok(!mdNoFn.content.includes('1984. It was cold.'), 'Year-wrapped footnote leaked when includeFootnotes: false');
+    assert.ok(!mdNoFn.content.includes('***never*** again.'), 'Bold-italic wrapped footnote leaked when includeFootnotes: false');
+    assert.ok(mdNoFn.content.includes('int a;\n\n\nint b;'), 'Blank lines inside fenced code were collapsed');
+
+    // Passage that opens with a quotation mark (even without a closing quote) must not double-wrap
+    const openingQuote = await formatPassageCitation(tmpDir, {
+      quote: '\u201CNow, art thou that Virgilius and that fountain',
+      title: 'Inferno',
+      author: 'Dante Alighieri',
+    });
+    assert.ok(!openingQuote.text.startsWith('\u201C\u201C'), `Double-wrapped opening quote: ${openingQuote.text}`);
+  });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });
 }

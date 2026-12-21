@@ -18,16 +18,23 @@ export function escapeXml(value) {
     .replace(/'/g, '&apos;');
 }
 
-export function isSafeHref(url) {
+export function normalizeHref(url) {
   const s = String(url || '').trim();
-  if (!s) return false;
-  if (s.startsWith('#')) return true;
+  if (!s) return null;
+  if (s.startsWith('#')) return s;
   try {
     const parsed = new URL(s);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:';
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:' || parsed.protocol === 'mailto:') {
+      return parsed.href;
+    }
+    return null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function isSafeHref(url) {
+  return normalizeHref(url) !== null;
 }
 
 export function shortTitleOf(title) {
@@ -444,8 +451,17 @@ function findMatchingBracket(s, openIdx) {
 
 function findMatchingParen(s, openIdx) {
   let depth = 0;
+  let inQuote = '';
   for (let i = openIdx; i < s.length; i++) {
     if (s[i] === '\\') { i++; continue; }
+    if (inQuote) {
+      if (s[i] === inQuote) inQuote = '';
+      continue;
+    }
+    if ((s[i] === '"' || s[i] === "'") && i > openIdx && /\s/.test(s[i - 1])) {
+      inQuote = s[i];
+      continue;
+    }
     if (s[i] === '(') depth++;
     else if (s[i] === ')') {
       depth--;
@@ -505,8 +521,14 @@ function isHeadingLine(line) {
   return /^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/.exec(line);
 }
 
-function isFenceLine(line) {
-  return /^(`{3,}|~{3,})\s*([A-Za-z0-9_-]*)\s*$/.exec(line.trim());
+export function isFenceLine(line, { allowQuoted = false } = {}) {
+  const raw = allowQuoted ? String(line || '').replace(/^(?:\s*>\s*)+/, '') : String(line || '');
+  const trimmed = raw.trim();
+  const bt = /^(`{3,})([^`]*)$/.exec(trimmed);
+  if (bt) return [bt[0], bt[1], bt[2].trim()];
+  const tilde = /^(~{3,})(.*)$/.exec(trimmed);
+  if (tilde) return [tilde[0], tilde[1], tilde[2].trim()];
+  return null;
 }
 
 function isBlockquoteLine(line) {
@@ -527,6 +549,24 @@ function isVerseLine(line) {
 
 function isFootnoteDefLine(line) {
   return /^\[\^([^\s\]]+)\]:\s*(.*)$/.exec(line);
+}
+
+/**
+ * True if a non-blank, unindented line lazily continues the preceding footnote paragraph
+ * (shared by the AST parser and Markdown footnote stripper so they never disagree).
+ */
+export function isFootnoteLazyContinuation(line) {
+  if (!line || !line.trim()) return false;
+  if (isFootnoteDefLine(line)) return false;
+  if (isFenceLine(line)) return false;
+  if (isHeadingLine(line)) return false;
+  if (isSceneBreakLine(line)) return false;
+  if (isBlockquoteLine(line)) return false;
+  if (isUnorderedListLine(line)) return false;
+  const om = isOrderedListLine(line);
+  if (om && parseInt(om[2], 10) === 1) return false;
+  if (isVerseLine(line)) return false;
+  return true;
 }
 
 /**
@@ -580,17 +620,7 @@ function extractFootnoteDefinitions(lines) {
             } else {
               break;
             }
-          } else if (
-            !sawBlank &&
-            !isFootnoteDefLine(next) &&
-            !isFenceLine(next) &&
-            !isHeadingLine(next) &&
-            !isSceneBreakLine(next) &&
-            !isBlockquoteLine(next) &&
-            !isUnorderedListLine(next) &&
-            !isOrderedListLine(next) &&
-            !isVerseLine(next)
-          ) {
+          } else if (!sawBlank && isFootnoteLazyContinuation(next)) {
             // Lazy continuation line of a hard-wrapped footnote paragraph
             parts.push(next.trim());
             i++;
@@ -634,7 +664,7 @@ function parseBlocksFromLines(lines, options) {
       i++;
       while (i < lines.length) {
         const close = isFenceLine(lines[i]);
-        if (close && close[1][0] === fenceMarker[0] && close[1].length >= fenceMarker.length) {
+        if (close && close[1][0] === fenceMarker[0] && close[1].length >= fenceMarker.length && !close[2]) {
           i++;
           break;
         }
@@ -780,9 +810,32 @@ function parseBlocksFromLines(lines, options) {
   return blocks;
 }
 
+function hasClosingCommentAhead(lines, startLineIdx) {
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  for (let li = startLineIdx; li < lines.length; li++) {
+    const line = lines[li];
+    const fence = isFenceLine(line, { allowQuoted: true });
+    if (fence) {
+      if (!inFence) {
+        inFence = true;
+        fenceChar = fence[1][0];
+        fenceLen = fence[1].length;
+      } else if (fence[1][0] === fenceChar && fence[1].length >= fenceLen && !fence[2]) {
+        inFence = false;
+      }
+      continue;
+    }
+    if (!inFence && line.includes('-->')) return true;
+  }
+  return false;
+}
+
 /**
  * Strip single- and multi-line HTML comments (`<!-- ... -->`, including blank lines inside)
  * outside fenced code blocks and inline code spans.
+ * An unclosed `<!--` with no matching `-->` is left untouched as ordinary text.
  * Set `keepScholar: true` to keep `<!-- ax-... -->` comments while stripping notes to self.
  */
 export function stripHtmlComments(text, { keepScholar = false } = {}) {
@@ -790,15 +843,24 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
   const out = [];
   let inFence = false;
   let fenceChar = '';
+  let fenceLen = 0;
   let inComment = false;
   let keepCurrentComment = false;
 
-  for (const line of lines) {
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx++) {
+    const line = lines[lineIdx];
     if (!inComment) {
-      const fence = isFenceLine(line);
+      const fence = isFenceLine(line, { allowQuoted: true });
       if (fence) {
-        if (!inFence) { inFence = true; fenceChar = fence[1][0]; }
-        else if (fence[1][0] === fenceChar) { inFence = false; fenceChar = ''; }
+        if (!inFence) {
+          inFence = true;
+          fenceChar = fence[1][0];
+          fenceLen = fence[1].length;
+        } else if (fence[1][0] === fenceChar && fence[1].length >= fenceLen && !fence[2]) {
+          inFence = false;
+          fenceChar = '';
+          fenceLen = 0;
+        }
         out.push(line);
         continue;
       }
@@ -848,11 +910,15 @@ export function stripHtmlComments(text, { keepScholar = false } = {}) {
         if (end !== -1) {
           if (isScholar) res += line.slice(i, end + 3);
           i = end + 3;
-        } else {
+        } else if (hasClosingCommentAhead(lines, lineIdx + 1)) {
           inComment = true;
           keepCurrentComment = isScholar;
           if (isScholar) res += line.slice(i);
           i = line.length;
+        } else {
+          // Unclosed opener: leave literal text intact so nothing is ever silently deleted.
+          res += '<!--';
+          i += 4;
         }
         continue;
       }

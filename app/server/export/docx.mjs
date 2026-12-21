@@ -4,7 +4,7 @@ import {
   formatBibliographyInlines,
   formatCitationInlines,
   isNoteCitationStyle,
-  isSafeHref,
+  normalizeHref,
   loadArchiveSources,
   loadManuscriptForExport,
   parseInlines,
@@ -211,8 +211,9 @@ function renderInlines(inlines, ctx, chapterFootnotes, styleState = {}, allowFoo
     } else if (node.type === 'lineBreak') {
       xml += '<w:r><w:br/></w:r>';
     } else if (node.type === 'link') {
-      if (isSafeHref(node.href) && !node.href.startsWith('#')) {
-        const rId = ctx.addHyperlink(node.href, !allowFootnotes);
+      const safeUrl = normalizeHref(node.href);
+      if (safeUrl && !safeUrl.startsWith('#')) {
+        const rId = ctx.addHyperlink(safeUrl, !allowFootnotes);
         const inner = renderInlines(node.children, ctx, chapterFootnotes, { ...styleState, rStyle: 'Hyperlink' }, allowFootnotes);
         xml += `<w:hyperlink r:id="${rId}" w:history="1">${inner}</w:hyperlink>`;
       } else {
