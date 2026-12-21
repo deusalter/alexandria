@@ -223,7 +223,7 @@ async function run() {
     'The lighthouse beam swept the salt flat.\n\nShe wrote the date in pencil and closed the book.';
   let memoryEntry = null;
   const memoryBody =
-    'First paragraph of her memory entry.\n\nSecond paragraph kept verbatim without changes.';
+    'First paragraph of your memory entry.\n\nSecond paragraph kept verbatim without changes.';
 
   try {
     srv = await bootServer(tmpArchive);
@@ -455,7 +455,7 @@ async function run() {
       assert.ok(json.entry.source?.endsWith('.md'), 'Expected entry.source .md filename');
       memoryEntry = json.entry;
 
-      const memPath = path.join(tmpArchive, 'memory', 'her', memoryEntry.source);
+      const memPath = path.join(tmpArchive, 'memory', 'yours', memoryEntry.source);
       assert.ok(await fileExists(memPath), 'Memory .md file missing on disk');
       const diskText = await fs.readFile(memPath, 'utf8');
       assert.ok(diskText.includes(memoryBody), 'Memory body not stored verbatim on disk');

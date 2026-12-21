@@ -6,6 +6,7 @@
   if (!A || !AX || !A.meta || !A.meta.live) return;
 
   const { h, md, date, agentName } = AX;
+  const isYou = who => ['you', 'human', 'owner'].includes(who);
 
   // ---------- shared live namespace ----------
   const live = AX.live = {
@@ -259,14 +260,14 @@
       return 'Read ' + ((t && (t.label || t.title)) || w.short || w.title);
     }
     if (w.passages && w.passages.length) {
-      return 'Open her ' + w.passages.length + ' passage' + (w.passages.length > 1 ? 's' : '') + ' and notes';
+      return 'Open your ' + w.passages.length + ' passage' + (w.passages.length > 1 ? 's' : '') + ' and notes';
     }
     return 'Open record';
   };
 
-  // ---------- empty-safe Her memory (entries + POST /api/memory; notes handled cleanly) ----------
+  // ---------- empty-safe Your memory (entries + POST /api/memory; notes handled cleanly) ----------
   const origHumanMemory = AX.surfaces['human-memory'];
-  live.renderHerNotes = function (index, pane, r) {
+  live.renderYourNotes = function (index, pane, r) {
     const byWork = {};
     (A.annotations || []).forEach(a => {
       const wid = a.workId || (a.textId && A.get(a.textId)?.workId) || 'unknown';
@@ -294,10 +295,10 @@
     });
     const w = A.get(cur);
     const art = h('article', { class: 'entry' },
-      h('div', { class: 'label' }, 'Her notes in'),
+      h('div', { class: 'label' }, 'Your notes in'),
       h('h2', { class: 'entry-title' }, (w && w.title) || cur));
     (byWork[cur] || []).forEach(a => {
-      const noteEl = a.note ? h('p', { class: 'mk-her', html: md(a.note) }) : null;
+      const noteEl = a.note ? h('p', { class: 'mk-you', html: md(a.note) }) : null;
       const row = h('div', { class: 'hn', 'data-a': a.id },
         h('div', { class: 'label' }, [date(a.date), a.kind === 'mark' ? 'marked' : a.kind, a.target ? A.label(a.target) : ''].filter(Boolean).join(' · ')),
         a.quote ? h('blockquote', { class: 'mk-book' }, '“' + a.quote + '”') : null,
@@ -316,7 +317,7 @@
   function openMemoryComposer(pane) {
     pane.innerHTML = '';
     const titleIn = h('input', { class: 'live-field', type: 'text', placeholder: 'Title', 'aria-label': 'Entry title' });
-    const bodyIn = h('textarea', { class: 'live-textarea mk-her', rows: 10, placeholder: 'Write here…', 'aria-label': 'Entry text' });
+    const bodyIn = h('textarea', { class: 'live-textarea mk-you', rows: 10, placeholder: 'Write here…', 'aria-label': 'Entry text' });
     const status = h('span', { class: 'label live-status' }, '');
     const saveBtn = h('button', { type: 'submit', class: 'live-action' }, 'Save entry');
     const cancelBtn = h('button', { type: 'button', class: 'live-btn-quiet', onclick: () => AX.render() }, 'Cancel');
@@ -349,10 +350,10 @@
 
   AX.surfaces['human-memory'] = function (main, r) {
     const mode = r.arg === 'notes' || (r.arg && r.arg.startsWith('notes')) ? 'notes' : 'entries';
-    const page = h('div', { class: 'page memory her' });
+    const page = h('div', { class: 'page memory you' });
     const modes = h('div', { class: 'modes' },
       h('a', { href: '#human-memory', class: mode === 'entries' ? 'on' : '' }, `Journals, letters, conversations (${(A.memories || []).length})`),
-      h('a', { href: '#human-memory/notes', class: mode === 'notes' ? 'on' : '' }, `Her notes in books (${(A.annotations || []).length})`),
+      h('a', { href: '#human-memory/notes', class: mode === 'notes' ? 'on' : '' }, `Your notes in books (${(A.annotations || []).length})`),
       mode === 'entries' ? h('button', { type: 'button', class: 'live-inline-cmd', onclick: () => openMemoryComposer(pane) }, '+ New entry') : null);
     page.append(AX.where('human-memory', modes));
     const index = h('div', { class: 'mem-index scroller-y' });
@@ -361,7 +362,7 @@
     main.append(page);
 
     if (mode === 'notes') {
-      live.renderHerNotes(index, pane, r);
+      live.renderYourNotes(index, pane, r);
       return;
     }
     if (!A.memories || !A.memories.length) {
@@ -384,24 +385,24 @@
         h('span', { class: 'mk label' }, (m.kind || 'journal').replace('-', ' '))));
     });
     const m = A.get(cur);
-    const voice = m.voice === 'correspondent' ? 'correspondent' : 'her';
+    const voice = m.voice === 'correspondent' ? 'correspondent' : 'you';
     const corrs = (A.meta && A.meta.correspondents) || [];
     const who = m.with ? (corrs.find(c => c.id === m.with)?.name || agentName(m.with)) : null;
     const body = h('article', { class: 'entry' },
       h('div', { class: 'label' }, [(m.kind || 'journal').replace('-', ' '), date(m.date), m.place].filter(Boolean).join(' · ')),
       h('h2', { class: 'entry-title' }, m.title || 'Untitled'),
-      h('div', { class: 'prov-line label' }, (voice === 'her' ? 'hers, verbatim' : 'received from ' + (who || 'a correspondent')) + (m.source ? ' · ' + m.source : '')));
+      h('div', { class: 'prov-line label' }, (voice === 'you' ? 'yours, verbatim' : 'received from ' + (who || 'a correspondent')) + (m.source ? ' · ' + m.source : '')));
     if (m.turns && m.turns.length) {
       body.append(h('div', { class: 'turns' }, m.turns.map(t => {
         const ag = AX.AGENTS.includes(t.who);
-        const name = t.who === 'ines' ? 'Her' : ag ? agentName(t.who) : (corrs.find(c => c.id === t.who)?.name || t.who);
-        return h('div', { class: 'turn ' + (ag ? 'mk-agent' : t.who === 'ines' ? 'mk-her' : 'mk-correspondent'), 'data-agent': ag ? t.who : null },
+        const name = isYou(t.who) ? 'You' : ag ? agentName(t.who) : (corrs.find(c => c.id === t.who)?.name || t.who);
+        return h('div', { class: 'turn ' + (ag ? 'mk-agent' : isYou(t.who) ? 'mk-you' : 'mk-correspondent'), 'data-agent': ag ? t.who : null },
           h('div', { class: 'who label' }, name + (t.at ? ' · ' + t.at : '') + (ag ? ' · preserved as it was said' : '')),
           h('p', { html: md(t.text) }));
       })));
     } else {
       const paras = Array.isArray(m.text) ? m.text : String(m.text || '').split(/\n\n+/);
-      body.append(h('div', { class: 'entry-text ' + (voice === 'her' ? 'mk-her' : 'mk-correspondent') }, paras.filter(Boolean).map(p => h('p', { html: md(p) }))));
+      body.append(h('div', { class: 'entry-text ' + (voice === 'you' ? 'mk-you' : 'mk-correspondent') }, paras.filter(Boolean).map(p => h('p', { html: md(p) }))));
     }
     const back = (A.backlinks ? A.backlinks(m.id) : []).concat((m.links || []).map(l => ({ from: l, rel: 'links to' })));
     if (back.length) {
@@ -423,7 +424,7 @@
     const ag = A.agent ? A.agent(aid) : null;
     const mem = (ag && ag.memory) || {};
     const total = (mem.understanding || []).length + (mem.hypotheses || []).length + (mem.interpretations || []).length + (mem.research || []).length;
-    if (!ag || (!total && !ag.self)) {
+    if (!ag || !total) {
       const page = h('div', { class: 'page memory agents', 'data-agent': aid });
       const who = h('div', { class: 'agent-switch' }, AX.AGENTS.map(id => h('a', { href: '#agent-memory/' + id, class: 'as mk-name' + (id === aid ? ' on' : ''), 'data-agent': id }, agentName(id))));
       page.append(AX.where('agent-memory', who));
@@ -477,9 +478,9 @@
     });
     (A.annotations || []).filter(a => a.note).forEach(a => {
       const w = A.get(a.workId);
-      out.push({ kind: 'Her note', label: a.note, sub: w ? (w.short || w.title) : '', hash: a.textId ? '#reader/' + a.textId + '?at=' + a.id : '#library/' + a.workId, her: true });
+      out.push({ kind: 'Your note', label: a.note, sub: w ? (w.short || w.title) : '', hash: a.textId ? '#reader/' + a.textId + '?at=' + a.id : '#library/' + a.workId, you: true });
     });
-    (A.memories || []).forEach(m => out.push({ kind: 'Her memory', label: m.title || AX.lead((m.text || [])[0], 24).lead, sub: AX.date(m.date), hash: '#human-memory/' + m.id, her: true }));
+    (A.memories || []).forEach(m => out.push({ kind: 'Your memory', label: m.title || AX.lead((m.text || [])[0], 24).lead, sub: AX.date(m.date), hash: '#human-memory/' + m.id, you: true }));
     (A.agents || []).forEach(ag => ['understanding', 'interpretations', 'hypotheses', 'research'].forEach(k => ((ag.memory && ag.memory[k]) || []).forEach(x =>
       out.push({ kind: ag.name, label: x.title || x.claim || x.text || x.statement || x.question || '', hash: '#agent-memory/' + ag.id + '/' + x.id, agent: ag.id }))));
     (A.discoveries || []).forEach(d => out.push({ kind: 'Discovery', label: d.title, sub: AX.agentName(d.agent), hash: '#discovery/' + d.id, agent: d.agent }));
@@ -521,7 +522,7 @@
     goItems.forEach((x, i) => goList.append(h('li', {
       class: 'go-item' + (i === goSel ? ' on' : ''), role: 'option', 'aria-selected': i === goSel ? 'true' : 'false', 'data-agent': x.agent || null,
       onmousedown: e => { e.preventDefault(); goSel = i; goChoose(); },
-    }, h('span', { class: 'go-kind label' }, x.kind), h('span', { class: 'go-label' + (x.her ? ' mk-her' : '') }, x.label), x.sub ? h('span', { class: 'go-sub label' }, x.sub) : null)));
+    }, h('span', { class: 'go-kind label' }, x.kind), h('span', { class: 'go-label' + (x.you ? ' mk-you' : '') }, x.label), x.sub ? h('span', { class: 'go-sub label' }, x.sub) : null)));
     if (!goItems.length && q) goList.append(h('li', { class: 'go-none label' }, 'Nothing by that name.'));
     const on = goList.querySelector('.on'); if (on) on.scrollIntoView({ block: 'nearest' });
   }
