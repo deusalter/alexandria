@@ -195,23 +195,57 @@ async function main() {
       const second = await addMemoryEntry(archiveDir, 'antigravity', { claim: 'Second ag claim.' });
       assert.notEqual(second.id, first.id, 'Deleted memory ID must never be reused');
 
-      // Hand-written entry without an explicit id.
+      // Hand-written entries without explicit ids: deleting the first must pin the second's id
+      // so exclusions stay attached and a repeat delete fails with 404.
       const handDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-hand-id-'));
       try {
         await ensureArchiveLayout(handDir);
         const f = path.join(handDir, 'memory', 'agents', 'claude', 'understanding.jsonl');
-        await fs.writeFile(f, '{"title":"no id","text":"hand written"}\n', 'utf8');
-        const listed = await listAgentMemory(handDir, { agent: 'claude' });
-        assert.equal(listed.length, 1);
-        assert.equal(listed[0].id, 'cl-u-01');
-        const contested = await contestMemoryEntry(handDir, 'cl-u-01', { text: 'Contested hand entry.' });
-        assert.equal(contested.status, 'contested');
-        const del = await deleteMemoryEntry(handDir, 'cl-u-01');
-        assert.equal(del.ok, true);
+        await fs.writeFile(
+          f,
+          '{"title":"public","text":"public"}\n{"title":"PRIVATE","text":"PRIVATE secret"}\n',
+          'utf8'
+        );
+        await setExclusion(handDir, 'cl-u-02', true);
+        assert.deepEqual(
+          (await selectRelevantMemory(handDir, 'claude', {})).map((e) => e.title),
+          ['public']
+        );
+        await deleteMemoryEntry(handDir, 'cl-u-01');
+        assert.deepEqual(
+          (await selectRelevantMemory(handDir, 'claude', {})).map((e) => e.id),
+          [],
+          'PRIVATE entry must keep id cl-u-02 and remain excluded after cl-u-01 is deleted'
+        );
+        await assert.rejects(
+          () => deleteMemoryEntry(handDir, 'cl-u-01'),
+          (err) => err && err.statusCode === 404
+        );
+        const remaining = await listAgentMemory(handDir, { agent: 'claude' });
+        assert.equal(remaining.length, 1);
+        assert.equal(remaining[0].id, 'cl-u-02');
+        await deleteMemoryEntry(handDir, 'cl-u-02');
         assert.equal((await listAgentMemory(handDir, { agent: 'claude' })).length, 0);
       } finally {
         await fs.rm(handDir, { recursive: true, force: true }).catch(() => {});
       }
+
+      // Agent cannot rewrite a confirmed entry's claim, text, or evidence.
+      const confEntry = await addMemoryEntry(archiveDir, 'claude', { kind: 'hypothesis', claim: 'You like A.' });
+      await contestMemoryEntry(archiveDir, confEntry.id, { stance: 'confirmed', text: 'Yes, A.' });
+      await assert.rejects(
+        () => reviseMemoryEntry(archiveDir, 'claude', confEntry.id, { claim: 'Changed claim.', replaceEvidence: true, evidence: [] }),
+        (err) => err && err.statusCode === 403
+      );
+
+      // Interpretation without target and quote-only evidence store '' instead of null (no literal "null" in UI).
+      const noTarget = await addMemoryEntry(archiveDir, 'claude', {
+        kind: 'interpretation',
+        claim: 'No target.',
+        evidence: [{ quote: 'only a quote' }],
+      });
+      assert.equal(noTarget.target, '');
+      assert.equal(noTarget.evidence[0].ref, '');
     });
 
     await check('Privacy: excluded books block preface ids, suffixed ids, bare block anchors, textId metadata, and agent memory citing excluded books', async () => {
@@ -270,6 +304,66 @@ async function main() {
         });
         assert.equal(memPreview.willSend.length, 0);
         assert.equal(memPreview.excluded.length, 2);
+
+        // Evidence supplied with { textId, block } resolves ref and is blocked when owning book is excluded.
+        await fs.mkdir(path.join(privDir, 'books', 'w-moby-dick', 'text'), { recursive: true });
+        await fs.writeFile(
+          path.join(privDir, 'books', 'w-moby-dick', 'meta.json'),
+          JSON.stringify({ id: 'w-moby-dick', title: 'Moby-Dick' }),
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(privDir, 'books', 'w-moby-dick', 'text', '1.json'),
+          JSON.stringify({ id: 't-moby-dick-1', blocks: [{ id: 't-moby-dick-1:1', text: 'SECRET' }] }),
+          'utf8'
+        );
+        const memAnchorEv = await addMemoryEntry(privDir, 'claude', {
+          claim: 'Ahab says SECRET',
+          evidence: [{ textId: 't-moby-dick-1', block: 1, quote: 'SECRET' }],
+        });
+        assert.equal(memAnchorEv.evidence[0].ref, 't-moby-dick-1:1');
+        const anchorEvPrev = await previewOutbound(privDir, { memoryEntries: [memAnchorEv] });
+        assert.equal(anchorEvPrev.willSend.length, 0);
+        assert.equal(anchorEvPrev.excluded.length, 1);
+
+        // Excluding w-moby-dick must NOT block another book with a shared slug prefix (w-moby-dick-2, w-emma-lazarus).
+        await fs.mkdir(path.join(privDir, 'books', 'w-moby-dick-2', 'text'), { recursive: true });
+        await fs.writeFile(
+          path.join(privDir, 'books', 'w-moby-dick-2', 'meta.json'),
+          JSON.stringify({ id: 'w-moby-dick-2', title: 'Moby-Dick Vol 2' }),
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(privDir, 'books', 'w-moby-dick-2', 'text', '1.json'),
+          JSON.stringify({ id: 't-moby-dick-2-1', blocks: [{ id: 't-moby-dick-2-1:1', text: 'Allowed.' }] }),
+          'utf8'
+        );
+        const siblingPrev = await previewOutbound(privDir, {
+          anchor: { textId: 't-moby-dick-2-1', quote: 'Allowed.' },
+        });
+        assert.equal(siblingPrev.allowed, true, 'Excluding w-moby-dick must not block w-moby-dick-2');
+
+        await setExclusion(privDir, 'w-emma', true);
+        const emmaSibling = await previewOutbound(privDir, {
+          anchor: { textId: 't-emma-lazarus-1', quote: 'Give me your tired' },
+        });
+        // Even without w-emma-lazarus on disk, t-emma-lazarus-1 is not matched to w-emma (only knownWorks fail-closed would apply if unrelated; let's add w-emma-lazarus to disk).
+        await fs.mkdir(path.join(privDir, 'books', 'w-emma-lazarus', 'text'), { recursive: true });
+        await fs.writeFile(
+          path.join(privDir, 'books', 'w-emma-lazarus', 'meta.json'),
+          JSON.stringify({ id: 'w-emma-lazarus', title: 'Emma Lazarus' }),
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(privDir, 'books', 'w-emma-lazarus', 'text', '1.json'),
+          JSON.stringify({ id: 't-emma-lazarus-1', blocks: [{ id: 't-emma-lazarus-1:1', text: 'Verse.' }] }),
+          'utf8'
+        );
+        const emmaSiblingOnDisk = await previewOutbound(privDir, {
+          anchor: { textId: 't-emma-lazarus-1', quote: 'Verse.' },
+        });
+        assert.equal(emmaSiblingOnDisk.allowed, true, 'Excluding w-emma must not block w-emma-lazarus');
+        void emmaSibling;
       } finally {
         await fs.rm(privDir, { recursive: true, force: true }).catch(() => {});
       }

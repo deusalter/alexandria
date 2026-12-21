@@ -9,7 +9,12 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
-import { getExclusions, loadArchiveExclusionMap, isMemoryEntryExcluded } from './privacy.mjs';
+import {
+  getExclusions,
+  loadArchiveExclusionMap,
+  isMemoryEntryExcluded,
+  resolveAnchorRef,
+} from './privacy.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
 export const MEMORY_KINDS = ['understanding', 'interpretation', 'hypothesis', 'research'];
@@ -154,10 +159,10 @@ function normalizeEvidence(rawEvidence) {
     if (!item || typeof item !== 'object' || Array.isArray(item)) {
       throw httpError(400, 'Each evidence item must be an object or reference string.');
     }
-    const ref = typeof item.ref === 'string' && item.ref.trim() ? item.ref.trim() : null;
+    const ref = resolveAnchorRef(item);
     const quote = typeof item.quote === 'string' ? item.quote : '';
     const rawNote = typeof item.note === 'string' ? item.note.trim() : '';
-    const note = rawNote || quote || (ref || '');
+    const note = rawNote || quote || ref;
     let isFor = true;
     if (typeof item.for === 'boolean') {
       isFor = item.for;
@@ -167,6 +172,9 @@ function normalizeEvidence(rawEvidence) {
     if (!ref && !quote.trim() && !rawNote) continue;
     out.push({
       ref,
+      ...(typeof item.workId === 'string' && item.workId.trim() ? { workId: item.workId.trim() } : {}),
+      ...(typeof item.textId === 'string' && item.textId.trim() ? { textId: item.textId.trim() } : {}),
+      ...(typeof item.manuscriptId === 'string' && item.manuscriptId.trim() ? { manuscriptId: item.manuscriptId.trim() } : {}),
       quote,
       note,
       for: isFor,
@@ -295,11 +303,14 @@ function hydrateEvidenceItem(ev) {
   const isFor = typeof ev.for === 'boolean' ? ev.for : ev.weight !== -1;
   const quote = typeof ev.quote === 'string' ? ev.quote : '';
   const rawNote = typeof ev.note === 'string' ? ev.note : '';
-  const ref = typeof ev.ref === 'string' && ev.ref ? ev.ref : null;
+  const ref = resolveAnchorRef(ev);
   return {
     ref,
+    ...(typeof ev.workId === 'string' && ev.workId.trim() ? { workId: ev.workId.trim() } : {}),
+    ...(typeof ev.textId === 'string' && ev.textId.trim() ? { textId: ev.textId.trim() } : {}),
+    ...(typeof ev.manuscriptId === 'string' && ev.manuscriptId.trim() ? { manuscriptId: ev.manuscriptId.trim() } : {}),
     quote,
-    note: rawNote || quote || (ref || ''),
+    note: rawNote || quote || ref,
     for: isFor,
     weight: isFor ? 1 : -1,
   };
@@ -435,6 +446,26 @@ async function scanAgentEntries(archiveDir, agentId) {
     }
   }
   return results;
+}
+
+/**
+ * Materialize explicit `id` fields onto any hand-written id-less rows for `agentId`
+ * (preserving their current positional archive.mjs IDs) so subsequent deletes or edits
+ * never shift another entry's ID or detach an exclusion. Must be called inside the lock.
+ */
+async function materializeMissingIds(archiveDir, agentId) {
+  const scanned = await scanAgentEntries(archiveDir, agentId);
+  const dirtyFiles = new Map();
+  for (const item of scanned) {
+    if (!item.rawEntry.id) {
+      const updated = { id: item.id, ...item.rawEntry };
+      item.rows[item.index] = { raw: JSON.stringify(updated), obj: updated };
+      dirtyFiles.set(item.filePath, item.rows);
+    }
+  }
+  for (const [filePath, rows] of dirtyFiles.entries()) {
+    await writeJsonlRows(filePath, rows);
+  }
 }
 
 async function locateEntry(archiveDir, id) {
@@ -599,7 +630,9 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
   } else if (inferredKind === 'interpretation') {
     const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : rawClaim;
     const text = typeof input.text === 'string' && input.text.trim() ? input.text.trim() : rawClaim;
-    const target = typeof input.target === 'string' && input.target.trim() ? input.target.trim() : null;
+    const target = typeof input.target === 'string' && input.target.trim()
+      ? input.target.trim()
+      : (evidence[0]?.ref || '');
     recordBase = { ...shared, target, title, text };
   } else if (inferredKind === 'hypothesis') {
     recordBase = { ...shared, title: rawClaim };
@@ -618,6 +651,7 @@ export async function addMemoryEntry(archiveDir, rawAgent, input) {
   }
 
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
+    await materializeMissingIds(archiveDir, agent);
     const id = await nextMonotonicMemoryId(archiveDir, agent, inferredKind);
     const entry = { id, ...recordBase };
     const bucket = bucketForKind(inferredKind);
@@ -645,10 +679,12 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
   }
 
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
-    const found = await locateEntry(archiveDir, id);
-    if (!found) {
+    const foundInitial = await locateEntry(archiveDir, id);
+    if (!foundInitial) {
       throw httpError(404, `Memory entry "${id}" not found.`);
     }
+    await materializeMissingIds(archiveDir, foundInitial.agent);
+    const found = await locateEntry(archiveDir, id);
     if (found.agent !== agent) {
       throw httpError(403, `Agent ${agent} cannot revise an entry owned by ${found.agent}.`);
     }
@@ -660,6 +696,23 @@ export async function reviseMemoryEntry(archiveDir, rawAgent, id, patch) {
       throw httpError(
         403,
         'An agent cannot revise or overturn a contested entry; withdraw it or wait for the reader to restore it.'
+      );
+    }
+
+    const mutatesCoreContent =
+      patch.claim !== undefined ||
+      patch.title !== undefined ||
+      patch.text !== undefined ||
+      patch.question !== undefined ||
+      patch.summary !== undefined ||
+      patch.evidence !== undefined ||
+      patch.replaceEvidence === true ||
+      patch.target !== undefined;
+
+    if (isHumanDecided(raw) && mutatesCoreContent) {
+      throw httpError(
+        403,
+        'An agent cannot rewrite a claim, text, or evidence that the reader has already confirmed or decided; add a new entry instead.'
       );
     }
 
@@ -764,10 +817,12 @@ export async function retractMemoryEntry(archiveDir, rawAgent, id, reason = '') 
   }
 
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
-    const found = await locateEntry(archiveDir, id);
-    if (!found) {
+    const foundInitial = await locateEntry(archiveDir, id);
+    if (!foundInitial) {
       throw httpError(404, `Memory entry "${id}" not found.`);
     }
+    await materializeMissingIds(archiveDir, foundInitial.agent);
+    const found = await locateEntry(archiveDir, id);
     if (found.agent !== agent) {
       throw httpError(403, `Agent ${agent} cannot withdraw an entry owned by ${found.agent}.`);
     }
@@ -825,10 +880,12 @@ export async function contestMemoryEntry(archiveDir, id, { text = '', status = '
   }
 
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
-    const found = await locateEntry(archiveDir, id);
-    if (!found) {
+    const foundInitial = await locateEntry(archiveDir, id);
+    if (!foundInitial) {
       throw httpError(404, `Memory entry "${id}" not found.`);
     }
+    await materializeMissingIds(archiveDir, foundInitial.agent);
+    const found = await locateEntry(archiveDir, id);
 
     const raw = found.rawEntry;
     const prevHydrated = found.entry;
@@ -913,10 +970,12 @@ async function archiveReplyToTrash(archiveDir, entryId, agent, replyObj, allRepl
  */
 export async function restoreMemoryEntry(archiveDir, id, { clearReply = false, note = '' } = {}) {
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
-    const found = await locateEntry(archiveDir, id);
-    if (!found) {
+    const foundInitial = await locateEntry(archiveDir, id);
+    if (!foundInitial) {
       throw httpError(404, `Memory entry "${id}" not found.`);
     }
+    await materializeMissingIds(archiveDir, foundInitial.agent);
+    const found = await locateEntry(archiveDir, id);
 
     const raw = found.rawEntry;
     const prevHydrated = found.entry;
@@ -1005,10 +1064,12 @@ async function moveEntryToTrash(archiveDir, entry) {
  */
 export async function deleteMemoryEntry(archiveDir, id) {
   return withArchiveLock(archiveDir, 'agent-memory', async () => {
-    const found = await locateEntry(archiveDir, id);
-    if (!found) {
+    const foundInitial = await locateEntry(archiveDir, id);
+    if (!foundInitial) {
       throw httpError(404, `Memory entry "${id}" not found.`);
     }
+    await materializeMissingIds(archiveDir, foundInitial.agent);
+    const found = await locateEntry(archiveDir, id);
     const trashPath = await moveEntryToTrash(archiveDir, found.entry);
     found.rows.splice(found.index, 1);
     await writeJsonlRows(found.filePath, found.rows);

@@ -153,14 +153,15 @@ export async function loadArchiveExclusionMap(archiveDir) {
  * plus exact archive lookup and excluded-work prefix matching.
  */
 function deriveWorkIdsFromTextId(textId, archiveMap, excludedWorkIds) {
+  // Exact archive ownership always wins — never also guess or prefix-match another book.
+  if (archiveMap && archiveMap.textToWork && archiveMap.textToWork.has(textId)) {
+    return [archiveMap.textToWork.get(textId)];
+  }
+
   const found = [];
   const push = (w) => {
     if (w && !found.includes(w)) found.push(w);
   };
-
-  if (archiveMap && archiveMap.textToWork && archiveMap.textToWork.has(textId)) {
-    push(archiveMap.textToWork.get(textId));
-  }
 
   if (textId.startsWith('t-')) {
     const body = textId.slice(2);
@@ -174,13 +175,17 @@ function deriveWorkIdsFromTextId(textId, archiveMap, excludedWorkIds) {
     const numMatch = /^(.+)-\d+$/.exec(body);
     if (numMatch) push(`w-${numMatch[1]}`);
 
-    // Direct prefix check against any excluded `w-<slug>` work id.
+    // Fallback prefix match against excluded `w-<slug>` ONLY when the remainder is a chapter/preface suffix
+    // (never match `w-emma` against `t-emma-lazarus-1`).
     if (excludedWorkIds && excludedWorkIds.length > 0) {
       for (const wid of excludedWorkIds) {
         if (!wid.startsWith('w-')) continue;
         const slug = wid.slice(2);
-        if (body === slug || body.startsWith(`${slug}-`)) {
-          push(wid);
+        if (body.startsWith(`${slug}-`)) {
+          const tail = body.slice(slug.length + 1);
+          if (/^(?:pre-)?\d+(?:-\d+)*$/.test(tail)) {
+            push(wid);
+          }
         }
       }
     }
@@ -459,8 +464,15 @@ export function isMemoryEntryExcluded(exclusionsData, mem, archiveMap = null) {
   }
   if (Array.isArray(mem.evidence)) {
     for (const ev of mem.evidence) {
-      if (ev && typeof ev.ref === 'string' && ev.ref.trim()) {
-        const hit = matchExclusion(exclusionsData, ev.ref, {}, archiveMap);
+      if (!ev || typeof ev !== 'object') continue;
+      const evRef = resolveAnchorRef(ev);
+      if (evRef || ev.workId || ev.textId || ev.manuscriptId) {
+        const hit = matchExclusion(
+          exclusionsData,
+          evRef,
+          { workId: ev.workId, textId: ev.textId, manuscriptId: ev.manuscriptId },
+          archiveMap
+        );
         if (hit) return hit;
       }
     }
