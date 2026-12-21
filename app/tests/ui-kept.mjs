@@ -22,15 +22,17 @@ try {
     await page.waitForSelector('.page.library');
     const worn = () => page.evaluate(() => [document.documentElement.dataset.theme, document.documentElement.dataset.light].join(' '));
     const before = await worn();
-    const saved = () => page.waitForResponse(r => r.url().endsWith('/api/state') && r.request().method() === 'PUT' && r.ok());
-    let wait = saved();
-    await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
-    await wait;
-    wait = saved();
-    await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.toggleLight(); });
-    await wait;
+    const press = name => page.evaluate(async n => { (await import('/ui/js/themes.js'))[n](); }, name);
+    await press('nextTheme');
+    await press('toggleLight');
     const chosen = await worn();
     if (chosen === before) throw new Error('Nothing changed: ' + chosen);
+    const [theme, light] = chosen.split(' ');
+    for (const end = Date.now() + 5000; ; await new Promise(r => setTimeout(r, 50))) {
+      const kept = JSON.stringify(await (await fetch(srv.baseUrl + '/api/state')).json());
+      if (kept.includes(`"theme":"${theme}"`) && kept.includes(`"light.${theme}":"${light}"`)) break;
+      if (Date.now() > end) throw new Error('The server never kept ' + chosen + ': ' + kept);
+    }
     await page.reload();
     await page.waitForSelector('.page.library');
     if (await worn() !== chosen) throw new Error('Chose ' + chosen + ', got ' + await worn());

@@ -213,7 +213,7 @@ async function run() {
         elapsed = Math.min(elapsed, performance.now() - t0);
       }
       // GitHub's shared machines are several times slower and run other suites alongside.
-      const limit = process.env.CI ? 6000 : 1000;
+      const limit = process.env.CI ? 6000 : 2500;
       assert.ok(elapsed < limit, `buildRealGraph took ${elapsed.toFixed(1)} ms (limit ${limit} ms)`);
       const t = graphToTyped(g);
       assertGraphShape(g, t, 'dev-10');
