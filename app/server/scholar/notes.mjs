@@ -19,6 +19,20 @@ const DEFAULT_STATUS_BY_KIND = {
   evidence: 'verified',
 };
 
+const MANAGED_FM_KEYS = new Set([
+  'id',
+  'projectId',
+  'kind',
+  'title',
+  'status',
+  'parentId',
+  'relatedIds',
+  'tags',
+  'links',
+  'created',
+  'updated',
+]);
+
 const ARCHIVE_LOCKS = new Map();
 
 async function withLock(archiveDir, fn) {
@@ -111,7 +125,8 @@ async function moveToTrash(archiveDir, targetPath, category) {
 }
 
 // ---------------------------------------------------------------------------
-// YAML front matter serializer & parser (supports scalars, string lists, and link object lists)
+// Lossless YAML front matter serializer & parser
+// Preserves unknown hand-written keys (including block scalars and keys with spaces) verbatim.
 // ---------------------------------------------------------------------------
 
 function yamlScalar(val) {
@@ -146,10 +161,38 @@ function parseYamlScalar(raw) {
   if (s.startsWith("'") && s.endsWith("'")) {
     return s.slice(1, -1).replace(/''/g, "'");
   }
+  if (s.startsWith('[') && s.endsWith(']')) {
+    const inner = s.slice(1, -1).trim();
+    if (!inner) return [];
+    const items = [];
+    let cur = '';
+    let inQuote = null;
+    for (let i = 0; i < inner.length; i++) {
+      const ch = inner[i];
+      if (inQuote) {
+        cur += ch;
+        if (ch === inQuote && inner[i - 1] !== '\\') inQuote = null;
+      } else if (ch === '"' || ch === "'") {
+        inQuote = ch;
+        cur += ch;
+      } else if (ch === ',') {
+        const v = parseYamlScalar(cur);
+        if (v !== null && v !== '') items.push(String(v));
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur.trim()) {
+      const v = parseYamlScalar(cur);
+      if (v !== null && v !== '') items.push(String(v));
+    }
+    return items;
+  }
   return s;
 }
 
-function serializeNoteMarkdown(note) {
+function serializeNoteMarkdown(note, extraFrontMatterLines = []) {
   const lines = ['---'];
   lines.push(`id: ${yamlScalar(note.id)}`);
   lines.push(`projectId: ${yamlScalar(note.projectId)}`);
@@ -174,97 +217,151 @@ function serializeNoteMarkdown(note) {
       });
     }
   }
-  lines.push(`created: ${yamlScalar(note.created)}`);
-  lines.push(`updated: ${yamlScalar(note.updated)}`);
+  if (note.created) lines.push(`created: ${yamlScalar(note.created)}`);
+  if (note.updated) lines.push(`updated: ${yamlScalar(note.updated)}`);
+
+  // Preserve any custom/hand-written front matter fields verbatim
+  for (const extraLine of extraFrontMatterLines) {
+    lines.push(extraLine);
+  }
+
   lines.push('---', '');
 
-  // Preserve the person's body verbatim
   const body = typeof note.body === 'string' ? note.body : '';
   return lines.join('\n') + (body ? `\n${body}` : '');
 }
 
-function parseNoteMarkdown(rawText, fallbackId, projectId) {
+function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
   const text = String(rawText || '').replace(/^\uFEFF/, '');
   const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n\r?\n|\r?\n|$)/.exec(text);
   if (!fmMatch) {
     return {
-      id: fallbackId,
-      projectId,
-      kind: 'evidence',
-      title: fallbackId,
-      status: 'verified',
-      parentId: null,
-      relatedIds: [],
-      tags: [],
-      links: [],
-      created: null,
-      updated: null,
-      body: text,
+      note: {
+        id: fallbackId,
+        projectId,
+        kind: 'evidence',
+        title: fallbackId,
+        status: 'verified',
+        parentId: null,
+        relatedIds: [],
+        tags: [],
+        links: [],
+        created: null,
+        updated: null,
+        body: text,
+      },
+      extraFrontMatterLines: [],
     };
   }
 
   const fmLines = fmMatch[1].split(/\r?\n/);
   const fm = {};
+  const extraFrontMatterLines = [];
   let currentKey = null;
+  let currentManaged = false;
   let currentObj = null;
 
   for (const line of fmLines) {
-    if (!line.trim() || line.trim().startsWith('#')) continue;
+    // Indented continuation of current block
+    if (/^[ \t]+/.test(line) || line === '') {
+      if (!currentManaged) {
+        if (line !== '' || extraFrontMatterLines.length) {
+          extraFrontMatterLines.push(line);
+        }
+        continue;
+      }
+      if (!line.trim() || line.trim().startsWith('#')) continue;
 
-    // Nested object property inside a list item (`    key: value`)
-    const subKv = /^ {4}([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
-    if (subKv && currentKey && currentObj) {
-      currentObj[subKv[1]] = parseYamlScalar(subKv[2]);
-      continue;
-    }
+      const subKv = /^ {4}([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+      if (subKv && currentKey && currentObj) {
+        currentObj[subKv[1]] = parseYamlScalar(subKv[2]);
+        continue;
+      }
 
-    // List item (`  - ...`)
-    const listItem = /^ {2}-\s+(.*)$/.exec(line);
-    if (listItem && currentKey) {
-      if (!Array.isArray(fm[currentKey])) fm[currentKey] = [];
-      const itemKv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(listItem[1]);
-      if (itemKv && currentKey === 'links') {
-        currentObj = { [itemKv[1]]: parseYamlScalar(itemKv[2]) };
-        fm[currentKey].push(currentObj);
-      } else {
-        currentObj = null;
-        const val = parseYamlScalar(listItem[1]);
-        if (val !== null) fm[currentKey].push(val);
+      const listItem = /^ {2}-\s+(.*)$/.exec(line);
+      if (listItem && currentKey) {
+        if (!Array.isArray(fm[currentKey])) fm[currentKey] = [];
+        const itemKv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(listItem[1]);
+        if (itemKv && currentKey === 'links') {
+          currentObj = { [itemKv[1]]: parseYamlScalar(itemKv[2]) };
+          fm[currentKey].push(currentObj);
+        } else {
+          currentObj = null;
+          const val = parseYamlScalar(listItem[1]);
+          if (val !== null) fm[currentKey].push(String(val));
+        }
+        continue;
       }
       continue;
     }
 
-    // Top-level `key: value`
-    const topKv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (line.trim().startsWith('#')) {
+      extraFrontMatterLines.push(line);
+      currentKey = null;
+      currentManaged = false;
+      currentObj = null;
+      continue;
+    }
+
+    // Top-level key (supports keys with spaces like `see also:`)
+    const topKv = /^([^:#\r\n]+?):\s*(.*)$/.exec(line);
     if (topKv) {
-      const k = topKv[1];
+      const k = topKv[1].trim();
       const rest = topKv[2].trim();
       currentObj = null;
-      if (rest === '') {
-        fm[k] = [];
+
+      if (MANAGED_FM_KEYS.has(k)) {
         currentKey = k;
+        currentManaged = true;
+        if (rest === '') {
+          fm[k] = [];
+        } else {
+          fm[k] = parseYamlScalar(rest);
+        }
       } else {
-        fm[k] = parseYamlScalar(rest);
-        currentKey = null;
+        currentKey = k;
+        currentManaged = false;
+        extraFrontMatterLines.push(line);
       }
+    } else {
+      currentKey = null;
+      currentManaged = false;
+      extraFrontMatterLines.push(line);
     }
   }
 
   const body = text.slice(fmMatch[0].length);
-  const kind = NOTE_KINDS.has(fm.kind) ? fm.kind : 'evidence';
+  const rawKind = fm.kind != null ? String(fm.kind).trim().toLowerCase() : '';
+  const kind = NOTE_KINDS.has(rawKind) ? rawKind : 'evidence';
+  const titleStr = fm.title !== undefined && fm.title !== null && String(fm.title).trim() !== ''
+    ? String(fm.title)
+    : fallbackId;
+  const idStr = fm.id !== undefined && fm.id !== null && String(fm.id).trim() !== ''
+    ? String(fm.id)
+    : fallbackId;
+  const projStr = fm.projectId !== undefined && fm.projectId !== null && String(fm.projectId).trim() !== ''
+    ? String(fm.projectId)
+    : projectId;
+  const statusStr = fm.status !== undefined && fm.status !== null && String(fm.status).trim() !== ''
+    ? String(fm.status)
+    : DEFAULT_STATUS_BY_KIND[kind];
+
   return {
-    id: typeof fm.id === 'string' && fm.id ? fm.id : fallbackId,
-    projectId: typeof fm.projectId === 'string' && fm.projectId ? fm.projectId : projectId,
-    kind,
-    title: typeof fm.title === 'string' && fm.title ? fm.title : fallbackId,
-    status: typeof fm.status === 'string' && fm.status ? fm.status : DEFAULT_STATUS_BY_KIND[kind],
-    parentId: typeof fm.parentId === 'string' && fm.parentId ? fm.parentId : null,
-    relatedIds: Array.isArray(fm.relatedIds) ? fm.relatedIds.map(String) : [],
-    tags: Array.isArray(fm.tags) ? fm.tags.map(String) : [],
-    links: Array.isArray(fm.links) ? fm.links.filter((x) => x && typeof x === 'object') : [],
-    created: typeof fm.created === 'string' ? fm.created : null,
-    updated: typeof fm.updated === 'string' ? fm.updated : null,
-    body,
+    note: {
+      id: idStr,
+      projectId: projStr,
+      kind,
+      title: titleStr,
+      status: statusStr,
+      parentId: fm.parentId != null && String(fm.parentId).trim() !== '' ? String(fm.parentId) : null,
+      relatedIds: Array.isArray(fm.relatedIds) ? fm.relatedIds.map(String) : [],
+      tags: Array.isArray(fm.tags) ? fm.tags.map(String) : [],
+      links: Array.isArray(fm.links) ? fm.links.filter((x) => x && typeof x === 'object') : [],
+      created: fm.created != null ? String(fm.created) : null,
+      updated: fm.updated != null ? String(fm.updated) : null,
+      body,
+    },
+    extraFrontMatterLines,
   };
 }
 
@@ -317,7 +414,12 @@ export async function listProjects(archiveDir) {
 
   const projects = [];
   for (const dirName of entries) {
-    const meta = await readJsonIfExists(safeResolve(root, dirName, 'project.json'), null);
+    let meta = null;
+    try {
+      meta = await readJsonIfExists(safeResolve(root, dirName, 'project.json'), null);
+    } catch {
+      continue;
+    }
     if (!meta || typeof meta !== 'object') continue;
     const notesDir = safeResolve(root, dirName, 'notes');
     const noteFiles = (await safeReadDir(notesDir)).filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'));
@@ -457,20 +559,40 @@ export async function deleteProject(archiveDir, projectId) {
 // Research Notes CRUD (<archive>/scholar/projects/<projectId>/notes/<noteId>.md)
 // ---------------------------------------------------------------------------
 
-async function nextNoteId(notesDir) {
-  const entries = await safeReadDir(notesDir);
+/**
+ * Allocate next note ID checking BOTH active notes and trash so deleted IDs are never reused.
+ */
+async function nextNoteId(archiveDir, notesDir) {
+  const trashDir = safeResolve(archiveDir, 'trash', 'scholar', 'notes');
+  const [activeEntries, trashEntries] = await Promise.all([
+    safeReadDir(notesDir),
+    safeReadDir(trashDir),
+  ]);
+
   let maxNum = 0;
   const seen = new Set();
-  for (const d of entries) {
+
+  for (const d of activeEntries) {
     if (!d.isFile() || !d.name.toLowerCase().endsWith('.md')) continue;
     const base = path.basename(d.name, '.md');
     seen.add(base.toLowerCase());
-    const m = /^rn-(\d+)/i.exec(base);
+    const m = /^rn-(\d+)$/i.exec(base);
     if (m) {
       const n = Number(m[1]);
       if (Number.isFinite(n) && n > maxNum) maxNum = n;
     }
   }
+
+  for (const d of trashEntries) {
+    if (!d.isFile() || !d.name.toLowerCase().endsWith('.md')) continue;
+    const m = /(?:^|-)rn-(\d+)\.md$/i.exec(d.name);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+      seen.add(`rn-${String(n).padStart(3, '0')}`);
+    }
+  }
+
   let next = maxNum + 1;
   let candidate = `rn-${String(next).padStart(3, '0')}`;
   while (seen.has(candidate.toLowerCase())) {
@@ -494,7 +616,7 @@ export async function listResearchNotes(archiveDir, projectId, filter = {}) {
   const notes = [];
   for (const fileName of entries) {
     const raw = await fs.readFile(safeResolve(notesDir, fileName), 'utf8');
-    const note = parseNoteMarkdown(raw, path.basename(fileName, '.md'), projectId);
+    const { note } = parseNoteMarkdownWithMeta(raw, path.basename(fileName, '.md'), projectId);
 
     if (filter.kind && note.kind !== filter.kind) continue;
     if (filter.status && note.status !== filter.status) continue;
@@ -521,7 +643,7 @@ export async function getResearchNote(archiveDir, projectId, noteId) {
   const filePath = safeResolve(projectsRoot(archiveDir), projectId, 'notes', `${noteId}.md`);
   try {
     const raw = await fs.readFile(filePath, 'utf8');
-    return parseNoteMarkdown(raw, noteId, projectId);
+    return parseNoteMarkdownWithMeta(raw, noteId, projectId).note;
   } catch (err) {
     if (err && err.code === 'ENOENT') return null;
     throw err;
@@ -572,7 +694,7 @@ export async function createResearchNote(archiveDir, projectId, input) {
         throw httpError(409, `Research note "${id}" already exists in project "${projectId}".`);
       }
     } else {
-      id = await nextNoteId(notesDir);
+      id = await nextNoteId(archiveDir, notesDir);
     }
 
     const now = new Date().toISOString();
@@ -605,10 +727,18 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
   }
 
   return withLock(archiveDir, async () => {
-    const existing = await getResearchNote(archiveDir, projectId, noteId);
-    if (!existing) {
-      throw httpError(404, `Research note "${noteId}" not found in project "${projectId}".`);
+    const filePath = safeResolve(projectsRoot(archiveDir), projectId, 'notes', `${noteId}.md`);
+    let raw;
+    try {
+      raw = await fs.readFile(filePath, 'utf8');
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        throw httpError(404, `Research note "${noteId}" not found in project "${projectId}".`);
+      }
+      throw err;
     }
+
+    const { note: existing, extraFrontMatterLines } = parseNoteMarkdownWithMeta(raw, noteId, projectId);
 
     const kind = patch.kind !== undefined ? String(patch.kind).trim().toLowerCase() : existing.kind;
     if (!NOTE_KINDS.has(kind)) {
@@ -643,8 +773,7 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
       updated: new Date().toISOString(),
     };
 
-    const filePath = safeResolve(projectsRoot(archiveDir), projectId, 'notes', `${noteId}.md`);
-    await atomicWriteFile(filePath, serializeNoteMarkdown(updated), 'utf8');
+    await atomicWriteFile(filePath, serializeNoteMarkdown(updated, extraFrontMatterLines), 'utf8');
     return updated;
   });
 }

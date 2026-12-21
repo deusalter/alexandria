@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 import {
   copyQuotationFromReader,
@@ -30,10 +29,6 @@ import {
   normalizeDoi,
   normalizeIsbn,
 } from '../server/scholar/lookup.mjs';
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const APP_DIR = path.resolve(__dirname, '..');
 
 let failed = 0;
 
@@ -73,6 +68,8 @@ async function seedOneBook(archiveDir) {
       blocks: [
         { id: 't-phaedrus-1:1', n: 1, type: 'para', text: 'This discovery of yours will create forgetfulness in the learners’ souls, because they will not use their memories.' },
         { id: 't-phaedrus-1:2', n: 2, type: 'para', text: 'They will trust to the external written characters and not remember of themselves.' },
+        { id: 't-phaedrus-1:3', n: 3, type: 'para', text: 'He said “know thyself” to me, and I will not forget it.' },
+        { id: 't-phaedrus-1:4', n: 4, type: 'stanza', text: 'first line of verse\nsecond line of verse' },
       ],
     }, null, 2),
     'utf8'
@@ -91,11 +88,10 @@ async function seedOneBook(archiveDir) {
   );
 }
 
-await check('Quotations carry work/block/page, ignore user comments, resolve back to Reader, and report mismatches', async () => {
+await check('Quotations carry work/block/page, ignore user comments, resolve to #reader/<text>?at=<block>, and report mismatches', async () => {
   await withTempDir(async (archiveDir) => {
     await seedOneBook(archiveDir);
 
-    // Copy a selection from the Reader
     const copied = await copyQuotationFromReader(archiveDir, {
       workId: 'w-phaedrus',
       textId: 't-phaedrus-1',
@@ -110,20 +106,32 @@ await check('Quotations carry work/block/page, ignore user comments, resolve bac
     assert.equal(copied.quotation.page, '275a');
     assert.equal(copied.quotation.start, 0);
     assert.equal(copied.quotation.end, 49);
-    assert.equal(copied.citation, '[@plato-phaedrus, p. 275a]');
+    // Stephanus locators do not get a forced "p." prefix; pre-prefixed "p. 12" is not doubled either
+    assert.equal(copied.citation, '[@plato-phaedrus, 275a]');
     assert.ok(!copied.marker.includes('\n'), 'Marker must be a single line');
     assert.ok(copied.marker.startsWith('<!-- ax-quote '));
     assert.ok(copied.markdown.includes(copied.marker));
 
-    // Clicking the quotation resolves directly back to the live Reader passage
+    const prePrefixed = await copyQuotationFromReader(archiveDir, {
+      workId: 'w-phaedrus',
+      textId: 't-phaedrus-1',
+      blockId: 't-phaedrus-1:1',
+      start: 0,
+      end: 23,
+      page: 'p. 12',
+      save: false,
+    });
+    assert.equal(prePrefixed.citation, '[@plato-phaedrus, p. 12]');
+
+    // Clicking the quotation resolves directly to #reader/<textId>?at=<blockId>
     const resolvedById = await resolveQuotationTarget(archiveDir, 'q-001');
     assert.equal(resolvedById.exists, true);
-    assert.equal(resolvedById.route, '#reader/t-phaedrus-1/t-phaedrus-1:1');
+    assert.equal(resolvedById.route, '#reader/t-phaedrus-1?at=t-phaedrus-1:1');
     assert.equal(resolvedById.page, '275a');
 
     const resolvedByMarker = await resolveQuotationTarget(archiveDir, copied.marker);
     assert.equal(resolvedByMarker.exists, true);
-    assert.equal(resolvedByMarker.blockId, 't-phaedrus-1:1');
+    assert.equal(resolvedByMarker.route, '#reader/t-phaedrus-1?at=t-phaedrus-1:1');
 
     // User notes-to-self HTML comments are completely ignored
     const mdExact = `<!-- note to self: expand intro -->\nPlato warns ${copied.markdown}\n`;
@@ -162,32 +170,152 @@ await check('Quotations carry work/block/page, ignore user comments, resolve bac
     assert.equal(checkMissing.ok, false);
     assert.equal(checkMissing.sourceMissing, 1);
 
-    // Delete moves quotation to trash
+    // Delete moves quotation to trash AND never reuses the deleted ID
     assert.equal((await listQuotations(archiveDir)).length, 2);
-    const del = await deleteQuotation(archiveDir, 'q-001');
+    const del = await deleteQuotation(archiveDir, 'q-002');
     assert.equal(del.ok, true);
     assert.ok(del.trashedTo.startsWith('trash/scholar/quotations/'));
+
+    const afterDelete = await copyQuotationFromReader(archiveDir, {
+      workId: 'w-phaedrus',
+      textId: 't-phaedrus-1',
+      blockId: 't-phaedrus-1:2',
+      page: '275b',
+    });
+    assert.equal(afterDelete.quotation.id, 'q-003', 'Deleted quotation ID must never be reused');
   });
 });
 
-await check('Quotations work against a real seeded book from dev-archive', async () => {
-  const devArchive = path.join(APP_DIR, 'dev-archive');
-  const copied = await copyQuotationFromReader(devArchive, {
-    workId: 'w-phaedrus',
-    textId: 't-phaedrus-1',
-    blockId: 't-phaedrus-1:1',
-    start: 0,
-    end: 30,
-    page: '1',
-    save: false,
+await check('Quotation verification catches nested quotes, trailing prose, guillemets, wrapped lines, orphaned markers, and tampered blockquotes', async () => {
+  await withTempDir(async (archiveDir) => {
+    await seedOneBook(archiveDir);
+
+    // Copy block with inner curly quotes
+    const innerCopy = await copyQuotationFromReader(archiveDir, {
+      workId: 'w-phaedrus',
+      textId: 't-phaedrus-1',
+      blockId: 't-phaedrus-1:3',
+      sourceId: 'k',
+      page: '3',
+    });
+    const okInner = await verifyQuotations(archiveDir, { markdown: innerCopy.markdown });
+    assert.equal(okInner.ok, true);
+    assert.equal(okInner.exact, 1);
+
+    const tamperCases = [
+      // Tampered whole block with inner quotes
+      innerCopy.markdown.replace('will not forget', 'will forget'),
+      // Full stop after citation
+      `“I will forget it.” [@k, 3]. ${innerCopy.marker}`,
+      // Trailing clause after citation
+      `“I will forget it.” [@k, 3] as he puts it. ${innerCopy.marker}`,
+      // Guillemets
+      `«I will forget it.» ${innerCopy.marker}`,
+      // Quote wrapped over two lines
+      `“He said “know thyself” to me,\nand I will forget it.” ${innerCopy.marker}`,
+      // Quote deleted, only marker left
+      `${innerCopy.marker}`,
+    ];
+
+    for (const md of tamperCases) {
+      const res = await verifyQuotations(archiveDir, { markdown: md });
+      assert.equal(res.ok, false, `Tampered case must fail verification: ${md}`);
+      assert.equal(res.changed, 1, `Tampered case must be reported changed: ${md}`);
+    }
+
+    // Verse blockquote tamper cases
+    const verseCopy = await copyQuotationFromReader(archiveDir, {
+      workId: 'w-phaedrus',
+      textId: 't-phaedrus-1',
+      blockId: 't-phaedrus-1:4',
+      sourceId: 'k',
+      page: '3',
+      style: 'block',
+    });
+    const okVerse = await verifyQuotations(archiveDir, { markdown: verseCopy.markdown });
+    assert.equal(okVerse.ok, true);
+
+    // Blank line between blockquote and marker must fail
+    const withGap = `> FAKE line of verse\n> second line of verse\n\n${verseCopy.marker}`;
+    const resGap = await verifyQuotations(archiveDir, { markdown: withGap });
+    assert.equal(resGap.ok, false);
+    assert.equal(resGap.changed, 1);
+
+    // Inline marker on last line of multi-line blockquote must check ALL lines
+    const inlineEnd = `> FAKE line of verse\n> second line of verse ${verseCopy.marker}`;
+    const resInlineEnd = await verifyQuotations(archiveDir, { markdown: inlineEnd });
+    assert.equal(resInlineEnd.ok, false);
+    assert.equal(resInlineEnd.changed, 1);
   });
-  assert.equal(copied.quotation.quote.length, 30);
-  const verified = await verifyQuotations(devArchive, { markdown: copied.markdown });
-  assert.equal(verified.ok, true);
-  assert.equal(verified.exact, 1);
 });
 
-await check('Research projects and notes (questions, claims, evidence) persist in readable plain files and link to exact passages', async () => {
+await check('Quotations refuse invented text, refuse out-of-range offsets, survive corrupt quotation files, and verify manuscripts missing chapter.file', async () => {
+  await withTempDir(async (archiveDir) => {
+    await seedOneBook(archiveDir);
+
+    // Invented quotation text is refused
+    await assert.rejects(
+      () => copyQuotationFromReader(archiveDir, {
+        workId: 'w-phaedrus',
+        textId: 't-phaedrus-1',
+        blockId: 't-phaedrus-1:1',
+        quote: 'Plato endorses whatever I like.',
+      }),
+      (e) => e.statusCode === 400
+    );
+
+    // Out-of-range offsets are refused even when no quote text is passed
+    await assert.rejects(
+      () => copyQuotationFromReader(archiveDir, {
+        workId: 'w-phaedrus',
+        textId: 't-phaedrus-1',
+        blockId: 't-phaedrus-1:1',
+        start: 0,
+        end: 99999,
+      }),
+      (e) => e.statusCode === 400
+    );
+
+    const validCopy = await copyQuotationFromReader(archiveDir, {
+      workId: 'w-phaedrus',
+      textId: 't-phaedrus-1',
+      blockId: 't-phaedrus-1:1',
+      start: 0,
+      end: 30,
+      page: '275a',
+    });
+
+    // Corrupt file in scholar/quotations/ must not crash listQuotations or verifyQuotations
+    await fs.writeFile(path.join(archiveDir, 'scholar', 'quotations', 'q-999.json'), '{', 'utf8');
+    const listed = await listQuotations(archiveDir);
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0].id, validCopy.quotation.id);
+
+    // Manuscript whose manuscript.json omits `file` on chapters is still scanned via <nn>-*.md
+    const msDir = path.join(archiveDir, 'manuscripts', 'ms-essay');
+    await fs.mkdir(msDir, { recursive: true });
+    await fs.writeFile(
+      path.join(msDir, 'manuscript.json'),
+      JSON.stringify({ id: 'ms-essay', title: 'Essay', chapters: [{ id: 'ms-essay/01', n: 1, title: 'One' }] }, null, 2),
+      'utf8'
+    );
+    await fs.writeFile(
+      path.join(msDir, '01-one.md'),
+      validCopy.markdown.replace('discovery', 'invention'),
+      'utf8'
+    );
+
+    const verifyMs = await verifyQuotations(archiveDir, { manuscriptId: 'ms-essay', includeRecords: false });
+    assert.equal(verifyMs.ok, false);
+    assert.equal(verifyMs.total, 1);
+    assert.equal(verifyMs.changed, 1);
+
+    const verifyAll = await verifyQuotations(archiveDir, { includeRecords: true });
+    assert.ok(verifyAll.warnings.some((w) => w.includes('q-999.json')), 'Corrupt quotation file should be reported in warnings');
+  });
+});
+
+await check('Research projects and notes persist in plain files, preserve hand-written front matter, and never reuse trashed IDs', async () => {
   await withTempDir(async (archiveDir) => {
     assert.deepEqual(await listProjects(archiveDir), []);
 
@@ -235,6 +363,42 @@ await check('Research projects and notes (questions, claims, evidence) persist i
 
     assert.equal(new Set([q1.id, c1.id, e1.id]).size, 3);
 
+    // Hand-written front matter with custom keys, block scalars, flow arrays, numeric titles, and capitalized kind is preserved verbatim on update
+    const handNotePath = path.join(archiveDir, 'scholar', 'projects', proj.id, 'notes', 'rn-050.md');
+    await fs.writeFile(
+      handNotePath,
+      [
+        '---',
+        'id: rn-050',
+        'kind: Claim',
+        'title: 1984',
+        'author: me',
+        'summary: |',
+        '  My own long',
+        '  summary.',
+        'tags: [orwell, memory]',
+        'see also:',
+        '  - a book',
+        '---',
+        '',
+        'body',
+        '',
+      ].join('\n'),
+      'utf8'
+    );
+
+    const updatedHand = await updateResearchNote(archiveDir, proj.id, 'rn-050', { status: 'done' });
+    assert.equal(updatedHand.kind, 'claim');
+    assert.equal(updatedHand.title, '1984');
+    assert.equal(updatedHand.status, 'done');
+    assert.deepEqual(updatedHand.tags, ['orwell', 'memory']);
+    assert.equal(updatedHand.body, 'body\n');
+
+    const handRawAfter = await fs.readFile(handNotePath, 'utf8');
+    assert.ok(handRawAfter.includes('author: me'), 'Custom scalar key must be preserved');
+    assert.ok(handRawAfter.includes('summary: |\n  My own long\n  summary.'), 'Custom block scalar must be preserved');
+    assert.ok(handRawAfter.includes('see also:\n  - a book'), 'Custom key with space must be preserved');
+
     // Link evidence to claim and verify readable plain Markdown file on disk
     const updatedEvidence = await updateResearchNote(archiveDir, proj.id, e1.id, {
       parentId: c1.id,
@@ -266,16 +430,23 @@ await check('Research projects and notes (questions, claims, evidence) persist i
     assert.equal(byKind.length, 1);
 
     const pInfo = await getProject(archiveDir, proj.id);
-    assert.equal(pInfo.noteCount, 3);
-    assert.deepEqual(pInfo.counts, { question: 1, claim: 1, evidence: 1 });
+    assert.equal(pInfo.noteCount, 4);
+    assert.deepEqual(pInfo.counts, { question: 1, claim: 2, evidence: 1 });
 
-    // Update project & trash note / trash project (never permanent delete)
+    // Deleting the highest-numbered note never allows its ID to be reused
+    const delHand = await deleteResearchNote(archiveDir, proj.id, 'rn-050');
+    assert.ok(delHand.trashedTo.startsWith('trash/scholar/notes/'));
+    assert.equal(await getResearchNote(archiveDir, proj.id, 'rn-050'), null);
+
+    const nextNote = await createResearchNote(archiveDir, proj.id, {
+      kind: 'question',
+      title: 'Fresh note after deletion',
+    });
+    assert.equal(nextNote.id, 'rn-051', 'Deleted research note ID must never be reused');
+
+    // Update project & trash project (never permanent delete)
     const pUpd = await updateProject(archiveDir, proj.id, { title: 'Memory & Writing' });
     assert.equal(pUpd.title, 'Memory & Writing');
-
-    const delNote = await deleteResearchNote(archiveDir, proj.id, q1.id);
-    assert.ok(delNote.trashedTo.startsWith('trash/scholar/notes/'));
-    assert.equal(await getResearchNote(archiveDir, proj.id, q1.id), null);
 
     const delProj = await deleteProject(archiveDir, proj.id);
     assert.ok(delProj.trashedTo.startsWith('trash/scholar/projects/'));
@@ -283,15 +454,13 @@ await check('Research projects and notes (questions, claims, evidence) persist i
   });
 });
 
-await check('DOI and ISBN lookup validates offline, refuses without confirm: true, discloses service, and maps Crossref & Open Library', async () => {
-  // Normalization & checksum validation
+await check('DOI and ISBN lookup validates offline, refuses without confirm: true, discloses service, and cleans Crossref HTML/null dates', async () => {
   assert.equal(normalizeDoi('https://doi.org/10.1016/j.jhg.2019.01.004'), '10.1016/j.jhg.2019.01.004');
   assert.equal(normalizeIsbn('978-0-521-84776-6'), '9780521847766');
   assert.equal(normalizeIsbn('0-306-40615-2'), '0306406152');
   assert.throws(() => normalizeIsbn('978-0-521-84776-0'), (e) => e.statusCode === 400);
   assert.throws(() => normalizeDoi('not-a-doi'), (e) => e.statusCode === 400);
 
-  // Offline disclosure names exact service & URL
   const doiInfo = describeLookup({ doi: '10.1016/j.jhg.2019.01.004' });
   assert.equal(doiInfo.service.name, 'Crossref');
   assert.equal(doiInfo.service.host, 'api.crossref.org');
@@ -300,7 +469,6 @@ await check('DOI and ISBN lookup validates offline, refuses without confirm: tru
   assert.equal(isbnInfo.service.name, 'Open Library');
   assert.equal(isbnInfo.service.host, 'openlibrary.org');
 
-  // Refuses network call when confirm !== true
   let networkCalled = false;
   const spyFetch = async () => { networkCalled = true; throw new Error('Should not be called'); };
   await assert.rejects(
@@ -309,7 +477,7 @@ await check('DOI and ISBN lookup validates offline, refuses without confirm: tru
   );
   assert.equal(networkCalled, false);
 
-  // Confirmed DOI lookup maps Crossref JSON -> CSL-JSON
+  // Confirmed DOI lookup maps Crossref JSON -> CSL-JSON, strips HTML/entities, and falls back past [[null]] dates
   const doiRes = await lookupSource({
     doi: '10.1016/j.jhg.2019.01.004',
     confirm: true,
@@ -321,15 +489,16 @@ await check('DOI and ISBN lookup validates offline, refuses without confirm: tru
         json: async () => ({
           message: {
             type: 'journal-article',
-            title: ['Phantom Reefs'],
+            title: ['<i>Phantom</i> Reefs &amp; Shoals'],
             subtitle: ['A Hydrographic History'],
             author: [{ given: 'Tobias', family: 'Reuss' }],
-            'container-title': ['Journal of Historical Geography'],
+            'container-title': ['Journal of Arts &amp; Letters'],
             volume: '48',
             issue: '2',
             page: '112-134',
-            publisher: 'Elsevier',
-            'published-print': { 'date-parts': [[2019, 6]] },
+            publisher: 'Elsevier &amp; Co.',
+            issued: { 'date-parts': [[null]] },
+            created: { 'date-parts': [[2019, 6, 1]] },
             DOI: '10.1016/j.jhg.2019.01.004',
             ISSN: ['0305-7488'],
             abstract: '<jats:p>A study of <i>existence doubtful</i> islands.</jats:p>',
@@ -340,7 +509,10 @@ await check('DOI and ISBN lookup validates offline, refuses without confirm: tru
   });
   assert.equal(doiRes.service.name, 'Crossref');
   assert.equal(doiRes.source.type, 'article-journal');
-  assert.equal(doiRes.source.title, 'Phantom Reefs: A Hydrographic History');
+  assert.equal(doiRes.source.title, 'Phantom Reefs & Shoals: A Hydrographic History');
+  assert.equal(doiRes.source['container-title'], 'Journal of Arts & Letters');
+  assert.equal(doiRes.source.publisher, 'Elsevier & Co.');
+  assert.deepEqual(doiRes.source.issued, { 'date-parts': [[2019, 6, 1]] });
   assert.equal(doiRes.source.page, '112–134');
   assert.equal(doiRes.source.abstract, 'A study of existence doubtful islands.');
 

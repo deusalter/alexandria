@@ -27,6 +27,8 @@ Plain files a person or a coding agent can read without the app. Every write is 
   privacy/exclusions.json            refs and scopes marked never to be sent to agents, plus explicit allow overrides
   privacy/outbound.jsonl             append-only ledger of exact passages sent to agents (full text + sha256)
   proposals/notes.jsonl              notes proposed by agents (never written into notes/)
+  scholar/quotations/<id>.json       saved quotations copied from the Reader with source provenance
+  scholar/projects/<id>/             research projects (project.json + notes/<id>.md with YAML front matter)
   summons/<id>.json                  each time an agent was asked: anchor, your prompt, the reply, the residue
   trash/                             deleted agent memory, archived reader replies, deleted proposals
   state.json                         interface state (theme, last place, reading positions)

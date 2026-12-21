@@ -137,10 +137,18 @@ const CROSSREF_TYPE_MAP = {
 function stripJatsXml(str) {
   return String(str || '')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
+    .replace(/&(#x?[0-9a-fA-F]+|amp|lt|gt|quot|apos|nbsp);/gi, (m, code) => {
+      if (code.startsWith('#x') || code.startsWith('#X')) {
+        const cp = parseInt(code.slice(2), 16);
+        return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+      }
+      if (code.startsWith('#')) {
+        const cp = parseInt(code.slice(1), 10);
+        return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+      }
+      const map = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+      return map[code.toLowerCase()] ?? m;
+    })
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -150,11 +158,11 @@ function mapCrossrefPersonList(list) {
   return list
     .map((p) => {
       if (!p || typeof p !== 'object') return null;
-      if (p.name && !p.family && !p.given) return { literal: String(p.name).trim() };
+      if (p.name && !p.family && !p.given) return { literal: stripJatsXml(p.name) };
       const out = {};
-      if (p.family) out.family = String(p.family).trim();
-      if (p.given) out.given = String(p.given).trim();
-      if (p.suffix) out.suffix = String(p.suffix).trim();
+      if (p.family) out.family = stripJatsXml(p.family);
+      if (p.given) out.given = stripJatsXml(p.given);
+      if (p.suffix) out.suffix = stripJatsXml(p.suffix);
       return Object.keys(out).length ? out : null;
     })
     .filter(Boolean);
@@ -162,10 +170,15 @@ function mapCrossrefPersonList(list) {
 
 function extractCrossrefDate(obj) {
   const parts = obj?.['date-parts']?.[0];
-  if (Array.isArray(parts) && parts.length && Number.isFinite(Number(parts[0]))) {
-    return { 'date-parts': [parts.map(Number).filter(Number.isFinite)] };
+  if (!Array.isArray(parts) || !parts.length) return null;
+  const cleaned = [];
+  for (const p of parts) {
+    if (p === null || p === undefined || p === '') break;
+    const n = Number(p);
+    if (!Number.isFinite(n)) break;
+    cleaned.push(n);
   }
-  return null;
+  return cleaned.length ? { 'date-parts': [cleaned] } : null;
 }
 
 export function mapCrossrefToCsl(message, normalizedDoi) {
@@ -173,11 +186,11 @@ export function mapCrossrefToCsl(message, normalizedDoi) {
     throw httpError(502, 'Crossref returned an unexpected response.');
   }
 
-  const rawTitle = Array.isArray(message.title) ? message.title[0] : (message.title || '');
-  const rawSub = Array.isArray(message.subtitle) ? message.subtitle[0] : (message.subtitle || '');
-  const title = rawSub && rawTitle && !String(rawTitle).includes(rawSub)
-    ? `${String(rawTitle).trim()}: ${String(rawSub).trim()}`
-    : String(rawTitle || '').trim();
+  const rawTitle = stripJatsXml(Array.isArray(message.title) ? message.title[0] : (message.title || ''));
+  const rawSub = stripJatsXml(Array.isArray(message.subtitle) ? message.subtitle[0] : (message.subtitle || ''));
+  const title = rawSub && rawTitle && !rawTitle.includes(rawSub)
+    ? `${rawTitle}: ${rawSub}`
+    : rawTitle;
 
   if (!title) {
     throw httpError(502, 'Crossref record did not contain a title.');
@@ -196,16 +209,16 @@ export function mapCrossrefToCsl(message, normalizedDoi) {
   const translators = mapCrossrefPersonList(message.translator);
   if (translators.length) csl.translator = translators;
 
-  const container = Array.isArray(message['container-title']) ? message['container-title'][0] : message['container-title'];
-  if (container) csl['container-title'] = String(container).trim();
-  const shortContainer = Array.isArray(message['short-container-title']) ? message['short-container-title'][0] : message['short-container-title'];
-  if (shortContainer) csl['container-title-short'] = String(shortContainer).trim();
+  const container = stripJatsXml(Array.isArray(message['container-title']) ? message['container-title'][0] : (message['container-title'] || ''));
+  if (container) csl['container-title'] = container;
+  const shortContainer = stripJatsXml(Array.isArray(message['short-container-title']) ? message['short-container-title'][0] : (message['short-container-title'] || ''));
+  if (shortContainer) csl['container-title-short'] = shortContainer;
 
   if (message.volume) csl.volume = String(message.volume).trim();
   if (message.issue) csl.issue = String(message.issue).trim();
   if (message.page) csl.page = String(message.page).trim().replace(/-/g, '–');
-  if (message.publisher) csl.publisher = String(message.publisher).trim();
-  if (message['publisher-location']) csl['publisher-place'] = String(message['publisher-location']).trim();
+  if (message.publisher) csl.publisher = stripJatsXml(message.publisher);
+  if (message['publisher-location']) csl['publisher-place'] = stripJatsXml(message['publisher-location']);
   if (message['edition-number']) csl.edition = String(message['edition-number']).trim();
   if (Array.isArray(message.ISSN) && message.ISSN[0]) csl.ISSN = String(message.ISSN[0]).trim();
   if (Array.isArray(message.ISBN) && message.ISBN[0]) csl.ISBN = String(message.ISBN[0]).trim();
