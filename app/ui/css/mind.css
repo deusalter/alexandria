@@ -20,6 +20,7 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 
 /* ---------- the join ---------- */
 .join { position: relative; z-index: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) calc(340 * var(--u)) minmax(0, 1fr); min-height: 0; width: 100%; max-width: calc(1560 * var(--u)); margin: 0 auto; padding: 0 var(--edge); }
+.join.waiting > * { visibility: hidden; }
 /* A leaf is a page of its own book: the cloth of the binding shows behind its outer edge. */
 .leaf { position: relative; min-width: 0; margin: calc(28 * var(--u)) 0 var(--s-2); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 13%, transparent); }
 .leaf::before { content: ""; position: absolute; inset: calc(-5 * var(--u)) 0; background: var(--cloth, var(--ink-soft)); z-index: -1; }

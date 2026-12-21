@@ -277,6 +277,8 @@ function one(page, d) {
 function keepSettled(el, nodes) {
   el.settle();
   document.fonts.ready.then(el.settle);
+  const faces = () => (el.isConnected ? el.settle() : document.fonts.removeEventListener('loadingdone', faces));
+  document.fonts.addEventListener('loadingdone', faces);
   const watch = new ResizeObserver(() => (el.isConnected ? el.settle() : watch.disconnect()));
   watch.observe(el);
   const missing = nodes.some(n => {

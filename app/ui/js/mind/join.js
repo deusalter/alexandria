@@ -192,7 +192,17 @@ export function join(d, { below = [], arriving = false } = {}) {
 
   /* Both phrases stand level, and the thought stands between them. */
   function settle() {
-    if (!el.isConnected || el.classList.contains('arriving')) return; // the words are still rising: measured again when they have
+    if (!el.isConnected || el.classList.contains('arriving') || el.classList.contains('waiting')) return; // the words are still rising: measured again when they have
+    rect(el); // asks for the typefaces it is set in
+    if (arriving && document.fonts.status === 'loading') {
+      // It arrives in its own typeface, or in what there is after a second.
+      el.classList.add('waiting');
+      Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1000))]).then(() => {
+        el.classList.remove('waiting');
+        settle();
+      });
+      return;
+    }
     settleLeaf(left);
     settleLeaf(right);
     const all = rect(el),
