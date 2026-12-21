@@ -24,10 +24,12 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
-  memory/agents/<agent>/*.jsonl        what each agent keeps
-  privacy/exclusions.json              items and note folders (`note-folder:<path>`, `note:<path>`) never sent to agents
-  trash/notes/manifest.jsonl           trashed free notes and folders (`trash/notes/<trash-id>/...`), restorable
+  memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
+  privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
+  privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
+  proposals/notes.jsonl                notes proposed by agents (never written into notes/)
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
+  trash/                               deleted agent memory, archived reader replies, deleted proposals, and trashed free notes (`trash/notes/manifest.jsonl`)
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/notes.db               disposable SQLite cache for note metadata, links, backlinks, tags, tasks, and local FTS5 fallback (deleted and rebuilt from plain files; unified search routes through the data index once merged)
 ```
