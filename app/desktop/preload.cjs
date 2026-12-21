@@ -476,7 +476,7 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
     case 'new-manuscript': {
       window.location.hash = '#studio';
       setTimeout(() => {
-        const btn = document.querySelector('.live-desk-new, .live-studio-empty .live-action');
+        const btn = document.querySelector('.live-desk-new, .live-studio-empty .c-button.main');
         if (btn) btn.click();
       }, 120);
       break;
@@ -500,7 +500,7 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
 function hasOpenOverlay() {
   return Boolean(
     document.querySelector(
-      '#goto:not([hidden]), #keys:not([hidden]), #theme-menu:not([hidden]), #graph-menu:not([hidden]), #commission-menu:not([hidden]), #hand:not([hidden]), .summon.composer'
+      '#goto:not([hidden]), #keys:not([hidden]), #theme-menu:not([hidden]), #graph-menu:not([hidden]), #commission-menu:not([hidden]), #hand:not([hidden]), .c-menu, .c-dialog[open], .summon.composer'
     )
   );
 }
