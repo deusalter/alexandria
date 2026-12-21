@@ -563,10 +563,12 @@ export async function loadArchive(archiveDir) {
     const msId = ms.id || dirName;
 
     const mdByName = new Map();
+    const mdByNfc = new Map();
     const mdByNum = new Map();
     for (const fileName of mdFiles) {
       const content = await readTextIfExists(path.join(msDir, fileName), '');
       mdByName.set(fileName, content);
+      mdByNfc.set(fileName.normalize('NFC'), { fileName, content });
       const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
       if (numMatch) {
         const num = parseInt(numMatch[1], 10);
@@ -590,6 +592,10 @@ export async function loadArchive(archiveDir) {
       if (ch.file && mdByName.has(ch.file)) {
         matchedFile = ch.file;
         rawMarkdown = mdByName.get(ch.file);
+      } else if (ch.file && mdByNfc.has(ch.file.normalize('NFC'))) {
+        const hit = mdByNfc.get(ch.file.normalize('NFC'));
+        matchedFile = hit.fileName;
+        rawMarkdown = hit.content;
       } else if (mdByNum.has(n)) {
         const hit = mdByNum.get(n);
         matchedFile = hit.fileName;
@@ -609,8 +615,8 @@ export async function loadArchive(archiveDir) {
         id: chId,
         manuscriptId: msId,
         n,
-        title: ch.title || `Chapter ${n}`,
-        part: ch.part ?? 1,
+        title: typeof ch.title === 'string' ? ch.title : `Chapter ${n}`,
+        part: ch.part !== undefined ? ch.part : 1,
         words,
         status: ch.status || 'drafting',
         lastEdited: ch.lastEdited || ms.started || todayIso(),
@@ -619,47 +625,57 @@ export async function loadArchive(archiveDir) {
         hasFullText: true,
         text: paragraphs,
         rawText: rawMarkdown,
-        ...(matchedFile ? { file: matchedFile } : {}),
+        ...(matchedFile ? { file: matchedFile } : (ch.file ? { file: ch.file } : {})),
+        ...(typeof ch.rev === 'string' ? { rev: ch.rev } : {}),
+        ...(typeof ch.target === 'number' ? { target: ch.target } : {}),
         ...(ch.formerTitle ? { formerTitle: ch.formerTitle } : {}),
         ...(ch.published ? { published: ch.published } : {}),
       });
     }
 
-    // Any extra <nn>-<slug>.md files not listed in manuscript.json
-    const usedNums = new Set(chapters.map((c) => c.n));
-    for (const fileName of mdFiles) {
-      if (usedMdFiles.has(fileName)) continue;
-      const rawMarkdown = mdByName.get(fileName) || '';
-      const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-      let n = numMatch ? parseInt(numMatch[1], 10) : chapters.length + 1;
-      while (usedNums.has(n)) n++;
-      usedNums.add(n);
+    // Extra <nn>-<slug>.md files not listed in manuscript.json:
+    // Only scan when manuscript.json is absent or lacks `nextN` (older/manual folders),
+    // and never duplicate a chapter number already declared in manuscript.json (e.g. a leftover
+    // file after a crash mid-rename).
+    const hasAuthoritativeManifest = msRaw && typeof msRaw === 'object' && typeof msRaw.nextN === 'number';
+    if (!hasAuthoritativeManifest) {
+      const usedNums = new Set(chapters.map((c) => c.n));
+      for (const fileName of mdFiles) {
+        if (usedMdFiles.has(fileName)) continue;
+        const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
+        if (numMatch && usedNums.has(parseInt(numMatch[1], 10))) continue;
 
-      const padded = String(n).padStart(2, '0');
-      const rawSlug = numMatch && numMatch[2] ? numMatch[2] : path.basename(fileName, '.md');
-      const titleFromFile = rawSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || `Chapter ${n}`;
-      const paragraphs = splitParagraphs(rawMarkdown);
-      const words = wordCount(paragraphs);
+        const rawMarkdown = mdByName.get(fileName) || '';
+        let n = numMatch ? parseInt(numMatch[1], 10) : chapters.length + 1;
+        while (usedNums.has(n)) n++;
+        usedNums.add(n);
 
-      chapters.push({
-        id: `${msId}/${padded}`,
-        manuscriptId: msId,
-        n,
-        title: titleFromFile,
-        part: 1,
-        words,
-        status: 'drafting',
-        lastEdited: ms.started || todayIso(),
-        summary: '',
-        motifs: [],
-        hasFullText: true,
-        text: paragraphs,
-        rawText: rawMarkdown,
-        file: fileName,
-      });
+        const padded = String(n).padStart(2, '0');
+        const rawSlug = numMatch && numMatch[2] ? numMatch[2] : path.basename(fileName, '.md');
+        const titleFromFile = rawSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() || `Chapter ${n}`;
+        const paragraphs = splitParagraphs(rawMarkdown);
+        const words = wordCount(paragraphs);
+
+        chapters.push({
+          id: `${msId}/${padded}`,
+          manuscriptId: msId,
+          n,
+          title: titleFromFile,
+          part: 1,
+          words,
+          status: 'drafting',
+          lastEdited: ms.started || todayIso(),
+          summary: '',
+          motifs: [],
+          hasFullText: true,
+          text: paragraphs,
+          rawText: rawMarkdown,
+          file: fileName,
+        });
+      }
     }
 
-    chapters.sort((a, b) => a.n - b.n || naturalSort(a.id, b.id));
+    // Preserve manuscript.json array order (place is array order, never sorted by n).
     const totalWords = chapters.reduce((acc, c) => acc + c.words, 0);
     const kind = ms.kind || 'novel';
 
@@ -667,11 +683,15 @@ export async function loadArchive(archiveDir) {
       id: msId,
       title: ms.title || dirName,
       subtitle: ms.subtitle || '',
+      ...(typeof ms.byline === 'string' ? { byline: ms.byline } : {}),
       kind,
       status: ms.status || 'drafting',
       started: ms.started || todayIso(),
       words: totalWords,
-      targetWords: ms.targetWords || (kind === 'essay' || kind === 'essays' ? 30000 : 80000),
+      targetWords: ms.targetWords !== undefined ? ms.targetWords : (kind === 'essay' || kind === 'essays' ? 30000 : 80000),
+      ...(ms.dayTarget !== undefined ? { dayTarget: ms.dayTarget } : {}),
+      ...(ms.style !== undefined ? { style: ms.style } : {}),
+      ...(ms.beside !== undefined ? { beside: ms.beside } : {}),
       epigraph: ms.epigraph ?? null,
       premise: ms.premise || '',
       synopsis: Array.isArray(ms.synopsis) ? ms.synopsis : [],
@@ -691,6 +711,7 @@ export async function loadArchive(archiveDir) {
         tree: [],
       },
       parts: Array.isArray(ms.parts) ? ms.parts : [],
+      ...(typeof ms.nextN === 'number' ? { nextN: ms.nextN } : {}),
       characters: Array.isArray(ms.characters) ? ms.characters : [],
       motifs: Array.isArray(ms.motifs) ? ms.motifs : [],
       chapters,

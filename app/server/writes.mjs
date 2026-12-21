@@ -563,7 +563,7 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
       n: chNum,
       title,
       file: newFile,
-      part: (existing && existing.part) || 1,
+      part: existing && existing.part !== undefined ? existing.part : 1,
       words,
       status: existing && existing.status && existing.status !== 'unwritten' ? existing.status : 'drafted',
       lastEdited: todayIso(),
@@ -578,11 +578,11 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     } else {
       chapters.push(chapterEntry);
     }
-    chapters.sort((a, b) => (a.n || 0) - (b.n || 0));
 
     const updatedMeta = {
       ...meta,
       chapters,
+      ...(typeof meta.nextN === 'number' ? { nextN: Math.max(meta.nextN, chNum + 1) } : {}),
       words: chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0),
     };
     await atomicWriteJson(metaPath, updatedMeta);
