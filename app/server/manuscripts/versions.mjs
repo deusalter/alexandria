@@ -14,6 +14,7 @@ import {
   assertPlainObject,
   assertVersionId,
   chapterFileName,
+  discoverUnlistedChapters,
   formatChapterKey,
   hashBytes,
   listDirSafe,
@@ -213,7 +214,7 @@ async function allocateVersionId(versionsDir, nowMs) {
 export async function createVersionSnapshot(
   archiveDir,
   msId,
-  { meta, chapterBuffers = null, name = null, auto = false, now = Date.now() }
+  { meta, chapterBuffers = null, unlistedChapters = null, name = null, auto = false, now = Date.now() }
 ) {
   const msDir = manuscriptDir(archiveDir, msId);
   const versionsDir = manuscriptVersionsDir(archiveDir, msId);
@@ -221,7 +222,8 @@ export async function createVersionSnapshot(
 
   const declaredChapters = Array.isArray(meta.chapters) ? meta.chapters : [];
   const order = deriveOrderFromMeta(meta);
-  const dirEntries = chapterBuffers ? null : await listDirSafe(msDir);
+  const dirEntries = await listDirSafe(msDir);
+  const usedMdFiles = new Set();
 
   const entries = [];
   let totalWords = 0;
@@ -233,9 +235,11 @@ export async function createVersionSnapshot(
     let buf;
     if (chapterBuffers && chapterBuffers.has(n)) {
       buf = chapterBuffers.get(n);
+      if (typeof ch.file === 'string' && ch.file) usedMdFiles.add(ch.file);
     } else {
       const read = await readChapterBytes(msDir, ch, dirEntries);
       buf = read.buf;
+      if (read.exists && read.file) usedMdFiles.add(read.file);
     }
     const { textFile, rev } = await storeVersionText(archiveDir, msId, n, buf);
     const words = wordCount(buf.toString('utf8'));
@@ -253,6 +257,44 @@ export async function createVersionSnapshot(
       summary: typeof ch.summary === 'string' ? ch.summary : '',
       ...(typeof ch.target === 'number' && Number.isFinite(ch.target) ? { target: ch.target } : {}),
     });
+  }
+
+  // Also include any hand-added (unlisted) chapter files on disk so their words are preserved in snapshots.
+  const mdFiles = dirEntries
+    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+    .map((d) => d.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  const unlisted =
+    Array.isArray(unlistedChapters)
+      ? unlistedChapters
+      : await discoverUnlistedChapters(
+          archiveDir,
+          msId,
+          msDir,
+          declaredChapters,
+          usedMdFiles,
+          mdFiles,
+          typeof meta.nextN === 'number' ? meta.nextN : 1
+        );
+
+  for (const u of unlisted) {
+    const buf = chapterBuffers && chapterBuffers.has(u.n) ? chapterBuffers.get(u.n) : u.buf;
+    const { textFile, rev } = await storeVersionText(archiveDir, msId, u.n, buf);
+    const words = wordCount(buf.toString('utf8'));
+    totalWords += words;
+
+    entries.push({
+      n: u.n,
+      nn: u.nn,
+      title: u.title,
+      file: u.file,
+      textFile,
+      rev,
+      words,
+      part: null,
+      summary: '',
+    });
+    order.push({ n: u.n, title: u.title });
   }
 
   const id = await allocateVersionId(versionsDir, now);

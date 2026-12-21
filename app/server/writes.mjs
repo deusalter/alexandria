@@ -518,6 +518,9 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
   if (typeof body.text !== 'string') {
     throw httpError(400, 'Chapter text must be a string.');
   }
+  if (!body.text.isWellFormed()) {
+    throw httpError(400, 'Chapter text contains invalid Unicode (lone surrogate).');
+  }
   if (body.title !== undefined && body.title !== null && typeof body.title !== 'string') {
     throw httpError(400, 'Chapter title must be a string.');
   }

@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import {
   atomicWriteFile,
   atomicWriteJson,
+  copyToTrash,
   readJsonIfExists,
   safeResolve,
   todayIso,
@@ -571,7 +572,10 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           rev: u.rev,
         });
         const expectedRev = baseByN.has(n) ? baseByN.get(n) : undefined;
-        if (expectedRev !== u.rev) {
+        // If retrying a new chapter save after a crash before manuscript.json, equal bytes are not a conflict.
+        const sameBytesRetry =
+          !baseByN.has(n) && textsByN.has(n) && hashBytes(textsByN.get(n)) === u.rev;
+        if (expectedRev !== u.rev && !sameBytesRetry) {
           changed[nn] = { text: u.text, rev: u.rev };
         }
       } else {
@@ -638,17 +642,18 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     // 2. Phase 1: Automatic version snapshot (Rule 6) BEFORE mutating any manuscript files.
     const lastSaveAt = getLastSaveTime(archiveDir, msId);
     const isNewSitting = lastSaveAt === undefined || now - lastSaveAt >= sittingGapMs;
-    const hadPriorContent = existingChapters.length > 0;
+    const hadPriorContent = existingChapters.length > 0 || unlistedChapters.length > 0;
     let createdVersion = null;
 
     if (hasAnyChange && hadPriorContent && (isNewSitting || largeWordDrop)) {
       const preBuffers = new Map();
       for (const [n, read] of diskReadsByN.entries()) {
-        if (existingByN.has(n)) preBuffers.set(n, read.buf);
+        if (existingByN.has(n) || unlistedByN.has(n)) preBuffers.set(n, read.buf);
       }
       createdVersion = await createVersionSnapshot(archiveDir, msId, {
         meta,
         chapterBuffers: preBuffers,
+        unlistedChapters,
         name: null,
         auto: true,
         now,
@@ -729,6 +734,11 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           oldFile !== targetFile;
 
         if (needsWrite) {
+          // If overwriting a hand-added (unlisted) chapter in place without a pre-save version,
+          // keep a copy of its original bytes in `.trash/` first so nothing is ever lost.
+          if (unlisted && !createdVersion && prevRead && prevRead.rev !== chRev && isSameFileName(oldFile, targetFile)) {
+            await copyToTrash(archiveDir, unlisted.fullPath);
+          }
           if (oldFile && oldFile !== targetFile && isSameFileName(oldFile, targetFile)) {
             await renameCaseOnly(msDir, oldFile, targetFile);
           } else {

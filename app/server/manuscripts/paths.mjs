@@ -372,11 +372,20 @@ export async function discoverUnlistedChapters(
   for (const fileName of mdFiles) {
     if (usedMdFiles.has(fileName) || usedFileNamesNfc.has(fileName.normalize('NFC'))) continue;
     const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-    if (numMatch && declaredNs.has(parseInt(numMatch[1], 10))) {
+    if (!numMatch) {
+      // Not a chapter filename (e.g. README.md): leave it alone.
+      continue;
+    }
+    const parsedN = parseInt(numMatch[1], 10);
+    if (!Number.isInteger(parsedN) || parsedN < 1 || parsedN > MAX_CHAPTER_N) {
+      // Not a valid chapter number (e.g. date-named 20261221.md): leave it alone.
+      continue;
+    }
+    if (declaredNs.has(parsedN)) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.
       continue;
     }
-    candidates.push({ fileName, numMatch });
+    candidates.push({ fileName, numMatch, parsedN });
   }
 
   if (candidates.length === 0) return [];
@@ -385,7 +394,7 @@ export async function discoverUnlistedChapters(
   const usedNums = new Set(declaredNs);
   const discovered = [];
 
-  for (const { fileName, numMatch } of candidates) {
+  for (const { fileName, numMatch, parsedN } of candidates) {
     const fullPath = safeResolve(msDir, fileName);
     let buf;
     try {
@@ -400,14 +409,9 @@ export async function discoverUnlistedChapters(
       continue;
     }
 
-    let n;
-    if (numMatch) {
-      n = parseInt(numMatch[1], 10);
-      while (usedNums.has(n)) n++;
-    } else {
-      n = Math.max(nextNHint || 1, declaredChapters.length + 1);
-      while (usedNums.has(n)) n++;
-    }
+    let n = parsedN;
+    while (usedNums.has(n)) n++;
+    if (n > MAX_CHAPTER_N) continue;
     usedNums.add(n);
 
     const rawSlug = numMatch && numMatch[2] ? numMatch[2] : path.basename(fileName, '.md');
