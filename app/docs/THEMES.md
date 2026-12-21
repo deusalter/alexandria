@@ -25,6 +25,12 @@ import * as kit from '../../js/theme-kit.js';
 | `kit.scale` | 1 up to 1600 px wide, then larger, to 1.5 at 2560×1440; the same number as `--ax-scale` |
 | `kit.store`, `kit.go(hash)`, `kit.openLabel(work)`, `kit.lastText(place)`, `kit.currentTheme()` | what the interface remembers; going somewhere; what Open says; the text last open |
 
+## Sizes, spaces and times
+
+They come from `ui/css/scale.css`, by the rules in `design/frame.md`. As each place is rebuilt it takes the class `even` and those
+steps; from then on a theme sets no size, space or time in that place. `--label-size`, `--title-size` and `--dur` stay for the
+places not yet rebuilt.
+
 ## 1. The manifest
 
 ```js
