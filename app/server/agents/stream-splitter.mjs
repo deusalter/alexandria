@@ -20,12 +20,30 @@ export function createActionStreamSplitter(onProseDelta) {
   let actionsClosed = false;
   let actionsBuf = '';
   let rawAll = '';
+  let atLineStart = true;
 
   const emitProse = (text) => {
     if (!text) return;
     prose += text;
+    atLineStart = text.endsWith('\n') || text.endsWith('\r');
     if (typeof onProseDelta === 'function') onProseDelta(text);
   };
+
+  function findLineStartFence(str) {
+    let from = 0;
+    while (from < str.length) {
+      const idx = str.indexOf(FENCE_TAG, from);
+      if (idx === -1) return -1;
+      const precededByStart = idx === 0 ? atLineStart : (str[idx - 1] === '\n' || str[idx - 1] === '\r');
+      const afterPos = idx + FENCE_TAG.length;
+      const followedOk = afterPos >= str.length || str[afterPos] === '\n' || str[afterPos] === '\r' || str[afterPos] === ' ' || str[afterPos] === '\t';
+      if (precededByStart && followedOk) {
+        return idx;
+      }
+      from = idx + 1;
+    }
+    return -1;
+  }
 
   function push(chunk) {
     if (typeof chunk !== 'string' || !chunk) return;
@@ -53,15 +71,15 @@ export function createActionStreamSplitter(onProseDelta) {
 
     pending += chunk;
 
-    const tagIdx = pending.indexOf(FENCE_TAG);
+    const tagIdx = findLineStartFence(pending);
     if (tagIdx !== -1) {
       const before = pending.slice(0, tagIdx);
       if (before) emitProse(before);
       const afterTag = pending.slice(tagIdx + FENCE_TAG.length);
       pending = '';
       inActions = true;
-      // Strip optional newline right after fence tag.
-      actionsBuf = afterTag.replace(/^\r?\n/, '');
+      // Strip optional trailing spaces/newline right after fence tag.
+      actionsBuf = afterTag.replace(/^[ \t]*\r?\n/, '');
       const closeIdx = actionsBuf.indexOf('\n```');
       if (closeIdx !== -1) {
         const after = actionsBuf.slice(closeIdx + 4);
@@ -73,11 +91,13 @@ export function createActionStreamSplitter(onProseDelta) {
       return;
     }
 
-    // Hold back only the longest suffix of `pending` that could be a prefix of FENCE_TAG.
+    // Hold back only the longest suffix of `pending` that could be a line-start prefix of FENCE_TAG.
     let holdLen = 0;
     const maxCheck = Math.min(pending.length, FENCE_TAG.length - 1);
     for (let len = maxCheck; len >= 1; len--) {
-      if (FENCE_TAG.startsWith(pending.slice(pending.length - len))) {
+      const startPos = pending.length - len;
+      const precededOk = startPos === 0 ? atLineStart : (pending[startPos - 1] === '\n' || pending[startPos - 1] === '\r');
+      if (precededOk && FENCE_TAG.startsWith(pending.slice(startPos))) {
         holdLen = len;
         break;
       }
@@ -110,6 +130,12 @@ export function createActionStreamSplitter(onProseDelta) {
         }
       } catch (err) {
         parseError = `Invalid alexandria-actions JSON: ${err?.message || err}`;
+      }
+      // If the fenced block failed to parse as valid actions JSON, preserve the raw text in prose
+      // rather than silently dropping it.
+      if (parseError && !actions) {
+        const recovered = `${FENCE_TAG}\n${actionsBuf}${actionsClosed ? '\n```' : ''}`;
+        finalProse = finalProse ? `${finalProse}\n\n${recovered}` : recovered;
       }
     } else if (!actionsClosed && finalProse.startsWith('{') && finalProse.endsWith('}')) {
       // Fallback: if the agent emitted a pure JSON arrangement object { say, do, memory?, crux? }

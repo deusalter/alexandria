@@ -20,6 +20,7 @@ import {
   previewConversationOutbound,
 } from '../server/agents.mjs';
 import { createActionStreamSplitter } from '../server/agents/stream-splitter.mjs';
+import { buildAgentInvocation } from '../server/agents/cli.mjs';
 import { startServer } from '../server/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -158,6 +159,41 @@ async function main() {
       assert.equal(res.do.length, 1);
       assert.equal(res.do[0].verb, 'theme.switch');
       assert.equal(res.parseError, null);
+
+      // Mentioning ```alexandria-actions mid-sentence must NOT truncate prose.
+      const mention = 'Agents end with a ```alexandria-actions block when rearranging.';
+      const sp2 = createActionStreamSplitter();
+      for (const ch of mention) sp2.push(ch);
+      const r2 = sp2.finish();
+      assert.equal(r2.prose, mention);
+      assert.equal(r2.do.length, 0);
+
+      // Unparseable JSON inside a fence preserves text instead of dropping it.
+      const broken = 'Before.\n\n```alexandria-actions\n{not valid json\n```';
+      const sp3 = createActionStreamSplitter();
+      sp3.push(broken);
+      const r3 = sp3.finish();
+      assert.ok(r3.parseError);
+      assert.ok(r3.prose.includes('Before.') && r3.prose.includes('{not valid json'));
+    });
+
+    await check('CLI invocation builders: pass valid MCP flags for Claude/Codex and omit unsupported --settings for Antigravity', () => {
+      const bin = { executable: 'fake-cli', prefixArgs: [] };
+      const claudeInv = buildAgentInvocation('claude', bin, archiveDir, 'hello', { useMcp: true });
+      assert.ok(claudeInv.args.includes('--strict-mcp-config'));
+      assert.ok(claudeInv.args.includes('--mcp-config'));
+      assert.ok(claudeInv.args.includes('--allowedTools'));
+      const allowedIdx = claudeInv.args.indexOf('--allowedTools');
+      assert.ok(claudeInv.args[allowedIdx + 1].includes('mcp__alexandria__search_archive'));
+      assert.ok(claudeInv.args[allowedIdx + 1].includes('mcp__alexandria__revise_own_memory'));
+
+      const codexInv = buildAgentInvocation('codex', bin, archiveDir, 'hello', { useMcp: true });
+      assert.ok(codexInv.args.some((a) => a.includes('mcp_servers.alexandria.default_tools_approval_mode="approve"')));
+
+      const agyInv = buildAgentInvocation('antigravity', bin, archiveDir, 'hello', { useMcp: true });
+      assert.ok(!agyInv.args.includes('--settings'), 'Antigravity must not pass invalid --settings mcpServers');
+      assert.ok(agyInv.args.includes('--output-format'));
+      assert.ok(agyInv.args.includes('stream-json'));
     });
 
     await check('Conversations: streaming starts <1s, persists plain JSON thread, and supports follow-ups', async () => {
@@ -309,6 +345,47 @@ async function main() {
       assert.equal(retried.thread.turns.length, 2, 'Retry must not duplicate the user prompt turn');
       assert.equal(retried.turn.status, 'done');
       assert.match(retried.turn.text, /Ishmael/);
+
+      // Retrying an already-finished turn must be refused with 409 so a good answer is never erased.
+      await assert.rejects(
+        () =>
+          runConversationTurn(archiveDir, {
+            threadId: threadIdCaptured,
+            agent: 'claude',
+            retry: true,
+            retryTurnId: retried.turn.id,
+            runner: async () => { throw new Error('boom'); },
+          }),
+        (err) => err && err.statusCode === 409
+      );
+      const stillGood = await getConversation(archiveDir, threadIdCaptured);
+      assert.equal(stillGood.turns[1].status, 'done');
+      assert.match(stillGood.turns[1].text, /Ishmael/);
+
+      // Two simultaneous follow-ups on one thread must reject the second immediately with 409.
+      let releaseConcurrent;
+      const concurrentGate = new Promise((resolve) => { releaseConcurrent = resolve; });
+      const firstRun = runConversationTurn(archiveDir, {
+        threadId: threadIdCaptured,
+        agent: 'claude',
+        prompt: 'First concurrent follow-up.',
+        runner: async ({ onDelta }) => {
+          await concurrentGate;
+          onDelta('Finished first concurrent turn.');
+        },
+      });
+      await assert.rejects(
+        () =>
+          runConversationTurn(archiveDir, {
+            threadId: threadIdCaptured,
+            agent: 'codex',
+            prompt: 'Second concurrent follow-up.',
+            runner: async ({ onDelta }) => onDelta('Should never run.'),
+          }),
+        (err) => err && err.statusCode === 409
+      );
+      releaseConcurrent();
+      await firstRun;
     });
 
     await check('Unified answer-or-rearrange: supports rearrange-only and answer+rearrange+memory in one turn', async () => {
@@ -346,6 +423,10 @@ async function main() {
       assert.equal(r2.do.length, 1);
       assert.equal(r2.do[0].verb, 'passages.gather');
       assert.equal(r2.memoryUpdates.length, 1);
+      assert.ok(
+        r2.outbound.items.some((it) => it.ref === 'archive-context' && it.text.includes('w-sea-log')),
+        'Outbound ledger must record archiveContext when sent'
+      );
       const mems = await listAgentMemory(archiveDir, { agent: 'claude' });
       assert.ok(mems.some((m) => m.claim.includes('dawn openings')));
     });

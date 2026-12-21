@@ -526,16 +526,29 @@ export async function runConversationTurn(
   }
 
   const resolvedArchiveDir = path.resolve(archiveDir);
+  const cleanThreadId = typeof threadId === 'string' && threadId.trim() ? threadId.trim() : null;
+
+  // Reserve the active-run slot synchronously BEFORE any await so two simultaneous
+  // follow-ups on the same thread cannot race and run side by side.
+  const controller = new AbortController();
+  let reservedThreadId = null;
+  if (cleanThreadId) {
+    if (activeRuns.has(cleanThreadId)) {
+      throw httpError(409, 'This conversation already has an answer in progress. Stop it first.');
+    }
+    reservedThreadId = cleanThreadId;
+    activeRuns.set(cleanThreadId, { runId: `${cleanThreadId}:pending:${Date.now()}`, controller, turnId: null, agent });
+  }
+
+  let onExternalAbort = null;
+  try {
   await ensureDir(resolvedArchiveDir);
 
   let existingThread = null;
-  if (threadId) {
-    existingThread = await getConversation(resolvedArchiveDir, threadId);
+  if (cleanThreadId) {
+    existingThread = await getConversation(resolvedArchiveDir, cleanThreadId);
     if (!existingThread) {
-      throw httpError(404, `Conversation "${threadId}" not found.`);
-    }
-    if (activeRuns.has(existingThread.id)) {
-      throw httpError(409, 'This conversation already has an answer in progress. Stop it first.');
+      throw httpError(404, `Conversation "${cleanThreadId}" not found.`);
     }
   }
 
@@ -655,18 +668,26 @@ export async function runConversationTurn(
 
     if (retry) {
       let targetIdx = -1;
+      const isRetryableStatus = (st) => st === 'failed' || st === 'stopped' || st === 'streaming';
       if (retryTurnId) {
-        targetIdx = turns.findIndex((t) => t.id === retryTurnId && t.by !== 'you');
+        const idx = turns.findIndex((t) => t.id === retryTurnId && t.by !== 'you');
+        if (idx === -1) {
+          throw httpError(404, `Turn "${retryTurnId}" not found in conversation "${thread.id}".`);
+        }
+        if (!isRetryableStatus(turns[idx].status)) {
+          throw httpError(409, `Turn "${retryTurnId}" already finished and cannot be overwritten by retry.`);
+        }
+        targetIdx = idx;
       } else {
         for (let i = turns.length - 1; i >= 0; i--) {
-          if (turns[i].by !== 'you' && (turns[i].status === 'failed' || turns[i].status === 'stopped')) {
+          if (turns[i].by !== 'you' && isRetryableStatus(turns[i].status)) {
             targetIdx = i;
             break;
           }
         }
       }
       if (targetIdx === -1) {
-        throw httpError(400, 'No failed or stopped turn to retry.');
+        throw httpError(400, 'No failed, stopped, or interrupted turn to retry.');
       }
       priorTurnsForPrompt = turns.slice(0, targetIdx);
       agentTurn = {
@@ -737,13 +758,32 @@ export async function runConversationTurn(
     await saveThreadRecord(resolvedArchiveDir, thread);
   });
 
-  // Record outbound transmission before streaming starts.
+  // Record exact outbound transmission (including archive context and prior turns) before streaming starts.
+  const ledgerItems = [...preview.willSend];
+  if (archiveContext) {
+    ledgerItems.push({
+      ref: 'archive-context',
+      kind: 'archive-context',
+      title: 'Archive index & passage snippets',
+      text: archiveContext,
+    });
+  }
+  for (const pt of priorTurnsForPrompt || []) {
+    if (pt && pt.text && pt.status !== 'failed') {
+      ledgerItems.push({
+        ref: `${thread.id}:${pt.id}`,
+        kind: 'conversation-turn',
+        title: `${pt.by === 'you' ? 'Reader' : pt.by} (${pt.id})`,
+        text: pt.text,
+      });
+    }
+  }
   const outboundRecord = await recordOutbound(resolvedArchiveDir, {
     agent,
     purpose: 'conversation',
     threadId: thread.id,
     place: resolvedPlace,
-    items: preview.willSend,
+    items: ledgerItems,
     excluded: preview.excluded,
     promptChars: effectivePrompt.length,
   });
@@ -774,13 +814,13 @@ export async function runConversationTurn(
     useMcp,
   });
 
-  const controller = new AbortController();
   const runId = `${thread.id}:${agentTurn.id}:${Date.now()}`;
-  const onExternalAbort = () => controller.abort();
+  onExternalAbort = () => controller.abort();
   if (externalSignal) {
     if (externalSignal.aborted) controller.abort();
     else externalSignal.addEventListener('abort', onExternalAbort, { once: true });
   }
+  reservedThreadId = thread.id;
   activeRuns.set(thread.id, { runId, controller, turnId: agentTurn.id, agent });
 
   const startedAt = Date.now();
@@ -994,8 +1034,9 @@ export async function runConversationTurn(
     outErr.turn = savedThread.turns.find((t) => t.id === agentTurn.id);
     outErr.statusCode = err?.statusCode || (isStopped ? 200 : 500);
     throw outErr;
+  }
   } finally {
-    activeRuns.delete(thread.id);
-    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+    if (reservedThreadId) activeRuns.delete(reservedThreadId);
+    if (externalSignal && onExternalAbort) externalSignal.removeEventListener('abort', onExternalAbort);
   }
 }

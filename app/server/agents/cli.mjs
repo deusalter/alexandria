@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { StringDecoder } from 'node:string_decoder';
 import { buildInvocationMcpConfig } from '../mcp/setup.mjs';
 
 export const AGENT_IDS = ['claude', 'codex', 'antigravity'];
@@ -630,6 +631,8 @@ export async function streamAgentReply({
     let cliError = '';
     let stderrBuf = '';
     let lineBuf = '';
+    const stdoutDecoder = new StringDecoder('utf8');
+    const stderrDecoder = new StringDecoder('utf8');
 
     const parser = createStreamParser(
       agent,
@@ -678,7 +681,7 @@ export async function streamAgentReply({
 
     child.stdout.on('data', (chunk) => {
       if (settled) return;
-      lineBuf += chunk.toString('utf8');
+      lineBuf += stdoutDecoder.write(chunk);
       let nlIdx;
       while ((nlIdx = lineBuf.indexOf('\n')) !== -1) {
         const line = lineBuf.slice(0, nlIdx);
@@ -688,7 +691,7 @@ export async function streamAgentReply({
     });
 
     child.stderr.on('data', (chunk) => {
-      if (stderrBuf.length < 16_384) stderrBuf += chunk.toString('utf8');
+      if (stderrBuf.length < 16_384) stderrBuf += stderrDecoder.write(chunk);
     });
 
     child.stdin.on('error', () => {});
@@ -708,6 +711,9 @@ export async function streamAgentReply({
 
     child.on('close', (code) => {
       if (settled) return;
+      lineBuf += stdoutDecoder.end();
+      const stderrTail = stderrDecoder.end();
+      if (stderrTail && stderrBuf.length < 16_384) stderrBuf += stderrTail;
       if (lineBuf.trim()) {
         parser.handleLine(lineBuf);
         lineBuf = '';
