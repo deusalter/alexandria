@@ -837,6 +837,139 @@ await check('Regression A-K: unkeyed multi-volume & non-Latin imports, Zotero no
   });
 });
 
+await check('Regression pass 3: Cyrillic/slug-colliding keyed batches, chapter ISBN & translator matching, valid multi-line BibTeX, >1000 RDF entities, HTML note fidelity, chapter series, case-only overwrite attachments', async () => {
+  await withTempDir(async (archiveDir) => {
+    // 1. Keyed entries whose keys slugify identically (Cyrillic, a:b vs a/b) never overwrite or skip each other
+    const cyrillic = await importSourcesFromText(archiveDir, {
+      format: 'bibtex',
+      onDuplicate: 'overwrite',
+      content: '@book{Толстой1869, title={Война и мир}}\n@book{Достоевский1869, title={Идиот}}\n',
+    });
+    assert.equal(cyrillic.imported.length, 2);
+    assert.equal(new Set(cyrillic.imported.map((s) => s.id)).size, 2);
+    assert.equal(cyrillic.imported[0]['citation-key'], 'Толстой1869');
+    assert.equal(cyrillic.imported[1]['citation-key'], 'Достоевский1869');
+
+    const slashColon = await importSourcesFromText(archiveDir, {
+      format: 'bibtex',
+      onDuplicate: 'skip',
+      content: '@book{a:b, title={Colon Book}}\n@book{a/b, title={Slash Book}}\n',
+    });
+    assert.equal(slashColon.imported.length, 2);
+    assert.equal(slashColon.skipped.length, 0);
+
+    // 2. Shared ISBN across chapters, different translators, different DOIs, and stable re-import IDs
+    const chapsJson = JSON.stringify([
+      { type: 'chapter', title: 'Zeta chapter', ISBN: '9780000000001' },
+      { type: 'chapter', title: 'Alpha chapter', ISBN: '9780000000001' },
+    ]);
+    const chFirst = await importSourcesFromText(archiveDir, { format: 'csl-json', content: chapsJson });
+    assert.equal(chFirst.imported.length, 2);
+    const zetaId = chFirst.imported.find((s) => s.title === 'Zeta chapter').id;
+    const alphaId = chFirst.imported.find((s) => s.title === 'Alpha chapter').id;
+
+    const chReimport = await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      content: chapsJson,
+      onDuplicate: 'overwrite',
+    });
+    assert.equal(chReimport.imported.find((s) => s.title === 'Zeta chapter').id, zetaId);
+    assert.equal(chReimport.imported.find((s) => s.title === 'Alpha chapter').id, alphaId);
+
+    // Different translators (Jowett vs Shorey) are distinct works
+    await importSourcesFromText(archiveDir, {
+      format: 'ris',
+      onDuplicate: 'overwrite',
+      content: 'TY  - BOOK\nTI  - Republic\nAU  - Plato\nA4  - Jowett, B.\nER  - \n',
+    });
+    await importSourcesFromText(archiveDir, {
+      format: 'ris',
+      onDuplicate: 'overwrite',
+      content: 'TY  - BOOK\nTI  - Republic\nAU  - Plato\nA4  - Shorey, P.\nER  - \n',
+    });
+    const republics = await listSources(archiveDir, { q: 'Republic' });
+    assert.equal(republics.length, 2);
+
+    // Different DOIs prevent matching even with same title/author/year
+    await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ type: 'article-journal', title: 'Editorial', author: [{ family: 'Ed' }], issued: { 'date-parts': [[2020]] }, DOI: '10.1/1' }]),
+    });
+    await importSourcesFromText(archiveDir, {
+      format: 'csl-json',
+      onDuplicate: 'overwrite',
+      content: JSON.stringify([{ type: 'article-journal', title: 'Editorial', author: [{ family: 'Ed' }], issued: { 'date-parts': [[2020]] }, DOI: '10.1/2' }]),
+    });
+    assert.equal((await listSources(archiveDir, { q: 'Editorial' })).length, 2);
+
+    // 3. Valid multi-line BibTeX values containing "word = number" are NOT cut off
+    const ml1 = parseBibtex('@book{k,\n title={T},\n note={Settings used,\n alpha = 0.5,\n beta = 1.}\n}');
+    assert.equal(ml1.items.length, 1);
+    assert.equal(ml1.items[0].note, 'Settings used, alpha = 0.5, beta = 1.');
+    assert.equal(ml1.warnings.length, 0);
+
+    const ml2 = parseBibtex('@book{k,\n abstract={We study the case,\n n = 2 and beyond.},\n title={T}\n}');
+    assert.equal(ml2.items.length, 1);
+    assert.equal(ml2.items[0].title, 'T');
+    assert.equal(ml2.items[0].abstract, 'We study the case, n = 2 and beyond.');
+    assert.equal(ml2.warnings.length, 0);
+
+    // 4. Large Zotero RDF with >1000 XML entities parses cleanly
+    const manyAmp = `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:bib="http://purl.org/net/biblio#" xmlns:dc="http://purl.org/dc/elements/1.1/"><bib:Book><dc:title>${'&amp;'.repeat(1005)}</dc:title></bib:Book></rdf:RDF>`;
+    const parsedMany = parseZoteroRdf(manyAmp);
+    assert.equal(parsedMany.items.length, 1);
+    assert.equal(parsedMany.items[0].title.length, 1005);
+
+    // 5 & 6. HTML note entities & paragraph breaks preserved; chapter nested series extracted
+    const noteAndSeriesRdf = `<?xml version="1.0" encoding="UTF-8"?>
+<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:bib="http://purl.org/net/biblio#" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <bib:BookSection rdf:about="#ch1">
+    <dc:title>Ch</dc:title>
+    <dcterms:isPartOf>
+      <bib:Book>
+        <dc:title>TheBook</dc:title>
+        <dcterms:isPartOf>
+          <bib:Series>
+            <dc:title>Loeb</dc:title>
+            <dc:identifier>36</dc:identifier>
+          </bib:Series>
+        </dcterms:isPartOf>
+      </bib:Book>
+    </dcterms:isPartOf>
+    <dcterms:isReferencedBy rdf:resource="#m1"/>
+  </bib:BookSection>
+  <bib:Memo rdf:about="#m1">
+    <rdf:value>&lt;p&gt;Tom &amp;amp; Jerry: a &amp;lt; b&amp;nbsp;&amp;quot;x&amp;quot;&lt;/p&gt;&lt;p&gt;Second para&lt;/p&gt;</rdf:value>
+  </bib:Memo>
+</rdf:RDF>`;
+    const nsParsed = parseZoteroRdf(noteAndSeriesRdf);
+    assert.equal(nsParsed.items.length, 1);
+    assert.equal(nsParsed.items[0]['container-title'], 'TheBook');
+    assert.equal(nsParsed.items[0]['collection-title'], 'Loeb');
+    assert.equal(nsParsed.items[0]['collection-number'], '36');
+    assert.equal(nsParsed.items[0].note, 'Tom & Jerry: a < b "x"\n\nSecond para');
+
+    // 7. Overwrite with key differing only in case preserves attachments
+    await createSource(archiveDir, {
+      id: 'CaseKey',
+      title: 'Mine',
+      workId: 'w-x',
+      attachments: [{ filename: 'p.pdf', path: 'scholar/files/CaseKey/p.pdf' }],
+    });
+    await importSourcesFromText(archiveDir, {
+      format: 'bibtex',
+      content: '@book{casekey, title={Theirs}}',
+      onDuplicate: 'overwrite',
+    });
+    const afterCase = await getSource(archiveDir, 'casekey');
+    assert.equal(afterCase.title, 'Theirs');
+    assert.equal(afterCase['x-alexandria'].workId, 'w-x');
+    assert.equal(afterCase['x-alexandria'].attachments.length, 1);
+    assert.equal(afterCase['x-alexandria'].attachments[0].path, 'scholar/files/casekey/p.pdf');
+  });
+});
+
 await check('Bad inputs produce clean 400 errors instead of crashing', async () => {
   await withTempDir(async (archiveDir) => {
     await assert.rejects(() => createSource(archiveDir, { type: 'book' }), (e) => e.statusCode === 400);

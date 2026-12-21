@@ -276,18 +276,53 @@ export function parseBibtex(text) {
   }
 
   function readBraced(contextLabel = '') {
-    pos += 1; // skip '{'
+    const start = pos + 1;
+    // Phase 1: normal balanced scan. Never cut off valid balanced multi-line values (e.g. notes with "alpha = 0.5,").
+    let scan = start;
     let depth = 1;
-    const start = pos;
-    while (pos < len && depth > 0) {
-      const ch = src[pos];
-      if (ch === '\\' && pos + 1 < len) {
-        pos += 2;
+    let crossedNewEntry = false;
+    while (scan < len && depth > 0) {
+      const ch = src[scan];
+      if (ch === '\\' && scan + 1 < len) {
+        scan += 2;
         continue;
       }
-      if (ch === '\n' && depth === 1) {
-        const beforeNl = src.slice(start, pos).trimEnd();
-        const nextLine = pos + 1;
+      if (ch === '\n' && scan + 1 < len && isNewEntryAtPos(scan + 1)) {
+        crossedNewEntry = true;
+      }
+      if (ch === '{') depth += 1;
+      else if (ch === '}') depth -= 1;
+      scan += 1;
+    }
+
+    if (depth === 0 && !crossedNewEntry) {
+      // Check if the closing '}' was actually the entry's own closing brace (on its own line,
+      // followed directly by EOF or a new @entry{ with no remaining '}' for the entry).
+      const closeIdx = scan - 1;
+      const lineStart = src.lastIndexOf('\n', closeIdx - 1) + 1;
+      const afterClose = src.slice(scan).trimStart();
+      const stoleEntryClose =
+        looksLikeEntryCloseLineAt(lineStart) &&
+        (!afterClose || /^@[A-Za-z][A-Za-z0-9_-]*\s*[{(]/.test(afterClose));
+      if (!stoleEntryClose) {
+        pos = scan;
+        return src.slice(start, closeIdx);
+      }
+    }
+
+    // Phase 2: value was genuinely unclosed (EOF or crossed a top-level @entry{).
+    // Recover gracefully at the next field line, closing brace line, or @entry{ with a warning.
+    let rec = start;
+    let recDepth = 1;
+    while (rec < len && recDepth > 0) {
+      const ch = src[rec];
+      if (ch === '\\' && rec + 1 < len) {
+        rec += 2;
+        continue;
+      }
+      if (ch === '\n' && recDepth === 1) {
+        const beforeNl = src.slice(start, rec).trimEnd();
+        const nextLine = rec + 1;
         if (nextLine < len && isNewEntryAtPos(nextLine)) {
           warnings.push(`Unclosed braced value in BibTeX entry "${contextLabel}" ended before next "@" entry.`);
           pos = nextLine;
@@ -299,29 +334,57 @@ export function parseBibtex(text) {
           return beforeNl.slice(0, -1).trimEnd();
         }
       }
-      if (ch === '{') depth += 1;
-      else if (ch === '}') depth -= 1;
-      pos += 1;
+      if (ch === '{') recDepth += 1;
+      else if (ch === '}') recDepth -= 1;
+      rec += 1;
     }
-    if (depth > 0) {
-      warnings.push(`Unclosed braced value in BibTeX entry "${contextLabel}" reached end of file.`);
-    }
-    return src.slice(start, pos - (depth === 0 ? 1 : 0));
+    warnings.push(`Unclosed braced value in BibTeX entry "${contextLabel}" reached end of file.`);
+    pos = rec;
+    return src.slice(start, rec - (recDepth === 0 ? 1 : 0));
   }
 
   function readQuoted(contextLabel = '') {
-    pos += 1; // skip '"'
+    const start = pos + 1;
+    // Phase 1: normal balanced scan. Never cut off valid balanced multi-line quoted values.
+    let scan = start;
     let depth = 0;
-    const start = pos;
-    while (pos < len) {
-      const ch = src[pos];
-      if (ch === '\\' && pos + 1 < len) {
-        pos += 2;
+    let crossedNewEntry = false;
+    let closedAt = -1;
+    while (scan < len) {
+      const ch = src[scan];
+      if (ch === '\\' && scan + 1 < len) {
+        scan += 2;
         continue;
       }
-      if (ch === '\n' && depth === 0) {
-        const beforeNl = src.slice(start, pos).trimEnd();
-        const nextLine = pos + 1;
+      if (ch === '\n' && scan + 1 < len && isNewEntryAtPos(scan + 1)) {
+        crossedNewEntry = true;
+      }
+      if (ch === '{') depth += 1;
+      else if (ch === '}') depth = Math.max(0, depth - 1);
+      else if (ch === '"' && depth === 0) {
+        closedAt = scan;
+        break;
+      }
+      scan += 1;
+    }
+
+    if (closedAt !== -1 && !crossedNewEntry) {
+      pos = closedAt + 1;
+      return src.slice(start, closedAt);
+    }
+
+    // Phase 2: quoted value was genuinely unclosed; recover cleanly before next field / '}' / '@entry{'.
+    let rec = start;
+    let recDepth = 0;
+    while (rec < len) {
+      const ch = src[rec];
+      if (ch === '\\' && rec + 1 < len) {
+        rec += 2;
+        continue;
+      }
+      if (ch === '\n' && recDepth === 0) {
+        const beforeNl = src.slice(start, rec).trimEnd();
+        const nextLine = rec + 1;
         if (nextLine < len && isNewEntryAtPos(nextLine)) {
           warnings.push(`Unclosed quoted value in BibTeX entry "${contextLabel}" ended before next "@" entry.`);
           pos = nextLine;
@@ -333,15 +396,12 @@ export function parseBibtex(text) {
           return beforeNl.slice(0, -1).trimEnd();
         }
       }
-      if (ch === '{') depth += 1;
-      else if (ch === '}') depth = Math.max(0, depth - 1);
-      else if (ch === '"' && depth === 0) {
-        pos += 1;
-        return src.slice(start, pos - 1);
-      }
-      pos += 1;
+      if (ch === '{') recDepth += 1;
+      else if (ch === '}') recDepth = Math.max(0, recDepth - 1);
+      rec += 1;
     }
     warnings.push(`Unclosed quoted value in BibTeX entry "${contextLabel}" reached end of file.`);
+    pos = rec;
     return src.slice(start);
   }
 

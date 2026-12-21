@@ -127,6 +127,54 @@ const ZOTERO_ITEM_TYPE_TO_CSL = {
   document: 'document',
 };
 
+const HTML_NAMED_ENTITIES = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+  hellip: '…',
+};
+
+function decodeHtmlEntities(str) {
+  return String(str || '').replace(/&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g, (m, code) => {
+    if (code.startsWith('#x') || code.startsWith('#X')) {
+      const cp = parseInt(code.slice(2), 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+    }
+    if (code.startsWith('#')) {
+      const cp = parseInt(code.slice(1), 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : m;
+    }
+    return HTML_NAMED_ENTITIES[code.toLowerCase()] ?? m;
+  });
+}
+
+function htmlNoteToPlainText(raw) {
+  let s = String(raw || '').replace(/\r\n/g, '\n');
+  // Preserve paragraph breaks and explicit line breaks before stripping tags
+  s = s
+    .replace(/<\/(?:p|div|blockquote|h[1-6]|pre)>\s*<(?:p|div|blockquote|h[1-6]|pre)\b[^>]*>/gi, '\n\n')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/li>\s*<li\b[^>]*>/gi, '\n')
+    .replace(/<\/?(?:p|div|blockquote|ul|ol|li|h[1-6]|pre)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, '');
+  s = decodeHtmlEntities(s);
+  return s
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 /**
  * Parse Zotero RDF XML into CSL-JSON items with `_attachments` paths.
  */
@@ -141,7 +189,8 @@ export function parseZoteroRdf(xmlText) {
     attributeNamePrefix: '@_',
     trimValues: true,
     parseTagValue: false,
-    processEntities: { enabled: true, maxTotalExpansions: 1000 },
+    // DOCTYPE/ENTITY declarations are rejected above; allow large libraries with many standard XML entities (&amp;, &lt;, etc.).
+    processEntities: { enabled: true, maxTotalExpansions: 1_000_000 },
   });
 
   let doc;
@@ -171,7 +220,7 @@ export function parseZoteroRdf(xmlText) {
   for (const memo of toArray(root['bib:Memo'])) {
     if (!memo || typeof memo !== 'object') continue;
     const about = memo['@_rdf:about'] || '';
-    const val = textOfXml(memo['rdf:value']).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const val = htmlNoteToPlainText(textOfXml(memo['rdf:value']));
     if (about && val) memosByAbout.set(about, val);
   }
 
@@ -290,6 +339,21 @@ export function parseZoteroRdf(xmlText) {
           if (!item.ISSN && typeof refUri === 'string' && /^urn:issn:/i.test(refUri)) {
             item.ISSN = refUri.replace(/^urn:issn:/i, '').trim();
           }
+          // Check nested <dcterms:isPartOf><bib:Series> inside a containing <bib:Book> (for chapters in a series)
+          for (const nestedPart of toArray(containerNode?.['dcterms:isPartOf'])) {
+            if (!nestedPart || typeof nestedPart !== 'object') continue;
+            const nRef = nestedPart['@_rdf:resource'];
+            const seriesNode =
+              (nRef && containersByAbout.get(nRef)?.tag === 'bib:Series' ? containersByAbout.get(nRef).node : null) ||
+              nestedPart['bib:Series'] ||
+              null;
+            if (seriesNode) {
+              const sTitle = textOfXml(seriesNode['dc:title']);
+              if (sTitle && !item['collection-title']) item['collection-title'] = sTitle;
+              const sNum = textOfXml(seriesNode['dc:identifier']);
+              if (sNum && !item['collection-number']) item['collection-number'] = sNum;
+            }
+          }
         }
       }
       if (!item.volume) {
@@ -354,7 +418,7 @@ export function parseZoteroRdf(xmlText) {
         if (ref && memosByAbout.has(ref)) {
           notes.push(memosByAbout.get(ref));
         } else if (refNode['bib:Memo']) {
-          const inlineMemo = textOfXml(refNode['bib:Memo']['rdf:value']).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          const inlineMemo = htmlNoteToPlainText(textOfXml(refNode['bib:Memo']['rdf:value']));
           if (inlineMemo) notes.push(inlineMemo);
         }
       }
