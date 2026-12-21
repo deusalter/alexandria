@@ -42,6 +42,8 @@ const STYLES = [['em', 'em', null, 1], ['strong', 'strong', null, 2], ['sc', 'sp
 function spansFor(b, marks) {
   const out = [];
   for (const [key, tag, cls, rank] of STYLES) for (const [s, e] of b[key] || []) out.push({ s, e, tag, cls, rank });
+  // A printed note mark that is still among the words: it links, and counts as text.
+  for (const r of b.own || []) out.push({ s: r.start, e: r.end, tag: 'a', cls: 'fnref', rank: 8, data: { href: '#', 'data-note': r.id, role: 'doc-noteref' } });
   // Marks that overlap are cut into stretches, each naming every mark on it.
   const cuts = [...new Set(marks.flatMap((m) => [m.start, m.end]))].sort((a, z) => a - z);
   for (let i = 0; i < cuts.length - 1; i++) {

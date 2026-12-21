@@ -15,7 +15,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const height = view ? view.bottom - body.top : Infinity;
   for (const side of ['left', 'right']) {
-    const items = P.items[side], off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
+    const items = P.items[side].filter((it) => !it.el.classList.contains('under')), off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     // read everything first, write afterwards
     for (const it of items) {
       const r = topOf(it); it._ar = r;

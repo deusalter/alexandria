@@ -111,9 +111,23 @@ export function makeFlow(scroller, o) {
     const wide = lines.slice(0, 400).map((l) => l._text?.length || l.textContent.length).sort((a, b) => a - b); const typical = wide[Math.floor(wide.length * .9)] * geo.measure / geo.chars + 2.4 * geo.read * .3;
     P.page.style.setProperty('--verse', Math.max(0, Math.round((geo.measure - typical) / 2)) + 'px');
   }
+  // No room beside the text, or notes wanted under it: each thing stands after the paragraph it belongs to.
+  function under(P) {
+    let moved = false;
+    for (const side of ['left', 'right']) {
+      const below = geo.narrow || (side === 'right' && o.notesUnder?.());
+      for (const it of P.items[side]) {
+        const at = it.anchor?.startContainer || it.anchor, blk = below && (at?.nodeType === 1 ? at : at?.parentElement)?.closest('[data-block], .text-head');
+        if (blk) { let last = blk; while (last.nextElementSibling?.classList.contains('under') && last.nextElementSibling !== it.el) last = last.nextElementSibling; if (it.el.previousElementSibling !== last) { it.el.classList.add('under'); it.el.style.top = ''; it.el.hidden = false; last.after(it.el); moved = true; } }
+        else if (!below && it.el.classList.contains('under')) { it.el.classList.remove('under'); P[side].append(it.el); moved = true; }
+      }
+    }
+    if (moved && type.turned && P === active) P.sheets = count(P);
+  }
   function settle(P = active) {
     if (!P || dead || !P.page.isConnected) return;
-    if (!geo.narrow) layoutMargins(P, { view: view(P) });
+    under(P); P.page.classList.toggle('folded-left', !!o.foldLeft?.());
+    if (!geo.narrow) layoutMargins(P, { view: view(P) }); else P.tethers.replaceChildren();
     P.furniture.replaceChildren(); P.progress = progress(P); o.furniture?.(P);
   }
   const stride = () => geo.spread ? 2 * (geo.measure + geo.fold) : geo.measure + geo.fold;
@@ -188,6 +202,13 @@ export function makeFlow(scroller, o) {
     if (to < 0 || to >= P.sheets) { const id = near(P.id, d); if (!id) return; const Q = await open(id); if (dead || active !== P) return; setActive(Q); sheet = d > 0 ? 0 : Q.sheets - 1; Q.col.scrollLeft = sheet * stride(); settle(Q); tell(); return; }
     sheet = to; slide(P, sheet * stride()); tell();
   }
+  // A chapter on or back; the start or the end of this one.
+  async function chapterBy(d) { const id = active && near(active.id, d); return id ? go(id) : null; }
+  function edge(end) {
+    const P = active; if (!P) return;
+    if (type.turned) { sheet = end ? P.sheets - 1 : 0; slide(P, sheet * stride()); tell(); }
+    else scroller.scrollTo({ top: P.page.offsetTop + (end ? P.page.offsetHeight - geo.H * .8 : 0) });
+  }
   const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   let sliding = 0;
   function slide(P, x) {
@@ -197,8 +218,8 @@ export function makeFlow(scroller, o) {
   }
 
   // Anything that changes the setting keeps the reader on the same words.
-  function reflow() {
-    const at = active && place(), off = active ? scroller.scrollTop - active.page.offsetTop : 0; geo = geometry();
+  function reflow(given) {
+    const at = given || (active && place()), off = active ? scroller.scrollTop - active.page.offsetTop : 0; geo = geometry();
     scroller.parentElement.classList.toggle('turning', type.turned);
     for (const [, P] of pages) if (P.page) dress(P);
     if (!at) return;
@@ -208,7 +229,7 @@ export function makeFlow(scroller, o) {
     const x = at.block && P.blocks.get(at.block); if (x) reveal(P, x.el._text ? rangeOf(x.el, at.at, at.at + 1) || x.el : x.el, { top: .02 });
     else if (type.turned) { sheet = 0; P.col.scrollLeft = 0; settle(P); tell(); } else { scroller.scrollTop = P.page.offsetTop + Math.max(0, off); tell(); }
   }
-  function setType(next) { type = { ...type, ...next }; reflow(); }
+  function setType(next, given) { type = { ...type, ...next }; reflow(given); }
 
   const onScroll = () => {
     if (type.turned) return;
@@ -222,6 +243,6 @@ export function makeFlow(scroller, o) {
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
-  return { go, turn, place, settle, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, near, order,
+  return { go, turn, chapterBy, edge, place, settle, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
     destroy() { dead = true; ro.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); cancelAnimationFrame(told); cancelAnimationFrame(sliding); pages.clear(); } };
 }
