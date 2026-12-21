@@ -50,6 +50,21 @@ const KNOWN_FRONT_MATTER_KEYS = new Set([
   'edition',
 ]);
 
+// Keys unambiguous enough to identify single-line YAML front matter on their own.
+const SOLO_FRONT_MATTER_KEYS = new Set([
+  'title',
+  'subtitle',
+  'author',
+  'byline',
+  'kind',
+  'tags',
+  'layout',
+  'slug',
+  'isbn',
+]);
+
+const ISO_DATE_VALUE_RE = /^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}|$)/;
+
 const ORDERED_XML_PARSER = new XMLParser({
   ignoreAttributes: false,
   attributeNamePrefix: '@_',
@@ -487,15 +502,46 @@ function openSafeZip(buffer) {
 // Shared inline formatting serializer (Word runs & RTF runs)
 // ---------------------------------------------------------------------------
 
-function wrapStyledText(text, bold, italic, strike = false) {
-  if (!text) return '';
-  if (!bold && !italic && !strike) return text;
-  if (!text.trim()) return text;
+function escapeMarkdownInlineLiteral(text) {
+  let s = String(text || '');
+  s = s.replace(/\*/g, '\\*');
+  // Escape underscores at emphasis boundaries while leaving intra-word underscores untouched.
+  s = s.replace(/(^|[\s([{"'\u201C\u2018])_(?=\S)/g, '$1\\_');
+  s = s.replace(/(?<=\S)_(?=$|[\s.,;:!?)\]}"'\u201D\u2019])/g, '\\_');
+  return s;
+}
 
-  const leading = text.match(/^\s*/)[0];
-  const trailing = text.match(/\s*$/)[0];
-  const core = text.slice(leading.length, text.length - trailing.length);
-  if (!core) return text;
+function escapeMarkdownBlockStart(text) {
+  return String(text || '')
+    .split('\n')
+    .map((line) => {
+      if (/^(\s*)(#{1,6})(\s)/.test(line)) {
+        return line.replace(/^(\s*)(#{1,6})(\s)/, '$1\\$2$3');
+      }
+      if (/^(\s*)>/.test(line)) {
+        return line.replace(/^(\s*)>/, '$1\\>');
+      }
+      if (/^(\s*\d+)\.(\s)/.test(line)) {
+        return line.replace(/^(\s*\d+)\.(\s)/, '$1\\.$2');
+      }
+      if (/^(\s*)([-+])(\s)/.test(line)) {
+        return line.replace(/^(\s*)([-+])(\s)/, '$1\\$2$3');
+      }
+      return line;
+    })
+    .join('\n');
+}
+
+function wrapStyledText(text, bold, italic, strike = false, escapeInline = false) {
+  if (!text) return '';
+  const body = escapeInline ? escapeMarkdownInlineLiteral(text) : text;
+  if (!bold && !italic && !strike) return body;
+  if (!body.trim()) return body;
+
+  const leading = body.match(/^\s*/)[0];
+  const trailing = body.match(/\s*$/)[0];
+  const core = body.slice(leading.length, body.length - trailing.length);
+  if (!core) return body;
 
   let out = core;
   if (bold && italic) {
@@ -511,7 +557,7 @@ function wrapStyledText(text, bold, italic, strike = false) {
   return `${leading}${out}${trailing}`;
 }
 
-function renderInlineTokens(tokens, footnoteHandler = null) {
+function renderInlineTokens(tokens, footnoteHandler = null, { escapeInline = false } = {}) {
   const merged = [];
   for (const tok of tokens) {
     if (!tok) continue;
@@ -543,9 +589,9 @@ function renderInlineTokens(tokens, footnoteHandler = null) {
   let out = '';
   for (const tok of merged) {
     if (tok.type === 'text') {
-      out += wrapStyledText(tok.text, tok.bold, tok.italic, tok.strike);
+      out += wrapStyledText(tok.text, tok.bold, tok.italic, tok.strike, escapeInline);
     } else if (tok.type === 'link') {
-      const inner = renderInlineTokens(tok.children || [], footnoteHandler);
+      const inner = renderInlineTokens(tok.children || [], footnoteHandler, { escapeInline });
       const label = inner.trim();
       if (tok.url && label) {
         const leading = inner.match(/^\s*/)[0];
@@ -613,8 +659,6 @@ function isHeadingLikeSubtitle(subtitle, maxLen = 45, maxWords = 7) {
   if (/[.!?]$/.test(sub)) return false;
   const words = sub.split(/\s+/);
   if (words.length > maxWords) return false;
-  // Require the subtitle to begin with an uppercase letter, digit, or quote before uppercase/digit
-  // so prose clauses like "the letters were gone" do not look like a heading.
   const firstAlpha = sub.replace(/^["'\u201C\u2018(\[]+/, '');
   if (!firstAlpha) return false;
   return /^[A-Z0-9\u00C0-\u00DE]/.test(firstAlpha);
@@ -836,7 +880,7 @@ function parseDocxStyles(zip) {
 }
 
 function parseDocxNumbering(zip) {
-  const numFormats = new Map(); // `${numId}:${ilvl}` -> 'ordered' | 'unordered'
+  const numFormats = new Map();
   const xml = zip.readEntryText('word/numbering.xml');
   if (!xml) return numFormats;
   const doc = parseOrderedXml(xml, 'word/numbering.xml');
@@ -974,7 +1018,6 @@ function extractRunTokens(runNode, styles, context, sideEffects) {
         addWarning(sideEffects.warnings, 'Embedded images were not imported.');
       }
     } else if (lname === 'AlternateContent') {
-      // OOXML mc:AlternateContent: prefer Choice over Fallback to avoid duplicating text boxes.
       const altKids = nodeChildren(child);
       const choice = findChild(altKids, 'Choice') || findChild(altKids, 'Fallback');
       if (choice) {
@@ -1196,7 +1239,7 @@ function parseDocxNotePart(zip, partPath, relsPath, rootTag, itemTag, prefix, st
     const paras = [];
     for (const pNode of findChildren(nodeChildren(item), 'p')) {
       const p = parseDocxParagraph(pNode, styles, numbering, noteRels, null);
-      const rendered = renderInlineTokens(p.tokens).trim();
+      const rendered = renderInlineTokens(p.tokens, null, { escapeInline: true }).trim();
       if (rendered) paras.push(rendered);
     }
     if (paras.length) {
@@ -1253,19 +1296,32 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warn
     } else if (lname === 'tbl') {
       let addedRow = false;
       for (const tr of findChildren(nodeChildren(node), 'tr')) {
-        const cellTexts = [];
+        const cellTokenGroups = [];
         for (const tc of findChildren(nodeChildren(tr), 'tc')) {
           const cellParas = [];
           collectDocxBodyParagraphs(nodeChildren(tc), styles, numbering, rels, cellParas, warnings);
-          const joined = cellParas
-            .map((p) => renderInlineTokens(p.tokens).trim())
-            .filter(Boolean)
-            .join(' ');
-          if (joined) cellTexts.push(joined);
+          const mergedCellTokens = [];
+          for (const cp of cellParas) {
+            const hasCellContent = Boolean(cp.plainText || cp.tokens.some((t) => t.type === 'footnote'));
+            if (!hasCellContent) continue;
+            if (mergedCellTokens.length > 0) {
+              mergedCellTokens.push({ type: 'text', text: ' ', bold: false, italic: false, strike: false });
+            }
+            mergedCellTokens.push(...cp.tokens);
+          }
+          if (mergedCellTokens.length > 0) {
+            cellTokenGroups.push(mergedCellTokens);
+          }
         }
-        if (cellTexts.length) {
+        if (cellTokenGroups.length > 0) {
           addedRow = true;
-          const text = cellTexts.join(' | ');
+          const rowTokens = [];
+          for (let ci = 0; ci < cellTokenGroups.length; ci++) {
+            if (ci > 0) {
+              rowTokens.push({ type: 'text', text: ' | ', bold: false, italic: false, strike: false });
+            }
+            rowTokens.push(...cellTokenGroups[ci]);
+          }
           out.push({
             styleId: '',
             headingLevel: null,
@@ -1278,8 +1334,8 @@ function collectDocxBodyParagraphs(bodyNodes, styles, numbering, rels, out, warn
             isAllBold: false,
             leadingPageBreak: false,
             trailingPageBreak: false,
-            tokens: [{ type: 'text', text, bold: false, italic: false, strike: false }],
-            plainText: text,
+            tokens: rowTokens,
+            plainText: tokensPlainText(rowTokens).trim(),
             textBoxNodes: [],
           });
         }
@@ -1316,8 +1372,8 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = []) {
     return `[^${fnNumbers.get(fnId)}]`;
   }
 
-  // Register any footnotes attached to the split chapter heading first so they keep original order
-  // and are emitted at the end of the chapter.
+  // Register footnotes attached to the title, part heading, or split chapter heading first so they
+  // keep original order and are emitted at the end of the chapter.
   for (const fnId of headingFootnoteIds) {
     if (notesMap.has(fnId)) {
       footnoteHandler(fnId);
@@ -1333,13 +1389,12 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = []) {
       continue;
     }
 
-    // Group consecutive list items into one Markdown list block.
     if (p.listInfo) {
       const listLines = [];
       const counters = new Map();
       while (i < paras.length && paras[i].listInfo) {
         const item = paras[i];
-        const lineText = renderInlineTokens(item.tokens, footnoteHandler).trim();
+        const lineText = renderInlineTokens(item.tokens, footnoteHandler, { escapeInline: true }).trim();
         if (lineText) {
           const indent = '  '.repeat(item.listInfo.level);
           if (item.listInfo.ordered) {
@@ -1363,7 +1418,7 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = []) {
       continue;
     }
 
-    const rendered = renderInlineTokens(p.tokens, footnoteHandler).trim();
+    const rendered = renderInlineTokens(p.tokens, footnoteHandler, { escapeInline: true }).trim();
     if (!rendered) {
       i++;
       continue;
@@ -1379,7 +1434,7 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = []) {
         .join('\n');
       chunks.push(quoted);
     } else {
-      chunks.push(rendered);
+      chunks.push(escapeMarkdownBlockStart(rendered));
     }
     i++;
   }
@@ -1399,6 +1454,23 @@ function renderDocxChapterBlocks(paras, notesMap, headingFootnoteIds = []) {
   }
 
   return chunks.join('\n\n');
+}
+
+function findPartH1IndicesInDocx(bodyParas) {
+  const partIndices = new Set();
+  for (let i = 0; i < bodyParas.length; i++) {
+    const p = bodyParas[i];
+    if (p.headingLevel !== 1 || !isPartHeading(p.plainText)) continue;
+    // Check if there is at least one Heading 2 before the next Heading 1.
+    for (let j = i + 1; j < bodyParas.length; j++) {
+      if (bodyParas[j].headingLevel === 1) break;
+      if (bodyParas[j].headingLevel === 2) {
+        partIndices.add(i);
+        break;
+      }
+    }
+  }
+  return partIndices;
 }
 
 function parseDocxBuffer(buffer, filename, options = {}) {
@@ -1458,14 +1530,17 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const kind = normalizeKind(options.kind);
   const splitMode = options.splitMode || 'auto';
 
-  // Extract leading Title / Subtitle style paragraphs before chapter prose begins.
+  // Extract leading Title / Subtitle style paragraphs before chapter prose begins,
+  // carrying any footnotes attached to them into the first chapter.
   let bodyStart = 0;
+  const leadingTitleFns = [];
   while (bodyStart < paras.length && (paras[bodyStart].isTitle || paras[bodyStart].isSubtitle)) {
     if (paras[bodyStart].isTitle && !title) {
       title = paras[bodyStart].plainText;
     } else if (paras[bodyStart].isSubtitle && !subtitle) {
       subtitle = paras[bodyStart].plainText;
     }
+    leadingTitleFns.push(...collectTokenFootnoteIds(paras[bodyStart].tokens));
     bodyStart++;
   }
 
@@ -1474,6 +1549,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const finalSubtitle = (typeof options.subtitle === 'string' && options.subtitle.trim()) || subtitle || '';
 
   if (bodyParas.length === 0) {
+    const text = leadingTitleFns.length ? renderDocxChapterBlocks([], notesMap, leadingTitleFns) : '';
     return {
       title: finalTitle,
       subtitle: finalSubtitle,
@@ -1486,8 +1562,8 @@ function parseDocxBuffer(buffer, filename, options = {}) {
           n: 1,
           title: finalTitle,
           part: 1,
-          text: '',
-          words: 0,
+          text,
+          words: wordCount(text),
         },
       ],
       warnings,
@@ -1495,7 +1571,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   }
 
   if (splitMode === 'none') {
-    const text = renderDocxChapterBlocks(bodyParas, notesMap);
+    const text = renderDocxChapterBlocks(bodyParas, notesMap, leadingTitleFns);
     return {
       title: finalTitle,
       subtitle: finalSubtitle,
@@ -1508,24 +1584,20 @@ function parseDocxBuffer(buffer, filename, options = {}) {
     };
   }
 
-  const h1Paras = bodyParas.filter((p) => p.headingLevel === 1);
-  const h1Count = h1Paras.length;
+  const h1Count = bodyParas.filter((p) => p.headingLevel === 1).length;
   const h2Count = bodyParas.filter((p) => p.headingLevel === 2).length;
   const explicitChCount = bodyParas.filter(
     (p) => !p.isQuote && !p.listInfo && isExplicitChapterHeading(p.plainText)
   ).length;
 
-  const h1AreParts =
-    (splitMode === 'auto' || splitMode === 'h2') &&
-    h1Count >= 1 &&
-    h2Count >= 1 &&
-    h1Paras.every((p) => isPartHeading(p.plainText));
+  const partH1Indices =
+    splitMode === 'auto' || splitMode === 'h2' ? findPartH1IndicesInDocx(bodyParas) : new Set();
 
-  function isSplitHeading(p, idx) {
+  function isSplitHeading(p, idx, inPartWithH2) {
     if (splitMode === 'h1') return p.headingLevel === 1;
     if (splitMode === 'h2') return p.headingLevel === 2;
-    if (h1AreParts) return p.headingLevel === 2;
     if (p.headingLevel === 1) return true;
+    if (inPartWithH2 && p.headingLevel === 2) return true;
     if (p.leadingPageBreak && idx > 0 && isLikelyHeadingAfterPageBreak(p)) return true;
     if (h1Count === 0 && explicitChCount > 0 && !p.isQuote && !p.listInfo && isExplicitChapterHeading(p.plainText)) {
       return true;
@@ -1539,59 +1611,86 @@ function parseDocxBuffer(buffer, filename, options = {}) {
   const parts = [];
   const rawChapters = [];
   let currentPart = 1;
+  let inPartWithH2 = false;
   let currentTitle = null;
   let currentParas = [];
-  let currentHeadingFns = [];
+  let currentHeadingFns = [...leadingTitleFns];
+  let pendingPartFns = [];
   let hasSplit = false;
 
   function flushCurrentChapter(defaultTitle = 'Opening') {
-    if (currentTitle !== null || currentParas.length > 0 || currentHeadingFns.length > 0) {
+    if (currentTitle !== null || currentParas.length > 0) {
       rawChapters.push({
         title: currentTitle || defaultTitle,
         part: currentPart,
         text: renderDocxChapterBlocks(currentParas, notesMap, currentHeadingFns),
       });
+      currentTitle = null;
+      currentParas = [];
+      currentHeadingFns = [];
     }
-    currentTitle = null;
-    currentParas = [];
-    currentHeadingFns = [];
   }
 
   for (let i = 0; i < bodyParas.length; i++) {
     const p = bodyParas[i];
 
-    // Part headings above Heading 2 chapters
-    if (h1AreParts && p.headingLevel === 1) {
+    // Heading 1 Part header with Heading 2 chapters beneath it (works alongside Prologue / Epilogue H1s).
+    if (partH1Indices.has(i)) {
       flushCurrentChapter('Opening');
       const partNum = parts.length + 1;
       parts.push({ n: partNum, title: p.plainText });
       currentPart = partNum;
+      inPartWithH2 = true;
+      pendingPartFns.push(...collectTokenFootnoteIds(p.tokens));
       hasSplit = true;
       continue;
     }
 
-    if (isSplitHeading(p, i)) {
-      const nextIsSplit = bodyParas.slice(i + 1).some((q, off) => isSplitHeading(q, i + 1 + off));
-      if (!h1AreParts && isPartHeading(p.plainText) && nextIsSplit) {
+    if (isSplitHeading(p, i, inPartWithH2)) {
+      const nextIsSplit = bodyParas
+        .slice(i + 1)
+        .some((q, off) => partH1Indices.has(i + 1 + off) || isSplitHeading(q, i + 1 + off, inPartWithH2));
+
+      if (p.headingLevel !== 2 && isPartHeading(p.plainText) && nextIsSplit) {
         flushCurrentChapter('Opening');
         const partNum = parts.length + 1;
         parts.push({ n: partNum, title: p.plainText });
         currentPart = partNum;
+        pendingPartFns.push(...collectTokenFootnoteIds(p.tokens));
         hasSplit = true;
         continue;
       }
 
       flushCurrentChapter('Opening');
+      if (p.headingLevel === 1) {
+        // Standalone H1 chapter (such as Prologue or Epilogue) is not inside an H2-split Part.
+        inPartWithH2 = false;
+      }
       currentTitle = p.plainText;
-      currentHeadingFns = collectTokenFootnoteIds(p.tokens);
+      currentHeadingFns = [...currentHeadingFns, ...pendingPartFns, ...collectTokenFootnoteIds(p.tokens)];
+      pendingPartFns = [];
       hasSplit = true;
       continue;
     }
 
+    if (pendingPartFns.length > 0) {
+      currentHeadingFns.push(...pendingPartFns);
+      pendingPartFns = [];
+    }
     currentParas.push(p);
   }
 
-  flushCurrentChapter(hasSplit ? `Chapter ${rawChapters.length + 1}` : finalTitle);
+  if (pendingPartFns.length > 0) {
+    currentHeadingFns.push(...pendingPartFns);
+    pendingPartFns = [];
+  }
+  if (currentTitle !== null || currentParas.length > 0 || currentHeadingFns.length > 0) {
+    rawChapters.push({
+      title: currentTitle || (hasSplit ? `Chapter ${rawChapters.length + 1}` : finalTitle),
+      part: currentPart,
+      text: renderDocxChapterBlocks(currentParas, notesMap, currentHeadingFns),
+    });
+  }
 
   return {
     title: finalTitle,
@@ -1606,7 +1705,7 @@ function parseDocxBuffer(buffer, filename, options = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Markdown (.md, .markdown) parser
+// Markdown (.md, .markdown) parser & shared footnote utilities
 // ---------------------------------------------------------------------------
 
 function parseYamlScalar(raw) {
@@ -1627,42 +1726,52 @@ function extractYamlFrontMatter(text) {
 
   const rawLines = match[1].split('\n');
   const fm = {};
-  let kvCount = 0;
+  const keys = [];
   let hasKnownKey = false;
   let lastKey = null;
 
   for (const line of rawLines) {
     const trimmed = line.trim();
     if (!trimmed) {
-      // Blank lines inside a leading `---` block are not valid compact front matter unless
-      // separated between known YAML fields; reject leading blank line (like a scene break rule).
-      if (kvCount === 0) return { fm: {}, body: text };
+      if (keys.length === 0) return { fm: {}, body: text };
       continue;
     }
     if (trimmed.startsWith('#')) continue;
 
-    // Indented list item or multi-line scalar continuation after a valid key
     if (lastKey && (/^\s+-\s+.+$/.test(line) || /^\s{2,}\S/.test(line))) {
       continue;
     }
 
-    // Strict YAML key syntax: identifier with no spaces before colon
-    const kv = /^([A-Za-z][A-Za-z0-9_-]*)\s*:\s*(.*)$/.exec(line);
+    // Require lowercase YAML keys so epistolary prose like "Date: the third of May"
+    // between horizontal rules is never mistaken for front matter.
+    const kv = /^([a-z][a-z0-9_-]*)\s*:\s*(.*)$/.exec(line);
     if (!kv) {
       return { fm: {}, body: text };
     }
 
-    const key = kv[1].toLowerCase();
-    fm[key] = parseYamlScalar(kv[2]);
-    kvCount++;
+    const key = kv[1];
+    const value = parseYamlScalar(kv[2]);
+    fm[key] = value;
+    keys.push(key);
     lastKey = key;
     if (KNOWN_FRONT_MATTER_KEYS.has(key)) {
       hasKnownKey = true;
     }
   }
 
-  if (kvCount === 0 || !hasKnownKey) {
+  if (keys.length === 0 || !hasKnownKey) {
     return { fm: {}, body: text };
+  }
+
+  if (keys.length === 1) {
+    const onlyKey = keys[0];
+    if (onlyKey === 'date') {
+      if (!ISO_DATE_VALUE_RE.test(fm.date)) {
+        return { fm: {}, body: text };
+      }
+    } else if (!SOLO_FRONT_MATTER_KEYS.has(onlyKey)) {
+      return { fm: {}, body: text };
+    }
   }
 
   return { fm, body: text.slice(match[0].length) };
@@ -1689,7 +1798,6 @@ function scanMarkdownHeadings(lines) {
     }
     if (fenceChar) continue;
 
-    // Require at least one space and non-space title so a standalone `#` scene break is NOT a heading.
     const hMatch = /^(#{1,6})\s+(\S.*)$/.exec(line);
     if (hMatch) {
       const title = hMatch[2].replace(/\s+#+\s*$/, '').trim();
@@ -1697,6 +1805,31 @@ function scanMarkdownHeadings(lines) {
     }
   }
   return headings;
+}
+
+function extractHeadingFootnoteRefs(rawTitle) {
+  const refs = [];
+  const seen = new Set();
+  for (const m of String(rawTitle || '').matchAll(/\[\^([^\]\s]+)\](?!:)/g)) {
+    if (!seen.has(m[1])) {
+      seen.add(m[1]);
+      refs.push(m[1]);
+    }
+  }
+  const cleanTitle = String(rawTitle || '').replace(/\[\^([^\]\s]+)\](?!:)/g, '').replace(/\s+/g, ' ').trim();
+  return { title: cleanTitle || String(rawTitle || '').trim(), refs };
+}
+
+function isMarkdownBlockStarter(line) {
+  const s = String(line || '');
+  if (!s.trim()) return true;
+  if (/^\[\^[^\]\s]+\]:/.test(s)) return true;
+  if (/^#{1,6}\s/.test(s)) return true;
+  if (/^\s*(?:`{3,}|~{3,})/.test(s)) return true;
+  if (/^\s*>/.test(s)) return true;
+  if (/^\s*(?:[-*+]|\d+[.)])\s/.test(s)) return true;
+  if (isSceneBreakText(s) || /^\s*(?:[-*_]\s*){3,}$/.test(s)) return true;
+  return false;
 }
 
 function extractMarkdownFootnoteDefsFromText(text) {
@@ -1730,17 +1863,32 @@ function extractMarkdownFootnoteDefsFromText(text) {
         const label = defMatch[1];
         const defLines = [line];
         i++;
+        let sawBlank = false;
         while (i < lines.length) {
           const next = lines[i];
-          if (/^(?: {2,}|\t)\S/.test(next)) {
-            defLines.push(next);
-            i++;
-          } else if (next.trim() === '' && i + 1 < lines.length && /^(?: {2,}|\t)\S/.test(lines[i + 1])) {
-            defLines.push(next);
-            i++;
-          } else {
+          if (next.trim() === '') {
+            // Blank line continues the footnote only if followed by an indented paragraph.
+            if (i + 1 < lines.length && /^(?: {2,}|\t)\S/.test(lines[i + 1])) {
+              defLines.push(next);
+              sawBlank = true;
+              i++;
+              continue;
+            }
             break;
           }
+          if (/^(?: {2,}|\t)\S/.test(next)) {
+            defLines.push(next);
+            sawBlank = false;
+            i++;
+            continue;
+          }
+          // Unindented lazy continuation line within the same footnote paragraph (no blank line before it).
+          if (!sawBlank && !isMarkdownBlockStarter(next)) {
+            defLines.push(next);
+            i++;
+            continue;
+          }
+          break;
         }
         defs.push({ label, text: defLines.join('\n') });
         continue;
@@ -1776,7 +1924,6 @@ function findMarkdownFootnoteRefs(text) {
     }
     if (fenceChar) continue;
 
-    // Strip inline code spans so `[^1]` inside backticks is not treated as a reference.
     const withoutCode = line.replace(/`+[^`]*`+/g, '');
     for (const m of withoutCode.matchAll(/\[\^([^\]\s]+)\](?!:)/g)) {
       const label = m[1];
@@ -1789,55 +1936,193 @@ function findMarkdownFootnoteRefs(text) {
   return refs;
 }
 
+function rewriteMarkdownFootnoteRefs(text, labelMap) {
+  if (labelMap.size === 0) return text;
+  const lines = String(text || '').split('\n');
+  let fenceChar = null;
+  let fenceLen = 0;
+  const out = [];
+
+  for (const line of lines) {
+    const fenceMatch = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!fenceChar) {
+        fenceChar = marker[0];
+        fenceLen = marker.length;
+      } else if (marker[0] === fenceChar && marker.length >= fenceLen && /^\s*(`{3,}|~{3,})\s*$/.test(line)) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      out.push(line);
+      continue;
+    }
+    if (fenceChar) {
+      out.push(line);
+      continue;
+    }
+
+    // Rewrite references outside inline code spans.
+    const parts = line.split(/(`+[^`]*`+)/g);
+    for (let pi = 0; pi < parts.length; pi += 2) {
+      parts[pi] = parts[pi].replace(/\[\^([^\]\s]+)\](?!:)/g, (match, label) => {
+        return labelMap.has(label) ? `[^${labelMap.get(label)}]` : match;
+      });
+    }
+    out.push(parts.join(''));
+  }
+  return out.join('\n');
+}
+
+function joinMarkdownScenes(sceneTexts, separator = '\n\n***\n\n') {
+  const nonEmpty = sceneTexts.map((s) => trimBlankEdgeLines(s)).filter(Boolean);
+  if (nonEmpty.length === 0) return '';
+  if (nonEmpty.length === 1) return nonEmpty[0];
+
+  let nextNum = 1;
+  const bodies = [];
+  const allDefs = [];
+
+  for (const scene of nonEmpty) {
+    const { body, defs } = extractMarkdownFootnoteDefsFromText(scene);
+    if (defs.length === 0) {
+      bodies.push(scene);
+      continue;
+    }
+
+    const defByLabel = new Map();
+    for (const d of defs) {
+      if (!defByLabel.has(d.label)) defByLabel.set(d.label, d.text);
+    }
+
+    const labelMap = new Map();
+    const orderedLabels = [];
+    for (const ref of findMarkdownFootnoteRefs(body)) {
+      if (defByLabel.has(ref) && !labelMap.has(ref)) {
+        labelMap.set(ref, String(nextNum++));
+        orderedLabels.push(ref);
+      }
+    }
+    for (const d of defs) {
+      if (!labelMap.has(d.label)) {
+        labelMap.set(d.label, String(nextNum++));
+        orderedLabels.push(d.label);
+      }
+    }
+
+    const rewrittenBody = rewriteMarkdownFootnoteRefs(body, labelMap);
+    if (rewrittenBody) bodies.push(rewrittenBody);
+
+    for (const oldLabel of orderedLabels) {
+      const newLabel = labelMap.get(oldLabel);
+      const rawDef = defByLabel.get(oldLabel);
+      const rewrittenDef = rawDef.replace(/^\[\^[^\]\s]+\]:/, `[^${newLabel}]:`);
+      allDefs.push(rewrittenDef);
+    }
+  }
+
+  const joined = bodies.join(separator);
+  if (allDefs.length === 0) return joined;
+  return joined ? `${joined}\n\n${allDefs.join('\n\n')}` : allDefs.join('\n\n');
+}
+
 function redistributeMarkdownFootnotes(rawChapters) {
   if (rawChapters.length <= 1) return rawChapters;
 
-  const defByLabel = new Map();
   const strippedBodies = [];
-  let totalDefs = 0;
+  const localDefsByChapter = [];
+  const allDefs = [];
 
   for (let i = 0; i < rawChapters.length; i++) {
     const { body, defs } = extractMarkdownFootnoteDefsFromText(rawChapters[i].text);
     strippedBodies.push(body);
+    const localMap = new Map();
     for (const d of defs) {
-      totalDefs++;
-      if (!defByLabel.has(d.label)) {
-        defByLabel.set(d.label, { text: d.text, originChapter: i });
+      const entry = { label: d.label, text: d.text, originChapter: i, used: false };
+      allDefs.push(entry);
+      if (!localMap.has(d.label)) {
+        localMap.set(d.label, entry);
       }
     }
+    localDefsByChapter.push(localMap);
   }
 
-  if (totalDefs === 0) return rawChapters;
+  if (allDefs.length === 0) return rawChapters;
 
-  const attached = new Set();
   const chapterDefs = rawChapters.map(() => []);
 
+  // Pass 1: Claim local (same-chapter) definitions first so per-chapter [^1] numbering never collides.
+  const unresolvedRefsByChapter = rawChapters.map(() => []);
   for (let i = 0; i < rawChapters.length; i++) {
-    const refs = findMarkdownFootnoteRefs(strippedBodies[i]);
-    for (const label of refs) {
-      const def = defByLabel.get(label);
-      if (def) {
-        chapterDefs[i].push(def.text);
-        attached.add(label);
+    const headingRefs = Array.isArray(rawChapters[i].headingFootnoteRefs)
+      ? rawChapters[i].headingFootnoteRefs
+      : [];
+    const bodyRefs = findMarkdownFootnoteRefs(strippedBodies[i]);
+    const combinedRefs = [];
+    const seen = new Set();
+    for (const ref of [...headingRefs, ...bodyRefs]) {
+      if (!seen.has(ref)) {
+        seen.add(ref);
+        combinedRefs.push(ref);
+      }
+    }
+
+    const localMap = localDefsByChapter[i];
+    for (const label of combinedRefs) {
+      if (localMap.has(label)) {
+        const entry = localMap.get(label);
+        entry.used = true;
+        chapterDefs[i].push({ label, text: entry.text });
+      } else {
+        unresolvedRefsByChapter[i].push(label);
       }
     }
   }
 
-  // Keep any unreferenced definitions in their original chapter so no words are lost.
-  for (const [label, def] of defByLabel.entries()) {
-    if (!attached.has(label)) {
-      chapterDefs[def.originChapter].push(def.text);
+  // Pass 2: Resolve cross-chapter references from unclaimed definitions first, else any matching definition.
+  for (let i = 0; i < rawChapters.length; i++) {
+    for (const label of unresolvedRefsByChapter[i]) {
+      const candidate =
+        allDefs.find((d) => d.label === label && !d.used) ||
+        allDefs.find((d) => d.label === label);
+      if (candidate) {
+        candidate.used = true;
+        chapterDefs[i].push({ label, text: candidate.text });
+      }
+    }
+  }
+
+  // Pass 3: Keep any unreferenced orphan definitions in their original chapter so no words are lost.
+  for (const entry of allDefs) {
+    if (!entry.used) {
+      chapterDefs[entry.originChapter].push({ label: entry.label, text: entry.text });
     }
   }
 
   return rawChapters.map((ch, idx) => {
     const body = strippedBodies[idx];
-    const defs = chapterDefs[idx];
+    const defs = chapterDefs[idx].map((d) => d.text);
     if (defs.length === 0) return { ...ch, text: body };
     const joinedDefs = defs.join('\n\n');
     const combined = body ? `${body}\n\n${joinedDefs}` : joinedDefs;
     return { ...ch, text: combined };
   });
+}
+
+function findPartH1LinesInMarkdown(headings) {
+  const partLines = new Set();
+  for (let i = 0; i < headings.length; i++) {
+    const h = headings[i];
+    if (h.level !== 1 || !isPartHeading(h.title)) continue;
+    for (let j = i + 1; j < headings.length; j++) {
+      if (headings[j].level === 1) break;
+      if (headings[j].level === 2) {
+        partLines.add(h.lineIndex);
+        break;
+      }
+    }
+  }
+  return partLines;
 }
 
 function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
@@ -1879,30 +2164,33 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
     };
   }
 
+  const partH1Lines =
+    splitMode === 'auto' || splitMode === 'h2' ? findPartH1LinesInMarkdown(headings) : new Set();
+
   let splitLevel = null;
   let bookTitleHeadingIdx = -1;
-  let h1AreParts = false;
+  let mixedPartMode = false;
 
   if (splitMode === 'h1') {
     if (h1s.length > 0) splitLevel = 1;
   } else if (splitMode === 'h2') {
-    if (h1s.length === 1 && h1s[0].lineIndex === firstNonBlankIdx) {
+    if (h1s.length === 1 && h1s[0].lineIndex === firstNonBlankIdx && !partH1Lines.has(h1s[0].lineIndex)) {
       bookTitleHeadingIdx = h1s[0].lineIndex;
-      if (!title) title = h1s[0].title;
-    } else if (h1s.length >= 1 && h1s.every((h) => isPartHeading(h.title)) && h2s.length > 0) {
-      h1AreParts = true;
+      if (!title) title = extractHeadingFootnoteRefs(h1s[0].title).title;
+    } else if (partH1Lines.size > 0) {
+      mixedPartMode = true;
     }
     if (h2s.length > 0) splitLevel = 2;
   } else {
     // auto
-    if (h1s.length >= 2 && h2s.length >= 2 && h1s.every((h) => isPartHeading(h.title))) {
-      h1AreParts = true;
-      splitLevel = 2;
+    if (partH1Lines.size > 0) {
+      mixedPartMode = true;
+      splitLevel = 1;
     } else if (h1s.length >= 2) {
       splitLevel = 1;
     } else if (h1s.length === 1 && h1s[0].lineIndex === firstNonBlankIdx && h2s.length >= 1) {
       bookTitleHeadingIdx = h1s[0].lineIndex;
-      if (!title) title = h1s[0].title;
+      if (!title) title = extractHeadingFootnoteRefs(h1s[0].title).title;
       splitLevel = 2;
     } else if (h1s.length === 0 && h2s.length >= 2) {
       splitLevel = 2;
@@ -1915,7 +2203,7 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
 
   const finalTitle = title || titleFromFilename(filename);
 
-  if (!splitLevel) {
+  if (!splitLevel && !mixedPartMode) {
     return {
       title: finalTitle,
       subtitle,
@@ -1933,52 +2221,71 @@ function parseMarkdownDraft(rawText, filename, options = {}, warnings = []) {
   const headingByLine = new Map(headings.map((h) => [h.lineIndex, h]));
 
   let currentPart = 1;
+  let inPartWithH2 = false;
   let currentTitle = null;
+  let currentHeadingRefs = [];
+  let pendingPartRefs = [];
   let currentLines = [];
 
+  function flushChapter(fallback) {
+    if (currentTitle !== null || currentLines.join('\n').trim()) {
+      rawChapters.push({
+        title: currentTitle || fallback,
+        part: currentPart,
+        text: currentLines.join('\n'),
+        headingFootnoteRefs: currentHeadingRefs,
+      });
+      currentTitle = null;
+      currentHeadingRefs = [];
+      currentLines = [];
+    }
+  }
+
   for (let i = 0; i < lines.length; i++) {
-    if (i === bookTitleHeadingIdx) continue;
+    if (i === bookTitleHeadingIdx) {
+      const th = headingByLine.get(i);
+      if (th) pendingPartRefs.push(...extractHeadingFootnoteRefs(th.title).refs);
+      continue;
+    }
     const h = headingByLine.get(i);
 
-    if (h && h1AreParts && h.level === 1) {
-      if (currentTitle !== null || currentLines.join('\n').trim()) {
-        rawChapters.push({
-          title: currentTitle || 'Opening',
-          part: currentPart,
-          text: currentLines.join('\n'),
-        });
-      }
+    if (h && mixedPartMode && partH1Lines.has(i)) {
+      flushChapter('Opening');
+      const { title: partTitle, refs } = extractHeadingFootnoteRefs(h.title);
       const partNum = parts.length + 1;
-      parts.push({ n: partNum, title: h.title });
+      parts.push({ n: partNum, title: partTitle });
       currentPart = partNum;
-      currentTitle = null;
-      currentLines = [];
+      inPartWithH2 = true;
+      pendingPartRefs.push(...refs);
       continue;
     }
 
-    if (h && h.level === splitLevel) {
-      if (currentTitle !== null || currentLines.join('\n').trim()) {
-        rawChapters.push({
-          title: currentTitle || 'Opening',
-          part: currentPart,
-          text: currentLines.join('\n'),
-        });
+    const startsChapter =
+      h &&
+      (mixedPartMode
+        ? h.level === 1 || (inPartWithH2 && h.level === 2)
+        : h.level === splitLevel);
+
+    if (startsChapter) {
+      flushChapter('Opening');
+      if (mixedPartMode && h.level === 1) {
+        inPartWithH2 = false;
       }
-      currentTitle = h.title;
-      currentLines = [];
+      const { title: cleanTitle, refs } = extractHeadingFootnoteRefs(h.title);
+      currentTitle = cleanTitle;
+      currentHeadingRefs = [...pendingPartRefs, ...refs];
+      pendingPartRefs = [];
       continue;
     }
 
     currentLines.push(lines[i]);
   }
 
-  if (currentTitle !== null || currentLines.join('\n').trim()) {
-    rawChapters.push({
-      title: currentTitle || finalTitle,
-      part: currentPart,
-      text: currentLines.join('\n'),
-    });
+  if (pendingPartRefs.length > 0) {
+    currentHeadingRefs.push(...pendingPartRefs);
+    pendingPartRefs = [];
   }
+  flushChapter(finalTitle);
 
   if (rawChapters.length === 0) {
     throw httpError(400, 'Markdown draft contains no text.');
@@ -2127,7 +2434,6 @@ function parsePlainTextDraft(rawText, filename, options = {}, warnings = []) {
       if (marker) {
         const prevText = trimBlankEdgeLines(currentLines.join('\n'));
         if (currentTitle === null && prevText) {
-          // Never discard or silently swallow preamble text (dedications, epigraphs, opening lines).
           rawChapters.push({ title: 'Front Matter', part: currentPart, text: prevText });
         } else if (currentTitle !== null) {
           rawChapters.push({ title: currentTitle, part: currentPart, text: prevText });
@@ -2230,11 +2536,11 @@ export function rtfToMarkdown(rtfString, warnings = null) {
   }
 
   const stack = [];
-  let state = { bold: false, italic: false, uc: 1, skip: false, ignorable: false, footnoteDepth: 0 };
+  let state = { bold: false, italic: false, uc: 1, skip: false, ignorable: false };
   const paragraphs = [];
   let currentTokens = [];
-  const footnotes = []; // array of rendered footnote strings (index 0 => [^1])
-  let activeFootnote = null; // { startDepth, paragraphs: [], tokens: [] }
+  const footnotes = [];
+  let activeFootnote = null;
 
   function emitText(text) {
     if (state.skip || !text) return;
@@ -2288,7 +2594,6 @@ export function rtfToMarkdown(rtfString, warnings = null) {
 
     if (ch === '{') {
       stack.push({ ...state });
-      // Reset ignorable on entering a nested subgroup; inherit skip.
       state.ignorable = false;
       i++;
       continue;
@@ -2299,13 +2604,12 @@ export function rtfToMarkdown(rtfString, warnings = null) {
       if (activeFootnote && closingDepth === activeFootnote.startDepth) {
         closeActiveFootnote();
       }
-      state = stack.length > 0 ? stack.pop() : { bold: false, italic: false, uc: 1, skip: false, ignorable: false, footnoteDepth: 0 };
+      state = stack.length > 0 ? stack.pop() : { bold: false, italic: false, uc: 1, skip: false, ignorable: false };
       i++;
       continue;
     }
 
     if (ch === '\r' || ch === '\n') {
-      // Unescaped CR/LF are ignored in RTF.
       i++;
       continue;
     }
@@ -2315,7 +2619,6 @@ export function rtfToMarkdown(rtfString, warnings = null) {
       if (i >= len) break;
       const next = input[i];
 
-      // Escaped newline means \par in RTF.
       if (next === '\r' || next === '\n') {
         if (next === '\r' && input[i + 1] === '\n') i += 2;
         else i += 1;
@@ -2323,14 +2626,12 @@ export function rtfToMarkdown(rtfString, warnings = null) {
         continue;
       }
 
-      // Ignorable destination marker \* (defer skip until we see whether the destination is \footnote)
       if (next === '*') {
         state.ignorable = true;
         i++;
         continue;
       }
 
-      // Control symbols
       if (next === '\\' || next === '{' || next === '}') {
         if (state.ignorable) {
           state.skip = true;
@@ -2351,12 +2652,10 @@ export function rtfToMarkdown(rtfString, warnings = null) {
         continue;
       }
       if (next === '-') {
-        // Optional hyphen — omit
         i++;
         continue;
       }
 
-      // Hex escape \'hh (Windows-1252)
       if (next === "'") {
         const hex = input.slice(i + 1, i + 3);
         if (/^[0-9a-fA-F]{2}$/.test(hex)) {
@@ -2369,7 +2668,6 @@ export function rtfToMarkdown(rtfString, warnings = null) {
         continue;
       }
 
-      // Control word: \[a-zA-Z]+(-?\d+)?[ ]?
       if (/[a-zA-Z]/.test(next)) {
         let wordEnd = i;
         while (wordEnd < len && /[a-zA-Z]/.test(input[wordEnd])) wordEnd++;
@@ -2387,7 +2685,6 @@ export function rtfToMarkdown(rtfString, warnings = null) {
           }
         }
 
-        // Consume a single space delimiter after a control word.
         if (i < len && input[i] === ' ') {
           i++;
         }
@@ -2397,7 +2694,6 @@ export function rtfToMarkdown(rtfString, warnings = null) {
           continue;
         }
 
-        // Handle RTF footnotes ({\footnote ...} and {\*\footnote ...})
         if (word === 'footnote' && !state.skip && !activeFootnote) {
           state.ignorable = false;
           state.bold = false;
@@ -2426,7 +2722,6 @@ export function rtfToMarkdown(rtfString, warnings = null) {
         if (state.skip) continue;
 
         if (word === 'chftn') {
-          // Automatic footnote marker inside RTF footnote group — omit
           continue;
         } else if (word === 'par' || word === 'page') {
           finishParagraph();
@@ -2451,7 +2746,6 @@ export function rtfToMarkdown(rtfString, warnings = null) {
             const cp = param < 0 ? param + 65536 : param;
             emitText(String.fromCharCode(cp & 0xffff));
           }
-          // Skip `state.uc` ANSI replacement characters after \uN.
           let toSkip = state.uc;
           while (toSkip > 0 && i < len) {
             const c = input[i];
@@ -2493,7 +2787,6 @@ export function rtfToMarkdown(rtfString, warnings = null) {
         continue;
       }
 
-      // Unknown non-alpha control symbol: skip it.
       i++;
       continue;
     }
@@ -2513,32 +2806,39 @@ export function rtfToMarkdown(rtfString, warnings = null) {
     finishParagraph();
   }
 
-  // Strip Scrivener style markers (<$Scr_...>, <!$Scr_...>) and convert Scrivener inline footnotes
-  // ({\Scrv_fn=... \Scrv_fn}) into Markdown footnotes.
-  function cleanScrivenerMarkers(text) {
-    let s = String(text || '');
-    s = s.replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '');
-    s = s.replace(/\{\\Scrv_fn=([\s\S]*?)\\(?:end_)?Scrv_fn\}/g, (_match, fnBody) => {
-      const cleaned = fnBody.replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '').trim();
-      if (!cleaned) return '';
-      footnotes.push(cleaned);
-      return `[^${footnotes.length}]`;
-    });
-    return s;
-  }
+  // Join paragraphs BEFORE scanning for Scrivener inline footnotes so multi-paragraph
+  // {\Scrv_fn=Para one.\par Para two.\Scrv_fn} spans are matched intact.
+  const rawJoined = paragraphs
+    .map((p) => p.replace(/^[ \t]+(?=\S)/, '').trim())
+    .filter(Boolean)
+    .join('\n\n');
 
-  const nonEmpty = [];
-  for (const p of paragraphs) {
-    const cleaned = cleanScrivenerMarkers(p).replace(/^[ \t]+(?=\S)/, '').trim();
-    if (cleaned) nonEmpty.push(cleaned);
-  }
+  let cleanedBody = rawJoined.replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '');
+  cleanedBody = cleanedBody.replace(/\{\\Scrv_fn=([\s\S]*?)\\(?:end_)?Scrv_fn\}/g, (_match, fnBody) => {
+    const fnParas = String(fnBody || '')
+      .replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '')
+      .split(/\n{2,}/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (fnParas.length === 0) return '';
+    footnotes.push(fnParas.join('\n\n    '));
+    return `[^${footnotes.length}]`;
+  });
+
+  const bodyParas = cleanedBody
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
 
   if (footnotes.length > 0) {
-    const defs = footnotes.map((body, idx) => `[^${idx + 1}]: ${body.replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '').trim()}`);
-    nonEmpty.push(defs.join('\n\n'));
+    const defs = footnotes.map((body, idx) => {
+      const clean = body.replace(/<!?\$Scr_[A-Za-z0-9_:.-]+>/g, '').trim();
+      return `[^${idx + 1}]: ${clean}`;
+    });
+    bodyParas.push(defs.join('\n\n'));
   }
 
-  return nonEmpty.join('\n\n');
+  return bodyParas.join('\n\n');
 }
 
 // ---------------------------------------------------------------------------
@@ -2598,6 +2898,59 @@ function isSafeScrivKey(val) {
   return typeof val === 'string' && val.length > 0 && /^[A-Za-z0-9._-]+$/.test(val) && !val.includes('..');
 }
 
+function isScrivenerPartFolder(folder, options) {
+  const title = String(folder.title || '').trim();
+  if (isPartHeading(title) || /^act\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five)\b/i.test(title)) {
+    return true;
+  }
+  // Explicitly titled chapter folders (e.g. "Chapter 1", "Chapter 2", "Prologue") are always chapters,
+  // even if they contain a nested scene subfolder like "Flashback".
+  if (isExplicitChapterHeading(title)) {
+    return false;
+  }
+  const activeKids = folder.children.filter((s) => s.includeInCompile || options.includeExcluded);
+  if (activeKids.length === 0) return false;
+  const subFolders = activeKids.filter((s) => s.type.toLowerCase() === 'folder');
+  if (subFolders.length === 0) return false;
+  if (subFolders.some((sf) => isExplicitChapterHeading(sf.title))) return true;
+  return subFolders.length >= 2 && subFolders.length >= activeKids.length / 2;
+}
+
+function parseScrivenerCommentsXml(commentsXml, warnings) {
+  const extractedFootnotes = [];
+  let sawComment = false;
+  try {
+    const tree = parseOrderedXml(commentsXml, 'Scrivener content.comments');
+    const comments = findDescendants(tree, 'Comment');
+    for (const c of comments) {
+      const isFootnote = /^(?:yes|true|1)$/i.test(getAttr(c, 'Footnote') || '');
+      const textEl = findChild(nodeChildren(c), 'CommentText') || c;
+      const raw = collectPlainText(nodeChildren(textEl)).trim();
+      if (!raw) continue;
+      if (isFootnote) {
+        const rendered = /^\s*\{\\rtf/i.test(raw) ? rtfToMarkdown(raw, warnings) : raw;
+        if (rendered) extractedFootnotes.push(rendered);
+      } else {
+        sawComment = true;
+      }
+    }
+  } catch {
+    addWarning(warnings, 'Scrivener content.comments file could not be parsed and was skipped.');
+    return extractedFootnotes;
+  }
+
+  if (extractedFootnotes.length > 0) {
+    addWarning(
+      warnings,
+      'Scrivener inspector footnotes in content.comments were appended at the end of their chapter.'
+    );
+  }
+  if (sawComment) {
+    addWarning(warnings, 'Scrivener inspector comments in content.comments were not imported.');
+  }
+  return extractedFootnotes;
+}
+
 async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, options = {}) {
   const warnings = [];
   const tree = parseOrderedXml(scrivxXml, 'Scrivener .scrivx');
@@ -2633,6 +2986,7 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
     let rawContent = null;
     let isRtf = true;
     let synopsis = '';
+    let extraFootnotes = [];
 
     if (isSafeScrivKey(item.uuid)) {
       rawContent = await readRelativeText(`Files/Data/${item.uuid}/content.rtf`);
@@ -2645,6 +2999,11 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
       }
       const syn = await readRelativeText(`Files/Data/${item.uuid}/synopsis.txt`);
       if (syn) synopsis = normalizeNewlines(syn).trim();
+
+      const commentsXml = await readRelativeText(`Files/Data/${item.uuid}/content.comments`);
+      if (commentsXml) {
+        extraFootnotes = parseScrivenerCommentsXml(commentsXml, warnings);
+      }
     }
 
     if (rawContent === null && isSafeScrivKey(item.id)) {
@@ -2662,11 +3021,19 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
       }
     }
 
-    const text = rawContent === null
+    let text = rawContent === null
       ? ''
       : isRtf
         ? rtfToMarkdown(rawContent, warnings)
         : trimBlankEdgeLines(normalizeNewlines(rawContent));
+
+    if (extraFootnotes.length > 0) {
+      const { defs } = extractMarkdownFootnoteDefsFromText(text);
+      let nextIdx = defs.length + 1;
+      const appended = extraFootnotes.map((fn) => `[^${nextIdx++}]: ${fn}`);
+      text = text ? `${text}\n\n${appended.join('\n\n')}` : appended.join('\n\n');
+    }
+
     return { text, synopsis };
   }
 
@@ -2680,20 +3047,13 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
   }
 
   const activeTop = filterActive(draftFolder.children);
-  const topFolders = activeTop.filter((c) => c.type.toLowerCase() === 'folder');
-  const hasNestedFolders = topFolders.some((f) =>
-    f.children.some((s) => (s.includeInCompile || options.includeExcluded) && s.type.toLowerCase() === 'folder')
-  );
-  const allTopFoldersAreParts = topFolders.length > 0 && topFolders.every((f) => isPartHeading(f.title));
-  const treatTopFoldersAsParts = hasNestedFolders || allTopFoldersAreParts;
-
   const parts = [];
   const rawChapters = [];
 
   for (const child of activeTop) {
     const childType = child.type.toLowerCase();
 
-    if (childType === 'folder' && treatTopFoldersAsParts) {
+    if (childType === 'folder' && isScrivenerPartFolder(child, options)) {
       const partNum = parts.length + 1;
       const partTitle = child.title || `Part ${partNum}`;
       parts.push({ n: partNum, title: partTitle });
@@ -2714,27 +3074,17 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
         rawChapters.push({
           title: sub.title || `Chapter ${rawChapters.length + 1}`,
           part: partNum,
-          text: acc.texts.join('\n\n***\n\n'),
+          text: joinMarkdownScenes(acc.texts),
           summary: acc.synopsis,
         });
       }
-    } else if (childType === 'folder') {
-      // Standard Scrivener novel template: DraftFolder -> Chapter folder -> Scene text items.
-      const acc = { texts: [], synopsis: '' };
-      await collectNestedScenes(child, acc);
-      rawChapters.push({
-        title: child.title || `Chapter ${rawChapters.length + 1}`,
-        part: parts.length > 0 ? parts.length : 1,
-        text: acc.texts.join('\n\n***\n\n'),
-        summary: acc.synopsis,
-      });
     } else {
       const acc = { texts: [], synopsis: '' };
       await collectNestedScenes(child, acc);
       rawChapters.push({
         title: child.title || `Chapter ${rawChapters.length + 1}`,
         part: parts.length > 0 ? parts.length : 1,
-        text: acc.texts.join('\n\n***\n\n'),
+        text: joinMarkdownScenes(acc.texts),
         summary: acc.synopsis,
       });
     }
@@ -2763,7 +3113,7 @@ async function parseScrivenerProject(scrivxXml, projectName, readRelativeText, o
 
   const splitMode = options.splitMode || 'auto';
   if (splitMode === 'none') {
-    const combined = rawChapters.map((c) => c.text).filter(Boolean).join('\n\n***\n\n');
+    const combined = joinMarkdownScenes(rawChapters.map((c) => c.text));
     return {
       title: finalTitle,
       subtitle: finalSubtitle,

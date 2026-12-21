@@ -828,6 +828,201 @@ try {
   });
 
   // -------------------------------------------------------------------------
+  // 5b. Re-review edge cases (A through I + Word Markdown escaping)
+  // -------------------------------------------------------------------------
+  await check('Markdown footnotes numbered per chapter (A), lazy continuation (E), heading footnotes (F), and epistolary Date: rule (D)', async () => {
+    // A: per-chapter [^1] in ch1 and [^1] in ch2
+    const perChapter = '# One\n\nA.[^1]\n\n[^1]: NOTE ONE\n\n# Two\n\nB.[^1]\n\n[^1]: NOTE TWO\n';
+    const parsedA = await parseDraftBuffer(Buffer.from(perChapter, 'utf8'), 'per-chapter.md');
+    assert.equal(parsedA.chapters.length, 2);
+    assert.ok(parsedA.chapters[0].text.includes('[^1]: NOTE ONE'), `Ch1 missing NOTE ONE: ${parsedA.chapters[0].text}`);
+    assert.ok(!parsedA.chapters[0].text.includes('NOTE TWO'));
+    assert.ok(parsedA.chapters[1].text.includes('[^1]: NOTE TWO'), `Ch2 missing NOTE TWO: ${parsedA.chapters[1].text}`);
+    assert.ok(!parsedA.chapters[1].text.includes('NOTE ONE'));
+
+    // D: epistolary opening between --- rules
+    const epistolary = '---\nDate: the third of May\n---\n\nrest\n';
+    const parsedD = await parseDraftBuffer(Buffer.from(epistolary, 'utf8'), 'letter.md');
+    assert.ok(parsedD.chapters[0].text.includes('Date: the third of May'), `Epistolary Date lost: ${parsedD.chapters[0].text}`);
+    assert.ok(parsedD.chapters[0].text.includes('rest'));
+
+    // E: unindented lazy continuation line on footnote
+    const lazyFn = '# One\n\nA.[^1]\n\n# Two\n\nB.\n\n[^1]: first line\nsecond lazy line\n';
+    const parsedE = await parseDraftBuffer(Buffer.from(lazyFn, 'utf8'), 'lazy.md');
+    assert.equal(parsedE.chapters.length, 2);
+    assert.ok(parsedE.chapters[0].text.includes('[^1]: first line\nsecond lazy line'), `Lazy line lost: ${parsedE.chapters[0].text}`);
+    assert.equal(parsedE.chapters[1].text, 'B.');
+
+    // F: footnote on Markdown chapter heading
+    const headingFn = '# One[^1]\n\nbody\n\n# Two\n\nmore\n\n[^1]: HEADING NOTE\n';
+    const parsedF = await parseDraftBuffer(Buffer.from(headingFn, 'utf8'), 'heading-fn.md');
+    assert.equal(parsedF.chapters.length, 2);
+    assert.equal(parsedF.chapters[0].title, 'One');
+    assert.ok(parsedF.chapters[0].text.includes('[^1]: HEADING NOTE'), `Heading note orphaned: ${parsedF.chapters[0].text}`);
+    assert.equal(parsedF.chapters[1].text, 'more');
+  });
+
+  await check('Word footnotes in tables, on Part headings, on Title (C), Prologue beside Parts (H), and Markdown escaping in body paragraphs', async () => {
+    const fnXml = `<?xml version="1.0" encoding="UTF-8"?>
+<w:footnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:footnote w:id="1"><w:p><w:r><w:t>THE NOTE</w:t></w:r></w:p></w:footnote>
+</w:footnotes>`;
+    const R = '<w:r><w:footnoteReference w:id="1"/></w:r>';
+    const pXml = (t, s) => `<w:p>${s ? `<w:pPr><w:pStyle w:val="${s}"/></w:pPr>` : ''}<w:r><w:t xml:space="preserve">${t}</w:t></w:r></w:p>`;
+    const hpXml = (s, t) => `<w:p><w:pPr><w:pStyle w:val="${s}"/></w:pPr><w:r><w:t>${t}</w:t></w:r>${R}</w:p>`;
+
+    // C1: Table footnote
+    const tblDoc = buildSampleDocx({
+      footnotesXml: fnXml,
+      bodyXml: `<w:tbl><w:tr><w:tc><w:p><w:r><w:t>cell</w:t></w:r>${R}</w:p></w:tc></w:tr></w:tbl>`,
+    });
+    const parsedTbl = await parseDraftBuffer(tblDoc, 'tbl-fn.docx');
+    assert.ok(parsedTbl.chapters[0].text.includes('cell[^1]') && parsedTbl.chapters[0].text.includes('[^1]: THE NOTE'), `Table fn lost: ${parsedTbl.chapters[0].text}`);
+
+    // C2: Part heading footnote
+    const partFnDoc = buildSampleDocx({
+      footnotesXml: fnXml,
+      bodyXml: hpXml('Heading1', 'Part One') + pXml('A', 'Heading2') + pXml('x'),
+    });
+    const parsedPartFn = await parseDraftBuffer(partFnDoc, 'part-fn.docx');
+    assert.equal(parsedPartFn.parts.length, 1);
+    assert.ok(parsedPartFn.chapters[0].text.includes('[^1]: THE NOTE'), `Part fn lost: ${parsedPartFn.chapters[0].text}`);
+
+    // C3: Title footnote
+    const titleFnDoc = buildSampleDocx({
+      footnotesXml: fnXml,
+      bodyXml: hpXml('Title', 'My Book') + pXml('x'),
+    });
+    const parsedTitleFn = await parseDraftBuffer(titleFnDoc, 'title-fn.docx');
+    assert.equal(parsedTitleFn.title, 'My Book');
+    assert.ok(parsedTitleFn.chapters[0].text.includes('[^1]: THE NOTE'), `Title fn lost: ${parsedTitleFn.chapters[0].text}`);
+
+    // H: Prologue beside Parts in BOTH Word and Markdown
+    const proDoc = buildSampleDocx({
+      bodyXml:
+        pXml('Prologue', 'Heading1') + pXml('pro') +
+        pXml('Part One', 'Heading1') + pXml('A', 'Heading2') + pXml('x') + pXml('B', 'Heading2') + pXml('y') +
+        pXml('Part Two', 'Heading1') + pXml('C', 'Heading2') + pXml('z') +
+        pXml('Epilogue', 'Heading1') + pXml('epi'),
+    });
+    const parsedProDoc = await parseDraftBuffer(proDoc, 'pro-parts.docx');
+    assert.deepEqual(parsedProDoc.parts, [{ n: 1, title: 'Part One' }, { n: 2, title: 'Part Two' }]);
+    assert.deepEqual(
+      parsedProDoc.chapters.map((c) => [c.title, c.part, c.text]),
+      [
+        ['Prologue', 1, 'pro'],
+        ['A', 1, 'x'],
+        ['B', 1, 'y'],
+        ['C', 2, 'z'],
+        ['Epilogue', 2, 'epi'],
+      ]
+    );
+
+    const proMd = '# Prologue\n\npro\n\n# Part One\n\n## A\n\nx\n\n## B\n\ny\n\n# Part Two\n\n## C\n\nz\n';
+    const parsedProMd = await parseDraftBuffer(Buffer.from(proMd, 'utf8'), 'pro-parts.md');
+    assert.deepEqual(parsedProMd.parts, [{ n: 1, title: 'Part One' }, { n: 2, title: 'Part Two' }]);
+    assert.deepEqual(
+      parsedProMd.chapters.map((c) => [c.title, c.part, c.text]),
+      [
+        ['Prologue', 1, 'pro'],
+        ['A', 1, 'x'],
+        ['B', 1, 'y'],
+        ['C', 2, 'z'],
+      ]
+    );
+
+    // Smaller: Word prose escaping for Markdown-significant leading & inline syntax
+    const escDoc = buildSampleDocx({
+      bodyXml:
+        pXml('# not a heading') +
+        pXml('Look at *stars* and _under_ in prose.') +
+        pXml('> arrow') +
+        pXml('1984. A year.'),
+    });
+    const parsedEsc = await parseDraftBuffer(escDoc, 'esc.docx');
+    const escText = parsedEsc.chapters[0].text;
+    assert.ok(escText.includes('\\# not a heading'), `Hash not escaped: ${escText}`);
+    assert.ok(escText.includes('\\*stars\\*'), `Stars not escaped: ${escText}`);
+    assert.ok(escText.includes('\\_under\\_'), `Underscores not escaped: ${escText}`);
+    assert.ok(escText.includes('\\> arrow'), `Quote arrow not escaped: ${escText}`);
+    assert.ok(escText.includes('1984\\. A year.'), `Numbered year not escaped: ${escText}`);
+  });
+
+  await check('Scrivener joined-scene footnote renumbering (B), multi-paragraph Scrv_fn & content.comments (G), and per-folder chapter nesting (I)', async () => {
+    const mkItem = (type, id, title, kids = '') =>
+      `<BinderItem Type="${type}" UUID="${id}"><Title>${title}</Title><Children>${kids}</Children></BinderItem>`;
+    const mkScrivZip = (itemsXml, files) => {
+      const entries = {
+        'N.scriv/N.scrivx': `<ScrivenerProject><Binder>${mkItem('DraftFolder', 'D', 'Draft', itemsXml)}</Binder></ScrivenerProject>`,
+      };
+      for (const [k, v] of Object.entries(files)) entries[`N.scriv/${k}`] = v;
+      return buildZipBuffer(entries);
+    };
+
+    // B: joined scenes renumber footnotes sequentially (both chapter join and splitMode: none)
+    const joinZip = mkScrivZip(
+      mkItem('Folder', 'c1', 'Chapter 1', mkItem('Text', 's1', 'a') + mkItem('Text', 's2', 'b')),
+      {
+        'Files/Data/s1/content.rtf': '{\\rtf1 one{\\footnote NOTE ONE}\\par}',
+        'Files/Data/s2/content.rtf': '{\\rtf1 two{\\footnote NOTE TWO}\\par}',
+      }
+    );
+    const parsedB = await parseDraftBuffer(joinZip, 'join-fn.zip');
+    assert.equal(parsedB.chapters.length, 1);
+    assert.ok(parsedB.chapters[0].text.includes('one[^1]'), `Got: ${parsedB.chapters[0].text}`);
+    assert.ok(parsedB.chapters[0].text.includes('two[^2]'), `Got: ${parsedB.chapters[0].text}`);
+    assert.ok(parsedB.chapters[0].text.includes('[^1]: NOTE ONE'));
+    assert.ok(parsedB.chapters[0].text.includes('[^2]: NOTE TWO'));
+
+    const flatZip = mkScrivZip(
+      mkItem('Text', 's1', 'Ch 1') + mkItem('Text', 's2', 'Ch 2'),
+      {
+        'Files/Data/s1/content.rtf': '{\\rtf1 one{\\footnote NOTE ONE}\\par}',
+        'Files/Data/s2/content.rtf': '{\\rtf1 two{\\footnote NOTE TWO}\\par}',
+      }
+    );
+    const parsedNone = await parseDraftBuffer(flatZip, 'flat-fn.zip', { splitMode: 'none' });
+    assert.equal(parsedNone.chapters.length, 1);
+    assert.ok(parsedNone.chapters[0].text.includes('one[^1]') && parsedNone.chapters[0].text.includes('two[^2]'));
+    assert.ok(parsedNone.chapters[0].text.includes('[^1]: NOTE ONE') && parsedNone.chapters[0].text.includes('[^2]: NOTE TWO'));
+
+    // G: multi-paragraph Scrivener {\Scrv_fn=...} + content.comments
+    const multiFnZip = mkScrivZip(
+      mkItem('Text', 's1', 'a'),
+      {
+        'Files/Data/s1/content.rtf': '{\\rtf1 He left.\\{\\\\Scrv_fn=Para one.\\par Para two.\\\\Scrv_fn\\}\\par}',
+        'Files/Data/s1/content.comments': '<Comments><Comment ID="1" Footnote="Yes"><CommentText>Inspector note.</CommentText></Comment><Comment ID="2" Footnote="No"><CommentText>Margin comment.</CommentText></Comment></Comments>',
+      }
+    );
+    const parsedG = await parseDraftBuffer(multiFnZip, 'multi-fn.zip');
+    assert.ok(parsedG.chapters[0].text.includes('He left.[^1]'), `Got: ${parsedG.chapters[0].text}`);
+    assert.ok(!parsedG.chapters[0].text.includes('Scrv_fn'), `Marker leaked: ${parsedG.chapters[0].text}`);
+    assert.ok(parsedG.chapters[0].text.includes('[^1]: Para one.\n\n    Para two.'), `Multi-para note broken: ${parsedG.chapters[0].text}`);
+    assert.ok(parsedG.chapters[0].text.includes('[^2]: Inspector note.'), `Inspector footnote missing: ${parsedG.chapters[0].text}`);
+    assert.ok(parsedG.warnings.some((w) => /content\.comments/i.test(w)));
+
+    // I: subfolder inside one chapter does NOT turn chapters into parts
+    const nestedSubZip = mkScrivZip(
+      mkItem('Folder', 'f0', 'Chapter 1', mkItem('Text', 's1', 'a') + mkItem('Text', 's2', 'b')) +
+      mkItem('Folder', 'f1', 'Chapter 2', mkItem('Folder', 'f2', 'Flashback', mkItem('Text', 's3', 'c'))),
+      {
+        'Files/Data/s1/content.rtf': '{\\rtf1 one\\par}',
+        'Files/Data/s2/content.rtf': '{\\rtf1 two\\par}',
+        'Files/Data/s3/content.rtf': '{\\rtf1 three\\par}',
+      }
+    );
+    const parsedI = await parseDraftBuffer(nestedSubZip, 'sub-ch.zip');
+    assert.deepEqual(parsedI.parts, []);
+    assert.deepEqual(
+      parsedI.chapters.map((c) => [c.title, c.part, c.text]),
+      [
+        ['Chapter 1', 1, 'one\n\n***\n\ntwo'],
+        ['Chapter 2', 1, 'three'],
+      ]
+    );
+  });
+
+  // -------------------------------------------------------------------------
   // 6. Hostile & invalid input tests
   // -------------------------------------------------------------------------
   await check('Rejects corrupt zip, missing word/document.xml, <!ENTITY XML bomb, zip path traversal, zip bombs, empty text, and unsupported extension', async () => {
