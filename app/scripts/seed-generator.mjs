@@ -136,7 +136,165 @@ const PLACES = [
   'Edinburgh', 'Lisbon', 'Bergen', 'Trieste', 'Antwerp', 'Kyoto', 'Oxford',
   'Halifax', 'Bremen', 'Genoa', 'Cork', 'Valparaiso', 'Reykjavik', 'Padua',
   'Leiden', 'Aberdeen', 'Dunedin', 'Gdansk', 'Bordeaux', 'Thessaloniki',
+  'Marseille', 'Basel', 'Bruges', 'Palermo', 'Cadiz', 'Lubeck', 'Oporto',
+  'Uppsala', 'Verona', 'Ghent', 'Nuremberg', 'Dubrovnik', 'Freiburg', 'Gothenburg',
+  'Inverness', 'Siena', 'Aarhus', 'Pisa', 'Rostock', 'Toulouse',
 ];
+
+const CHECKED_COLLECTIONS = [
+  { rel: 'books', key: 'books', singular: 'book', plural: 'books' },
+  { rel: 'notes', key: 'notes', singular: 'note file', plural: 'note files' },
+  { rel: 'manuscripts', key: 'manuscripts', singular: 'manuscript', plural: 'manuscripts' },
+  { rel: path.join('memory', 'yours'), key: 'memories', singular: 'memory', plural: 'memories' },
+  { rel: path.join('memory', 'her'), key: 'memories', singular: 'memory', plural: 'memories' },
+  { rel: 'summons', key: 'summons', singular: 'summon', plural: 'summons' },
+];
+
+const TRASHED_COLLECTIONS = [
+  'books',
+  'notes',
+  'manuscripts',
+  path.join('memory', 'yours'),
+  path.join('memory', 'her'),
+];
+
+async function safeReadDirNames(dirPath) {
+  try {
+    return await fs.readdir(dirPath);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
+    throw err;
+  }
+}
+
+async function renameWithRetry(src, dest) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await fs.rename(src, dest);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Validate that archiveDir is either a directory or does not yet exist.
+ * Throws a plain error if archiveDir (or a parent segment) is a regular file.
+ */
+export async function validateArchivePath(archiveDir) {
+  const base = path.resolve(archiveDir);
+  try {
+    const st = await fs.stat(base);
+    if (!st.isDirectory()) {
+      throw new Error('Archive path exists and is not a directory.');
+    }
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      try {
+        await fs.lstat(base);
+        throw new Error('Archive path exists and is not a directory.');
+      } catch (lerr) {
+        if (lerr && lerr.code === 'ENOENT') return base;
+        throw lerr;
+      }
+    }
+    if (err && err.code === 'ENOTDIR') {
+      throw new Error('Archive path exists and is not a directory.');
+    }
+    throw err;
+  }
+  return base;
+}
+
+/**
+ * Inspect whether any archive collection already has content (files or subdirectories).
+ */
+export async function inspectExistingArchive(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const counts = { books: 0, notes: 0, manuscripts: 0, memories: 0, summons: 0 };
+  for (const col of CHECKED_COLLECTIONS) {
+    const entries = await safeReadDirNames(path.join(base, col.rel));
+    counts[col.key] += entries.length;
+  }
+  const parts = [];
+  const labels = [
+    ['books', 'book', 'books'],
+    ['notes', 'note file', 'note files'],
+    ['manuscripts', 'manuscript', 'manuscripts'],
+    ['memories', 'memory', 'memories'],
+    ['summons', 'summon', 'summons'],
+  ];
+  let total = 0;
+  for (const [key, singular, plural] of labels) {
+    const n = counts[key];
+    total += n;
+    if (n > 0) parts.push(`${n} ${n === 1 ? singular : plural}`);
+  }
+  return {
+    hasContent: total > 0,
+    total,
+    counts,
+    summary: parts.join(', '),
+  };
+}
+
+/**
+ * Move existing items from books/, notes/, manuscripts/, memory/yours/, and memory/her/
+ * into <archive>/.trash/<timestamp>-pre-seed/. Never unlinks or deletes user files.
+ */
+export async function moveExistingCollectionsToTrash(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const pending = [];
+  for (const rel of TRASHED_COLLECTIONS) {
+    const srcDir = safeResolve(base, rel);
+    const entries = await safeReadDirNames(srcDir);
+    if (entries.length > 0) {
+      pending.push({ rel, srcDir, entries });
+    }
+  }
+  if (pending.length === 0) {
+    return { moved: 0, trashDir: null };
+  }
+
+  const trashRoot = safeResolve(base, '.trash');
+  await ensureDir(trashRoot);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  let trashDir = null;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const folderName = attempt === 0 ? `${stamp}-pre-seed` : `${stamp}-pre-seed-${attempt + 1}`;
+    const candidate = safeResolve(trashRoot, folderName);
+    try {
+      await fs.mkdir(candidate);
+      trashDir = candidate;
+      break;
+    } catch (err) {
+      if (err && err.code === 'EEXIST') continue;
+      throw err;
+    }
+  }
+  if (!trashDir) {
+    throw new Error('Could not create a unique backup folder in .trash.');
+  }
+
+  let moved = 0;
+  for (const item of pending) {
+    const destDir = safeResolve(trashDir, item.rel);
+    await ensureDir(destDir);
+    for (const name of item.entries) {
+      await renameWithRetry(safeResolve(item.srcDir, name), safeResolve(destDir, name));
+      moved += 1;
+    }
+  }
+  return { moved, trashDir };
+}
 
 // Twenty distinct topical domains, each with three sub-facets.
 // Every term is >= 5 lowercase ASCII letters and distinct from graph-real.mjs STOP_WORDS,
@@ -153,21 +311,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Estuarine Soundings',
-        terms: ['bathymetry', 'soundings', 'estuary', 'leadline', 'shoals', 'sandbar', 'alluvial', 'fathoms', 'dredging', 'navigable'],
+        terms: ['bathymetry', 'soundings', 'estuaries', 'leadlines', 'shoals', 'sandbars', 'alluvium', 'fathoms', 'dredging', 'channels'],
         places: ['the Firth of Forth', 'the Humber siltbanks', 'the Tagus bar', 'the Scheldt channel'],
         instruments: ['the weighted leadline', 'the sounding pole', 'the copper tide-gauge', 'the brass plummet'],
         concepts: ['silt migration', 'estuarine scour', 'datum zero', 'spring-tide clearance'],
       },
       {
         label: 'Headland Pilotage',
-        terms: ['headland', 'anchorage', 'littoral', 'breakwater', 'spindrift', 'pilotage', 'mooring', 'beacon', 'tideland', 'kelpbed'],
+        terms: ['headlands', 'anchorages', 'littorals', 'breakwaters', 'spindrift', 'pilotage', 'moorings', 'beacons', 'tidelands', 'kelpbeds'],
         places: ['the Outer Skerries', 'Cape Finisterre', 'the Pentland Firth', 'the Sound of Jura'],
         instruments: ['the station pointer', 'the harbour sector-light', 'the magnetic pelorus', 'the pilot ledger'],
         concepts: ['leeward drift', 'sheltered holding ground', 'slack water', 'eddy reversal'],
       },
       {
         label: 'Chartroom Instruments',
-        terms: ['chronometer', 'sextant', 'azimuth', 'meridian', 'barometer', 'chartroom', 'buoyancy', 'currents', 'eddies', 'reefward'],
+        terms: ['chronometers', 'sextants', 'azimuths', 'meridians', 'barometers', 'chartrooms', 'buoyancy', 'currents', 'eddies', 'bearings'],
         places: ['the Admiralty chartroom', 'the Greenwich dockyard', 'the Bergen hydrographic office', 'the Brest observatory'],
         instruments: ['the marine chronometer', 'the vernier sextant', 'the gimballed compass', 'the mercurial barometer'],
         concepts: ['longitude drift', 'magnetic declination', 'barometric swell', 'meridian transit'],
@@ -185,21 +343,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Alpine Lichens',
-        terms: ['herbarium', 'lichens', 'bryophyte', 'alpine', 'rhizome', 'perennial', 'tundra', 'peatland', 'fenland', 'specimen'],
+        terms: ['herbaria', 'lichens', 'bryophytes', 'mosses', 'rhizomes', 'perennials', 'tundra', 'peatlands', 'fenlands', 'specimens'],
         places: ['the Cairngorm plateau', 'the Valais moraines', 'the Dovrefjell ridge', 'the Pyrenean cirques'],
         instruments: ['the wooden plant press', 'the pocket loupe', 'the linen vasculum', 'the blotting folio'],
         concepts: ['crustose colonization', 'frost-heave survival', 'slow thallus growth', 'nitrogen fixation'],
       },
       {
         label: 'Floral Morphology',
-        terms: ['inflorescence', 'vascular', 'pollen', 'calyx', 'stamen', 'taxonomy', 'chlorophyll', 'germination', 'seedbed', 'botanical'],
+        terms: ['inflorescences', 'vasculature', 'pollen', 'calyces', 'stamens', 'taxonomy', 'chlorophyll', 'germination', 'seedbeds', 'seedlings'],
         places: ['the Padua botanical garden', 'the Uppsala conservatory', 'the Kew glasshouses', 'the Leiden hortus'],
         instruments: ['the dissecting needle', 'the brass camera lucida', 'the herbarium ledger', 'the glass bell-jar'],
         concepts: ['stamen arrangement', 'cross-pollination', 'dormant viability', 'binomial classification'],
       },
       {
         label: 'Woodland Canopies',
-        terms: ['cambium', 'foliage', 'mycelium', 'conifer', 'deciduous', 'arboretum', 'canopy', 'transpiration', 'meadow', 'flora'],
+        terms: ['cambium', 'foliage', 'mycelium', 'conifers', 'hardwoods', 'arboreta', 'canopies', 'transpiration', 'meadows', 'flora'],
         places: ['the Black Forest timberlands', 'the Galloway oakwoods', 'the Vosges beech ridges', 'the Carpathian glades'],
         instruments: ['the increment borer', 'the caliper gauge', 'the dendrometer', 'the soil auger'],
         concepts: ['mycorrhizal exchange', 'sapwood conduction', 'shade tolerance', 'canopy stratification'],
@@ -217,21 +375,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Glassmaking Furnaces',
-        terms: ['annealing', 'crucible', 'potash', 'silica', 'flintglass', 'vitreous', 'lensmaker', 'grinding', 'polishing', 'optical'],
+        terms: ['annealing', 'crucibles', 'potash', 'silica', 'flintglass', 'crownglass', 'lensmaking', 'grinding', 'polishing', 'glassworks'],
         places: ['the Murano furnaces', 'the Jena glassworks', 'the Ravenscroft kiln', 'the Munich workshop'],
         instruments: ['the clay crucible', 'the pitch-lap polisher', 'the spherometer', 'the annealing lehr'],
         concepts: ['thermal strain', 'refractive homogeneity', 'bubble-free melt', 'lead-oxide dispersion'],
       },
       {
         label: 'Prismatic Refraction',
-        terms: ['refraction', 'prisms', 'achromatic', 'chromatic', 'aberration', 'diffraction', 'caustic', 'spectrometer', 'polarizer', 'luminance'],
+        terms: ['refraction', 'prisms', 'doublets', 'spectra', 'aberration', 'diffraction', 'caustics', 'spectrometers', 'polarizers', 'luminance'],
         places: ['the darkened camera obscura', 'the Leiden cabinet', 'the Royal Society bench', 'the Gottingen laboratory'],
         instruments: ['the flint-glass prism', 'the brass spectrometer', 'the Iceland-spar rhomb', 'the slit collimator'],
         concepts: ['spectral dispersion', 'interference fringes', 'achromatic doublets', 'angle of incidence'],
       },
       {
         label: 'Telescope Mirrors',
-        terms: ['aperture', 'focal', 'dioptric', 'mirrors', 'silvering', 'eyepiece', 'condenser', 'collimator', 'reticle', 'parabolic'],
+        terms: ['apertures', 'specula', 'dioptrics', 'mirrors', 'silvering', 'eyepieces', 'condensers', 'collimators', 'reticles', 'paraboloids'],
         places: ['the Slough workshop', 'the Parsonstown foundry', 'the Paris optical house', 'the Zurich attic'],
         instruments: ['the speculum mirror', 'the spider-line reticle', 'the brass drawtube', 'the Foucault knife-edge'],
         concepts: ['parabolic figuring', 'focal length', 'resolving power', 'axial alignment'],
@@ -249,21 +407,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Trigonometric Surveys',
-        terms: ['triangulation', 'theodolite', 'geodesy', 'alidade', 'parallax', 'datum', 'elevation', 'trigonometric', 'surveyor', 'benchmarked'],
+        terms: ['triangulation', 'theodolites', 'geodesy', 'alidades', 'parallax', 'datums', 'elevations', 'benchmarks', 'surveyors', 'baselines'],
         places: ['the Salisbury baseline', 'the Dunkirk meridian arc', 'the Ordnance summit cairn', 'the Alpine triangulation pillar'],
         instruments: ['the Ramsden theodolite', 'the steel measuring chain', 'the plane-table alidade', 'the spirit level'],
         concepts: ['spherical excess', 'closure error', 'trigonometric levelling', 'datum permanence'],
       },
       {
         label: 'Map Engraving',
-        terms: ['projection', 'contour', 'hachure', 'graticule', 'cartouche', 'copperplate', 'engraving', 'scalebar', 'atlas', 'topography'],
+        terms: ['projections', 'contours', 'hachures', 'graticules', 'cartouches', 'copperplates', 'engravings', 'scalebars', 'atlases', 'topography'],
         places: ['the Amsterdam map-house', 'the Antwerp pressroom', 'the Edinburgh engraving loft', 'the Venice chartshop'],
         instruments: ['the steel burin', 'the proportional dividers', 'the planimeter wheel', 'the rolling press'],
         concepts: ['conformal projection', 'slope shading', 'marginal ornament', 'scale distortion'],
       },
       {
         label: 'Portolan Charts',
-        terms: ['portolan', 'rhumb', 'cadastral', 'planimeter', 'quadrant', 'verniers', 'platting', 'isobar', 'meridian', 'compass'],
+        terms: ['portolans', 'rhumbs', 'cadastres', 'planimeters', 'quadrants', 'verniers', 'platting', 'isobars', 'meridians', 'compasses'],
         places: ['the Majorcan chartroom', 'the Genoa dockside', 'the Lisbon Casa da Mina', 'the Ragusa registry'],
         instruments: ['the vellum portolan', 'the brass divider pair', 'the azimuth quadrant', 'the vernier scale'],
         concepts: ['wind-rose intersections', 'coastal dead-reckoning', 'cadastral tenancy', 'parcel demarcation'],
@@ -281,21 +439,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Architectural Mnemonics',
-        terms: ['mnemonic', 'loci', 'palace', 'emblem', 'recollection', 'memoria', 'inventio', 'dispositio', 'elocutio', 'rhetoric'],
+        terms: ['mnemonics', 'palaces', 'emblems', 'recollection', 'memoria', 'inventio', 'dispositio', 'elocutio', 'rhetoric', 'imagery'],
         places: ['the cloister of Santa Maria', 'the Padua lecture hall', 'the Venetian wooden theatre', 'the Bologna portico'],
         instruments: ['the numbered intercolumniation', 'the emblematic wheel', 'the memory diagram', 'the cloister walk'],
         concepts: ['spatial ordering', 'active imagery', 'mental traversal', 'place-to-image binding'],
       },
       {
         label: 'Commonplace Ledgers',
-        terms: ['commonplace', 'florilegium', 'codex', 'marginalia', 'glosses', 'aphorism', 'indexical', 'taxonomy', 'treatise', 'pedagogy'],
+        terms: ['commonplaces', 'florilegia', 'codices', 'marginalia', 'glosses', 'aphorisms', 'indices', 'taxonomy', 'treatises', 'pedagogy'],
         places: ['the Basel printing house', 'the Oxford college library', 'the Wittenberg study', 'the Louvain seminary'],
         instruments: ['the headed commonplace book', 'the alphabetical index slip', 'the quill rubricator', 'the folio notebook'],
         concepts: ['excerption by heading', 'cross-referenced citation', 'textual retrieval', 'sententia gathering'],
       },
       {
         label: 'Oral Dialectics',
-        terms: ['dialectic', 'syllogism', 'oratory', 'scholastic', 'recitation', 'cadence', 'tablet', 'stylus', 'waxed', 'scrolls'],
+        terms: ['dialectic', 'syllogisms', 'oratory', 'disputation', 'recitation', 'cadences', 'tablets', 'styluses', 'diptychs', 'scrolls'],
         places: ['the Athenian portico', 'the Roman basilica', 'the Paris disputation hall', 'the Salamanca courtyard'],
         instruments: ['the waxed diptych', 'the bone stylus', 'the water-clock clepsydra', 'the papyrus roll'],
         concepts: ['periodic cadence', 'syllogistic sequence', 'rehearsed delivery', 'written versus remembered speech'],
@@ -313,21 +471,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Stone Vaulting',
-        terms: ['ashlar', 'buttress', 'vaulting', 'voussoir', 'keystone', 'transept', 'clerestory', 'spandrel', 'corbel', 'masonry'],
+        terms: ['ashlar', 'buttresses', 'vaulting', 'voussoirs', 'keystones', 'transepts', 'clerestories', 'spandrels', 'corbels', 'masonry'],
         places: ['the Reims mason yard', 'the Durham nave', 'the Vicenza loggia', 'the Segovia aqueduct'],
         instruments: ['the iron plumb-bob', 'the wooden centering frame', 'the stone-dresser mallet', 'the bevel template'],
         concepts: ['lateral thrust', 'ribbed load transfer', 'dry-joint precision', 'equilibrium of arches'],
       },
       {
         label: 'Classical Orders',
-        terms: ['cornice', 'pilaster', 'lintel', 'colonnade', 'portico', 'plinth', 'cupola', 'balustrade', 'facade', 'elevation'],
+        terms: ['cornices', 'pilasters', 'lintels', 'colonnades', 'porticoes', 'plinths', 'cupolas', 'balustrades', 'facades', 'elevations'],
         places: ['the Vicenza basilica', 'the Bath crescent', 'the Edinburgh New Town', 'the Florence piazza'],
         instruments: ['the brass proportional compass', 'the drafting T-square', 'the wash brush', 'the module rule'],
         concepts: ['entasis curvature', 'intercolumniation ratio', 'harmonic elevation', 'shadow projection'],
       },
       {
         label: 'Timber and Mortar',
-        terms: ['mullion', 'tracery', 'mortar', 'limestone', 'quarry', 'drafting', 'cantilever', 'trusses', 'timber', 'joinery'],
+        terms: ['mullions', 'tracery', 'mortar', 'limestone', 'quarries', 'drafting', 'cantilevers', 'trusses', 'timber', 'joinery'],
         places: ['the Portland stone cliffs', 'the Kentish oak yards', 'the Cotswold quarries', 'the Baltic timber wharf'],
         instruments: ['the mortise chisel', 'the slaking pit', 'the adze blade', 'the chalk snapping-line'],
         concepts: ['seasoned heartwood', 'hydraulic lime setting', 'mortise-and-tenon tension', 'cantilevered overhang'],
@@ -345,21 +503,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Valley Glaciers',
-        terms: ['moraine', 'crevasse', 'firnfield', 'glacier', 'ablation', 'cirque', 'seracs', 'meltwater', 'albedo', 'icecap'],
+        terms: ['moraines', 'crevasses', 'firnfields', 'glaciers', 'ablation', 'cirques', 'seracs', 'meltwater', 'albedo', 'icecaps'],
         places: ['the Mer de Glace', 'the Aletsch basin', 'the Jostedalsbreen snout', 'the Rhone glacier'],
         instruments: ['the ash-wood stake line', 'the ice auger', 'the clinometer', 'the brass thermograph'],
         concepts: ['basal sliding', 'viscous creep', 'annual ablation rate', 'terminal moraine deposition'],
       },
       {
         label: 'Polar Pack Ice',
-        terms: ['nunatak', 'iceberg', 'packice', 'calving', 'permafrost', 'driftwood', 'packfloe', 'fjord', 'polar', 'tundra'],
+        terms: ['nunataks', 'icebergs', 'packice', 'calving', 'permafrost', 'driftwood', 'packfloes', 'fjords', 'icefields', 'tundra'],
         places: ['Disko Bay', 'the Scoresby Sound', 'the Svalbard coast', 'the Lancaster Strait'],
         instruments: ['the ice-anchor claw', 'the crow-nest glass', 'the sounding weight', 'the canvas sledge sail'],
         concepts: ['pressure-ridge rafting', 'polynya opening', 'tabular calving', 'circumpolar drift'],
       },
       {
         label: 'Winter Sledging',
-        terms: ['sastrugi', 'blizzard', 'snowblind', 'sledging', 'frostbite', 'aurora', 'overwinter', 'bivouac', 'katabatic', 'sounder'],
+        terms: ['sastrugi', 'blizzards', 'whiteouts', 'sledging', 'frostbite', 'auroras', 'overwintering', 'bivouacs', 'snowdrifts', 'sounders'],
         places: ['the Greenland inland ice', 'the Baffin winter harbour', 'the Franz Josef shelf', 'the Ellesmere depot'],
         instruments: ['the Nansen sledge', 'the smoked-glass goggles', 'the spirit stove', 'the canvas wind-baffle'],
         concepts: ['whiteout disorientation', 'katabatic gusts', 'ration weight', 'magnetic dip'],
@@ -377,21 +535,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Positional Astronomy',
-        terms: ['ephemeris', 'astrolabe', 'solstice', 'equinox', 'zenith', 'nadir', 'declination', 'sidereal', 'almanac', 'celestial'],
+        terms: ['ephemerides', 'astrolabes', 'solstices', 'equinoxes', 'zeniths', 'nadirs', 'declination', 'precession', 'almanacs', 'starfields'],
         places: ['the Uraniborg ramparts', 'the Pulkovo dome', 'the Samarkand sextant trench', 'the Armagh observatory'],
         instruments: ['the mural quadrant', 'the brass planispheric astrolabe', 'the transit circle', 'the star catalogue'],
         concepts: ['precession of equinoxes', 'atmospheric refraction', 'sidereal reckoning', 'zenith distance'],
       },
       {
         label: 'Orbital Mechanics',
-        terms: ['eclipse', 'perihelion', 'aphelion', 'occultation', 'nebula', 'cometary', 'transit', 'planetary', 'elliptical', 'retrograde'],
+        terms: ['eclipses', 'perihelia', 'aphelia', 'occultations', 'nebulae', 'comets', 'transits', 'orbits', 'ellipses', 'perturbations'],
         places: ['the Cape of Good Hope station', 'the Breslau tower', 'the Bologna meridian hall', 'the Palermo dome'],
         instruments: ['the filar micrometer', 'the equatorial refractor', 'the clockwork drive', 'the logarithmic table'],
         concepts: ['secular perturbation', 'parabolic trajectory', 'apparent conjunction', 'orbital eccentricity'],
       },
       {
         label: 'Precision Horology',
-        terms: ['orrery', 'escapement', 'pendulum', 'mainspring', 'horology', 'observatory', 'telescope', 'micrometer', 'conjunction', 'parallax'],
+        terms: ['orreries', 'escapements', 'pendulums', 'mainsprings', 'horology', 'observatories', 'telescopes', 'micrometers', 'conjunctions', 'parallax'],
         places: ['the Clerkenwell bench', 'the Neuchatel workshop', 'the Glashutte valley', 'the Paris clockmakers hall'],
         instruments: ['the deadbeat escapement', 'the gridiron pendulum', 'the fusee chain', 'the bimetallic balance'],
         concepts: ['isochronous swing', 'temperature compensation', 'daily rate error', 'jewelled pivot friction'],
@@ -409,21 +567,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Typefounding',
-        terms: ['punchcutter', 'matrix', 'ligature', 'kerning', 'serif', 'blackletter', 'typeface', 'italic', 'compositor', 'galley'],
+        terms: ['punchcutters', 'matrices', 'ligatures', 'kerning', 'serifs', 'blackletter', 'typefaces', 'italics', 'compositors', 'galleys'],
         places: ['the Antwerp Plantin loft', 'the Venice Aldine press', 'the Haarlem foundry', 'the Lyon type-shop'],
         instruments: ['the steel counterpunch', 'the hand casting mould', 'the brass composing stick', 'the mahogany galley'],
         concepts: ['optical proportion', 'kerning overhang', 'punch-to-matrix strike', 'even typographic colour'],
       },
       {
         label: 'Papermaking & Presswork',
-        terms: ['colophon', 'octavo', 'quarto', 'folio', 'ragpaper', 'watermark', 'imposition', 'gathering', 'presswork', 'inkball'],
+        terms: ['colophons', 'octavos', 'quartos', 'folios', 'ragpaper', 'watermarks', 'imposition', 'gatherings', 'presswork', 'inkballs'],
         places: ['the Fabriano vat-mill', 'the Auvergne paper valley', 'the Basel river press', 'the Oxford Sheldonian cellar'],
         instruments: ['the brass-wire deckle mould', 'the wooden screw press', 'the leather inkball', 'the oak drying rack'],
         concepts: ['chain-line grain', 'even impression', 'sheet folding', 'linseed varnish viscosity'],
       },
       {
         label: 'Bookbinding',
-        terms: ['vellum', 'parchment', 'signature', 'endpaper', 'marbling', 'bookcloth', 'headband', 'stitching', 'rubrication', 'binding'],
+        terms: ['vellum', 'parchment', 'signatures', 'endpapers', 'marbling', 'bookcloth', 'headbands', 'stitching', 'rubrication', 'bindings'],
         places: ['the Bologna bindery', 'the Edinburgh finishing bench', 'the Nuremberg guild room', 'the Paris rue Saint-Jacques'],
         instruments: ['the wooden sewing frame', 'the brass fillet wheel', 'the bone folder', 'the plough press'],
         concepts: ['raised cord sewing', 'flat opening spine', 'alum-tawed cover', 'marbling trough comb'],
@@ -441,21 +599,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Organ Building',
-        terms: ['diapason', 'bellows', 'windchest', 'reedpipe', 'organist', 'voicing', 'stopknob', 'pedalboard', 'chamber', 'acoustics'],
+        terms: ['diapasons', 'bellows', 'windchests', 'reedpipes', 'organists', 'voicing', 'stopknobs', 'pedalboards', 'organlofts', 'acoustics'],
         places: ['the Lubeck organ loft', 'the Haarlem choir gallery', 'the Freiberg nave', 'the Toulouse basilica'],
         instruments: ['the tin-lead flue pipe', 'the wedge-bellows pair', 'the tracker rollerboard', 'the tuning cone'],
         concepts: ['steady wind pressure', 'pipe scaling ratio', 'speech transient', 'chorus blending'],
       },
       {
         label: 'Musical Temperament',
-        terms: ['harmonics', 'overtone', 'temperament', 'tuning', 'interval', 'cadence', 'counterpoint', 'polyphony', 'monochord', 'clavichord'],
+        terms: ['harmonics', 'overtones', 'temperament', 'tuning', 'intervals', 'cadences', 'counterpoint', 'polyphony', 'monochords', 'clavichords'],
         places: ['the Leipzig study', 'the Venice conservatory', 'the Bologna academy', 'the Vienna clavier room'],
         instruments: ['the graduated monochord', 'the fretted clavichord', 'the steel tuning fork', 'the pitch pipe'],
         concepts: ['Pythagorean comma', 'meantone thirds', 'wolf interval', 'enharmonic circulation'],
       },
       {
         label: 'Architectural Acoustics',
-        terms: ['resonance', 'soundboard', 'timbre', 'reverberation', 'echoic', 'vibrato', 'acoustical', 'amplitude', 'frequency', 'damping'],
+        terms: ['resonance', 'soundboards', 'timbre', 'reverberation', 'echoes', 'vibrato', 'waveforms', 'amplitudes', 'frequencies', 'damping'],
         places: ['the Verona amphitheatre', 'the Dresden concert hall', 'the Cremona luthier loft', 'the Padua dome'],
         instruments: ['the Helmholtz resonator', 'the quarter-sawn spruce plate', 'the smoked-drum phonautograph', 'the silk-damped string'],
         concepts: ['standing-wave modes', 'decay time', 'sympathetic vibration', 'nodal sand patterns'],
@@ -473,21 +631,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Salt Works & Subsidence',
-        terms: ['evaporite', 'halite', 'brine', 'subsidence', 'saltern', 'saltpan', 'gypsum', 'borehole', 'sediment', 'stratum'],
+        terms: ['evaporites', 'halite', 'brine', 'subsidence', 'salterns', 'saltpans', 'gypsum', 'boreholes', 'sediments', 'strata'],
         places: ['the Cheshire salt meadows', 'the Wieliczka galleries', 'the Aveiro saltpans', 'the Hallstatt adit'],
         instruments: ['the hydrometer float', 'the iron boiling pan', 'the levelling staff', 'the core barrel'],
         concepts: ['brine dissolution', 'pillar-and-stall collapse', 'solar crystallization', 'subsidence trough'],
       },
       {
         label: 'Crystalline Minerals',
-        terms: ['feldspar', 'quartzite', 'calcite', 'pyrite', 'galena', 'cinnabar', 'cleavage', 'luster', 'crystalline', 'veinlet'],
+        terms: ['feldspar', 'quartzite', 'calcite', 'pyrite', 'galena', 'cinnabar', 'cleavage', 'luster', 'crystals', 'veinlets'],
         places: ['the Freiberg mining academy', 'the Cornish tin lodes', 'the Elba iron ledges', 'the Harz adits'],
         instruments: ['the contact goniometer', 'the blowpipe flame', 'the porcelain streak-plate', 'the steel pocket-knife'],
         concepts: ['double refraction', 'basal cleavage planes', 'hydrothermal deposition', 'Mohs hardness scale'],
       },
       {
         label: 'Stratigraphy',
-        terms: ['basalt', 'schist', 'dolomite', 'limestone', 'sandstone', 'outcrop', 'lithology', 'metamorphic', 'igneous', 'quarrying'],
+        terms: ['basalt', 'schist', 'dolomite', 'limestone', 'sandstone', 'outcrops', 'lithology', 'metamorphism', 'granites', 'quarrying'],
         places: ['Siccar Point', 'the Giant Causeway columns', 'the Jura escarpment', 'the Dolomite crags'],
         instruments: ['the geological hammer', 'the clinometer compass', 'the field notebook', 'the acid dropper bottle'],
         concepts: ['angular unconformity', 'columnar jointing', 'regional metamorphism', 'bedding plane dip'],
@@ -505,21 +663,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Lepidoptera & Metamorphosis',
-        terms: ['lepidoptera', 'chrysalis', 'metamorphosis', 'larval', 'pupation', 'migratory', 'iridescent', 'proboscis', 'nocturnal', 'wingbeat'],
+        terms: ['lepidoptera', 'chrysalids', 'metamorphosis', 'larvae', 'pupation', 'migrations', 'iridescence', 'probosces', 'wingscales', 'wingbeats'],
         places: ['the Surinam riverbanks', 'the Provençal garrigue', 'the Cambridgeshire fens', 'the Appennine passes'],
         instruments: ['the muslin sweep-net', 'the cork setting-board', 'the paraffin moth-lamp', 'the glass rearing-jar'],
         concepts: ['instars and moulting', 'wing-scale refraction', 'seasonal diapause', 'host-plant fidelity'],
       },
       {
         label: 'Coleoptera & Morphology',
-        terms: ['carapace', 'antennae', 'mandible', 'thorax', 'elytra', 'beetle', 'specimen', 'pinning', 'cabinet', 'compound'],
+        terms: ['carapaces', 'antennae', 'mandibles', 'thoraxes', 'elytra', 'beetles', 'specimens', 'pinning', 'cabinets', 'ommatidia'],
         places: ['the Vienna insect cabinet', 'the Geneva hillside', 'the New Forest deadwood', 'the Kyoto cedar grove'],
         instruments: ['the brass entomology pin', 'the cedarwood drawer', 'the killing bottle', 'the binocular lens'],
         concepts: ['chitinous articulation', 'ommatidial mosaic', 'forewing armour', 'decomposer niches'],
       },
       {
         label: 'Pollinators & Song',
-        terms: ['pollinator', 'hivework', 'apiary', 'cicada', 'dragonfly', 'mayfly', 'stridulation', 'swarming', 'nectar', 'foraging'],
+        terms: ['pollinators', 'hivework', 'apiaries', 'cicadas', 'dragonflies', 'mayflies', 'stridulation', 'swarming', 'nectar', 'foraging'],
         places: ['the Tuscan olive slopes', 'the Heather moor hives', 'the Danube reedbeds', 'the Hampshire chalk stream'],
         instruments: ['the glass observation hive', 'the smoker bellows', 'the waxed tally-slate', 'the acoustic funnel'],
         concepts: ['waggle orientation', 'synchronized emergence', 'territorial patrolling', 'nectar constancy'],
@@ -537,21 +695,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Salvage & Average',
-        terms: ['salvage', 'admiralty', 'jettison', 'flotsam', 'jetsam', 'average', 'indemnity', 'tribunal', 'seaworthy', 'bottomry'],
+        terms: ['salvage', 'admiralty', 'jettison', 'flotsam', 'jetsam', 'averages', 'indemnities', 'tribunals', 'seaworthiness', 'bottomry'],
         places: ['the Doctors Commons court', 'the Oleron roll house', 'the Hamburg maritime tribunal', 'the Marseille quay court'],
         instruments: ['the sealed protest book', 'the surveyor deposition', 'the salvage award roll', 'the wax admiralty seal'],
         concepts: ['general average contribution', 'voluntary jettison', 'perils of the sea', 'lien on hull'],
       },
       {
         label: 'Bills & Charters',
-        terms: ['charterparty', 'demurrage', 'billhead', 'manifest', 'consignee', 'freightage', 'underwriter', 'barratry', 'registry', 'tonnage'],
+        terms: ['charterparties', 'demurrage', 'billheads', 'manifests', 'consignees', 'freightage', 'underwriters', 'barratry', 'registries', 'tonnage'],
         places: ['the London coffeehouse exchange', 'the Amsterdam bourse', 'the Cadiz trade house', 'the Bristol counting-room'],
         instruments: ['the triplicate bill of lading', 'the charterparty indenture', 'the underwriter slip', 'the tonnage rule'],
         concepts: ['lay-days and demurrage', 'insurable interest', 'registered burthen', 'barratrous deviation'],
       },
       {
         label: 'Ports & Quarantine',
-        terms: ['blockade', 'contraband', 'quarantine', 'harbormaster', 'customhouse', 'wharfage', 'stevedore', 'lighterage', 'berthing', 'pilotage'],
+        terms: ['blockades', 'contraband', 'quarantine', 'harbormasters', 'customhouses', 'wharfage', 'stevedores', 'lighterage', 'berthing', 'pilotage'],
         places: ['the Venice lazaretto', 'the Trieste free port', 'the Cork customs quay', 'the Dundee bonded warehouse'],
         instruments: ['the yellow quarantine bill', 'the customs gauging rod', 'the wharfage tariff', 'the berth allocation slate'],
         concepts: ['clean bill of health', 'bonded warehousing', 'lighterage liability', 'compulsory pilotage'],
@@ -569,21 +727,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Sensory Phenomena',
-        terms: ['phenomenon', 'sensation', 'apperception', 'afterimage', 'binocular', 'perspectival', 'threshold', 'attentive', 'gestalt', 'horizon'],
+        terms: ['phenomena', 'sensations', 'apperception', 'afterimages', 'stereopsis', 'perspectives', 'thresholds', 'attention', 'gestalts', 'horizons'],
         places: ['the Konigsberg study', 'the Freiburg seminar room', 'the Dublin library', 'the Paris lecture hall'],
         instruments: ['the stereoscope card', 'the colour-wheel disc', 'the blind-spot diagram', 'the metronome beat'],
         concepts: ['figure-ground reversal', 'perceptual constancy', 'minimal noticeable difference', 'perspectival shading'],
       },
       {
         label: 'Epistemic Doubt',
-        terms: ['empiricism', 'epistemic', 'skepticism', 'judgment', 'conscience', 'inference', 'induction', 'deduction', 'intuition', 'dialectical'],
+        terms: ['empiricism', 'epistemology', 'skepticism', 'judgment', 'conscience', 'inference', 'induction', 'deduction', 'intuition', 'dialectics'],
         places: ['the Edinburgh philosophical club', 'the Amsterdam canal study', 'the Geneva study', 'the Cambridge quadrangle'],
         instruments: ['the dialectical notebook', 'the table of counterexamples', 'the logical square', 'the marginal query'],
         concepts: ['problem of induction', 'warranted belief', 'fallible testimony', 'suspension of judgment'],
       },
       {
         label: 'Categories & Duration',
-        terms: ['axiomatic', 'category', 'substance', 'attribute', 'duration', 'continuity', 'contingency', 'necessity', 'syllogism', 'chromatic'],
+        terms: ['axioms', 'categories', 'substances', 'attributes', 'duration', 'continuity', 'contingency', 'necessity', 'syllogisms', 'contrasts'],
         places: ['the Marburg lecture room', 'the Padua colonnade', 'the Jena seminar', 'the Glasgow college'],
         instruments: ['the categorical schema', 'the axiomatic table', 'the scholastic distinction', 'the proof ledger'],
         concepts: ['modal necessity', 'temporal continuity', 'predicative unity', 'causal regularity'],
@@ -601,21 +759,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Field & Harvest',
-        terms: ['hedgerow', 'orchard', 'pasture', 'fallow', 'furrow', 'threshing', 'gleaning', 'sheaf', 'scythe', 'granary'],
+        terms: ['hedgerows', 'orchards', 'pastures', 'fallows', 'furrows', 'threshing', 'gleaning', 'sheaves', 'scythes', 'granaries'],
         places: ['the Suffolk claylands', 'the Herefordshire cider vales', 'the Loire terraced slopes', 'the Lothian barley rigs'],
         instruments: ['the ash-snath scythe', 'the wooden flail', 'the billhook blade', 'the bushel measure'],
         concepts: ['three-field rotation', 'winter ploughing', 'orchard grafting', 'stubble gleaning'],
       },
       {
         label: 'Upland Moor & Fold',
-        terms: ['moorland', 'heather', 'bracken', 'drywall', 'shepherd', 'folding', 'transhumance', 'curlew', 'lapwing', 'meadowland'],
+        terms: ['moorlands', 'heather', 'bracken', 'drywalls', 'shepherds', 'folding', 'transhumance', 'curlews', 'lapwings', 'meadowlands'],
         places: ['the Yorkshire dales', 'the Cevennes limestone plateau', 'the Wicklow heather hills', 'the Lammermuir ridge'],
         instruments: ['the hazel crook', 'the iron peat-spade', 'the drystone hammer', 'the wool-shears'],
         concepts: ['summer transhumance', 'drystone coping', 'heather burning', 'lambing shelter'],
       },
       {
         label: 'Water & Coppice',
-        terms: ['millrace', 'weir', 'coppice', 'bramble', 'hawthorn', 'blackbird', 'solstice', 'harvest', 'ciderpress', 'beehive'],
+        terms: ['millraces', 'weirs', 'coppices', 'brambles', 'hawthorns', 'blackbirds', 'solstices', 'harvests', 'ciderpresses', 'beehives'],
         places: ['the Cotswold mill valley', 'the Somerset willow levels', 'the Sussex hazel woods', 'the Devon cider barns'],
         instruments: ['the oak sluice-gate', 'the coppice froe', 'the straw skep', 'the stone millwheel'],
         concepts: ['seven-year coppice cycle', 'weir headwater', 'equinoctial frost', 'winter storage'],
@@ -633,21 +791,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Packet Boats & Posts',
-        terms: ['correspondent', 'postscript', 'dispatch', 'packetboat', 'postmark', 'courier', 'waybill', 'franked', 'missives', 'enclosure'],
+        terms: ['correspondents', 'postscripts', 'dispatches', 'packetboats', 'postmarks', 'couriers', 'waybills', 'frankings', 'missives', 'enclosures'],
         places: ['the Dover packet pier', 'the Falmouth mail office', 'the Calais posthouse', 'the Vienna coaching inn'],
         instruments: ['the brass hand-stamp', 'the leather mailbag', 'the waybill docket', 'the wax seal matrix'],
         concepts: ['cross-channel delay', 'overland relay', 'franked privilege', 'lost enclosures'],
       },
       {
         label: 'Writing Desk & Paper',
-        terms: ['sealingwax', 'foolscap', 'stationery', 'letterbook', 'salutation', 'epistolary', 'cipher', 'penmanship', 'inkwell', 'blotter'],
+        terms: ['sealingwax', 'foolscap', 'stationery', 'letterbooks', 'salutations', 'epistles', 'ciphers', 'penmanship', 'inkwells', 'blotters'],
         places: ['the window desk at Bath', 'the winter parlour in Delft', 'the Genoa consulate', 'the Prague study'],
         instruments: ['the folded foolscap sheet', 'the glass inkwell', 'the brass sand-shaker', 'the letter-copying press'],
         concepts: ['cross-written margins', 'ciphered initials', 'copied outgoing drafts', 'sealing-wax etiquette'],
       },
       {
         label: 'Journals & Chronicles',
-        terms: ['confidant', 'greeting', 'farewell', 'replying', 'addressed', 'correspondence', 'memoirist', 'diarist', 'chronicle', 'remembrance'],
+        terms: ['confidants', 'greetings', 'farewells', 'replies', 'superscriptions', 'correspondence', 'memoirists', 'diarists', 'chronicles', 'remembrances'],
         places: ['the Bordeaux townhouse', 'the Dublin terrace', 'the Zurich boardinghouse', 'the Kyoto hillside villa'],
         instruments: ['the ribbon-tied bundle', 'the pocket almanac', 'the stitched octavo diary', 'the travel writing-slope'],
         concepts: ['asynchronous conversation', 'retrospective editing', 'epistolary distance', 'unanswered questions'],
@@ -665,21 +823,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Scripts & Inks',
-        terms: ['palimpsest', 'uncial', 'minuscule', 'scriptorium', 'abbreviature', 'ligature', 'parchment', 'irongall', 'rubric', 'scribe'],
+        terms: ['palimpsests', 'uncials', 'minuscules', 'scriptoria', 'abbreviations', 'ligatures', 'parchment', 'irongall', 'rubrics', 'scribes'],
         places: ['the Bobbio abbey library', 'the St Gall scriptorium', 'the Tours cloister', 'the Sinai monastery'],
         instruments: ['the pumice scraper', 'the reed pen', 'the oak-gall inkpot', 'the ruling pricker'],
         concepts: ['erased under-text', 'carolingian clarity', 'suspension abbreviations', 'ink corrosion'],
       },
       {
         label: 'Textual Criticism',
-        terms: ['collation', 'emendation', 'lacuna', 'stemma', 'archetype', 'recension', 'glossator', 'transcribe', 'illuminated', 'quaternions'],
+        terms: ['collation', 'emendation', 'lacunae', 'stemmata', 'archetypes', 'recensions', 'glossators', 'transcripts', 'illuminations', 'quaternions'],
         places: ['the Vatican reading room', 'the Ambrosiana vault', 'the Bodleian Duke Humfrey', 'the Wolfenbuttel rotunda'],
         instruments: ['the collation table', 'the raking-light lamp', 'the ruled transcript slip', 'the magnifying glass'],
         concepts: ['shared conjunctive error', 'scribal eye-skip', 'marginal interpolation', 'archetype reconstruction'],
       },
       {
         label: 'Charters & Provenance',
-        terms: ['charter', 'cartulary', 'diplomatics', 'colophon', 'folio', 'recto', 'verso', 'provenance', 'archival', 'inventory'],
+        terms: ['charters', 'cartularies', 'diplomatics', 'colophons', 'folios', 'rectos', 'versos', 'provenance', 'archives', 'inventories'],
         places: ['the Simancas castle archive', 'the Venice Frari repository', 'the Kew Chancery rolls', 'the Ghent civic vault'],
         instruments: ['the shelf-list ledger', 'the linen tape tie', 'the acid-free folder', 'the seal-impression mould'],
         concepts: ['chain of custody', 'authentic chancery formula', 'recto-verso foliation', 'archival provenance'],
@@ -697,21 +855,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Smelting & Forging',
-        terms: ['smelting', 'slagheap', 'bellows', 'tuyere', 'bloomery', 'forging', 'tempering', 'quenching', 'annealing', 'foundry'],
+        terms: ['smelting', 'slagheaps', 'bellows', 'tuyeres', 'bloomeries', 'forging', 'tempering', 'quenching', 'annealing', 'foundries'],
         places: ['the Sheffield tilt-hammer valley', 'the Bergslagen ironworks', 'the Styrian forges', 'the Bilbao furnaces'],
         instruments: ['the water-driven bellows', 'the clay tuyere nozzle', 'the iron anvil horn', 'the oil quenching trough'],
         concepts: ['charcoal reduction', 'carbon diffusion', 'temper-colour oxide', 'slag viscosity'],
       },
       {
         label: 'Alloys & Casting',
-        terms: ['alloying', 'pewter', 'bronze', 'brasswork', 'casting', 'molding', 'ingot', 'patina', 'verdigris', 'gilding'],
+        terms: ['alloying', 'pewter', 'bronze', 'brasswork', 'casting', 'molding', 'ingots', 'patina', 'verdigris', 'gilding'],
         places: ['the Nuremberg bell foundry', 'the Dinant brassworks', 'the Florence bronze yard', 'the Sakai casting quarter'],
         instruments: ['the loam bell-mould', 'the graphite crucible', 'the chasing hammer', 'the burnishing agate'],
         concepts: ['lost-wax venting', 'tin-copper proportion', 'shrinkage allowance', 'protective patina'],
       },
       {
         label: 'Assaying & Distillation',
-        terms: ['cupellation', 'crucible', 'calcination', 'distillation', 'alembic', 'retort', 'assaying', 'touchstone', 'amalgam', 'mercury'],
+        terms: ['cupellation', 'crucibles', 'calcination', 'distillation', 'alembics', 'retorts', 'assaying', 'touchstones', 'amalgams', 'mercury'],
         places: ['the Goslar assay house', 'the Tower mint laboratory', 'the Prague furnace room', 'the Potosi refining yard'],
         instruments: ['the bone-ash cupel', 'the Lydian touchstone', 'the glass alembic', 'the assay balance'],
         concepts: ['lead absorption of base oxides', 'fractional condensation', 'mercury amalgamation', 'fineness standard'],
@@ -729,21 +887,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Instruments & Pressure',
-        terms: ['barometric', 'isotherm', 'anemometer', 'hygrometer', 'pressure', 'dewpoint', 'rainfall', 'gauge', 'almanac', 'microclimate'],
+        terms: ['barometry', 'isotherms', 'anemometers', 'hygrometers', 'pressures', 'dewpoints', 'rainfall', 'gauges', 'almanacs', 'microclimates'],
         places: ['the Ben Nevis summit hut', 'the Kew weather lawn', 'the Bergen geophysical station', 'the Sonnblick ridge'],
         instruments: ['the Fortin cistern barometer', 'the cup anemometer', 'the hair hygrometer', 'the copper rain-gauge'],
         concepts: ['barometric gradient', 'diurnal pressure tide', 'wet-bulb depression', 'orographic rainfall'],
       },
       {
         label: 'Winds & Storms',
-        terms: ['tradewind', 'monsoon', 'doldrums', 'cyclone', 'anticyclone', 'squall', 'prevailing', 'westerly', 'easterly', 'inversion'],
+        terms: ['tradewinds', 'monsoons', 'doldrums', 'cyclones', 'anticyclones', 'squalls', 'gales', 'westerlies', 'easterlies', 'inversions'],
         places: ['the Azores high belt', 'the Bay of Bengal coast', 'the Roaring Forties', 'the Biscay weather ships'],
         instruments: ['the wind-rose chart', 'the brass vane dial', 'the synoptic telegram', 'the log-slate'],
         concepts: ['rotational deflection', 'monsoon reversal', 'squall-line advance', 'thermal inversion cap'],
       },
       {
         label: 'Clouds & Currents',
-        terms: ['cumulus', 'cirrus', 'stratus', 'frostline', 'maritime', 'continental', 'thermocline', 'upwelling', 'equatorial', 'temperate'],
+        terms: ['cumulus', 'cirrus', 'stratus', 'frostlines', 'cloudbanks', 'airmasses', 'thermoclines', 'upwelling', 'currents', 'climates'],
         places: ['the Humboldt current shelf', 'the North Atlantic drift', 'the Canary upwelling coast', 'the Hebridean weather shore'],
         instruments: ['the nephoscope mirror', 'the reversing thermometer', 'the cloud-classification plate', 'the drift bottle'],
         concepts: ['cold-water upwelling', 'cirrus forerunner', 'maritime moderation', 'frost-hollow drainage'],
@@ -761,21 +919,21 @@ const DOMAINS = [
     facets: [
       {
         label: 'Bastion Geometry',
-        terms: ['bastion', 'ravelin', 'curtainwall', 'parapet', 'embrasure', 'glacis', 'counterscarp', 'revetment', 'chevron', 'escarpment'],
+        terms: ['bastions', 'ravelins', 'curtainwalls', 'parapets', 'embrasures', 'glacis', 'counterscarps', 'revetments', 'chevrons', 'escarpments'],
         places: ['the Neuf-Brisach octagon', 'the Palmanova star-town', 'the Berwick ramparts', 'the Naarden moatworks'],
         instruments: ['the brass sector scale', 'the sighting plane-table', 'the fascine bundle', 'the slope template'],
         concepts: ['enfilading sightline', 'sloped glacis deflection', 'defilade geometry', 'flanking fire angles'],
       },
       {
         label: 'Citadels & Magazines',
-        terms: ['casemate', 'citadel', 'redoubt', 'sallyport', 'rampart', 'moatwork', 'garrison', 'magazine', 'watchtower', 'battlement'],
+        terms: ['casemates', 'citadels', 'redoubts', 'sallyports', 'ramparts', 'moatworks', 'garrisons', 'magazines', 'watchtowers', 'battlements'],
         places: ['the Antwerp citadel', 'the Valletta headland', 'the Cartagena seawall', 'the Suomenlinna islands'],
         instruments: ['the brass powder-measure', 'the stone cistern gauge', 'the drawbridge counterweight', 'the garrison roster'],
         concepts: ['bombproof vaulting', 'cistern provisioning', 'interior communications', 'dry-ditch drainage'],
       },
       {
         label: 'Siegecraft & Earthworks',
-        terms: ['ordnance', 'culverin', 'siegecraft', 'sapping', 'portcullis', 'barbican', 'stockade', 'palisade', 'earthwork', 'entrenchment'],
+        terms: ['ordnance', 'culverins', 'siegecraft', 'sapping', 'portcullises', 'barbicans', 'stockades', 'palisades', 'earthworks', 'entrenchments'],
         places: ['the Lille approaches', 'the Ostend dunes', 'the Rhodes landward wall', 'the Bergen-op-Zoom works'],
         instruments: ['the wicker gabion', 'the gunner quadrant', 'the timber sap-roller', 'the range table'],
         concepts: ['parallel zig-zag trenches', 'countermining galleries', 'earthwork absorption', 'breach assessment'],
@@ -929,86 +1087,136 @@ function generatePublicationYear(rng, index) {
   return { year: y, yearLabel: String(y) };
 }
 
-function generateBookTitle(rng, domain, facet, secondaryDomain, kind) {
+function buildBookTitleCandidate(rng, domain, facet, secondaryDomain, kind, attempt) {
   const q = pick(rng, domain.titleQualifiers);
+  const q2 = pick(rng, secondaryDomain.titleQualifiers);
   const n = pick(rng, domain.titleNouns);
   const n2 = pick(rng, secondaryDomain.titleNouns);
   const place = pick(rng, PLACES);
-  const pattern = randInt(rng, 0, 9);
+  const season = pick(rng, ['Winter', 'Autumn', 'Spring', 'Summer', 'Northern', 'Coastal', 'Inland', 'Late']);
 
   let short = '';
   let subtitle = '';
 
-  if (kind === 'poetry') {
-    const poeticPatterns = [
-      () => ({ short: `${q} ${n}`, subtitle: `Poems from ${place}` }),
-      () => ({ short: `Elegies of ${n}`, subtitle: '' }),
-      () => ({ short: `Cantos of the ${q} Coast`, subtitle: `${facet.label} in Verse` }),
-      () => ({ short: `The ${n} of Winter`, subtitle: 'Collected Verses' }),
-      () => ({ short: `Lines on ${n} and ${n2}`, subtitle: '' }),
-    ];
-    ({ short, subtitle } = pick(rng, poeticPatterns)());
-  } else if (kind === 'letters') {
-    short = rng() < 0.5 ? `Letters from ${place}` : `Letters on ${n}`;
-    subtitle = rng() < 0.6 ? `Observations on ${facet.label}` : '';
-  } else if (kind === 'philosophy') {
-    const philPatterns = [
-      () => ({ short: `On ${n} and ${n2}`, subtitle: `An Inquiry into ${facet.label}` }),
-      () => ({ short: `Dialogues on ${n}`, subtitle: '' }),
-      () => ({ short: `The Measure of ${n}`, subtitle: `Studies in ${domain.name}` }),
-      () => ({ short: `Principles of ${q} ${n}`, subtitle: '' }),
-    ];
-    ({ short, subtitle } = pick(rng, philPatterns)());
-  } else {
-    switch (pattern) {
-      case 0:
-        short = `The ${q} ${n}`;
-        subtitle = rng() < 0.5 ? `Notes on ${facet.label}` : '';
-        break;
-      case 1:
-        short = `${n} of ${place}`;
-        subtitle = rng() < 0.45 ? `A Study in ${domain.name}` : '';
-        break;
-      case 2:
-        short = `On ${q} ${n}`;
-        subtitle = rng() < 0.55 ? `With Remarks on ${n2}` : '';
-        break;
-      case 3:
-        short = `${facet.label}`;
-        subtitle = rng() < 0.5 ? `Records from ${place}` : '';
-        break;
-      case 4:
-        short = `A Treatise on ${n}`;
-        subtitle = rng() < 0.45 ? `${q} Methods and Instruments` : '';
-        break;
-      case 5:
-        short = `The ${n} Ledger`;
-        subtitle = rng() < 0.5 ? `Field Accounts of ${facet.label}` : '';
-        break;
-      case 6:
-        short = `${n} and ${n2}`;
-        subtitle = rng() < 0.4 ? `Essays in ${domain.name}` : '';
-        break;
-      case 7:
-        short = `Notes Toward ${q} ${n}`;
-        subtitle = '';
-        break;
-      case 8:
-        short = `The Book of ${q} ${n}`;
-        subtitle = rng() < 0.45 ? `Compiled at ${place}` : '';
-        break;
-      default:
-        short = `Studies in ${facet.label}`;
-        subtitle = rng() < 0.5 ? `From the ${place} Archive` : '';
-        break;
+  if (attempt === 0) {
+    if (kind === 'poetry') {
+      const poeticPatterns = [
+        () => ({ short: `${q} ${n}`, subtitle: `Poems from ${place}` }),
+        () => ({ short: `Elegies of ${n}`, subtitle: '' }),
+        () => ({ short: `Cantos of ${place}`, subtitle: `${facet.label} in Verse` }),
+        () => ({ short: `${n} of ${season}`, subtitle: 'Collected Verses' }),
+        () => ({ short: `Lines on ${n} and ${n2}`, subtitle: '' }),
+      ];
+      ({ short, subtitle } = pick(rng, poeticPatterns)());
+    } else if (kind === 'letters') {
+      short = rng() < 0.5 ? `Letters from ${place}` : `Letters on ${q} ${n}`;
+      subtitle = rng() < 0.6 ? `Observations on ${facet.label}` : '';
+    } else if (kind === 'philosophy') {
+      const philPatterns = [
+        () => ({ short: `On ${n} and ${n2}`, subtitle: `An Inquiry into ${facet.label}` }),
+        () => ({ short: `Dialogues on ${q} ${n}`, subtitle: '' }),
+        () => ({ short: `The Measure of ${q} ${n}`, subtitle: `Studies in ${domain.name}` }),
+        () => ({ short: `Principles of ${q} ${n}`, subtitle: '' }),
+      ];
+      ({ short, subtitle } = pick(rng, philPatterns)());
+    } else {
+      const pattern = randInt(rng, 0, 9);
+      switch (pattern) {
+        case 0:
+          short = `The ${q} ${n}`;
+          subtitle = rng() < 0.5 ? `Notes on ${facet.label}` : '';
+          break;
+        case 1:
+          short = `${n} of ${place}`;
+          subtitle = rng() < 0.45 ? `A Study in ${domain.name}` : '';
+          break;
+        case 2:
+          short = `On ${q} ${n}`;
+          subtitle = rng() < 0.55 ? `With Remarks on ${n2}` : '';
+          break;
+        case 3:
+          short = `${facet.label}`;
+          subtitle = rng() < 0.5 ? `Records from ${place}` : '';
+          break;
+        case 4:
+          short = `A Treatise on ${q} ${n}`;
+          subtitle = rng() < 0.45 ? `Methods and Instruments of ${domain.name}` : '';
+          break;
+        case 5:
+          short = `The ${place} ${n} Ledger`;
+          subtitle = rng() < 0.5 ? `Field Accounts of ${facet.label}` : '';
+          break;
+        case 6:
+          short = `${n} and ${n2}`;
+          subtitle = rng() < 0.4 ? `Essays in ${domain.name}` : '';
+          break;
+        case 7:
+          short = `Notes Toward ${q} ${n}`;
+          subtitle = '';
+          break;
+        case 8:
+          short = `The Book of ${q} ${n}`;
+          subtitle = rng() < 0.45 ? `Compiled at ${place}` : '';
+          break;
+        default:
+          short = `Studies in ${facet.label}`;
+          subtitle = rng() < 0.5 ? `From the ${place} Archive` : '';
+          break;
+      }
     }
+  } else {
+    // Rich combinatorial fallback templates so hundreds or thousands of books all get natural unique short titles.
+    const altPatterns = [
+      () => ({ short: `${q} ${n} of ${place}`, subtitle: `Notes on ${facet.label}` }),
+      () => ({ short: `${q} ${n} and ${n2}`, subtitle: `Studies in ${domain.name}` }),
+      () => ({ short: `${place} ${n}`, subtitle: `${q} Accounts and Tables` }),
+      () => ({ short: `Notes on ${q} ${n} at ${place}`, subtitle: '' }),
+      () => ({ short: `${season} ${n} of ${place}`, subtitle: `Records of ${facet.label}` }),
+      () => ({ short: `${n} of ${place} and ${n2}`, subtitle: '' }),
+      () => ({ short: `A ${q} Survey of ${n}`, subtitle: `From the ${place} Archive` }),
+      () => ({ short: `${q} ${n} and ${q2} ${n2}`, subtitle: '' }),
+      () => ({ short: `The ${place} Book of ${n}`, subtitle: `With Remarks on ${n2}` }),
+      () => ({ short: `Dispatches on ${q} ${n}`, subtitle: `Collected at ${place}` }),
+      () => ({ short: `An Account of ${q} ${n}`, subtitle: `Observations from ${place}` }),
+      () => ({ short: `${facet.label} at ${place}`, subtitle: `Notes on ${n2}` }),
+    ];
+    ({ short, subtitle } = altPatterns[(attempt - 1) % altPatterns.length]());
   }
 
+  return { short, subtitle };
+}
+
+function generateBookTitle(rng, domain, facet, secondaryDomain, kind, usedShortTitles) {
+  let chosen = null;
+  for (let attempt = 0; attempt < 48; attempt++) {
+    const cand = buildBookTitleCandidate(rng, domain, facet, secondaryDomain, kind, attempt);
+    const key = cand.short.toLowerCase();
+    if (!usedShortTitles || !usedShortTitles.has(key)) {
+      chosen = cand;
+      if (usedShortTitles) usedShortTitles.add(key);
+      break;
+    }
+  }
+  if (!chosen) {
+    const base = buildBookTitleCandidate(rng, domain, facet, secondaryDomain, kind, 1);
+    let series = 2;
+    let candidateShort = `${base.short}, Book ${romanNumeral(series)}`;
+    while (usedShortTitles && usedShortTitles.has(candidateShort.toLowerCase())) {
+      series += 1;
+      candidateShort = `${base.short}, Book ${romanNumeral(series)}`;
+    }
+    if (usedShortTitles) usedShortTitles.add(candidateShort.toLowerCase());
+    chosen = { short: candidateShort, subtitle: base.subtitle };
+  }
+
+  const { short, subtitle } = chosen;
   const title = subtitle ? `${short}: ${subtitle}` : short;
   return { title, short, subtitle: subtitle || null };
 }
 
-function generateProseSentence(rng, facet, secFacet, kind) {
+const PROSE_TEMPLATE_COUNT = 20;
+
+function generateProseSentence(rng, facet, secFacet, kind, templateIdx) {
   const [t1, t2, t3] = sampleUnique(rng, facet.terms, 3);
   const [s1, s2] = sampleUnique(rng, secFacet.terms, 2);
   const place = pick(rng, facet.places);
@@ -1021,34 +1229,61 @@ function generateProseSentence(rng, facet, secFacet, kind) {
     ? pick(rng, ['the surveyor', 'the clerk', 'the apprentice', 'the keeper', 'the traveller', 'the draftsman'])
     : pick(rng, ['an attentive observer', 'the compiler', 'the field witness', 'an exact practitioner', 'the archive clerk', 'a careful reader']);
 
-  const templates = [
-    () => `At ${place}, ${observer} recorded ${t1} alongside ${t2} using ${inst}, noting how ${concept} altered every reading after ${season}.`,
-    () => `The earlier register treats ${t1} as an isolated anomaly, yet closer inspection of ${t2} and ${t3} reveals a steady link with ${secConcept}.`,
-    () => `Without ${inst}, neither ${t1} nor ${t2} can be separated from local drift; the margin between ${concept} and error stays narrow.`,
-    () => `During ${season}, measurements taken near ${place} showed ${t1} shifting toward ${t3}, a pattern already remarked in accounts of ${s1}.`,
-    () => `Compare the plain ledger of ${t2} with the fuller commentary on ${t1}: where ${concept} holds steady, ${t3} answers with predictable precision.`,
-    () => `In the notebooks kept at ${place}, each entry pairs ${t1} with ${s1}, insisting that ${inst} must be checked before sunrise.`,
-    () => `Practitioners who trust memory over ${inst} overlook subtle changes in ${t2}, especially when ${t3} compounds the effect of ${concept}.`,
-    () => `Across three seasons between ${place} and ${secPlace}, the correspondence between ${t1} and ${s2} proved stronger than older manuals allowed.`,
-    () => `What appears at first as irregular ${t1} resolves, under repeated ${t2}, into a disciplined sequence governed by ${concept}.`,
-    () => `Every surviving sheet from ${place} carries marginal corrections beside ${t3}, testifying to the difficulty of fixing ${t1} under changing conditions.`,
-    () => `When ${s1} is brought beside ${t1} and ${t2}, the vocabulary of ${secConcept} clarifies what older descriptions left unnamed.`,
-    () => `Even a modest shift in ${t2} obliges ${observer} to recalibrate ${inst} and reopen the question of ${t3}.`,
-    () => `The quiet discipline of recording ${t1} lies less in ornament than in patience: checking ${t2}, verifying ${t3}, and leaving doubtful figures marked.`,
-    () => `Neither haste nor conjecture improves a survey of ${t1}; only steady returns to ${place} expose how ${concept} behaves over decades.`,
-    () => `Between the first rough sketch of ${t2} and the finished table of ${t3}, ${observer} discarded every figure that ${inst} could not confirm twice.`,
-    () => `Later editions omitted the appendix on ${s2}, though its comparison with ${t1} remains indispensable for understanding ${concept}.`,
-  ];
-
-  return pick(rng, templates)();
+  switch (templateIdx % PROSE_TEMPLATE_COUNT) {
+    case 0:
+      return `At ${place}, ${observer} recorded ${t1} alongside ${t2} using ${inst}, noting how ${concept} altered every reading after ${season}.`;
+    case 1:
+      return `The earlier register treats notes on ${t1} as an isolated anomaly, yet closer inspection of ${t2} and ${t3} reveals a steady link with ${secConcept}.`;
+    case 2:
+      return `Without ${inst}, neither ${t1} nor ${t2} can be separated from local drift; the margin between ${concept} and error stays narrow.`;
+    case 3:
+      return `During ${season}, measurements taken near ${place} showed variations in ${t1} tracking ${t3}, a pattern already remarked in accounts of ${s1}.`;
+    case 4:
+      return `Compare the plain ledger of ${t2} with the fuller commentary on ${t1}: where ${concept} holds steady, the record of ${t3} keeps predictable precision.`;
+    case 5:
+      return `In the notebooks kept at ${place}, each entry pairs ${t1} with ${s1}, insisting that ${inst} must be checked before sunrise.`;
+    case 6:
+      return `Practitioners who trust memory over ${inst} overlook subtle changes in ${t2}, especially when shifts in ${t3} compound the effect of ${concept}.`;
+    case 7:
+      return `Across three seasons between ${place} and ${secPlace}, the correspondence between ${t1} and ${s2} proved stronger than older manuals allowed.`;
+    case 8:
+      return `What first appears as an erratic record of ${t1} resolves, once set beside ${t2}, into a disciplined sequence governed by ${concept}.`;
+    case 9:
+      return `Every surviving sheet from ${place} carries marginal corrections beside ${t3}, testifying to the difficulty of fixing ${t1} under changing conditions.`;
+    case 10:
+      return `When accounts of ${s1} are placed beside ${t1} and ${t2}, the vocabulary of ${secConcept} clarifies what older descriptions left unnamed.`;
+    case 11:
+      return `Even a modest change in ${t2} obliges ${observer} to recalibrate ${inst} and reopen the question of ${t3}.`;
+    case 12:
+      return `The quiet discipline of documenting ${t1} lies less in ornament than in patience: checking ${t2}, verifying ${t3}, and leaving doubtful figures marked.`;
+    case 13:
+      return `Neither haste nor conjecture improves a survey of ${t1}; only steady returns to ${place} expose how ${concept} behaves over decades.`;
+    case 14:
+      return `Between the first rough sketch of ${t2} and the finished table of ${t3}, ${observer} discarded every figure that ${inst} could not confirm twice.`;
+    case 15:
+      return `Later editions omitted the appendix on ${s2}, though its comparison with ${t1} remains indispensable for understanding ${concept}.`;
+    case 16:
+      return `Before setting out from ${place} in ${season}, ${observer} copied the older tables of ${t1} and checked them against fresh notes on ${t2}.`;
+    case 17:
+      return `Where ${secConcept} complicates the evidence of ${s1}, returning to ${inst} restores a clear distinction between ${t1} and ${t3}.`;
+    case 18:
+      return `Margin notes from ${secPlace} point out that records of ${t2} and ${s2} rarely move independently once ${concept} takes hold.`;
+    default:
+      return `A second reading of the entries on ${t3} confirms what ${observer} suspected at ${place}: no single reckoning of ${t1} outlasts a change of season.`;
+  }
 }
 
-function generateProseParagraph(rng, facet, secFacet, kind) {
+function generateProseParagraph(rng, facet, secFacet, kind, state = null) {
   const count = randInt(rng, 2, 4);
-  const sentences = [];
-  for (let i = 0; i < count; i++) {
-    sentences.push(generateProseSentence(rng, facet, secFacet, kind));
+  const allIndices = Array.from({ length: PROSE_TEMPLATE_COUNT }, (_, idx) => idx);
+  const prevIdx = state && typeof state.lastTemplateIdx === 'number' ? state.lastTemplateIdx : -1;
+  const chosen = sampleUnique(rng, allIndices, count);
+  if (prevIdx >= 0 && chosen[0] === prevIdx) {
+    const replacement = allIndices.find((idx) => idx !== prevIdx && !chosen.includes(idx));
+    if (replacement !== undefined) chosen[0] = replacement;
   }
+  const sentences = chosen.map((idx) => generateProseSentence(rng, facet, secFacet, kind, idx));
+  if (state) state.lastTemplateIdx = chosen[chosen.length - 1];
   return sentences.join(' ');
 }
 
@@ -1058,10 +1293,10 @@ function generateBlockquote(rng, facet, secFacet) {
   const place = pick(rng, facet.places);
   const inst = pick(rng, facet.instruments);
   const quotes = [
-    `“Mark nothing as certain at ${place} until ${inst} has answered twice; ${t1} deceives the eye more readily than ${t2}.”`,
+    `“Mark nothing as certain at ${place} until ${inst} has answered twice; careless notes on ${t1} deceive the eye more readily than ${t2}.”`,
     `“Who keeps an honest account of ${t1} must leave room in the margin for ${t2} and for the unmeasured influence of ${s1}.”`,
-    `“We trusted the old table of ${t2} until ${place} taught us otherwise; ${t1} belongs to living observation, not to copied ink.”`,
-    `“Let every figure of ${t1} bear its date and instrument, for ${t2} without provenance is only rumour dressed as record.”`,
+    `“We trusted the old table of ${t2} until ${place} taught us otherwise; true knowledge of ${t1} belongs to living observation, not to copied ink.”`,
+    `“Let every figure of ${t1} bear its date and instrument, for reports of ${t2} without provenance are only rumour dressed as record.”`,
   ];
   return pick(rng, quotes);
 }
@@ -1074,14 +1309,14 @@ function generateVerseStanza(rng, facet, secFacet, startLine) {
   const concept = pick(rng, facet.concepts);
 
   const lineTemplates = [
-    `Across ${place} the pale ${t1} turns,`,
-    `Where ${t2} keeps its cold and quiet measure,`,
+    `Across ${place} the drift of ${t1} turns,`,
+    `Where ${t2} will keep a cold and quiet measure,`,
     `Beneath a sky that names neither ${t3} nor rest,`,
-    `And ${s1} answers from the farther wall.`,
+    `And memories of ${s1} answer from the farther wall.`,
     `No ledger holds the whole of ${concept},`,
-    `Though ${t4} lingers in the salt and grain,`,
-    `While ${t1} gathers where the lantern fails,`,
-    `And ${s2} settles in the silent stone.`,
+    `Though traces of ${t4} linger in the salt and grain,`,
+    `While signs of ${t1} gather where the lantern fails,`,
+    `And dust of ${s2} settles in the silent stone.`,
     `Count once the drift of ${t2} before the frost,`,
     `Trace ${t3} along the weathered margin line,`,
     `Until the dark admits both ${t1} and ${s1},`,
@@ -1097,7 +1332,7 @@ function generateVerseStanza(rng, facet, secFacet, startLine) {
   };
 }
 
-function generateSpeech(rng, speaker, facet, secFacet, turnIdx) {
+function generateSpeech(rng, speaker, facet, secFacet, turnIdx, state = null) {
   const [t1, t2, t3] = sampleUnique(rng, facet.terms, 3);
   const s1 = pick(rng, secFacet.terms);
   const inst = pick(rng, facet.instruments);
@@ -1105,20 +1340,30 @@ function generateSpeech(rng, speaker, facet, secFacet, turnIdx) {
 
   if (turnIdx % 2 === 0) {
     const prompts = [
-      `Tell me then, when we speak of ${t1}, do we name what ${inst} measures, or only the likeness left in memory?`,
+      `Tell me then, when we speak of ${t1}, do we name what ${inst} can measure, or only the likeness left in memory?`,
       `Suppose a witness distinguishes ${t1} from ${t2} with great care—does that distinction belong to ${concept}, or merely to our words?`,
       `Consider ${t3} beside ${s1}: if both alter under observation, what remains constant enough to call knowledge?`,
-      `Yet you granted earlier that ${concept} governs ${t1}; how can the same rule hold when ${t2} appears to contradict it?`,
+      `Yet you granted earlier that ${concept} governs ${t1}; how can the same rule hold when evidence of ${t2} appears to contradict it?`,
     ];
-    return { speaker, text: pick(rng, prompts) };
+    let idx = Math.floor(rng() * prompts.length);
+    if (state && idx === state.lastPromptIdx) {
+      idx = (idx + 1) % prompts.length;
+    }
+    if (state) state.lastPromptIdx = idx;
+    return { speaker, text: prompts[idx] };
   }
   const replies = [
     `Neither altogether, for ${t1} cannot be grasped without ${t2}, yet the measure taken by ${inst} corrects our haste whenever ${concept} grows obscure.`,
-    `It belongs to the relation itself. Examine ${t2} and ${t3} together, and you will see that ${s1} clarifies the boundary rather than dissolving it.`,
+    `It belongs to the relation itself. Examine ${t2} and ${t3} together, and you will see that attention to ${s1} clarifies the boundary rather than dissolving it.`,
     `Only the method of comparison remains constant: by testing ${t1} against ${t3}, we learn where ${concept} ceases to apply.`,
-    `There is no contradiction once we separate appearance from proportion; ${t1} shifts in scale, while ${t2} preserves the ratio.`,
+    `There is no contradiction once we separate appearance from proportion; accounts of ${t1} shift in scale, while ${t2} can still preserve the ratio.`,
   ];
-  return { speaker, text: pick(rng, replies) };
+  let idx = Math.floor(rng() * replies.length);
+  if (state && idx === state.lastReplyIdx) {
+    idx = (idx + 1) % replies.length;
+  }
+  if (state) state.lastReplyIdx = idx;
+  return { speaker, text: replies[idx] };
 }
 
 function generateFootnoteParagraph(rng, facet, secFacet, bookYear) {
@@ -1127,7 +1372,7 @@ function generateFootnoteParagraph(rng, facet, secFacet, bookYear) {
   const place = pick(rng, facet.places);
   const refYear = bookYear != null && bookYear > 1500 ? bookYear - randInt(rng, 4, 35) : randInt(rng, 1740, 1920);
   const notes = [
-    `Compare the earlier manuscript register preserved at ${place} (${refYear}), where ${t1} is entered under ${t2} without the later correction.`,
+    `Compare the earlier manuscript register preserved at ${place} (${refYear}), where entries on ${t1} appear under ${t2} without the later correction.`,
     `In the second impression, the passage on ${t1} was expanded to address ${s1}; the wording here follows the first fair copy.`,
     `The technical sense of ${t2} here reflects usage current around ${refYear} at ${place}, before standardized tables replaced local gauges.`,
     `Marginal annotation in the working copy links ${t1} directly to contemporary debates over ${s1} and ${t2}.`,
@@ -1191,9 +1436,10 @@ function generateChapter({ rng, workId, workSlug, chNum, kind, domain, facet, se
     }
   } else if (isDialogue) {
     const turns = randInt(rng, 6, 10);
+    const speechState = { lastPromptIdx: -1, lastReplyIdx: -1 };
     for (let t = 0; t < turns; t++) {
       const speaker = dialoguePair[t % dialoguePair.length];
-      const sp = generateSpeech(rng, speaker, facet, secFacet, t);
+      const sp = generateSpeech(rng, speaker, facet, secFacet, t, speechState);
       blocks.push({
         id: `${textId}:${blockN}`,
         n: blockN,
@@ -1220,6 +1466,7 @@ function generateChapter({ rng, workId, workSlug, chNum, kind, domain, facet, se
     const paraCount = randInt(rng, 4, 7);
     const quotePos = rng() < 0.4 ? randInt(rng, 1, paraCount - 1) : -1;
     const versePos = (kind === 'essays' || kind === 'memoir' || kind === 'letters') && rng() < 0.25 ? paraCount - 1 : -1;
+    const paraState = { lastTemplateIdx: -1 };
 
     for (let p = 0; p < paraCount; p++) {
       if (p === quotePos) {
@@ -1233,7 +1480,7 @@ function generateChapter({ rng, workId, workSlug, chNum, kind, domain, facet, se
         blockN++;
       }
 
-      const paraText = generateProseParagraph(rng, facet, secFacet, kind);
+      const paraText = generateProseParagraph(rng, facet, secFacet, kind, paraState);
       const emTarget = pick(rng, facet.concepts);
       const em = rng() < 0.35 ? computeEmRange(paraText, emTarget) : null;
       blocks.push({
@@ -1342,7 +1589,7 @@ function generateAnnotationNote(rng, kind, domain, facet) {
   if (kind === 'objection') {
     return pick(rng, [
       `This overstates the uniformity of ${concept}; local records show far wider variance.`,
-      `Check the date here—${term} did not enter standard practice until decades later.`,
+      `Check the date here—references to ${term} did not enter standard practice until decades later.`,
       `Assumes ideal conditions without accounting for instrument drift.`,
     ]);
   }
@@ -1361,7 +1608,7 @@ function generateAnnotationNote(rng, kind, domain, facet) {
     ]);
   }
   return pick(rng, [
-    `Key formulation of ${concept}; notice how ${term} anchors the paragraph.`,
+    `Key formulation of ${concept}; notice how the passage on ${term} anchors the paragraph.`,
     `Good concrete detail for the working index on ${domain.name.toLowerCase()}.`,
     `Worth comparing with field entries from the same period.`,
     `Clean statement of method—short, exact, and verifiable.`,
@@ -1418,15 +1665,29 @@ export async function generateSyntheticArchive(options) {
   const manuscriptsCount = options.manuscripts ?? defaults.manuscripts;
   const memoriesCount = options.memories ?? defaults.memories;
   const concurrency = options.concurrency ?? 24;
+  const force = Boolean(options.force);
+
+  await validateArchivePath(archiveDir);
+  let trashDir = null;
+  const existing = await inspectExistingArchive(archiveDir);
+  if (existing.hasContent) {
+    if (!force) {
+      throw new Error(
+        `Archive already has ${existing.summary}; pass --force to move existing items to .trash and re-seed.`
+      );
+    }
+    const moved = await moveExistingCollectionsToTrash(archiveDir);
+    trashDir = moved.trashDir;
+  }
 
   await ensureArchiveLayout(archiveDir);
 
-  // 1. Plan all books sequentially so workIds are 100% unique and deterministic.
+  // 1. Plan all books sequentially so workIds and short titles are 100% unique and deterministic.
   const usedWorkIds = new Set();
+  const usedShortTitles = new Set();
   const bookPlans = [];
 
-  // Build a deterministic domain permutation from seed so book i always gets the same
-  // primary and secondary domain regardless of total --books count (enabling clean --force top-up).
+  // Build a deterministic domain permutation from seed.
   const domainOrder = DOMAINS.slice();
   const orderRng = mulberry32(hashSeed(seed, 'domain-order'));
   for (let idx = domainOrder.length - 1; idx > 0; idx--) {
@@ -1450,7 +1711,7 @@ export async function generateSyntheticArchive(options) {
     const kind = i < KINDS.length ? KINDS[i] : pick(rng, KINDS);
     const { year, yearLabel } = generatePublicationYear(rng, i);
     const { author, authorSort, ancientLang } = generateAuthor(rng, year);
-    const { title, short, subtitle } = generateBookTitle(rng, domain, facet, secDomain, kind);
+    const { title, short, subtitle } = generateBookTitle(rng, domain, facet, secDomain, kind, usedShortTitles);
 
     // Unique deterministic workId
     const baseSlug = slugify(short, `work-${i + 1}`);
@@ -1621,8 +1882,9 @@ export async function generateSyntheticArchive(options) {
       const file = `${nn}-${slugify(chTitle, `chapter-${c}`)}.md`;
       const paras = [];
       const pCount = randInt(rng, 3, 5);
+      const msParaState = { lastTemplateIdx: -1 };
       for (let p = 0; p < pCount; p++) {
-        paras.push(generateProseParagraph(rng, facet, secFacet, kind));
+        paras.push(generateProseParagraph(rng, facet, secFacet, kind, msParaState));
       }
       const rawMarkdown = paras.join('\n\n') + '\n';
       const wCount = wordCount(rawMarkdown);
@@ -1736,9 +1998,10 @@ export async function generateSyntheticArchive(options) {
       if (ms.meta.chapters.length > 0) links.push(ms.meta.chapters[0].id);
     }
 
+    const memParaState = { lastTemplateIdx: -1 };
     const bodyParas = [
-      generateProseParagraph(rng, facet, secFacet, 'memoir'),
-      generateProseParagraph(rng, facet, secFacet, 'essays'),
+      generateProseParagraph(rng, facet, secFacet, 'memoir', memParaState),
+      generateProseParagraph(rng, facet, secFacet, 'essays', memParaState),
     ];
     const fmLines = [
       '---',
@@ -1759,11 +2022,13 @@ export async function generateSyntheticArchive(options) {
 
   // 4. Plan annotations (notes/<work-id>.jsonl)
   const notesByWork = new Map();
+  const usedAnnotationIds = new Set();
   let actualNotesCount = 0;
   const annKinds = ['note', 'note', 'highlight', 'mark', 'crossref', 'objection', 'question'];
 
   if (bookPlans.length > 0 && notesCount > 0) {
     const padWidth = notesCount >= 1000 ? 4 : 3;
+    let nextAnnSeq = 1;
     for (let i = 0; i < notesCount; i++) {
       const rng = mulberry32(hashSeed(seed, 'note', i));
       const book = bookPlans[i % bookPlans.length];
@@ -1806,8 +2071,14 @@ export async function generateSyntheticArchive(options) {
         }
       }
 
+      let annId = `a-${String(nextAnnSeq++).padStart(padWidth, '0')}`;
+      while (usedAnnotationIds.has(annId)) {
+        annId = `a-${String(nextAnnSeq++).padStart(padWidth, '0')}`;
+      }
+      usedAnnotationIds.add(annId);
+
       const annotation = {
-        id: `a-${String(actualNotesCount + 1).padStart(padWidth, '0')}`,
+        id: annId,
         date,
         kind,
         workId: book.workId,
@@ -1828,7 +2099,7 @@ export async function generateSyntheticArchive(options) {
     }
   }
 
-  // 5. Write everything atomically with bounded concurrency
+  // 5. Write everything atomically with bounded concurrency (never unlinking user files)
   let totalChaptersWritten = 0;
 
   await runPool(bookPlans, concurrency, async (plan) => {
@@ -1836,21 +2107,9 @@ export async function generateSyntheticArchive(options) {
     const textDir = safeResolve(bookDir, 'text');
     await ensureDir(textDir);
 
-    const writtenFiles = new Set();
     for (const ch of plan.chapters) {
-      writtenFiles.add(ch.filename);
       await atomicWriteJson(safeResolve(textDir, ch.filename), ch.data);
       totalChaptersWritten++;
-    }
-    try {
-      const existing = await fs.readdir(textDir);
-      for (const f of existing) {
-        if (f.endsWith('.json') && !writtenFiles.has(f)) {
-          await fs.unlink(safeResolve(textDir, f));
-        }
-      }
-    } catch {
-      // ignore cleanup errors
     }
     await atomicWriteJson(safeResolve(bookDir, 'meta.json'), plan.meta);
   });
@@ -1860,16 +2119,6 @@ export async function generateSyntheticArchive(options) {
     const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
     const payload = rows.map((r) => JSON.stringify(r)).join('\n') + '\n';
     await atomicWriteFile(notesPath, payload, 'utf8');
-  });
-
-  const worksWithoutNotes = bookPlans.filter((p) => !notesByWork.has(p.workId));
-  await runPool(worksWithoutNotes, concurrency, async (plan) => {
-    const notesPath = safeResolve(archiveDir, 'notes', `${plan.workId}.jsonl`);
-    try {
-      await fs.unlink(notesPath);
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
-    }
   });
 
   await runPool(manuscriptPlans, concurrency, async (plan) => {
@@ -1890,6 +2139,7 @@ export async function generateSyntheticArchive(options) {
   return {
     archive: archiveDir,
     seed,
+    trashDir,
     counts: {
       works: bookPlans.length,
       texts: totalChaptersWritten,

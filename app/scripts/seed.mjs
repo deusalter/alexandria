@@ -7,13 +7,19 @@
 //                         [--chapters <N>] [--notes <N>] [--manuscripts <N>]
 //                         [--memories <N>] [--force]
 
+import { realpathSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { importEpubFile } from '../server/epub.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
-import { generateSyntheticArchive } from './seed-generator.mjs';
+import {
+  generateSyntheticArchive,
+  inspectExistingArchive,
+  moveExistingCollectionsToTrash,
+  validateArchivePath,
+} from './seed-generator.mjs';
 
 const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -31,7 +37,7 @@ Options:
   --notes <N>          Override annotations count (0 or more)
   --manuscripts <N>    Override manuscripts count (0 or more)
   --memories <N>       Override memory entries count (0 or more)
-  --force              Overwrite or top up an archive that already has books
+  --force              Move existing archive items to .trash and re-seed cleanly
   --help, -h           Show this help text`;
 
 function parseStrictInt(raw, flagName, { min, max }) {
@@ -145,12 +151,25 @@ export function parseSeedArgs(argv, defaultArchive = path.join(APP, 'dev-archive
 }
 
 async function seedStarterLibrary(archive, force) {
-  await ensureArchiveLayout(archive);
-  const have = await fs.readdir(path.join(archive, 'books')).catch(() => []);
-  if (have.length && !force) {
-    console.log(`${archive} already has ${have.length} books; nothing to do.`);
-    return { skipped: true, existing: have.length };
+  await validateArchivePath(archive);
+  const existing = await inspectExistingArchive(archive);
+  if (existing.hasContent && !force) {
+    console.log(
+      `${archive} already has ${existing.summary}; nothing to do (pass --force to move existing items to .trash and re-seed).`
+    );
+    return { skipped: true, existing: existing.counts };
   }
+
+  let trashDir = null;
+  if (existing.hasContent && force) {
+    const moved = await moveExistingCollectionsToTrash(archive);
+    trashDir = moved.trashDir;
+    if (trashDir) {
+      console.log(`Moved existing archive items to ${path.relative(archive, trashDir)}.`);
+    }
+  }
+
+  await ensureArchiveLayout(archive);
 
   const shelf = path.join(APP, 'starter-library');
   // Dates and short titles the files themselves get wrong or leave out.
@@ -167,7 +186,7 @@ async function seedStarterLibrary(archive, force) {
     console.log(`${meta.short || meta.title}: ${texts.length} chapters`);
     imported += 1;
   }
-  return { skipped: false, imported };
+  return { skipped: false, imported, trashDir };
 }
 
 export async function runSeed(argv = process.argv.slice(2)) {
@@ -181,12 +200,22 @@ export async function runSeed(argv = process.argv.slice(2)) {
     return seedStarterLibrary(opts.archive, opts.force);
   }
 
-  await ensureArchiveLayout(opts.archive);
-  const entries = await fs.readdir(path.join(opts.archive, 'books'), { withFileTypes: true }).catch(() => []);
-  const have = entries.filter((e) => e.isDirectory());
-  if (have.length > 0 && !opts.force) {
-    console.log(`${opts.archive} already has ${have.length} books; nothing to do (pass --force to overwrite or top up).`);
-    return { skipped: true, existing: have.length };
+  await validateArchivePath(opts.archive);
+  const existing = await inspectExistingArchive(opts.archive);
+  if (existing.hasContent && !opts.force) {
+    console.log(
+      `${opts.archive} already has ${existing.summary}; nothing to do (pass --force to move existing items to .trash and re-seed).`
+    );
+    return { skipped: true, existing: existing.counts };
+  }
+
+  let trashDir = null;
+  if (existing.hasContent && opts.force) {
+    const moved = await moveExistingCollectionsToTrash(opts.archive);
+    trashDir = moved.trashDir;
+    if (trashDir) {
+      console.log(`Moved existing archive items to ${path.relative(opts.archive, trashDir)}.`);
+    }
   }
 
   const res = await generateSyntheticArchive({
@@ -197,17 +226,37 @@ export async function runSeed(argv = process.argv.slice(2)) {
     notes: opts.notes,
     manuscripts: opts.manuscripts,
     memories: opts.memories,
+    force: opts.force,
   });
 
   const c = res.counts;
   console.log(
     `Seeded ${c.works} books (${c.texts} chapters), ${c.annotations} notes, ${c.manuscripts} manuscripts, ${c.memory} memories into ${res.archive} (seed ${res.seed}) in ${res.elapsedMs}ms.`
   );
-  return res;
+  return { ...res, trashDir: trashDir || res.trashDir || null };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+function isMainModule() {
+  if (!process.argv[1]) return false;
+  let invoked;
+  let selfPath;
+  try {
+    invoked = realpathSync(process.argv[1]);
+  } catch {
+    invoked = path.resolve(process.argv[1]);
+  }
+  try {
+    selfPath = realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    selfPath = path.resolve(fileURLToPath(import.meta.url));
+  }
+  if (process.platform === 'win32') {
+    return invoked.toLowerCase() === selfPath.toLowerCase();
+  }
+  return invoked === selfPath;
+}
+
+if (isMainModule()) {
   try {
     await runSeed(process.argv.slice(2));
   } catch (err) {

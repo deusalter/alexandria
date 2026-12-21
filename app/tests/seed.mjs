@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 import { loadArchive, getArchiveHealth } from '../server/archive.mjs';
 import { buildCorpusScript } from '../server/corpus.mjs';
+import { parseSeedArgs } from '../scripts/seed.mjs';
 
 const __dir = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dir, '..');
@@ -293,6 +294,7 @@ async function run() {
 
     // 5. Invalid flags exit non-zero with plain error message
     await check('invalid flags exit non-zero with plain error messages', async () => {
+      // Invalid flags exit non-zero with plain error message
       const badCases = [
         ['--books', '-1'],
         ['--books', 'abc'],
@@ -311,12 +313,239 @@ async function run() {
       ];
 
       for (const args of badCases) {
+        assert.throws(() => parseSeedArgs(args), (err) => {
+          assert.ok(err instanceof Error && err.message.trim().length > 0);
+          return true;
+        }, `Expected parseSeedArgs to reject: ${args.join(' ')}`);
+      }
+
+      // Verify CLI exits non-zero with plain error messages and no stack trace
+      for (const args of [['--books', '-1'], ['--chapters', '3'], ['--bogus-flag']]) {
         const r = runSeedCli(args);
         assert.notEqual(r.status, 0, `Expected non-zero exit for: ${args.join(' ')}`);
         const combined = (r.stderr + '\n' + r.stdout).trim();
         assert.ok(combined.length > 0, `Expected error message for: ${args.join(' ')}`);
         assert.ok(!/at\s+\S+\s+\(file:\/\//.test(combined), `Expected plain error without stack trace for ${args.join(' ')}: ${combined}`);
       }
+    });
+
+    // 6. Without --force, refuse when ANY collection has content (manuscripts, notes, memory/yours, memory/her, summons)
+    await check('without --force, refuses when manuscripts, notes, memory, legacy memory/her, or summons have content', async () => {
+      // Manuscript-only archive (exact reproduction of Salt and Timber / Granite Lichens)
+      const msOnly = path.join(tmpRoot, 'ms-only');
+      const msDir = path.join(msOnly, 'manuscripts', 'ms-salt-and-timber');
+      await fs.mkdir(msDir, { recursive: true });
+      const userChapter = 'My own opening paragraph that must never be overwritten.\n';
+      const userMeta = JSON.stringify({ id: 'ms-salt-and-timber', title: 'Salt and Timber', kind: 'novel' }, null, 2);
+      await fs.writeFile(path.join(msDir, '01-granite-lichens.md'), userChapter, 'utf8');
+      await fs.writeFile(path.join(msDir, 'manuscript.json'), userMeta, 'utf8');
+
+      const snapBefore = await snapshotDir(msOnly);
+      const rMs = runSeedCli(['--archive', msOnly, '--books', '5']);
+      assert.equal(rMs.status, 0, `Expected exit 0 refusing manuscript-only archive: ${rMs.stderr}`);
+      assert.match(rMs.stdout, /already has 1 manuscript; nothing to do/i);
+      const snapAfter = await snapshotDir(msOnly);
+      assert.equal(snapAfter.size, snapBefore.size, 'Refused run must not create or remove any files');
+      assert.equal(await fs.readFile(path.join(msDir, '01-granite-lichens.md'), 'utf8'), userChapter);
+      assert.equal(await fs.readFile(path.join(msDir, 'manuscript.json'), 'utf8'), userMeta);
+
+      // Starter mode also refuses a manuscript-only archive
+      const rMsStarter = runSeedCli(['--archive', msOnly]);
+      assert.equal(rMsStarter.status, 0);
+      assert.match(rMsStarter.stdout, /already has 1 manuscript; nothing to do/i);
+      assert.equal((await snapshotDir(msOnly)).size, snapBefore.size);
+
+      // Notes-only, memory/yours-only, legacy memory/her-only, and summons-only archives
+      const singleCollections = [
+        { name: 'notes-only', rel: path.join('notes', 'w-custom.jsonl'), content: '{"id":"a-user","quote":"keep"}\n', match: /note file/i },
+        { name: 'mem-yours-only', rel: path.join('memory', 'yours', '2025-01-02-mine.md'), content: 'My memory.\n', match: /memory/i },
+        { name: 'mem-her-only', rel: path.join('memory', 'her', '2024-03-04-legacy.md'), content: 'Legacy memory.\n', match: /memory/i },
+        { name: 'summons-only', rel: path.join('summons', 's-01.json'), content: '{"id":"s-01","prompt":"hi"}\n', match: /summon/i },
+      ];
+      for (const sc of singleCollections) {
+        const dir = path.join(tmpRoot, sc.name);
+        const filePath = path.join(dir, sc.rel);
+        await fs.mkdir(path.dirname(filePath), { recursive: true });
+        await fs.writeFile(filePath, sc.content, 'utf8');
+        const before = await snapshotDir(dir);
+        const res = runSeedCli(['--archive', dir, '--books', '3']);
+        assert.equal(res.status, 0, `Refusal failed for ${sc.name}: ${res.stderr}`);
+        assert.match(res.stdout, sc.match, `Expected collection mention for ${sc.name}: ${res.stdout}`);
+        const after = await snapshotDir(dir);
+        assert.equal(after.size, before.size, `${sc.name}: refused run modified files`);
+        assert.equal(await fs.readFile(filePath, 'utf8'), sc.content);
+      }
+    });
+
+    // 7. --force preserves user notes, edited chapters, user manuscripts, and memories in .trash/ and never unlinks
+    await check('--force moves user notes, edited chapters, manuscripts, and memories to .trash intact', async () => {
+      const dir = path.join(tmpRoot, 'force-trash');
+      const r1 = runSeedCli(['--archive', dir, '--books', '5', '--notes', '0', '--seed', '1']);
+      assert.equal(r1.status, 0, `Initial seed failed: ${r1.stderr || r1.stdout}`);
+
+      const arch1 = await loadArchive(dir);
+      assert.equal(arch1.works.length, 5);
+      const firstWorkId = arch1.works[0].id;
+
+      // Add a user annotation, edit a chapter, add a user manuscript, add a user memory
+      const userNoteLine = JSON.stringify({
+        id: 'a-user-01',
+        workId: firstWorkId,
+        textId: arch1.texts[0].id,
+        target: arch1.texts[0].blocks[0].id,
+        quote: 'user quote',
+        start: 0,
+        end: 10,
+        kind: 'note',
+        note: 'Never delete this personal note.',
+      }) + '\n';
+      await fs.writeFile(path.join(dir, 'notes', `${firstWorkId}.jsonl`), userNoteLine, 'utf8');
+
+      const editedChapterPath = path.join(dir, 'books', firstWorkId, 'text', '001.json');
+      const editedChapterContent = JSON.stringify({ id: arch1.texts[0].id, title: 'My Edited Chapter', blocks: [{ id: 'b1', kind: 'p', text: 'Custom personal edit.' }] }, null, 2);
+      await fs.writeFile(editedChapterPath, editedChapterContent, 'utf8');
+
+      const userMsDir = path.join(dir, 'manuscripts', 'ms-personal-draft');
+      await fs.mkdir(userMsDir, { recursive: true });
+      const userMsChapter = 'Handwritten manuscript chapter that must survive --force.\n';
+      await fs.writeFile(path.join(userMsDir, '01-opening.md'), userMsChapter, 'utf8');
+
+      const userMemContent = '---\ntitle: Personal Journal\n---\n\nKept safely in trash.\n';
+      await fs.writeFile(path.join(dir, 'memory', 'yours', '2026-04-10-personal.md'), userMemContent, 'utf8');
+
+      const r2 = runSeedCli(['--archive', dir, '--books', '5', '--notes', '0', '--seed', '1', '--force']);
+      assert.equal(r2.status, 0, `--force failed: ${r2.stderr || r2.stdout}`);
+
+      const trashEntries = await fs.readdir(path.join(dir, '.trash'));
+      assert.equal(trashEntries.length, 1, `Expected 1 trash backup folder, got ${trashEntries.length}`);
+      const backup = path.join(dir, '.trash', trashEntries[0]);
+
+      assert.equal(
+        await fs.readFile(path.join(backup, 'notes', `${firstWorkId}.jsonl`), 'utf8'),
+        userNoteLine,
+        'User note must be preserved intact in .trash'
+      );
+      assert.equal(
+        await fs.readFile(path.join(backup, 'books', firstWorkId, 'text', '001.json'), 'utf8'),
+        editedChapterContent,
+        'Edited chapter must be preserved intact in .trash'
+      );
+      assert.equal(
+        await fs.readFile(path.join(backup, 'manuscripts', 'ms-personal-draft', '01-opening.md'), 'utf8'),
+        userMsChapter,
+        'User manuscript chapter must be preserved intact in .trash'
+      );
+      assert.equal(
+        await fs.readFile(path.join(backup, 'memory', 'yours', '2026-04-10-personal.md'), 'utf8'),
+        userMemContent,
+        'User memory must be preserved intact in .trash'
+      );
+
+      // Verify seed-generator.mjs contains no fs.unlink or fs.rm calls
+      const genSrc = await fs.readFile(path.join(APP_DIR, 'scripts', 'seed-generator.mjs'), 'utf8');
+      assert.ok(!/\bfs\.(unlink|rm)\b/.test(genSrc), 'seed-generator.mjs must never call fs.unlink or fs.rm');
+    });
+
+    // 8. --force with different seed leaves exact counts and zero duplicate annotation ids, and --books 0 --force clears via .trash
+    await check('--force with another seed leaves exact counts, zero duplicate annotation ids, and --books 0 --force empties to .trash', async () => {
+      const dir = path.join(tmpRoot, 'force-reseed');
+      assert.equal(runSeedCli(['--archive', dir, '--books', '5']).status, 0);
+      assert.equal(runSeedCli(['--archive', dir, '--books', '30', '--force']).status, 0);
+      const r3 = runSeedCli(['--archive', dir, '--books', '30', '--seed', '2', '--force']);
+      assert.equal(r3.status, 0, `Seed 2 --force failed: ${r3.stderr || r3.stdout}`);
+
+      const arch = await loadArchive(dir);
+      assert.equal(arch.works.length, 30, `Expected exactly 30 books, got ${arch.works.length}`);
+      const annIds = arch.annotations.map((a) => a.id);
+      assert.equal(new Set(annIds).size, annIds.length, 'Found duplicate annotation IDs after --force with new seed');
+      assert.equal(arch.memories.length, 6, `Expected 6 memories for 30 books, got ${arch.memories.length}`);
+
+      // --books 0 --force moves all existing collections into .trash and leaves 0 books
+      const rZero = runSeedCli(['--archive', dir, '--books', '0', '--force']);
+      assert.equal(rZero.status, 0, `--books 0 --force failed: ${rZero.stderr || rZero.stdout}`);
+      const hZero = await getArchiveHealth(dir);
+      assert.deepEqual(hZero.counts, {
+        works: 0,
+        texts: 0,
+        annotations: 0,
+        manuscripts: 0,
+        memory: 0,
+        summons: 0,
+      });
+
+      const trashDirs = await fs.readdir(path.join(dir, '.trash'));
+      assert.equal(trashDirs.length, 3, `Expected 3 distinct .trash backups across 3 --force runs, got ${trashDirs.length}`);
+    });
+
+    // 9. Invoking seed.mjs through a symlink / junction runs normally
+    await check('invoking seed.mjs through a junction or symlink executes seeding', async () => {
+      const linkDir = path.join(tmpRoot, 'app-link');
+      const outDir = path.join(tmpRoot, 'via-link-archive');
+      await fs.symlink(APP_DIR, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+      try {
+        const linkedScript = path.join(linkDir, 'scripts', 'seed.mjs');
+        const res = spawnSync(process.execPath, [linkedScript, '--archive', outDir, '--books', '4', '--seed', '3'], {
+          cwd: APP_DIR,
+          encoding: 'utf8',
+          timeout: 60000,
+        });
+        assert.equal(res.status, 0, `Linked invocation failed: ${res.stderr || res.stdout}`);
+        assert.match(res.stdout, /Seeded 4 books/i, `Expected seeding output via link, got: ${res.stdout}`);
+        const health = await getArchiveHealth(outDir);
+        assert.equal(health.counts.works, 4);
+      } finally {
+        await fs.unlink(linkDir).catch(() => {});
+      }
+    });
+
+    // 10. --archive pointing to an existing regular file prints plain error and exits non-zero
+    await check('--archive pointing to an existing regular file exits non-zero with plain error', async () => {
+      const regularFile = path.join(tmpRoot, 'not-a-directory.txt');
+      await fs.writeFile(regularFile, 'plain file\n', 'utf8');
+
+      for (const extraArgs of [['--books', '5'], []]) {
+        const r = runSeedCli(['--archive', regularFile, ...extraArgs]);
+        assert.notEqual(r.status, 0, 'Expected non-zero exit when --archive is a regular file');
+        const combined = (r.stderr + '\n' + r.stdout).trim();
+        assert.match(combined, /Archive path exists and is not a directory\./);
+        assert.ok(!/EEXIST/i.test(combined), `Should not expose raw EEXIST error: ${combined}`);
+        assert.ok(!/at\s+\S+\s+\(file:\/\//.test(combined), `Should not expose stack trace: ${combined}`);
+      }
+    });
+
+    // 11. 500 books have 100% unique short titles and varied, non-repeating paragraph frames
+    await check('--books 500 produces unique short titles and non-repeating paragraph sentence frames', async () => {
+      const dir500 = path.join(tmpRoot, 'five-hundred');
+      const r = runSeedCli(['--archive', dir500, '--books', '500', '--seed', '1', '--chapters', '1', '--notes', '0', '--manuscripts', '0', '--memories', '0']);
+      assert.equal(r.status, 0, `--books 500 failed: ${r.stderr || r.stdout}`);
+
+      const arch = await loadArchive(dir500);
+      assert.equal(arch.works.length, 500);
+
+      const shortTitles = arch.works.map((w) => w.short.toLowerCase());
+      assert.equal(
+        new Set(shortTitles).size,
+        500,
+        `Expected 500 unique short titles, got ${new Set(shortTitles).size}`
+      );
+
+      // Verify no paragraph repeats the same sentence frame (checked by normalized 4-word opening)
+      let paragraphsChecked = 0;
+      for (const t of arch.texts) {
+        for (const b of t.blocks) {
+          if (b.kind !== 'p' || b.type !== 'para') continue;
+          const sentences = b.text.split(/(?<=[.!?])\s+/).filter(Boolean);
+          if (sentences.length < 2) continue;
+          paragraphsChecked += 1;
+          const openings = sentences.map((s) => s.split(/\s+/).slice(0, 4).join(' ').toLowerCase());
+          assert.equal(
+            new Set(openings).size,
+            openings.length,
+            `Repeated sentence frame in ${t.id} ${b.id}: ${b.text}`
+          );
+        }
+      }
+      assert.ok(paragraphsChecked > 500, `Expected > 500 paragraphs checked, got ${paragraphsChecked}`);
     });
   } finally {
     await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
