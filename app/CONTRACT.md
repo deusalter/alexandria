@@ -27,6 +27,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
   privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
   privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
+  imports/obsidian.json                Obsidian vault import manifest (file hashes for incremental re-runs & conflicts) and saved import reports
   proposals/notes.jsonl                notes proposed by agents (never written into notes/)
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
   trash/                               deleted agent memory, archived reader replies, deleted proposals, and trashed free notes (`trash/notes/manifest.jsonl`)
@@ -66,6 +67,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/notes/backlinks`, `/links`, `/resolve`, `/tags`, `/tasks`, `/search` | query params | Sentence backlinks (`{ path, title, folder, text, start, end }`), outgoing links, resolution, tags, tasks, full-text search |
 | `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
 | `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
+| `POST /api/notes/import/obsidian/dry-run` | `{ vaultPath }` | Read-only vault scan: `{ vaultPath, folders: [{ path, name, depth, notes, words, attachments, new, changed, same, conflict, suggest, allowAgents, chapters? }], totals, skipped, ms }` |
+| `POST /api/notes/import/obsidian/run` | `{ vaultPath, folders? }` (`Accept: text/event-stream` or `?stream=1` for SSE) | Runs read-only-source import with incremental hash tracking & conflict preservation; returns `200 { report }`, or SSE `progress { done, total, folder }` then `done { report }` |
+| `GET /api/notes/import/obsidian/reports` | | `{ reports }` saved in `imports/obsidian.json`, newest first |
 
 ## Rules both sides keep
 

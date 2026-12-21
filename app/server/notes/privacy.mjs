@@ -281,6 +281,57 @@ export async function setFolderAgentAccess(archiveDir, folderPath, allowAgents) 
 }
 
 /**
+ * Atomically add or clear non-note archive exclusions (manuscripts `ms-*`,
+ * works `w-*`, memories `h-*`) in `<archive>/privacy/exclusions.json`.
+ *
+ * `entries`: `[{ ref: string, kind: string, label?: string, allowAgents: boolean }]`
+ */
+export async function setEntityAgentAccess(archiveDir, entries) {
+  const list = (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && typeof e.ref === 'string' && e.ref.trim())
+    .map((e) => ({
+      ref: e.ref.trim(),
+      kind: typeof e.kind === 'string' && e.kind.trim() ? e.kind.trim() : 'item',
+      label: typeof e.label === 'string' ? e.label : '',
+      allowAgents: Boolean(e.allowAgents),
+    }));
+
+  if (list.length === 0) return readPrivacyDoc(archiveDir);
+
+  return enqueuePrivacy(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    let items = [...doc.items];
+    let allow = [...doc.allow];
+    const today = todayIso();
+
+    for (const { ref, kind, label, allowAgents } of list) {
+      const refLower = ref.toLowerCase();
+      items = items.filter((x) => x.ref.toLowerCase() !== refLower);
+      allow = allow.filter((x) => x.ref.toLowerCase() !== refLower);
+      if (!allowAgents) {
+        items.push({ ref, kind, label: label || ref, added: today });
+      }
+    }
+
+    items.sort((a, b) => a.ref.localeCompare(b.ref));
+    allow.sort((a, b) => a.ref.localeCompare(b.ref));
+
+    const next = {
+      ...doc,
+      version: 1,
+      updated: new Date().toISOString(),
+      items,
+      ...(allow.length ? { allow } : {}),
+    };
+    if (!allow.length) delete next.allow;
+
+    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
+    await atomicWriteJson(filePath, next);
+    return next;
+  });
+}
+
+/**
  * Update explicit privacy rules when a note or folder is renamed/moved so
  * exclusions stay attached to the moved content.
  */
