@@ -34,14 +34,20 @@ npm test                        all suites in parallel, about ten seconds
 1. One concern per pull request, from a fresh branch off `origin/master`: `area/short-name`. Small and merged beats large and waiting.
 2. Behaviour needs a test. Interface work needs you to look at your own screenshots at 1280×800 and 1920×1080, day and night, in Mordant and at least two other themes. Do not commit screenshots.
 3. Merge `origin/master` into your branch, then `npm run check` and `npm test`, before opening and again before merging.
-4. The description says what changes for the person using the app, how you checked it, and what you did not check. Plain sentences.
-5. **No AI attribution anywhere**: no `Co-Authored-By`, no "Generated with". The commit hook refuses it (`git config core.hooksPath .githooks`).
-6. **Blind review.** When the pull request is open and checks pass, start one reviewer from a different model family with `delegate_task`. Give it only the pull request link, the task text and this file. Do not tell it what you think, what worried you, or what to look for.
+4. **Two open pull requests per area at most.** Merge before you start more. Keep them under about 1,000 lines; split what is larger.
+5. The description carries one line for each step it works on, from `app/docs/steps.json`, counting from 1: `Step: data 1 finishes` when merging it completes the step for the person using the app, `Step: data 1 part` when it does not. The owner's progress page is drawn from these lines, so only write `finishes` when it is true.
+6. The description says what changes for the person using the app, how you checked it, and what you did not check. Plain sentences.
+7. **No AI attribution anywhere**: no `Co-Authored-By`, no "Generated with". The commit hook refuses it (`git config core.hooksPath .githooks`).
+8. **Blind review.** When the pull request is open and checks pass, start one reviewer from a different model family with `delegate_task`. Give it only the pull request link, the task text and this file. Do not tell it what you think, what worried you, or what to look for.
    - Written by Gemini: reviewed by `claude-sonnet-5-6` (`claude-opus-5-6` if it changes how anything looks).
    - Written by Claude: reviewed by `gemini-4-neon`.
    - The reviewer checks out the branch in its own worktree, runs it, tries to break it, and posts one comment on the pull request ending in `VERDICT: merge` or `VERDICT: changes`, with each problem reproducible.
-7. Fix what is real, answer what is not, on the pull request. If anything substantial changed, get a new reviewer and give it the earlier findings.
-8. Merge it yourself (squash, delete the branch) when the verdict is merge, checks pass and it is up to date. Never merge around a failing check or an unanswered finding. Never push to `master` directly.
+   - The reviewer sorts what it finds. **Blocking**: in ordinary use, a person could lose or have changed what they wrote, have something private leak, hit a crash, or find that the main thing this pull request is for does not work. It also blocks if it breaks `master`. **Later**: everything else, including unusual input that is merely shown wrongly. The verdict is `changes` only if something is blocking.
+9. Fix what blocks and answer the rest. Put everything under **Later** that you do not fix now in one open issue for your area, titled `<area>: known gaps`. If the blocking fixes were substantial, get a new reviewer, give it the earlier findings, and ask it to check those fixes and what they touched.
+   - From the third review on, only a blocking problem that the last changes caused, or an earlier blocking one that is still there, holds the merge. The rest goes to the issue.
+   - Code that no route or screen uses yet can merge with a blocking problem written in the issue, as long as it is fixed before anything uses it. Say so in the description.
+   - A pull request that only changes documents needs passing checks, not a review.
+10. Merge it yourself (squash, delete the branch) when the verdict is merge, checks pass and it is up to date. Never merge around a failing check or a blocking finding. Never push to `master` directly.
 
 If your change needs a file another area owns, ask that thread or make the smallest possible edit and say so in the description.
 
