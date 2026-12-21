@@ -1,0 +1,570 @@
+'use strict';
+
+if (typeof window !== 'undefined' && window !== window.top) {
+  return;
+}
+
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
+
+const MENU_ACTION_CHANNEL = 'desktop:menu-action';
+const ALLOWED_MENU_ACTIONS = new Set([
+  'navigate',
+  'go-back',
+  'go-forward',
+  'toggle-light',
+  'open-goto',
+  'open-help',
+  'new-manuscript',
+  'focus-mode-changed',
+  'import-status',
+]);
+
+// Narrow, frozen API exposed to the page. Never exposes ipcRenderer, require, or Node APIs.
+const desktopApi = Object.freeze({
+  isDesktop: true,
+  platform: process.platform,
+  getState: () => ipcRenderer.invoke('desktop:get-state'),
+  toggleFocusMode: () => ipcRenderer.invoke('desktop:toggle-focus-mode'),
+  openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
+  onMenuAction: (listener) => {
+    if (typeof listener !== 'function') return () => {};
+    const wrapped = (_event, payload) => {
+      if (!payload || typeof payload.action !== 'string' || !ALLOWED_MENU_ACTIONS.has(payload.action)) {
+        return;
+      }
+      try {
+        listener(Object.freeze({ ...payload }));
+      } catch {
+        // Isolate page listener errors.
+      }
+    };
+    ipcRenderer.on(MENU_ACTION_CHANNEL, wrapped);
+    return () => {
+      ipcRenderer.removeListener(MENU_ACTION_CHANNEL, wrapped);
+    };
+  },
+});
+
+contextBridge.exposeInMainWorld('alexandriaDesktop', desktopApi);
+
+// ---------- 1. Crash recovery hydration (runs before page scripts) ----------
+const hydratedChIds = new Set();
+
+function hydrateRecoveredDrafts() {
+  try {
+    const drafts = ipcRenderer.sendSync('desktop:get-recovery-drafts-sync');
+    if (!drafts || typeof drafts !== 'object') return;
+    for (const [key, draft] of Object.entries(drafts)) {
+      if (!draft || typeof draft.text !== 'string') continue;
+      if (key.startsWith('studio:')) {
+        const chId = key.slice('studio:'.length);
+        if (!chId) continue;
+        hydratedChIds.add(chId);
+        const storageKey = 'alexandria.draft.' + chId;
+        if (!window.sessionStorage.getItem(storageKey)) {
+          window.sessionStorage.setItem(
+            storageKey,
+            JSON.stringify({
+              title: typeof draft.title === 'string' ? draft.title : '',
+              text: draft.text,
+              savedAt: typeof draft.updatedAt === 'number' ? draft.updatedAt : Date.now(),
+            })
+          );
+        }
+      }
+    }
+  } catch {
+    // Never block page boot on recovery hydration.
+  }
+}
+
+hydrateRecoveredDrafts();
+
+// ---------- 2. Dark title bar & theme tracking ----------
+let lastThemeSignature = '';
+
+function reportThemeState() {
+  const root = document.documentElement;
+  if (!root) return;
+  const light = root.getAttribute('data-light') || 'day';
+  const theme = root.getAttribute('data-theme') || 'mordant';
+  const surface = root.getAttribute('data-surface') || '';
+  let ground = '';
+  let headBg = '';
+  let headInk = '';
+  try {
+    const cs = window.getComputedStyle(root);
+    ground = (cs.getPropertyValue('--ground') || '').trim();
+    headBg = (cs.getPropertyValue('--head-bg') || '').trim();
+    headInk = (cs.getPropertyValue('--head-ink') || '').trim();
+    if (!ground && document.body) {
+      ground = window.getComputedStyle(document.body).backgroundColor || '';
+    }
+  } catch {
+    // Ignore before style resolution.
+  }
+
+  const sig = `${light}|${theme}|${surface}|${ground}|${headBg}`;
+  if (sig === lastThemeSignature) return;
+  lastThemeSignature = sig;
+  ipcRenderer.send('desktop:theme-changed', {
+    light,
+    theme,
+    surface,
+    ground,
+    headBg,
+    headInk,
+  });
+}
+
+// ---------- 3. Studio & editor crash-recovery draft sync (debounce + max-wait throttle) ----------
+const DRAFT_DEBOUNCE_MS = 150;
+const DRAFT_MAX_WAIT_MS = 1000;
+
+let trackedEditorEl = null;
+let trackedChId = null;
+let baseline = null; // { chId, title, text }
+let inFlightSnapshot = null; // { chId, title, text }
+let lastMarkState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
+let markObserver = null;
+let watchedMarkEl = null;
+let debounceTimer = null;
+let maxWaitTimer = null;
+
+function activeStudioEditorInfo() {
+  const editor = document.querySelector('textarea.live-editor[data-block], textarea.manuscript[data-block]');
+  if (!editor) return null;
+  const chId = editor.getAttribute('data-block');
+  if (!chId) return null;
+  const titleEl = document.querySelector('textarea.live-ch-title, input.live-ch-title');
+  return {
+    key: 'studio:' + chId,
+    chId,
+    title: titleEl ? String(titleEl.value || '') : '',
+    text: String(editor.value || ''),
+    route: window.location.hash || '',
+    editor,
+    titleEl,
+  };
+}
+
+function clearDraftTimers() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  if (maxWaitTimer) {
+    clearTimeout(maxWaitTimer);
+    maxWaitTimer = null;
+  }
+}
+
+function isEditorDirty(info) {
+  if (!info) return false;
+  if (document.querySelector('.live-recovery')) return true;
+  if (!baseline || baseline.chId !== info.chId) return false;
+  return info.text !== baseline.text || info.title !== baseline.title;
+}
+
+function syncTrackedEditor() {
+  const info = activeStudioEditorInfo();
+  if (!info) {
+    trackedEditorEl = null;
+    trackedChId = null;
+    baseline = null;
+    inFlightSnapshot = null;
+    lastMarkState = 'idle';
+    clearDraftTimers();
+    if (markObserver) {
+      markObserver.disconnect();
+      markObserver = null;
+      watchedMarkEl = null;
+    }
+    return null;
+  }
+
+  if (info.editor !== trackedEditorEl || info.chId !== trackedChId) {
+    clearDraftTimers();
+    trackedEditorEl = info.editor;
+    trackedChId = info.chId;
+    inFlightSnapshot = null;
+    lastMarkState = 'idle';
+    // Only record baseline from initial DOM value if Studio is NOT showing a recovered draft.
+    if (document.querySelector('.live-recovery') || hydratedChIds.has(info.chId)) {
+      hydratedChIds.delete(info.chId);
+      baseline = null;
+    } else {
+      baseline = { chId: info.chId, title: info.title, text: info.text };
+    }
+  }
+
+  const mark = document.querySelector('.live-save-mark');
+  if (mark && mark !== watchedMarkEl) {
+    if (markObserver) markObserver.disconnect();
+    watchedMarkEl = mark;
+    lastMarkState = readMarkState(mark);
+    markObserver = new MutationObserver(() => handleSaveMarkTransition(mark));
+    markObserver.observe(mark, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  return info;
+}
+
+function readMarkState(mark) {
+  if (!mark) return 'idle';
+  if (mark.classList.contains('is-saving')) return 'saving';
+  if (mark.classList.contains('is-saved')) return 'saved';
+  if (mark.classList.contains('is-error')) return 'error';
+  return 'idle';
+}
+
+function flushDraftToMain(sync = false) {
+  clearDraftTimers();
+  const info = syncTrackedEditor();
+  if (!info) return false;
+
+  if (!isEditorDirty(info)) {
+    return false;
+  }
+
+  const payload = {
+    key: info.key,
+    title: info.title,
+    text: info.text,
+    baseTitle: baseline ? baseline.title : undefined,
+    baseText: baseline ? baseline.text : undefined,
+    route: info.route,
+    capturedAt: Date.now(),
+  };
+
+  if (sync) {
+    return Boolean(ipcRenderer.sendSync('desktop:save-draft-sync', payload));
+  }
+  ipcRenderer.send('desktop:save-draft', payload);
+  return true;
+}
+
+function handleSaveMarkTransition(mark) {
+  const nextState = readMarkState(mark);
+  const prevState = lastMarkState;
+  lastMarkState = nextState;
+
+  const info = activeStudioEditorInfo();
+  if (!info) return;
+
+  if (nextState === 'saving') {
+    inFlightSnapshot = { chId: info.chId, title: info.title, text: info.text };
+    return;
+  }
+
+  if (nextState === 'saved' && prevState === 'saving') {
+    if (inFlightSnapshot && inFlightSnapshot.chId === info.chId) {
+      baseline = { ...inFlightSnapshot };
+    } else {
+      baseline = { chId: info.chId, title: info.title, text: info.text };
+    }
+    inFlightSnapshot = null;
+
+    // Only clear recovery draft if the user did not type more while the save was in flight.
+    if (!isEditorDirty(info)) {
+      clearDraftTimers();
+      ipcRenderer.send('desktop:clear-draft', { key: info.key });
+    } else {
+      // More text was typed while saving: persist the newer diff immediately.
+      flushDraftToMain(false);
+    }
+    return;
+  }
+
+  if (nextState === 'error') {
+    inFlightSnapshot = null;
+    if (isEditorDirty(info)) {
+      flushDraftToMain(false);
+    }
+  }
+}
+
+function scheduleDraftSync() {
+  const info = syncTrackedEditor();
+  if (!info) return;
+
+  if (!isEditorDirty(info)) {
+    clearDraftTimers();
+    ipcRenderer.send('desktop:clear-draft', { key: info.key });
+    return;
+  }
+
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    flushDraftToMain(false);
+  }, DRAFT_DEBOUNCE_MS);
+
+  // Max-wait throttle: continuous typing without pauses still writes to disk every DRAFT_MAX_WAIT_MS.
+  if (!maxWaitTimer) {
+    maxWaitTimer = setTimeout(() => {
+      maxWaitTimer = null;
+      flushDraftToMain(false);
+    }, DRAFT_MAX_WAIT_MS);
+  }
+}
+
+// Flush pending saves cleanly before window closes or switches archive.
+ipcRenderer.on('desktop:prepare-close', () => {
+  const info = syncTrackedEditor();
+  const mark = document.querySelector('.live-save-mark');
+  const markState = readMarkState(mark);
+  const dirty = Boolean(info && (isEditorDirty(info) || markState === 'saving' || markState === 'error'));
+
+  if (!info || !dirty) {
+    ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+    return;
+  }
+
+  // Persist the latest dirty text to the atomic recovery store first.
+  flushDraftToMain(true);
+
+  try {
+    const retryBtn = document.querySelector('.live-retry-btn');
+    if (retryBtn) {
+      retryBtn.click();
+    } else {
+      info.editor.dispatchEvent(new Event('blur'));
+    }
+
+    const deadline = Date.now() + 2000;
+    const waitFinish = () => {
+      const currentMark = document.querySelector('.live-save-mark');
+      const st = readMarkState(currentMark);
+      const currentInfo = activeStudioEditorInfo();
+      if (st === 'saved' && (!currentInfo || !isEditorDirty(currentInfo))) {
+        ipcRenderer.send('desktop:clear-draft', { key: info.key });
+        ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+        return;
+      }
+      if (st === 'error' || Date.now() >= deadline) {
+        // Keep recovery draft safely on disk; let main/will-prevent-unload notify the user.
+        ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true });
+        return;
+      }
+      if (st !== 'saving' && !document.querySelector('.live-recovery')) {
+        ipcRenderer.send('desktop:close-ready', { saved: !isEditorDirty(currentInfo), dirty: isEditorDirty(currentInfo) });
+        return;
+      }
+      setTimeout(waitFinish, 50);
+    };
+    setTimeout(waitFinish, 80);
+  } catch {
+    ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true });
+  }
+});
+
+// ---------- 4. Global drag-and-drop for EPUB and PDF ----------
+function extractDroppedPaths(dataTransfer) {
+  if (!dataTransfer || !dataTransfer.files || !dataTransfer.files.length) return [];
+  const paths = [];
+  for (const file of Array.from(dataTransfer.files)) {
+    const name = String(file.name || '').toLowerCase();
+    if (!name.endsWith('.epub') && !name.endsWith('.pdf')) continue;
+    try {
+      const p = webUtils && typeof webUtils.getPathForFile === 'function' ? webUtils.getPathForFile(file) : '';
+      if (p) paths.push(p);
+    } catch {
+      // Ignore files without a native path.
+    }
+  }
+  return paths;
+}
+
+function hasFileTransfer(e) {
+  const dt = e && e.dataTransfer;
+  return Boolean(dt && dt.types && Array.from(dt.types).includes('Files'));
+}
+
+window.addEventListener('dragover', (e) => {
+  if (!hasFileTransfer(e)) return;
+  if (!e.defaultPrevented) {
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+  }
+});
+
+// Capture phase: handle multi-file drops and any PDF drops uniformly so no file is silently dropped.
+window.addEventListener(
+  'drop',
+  (e) => {
+    if (!hasFileTransfer(e)) return;
+    const paths = extractDroppedPaths(e.dataTransfer);
+    if (!paths.length) return;
+    const hasPdf = paths.some((p) => p.toLowerCase().endsWith('.pdf'));
+    if (paths.length > 1 || hasPdf) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      document.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
+      ipcRenderer.send('desktop:open-dropped-files', paths);
+    }
+  },
+  true
+);
+
+// Bubble phase: handle single EPUB drops outside Library, or record recent file when Library handled it.
+window.addEventListener('drop', (e) => {
+  if (!hasFileTransfer(e)) return;
+  const paths = extractDroppedPaths(e.dataTransfer);
+  if (!paths.length) {
+    if (!e.defaultPrevented) e.preventDefault();
+    return;
+  }
+
+  if (e.defaultPrevented) {
+    ipcRenderer.send('desktop:record-recent-files', paths);
+    return;
+  }
+
+  e.preventDefault();
+  ipcRenderer.send('desktop:open-dropped-files', paths);
+});
+
+// ---------- 5. Focus Full Screen & Menu actions ----------
+function applyFocusModeClass(active) {
+  const root = document.documentElement;
+  if (!root) return;
+  root.classList.toggle('desktop-focus-mode', Boolean(active));
+  window.dispatchEvent(new Event('resize'));
+}
+
+function showInlineToast(message) {
+  const toast = document.getElementById('toast');
+  if (!toast || !message) return;
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(showInlineToast._t);
+  showInlineToast._t = setTimeout(() => {
+    toast.hidden = true;
+  }, 3400);
+}
+
+ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
+  if (!payload || typeof payload.action !== 'string') return;
+  switch (payload.action) {
+    case 'navigate': {
+      if (typeof payload.hash === 'string' && payload.hash.startsWith('#')) {
+        window.location.hash = payload.hash;
+      }
+      break;
+    }
+    case 'go-back': {
+      const backBtn = document.getElementById('back');
+      if (backBtn && !backBtn.disabled) backBtn.click();
+      else window.history.back();
+      break;
+    }
+    case 'go-forward': {
+      window.history.forward();
+      break;
+    }
+    case 'open-goto': {
+      const btn = document.getElementById('goto-btn');
+      if (btn) btn.click();
+      break;
+    }
+    case 'open-help': {
+      const btn = document.getElementById('keys-btn');
+      if (btn) btn.click();
+      break;
+    }
+    case 'new-manuscript': {
+      window.location.hash = '#studio';
+      setTimeout(() => {
+        const btn = document.querySelector('.live-desk-new, .live-studio-empty .live-action');
+        if (btn) btn.click();
+      }, 120);
+      break;
+    }
+    case 'focus-mode-changed': {
+      applyFocusModeClass(Boolean(payload.active));
+      break;
+    }
+    case 'import-status': {
+      if (typeof payload.message === 'string') {
+        showInlineToast(payload.message);
+      }
+      break;
+    }
+    default:
+      break;
+  }
+});
+
+// ---------- 6. DOM observers ----------
+function hasOpenOverlay() {
+  return Boolean(
+    document.querySelector(
+      '#goto:not([hidden]), #keys:not([hidden]), #theme-menu:not([hidden]), #graph-menu:not([hidden]), #commission-menu:not([hidden]), #hand:not([hidden]), .summon.composer'
+    )
+  );
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+  reportThemeState();
+  syncTrackedEditor();
+
+  const attrObserver = new MutationObserver(() => {
+    reportThemeState();
+  });
+  attrObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-light', 'data-theme', 'data-surface', 'style'],
+  });
+
+  const mainEl = document.getElementById('main') || document.body;
+  if (mainEl) {
+    const mountObserver = new MutationObserver(() => {
+      syncTrackedEditor();
+    });
+    mountObserver.observe(mainEl, {
+      subtree: true,
+      childList: true,
+    });
+  }
+
+  document.addEventListener(
+    'input',
+    (e) => {
+      const target = e.target;
+      if (!target || typeof target.matches !== 'function') return;
+      if (target.matches('textarea.live-editor, textarea.manuscript, textarea.live-ch-title, input.live-ch-title')) {
+        scheduleDraftSync();
+      }
+    },
+    true
+  );
+
+  // Capture phase records whether an overlay was open BEFORE the page's Escape handler closes it,
+  // so one Escape never closes both an overlay AND focus full screen.
+  let escapeHadOverlay = false;
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape') return;
+      escapeHadOverlay = hasOpenOverlay();
+    },
+    true
+  );
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const hadOverlay = escapeHadOverlay;
+    escapeHadOverlay = false;
+    if (hadOverlay || e.defaultPrevented) return;
+    if (!document.documentElement.classList.contains('desktop-focus-mode')) return;
+    if (hasOpenOverlay()) return;
+    e.preventDefault();
+    void ipcRenderer.invoke('desktop:toggle-focus-mode');
+  });
+});
+
+window.addEventListener('load', () => {
+  reportThemeState();
+  syncTrackedEditor();
+});
