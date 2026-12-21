@@ -88,7 +88,10 @@ await Promise.all([
     for (const w of [700, 900]) for (const turned of [false, true]) { const p = await run({ w, h: 800 }, { turned }); const [l, r, m] = await p.evaluate(() => { const c = flow.active.col.getBoundingClientRect(); return [c.left, innerWidth - c.right, c.width - flow.geo.measure]; }); ok(Math.abs(m) < 2 && Math.abs(l - r) < 20, [w, turned, l, r, m].join(' ')); await p.close(); }
   }),
   t.runner.check('pages that slide: the place told is the page arrived at, and going elsewhere ends the slide', async () => {
-    const p = await run({ reduced: false }, { turned: true }), id = whale[2].id, there = () => p.evaluate(() => new Promise((r) => setTimeout(() => { const x = flow.place(); r([told.block, told.sheet, x.block, x.sheet, Math.round(flow.active.col.scrollLeft / (flow.geo.measure + flow.geo.fold)) + 1]); }, 400)));
+    const p = await run({ reduced: false }, { turned: true }), id = whale[2].id, there = async () => {  // when the page has stood still for a while, and its place has been told; a busy computer may take long over a frame
+      const look = () => p.evaluate(() => { const x = flow.place(); return [told.block, told.sheet, x.block, x.sheet, Math.round(flow.active.col.scrollLeft / (flow.geo.measure + flow.geo.fold)) + 1]; });
+      await p.waitForTimeout(300); let was = await look(); for (let i = 0; i < 40; i++) { await p.waitForTimeout(100); const now = await look(); if (now[0] === now[2] && now[1] === now[3] && '' + now === '' + was) return now; was = now; } return was;
+    };
     await p.evaluate(() => flow.turn(1)); let r = await there(); ok(r[0] && r[0] === r[2] && r[1] === 2 && r[4] === 2, 'after a turn: ' + r);
     await p.evaluate(async ([id, b]) => { flow.turn(1); await new Promise((r) => setTimeout(r, 40)); await flow.go(id, { block: b }); }, [id, whale[2].blocks[25].id]); r = await there(); ok(r[0] === whale[2].blocks[25].id && r[1] === r[4] && r[1] > 5, 'gone elsewhere meanwhile: ' + r);
     await p.evaluate(async (b) => { flow.turn(-1); await new Promise((r) => setTimeout(r, 40)); flow.reveal(flow.active, flow.active.blocks.get(b).el); }, whale[2].blocks[2].id); r = await there(); ok(r[1] === r[4] && r[1] < 4, 'shown elsewhere meanwhile: ' + r);
