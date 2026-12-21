@@ -73,7 +73,7 @@ try {
   });
   await page.close();
 
-  const plain = await open(1280, 800);
+  const plain = await open(1280, 300, 2); // twice as sharp: at one pixel to a pixel, hairlines fade and look like gaps
   // One call per theme: how a label and a field come out, and the title face to try below.
   const inThemes = await plain.evaluate((list) => list.map((t) => { document.documentElement.dataset.theme = t;
     const d = document.createElement('div'); d.className = 'even'; d.innerHTML = '<b class="t2 caps">Books</b><input class="t2"><textarea class="t2"></textarea><select class="t2"></select><button class="t2">x</button>'; document.body.append(d);
@@ -96,11 +96,12 @@ try {
           .map(([n, s], i) => `<div class="t${n}" style="position:absolute;top:40px;left:${i * 200 + 20}px;width:180px;white-space:nowrap;font-style:${s}">pgyq<br>HTlbd</div>`).join('') + '</div>';
         await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); }, face);
       const png = (await plain.screenshot({ clip: { x: 0, y: 0, width: 1220, height: 260 } })).toString('base64');
-      const lines = await plain.evaluate(async (d) => { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode();
+      const gaps = await plain.evaluate(async (d) => { const i = new Image(); i.src = `data:image/png;base64,${d}`; await i.decode();
         const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
-        return [0, 1, 2, 3, 4, 5].map((n) => { const a = g.getImageData(n * 200 + 8, 0, 200, c.height).data; let runs = 0, was = false;
-          for (let y = 0; y < c.height; y++) { let ink = false; for (let x = 0; x < 200; x++) if (a[(y * 200 + x) * 4] < 128) { ink = true; break; } if (ink && !was) runs++; was = ink; } return runs; }); }, png);
-      lines.forEach((n, i) => { if (n !== 2) wrong.push(`${face.split(',')[0]} step ${5 + (i >> 1)}${i % 2 ? ' italic' : ''}`); });
+        return [0, 1, 2, 3, 4, 5].map((n) => { const a = g.getImageData((n * 200 + 8) * 2, 0, 400, c.height).data, runs = []; let was = false;
+          for (let y = 0; y < c.height; y++) { let ink = false; for (let x = 0; x < 400; x++) if (a[(y * 400 + x) * 4] < 200) { ink = true; break; } if (ink && !was) runs.push([y, y]); if (ink) runs.at(-1)[1] = y; was = ink; }
+          return runs.length === 2 ? (runs[1][0] - runs[0][1] - 1) / 2 : 0; }); }, png);
+      gaps.forEach((gap, i) => { if (gap < 1) wrong.push(`${face.split(',')[0]} step ${5 + (i >> 1)}${i % 2 ? ' italic' : ''}`); });
     }
     ok(!wrong.length, `these touch: ${wrong.join(', ')}`);
   });
