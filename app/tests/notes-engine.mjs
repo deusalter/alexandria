@@ -679,6 +679,175 @@ async function run() {
         await fsp.rm(outside, { recursive: true, force: true }).catch(() => {});
       }
     });
+
+    // 12. Re-review regression tests (A through I + smaller items)
+    await check('regression A-I: BOM preserved, existing bracket/# files readable/movable/trashable, apostrophe links, multi-para footnotes/lists, surgical canvas rewrite', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-r2a-'));
+      try {
+        const notesDir = path.join(sub, 'memory', 'notes');
+        await fsp.mkdir(path.join(notesDir, 'Old [x]'), { recursive: true });
+        await createNote(sub, { path: 'Old.md', content: '# Old\n' });
+
+        // A: UTF-8 BOM preserved verbatim on rename
+        const bomPath = path.join(notesDir, 'bom.md');
+        await fsp.writeFile(bomPath, Buffer.from('\uFEFF[[Old]]\n', 'utf8'));
+
+        // B: Pre-existing files & folders with `#`, `[`, `]` can be read, moved away from, and trashed
+        await fsp.writeFile(path.join(notesDir, 'paper [2024].pdf'), Buffer.from('%PDF-1.4\n'));
+        await fsp.writeFile(path.join(notesDir, 'C# tips.md'), '# C Sharp\n');
+        await fsp.writeFile(path.join(notesDir, 'Old [x]', 'a.md'), '# Inside bracketed folder\n');
+
+        const pdf = await readAttachment(sub, 'paper [2024].pdf');
+        assert.equal(pdf.name, 'paper [2024].pdf');
+        const csharp = await getNote(sub, 'C# tips.md');
+        assert.equal(csharp.title, 'C Sharp');
+        const inBrack = await getNote(sub, 'Old [x]/a.md');
+        assert.equal(inBrack.title, 'Inside bracketed folder');
+        await moveNoteOrFolder(sub, 'C# tips.md', 'CSharp tips.md');
+        await trashPath(sub, 'Old [x]');
+
+        // C: Apostrophe in filename survives Markdown link parsing and chained rename
+        await createNote(sub, { path: 'ap.md', content: '[a](Old.md)\n' });
+
+        // D: Multi-paragraph footnote and list lazy continuation are NOT treated as code
+        await createNote(sub, { path: 'fn.md', content: 'a[^1]\n\n[^1]: first\n\n    second [[Old]] #tagged\n' });
+        await createNote(sub, { path: 'lst.md', content: '- item\nlazy\n\n    second [[Old]]\n' });
+
+        // E: Surgical .canvas rewrite keeps tabs, formatting, no trailing newline, and big integer verbatim
+        const rawCanvas = '{\n\t"nodes": [\n\t\t{"id":"1","type":"file","file":"Old.md","ref":9007199254740993}\n\t]\n}';
+        await fsp.writeFile(path.join(notesDir, 'b.canvas'), rawCanvas, 'utf8');
+
+        // Rename Old.md -> Bob's plan.md
+        await moveNoteOrFolder(sub, 'Old.md', "Bob's plan.md");
+
+        // Verify A (BOM still present: EF BB BF)
+        const bomBytes = await fsp.readFile(bomPath);
+        assert.equal(bomBytes[0], 0xef);
+        assert.equal(bomBytes[1], 0xbb);
+        assert.equal(bomBytes[2], 0xbf);
+        assert.equal(bomBytes.slice(3).toString('utf8'), "[[Bob's plan]]\n");
+
+        // Verify C (apostrophe link still parsed & survives next rename)
+        const apMid = await getNote(sub, 'ap.md');
+        assert.equal(apMid.outgoingLinks.length, 1);
+        assert.equal(apMid.outgoingLinks[0].resolvedPath, "Bob's plan.md");
+
+        // Verify D
+        const fnAfter = await getNote(sub, 'fn.md');
+        assert.ok(fnAfter.content.includes("[[Bob's plan]]"));
+        assert.ok(fnAfter.tags.includes('tagged'));
+        const lstAfter = await getNote(sub, 'lst.md');
+        assert.ok(lstAfter.content.includes("[[Bob's plan]]"));
+
+        // Verify E (exact tabs, no trailing newline, big int preserved)
+        const canvasAfter = await fsp.readFile(path.join(notesDir, 'b.canvas'), 'utf8');
+        assert.equal(
+          canvasAfter,
+          '{\n\t"nodes": [\n\t\t{"id":"1","type":"file","file":"Bob\'s plan.md","ref":9007199254740993}\n\t]\n}'
+        );
+
+        // Chained rename out of apostrophe filename
+        await moveNoteOrFolder(sub, "Bob's plan.md", 'Final.md');
+        const apFin = await getNote(sub, 'ap.md');
+        assert.equal(apFin.content, '[a](Final.md)\n');
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    await check('regression F-I + smaller: nested list fences, quote/heading/hr indented code, non-UTF-8 get/save safety, wrong-case moves, anti-repointing, frontmatter/refdef/nested links', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-r2b-'));
+      try {
+        const notesDir = path.join(sub, 'memory', 'notes');
+        await createNote(sub, { path: 'Old.md', content: '# Old\n' });
+        await saveAttachment(sub, 'p.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+
+        // F: Code nested in list (spaces & tabs), quote indented code, heading indented code, hr indented code
+        const codeCases = [
+          '- item\n\n    ```\n    a\n\n    [[Old]]\n    ```\n',
+          '- a\n\t- b\n\n\t\t```\n\n\t\t[[Old]]\n\t\t```\n',
+          '>     [[Old]]\n',
+          '# Heading\n    [[Old]]\n',
+          '* * *\n    [[Old]]\n',
+        ].join('\n');
+        await createNote(sub, { path: 'fences.md', content: codeCases });
+
+        // Smaller link forms: frontmatter property, reference def, linked image, bracketed label, stray backtick in list
+        const extraForms = [
+          '---',
+          'related: "[[Old]]"',
+          '---',
+          '[![i](p.png)](Old.md)',
+          '[see [1]](Old.md)',
+          '[r]: Old.md',
+          '- first ` stray',
+          '- middle [[Old]]',
+          '- third ` tick',
+          '',
+        ].join('\n');
+        await createNote(sub, { path: 'forms.md', content: extraForms });
+
+        // H: Wrong letter case source path on rename updates links!
+        await moveNoteOrFolder(sub, 'old.md', 'New.md');
+
+        const fencesAfter = await getNote(sub, 'fences.md');
+        assert.equal(fencesAfter.content, codeCases, 'All nested list fences and quote/heading/hr indented code must stay untouched');
+
+        const formsAfter = await getNote(sub, 'forms.md');
+        assert.ok(formsAfter.content.includes('related: "[[New]]"'), 'Front matter wiki-link must update');
+        assert.ok(formsAfter.content.includes('[![i](p.png)](New.md)'), 'Linked image target must update');
+        assert.ok(formsAfter.content.includes('[see [1]](New.md)'), 'Bracketed label link must update');
+        assert.ok(formsAfter.content.includes('[r]: New.md'), 'Reference link definition must update');
+        assert.ok(formsAfter.content.includes('- middle [[New]]'), 'Stray backtick in previous list item must not swallow next item');
+
+        // H (folder wrong case): Dir/n.md moved via `dir` -> `Other`
+        await createNote(sub, { path: 'Dir/n.md', content: '# N\n' });
+        await createNote(sub, { path: 'r2.md', content: 'See [[Dir/n]].\n' });
+        const dirMove = await moveNoteOrFolder(sub, 'dir', 'Other');
+        assert.equal(dirMove.moved.filesMoved, 1);
+        const r2After = await getNote(sub, 'r2.md');
+        assert.ok(r2After.content.includes('[[Other/n]]'));
+
+        // G: Non-UTF-8 note flagged readOnly in getNote and refused by saveNote
+        const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a, 0x6c, 0x69, 0x6e, 0x65, 0x0a]);
+        await fsp.writeFile(path.join(notesDir, 'latin1.md'), latin1);
+        const gLatin = await getNote(sub, 'latin1.md');
+        assert.equal(gLatin.encoding, 'non-utf8');
+        assert.equal(gLatin.readOnly, true);
+        assert.equal(gLatin.content, null);
+        await assert.rejects(
+          () => saveNote(sub, 'latin1.md', 'overwrite'),
+          (err) => err.statusCode === 422
+        );
+        assert.deepEqual(await fsp.readFile(path.join(notesDir, 'latin1.md')), latin1);
+
+        // I: Rename cannot silently repoint an existing subfolder link OR an alias link
+        await createNote(sub, { path: 'a/Dup.md', content: '# A Dup\n' });
+        await createNote(sub, { path: 'b/Dup.md', content: '# B Dup\n' });
+        await createNote(sub, { path: 'a/src.md', content: 'See [[Dup]].\n' });
+        await createNote(sub, { path: 'x.md', content: '# X\n' });
+        await moveNoteOrFolder(sub, 'x.md', 'Dup.md');
+        const srcAfterRootDup = await getNote(sub, 'a/src.md');
+        assert.ok(
+          srcAfterRootDup.content.includes('[[a/Dup]]'),
+          `Expected a/src.md to stay pointed at a/Dup.md, got: ${srcAfterRootDup.content}`
+        );
+
+        await createNote(sub, { path: 'B.md', content: '---\naliases: [Nick]\n---\n# B\n' });
+        await createNote(sub, { path: 'aliasRef.md', content: 'See [[Nick]].\n' });
+        await createNote(sub, { path: 'C.md', content: '# C\n' });
+        await moveNoteOrFolder(sub, 'C.md', 'Nick.md');
+        const aliasRefAfter = await getNote(sub, 'aliasRef.md');
+        assert.ok(
+          aliasRefAfter.content.includes('[[B]]'),
+          `Expected alias link to stay pointed at B.md rather than repointing to Nick.md, got: ${aliasRefAfter.content}`
+        );
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
