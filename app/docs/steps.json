@@ -1,0 +1,17 @@
+{
+  "core": { "name": "Core interface", "steps": ["Plain language", "One module per place", "Shared pieces", "Opens where you left off"] },
+  "frame": { "name": "Library, search, settings", "steps": ["Sizes and rules", "The bar", "Library at any size", "First run", "Settings", "Search and go anywhere", "A book's details", "Icon", "All eleven themes"] },
+  "page": { "name": "Reader and Studio", "steps": ["Design written", "The reading page", "Marks, contents, search in a book", "The writing editor", "Structure and versions", "Citations beside the draft", "All eleven themes"] },
+  "mind": { "name": "Discoveries, memory, graph", "steps": ["Design written", "Discoveries", "Your memory and notes", "The agents' memories", "Asking in the margin", "Agents rearranging the page", "The five graphs", "All eleven themes"] },
+  "import": { "name": "Bringing books in", "steps": ["EPUB", "PDF", "Word, Markdown, HTML, text", "Correcting a book's details", "Import queue"] },
+  "notes": { "name": "Notes and Obsidian", "steps": ["Linked notes in folders", "Moving in from Obsidian", "Fast at 1,700 notes"] },
+  "scholar": { "name": "Sources and citations", "steps": ["Sources", "Citations and bibliography", "Quotations keep their place", "Research notes", "Look-up by DOI or ISBN"] },
+  "export": { "name": "Getting work out", "steps": ["Word", "EPUB", "Print PDF", "Markdown and quoting", "Backup and restore", "Bringing a draft in"] },
+  "connections": { "name": "Finding connections", "steps": ["Candidates", "Judged by an agent", "Unasked, within your limits", "Learns from your answers", "Quality proven"] },
+  "agents": { "name": "Agents", "steps": ["Conversations", "Answer or rearrange", "Their own memory", "Tools for reading the archive", "Seeing what is sent"] },
+  "data": { "name": "Index and search", "steps": ["Index", "Text on demand", "Search everything", "Changes as they happen", "Graph for large archives"] },
+  "server": { "name": "Safety", "steps": ["Routes split", "Closed to other sites and users", "Never loses work", "Tests people trust"] },
+  "desktop": { "name": "Windows app", "steps": ["Installer", "Menus, windows, opening files", "First run and archives", "Hardened", "Ready for updates", "Icons in place"] },
+  "speed": { "name": "Speed", "steps": ["Quick to open", "Quick with 500 books", "Light on memory", "Graph holds 60 frames", "Small download"] },
+  "proof": { "name": "Proving it", "steps": ["Every theme looked at", "Used as a novelist", "Used as a scholar", "Used by a newcomer", "Long days and big archives", "Windows release"] }
+}

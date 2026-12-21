@@ -26,11 +26,15 @@ const GRAPHS = [
   },
 ];
 
+// Small, and patient: a machine without a graphics card draws a full window about once a second.
+const SMALL = { width: 360, height: 240 }, SHOWN = { width: 420, height: 260 };
+const PATIENCE = 40000;
+
 const runner = createRunner();
 let srv = null;
 let browser = null;
 
-async function waitQuiet(page, minQuietMs = 180, timeout = 14000) {
+async function waitQuiet(page, minQuietMs = 180, timeout = PATIENCE) {
   await page.waitForFunction(
     (quietMs) => {
       const f = document.getElementById('g');
@@ -55,7 +59,7 @@ async function waitQuiet(page, minQuietMs = 180, timeout = 14000) {
 }
 
 async function testGraph(browser, baseUrl, spec) {
-  const ctx = await browser.newContext({ viewport: { width: 960, height: 640 }, deviceScaleFactor: 1 });
+  const ctx = await browser.newContext({ viewport: SMALL, deviceScaleFactor: 1 });
   await ctx.addInitScript(() => {
     const track = (window.__rafTrack = { count: 0, pending: 0, ids: new Set(), quietSince: 0, lastCount: 0 });
     const origRAF = window.requestAnimationFrame.bind(window);
@@ -98,10 +102,10 @@ async function testGraph(browser, baseUrl, spec) {
       const f = document.getElementById('g');
       const w = f && f.contentWindow;
       return !!(w && w.graph && typeof w.graph.direct === 'function');
-    }, null, { timeout: 15000, polling: 40 });
+    }, null, { timeout: PATIENCE, polling: 40 });
 
     // 1. Settles to zero scheduled requestAnimationFrame callbacks
-    await waitQuiet(page, 220, 15000);
+    await waitQuiet(page, 220);
     const atRest = await page.evaluate(() => {
       const t = document.getElementById('g').contentWindow.__rafTrack;
       return { count: t.count, pending: t.pending };
@@ -110,19 +114,19 @@ async function testGraph(browser, baseUrl, spec) {
     if (atRest.pending !== 0) throw new Error(`expected 0 pending rAFs at rest, got ${atRest.pending}`);
 
     // 2. Pointer move wakes it, then it settles again
-    await page.mouse.move(460, 310);
-    await page.mouse.move(500, 330);
+    await page.mouse.move(170, 110);
+    await page.mouse.move(190, 125);
     await page.waitForFunction(
       (prev) => document.getElementById('g').contentWindow.__rafTrack.count > prev,
       atRest.count,
-      { timeout: 5000 }
+      { timeout: PATIENCE }
     );
-    await waitQuiet(page, 200, 12000);
+    await waitQuiet(page, 200);
 
     // 3. graph.direct arriving at rest is applied and answered
     const beforeDirect = await page.evaluate(() => document.getElementById('g').contentWindow.__rafTrack.count);
-    const reply = await page.evaluate((list) => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('timed out waiting for graph.directed')), 8000);
+    const reply = await page.evaluate(({ list, patience }) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timed out waiting for graph.directed')), patience);
       const onMsg = (ev) => {
         const d = ev.data;
         if (d && d.type === 'graph.directed') {
@@ -133,7 +137,7 @@ async function testGraph(browser, baseUrl, spec) {
       };
       window.addEventListener('message', onMsg);
       document.getElementById('g').contentWindow.postMessage({ type: 'graph.direct', list }, '*');
-    }), spec.direct);
+    }), { list: spec.direct, patience: PATIENCE });
 
     if (!reply || !reply.ok || reply.applied < 1) {
       throw new Error(`graph.direct at rest failed: ${JSON.stringify(reply)}`);
@@ -141,12 +145,12 @@ async function testGraph(browser, baseUrl, spec) {
     await page.waitForFunction(
       (prev) => document.getElementById('g').contentWindow.__rafTrack.count > prev,
       beforeDirect,
-      { timeout: 5000 }
+      { timeout: PATIENCE }
     );
 
     // 4. Hiding stops it at once; resize while hidden + show draws immediately at new size
-    await page.mouse.move(480, 320);
-    await page.mouse.move(510, 340);
+    await page.mouse.move(175, 115);
+    await page.mouse.move(195, 130);
     await page.evaluate(() => { document.getElementById('g').hidden = true; });
     await waitQuiet(page, 180, 5000);
     const hiddenSnap = await page.evaluate(() => {
@@ -155,21 +159,21 @@ async function testGraph(browser, baseUrl, spec) {
     });
     if (hiddenSnap.pending !== 0) throw new Error(`expected 0 pending rAFs while hidden, got ${hiddenSnap.pending}`);
 
-    await page.setViewportSize({ width: 1120, height: 700 });
+    await page.setViewportSize(SHOWN);
     await page.evaluate(() => { document.getElementById('g').hidden = false; });
     await page.waitForFunction(
-      (prev) => {
+      ({ prev, size }) => {
         const w = document.getElementById('g').contentWindow;
         const cv = w.document.getElementById('gl');
-        return w.__rafTrack.count > prev && cv && cv.width === 1120 && cv.height === 700;
+        return w.__rafTrack.count > prev && cv && cv.width === size.width && cv.height === size.height;
       },
-      hiddenSnap.count,
-      { timeout: 6000 }
+      { prev: hiddenSnap.count, size: SHOWN },
+      { timeout: PATIENCE }
     );
 
     // 5. graph.control sleep stops immediately and wakes on sleep: false
-    const sleepOff = await page.evaluate(() => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('timed out waiting for graph.controlled sleep:true')), 5000);
+    const sleepOff = await page.evaluate((patience) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timed out waiting for graph.controlled sleep:true')), patience);
       const onMsg = (ev) => {
         if (ev.data && ev.data.type === 'graph.controlled' && ev.data.op === 'sleep') {
           clearTimeout(timer);
@@ -179,13 +183,13 @@ async function testGraph(browser, baseUrl, spec) {
       };
       window.addEventListener('message', onMsg);
       document.getElementById('g').contentWindow.postMessage({ type: 'graph.control', op: 'sleep', on: true }, '*');
-    }));
+    }), PATIENCE);
     if (!sleepOff || !sleepOff.ok) throw new Error(`sleep:true failed: ${JSON.stringify(sleepOff)}`);
     await waitQuiet(page, 180, 5000);
     const sleepCount = await page.evaluate(() => document.getElementById('g').contentWindow.__rafTrack.count);
 
-    const sleepOn = await page.evaluate(() => new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('timed out waiting for graph.controlled sleep:false')), 5000);
+    const sleepOn = await page.evaluate((patience) => new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('timed out waiting for graph.controlled sleep:false')), patience);
       const onMsg = (ev) => {
         if (ev.data && ev.data.type === 'graph.controlled' && ev.data.op === 'sleep') {
           clearTimeout(timer);
@@ -195,12 +199,12 @@ async function testGraph(browser, baseUrl, spec) {
       };
       window.addEventListener('message', onMsg);
       document.getElementById('g').contentWindow.postMessage({ type: 'graph.control', op: 'sleep', on: false }, '*');
-    }));
+    }), PATIENCE);
     if (!sleepOn || !sleepOn.ok) throw new Error(`sleep:false failed: ${JSON.stringify(sleepOn)}`);
     await page.waitForFunction(
       (prev) => document.getElementById('g').contentWindow.__rafTrack.count > prev,
       sleepCount,
-      { timeout: 5000 }
+      { timeout: PATIENCE }
     );
 
     if (errs.length) throw new Error(`pageerror: ${errs.join(' | ')}`);
