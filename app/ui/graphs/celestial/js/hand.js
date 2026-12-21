@@ -284,7 +284,7 @@ export function createHand(K) {
   const activeBatches = [];      // stack of { bid, preView, preArr, logFrom }
   const views = (() => { try { return JSON.parse(localStorage.getItem('uranographia.views') || '[]'); } catch (e) { return []; } })();
 
-  const who = (a) => (AGENTS[a] ? AGENTS[a].name : a === 'owner' ? 'The owner' : a);
+  const who = (a) => (AGENTS[a] ? AGENTS[a].name : a === 'owner' ? 'You' : a);
   const touch = (agent) => { if (AGENTS[agent] && !arr.agents.includes(agent)) arr.agents.push(agent); arr.lead = agent; };
 
   function words(d) {
@@ -304,7 +304,7 @@ export function createHand(K) {
       case 'annotate': return `${a} noted: “${p.text}”`;
       case 'frame': return `${a} framed ${c >= 0 ? nm : 'the whole plate'}${p.power ? ' at ' + ({ far: 'the naked eye', mid: 'the opera glass', near: 'the telescope' }[p.power] || p.power) : ''}`;
       case 'epoch': return `${a} set the plate to ${p.year}`;
-      case 'horizon': return `${a} stood the plate under the dome with ${nm} risen`;
+      case 'horizon': return `${a} stood the plate under the dome${c >= 0 ? ` with ${nm} risen` : ''}`;
       case 'pause': return `${a} held still ${p.for} s`;
       case 'keep': return `${a} kept this as “${p.name}”`;
       case 'revert': return `${a} took every arrangement off the plate`;
@@ -589,7 +589,7 @@ export function createHand(K) {
     const bid = ++batchSeq;
     ensureBatchRecorded(bid, K.cameraState(), clone(arr), false);
     arr = clone(v.arr); regrow(); K.restoreCamera(v.cam, false);
-    log.push({ d: { agent: 'owner', verb: 'keep', target: null, params: { name: v.name }, reason: 'returned to a kept view' }, words: `The owner returned to “${v.name}”`, refused: null, snap: clone(arr), view: v.cam, batch: bid });
+    log.push({ d: { agent: 'owner', verb: 'keep', target: null, params: { name: v.name }, reason: 'returned to a kept view' }, words: `You returned to “${v.name}”`, refused: null, snap: clone(arr), view: v.cam, batch: bid });
     K.onChange({ manual: true });
   }
 

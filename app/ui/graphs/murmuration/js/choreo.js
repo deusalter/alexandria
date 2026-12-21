@@ -352,7 +352,7 @@ export function makeChoreo(ctx) {
 
   function applyTo(s, d) {
     if (!d || typeof d !== 'object') return { refused: 'not a directive' };
-    const ag = A(d) || (d.agent === 'owner' ? { id: 'owner', short: 'The owner', cls: 'owner', col: '#2a2522' } : null);
+    const ag = A(d) || (d.agent === 'owner' ? { id: 'owner', short: 'You', cls: 'owner', col: '#2a2522' } : null);
     if (!ag) return { refused: `unknown agent “${d.agent}”` };
     if (!VERBSET.has(d.verb)) return { refused: `no verb “${d.verb}” in this sky’s vocabulary` };
     try { const r = V[d.verb](s, d, ag); return typeof r === 'string' ? { text: r } : r; } catch (e) { return { refused: String(e.message || e) }; }

@@ -41,6 +41,7 @@ const RULES = [
   { name: 'sample place (Forth)', re: /\bForth\b/g },
   { name: 'sample motif (Whiteness)', re: /\bWhiteness\b/gi },
   { name: 'third-person pronoun (she/her/hers)', re: /\b(she|her|hers)\b/gi },
+  { name: 'the person called the owner', re: /\bThe owner\b|'the owner'/g },
   { name: 'dead LIVE flag', re: /\b(IS_LIVE|isLive|LIVE)\b/g },
 ];
 

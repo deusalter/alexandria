@@ -233,7 +233,7 @@ export function createAgents(ctx) {
       const legs = expedition(k, c);
       out.push(D({ verb: 'orient', target: { massif: m.name }, params: { distance: k === 'antigravity' ? 'orbit' : 1.22, heading: k === 'codex' ? 'north' : 'route', over: 2.8 }, reason: 'Start of the expedition.' }));
       if (k === 'claude-code') {
-        out.push(D({ verb: 'atmosphere', params: { kind: 'nocturne', over: 2.0 }, reason: 'Lantern-lit nocturne: 2025–26 writing lights guide the crossing.' }));
+        out.push(D({ verb: 'atmosphere', params: { kind: 'nocturne', over: 2.0 }, reason: 'Lantern-lit nocturne: recent writing lights guide the crossing.' }));
         out.push(D({ verb: 'light', params: { az: 195, alt: 4, warmth: 0.85, season: -0.1, over: 1.8 }, reason: 'Low twilight rim across the expedition route.' }));
       }
       if (k === 'codex') {

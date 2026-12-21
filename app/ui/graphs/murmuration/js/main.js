@@ -2275,7 +2275,7 @@ function updateArrMark() {
   } else {
     const primary = ags[0];
     arrMarkEl.style.borderLeftColor = primary ? (isNight ? primary.night : primary.col) : 'var(--ink2)';
-    arrMarkEl.innerHTML = `arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'the owner'}${choreo.proposal ? ' (proposal)' : ''} · <button type="button" class="u-btn"><kbd>U</kbd> untouched</button>`;
+    arrMarkEl.innerHTML = `arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'you'}${choreo.proposal ? ' (proposal)' : ''} · <button type="button" class="u-btn"><kbd>U</kbd> untouched</button>`;
   }
   chromeDirty = true;
 }
@@ -2304,10 +2304,10 @@ function renderScore() {
   const stampLabel = choreo.untouched
     ? `Showing untouched sky`
     : cur
-      ? `Arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'the owner'}`
+      ? `Arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'you'}`
       : `As it stood`;
   const stampHtml = `<div class="stamp"><span class="s-dot" style="background:${dotCol}"></span><span>${stampLabel}</span><span class="s-act">· <kbd>S</kbd> score · <button type="button" data-u="1"><kbd>U</kbd> ${choreo.untouched ? 'arranged' : 'untouched'}</button></span></div>`;
-  const head = choreo.untouched ? 'Score · showing the sky untouched' : cur ? `Score · arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'the owner'}` : 'Score · the sky as it stood';
+  const head = choreo.untouched ? 'Score · showing the sky untouched' : cur ? `Score · arranged by ${ags.map((a) => `<span class="h-${a.cls}">${a.short}</span>`).join(', ') || 'you'}` : 'Score · the sky as it stood';
   const rows = log.map((e, i) => {
     const ag = AGENTS[e.d.agent === 'claude' ? 'claude-code' : e.d.agent];
     const whoPrefix = multi && ag ? `<span class="h-${ag.cls}">${ag.short}</span> ` : '';

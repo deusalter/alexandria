@@ -88,6 +88,7 @@ function finish(world, tb) {
   for (let i = 0; i < W.N; i++) if (W.year[i] > maxY) maxY = W.year[i];
   YEAR_END = Math.max(maxY + 0.999, new Date().getFullYear() + 0.999);
   if (PARAM.year === null) { state.year = state.yearTarget = YEAR_END; }
+  $('#scrub .from').textContent = '2011'; $('#scrub .to').textContent = String(Math.floor(YEAR_END));
   R = createRenderer(canvas);
   if (!R) { $('#nogl').hidden = false; cartoon.stop(); return; }
   R.upload(W);
