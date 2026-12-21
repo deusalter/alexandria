@@ -1,6 +1,8 @@
 // Runs every test file, several at a time, and prints one line each. Full output only for failures.
 //   node tests/run.mjs [name ...]   ALEX_TEST_JOBS=<n> changes how many run together (default 4)
+// Many worktrees share one computer, so at most three full runs (ALEX_TEST_RUNS) go at once; others wait their turn.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -12,6 +14,35 @@ const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ui-capture.mjs', 'ui-su
 const want = process.argv.slice(2);
 const suites = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.has(f))
   .filter((f) => !want.length || want.some((w) => f.includes(w)));
+
+// A turn is a file naming the process that holds it. One left behind by a process that has gone, or older than
+// 15 minutes, is free. After three minutes a waiting run goes ahead without a turn, so nothing can block it for good.
+async function takeTurn() {
+  if (want.length || process.env.CI) return;
+  const dir = path.join(os.tmpdir(), 'alexandria-test-runs'); fs.mkdirSync(dir, { recursive: true });
+  const count = Math.max(1, Number(process.env.ALEX_TEST_RUNS) || 3); const began = Date.now(); let told = false;
+  const isFree = (file) => { try {
+    const { mtimeMs } = fs.statSync(file); const pid = Number(fs.readFileSync(file, 'utf8'));
+    if (Date.now() - mtimeMs > 15 * 60000) return true;
+    if (!pid) return Date.now() - mtimeMs > 5000;
+    process.kill(pid, 0); return false;
+  } catch (e) { return e.code === 'ESRCH'; } };
+  while (Date.now() - began < 180000) {
+    for (let i = 0; i < count; i++) {
+      const file = path.join(dir, `turn-${i}`);
+      // Either step can lose to another run doing the same; then this turn is not ours.
+      try { if (fs.existsSync(file) && isFree(file)) fs.rmSync(file, { force: true });
+        fs.writeFileSync(file, String(process.pid), { flag: 'wx' }); } catch { continue; }
+      process.on('exit', () => { try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file); } catch { /* already gone */ } });
+      if (told) console.log(`started after ${Math.round((Date.now() - began) / 1000)}s`);
+      return;
+    }
+    if (!told) { told = true; console.log(`waiting: ${count} other test runs are going on this computer`); }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  console.log('waited three minutes, going ahead');
+}
+await takeTurn();
 
 const seeded = spawnSync(process.execPath, [path.join(APP, 'scripts', 'seed.mjs')], { encoding: 'utf8' });
 if (seeded.status !== 0) { console.log(seeded.stdout + seeded.stderr); process.exit(1); }
