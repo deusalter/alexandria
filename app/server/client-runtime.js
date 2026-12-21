@@ -5,6 +5,12 @@
   var INDEX = null;
   var BACK = null;
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var LOAD_INFLIGHT = Object.create(null);
+  var PREFETCH_INFLIGHT = Object.create(null);
+  var LOADED_ORDER = [];
+  var PINNED_TEXTS = Object.create(null);
+  var LAST_EXPLICIT_LOAD = null;
+  var MAX_CACHED_TEXTS = 24;
 
   function index() {
     if (INDEX) return INDEX;
@@ -41,6 +47,41 @@
     return (INDEX = ix);
   }
 
+  function parseVirtualRef(id) {
+    if (typeof id !== 'string') return null;
+    var colon = id.lastIndexOf(':');
+    if (colon <= 0) return null;
+    var prefix = id.slice(0, colon);
+    var suffix = id.slice(colon + 1);
+    if (!suffix) return null;
+    var ix = index();
+    var parentEntry = ix[prefix];
+    if (!parentEntry || parentEntry.type !== 'text') return null;
+    var isFn = /^fn/i.test(suffix);
+    return {
+      textId: prefix,
+      text: parentEntry.item,
+      type: isFn ? 'footnote' : 'block',
+      suffix: suffix,
+      mark: isFn ? suffix.slice(2) : suffix,
+    };
+  }
+
+  /** textIdOf(id) -> containing chapter text id (works even before chapter blocks load), or null. */
+  function textIdOf(id) {
+    if (!id) return null;
+    var e = index()[id];
+    if (e) {
+      if (e.type === 'text') return e.id;
+      if (e.type === 'block' || e.type === 'footnote') return e.parent;
+      if (e.type === 'annotation') return e.item.textId || textIdOf(e.item.target);
+      return null;
+    }
+    var vr = parseVirtualRef(id);
+    if (vr) return vr.textId;
+    return null;
+  }
+
   /** entry(id) -> { id, type, item, parent } or null. */
   function entry(id) { return index()[id] || null; }
   /** get(id) -> the object itself, or null. */
@@ -48,7 +89,12 @@
   /** typeOf(id) -> 'work' | 'passage' | 'text' | 'block' | 'footnote' | 'manuscript' | 'chapter' | 'character' | 'motif'
    *  | 'annotation' | 'memory' | 'agent' | 'understanding' | 'interpretation' | 'hypothesis' | 'research' | 'summons'
    *  | 'discovery' | 'person' | null */
-  function typeOf(id) { var e = entry(id); return e ? e.type : null; }
+  function typeOf(id) {
+    var e = entry(id);
+    if (e) return e.type;
+    var vr = parseVirtualRef(id);
+    return vr ? vr.type : null;
+  }
 
   /** formatDate('2019-03-17') -> '17 Mar 2019' */
   function formatDate(iso) {
@@ -90,7 +136,18 @@
   /** label(id) -> a short human label, e.g. 'Moby-Dick · ch. 42 · ¶26', 'journal, 17 Mar 2019 — Snow-blind'. */
   function label(id) {
     var e = entry(id);
-    if (!e) return String(id);
+    if (!e) {
+      var vr = parseVirtualRef(id);
+      if (vr) {
+        var vw = get(vr.text.workId);
+        var bookPart = vw ? vw.short : vr.text.workId;
+        var chPart = vr.text.short || vr.text.title;
+        return vr.type === 'footnote'
+          ? bookPart + ' · ' + chPart + ' · note ' + vr.mark
+          : bookPart + ' · ' + chPart + ' · ¶' + vr.suffix;
+      }
+      return String(id);
+    }
     var x = e.item, p;
     switch (e.type) {
       case 'work': return x.short;
@@ -123,7 +180,10 @@
   /** provenanceOf(id) -> 'book' | 'human' | 'claude' | 'codex' | 'antigravity' | 'correspondent' */
   function provenanceOf(id) {
     var e = entry(id);
-    if (!e) return null;
+    if (!e) {
+      var vr = parseVirtualRef(id);
+      return vr ? 'book' : null;
+    }
     switch (e.type) {
       case 'work': return e.item.id === 'w-tide-machine' ? 'human' : 'book';
       case 'passage': case 'text': case 'block': case 'footnote': return 'book';
@@ -238,10 +298,174 @@
   /** wordCount(stringOrArray) */
   function wordCount(s) { return ((Array.isArray(s) ? s.join(' ') : String(s || '')).match(/\S+/g) || []).length; }
 
+  // ---------- On-demand chapter text loading with bounded LRU cache ----------
+
+  function isTextLoaded(id) {
+    var t = get(id);
+    if (!t || typeOf(id) !== 'text') return false;
+    if (t._blocksLoaded === false) return false;
+    return Array.isArray(t.blocks) && (t.blocks.length > 0 || t.blockCount === 0);
+  }
+
+  function touchLoadedOrder(id) {
+    var idx = LOADED_ORDER.indexOf(id);
+    if (idx !== -1) LOADED_ORDER.splice(idx, 1);
+    LOADED_ORDER.push(id);
+    while (LOADED_ORDER.length > MAX_CACHED_TEXTS) {
+      var evictIdx = -1;
+      for (var i = 0; i < LOADED_ORDER.length; i++) {
+        var cand = LOADED_ORDER[i];
+        if (cand !== id && cand !== LAST_EXPLICIT_LOAD && !PINNED_TEXTS[cand]) { evictIdx = i; break; }
+      }
+      if (evictIdx === -1) break;
+      var evictId = LOADED_ORDER.splice(evictIdx, 1)[0];
+      var evictText = get(evictId);
+      if (evictText && evictText._blocksLoaded !== undefined) {
+        if (INDEX) {
+          (evictText.blocks || []).forEach(function (b) { delete INDEX[b.id]; });
+          (evictText.footnotes || []).forEach(function (f) { delete INDEX[f.id]; });
+        }
+        evictText.blocks = [];
+        evictText.footnotes = [];
+        evictText._blocksLoaded = false;
+        BACK = null;
+      }
+    }
+  }
+
+  function hydrateTextInPlace(target, payload) {
+    var ix = index();
+    if (Array.isArray(target.blocks)) {
+      target.blocks.forEach(function (b) { delete ix[b.id]; });
+    }
+    if (Array.isArray(target.footnotes)) {
+      target.footnotes.forEach(function (f) { delete ix[f.id]; });
+    }
+    var keys = Object.keys(payload);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (k === 'annotations') continue;
+      target[k] = payload[k];
+    }
+    target.blocks = Array.isArray(payload.blocks) ? payload.blocks : [];
+    target.footnotes = Array.isArray(payload.footnotes) ? payload.footnotes : [];
+    target._blocksLoaded = true;
+    target.blocks.forEach(function (b) { ix[b.id] = { id: b.id, type: 'block', item: b, parent: target.id }; });
+    target.footnotes.forEach(function (f) { ix[f.id] = { id: f.id, type: 'footnote', item: f, parent: target.id }; });
+    BACK = null;
+    touchLoadedOrder(target.id);
+    return target;
+  }
+
+  function pinText(id) {
+    var tid = textIdOf(id) || id;
+    if (tid) PINNED_TEXTS[tid] = true;
+  }
+
+  function unpinText(id) {
+    var tid = textIdOf(id) || id;
+    if (tid) delete PINNED_TEXTS[tid];
+  }
+
+  function findNeighbourIds(textObj) {
+    var out = [];
+    if (textObj.prevId) out.push(textObj.prevId);
+    if (textObj.nextId) out.push(textObj.nextId);
+    if (out.length === 0 && textObj.workId) {
+      var w = get(textObj.workId);
+      if (w && Array.isArray(w.anchorTexts)) {
+        var idx = w.anchorTexts.indexOf(textObj.id);
+        if (idx > 0) out.push(w.anchorTexts[idx - 1]);
+        if (idx !== -1 && idx + 1 < w.anchorTexts.length) out.push(w.anchorTexts[idx + 1]);
+      }
+    }
+    return out;
+  }
+
+  function prefetchNeighbours(id) {
+    var tid = textIdOf(id) || id;
+    var t = get(tid);
+    if (!t || typeOf(tid) !== 'text') return Promise.resolve([]);
+    var neighbours = findNeighbourIds(t).filter(function (nid) {
+      return nid && !isTextLoaded(nid) && !LOAD_INFLIGHT[nid] && !PREFETCH_INFLIGHT[nid];
+    });
+    if (!neighbours.length || typeof fetch !== 'function') return Promise.resolve([]);
+    var url = '/api/texts?ids=' + neighbours.map(encodeURIComponent).join(',');
+    neighbours.forEach(function (nid) { PREFETCH_INFLIGHT[nid] = true; });
+    return fetch(url, { cache: 'no-store' })
+      .then(function (res) { return res.ok ? res.json() : null; })
+      .then(function (data) {
+        neighbours.forEach(function (nid) { delete PREFETCH_INFLIGHT[nid]; });
+        if (!data || !Array.isArray(data.texts)) return [];
+        return data.texts.map(function (item) {
+          var existing = get(item.id);
+          return existing ? hydrateTextInPlace(existing, item) : item;
+        });
+      })
+      .catch(function () {
+        neighbours.forEach(function (nid) { delete PREFETCH_INFLIGHT[nid]; });
+        return [];
+      });
+  }
+
+  function loadText(id, opts) {
+    opts = opts || {};
+    var tid = textIdOf(id) || id;
+    if (!tid || typeof tid !== 'string') {
+      return Promise.reject(new Error('No chapter was specified.'));
+    }
+    var existing = get(tid);
+    LAST_EXPLICIT_LOAD = tid;
+    if (opts.keep) pinText(tid);
+    if (existing && isTextLoaded(tid) && !opts.force) {
+      touchLoadedOrder(tid);
+      if (opts.prefetch !== false) prefetchNeighbours(tid);
+      return Promise.resolve(existing);
+    }
+    if (LOAD_INFLIGHT[tid] && !opts.force) {
+      return LOAD_INFLIGHT[tid];
+    }
+    if (typeof fetch !== 'function') {
+      return Promise.reject(new Error('Chapter text cannot be fetched in this environment.'));
+    }
+    var req = fetch('/api/texts/' + encodeURIComponent(tid), { cache: 'no-store' })
+      .then(function (res) {
+        if (res.status === 404) throw new Error('Chapter not found.');
+        if (!res.ok) throw new Error('Could not load chapter.');
+        return res.json();
+      }, function () {
+        throw new Error('Could not reach the local server.');
+      })
+      .then(function (payload) {
+        delete LOAD_INFLIGHT[tid];
+        if (!payload || typeof payload !== 'object') {
+          throw new Error('Could not load chapter.');
+        }
+        var target = get(tid);
+        var hydrated;
+        if (target) {
+          hydrated = hydrateTextInPlace(target, payload);
+        } else {
+          A.texts.push(payload);
+          INDEX = null;
+          BACK = null;
+          hydrated = hydrateTextInPlace(payload, payload);
+        }
+        if (opts.prefetch !== false) prefetchNeighbours(tid);
+        return hydrated;
+      }, function (err) {
+        delete LOAD_INFLIGHT[tid];
+        throw err instanceof Error ? err : new Error('Could not load chapter.');
+      });
+    LOAD_INFLIGHT[tid] = req;
+    return req;
+  }
+
   var helpers = {
-    entry: entry, get: get, typeOf: typeOf, label: label, textOf: textOf, provenanceOf: provenanceOf, dateOf: dateOf,
+    entry: entry, get: get, typeOf: typeOf, textIdOf: textIdOf, label: label, textOf: textOf, provenanceOf: provenanceOf, dateOf: dateOf,
     refsFrom: refsFrom, backlinks: backlinks, annotationsOn: annotationsOn, byMotif: byMotif, timeline: timeline,
     locate: locate, agent: agent, formatDate: formatDate, wordCount: wordCount,
+    isTextLoaded: isTextLoaded, loadText: loadText, prefetchNeighbours: prefetchNeighbours, pinText: pinText, unpinText: unpinText,
   };
   Object.keys(helpers).forEach(function (k) {
     Object.defineProperty(A, k, { value: helpers[k], enumerable: false, writable: true, configurable: true });
