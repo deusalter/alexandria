@@ -13,39 +13,7 @@ const GA = Math.PI * (3 - Math.sqrt(5));
 function rng(a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const hash = (i) => { let x = Math.imul(i ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); x ^= x >>> 16; return (x >>> 0) / 4294967296; };
 
-// Glass for each motif: chosen for what the motif is, then kept saturated. sRGB hex.
-const MOTIF_GLASS = {
-  'm-whiteness': '#c9cdd2',   // opal: the colourless all-colour
-  'm-salt': '#b8780c',        // honey
-  'm-doubt': '#5c2a9a',       // amethyst
-  'm-memory-art': '#1a2f96',  // lapis
-  'm-blank': '#006c76',       // peacock
-  'm-archive': '#145e2c',     // bottle green
-  'm-lighthouse': '#d0480c',  // flame
-  'm-names': '#a2164f',       // rose
-  'm-datum': '#6e8212',       // chartreuse
-  'm-forgetting': '#561f62',  // plum
-  'm-sounding': '#0f2270',    // deep ultramarine
-  'm-wreck': '#760e1e',       // garnet
-  'm-footnote': '#8f4c12',    // topaz
-  'm-surveying': '#0a7048',   // emerald
-  'm-tide': '#0a8592',        // aquamarine
-  'm-islands': '#2d7c36',     // jade
-  'm-fathers': '#2149b0',     // cobalt
-  'm-mothers': '#9a0b26',     // ruby
-  'm-fog': '#8a90b2',         // pearl-lilac
-  'm-theuth': '#a88a08',      // citrine
-  'm-preservation': '#a81e16',// carmine
-  'm-ruin': '#8a5a1c',        // ochre
-  'm-circle': '#0e948a',      // turquoise
-  'm-snow': '#5aa8d4',        // ice
-  'm-signal': '#c8260f',      // scarlet
-};
-const FALLBACK = [
-  '#b01030', '#2440b8', '#e0a024', '#00808a', '#7a3fb4', '#1f7a3a', '#ef5a12', '#c0246a',
-  '#0e948a', '#8f4c12', '#5aa8d4', '#6e8212', '#561f62', '#145e2c', '#c8260f', '#0f2270',
-];
-// Deep stained-glass jewel tones for real-archive blooms (same gamut as MOTIF_GLASS so glass stays rich under backlight)
+// Deep stained-glass jewel tones for blooms so glass stays rich under backlight. sRGB hex.
 const LIVE_GLASS = [
   '#9a0b26', '#5c2a9a', '#b8780c', '#d0480c', '#145e2c', '#1a2f96', '#c8380e', '#a2164f',
   '#006c76', '#2149b0', '#8f4c12', '#0a8592', '#760e1e', '#561f62', '#6e8212', '#2d7c36',
@@ -71,7 +39,6 @@ const toLin = (c) => c.map((v) => Math.pow(v, 2.2));
 export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = null, relead = null } = {}) {
   const T = {}; let tt = performance.now();
   const lap = (k) => { const now = performance.now(); T[k] = +(now - tt).toFixed(1); tt = now; };
-  const isLive = !!(A && A.meta && A.meta.live);
   const g = A.makeGraph({ nodes: n, seed });
   const t = A.graphToTyped(g);
   lap('graph');
@@ -150,7 +117,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   const TYPEMUL = [1.2, 0.8, 1.0, 0.85, 1.0, 1.0, 0.95, 1.35, 0.95, 1.1];
   const area = new Float64Array(N);
   let asum = 0;
-  const degExp = isLive ? 0.72 : 0.86;
+  const degExp = 0.72;
   for (let i = 0; i < N; i++) { area[i] = (1 + 0.6 * Math.pow(deg[i], degExp)) * TYPEMUL[type[i]]; asum += area[i]; }
   const A0 = 100, ascale = asum > 0 ? A0 * N / asum : 1;
   const rr = new Float64Array(N);
@@ -296,13 +263,13 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
       if (ly > 0) cy[c] = Math.max(-ly, Math.min(ly, cy[c])); else cy[c] *= 0.9;
     }
   }
-  const SQ = isLive ? 0.94 : 0.8; for (let c = 0; c < C; c++) { cx[c] *= SQ; cy[c] *= SQ; }
+  const SQ = 0.94; for (let c = 0; c < C; c++) { cx[c] *= SQ; cy[c] *= SQ; }
   for (let i = 0; i < N; i++) { x[i] += cx[cl[i]]; y[i] += cy[cl[i]]; }
   offX.fill(0); offY.fill(0); emit('settling the window', true);
   for (let l = 0; l < L; l++) { lotX[l] += cx[lotCluster[l]]; lotY[l] += cy[lotCluster[l]]; }
   // blooms may now overlap at their ragged rims: settle the whole window, collision only
   { const all = Array.from({ length: N }, (_, i) => i);
-    const pullK = isLive ? 0.014 : 0.006;
+    const pullK = 0.014;
     relaxCells(all, x, y, rr, area, 60, (it, alpha, fx, fy) => { for (let i = 0; i < N; i++) { const c = cl[i]; fx[i] += (cx[c] - x[i]) * pullK * alpha; fy[i] += (cy[c] - y[i]) * pullK * alpha; } }, rmaxAll, () => emit('settling the window'));
     relaxCells(all, x, y, rr, area, 24, null, rmaxAll, () => emit('settling the window')); }
   emit('settling the window', true);
@@ -482,19 +449,17 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   // ---------------------------------------------------------------- colour
   const col = new Float32Array(S * 3);
   const clBase = [];
-  const pal = isLive ? LIVE_GLASS : FALLBACK;
-  for (let c = 0; c < C; c++) clBase.push(hexToRgb(MOTIF_GLASS[g.clusters[c].motif] || pal[c % pal.length]));
+  for (let c = 0; c < C; c++) clBase.push(hexToRgb(LIVE_GLASS[c % LIVE_GLASS.length]));
   for (let i = 0; i < N; i++) {
     const c = cl[i]; const hsl = rgbToHsl(clBase[c]);
     const lh = hash(lot[i] * 31 + 7), ch = hash(i * 13 + 5);
-    const pale = g.clusters[c].motif === 'm-whiteness';
-    hsl[0] = (hsl[0] + (lh - 0.5) * (pale ? 0.16 : isLive ? 0.08 : 0.13) + (ch - 0.5) * 0.025 + 1) % 1;
+    hsl[0] = (hsl[0] + (lh - 0.5) * 0.08 + (ch - 0.5) * 0.025 + 1) % 1;
     hsl[1] = clamp01(hsl[1] + (lh - 0.5) * 0.18 + (ch - 0.5) * 0.08);
     const rad = Math.min(1, Math.hypot(x[i] - cx[c], y[i] - cy[c]) / Math.max(clR[c], 1));
-    hsl[0] = (hsl[0] + (rad - 0.5) * (pale ? 0.05 : isLive ? 0.06 : 0.09) + 1) % 1;
-    hsl[2] = Math.max(pale ? 0.45 : 0.16, Math.min(pale ? 0.85 : isLive ? 0.54 : 0.7, hsl[2] + (lh - 0.5) * (isLive ? 0.12 : 0.2) + (ch - 0.5) * 0.1 + (rad - 0.5) * 0.12 + (isHead[i] ? (isLive ? -0.09 : -0.05) : 0) + (type[i] === 2 ? 0.03 : 0)));
+    hsl[0] = (hsl[0] + (rad - 0.5) * 0.06 + 1) % 1;
+    hsl[2] = Math.max(0.16, Math.min(0.54, hsl[2] + (lh - 0.5) * 0.12 + (ch - 0.5) * 0.1 + (rad - 0.5) * 0.12 + (isHead[i] ? -0.09 : 0) + (type[i] === 2 ? 0.03 : 0)));
     // yellows darken towards amber, as honey glass does, never towards olive
-    if (!pale && hsl[0] > 0.085 && hsl[0] < 0.2) { hsl[0] -= Math.max(0, 0.5 - hsl[2]) * 0.16; hsl[2] = Math.max(hsl[2], 0.36); hsl[1] = Math.max(hsl[1], 0.75); }
+    if (hsl[0] > 0.085 && hsl[0] < 0.2) { hsl[0] -= Math.max(0, 0.5 - hsl[2]) * 0.16; hsl[2] = Math.max(hsl[2], 0.36); hsl[1] = Math.max(hsl[1], 0.75); }
     const rgb = toLin(hslToRgb(hsl));
     col[i * 3] = rgb[0]; col[i * 3 + 1] = rgb[1]; col[i * 3 + 2] = rgb[2];
   }
@@ -511,8 +476,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     return [...m.values()].filter((r) => r.n >= minCount).sort((p, q) => q.n - p.n);
   };
   const cKeys = new Map(), lKeys = new Map();
-  const bloomAgg = agg((a, b) => { const ca = cl[a], cb = cl[b]; if (ca === cb) return null; const k = ca < cb ? ca * 1000 + cb : cb * 1000 + ca; let r = cKeys.get(k); if (!r) { r = [Math.min(ca, cb), Math.max(ca, cb)]; cKeys.set(k, r); } return r; }, isLive ? 1 : 3);
-  const lotAgg = agg((a, b) => { const la = lot[a], lb = lot[b]; if (la === lb) return null; const k = la < lb ? la * 100000 + lb : lb * 100000 + la; let r = lKeys.get(k); if (!r) { r = [Math.min(la, lb), Math.max(la, lb)]; lKeys.set(k, r); } return r; }, isLive ? 1 : 2);
+  const bloomAgg = agg((a, b) => { const ca = cl[a], cb = cl[b]; if (ca === cb) return null; const k = ca < cb ? ca * 1000 + cb : cb * 1000 + ca; let r = cKeys.get(k); if (!r) { r = [Math.min(ca, cb), Math.max(ca, cb)]; cKeys.set(k, r); } return r; }, 1);
+  const lotAgg = agg((a, b) => { const la = lot[a], lb = lot[b]; if (la === lb) return null; const k = la < lb ? la * 100000 + lb : lb * 100000 + la; let r = lKeys.get(k); if (!r) { r = [Math.min(la, lb), Math.max(la, lb)]; lKeys.set(k, r); } return r; }, 1);
 
   // ---------------------------------------------------------------- what adjacency means here, counted
   let sharedRelated = 0, neighbourPairs = 0, relShare = 0;
@@ -533,9 +498,9 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     const ref = g.nodes[i].ref; if (ref) { const d = A.dateOf(ref); if (d && +d.slice(0, 4) === year[i]) { const m = +d.slice(5, 7), dd = +d.slice(8, 10); f = ((m - 1) * 30.5 + dd) / 366; } }
     yearF[i] = year[i] + f;
   }
-  const opal = g.clusters.map((c) => c.motif === 'm-whiteness');
+  const opal = g.clusters.map(() => false);
   const world = {
-    yearF, opal, isLive,
+    yearF, opal,
     g, t, N, E, C, L, V, S, src, dst, ek, ep, econf, type, cl, prov, deg, year, real, off, adj, adjE,
     lot, lotHead, lotCluster, lotMembers, mainLot, motifNode, isHead,
     area, rr, SX, SY, SW, polys, cellVerts, cvOff, cvData, cvNb, cellArea, incX, incY, incR, col,
@@ -732,7 +697,7 @@ export function computeBloomRoutes(W) {
     const routes = routeFrom(W, from, targets, {
       penalty: (e) => {
         const p = W.LE_c0[e], q = W.LE_c1[e];
-        if (W.isLive && q < 0) return 6.0;
+        if (q < 0) return 6.0;
         if (p >= W.N || q < 0 || q >= W.N) return 0.75;
         return (W.cl[p] === a && W.cl[q] === a) ? 1 : 2.6;
       },
