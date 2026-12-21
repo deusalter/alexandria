@@ -23,14 +23,14 @@
     return [r, g, b].map(v => clamp(v, 0, 255));
   }
   function afterglow(iso, day) {
-    const today = (AX.A && AX.A.meta && AX.A.meta.today) || '2026-12-14';
+    const today = (AX.A && AX.A.meta && AX.A.meta.today) || new Date().toISOString().slice(0, 10);
     const yrs = iso ? (Date.parse(today) - Date.parse(iso)) / 3.15576e10 : 8;
     const y = clamp(isNaN(yrs) ? 0.5 : yrs / 16, 0, 1);
     const [r, g, b] = kelvin(4200 - y * 2900);
     const k = day ? (0.44 - y * 0.06) : (0.94 - y * 0.22);
     return `rgb(${(r * k) | 0},${(g * k) | 0},${(b * k) | 0})`;
   }
-  // The same afterglow used as the ink of words (her note dates, the memory years): warmed toward the
+  // The same afterglow used as the ink of words (your note dates, the memory years): warmed toward the
   // lamp at night, toward lamp-black by day, until it reads at 4.5:1 or better on the leaf.
   function afterglowInk(iso, day) {
     let c = afterglow(iso, day).match(/\d+/g).map(Number);
@@ -96,9 +96,9 @@
     manuscriptsOnShelf: true,
     swatch: { ground: '#10132E', leaf: '#15120E', ink: '#D3CAB7', accent: '#E9A95B', chips: ['#10132E', '#15120E', '#E9A95B'] },
     graph: 'celestial',
-    reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, her notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under each book spine, the hairline’s ember colour marks how long since she last opened it.',
+    reading: 'Light is ink: the book sits in warm Literata inside a lamp-black shadow well, your notes stand on the right under a warm flame, and agents speak on the left in borrowed light — moon phase for Claude Code (Newsreader), shuttered slit for Codex (Commit Mono), phosphor grains for Antigravity (Archivo). Under each book spine, the hairline’s ember colour marks how long since you last opened it.',
     slots: {
-      /* ---------- 1. The Lamplit Stacks (89 works + 3 manuscripts) ---------- */
+      /* ---------- 1. The Lamplit Stacks (works and manuscripts) ---------- */
       shelf(el, ctx, AX) {
         const stacks = document.createElement('div');
         stacks.className = 'luc-stacks';
@@ -121,7 +121,7 @@
           id: m.id,
           title: m.title,
           short: m.title,
-          author: 'Ines Varley',
+          author: 'Yours',
           heightMm: 264,
           spineMm: Math.round(24 + m.words / 5500),
           spineColor: '#5B3D1C',
@@ -129,7 +129,7 @@
           acquired: m.started,
           isMs: true,
         }));
-        // Her three manuscripts stand first, matching keyboard arrow order (manuscripts -> works)
+        // Your manuscripts stand first, matching keyboard arrow order (manuscripts -> works)
         const all = msList.concat(ctx.works);
         const maxH = Math.max(...all.map(w => softH(w.heightMm || 210)));
         const spines = {};
@@ -302,7 +302,7 @@
         const fonts = document.fonts ? document.fonts.load(FS + 'px ' + getComputedStyle(row.querySelector('.luc-st')).fontFamily).catch(() => {}) : Promise.resolve();
         fonts.then(() => requestAnimationFrame(() => {
           for (const id in spines) fit(spines[id], spines[id].firstChild);
-          // Moving landmark ticks under the shelf rule (years for acquired, initials for author, plus Hers)
+          // Moving landmark ticks under the shelf rule (years for acquired, initials for author, plus Yours)
           const addTick = (x, text, cls) => {
             const t = document.createElement('div');
             t.className = 'luc-tick' + (cls ? ' ' + cls : '');
@@ -312,7 +312,7 @@
           };
           if (msList.length && spines[msList[0].id]) {
             const firstMs = spines[msList[0].id], lastMs = spines[msList[msList.length - 1].id];
-            addTick((firstMs.offsetLeft + lastMs.offsetLeft + lastMs.offsetWidth) / 2, 'Hers', 'is-ms');
+            addTick((firstMs.offsetLeft + lastMs.offsetLeft + lastMs.offsetWidth) / 2, 'Yours', 'is-ms');
           }
           let lastTag = null, lastX = -999;
           const minGap = (ctx.sort === 'author' ? 40 : 54) * S;
@@ -382,7 +382,7 @@
         const isDay = ctx.light === 'day';
         const colH = Math.max(1, P.col.offsetHeight * z);
         const colTop = colR.top;
-        // Plot her annotations (Reader) or blocks with marks as blackbody-coloured ember pips along the rail
+        // Plot your annotations (Reader) or blocks with marks as blackbody-coloured ember pips along the rail
         const marks = P.col.querySelectorAll('mark.hl[data-a]');
         const seenIds = new Set();
         marks.forEach(m => {

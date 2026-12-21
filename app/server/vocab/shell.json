@@ -7,7 +7,7 @@
     "codex": "codex",
     "antigravity": "antigravity"
   },
-  "description": "Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order or pull forward Library works, arrange memory and discovery lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.",
+  "description": "Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order, pull forward, or group Library works, gather passages side by side, trace a thread across works, fold a chapter to key paragraphs, set a writing desk with reference material beside a chapter, arrange memory and discovery lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.",
   "themes": {
     "mordant": {
       "name": "Mordant",
@@ -80,9 +80,9 @@
     "planet"
   ],
   "limits": [
-    "Her own words are never changed (text.edit, words.edit, memory.edit, note.edit, manuscript.edit, and regions her-words/manuscript/text/words are always refused).",
+    "The person's own words are never changed (text.edit, words.edit, memory.edit, note.edit, manuscript.edit, and regions your-words/manuscript/text/words are always refused).",
     "Provenance marks are never hidden or restyled (regions marks/provenance are always refused).",
-    "Her notes stay on the right margin or inline under paragraphs, never on the left (agents' side).",
+    "The person's notes stay on the right margin or inline under paragraphs, never on the left (agents' side).",
     "Agent glosses and Studio chapters may be folded to a mark, never hidden.",
     "Reading limits: size 17-24 px, leading 1.45-1.8, measure 56-72 ch, warmth -1..1, contrast 0.85..1, minimum 7:1 contrast."
   ],
@@ -224,7 +224,7 @@
                 "type": "enum",
                 "required": true,
                 "values": ["margin", "inline"],
-                "description": "Place her notes in the right margin or inline under their paragraphs (never on the left)."
+                "description": "Place the notes in the right margin or inline under their paragraphs (never on the left)."
               }
             }
           },
@@ -349,7 +349,7 @@
       }
     },
     "list.arrange": {
-      "description": "Arrange the active list, agent filter, group filter, or sort order on Her memory, Agents' memory, or Discoveries.",
+      "description": "Arrange the active list, agent filter, group filter, or sort order on human-memory (the person's journal), Agents' memory, or Discoveries.",
       "targets": {
         "description": "Object specifying which list surface to arrange.",
         "shapes": [
@@ -374,12 +374,12 @@
               "list": {
                 "type": "enum",
                 "values": ["entries", "notes"],
-                "description": "Show Journals/letters/conversations ('entries') or Her notes in books ('notes')."
+                "description": "Show Journals/letters/conversations ('entries') or the notes in books ('notes')."
               },
               "order": {
                 "type": "enum",
                 "values": ["chronological", "reverse", "kind", "count", "title"],
-                "description": "Sort order for Her memory."
+                "description": "Sort order for human-memory (the person's journal)."
               }
             }
           },
@@ -495,28 +495,293 @@
           "description": "Revert scope: 'last' steps back the last batch; 'all' (or omitted) reverts everything."
         }
       }
+    },
+    "passages.gather": {
+      "description": "Lay 2 to 6 real passages side by side on one reading spread.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["reader", "studio", "library", "human-memory", "agent-memory", "discovery", "graph"]
+              }
+            }
+          }
+        ],
+        "description": "Optional surface object, empty object, or null."
+      },
+      "params": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "maxLength": 120,
+          "description": "Short title for the gathered spread."
+        },
+        "passages": {
+          "type": "array",
+          "required": true,
+          "minItems": 2,
+          "maxItems": 6,
+          "description": "2 to 6 real archive passages laid side by side.",
+          "items": {
+            "type": "object",
+            "strictFields": true,
+            "fields": {
+              "ref": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Existing block, passage, footnote, chapter, note, or memory ref."
+              },
+              "start": {
+                "type": "number",
+                "integer": true,
+                "min": 0,
+                "description": "Optional exact start character offset in the referenced text."
+              },
+              "end": {
+                "type": "number",
+                "integer": true,
+                "min": 1,
+                "description": "Optional exact end character offset in the referenced text."
+              },
+              "quote": {
+                "type": "string",
+                "description": "Optional verbatim substring from the referenced text."
+              }
+            }
+          }
+        }
+      }
+    },
+    "thread.follow": {
+      "description": "Trace one idea or character across 3 to 24 real passages in order, each stop opening the real page.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["reader", "studio", "library", "human-memory", "agent-memory", "discovery", "graph"]
+              }
+            }
+          }
+        ],
+        "description": "Optional surface object, empty object, or null."
+      },
+      "params": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "maxLength": 120,
+          "description": "Short title for the thread."
+        },
+        "stops": {
+          "type": "array",
+          "required": true,
+          "minItems": 3,
+          "maxItems": 24,
+          "description": "3 to 24 ordered stops, each naming a real ref and why it belongs.",
+          "items": {
+            "type": "object",
+            "strictFields": true,
+            "fields": {
+              "ref": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "description": "Existing block, passage, footnote, chapter, note, or memory ref for this stop."
+              },
+              "start": {
+                "type": "number",
+                "integer": true,
+                "min": 0,
+                "description": "Optional start character offset."
+              },
+              "end": {
+                "type": "number",
+                "integer": true,
+                "min": 1,
+                "description": "Optional end character offset."
+              },
+              "quote": {
+                "type": "string",
+                "description": "Optional verbatim substring from the referenced text."
+              },
+              "why": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "maxLength": 240,
+                "description": "One short sentence explaining this stop's place in the thread."
+              }
+            }
+          }
+        }
+      }
+    },
+    "page.fold": {
+      "description": "Fold a chapter to the paragraphs that carry its argument; all other paragraphs become a thin line that opens, so nothing is hidden.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["reader"]
+              }
+            }
+          }
+        ],
+        "description": "Optional { surface: 'reader' }, empty object, or null."
+      },
+      "params": {
+        "text": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "description": "Existing chapter/text id to fold."
+        },
+        "keep": {
+          "type": "array",
+          "required": true,
+          "minItems": 1,
+          "description": "Block ids from that chapter to keep open; remaining blocks fold to expandable lines.",
+          "items": {
+            "type": "string",
+            "nonEmpty": true
+          }
+        }
+      }
+    },
+    "library.group": {
+      "description": "Shelf books and manuscripts into 2 to 8 named groups by an idea; any works left out stand in a final unnamed group.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["library"]
+              }
+            }
+          }
+        ],
+        "description": "Optional { surface: 'library' }, empty object, or null."
+      },
+      "params": {
+        "title": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "maxLength": 120,
+          "description": "Short title for this shelf grouping."
+        },
+        "groups": {
+          "type": "array",
+          "required": true,
+          "minItems": 2,
+          "maxItems": 8,
+          "description": "2 to 8 named groups of real work or manuscript ids.",
+          "items": {
+            "type": "object",
+            "fields": {
+              "name": {
+                "type": "string",
+                "required": true,
+                "nonEmpty": true,
+                "maxLength": 27,
+                "description": "Group name (under 28 characters)."
+              },
+              "ids": {
+                "type": "array",
+                "required": true,
+                "minItems": 1,
+                "description": "Real work or manuscript ids in this group.",
+                "items": {
+                  "type": "string",
+                  "nonEmpty": true
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "desk.set": {
+      "description": "Set the writing desk around a draft chapter with 1 to 5 real notes, passages, or memories open beside it.",
+      "targets": {
+        "allowNull": true,
+        "allowEmptyObject": true,
+        "shapes": [
+          {
+            "fields": {
+              "surface": {
+                "type": "enum",
+                "required": false,
+                "values": ["studio"]
+              }
+            }
+          }
+        ],
+        "description": "Optional { surface: 'studio' }, empty object, or null."
+      },
+      "params": {
+        "chapter": {
+          "type": "string",
+          "required": true,
+          "nonEmpty": true,
+          "description": "Existing manuscript chapter id to open on the desk."
+        },
+        "beside": {
+          "type": "array",
+          "required": true,
+          "minItems": 1,
+          "maxItems": 5,
+          "description": "1 to 5 real archive refs (notes, passages, blocks, memories) laid beside the draft.",
+          "items": {
+            "type": "string",
+            "nonEmpty": true
+          }
+        }
+      }
     }
   },
   "forbidden": [
     {
       "verb": "text.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     },
     {
       "verb": "words.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     },
     {
       "verb": "memory.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     },
     {
       "verb": "note.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     },
     {
       "verb": "manuscript.edit",
-      "reason": "Her own words are never changed by an agent."
+      "reason": "Your own words are never changed by an agent."
     }
   ],
   "examples": [
@@ -546,7 +811,7 @@
       "name": "Reader notes and measure",
       "agent": "codex",
       "request": "Bring my notes beside the text.",
-      "say": "Folded agents' glosses to marks, set her notes inline under their paragraphs, and tuned the column to 66 characters.",
+      "say": "Folded agents' glosses to marks, set your notes inline under their paragraphs, and tuned the column to 66 characters.",
       "do": [
         {
           "agent": "codex",
@@ -560,7 +825,7 @@
           "verb": "layout.arrange",
           "target": { "surface": "reader", "region": "notes" },
           "params": { "place": "inline" },
-          "reason": "Her notes set inline under the paragraphs they answer."
+          "reason": "Your notes set inline under the paragraphs they answer."
         },
         {
           "agent": "codex",
@@ -590,6 +855,47 @@
           "target": { "surface": "library" },
           "params": { "by": "marked" },
           "reason": "Order the shelf by annotation count, most marked first."
+        }
+      ]
+    },
+    {
+      "name": "Gather passages side by side",
+      "agent": "claude-code",
+      "request": "Put these two passages about memory side by side.",
+      "say": "Laid the two memory passages side by side on one spread.",
+      "do": [
+        {
+          "agent": "claude-code",
+          "verb": "passages.gather",
+          "target": { "surface": "reader" },
+          "params": {
+            "title": "Writing and memory",
+            "passages": [
+              { "ref": "t-book-a-1:2" },
+              { "ref": "t-book-b-3:4" }
+            ]
+          },
+          "why": "Compare both arguments about memory side by side.",
+          "reason": "Compare both arguments about memory side by side."
+        }
+      ]
+    },
+    {
+      "name": "Set the writing desk",
+      "agent": "codex",
+      "request": "Set my desk for chapter 1 with the notes I need.",
+      "say": "Opened chapter 1 with two source passages beside it.",
+      "do": [
+        {
+          "agent": "codex",
+          "verb": "desk.set",
+          "target": { "surface": "studio" },
+          "params": {
+            "chapter": "ms-draft-1/01",
+            "beside": ["t-book-a-1:2", "a-001"]
+          },
+          "why": "Keep the opening draft beside its primary source and note.",
+          "reason": "Keep the opening draft beside its primary source and note."
         }
       ]
     }

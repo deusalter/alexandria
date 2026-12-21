@@ -81,7 +81,7 @@
       case 'summons': return x.response.join('\n\n');
       case 'discovery': return x.thesis + '\n\n' + x.explanation;
       case 'manuscript': return x.synopsis.join('\n\n');
-      case 'agent': return x.self;
+      case 'agent': return '';
       case 'person': return x.note || x.oneLine || '';
       default: return '';
     }

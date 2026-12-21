@@ -496,15 +496,15 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
   };
 }
 
-async function scanExistingMemoryIds(herDir) {
-  const entries = await listDirEntries(herDir);
+async function scanExistingMemoryIds(yourDir) {
+  const entries = await listDirEntries(yourDir);
   const existingIds = new Set();
   const existingFiles = new Set();
 
   for (const entry of entries) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
     existingFiles.add(entry.name);
-    const filePath = safeResolve(herDir, entry.name);
+    const filePath = safeResolve(yourDir, entry.name);
     try {
       const raw = await fs.readFile(filePath, 'utf8');
       const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw);
@@ -550,8 +550,8 @@ export async function createMemoryEntry(archiveDir, body) {
       ? body.kind.trim()
       : 'journal';
 
-  const herDir = safeResolve(archiveDir, 'memory', 'her');
-  const { existingIds, existingFiles } = await scanExistingMemoryIds(herDir);
+  const yourDir = safeResolve(archiveDir, 'memory', 'yours');
+  const { existingIds, existingFiles } = await scanExistingMemoryIds(yourDir);
 
   const slug = slugify(title, 'entry');
 
@@ -578,7 +578,7 @@ export async function createMemoryEntry(archiveDir, body) {
     filename = `${date}-${slug}-${suffix}.md`;
   }
 
-  const filePath = safeResolve(herDir, filename);
+  const filePath = safeResolve(yourDir, filename);
   const frontMatter = [
     '---',
     `id: ${yamlScalar(id)}`,

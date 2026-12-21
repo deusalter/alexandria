@@ -1,0 +1,156 @@
+{
+  "passages.gather": {
+    "agent": "claude",
+    "place": "reader",
+    "request": "Put the openings of Walden and Frankenstein side by side.",
+    "reply": {
+      "say": "Laid the openings of Walden and Frankenstein side by side so their first-person addresses face each other.",
+      "do": [
+        {
+          "verb": "passages.gather",
+          "target": { "surface": "reader" },
+          "params": {
+            "title": "Solitude and departure",
+            "passages": [
+              {
+                "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:1",
+                "start": 0,
+                "end": 90,
+                "quote": "When I wrote the following pages, or rather the bulk of them, I lived alone, in the woods,"
+              },
+              {
+                "ref": "t-frankenstein-1:4",
+                "start": 0,
+                "end": 35,
+                "quote": "I am already far north of London, a"
+              }
+            ]
+          },
+          "why": "Compare Thoreau's retreat to the woods beside Walton's push north."
+        }
+      ]
+    }
+  },
+  "thread.follow": {
+    "agent": "antigravity",
+    "place": "reader",
+    "request": "Trace how these books open an inquiry across three works.",
+    "reply": {
+      "say": "Traced three openings from naming, to solitude, to setting out north.",
+      "do": [
+        {
+          "verb": "thread.follow",
+          "target": { "surface": "reader" },
+          "params": {
+            "title": "How an inquiry begins",
+            "stops": [
+              {
+                "ref": "t-moby-dick-pre-2:1",
+                "quote": "The pale Usher",
+                "why": "Melville begins with a compiler dusting old lexicons."
+              },
+              {
+                "ref": "t-walden-and-on-the-duty-of-civil-disobedience-2:1",
+                "quote": "I lived alone, in the woods",
+                "why": "Thoreau grounds his account in solitary residence."
+              },
+              {
+                "ref": "t-frankenstein-1:3",
+                "quote": "commencement of an enterprise",
+                "why": "Shelley frames discovery as an enterprise written home."
+              }
+            ]
+          },
+          "why": "Follow three framing stances in order across the library."
+        }
+      ]
+    }
+  },
+  "page.fold": {
+    "agent": "codex",
+    "place": "reader",
+    "request": "Fold Economy to its opening thesis paragraphs.",
+    "reply": {
+      "say": "Folded Economy to its first and third paragraphs; the rest remain expandable in place.",
+      "do": [
+        {
+          "verb": "page.fold",
+          "target": { "surface": "reader" },
+          "params": {
+            "text": "t-walden-and-on-the-duty-of-civil-disobedience-2",
+            "keep": [
+              "t-walden-and-on-the-duty-of-civil-disobedience-2:1",
+              "t-walden-and-on-the-duty-of-civil-disobedience-2:3"
+            ]
+          },
+          "why": "Keep the premise and address to readers open while folding intermediate paragraphs."
+        }
+      ]
+    }
+  },
+  "library.group": {
+    "agent": "codex",
+    "place": "library",
+    "request": "Group the library by voyages, reflection, and natural history.",
+    "reply": {
+      "say": "Shelved the library into Voyages, Reflection, and Natural History; remaining works stand in the last group.",
+      "do": [
+        {
+          "verb": "library.group",
+          "target": { "surface": "library" },
+          "params": {
+            "title": "Voyages, reflection, and nature",
+            "groups": [
+              {
+                "name": "Voyages & expeditions",
+                "ids": [
+                  "w-moby-dick",
+                  "w-heart-of-darkness",
+                  "w-frankenstein"
+                ]
+              },
+              {
+                "name": "Essays & philosophy",
+                "ids": [
+                  "w-phaedrus",
+                  "w-essays-by-ralph-waldo-emerson",
+                  "w-walden-and-on-the-duty-of-civil-disobedience"
+                ]
+              },
+              {
+                "name": "Natural history",
+                "ids": [
+                  "w-on-the-origin-of-species-by-means-of-natural-selection"
+                ]
+              }
+            ]
+          },
+          "why": "Shelf books by thematic lens while keeping ungrouped works visible at the end."
+        }
+      ]
+    }
+  },
+  "desk.set": {
+    "agent": "claude",
+    "place": "studio",
+    "request": "Set my desk for chapter 1 with the passages and note I am drawing on.",
+    "reply": {
+      "say": "Opened chapter 1 with the Walden opening and your note laid beside it.",
+      "do": [
+        {
+          "verb": "desk.set",
+          "target": { "surface": "studio" },
+          "params": {
+            "chapter": "ms-field-notes/01",
+            "beside": [
+              "t-walden-and-on-the-duty-of-civil-disobedience-2:1",
+              "t-phaedrus-1:1",
+              "a-001"
+            ]
+          },
+          "why": "Keep the draft beside its two source passages and margin note."
+        }
+      ]
+    }
+  }
+}

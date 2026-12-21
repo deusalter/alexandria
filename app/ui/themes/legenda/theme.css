@@ -17,8 +17,8 @@ html[data-theme=legenda] {
   --accent: #2438C8;
 
   --p-book: #24232B;
-  --p-her: #2438C8;
-  --ink-her: #2438C8;
+  --p-you: #2438C8;
+  --ink-you: #2438C8;
   --p-correspondent: #734A26;
   --p-claude: #B31D5B;
   --p-codex: #077052;
@@ -34,7 +34,7 @@ html[data-theme=legenda] {
   --head-ink: #24232B;
 
   --f-text: "Junicode", Georgia, serif;
-  --f-her: "Alegreya", Georgia, serif;
+  --f-you: "Alegreya", Georgia, serif;
   --f-display: "Bodoni Moda", Georgia, serif;
   --f-label: "Bodoni Moda", Georgia, serif;
   --f-mono: "IBM Plex Mono", monospace;
@@ -112,8 +112,8 @@ html[data-theme=legenda][data-light=night] {
   --accent: #8D9CFF;
 
   --p-book: #D3CCBD;
-  --p-her: #8D9CFF;
-  --ink-her: #8D9CFF;
+  --p-you: #8D9CFF;
+  --ink-you: #8D9CFF;
   --p-correspondent: #C9A070;
   --p-claude: #FF7DB0;
   --p-codex: #48D3A3;
@@ -231,8 +231,8 @@ html[data-theme=legenda] .place::before {
 }
 html[data-theme=legenda] .place[href="#library"]::before      { background: var(--lg-tomato); }
 html[data-theme=legenda] .place[href="#reader"]::before       { background: var(--lg-leaf); }
-html[data-theme=legenda] .place[href="#studio"]::before       { background: var(--p-her); }
-html[data-theme=legenda] .place[href="#human-memory"]::before { background: repeating-linear-gradient(180deg, var(--p-her) 0 2px, var(--leaf) 2px 3.2px); }
+html[data-theme=legenda] .place[href="#studio"]::before       { background: var(--p-you); }
+html[data-theme=legenda] .place[href="#human-memory"]::before { background: repeating-linear-gradient(180deg, var(--p-you) 0 2px, var(--leaf) 2px 3.2px); }
 html[data-theme=legenda] .place[href="#agent-memory"]::before { background: linear-gradient(180deg, var(--p-claude) 0 33%, var(--p-codex) 33% 66%, var(--p-antigravity) 66% 100%); }
 html[data-theme=legenda] .place[href="#discovery"]::before    { background: var(--lg-yolk-deep); }
 html[data-theme=legenda] .place[href="#graph"]::before        { background: var(--lg-cerulean); }
@@ -369,11 +369,11 @@ html[data-theme=legenda] .ld-title {
   letter-spacing: -.01em;
 }
 html[data-theme=legenda] .ld-note p {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: calc(16.5px * var(--ax-scale, 1));
   line-height: 1.44;
-  color: var(--ink-her);
+  color: var(--ink-you);
 }
 html[data-theme=legenda] .open-btn {
   display: inline-flex;
@@ -399,7 +399,7 @@ html[data-theme=legenda] .open-btn::before {
 }
 html[data-theme=legenda] .open-btn:hover { color: var(--accent); border-color: var(--accent); filter: none; }
 html[data-theme=legenda] .open-btn .k { margin-left: auto; font-size: calc(11px * var(--ax-scale, 1)); color: var(--ink-soft); opacity: 1; }
-html[data-theme=legenda] .ms-link .mt { font-family: var(--f-her); font-style: italic; font-size: 16px; color: var(--ink-her); }
+html[data-theme=legenda] .ms-link .mt { font-family: var(--f-you); font-style: italic; font-size: 16px; color: var(--ink-you); }
 html[data-theme=legenda] .ms-link.on .mt { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: 3px; }
 
 /* Corpus Libri shelf slot — two balanced shelves, zero sideways scroll */
@@ -449,7 +449,7 @@ html[data-theme=legenda] .ms-link.on .mt { text-decoration: underline; text-deco
   white-space: nowrap;
   pointer-events: none;
 }
-.lg-marker.lg-marker-ms { color: var(--p-her); }
+.lg-marker.lg-marker-ms { color: var(--p-you); }
 .lg-marker-tick {
   position: absolute;
   bottom: calc(23px * var(--ax-scale, 1));
@@ -489,12 +489,12 @@ html[data-theme=legenda] .ms-link.on .mt { text-decoration: underline; text-deco
     repeating-linear-gradient(-48deg, color-mix(in srgb, var(--genus) 28%, transparent) 0 1px, transparent 1px 6.8px);
 }
 .lg-spine.lg-ms {
-  border-color: color-mix(in srgb, var(--p-her) 68%, var(--ink-soft));
+  border-color: color-mix(in srgb, var(--p-you) 68%, var(--ink-soft));
 }
 .lg-spine.lg-ms .lg-spine-fill {
   background:
-    repeating-linear-gradient(180deg, color-mix(in srgb, var(--p-her) 26%, transparent) 0 1px, transparent 1px 7px),
-    color-mix(in srgb, var(--p-her) 12%, transparent);
+    repeating-linear-gradient(180deg, color-mix(in srgb, var(--p-you) 26%, transparent) 0 1px, transparent 1px 7px),
+    color-mix(in srgb, var(--p-you) 12%, transparent);
 }
 html[data-theme=legenda][data-light=night] .lg-spine {
   border-color: color-mix(in srgb, var(--ink-soft) 72%, transparent);
@@ -554,10 +554,10 @@ html[data-theme=legenda][data-light=night] .lg-marker.lg-marker-ms {
   padding: 1px 3.5px;
 }
 .lg-spine.lg-ms .lg-spine-ttl {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-weight: 500;
-  color: var(--ink-her);
+  color: var(--ink-you);
   background: var(--leaf);
 }
 html[data-theme=legenda][data-light=night] .lg-spine.lg-ms .lg-spine-ttl {
@@ -580,7 +580,7 @@ html[data-theme=legenda][data-light=night] .lg-spine.lg-ms .lg-spine-ttl {
   display: block;
   width: calc(2.2px * var(--ax-scale, 1));
   height: calc(6px * var(--ax-scale, 1));
-  background: var(--p-her);
+  background: var(--p-you);
 }
 /* Yolk bookmark ribbon below shelf line for readable anchor texts */
 .lg-ribbon {
@@ -714,12 +714,12 @@ html[data-theme=legenda] .text-title {
   color: var(--ink);
 }
 html[data-theme=legenda] .studio .text-title {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-stretch: 100%;
   font-size: 44px;
   line-height: 1.08;
 }
-html[data-theme=legenda] .studio .chap { color: var(--p-her); }
+html[data-theme=legenda] .studio .chap { color: var(--p-you); }
 html[data-theme=legenda] .desk a {
   font: italic 400 13.5px/1.4 var(--f-display);
   letter-spacing: 0;
@@ -744,19 +744,19 @@ html[data-theme=legenda] .speaker {
 }
 html[data-theme=legenda] .fn-head { border-top: 1px solid var(--ink-soft); }
 html[data-theme=legenda] .blk.footnote { font-size: .84em; line-height: 1.54; color: color-mix(in srgb, var(--ink) 88%, var(--leaf)); }
-html[data-theme=legenda] .fnref, html[data-theme=legenda] .fnmark { color: var(--p-her); font-family: var(--f-label); }
+html[data-theme=legenda] .fnref, html[data-theme=legenda] .fnmark { color: var(--p-you); font-family: var(--f-label); }
 
 /* Studio editable manuscript */
 html[data-theme=legenda] .manuscript {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   color: var(--ink);
   font-size: calc(var(--text-size) - 1px);
   line-height: 1.56;
 }
-html[data-theme=legenda] .studio .column { caret-color: var(--p-her); }
+html[data-theme=legenda] .studio .column { caret-color: var(--p-you); }
 html[data-theme=legenda] .chapters { border-left: 1px solid var(--lg-rule-2); padding-left: 16px; }
 html[data-theme=legenda] .chl {
-  font: italic 400 14.5px/1.45 var(--f-her);
+  font: italic 400 14.5px/1.45 var(--f-you);
   color: var(--ink);
   padding: 2px 0;
 }
@@ -769,7 +769,7 @@ html[data-theme=legenda] .chl .label { letter-spacing: .06em; font-size: 10px; w
 html[data-theme=legenda] .chl.st-unwritten,
 html[data-theme=legenda] .chl.st-stalled { opacity: 1; color: var(--ink-soft); }
 html[data-theme=legenda] .chl:hover,
-html[data-theme=legenda] .chl.on { color: var(--ink-her); text-decoration-color: var(--p-her); }
+html[data-theme=legenda] .chl.on { color: var(--ink-you); text-decoration-color: var(--p-you); }
 
 /* In-text highlights: kind is stroke shape + colour (greyscale-legible) */
 html[data-theme=legenda] mark.hl {
@@ -786,25 +786,25 @@ html[data-theme=legenda] mark.hl {
 html[data-theme=legenda] mark.hl.k-note,
 html[data-theme=legenda] mark.hl.k-crossref {
   background-image: none;
-  border-bottom: 1.4px solid color-mix(in srgb, var(--p-her) 72%, transparent);
+  border-bottom: 1.4px solid color-mix(in srgb, var(--p-you) 72%, transparent);
 }
 html[data-theme=legenda] mark.hl.k-objection {
   background-image: none;
-  text-decoration: underline wavy 1.3px var(--p-her);
+  text-decoration: underline wavy 1.3px var(--p-you);
   text-underline-offset: 3px;
 }
 html[data-theme=legenda] mark.hl.k-question {
   background-image: none;
-  text-decoration: underline dotted 1.6px var(--p-her);
+  text-decoration: underline dotted 1.6px var(--p-you);
   text-underline-offset: 3px;
 }
 html[data-theme=legenda] mark.hl.lit,
 html[data-theme=legenda] .flash {
-  outline: 1.5px dotted var(--p-her);
+  outline: 1.5px dotted var(--p-you);
   outline-offset: 2px;
 }
 
-/* ------------------------------------------------------------------ RIGHT margin: Her notes (wet Admiralty blue ink) */
+/* ------------------------------------------------------------------ RIGHT margin: Your notes (wet Admiralty blue ink) */
 html[data-theme=legenda] .note { font-size: 15.5px; line-height: 1.44; }
 html[data-theme=legenda] .note .nd {
   font: 500 10px/1.25 var(--f-label);
@@ -814,11 +814,11 @@ html[data-theme=legenda] .note .nd {
   margin-bottom: 5px;
 }
 html[data-theme=legenda] .note .nt {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   font-size: 16px;
   line-height: 1.44;
-  color: var(--ink-her);
+  color: var(--ink-you);
   text-wrap: pretty;
 }
 html[data-theme=legenda] .lg-lead {
@@ -837,21 +837,21 @@ html[data-theme=legenda] .xref {
 }
 html[data-theme=legenda] .xref:hover { color: var(--accent); border-bottom-color: var(--accent); }
 html[data-theme=legenda] .xref .xp { font-style: normal; font-size: 10px; letter-spacing: .15em; }
-html[data-theme=legenda] .tether.her {
-  stroke: var(--p-her);
+html[data-theme=legenda] .tether.you {
+  stroke: var(--p-you);
   stroke-width: 1.1;
   opacity: .52;
 }
 html[data-theme=legenda] .note.inline {
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
   padding-left: 14px;
 }
 html[data-theme=legenda] .note-input {
-  font: italic 16px/1.4 var(--f-her);
-  color: var(--ink-her);
+  font: italic 16px/1.4 var(--f-you);
+  color: var(--ink-you);
   border: 0;
-  border-left: 2px solid var(--p-her);
-  border-bottom: 1px dotted var(--p-her);
+  border-left: 2px solid var(--p-you);
+  border-bottom: 1px dotted var(--p-you);
   padding: 6px 8px;
 }
 
@@ -1023,23 +1023,23 @@ html[data-theme=legenda] .ask-a {
   padding: 4px 0;
 }
 html[data-theme=legenda] .ask-input {
-  font: italic 16px/1.4 var(--f-her);
-  color: var(--ink-her);
-  border-bottom: 1px dotted var(--p-her);
+  font: italic 16px/1.4 var(--f-you);
+  color: var(--ink-you);
+  border-bottom: 1px dotted var(--p-you);
 }
 html[data-theme=legenda] .asked-q,
 html[data-theme=legenda] .summon.answer .asked-q {
-  font: italic 15px/1.4 var(--f-her);
-  color: var(--ink-her);
+  font: italic 15px/1.4 var(--f-you);
+  color: var(--ink-you);
   opacity: 1;
 }
 html[data-theme=legenda] .contest,
-html[data-theme=legenda] .her-reply {
+html[data-theme=legenda] .your-reply {
   background: transparent;
-  border-left: 2px solid var(--p-her);
+  border-left: 2px solid var(--p-you);
   padding: 6px 0 6px 12px;
-  color: var(--ink-her);
-  font-family: var(--f-her);
+  color: var(--ink-you);
+  font-family: var(--f-you);
   font-style: italic;
 }
 html[data-theme=legenda] .vb {
@@ -1088,7 +1088,7 @@ html[data-theme=legenda][data-light=night] .conf .cn {
   color: var(--a, var(--ink));
 }
 
-/* ------------------------------------------------------------------ Her memory (Book IV — tomato double-ruled ledger) */
+/* ------------------------------------------------------------------ Your memory (Book IV — tomato double-ruled ledger) */
 html[data-theme=legenda] .modes a,
 html[data-theme=legenda] .agent-switch a {
   font: 500 calc(10.5px * var(--ax-scale, 1))/1.2 var(--f-label);
@@ -1102,18 +1102,18 @@ html[data-theme=legenda] .mem-split {
   grid-template-columns: calc(380px * var(--ax-scale, 1)) 1fr;
 }
 html[data-theme=legenda] .mem-pane .entry { zoom: var(--ax-scale, 1); }
-html[data-theme=legenda] .page.her .mem-split { border-top: 1px solid var(--rule); }
-html[data-theme=legenda] .page.her .mem-index {
+html[data-theme=legenda] .page.you .mem-split { border-top: 1px solid var(--rule); }
+html[data-theme=legenda] .page.you .mem-index {
   border-right: 3px double color-mix(in srgb, var(--lg-tomato) 62%, transparent);
 }
 html[data-theme=legenda] .yr {
   font: italic 400 calc(28px * var(--ax-scale, 1))/1.1 var(--f-display);
   letter-spacing: -.01em;
-  color: var(--p-her);
+  color: var(--p-you);
   padding: calc(18px * var(--ax-scale, 1)) calc(24px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
 }
 html[data-theme=legenda] .mi {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-size: calc(15px * var(--ax-scale, 1));
   grid-template-columns: calc(58px * var(--ax-scale, 1)) 1fr;
   padding: calc(6px * var(--ax-scale, 1)) calc(20px * var(--ax-scale, 1)) calc(6px * var(--ax-scale, 1)) calc(56px * var(--ax-scale, 1));
@@ -1155,15 +1155,15 @@ html[data-theme=legenda] .am-mi.st-withdrawn .mt {
   html[data-theme=legenda] .page.agents .where { padding: 18px 24px 14px; }
 }
 html[data-theme=legenda] .mi.on {
-  background: color-mix(in srgb, var(--p-her) 7%, transparent);
-  border-left-color: var(--p-her);
+  background: color-mix(in srgb, var(--p-you) 7%, transparent);
+  border-left-color: var(--p-you);
 }
-html[data-theme=legenda] .page.her .entry {
+html[data-theme=legenda] .page.you .entry {
   position: relative;
   padding-left: 28px;
 }
-/* Vertical tomato-red double ledger rule alongside her own words */
-html[data-theme=legenda] .page.her .entry::before {
+/* Vertical tomato-red double ledger rule alongside your own words */
+html[data-theme=legenda] .page.you .entry::before {
   content: "";
   position: absolute;
   left: 0;
@@ -1175,23 +1175,23 @@ html[data-theme=legenda] .page.her .entry::before {
   opacity: .56;
   pointer-events: none;
 }
-html[data-theme=legenda] .page.her .entry-title {
+html[data-theme=legenda] .page.you .entry-title {
   font-family: var(--lg-hand);
   font-style: normal;
   font-weight: 400;
   font-size: 40px;
   line-height: 1.06;
-  color: var(--ink-her);
+  color: var(--ink-you);
   margin: 8px 0 8px;
 }
-html[data-theme=legenda] .entry-text.mk-her,
-html[data-theme=legenda] .entry-text.mk-her p {
-  font-family: var(--f-her);
+html[data-theme=legenda] .entry-text.mk-you,
+html[data-theme=legenda] .entry-text.mk-you p {
+  font-family: var(--f-you);
   color: var(--ink);
 }
 html[data-theme=legenda] .mk-correspondent,
 html[data-theme=legenda] .entry-text.mk-correspondent p {
-  font-family: var(--f-her);
+  font-family: var(--f-you);
   font-style: italic;
   color: var(--p-correspondent);
 }
@@ -1202,17 +1202,17 @@ html[data-theme=legenda] .turn.mk-correspondent .who {
   text-transform: none;
   color: var(--p-correspondent);
 }
-html[data-theme=legenda] .turn.mk-her {
-  border-left: 2px solid var(--p-her);
+html[data-theme=legenda] .turn.mk-you {
+  border-left: 2px solid var(--p-you);
   padding-left: 16px;
 }
-html[data-theme=legenda] .turn.mk-her p { color: var(--ink-her); }
+html[data-theme=legenda] .turn.mk-you p { color: var(--ink-you); }
 html[data-theme=legenda] .hn {
   padding-bottom: 20px;
   border-bottom: 1px solid var(--lg-rule-2);
 }
 html[data-theme=legenda] .hn blockquote.mk-book { font-family: var(--f-text); color: var(--ink); }
-html[data-theme=legenda] .hn p.mk-her { font-family: var(--f-her); font-style: italic; color: var(--ink-her); }
+html[data-theme=legenda] .hn p.mk-you { font-family: var(--f-you); font-style: italic; color: var(--ink-you); }
 html[data-theme=legenda] .go {
   font: italic 400 13.5px/1.3 var(--f-display);
   color: var(--ink-soft);
@@ -1221,7 +1221,7 @@ html[data-theme=legenda] .go {
 html[data-theme=legenda] .go:hover { color: var(--accent); border-bottom-color: var(--accent); }
 
 /* ------------------------------------------------------------------ Agents' memory (Book V — Scriptorium & Specimen Folio) */
-/* Distinct room from Her memory in both day (aubergine scriptorium + ochre drafting table + framed cream plate)
+/* Distinct room from Your memory in both day (aubergine scriptorium + ochre drafting table + framed cream plate)
    and night (Prussian-verdigris cabinet + slate drafting table + lifted mineral-slate plate). */
 html[data-theme=legenda] .page.agents {
   --am-a: var(--p-claude);
@@ -1240,7 +1240,7 @@ html[data-theme=legenda] .page.agents {
   --am-plate-ink: #2C212A;
   --am-plate-soft: #564F5C;
   --am-plate-rule: #D6CEBF;
-  --am-her-bg: #F0EDE3;
+  --am-you-bg: #F0EDE3;
   background: var(--am-desk-bg);
 }
 html[data-theme=legenda] .page.agents[data-agent=codex] {
@@ -1266,7 +1266,7 @@ html[data-theme=legenda][data-light=night] .page.agents {
   --am-plate-ink: #E4E8E6;
   --am-plate-soft: #A3B7C3;
   --am-plate-rule: #2D424F;
-  --am-her-bg: #142029;
+  --am-you-bg: #142029;
 }
 
 html[data-theme=legenda] .page.agents .where {
@@ -1524,20 +1524,20 @@ html[data-theme=legenda] .am-hist .conf .cn {
   font-size: 16px;
   line-height: 1.1;
 }
-/* Herbarium determination slip for her reply inside the specimen folio */
-html[data-theme=legenda] .page.agents .am-her {
+/* Herbarium determination slip for your reply inside the specimen folio */
+html[data-theme=legenda] .page.agents .am-you {
   position: static;
   width: auto;
   max-width: 64ch;
   margin-top: 28px;
   padding: 12px 16px;
-  background: var(--am-her-bg);
-  border: 1px solid color-mix(in srgb, var(--p-her) 35%, var(--am-plate-rule));
-  border-left: 3px solid var(--p-her);
-  color: var(--ink-her);
+  background: var(--am-you-bg);
+  border: 1px solid color-mix(in srgb, var(--p-you) 35%, var(--am-plate-rule));
+  border-left: 3px solid var(--p-you);
+  color: var(--ink-you);
   font-style: italic;
 }
-html[data-theme=legenda][data-light=night] .page.agents .am-her {
+html[data-theme=legenda][data-light=night] .page.agents .am-you {
   color: #AEBCFF;
 }
 
@@ -1602,7 +1602,7 @@ html[data-theme=legenda][data-light=night] .dl.on .label {
 html[data-theme=legenda] .dl.st-dismissed .dt {
   opacity: 1;
   color: var(--ink-soft);
-  text-decoration-color: color-mix(in srgb, var(--p-her) 65%, transparent);
+  text-decoration-color: color-mix(in srgb, var(--p-you) 65%, transparent);
 }
 html[data-theme=legenda] .disc {
   zoom: var(--ax-scale, 1);
@@ -1648,13 +1648,13 @@ html[data-theme=legenda] .node {
   padding-top: 12px;
 }
 html[data-theme=legenda] .node blockquote.mk-book { font-family: var(--f-text); color: var(--ink); }
-html[data-theme=legenda] .node blockquote.mk-her { font-family: var(--f-her); font-style: italic; color: var(--ink-her); }
-html[data-theme=legenda] .node blockquote.mk-correspondent { font-family: var(--f-her); font-style: italic; color: var(--p-correspondent); }
+html[data-theme=legenda] .node blockquote.mk-you { font-family: var(--f-you); font-style: italic; color: var(--ink-you); }
+html[data-theme=legenda] .node blockquote.mk-correspondent { font-family: var(--f-you); font-style: italic; color: var(--p-correspondent); }
 html[data-theme=legenda] .node blockquote.mk-agent { padding: 4px 0 8px 18px; }
-html[data-theme=legenda] .her-verdict {
-  border: 1px solid var(--p-her);
+html[data-theme=legenda] .your-verdict {
+  border: 1px solid var(--p-you);
   padding: 12px 16px;
-  color: var(--ink-her);
+  color: var(--ink-you);
   font-style: italic;
 }
 html[data-theme=legenda] .verdicts { gap: 18px; margin-top: 18px; }
@@ -1786,7 +1786,7 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
   top: 0;
   width: 2px;
   height: 0%;
-  background: var(--p-her);
+  background: var(--p-you);
 }
 .lg-progress-nib {
   position: absolute;
@@ -1794,7 +1794,7 @@ html[data-theme=legenda][data-light=night] .lg-gutter-shade {
   top: 0%;
   width: 7px;
   height: 7px;
-  border: 1.5px solid var(--p-her);
+  border: 1.5px solid var(--p-you);
   background: var(--leaf);
   transform: translateY(-50%) rotate(45deg);
 }
