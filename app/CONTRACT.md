@@ -31,8 +31,10 @@ Plain files a person or a coding agent can read without the app. Every write is 
   privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
   privacy/outbound.jsonl               append-only ledger of exact passages sent to agents (full text + sha256)
   proposals/notes.jsonl                notes proposed by agents (never written into notes/)
+  scholar/sources/<id>.json            bibliographic sources stored as readable CSL-JSON
+  scholar/files/<id>/<file>            attached files imported from Zotero exports
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
-  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, and trashed free notes (`trash/notes/manifest.jsonl`)
+  trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar files (`trash/scholar/<category>/`)
   state.json                         interface state (theme, last place, reading positions)
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
@@ -90,7 +92,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
   - **Body:** `{ agent: 'claude'|'codex'|'antigravity', request, place, graph?: string|null, state?: object }`
   - **Answer:** `text/event-stream`: `progress { stage, message }`, then `done { id, say, do, refused, scope, graph, agent, ms }` or `error { message }`.
   - Runs the chosen CLI read-only with a 120 s limit, parses JSON strictly (never `eval`), validates against the active vocabulary removing out-of-range or unknown items with reasons, and retries once with the error if JSON parsing fails or nothing survives validation.
-  - The interface (`app/ui/live/06-arrange.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` and applies the returned list through `window.alexandria.direct(...)` (as one `graph.direct` directive for a standalone graph), keeping changes signed, logged, one Step back from undone, and comparable with Hold (`U`).
+  - The interface (`app/ui/js/arrange.js`) routes appearance/layout/list/graph requests from Ask (`@`) to `/api/arrange` and applies the returned list through `window.alexandria.direct(...)` (as one `graph.direct` directive for a standalone graph), keeping changes signed, logged, one Step back from undone, and comparable with Hold (`U`).
 
 ## The real-archive knowledge graph
 
@@ -98,7 +100,7 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - Every node's `id` equals its `ref` and resolves via `ALEXANDRIA.get(id)`. Clusters are real groupings (one per work named with its short title, plus `Manuscripts` and `Your memory` when present); your notes pull the passages they touch closer together.
 - Cross-work textual edges are computed deterministically from shared distinctive vocabulary (TF-IDF across chapters of different works, filtering stopwords and edition boilerplate, requiring at least three shared distinctive words); every cross-work edge stores its explanation on `edge.why`.
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js`.
-- In live mode (`app/ui/live/07-graph.js`), the Graph place offers only the real-archive WebGL graphs, pairs each theme with a WebGL default, refreshes cached graph iframes when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
+- The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
 
 ## Archive MCP server (`app/server/mcp/server.mjs`)
 

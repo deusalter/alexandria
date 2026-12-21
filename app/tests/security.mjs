@@ -235,7 +235,7 @@ async function run() {
       assert.equal(okRes.status, 200);
 
       const staticSub = await rawRequest(srv.port, {
-        path: '/ui/js/core.js',
+        path: '/ui/js/main.js',
         headers: {
           Host: validHost,
           'Sec-Fetch-Site': 'cross-site',
@@ -377,7 +377,7 @@ async function run() {
       assert.ok(!scriptDirective.includes("'unsafe-inline'"), `script-src must not allow unsafe-inline: ${scriptDirective}`);
 
       // Worker script and static JS carry strict CSP (no unsafe-eval) and nosniff
-      for (const jsPath of ['/ui/js/core.js', '/ui/graphs/cloisonne/js/worker.js']) {
+      for (const jsPath of ['/ui/js/main.js', '/ui/graphs/cloisonne/js/worker.js']) {
         const jsRes = await rawRequest(srv.port, {
           path: jsPath,
           headers: { Host: validHost },
