@@ -300,18 +300,24 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       await new Promise((r) => setTimeout(r, 30));
       await waitForInFlightWrites(4000);
       if (flushResult && flushResult.saved === false && flushResult.dirty === true && !smokeTest) {
+        const isOpenComposer = flushResult.reason === 'open-composer';
         const res = dialog.showMessageBoxSync(mainWindow, {
           type: 'warning',
           title: 'Unsaved writing',
-          message: 'Your latest changes in the current archive could not be saved.',
-          detail: 'A recovery copy has been kept safely on this computer. Switch archives anyway, or stay and retry saving?',
-          buttons: ['Switch Anyway (Keep Recovery Copy)', 'Stay'],
+          message: isOpenComposer
+            ? 'You have an unsaved note or entry open in the current archive.'
+            : 'Your latest changes in the current archive could not be saved.',
+          detail: isOpenComposer
+            ? 'Stay to finish and save what you wrote, or switch archives anyway and discard it?'
+            : 'A recovery copy has been kept safely on this computer. Switch archives anyway, or stay and retry saving?',
+          buttons: [isOpenComposer ? 'Switch Anyway' : 'Switch Anyway (Keep Recovery Copy)', 'Stay'],
           defaultId: 1,
           cancelId: 1,
         });
         if (res !== 0) {
           mainWindow.webContents.send('desktop:unfreeze-editor');
           editorFrozen = false;
+          focusMainWindow();
           return { canceled: true };
         }
       }
@@ -1093,7 +1099,23 @@ async function createMainWindow(serverInfo) {
       flushingClose = true;
       void (async () => {
         const flushResult = await flushRendererSaves(win);
-        lastCloseSaveFailed = Boolean(flushResult && flushResult.saved === false && flushResult.dirty === true);
+        if (flushResult && flushResult.reason === 'open-composer' && !smokeTest && !win.isDestroyed()) {
+          const res = dialog.showMessageBoxSync(win, {
+            type: 'warning',
+            title: 'Unsaved writing',
+            message: 'You have an unsaved note or entry open.',
+            detail: 'Stay to finish and save what you wrote, or close anyway and discard it?',
+            buttons: ['Close Anyway', 'Stay'],
+            defaultId: 1,
+            cancelId: 1,
+          });
+          if (res !== 0) {
+            flushingClose = false;
+            quitRequested = false;
+            return;
+          }
+        }
+        lastCloseSaveFailed = Boolean(flushResult && flushResult.saved === false && flushResult.dirty === true && flushResult.reason !== 'open-composer');
         await new Promise((r) => setTimeout(r, 30));
         await waitForInFlightWrites(4000);
         if (windowStateTracker) {

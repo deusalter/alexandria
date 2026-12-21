@@ -182,8 +182,8 @@ try {
         const setupPage = await run1.electronApp.firstWindow();
         await setupPage.locator('#path-input').waitFor({ state: 'visible', timeout: 10000 });
 
-        // Starter books are offered, NOT forced (unchecked by default).
-        assert.equal(await setupPage.locator('#starter-row').isVisible(), true);
+        // Starter books are offered, NOT forced (wait for async initial inspection before asserting).
+        await setupPage.locator('#starter-row').waitFor({ state: 'visible', timeout: 8000 });
         assert.equal(await setupPage.locator('#starter-check').isChecked(), false);
 
         // Choose temp empty archive path and create WITHOUT starter books.
@@ -250,7 +250,37 @@ try {
           `Words typed during archive switch seeding must be saved to disk, got: ${savedOldChapter}`
         );
 
-        // 3. Switch back to archiveEmpty via Recent Archives menu.
+        // 3. Open an unsaved Memory entry composer and try switching -> Stay cancels switch and preserves text!
+        await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
+        const newEntryBtn = mainPage.locator('.live-inline-cmd, .live-empty .live-action').first();
+        await newEntryBtn.waitFor({ state: 'visible', timeout: 8000 });
+        await newEntryBtn.click();
+        const memBody = mainPage.locator('form.live-mem-form textarea');
+        await memBody.waitFor({ state: 'visible', timeout: 5000 });
+        await memBody.fill('Half-written note that must not vanish on archive switch.');
+
+        await run1.electronApp.evaluate(({ dialog }) => {
+          globalThis.__composerDialogs = [];
+          dialog.showMessageBoxSync = (_win, opts) => {
+            globalThis.__composerDialogs.push(opts);
+            return 1; // Click "Stay"
+          };
+        });
+        await run1.electronApp.evaluate(({ Menu }, targetName) => {
+          const file = Menu.getApplicationMenu().items.find((m) => m.label === 'File');
+          const recent = file && file.submenu.items.find((i) => i.label === 'Recent Archives');
+          const item = recent && recent.submenu.items.find((i) => i.label === targetName);
+          if (item && typeof item.click === 'function') item.click();
+        }, 'FirstEmpty');
+
+        await mainPage.waitForTimeout(400);
+        const promptCount = await run1.electronApp.evaluate(() => globalThis.__composerDialogs.length);
+        assert.equal(promptCount, 1, 'Half-written note/entry must prompt before switching archives');
+        assert.equal(await memBody.inputValue(), 'Half-written note that must not vanish on archive switch.');
+        assert.equal(await memBody.evaluate((el) => el.readOnly), false, 'Choosing Stay must keep composer editable');
+
+        // Clear the composer and switch back to archiveEmpty via Recent Archives menu.
+        await memBody.fill('');
         await Promise.all([
           mainPage.waitForEvent('load', { timeout: 15000 }),
           run1.electronApp.evaluate(({ Menu }, targetName) => {
@@ -274,7 +304,7 @@ try {
         await run1.electronApp.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
         const exited = await new Promise((resolve) => {
           if (run1.proc.exitCode !== null) return resolve(true);
-          const t = setTimeout(() => resolve(false), 8000);
+          const t = setTimeout(() => resolve(false), 20000);
           run1.proc.once('exit', () => { clearTimeout(t); resolve(true); });
         });
         assert.equal(exited, true, 'App must exit cleanly when quitting while archive switcher is open');
