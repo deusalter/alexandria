@@ -1,0 +1,663 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import {
+  atomicWriteFile,
+  atomicWriteJson,
+  ensureDir,
+  readJsonIfExists,
+  safeResolve,
+  slugify,
+} from '../fs-atomic.mjs';
+
+export const NOTE_KINDS = new Set(['question', 'claim', 'evidence']);
+export const LINK_RELATIONS = new Set(['supports', 'contradicts', 'answers', 'context', 'cites']);
+
+const DEFAULT_STATUS_BY_KIND = {
+  question: 'open',
+  claim: 'draft',
+  evidence: 'verified',
+};
+
+const ARCHIVE_LOCKS = new Map();
+
+async function withLock(archiveDir, fn) {
+  const key = path.resolve(archiveDir).toLowerCase();
+  const prev = ARCHIVE_LOCKS.get(key) || Promise.resolve();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const tail = prev.then(() => gate);
+  ARCHIVE_LOCKS.set(key, tail);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (ARCHIVE_LOCKS.get(key) === tail) ARCHIVE_LOCKS.delete(key);
+  }
+}
+
+function httpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+function assertObject(val, label = 'Input') {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) {
+    throw httpError(400, `${label} must be a JSON object.`);
+  }
+}
+
+function isSafeId(val) {
+  return (
+    typeof val === 'string' &&
+    val.length >= 1 &&
+    val.length <= 128 &&
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(val) &&
+    !val.includes('..')
+  );
+}
+
+function assertSafeId(val, label = 'id') {
+  if (!isSafeId(val)) throw httpError(400, `Invalid ${label}.`);
+  return val;
+}
+
+function foldText(str) {
+  return String(str || '')
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+}
+
+async function safeReadDir(dirPath) {
+  try {
+    return await fs.readdir(dirPath, { withFileTypes: true });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return [];
+    throw err;
+  }
+}
+
+async function pathExists(p) {
+  try {
+    await fs.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function moveToTrash(archiveDir, targetPath, category) {
+  const trashDir = safeResolve(archiveDir, 'trash', 'scholar', slugify(category, 'notes'));
+  await ensureDir(trashDir);
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const suffix = crypto.randomBytes(3).toString('hex');
+  const dest = safeResolve(trashDir, `${stamp}-${suffix}-${path.basename(targetPath)}`);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await fs.rename(targetPath, dest);
+      return path.relative(path.resolve(archiveDir), dest).replaceAll('\\', '/');
+    } catch (err) {
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY') && attempt < 5) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// YAML front matter serializer & parser (supports scalars, string lists, and link object lists)
+// ---------------------------------------------------------------------------
+
+function yamlScalar(val) {
+  if (val === null || val === undefined) return 'null';
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  const s = String(val);
+  if (
+    s === '' ||
+    /^\s|\s$/.test(s) ||
+    /[:#\r\n"'{}[\],&*!?|>%@`\\]/.test(s) ||
+    /^[-?]\s/.test(s) ||
+    /^(true|false|yes|no|on|off|null|~|[+-]?\d+(\.\d+)?)$/i.test(s)
+  ) {
+    return JSON.stringify(s);
+  }
+  return s;
+}
+
+function parseYamlScalar(raw) {
+  const s = String(raw ?? '').trim();
+  if (s === '' || s === 'null' || s === '~') return null;
+  if (s === 'true') return true;
+  if (s === 'false') return false;
+  if (/^-?\d+$/.test(s)) return Number(s);
+  if (s.startsWith('"') && s.endsWith('"')) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return s.slice(1, -1);
+    }
+  }
+  if (s.startsWith("'") && s.endsWith("'")) {
+    return s.slice(1, -1).replace(/''/g, "'");
+  }
+  return s;
+}
+
+function serializeNoteMarkdown(note) {
+  const lines = ['---'];
+  lines.push(`id: ${yamlScalar(note.id)}`);
+  lines.push(`projectId: ${yamlScalar(note.projectId)}`);
+  lines.push(`kind: ${yamlScalar(note.kind)}`);
+  lines.push(`title: ${yamlScalar(note.title)}`);
+  lines.push(`status: ${yamlScalar(note.status)}`);
+  if (note.parentId) lines.push(`parentId: ${yamlScalar(note.parentId)}`);
+  if (note.relatedIds?.length) {
+    lines.push('relatedIds:');
+    for (const r of note.relatedIds) lines.push(`  - ${yamlScalar(r)}`);
+  }
+  if (note.tags?.length) {
+    lines.push('tags:');
+    for (const t of note.tags) lines.push(`  - ${yamlScalar(t)}`);
+  }
+  if (note.links?.length) {
+    lines.push('links:');
+    for (const l of note.links) {
+      const entries = Object.entries(l).filter(([, v]) => v !== null && v !== undefined && v !== '');
+      entries.forEach(([k, v], idx) => {
+        lines.push(`${idx === 0 ? '  - ' : '    '}${k}: ${yamlScalar(v)}`);
+      });
+    }
+  }
+  lines.push(`created: ${yamlScalar(note.created)}`);
+  lines.push(`updated: ${yamlScalar(note.updated)}`);
+  lines.push('---', '');
+
+  // Preserve the person's body verbatim
+  const body = typeof note.body === 'string' ? note.body : '';
+  return lines.join('\n') + (body ? `\n${body}` : '');
+}
+
+function parseNoteMarkdown(rawText, fallbackId, projectId) {
+  const text = String(rawText || '').replace(/^\uFEFF/, '');
+  const fmMatch = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n\r?\n|\r?\n|$)/.exec(text);
+  if (!fmMatch) {
+    return {
+      id: fallbackId,
+      projectId,
+      kind: 'evidence',
+      title: fallbackId,
+      status: 'verified',
+      parentId: null,
+      relatedIds: [],
+      tags: [],
+      links: [],
+      created: null,
+      updated: null,
+      body: text,
+    };
+  }
+
+  const fmLines = fmMatch[1].split(/\r?\n/);
+  const fm = {};
+  let currentKey = null;
+  let currentObj = null;
+
+  for (const line of fmLines) {
+    if (!line.trim() || line.trim().startsWith('#')) continue;
+
+    // Nested object property inside a list item (`    key: value`)
+    const subKv = /^ {4}([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (subKv && currentKey && currentObj) {
+      currentObj[subKv[1]] = parseYamlScalar(subKv[2]);
+      continue;
+    }
+
+    // List item (`  - ...`)
+    const listItem = /^ {2}-\s+(.*)$/.exec(line);
+    if (listItem && currentKey) {
+      if (!Array.isArray(fm[currentKey])) fm[currentKey] = [];
+      const itemKv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(listItem[1]);
+      if (itemKv && currentKey === 'links') {
+        currentObj = { [itemKv[1]]: parseYamlScalar(itemKv[2]) };
+        fm[currentKey].push(currentObj);
+      } else {
+        currentObj = null;
+        const val = parseYamlScalar(listItem[1]);
+        if (val !== null) fm[currentKey].push(val);
+      }
+      continue;
+    }
+
+    // Top-level `key: value`
+    const topKv = /^([A-Za-z0-9_-]+):\s*(.*)$/.exec(line);
+    if (topKv) {
+      const k = topKv[1];
+      const rest = topKv[2].trim();
+      currentObj = null;
+      if (rest === '') {
+        fm[k] = [];
+        currentKey = k;
+      } else {
+        fm[k] = parseYamlScalar(rest);
+        currentKey = null;
+      }
+    }
+  }
+
+  const body = text.slice(fmMatch[0].length);
+  const kind = NOTE_KINDS.has(fm.kind) ? fm.kind : 'evidence';
+  return {
+    id: typeof fm.id === 'string' && fm.id ? fm.id : fallbackId,
+    projectId: typeof fm.projectId === 'string' && fm.projectId ? fm.projectId : projectId,
+    kind,
+    title: typeof fm.title === 'string' && fm.title ? fm.title : fallbackId,
+    status: typeof fm.status === 'string' && fm.status ? fm.status : DEFAULT_STATUS_BY_KIND[kind],
+    parentId: typeof fm.parentId === 'string' && fm.parentId ? fm.parentId : null,
+    relatedIds: Array.isArray(fm.relatedIds) ? fm.relatedIds.map(String) : [],
+    tags: Array.isArray(fm.tags) ? fm.tags.map(String) : [],
+    links: Array.isArray(fm.links) ? fm.links.filter((x) => x && typeof x === 'object') : [],
+    created: typeof fm.created === 'string' ? fm.created : null,
+    updated: typeof fm.updated === 'string' ? fm.updated : null,
+    body,
+  };
+}
+
+function normalizePassageLinks(links) {
+  if (links == null) return [];
+  if (!Array.isArray(links)) {
+    throw httpError(400, 'links must be an array.');
+  }
+  const out = [];
+  for (const raw of links) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw httpError(400, 'Each passage link must be an object.');
+    }
+    const ref = raw.ref || raw.blockId || raw.textId || raw.workId || raw.sourceId || '';
+    if (!String(ref).trim()) {
+      throw httpError(400, 'Each passage link must include ref, blockId, textId, workId, or sourceId.');
+    }
+    const relation = raw.relation ? String(raw.relation).trim().toLowerCase() : 'context';
+    if (!LINK_RELATIONS.has(relation)) {
+      throw httpError(400, `Unsupported passage link relation: ${raw.relation}`);
+    }
+    const item = { ref: String(ref).trim(), relation };
+    if (raw.workId) item.workId = assertSafeId(String(raw.workId).trim(), 'link workId');
+    if (raw.textId) item.textId = assertSafeId(String(raw.textId).trim(), 'link textId');
+    if (raw.blockId) item.blockId = String(raw.blockId).trim();
+    if (raw.sourceId) item.sourceId = assertSafeId(String(raw.sourceId).trim(), 'link sourceId');
+    if (raw.page != null && String(raw.page).trim() !== '') item.page = String(raw.page).trim();
+    if (typeof raw.start === 'number' && Number.isInteger(raw.start) && raw.start >= 0) item.start = raw.start;
+    if (typeof raw.end === 'number' && Number.isInteger(raw.end) && raw.end >= 0) item.end = raw.end;
+    if (typeof raw.quote === 'string' && raw.quote.trim()) item.quote = raw.quote;
+    out.push(item);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Projects CRUD (<archive>/scholar/projects/<projectId>/project.json)
+// ---------------------------------------------------------------------------
+
+export function projectsRoot(archiveDir) {
+  return safeResolve(archiveDir, 'scholar', 'projects');
+}
+
+export async function listProjects(archiveDir) {
+  const root = projectsRoot(archiveDir);
+  const entries = (await safeReadDir(root))
+    .filter((d) => d.isDirectory())
+    .map((d) => d.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  const projects = [];
+  for (const dirName of entries) {
+    const meta = await readJsonIfExists(safeResolve(root, dirName, 'project.json'), null);
+    if (!meta || typeof meta !== 'object') continue;
+    const notesDir = safeResolve(root, dirName, 'notes');
+    const noteFiles = (await safeReadDir(notesDir)).filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'));
+    projects.push({
+      id: meta.id || dirName,
+      title: meta.title || dirName,
+      description: meta.description || '',
+      manuscriptId: meta.manuscriptId || null,
+      noteCount: noteFiles.length,
+      created: meta.created || null,
+      updated: meta.updated || null,
+    });
+  }
+  return projects;
+}
+
+async function findProjectDirCaseInsensitive(archiveDir, projectId) {
+  const entries = await safeReadDir(projectsRoot(archiveDir));
+  const target = projectId.toLowerCase();
+  const hit = entries.find((d) => d.isDirectory() && d.name.toLowerCase() === target);
+  return hit ? hit.name : null;
+}
+
+export async function getProject(archiveDir, projectId) {
+  assertSafeId(projectId, 'projectId');
+  const actual = await findProjectDirCaseInsensitive(archiveDir, projectId);
+  if (!actual || actual !== projectId) return null;
+  const meta = await readJsonIfExists(safeResolve(projectsRoot(archiveDir), actual, 'project.json'), null);
+  if (!meta) return null;
+  const notes = await listResearchNotes(archiveDir, projectId);
+  return {
+    ...meta,
+    id: meta.id || actual,
+    noteCount: notes.length,
+    counts: {
+      question: notes.filter((n) => n.kind === 'question').length,
+      claim: notes.filter((n) => n.kind === 'claim').length,
+      evidence: notes.filter((n) => n.kind === 'evidence').length,
+    },
+  };
+}
+
+export async function createProject(archiveDir, input) {
+  assertObject(input, 'Project');
+  if (typeof input.title !== 'string' || !input.title.trim()) {
+    throw httpError(400, 'Project title is required.');
+  }
+  const title = input.title.trim();
+
+  return withLock(archiveDir, async () => {
+    const existingDirs = new Set(
+      (await safeReadDir(projectsRoot(archiveDir)))
+        .filter((d) => d.isDirectory())
+        .map((d) => d.name.toLowerCase())
+    );
+
+    let id;
+    if (input.id != null && String(input.id).trim() !== '') {
+      id = assertSafeId(String(input.id).trim(), 'projectId');
+      if (existingDirs.has(id.toLowerCase())) {
+        throw httpError(409, `Research project "${id}" already exists.`);
+      }
+    } else {
+      const base = `proj-${slugify(title, 'research')}`;
+      id = base;
+      let n = 2;
+      while (existingDirs.has(id.toLowerCase())) {
+        id = `${base}-${n}`;
+        n += 1;
+      }
+    }
+
+    const manuscriptId = input.manuscriptId ? assertSafeId(String(input.manuscriptId).trim(), 'manuscriptId') : null;
+    const now = new Date().toISOString();
+    const project = {
+      id,
+      title,
+      description: typeof input.description === 'string' ? input.description.trim() : '',
+      manuscriptId,
+      created: now,
+      updated: now,
+    };
+
+    const pDir = safeResolve(projectsRoot(archiveDir), id);
+    await ensureDir(safeResolve(pDir, 'notes'));
+    await atomicWriteJson(safeResolve(pDir, 'project.json'), project);
+    return { ...project, noteCount: 0 };
+  });
+}
+
+export async function updateProject(archiveDir, projectId, patch) {
+  assertSafeId(projectId, 'projectId');
+  assertObject(patch, 'Project update');
+  if (patch.id !== undefined && patch.id !== projectId) {
+    throw httpError(400, 'Project id cannot be changed.');
+  }
+
+  return withLock(archiveDir, async () => {
+    const metaPath = safeResolve(projectsRoot(archiveDir), projectId, 'project.json');
+    const existing = await readJsonIfExists(metaPath, null);
+    if (!existing) throw httpError(404, `Research project "${projectId}" not found.`);
+
+    const title = patch.title !== undefined
+      ? (typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim() : (() => { throw httpError(400, 'Project title cannot be empty.'); })())
+      : existing.title;
+    const description = patch.description !== undefined ? String(patch.description ?? '').trim() : (existing.description || '');
+    const manuscriptId = patch.manuscriptId !== undefined
+      ? (patch.manuscriptId ? assertSafeId(String(patch.manuscriptId).trim(), 'manuscriptId') : null)
+      : (existing.manuscriptId || null);
+
+    const updated = {
+      ...existing,
+      id: projectId,
+      title,
+      description,
+      manuscriptId,
+      updated: new Date().toISOString(),
+    };
+    await atomicWriteJson(metaPath, updated);
+    return updated;
+  });
+}
+
+export async function deleteProject(archiveDir, projectId) {
+  assertSafeId(projectId, 'projectId');
+  return withLock(archiveDir, async () => {
+    const pDir = safeResolve(projectsRoot(archiveDir), projectId);
+    if (!(await pathExists(pDir))) {
+      throw httpError(404, `Research project "${projectId}" not found.`);
+    }
+    const trashedTo = await moveToTrash(archiveDir, pDir, 'projects');
+    return { ok: true, id: projectId, trashedTo };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Research Notes CRUD (<archive>/scholar/projects/<projectId>/notes/<noteId>.md)
+// ---------------------------------------------------------------------------
+
+async function nextNoteId(notesDir) {
+  const entries = await safeReadDir(notesDir);
+  let maxNum = 0;
+  const seen = new Set();
+  for (const d of entries) {
+    if (!d.isFile() || !d.name.toLowerCase().endsWith('.md')) continue;
+    const base = path.basename(d.name, '.md');
+    seen.add(base.toLowerCase());
+    const m = /^rn-(\d+)/i.exec(base);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let next = maxNum + 1;
+  let candidate = `rn-${String(next).padStart(3, '0')}`;
+  while (seen.has(candidate.toLowerCase())) {
+    next += 1;
+    candidate = `rn-${String(next).padStart(3, '0')}`;
+  }
+  return candidate;
+}
+
+export async function listResearchNotes(archiveDir, projectId, filter = {}) {
+  assertSafeId(projectId, 'projectId');
+  const notesDir = safeResolve(projectsRoot(archiveDir), projectId, 'notes');
+  const entries = (await safeReadDir(notesDir))
+    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+    .map((d) => d.name)
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  const qFold = filter.q ? foldText(filter.q).trim() : '';
+  const tagFold = filter.tag ? foldText(filter.tag).trim() : '';
+
+  const notes = [];
+  for (const fileName of entries) {
+    const raw = await fs.readFile(safeResolve(notesDir, fileName), 'utf8');
+    const note = parseNoteMarkdown(raw, path.basename(fileName, '.md'), projectId);
+
+    if (filter.kind && note.kind !== filter.kind) continue;
+    if (filter.status && note.status !== filter.status) continue;
+    if (filter.parentId && note.parentId !== filter.parentId) continue;
+    if (tagFold && !note.tags.some((t) => foldText(t) === tagFold)) continue;
+    if (qFold) {
+      const hay = foldText([
+        note.id,
+        note.title,
+        note.body,
+        ...note.tags,
+        ...note.links.map((l) => `${l.ref || ''} ${l.quote || ''}`),
+      ].join(' '));
+      if (!hay.includes(qFold)) continue;
+    }
+    notes.push(note);
+  }
+  return notes;
+}
+
+export async function getResearchNote(archiveDir, projectId, noteId) {
+  assertSafeId(projectId, 'projectId');
+  assertSafeId(noteId, 'noteId');
+  const filePath = safeResolve(projectsRoot(archiveDir), projectId, 'notes', `${noteId}.md`);
+  try {
+    const raw = await fs.readFile(filePath, 'utf8');
+    return parseNoteMarkdown(raw, noteId, projectId);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+export async function createResearchNote(archiveDir, projectId, input) {
+  assertSafeId(projectId, 'projectId');
+  assertObject(input, 'Research note');
+
+  const kind = input.kind ? String(input.kind).trim().toLowerCase() : 'evidence';
+  if (!NOTE_KINDS.has(kind)) {
+    throw httpError(400, 'Research note kind must be question, claim, or evidence.');
+  }
+  if (typeof input.title !== 'string' || !input.title.trim()) {
+    throw httpError(400, 'Research note title is required.');
+  }
+  const title = input.title.trim();
+  const body = input.body !== undefined && input.body !== null ? String(input.body) : '';
+  const links = normalizePassageLinks(input.links);
+  const tags = Array.isArray(input.tags)
+    ? [...new Set(input.tags.map((t) => String(t).trim()).filter(Boolean))]
+    : [];
+  const relatedIds = Array.isArray(input.relatedIds)
+    ? [...new Set(input.relatedIds.map((r) => assertSafeId(String(r).trim(), 'relatedId')))]
+    : [];
+  const parentId = input.parentId ? assertSafeId(String(input.parentId).trim(), 'parentId') : null;
+  const status = typeof input.status === 'string' && input.status.trim()
+    ? input.status.trim()
+    : DEFAULT_STATUS_BY_KIND[kind];
+
+  return withLock(archiveDir, async () => {
+    const metaPath = safeResolve(projectsRoot(archiveDir), projectId, 'project.json');
+    if (!(await pathExists(metaPath))) {
+      throw httpError(404, `Research project "${projectId}" not found.`);
+    }
+
+    const notesDir = safeResolve(projectsRoot(archiveDir), projectId, 'notes');
+    await ensureDir(notesDir);
+
+    let id;
+    if (input.id != null && String(input.id).trim() !== '') {
+      id = assertSafeId(String(input.id).trim(), 'noteId');
+      const existing = (await safeReadDir(notesDir))
+        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
+        .map((d) => path.basename(d.name, '.md').toLowerCase());
+      if (existing.includes(id.toLowerCase())) {
+        throw httpError(409, `Research note "${id}" already exists in project "${projectId}".`);
+      }
+    } else {
+      id = await nextNoteId(notesDir);
+    }
+
+    const now = new Date().toISOString();
+    const note = {
+      id,
+      projectId,
+      kind,
+      title,
+      status,
+      parentId,
+      relatedIds,
+      tags,
+      links,
+      created: now,
+      updated: now,
+      body,
+    };
+
+    await atomicWriteFile(safeResolve(notesDir, `${id}.md`), serializeNoteMarkdown(note), 'utf8');
+    return note;
+  });
+}
+
+export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
+  assertSafeId(projectId, 'projectId');
+  assertSafeId(noteId, 'noteId');
+  assertObject(patch, 'Research note update');
+  if (patch.id !== undefined && patch.id !== noteId) {
+    throw httpError(400, 'Research note id cannot be changed.');
+  }
+
+  return withLock(archiveDir, async () => {
+    const existing = await getResearchNote(archiveDir, projectId, noteId);
+    if (!existing) {
+      throw httpError(404, `Research note "${noteId}" not found in project "${projectId}".`);
+    }
+
+    const kind = patch.kind !== undefined ? String(patch.kind).trim().toLowerCase() : existing.kind;
+    if (!NOTE_KINDS.has(kind)) {
+      throw httpError(400, 'Research note kind must be question, claim, or evidence.');
+    }
+    const title = patch.title !== undefined
+      ? (typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim() : (() => { throw httpError(400, 'Research note title cannot be empty.'); })())
+      : existing.title;
+    const status = patch.status !== undefined && String(patch.status).trim() ? String(patch.status).trim() : existing.status;
+    const parentId = patch.parentId !== undefined
+      ? (patch.parentId ? assertSafeId(String(patch.parentId).trim(), 'parentId') : null)
+      : existing.parentId;
+    const relatedIds = patch.relatedIds !== undefined
+      ? (Array.isArray(patch.relatedIds) ? [...new Set(patch.relatedIds.map((r) => assertSafeId(String(r).trim(), 'relatedId')))] : [])
+      : existing.relatedIds;
+    const tags = patch.tags !== undefined
+      ? (Array.isArray(patch.tags) ? [...new Set(patch.tags.map((t) => String(t).trim()).filter(Boolean))] : [])
+      : existing.tags;
+    const links = patch.links !== undefined ? normalizePassageLinks(patch.links) : existing.links;
+    const body = patch.body !== undefined ? String(patch.body ?? '') : existing.body;
+
+    const updated = {
+      ...existing,
+      kind,
+      title,
+      status,
+      parentId,
+      relatedIds,
+      tags,
+      links,
+      body,
+      updated: new Date().toISOString(),
+    };
+
+    const filePath = safeResolve(projectsRoot(archiveDir), projectId, 'notes', `${noteId}.md`);
+    await atomicWriteFile(filePath, serializeNoteMarkdown(updated), 'utf8');
+    return updated;
+  });
+}
+
+export async function deleteResearchNote(archiveDir, projectId, noteId) {
+  assertSafeId(projectId, 'projectId');
+  assertSafeId(noteId, 'noteId');
+  return withLock(archiveDir, async () => {
+    const filePath = safeResolve(projectsRoot(archiveDir), projectId, 'notes', `${noteId}.md`);
+    if (!(await pathExists(filePath))) {
+      throw httpError(404, `Research note "${noteId}" not found in project "${projectId}".`);
+    }
+    const trashedTo = await moveToTrash(archiveDir, filePath, 'notes');
+    return { ok: true, id: noteId, projectId, trashedTo };
+  });
+}
