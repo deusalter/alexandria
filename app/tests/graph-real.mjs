@@ -196,7 +196,7 @@ async function run() {
       assert.equal(g.stats.byType.note, 1, 'Expected 1 annotation note');
       assert.equal(g.stats.byType.scene, 1, 'Expected 1 manuscript chapter scene');
       assert.equal(g.stats.byType.memory, 1, 'Expected 1 memory node');
-      assert.equal(g.clusters.length, 3, 'Expected 3 clusters: book + Her manuscripts + Her memory');
+      assert.equal(g.clusters.length, 3, 'Expected 3 clusters: book + Manuscripts + Your memory');
       assert.ok(g.edges.some((e) => e.kind === 'annotates'), 'Missing annotates edge');
       assert.ok(g.edges.some((e) => e.kind === 'contains'), 'Missing contains edge');
     });
@@ -334,9 +334,9 @@ async function run() {
 
         assert.ok(routes.work.startsWith('#reader/'), `Expected work to open Reader, got ${routes.work}`);
         assert.ok(routes.text.startsWith('#reader/'), `Expected chapter to open Reader, got ${routes.text}`);
-        assert.ok(routes.annotation.startsWith('#human-memory/'), `Expected note to open Her memory, got ${routes.annotation}`);
+        assert.ok(routes.annotation.startsWith('#human-memory/'), `Expected note to open Your memory, got ${routes.annotation}`);
         assert.ok(routes.manuscript.startsWith('#studio/'), `Expected manuscript to open Studio, got ${routes.manuscript}`);
-        assert.ok(routes.memory.startsWith('#human-memory/'), `Expected memory to open Her memory, got ${routes.memory}`);
+        assert.ok(routes.memory.startsWith('#human-memory/'), `Expected memory to open Your memory, got ${routes.memory}`);
         assert.equal(errs.length, 0, `Page errors on shell graph place: ${errs.join(' | ')}`);
         await ctx.close();
       } finally {

@@ -767,12 +767,12 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 4. Manuscripts, chapters, and characters (one cluster "Her manuscripts" when present)
+  // 4. Manuscripts, chapters, and characters (one cluster "Manuscripts" when present)
   for (const ms of manuscripts) {
     let ci = clusterForMotifs(ms.motifs);
     if (ci === null) {
       const msKws = manuscripts.map((m) => m.title).slice(0, 8);
-      ci = ensureCluster('c-manuscripts', 'Her manuscripts', null, msKws);
+      ci = ensureCluster('c-manuscripts', 'Manuscripts', null, msKws);
     }
     const msYr = yearFrom(ms.started, todayYear);
     const mi = addNode(ms.id, ms.title, 'work', ci, msYr, 'human');
@@ -794,21 +794,21 @@ export function buildRealGraph(corpusData, opts = {}) {
     }
   }
 
-  // 5. Human memories (one cluster "Her memory" when present)
+  // 5. Human memories (one cluster "Your memory" when present)
   for (const h of memories) {
     let ci = clusterForMotifs(h.motifs);
     if (ci === null) {
       const memKws = memories.slice(-8).map((m) => m.title).filter(Boolean);
-      ci = ensureCluster('c-memory', 'Her memory', null, memKws);
+      ci = ensureCluster('c-memory', 'Your memory', null, memKws);
     }
     addNode(h.id, h.title || h.id, 'memory', ci, yearFrom(h.date, todayYear), 'human');
   }
 
-  // 6. Annotations (her marks & notes) — live in the cluster of the passage/work they touch
+  // 6. Annotations (your marks & notes) — live in the cluster of the passage/work they touch
   for (const a of annotations) {
     let ci = clusterForMotifs(a.motifs);
     if (ci === null && a.workId && workCluster[a.workId] !== undefined) ci = workCluster[a.workId];
-    if (ci === null) ci = ensureCluster('c-notes', 'Her notes', null, []);
+    if (ci === null) ci = ensureCluster('c-notes', 'Your notes', null, []);
     const lbl = a.note
       ? clipLabel(a.note, 64)
       : (a.quote ? `“${clipLabel(a.quote, 52)}”` : a.id);
@@ -819,7 +819,7 @@ export function buildRealGraph(corpusData, opts = {}) {
         ? byId[a.textId]
         : (a.workId && byId[a.workId] !== undefined ? byId[a.workId] : null));
     if (tgt !== null) {
-      addEdge(ai, tgt, 'annotates', 0.85, 'human', 1, `Her ${a.kind || 'note'} on ${nodes[tgt].label}`);
+      addEdge(ai, tgt, 'annotates', 0.85, 'human', 1, `Your ${a.kind || 'note'} on ${nodes[tgt].label}`);
     }
   }
 
@@ -953,7 +953,7 @@ export function buildRealGraph(corpusData, opts = {}) {
     for (const lid of a.links || []) {
       if (byId[lid] !== undefined) {
         const tgt = byId[lid];
-        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked in her note ${a.id}`);
+        addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked in your note ${a.id}`);
       }
     }
     for (const mid of a.motifs || []) {

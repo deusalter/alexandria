@@ -214,7 +214,7 @@
     manuscriptsOnShelf: true,
     swatch: { ground: '#EFECE3', leaf: '#F6F4EC', ink: '#1A1916', accent: '#B32A1C', chips: ['#EFECE3', '#1A1916', '#B32A1C'] },
     graph: 'celestial',
-    reading: 'The Library is a three-tier semicircular memory theatre: books read clockwise along tiers I, II and III with her three manuscripts standing in gules in the central orchestra. Horizontal line density on each spine reports cloth tone; red edge marks or a red bar across the cloth mark her place in books she is reading; a red ray above reports how many notes she made in it. Hovering or stepping with the arrow keys draws a reading glass over that book and its neighbours and opens its full title plate. On the reading page, her notes stand on the right in red italic behind a solid gules rule. Agents speak on the left under Petra Sancta hatch bands: horizontal azure lines for Claude Code (IBM Plex Sans), stippled gold for Codex (IBM Plex Mono), and diagonal vert for Antigravity (Space Grotesk). Solid rules mark asserted records; pecked rules mark machine inference.',
+    reading: 'The Library is a three-tier semicircular memory theatre: books read clockwise along tiers I, II and III with your manuscripts standing in gules in the central orchestra. Horizontal line density on each spine reports cloth tone; red edge marks or a red bar across the cloth mark your place in books you are reading; a red ray above reports how many notes you made in it. Hovering or stepping with the arrow keys draws a reading glass over that book and its neighbours and opens its full title plate. On the reading page, your notes stand on the right in red italic behind a solid gules rule. Agents speak on the left under Petra Sancta hatch bands: horizontal azure lines for Claude Code (IBM Plex Sans), stippled gold for Codex (IBM Plex Mono), and diagonal vert for Antigravity (Space Grotesk). Solid rules mark asserted records; pecked rules mark machine inference.',
     slots: {
       // ---------- THE THEATRE: three-tier curved amphitheatre of all 89 works + central manuscript orchestra + reading glass ----------
       shelf(container, ctx, AX) {
@@ -227,13 +227,7 @@
         plate.hidden = true;
         wrap.append(plate);
 
-        // Classical triptych in the central orchestra: Datum (left), The Unlit Coast (center), Existence Doubtful (right).
-        const msMap = {};
-        AX.A.manuscripts.forEach(m => { msMap[m.id] = m; });
-        const msOrder = ['ms-datum', 'ms-unlit', 'ms-doubtful']
-          .map(id => msMap[id])
-          .filter(Boolean)
-          .concat(AX.A.manuscripts.filter(m => !['ms-datum', 'ms-unlit', 'ms-doubtful'].includes(m.id)));
+        const msOrder = AX.A.manuscripts.slice(0, 3);
 
         let byId = {};
         let tierLists = [];
@@ -279,7 +273,7 @@
           const mEl = document.createElement('div');
           mEl.className = 'pe-tip-m';
           if (item.isMs) {
-            mEl.textContent = `Her manuscript · ${item.kind}`;
+            mEl.textContent = `Your manuscript · ${item.kind}`;
           } else {
             const yr = item.acquired ? item.acquired.slice(0, 4) : (item.yearLabel || '');
             mEl.textContent = `${item.author || ''}${yr ? ' · ' + yr : ''}`;
@@ -774,7 +768,7 @@
             gBooksAll.append(gTier);
           });
 
-          // Central Orchestra Arch + Her Three Manuscripts in Petra Sancta gules
+          // Central Orchestra Arch + your manuscripts in Petra Sancta gules
           const gStage = el('g', { class: 'pe-stage' });
           const rStageOuter = rLastBandIn - (fourTiers ? 3 : 4);
           const rStageInner = rStageOuter - (isLarge ? 7 : fourTiers ? 4.5 : 5.5);
@@ -1076,14 +1070,14 @@
           });
           gRot.append(el('path', { class: 'w-hair', d: dMin }), el('path', { class: 'w-ln', d: dMaj }));
 
-          let herCuts = '';
+          let yourCuts = '';
           (P.items && P.items.right || []).forEach(it => {
             if (it._top == null) return;
             const a = (it._top / totalH) * SPAN;
             const [x0, y0] = pt(cx, cy, rL + 18 * u, a), [x1, y1] = pt(cx, cy, rL + 29 * u, a);
-            herCuts += `M${f(x0)} ${f(y0)}L${f(x1)} ${f(y1)}`;
+            yourCuts += `M${f(x0)} ${f(y0)}L${f(x1)} ${f(y1)}`;
           });
-          if (herCuts) gRot.append(el('path', { class: 'w-cut-her', d: herCuts }));
+          if (yourCuts) gRot.append(el('path', { class: 'w-cut-you', d: yourCuts }));
 
           (P.items && P.items.left || []).forEach(it => {
             if (it._top == null) return;

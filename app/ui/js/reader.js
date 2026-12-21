@@ -1,11 +1,11 @@
-/* Alexandria shell — Reader and Studio. One column; her notes on the right; agents on the left.
-   Position is identity: no agent word on the right, no word of hers on the left. */
+/* Alexandria shell — Reader and Studio. One column; your notes on the right; agents on the left.
+   Position is identity: no agent word on the right, no word of yours on the left. */
 (function () {
   'use strict';
   const { h, A, md, date, agentName } = AX;
 
-  // Reader and Studio remember the last text and where she was in it (the Reader tab opens it again).
-  AX.lastText = s => AX.store.get('last.' + s, s === 'studio' ? 'ms-unlit/07' : 't-moby-dick-42');
+  // Reader and Studio remember the last text and where you were in it (the Reader tab opens it again).
+  AX.lastText = s => AX.store.get('last.' + s, null);
   const keepPlace = (surface, id, sc) => {
     AX.store.set('last.' + surface, id);
     let t = null; sc.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => AX.store.set('scroll.' + id, Math.round(sc.scrollTop)), 250); }, { passive: true });
@@ -21,7 +21,7 @@
     return (t.short || t.title || '').replace(/^.*?·\s*/, s => s) ;
   };
 
-  // ---------- markup of a block with italics and her highlights ----------
+  // ---------- markup of a block with italics and your highlights ----------
   function markup(text, em, anns) {
     const n = text.length; if (!n) return '';
     const cuts = new Set([0, n]);
@@ -65,7 +65,7 @@
     const furniture = h('div', { class: 'furniture', 'aria-hidden': 'true' });
     const left = h('div', { class: 'margin left', 'aria-label': 'The agents' });
     const col = h('div', { class: 'column' });
-    const right = h('div', { class: 'margin right', 'aria-label': 'Her notes' });
+    const right = h('div', { class: 'margin right', 'aria-label': 'Your notes' });
     const tethers = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); tethers.setAttribute('class', 'tethers');
     const body = h('div', { class: 'reading-body' }, tethers, left, col, right);
     page.append(furniture, body);
@@ -126,7 +126,7 @@
     for (const it of P.items.right) if (it._ar && !it.el.hidden && !it.noTether) {
       const lineY = it._ar.top - bR.top + 12;
       const x1 = Math.min(it._ar.right, colR.right) - bR.left + 3, x2 = rt(it.el).left - bR.left - 6;
-      if (x2 > x1) line(colR.right - bR.left + 6, lineY, x2, it._top + 10, 'her');
+      if (x2 > x1) line(colR.right - bR.left + 6, lineY, x2, it._top + 10, 'you');
     }
     for (const it of P.items.left) if (it._ar && !it.el.hidden) {
       let y1 = it._top + 12, y2 = it._ar.top - bR.top + 12;
@@ -189,12 +189,12 @@
   // ---------- margin items ----------
   function herNote(a, anchor) {
     const links = (a.links || []).map(l => AX.linkTo(l));
-    const el = h('div', { class: 'note mk-her k-' + a.kind, 'data-a': a.id },
+    const el = h('div', { class: 'note mk-you k-' + a.kind, 'data-a': a.id },
       h('div', { class: 'nd label' }, date(a.date) + ' · ' + (a.kind === 'highlight' ? 'marked' : a.kind)),
       h('div', { class: 'nt', html: md(a.note) }), links.length ? h('div', { class: 'nl' }, links) : null);
     el.addEventListener('mouseenter', () => document.querySelectorAll(`mark[data-a~="${a.id}"]`).forEach(m => m.classList.add('lit')));
     el.addEventListener('mouseleave', () => document.querySelectorAll('mark.lit').forEach(m => m.classList.remove('lit')));
-    return { el, anchor, kind: 'her', id: a.id };
+    return { el, anchor, kind: 'you', id: a.id };
   }
   AX.agentGloss = function (agent, opts) {
     const gx = h('div', { class: 'gx', html: md(opts.text) });
@@ -232,7 +232,7 @@
       out.push({ agent: s.agent, target: s.anchor.ref, quote: s.anchor.quote, summons: s.id, el: AX.agentGloss(s.agent, { kind: 'kept gloss, ' + date(s.date), conf: null, text: s.residue.gloss, inferred: true, foot: h('span', null, 'asked: ', h('i', null, s.prompt.replace(/^@\w+\s*/, ''))) }) });
     }
     for (const k of AX.store.get('kept', [])) if (blockIds.has(k.target)) {
-      out.push({ agent: k.agent, target: k.target, el: AX.agentGloss(k.agent, { kind: 'kept today', text: k.gloss, foot: 'her question: ' + k.prompt.replace(/^@\w+\s*/, '') }) });
+      out.push({ agent: k.agent, target: k.target, el: AX.agentGloss(k.agent, { kind: 'kept today', text: k.gloss, foot: 'your question: ' + k.prompt.replace(/^@\w+\s*/, '') }) });
     }
     return out;
   }
@@ -252,17 +252,17 @@
       ...A.texts.filter(t => t.id !== text.id).map(t => h('a', { href: '#reader/' + t.id }, A.get(t.workId).short)));
     const head = h('header', { class: 'text-head' },
       h('div', { class: 'running label' }, `${work.author} · ${work.title} · ${work.yearLabel}`),
-      kind === 'text' ? h('div', { class: 'chap label' }, text.label || '') : h('div', { class: 'chap label' }, work.passages.length ? 'Her passages from this book' : ''),
+      kind === 'text' ? h('div', { class: 'chap label' }, text.label || '') : h('div', { class: 'chap label' }, work.passages.length ? 'Your passages from this book' : ''),
       h('h1', { class: 'text-title' }, kind === 'text' ? text.title : work.title),
       otherTexts);
     P.col.append(head);
     // A book with no text on file (Austerlitz): a page in its own right. A plain line where the text would be,
-    // her note on the book in the margin like any note, and onward by the book's own motifs: books she can read,
-    // her memories, discoveries. Nothing is invented; everything listed is in the archive.
+    // your note on the book in the margin like any note, and onward by the book's own motifs: books you can read,
+    // your memories, discoveries. Nothing is invented; everything listed is in the archive.
     let bookNote = null;
     if (kind === 'work' && !blocks.length) {
       P.col.append(h('p', { class: 'no-text label' }, 'No text on file.'));
-      if (work.note) bookNote = h('div', { class: 'note mk-her k-note book-note' }, h('div', { class: 'nd label' }, 'Her note on the book'), h('div', { class: 'nt', html: md(work.note) }));
+      if (work.note) bookNote = h('div', { class: 'note mk-you k-note book-note' }, h('div', { class: 'nd label' }, 'Your note on the book'), h('div', { class: 'nt', html: md(work.note) }));
       const has = x => (x.motifs || []).some(m => (work.motifs || []).includes(m));
       const near = h('div', { class: 'near' });
       const used = new Set(); const fresh = x => !used.has(x.id) && used.add(x.id);
@@ -275,7 +275,7 @@
         near.append(h('section', { class: 'near-m' }, h('h3', { class: 'near-h label' }, mo.name),
           h('ul', null,
             ...books.map(w => h('li', null, h('a', { href: AX.openTarget(w.id) }, w.title), h('span', { class: 'label' }, ' · ' + w.author))),
-            ...mems.map(m => h('li', { class: 'mk-her' }, h('a', { href: '#human-memory/' + m.id }, m.title || AX.lead((m.text || [])[0], 24).lead), h('span', { class: 'label' }, ' · ' + AX.date(m.date)))),
+            ...mems.map(m => h('li', { class: 'mk-you' }, h('a', { href: '#human-memory/' + m.id }, m.title || AX.lead((m.text || [])[0], 24).lead), h('span', { class: 'label' }, ' · ' + AX.date(m.date)))),
             ...discs.map(d => h('li', null, h('a', { href: '#discovery/' + d.id }, d.title), h('span', { class: 'label' }, ' · ' + AX.agentName(d.agent)))))));
       });
       if (has(work) && near.children.length) P.col.append(near);
@@ -291,7 +291,7 @@
     }
     P.col.append(h('div', { class: 'end label' }, kind === 'text' ? `End of ${text.label || text.title}. ` : '', h('a', { href: '#library/' + work.id }, 'Back to the shelf')));
     P.progress = 0;
-    // her notes, right
+    // your notes, right
     const hl = (AX.hand && !AX.hand.holding && AX.hand.layout) || {};
     const notesMode = hl.notes || 'margin';
     const items = { left: [], right: [] };
@@ -305,7 +305,7 @@
       else { P.right.append(it.el); items.right.push(it); }
     });
     if (notesMode === 'inline') P.col.querySelectorAll('[data-block]').forEach(b => { if (b._notes) b.after(h('div', { class: 'inline-notes' }, b._notes)); });
-    if (bookNote) { if (notesMode === 'inline') P.col.querySelector('.no-text').after(bookNote); else { P.right.append(bookNote); items.right.push({ el: bookNote, anchor: P.col.querySelector('.no-text'), kind: 'her', id: work.id }); } }
+    if (bookNote) { if (notesMode === 'inline') P.col.querySelector('.no-text').after(bookNote); else { P.right.append(bookNote); items.right.push({ el: bookNote, anchor: P.col.querySelector('.no-text'), kind: 'you', id: work.id }); } }
     // agents, left
     const ids = new Set(blocks.map(b => b.id).concat(footnotes.map(f => f.id)));
     agentGlossesFor(ids).forEach(g => {
@@ -352,18 +352,18 @@
     P.cleanup = () => document.removeEventListener('selectionchange', upd);
   };
 
-  // Writing a note on a selection: her hand, right margin.
+  // Writing a note on a selection: your hand, right margin.
   AX.writeNote = function (P) {
     const s = getSelection();
     if (!s.rangeCount || s.isCollapsed || !P.col.contains(s.anchorNode)) { AX.toast('Select some words first, then N.'); return; }
     const range = s.getRangeAt(0); const quote = s.toString().trim();
     const blk = (range.startContainer.nodeType === 1 ? range.startContainer : range.startContainer.parentElement).closest('[data-block]');
     const ta = h('textarea', { class: 'note-input', rows: 3, placeholder: 'Your note…' });
-    const el = h('div', { class: 'note mk-her writing' }, h('div', { class: 'nd label' }, 'today · note on “' + (quote.split(/\s+/).length > 16 ? AX.lead(quote, 12).lead : quote) + '”'), ta, );
-    P.right.append(el); const it = { el, anchor: blk, kind: 'her' }; P.items.right.push(it); AX.layoutMargins(P); ta.focus();
+    const el = h('div', { class: 'note mk-you writing' }, h('div', { class: 'nd label' }, 'today · note on “' + (quote.split(/\s+/).length > 16 ? AX.lead(quote, 12).lead : quote) + '”'), ta, );
+    P.right.append(el); const it = { el, anchor: blk, kind: 'you' }; P.items.right.push(it); AX.layoutMargins(P); ta.focus();
     ta.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); const v = ta.value.trim(); if (!v) { el.remove(); P.items.right.splice(P.items.right.indexOf(it), 1); AX.layoutMargins(P); return; }
-        el.classList.remove('writing'); el.innerHTML = ''; el.append(h('div', { class: 'nd label' }, 'today · note'), h('div', { class: 'nt' }, v)); AX.layoutMargins(P); AX.toast('Kept in her notes (Her memory → Her notes in books).'); }
+        el.classList.remove('writing'); el.innerHTML = ''; el.append(h('div', { class: 'nd label' }, 'today · note'), h('div', { class: 'nt' }, v)); AX.layoutMargins(P); AX.toast('Kept in your notes.'); }
       if (e.key === 'Escape') { el.remove(); P.items.right.splice(P.items.right.indexOf(it), 1); AX.layoutMargins(P); }
     });
   };
@@ -371,7 +371,7 @@
   // ================= STUDIO =================
   AX.surfaces.studio = function (main, r) {
     const want = r.arg || AX.lastText('studio');
-    let ch = A.get(want) && A.typeOf(want) === 'chapter' ? A.get(want) : A.get('ms-unlit/07');
+    let ch = A.get(want) && A.typeOf(want) === 'chapter' ? A.get(want) : null;
     const ms = A.get(ch.manuscriptId);
     const P = readingPage('studio');
     P.title = ch.title;
@@ -383,15 +383,15 @@
       h('div', { class: 'chap label' }, `${ms.kind === 'essays' ? 'Essay' : 'Chapter'} ${ch.n} · ${ch.status}`),
       h('h1', { class: 'text-title' }, ch.title),
       msLinks));
-    const ed = h('div', { class: 'manuscript mk-her', contenteditable: 'true', spellcheck: 'false' });
+    const ed = h('div', { class: 'manuscript mk-you', contenteditable: 'true', spellcheck: 'false' });
     paras.forEach((p, i) => ed.append(h('p', { class: 'blk', 'data-block': ch.id + '#' + (i + 1), html: md(p) })));
-    if (!ch.text) ed.append(h('p', { class: 'blk unwritten', 'data-block': ch.id + '#more' }, ch.opening ? '[the chapter continues in her drafts; only its opening is in Alexandria]' : ''), h('p', { class: 'label' }, 'Summary: ' + ch.summary));
+    if (!ch.text) ed.append(h('p', { class: 'blk unwritten', 'data-block': ch.id + '#more' }, ch.opening ? '[the chapter continues in your drafts; only its opening is in Alexandria]' : ''), h('p', { class: 'label' }, 'Summary: ' + ch.summary));
     P.col.append(ed);
     // the word count at the foot of the page, not under the title
     P.col.append(h('div', { class: 'end label studio-foot' }, words));
     const count = () => { const n = A.wordCount(ed.innerText); words.textContent = n.toLocaleString() + ' words'; };
     count(); ed.addEventListener('input', () => { count(); document.body.classList.add('quiet'); clearTimeout(P._q); P._q = setTimeout(() => document.body.classList.remove('quiet'), 2400); });
-    // Smart typography while she types.
+    // Smart typography while you type.
     ed.addEventListener('beforeinput', e => {
       if (e.inputType !== 'insertText') return;
       const s = getSelection(); if (!s.rangeCount) return; const n = s.anchorNode; const before = n.nodeType === 3 ? n.data.slice(0, s.anchorOffset) : '';
@@ -401,7 +401,7 @@
       else if (e.data === '-' && before.endsWith('-')) { e.preventDefault(); document.execCommand('delete'); document.execCommand('insertText', false, '—'); }
     });
     ed.addEventListener('keydown', e => { if (e.key === '@') { e.preventDefault(); AX.summon(); } });
-    // right: her chapter list (hers, so it stands on her side)
+    // right: your chapter list (yours, so it stands on your side)
     const hl = (AX.hand && !AX.hand.holding && AX.hand.layout) || {};
     const list = h('div', { class: 'chapters' }, h('div', { class: 'label' }, ms.title),
       ...ms.chapters.map(c => h('a', { href: '#studio/' + c.id, class: 'chl st-' + c.status + (c.id === ch.id ? ' on' : '') }, h('span', { class: 'cn' }, c.n), ' ', c.title, ' ', h('span', { class: 'label' }, c.status))));
