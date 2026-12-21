@@ -102,11 +102,14 @@ export async function importDocumentViaServer({ filePath, serverOrigin, authToke
     : await res.text().catch(() => '');
 
   if (!res.ok) {
-    const message =
+    const rawMessage =
       (payload && typeof payload === 'object' && typeof payload.error === 'string' && payload.error.trim()) ||
       (typeof payload === 'string' && payload.trim()) ||
       `Could not import ${path.basename(resolved)} (${res.status}).`;
-    throw new Error(message);
+    if (ext === '.pdf' && /epub|adm-zip|zip format|end header/i.test(rawMessage)) {
+      throw new Error('PDF import is not available in this build yet.');
+    }
+    throw new Error(rawMessage);
   }
 
   return payload;

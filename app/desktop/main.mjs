@@ -40,6 +40,9 @@ function parseDesktopArgs(argv, env = process.env) {
   let smokeTest =
     env.ALEXANDRIA_SMOKE_TEST === '1' ||
     String(env.ALEXANDRIA_SMOKE_TEST || '').toLowerCase() === 'true';
+  const hideWindow =
+    env.ALEXANDRIA_HIDE_WINDOW === '1' ||
+    String(env.ALEXANDRIA_HIDE_WINDOW || '').toLowerCase() === 'true';
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -65,7 +68,7 @@ function parseDesktopArgs(argv, env = process.env) {
   }
 
   const openFiles = extractDocumentPathsFromArgv(argv);
-  return { archiveDir, userDataDir, smokeTest, openFiles };
+  return { archiveDir, userDataDir, smokeTest, hideWindow, openFiles };
 }
 
 function cssColorToHex(value) {
@@ -89,7 +92,7 @@ function cssColorToHex(value) {
 }
 
 const cliArgs = process.argv.slice(process.defaultApp ? 2 : 1);
-const { archiveDir, userDataDir, smokeTest, openFiles: initialCliFiles } = parseDesktopArgs(cliArgs, process.env);
+const { archiveDir, userDataDir, smokeTest, hideWindow, openFiles: initialCliFiles } = parseDesktopArgs(cliArgs, process.env);
 
 let tempSmokeUserDataDir = null;
 if (userDataDir) {
@@ -113,7 +116,9 @@ let currentSurface = 'library';
 let pendingOpenFiles = [...initialCliFiles];
 let flushingClose = false;
 let closeFlushed = false;
+let quitRequested = false;
 let crashReloadCount = 0;
+let pendingRecoveryConflicts = [];
 
 function getAllowedOrigins() {
   return started ? [`http://${started.host}:${started.port}`] : [];
@@ -211,6 +216,7 @@ async function importFilesAndReveal(filePaths) {
   if (!started || !Array.isArray(filePaths) || !filePaths.length) return;
   const origin = `http://${started.host}:${started.port}`;
   let lastWork = null;
+  const importedTitles = [];
 
   for (const filePath of filePaths) {
     if (!isSupportedDocumentPath(filePath)) continue;
@@ -225,7 +231,7 @@ async function importFilesAndReveal(filePaths) {
         lastWork = result.work;
       }
       const title = (result && result.work && (result.work.title || result.work.short)) || path.basename(filePath);
-      sendMenuAction({ action: 'import-status', message: `Imported “${title}”.` });
+      importedTitles.push(title);
     } catch (err) {
       const msg = err && err.message ? err.message : `Could not import ${path.basename(filePath)}.`;
       sendMenuAction({ action: 'import-status', message: msg });
@@ -262,12 +268,18 @@ async function importFilesAndReveal(filePaths) {
       .catch(() => false);
 
     if (!refreshed && !mainWindow.isDestroyed()) {
-      const targetUrl = `${origin}/ui/index.html#library/${encodeURIComponent(workId)}`;
+      const targetUrl = `${origin}/ui/index.html?nohint#library/${encodeURIComponent(workId)}`;
       await mainWindow.loadURL(targetUrl).catch(() => {});
       if (!mainWindow.isDestroyed()) {
         mainWindow.webContents.reload();
       }
     }
+  }
+
+  if (importedTitles.length === 1) {
+    sendMenuAction({ action: 'import-status', message: `Imported “${importedTitles[0]}”.` });
+  } else if (importedTitles.length > 1) {
+    sendMenuAction({ action: 'import-status', message: `Imported ${importedTitles.length} books.` });
   }
 }
 
@@ -489,7 +501,11 @@ function registerIpcHandlers() {
       return;
     }
     try {
-      event.returnValue = recoveryStore.getDraftsForArchiveSync(started.archiveDir);
+      const { safeDrafts, conflicts } = recoveryStore.reconcileDraftsForArchiveSync(started.archiveDir);
+      if (conflicts.length) {
+        pendingRecoveryConflicts.push(...conflicts);
+      }
+      event.returnValue = safeDrafts;
     } catch {
       event.returnValue = {};
     }
@@ -537,7 +553,8 @@ function registerIpcHandlers() {
 
 async function createMainWindow(serverInfo) {
   const allowedOrigin = `http://${serverInfo.host}:${serverInfo.port}`;
-  const startUrl = `${allowedOrigin}/`;
+  // Load /ui/index.html?nohint directly so saved theme and light condition persist across restarts.
+  const startUrl = `${allowedOrigin}/ui/index.html?nohint`;
 
   const savedBounds = smokeTest ? null : await loadWindowState(getUserDataDir());
   const resolvedBounds = resolveWindowBounds(
@@ -567,6 +584,42 @@ async function createMainWindow(serverInfo) {
     }
     if (!smokeTest) {
       void flushPendingOpenFiles();
+      if (pendingRecoveryConflicts.length && !win.isDestroyed()) {
+        const items = pendingRecoveryConflicts.splice(0, pendingRecoveryConflicts.length);
+        const paths = items.map((c) => c.conflictPath).filter(Boolean);
+        void dialog.showMessageBox(win, {
+          type: 'info',
+          title: 'Recovered copy kept aside',
+          message: 'A chapter changed on disk since your last session.',
+          detail: paths.length
+            ? `Your newer file on disk was kept. The earlier recovery copy was saved to:\n${paths.join('\n')}`
+            : 'Your newer file on disk was kept.',
+        });
+      }
+    }
+  });
+
+  // If Studio blocks unload because saving to the archive failed, give the person a clear choice.
+  win.webContents.on('will-prevent-unload', (event) => {
+    if (smokeTest) {
+      event.preventDefault();
+      return;
+    }
+    const response = dialog.showMessageBoxSync(win, {
+      type: 'warning',
+      title: 'Unsaved writing',
+      message: 'Your latest changes could not be saved to the archive.',
+      detail:
+        'A recovery copy has been kept safely on this computer. You can close now and recover it next time you open Alexandria, or stay and retry saving.',
+      buttons: ['Close Anyway (Keep Recovery Copy)', 'Stay and Retry'],
+      defaultId: 1,
+      cancelId: 1,
+    });
+    if (response === 0) {
+      event.preventDefault();
+    } else {
+      closeFlushed = false;
+      quitRequested = false;
     }
   });
 
@@ -630,7 +683,7 @@ async function createMainWindow(serverInfo) {
     windowStateTracker = trackWindowState(win, getUserDataDir(), resolvedBounds);
 
     win.once('ready-to-show', () => {
-      if (win.isDestroyed()) return;
+      if (win.isDestroyed() || hideWindow) return;
       if (resolvedBounds.isMaximized) {
         win.maximize();
       }
@@ -898,6 +951,13 @@ if (!gotSingleInstanceLock) {
 
   app.on('before-quit', (event) => {
     if (serverClosedForQuit) return;
+    // Close open windows FIRST while the local server is still running so unsaved writing flushes cleanly.
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      quitRequested = true;
+      event.preventDefault();
+      mainWindow.close();
+      return;
+    }
     if (!started && !recoveryStore) return;
     event.preventDefault();
     void (async () => {
@@ -914,7 +974,7 @@ if (!gotSingleInstanceLock) {
   });
 
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin' || smokeTest) {
+    if (process.platform !== 'darwin' || quitRequested || smokeTest) {
       void (async () => {
         if (recoveryStore) {
           await recoveryStore.markCleanShutdown().catch(() => {});

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
 
 import {
   clearRecentFiles,
@@ -21,7 +22,7 @@ import {
   sanitizeHeaderFilename,
 } from '../desktop/file-open.mjs';
 import { buildApplicationMenuTemplate, buildContextMenuTemplate } from '../desktop/menu.mjs';
-import { RecoveryStore } from '../desktop/recovery.mjs';
+import { hashDraftContent, RecoveryStore } from '../desktop/recovery.mjs';
 import {
   getSecureWebPreferences,
   hardenSession,
@@ -38,12 +39,15 @@ import {
   resolveWindowBounds,
   saveWindowState,
 } from '../desktop/window-state.mjs';
+import { ensureArchiveLayout } from '../server/archive.mjs';
 import { startServer } from '../server/index.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
 import { createRunner, createSampleEpub } from './ui-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
 const LAUNCH_SCRIPT = path.join(APP_DIR, 'desktop', 'launch.mjs');
+const MAIN_SCRIPT = path.join(APP_DIR, 'desktop', 'main.mjs');
 const require = createRequire(import.meta.url);
 
 function hasElectronBinary() {
@@ -84,6 +88,47 @@ function runDesktopSmoke(args = []) {
         }
       }
       resolve({ code, json, stdout, stderr });
+    });
+  });
+}
+
+async function seedManuscriptArchive(archiveDir, initialText = 'Start.') {
+  await ensureArchiveLayout(archiveDir);
+  const { manuscript } = await createManuscript(archiveDir, { title: 'Test Novel', kind: 'novel' });
+  await saveManuscriptChapter(archiveDir, manuscript.id, 1, { title: 'Chapter 1', text: initialText });
+  const msDir = path.join(archiveDir, 'manuscripts', manuscript.id);
+  const mdFiles = (await fsp.readdir(msDir)).filter((f) => f.endsWith('.md')).sort();
+  return {
+    msId: manuscript.id,
+    chId: `${manuscript.id}/01`,
+    chapterFile: path.join(msDir, mdFiles[0]),
+  };
+}
+
+async function launchElectronApp({ archiveDir, userDataDir, extraArgs = [] }) {
+  const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const electronApp = await electron.launch({
+    executablePath: require('electron'),
+    args: [MAIN_SCRIPT, '--archive', archiveDir, '--user-data-dir', userDataDir, ...extraArgs],
+    cwd: APP_DIR,
+    env,
+  });
+  const proc = electronApp.process();
+  const page = await electronApp.firstWindow();
+  await page.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX && window.AX.state && window.AX.state.route), null, {
+    timeout: 15000,
+  });
+  return { electronApp, page, proc };
+}
+
+async function waitForExit(proc, timeoutMs = 8000) {
+  if (!proc || proc.exitCode !== null) return true;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve(false), timeoutMs);
+    proc.once('exit', () => {
+      clearTimeout(timer);
+      resolve(true);
     });
   });
 }
@@ -179,7 +224,6 @@ try {
     const primary = { workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
     const secondary = { workArea: { x: 1920, y: 0, width: 2560, height: 1400 } };
 
-    // Valid position on secondary monitor is preserved.
     const onSecond = resolveWindowBounds(
       { x: 2100, y: 120, width: 1400, height: 900, isMaximized: false, isFullScreen: false },
       [primary, secondary],
@@ -190,7 +234,6 @@ try {
     assert.equal(onSecond.width, 1400);
     assert.equal(onSecond.height, 900);
 
-    // After secondary monitor is unplugged, window moves safely onto primary monitor.
     const recovered = resolveWindowBounds(
       { x: 2100, y: 120, width: 1400, height: 900 },
       [primary],
@@ -199,12 +242,10 @@ try {
     assert.ok(recovered.x >= 0 && recovered.x + recovered.width <= primary.workArea.width);
     assert.ok(recovered.y >= 0 && recovered.y + recovered.height <= primary.workArea.height);
 
-    // Undersized bounds are clamped up to minimum.
     const clamped = resolveWindowBounds({ x: 40, y: 40, width: 200, height: 150 }, [primary], primary);
     assert.equal(clamped.width, MIN_WINDOW_WIDTH);
     assert.equal(clamped.height, MIN_WINDOW_HEIGHT);
 
-    // Disk round-trip is atomic and reliable.
     const udDir = path.join(tempRoot, 'ud-win');
     await saveWindowState(udDir, { x: 120, y: 80, width: 1280, height: 800, isMaximized: true, isFullScreen: false });
     const loaded = await loadWindowState(udDir);
@@ -222,7 +263,7 @@ try {
     let cfg = await loadDesktopConfig(udDir);
     cfg = recordRecentFile(cfg, epubA);
     cfg = recordRecentFile(cfg, epubB);
-    cfg = recordRecentFile(cfg, epubA); // moves to top, no duplicate
+    cfg = recordRecentFile(cfg, epubA);
     assert.equal(cfg.recentFiles.length, 2);
     assert.equal(cfg.recentFiles[0], path.resolve(epubA));
 
@@ -236,7 +277,6 @@ try {
     const cleared = clearRecentFiles(pruned);
     assert.deepEqual(cleared.recentFiles, []);
 
-    // Corrupt config falls back cleanly.
     await fsp.writeFile(path.join(udDir, 'desktop-config.json'), '{not valid json', 'utf8');
     const fallback = await loadDesktopConfig(udDir);
     assert.equal(fallback.version, 1);
@@ -275,7 +315,7 @@ try {
     assert.deepEqual(res.languages, ['en-GB']);
   });
 
-  await runner.check('file-open: extracts EPUB/PDF argv paths and imports EPUB via local server', async () => {
+  await runner.check('file-open: extracts EPUB/PDF argv paths, imports EPUB, and shows friendly PDF message', async () => {
     assert.equal(isSupportedDocumentPath('Moby.EPUB'), true);
     assert.equal(isSupportedDocumentPath('paper.pdf'), true);
     assert.equal(isSupportedDocumentPath('notes.txt'), false);
@@ -289,7 +329,6 @@ try {
     assert.ok(extracted[1].endsWith('study.pdf'));
     assert.equal(sanitizeHeaderFilename('dir/café-book.epub'), 'caf_-book.epub');
 
-    // End-to-end import against real local server.
     const archiveDir = path.join(tempRoot, 'import-archive');
     const epubPath = path.join(tempRoot, 'northern.epub');
     await fsp.writeFile(epubPath, createSampleEpub({ title: 'Northern Soundings', author: 'Clara Fenwick' }));
@@ -301,47 +340,71 @@ try {
       assert.ok(imported.work && imported.work.id);
       assert.equal(imported.work.title, 'Northern Soundings');
 
-      // Non-EPUB / corrupt PDF returns honest server error without crashing.
       const fakePdf = path.join(tempRoot, 'not-yet.pdf');
       await fsp.writeFile(fakePdf, '%PDF-1.4\nstub\n');
       await assert.rejects(
         () => importDocumentViaServer({ filePath: fakePdf, serverOrigin: origin }),
-        /./
+        (err) => {
+          assert.match(err.message, /PDF import is not available/i);
+          assert.ok(!/ADM-ZIP|END header/i.test(err.message), `Must not leak zip jargon: ${err.message}`);
+          return true;
+        }
       );
     } finally {
       await server.close();
     }
   });
 
-  await runner.check('recovery: persists drafts atomically across unclean exit and logs crashes', async () => {
+  await runner.check('recovery: persists drafts atomically, reconciles external disk edits safely, and logs crashes', async () => {
     const udDir = path.join(tempRoot, 'ud-recovery');
     const archiveDir = path.join(tempRoot, 'recovery-archive');
+    const { chId, chapterFile } = await seedManuscriptArchive(archiveDir, 'Start.');
+
     const store1 = new RecoveryStore(udDir);
     await store1.init();
-
     assert.equal(await store1.wasUncleanShutdown(), false);
     await store1.markSessionStart(archiveDir);
-    await store1.saveDraft(archiveDir, 'studio:ms-test/01', {
-      title: 'Chapter One',
-      text: 'The tide turned before dawn.',
-      route: '#studio/ms-test/01',
+
+    // 1. Draft based on 'Start.' when disk is still 'Start.' -> safe to hydrate.
+    await store1.saveDraft(archiveDir, `studio:${chId}`, {
+      title: 'Chapter 1',
+      text: 'Start. Unsaved crash words.',
+      baseTitle: 'Chapter 1',
+      baseText: 'Start.',
+      route: `#studio/${chId}`,
     });
 
-    // Simulate process crash (no markCleanShutdown).
     const store2 = new RecoveryStore(udDir);
     await store2.init();
     assert.equal(await store2.wasUncleanShutdown(), true);
-    const recovered = store2.getDraftsForArchiveSync(archiveDir);
-    assert.ok(recovered['studio:ms-test/01']);
-    assert.equal(recovered['studio:ms-test/01'].text, 'The tide turned before dawn.');
+    const rec1 = store2.reconcileDraftsForArchiveSync(archiveDir);
+    assert.ok(rec1.safeDrafts[`studio:${chId}`]);
+    assert.equal(rec1.conflicts.length, 0);
+
+    // 2. If disk was edited externally after crash, reconcile MUST NOT overwrite disk; saves conflict copy instead.
+    await fsp.writeFile(chapterFile, 'Start. REWRITTEN OUTSIDE THE APP.\n', 'utf8');
+    const rec2 = store2.reconcileDraftsForArchiveSync(archiveDir);
+    assert.equal(Object.keys(rec2.safeDrafts).length, 0, 'Conflicting draft must not auto-hydrate over newer disk file');
+    assert.equal(rec2.conflicts.length, 1);
+    assert.ok(fs.existsSync(rec2.conflicts[0].conflictPath), 'Conflict copy must be saved safely');
+    const conflictText = await fsp.readFile(rec2.conflicts[0].conflictPath, 'utf8');
+    assert.ok(conflictText.includes('Unsaved crash words.'));
+
+    // 3. Draft identical to disk is dropped automatically.
+    await store2.saveDraft(archiveDir, `studio:${chId}`, {
+      title: 'Chapter 1',
+      text: 'Start. REWRITTEN OUTSIDE THE APP.',
+      baseHash: hashDraftContent('Chapter 1', 'Start. REWRITTEN OUTSIDE THE APP.'),
+    });
+    const rec3 = store2.reconcileDraftsForArchiveSync(archiveDir);
+    assert.equal(Object.keys(rec3.safeDrafts).length, 0);
+    assert.equal(rec3.conflicts.length, 0);
 
     await store2.recordCrash({ kind: 'render-process-gone', reason: 'crashed', exitCode: 1, route: 'studio' });
     const logText = await fsp.readFile(store2.crashLogPath, 'utf8');
     assert.ok(logText.includes('"render-process-gone"'));
-    assert.ok(!logText.includes('The tide turned'), 'Crash log must never contain user prose');
+    assert.ok(!logText.includes('Unsaved crash words'), 'Crash log must never contain user prose');
 
-    await store2.clearDraft(archiveDir, 'studio:ms-test/01');
-    assert.deepEqual(await store2.getDraftsForArchive(archiveDir), {});
     await store2.markCleanShutdown();
     assert.equal(await store2.wasUncleanShutdown(), false);
   });
@@ -389,7 +452,6 @@ try {
       const cliEpub = path.join(tempRoot, 'cli-open-book.epub');
       await fsp.writeFile(cliEpub, createSampleEpub({ title: 'Opened From Explorer', author: 'J. Mercer' }));
 
-      // Pre-seed a crash recovery draft to verify preload hydrates it before AX.boot().
       const preStore = new RecoveryStore(udDir);
       await preStore.saveDraft(archiveDir, 'studio:ms-draft/01', {
         title: 'Recovered Chapter',
@@ -413,8 +475,138 @@ try {
         'Preload should hydrate crash recovery draft into sessionStorage'
       );
     });
+
+    await runner.check('electron live: focus Escape, multi-drop, post-autosave continuous recovery, and quit-after-typing', async () => {
+      const archiveDir = path.join(tempRoot, 'e2e-session');
+      const udDir = path.join(tempRoot, 'e2e-session-ud');
+      const { chId, chapterFile } = await seedManuscriptArchive(archiveDir, 'Start.');
+      const epub1 = path.join(tempRoot, 'alpha.epub');
+      const epub2 = path.join(tempRoot, 'beta.epub');
+      await fsp.writeFile(epub1, createSampleEpub({ title: 'Alpha Book', author: 'A. One' }));
+      await fsp.writeFile(epub2, createSampleEpub({ title: 'Beta Book', author: 'B. Two' }));
+
+      const { electronApp, page, proc } = await launchElectronApp({ archiveDir, userDataDir: udDir });
+      try {
+        // 1. Focus mode + Help (?): first Escape closes Help only; second Escape exits focus mode.
+        await page.evaluate(async () => { await window.alexandriaDesktop.toggleFocusMode(); });
+        await page.waitForFunction(() => document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 4000 });
+        await page.keyboard.press('?');
+        await page.waitForFunction(() => !document.getElementById('keys').hidden, null, { timeout: 4000 });
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => document.getElementById('keys').hidden, null, { timeout: 4000 });
+        assert.equal(
+          await page.evaluate(() => document.documentElement.classList.contains('desktop-focus-mode')),
+          true,
+          'First Escape must close Help only and keep focus mode active'
+        );
+        await page.keyboard.press('Escape');
+        await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 4000 });
+
+        // 2. Dropping two EPUBs imports both books.
+        await electronApp.evaluate(({ BrowserWindow, ipcMain }, files) => {
+          const w = BrowserWindow.getAllWindows()[0];
+          ipcMain.emit('desktop:open-dropped-files', { sender: w.webContents }, files);
+        }, [epub1, epub2]);
+        await page.waitForFunction(
+          () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length === 2,
+          null,
+          { timeout: 10000 }
+        );
+        const titles = await page.evaluate(() => window.ALEXANDRIA.works.map((w) => w.title).sort());
+        assert.deepEqual(titles, ['Alpha Book', 'Beta Book']);
+
+        // 3. Switch theme to proof so we verify persistence across restart in the next check.
+        await page.evaluate(() => { window.AX.userSetTheme('proof'); });
+
+        // 4. Studio: autosave once, then keep typing continuously without pausing (tests post-autosave recovery + max-wait throttle).
+        await page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
+        const editor = page.locator('textarea.live-editor');
+        await editor.waitFor({ state: 'visible', timeout: 8000 });
+        await editor.click();
+        await page.keyboard.press('End');
+        await page.keyboard.type(' first');
+        await page.locator('.live-save-mark.is-saved').waitFor({ state: 'visible', timeout: 5000 });
+
+        const stream = ' SECOND_STREAM';
+        for (const ch of stream) {
+          await page.keyboard.type(ch);
+          await page.waitForTimeout(90);
+        }
+        const draftsPath = path.join(udDir, 'recovery', 'drafts.json');
+        assert.ok(fs.existsSync(draftsPath), 'drafts.json must exist during continuous typing after autosave');
+        const draftsRaw = JSON.parse(await fsp.readFile(draftsPath, 'utf8'));
+        const allDrafts = Object.values(draftsRaw).flatMap((bucket) => Object.values(bucket));
+        assert.ok(
+          allDrafts.some((d) => d.text && d.text.includes('SECOND')),
+          `Recovery draft should contain post-autosave typing, got: ${JSON.stringify(allDrafts)}`
+        );
+
+        // 5. Type QUITWORDS and immediately trigger app.quit() (Ctrl+Q path) -> saves cleanly to disk and exits.
+        await page.keyboard.type(' QUITWORDS');
+        await electronApp.evaluate(({ app }) => { setTimeout(() => app.quit(), 20); });
+        const exited = await waitForExit(proc, 8000);
+        assert.equal(exited, true, 'App must exit cleanly after quitting right after typing');
+
+        const disk = await fsp.readFile(chapterFile, 'utf8');
+        assert.ok(disk.includes('QUITWORDS'), `Expected QUITWORDS on disk, got: ${disk}`);
+      } finally {
+        if (proc && proc.exitCode === null) await electronApp.close().catch(() => {});
+      }
+
+      // Edit file externally while app is closed, then restart on same archive & userDataDir.
+      const externalText = 'Start. REWRITTEN OUTSIDE THE APP.';
+      await fsp.writeFile(chapterFile, `${externalText}\n`, 'utf8');
+
+      const run2 = await launchElectronApp({ archiveDir, userDataDir: udDir });
+      try {
+        // 6. Theme persisted across desktop restart instead of resetting to Mordant.
+        assert.equal(
+          await run2.page.evaluate(() => document.documentElement.dataset.theme),
+          'proof',
+          'Desktop restart must remember saved theme'
+        );
+
+        // 7. No stale recovery draft overwrites external edits on disk.
+        await run2.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
+        const editor = run2.page.locator('textarea.live-editor');
+        await editor.waitFor({ state: 'visible', timeout: 8000 });
+        assert.equal(await editor.inputValue(), externalText);
+        assert.equal(await run2.page.locator('.live-recovery').count(), 0);
+
+        // 8. When chapter PUT fails with 500, closing prompts the person and allows closing with recovery copy on disk.
+        await run2.page.route('**/api/manuscripts/**/chapters/**', (route) => {
+          route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full' }) });
+        });
+        await run2.electronApp.evaluate(({ dialog }) => {
+          globalThis.__unloadDialogs = [];
+          dialog.showMessageBoxSync = (_win, opts) => {
+            globalThis.__unloadDialogs.push(opts);
+            return 0;
+          };
+        });
+        await editor.click();
+        await run2.page.keyboard.press('End');
+        await run2.page.keyboard.type(' UNSAVED_ON_500');
+        await run2.page.locator('.live-save-mark.is-error').waitFor({ state: 'visible', timeout: 5000 });
+
+        await run2.electronApp.evaluate(({ BrowserWindow }) => {
+          const w = BrowserWindow.getAllWindows()[0];
+          if (w) setTimeout(() => w.close(), 20);
+        });
+        const exited2 = await waitForExit(run2.proc, 8000);
+        assert.equal(exited2, true, 'Window must close when user chooses Close Anyway after save failure');
+
+        const draftsAfterFail = JSON.parse(await fsp.readFile(path.join(udDir, 'recovery', 'drafts.json'), 'utf8'));
+        const failDrafts = Object.values(draftsAfterFail).flatMap((b) => Object.values(b));
+        assert.ok(failDrafts.some((d) => d.text && d.text.includes('UNSAVED_ON_500')));
+        const diskStillExternal = (await fsp.readFile(chapterFile, 'utf8')).trim();
+        assert.equal(diskStillExternal, externalText, 'External edits must stay untouched on failed save');
+      } finally {
+        if (run2.proc && run2.proc.exitCode === null) await run2.electronApp.close().catch(() => {});
+      }
+    });
   } else {
-    console.log('SKIP electron live test (no Electron binary or headless Linux CI)');
+    console.log('SKIP electron live tests (no Electron binary or headless Linux CI)');
   }
 } finally {
   await fsp.rm(tempRoot, { recursive: true, force: true }).catch(() => {});

@@ -48,6 +48,8 @@ const desktopApi = Object.freeze({
 contextBridge.exposeInMainWorld('alexandriaDesktop', desktopApi);
 
 // ---------- 1. Crash recovery hydration (runs before page scripts) ----------
+const hydratedChIds = new Set();
+
 function hydrateRecoveredDrafts() {
   try {
     const drafts = ipcRenderer.sendSync('desktop:get-recovery-drafts-sync');
@@ -57,6 +59,7 @@ function hydrateRecoveredDrafts() {
       if (key.startsWith('studio:')) {
         const chId = key.slice('studio:'.length);
         if (!chId) continue;
+        hydratedChIds.add(chId);
         const storageKey = 'alexandria.draft.' + chId;
         if (!window.sessionStorage.getItem(storageKey)) {
           window.sessionStorage.setItem(
@@ -114,9 +117,19 @@ function reportThemeState() {
   });
 }
 
-// ---------- 3. Studio & editor crash-recovery draft sync ----------
-let draftTimers = Object.create(null);
-let lastSavedChId = null;
+// ---------- 3. Studio & editor crash-recovery draft sync (debounce + max-wait throttle) ----------
+const DRAFT_DEBOUNCE_MS = 150;
+const DRAFT_MAX_WAIT_MS = 1000;
+
+let trackedEditorEl = null;
+let trackedChId = null;
+let baseline = null; // { chId, title, text }
+let inFlightSnapshot = null; // { chId, title, text }
+let lastMarkState = 'idle'; // 'idle' | 'saving' | 'saved' | 'error'
+let markObserver = null;
+let watchedMarkEl = null;
+let debounceTimer = null;
+let maxWaitTimer = null;
 
 function activeStudioEditorInfo() {
   const editor = document.querySelector('textarea.live-editor[data-block], textarea.manuscript[data-block]');
@@ -131,90 +144,218 @@ function activeStudioEditorInfo() {
     text: String(editor.value || ''),
     route: window.location.hash || '',
     editor,
+    titleEl,
   };
 }
 
-function scheduleDraftSync() {
-  const info = activeStudioEditorInfo();
-  if (!info) return;
-  lastSavedChId = info.chId;
-  clearTimeout(draftTimers[info.key]);
-  draftTimers[info.key] = setTimeout(() => {
-    delete draftTimers[info.key];
-    const current = activeStudioEditorInfo();
-    if (!current || current.key !== info.key) return;
-    ipcRenderer.send('desktop:save-draft', {
-      key: current.key,
-      title: current.title,
-      text: current.text,
-      route: current.route,
-    });
-  }, 150);
+function clearDraftTimers() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  if (maxWaitTimer) {
+    clearTimeout(maxWaitTimer);
+    maxWaitTimer = null;
+  }
 }
 
-function observeStudioSaveMark() {
-  const mark = document.querySelector('.live-save-mark');
-  if (!mark) return;
-  if (mark.classList.contains('is-saved')) {
-    const info = activeStudioEditorInfo();
-    const chId = (info && info.chId) || lastSavedChId;
-    if (chId) {
-      const key = 'studio:' + chId;
-      clearTimeout(draftTimers[key]);
-      delete draftTimers[key];
-      ipcRenderer.send('desktop:clear-draft', { key });
+function isEditorDirty(info) {
+  if (!info) return false;
+  if (document.querySelector('.live-recovery')) return true;
+  if (!baseline || baseline.chId !== info.chId) return false;
+  return info.text !== baseline.text || info.title !== baseline.title;
+}
+
+function syncTrackedEditor() {
+  const info = activeStudioEditorInfo();
+  if (!info) {
+    trackedEditorEl = null;
+    trackedChId = null;
+    baseline = null;
+    inFlightSnapshot = null;
+    lastMarkState = 'idle';
+    clearDraftTimers();
+    if (markObserver) {
+      markObserver.disconnect();
+      markObserver = null;
+      watchedMarkEl = null;
     }
+    return null;
+  }
+
+  if (info.editor !== trackedEditorEl || info.chId !== trackedChId) {
+    clearDraftTimers();
+    trackedEditorEl = info.editor;
+    trackedChId = info.chId;
+    inFlightSnapshot = null;
+    lastMarkState = 'idle';
+    // Only record baseline from initial DOM value if Studio is NOT showing a recovered draft.
+    if (document.querySelector('.live-recovery') || hydratedChIds.has(info.chId)) {
+      hydratedChIds.delete(info.chId);
+      baseline = null;
+    } else {
+      baseline = { chId: info.chId, title: info.title, text: info.text };
+    }
+  }
+
+  const mark = document.querySelector('.live-save-mark');
+  if (mark && mark !== watchedMarkEl) {
+    if (markObserver) markObserver.disconnect();
+    watchedMarkEl = mark;
+    lastMarkState = readMarkState(mark);
+    markObserver = new MutationObserver(() => handleSaveMarkTransition(mark));
+    markObserver.observe(mark, { attributes: true, attributeFilter: ['class'] });
+  }
+
+  return info;
+}
+
+function readMarkState(mark) {
+  if (!mark) return 'idle';
+  if (mark.classList.contains('is-saving')) return 'saving';
+  if (mark.classList.contains('is-saved')) return 'saved';
+  if (mark.classList.contains('is-error')) return 'error';
+  return 'idle';
+}
+
+function flushDraftToMain(sync = false) {
+  clearDraftTimers();
+  const info = syncTrackedEditor();
+  if (!info) return false;
+
+  if (!isEditorDirty(info)) {
+    return false;
+  }
+
+  const payload = {
+    key: info.key,
+    title: info.title,
+    text: info.text,
+    baseTitle: baseline ? baseline.title : undefined,
+    baseText: baseline ? baseline.text : undefined,
+    route: info.route,
+  };
+
+  if (sync) {
+    return Boolean(ipcRenderer.sendSync('desktop:save-draft-sync', payload));
+  }
+  ipcRenderer.send('desktop:save-draft', payload);
+  return true;
+}
+
+function handleSaveMarkTransition(mark) {
+  const nextState = readMarkState(mark);
+  const prevState = lastMarkState;
+  lastMarkState = nextState;
+
+  const info = activeStudioEditorInfo();
+  if (!info) return;
+
+  if (nextState === 'saving') {
+    inFlightSnapshot = { chId: info.chId, title: info.title, text: info.text };
+    return;
+  }
+
+  if (nextState === 'saved' && prevState === 'saving') {
+    if (inFlightSnapshot && inFlightSnapshot.chId === info.chId) {
+      baseline = { ...inFlightSnapshot };
+    } else {
+      baseline = { chId: info.chId, title: info.title, text: info.text };
+    }
+    inFlightSnapshot = null;
+
+    // Only clear recovery draft if the user did not type more while the save was in flight.
+    if (!isEditorDirty(info)) {
+      clearDraftTimers();
+      ipcRenderer.send('desktop:clear-draft', { key: info.key });
+    } else {
+      // More text was typed while saving: persist the newer diff immediately.
+      flushDraftToMain(false);
+    }
+    return;
+  }
+
+  if (nextState === 'error') {
+    inFlightSnapshot = null;
+    if (isEditorDirty(info)) {
+      flushDraftToMain(false);
+    }
+  }
+}
+
+function scheduleDraftSync() {
+  const info = syncTrackedEditor();
+  if (!info) return;
+
+  if (!isEditorDirty(info)) {
+    clearDraftTimers();
+    ipcRenderer.send('desktop:clear-draft', { key: info.key });
+    return;
+  }
+
+  if (debounceTimer) clearTimeout(debounceTimer);
+  debounceTimer = setTimeout(() => {
+    debounceTimer = null;
+    flushDraftToMain(false);
+  }, DRAFT_DEBOUNCE_MS);
+
+  // Max-wait throttle: continuous typing without pauses still writes to disk every DRAFT_MAX_WAIT_MS.
+  if (!maxWaitTimer) {
+    maxWaitTimer = setTimeout(() => {
+      maxWaitTimer = null;
+      flushDraftToMain(false);
+    }, DRAFT_MAX_WAIT_MS);
   }
 }
 
 // Flush pending saves cleanly before window closes or switches archive.
 ipcRenderer.on('desktop:prepare-close', () => {
-  const info = activeStudioEditorInfo();
-  if (info) {
-    clearTimeout(draftTimers[info.key]);
-    delete draftTimers[info.key];
-    // Persist the latest text to the atomic recovery store first.
-    ipcRenderer.sendSync('desktop:save-draft-sync', {
-      key: info.key,
-      title: info.title,
-      text: info.text,
-      route: info.route,
-    });
+  const info = syncTrackedEditor();
+  const mark = document.querySelector('.live-save-mark');
+  const markState = readMarkState(mark);
+  const dirty = Boolean(info && (isEditorDirty(info) || markState === 'saving' || markState === 'error'));
 
-    // Trigger Studio's own save-on-blur handler if focused or dirty.
-    try {
-      const retryBtn = document.querySelector('.live-retry-btn');
-      const titleEl = document.querySelector('textarea.live-ch-title, input.live-ch-title');
-      if (retryBtn) {
-        retryBtn.click();
-      } else {
-        if (titleEl) titleEl.dispatchEvent(new Event('blur'));
-        info.editor.dispatchEvent(new Event('blur'));
-      }
-
-      const deadline = Date.now() + 1800;
-      const waitFinish = () => {
-        const currentMark = document.querySelector('.live-save-mark');
-        const isSaving = Boolean(currentMark && currentMark.classList.contains('is-saving'));
-        const isSaved = Boolean(currentMark && currentMark.classList.contains('is-saved'));
-        if (isSaved) {
-          ipcRenderer.send('desktop:clear-draft', { key: info.key });
-          ipcRenderer.send('desktop:close-ready', { saved: true });
-          return;
-        }
-        if (!isSaving || Date.now() >= deadline) {
-          ipcRenderer.send('desktop:close-ready', { saved: false });
-          return;
-        }
-        setTimeout(waitFinish, 60);
-      };
-      setTimeout(waitFinish, 80);
-      return;
-    } catch {
-      // Fall through to close-ready with recovery draft safely on disk.
-    }
+  if (!info || !dirty) {
+    ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+    return;
   }
-  ipcRenderer.send('desktop:close-ready', { saved: true });
+
+  // Persist the latest dirty text to the atomic recovery store first.
+  flushDraftToMain(true);
+
+  try {
+    const retryBtn = document.querySelector('.live-retry-btn');
+    if (retryBtn) {
+      retryBtn.click();
+    } else {
+      info.editor.dispatchEvent(new Event('blur'));
+    }
+
+    const deadline = Date.now() + 2000;
+    const waitFinish = () => {
+      const currentMark = document.querySelector('.live-save-mark');
+      const st = readMarkState(currentMark);
+      const currentInfo = activeStudioEditorInfo();
+      if (st === 'saved' && (!currentInfo || !isEditorDirty(currentInfo))) {
+        ipcRenderer.send('desktop:clear-draft', { key: info.key });
+        ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+        return;
+      }
+      if (st === 'error' || Date.now() >= deadline) {
+        // Keep recovery draft safely on disk; let main/will-prevent-unload notify the user.
+        ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true });
+        return;
+      }
+      if (st !== 'saving' && !document.querySelector('.live-recovery')) {
+        ipcRenderer.send('desktop:close-ready', { saved: !isEditorDirty(currentInfo), dirty: isEditorDirty(currentInfo) });
+        return;
+      }
+      setTimeout(waitFinish, 50);
+    };
+    setTimeout(waitFinish, 80);
+  } catch {
+    ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true });
+  }
 });
 
 // ---------- 4. Global drag-and-drop for EPUB and PDF ----------
@@ -247,6 +388,25 @@ window.addEventListener('dragover', (e) => {
   }
 });
 
+// Capture phase: handle multi-file drops and any PDF drops uniformly so no file is silently dropped.
+window.addEventListener(
+  'drop',
+  (e) => {
+    if (!hasFileTransfer(e)) return;
+    const paths = extractDroppedPaths(e.dataTransfer);
+    if (!paths.length) return;
+    const hasPdf = paths.some((p) => p.toLowerCase().endsWith('.pdf'));
+    if (paths.length > 1 || hasPdf) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      document.querySelectorAll('.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
+      ipcRenderer.send('desktop:open-dropped-files', paths);
+    }
+  },
+  true
+);
+
+// Bubble phase: handle single EPUB drops outside Library, or record recent file when Library handled it.
 window.addEventListener('drop', (e) => {
   if (!hasFileTransfer(e)) return;
   const paths = extractDroppedPaths(e.dataTransfer);
@@ -255,16 +415,8 @@ window.addEventListener('drop', (e) => {
     return;
   }
 
-  // If Library already handled an EPUB drop natively, only record recent files and import any PDFs.
   if (e.defaultPrevented) {
-    const epubs = paths.filter((p) => p.toLowerCase().endsWith('.epub'));
-    const pdfs = paths.filter((p) => p.toLowerCase().endsWith('.pdf'));
-    if (epubs.length) {
-      ipcRenderer.send('desktop:record-recent-files', epubs);
-    }
-    if (pdfs.length) {
-      ipcRenderer.send('desktop:open-dropped-files', pdfs);
-    }
+    ipcRenderer.send('desktop:record-recent-files', paths);
     return;
   }
 
@@ -344,8 +496,17 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
 });
 
 // ---------- 6. DOM observers ----------
+function hasOpenOverlay() {
+  return Boolean(
+    document.querySelector(
+      '#goto:not([hidden]), #keys:not([hidden]), #theme-menu:not([hidden]), #graph-menu:not([hidden]), #commission-menu:not([hidden]), #hand:not([hidden]), .summon.composer'
+    )
+  );
+}
+
 window.addEventListener('DOMContentLoaded', () => {
   reportThemeState();
+  syncTrackedEditor();
 
   const attrObserver = new MutationObserver(() => {
     reportThemeState();
@@ -357,14 +518,12 @@ window.addEventListener('DOMContentLoaded', () => {
 
   const mainEl = document.getElementById('main') || document.body;
   if (mainEl) {
-    const saveObserver = new MutationObserver(() => {
-      observeStudioSaveMark();
+    const mountObserver = new MutationObserver(() => {
+      syncTrackedEditor();
     });
-    saveObserver.observe(mainEl, {
+    mountObserver.observe(mainEl, {
       subtree: true,
       childList: true,
-      attributes: true,
-      attributeFilter: ['class'],
     });
   }
 
@@ -380,12 +539,25 @@ window.addEventListener('DOMContentLoaded', () => {
     true
   );
 
-  // Escape exits focus fullscreen when no dialog/menu is open.
+  // Capture phase records whether an overlay was open BEFORE the page's Escape handler closes it,
+  // so one Escape never closes both an overlay AND focus full screen.
+  let escapeHadOverlay = false;
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (e.key !== 'Escape') return;
+      escapeHadOverlay = hasOpenOverlay();
+    },
+    true
+  );
+
   window.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
+    const hadOverlay = escapeHadOverlay;
+    escapeHadOverlay = false;
+    if (hadOverlay || e.defaultPrevented) return;
     if (!document.documentElement.classList.contains('desktop-focus-mode')) return;
-    const openDialog = document.querySelector('#goto:not([hidden]), #keys:not([hidden]), #theme-menu:not([hidden])');
-    if (openDialog) return;
+    if (hasOpenOverlay()) return;
     e.preventDefault();
     void ipcRenderer.invoke('desktop:toggle-focus-mode');
   });
@@ -393,4 +565,5 @@ window.addEventListener('DOMContentLoaded', () => {
 
 window.addEventListener('load', () => {
   reportThemeState();
+  syncTrackedEditor();
 });
