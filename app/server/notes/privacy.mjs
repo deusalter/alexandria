@@ -1,0 +1,319 @@
+import path from 'node:path';
+import {
+  safeResolve,
+  atomicWriteJson,
+  readJsonIfExists,
+  todayIso,
+} from '../fs-atomic.mjs';
+
+const EXCLUSIONS_REL = ['privacy', 'exclusions.json'];
+const privacyQueues = new Map();
+
+function enqueuePrivacy(archiveDir, fn) {
+  const key = path.resolve(archiveDir);
+  const prev = privacyQueues.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  privacyQueues.set(key, next.catch(() => {}));
+  return next;
+}
+
+/**
+ * Normalize a relative folder path inside `memory/notes/`.
+ * Root is represented as `""` internally and `"."` in `note-folder:.`.
+ */
+export function normalizeFolderPath(raw) {
+  const s = String(raw ?? '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .trim();
+  if (!s || s === '.') return '';
+  if (s.includes('\0') || s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
+    const err = new Error('Invalid folder path.');
+    err.statusCode = 400;
+    throw err;
+  }
+  return s;
+}
+
+export function normalizeNotePath(raw) {
+  const s = String(raw ?? '')
+    .replace(/\\/g, '/')
+    .replace(/^\/+|\/+$/g, '')
+    .trim();
+  if (!s || s === '.' || s.includes('\0') || s.split('/').some((seg) => !seg || seg === '.' || seg === '..')) {
+    const err = new Error('Invalid note path.');
+    err.statusCode = 400;
+    throw err;
+  }
+  return s;
+}
+
+export function folderRef(folderPath) {
+  const norm = normalizeFolderPath(folderPath);
+  return norm ? `note-folder:${norm}` : 'note-folder:.';
+}
+
+export function noteRef(noteRelPath) {
+  return `note:${normalizeNotePath(noteRelPath)}`;
+}
+
+/**
+ * Return ancestor folder paths from most specific to root (`""`).
+ */
+export function ancestorFolders(relPath, isFolder = false) {
+  const norm = isFolder ? normalizeFolderPath(relPath) : normalizeNotePath(relPath);
+  const folders = [];
+  if (isFolder) {
+    if (norm) {
+      const parts = norm.split('/');
+      for (let i = parts.length; i >= 1; i--) {
+        folders.push(parts.slice(0, i).join('/'));
+      }
+    }
+    folders.push('');
+    return folders;
+  }
+  const parts = norm.split('/');
+  for (let i = parts.length - 1; i >= 1; i--) {
+    folders.push(parts.slice(0, i).join('/'));
+  }
+  folders.push('');
+  return folders;
+}
+
+/**
+ * Read `<archive>/privacy/exclusions.json` in a format 100% compatible with
+ * the agents area (`items` for exclusions, `allow` for explicit overrides).
+ */
+export async function readPrivacyDoc(archiveDir) {
+  const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
+  const raw = await readJsonIfExists(filePath, null);
+  const items = Array.isArray(raw?.items)
+    ? raw.items.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
+    : [];
+  const allow = Array.isArray(raw?.allow)
+    ? raw.allow.filter((x) => x && typeof x.ref === 'string' && x.ref.trim())
+    : [];
+  return {
+    ...(raw && typeof raw === 'object' ? raw : {}),
+    version: 1,
+    updated: typeof raw?.updated === 'string' ? raw.updated : null,
+    items: items.map((x) => ({
+      ref: x.ref.trim(),
+      kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
+      label: typeof x.label === 'string' ? x.label : '',
+      added: typeof x.added === 'string' ? x.added : todayIso(),
+    })),
+    allow: allow.map((x) => ({
+      ref: x.ref.trim(),
+      kind: typeof x.kind === 'string' && x.kind ? x.kind : 'item',
+      label: typeof x.label === 'string' ? x.label : '',
+      added: typeof x.added === 'string' ? x.added : todayIso(),
+    })),
+  };
+}
+
+/**
+ * Pure check against a loaded privacy doc: most-specific ref wins; deny wins on tie.
+ */
+export function evaluateAgentAccess(privacyDoc, relPath, { isFolder = false } = {}) {
+  const excludedSet = new Set((privacyDoc?.items || []).map((x) => x.ref));
+  const allowSet = new Set((privacyDoc?.allow || []).map((x) => x.ref));
+
+  if (!isFolder) {
+    const nRef = noteRef(relPath);
+    if (excludedSet.has(nRef)) return { allowed: false, matchedRule: nRef };
+    if (allowSet.has(nRef)) return { allowed: true, matchedRule: nRef };
+  }
+
+  for (const folder of ancestorFolders(relPath, isFolder)) {
+    const fRef = folderRef(folder);
+    if (excludedSet.has(fRef)) return { allowed: false, matchedRule: fRef };
+    if (allowSet.has(fRef)) return { allowed: true, matchedRule: fRef };
+  }
+
+  for (const scope of ['all:linked-notes', 'all:notes', 'all:memory']) {
+    if (excludedSet.has(scope)) return { allowed: false, matchedRule: scope };
+  }
+
+  return { allowed: true, matchedRule: null };
+}
+
+export async function isNoteAllowedForAgents(archiveDir, relPath) {
+  const doc = await readPrivacyDoc(archiveDir);
+  return evaluateAgentAccess(doc, relPath, { isFolder: false }).allowed;
+}
+
+export async function isFolderAllowedForAgents(archiveDir, folderPath) {
+  const doc = await readPrivacyDoc(archiveDir);
+  return evaluateAgentAccess(doc, folderPath, { isFolder: true }).allowed;
+}
+
+/**
+ * List note-specific privacy rules (folders & individual notes).
+ */
+export async function getNotesPrivacy(archiveDir) {
+  const doc = await readPrivacyDoc(archiveDir);
+  const excludedFolders = doc.items
+    .filter((x) => x.ref.startsWith('note-folder:'))
+    .map((x) => ({
+      folder: x.ref === 'note-folder:.' ? '' : x.ref.slice('note-folder:'.length),
+      ref: x.ref,
+      allowAgents: false,
+      added: x.added,
+    }));
+  const allowedFolders = doc.allow
+    .filter((x) => x.ref.startsWith('note-folder:'))
+    .map((x) => ({
+      folder: x.ref === 'note-folder:.' ? '' : x.ref.slice('note-folder:'.length),
+      ref: x.ref,
+      allowAgents: true,
+      added: x.added,
+    }));
+  const excludedNotes = doc.items
+    .filter((x) => x.ref.startsWith('note:'))
+    .map((x) => ({
+      path: x.ref.slice('note:'.length),
+      ref: x.ref,
+      allowAgents: false,
+      added: x.added,
+    }));
+  const allowedNotes = doc.allow
+    .filter((x) => x.ref.startsWith('note:'))
+    .map((x) => ({
+      path: x.ref.slice('note:'.length),
+      ref: x.ref,
+      allowAgents: true,
+      added: x.added,
+    }));
+
+  return {
+    updated: doc.updated,
+    folders: [...excludedFolders, ...allowedFolders].sort((a, b) => a.folder.localeCompare(b.folder)),
+    notes: [...excludedNotes, ...allowedNotes].sort((a, b) => a.path.localeCompare(b.path)),
+  };
+}
+
+/**
+ * Set agent access for one or more folders in a single atomic update to
+ * `<archive>/privacy/exclusions.json`.
+ *
+ * `entries`: `[{ folder: string, allowAgents: boolean }]`
+ */
+export async function setFoldersAgentAccess(archiveDir, entries) {
+  const normalized = (Array.isArray(entries) ? entries : []).map((e) => ({
+    folder: normalizeFolderPath(e.folder),
+    allowAgents: Boolean(e.allowAgents),
+  }));
+
+  return enqueuePrivacy(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    let items = [...doc.items];
+    let allow = [...doc.allow];
+    const today = todayIso();
+
+    for (const { folder, allowAgents } of normalized) {
+      const ref = folderRef(folder);
+      const label = folder || 'Notes root';
+      items = items.filter((x) => x.ref !== ref);
+      allow = allow.filter((x) => x.ref !== ref);
+
+      if (!allowAgents) {
+        items.push({ ref, kind: 'note-folder', label, added: today });
+      } else {
+        // Check if any ancestor folder or global scope is excluded; if so, add explicit allow override
+        const ancestorExcluded = ancestorFolders(folder, true)
+          .slice(1)
+          .some((anc) => items.some((x) => x.ref === folderRef(anc)));
+        if (ancestorExcluded) {
+          allow.push({ ref, kind: 'note-folder', label, added: today });
+        }
+      }
+    }
+
+    items.sort((a, b) => a.ref.localeCompare(b.ref));
+    allow.sort((a, b) => a.ref.localeCompare(b.ref));
+
+    const next = {
+      ...doc,
+      version: 1,
+      updated: new Date().toISOString(),
+      items,
+      ...(allow.length ? { allow } : {}),
+    };
+    if (!allow.length) delete next.allow;
+
+    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
+    await atomicWriteJson(filePath, next);
+    return getNotesPrivacy(archiveDir);
+  });
+}
+
+export async function setFolderAgentAccess(archiveDir, folderPath, allowAgents) {
+  return setFoldersAgentAccess(archiveDir, [{ folder: folderPath, allowAgents }]);
+}
+
+/**
+ * Update explicit privacy rules when a note or folder is renamed/moved so
+ * exclusions stay attached to the moved content.
+ */
+export async function updatePrivacyForMove(archiveDir, fromRel, toRel, isFolder) {
+  return enqueuePrivacy(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    let changed = false;
+
+    const rewriteRef = (ref) => {
+      if (isFolder) {
+        const fromPrefix = `note-folder:${fromRel}`;
+        if (ref === fromPrefix) {
+          changed = true;
+          return `note-folder:${toRel}`;
+        }
+        if (ref.startsWith(`${fromPrefix}/`)) {
+          changed = true;
+          return `note-folder:${toRel}${ref.slice(fromPrefix.length)}`;
+        }
+        const fromNotePrefix = `note:${fromRel}/`;
+        if (ref.startsWith(fromNotePrefix)) {
+          changed = true;
+          return `note:${toRel}/${ref.slice(fromNotePrefix.length)}`;
+        }
+      } else if (ref === `note:${fromRel}`) {
+        changed = true;
+        return `note:${toRel}`;
+      }
+      return ref;
+    };
+
+    const rewriteList = (list) =>
+      list.map((entry) => {
+        const nextRef = rewriteRef(entry.ref);
+        if (nextRef === entry.ref) return entry;
+        const label = nextRef.startsWith('note-folder:')
+          ? nextRef.slice('note-folder:'.length)
+          : nextRef.startsWith('note:')
+            ? nextRef.slice('note:'.length)
+            : entry.label;
+        return { ...entry, ref: nextRef, label };
+      });
+
+    const items = rewriteList(doc.items);
+    const allow = rewriteList(doc.allow);
+
+    if (!changed) return;
+
+    items.sort((a, b) => a.ref.localeCompare(b.ref));
+    allow.sort((a, b) => a.ref.localeCompare(b.ref));
+    const next = {
+      ...doc,
+      version: 1,
+      updated: new Date().toISOString(),
+      items,
+      ...(allow.length ? { allow } : {}),
+    };
+    if (!allow.length) delete next.allow;
+
+    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
+    await atomicWriteJson(filePath, next);
+  });
+}

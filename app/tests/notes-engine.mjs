@@ -1,0 +1,506 @@
+import assert from 'node:assert/strict';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { parseMarkdown, rewriteLinksInMarkdown } from '../server/notes/markdown.mjs';
+import {
+  getNotesTree,
+  listNotes,
+  getNote,
+  createNote,
+  saveNote,
+  createFolder,
+  saveAttachment,
+  readAttachment,
+  moveNoteOrFolder,
+  trashPath,
+  listTrash,
+  restoreTrash,
+  getBacklinks,
+  getOutgoingLinks,
+  resolveLink,
+  listTags,
+  listTasks,
+  searchNotes,
+  getUnresolvedLinks,
+} from '../server/notes/store.mjs';
+import {
+  closeNoteIndex,
+  noteIndexDbPath,
+  syncNoteIndex,
+} from '../server/notes/index-db.mjs';
+import {
+  setFolderAgentAccess,
+  setFoldersAgentAccess,
+  isNoteAllowedForAgents,
+  isFolderAllowedForAgents,
+  getNotesPrivacy,
+  readPrivacyDoc,
+} from '../server/notes/privacy.mjs';
+import { atomicWriteJson } from '../server/fs-atomic.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.stack ? err.stack : String(err);
+    console.log(`FAIL: ${name} — ${msg}`);
+  }
+}
+
+async function fileExists(p) {
+  try {
+    await fsp.access(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function run() {
+  const tmpArchive = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-engine-'));
+
+  try {
+    // 1. Empty archive behaves cleanly
+    await check('empty archive returns empty tree, tags, tasks, and 404 on missing note', async () => {
+      const tree = await getNotesTree(tmpArchive);
+      assert.equal(tree.counts.files, 0);
+      assert.equal(tree.counts.notes, 0);
+      assert.deepEqual(tree.tree.files, []);
+      assert.deepEqual(tree.tree.folders, []);
+
+      const tags = await listTags(tmpArchive);
+      assert.deepEqual(tags.tags, []);
+
+      const tasks = await listTasks(tmpArchive);
+      assert.deepEqual(tasks.tasks, []);
+
+      await assert.rejects(() => getNote(tmpArchive, 'DoesNotExist.md'), (err) => err.statusCode === 404);
+    });
+
+    // 2. Lossless Markdown parser covers every Obsidian/Markdown construct & protects code
+    await check('markdown parser extracts front matter, links, tags, tasks, tables, callouts, footnotes, highlights, blocks, and ignores code', async () => {
+      const richMd = [
+        '---',
+        'title: "Sea Charts & Soundings"',
+        'aliases: [Hydrography, "Admiralty Notes"]',
+        'tags:',
+        '  - research/maps',
+        '  - maritime',
+        'custom_plugin_field: "keep me verbatim"',
+        'rating: 5',
+        '---',
+        '',
+        '# Sea Charts & Soundings',
+        '',
+        'See [[Soundings]], [[Projects/Coast/Reef|the phantom reef]], [[Soundings#Depths]], and [[Soundings#^lead-line]].',
+        'Also embed ![[chart.png|400]] and ![[Soundings#Depths]].',
+        'Standard link [local](Projects/Coast/Reef.md#Anchorage) and external [web](https://example.com#frag).',
+        '',
+        'A paragraph with ==highlighted phrase== and a footnote[^fn1] and inline #navigation/compass and color #ff00aa. ^key-para',
+        '',
+        '> [!warning]- Unverified sounding',
+        '> Verify against the 1857 log.',
+        '',
+        '| Chart | Link |',
+        '| --- | :---: |',
+        '| Sheet 4 | [[Projects/Coast/Reef\\|Reef Table]] |',
+        '',
+        '- [ ] Check barometer readings',
+        '- [x] Cross-check meridian',
+        '- [/] Draft appendix',
+        '',
+        'Inline code `[[NotALink]] #notag ==nohl==` must be ignored.',
+        '',
+        '```dataview',
+        'TABLE file.ctime FROM #not-a-real-tag',
+        'WHERE contains(file.outlinks, [[FakeCodeLink]])',
+        '- [ ] Fake code task',
+        '```',
+        '',
+        '%% Hidden Obsidian comment with [[CommentLink]] and #comment-tag %%',
+        '',
+        '[^fn1]: Admiralty Hydrographic Office, 1857.',
+        '',
+      ].join('\r\n');
+
+      const parsed = parseMarkdown(richMd, { fallbackTitle: 'Fallback' });
+      assert.equal(parsed.title, 'Sea Charts & Soundings');
+      assert.equal(parsed.frontMatter.hasFrontMatter, true);
+      assert.equal(parsed.frontMatter.data.custom_plugin_field, 'keep me verbatim');
+      assert.equal(parsed.frontMatter.data.rating, 5);
+      assert.deepEqual(parsed.aliases, ['Hydrography', 'Admiralty Notes']);
+
+      // Tags: front matter + inline, excluding code, comment, and hex #ff00aa
+      assert.ok(parsed.tags.includes('research/maps'));
+      assert.ok(parsed.tags.includes('maritime'));
+      assert.ok(parsed.tags.includes('navigation/compass'));
+      assert.ok(!parsed.tags.includes('not-a-real-tag'));
+      assert.ok(!parsed.tags.includes('notag'));
+      assert.ok(!parsed.tags.includes('comment-tag'));
+      assert.ok(!parsed.tags.includes('ff00aa'));
+
+      // Links: code & comment links excluded; table escaped pipe parsed properly
+      const targets = parsed.links.map((l) => l.target);
+      assert.ok(!targets.includes('NotALink'));
+      assert.ok(!targets.includes('FakeCodeLink'));
+      assert.ok(!targets.includes('CommentLink'));
+
+      const tableLink = parsed.links.find((l) => l.alias === 'Reef Table');
+      assert.ok(tableLink, 'Missing wiki-link inside GFM table with escaped pipe');
+      assert.equal(tableLink.target, 'Projects/Coast/Reef');
+      assert.equal(tableLink.pipeEscaped, true);
+
+      const blockLink = parsed.links.find((l) => l.blockId === 'lead-line');
+      assert.ok(blockLink && blockLink.target === 'Soundings');
+
+      const extLink = parsed.links.find((l) => l.external);
+      assert.ok(extLink && extLink.target === 'https://example.com#frag');
+
+      assert.equal(parsed.embeds.length, 2);
+      assert.equal(parsed.blocks.length, 1);
+      assert.equal(parsed.blocks[0].id, 'key-para');
+      assert.equal(parsed.tasks.length, 3);
+      assert.equal(parsed.tasks[0].done, false);
+      assert.equal(parsed.tasks[1].done, true);
+      assert.equal(parsed.tasks[2].status, '/');
+      assert.equal(parsed.callouts.length, 1);
+      assert.equal(parsed.callouts[0].type, 'warning');
+      assert.equal(parsed.callouts[0].fold, '-');
+      assert.equal(parsed.tables.length, 1);
+      assert.equal(parsed.highlights.length, 1);
+      assert.equal(parsed.highlights[0].text, 'highlighted phrase');
+      assert.equal(parsed.footnotes.refs.length, 1);
+      assert.equal(parsed.footnotes.defs.length, 1);
+      assert.equal(parsed.features.pluginBlocks.length, 1);
+      assert.equal(parsed.features.pluginBlocks[0].lang, 'dataview');
+
+      // Surgical rewrite preserves CRLF, escaped pipe, headings, block refs, code blocks verbatim
+      const { content: rewritten, changes } = rewriteLinksInMarkdown(richMd, (link) => {
+        if (link.target === 'Projects/Coast/Reef') return { target: 'Archive/Sea/Atoll' };
+        return null;
+      });
+      assert.equal(changes, 2);
+      assert.ok(rewritten.includes('[[Archive/Sea/Atoll|the phantom reef]]'));
+      assert.ok(rewritten.includes('[[Archive/Sea/Atoll\\|Reef Table]]'));
+      assert.ok(rewritten.includes('[[FakeCodeLink]]'), 'Code block link must remain untouched');
+      assert.ok(rewritten.includes('custom_plugin_field: "keep me verbatim"'));
+      assert.ok(rewritten.includes('\r\n'), 'CRLF line endings must be preserved');
+    });
+
+    // 3. Path validation & security
+    await check('rejects path traversal, drive letters, hidden dotfiles, and reserved Windows names', async () => {
+      for (const bad of ['../escape.md', 'a/../../b.md', 'C:/windows/win.ini', '.obsidian/config.json', 'folder/.hidden.md', 'CON.md', 'a/nul.txt', 'bad|name.md']) {
+        await assert.rejects(
+          () => createNote(tmpArchive, { path: bad, content: 'x' }),
+          (err) => err.statusCode === 400,
+          `Expected 400 for "${bad}"`
+        );
+      }
+    });
+
+    // 4. Deep folders (6 levels), CRUD, verbatim saving, conflict detection
+    await check('creates 6-deep folders, saves verbatim Markdown, and enforces conflict checks', async () => {
+      const deepFolder = 'L1/L2/L3/L4/L5/L6';
+      await createFolder(tmpArchive, deepFolder);
+
+      const verbatim = '---\r\nstrange_key: [1, 2]\r\n---\r\nBody with trailing spaces   \r\nNo final newline';
+      const created = await createNote(tmpArchive, {
+        path: `${deepFolder}/Deep Note.md`,
+        content: verbatim,
+      });
+      assert.equal(created.path, `${deepFolder}/Deep Note.md`);
+      assert.equal(created.content, verbatim);
+
+      // Duplicate create -> 409
+      await assert.rejects(
+        () => createNote(tmpArchive, { path: `${deepFolder}/Deep Note.md`, content: 'other' }),
+        (err) => err.statusCode === 409
+      );
+
+      // Stale mtime save -> 409
+      await assert.rejects(
+        () => saveNote(tmpArchive, created.path, 'new', { expectedMtimeMs: 1000 }),
+        (err) => err.statusCode === 409
+      );
+
+      // Verbatim update
+      const updatedBody = verbatim + '\r\nAdded line.\r\n';
+      const saved = await saveNote(tmpArchive, created.path, updatedBody, { expectedMtimeMs: created.mtimeMs });
+      assert.equal(saved.content, updatedBody);
+      const diskBytes = await fsp.readFile(path.join(tmpArchive, 'memory', 'notes', ...created.path.split('/')), 'utf8');
+      assert.equal(diskBytes, updatedBody);
+    });
+
+    // 5. Attachments: PNG, PDF, Word, CSV, Obsidian .canvas, .txt, SVG sandbox
+    await check('stores and serves attachments (images, PDF, Word, CSV, canvas, txt, sandboxed SVG)', async () => {
+      const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      await saveAttachment(tmpArchive, 'Media/map.png', pngBytes);
+      await saveAttachment(tmpArchive, 'Media/report.pdf', Buffer.from('%PDF-1.4\n'));
+      await saveAttachment(tmpArchive, 'Media/draft.docx', Buffer.from('PK\x03\x04'));
+      await saveAttachment(tmpArchive, 'Data/soundings.csv', Buffer.from('lat,lon,depth\n55.9,-3.1,14\n'));
+      await saveAttachment(
+        tmpArchive,
+        'Boards/Voyage.canvas',
+        Buffer.from(JSON.stringify({ nodes: [{ id: '1', type: 'text', text: 'Chart plotting board' }], edges: [] }))
+      );
+      await saveAttachment(tmpArchive, 'Raw/log.txt', Buffer.from('Plain text field log entry.\n'));
+      await saveAttachment(tmpArchive, 'Media/diagram.svg', Buffer.from('<svg><script>alert(1)</script></svg>'));
+
+      const png = await readAttachment(tmpArchive, 'Media/map.png');
+      assert.equal(png.mimeType, 'image/png');
+      assert.equal(png.sandbox, false);
+      assert.deepEqual(png.data, pngBytes);
+
+      const svg = await readAttachment(tmpArchive, 'Media/diagram.svg');
+      assert.equal(svg.mimeType, 'image/svg+xml');
+      assert.equal(svg.sandbox, true, 'SVG attachments must be flagged for sandboxing');
+
+      const canvasNote = await getNote(tmpArchive, 'Boards/Voyage.canvas');
+      assert.equal(canvasNote.kind, 'canvas');
+      assert.equal(canvasNote.canvas.nodes.length, 1);
+
+      const csvNote = await getNote(tmpArchive, 'Data/soundings.csv');
+      assert.equal(csvNote.kind, 'table');
+      assert.ok(csvNote.content.includes('lat,lon,depth'));
+
+      const pdfNote = await getNote(tmpArchive, 'Media/report.pdf');
+      assert.equal(pdfNote.isBinary, true);
+      assert.equal(pdfNote.kind, 'pdf');
+
+      const docxNote = await getNote(tmpArchive, 'Media/draft.docx');
+      assert.equal(docxNote.kind, 'word');
+    });
+
+    // 6. Links, backlinks, alias/heading/block resolution, and surviving renames & moves
+    await check('links survive note rename, folder move, attachment rename, and disambiguate collisions', async () => {
+      await createNote(tmpArchive, {
+        path: 'Research/Beacon.md',
+        content: [
+          '---',
+          'aliases: [Lighthouse]',
+          'tags: [optics]',
+          '---',
+          '# Beacon',
+          '',
+          '## Fresnel Lens',
+          'A catadioptric ring focuses the beam. ^lens-note',
+          '',
+          'See also ![[map.png]] and [CSV](../Data/soundings.csv).',
+          '',
+        ].join('\n'),
+      });
+
+      await createNote(tmpArchive, {
+        path: 'Journal/Entry One.md',
+        content: [
+          '# Entry One',
+          '',
+          'Reading [[Beacon]], [[Research/Beacon|the beacon]], [[Beacon#Fresnel Lens]], [[Beacon#^lens-note]], and ![[Beacon#Fresnel Lens]].',
+          'Alias link [[Lighthouse]] also resolves.',
+          'Markdown link [beam](../Research/Beacon.md#Fresnel%20Lens).',
+          'Code stays untouched: `[[Beacon]]`.',
+          'Broken link [[Nonexistent]] and bad heading [[Beacon#No Such Heading]].',
+          '',
+        ].join('\n'),
+      });
+
+      // Verify backlinks and outgoing link statuses before rename
+      const blBefore = await getBacklinks(tmpArchive, 'Research/Beacon.md');
+      assert.ok(blBefore.backlinks.length >= 6, `Expected >=6 backlinks, got ${blBefore.backlinks.length}`);
+
+      const outBefore = await getOutgoingLinks(tmpArchive, 'Journal/Entry One.md');
+      assert.ok(outBefore.links.some((l) => l.target === 'Lighthouse' && l.resolvedPath === 'Research/Beacon.md' && l.matchedBy === 'alias'));
+      assert.ok(outBefore.links.some((l) => l.target === 'Nonexistent' && l.status === 'unresolved'));
+      assert.ok(outBefore.links.some((l) => l.heading === 'No Such Heading' && l.status === 'missing-heading'));
+
+      const resBlock = await resolveLink(tmpArchive, 'Beacon#^lens-note', 'Journal/Entry One.md');
+      assert.equal(resBlock.resolvedPath, 'Research/Beacon.md');
+      assert.equal(resBlock.status, 'resolved');
+
+      // Rename note: Research/Beacon.md -> Research/Pharos.md
+      const moved1 = await moveNoteOrFolder(tmpArchive, 'Research/Beacon.md', 'Research/Pharos.md');
+      assert.equal(moved1.moved.filesMoved, 1);
+      assert.equal(moved1.updatedFiles.length, 1);
+      assert.equal(moved1.updatedFiles[0].path, 'Journal/Entry One.md');
+
+      const entryAfterRename = await getNote(tmpArchive, 'Journal/Entry One.md');
+      assert.ok(entryAfterRename.content.includes('[[Pharos]]'));
+      assert.ok(entryAfterRename.content.includes('[[Research/Pharos|the beacon]]'));
+      assert.ok(entryAfterRename.content.includes('[[Pharos#Fresnel Lens]]'));
+      assert.ok(entryAfterRename.content.includes('[[Pharos#^lens-note]]'));
+      assert.ok(entryAfterRename.content.includes('![[Pharos#Fresnel Lens]]'));
+      assert.ok(entryAfterRename.content.includes('[beam](../Research/Pharos.md#Fresnel%20Lens)'));
+      assert.ok(entryAfterRename.content.includes('[[Lighthouse]]'), 'Front-matter alias link should stay intact');
+      assert.ok(entryAfterRename.content.includes('`[[Beacon]]`'), 'Inline code must not be rewritten');
+
+      // Backlinks now point to Research/Pharos.md
+      const blAfterRename = await getBacklinks(tmpArchive, 'Research/Pharos.md');
+      assert.ok(blAfterRename.backlinks.length >= 6);
+
+      // Rename attachment Media/map.png -> Media/sea-chart.png
+      await moveNoteOrFolder(tmpArchive, 'Media/map.png', 'Media/sea-chart.png');
+      const pharosAfterImg = await getNote(tmpArchive, 'Research/Pharos.md');
+      assert.ok(pharosAfterImg.content.includes('![[sea-chart.png]]'));
+
+      // Move entire folder Research -> Archive/Maritime (deeper depth -> relative `../Data/soundings.csv` must become `../../Data/soundings.csv`!)
+      const movedFolder = await moveNoteOrFolder(tmpArchive, 'Research', 'Archive/Maritime');
+      assert.equal(movedFolder.moved.isDir, true);
+      assert.equal(movedFolder.moved.filesMoved, 1);
+
+      const pharosMoved = await getNote(tmpArchive, 'Archive/Maritime/Pharos.md');
+      assert.ok(pharosMoved.content.includes('[CSV](../../Data/soundings.csv)'), `Expected updated relative link, got: ${pharosMoved.content}`);
+
+      const entryAfterFolderMove = await getNote(tmpArchive, 'Journal/Entry One.md');
+      assert.ok(entryAfterFolderMove.content.includes('[[Archive/Maritime/Pharos|the beacon]]'));
+      assert.ok(entryAfterFolderMove.content.includes('[beam](../Archive/Maritime/Pharos.md#Fresnel%20Lens)'));
+
+      // Disambiguation when renaming into a colliding basename:
+      // Existing note `Other/Lamp.md` is linked as `[[Lamp]]`; renaming `Archive/Maritime/Pharos.md` -> `Archive/Light/Lamp.md`
+      // must disambiguate BOTH `[[Pharos]]` -> `[[Archive/Light/Lamp]]` AND `[[Lamp]]` -> `[[Other/Lamp]]`.
+      await createNote(tmpArchive, { path: 'Other/Lamp.md', content: '# Other Lamp\n' });
+      await createNote(tmpArchive, { path: 'Journal/LampRef.md', content: 'See [[Lamp]] here.\n' });
+
+      await moveNoteOrFolder(tmpArchive, 'Archive/Maritime/Pharos.md', 'Archive/Light/Lamp.md');
+      const entryAfterCollision = await getNote(tmpArchive, 'Journal/Entry One.md');
+      assert.ok(
+        entryAfterCollision.content.includes('[[Archive/Light/Lamp]]'),
+        'Shortest-path link must disambiguate to folder path when renamed into colliding basename'
+      );
+      const lampRefAfterCollision = await getNote(tmpArchive, 'Journal/LampRef.md');
+      assert.ok(
+        lampRefAfterCollision.content.includes('[[Other/Lamp]]'),
+        'Existing shortest-path link to colliding note must also be disambiguated'
+      );
+
+      // Case-only rename works on case-insensitive filesystems (Windows/macOS)
+      await moveNoteOrFolder(tmpArchive, 'Other/Lamp.md', 'Other/lamp.md');
+      const caseCheck = await getNote(tmpArchive, 'Other/lamp.md');
+      assert.equal(caseCheck.path, 'Other/lamp.md');
+    });
+
+    // 7. Trash & restore never delete a person's file
+    await check('trash moves files/folders to archive trash and restores cleanly', async () => {
+      const trashed = await trashPath(tmpArchive, 'Other/lamp.md');
+      assert.ok(trashed.trashed.id.startsWith('tr-'));
+      assert.equal(await fileExists(path.join(tmpArchive, 'memory', 'notes', 'Other', 'lamp.md')), false);
+      assert.equal(
+        await fileExists(path.join(tmpArchive, 'trash', 'notes', ...trashed.trashed.trashRelPath.split('/'))),
+        true,
+        'Trashed file must exist inside archive/trash/notes'
+      );
+
+      const trashList = await listTrash(tmpArchive);
+      assert.ok(trashList.items.some((x) => x.id === trashed.trashed.id));
+
+      const restored = await restoreTrash(tmpArchive, trashed.trashed.id);
+      assert.equal(restored.restored.path, 'Other/lamp.md');
+      assert.equal(await fileExists(path.join(tmpArchive, 'memory', 'notes', 'Other', 'lamp.md')), true);
+    });
+
+    // 8. Disposable SQLite cache rebuilds seamlessly after deletion
+    await check('deleting .alexandria/notes.db transparently rebuilds index, backlinks, tags, and search', async () => {
+      const dbFile = noteIndexDbPath(tmpArchive);
+      assert.equal(await fileExists(dbFile), true);
+
+      // Close handle (Windows requirement for unlink) and delete cache completely
+      closeNoteIndex(tmpArchive);
+      await fsp.rm(dbFile, { force: true });
+      await fsp.rm(`${dbFile}-wal`, { force: true });
+      await fsp.rm(`${dbFile}-shm`, { force: true });
+      assert.equal(await fileExists(dbFile), false);
+
+      // Re-sync rebuilds everything from plain files on disk
+      const res = await syncNoteIndex(tmpArchive);
+      assert.ok(res.addedOrUpdated >= 8);
+
+      const bl = await getBacklinks(tmpArchive, 'Archive/Light/Lamp.md');
+      assert.ok(bl.backlinks.length >= 5, `Expected >=5 backlinks after rebuild, got ${bl.backlinks.length}`);
+
+      const hits = await searchNotes(tmpArchive, 'catadioptric');
+      assert.equal(hits.results.length, 1);
+      assert.equal(hits.results[0].path, 'Archive/Light/Lamp.md');
+
+      const txtHits = await searchNotes(tmpArchive, '"field log"');
+      assert.equal(txtHits.results.length, 1);
+      assert.equal(txtHits.results[0].path, 'Raw/log.txt');
+
+      const canvasHits = await searchNotes(tmpArchive, 'plotting');
+      assert.equal(canvasHits.results.length, 1);
+      assert.equal(canvasHits.results[0].path, 'Boards/Voyage.canvas');
+
+      const unresolved = await getUnresolvedLinks(tmpArchive);
+      assert.ok(unresolved.links.some((l) => l.target === 'Nonexistent'));
+    });
+
+    // 9. Folder-level agent privacy rules (exclusions.json compatible with agents area)
+    await check('folder privacy exclusions cascade, support subfolder allow overrides, preserve other exclusions, and follow moves', async () => {
+      // Seed an unrelated book exclusion (as created by agents area)
+      await atomicWriteJson(path.join(tmpArchive, 'privacy', 'exclusions.json'), {
+        version: 1,
+        updated: '2026-12-21T00:00:00.000Z',
+        items: [{ ref: 'w-moby-dick', kind: 'work', label: 'Moby-Dick', added: '2026-12-21' }],
+      });
+
+      await setFoldersAgentAccess(tmpArchive, [
+        { folder: 'Journal', allowAgents: false },
+        { folder: 'Journal/Public', allowAgents: true },
+      ]);
+
+      assert.equal(await isFolderAllowedForAgents(tmpArchive, 'Journal'), false);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Journal/Entry One.md'), false);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Journal/Private/Deep.md'), false);
+      assert.equal(await isFolderAllowedForAgents(tmpArchive, 'Journal/Public'), true);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Journal/Public/Shareable.md'), true);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Other/lamp.md'), true);
+
+      // Existing non-note exclusion is preserved untouched
+      const doc = await readPrivacyDoc(tmpArchive);
+      assert.ok(doc.items.some((x) => x.ref === 'w-moby-dick'));
+
+      // Moving excluded folder keeps exclusion attached to the new path
+      await moveNoteOrFolder(tmpArchive, 'Journal', 'Diaries');
+      assert.equal(await isFolderAllowedForAgents(tmpArchive, 'Diaries'), false);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Diaries/Entry One.md'), false);
+      assert.equal(await isFolderAllowedForAgents(tmpArchive, 'Diaries/Public'), true);
+
+      // Re-allowing Diaries clears its exclusion
+      await setFolderAgentAccess(tmpArchive, 'Diaries', true);
+      assert.equal(await isNoteAllowedForAgents(tmpArchive, 'Diaries/Entry One.md'), true);
+
+      const summary = await getNotesPrivacy(tmpArchive);
+      assert.equal(summary.folders.filter((f) => !f.allowAgents).length, 0);
+    });
+
+    // 10. Listing & filtering by folder, tag, sort
+    await check('listNotes filters by folder, recursive flag, tag, and sort order', async () => {
+      const byTag = await listNotes(tmpArchive, { tag: 'optics' });
+      assert.equal(byTag.notes.length, 1);
+      assert.equal(byTag.notes[0].path, 'Archive/Light/Lamp.md');
+
+      const byFolder = await listNotes(tmpArchive, { folder: 'L1', recursive: true });
+      assert.equal(byFolder.notes.length, 1);
+      assert.equal(byFolder.notes[0].path, 'L1/L2/L3/L4/L5/L6/Deep Note.md');
+
+      const shallow = await listNotes(tmpArchive, { folder: 'L1', recursive: false });
+      assert.equal(shallow.notes.length, 0);
+    });
+  } finally {
+    closeNoteIndex(tmpArchive);
+    await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
+  }
+
+  console.log(`failed: ${failed}`);
+  process.exitCode = failed === 0 ? 0 : 1;
+}
+
+run().catch((err) => {
+  console.error(err);
+  failed += 1;
+  console.log(`failed: ${failed}`);
+  process.exitCode = 1;
+});
