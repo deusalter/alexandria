@@ -616,7 +616,10 @@ function computeManifestCounts(files) {
       continue;
     }
 
-    if (/^memory\/(her|you)\/[^/]+\.md$/i.test(p)) {
+    if (
+      /^memory\/yours\/[^/]+\.md$/i.test(p) ||
+      (p.startsWith('memory/her/') && !p.slice('memory/her/'.length).includes('/') && p.toLowerCase().endsWith('.md'))
+    ) {
       memories += 1;
       continue;
     }

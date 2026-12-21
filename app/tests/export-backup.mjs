@@ -165,7 +165,7 @@ async function populateRealisticArchive(archiveDir) {
   );
 
   await writeFileEnsuringDir(
-    path.join(archiveDir, 'memory', 'her', '2026-05-01-élan-vital.md'),
+    path.join(archiveDir, 'memory', 'yours', '2026-05-01-élan-vital.md'),
     '---\nid: h-2026-05-01\ndate: 2026-05-01\ntitle: Élan vital\n---\n\nRemember to revisit chapter one.\n'
   );
   await writeFileEnsuringDir(
