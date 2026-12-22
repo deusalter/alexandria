@@ -4,7 +4,7 @@ import { showLastAnswer } from './ask.js';
 import { A, agentName, api, date, hasWords } from './archive.js';
 import { on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
-import { h } from './dom.js';
+import { h, twin } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
 import { choice } from './pieces.js';
 import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
@@ -204,7 +204,7 @@ function open(x) {
   if (x.more) { only = x.more; chosen = 0; look(); field.focus(); return; }
   const was = from, at = location.hash;
   searchFor(false, true);
-  if (x.run) { x.run(); if (location.hash === at && document.activeElement === document.body && was && was.isConnected) was.focus({ preventScroll: true }); } // done where you are: so you are still there
+  if (x.run) { x.run(); if (location.hash === at && document.activeElement === document.body) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
   else if (x.back) history.go(-x.back); else go(x.hash);
 }
 
