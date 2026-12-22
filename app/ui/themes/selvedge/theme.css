@@ -992,7 +992,7 @@ html[data-theme=selvedge] .your-verdict {
 /* ── Graph place ─────────────────────────────────────────────────────────── */
 
 /* Blackletter is for names set large: what you wrote, and names as small as text, are in your own face. */
-html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, .md-edit.n1, .ask-q, .ask-new, .ask-words.big) { font-family: var(--f-you); }
+html[data-theme=selvedge] :is(.mg-title, .cv-node-head, .db-text h3, .sheet h2, .md-embed-from, .md-edit.n1, .ask-q, .ask-new, .ask-words.big) { font-family: var(--f-you); }
 html[data-theme=selvedge] .db-date b { font-size: calc(var(--t-5) * 1.3); }
 html[data-theme=selvedge] .today .db-date b { font-size: calc(var(--t-6) * 1.2); }
 
