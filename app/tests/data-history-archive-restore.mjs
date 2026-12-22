@@ -354,6 +354,57 @@ try {
       await srvB.close();
     }
   });
+
+  // 5. Damaged history object aborts BEFORE touching live files or creating a checkpoint, and staging crash recovers cleanly
+  await check('corrupt object aborts with 409 untouched, and staging crash recovers cleanly to old state', async () => {
+    const dir = path.join(tmpRoot, 'corrupt-and-staging');
+    await seedDay1Archive(dir);
+    const day1 = await captureArchiveSnapshot(dir, {
+      auto: true,
+      day: '2026-12-18',
+      now: Date.parse('2026-12-18T10:00:00Z'),
+      machineTag: 'win32-cs0001',
+    });
+
+    await atomicWriteFile(path.join(dir, 'memory', 'notes', 'Note1.md'), 'CURRENT LIVE TEXT\n', 'utf8');
+
+    // Crash during staging -> next recovery returns exact old state and removes staging dir
+    let crashed = false;
+    try {
+      await restoreArchiveToDaySafe(dir, day1.id, { _faultAfter: 'staging' });
+    } catch (err) {
+      crashed = err && err.code === 'SIMULATED_CRASH';
+    }
+    assert.equal(crashed, true);
+
+    const srv = await startServer({ archiveDir: dir, port: 0 });
+    try {
+      const st = await apiJson(srv, 'GET', '/api/history/restore-status');
+      assert.equal(st.status, 200);
+      assert.equal(st.json.pendingRecovery, false);
+      assert.equal(st.json.lastReport.recovered, true);
+      assert.equal(st.json.lastReport.endedIn, 'old');
+      assert.equal(st.json.lastReport.phaseAtCrash, 'staging');
+      assert.equal(await fs.readFile(path.join(dir, 'memory', 'notes', 'Note1.md'), 'utf8'), 'CURRENT LIVE TEXT\n');
+
+      // Now corrupt the stored object for Note1.md and verify restore refuses with 409 without creating a checkpoint
+      const manifest = JSON.parse(
+        await fs.readFile(path.join(dir, 'history', 'days', `${day1.id}.json`), 'utf8')
+      );
+      const note1Entry = manifest.files.find((f) => f.path === 'memory/notes/Note1.md');
+      const objAbs = path.join(dir, 'history', 'objects', ...note1Entry.obj.split('/'));
+      await fs.writeFile(objAbs, 'CORRUPTED BYTES\n', 'utf8');
+
+      const daysBefore = (await apiJson(srv, 'GET', '/api/history/days')).json.days.length;
+      const badRestore = await apiJson(srv, 'POST', `/api/history/days/${encodeURIComponent(day1.id)}/restore`, {});
+      assert.equal(badRestore.status, 409);
+      assert.equal(await fs.readFile(path.join(dir, 'memory', 'notes', 'Note1.md'), 'utf8'), 'CURRENT LIVE TEXT\n');
+      const daysAfter = (await apiJson(srv, 'GET', '/api/history/days')).json.days.length;
+      assert.equal(daysAfter, daysBefore, 'failed restore must not create a spurious checkpoint');
+    } finally {
+      await srv.close();
+    }
+  });
 } finally {
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }

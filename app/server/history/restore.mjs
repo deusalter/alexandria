@@ -15,7 +15,7 @@ import { syncNoteIndex } from '../notes/index-db.mjs';
 import {
   HISTORY_DIR_NAME,
   assertValidSnapshotId,
-  captureArchiveSnapshot,
+  captureArchiveSnapshotUnlocked,
   collectTrackedArchiveFiles,
   getMachineHistoryTag,
   readHistoryObject,
@@ -201,11 +201,15 @@ export async function restoreArchiveToDay(
       const toRemove = keepNewerFiles ? [] : newerFiles.slice();
       const keptNewerFiles = keepNewerFiles ? newerFiles.slice() : [];
 
-      // 3. Create pre-restore checkpoint before mutating live files.
+      // 3. Create pre-restore checkpoint ONLY after all objects verified and only if live files will change.
       let checkpointId = null;
       if (createCheckpoint && (toRestore.length > 0 || toRemove.length > 0)) {
-        // Note: captureArchiveSnapshot acquires withHistoryLock; call unlocked via temp helper?
-        // Instead, we capture before entering withHistoryLock? Let's handle cleanly below!
+        const cp = await captureArchiveSnapshotUnlocked(base, {
+          name: `Before restoring archive to ${record.day}`,
+          checkpoint: true,
+          prune: false,
+        });
+        checkpointId = cp.id;
       }
 
       // 4. Stage all target bytes and persist the recovery journal (`phase: 'staging'`).
@@ -382,47 +386,16 @@ export async function restoreArchiveToDay(
   );
 }
 
-/**
- * Wrapper that creates the pre-restore checkpoint OUTSIDE `withHistoryLock` (avoiding re-entrant deadlock)
- * and then executes `restoreArchiveToDay`.
- */
 export async function restoreArchiveToDaySafe(
   archiveDir,
   snapshotId,
   { keepNewerFiles = true, createCheckpoint = true, _faultAfter = null } = {}
 ) {
-  const base = path.resolve(archiveDir);
-  assertValidSnapshotId(snapshotId);
-
-  const daysDir = safeResolve(base, HISTORY_DIR_NAME, 'days');
-  const record = await readJsonIfExists(safeResolve(daysDir, `${snapshotId}.json`), null);
-  if (!record || !Array.isArray(record.files)) {
-    throw httpError(404, 'That day snapshot was not found.');
-  }
-
-  let checkpointId = null;
-  if (createCheckpoint) {
-    const existingJournal = await readJsonIfExists(journalPath(base), null);
-    if (!existingJournal || !existingJournal.phase) {
-      const cp = await captureArchiveSnapshot(base, {
-        name: `Before restoring archive to ${record.day}`,
-        checkpoint: true,
-        prune: false,
-      });
-      checkpointId = cp.id;
-    }
-  }
-
-  const res = await restoreArchiveToDay(base, snapshotId, {
+  return restoreArchiveToDay(archiveDir, snapshotId, {
     keepNewerFiles,
-    createCheckpoint: false,
+    createCheckpoint,
     _faultAfter,
   });
-  if (checkpointId) {
-    res.checkpointId = checkpointId;
-    await writeRestoreReport(base, res);
-  }
-  return res;
 }
 
 /**

@@ -610,7 +610,7 @@ export async function captureArchiveSnapshot(
   return withHistoryLock(archiveDir, () => captureArchiveSnapshotUnlocked(archiveDir, opts));
 }
 
-async function captureArchiveSnapshotUnlocked(
+export async function captureArchiveSnapshotUnlocked(
   archiveDir,
   {
     name = null,
