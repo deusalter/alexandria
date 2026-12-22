@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
 import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -140,6 +140,11 @@ function initSchema(db) {
       status TEXT NOT NULL,
       done INTEGER NOT NULL,
       text TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS fts_map (
+      path TEXT PRIMARY KEY,
+      fts_rowid INTEGER NOT NULL
     );
 
     CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
@@ -721,9 +726,14 @@ function writeFileRecordToDb(db, stmts, rec) {
     stmts.insertTask.run(rec.path, task.line, task.status, task.done ? 1 : 0, task.text);
   }
 
-  stmts.deleteFts.run(rec.path);
+  const mapped = stmts.getFtsRowid.get(rec.path);
+  if (mapped) {
+    stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+    stmts.deleteFtsMap.run(rec.path);
+  }
   if (rec.ftsBody || rec.title) {
-    stmts.insertFts.run(rec.path, rec.title, rec.tags.join(' '), rec.ftsBody);
+    const res = stmts.insertFts.run(rec.path, rec.title, rec.tags.join(' '), rec.ftsBody);
+    stmts.upsertFtsMap.run(rec.path, Number(res.lastInsertRowid));
   }
 }
 
@@ -753,7 +763,10 @@ function prepareStatements(db) {
     insertTag: db.prepare('INSERT INTO tags (tag_lower, tag, source_path) VALUES (?, ?, ?)'),
     deleteTasksForSource: db.prepare('DELETE FROM tasks WHERE source_path = ?'),
     insertTask: db.prepare('INSERT INTO tasks (source_path, line, status, done, text) VALUES (?, ?, ?, ?, ?)'),
-    deleteFts: db.prepare('DELETE FROM notes_fts WHERE path = ?'),
+    getFtsRowid: db.prepare('SELECT fts_rowid FROM fts_map WHERE path = ?'),
+    upsertFtsMap: db.prepare('INSERT OR REPLACE INTO fts_map (path, fts_rowid) VALUES (?, ?)'),
+    deleteFtsMap: db.prepare('DELETE FROM fts_map WHERE path = ?'),
+    deleteFtsByRowid: db.prepare('DELETE FROM notes_fts WHERE rowid = ?'),
     insertFts: db.prepare('INSERT INTO notes_fts (path, title, tags, body) VALUES (?, ?, ?, ?)'),
   };
 }
@@ -873,7 +886,11 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
         stmts.deleteLinksForSource.run(delPath);
         stmts.deleteTagsForSource.run(delPath);
         stmts.deleteTasksForSource.run(delPath);
-        stmts.deleteFts.run(delPath);
+        const mapped = stmts.getFtsRowid.get(delPath);
+        if (mapped) {
+          stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+          stmts.deleteFtsMap.run(delPath);
+        }
       }
       for (const rec of parsed) {
         writeFileRecordToDb(db, stmts, rec);
@@ -993,7 +1010,11 @@ export async function removeIndexedPaths(archiveDir, relPaths) {
       stmts.deleteLinksForSource.run(p);
       stmts.deleteTagsForSource.run(p);
       stmts.deleteTasksForSource.run(p);
-      stmts.deleteFts.run(p);
+      const mapped = stmts.getFtsRowid.get(p);
+      if (mapped) {
+        stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+        stmts.deleteFtsMap.run(p);
+      }
     }
     resolveLinksInDb(db, stmts, null);
     db.exec('COMMIT');
@@ -1208,15 +1229,15 @@ export function queryListSearch(
   const seen = new Set(titleRows.map((r) => r.path));
   const combined = titleRows.map((r) => ({ ...r, match: null }));
 
-  // 2. Words (body/tags) matches via FTS5
+  // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
   const matchExpr = buildFtsMatchExpr(q);
   if (matchExpr) {
     try {
       const ftsRows = db.prepare(`
         SELECT
+          notes_fts.rowid AS fts_rowid,
           f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
           f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
-          snippet(notes_fts, 3, char(1), char(2), '…', 24) AS marked_snippet,
           bm25(notes_fts, 10.0, 5.0, 1.0) AS rank
         FROM notes_fts
         JOIN files f ON f.path = notes_fts.path
@@ -1229,17 +1250,37 @@ export function queryListSearch(
       for (const r of ftsRows) {
         if (seen.has(r.path)) continue;
         seen.add(r.path);
-        const match = parseMarkedSnippet(r.marked_snippet);
-        combined.push({ ...r, match });
+        combined.push({ ...r, _ftsRowid: r.fts_rowid, match: null });
       }
     } catch {
       // Malformed FTS syntax falls back cleanly to title matches
     }
   }
 
+  const page = combined.slice(off, off + cap);
+  const ftsPageRows = page.filter((r) => r._ftsRowid !== undefined);
+  if (matchExpr && ftsPageRows.length > 0) {
+    try {
+      const placeholders = ftsPageRows.map(() => '?').join(',');
+      const snippetRows = db.prepare(
+        `SELECT rowid, snippet(notes_fts, 3, char(1), char(2), '…', 24) AS marked_snippet FROM notes_fts WHERE notes_fts MATCH ? AND rowid IN (${placeholders})`
+      ).all(matchExpr, ...ftsPageRows.map((r) => r._ftsRowid));
+      const byRowid = new Map(snippetRows.map((s) => [s.rowid, s.marked_snippet]));
+      for (const r of ftsPageRows) {
+        r.match = parseMarkedSnippet(byRowid.get(r._ftsRowid) || '');
+        delete r._ftsRowid;
+      }
+    } catch {
+      for (const r of ftsPageRows) {
+        r.match = { text: '', start: 0, end: 0 };
+        delete r._ftsRowid;
+      }
+    }
+  }
+
   return {
     total: combined.length,
-    rows: combined.slice(off, off + cap),
+    rows: page,
   };
 }
 

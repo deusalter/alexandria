@@ -185,6 +185,8 @@ function foot(kind, middle) {
                   class: k === kind ? 'on' : null,
                   'aria-current': k === kind ? 'true' : null,
                   href: k === 'new' ? '#discovery' : '#discovery/' + k,
+                  // Choosing for yourself ends what an agent chose.
+                  onclick: () => arranged().group && arranged().group !== k && hand.userSuperseded('list.arrange', 'discovery'),
                 },
                 KINDS[k],
                 ' ',
@@ -430,6 +432,7 @@ function choose(page) {
     );
     return;
   }
+  for (const k in wanted) if (!books.some(w => w.id === wanted[k])) wanted[k] = null; // a book that is gone
   const agent = (known.settings && known.settings.agent) || store.get('lastAgent', 'claude');
   const side = k => {
     const el = h('article', { class: 'leaf ' + k }),
