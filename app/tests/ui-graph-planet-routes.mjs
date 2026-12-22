@@ -75,7 +75,7 @@ try {
           { agent: 'claude', verb: 'plate', params: { style: 'portolan' }, reason: 'Check sheet projection.' },
         ],
       }, '*');
-      setTimeout(() => resolve({ timeout: true }), 4000);
+      setTimeout(() => resolve({ timeout: true }), 30000); // without a graphics card one drawing of the whole window can take seconds
     }));
     ok(!reply.timeout, 'Planet did not answer graph.direct');
     const box = await page.locator('canvas').boundingBox();
