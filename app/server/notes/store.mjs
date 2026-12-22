@@ -1054,6 +1054,13 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
   };
 }
 
+/** Another editor may have written just after this did. The sender is told of the version it wrote, never of theirs as
+    its own, or its next save would take their words away without a conflict. */
+function asWritten(note, content, mtimeMs) {
+  const rev = contentRevision(content);
+  return note.rev === rev ? note : { ...note, content, rev, mtimeMs };
+}
+
 /**
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
@@ -1113,9 +1120,10 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
     markInAppPath(archiveDir, relPath);
     await atomicWriteFile(absPath, content, 'utf8');
+    const writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
-    return getNote(archiveDir, relPath, { alreadyQueued: true });
+    return asWritten(await getNote(archiveDir, relPath, { alreadyQueued: true }), content, writtenMs);
   });
 }
 
@@ -1204,16 +1212,16 @@ export async function saveNote(
 
     // Guarantee mtime advances strictly beyond prevDiskMs so concurrent saves with
     // the same expectedMtimeMs within the same millisecond always detect a conflict.
-    const afterStat = await fsp.stat(absPath);
-    if (Math.round(afterStat.mtimeMs) - prevDiskMs <= 5) {
-      const nextMs = Math.max(Date.now(), prevDiskMs + 20);
-      const nextDate = new Date(nextMs);
+    let writtenMs = Math.round((await fsp.stat(absPath)).mtimeMs);
+    if (writtenMs - prevDiskMs <= 5) {
+      writtenMs = Math.max(Date.now(), prevDiskMs + 20);
+      const nextDate = new Date(writtenMs);
       await fsp.utimes(absPath, nextDate, nextDate);
     }
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
     safeNotifyDataIndex(archiveDir, [normPath]);
-    return getNote(archiveDir, normPath, { alreadyQueued: true });
+    return asWritten(await getNote(archiveDir, normPath, { alreadyQueued: true }), content, writtenMs);
   });
 }
 
