@@ -149,10 +149,10 @@ try {
       await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${targetTextId}`, { waitUntil: 'load' });
       await page.waitForSelector('.page.reader p.blk', { timeout: 8000 });
       await page.locator('#ask').click();
-      await page.waitForSelector('.summon.composer .ask-agents button:not([disabled])', { timeout: 8000 });
-      await page.locator(`.summon.composer .ask-agents button[data-agent="${installed.id}"]`).click();
-      await page.locator('.summon.composer .ask-input').fill(`@${installed.id} In two brief sentences, what is this opening passage doing?`);
-      await page.locator('.summon.composer .ask-input').press('Enter');
+      await page.waitForSelector('.dl-who button', { timeout: 8000 });
+      await page.locator(`.dl-who button[data-agent="${installed.id}"]`).click();
+      await page.locator('.dl-line').fill(`@${installed.id} In two brief sentences, what is this opening passage doing?`);
+      await page.locator('.dl-line').press('Enter');
       await page.waitForSelector('.margin.left .summon.answer', { timeout: 8000 });
       await page.waitForFunction(() => {
         const who = document.querySelector('.margin.left .summon.answer .who')?.textContent || '';

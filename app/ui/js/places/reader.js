@@ -112,6 +112,8 @@ export function mount(main, route, shell) {
   return {
     arriving: it.arriving,
     get page() { return it.page; },
+    pageAt: el => it.reader?.flow?.pageOf(el.closest('.book')?.dataset.text) || null,
+    pageOf: id => it.reader?.flow?.pageOf(id) || null,
     key: e => (it.reader?.key ? it.reader.key(e) : false),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },

@@ -105,7 +105,10 @@ try {
       dispatchEvent(new MessageEvent('message', { data: { type: 'graph.link', link }, source: graphHost.win() }));
     }, book.chapter);
     must((await card.locator('.gc-name').allTextContents()).join() === 'I,II', 'its ends');
-    must((await card.locator('.gc-why').innerText()).split(/\n+/).join('|') === 'Both cut a mark above the tide.|Codex', 'why, and who says so');
+    must(
+      (await card.locator('.gc-why').innerText()).split(/\n+/).join('|') === 'Both cut a mark above the tide.|Codex',
+      'why, and who says so',
+    );
     await card.locator('.gc-end').first().click();
     await card.locator('h2').waitFor();
     await key('Escape');
@@ -162,8 +165,18 @@ try {
   });
 
   await runner.check('Ask is a question to a real agent, and nothing is offered in an agent’s name', async () => {
+    await key('/');
+    await page.keyboard.type(book.title);
+    await page.waitForSelector('.gfoot-hits button');
+    await page.keyboard.press('Enter');
+    await card.waitFor();
     await page.click('#ask');
-    await page.waitForSelector('.summon');
+    await page.waitForSelector('.dlg');
+    must((await page.locator('.dl-title').textContent()) === book.title, 'it is not about what you chose');
+    must(!(await card.isVisible()), 'the card lies under the question');
+    const frame = await page.evaluateHandle(() => document.querySelector('#graph-host iframe'));
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed'));
+    must(await frame.evaluate(f => f.isConnected), 'the drawing began again in the middle of a question');
     await key('Escape');
     must(!/take turns|improvise/i.test(await page.locator('body').innerText()), 'a look nobody made is still offered');
   });
