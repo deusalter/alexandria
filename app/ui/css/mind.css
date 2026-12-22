@@ -7,6 +7,8 @@ faces, inks and marks from the theme. docs/design/mind.md says why it looks as i
 .mbt:active, .mbt[aria-expanded=true] { background: var(--wash-2); }
 .mbt.main { background: var(--ground-ink); color: var(--ground); padding: 0 var(--s-4); }
 .mbt.main:hover { background: color-mix(in srgb, var(--ground-ink) 86%, var(--ground)); }
+.nt-leaf .mbt.main { background: var(--ink); color: var(--leaf); }
+.nt-leaf .mbt.main:hover { background: color-mix(in srgb, var(--ink) 86%, var(--leaf)); }
 .mbt.big { height: var(--action-h); font-size: var(--t-3); padding: 0 var(--s-5); }
 .mb-more { white-space: pre; }
 .mind-empty { grid-area: 1 / 1; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); }
@@ -125,6 +127,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nt-side { position: relative; min-height: 0; min-width: 0; }
 /* the daybook */
 .db { scrollbar-width: none; padding: 0 var(--s-6) var(--s-7) 0; position: relative; }
+.db:has(> .mind-empty) { padding: 0; }
 .mind .db-month { margin: var(--s-6) 0 var(--s-4) calc(116 * var(--u)); font: var(--t-2)/1.3 var(--f-label); color: var(--ink-soft); }
 .mind .db-month:first-child { margin-top: var(--s-5); }
 .db-day { display: grid; grid-template-columns: calc(116 * var(--u)) minmax(0, calc(620 * var(--u))); margin-bottom: var(--s-5); content-visibility: auto; contain-intrinsic-size: auto calc(140 * var(--u)); }
