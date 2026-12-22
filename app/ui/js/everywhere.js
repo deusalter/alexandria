@@ -17,7 +17,7 @@ export function addEverywhere() {
   const all = [
     { id: 'search', name: 'Search', keys: ['/', 'G', 'Ctrl K'], group: 'Go', run: () => searchFor(true) },
     { id: 'settings', name: 'Settings', keys: ['Ctrl ,'], group: 'Go', run: () => go('#settings') },
-    { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Go', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
+    { id: 'export', name: 'Export', keys: ['Ctrl E'], group: 'Everywhere', when: () => state.route?.surface === 'studio' && !!piece(), run: () => go('#export/' + piece()) },
     { id: 'bring-in', name: 'Bring in a draft', group: 'Everywhere', run: () => go('#bring-in') },
     { id: 'back', name: 'Back', keys: ['Alt ←'], group: 'Go', when: () => !!behind(), run: back },
 
@@ -42,5 +42,5 @@ export const PLACE_KEYS = {
   'human-memory': [['[ ]', 'Note']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
-  graph: [['Shift D', 'Ornament']],
+  graph: [['/', 'Find'], ['F', 'The whole window'], ['Shift D', 'Ornament'], ['Esc', 'Let go']],
 };

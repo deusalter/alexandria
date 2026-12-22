@@ -1334,17 +1334,7 @@ html[data-theme=tacet] .your-verdict {
 }
 
 /* ---------- Graph ---------- */
-html[data-theme=tacet] .graph-stage {
-  border-top: 2px solid var(--ink);
-}
 
-html[data-theme=tacet] .graph-btn {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-size: 16px;
-  color: var(--ink);
-  border-bottom: 1.5px solid var(--p-you);
-}
 
 /* ---------- Stamp, Hand, Keys, Menus, Toast ---------- */
 
@@ -1371,10 +1361,6 @@ html[data-theme=tacet] #hand {
   border-left: 2px solid var(--ink);
 }
 
-html[data-theme=tacet] #graph-menu small.of {
-  opacity: 1;
-  color: var(--ink-soft);
-}
 
 html[data-theme=tacet] #toast {
   background: var(--ink);
