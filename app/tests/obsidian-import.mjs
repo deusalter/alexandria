@@ -1172,6 +1172,108 @@ async function run() {
         closeArchiveIndex(d);
       }
     });
+
+    await check('issue #38 fixes: interrupted rename recovery, missing-then-returning chapter dedup, and in-place EPUB update', async () => {
+      // 1. Interrupted two-phase chapter rename recovery via .reorg-plan.json
+      const recArchive = path.join(tmpRoot, 'reorg-rec-archive');
+      const recVault = path.join(tmpRoot, 'reorg-rec-vault');
+      await fsp.mkdir(recArchive, { recursive: true });
+      await fsp.mkdir(recVault, { recursive: true });
+      await writeFixture(recVault, 'Novel/01 Door.md', '# Door\n\nDoor text.\n');
+      await writeFixture(recVault, 'Novel/02 Hall.md', '# Hall\n\nHall text.\n');
+      const recR1 = await importObsidianVault(recArchive, {
+        vaultPath: recVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const recMsId = recR1.manuscripts[0].id;
+      const recMsDir = path.join(recArchive, 'manuscripts', recMsId);
+      // Simulate a kill halfway through Phase A -> Phase B rename of 02-hall.md -> 03-hall.md
+      await fsp.rename(path.join(recMsDir, '02-hall.md'), path.join(recMsDir, '.reorg-sim.md.tmp'));
+      await fsp.writeFile(
+        path.join(recMsDir, '.reorg-plan.json'),
+        JSON.stringify({ msId: recMsId, renames: [{ oldFile: '02-hall.md', tmpFile: '.reorg-sim.md.tmp', newFile: '03-hall.md' }] })
+      );
+      await writeFixture(recVault, 'Novel/02 Stair.md', '# Stair\n\nStair text.\n');
+      await importObsidianVault(recArchive, {
+        vaultPath: recVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const recMeta = JSON.parse(await fsp.readFile(path.join(recMsDir, 'manuscript.json'), 'utf8'));
+      assert.equal(recMeta.chapters.length, 3, 'All 3 chapters recovered after interrupted rename');
+      assert.ok(
+        recMeta.chapters.some((c) => c.title === 'Hall'),
+        'Recovered Hall chapter present in manuscript.json'
+      );
+      const recDirFiles = await fsp.readdir(recMsDir);
+      assert.ok(!recDirFiles.includes('.reorg-plan.json'), 'Plan file cleaned up after recovery');
+      assert.ok(!recDirFiles.some((f) => f.endsWith('.tmp')), 'No leftover .tmp files after recovery');
+
+      // 2. Chapter file temporarily missing for one import, then returning -> zero empty duplicates
+      const misArchive = path.join(tmpRoot, 'missing-ch-archive');
+      const misVault = path.join(tmpRoot, 'missing-ch-vault');
+      await fsp.mkdir(misArchive, { recursive: true });
+      await fsp.mkdir(misVault, { recursive: true });
+      await writeFixture(misVault, 'Novel/01 One.md', '# One\n\nOne body.\n');
+      await writeFixture(misVault, 'Novel/02 Two.md', '# Two\n\nTwo body.\n');
+      await writeFixture(misVault, 'Novel/03 Three.md', '# Three\n\nThree body.\n');
+      const misR1 = await importObsidianVault(misArchive, {
+        vaultPath: misVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const misMsId = misR1.manuscripts[0].id;
+      // Remove 02 Two.md from vault for one import
+      await fsp.unlink(path.join(misVault, 'Novel', '02 Two.md'));
+      await importObsidianVault(misArchive, {
+        vaultPath: misVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      // Bring 02 Two.md back and re-import
+      await writeFixture(misVault, 'Novel/02 Two.md', '# Two\n\nTwo body.\n');
+      await importObsidianVault(misArchive, {
+        vaultPath: misVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const misMeta = JSON.parse(await fsp.readFile(path.join(misArchive, 'manuscripts', misMsId, 'manuscript.json'), 'utf8'));
+      assert.equal(misMeta.chapters.length, 3, `Expected 3 chapters (no empty duplicate), got ${misMeta.chapters.length}`);
+      assert.ok(misMeta.chapters.every((c) => c.words > 0), 'Every chapter has non-zero word count');
+
+      // 3. Changed EPUB source updates existing work in place and preserves user meta.json fields
+      const epArchive = path.join(tmpRoot, 'epub-upd-archive');
+      const epVault = path.join(tmpRoot, 'epub-upd-vault');
+      await fsp.mkdir(epArchive, { recursive: true });
+      await fsp.mkdir(epVault, { recursive: true });
+      await writeFixture(epVault, 'Sources/almanac.epub', buildMinimalEpubBuffer('Harbor Almanac', 'Ada Mariner'));
+      const epR1 = await importObsidianVault(epArchive, {
+        vaultPath: epVault,
+        folders: [{ path: 'Sources', action: 'sources' }],
+      });
+      const epWorkId = epR1.sources[0].id;
+      const epMetaPath = path.join(epArchive, 'books', epWorkId, 'meta.json');
+      const epMeta1 = JSON.parse(await fsp.readFile(epMetaPath, 'utf8'));
+      epMeta1.note = 'Essential harbor log';
+      epMeta1.status = 'reading';
+      epMeta1.progress = 0.45;
+      await fsp.writeFile(epMetaPath, JSON.stringify(epMeta1, null, 2), 'utf8');
+
+      // Update the EPUB in the vault and re-import
+      await writeFixture(epVault, 'Sources/almanac.epub', buildMinimalEpubBuffer('Harbor Almanac Revised', 'Ada Mariner'));
+      const epR2 = await importObsidianVault(epArchive, {
+        vaultPath: epVault,
+        folders: [{ path: 'Sources', action: 'sources' }],
+      });
+      assert.equal(epR2.updated, 1);
+      const bookDirs = await fsp.readdir(path.join(epArchive, 'books'));
+      assert.deepEqual(bookDirs, [epWorkId], 'Changed EPUB must update in place without creating a second work');
+      const epMeta2 = JSON.parse(await fsp.readFile(epMetaPath, 'utf8'));
+      assert.equal(epMeta2.note, 'Essential harbor log');
+      assert.equal(epMeta2.status, 'reading');
+      assert.equal(epMeta2.progress, 0.45);
+
+      for (const d of [recArchive, misArchive, epArchive]) {
+        closeNoteIndex(d);
+        closeArchiveIndex(d);
+      }
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(archiveDir);

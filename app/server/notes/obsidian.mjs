@@ -95,6 +95,77 @@ function safeNotifyArchive(archiveDir) {
   }
 }
 
+async function renameWithRetry(srcAbs, dstAbs) {
+  let lastErr = null;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await fsp.rename(srcAbs, dstAbs);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+/**
+ * Recover any interrupted two-phase manuscript chapter renames recorded in
+ * `<msDir>/.reorg-plan.json` before reading `manuscript.json` or scanning `msDir`.
+ */
+async function recoverPendingChapterRenames(msDir, metaPath) {
+  const planPath = safeResolve(msDir, '.reorg-plan.json');
+  const plan = await readJsonIfExists(planPath, null).catch(() => null);
+  if (!plan || !Array.isArray(plan.renames)) return;
+
+  // Replay Phase A (any remaining oldFile -> tmpFile) then Phase B (tmpFile -> newFile)
+  for (const r of plan.renames) {
+    if (!r || !r.oldFile || !r.tmpFile || !r.newFile) continue;
+    const oldAbs = safeResolve(msDir, r.oldFile);
+    const tmpAbs = safeResolve(msDir, r.tmpFile);
+    if ((await statIfExists(oldAbs)) && !(await statIfExists(tmpAbs))) {
+      await renameWithRetry(oldAbs, tmpAbs);
+    }
+  }
+  for (const r of plan.renames) {
+    if (!r || !r.tmpFile || !r.newFile) continue;
+    const tmpAbs = safeResolve(msDir, r.tmpFile);
+    const newAbs = safeResolve(msDir, r.newFile);
+    if (await statIfExists(tmpAbs)) {
+      await renameWithRetry(tmpAbs, newAbs);
+    }
+  }
+
+  // Update manuscript.json file pointers if it still references the old filenames
+  const meta = await readJsonIfExists(metaPath, null).catch(() => null);
+  if (meta && Array.isArray(meta.chapters)) {
+    const byOld = new Map(
+      plan.renames
+        .filter((r) => r && r.oldFile && r.newFile)
+        .map((r) => [r.oldFile.toLowerCase(), r.newFile])
+    );
+    let touched = false;
+    for (const ch of meta.chapters) {
+      if (ch && typeof ch.file === 'string') {
+        const mapped = byOld.get(ch.file.toLowerCase());
+        if (mapped && mapped !== ch.file) {
+          ch.file = mapped;
+          touched = true;
+        }
+      }
+    }
+    if (touched) {
+      await atomicWriteJson(metaPath, meta);
+    }
+  }
+
+  await fsp.rm(planPath, { force: true }).catch(() => {});
+}
+
 async function atomicCopyFileStream(srcAbs, destAbs) {
   const dir = path.dirname(destAbs);
   await ensureDir(dir);
@@ -974,6 +1045,8 @@ export async function importObsidianVault(
 
       const msDir = safeResolve(archiveDir, 'manuscripts', msId);
       const metaPath = safeResolve(msDir, 'manuscript.json');
+      await ensureDir(msDir);
+      await recoverPendingChapterRenames(msDir, metaPath);
       const existingMeta = await readJsonIfExists(metaPath, null);
 
       // Read all chapters read-only to compute ordering, titles, hashes, and word counts
@@ -1219,7 +1292,20 @@ export async function importObsidianVault(
         }
       }
 
-      // B1: preserve any chapters written directly in Alexandria that are not owned by a vault file
+      // B1: preserve any chapters written directly in Alexandria (or vault chapters temporarily
+      // absent from the vault) so neither text nor manifest tracking is lost across re-imports.
+      const trackedByFileLower = new Map();
+      const trackedByChapterId = new Map();
+      for (const [relPath, rec] of Object.entries(vaultEntry.files)) {
+        if (!rec || rec.action !== 'manuscript' || rec.manuscriptId !== msId) continue;
+        if (typeof rec.destRelPath === 'string' && rec.destRelPath.startsWith(`manuscripts/${msId}/`)) {
+          trackedByFileLower.set(rec.destRelPath.slice(`manuscripts/${msId}/`.length).toLowerCase(), { relPath, rec });
+        }
+        if (typeof rec.chapterId === 'string' && rec.chapterId) {
+          trackedByChapterId.set(rec.chapterId, { relPath, rec });
+        }
+      }
+
       for (const existingCh of existingChapters) {
         if (!existingCh || typeof existingCh !== 'object') continue;
         const fileKey = typeof existingCh.file === 'string' ? existingCh.file.toLowerCase() : '';
@@ -1227,19 +1313,29 @@ export async function importObsidianVault(
           continue;
         }
         let diskWords = Number(existingCh.words) || 0;
+        let fileExistsOnDisk = false;
         if (existingCh.file) {
           try {
             const diskText = await fsp.readFile(safeResolve(msDir, existingCh.file), 'utf8');
             diskWords = wordCount(diskText);
+            fileExistsOnDisk = true;
           } catch {}
         }
+        const owner = (fileKey && trackedByFileLower.get(fileKey)) || (existingCh.id && trackedByChapterId.get(existingCh.id)) || null;
+        // Skip empty ghost entries whose file does not exist on disk and whose vault source is gone
+        if (!fileExistsOnDisk && owner) continue;
+
         msWords += diskWords;
-        chapterMetaEntries.push({
+        const preservedObj = {
           ...existingCh,
           manuscriptId: msId,
           n: chapterMetaEntries.length + 1,
           words: diskWords,
-        });
+        };
+        chapterMetaEntries.push(preservedObj);
+        if (owner) {
+          vaultChapterRelByEntry.set(preservedObj, { relPath: owner.relPath, manifestRecord: owner.rec });
+        }
       }
 
       // N1: keep `n`, `id` (`<msId>/<nn>`), and the leading `<nn>-` filename prefix strictly aligned
@@ -1308,31 +1404,41 @@ export async function importObsidianVault(
         }
       }
 
+      const reorgPlanPath = safeResolve(msDir, '.reorg-plan.json');
       if (plannedRenames.length > 0) {
-        const renameWithRetry = async (srcAbs, dstAbs) => {
-          let lastErr = null;
-          for (let attempt = 0; attempt < 6; attempt++) {
-            try {
-              await fsp.rename(srcAbs, dstAbs);
-              return;
-            } catch (err) {
-              lastErr = err;
-              if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
-                await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-                continue;
-              }
-              throw err;
+        // Persist rename plan before moving any file so an interrupted import recovers cleanly on next run
+        await atomicWriteJson(reorgPlanPath, {
+          msId,
+          renames: plannedRenames.map((r) => ({
+            oldFile: r.oldFile,
+            tmpFile: r.tmpFile,
+            newFile: r.newFile,
+          })),
+        });
+        // Phase A: move all shifting files to unique temp names so swaps/shifts never collide
+        try {
+          for (const r of plannedRenames) {
+            const oldAbs = safeResolve(msDir, r.oldFile);
+            if (await statIfExists(oldAbs)) {
+              await renameWithRetry(oldAbs, safeResolve(msDir, r.tmpFile));
+              r.movedToTmp = true;
             }
           }
-          throw lastErr;
-        };
-        // Phase A: move all shifting files to unique temp names so swaps/shifts never collide
-        for (const r of plannedRenames) {
-          const oldAbs = safeResolve(msDir, r.oldFile);
-          if (await statIfExists(oldAbs)) {
-            await renameWithRetry(oldAbs, safeResolve(msDir, r.tmpFile));
-            r.movedToTmp = true;
+        } catch (phaseAErr) {
+          // Roll back any Phase A moves so chapters stay intact at their original paths
+          let rollbackClean = true;
+          for (const r of plannedRenames) {
+            if (!r.movedToTmp) continue;
+            try {
+              await renameWithRetry(safeResolve(msDir, r.tmpFile), safeResolve(msDir, r.oldFile));
+            } catch {
+              rollbackClean = false;
+            }
           }
+          if (rollbackClean) {
+            await fsp.rm(reorgPlanPath, { force: true }).catch(() => {});
+          }
+          throw phaseAErr;
         }
         // Phase B: move all temp files to their final aligned `<nn>-<slug>.md` names
         for (const r of plannedRenames) {
@@ -1373,6 +1479,9 @@ export async function importObsidianVault(
         chapters: chapterMetaEntries,
       };
       await atomicWriteJson(metaPath, nextMeta);
+      if (plannedRenames.length > 0) {
+        await fsp.rm(reorgPlanPath, { force: true }).catch(() => {});
+      }
 
       manuscriptsOut.push({
         id: msId,
@@ -1455,47 +1564,105 @@ export async function importObsidianVault(
           if (file.ext === '.epub') {
             // B5: stage EPUB extraction inside `.alexandria/` (invisible to agents), write the
             // exclusion to `privacy/exclusions.json` FIRST, then atomically move into `books/`.
+            // When updating an already-imported EPUB (`cls.status === 'changed' && cls.prev?.workId`),
+            // update the existing work in place while preserving user-edited metadata in `meta.json`.
+            const isInPlaceUpdate = cls.status === 'changed' && Boolean(cls.prev?.workId);
+            const targetWorkId = isInPlaceUpdate ? cls.prev.workId : null;
             const stageDir = safeResolve(archiveDir, '.alexandria', `.epub-stage-${process.pid}-${crypto.randomBytes(6).toString('hex')}`);
             let imported;
+            let finalWorkId;
+            let finalTitle;
             try {
               const stageBooks = path.join(stageDir, 'books');
               await ensureDir(stageBooks);
-              // Mirror existing book directory names so importEpubBuffer allocates a collision-free workId
+              // Mirror existing book directory names (excluding targetWorkId on in-place update)
               for (const existingId of reservedWorkIds) {
+                if (isInPlaceUpdate && existingId === targetWorkId) continue;
                 await ensureDir(path.join(stageBooks, existingId));
               }
               imported = await importEpubBuffer(stageDir, buf, file.name);
-              const workId = imported.work.id;
-              reservedWorkIds.add(workId);
+              const stagedId = imported.work.id;
+              finalWorkId = targetWorkId || stagedId;
+              reservedWorkIds.add(finalWorkId);
+              const stagedBookDir = path.join(stageBooks, stagedId);
+              const finalBookDir = safeResolve(booksRoot, finalWorkId);
+
+              if (isInPlaceUpdate) {
+                const existingWorkMeta = await readJsonIfExists(safeResolve(finalBookDir, 'meta.json'), null).catch(() => null);
+                const stagedMetaPath = path.join(stagedBookDir, 'meta.json');
+                const stagedMeta = await readJsonIfExists(stagedMetaPath, null).catch(() => null);
+                if (stagedMeta) {
+                  const mergedMeta = {
+                    ...stagedMeta,
+                    ...(existingWorkMeta && typeof existingWorkMeta === 'object' ? {
+                      title: existingWorkMeta.title || stagedMeta.title,
+                      short: existingWorkMeta.short || stagedMeta.short,
+                      subtitle: existingWorkMeta.subtitle ?? stagedMeta.subtitle,
+                      author: existingWorkMeta.author || stagedMeta.author,
+                      authorSort: existingWorkMeta.authorSort || stagedMeta.authorSort,
+                      note: existingWorkMeta.note ?? stagedMeta.note,
+                      status: existingWorkMeta.status || stagedMeta.status,
+                      progress: existingWorkMeta.progress ?? stagedMeta.progress,
+                      timesRead: existingWorkMeta.timesRead ?? stagedMeta.timesRead,
+                      lastOpened: existingWorkMeta.lastOpened ?? stagedMeta.lastOpened,
+                      acquired: existingWorkMeta.acquired || stagedMeta.acquired,
+                      subjects: Array.isArray(existingWorkMeta.subjects) ? existingWorkMeta.subjects : stagedMeta.subjects,
+                      tags: Array.isArray(existingWorkMeta.tags) ? existingWorkMeta.tags : stagedMeta.tags,
+                      collections: Array.isArray(existingWorkMeta.collections) ? existingWorkMeta.collections : stagedMeta.collections,
+                      motifs: Array.isArray(existingWorkMeta.motifs) ? existingWorkMeta.motifs : stagedMeta.motifs,
+                      spineColor: existingWorkMeta.spineColor || stagedMeta.spineColor,
+                      heightMm: existingWorkMeta.heightMm ?? stagedMeta.heightMm,
+                      spineMm: existingWorkMeta.spineMm ?? stagedMeta.spineMm,
+                      rights: existingWorkMeta.rights || stagedMeta.rights,
+                      quotable: existingWorkMeta.quotable ?? stagedMeta.quotable,
+                    } : {}),
+                    id: finalWorkId,
+                  };
+                  await atomicWriteJson(stagedMetaPath, mergedMeta);
+                  finalTitle = mergedMeta.title || file.stem;
+                }
+                // Ensure staged chapter text files reference `finalWorkId` if the EPUB title changed
+                if (stagedId !== finalWorkId) {
+                  const stagedTextDir = path.join(stagedBookDir, 'text');
+                  try {
+                    for (const tf of await fsp.readdir(stagedTextDir)) {
+                      if (!tf.endsWith('.json')) continue;
+                      const tp = path.join(stagedTextDir, tf);
+                      const td = await readJsonIfExists(tp, null).catch(() => null);
+                      if (td && typeof td === 'object') {
+                        td.workId = finalWorkId;
+                        await atomicWriteJson(tp, td);
+                      }
+                    }
+                  } catch {}
+                }
+              }
+              finalTitle = finalTitle || imported.work.title || file.stem;
+
               if (!allowAgents) {
-                const privItem = { ref: workId, kind: 'work', label: imported.work.title || file.stem, allowAgents: false };
+                const privItem = { ref: finalWorkId, kind: 'work', label: finalTitle, allowAgents: false };
                 await setEntityAgentAccess(archiveDir, [privItem]);
                 entityPrivacyEntries.push(privItem);
               }
               await ensureDir(booksRoot);
-              const stagedBookDir = path.join(stageBooks, workId);
-              const finalBookDir = safeResolve(booksRoot, workId);
-              let renameErr = null;
-              for (let attempt = 0; attempt < 6; attempt++) {
+
+              if (isInPlaceUpdate && (await statIfExists(finalBookDir))) {
+                const backupDir = path.join(stageDir, 'prev-backup');
+                await renameWithRetry(finalBookDir, backupDir);
                 try {
-                  await fsp.rename(stagedBookDir, finalBookDir);
-                  renameErr = null;
-                  break;
-                } catch (err) {
-                  renameErr = err;
-                  if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
-                    await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
-                    continue;
-                  }
-                  throw err;
+                  await renameWithRetry(stagedBookDir, finalBookDir);
+                } catch (swapErr) {
+                  await renameWithRetry(backupDir, finalBookDir).catch(() => {});
+                  throw swapErr;
                 }
+              } else {
+                await renameWithRetry(stagedBookDir, finalBookDir);
               }
-              if (renameErr) throw renameErr;
             } finally {
               await fsp.rm(stageDir, { recursive: true, force: true }).catch(() => {});
             }
 
-            const workId = imported.work.id;
+            const workId = finalWorkId;
             const destRel = `books/${workId}/source.epub`;
             if (cls.status === 'changed') updated += 1;
             else copied += 1;
@@ -1512,7 +1679,7 @@ export async function importObsidianVault(
             });
             sourcesOut.push({
               id: workId,
-              title: imported.work.title || file.stem,
+              title: finalTitle,
               path: file.relPath,
               format: 'epub',
             });

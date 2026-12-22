@@ -240,14 +240,67 @@ export async function openNoteIndex(archiveDir) {
     initSchema(db);
   }
 
-  dbCache.set(key, { db, dbPath, lastSyncMs: 0, bgSync: null });
+  const entry = { db, dbPath, lastSyncMs: 0, bgSync: null, watcher: null, watchTimer: null };
+  dbCache.set(key, entry);
+  attachNotesWatcher(archiveDir, entry);
   return db;
+}
+
+function attachNotesWatcher(archiveDir, entry) {
+  if (!entry || entry.watcher) return;
+  const root = notesRootDir(archiveDir);
+  if (!fs.existsSync(root)) return;
+  const key = path.resolve(archiveDir);
+  try {
+    const watcher = fs.watch(
+      root,
+      { recursive: process.platform === 'win32' || process.platform === 'darwin', persistent: false },
+      (_eventType, filename) => {
+        if (filename) {
+          const base = path.basename(String(filename));
+          if (base.startsWith('.') || base.endsWith('.tmp')) return;
+        }
+        const cur = dbCache.get(key);
+        if (!cur || cur !== entry) return;
+        if (cur.watchTimer) clearTimeout(cur.watchTimer);
+        const genAtEvent = getArchiveWriteGen(archiveDir);
+        cur.watchTimer = setTimeout(() => {
+          const latest = dbCache.get(key);
+          if (!latest || latest !== entry) return;
+          latest.watchTimer = null;
+          // Skip redundant full walk if an in-app write already updated the index right after this event
+          if (getArchiveWriteGen(archiveDir) !== genAtEvent) return;
+          if (!latest.bgSync) {
+            latest.bgSync = syncNoteIndex(archiveDir)
+              .catch(() => {})
+              .finally(() => {
+                const c = dbCache.get(key);
+                if (c) c.bgSync = null;
+              });
+          }
+        }, 120);
+        if (typeof cur.watchTimer.unref === 'function') cur.watchTimer.unref();
+      }
+    );
+    if (typeof watcher.unref === 'function') watcher.unref();
+    watcher.on('error', () => {
+      try { watcher.close(); } catch {}
+      if (entry.watcher === watcher) entry.watcher = null;
+    });
+    entry.watcher = watcher;
+  } catch {
+    // Non-fatal on platforms without recursive fs.watch support
+  }
 }
 
 export function closeNoteIndex(archiveDir) {
   const key = path.resolve(archiveDir);
   const cached = dbCache.get(key);
   if (!cached) return;
+  if (cached.watchTimer) clearTimeout(cached.watchTimer);
+  try {
+    cached.watcher?.close();
+  } catch {}
   try {
     cached.db.close();
   } catch {}
@@ -257,6 +310,10 @@ export function closeNoteIndex(archiveDir) {
 export function closeAllNoteIndexes() {
   for (const key of [...dbCache.keys()]) {
     const cached = dbCache.get(key);
+    if (cached?.watchTimer) clearTimeout(cached.watchTimer);
+    try {
+      cached?.watcher?.close();
+    } catch {}
     try {
       cached?.db?.close();
     } catch {}
@@ -925,7 +982,10 @@ export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) 
     }
 
     const entry = dbCache.get(path.resolve(archiveDir));
-    if (entry) entry.lastSyncMs = Date.now();
+    if (entry) {
+      entry.lastSyncMs = Date.now();
+      attachNotesWatcher(archiveDir, entry);
+    }
     return { db, folders, addedOrUpdated: parsed.length, deleted: toDelete.length };
   };
 

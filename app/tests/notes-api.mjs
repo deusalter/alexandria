@@ -316,6 +316,25 @@ async function run() {
       const badTitle = await apiJson(curBase, 'POST', '/api/notes/file', { title: 5 });
       assert.equal(badTitle.status, 400);
     });
+
+    // 8. External edits to memory/notes/ are picked up automatically without ?sync=1 or restart
+    await check('external edits to memory/notes/ are picked up automatically by the live watcher', async () => {
+      const curBase = `http://127.0.0.1:${srv.port}`;
+      const extPath = path.join(tmpArchive, 'memory', 'notes', 'ExternalDrop.md');
+      await fsp.writeFile(extPath, '# External Drop\n\nAdded outside Alexandria with rarewordxyz.\n', 'utf8');
+
+      let found = false;
+      const deadline = Date.now() + 3000;
+      while (Date.now() < deadline) {
+        const res = await apiJson(curBase, 'GET', '/api/notes/list?q=rarewordxyz');
+        if (res.status === 200 && res.json.notes.some((n) => n.path === 'ExternalDrop.md')) {
+          found = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      assert.ok(found, 'Externally created note must appear in /api/notes/list without ?sync=1');
+    });
   } finally {
     if (srv) await srv.close().catch(() => {});
     closeNoteIndex(tmpArchive);
