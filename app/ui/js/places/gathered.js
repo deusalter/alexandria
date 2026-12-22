@@ -30,13 +30,14 @@ export function mount(main, route, ctx) {
   let leaves = [];
   const settle = () =>
     leaves.forEach(l => {
-      // On a small leaf many words are set smaller, so that all of them are there to read.
-      l.words.style.fontSize = '';
+      // On a small leaf many words are set smaller, lines and all, so that every one is there to read.
+      const box = l.words.parentElement;
+      box.style.fontSize = '';
       for (
-        let size = parseFloat(getComputedStyle(l.words).fontSize), least = size * 0.6;
+        let size = parseFloat(getComputedStyle(box).fontSize), least = size * 0.6;
         l.words.offsetHeight > l.view.clientHeight && size > least;
       )
-        l.words.style.fontSize = `${(size *= 0.94)}px`;
+        box.style.fontSize = `${(size *= 0.94)}px`;
       settleLeaf(l, passages.length > 3 ? 0.36 : 0.4);
     });
   const draw = () => {
