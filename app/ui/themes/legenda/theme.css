@@ -181,10 +181,6 @@ html[data-theme=legenda] ::selection {
 html[data-theme=legenda] .k {
   font-size: max(10px, .92em);
 }
-html[data-theme=legenda] #goto {
-  --label-track: .04em;
-  --label-case: none;
-}
 
 /* ------------------------------------------------------------------ running head (#head) */
 

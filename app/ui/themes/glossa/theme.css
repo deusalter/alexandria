@@ -160,8 +160,7 @@ html[data-theme=glossa] .place-title .ep {
   margin-left: 14px;
 }
 html[data-theme=glossa] .menu,
-html[data-theme=glossa] #hand,
-html[data-theme=glossa] #goto {
+html[data-theme=glossa] #hand {
   background: var(--leaf);
   border: 1px solid var(--ink-soft);
   box-shadow: none;
