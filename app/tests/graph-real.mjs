@@ -273,7 +273,10 @@ async function run() {
         const liveRes = await fetch(`${base}/ui/graphs/${gid}/index.html?embed=1&hosted=1`);
         assert.equal(liveRes.status, 200, `${gid} live status ${liveRes.status}`);
         const liveHtml = await liveRes.text();
-        assert.ok(liveHtml.includes('<script src="/api/corpus.js"></script>'), `${gid} live HTML missing /api/corpus.js`);
+        assert.ok(
+          liveHtml.includes('<script src="/api/corpus.js?mode=graph"></script>'),
+          `${gid} live HTML missing /api/corpus.js?mode=graph`
+        );
         assert.ok(!liveHtml.includes('corpus.all.js'), `${gid} live HTML still references corpus.all.js`);
       }
     });
