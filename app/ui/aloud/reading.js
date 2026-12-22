@@ -49,5 +49,5 @@ export function makeReading(o) {
   function press() { moved = false; if (here()) voice.toggle(); else begin(); }
   const away = (e) => { if (!near.parentElement.contains(e.target) && !line.open && !(e.type === 'keydown' && /^(l|shift|control|alt|meta|tab|escape)$/i.test(e.key))) moved = true; }, KINDS = ['wheel', 'pointerdown', 'keydown'];
   for (const k of KINDS) o.root.addEventListener(k, away, { capture: true, passive: true });
-  return { press, line, away: () => { moved = true; }, start() { dress(); if (here()) { moved = false; draw(true); } }, destroy() { dead = true; off(); voice.show(null); line.destroy(); for (const k of KINDS) o.root.removeEventListener(k, away, { capture: true }); for (const k of Object.keys(marks || {})) CSS.highlights.delete(k); } };
+  return { press, line, draw: () => { dress(); draw(false); }, away: () => { moved = true; }, start() { dress(); if (here()) { moved = false; draw(true); } }, destroy() { dead = true; off(); voice.show(null); line.destroy(); for (const k of KINDS) o.root.removeEventListener(k, away, { capture: true }); for (const k of Object.keys(marks || {})) CSS.highlights.delete(k); } };
 }
