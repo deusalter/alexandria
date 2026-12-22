@@ -107,6 +107,14 @@ export async function buildLearningProfile(archiveDir, { archive = null, include
     if (!row?.discoveryId) continue;
     latestFeedback.set(row.discoveryId, row);
   }
+  // Track pairKeys whose latest verdict is 'contested' even if the discovery file was moved to trash
+  const contestedPairKeys = new Set();
+  for (const row of latestFeedback.values()) {
+    if (row.verdict === 'contested' && row.pairKey) {
+      contestedPairKeys.add(row.pairKey);
+      excludedKeys.add(row.pairKey);
+    }
+  }
 
   const discoveryById = new Map();
   for (const d of discoveries) {
@@ -281,6 +289,7 @@ export async function buildLearningProfile(archiveDir, { archive = null, include
   return {
     excludedKeys,
     excludedRefPairs,
+    contestedPairKeys,
     preferences: {
       signalWeights,
       provenanceWeights,

@@ -24,8 +24,8 @@ export function suited(old, now, exact) {
 export function search(state, q, o = {}) {
   const re = o.exact ? q.trim() && escape(q) : pattern(q), out = []; if (!re) return out;
   for (const s of sections(state)) for (const [a, b] of s.kind === 'chapter' ? [[s.name, s.head], [s.body, s.end]] : [[s.name, s.head]]) {
-    if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'); re.lastIndex = 0;
-    for (let m; (m = re.exec(text));) { const e = m.index + m[0].length; if (!m[0].length) { re.lastIndex++; continue; } if (o.whole && ((m.index && WORD.test(text[m.index - 1]) && WORD.test(m[0][0])) || (e < text.length && WORD.test(text[e]) && WORD.test(m[0].at(-1))))) continue; out.push({ from: a + m.index, to: a + e, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: m[0] }); }
+    if (b <= a) continue; const text = state.doc.sliceString(a, b, '\n'), marks = text.includes('<!-- ax-') ? [...text.matchAll(/<!-- ax-[\s\S]*?-->/g)].map((m) => [m.index, m.index + m[0].length]) : []; re.lastIndex = 0;
+    for (let m; (m = re.exec(text));) { const e = m.index + m[0].length; if (!m[0].length) { re.lastIndex++; continue; } if (marks.some(([x, y]) => m.index < y && e > x)) continue; if (o.whole && ((m.index && WORD.test(text[m.index - 1]) && WORD.test(m[0][0])) || (e < text.length && WORD.test(text[e]) && WORD.test(m[0].at(-1))))) continue; out.push({ from: a + m.index, to: a + e, i: s.i, n: s.n, kind: s.kind, name: a === s.name, was: m[0] }); }
   }
   return out;
 }
@@ -42,8 +42,8 @@ export function makeFind(o) {
 
   const mark = () => view.dispatch({ effects: tell.of({ list: open ? found : [], here: rows[on]?.x }) });
   function look(keep) { clearTimeout(wait); found = open ? search(st(), field.value, { exact, whole }) : []; if (!keep) left.clear(); draw(); if (!keep && rows.length) { const at = was ? was.sel.main.head : 0, i = rows.findIndex((r) => r.x.from >= at); choose(i < 0 ? 0 : i, 'center'); } mark(); }
-  const tidy = (t) => t.replace(/\s*\n\s*/g, ' ');
-  function around(x) { const line = st().doc.lineAt(x.from), a = Math.max(line.from, x.from - 42), b = Math.min(st().doc.lineAt(x.to).to, x.to + 64); let before = st().sliceDoc(a, x.from), after = st().sliceDoc(x.to, b); if (a > line.from) before = '… ' + before.slice(before.indexOf(' ') + 1); if (/^.*[\uE000-\uE0FF]/.test(before)) before = ''; if (b < st().doc.lineAt(x.to).to) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [tidy(before), tidy(after)]; }
+  const tidy = (t) => t.replace(/\s*\n\s*/g, ' '), bare = (t) => tidy(t.replace(/<!-- ax-[^\n]*?-->|<!--\s?|\s?-->|\[\^[^\]\s]+\]:?/g, ''));   // without the signs of a note
+  function around(x) { const line = st().doc.lineAt(x.from), a = Math.max(line.from, x.from - 42), b = Math.min(st().doc.lineAt(x.to).to, x.to + 64); let before = st().sliceDoc(a, x.from), after = st().sliceDoc(x.to, b); if (a > line.from) before = '… ' + before.slice(before.indexOf(' ') + 1); if (/^.*[\uE000-\uE0FF]/.test(before)) before = ''; if (b < st().doc.lineAt(x.to).to) after = after.slice(0, Math.max(0, after.lastIndexOf(' '))) + ' …'; return [bare(before), bare(after)]; }
   function draw() {
     const out = []; rows = []; let last = -1; const shown = found.slice(0, MOST);
     for (const x of shown) {
@@ -51,6 +51,7 @@ export function makeFind(o) {
       const [a, b] = around(x), key = x.from, off = left.has(key), now = replacing ? suited(x.was, into.value, exact) : null, r = { x, key };
       r.el = h('div', { class: 'pp-row words' + (off ? ' off' : ''), role: 'option', id: 'fd-' + rows.length, 'aria-selected': 'false', 'aria-checked': replacing ? String(!off) : null }, h('span', { class: 'pp-line' }, a, replacing && into.value && !off ? [h('s', null, tidy(x.was)), now ? h('b', null, now) : null] : h('b', null, tidy(x.was)), b), replacing ? h('button', { type: 'button', tabindex: '-1', class: 'pp-leave', onclick: (e) => { e.stopPropagation(); leave(rows.indexOf(r)); } }, off ? 'Change' : 'Leave') : null); r.el._r = r; rows.push(r); out.push(r.el);
     }
+    if (found.length > MOST) out.push(h('p', { class: 'pp-none', role: 'presentation' }, `and ${o.num(found.length - MOST)} more`));
     list.replaceChildren(...out); if (on >= rows.length) on = rows.length - 1; if (on >= 0) choose(on, null); const q = field.value.trim(); count.textContent = !q ? '' : found.length ? o.num(found.length) : 'Not in it'; act.hidden = !replacing || !q || !found.length; all.textContent = `${into.value ? 'Replace' : 'Take out'} ${o.num(found.length - left.size)}`; all.disabled = found.length === left.size;
   }
   function choose(i, how = 'nearest') { if (!rows.length) { on = -1; return; } i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.el.setAttribute('aria-selected', 'false'); on = i; const r = rows[on].el; r.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', r.id); if (how) r.scrollIntoView({ block: how }); }

@@ -171,7 +171,7 @@ export function mount(host, route, ctx) {
   return {
     ready, key, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; },
     show(r) { const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at')) landing({ ...r, fresh: true }); } return true; },
-    again() { if (!view) return; beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); }, retune() { if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => draft && view ? draft.save() : null,
+    again() { if (!view) return; beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); }, retune() { if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => draft && view ? draft.last() : null,
     destroy() { dead = true; const left = draft?.close(); cancelAnimationFrame(aiming); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); find?.destroy(); versions?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); root.remove(); return left; },
   };
 }

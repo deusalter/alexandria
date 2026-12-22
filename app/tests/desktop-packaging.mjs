@@ -58,8 +58,9 @@ await runner.check('packaging: NSIS installer.nsh protects user files, refuses a
   assert.match(nsh, /customUnInstall/);
   assert.match(nsh, /customRemoveFiles/);
   assert.ok(!/RMDir\s+\/r\s+"?\$INSTDIR"?\s*$/im.test(nsh), 'Must never run recursive RMDir /r on $INSTDIR');
-  assert.match(nsh, /CheckSafeInstallDir/);
+  assert.match(nsh, /CheckSafeTargetDir/);
   assert.match(nsh, /\.onVerifyInstDir/);
+  assert.match(nsh, /alexandria-updater/);
   assert.match(nsh, /electron_wer\.dll/);
   assert.match(nsh, /book\.ico/);
 

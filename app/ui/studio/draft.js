@@ -24,6 +24,7 @@ export async function openDraft(id, o) {
   // Words this browser kept because the archive had not taken them when the window closed.
   let kept = null; try { kept = JSON.parse(o.local?.getItem(KEY)); } catch { /* not ours, or cut short */ }
   if (kept && !(Array.isArray(kept.order) && kept.texts && kept.base)) kept = null;
+  const found = kept; if (kept?.clean) kept = null;  // everything was saved: only its undo history is of use
   const crossed = [];                                // chapters changed both here and elsewhere
   if (kept) {
     const names = new Set(kept.order.filter((e) => e.n != null).map((e) => nn(e.n))), chapters = first.filter((e) => e.kind === 'chapter');
@@ -32,7 +33,7 @@ export async function openDraft(id, o) {
     first = [...entries(kept.order), ...chapters.filter((e) => !names.has(nn(e.n)) && !(nn(e.n) in kept.base))];
     for (const e of first) if (e.kind === 'chapter') nextN = Math.max(nextN, e.n + 1);
   }
-  const doc = join(first, texts), mine = print(doc), undo = [kept?.undo, got.undo?.state].find((u) => u && u.print === mine) || null;
+  const doc = join(first, texts), mine = print(doc), undo = [found?.undo, got.undo?.state].find((u) => u && u.print === mine) || null;
 
   // ---- what is not in the archive yet ----
   function dirty(state) {
@@ -44,8 +45,8 @@ export async function openDraft(id, o) {
   function journal(withUndo) {
     clearTimeout(keeping); keeping = 0; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
     if (clean && !withUndo) { try { if (o.local.getItem(KEY) !== null) { o.local.removeItem(KEY); o.onKept?.(); } } catch { /* nothing to keep */ } return; }
-    const it = { at: new Date().toISOString(), base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])) }, u = withUndo && packUndo(st);
-    for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { o.local.setItem(KEY, JSON.stringify(x)); if (words.length) o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
+    const it = { at: new Date().toISOString(), base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(clean && { clean }) }, u = withUndo && packUndo(st);
+    for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { o.local.setItem(KEY, JSON.stringify(x)); o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
   }
 
   // ---- saving ----
@@ -108,17 +109,19 @@ export async function openDraft(id, o) {
   }
 
   // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive next time.
-  const leave = () => { journal(true); if (st && !settled(st)) save(); }, back = () => { if (document.visibilityState === 'hidden') { journal(true); save().then((ok) => ok && keepUndo()); } else check(); };
+  const leave = () => { journal(true); if (st && !settled(st)) save(); }, back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get kept() { return !!kept && !!Object.keys(kept.texts).length; }, changed, save, check, settled: () => !st || settled(st),
-    async start(state) { st = state; if (crossed.length) await keepOther(crossed).catch(() => {}); if (kept) { if (settled(st)) journal(); else later(); } },
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
+    async start(state) { st = state; if (crossed.length) await keepOther(crossed).catch(() => {}); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
     async patch(what) { const r = await o.api('PATCH', url, what); meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
     versions: () => o.api('GET', url + '/versions'), async version(v) { const r = await o.api('GET', url + '/versions/' + encodeURIComponent(v)); return { ...r, texts: words(r.texts) }; },
-    async keep(name) { await save(); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
+    // The window is about to close: the words, and the undo history with them.
+    async last() { const ok = await save(); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
+    async keep(name) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
     async close() { journal(true); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); if (ok) { await keepUndo(); journal(); } dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); return ok; },
   };
 }

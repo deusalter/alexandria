@@ -5,6 +5,7 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
 import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { openMenu } from '../menu.js';
 import { sheet } from './sheet.js';
@@ -131,6 +132,7 @@ export async function note(P, at) {
     rows: 1,
     placeholder: 'Untitled',
     'aria-label': 'Name of the note',
+    'data-kept': 'yes',
     spellcheck: 'true',
   });
   title.value = untitled ? '' : stem(P.path);
@@ -161,14 +163,18 @@ export async function note(P, at) {
   });
 
   // One thing at a time: a save waits for a rename that is under way, and the other way round.
-  let under = 0; // how many are under way
+  let under = 0, // how many are under way
+    left = false; // you went to another page
   P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
   const inTurn = act => {
     under++;
     return (busy = (busy || Promise.resolve())
       .then(act)
       .catch(failed)
-      .finally(() => under--));
+      .finally(() => {
+        under--;
+        if (left && safe()) finish();
+      }));
   };
   function save() {
     clearTimeout(timer);
@@ -288,6 +294,7 @@ export async function note(P, at) {
       if (P.path && !untitled && !title.value.trim()) title.value = stem(P.path); // a note keeps the name it had
       return fit();
     }
+    let refused = false;
     try {
       const done = await api('POST', '/api/notes/move', { from: P.path, to, updateLinks: true });
       P.path = to;
@@ -303,9 +310,11 @@ export async function note(P, at) {
       title.value = stem(P.path);
       fit();
       failed(e);
+      refused = true;
     }
     if (nowOpen() === P) replace(toNote(P.path));
     nowOpen()?.redrawColumn?.(true);
+    return !refused;
   }
   title.addEventListener('input', fit);
   title.addEventListener('keydown', e => {
@@ -362,12 +371,16 @@ export async function note(P, at) {
     body.close();
     body.destroy();
     await save();
-    if (untitled) inTurn(rename); // it takes its name from its first line
+    if (untitled) await inTurn(rename); // it takes its name from its first line
+    left = true;
+    if (safe()) finish(); // or it goes on trying, and the window waits for it
   });
+  const safe = () => (P.path ? body.text() === saved : !body.text().trim() && !fileName(title.value));
+  const done = keeps(() => inTurn(rename).then(named => named !== false && safe()));
   /* The window closes: the last words go with it, or it waits for them. */
   const leaving = e => {
+    if (safe()) return;
     const text = body.text();
-    if (text === saved || (!P.path && !text.trim())) return;
     const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
     save();
     if (older || text.length > 15000 || !P.path) return e.preventDefault();
@@ -377,7 +390,10 @@ export async function note(P, at) {
     );
   };
   addEventListener('beforeunload', leaving);
-  P.stop.push(() => removeEventListener('beforeunload', leaving));
+  function finish() {
+    done();
+    removeEventListener('beforeunload', leaving);
+  }
 }
 /** Anything that is not a note: a picture, or its name and a way to have it. */
 function file(P, n) {
