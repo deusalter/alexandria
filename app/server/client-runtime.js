@@ -383,7 +383,8 @@
     if (Array.isArray(payload.annotations) && payload.annotations.length) {
       payload.annotations.forEach(function (ann) {
         if (!ann || !ann.id) return;
-        if (!ix[ann.id]) {
+        // The archive may have been read again while this chapter was coming: then the list is newer than the index.
+        if (!ix[ann.id] && !A.annotations.some(function (a) { return a.id === ann.id; })) {
           A.annotations.push(ann);
           ix[ann.id] = { id: ann.id, type: 'annotation', item: ann, parent: ann.target || target.id };
         }
@@ -411,7 +412,7 @@
     for (var i = 0; i < A.texts.length; i++) {
       if (A.texts[i].workId === workId) count++;
     }
-    return count >= expected;
+    return count >= expected && (!Array.isArray(w.anchorTexts) || w.anchorTexts.length >= expected);
   }
 
   function loadWorkTexts(workId, opts) {
