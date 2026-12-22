@@ -788,6 +788,7 @@ function kindSVG(kind, conf = 1, w = 44, col = 'var(--ink2)', h = 10) {
   else if (kind === 'drafts') s = L(1.05, 'stroke-dasharray="6.9 3 1.5 3.6"');
   else if (kind === 'inferred') { const per = 9 - 4.5 * conf, duty = Math.max(0.6, (0.16 + 0.46 * conf * conf) * per); s = `<line x1="2" y1="${y}" x2="${w - 1}" y2="${y}" stroke="var(--p-claude)" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="${duty.toFixed(1)} ${(per - duty).toFixed(1)}"/>`; }
   else if (kind === 'bridges') s = `<path d="M1 ${y} L${w - 3} ${y - 1.3} L${w - 3} ${y + 1.3} Z" fill="var(--bridge)"/><circle cx="${w - 3}" cy="${y}" r="1.8" fill="var(--bridge)"/>`;
+  else if (kind === 'links') s = L(1.1, 'stroke-dasharray="6 2"');
   return `<svg class="ks" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${s}</svg>`;
 }
 const PROV_NAME = ['the book’s', 'yours', 'Claude’s', 'Codex’s', 'Antigravity’s'];

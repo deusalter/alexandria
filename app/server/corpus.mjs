@@ -305,12 +305,9 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
       }),
       loadAllDiscoveries(archiveDir),
     ]);
-    const activeDiscSig = (rawDiscoveries || [])
-      .filter((d) => d && d.status !== 'dismissed')
-      .map((d) => `${d.id}:${d.status}:${d.title || ''}:${d.thesis || ''}:${(d.nodes || []).map((n) => n.ref).join(',')}`)
-      .join('|');
-    const discHash = activeDiscSig
-      ? crypto.createHash('sha1').update(activeDiscSig).digest('hex').slice(0, 12)
+    const discPayload = rawDiscoveries && rawDiscoveries.length ? JSON.stringify(rawDiscoveries) : '';
+    const discHash = discPayload
+      ? crypto.createHash('sha1').update(discPayload).digest('hex').slice(0, 12)
       : '';
     const cacheSig = `${currentRev}:${discHash}`;
     const memHit = graphScriptCache.get(resolvedDir);

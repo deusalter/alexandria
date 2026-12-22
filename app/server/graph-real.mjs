@@ -1022,13 +1022,14 @@ export function buildRealGraph(corpusData, opts = {}) {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-+|-+$/g, '');
-    if (clean) return clean;
+    if (clean && !/[^\x00-\x7F]/.test(raw)) return clean;
     let h = 2166136261;
     for (let i = 0; i < raw.length; i++) {
       h ^= raw.charCodeAt(i);
       h = Math.imul(h, 16777619);
     }
-    return 'f-' + (h >>> 0).toString(36);
+    const tag = 'f-' + (h >>> 0).toString(36);
+    return clean ? `${clean}-${tag}` : tag;
   };
   const notesByFolder = new Map(); // topFolder ('' for root) -> note[]
   for (let i = 0; i < linkedNotes.length; i++) {

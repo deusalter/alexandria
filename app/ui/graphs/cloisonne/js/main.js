@@ -666,7 +666,7 @@ function deselect() { state.selected = -1; if (rest.open) rest.lockedTarget = re
 const SEAM_BASE = { bloom: 0, lot: 600, focus: 1300, lay: 1400 };
 function kindStyle(kind) {
   if (kind === KIND.contains || kind === KIND.wrote) return [0, 3.6];
-  if (kind === KIND.annotates || kind === KIND.cites) return [1, 2.2];
+  if (kind === KIND.annotates || kind === KIND.cites || kind === KIND.links) return [1, 2.2];
   if (kind === KIND.echoes || kind === KIND.recalls || kind === KIND.drafts) return [2, 3.0];
   if (kind === KIND.bridges) return [3, 4.0];
   return [1, 2.4]; // inferred
@@ -1194,7 +1194,7 @@ function openDetail(i) {
   const drawn = fs ? fs.list : [];
   const groups = new Map();
   for (const s of drawn) { const k = s.kind; (groups.get(k) || groups.set(k, []).get(k)).push(s); }
-  const KORDER = [8, 7, 0, 1, 2, 4, 3, 5, 6];
+  const KORDER = [8, 9, 7, 0, 1, 2, 4, 3, 5, 6];
   let rel = '';
   let letter = 0;
   for (const k of KORDER) {

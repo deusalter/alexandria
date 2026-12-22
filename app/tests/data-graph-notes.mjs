@@ -170,6 +170,10 @@ async function run() {
       assert.ok(A1.discoveries.some((d) => d.id === savedDisc.id && d.status === 'new'), 'mode=graph script must include newly saved discovery immediately');
       assert.ok(A1.makeGraph().edges.some((e) => e.discovery === savedDisc.id), 'mode=graph embedded graph must include newly saved discovery edges');
 
+      await updateDiscovery(tmpFixture, savedDisc.id, (d) => ({ ...d, response: 'updated contest note' }));
+      const A1b = await evalGraphScript();
+      assert.equal(A1b.discoveries.find((d) => d.id === savedDisc.id)?.response, 'updated contest note', 'mode=graph script must reflect updated discovery response immediately');
+
       await updateDiscovery(tmpFixture, savedDisc.id, (d) => ({ ...d, status: 'dismissed' }));
       const A2 = await evalGraphScript();
       assert.ok(!A2.makeGraph().edges.some((e) => e.discovery === savedDisc.id), 'mode=graph embedded graph must drop dismissed discovery immediately');
@@ -184,10 +188,10 @@ async function run() {
         }
         return out;
       };
-      const gNL1 = buildRealGraph({ works: [], texts: [], annotations: [], manuscripts: [], memories: [], agents: [], summons: [], linkedNotes: mkNotes([['日記', 8], ['読書', 6], ['研究', 4]]), noteLinks: [] });
+      const gNL1 = buildRealGraph({ works: [], texts: [], annotations: [], manuscripts: [], memories: [], agents: [], summons: [], linkedNotes: mkNotes([['日記 2026', 8], ['読書', 6], ['研究 2026', 4]]), noteLinks: [] });
       const pos1 = new Map(gNL1.clusters.map((c) => [c.name, { id: c.id, x: c.x, y: c.y }]));
       const prevPos = { clusters: new Map(gNL1.clusters.map((c) => [c.id, { x: c.x, y: c.y }])), nodes: new Map() };
-      const gNL2 = buildRealGraph({ works: [], texts: [], annotations: [], manuscripts: [], memories: [], agents: [], summons: [], linkedNotes: mkNotes([['日記', 8], ['読書', 6], ['研究', 10]]), noteLinks: [] }, { prevPositions: prevPos });
+      const gNL2 = buildRealGraph({ works: [], texts: [], annotations: [], manuscripts: [], memories: [], agents: [], summons: [], linkedNotes: mkNotes([['日記 2026', 8], ['読書', 6], ['研究 2026', 10]]), noteLinks: [] }, { prevPositions: prevPos });
       for (const c of gNL2.clusters) {
         const before = pos1.get(c.name);
         assert.ok(before, `Missing previous non-Latin folder ${c.name}`);
@@ -196,7 +200,7 @@ async function run() {
         assert.equal(c.y, before.y, `Non-Latin folder ${c.name} moved y position`);
       }
 
-      // All graph drawings that maintain edge-kind tables must include 'links'
+      // All graph drawings that maintain edge-kind tables must include 'links' (and Cloisonné KORDER / Celestial kindSVG)
       for (const rel of [
         'ui/graphs/murmuration/js/main.js',
         'ui/graphs/celestial/js/layout.js',
@@ -206,6 +210,10 @@ async function run() {
         const src = await fs.readFile(path.join(APP_DIR, rel), 'utf8');
         assert.ok(src.includes('links'), `Expected ${rel} to include the 'links' edge kind`);
       }
+      const clMain = await fs.readFile(path.join(APP_DIR, 'ui/graphs/cloisonne/js/main.js'), 'utf8');
+      assert.ok(/KORDER\s*=\s*\[[^\]]*\b9\b[^\]]*\]/.test(clMain), 'Expected Cloisonne KORDER to include kind 9 (links)');
+      const celMain = await fs.readFile(path.join(APP_DIR, 'ui/graphs/celestial/js/main.js'), 'utf8');
+      assert.ok(celMain.includes("kind === 'links'"), 'Expected Celestial kindSVG to render a swatch for links');
 
       await srv.close();
       srv = null;
