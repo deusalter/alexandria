@@ -56,13 +56,13 @@ try {
   });
 
   // Words that really are in the two books.
-  const words = await page.evaluate(() => {
-    const said = ALEXANDRIA.works.map(w => {
-      const t = ALEXANDRIA.get(w.anchorTexts[0]),
+  const words = await page.evaluate(async () => {
+    const said = await Promise.all(ALEXANDRIA.works.map(async w => {
+      const t = await ALEXANDRIA.loadText(w.anchorTexts[0]),
         b = t.blocks.find(b => b.kind !== 'head' && b.text && b.text.length > 40);
       const quote = b.text.split(/(?<=\.)\s/)[0];
       return { ref: b.id, start: b.text.indexOf(quote), end: b.text.indexOf(quote) + quote.length, quote };
-    });
+    }));
     return said;
   });
   must(words.length === 2, 'two books are needed');
@@ -158,6 +158,9 @@ try {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await page.locator('.ix-row').count()) === 9, 'not all of them are listed');
+    await page.waitForTimeout(760);
+    await page.keyboard.press('/');
+    await page.waitForFunction(() => document.activeElement?.className === 'ix-find');
     await page.fill('.ix-find', 'thought 7');
     await page.waitForFunction(() => document.querySelectorAll('.ix-row').length === 1);
     await page.keyboard.press('ArrowDown');

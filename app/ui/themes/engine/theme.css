@@ -147,8 +147,7 @@ html[data-theme=engine] .k {
 /* Decorative miniature corner-quadrant SVG emblem beside the wordmark */
 
 /* Menus, Keys, Hand panel: crisp double-ruled copperplate frames on leaf */
-html[data-theme=engine] .menu,
-html[data-theme=engine] .find-results {
+html[data-theme=engine] .menu {
   background: var(--leaf);
   border: 1px solid var(--ink);
   outline: 0.6px solid var(--ink);
@@ -241,161 +240,14 @@ html[data-theme=engine] .place-title .ep {
 }
 
 /* ---------- Library — The Theatre ---------- */
-html[data-theme=engine] .page.library .where {
-  padding-top: calc(12px * var(--ax-scale, 1));
-}
-html[data-theme=engine] .page.library .place-title {
-  font-size: calc(42px * var(--ax-scale, 1));
-}
-html[data-theme=engine] .page.library .lib-top {
-  padding-right: calc(48px * var(--ax-scale, 1));
-}
-html[data-theme=engine] .find {
-  font-family: var(--f-mono);
-  font-size: calc(13px * var(--ax-scale, 1));
-  width: calc(280px * var(--ax-scale, 1));
-  border-bottom: 1px solid var(--ink);
-  padding: 5px 2px;
-}
-html[data-theme=engine] .find:focus {
-  border-bottom-color: var(--p-you);
-}
-html[data-theme=engine] .sorts {
-  font-family: var(--f-label);
-  font-variant-caps: all-small-caps;
-  font-size: calc(13px * var(--ax-scale, 1));
-  letter-spacing: .1em;
-  color: var(--ink-soft);
-}
-html[data-theme=engine] .sort {
-  color: var(--ink);
-  padding-bottom: 3px;
-  border-bottom: 1.5px solid transparent;
-}
-html[data-theme=engine] .sort.on {
-  color: var(--ink-you);
-  border-bottom-color: var(--p-you);
-}
 html[data-theme=engine] .shelf {
   margin-top: 4px;
 }
-html[data-theme=engine] .lib-detail {
-  background: var(--leaf);
-  border-top: 1px solid var(--ink);
-  box-shadow: 0 -4px 0 var(--ground), 0 -4.8px 0 var(--ink);
-  padding: calc(13px * var(--ax-scale, 1)) calc(48px * var(--ax-scale, 1));
-  height: auto;
-  min-height: calc(144px * var(--ax-scale, 1));
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(calc(200px * var(--ax-scale, 1)), .68fr);
-  gap: calc(32px * var(--ax-scale, 1));
-  align-items: start;
-}
-html[data-theme=engine] .ld-book {
-  padding-right: calc(14px * var(--ax-scale, 1));
-  border-right: 0.6px solid var(--rule);
-  min-width: 0;
-}
-html[data-theme=engine] .ld-book .label,
-html[data-theme=engine] .ld-note .label {
-  font-size: calc(12px * var(--ax-scale, 1));
-}
-html[data-theme=engine] .ld-title {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-size: calc(27px * var(--ax-scale, 1));
-  line-height: 1.08;
-  margin: 3px 0 5px;
-}
-html[data-theme=engine] .ld-meta {
-  font-family: var(--f-mono);
-  font-variant-caps: normal;
-  font-size: calc(11px * var(--ax-scale, 1));
-  line-height: 1.38;
-  letter-spacing: .02em;
-}
-html[data-theme=engine] .ld-note {
-  padding-right: calc(14px * var(--ax-scale, 1));
-  border-right: 0.6px solid var(--rule);
-  min-width: 0;
-}
-html[data-theme=engine] .ld-note:not(:has(p.mk-you)) {
-  border-right: 0;
-  padding-right: 0;
-}
-html[data-theme=engine] .ld-note p.mk-you {
-  font-family: var(--f-you);
-  font-style: italic;
-  font-size: calc(15px * var(--ax-scale, 1));
-  line-height: 1.36;
-  color: var(--ink-you);
-  border-left: 1.5px solid var(--p-you);
-  padding-left: calc(12px * var(--ax-scale, 1));
-  margin: 4px 0 5px;
-}
-html[data-theme=engine] .ld-open {
-  align-self: center;
-}
-html[data-theme=engine] .open-btn {
-  background: var(--ink);
-  color: var(--leaf);
-  font-family: var(--f-label);
-  font-variant-caps: all-small-caps;
-  font-size: calc(15px * var(--ax-scale, 1));
-  font-weight: 500;
-  letter-spacing: .12em;
-  padding: calc(11px * var(--ax-scale, 1)) calc(16px * var(--ax-scale, 1));
-  border: 1px solid var(--ink);
-  outline: 0.6px solid var(--ink);
-  outline-offset: 2px;
-  margin-bottom: 0;
-  transition: background-color var(--dur) var(--ease), border-color var(--dur) var(--ease);
-}
-html[data-theme=engine] .open-btn .k {
-  color: inherit;
-  opacity: .84;
-}
-html[data-theme=engine] .open-btn:hover {
-  background: var(--p-you);
-  border-color: var(--p-you);
-  outline-color: var(--p-you);
-  filter: none;
-}
-html[data-theme=engine] .ms-link .mt {
-  font-family: var(--f-you);
-  font-style: italic;
-  font-size: calc(16px * var(--ax-scale, 1));
-  color: var(--ink-you);
-}
-html[data-theme=engine] .ms-link.on .mt {
-  text-decoration: underline 1.3px var(--p-you);
-  text-underline-offset: 3px;
-}
 @media (max-width: 1360px) {
-  html[data-theme=engine] .lib-detail { padding: 10px 32px; gap: 22px; min-height: 126px; }
-  html[data-theme=engine] .ld-title { font-size: 23px; }
-  html[data-theme=engine] .ld-note p.mk-you { font-size: 14px; line-height: 1.32; }
   html[data-theme=engine] .where { padding: 14px 40px 0; }
-  html[data-theme=engine] .page.library .where { padding-top: 8px; }
-  html[data-theme=engine] .page.library .place-title { font-size: 36px; }
-  html[data-theme=engine] .page.library .lib-top { padding-right: 36px; }
 }
 @media (max-width: 1120px) {
-  html[data-theme=engine] .lib-detail {
-    padding: 8px 22px;
-    gap: 16px;
-    min-height: 104px;
-    grid-template-columns: minmax(0, .95fr) minmax(0, 1.55fr) minmax(176px, auto);
-  }
-  html[data-theme=engine] .ld-title { font-size: 19px; line-height: 1.1; margin: 2px 0 3px; }
-  html[data-theme=engine] .ld-meta { font-size: 10.5px; line-height: 1.28; }
-  html[data-theme=engine] .ld-note p.mk-you { font-size: 13px; line-height: 1.28; margin: 3px 0 3px; }
-  html[data-theme=engine] .open-btn { padding: 9px 13px; font-size: 13.5px; }
-  html[data-theme=engine] .page.library .where { padding: 4px 22px 0; }
-  html[data-theme=engine] .page.library .place-title { font-size: 29px; }
-  html[data-theme=engine] .page.library .lib-top { padding-right: 22px; }
   html[data-theme=engine] .shelf { margin-top: 2px; }
-  html[data-theme=engine] .find { width: 196px; padding: 4px 2px; }
-  html[data-theme=engine] .lib-tools { gap: 16px; padding-bottom: 3px; }
 }
 
 /* Shelf Slot: The Theatre (three-tier curved amphitheatre + manuscripts + reading glass) */

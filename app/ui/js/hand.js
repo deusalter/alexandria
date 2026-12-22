@@ -526,7 +526,7 @@ function drawStamp() {
   document.body.dataset.arranged = agents[0];
   s.hidden = false; s.dataset.agent = agents[0]; s.innerHTML = '';
   // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
-  if (hand.holding) { s.append(h('span', { class: 'st-what' }, 'As it was')); return; }
+  if (hand.holding) { s.append(h('span', null, 'As it was')); return; }
   const pull = state.route.surface === 'library' && hand.layout.libraryPull;
   s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),

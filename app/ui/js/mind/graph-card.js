@@ -1,6 +1,6 @@
 /* What the app writes around a graph: Find, at its foot, and the card of the thing or the link you chose.
    The drawing itself is a page of its own; ui/graphs/hosted.js says what they tell each other. */
-import { A, provLabel } from '../archive.js';
+import { A, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { go, hrefFor, openTarget } from '../router.js';
 import { join } from './join.js';
@@ -33,6 +33,7 @@ const AGENTS = ['claude', 'codex', 'antigravity'];
 /** Where a thing in the graph opens, if there is anything behind its name. */
 export function addressOf(id) {
   const type = id && A.typeOf(id);
+  if (isChapter(id) || ['block', 'footnote'].includes(type)) return hrefFor(id); // its words may not be here yet
   if (!type || !A.get(id)) return null;
   return ['work', 'character'].includes(type) ? openTarget(id) : hrefFor(id);
 }
@@ -49,7 +50,7 @@ const split = n => {
   return at > 0 && A.typeOf(n.id) !== 'work' ? [n.title.slice(0, at), n.title.slice(at + 3)] : [null, n.title];
 };
 const kindOf = n =>
-  [A.typeOf(n.id) === 'text' ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), n.year]
+  [isChapter(n.id) ? 'chapter' : THING[n.kind] || n.kind, n.by === 'book' ? null : provLabel(n.by), n.year]
     .filter(Boolean)
     .join(' · ');
 const above = n => (split(n)[0] ? [split(n)[0], n.year].filter(Boolean).join(' · ') : kindOf(n));
