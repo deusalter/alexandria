@@ -5,7 +5,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
-import { mount as allDays } from './all-days.js';
+import { mount as allDays, named } from './all-days.js';
 import { iso, isYours, longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
@@ -30,6 +30,7 @@ export function mount(main, route, ctx) {
   const press = (label, act, cls = '') => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act }, label);
   const home = () => (all?.currentExists && all.openRoute) || '#human-memory';
   function name() {
+    if (all.domain === 'manuscript') return named({ domain: all.domain, path: path || all.path })[0];
     if (all.domain !== 'memory') return all.title.split('/').pop();
     const day = /\d{4}-\d\d-\d\d/.exec(path)?.[0], m = A.get(decodeURIComponent((all.openRoute || '').split('/')[1] || ''));
     return (m?.title !== day && m?.title) || (day ? longDate(day) : all.title);

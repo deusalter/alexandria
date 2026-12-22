@@ -230,6 +230,12 @@ try {
     must((await page.locator('.db-note').count()) === 0, 'notes in books are shown among the entries');
   });
 
+  await runner.check('the edge has a line for each day with words, and none for a day still empty', async () => {
+    await page.evaluate(() => (location.hash = '#library')); await page.waitForSelector('.fe', { state: 'detached' });
+    await page.evaluate(() => (location.hash = '#human-memory')); await page.waitForSelector('.fe i');
+    const got = await page.evaluate(() => ({ lines: document.querySelectorAll('.fe i').length, days: document.querySelectorAll('.db-day').length, empty: document.querySelector('.db-day.today .sheet, .db-day.today textarea')?.textContent.trim() === '' }));
+    must(got.lines === got.days - (got.empty ? 1 : 0), JSON.stringify(got));
+  });
   await runner.check('two files that ask for the same name are never taken for each other', async () => {
     put('2024-02-10-beta.md', '---\ndate: 2024-02-10\ntitle: Beta\n---\n\nBody of beta.\n');
     await heard(m => m.title === 'Beta');

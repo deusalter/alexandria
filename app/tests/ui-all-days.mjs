@@ -87,8 +87,15 @@ try {
     await button('Bring this day back').press('Enter'); await page.waitForSelector('#toast button'); await page.waitForSelector('.page.all:not([aria-busy])');
     await answer(200, { ok: true, leftFiles: ['manuscripts/ms-a/01-one.md', 'manuscripts/ms-a/manuscript.json', 'memory/notes/a.md', 'memory/notes/b.md'] });
     await page.locator('#toast button').click(); await said('As it was, except a draft and 2 pages you have changed since.');
-    await page.waitForSelector('.page.all:not([aria-busy])'); await answer(409, { error: 'x' });
-    await button('Bring this day back').press('Enter'); await said('Another day is being brought back');
+    await page.waitForSelector('.page.all:not([aria-busy])'); await answer(409, { error: 'Cannot restore day "x": historical content for "y" is missing or damaged.' });
+    await button('Bring this day back').press('Enter'); await said('A page of that day is damaged, so the day cannot be brought back. Everything is as it was.');
+  });
+  await runner.check('a draft is named once, by its chapters', async () => {
+    const of = path => ({ path, domain: 'manuscript', title: path, status: 'changed', openRoute: '#studio/ms-a' });
+    await page.route('**/api/history/days/*', r => r.fulfill({ contentType: 'application/json', body: JSON.stringify({ files: [of('manuscripts/ms-a/manuscript.json'), of('manuscripts/ms-a/01-opening.md'), of('manuscripts/ms-b/manuscript.json')] }) }));
+    await page.reload(); await page.waitForSelector('.ad-row');
+    must((await rows()).join() === 'ms-b:Changed,Opening:Changed' || (await rows()).join() === 'Opening:Changed,ms-b:Changed', (await rows()).join());
+    await page.unroute('**/api/history/days/*');
   });
   await runner.check('many pages of one place are not all drawn at once', async () => {
     for (let i = 0; i < 45; i++) put('Many ' + i, 'Newer.\n');

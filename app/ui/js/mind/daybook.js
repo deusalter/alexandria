@@ -185,7 +185,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   };
   const writing = !book && only !== 'notes',
     own = writing && A.memories.find(m => m.date === today && isYours(m) && (m.id === 'h-' + today || m.title === longDate(today)));
-  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), 1);
+  if (writing) add({ date: today, id: 'today' }, writeToday(P, own), (own?.text || []).join(' ').length);
   for (const x of days) {
     if (own && x.id === own.id) continue;
     if (x.m) add(x, isYours(x.m) ? yours(P, x.m) : theirs(x.m), (x.m.text || []).join(' ').length);
@@ -210,7 +210,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
   marks();
   P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
-  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
+  if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at.filter(x => x.size)); // a day with nothing on it yet has no line
   if (entry) {
     const row = scroll.querySelector(`[data-id="${CSS.escape(entry)}"]`);
     if (row) {
@@ -443,7 +443,8 @@ export function toToday(P) {
 
 /* The closed book seen from the side: one line for each day you wrote, as long as what you wrote. */
 function foreEdge(P, scroll, at) {
-  const edge = h('div', { class: 'fe' }),
+  const to = row => (scroll.scrollTop = row === at[0].row ? 0 : row.offsetTop - 60),
+    edge = h('div', { class: 'fe' }),
     draw = () => {
       if (!edge.isConnected) return;
       edge.replaceChildren();
@@ -452,7 +453,7 @@ function foreEdge(P, scroll, at) {
         each = Math.max(1, Math.ceil((at.length * 3.4) / room)),
         months = new Set(at.map(x => x.date.slice(0, 7))).size,
         named = at.length * 3.4 + months * 22 < room, // each month by its name, when there is room
-        jump = (cls, say, row) => h('button', { type: 'button', class: cls, onclick: () => (scroll.scrollTop = row.offsetTop - 60) }, say),
+        jump = (cls, say, row) => h('button', { type: 'button', class: cls, onclick: () => to(row) }, say),
         most = Math.max(...at.map(x => x.size), 1);
       let year = '',
         mo = '';
@@ -506,7 +507,7 @@ function foreEdge(P, scroll, at) {
     tip.textContent = `${d.getDate()} ${MONTHS[d.getMonth()]}`;
     tip.hidden = false;
     tip.style.top = n.r.top - P.side.getBoundingClientRect().top + 'px';
-    if (e.buttons) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+    if (e.buttons) to(n.l.some[0].row);
   });
   edge.addEventListener('pointerleave', () => {
     tip.hidden = true;
@@ -514,7 +515,7 @@ function foreEdge(P, scroll, at) {
   edge.addEventListener('pointerdown', e => {
     if (e.target.closest('.fe-year')) return;
     const n = nearest(e.clientY);
-    if (n) scroll.scrollTop = n.l.some[0].row.offsetTop - 60;
+    if (n) to(n.l.some[0].row);
   });
   scroll.addEventListener('scroll', where, { passive: true });
   if (at.length < 2) return;

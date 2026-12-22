@@ -16,7 +16,7 @@ const dayOf = v => (v.auto ? v.day : iso(new Date(v.at)));
 const timeOf = v => dayOf(v) + 'T' + new Date(v.at).toTimeString().slice(0, 8);
 
 /** What a page is called where you know it from, and where in its place it stands. */
-function named(f) {
+export function named(f) {
   const parts = f.path.split('/'), stem = parts.at(-1).replace(/\.[^.]+$/, '');
   if (f.domain === 'note') return [stem, parts.slice(2, -1).join(' › ')];
   if (f.domain === 'memory') {
@@ -35,6 +35,14 @@ function leftOf(paths) {
   const drafts = new Set(paths.map(p => /^manuscripts\/([^/]+)\//.exec(p)?.[1]).filter(Boolean)).size, pages = paths.filter(p => !/^manuscripts\/[^/]+\//.test(p)).length;
   const say = (n, one) => (n ? (n === 1 ? 'a ' + one : `${n} ${one}s`) : null);
   return [say(drafts, 'draft'), say(pages, 'page')].filter(Boolean).join(' and ');
+}
+/** Why a day cannot come back now. Nothing was changed in any of these. */
+function whyNot(e) {
+  const said = e.status === 409 ? e.message : '';
+  if (/damaged/.test(said)) return 'A page of that day is damaged, so the day cannot be brought back.';
+  if (/Another computer/.test(said)) return 'Another computer is still bringing a day back. Open Alexandria there first.';
+  if (/interrupted/.test(said)) return 'An earlier day has not finished coming back. Close Alexandria and open it again.';
+  return 'It could not be brought back.';
 }
 /** Pages of words can be read as they were; lists and settings of the app cannot. */
 const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
@@ -70,7 +78,7 @@ export function mount(main, route, ctx) {
       const { checkpointId, madePrivate = [], changedMeanwhile = [], booksNotBroughtBack = [] } = await restore(v.id), day = longDate(dayOf(v));
       const but = [many(madePrivate, 'note stays', 'notes stay', 'closed to agents'), many(changedMeanwhile, 'page has', 'pages have', 'newer words and stays as it is', 'newer words and stay as they are'), many(booksNotBroughtBack, 'book stays', 'books stay', 'in the trash')].filter(Boolean);
       toast([day + ' is back.', ...but].join(' '), 20000, checkpointId ? { label: 'Undo', run: async () => {
-        if (busy) return;
+        if (busy) return toast('Another day is on its way back. What was there before is kept as a day of its own.', 8000);
         busy = true; page.setAttribute('aria-busy', 'true');
         try {
           toast('Going back…', 120000);
@@ -79,7 +87,7 @@ export function mount(main, route, ctx) {
         } catch (e) { console.error(e); toast('It could not be undone. What was there is kept as a day of its own.', 6000); }
         busy = false; page.removeAttribute('aria-busy');
       } } : null);
-    } catch (e) { console.error(e); toast(e.status === 409 ? 'Another day is being brought back. Try again when that is done.' : 'It could not be brought back. Everything is as it was.', 6000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
+    } catch (e) { console.error(e); toast(whyNot(e) + ' Everything is as it was.', 8000); if (button.isConnected) { button.disabled = false; button.textContent = 'Bring this day back'; } }
     clearTimeout(slow); busy = false; page.removeAttribute('aria-busy');
   }
 
@@ -104,8 +112,9 @@ export function mount(main, route, ctx) {
     catch (e) { kept.delete(id); if (mine === turn && !gone) text.replaceChildren(h('p', { class: 'ad-none' }, 'It could not be read.')); return; }
     if (mine !== turn || gone) return;
     const apart = got.files.filter(f => (f.status === 'changed' || f.status === 'removed-since') && !f.referenceOnly && !LEFT.test(f.path));
+    const chapters = new Set(apart.filter(f => /^manuscripts\/.*\.md$/.test(f.path)).map(f => f.path.split('/')[1])); // a draft whose chapters are named is not named again
     const by = new Map();
-    for (const f of apart) { const name = PLACES.find(p => p[0] === f.domain)?.[1] || 'Other files'; by.set(name, [...(by.get(name) || []), f]); }
+    for (const f of apart) { if (f.path.endsWith('/manuscript.json') && chapters.has(f.path.split('/')[1])) continue; const name = PLACES.find(p => p[0] === f.domain)?.[1] || 'Other files'; by.set(name, [...(by.get(name) || []), f]); }
     const names = [...new Set([...PLACES.map(p => p[1]), 'Other files'])].filter(n => by.has(n));
     for (const files of by.values()) files.sort((a, b) => (a.status === b.status ? named(a)[0].localeCompare(named(b)[0], undefined, { numeric: true }) : a.status === 'removed-since' ? -1 : 1));
     text.classList.remove('old');
