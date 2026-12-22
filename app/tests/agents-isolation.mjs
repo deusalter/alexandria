@@ -288,7 +288,8 @@ if (agent === 'claude') {
     });
 
     await check('Antigravity per-call isolation & plain-English error classification', async () => {
-      const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-agy-unit-'));
+      // Include non-ASCII characters and a % sign in the temp folder path (Windows accented usernames).
+      const workDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-Zoë-%100-'));
       try {
         const sessionMcp = await prepareIsolatedMcpInvocation('antigravity', archiveDir, { workDir, useMcp: true });
         try {
@@ -417,7 +418,31 @@ if (agent === 'claude') {
         );
         await fs.writeFile(
           path.join(notesRoot, 'Garden', 'FrontMatterLink.md'),
-          '---\ntitle: "Notes on [[Letters/Zebracorn Diary]]"\n---\n\nFrontmatterbody text.\n',
+          '---\ntitle: "Notes on [md](../Letters/Zebracorn%20Diary.md) and [[Letters/Zebracorn Diary]]"\n---\n\nFrontmatterbody text.\n',
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(notesRoot, 'Garden', 'FoldedTitle.md'),
+          '---\ntitle: >\n  About [[Letters/\n  Zebracorn Diary]]\n---\n\nFoldedtitlebody text.\n',
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(notesRoot, 'Garden', 'Board.canvas'),
+          JSON.stringify({
+            nodes: [
+              { id: 'n1', type: 'file', file: 'Letters/Zebracorn Diary.md', x: 0, y: 0, width: 100, height: 100 },
+              { id: 'n2', type: 'file', file: 'Garden/Apples.md', x: 200, y: 0, width: 100, height: 100 },
+              { id: 'n3', type: 'text', text: 'canvasbody referencing [[Letters/Zebracorn Diary]]', x: 0, y: 200, width: 100, height: 100 },
+            ],
+            edges: [
+              { id: 'e1', fromNode: 'n1', toNode: 'n2', label: 'secret edge' },
+            ],
+          }),
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(notesRoot, 'Garden', 'Plain.txt'),
+          'txtbody linking [[Letters/Zebracorn Diary]] here.\n',
           'utf8'
         );
         await fs.writeFile(
@@ -466,29 +491,44 @@ if (agent === 'claude') {
         const listTxt = listRes.result.content[0].text;
         assert.ok(listTxt.includes('note:Garden/Pears.md'));
         assert.ok(listTxt.includes('note:Garden/Apples.md'));
-        assert.ok(listTxt.includes('5 shown'), 'list_notes count must exclude private notes');
+        assert.ok(listTxt.includes('8 shown'), 'list_notes count must exclude private notes');
         assert.ok(!listTxt.includes('Letters'), 'list_notes must not leak excluded folder names');
         assert.ok(!listTxt.includes('To nobody'), 'list_notes must not leak excluded note titles');
-        assert.ok(!listTxt.includes('Zebracorn'), 'list_notes must scrub excluded links in headings, front-matter titles, and cut-off openings');
+        assert.ok(!listTxt.includes('Zebracorn'), 'list_notes must scrub excluded links in headings, front-matter titles, canvas, txt, and cut-off openings');
         assert.ok(!listTxt.includes('Okapi'), 'list_notes must scrub ambiguous links to excluded notes');
         assert.ok(!listTxt.includes(KEPT_WORD));
 
-        // Searching body of HeadingLink/FrontMatterLink and prompt context must never leak Zebracorn or Okapi.
-        const headSearch = await mcp.handleMessage({
+        // Searching and reading HeadingLink, FrontMatterLink, FoldedTitle, Board.canvas, and Plain.txt must never leak Zebracorn or Okapi.
+        for (const q of ['headingbody', 'frontmatterbody', 'foldedtitlebody', 'canvasbody', 'txtbody']) {
+          const sRes = await mcp.handleMessage({
+            jsonrpc: '2.0',
+            id: 121,
+            method: 'tools/call',
+            params: { name: 'search_archive', arguments: { query: q } },
+          });
+          assert.ok(!sRes.result.content[0].text.includes('Zebracorn'), `search_archive(${q}) must not leak Zebracorn`);
+          assert.ok(!sRes.result.content[0].text.includes('Okapi'), `search_archive(${q}) must not leak Okapi`);
+          assert.ok(!sRes.result.content[0].text.includes('Letters'), `search_archive(${q}) must not leak Letters`);
+        }
+        for (const r of ['note:Garden/FrontMatterLink.md', 'note:Garden/FoldedTitle.md', 'note:Garden/Board.canvas', 'note:Garden/Plain.txt']) {
+          const rRes = await mcp.handleMessage({
+            jsonrpc: '2.0',
+            id: 122,
+            method: 'tools/call',
+            params: { name: 'read_passage', arguments: { ref: r } },
+          });
+          assert.ok(!rRes.result.isError, `read_passage(${r}) must succeed`);
+          assert.ok(!rRes.result.content[0].text.includes('Zebracorn'), `read_passage(${r}) must not leak Zebracorn`);
+          assert.ok(!rRes.result.content[0].text.includes('Letters'), `read_passage(${r}) must not leak Letters`);
+        }
+        const canvasRead = await mcp.handleMessage({
           jsonrpc: '2.0',
-          id: 121,
+          id: 123,
           method: 'tools/call',
-          params: { name: 'search_archive', arguments: { query: 'headingbody' } },
+          params: { name: 'read_passage', arguments: { ref: 'note:Garden/Board.canvas' } },
         });
-        assert.ok(!headSearch.result.content[0].text.includes('Zebracorn'));
-        assert.ok(!headSearch.result.content[0].text.includes('Okapi'));
-        const fmRead = await mcp.handleMessage({
-          jsonrpc: '2.0',
-          id: 122,
-          method: 'tools/call',
-          params: { name: 'read_passage', arguments: { ref: 'note:Garden/FrontMatterLink.md' } },
-        });
-        assert.ok(!fmRead.result.content[0].text.includes('Zebracorn'));
+        assert.ok(canvasRead.result.content[0].text.includes('Garden/Apples.md'), 'Allowed file node in canvas must stay visible');
+        assert.ok(!canvasRead.result.content[0].text.includes('secret edge'), 'Edges touching excluded canvas nodes must be dropped');
         const promptCtx = await buildArchivePromptContext(notesArchive, { place: 'note' });
         assert.ok(!promptCtx.includes('Zebracorn'), 'buildArchivePromptContext must never leak excluded title/opening links');
         assert.ok(!promptCtx.includes('Letters'));

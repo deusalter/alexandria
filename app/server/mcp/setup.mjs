@@ -237,11 +237,10 @@ export async function prepareIsolatedMcpInvocation(
         let hookCommand;
         if (process.platform === 'win32') {
           const guardCmdPath = path.join(agentsDir, 'alexandria-guard.cmd');
-          const safeBin = String(nodeBin).replace(/"/g, '');
-          const safeScript = String(guardScriptPath).replace(/"/g, '');
+          const safeBin = String(nodeBin).replace(/"/g, '').replace(/%/g, '%%');
           await fs.writeFile(
             guardCmdPath,
-            `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${safeBin}" "${safeScript}"\r\n`,
+            `@echo off\r\nchcp 65001 >nul\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${safeBin}" "%~dp0alexandria-guard.mjs"\r\n`,
             { encoding: 'utf8' }
           );
           hookCommand = '.\\alexandria-guard.cmd';
