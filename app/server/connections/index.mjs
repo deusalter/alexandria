@@ -14,6 +14,7 @@ import {
 import {
   answerContestedDiscovery,
   assertIsolatedJudgeAgent,
+  buildPrivacyChecker,
   checkRefsPrivacy,
   discoveryPrivacyCheckItems,
   judgeCandidate,
@@ -337,22 +338,28 @@ export async function lookForDiscovery(
         };
       }
     }
+    const privacyChecker = await buildPrivacyChecker(archiveDir, loadedArchive);
     const candRes = await generateCandidates(loadedArchive, {
       archiveDir,
       about: effectiveAbout || null,
       excludeKeys: profile.excludedKeys,
       preferences: profile.preferences,
       localModelName,
-      limit: Math.max(80, maxAttempts * 16),
+      limit: Math.max(40, maxAttempts * 8),
+      isRefExcluded: privacyChecker.hasExclusions ? privacyChecker.isExcluded : null,
+      isCandidateExcluded: privacyChecker.hasExclusions
+        ? (c) => privacyChecker.isExcluded(c.left) || privacyChecker.isExcluded(c.right)
+        : null,
+      localOnlyLimit: 5,
       useCache: true,
     });
-    // Filter out already-discovered ref pairs, privacy-excluded passages (surfacing strong ones locally only),
-    // and pairs in error cooldown.
+    // Defense-in-depth privacy check (freshly loaded once after candidate generation)
+    const postPrivacy = await buildPrivacyChecker(archiveDir, loadedArchive);
     for (const c of candRes.candidates) {
       const refPair = canonicalPairKey(c.left.ref, c.right.ref);
       if (profile.excludedRefPairs.has(refPair)) continue;
       if (isInErrorCooldown(archiveDir, c.key)) continue;
-      const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive: loadedArchive });
+      const priv = postPrivacy.checkEntries([c.left, c.right]);
       if (!priv.allowed) {
         if (isStrongLocalCandidate(c) && localOnly.length < 5) {
           localOnly.push(formatLocalOnlyCandidate(c, priv.excluded));
@@ -361,6 +368,15 @@ export async function lookForDiscovery(
       }
       candidates.push(c);
       if (candidates.length >= Math.max(1, maxAttempts * 2)) break;
+    }
+    for (const c of candRes.localOnlyCandidates || []) {
+      if (localOnly.length >= 5) break;
+      const refPair = canonicalPairKey(c.left.ref, c.right.ref);
+      if (profile.excludedRefPairs.has(refPair)) continue;
+      const priv = postPrivacy.checkEntries([c.left, c.right]);
+      if (!priv.allowed && isStrongLocalCandidate(c)) {
+        localOnly.push(formatLocalOnlyCandidate(c, priv.excluded));
+      }
     }
   }
 

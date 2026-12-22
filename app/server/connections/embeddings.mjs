@@ -10,9 +10,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
-import { fnv1a, normalizeText, stemWord } from './text-utils.mjs';
-import { fingerprintUnits } from './units.mjs';
+import { atomicWriteFile, atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { createYieldBudget, fnv1a, normalizeText, stemWord } from './text-utils.mjs';
+import { fingerprintUnitsAsync } from './units.mjs';
 
 export const CONCEPT_AXES = [
   {
@@ -410,9 +410,10 @@ function termBasis(stem) {
 
 /**
  * Train local distributional word vectors on the archive's own passages using
- * sliding-window Random Indexing (zero dependencies, deterministic, linear time).
+ * sliding-window Random Indexing (zero dependencies, deterministic, linear time,
+ * cooperatively yields to the event loop on large archives).
  */
-function trainArchiveDistributionalVectors(units, stemDf, totalUnits) {
+async function trainArchiveDistributionalVectors(units, stemDf, totalUnits, maybeYield = null) {
   const maxDf = Math.max(4, Math.floor(totalUnits * 0.4));
   const vocab = [];
   for (const [st, df] of stemDf) {
@@ -423,13 +424,16 @@ function trainArchiveDistributionalVectors(units, stemDf, totalUnits) {
 
   const basisCache = new Map();
   const wordVecs = new Map();
-  for (const [st] of capped) {
+  for (let vi = 0; vi < capped.length; vi++) {
+    if (maybeYield && (vi & 511) === 511) await maybeYield();
+    const st = capped[vi][0];
     basisCache.set(st, termBasis(st));
     wordVecs.set(st, new Float32Array(DIST_DIM));
   }
 
   const WINDOW = 3;
   for (let ui = 0; ui < units.length; ui++) {
+    if (maybeYield && (ui & 63) === 63) await maybeYield();
     const stems = units[ui].contextStems || units[ui].stems;
     const len = Math.min(stems.length, 100);
     for (let i = 0; i < len; i++) {
@@ -450,7 +454,9 @@ function trainArchiveDistributionalVectors(units, stemDf, totalUnits) {
     }
   }
 
+  let normOps = 0;
   for (const vec of wordVecs.values()) {
+    if (maybeYield && (++normOps & 511) === 511) await maybeYield();
     let n2 = 0;
     for (let d = 0; d < DIST_DIM; d++) n2 += vec[d] * vec[d];
     const norm = Math.sqrt(n2);
@@ -552,10 +558,12 @@ export async function buildUnitEmbeddings(units, opts = {}) {
   } = opts;
 
   const N = units.length;
+  const maybeYield = opts.maybeYield || createYieldBudget(12);
   const stemDf = new Map();
   const workSetsByStem = new Map();
 
   for (let i = 0; i < N; i++) {
+    if ((i & 127) === 127) await maybeYield();
     const u = units[i];
     const seen = new Set(u.contextStems || u.stems);
     for (const st of seen) {
@@ -571,7 +579,9 @@ export async function buildUnitEmbeddings(units, opts = {}) {
 
   const totalWorks = Math.max(1, new Set(units.map((u) => u.workId)).size);
   const idfMap = new Map();
+  let idfOps = 0;
   for (const [st, df] of stemDf) {
+    if ((++idfOps & 1023) === 1023) await maybeYield();
     const wdf = workSetsByStem.get(st)?.size || 1;
     const idf = Math.log(1 + (N + 1) / (df + 1)) * (0.65 + 0.35 * Math.log(1 + (totalWorks + 1) / (wdf + 1)));
     idfMap.set(st, idf);
@@ -583,7 +593,7 @@ export async function buildUnitEmbeddings(units, opts = {}) {
     ? await loadLocalModelTable(archiveDir, localModelName)
     : null;
 
-  const fingerprint = fingerprintUnits(units);
+  const fingerprint = await fingerprintUnitsAsync(units, maybeYield);
   const modelTag = embedProvider
     ? 'custom-provider'
     : (localTable ? `${localTable.name}:${localTable.hash}` : 'builtin-v2');
@@ -594,31 +604,39 @@ export async function buildUnitEmbeddings(units, opts = {}) {
       const cached = await readJsonIfExists(cachePath, null);
       if (
         cached &&
-        cached.version === 3 &&
+        cached.version === 4 &&
         cached.fingerprint === fingerprint &&
         cached.modelTag === modelTag &&
         typeof cached.dim === 'number' &&
         typeof cached.embeddingsB64 === 'string' &&
         typeof cached.conceptsB64 === 'string' &&
-        Array.isArray(cached.conceptNorms) &&
-        cached.conceptNorms.length === N &&
-        Array.isArray(cached.matchedCounts) &&
-        cached.matchedCounts.length === N
+        typeof cached.conceptNormsB64 === 'string' &&
+        typeof cached.matchedCountsB64 === 'string'
       ) {
         const dim = cached.dim;
         const embBuf = Buffer.from(cached.embeddingsB64, 'base64');
         const allEmb = new Float32Array(embBuf.buffer, embBuf.byteOffset, embBuf.byteLength / 4);
         const cpBuf = Buffer.from(cached.conceptsB64, 'base64');
         const allCp = new Float32Array(cpBuf.buffer, cpBuf.byteOffset, cpBuf.byteLength / 4);
-        if (allEmb.length === N * dim && allCp.length === N * CONCEPT_DIM) {
+        const normBuf = Buffer.from(cached.conceptNormsB64, 'base64');
+        const allNorms = new Float32Array(normBuf.buffer, normBuf.byteOffset, normBuf.byteLength / 4);
+        const mcBuf = Buffer.from(cached.matchedCountsB64, 'base64');
+        const allMc = new Uint8Array(mcBuf.buffer, mcBuf.byteOffset, mcBuf.byteLength);
+        if (
+          allEmb.length === N * dim &&
+          allCp.length === N * CONCEPT_DIM &&
+          allNorms.length === N &&
+          allMc.length === N * CONCEPT_DIM
+        ) {
           const embeddings = new Array(N);
           const conceptProfiles = new Array(N);
           for (let i = 0; i < N; i++) {
+            if ((i & 511) === 511) await maybeYield();
             embeddings[i] = allEmb.subarray(i * dim, (i + 1) * dim);
             conceptProfiles[i] = {
               conceptUnit: allCp.subarray(i * CONCEPT_DIM, (i + 1) * CONCEPT_DIM),
-              conceptNorm: cached.conceptNorms[i],
-              matchedCounts: cached.matchedCounts[i],
+              conceptNorm: allNorms[i],
+              matchedCounts: allMc.subarray(i * CONCEPT_DIM, (i + 1) * CONCEPT_DIM),
             };
           }
           return {
@@ -643,7 +661,7 @@ export async function buildUnitEmbeddings(units, opts = {}) {
     externalVectors = await embedProvider(units.map((u) => u.contextText || u.text));
   }
 
-  const distWordVecs = N > 0 ? trainArchiveDistributionalVectors(units, stemDf, N) : new Map();
+  const distWordVecs = N > 0 ? await trainArchiveDistributionalVectors(units, stemDf, N, maybeYield) : new Map();
 
   const extraDim = externalVectors && externalVectors[0]
     ? externalVectors[0].length
@@ -652,18 +670,27 @@ export async function buildUnitEmbeddings(units, opts = {}) {
 
   const flatEmb = new Float32Array(N * totalDim);
   const flatCp = new Float32Array(N * CONCEPT_DIM);
+  const flatNorms = new Float32Array(N);
+  const flatMatched = new Uint8Array(N * CONCEPT_DIM);
   const embeddings = new Array(N);
   const conceptProfiles = new Array(N);
 
   for (let i = 0; i < N; i++) {
+    if ((i & 63) === 63) await maybeYield();
     const u = units[i];
     const embStems = u.contextStems || u.stems;
     const cp = computeConceptProfile(embStems, idfMap, u.words);
     flatCp.set(cp.conceptUnit, i * CONCEPT_DIM);
+    flatNorms[i] = cp.conceptNorm;
+    const mcBase = i * CONCEPT_DIM;
+    for (let ai = 0; ai < CONCEPT_DIM; ai++) {
+      const c = cp.matchedCounts[ai];
+      flatMatched[mcBase + ai] = c > 255 ? 255 : c;
+    }
     conceptProfiles[i] = {
-      conceptUnit: flatCp.subarray(i * CONCEPT_DIM, (i + 1) * CONCEPT_DIM),
+      conceptUnit: flatCp.subarray(mcBase, mcBase + CONCEPT_DIM),
       conceptNorm: cp.conceptNorm,
-      matchedCounts: cp.matchedCounts,
+      matchedCounts: flatMatched.subarray(mcBase, mcBase + CONCEPT_DIM),
     };
 
     const dist = new Float32Array(DIST_DIM);
@@ -744,17 +771,18 @@ export async function buildUnitEmbeddings(units, opts = {}) {
   if (useCache && cachePath && !embedProvider && N > 0) {
     try {
       await ensureDir(path.dirname(cachePath));
+      await maybeYield();
       const payload = {
-        version: 3,
+        version: 4,
         fingerprint,
         modelTag,
         dim: totalDim,
         embeddingsB64: Buffer.from(flatEmb.buffer, flatEmb.byteOffset, flatEmb.byteLength).toString('base64'),
         conceptsB64: Buffer.from(flatCp.buffer, flatCp.byteOffset, flatCp.byteLength).toString('base64'),
-        conceptNorms: conceptProfiles.map((cp) => Math.round(cp.conceptNorm * 1000) / 1000),
-        matchedCounts: conceptProfiles.map((cp) => cp.matchedCounts),
+        conceptNormsB64: Buffer.from(flatNorms.buffer, flatNorms.byteOffset, flatNorms.byteLength).toString('base64'),
+        matchedCountsB64: Buffer.from(flatMatched.buffer, flatMatched.byteOffset, flatMatched.byteLength).toString('base64'),
       };
-      await atomicWriteJson(cachePath, payload);
+      await atomicWriteFile(cachePath, JSON.stringify(payload), 'utf8');
     } catch {
       // Cache write failure is non-fatal.
     }

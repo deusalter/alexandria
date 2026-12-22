@@ -1,5 +1,5 @@
-/* Shared theme order and per-place stylesheet manifest, imported by both server/routes/start.mjs
-   and ui/js/loader.js so the server and browser lists stay a single source of truth. */
+/* Shared theme order and per-place stylesheet/entry manifest, imported by both
+   server/routes/start.mjs and ui/js/loader.js so server and browser stay a single source of truth. */
 export const THEME_IDS = [
   'mordant',
   'zwischenraum',
@@ -14,6 +14,22 @@ export const THEME_IDS = [
   'lucubration',
 ];
 
+export const PLACE_ENTRY = {
+  library: 'js/places/library.js',
+  reader: 'js/places/reader.js',
+  studio: 'js/places/studio.js',
+  'human-memory': 'js/places/your-memory.js',
+  'agent-memory': 'js/places/agents-memory.js',
+  discovery: 'js/places/discoveries.js',
+  graph: 'js/places/graph.js',
+  gathered: 'js/places/gathered.js',
+  settings: 'js/places/settings.js',
+  export: 'js/places/export.js',
+  'bring-in': 'js/places/bring-in.js',
+  sources: 'js/places/sources.js',
+  questions: 'js/places/questions.js',
+};
+
 // Canonical cascade order of every place and overlay stylesheet (after css/places.css).
 export const PLACE_CSS_ORDER = [
   'css/library.css',
@@ -21,11 +37,12 @@ export const PLACE_CSS_ORDER = [
   'css/adding.css',
   'css/stand.css',
   'css/details.css',
-  'css/studio.css',
   'css/ask.css',
   'css/arrange.css',
   'css/graph.css',
   'css/page.css',
+  'css/desk.css',
+  'css/citing.css',
   'css/settings.css',
   'css/agents-see.css',
   'css/backup.css',
@@ -40,7 +57,7 @@ export const PLACE_CSS_ORDER = [
 export const PLACE_CSS = {
   library: ['css/library.css', 'css/adding.css', 'css/stand.css', 'css/details.css'],
   reader: ['css/notes.css', 'css/adding.css', 'css/page.css'],
-  studio: ['css/notes.css', 'css/studio.css', 'css/page.css'],
+  studio: ['css/notes.css', 'css/page.css', 'css/desk.css', 'css/citing.css', 'css/sources.css'],
   'human-memory': ['css/notes.css', 'css/mind.css'],
   'agent-memory': ['css/mind.css'],
   discovery: ['css/mind.css'],

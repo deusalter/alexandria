@@ -1079,6 +1079,14 @@ function registerIpcHandlers() {
     }
   });
 
+  // The same two, for a window that is closing and waits until it is done.
+  ipcMain.handle('desktop:keep-draft', async (event, payload) => {
+    if (!isMainSender(event) || !recoveryStore || !started || !payload || typeof payload !== 'object') return;
+    await (typeof payload.text === 'string'
+      ? recoveryStore.saveDraft(started.archiveDir, payload.key, payload)
+      : recoveryStore.clearDraft(started.archiveDir, payload.key)).catch(() => {});
+  });
+
   ipcMain.on('desktop:clear-draft', (event, payload) => {
     if (!isMainSender(event) || !recoveryStore || !started || !payload || typeof payload !== 'object') return;
     void recoveryStore.clearDraft(started.archiveDir, payload.key).catch(() => {});

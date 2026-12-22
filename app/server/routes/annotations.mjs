@@ -1,5 +1,30 @@
 import { createAnnotation, updateAnnotation, deleteAnnotation } from '../writes.mjs';
-import { wrapSingle } from '../http.mjs';
+import { MAX_JSON_BYTES, httpError, wrapSingle } from '../http.mjs';
+
+function sendConflict(res, sendJson, err) {
+  sendJson(res, 409, {
+    error: err.message || 'This note changed since you opened it.',
+    conflict: true,
+    currentRev: err.currentRev ?? null,
+    annotation: err.annotation ?? null,
+  });
+}
+
+async function readOptionalRevBody(req, readRawBody) {
+  const buf = await readRawBody(req, MAX_JSON_BYTES);
+  const text = buf.toString('utf8').trim();
+  if (!text) return {};
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw httpError(400, 'Invalid JSON in request body.');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw httpError(400, 'Request body must be a JSON object.');
+  }
+  return parsed;
+}
 
 export const routes = [
   {
@@ -17,17 +42,47 @@ export const routes = [
     paramLabels: { id: 'annotation id' },
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const result = await updateAnnotation(archiveDir, params.id, body);
-      sendJson(res, 200, wrapSingle(result, 'annotation'));
+      try {
+        const result = await updateAnnotation(archiveDir, params.id, body);
+        sendJson(res, 200, wrapSingle(result, 'annotation'));
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.conflict) {
+          sendConflict(res, sendJson, err);
+          return;
+        }
+        throw err;
+      }
     },
   },
   {
     method: 'DELETE',
     path: '/api/annotations/:id',
     paramLabels: { id: 'annotation id' },
-    async handler(_req, res, { archiveDir, params, sendJson }) {
-      await deleteAnnotation(archiveDir, params.id);
-      sendJson(res, 200, { ok: true });
+    async handler(req, res, { archiveDir, params, query, readRawBody, sendJson }) {
+      const qRev = query.get('rev') ?? query.get('expectedRev') ?? query.get('baseRevision');
+      let opts = {};
+      if (qRev !== null) {
+        opts = { rev: qRev };
+      } else {
+        const body = await readOptionalRevBody(req, readRawBody);
+        if (body.rev !== undefined || body.expectedRev !== undefined || body.baseRevision !== undefined) {
+          opts = {
+            rev: body.rev,
+            expectedRev: body.expectedRev,
+            baseRevision: body.baseRevision,
+          };
+        }
+      }
+      try {
+        await deleteAnnotation(archiveDir, params.id, opts);
+        sendJson(res, 200, { ok: true });
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.conflict) {
+          sendConflict(res, sendJson, err);
+          return;
+        }
+        throw err;
+      }
     },
   },
 ];

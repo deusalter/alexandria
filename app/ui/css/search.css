@@ -23,7 +23,7 @@
 #finder mark { background: var(--find, color-mix(in srgb, var(--accent) 26%, transparent)); color: inherit; padding: 0 .06em; margin: 0 -.06em; }
 .fi-none { margin: 0; padding: var(--s-5) var(--s-3); font-size: var(--t-4); color: var(--ground-soft); }
 
-.fi-see { overflow-y: auto; min-height: 0; margin-top: var(--s-3); padding: var(--s-4) 0 var(--s-6) var(--s-6); border-left: 1px solid var(--rule); outline: 0 !important; scrollbar-width: thin; }
+.fi-see { overflow: hidden auto; min-height: 0; margin-top: var(--s-3); padding: var(--s-4) 0 var(--s-6) var(--s-6); border-left: 1px solid var(--rule); outline: 0 !important; scrollbar-width: thin; }
 .fi-see:empty { border-color: transparent; }
 .fi-see header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--s-5); padding-bottom: var(--s-4); }
 .fi-over { margin: 0; font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); }

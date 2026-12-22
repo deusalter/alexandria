@@ -9,7 +9,8 @@ export function fit(t) {
   return out;
 }
 
-// o: { host, get(), set(type), onClose(from) }
+export const READING = [['edge', ['even', 'Even'], ['ragged', 'Ragged']], ['turned', [false, 'Scroll'], [true, 'Turn']], ['numbers', 'Numbers']];
+// o: { host, get(), set(type), onClose(from), choices: [[key, [value, name], …] or [key, name]] }
 export function makeTypeLine(o) {
   let open = false, from = null;
   const el = h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }); o.host.append(el);
@@ -23,8 +24,7 @@ export function makeTypeLine(o) {
   const pick = (key, ...opts) => h('div', { class: 'picks', role: 'radiogroup', 'data-k': key }, opts.map(([v, name]) => { const yes = o.get()[key] === v; return h('button', { type: 'button', role: 'radio', 'aria-checked': String(yes), tabindex: yes ? '0' : '-1', onclick: () => change({ [key]: v }), onkeydown: (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); e.stopPropagation(); const i = opts.findIndex((x) => x[0] === o.get()[key]); change({ [key]: opts[(i + 1) % opts.length][0] }); } }, name); }));
   function draw() {
     const f = el.contains(document.activeElement) && document.activeElement.closest('[data-k]')?.dataset.k;
-    el.replaceChildren(dial('Size', 'size', String), dial('Lines', 'leading', (v) => v.toFixed(2)), dial('Width', 'chars', String), pick('edge', ['even', 'Even'], ['ragged', 'Ragged']), pick('turned', [false, 'Scroll'], [true, 'Turn']),
-      h('button', { type: 'button', class: 'one', 'data-k': 'numbers', 'aria-pressed': String(!!o.get().numbers), onclick: () => change({ numbers: !o.get().numbers }) }, 'Numbers'));
+    el.replaceChildren(dial('Size', 'size', String), dial('Lines', 'leading', (v) => v.toFixed(2)), dial('Width', 'chars', String), ...(o.choices || READING).map(([key, ...opts]) => Array.isArray(opts[0]) ? pick(key, ...opts) : h('button', { type: 'button', class: 'one', 'data-k': key, 'aria-pressed': String(!!o.get()[key]), onclick: () => change({ [key]: !o.get()[key] }) }, opts[0])));
     if (f) { const x = el.querySelector(`[data-k="${f}"]`); (x.matches('[tabindex],button') ? x : x.querySelector('[tabindex="0"]')).focus({ preventScroll: true }); }
   }
   function show(by) { from = by || document.activeElement; open = true; el.hidden = false; draw(); el.querySelector('.dial').focus({ preventScroll: true }); }

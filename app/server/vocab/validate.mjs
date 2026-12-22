@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildArchiveRefIndex } from './archive-index.mjs';
+import { buildArchiveRefIndex, THREAD_STOP_REF_TYPES } from './archive-index.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -664,7 +664,12 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
         continue;
       }
       if (archiveIdx) {
-        const res = archiveIdx.checkSpan(s.ref, { start: s.start, end: s.end, quote: s.quote });
+        const res = archiveIdx.checkSpan(s.ref, {
+          start: s.start,
+          end: s.end,
+          quote: s.quote,
+          allowedTypes: THREAD_STOP_REF_TYPES,
+        });
         if (!res.ok) {
           refused.push({ index, verb, param: `stops[${i}]`, value: s, reason: res.reason });
           continue;
@@ -803,13 +808,13 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
   if (verb === 'desk.set') {
     const chapter = cleanParams.chapter;
     const rawBeside = Array.isArray(cleanParams.beside) ? cleanParams.beside : [];
-    if (archiveIdx && !archiveIdx.hasChapter(chapter)) {
+    if (archiveIdx && !archiveIdx.hasChapterOrText(chapter)) {
       refused.push({
         index,
         verb,
         param: 'chapter',
         value: chapter,
-        reason: `Manuscript chapter "${chapter}" does not exist in this archive.`,
+        reason: `Chapter "${chapter}" does not exist in this archive.`,
       });
       return false;
     }
@@ -844,6 +849,43 @@ function validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, ref
       return false;
     }
     cleanParams.beside = kept;
+    return true;
+  }
+
+  if (verb === 'library.pull' && Array.isArray(cleanParams.ids)) {
+    const seen = new Set();
+    const kept = [];
+    for (let i = 0; i < cleanParams.ids.length; i++) {
+      const id = cleanParams.ids[i];
+      if (seen.has(id)) continue;
+      if (archiveIdx && !archiveIdx.hasLibraryItem(id)) {
+        refused.push({
+          index,
+          verb,
+          param: `ids[${i}]`,
+          value: id,
+          reason: `Library item "${id}" does not exist in this archive.`,
+        });
+        continue;
+      }
+      seen.add(id);
+      kept.push(id);
+    }
+    if (kept.length === 0) {
+      delete cleanParams.ids;
+      const hasFallback = cleanParams.clear === true || (typeof cleanParams.query === 'string' && cleanParams.query.trim().length > 0);
+      if (!hasFallback) {
+        refused.push({
+          index,
+          verb,
+          param: 'ids',
+          reason: 'library.pull ids contained no real works or manuscripts in this archive.',
+        });
+        return false;
+      }
+    } else {
+      cleanParams.ids = kept;
+    }
     return true;
   }
 
@@ -1184,16 +1226,17 @@ export function validateDirectives(list, options = {}) {
       }
     }
 
-    // Special shell check for library.pull: require clear === true or non-empty query.
+    // Special shell check for library.pull: require clear === true, non-empty query, or non-empty ids.
     if (isShell && verb === 'library.pull') {
       const hasClear = cleanParams.clear === true;
       const hasQuery = typeof cleanParams.query === 'string' && cleanParams.query.trim().length > 0;
-      if (!hasClear && !hasQuery) {
+      const hasIds = Array.isArray(cleanParams.ids) && cleanParams.ids.length > 0;
+      if (!hasClear && !hasQuery && !hasIds) {
         if (refusedParamKeys.size === 0) {
           refused.push({
             index,
             verb,
-            reason: 'library.pull requires either params.clear === true or a non-empty string params.query.',
+            reason: 'library.pull requires params.clear === true, a non-empty string params.query, or non-empty params.ids.',
           });
         }
         continue;
@@ -1230,14 +1273,15 @@ export function validateDirectives(list, options = {}) {
       continue;
     }
 
-    // 8b. Archive reference and span verification for the five page/library rearranging verbs.
+    // 8b. Archive reference and span verification for page/library rearranging verbs.
     if (
       isShell &&
       (verb === 'passages.gather' ||
         verb === 'thread.follow' ||
         verb === 'page.fold' ||
         verb === 'library.group' ||
-        verb === 'desk.set')
+        verb === 'desk.set' ||
+        (verb === 'library.pull' && Array.isArray(cleanParams.ids)))
     ) {
       const okSemantics = validateShellArchiveSemantics(verb, cleanParams, archiveIdx, index, refused);
       if (!okSemantics) continue;

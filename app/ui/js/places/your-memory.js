@@ -42,11 +42,16 @@ export function mount(main, r, ctx) {
     daybook(P, {
       entry: beside ? null : kind,
       book: (beside && path) || null,
-      only: beside ? 'notes' : asked.list || null,
+      only: beside ? 'notes' : (kind ? null : asked.list || null),
       order: asked.order,
     });
   }
-  ctx.onKey(['n', 'N'], () => (P.days ? toToday(P) : newNote(P)));
+  ctx.onKey(['n', 'N'], () => {
+    if (P.days) {
+      if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory');
+      toToday(nowOpen() || P);
+    } else newNote(P);
+  });
   ctx.onKey(['f', 'F'], () => P.find.focus());
   const turn = by => {
     const all = [...col.querySelectorAll('.nc-list > .nc-note')],
