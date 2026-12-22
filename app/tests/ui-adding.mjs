@@ -23,7 +23,7 @@ try {
   await runner.check('what you have already, and what cannot be read, is asked about; the rest goes on', async () => {
     await files.setInputFiles([path.join(dir, 'soundings.epub'), put('broken.epub', 'this is not a book'), put('Third.md', words('Third'))]);
     await reads(/^2 not added$/, 'the line'); ok((await works()).length === 4, 'the third is not there'); await page.locator('.adding > .word').first().click();
-    const said = await rows.allInnerTexts(); ok(said.length === 2 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it\s+Try again/s.test(said[1]), said.join(' | '));
+    let said = []; await waitForCondition(async () => { said = await rows.allInnerTexts(); return said.length === 2 && /soundings\.epub\s+You have this already\.\s+Leave it\s+Replace\s+Keep both/.test(said[0]) && /broken\.epub\s+\S.*\s+Leave it\s+Try again/s.test(said[1]); }, 'the list does not say so'); // the shelf may be drawn again while it is read
     let b; await waitForCondition(async () => (b = await page.locator('.adding-list').boundingBox()), 'the list is not there'); ok(b.x >= 0 && b.x + b.width <= 1280 && b.y + b.height <= 800, 'the list leaves the window');
   });
   await runner.check('Keep both adds it beside the other; Leave it lets it go; Esc closes the list', async () => {

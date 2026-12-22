@@ -76,7 +76,7 @@ try {
   });
   await runner.check('the list stays where it is when more passages come', async () => {
     await type('lantern above'); const list = page.locator('.fi-list'); let at = 0;
-    for (let i = 0; i < 14; i++) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
+    for (const end = Date.now() + 15000; Date.now() < end && await page.locator('.fi-hit').count() < 230;) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
     ok(await page.locator('.fi-hit').count() >= 230, 'not all of them came: ' + await page.locator('.fi-hit').count()); await page.keyboard.press('Escape');
   });
   await runner.check('a phrase is marked from its first letter to its last, whatever stands between', () => {
