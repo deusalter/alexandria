@@ -59,7 +59,7 @@ export function makeDays(o) {
 
   // The covers, the spine, the months or the years around it.
   function edge(W) {
-    over.replaceChildren(); if (!book) return; const { x, y, R, k } = place, rad = Math.PI / 180, size = 17 * k, face = document.createElement('canvas').getContext('2d'), css = getComputedStyle(words); face.font = `${size}px ${getComputedStyle(el).getPropertyValue('--f-display') || css.fontFamily}`;
+    over.replaceChildren(); if (!book) return; const { x, y, R, k } = place, rad = Math.PI / 180, size = 17 * k, face = document.createElement('canvas').getContext('2d'), css = getComputedStyle(words); face.font = `italic ${size}px ${getComputedStyle(el).getPropertyValue('--f-display') || css.fontFamily}`;
     const board = (a) => s('path', { class: 'days-board', d: path(leafAt(place, a, 1.03)), 'stroke-width': 4.5 * k }), named = s('g', { class: 'days-names', 'font-size': size });
     marks = spread < 1 ? [] : around(book.marks, place, { wide: (t) => face.measureText(t).width, high: size * 1.25, gap: .03 * R + 25 * k, W });
     for (const m of marks) { const p = (r, a) => `${(x + (R + r * k) * Math.cos(a * rad)).toFixed(1)},${(y - (R + r * k) * Math.sin(a * rad)).toFixed(1)}`; const t = s('text', { x: m.x, y: m.y, 'dominant-baseline': 'central' }); t.textContent = m.text; named.append(s('path', { d: `M${p(.03 * R / k + 6, m.a)}L${p(.03 * R / k + 15, m.at)}`, 'stroke-width': .8 * k }), t); }
