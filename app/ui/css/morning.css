@@ -1,0 +1,67 @@
+/* The morning page. What leads has the room the rest leaves, and its words are set as large as that room allows
+   (--fit, from the script; --fit-most and --fit-least are its limits). docs/design/morning.md says why. */
+.page.morning { height: 100%; color: var(--ground-ink); font-family: var(--f-label); }
+.mn-sheet { display: grid; grid-template: auto minmax(calc(250 * var(--u)), 1fr) auto / minmax(0, 1fr); box-sizing: border-box; height: 100%; padding: var(--s-5) var(--edge); overflow-y: auto; }
+.morning:not(.is-set) .mn-sheet > :not(.mn-day) { visibility: hidden; } .is-set .mn-sheet > :not(.mn-day) { animation: mn-in var(--m-3) ease-out; } @keyframes mn-in { from { opacity: 0; } }
+.mn-day { margin: 0; font: var(--title-style) var(--title-weight) var(--t-4)/var(--l-4) var(--f-display); }
+.mn-it { display: block; position: relative; color: inherit; text-decoration: none; }
+:where(.mn-it, .mn-text, .mn-end, .mn-thought) > span, .mn-p { display: block; }
+/* Everything stands on the bare ground here, so it is all in the ground's ink; the face says whose it is. */
+.morning .mn-words:not(.voice) { color: var(--ground-ink); }
+.mn-words.mk-you, .mn-writing .mn-words, .mn-writing .mn-before { font-family: var(--f-you); } .mn-words.mk-book { font-family: var(--f-text); }
+.mn-words { white-space: pre-line; text-wrap: pretty; } .mn-before { color: var(--ground-soft); }
+.mn-p + .mn-p { text-indent: 1.4em; }
+.mn-of { display: flex !important; flex-wrap: wrap; gap: 0 var(--s-3); margin-top: var(--s-2); font: var(--bar-style, normal) 400 var(--t-2)/var(--l-2) var(--f-label); color: var(--ground-soft); }
+.mn-of b { font-weight: 400; color: var(--ground-ink); } .mn-it:hover .mn-of b { text-decoration: underline 1px; text-underline-offset: .2em; }
+.mn-caret { display: inline-block; width: max(1.5px, .045em); height: .94em; margin: 0 .05em 0 .07em; vertical-align: -.13em; background: var(--accent); }
+
+/* ---------- what leads ---------- */
+.mn-lead { --fit-least: 26; --fit-most: 56; display: flex !important; flex-direction: column; justify-content: safe center; min-height: 0; margin: var(--s-4) 0; }
+.mn-fit { font-size: calc(var(--fit, 30) * 1px); line-height: 1.24; letter-spacing: -.01em; }
+.mn-lead > .mn-of, .mn-lead > .mn-text > .mn-of { margin-top: var(--s-4); }
+.mn-lead.mn-writing { --fit-most: 150; } .mn-writing .mn-fit { line-height: clamp(1.04, 1.34 - var(--fit) * .002, 1.26); letter-spacing: -.02em; margin-inline-start: -.03em; }
+.mn-lead.mn-writing > .mn-before { max-width: 44em; margin-bottom: var(--s-4); font-size: var(--t-4); line-height: 1.45; }
+.mn-lead.mn-question { --fit-most: 104; max-width: 82%; } .mn-question .mn-fit { line-height: 1.12; letter-spacing: -.016em; text-wrap: balance; }
+[data-side=r] .mn-lead.mn-question { margin-left: 18%; }
+
+.mn-lead .mn-fit.is-tall { line-height: 1.4; } .mn-lead .mn-fit.is-broken, .mn-rest .mn-words { overflow-wrap: anywhere; }
+/* The other way round: the page begins with the rest, and your sentence breaks off at its foot. */
+[data-lead=writing][data-side=r]:not([data-rest="0"]) .mn-sheet { grid-template-rows: auto auto minmax(calc(250 * var(--u)), 1fr); }
+[data-lead=writing][data-side=r] .mn-rest { margin-top: var(--s-4); padding: 0 0 var(--s-5); } [data-lead=writing][data-side=r] .mn-rest::before { top: auto; bottom: 0; }
+
+/* The book at one side, as tall as the page. */
+[data-lead=reading] .mn-sheet { grid-template-columns: minmax(0, 37fr) minmax(0, 63fr); column-gap: var(--s-6); }
+[data-lead=reading] .mn-sheet > :not(.mn-plate) { grid-column: 2; } [data-lead=reading] .mn-sheet > .mn-plate { grid-area: 1 / 1 / 4 / 2; cursor: pointer; }
+[data-lead=reading] .mn-lead .mn-text { flex: none; padding-inline-end: var(--s-4); }
+[data-lead=reading][data-side=r] .mn-sheet { grid-template-columns: minmax(0, 63fr) minmax(0, 37fr); }
+[data-lead=reading][data-side=r] .mn-sheet > :not(.mn-plate) { grid-column: 1; } [data-lead=reading][data-side=r] .mn-sheet > .mn-plate { grid-column: 2; }
+
+/* Two passages apart, and the thread across the page. */
+.mn-lead.mn-found { --fit-most: 44; display: grid !important; grid-template-columns: repeat(12, minmax(0, 1fr)); align-content: safe center; gap: var(--s-5) 0; }
+.mn-lead .mn-end:first-child { grid-column: 1 / 8; } .mn-lead .mn-thought { grid-column: 5 / 10; } .mn-lead .mn-end:nth-child(3) { grid-column: 7 / 13; }
+[data-side=r] .mn-lead .mn-end:first-child { grid-column: 6 / 13; } [data-side=r] .mn-lead .mn-thought { grid-column: 4 / 9; } [data-side=r] .mn-lead .mn-end:nth-child(3) { grid-column: 1 / 7; }
+.mn-lead .mn-thought .mn-fit { font-size: calc(var(--fit, 30) * .62px); line-height: 1.4; letter-spacing: 0; }
+.mn-thread, .mn-thread svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.mn-thread path { fill: none; stroke: currentColor; stroke-width: calc(2.4 * var(--u)); stroke-linecap: round; stroke-dasharray: 0 calc(6 * var(--u)); }
+
+/* ---------- the rest, under a rule ---------- */
+.mn-rest { position: relative; display: flex; gap: var(--s-6); padding-top: var(--s-4); font-size: var(--t-3); line-height: 1.5; }
+.mn-rest::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px; background: currentColor; opacity: .4; }
+.mn-rest .mn-it { flex: 1 1 0; min-width: 0; } .mn-rest .mn-reading { flex-grow: 1.3; display: flex; gap: var(--s-5); } .mn-rest .mn-found { flex-grow: 1.2; } .mn-rest .mn-question { flex-grow: .8; }
+.mn-rest .mn-question .mn-words, .mn-rest .mn-writing .mn-words { font-size: var(--t-4); line-height: 1.36; }
+.mn-rest .mn-writing .mn-before { margin-bottom: var(--s-1); }
+.mn-rest .mn-reading .mn-plate { flex: 0 0 calc(150 * var(--u)); height: calc(210 * var(--u)); } .mn-text { flex: 1; min-width: 0; }
+.mn-rest .mn-thought { margin: var(--s-3) 0; padding-left: var(--s-5); }
+
+.mn-rest[data-count="1"] { font-size: var(--t-4); } .mn-rest[data-count="1"] .mn-it { max-width: 44em; } .mn-rest[data-count="1"] .mn-question .mn-words, .mn-rest[data-count="1"] .mn-writing .mn-words { font-size: var(--t-5); }
+
+/* Three things beside a book: what was found has a column, the other two share one. */
+[data-lead=reading] .mn-rest[data-count="3"] { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); grid-auto-flow: row dense; gap: var(--s-4) var(--s-6); align-items: start; }
+[data-lead=reading] .mn-rest[data-count="3"] .mn-found { grid-area: 1 / 2 / 3 / 3; } [data-lead=reading] .mn-rest[data-count="3"] .mn-it:not(.mn-found) { grid-column: 1; }
+
+/* The theme's own drawing of the book, on a shelf larger than this, brought down to it by the script. */
+.mn-plate { position: relative; overflow: hidden; visibility: hidden; } .mn-plate.is-set { visibility: visible; }
+.mn-plate > .page { position: absolute; left: 0; top: 0; width: max(170%, calc(560 * var(--u))); height: max(170%, calc(700 * var(--u))); transform-origin: 0 0; background: none; }
+.mn-plate > .page.library { box-sizing: border-box; padding: 0 var(--s-2); } /* a theme that blends its drawing into its paper needs paper past the edge of the shelf */
+/* Its name stands beside it here, so the theme's own is left out where the picture can do without. */
+.mn-plate [role=option]:has(> [data-picture]) > :not([data-picture]), .mn-rest .mn-plate [data-name] { visibility: hidden; }
