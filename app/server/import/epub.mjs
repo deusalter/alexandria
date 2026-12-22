@@ -37,6 +37,18 @@ import {
   extractHtmlDocument,
   isPgLicenseText,
 } from './html-extract.mjs';
+import {
+  IMPORT_LIMITS,
+  hasZipMagic,
+  assertSafeZipEntryPath,
+  resolveSafeZipPath,
+  resolveSafeImportPath,
+  validateEpubZip,
+  safeReadZipEntry,
+  assertSafeXml,
+  assertSafeDomDepth,
+  validateEpubImages,
+} from '../import-guard.mjs';
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -45,7 +57,15 @@ const xmlParser = new XMLParser({
   trimValues: true,
   parseTagValue: false,
   parseAttributeValue: false,
-  processEntities: true,
+  maxNestedTags: 100,
+  processEntities: {
+    enabled: true,
+    maxEntitySize: 1024,
+    maxExpansionDepth: 1,
+    maxTotalExpansions: 10000,
+    maxExpandedLength: 100000,
+    maxEntityCount: 1,
+  },
 });
 
 function decodeXmlEntities(str) {
@@ -180,12 +200,14 @@ function decodeTextBuffer(buf) {
 function readZipText(zip, entryPath) {
   const entry = getZipEntry(zip, entryPath);
   if (!entry) return null;
-  return decodeTextBuffer(entry.getData());
+  const buf = safeReadZipEntry(entry, IMPORT_LIMITS.maxEntryBytes);
+  return decodeTextBuffer(buf);
 }
 
 function assertNotDrmEncrypted(zip, spinePaths) {
   const encXml = readZipText(zip, 'META-INF/encryption.xml');
   if (!encXml) return;
+  assertSafeXml(encXml, 'META-INF/encryption.xml');
   let parsed;
   try {
     parsed = xmlParser.parse(encXml);
@@ -215,29 +237,25 @@ function assertNotDrmEncrypted(zip, spinePaths) {
   }
 }
 
-function readZipBuffer(zip, entryPath) {
+function readZipBuffer(zip, entryPath, maxBytes = IMPORT_LIMITS.maxImageBytes) {
   const entry = getZipEntry(zip, entryPath);
   if (!entry) return null;
-  return entry.getData();
+  return safeReadZipEntry(entry, maxBytes);
 }
 
-function resolveRelativePath(baseDir, href) {
-  const [rawPath, rawFrag] = String(href || '').split('#');
-  let decodedPath = rawPath;
-  try {
-    decodedPath = decodeURIComponent(rawPath);
-  } catch {
-    // keep raw
-  }
-  const combined = baseDir ? `${baseDir}/${decodedPath}` : decodedPath;
-  const fullPath = path.posix.normalize(combined).replace(/^\/+/, '');
-  let fragment = rawFrag || '';
-  try {
-    fragment = decodeURIComponent(fragment);
-  } catch {
-    // keep raw
-  }
-  return { fullPath, fragment };
+function resolveRelativePath(baseDir, href, opts) {
+  return resolveSafeZipPath(baseDir, href, opts);
+}
+
+function isIgnoredExternalUri(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return false;
+  // Match multi-character URI schemes (http:, https:, mailto:, tel:, ftp:, urn:, etc.)
+  // while leaving single-letter Windows drive prefixes (C:\...) to be rejected.
+  if (!/^[a-zA-Z][a-zA-Z0-9+.-]+:/.test(trimmed)) return false;
+  // Never silently ignore file: URIs.
+  if (/^file:/i.test(trimmed)) return false;
+  return true;
 }
 
 // ---------- OPF Metadata Helpers (EPUB 2 & 3) ----------
@@ -428,11 +446,13 @@ function extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks) {
   for (const cp of coverHtmlPaths) {
     const html = readZipText(zip, cp);
     if (!html) continue;
+    assertSafeXml(html, cp);
     const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+    assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, cp);
     const imgEl = findFirstTag(doc, 'img') || findFirstTag(doc, 'image');
     if (imgEl) {
       const rawSrc = getAttr(imgEl, 'src') || getAttr(imgEl, 'xlink:href') || getAttr(imgEl, 'href');
-      if (rawSrc) {
+      if (rawSrc && !isIgnoredExternalUri(rawSrc)) {
         const baseDir = path.posix.dirname(cp);
         const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
         const buf = readZipBuffer(zip, fullPath);
@@ -464,6 +484,7 @@ function extractCoverImage(zip, metaNode, manifest, guideRefs, landmarks) {
 function parseNcxToc(zip, ncxPath) {
   const xml = readZipText(zip, ncxPath);
   if (!xml) return { flat: [], tree: [] };
+  assertSafeXml(xml, ncxPath);
   const baseDir = path.posix.dirname(ncxPath);
   const dir = baseDir === '.' ? '' : baseDir;
   let parsed;
@@ -477,11 +498,11 @@ function parseNcxToc(zip, ncxPath) {
   const flat = [];
 
   function walkNavPoint(np, depth, ancestors) {
-    if (!np || typeof np !== 'object') return null;
+    if (!np || typeof np !== 'object' || depth > 64) return null;
     const label = collapseProseWhitespace(extractXmlText(np.navLabel?.text));
     const src = np.content?.['@_src'];
     let node = null;
-    if (src) {
+    if (src && !isIgnoredExternalUri(src)) {
       const { fullPath, fragment } = resolveRelativePath(dir, src);
       node = { label, fullPath, fragment, depth, ancestors: [...ancestors], children: [] };
       flat.push(node);
@@ -508,9 +529,11 @@ function parseNcxToc(zip, ncxPath) {
 function parseEpub3Nav(zip, navPath) {
   const html = readZipText(zip, navPath);
   if (!html) return { toc: { flat: [], tree: [] }, landmarks: [] };
+  assertSafeXml(html, navPath);
   const baseDir = path.posix.dirname(navPath);
   const dir = baseDir === '.' ? '' : baseDir;
   const doc = parseDocument(html, { recognizeSelfClosing: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, navPath);
 
   let tocNav = null;
   let landmarksNav = null;
@@ -531,7 +554,7 @@ function parseEpub3Nav(zip, navPath) {
   const flat = [];
   function parseList(olNode, depth, ancestors) {
     const nodes = [];
-    if (!olNode || !olNode.children) return nodes;
+    if (!olNode || !olNode.children || depth > 64) return nodes;
     for (const li of olNode.children) {
       if (!isElement(li) || tagName(li) !== 'li') continue;
       let linkEl = null;
@@ -552,7 +575,7 @@ function parseEpub3Nav(zip, navPath) {
       const label = linkEl ? extractInlineText(linkEl) : spanLabel;
       const href = linkEl ? getAttr(linkEl, 'href').trim() : '';
       let node = null;
-      if (href) {
+      if (href && !isIgnoredExternalUri(href)) {
         const { fullPath, fragment } = resolveRelativePath(dir, href);
         node = { label, fullPath, fragment, depth, ancestors: [...ancestors], children: [] };
         flat.push(node);
@@ -587,7 +610,7 @@ function parseEpub3Nav(zip, navPath) {
         const href = getAttr(n, 'href').trim();
         const types = getEpubType(n);
         const label = extractInlineText(n);
-        if (href && types.length) {
+        if (href && types.length && !isIgnoredExternalUri(href)) {
           const { fullPath, fragment } = resolveRelativePath(dir, href);
           landmarks.push({ types, label, fullPath, fragment });
         }
@@ -609,7 +632,7 @@ function parseOpfGuide(pkg, opfDir) {
     const type = String(r?.['@_type'] || '').trim().toLowerCase();
     const title = collapseProseWhitespace(r?.['@_title'] || '');
     const href = String(r?.['@_href'] || '').trim();
-    if (!type || !href) continue;
+    if (!type || !href || isIgnoredExternalUri(href)) continue;
     const { fullPath, fragment } = resolveRelativePath(opfDir, href);
     refs.push({ type, title, fullPath, fragment });
   }
@@ -1014,6 +1037,12 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   if (buf.length === 0) {
     throw httpError(400, 'The file is empty.');
   }
+  if (buf.length > IMPORT_LIMITS.maxArchiveBytes) {
+    throw httpError(413, 'EPUB archive exceeds the maximum allowed size.');
+  }
+  if (!hasZipMagic(buf)) {
+    throw httpError(400, 'File is not a valid EPUB archive.');
+  }
 
   let zip;
   try {
@@ -1022,11 +1051,14 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     throw httpError(400, 'File is not a valid EPUB archive.');
   }
 
+  validateEpubZip(buf, zip);
+
   // 1. Read META-INF/container.xml
   const containerXml = readZipText(zip, 'META-INF/container.xml');
   if (!containerXml) {
     throw httpError(400, 'EPUB is missing META-INF/container.xml.');
   }
+  assertSafeXml(containerXml, 'META-INF/container.xml');
 
   let containerParsed;
   try {
@@ -1043,12 +1075,14 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   if (!opfPath) {
     throw httpError(400, 'EPUB container.xml does not point to a package file.');
   }
+  assertSafeZipEntryPath(opfPath, 'OPF package path');
 
   // 2. Parse OPF XML
   const opfXml = readZipText(zip, opfPath);
   if (!opfXml) {
     throw httpError(400, 'EPUB package file is missing from the archive.');
   }
+  assertSafeXml(opfXml, opfPath);
 
   let opfParsed;
   try {
@@ -1083,6 +1117,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const manifestNode = pkg.manifest || pkg['opf:manifest'] || {};
   const manifest = new Map();
   const manifestByPath = new Map();
+  const mediaTypesByPath = new Map();
   let navFullPath = null;
   let ncxFullPath = null;
   const cssHints = createEmptyCssHints();
@@ -1093,10 +1128,18 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     if (!id || !href) continue;
     const mediaType = String(item?.['@_media-type'] || '').toLowerCase();
     const properties = String(item?.['@_properties'] || '').toLowerCase();
-    const { fullPath } = resolveRelativePath(opfDir, href);
-    const entry = { id, href, fullPath, mediaType, properties };
+    const trimmedHref = String(href).trim();
+    // EPUB 3 allows remote resources (audio, video, etc.) in the manifest; Alexandria never fetches them.
+    if (/^https?:\/\//i.test(trimmedHref)) {
+      continue;
+    }
+    const { fullPath } = resolveRelativePath(opfDir, trimmedHref);
+    const entry = { id, href: trimmedHref, fullPath, mediaType, properties };
     manifest.set(id, entry);
     manifestByPath.set(fullPath.toLowerCase(), entry);
+    if (fullPath && mediaType) {
+      mediaTypesByPath.set(normalizeZipPath(fullPath).toLowerCase(), mediaType);
+    }
 
     if (properties.split(/\s+/).includes('nav')) navFullPath = fullPath;
     if (mediaType === 'application/x-dtbncx+xml') ncxFullPath = fullPath;
@@ -1106,6 +1149,10 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     }
   }
 
+  // Validate all archive entries for oversized/pixel-flood images and hostile SVG XML/PIs
+  // (using magic bytes, content sniffing, extensions, and declared manifest media-types).
+  validateEpubImages(zip, {}, { mediaTypesByPath, allowSanitizableSvg: true });
+
   // Spine
   const spineNode = pkg.spine || pkg['opf:spine'] || {};
   const spineDir = String(spineNode?.['@_page-progression-direction'] || '').trim().toLowerCase();
@@ -1114,8 +1161,17 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
     ncxFullPath = manifest.get(spineTocId).fullPath;
   }
 
+  const rawSpineRefs = toArray(spineNode.itemref ?? spineNode['opf:itemref']);
+  if (rawSpineRefs.length > IMPORT_LIMITS.maxRawSpineRefs) {
+    throw httpError(
+      413,
+      `EPUB spine contains too many item references (${rawSpineRefs.length} > ${IMPORT_LIMITS.maxRawSpineRefs}).`
+    );
+  }
+
   const spineItems = [];
-  for (const ref of toArray(spineNode.itemref ?? spineNode['opf:itemref'])) {
+  const seenSpinePaths = new Set();
+  for (const ref of rawSpineRefs) {
     const idref = ref?.['@_idref'];
     if (!idref || !manifest.has(idref)) continue;
     const m = manifest.get(idref);
@@ -1125,7 +1181,18 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
       /\.(xhtml|html|htm)$/i.test(m.fullPath);
     if (!isHtml) continue;
     if (m.properties.split(/\s+/).includes('nav')) continue;
+    // Deduplicate spine documents by normalized archive path (case-insensitive)
+    // to stop spine-repetition amplification bombs across repeated idrefs or aliased manifest items.
+    const normPathKey = normalizeZipPath(m.fullPath).toLowerCase();
+    if (seenSpinePaths.has(normPathKey)) continue;
+    seenSpinePaths.add(normPathKey);
     spineItems.push(m);
+    if (spineItems.length > IMPORT_LIMITS.maxSpineItems) {
+      throw httpError(
+        413,
+        `EPUB spine contains too many documents (>${IMPORT_LIMITS.maxSpineItems}).`
+      );
+    }
   }
 
   if (spineItems.length === 0) {
@@ -1188,7 +1255,7 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const assetCache = new Map(); // zipPathLower -> { src, width, height, filename }
   const extractedAssets = [];
   const resolveImage = (rawSrc, sourcePath) => {
-    if (!rawSrc || /^(?:https?:|data:)/i.test(rawSrc)) return null;
+    if (!rawSrc || isIgnoredExternalUri(rawSrc)) return null;
     const baseDir = sourcePath ? path.posix.dirname(sourcePath) : opfDir;
     const { fullPath } = resolveRelativePath(baseDir === '.' ? '' : baseDir, rawSrc);
     const key = fullPath.toLowerCase();
@@ -1235,19 +1302,35 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
   const globalFnByFileFrag = new Map(); // `${filePathLower}#${frag}` -> fnEntry
   const globalFnByFrag = new Map();     // frag -> fnEntry (fallback when unique)
   const allBoilerplateTexts = [];
+  let totalParsedHtmlBytes = 0;
+  const extractionBudget = {
+    blocks: 0,
+    chars: 0,
+    maxBlocks: IMPORT_LIMITS.maxExtractedBlocks,
+    maxChars: IMPORT_LIMITS.maxExtractedChars,
+  };
 
   for (const spineItem of spineItems) {
     const html = readZipText(zip, spineItem.fullPath);
     if (!html) continue;
+    totalParsedHtmlBytes += Buffer.byteLength(html, 'utf8');
+    if (totalParsedHtmlBytes > IMPORT_LIMITS.maxTotalParsedHtmlBytes) {
+      throw httpError(
+        413,
+        'EPUB total parsed HTML size across spine documents exceeds the safe limit.'
+      );
+    }
+    assertSafeXml(html, spineItem.fullPath);
     const docData = extractHtmlDocument(html, {
       sourcePath: spineItem.fullPath,
       cssHints,
       resolveImage,
       defaultDir: spineDir === 'rtl' ? 'rtl' : '',
       defaultLang: rawLang,
+      budget: extractionBudget,
     });
-    if (docData.boilerplateTexts.length) {
-      allBoilerplateTexts.push(...docData.boilerplateTexts);
+    for (const bt of docData.boilerplateTexts) {
+      allBoilerplateTexts.push(bt);
     }
 
     const pathLower = spineItem.fullPath.toLowerCase();
@@ -1307,11 +1390,11 @@ export async function importEpubBuffer(archiveDir, buffer, filename = 'book.epub
         !rawSections[rawSections.length - 1].metaFlags?.isBackBoilerplate
       ) {
         const prev = rawSections[rawSections.length - 1];
-        prev.bodyItems.push(...sec.bodyItems);
+        for (const bi of sec.bodyItems) prev.bodyItems.push(bi);
         for (const [k, v] of sec.footnoteById.entries()) {
           if (!prev.footnoteById.has(k)) prev.footnoteById.set(k, v);
         }
-        prev.footnoteEntries.push(...sec.footnoteEntries);
+        for (const fe of sec.footnoteEntries) prev.footnoteEntries.push(fe);
       } else {
         rawSections.push(sec);
       }
@@ -1942,7 +2025,12 @@ export async function importEpubFile(archiveDir, filePath, options = {}) {
   if (!filePath || typeof filePath !== 'string') {
     throw httpError(400, 'EPUB file path is required.');
   }
-  const resolved = options.allowOutsideArchive ? path.resolve(filePath) : safeResolve(archiveDir, filePath);
+  let resolved;
+  if (options.allowOutsideArchive) {
+    resolved = path.resolve(filePath);
+  } else {
+    resolved = await resolveSafeImportPath(archiveDir, filePath);
+  }
   let buf;
   try {
     buf = await fs.readFile(resolved);
