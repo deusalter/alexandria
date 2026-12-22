@@ -25,6 +25,11 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
+import {
+  ensureDiscoveryScheduler,
+  recordArchiveActivity,
+  stopDiscoveryScheduler,
+} from './connections/scheduler.mjs';
 
 const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
 const DEFAULT_PORT = 4180;
@@ -50,6 +55,7 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/state' || pathname.startsWith('/api/state/')) return ['state.json'];
   if (pathname === '/api/summon' || pathname.startsWith('/api/summon/')) return ['summons'];
   if (pathname === '/api/agents' || pathname.startsWith('/api/agents/')) return ['memory/agents'];
+  if (pathname === '/api/discoveries' || pathname.startsWith('/api/discoveries/')) return ['discoveries'];
   if (pathname === '/api/works' || pathname.startsWith('/api/works/') || pathname === '/api/import' || pathname.startsWith('/api/import/') || pathname === '/api/trash' || pathname.startsWith('/api/trash/')) {
     return ['books:meta'];
   }
@@ -147,10 +153,15 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
         }
         const activeRoutes = await getRoutes();
         const method = (req.method || 'GET').toUpperCase();
-        const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+        const isMutation =
+          (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') &&
+          parsedUrl.pathname !== '/api/discoveries/activity';
         const rawClientId = req.headers['x-alexandria-client'];
         const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
         const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
+        if (isMutation && !parsedUrl.pathname.startsWith('/api/discoveries')) {
+          recordArchiveActivity(resolvedArchiveDir);
+        }
         if (isMutation) {
           await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
           beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
@@ -231,10 +242,12 @@ export async function startServer({
   await archiveIndex.warmStart({ watch: true });
   attachArchiveEvents(resolvedArchiveDir);
   ensureBackupScheduler(resolvedArchiveDir);
+  ensureDiscoveryScheduler(resolvedArchiveDir);
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    stopDiscoveryScheduler(resolvedArchiveDir);
     stopBackupScheduler(resolvedArchiveDir);
     closeEventStreams(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);

@@ -4,7 +4,7 @@
 import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { buildCandidateBetween, generateCandidates } from './candidates.mjs';
+import { buildCandidateBetween, buildCandidatesBetween, generateCandidates } from './candidates.mjs';
 import {
   answerContestedDiscovery,
   assertIsolatedJudgeAgent,
@@ -59,6 +59,15 @@ function markPairError(archiveDir, pairKey) {
     const oldest = recentPairErrors.keys().next().value;
     if (oldest) recentPairErrors.delete(oldest);
   }
+}
+
+function isBroadContainerRef(ref) {
+  if (typeof ref !== 'string') return false;
+  const r = ref.trim();
+  if (r.startsWith('w-')) return true;
+  if (r.startsWith('ms-') && !r.includes('/')) return true;
+  if (r.startsWith('t-') && !r.includes(':') && !r.includes('#')) return true;
+  return false;
 }
 
 function httpError(statusCode, message) {
@@ -129,58 +138,101 @@ export async function lookForDiscovery(
     : null;
 
   let candidates = [];
+  const effectiveAbout = (Array.isArray(between) && between.length === 1 && typeof between[0] === 'string' && between[0].trim())
+    ? between[0].trim()
+    : about;
+
   if (Array.isArray(between) && between.length === 2) {
     const [refA, refB] = between;
-    const direct = await buildCandidateBetween(loadedArchive, refA, refB, {
-      archiveDir,
-      localModelName,
-      useCache: true,
-    });
-    if (!direct) {
-      return { status: 'none', reason: 'Could not resolve both requested passages in the archive.', attempts: 0 };
-    }
-    const priv = await checkRefsPrivacy(archiveDir, [direct.left, direct.right], { archive: loadedArchive });
-    if (!priv.allowed) {
-      return {
-        status: 'none',
-        blocked: true,
-        reason: priv.excluded[0]?.reason || 'One of those passages is marked never to be sent to agents.',
-        attempts: 0,
-      };
-    }
-    const existing = existingByPairKey.get(direct.key);
-    if (existing) {
-      if (existing.status === 'contested') {
+    if (isBroadContainerRef(refA) || isBroadContainerRef(refB)) {
+      const containerPriv = await checkRefsPrivacy(archiveDir, [{ ref: refA }, { ref: refB }], { archive: loadedArchive });
+      if (!containerPriv.allowed) {
         return {
           status: 'none',
-          alreadyContested: true,
-          existingDiscoveryId: existing.id,
-          reason: 'You already contested this connection; contested discoveries are answered rather than repeated.',
+          blocked: true,
+          reason: containerPriv.excluded[0]?.reason || 'One of those works is marked never to be sent to agents.',
           attempts: 0,
         };
       }
-      if (existing.status === 'dismissed') {
+      const pairList = await buildCandidatesBetween(loadedArchive, refA, refB, {
+        archiveDir,
+        localModelName,
+        excludeKeys: profile.excludedKeys,
+        limit: Math.max(12, maxAttempts * 3),
+        useCache: true,
+      });
+      for (const c of pairList) {
+        const refPair = canonicalPairKey(c.left.ref, c.right.ref);
+        if (profile.excludedRefPairs.has(refPair)) continue;
+        if (isInErrorCooldown(archiveDir, c.key)) continue;
+        const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive: loadedArchive });
+        if (!priv.allowed) continue;
+        candidates.push(c);
+        if (candidates.length >= Math.max(1, maxAttempts * 2)) break;
+      }
+    } else {
+      const direct = await buildCandidateBetween(loadedArchive, refA, refB, {
+        archiveDir,
+        localModelName,
+        useCache: true,
+      });
+      if (!direct) {
+        return { status: 'none', reason: 'Could not resolve both requested passages in the archive.', attempts: 0 };
+      }
+      const priv = await checkRefsPrivacy(archiveDir, [direct.left, direct.right], { archive: loadedArchive });
+      if (!priv.allowed) {
         return {
           status: 'none',
-          alreadyDismissed: true,
-          existingDiscoveryId: existing.id,
-          reason: 'You already dismissed this connection. Undo the dismissal if you want to revisit it.',
+          blocked: true,
+          reason: priv.excluded[0]?.reason || 'One of those passages is marked never to be sent to agents.',
           attempts: 0,
         };
       }
-      return {
-        status: 'none',
-        duplicate: true,
-        existingDiscoveryId: existing.id,
-        reason: `A discovery for these exact passages already exists (${existing.id}).`,
-        attempts: 0,
-      };
+      const existing = existingByPairKey.get(direct.key);
+      if (existing) {
+        if (existing.status === 'contested') {
+          return {
+            status: 'none',
+            alreadyContested: true,
+            existingDiscoveryId: existing.id,
+            reason: 'You already contested this connection; contested discoveries are answered rather than repeated.',
+            attempts: 0,
+          };
+        }
+        if (existing.status === 'dismissed') {
+          return {
+            status: 'none',
+            alreadyDismissed: true,
+            existingDiscoveryId: existing.id,
+            reason: 'You already dismissed this connection. Undo the dismissal if you want to revisit it.',
+            attempts: 0,
+          };
+        }
+        return {
+          status: 'none',
+          duplicate: true,
+          existingDiscoveryId: existing.id,
+          reason: `A discovery for these exact passages already exists (${existing.id}).`,
+          attempts: 0,
+        };
+      }
+      candidates = [direct];
     }
-    candidates = [direct];
   } else {
+    if (effectiveAbout) {
+      const aboutPriv = await checkRefsPrivacy(archiveDir, [{ ref: effectiveAbout }], { archive: loadedArchive });
+      if (!aboutPriv.allowed) {
+        return {
+          status: 'none',
+          blocked: true,
+          reason: aboutPriv.excluded[0]?.reason || 'That passage or book is marked never to be sent to agents.',
+          attempts: 0,
+        };
+      }
+    }
     const candRes = await generateCandidates(loadedArchive, {
       archiveDir,
-      about: about || null,
+      about: effectiveAbout || null,
       excludeKeys: profile.excludedKeys,
       preferences: profile.preferences,
       localModelName,
@@ -464,6 +516,9 @@ export async function respondToContestedDiscovery(
 ) {
   const existing = await getDiscovery(archiveDir, discoveryId);
   if (!existing) throw httpError(404, `Discovery ${discoveryId} was not found.`);
+  if (existing.status !== 'contested') {
+    throw httpError(400, 'Only a contested discovery can be answered.');
+  }
 
   const settings = await getDiscoverySettings(archiveDir, { date });
   const chosenAgent = normalizeAgentId(agent || existing.agent || settings.agent || 'claude');
