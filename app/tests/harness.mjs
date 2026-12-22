@@ -7,7 +7,14 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { aggregateReports, failingChecksOf, formatSweepMarkdown } from '../scripts/sweep-report.mjs';
-import { createResourceGuard, createSlotQueue, isBrowserSuite } from './helpers/run-guard.mjs';
+import {
+  DEFAULT_BROWSER_PLACES,
+  DEFAULT_MAX_COMMIT_RATIO,
+  createResourceGuard,
+  createSlotQueue,
+  isBrowserSuite,
+  readWindowsCommittedMemory,
+} from './helpers/run-guard.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -143,7 +150,9 @@ await check('waits hold out on GitHub, and give up when told to on your computer
   assert.equal(here.out, Array(5).fill('gave up').join());
 });
 
-await check('run-guard caps browser slots across worktrees, clears dead PIDs, waits for RAM/CPU up to the cap, and skips on CI', async () => {
+await check('run-guard caps browser slots across worktrees, clears dead PIDs, waits for RAM/commit/CPU up to the cap, and skips on CI', async () => {
+  assert.equal(DEFAULT_BROWSER_PLACES, 4);
+  assert.equal(DEFAULT_MAX_COMMIT_RATIO, 0.85);
   assert.equal(isBrowserSuite('ui-reader-page.mjs'), true);
   assert.equal(isBrowserSuite('harness.mjs'), true);
   assert.equal(isBrowserSuite('old-archive.mjs'), false);
@@ -183,6 +192,7 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
       maxWaitMs: 180_000,
       pollMs: 1000,
       freemem: () => freeBytes,
+      readCommit: null,
       cpus: () => [{ times: { user: cpuTotal - cpuIdle, nice: 0, sys: 0, idle: cpuIdle, irq: 0 } }],
       now: () => clock,
       sleep: async (ms) => {
@@ -199,6 +209,44 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
     assert.equal(memLogs.length, 1);
     assert.match(memLogs[0], /^waiting: 4\.0 GB free \(< 8\.0 GB\), up to 3m$/);
 
+    // 2b. Resource guard waits while Windows committed memory is above 85%, caches within commitPollMs, and resumes when it drops.
+    clock = 0;
+    let commitReads = 0;
+    const commitLogs = [];
+    const commitGuard = createResourceGuard({
+      minFreeBytes: 8 * 1024 ** 3,
+      maxCommitRatio: 0.85,
+      commitPollMs: 2000,
+      maxWaitMs: 180_000,
+      pollMs: 1000,
+      freemem: () => 20 * 1024 ** 3,
+      readCommit: async () => {
+        commitReads++;
+        const limit = 65 * 1024 ** 3;
+        const committed = (clock >= 2000 ? 50 : 60) * 1024 ** 3;
+        return { committed, limit, ratio: committed / limit };
+      },
+      cpus: () => [{ times: { user: cpuTotal - cpuIdle, nice: 0, sys: 0, idle: cpuIdle, irq: 0 } }],
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        cpuTotal += 100;
+        cpuIdle += 50;
+      },
+      log: (m) => commitLogs.push(m),
+    });
+    const commitRes = await commitGuard.waitForResources();
+    assert.deepEqual(commitRes, { waited: true, timedOut: false });
+    assert.equal(clock, 2000);
+    assert.equal(commitReads, 2, 'should cache committed memory across 1s ticks within 2s commitPollMs');
+    assert.equal(commitLogs.length, 1);
+    assert.match(commitLogs[0], /^waiting: 60\.0\/65\.0 GB committed \(92% > 85%\), up to 3m$/);
+
+    if (process.platform === 'win32') {
+      const liveCommit = await readWindowsCommittedMemory();
+      assert.ok(liveCommit && liveCommit.limit > 0 && liveCommit.committed >= 0 && liveCommit.ratio >= 0, `unexpected Windows commit sample: ${JSON.stringify(liveCommit)}`);
+    }
+
     // 3. Resource guard waits when CPU has been >= 95% full for 10 s, and goes on anyway after 3 minutes.
     clock = 0;
     cpuTotal = 1000;
@@ -210,6 +258,7 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
       maxWaitMs: 180_000,
       pollMs: 1000,
       freemem: () => 16 * 1024 ** 3,
+      readCommit: null,
       cpus: () => [{ times: { user: cpuTotal - cpuIdle, nice: 0, sys: 0, idle: cpuIdle, irq: 0 } }],
       now: () => clock,
       sleep: async (ms) => {
@@ -246,6 +295,7 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
       ALEX_TEST_PLACES_DIR: placesDir,
       ALEX_TEST_BROWSER_PLACES_DIR: browserDir,
       ALEX_TEST_MIN_FREE_GB: '999999',
+      ALEX_TEST_MAX_COMMIT_PCT: '0',
       ALEX_TEST_MAX_WAIT_MS: '60',
     });
     assert.equal(waitRun.code, 0, waitRun.out);
@@ -256,6 +306,7 @@ await check('run-guard caps browser slots across worktrees, clears dead PIDs, wa
       ALEX_TEST_PLACES_DIR: placesDir,
       ALEX_TEST_BROWSER_PLACES_DIR: browserDir,
       ALEX_TEST_MIN_FREE_GB: '999999',
+      ALEX_TEST_MAX_COMMIT_PCT: '1',
       ALEX_TEST_MAX_WAIT_MS: '5000',
     });
     assert.equal(ciRun.code, 0, ciRun.out);

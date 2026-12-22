@@ -13,6 +13,7 @@ import { fileURLToPath } from 'node:url';
 import { failingChecksOf } from '../scripts/sweep-report.mjs';
 import {
   DEFAULT_BROWSER_PLACES,
+  DEFAULT_MAX_COMMIT_RATIO,
   DEFAULT_MIN_FREE_BYTES,
   createResourceGuard,
   createSlotQueue,
@@ -89,12 +90,17 @@ const browserPlaces = createSlotQueue({
 });
 const hasMinFree = process.env.ALEX_TEST_MIN_FREE_GB !== undefined && process.env.ALEX_TEST_MIN_FREE_GB !== '';
 const minFreeEnv = hasMinFree ? Number(process.env.ALEX_TEST_MIN_FREE_GB) : NaN;
+const hasMaxCommit = process.env.ALEX_TEST_MAX_COMMIT_PCT !== undefined && process.env.ALEX_TEST_MAX_COMMIT_PCT !== '';
+const maxCommitEnv = hasMaxCommit ? Number(process.env.ALEX_TEST_MAX_COMMIT_PCT) : NaN;
 const hasMaxWait = process.env.ALEX_TEST_MAX_WAIT_MS !== undefined && process.env.ALEX_TEST_MAX_WAIT_MS !== '';
 const maxWaitEnv = hasMaxWait ? Number(process.env.ALEX_TEST_MAX_WAIT_MS) : NaN;
 const resourceGuard = createResourceGuard({
   minFreeBytes: Number.isFinite(minFreeEnv) && minFreeEnv >= 0
     ? Math.round(minFreeEnv * 1024 ** 3)
     : Math.min(DEFAULT_MIN_FREE_BYTES, Math.floor(os.totalmem() * 0.5)),
+  maxCommitRatio: Number.isFinite(maxCommitEnv) && maxCommitEnv >= 0
+    ? maxCommitEnv / 100
+    : DEFAULT_MAX_COMMIT_RATIO,
   ...(Number.isFinite(maxWaitEnv) && maxWaitEnv > 0 ? { maxWaitMs: maxWaitEnv } : {}),
 });
 const releasePlaces = () => { browserPlaces.releaseAll(); generalPlaces.releaseAll(); resourceGuard.stopSampling(); };
