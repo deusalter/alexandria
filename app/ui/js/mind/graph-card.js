@@ -1,6 +1,6 @@
 /* What the app writes around a graph: Find, at its foot, and the card of the thing or the link you chose.
    The drawing itself is a page of its own; ui/graphs/hosted.js says what they tell each other. */
-import { A, agentName, isChapter, provLabel } from '../archive.js';
+import { A, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
 import { go, hrefFor, openTarget } from '../router.js';
 import { join, readFor } from './join.js';
@@ -34,7 +34,7 @@ const GUESSED = ['inferred', 'bridges', 'echoes'];
 /** Where a thing in the graph opens, if there is anything behind its name. */
 export function addressOf(id) {
   const type = id && A.typeOf(id);
-  if (isChapter(id) || ['block', 'footnote'].includes(type)) return hrefFor(id); // its words may not be here yet
+  if (isChapter(id) || chapterOf(id) || type === 'passage') return hrefFor(id); // its words may not be here yet
   if (!type || !A.get(id)) return null;
   return ['work', 'character'].includes(type) ? openTarget(id) : hrefFor(id);
 }

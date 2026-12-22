@@ -8,6 +8,7 @@ import {
   renderManuscriptCitations,
   renderManuscriptCitationsForArchive,
 } from '../server/scholar/citations.mjs';
+import { createCslProcessor } from '../server/scholar/csl-engine.mjs';
 import {
   deleteCustomStyle,
   listStyles,
@@ -773,6 +774,216 @@ await check('Minimal sources, missing keys, empty markdown, and hostile CSL DOCT
   assert.equal(wrappedRes.citations.length, 1);
   assert.equal(wrappedRes.citations[0].inFootnote, true, 'Continuation line starting with "1851." must stay inside footnote');
   assert.equal(wrappedRes.notes.length, 0);
+});
+
+await check('CSL 1.0.2 ordinary-use rules: non-English title case, nocase spans, implicit year-suffix, disambiguate="true", n.d. groups, display spacing, editortranslator, citation-number collapse, bibliography position', async () => {
+  // 1. Non-English titles stay untouched under text-case="title", <span class="nocase"> is protected, R.I. splits initials
+  const titleStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>Title &amp; Disambig</title><id>http://example.org/td</id></info>
+  <citation disambiguate-add-year-suffix="true" collapse="citation-number">
+    <layout prefix="(" suffix=")" delimiter=", ">
+      <choose>
+        <if position="subsequent"><text value="SUB:"/></if>
+      </choose>
+      <names variable="author"><name form="short" initialize-with=". "/></names>
+      <group prefix=", ">
+        <choose>
+          <if variable="issued"><date variable="issued"><date-part name="year"/></date></if>
+          <else><text term="no date" form="short"/><text variable="year-suffix"/></else>
+        </choose>
+      </group>
+      <choose><if disambiguate="true"><text variable="title" form="short" prefix=", "/></if></choose>
+    </layout>
+  </citation>
+  <bibliography>
+    <layout>
+      <choose><if position="first"><text value="BADPOS "/></if></choose>
+      <text variable="citation-number" display="left-margin" suffix="."/>
+      <group display="right-inline" delimiter=". ">
+        <names variable="author"><name initialize-with=". " name-as-sort-order="all"/></names>
+        <names variable="editor translator"><name/><label form="short" prefix=", "/></names>
+        <text variable="title" text-case="title"/>
+        <date variable="issued"><date-part name="year"/></date>
+      </group>
+    </layout>
+  </bibliography>
+</style>`;
+
+  const sources = [
+    { id: 'fr1', type: 'book', language: 'fr', title: 'L’ordre des livres : lecteurs en Europe', author: [{ family: 'Chartier', given: 'R.I.' }], issued: { 'date-parts': [[1992]] } },
+    { id: 'en1', type: 'book', title: 'the <span class="nocase">iPad</span> in the age of UK science: a study', author: [{ family: 'Smith', given: 'Ada' }], editor: [{ family: 'Lee', given: 'Jo' }], translator: [{ family: 'Lee', given: 'Jo' }], issued: { 'date-parts': [[2020]] } },
+    { id: 'nd1', type: 'book', title: 'Sailing Directions', author: [{ literal: 'Admiralty' }] },
+    { id: 'm1', type: 'book', title: 'Reading in Silence', author: [{ family: 'Manguel', given: 'Alberto' }], issued: { 'date-parts': [[2020]] } },
+    { id: 'm2', type: 'book', title: 'Libraries of the Night', author: [{ family: 'Manguel', given: 'Alberto' }], issued: { 'date-parts': [[2020]] } },
+  ];
+
+  const proc = createCslProcessor({ styleXml: titleStyle, styleId: 'td', sources, citedIds: sources.map((s) => s.id) });
+  // n.d. must not be suppressed by empty <text variable="year-suffix"/> in <group>
+  assert.equal(proc.formatCitationCluster([{ key: 'nd1' }]).text, '(Admiralty, n.d.)');
+  // <if disambiguate="true"> triggers short titles for same-author works
+  const cm1 = proc.formatCitationCluster([{ key: 'm1' }]).text;
+  const cm2 = proc.formatCitationCluster([{ key: 'm2' }]).text;
+  assert.notEqual(cm1, cm2);
+  assert.ok(cm1.includes('Reading in Silence'));
+  assert.ok(cm2.includes('Libraries of the Night'));
+
+  const bib = proc.formatBibliography(sources.map((s) => s.id));
+  const frBib = bib.find((b) => b.id === 'fr1').text;
+  const enBib = bib.find((b) => b.id === 'en1').text;
+  // Bibliography position must always be false (no BADPOS), display="left-margin" gets a space, R.I. -> R. I., French title untouched
+  assert.ok(!frBib.includes('BADPOS'));
+  assert.ok(frBib.includes('Chartier, R. I.'), `Expected multi-initials, got: ${frBib}`);
+  assert.ok(frBib.includes('L’ordre des livres : lecteurs en Europe'), `French title must not be English title-cased: ${frBib}`);
+  // English title-case protects iPad, UK, and capitalizes after colon, and editortranslator renders once
+  assert.ok(enBib.includes('The iPad in the Age of UK Science: A Study'), `Got: ${enBib}`);
+  assert.equal((enBib.match(/Jo Lee/g) || []).length, 1, `Editor+translator must render once, got: ${enBib}`);
+
+  // Implicit year-suffix on <date variable="issued"> without explicit <text variable="year-suffix"/>
+  const yrStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>Implicit Year Suffix</title><id>http://example.org/iys</id></info>
+  <citation disambiguate-add-year-suffix="true" collapse="citation-number">
+    <layout prefix="(" suffix=")" delimiter=", ">
+      <names variable="author"><name form="short"/></names>
+      <date variable="issued" prefix=" "><date-part name="year"/></date>
+    </layout>
+  </citation>
+  <bibliography><layout><text variable="title"/></layout></bibliography>
+</style>`;
+  const yProc = createCslProcessor({ styleXml: yrStyle, styleId: 'iys', sources: [sources[3], sources[4]], citedIds: ['m1', 'm2'] });
+  const y1 = yProc.formatCitationCluster([{ key: 'm1' }]).text;
+  const y2 = yProc.formatCitationCluster([{ key: 'm2' }]).text;
+  assert.deepEqual([y1, y2].sort(), ['(Manguel 2020a)', '(Manguel 2020b)']);
+
+  // Numeric citation-number range collapsing: [1], [2], [3] -> [1]–[3]
+  const numStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>Num</title><id>http://example.org/num</id></info>
+  <citation collapse="citation-number">
+    <layout prefix="[" suffix="]" delimiter=", "><text variable="citation-number"/></layout>
+  </citation>
+  <bibliography><layout><text variable="citation-number" display="left-margin" suffix="."/><text variable="title" display="right-inline"/></layout></bibliography>
+</style>`;
+  const nProc = createCslProcessor({ styleXml: numStyle, styleId: 'num', sources, citedIds: ['fr1', 'en1', 'nd1', 'm1'] });
+  assert.equal(nProc.formatCitationCluster([{ key: 'fr1' }, { key: 'en1' }, { key: 'nd1' }]).text, '[1–3]');
+  const nBib = nProc.formatBibliography(['fr1']);
+  assert.equal(nBib[0].text, '1. L’ordre des livres : lecteurs en Europe');
+});
+
+await check('CSL disambiguate-add-names rollback, English language variants, Unicode/quoted title case, second-field-align, sorted numeric collapse', async () => {
+  const sixAuthors = [
+    { family: 'Alvarez', given: 'Maria' },
+    { family: 'Bauer', given: 'Lukas' },
+    { family: 'Chen', given: 'Wei' },
+    { family: 'Diallo', given: 'Aminata' },
+    { family: 'Evans', given: 'Gareth' },
+    { family: 'Fox', given: 'Hannah' },
+  ];
+  const sameTeamSources = [
+    { id: 't-zeta', type: 'article-journal', title: 'Zeta', author: sixAuthors, issued: { 'date-parts': [[2020]] } },
+    { id: 't-alpha', type: 'article-journal', title: 'Alpha', author: sixAuthors, issued: { 'date-parts': [[2020]] } },
+  ];
+
+  // Style with disambiguate-add-names + disambiguate-add-year-suffix (like official APA / Chicago author-date)
+  const addNamesStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>Add Names</title><id>http://example.org/an</id></info>
+  <citation et-al-min="3" et-al-use-first="1" disambiguate-add-names="true" disambiguate-add-year-suffix="true">
+    <layout prefix="(" suffix=")" delimiter="; ">
+      <names variable="author"><name form="short" and="symbol" delimiter=", "/></names>
+      <date variable="issued" prefix=", "><date-part name="year"/></date>
+    </layout>
+  </citation>
+  <bibliography><layout><text variable="title"/></layout></bibliography>
+</style>`;
+
+  const procIdentical = createCslProcessor({
+    styleXml: addNamesStyle,
+    styleId: 'an',
+    sources: sameTeamSources,
+    citedIds: ['t-zeta', 't-alpha'],
+  });
+  assert.equal(procIdentical.formatCitationCluster([{ key: 't-zeta' }]).text, '(Alvarez et al., 2020b)');
+  assert.equal(procIdentical.formatCitationCluster([{ key: 't-alpha' }]).text, '(Alvarez et al., 2020a)');
+
+  // When a third work has a different 2nd author, expand only enough to split it while keeping et al. for the identical pair
+  const thirdWork = {
+    id: 't-other',
+    type: 'article-journal',
+    title: 'Beta',
+    author: [
+      { family: 'Alvarez', given: 'Maria' },
+      { family: 'Smith', given: 'Jo' },
+      { family: 'Jones', given: 'K.' },
+      { family: 'Brown', given: 'L.' },
+    ],
+    issued: { 'date-parts': [[2020]] },
+  };
+  const procMixed = createCslProcessor({
+    styleXml: addNamesStyle,
+    styleId: 'an',
+    sources: [...sameTeamSources, thirdWork],
+    citedIds: ['t-zeta', 't-alpha', 't-other'],
+  });
+  assert.equal(procMixed.formatCitationCluster([{ key: 't-other' }]).text, '(Alvarez, Smith, et al., 2020)');
+  const mixedZeta = procMixed.formatCitationCluster([{ key: 't-zeta' }]).text;
+  const mixedAlpha = procMixed.formatCitationCluster([{ key: 't-alpha' }]).text;
+  assert.equal(mixedZeta, '(Alvarez, Bauer, et al., 2020b)');
+  assert.equal(mixedAlpha, '(Alvarez, Bauer, et al., 2020a)');
+
+  // Identical 6-author team in MLA-like style (disambiguate-add-names + <if disambiguate="true">): stays et al. + title
+  const mlaLikeStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>MLA Like</title><id>http://example.org/ml</id></info>
+  <citation et-al-min="3" et-al-use-first="1" disambiguate-add-names="true" disambiguate-add-title="true">
+    <layout prefix="(" suffix=")" delimiter="; ">
+      <names variable="author"><name form="short" and="text" delimiter=", "/></names>
+      <choose><if disambiguate="true"><text variable="title" prefix=", "/></if></choose>
+    </layout>
+  </citation>
+  <bibliography><layout><text variable="title"/></layout></bibliography>
+</style>`;
+  const procMla = createCslProcessor({
+    styleXml: mlaLikeStyle,
+    styleId: 'ml',
+    sources: sameTeamSources,
+    citedIds: ['t-zeta', 't-alpha'],
+  });
+  assert.equal(procMla.formatCitationCluster([{ key: 't-zeta' }]).text, '(Alvarez et al., Zeta)');
+  assert.equal(procMla.formatCitationCluster([{ key: 't-alpha' }]).text, '(Alvarez et al., Alpha)');
+
+  // English language tags ("eng", "English") + single quotes + extended Latin letters in title case
+  const tcStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>TC</title><id>http://example.org/tc</id></info>
+  <citation collapse="citation-number">
+    <sort><key variable="citation-number"/></sort>
+    <layout prefix="[" suffix="]" delimiter=", "><text variable="citation-number"/></layout>
+  </citation>
+  <bibliography second-field-align="flush">
+    <layout>
+      <text variable="citation-number" suffix="."/>
+      <text variable="title" text-case="title"/>
+    </layout>
+  </bibliography>
+</style>`;
+  const tcSources = [
+    { id: 's1', type: 'book', language: 'eng', title: "a 'quoted' history of łódź" },
+    { id: 's2', type: 'book', language: 'English', title: "l'œuvre of čapek" },
+    { id: 's3', type: 'book', language: 'fr', title: "l'œuvre de čapek" },
+    { id: 's4', type: 'book', title: 'saline solution of β-carotine' },
+  ];
+  const tcProc = createCslProcessor({ styleXml: tcStyle, styleId: 'tc', sources: tcSources, citedIds: ['s1', 's2', 's3', 's4'] });
+  // Cite out of order after registering 1..4: sorted numeric collapse turns [4, 2, 1, 3] into [1–4]
+  for (const id of ['s1', 's2', 's3', 's4']) tcProc.formatCitationCluster([{ key: id }]);
+  assert.equal(tcProc.formatCitationCluster([{ key: 's4' }, { key: 's2' }, { key: 's1' }, { key: 's3' }]).text, '[1–4]');
+
+  const tcBib = tcProc.formatBibliography(['s1', 's2', 's3', 's4']);
+  assert.equal(tcBib[0].text, "1. A 'Quoted' History of Łódź");
+  assert.equal(tcBib[1].text, "2. L'œuvre of Čapek");
+  assert.equal(tcBib[2].text, "3. l'œuvre de čapek");
+  assert.equal(tcBib[3].text, '4. Saline Solution of β-Carotine');
 });
 
 if (failed > 0) {
