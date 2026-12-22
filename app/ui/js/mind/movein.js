@@ -90,6 +90,7 @@ async function look(box) {
   redraw();
   try {
     const got = await api('POST', '/api/notes/import/obsidian/dry-run', { vaultPath: at.path });
+    if (!got.folders.some(f => f.notes || f.attachments)) throw new Error('There is nothing in this folder to bring in.');
     Object.assign(at, {
       folders: got.folders,
       totals: got.totals || {},
@@ -138,7 +139,7 @@ function table(page) {
     draw();
   };
   const list = h('div', { class: 'mv-list scroller', role: 'table', 'aria-label': 'What comes' }),
-    stays = h('section', { class: 'mv-stays scroller', 'aria-label': 'What stays behind' }),
+    stays = h('section', { class: 'mv-stays scroller', tabindex: '-1', 'aria-label': 'What stays behind' }),
     foot = h('footer', { class: 'mv-foot' });
   /** What stays in Obsidian, by the reason it does; then what comes but can only be shown there. */
   function behind() {
@@ -147,13 +148,19 @@ function table(page) {
       plain = why => (/metadata/i.test(why) ? 'System files' : why.replace(/ \(\.\w+\)$/, ''));
     for (const f of S.folders) if (goesTo(f.path) === 'exclude' && (f.path ? goesTo(up(f.path)) !== 'exclude' : true)) add('You leave it out', f.path || last(S.path));
     for (const x of S.skipped) add(plain(x.why), x.path);
+    const odd = new Map();
+    for (const x of S.odd)
+      if (goesTo(up(x.path)) !== 'exclude') {
+        const reason = x.kind === 'non-utf8' ? 'Its letters cannot be read' : 'Only Obsidian can show it';
+        odd.set(reason, [...(odd.get(reason) || []), last(x.path)]);
+      }
     const part = (title, groups) =>
       groups.length
-        ? [h('h2', null, title), h('dl', null, groups.flatMap(([reason, names]) => [h('dt', null, reason), h('dd', null, S.all.has(reason) ? names.join(', ') : names.slice(0, MANY).join(', '), names.length > MANY && !S.all.has(reason) ? [' ', b(`and ${num(names.length - MANY)} more`, () => (S.all.add(reason), behind()), 'mv-all')] : null)]))]
+        ? [h('h2', null, title), h('dl', null, groups.flatMap(([reason, names]) => [h('dt', null, reason), h('dd', null, S.all.has(reason) ? names.join(', ') : names.slice(0, MANY).join(', '), names.length > MANY && !S.all.has(reason) ? [' ', b(`and ${num(names.length - MANY)} more`, () => (S.all.add(reason), behind(), stays.focus({ preventScroll: true })), 'mv-all')] : null)]))]
         : [];
     stays.replaceChildren(
       ...part('Stays behind', [...why]),
-      ...part('Comes as a plain file', S.odd.length ? [['Only Obsidian can show it', S.odd.map(x => x.path.split('/').pop())]] : []),
+      ...part('Comes as a plain file', [...odd]),
     );
   }
 
@@ -209,18 +216,22 @@ function table(page) {
         'data-path': f.path,
       },
       h(
-        inside && f.path ? 'button' : 'span',
+        'span',
+        { role: 'cell' },
         inside && f.path
-          ? {
-              type: 'button',
-              class: 'mv-name',
-              'data-key': 'name|' + f.path,
-              'aria-expanded': String(open),
-              onclick: () => (open ? S.open.delete(f.path) : S.open.add(f.path), draw()),
-            }
-          : { class: 'mv-name', role: 'cell' },
-        name,
-        inside && f.path ? h('i', { 'aria-hidden': 'true' }, open ? '−' : '+') : null,
+          ? h(
+              'button',
+              {
+                type: 'button',
+                class: 'mv-name',
+                'data-key': 'name|' + f.path,
+                'aria-expanded': String(open),
+                onclick: () => (open ? S.open.delete(f.path) : S.open.add(f.path), draw()),
+              },
+              name,
+              h('i', { 'aria-hidden': 'true' }, open ? '−' : '+'),
+            )
+          : h('span', { class: 'mv-name' }, name),
       ),
       h('s', { 'aria-hidden': 'true' }),
       h('span', { class: 'mv-n', role: 'cell' }, count(n.notes, 'note', 'notes') || count(n.attachments, 'other file', 'other files')),
@@ -235,7 +246,7 @@ function table(page) {
     const come = S.folders.filter(f => goesTo(f.path) !== 'exclude'),
       read = come.filter(f => mayRead(f.path)).length;
     list.replaceChildren(
-      may({ path: '' }, read ? (read === come.length ? true : 'mixed') : false, 'Agents may read all of it', 'Agents may read'),
+      h('div', { class: 'mv-top', role: 'row' }, h('span', { role: 'cell' }, may({ path: '' }, read ? (read === come.length ? true : 'mixed') : false, 'Agents may read all of it', 'Agents may read'))),
       ...S.folders.filter(shown).map(row),
     );
     list.scrollTop = at;
@@ -317,7 +328,7 @@ async function underWay(at) {
   if (S !== at) return true;
   if (now?.lastReport) arrived(at, now.lastReport);
   else {
-    S = { path: at.path };
+    S = { path: at.path, error: now?.lastError };
     again();
   }
   return true;
@@ -357,11 +368,11 @@ function copying(page) {
 }
 
 // ---------- what came of it ----------
-const isNote = p => /^memory\/notes\/.+\.(md|txt)$/i.test(p);
+const isNote = p => /^memory\/notes\/.+\.(md|markdown|txt)$/i.test(p);
 const toNote = p => `${HOME}/n/${enc(p.replace(/^memory\/notes\//, ''))}`;
 function report(page) {
   const R = S.report,
-    came = (R.copied || 0) + (R.updated || 0);
+    came = (R.copied || 0) + (R.updated || 0) + (R.conflicts || []).length;
   const some = (one, many, list, row) =>
     list && list.length
       ? h(
@@ -410,7 +421,7 @@ function report(page) {
         'div',
         { class: 'mv-acts' },
         b('Open them', () => ((S = null), go(HOME)), 'main big'),
-        R.stopped && S.folders ? b('Go on', copy, 'big') : null,
+        R.stopped && S.folders ? b('Go on', copy, 'big') : b('Look again', () => ((S = { path: S.path }), again()), 'big'),
       ),
       some('file could not be read', 'files could not be read', R.errors, x => from(x, x.error)),
       some('note is kept twice, because both had changed', 'notes are kept twice, because both had changed', R.conflicts, x =>
