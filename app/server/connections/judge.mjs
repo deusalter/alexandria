@@ -601,7 +601,12 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
 
   const leftRef = candidate?.left?.ref;
   const rightRef = candidate?.right?.ref;
-  if (!leftRef || !rightRef || leftRef === rightRef) {
+  if (
+    !leftRef ||
+    !rightRef ||
+    leftRef === rightRef ||
+    (isLinkedNoteRef(leftRef) && isLinkedNoteRef(rightRef) && leftRef.toLowerCase() === rightRef.toLowerCase())
+  ) {
     return { accepted: false, malformed: true, reason: 'Discovery must connect two distinct archive blocks.' };
   }
 

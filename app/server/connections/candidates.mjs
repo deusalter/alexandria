@@ -22,6 +22,7 @@ import { extractArchiveUnitsWithStats, resolveArchiveRefText } from './units.mjs
 import { buildUnitEmbeddings, computeConceptProfile, CONCEPT_AXES, dotProduct } from './embeddings.mjs';
 import {
   areTwoNotesDirectlyLinkedSync,
+  getLinkedNoteBodyOffset,
   isLinkedNoteFolderRef,
   isLinkedNoteRef,
   isNotesAlreadyLinked,
@@ -1736,8 +1737,14 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
     const directA = resolveArchiveRefText(archive, aRef, opts.archiveDir || null);
     const directB = resolveArchiveRefText(archive, bRef, opts.archiveDir || null);
     if (directA && directB && directA.type !== 'text' && directB.type !== 'text') {
-      const spanA = extractVerbatimSpan(directA.text, [], { minWords: 1, maxWords: 40 });
-      const spanB = extractVerbatimSpan(directB.text, [], { minWords: 1, maxWords: 40 });
+      const spanForDirect = (d) => {
+        const off = d.type === 'linked-note' ? getLinkedNoteBodyOffset(d.text, d.notePath || '') : 0;
+        const body = off > 0 ? d.text.slice(off) : d.text;
+        const sp = extractVerbatimSpan(body, [], { minWords: 1, maxWords: 40 });
+        return { quote: sp.quote, start: off + sp.start, end: off + sp.end };
+      };
+      const spanA = spanForDirect(directA);
+      const spanB = spanForDirect(directB);
       const cand = {
         key: canonicalPairKey(directA.ref, directB.ref),
         signal: 'direct',

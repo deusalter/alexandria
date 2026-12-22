@@ -576,19 +576,38 @@ function disambiguateTarget(candidates, sourcePath) {
   return best.length === 1 ? best[0] : null;
 }
 
+export function getLinkedNoteBodyOffset(raw, relPath = '') {
+  const text = String(raw || '');
+  const ext = path.posix.extname(String(relPath || '')).toLowerCase();
+  if (MARKDOWN_EXTS.has(ext) || (!ext && text.startsWith('---'))) {
+    return parseFrontMatter(text).bodyOffset;
+  }
+  return text.startsWith('\uFEFF') ? 1 : 0;
+}
+
 function buildLinkLookup(records) {
   const byPathLower = new Map();
   const byPathNoExtLower = new Map();
   const byStemLower = new Map();
+  const byNameLower = new Map();
   const byAliasLower = new Map();
 
   for (const rec of records) {
     const p = rec.relPath;
     const ext = path.posix.extname(p);
+    const baseName = path.posix.basename(p);
     const noExt = ext ? p.slice(0, -ext.length) : p;
     const stem = path.posix.basename(noExt);
 
     byPathLower.set(p.toLowerCase(), p);
+    const nl = baseName.toLowerCase();
+    let nList = byNameLower.get(nl);
+    if (!nList) {
+      nList = [];
+      byNameLower.set(nl, nList);
+    }
+    nList.push(p);
+
     if (MARKDOWN_EXTS.has(ext.toLowerCase())) {
       byPathNoExtLower.set(noExt.toLowerCase(), p);
       const sl = stem.toLowerCase();
@@ -611,7 +630,7 @@ function buildLinkLookup(records) {
       }
     }
   }
-  return { byPathLower, byPathNoExtLower, byStemLower, byAliasLower };
+  return { byPathLower, byPathNoExtLower, byStemLower, byNameLower, byAliasLower };
 }
 
 function resolveRawLink(lookup, rawTarget, sourcePath) {
@@ -643,6 +662,11 @@ function resolveRawLink(lookup, rawTarget, sourcePath) {
   const stemHits = lookup.byStemLower.get(stemKey);
   if (stemHits && stemHits.length > 0) {
     return disambiguateTarget(stemHits, sourcePath);
+  }
+
+  const nameHits = lookup.byNameLower.get(lower);
+  if (nameHits && nameHits.length > 0) {
+    return disambiguateTarget(nameHits, sourcePath);
   }
 
   const aliasHits = lookup.byAliasLower.get(lower);
