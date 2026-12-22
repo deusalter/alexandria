@@ -1173,12 +1173,13 @@ export async function saveNote(
 
     const prevDiskMs = Math.round(st.mtimeMs);
     const currentRev = contentRevision(existingBuf);
-    const makeConflict = () => {
+    const makeConflict = (buf = existingBuf, ms = prevDiskMs) => {
+      const there = decodeStrictUtf8(buf);
       const err = httpError(409, 'This note changed on disk since you opened it.');
       err.conflict = true;
-      err.currentRev = currentRev;
-      err.currentContent = existingDecoded.ok ? existingDecoded.text : null;
-      err.diskMtimeMs = prevDiskMs;
+      err.currentRev = contentRevision(buf);
+      err.currentContent = there.ok ? there.text : null;
+      err.diskMtimeMs = ms;
       return err;
     };
 
@@ -1199,10 +1200,25 @@ export async function saveNote(
       trashBackupPath = await copyToTrash(archiveDir, absPath);
     }
 
+    // Writing the words out takes a moment, and another editor may save in it: look once more, right before they take
+    // the place of what is there.
+    const beforeRename = async () => {
+      let now;
+      try {
+        now = await fsp.readFile(absPath);
+      } catch (e) {
+        if (e.code === 'ENOENT') throw httpError(404, 'Note not found.');
+        throw e;
+      }
+      if (contentRevision(now) !== currentRev) {
+        throw makeConflict(now, Math.round((await pathStat(absPath))?.mtimeMs || prevDiskMs));
+      }
+    };
+
     // Write the person's words verbatim, atomically.
     markInAppPath(archiveDir, normPath);
     try {
-      await atomicWriteFile(absPath, content, 'utf8');
+      await atomicWriteFile(absPath, content, 'utf8', { beforeRename });
     } catch (writeErr) {
       if (trashBackupPath) {
         await fsp.unlink(trashBackupPath).catch(() => {});
