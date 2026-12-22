@@ -559,14 +559,15 @@ async function run() {
       const watchers = [];
       let writeBeforeNextWatch = false;
       let writtenInGap = false;
+      // On Linux, Node watches a folder tree by calling fs.watch again for each folder: heed the outer call only.
       nodeFs.watch = (...args) => {
-        if (writeBeforeNextWatch && path.resolve(String(args[0])) === path.resolve(gapNotes)) {
+        if (args[1]?.recursive && writeBeforeNextWatch && path.resolve(String(args[0])) === path.resolve(gapNotes)) {
           writeBeforeNextWatch = false;
           nodeFs.writeFileSync(path.join(gapNotes, 'InTheGap.md'), '# In the gap\n');
           writtenInGap = true;
         }
         const w = origWatch.apply(nodeFs, args);
-        if (path.resolve(String(args[0])) === path.resolve(gapNotes)) watchers.push(w);
+        if (args[1]?.recursive && path.resolve(String(args[0])) === path.resolve(gapNotes)) watchers.push(w);
         return w;
       };
       try {
