@@ -13,6 +13,7 @@ async function syncIndexIfMerged(archiveDir, result) {
     if (idx && !idx.closed) {
       await idx.sync({ force: true }).catch(() => {});
     }
+    await syncNoteIndex(archiveDir).catch(() => {});
     notifyArchiveChanged(archiveDir, {
       changes: [{ kind: 'sync', action: 'merged', count: result.status.autoMerged }],
     });
@@ -89,8 +90,7 @@ export const routes = [
       if (idx && !idx.closed) {
         await idx.sync({ force: true }).catch(() => {});
       }
-      // The list of a folder shows at once what was kept, and what was made of the other version.
-      if (String(result.keptPath).startsWith('memory/notes/')) await syncNoteIndex(archiveDir).catch(() => {});
+      await syncNoteIndex(archiveDir).catch(() => {});
       notifyArchiveChanged(archiveDir, {
         changes: [
           {
