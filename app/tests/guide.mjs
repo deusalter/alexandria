@@ -21,7 +21,7 @@ try {
     assert.deepEqual(fs.readdirSync(path.join(dir, 'books')), [a.body.work.id]); const { body } = await api('GET', '/api/starters'); assert.equal(body.guide.workId, a.body.work.id); assert.equal(body.books.length, 10, 'it is one of the ten');
   });
   await check('a newer edition takes the place of one with no notes in it, and leaves one with notes alone', async () => {
-    const { body } = await api('GET', '/api/starters'), id = body.guide.workId, file = path.join(dir, 'books', id, 'meta.json'), meta = () => JSON.parse(fs.readFileSync(file, 'utf8')), now = meta().guide, old = () => fs.writeFileSync(file, JSON.stringify({ ...meta(), guide: 'older' })), notes = path.join(dir, 'notes', id + '.jsonl');
+    const { body } = await api('GET', '/api/starters'), id = body.guide.workId, file = path.join(dir, 'books', id, 'meta.json'), meta = () => JSON.parse(fs.readFileSync(file, 'utf8')), now = meta().guide, old = () => fs.writeFileSync(file, JSON.stringify({ ...meta(), guide: 'older', sourceHash: '0'.repeat(64) })), notes = path.join(dir, 'notes', id + '.jsonl');
     old(); fs.mkdirSync(path.dirname(notes), { recursive: true }); fs.writeFileSync(notes, '{"id":"a-1"}\n'); await api('POST', '/api/guide'); assert.equal(meta().guide, 'older');
     fs.rmSync(notes); const { status, body: got } = await api('POST', '/api/guide'); assert.equal(status, 200, JSON.stringify(got)); assert.equal(got.work.id, id); assert.equal(meta().guide, now); assert.deepEqual(fs.readdirSync(path.join(dir, 'books')), [id]);
     const trashed = (await api('GET', '/api/trash')).body; assert.ok(JSON.stringify(trashed).includes(id), 'the older one is not in the trash');

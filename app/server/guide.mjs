@@ -72,7 +72,7 @@ async function add(archiveDir) {
   const bytes = await buildGuide(), edition = createHash('sha256').update(bytes).digest('hex').slice(0, 12);
   if (have && (have.edition === edition || await marked(archiveDir, have.id))) return { work: await readJsonIfExists(metaOf(have.id), null) };
   if (have) await trashWork(archiveDir, have.id);
-  const { work } = await importEpubBuffer(archiveDir, bytes, 'the-guide.epub');
+  const { work } = await importEpubBuffer(archiveDir, bytes, 'the-guide.epub', { workIdOverride: have?.id }); // your place in it and links to it stay good
   const meta = { ...await readJsonIfExists(metaOf(work.id), {}), ...BOOK, guide: edition };
   await atomicWriteJson(metaOf(work.id), meta);
   return { work: meta };
