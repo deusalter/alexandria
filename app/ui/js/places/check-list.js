@@ -32,6 +32,7 @@ export function checkList(host) {
       if (button) button.disabled = false;
       if (e.status === 409) { draw(e.data.items); toast('It has just changed. Look again.', 6000); }
       else toast('Not done. Try again.');
+      if (keys) list.querySelector('.word')?.focus({ preventScroll: true });
     }
     busy = false;
   }

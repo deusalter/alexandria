@@ -13,6 +13,7 @@ import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-d
 import { statOrNull } from './files.mjs';
 import { mend } from './mend.mjs';
 import { dayName } from './names.mjs';
+import { archiveQueueKey, enqueueWrite } from '../writes.mjs';
 import { ASIDE_DIRS, byRisk, readState, writeState } from './scan.mjs';
 
 const START_MS = 3000;
@@ -152,6 +153,14 @@ async function asideName(dir, rel) {
 const DOABLE = new Set(['bring', 'keep', 'restore']);
 const sha = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 
+// The rest of the app takes turns to write these files, and so does bringing one back: a mark saved in that very
+// instant would otherwise be written over.
+function inItsTurn(dir, rel, work) {
+  const [top, second] = rel.split('/');
+  const scope = top === 'notes' ? 'notes' : top === 'manuscripts' ? `manuscript::${second}` : top === 'memory' && second === 'yours' ? 'memory::yours' : rel === 'state.json' ? 'state' : null;
+  return scope ? enqueueWrite(archiveQueueKey(dir, scope), work) : work();
+}
+
 // One entry's one thing, and what it takes to take it back. Null when the file is no longer as it was listed.
 async function act(a, item) {
   const from = path.join(a.dir, item.file);
@@ -160,16 +169,19 @@ async function act(a, item) {
     const { loadPageVersionBytes } = await import('../history/engine.mjs');
     const earlier = await loadPageVersionBytes(a.dir, item.file, item.fix.versionId).catch(() => null);
     if (!earlier) return null; // that day has since been let go: the next reading offers another
-    let next = earlier.buf;
-    let left = 0;
-    if (item.fix.mend) {
-      const made = mend(await fs.readFile(from), earlier.buf);
-      if (!made.mended) return null;
-      ({ text: next, left } = made);
-    }
-    const kept = await copyToTrash(a.dir, from);
-    await atomicWriteFile(from, next);
-    return { item, from, kept, put: sha(next), left };
+    return inItsTurn(a.dir, item.file, async () => {
+      let next = earlier.buf;
+      let left = 0;
+      if (item.fix.mend) {
+        // What is there now is mended, with whatever was written to it since it was listed.
+        const made = mend(await fs.readFile(from), earlier.buf);
+        if (!made.mended) return null;
+        ({ text: next, left } = made);
+      } else if (!unchanged(await statOrNull(from), item.stamp)) return null;
+      const kept = await copyToTrash(a.dir, from);
+      await atomicWriteFile(from, next);
+      return { item, from, kept, put: sha(next), left };
+    });
   }
   const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
   try {
@@ -182,13 +194,15 @@ async function act(a, item) {
 }
 
 // The reverse, when nothing was written there since.
-async function unact(was) {
+async function unact(dir, was) {
   if (was.kept) {
-    const now = await fs.readFile(was.from).catch(() => null);
-    if (!now || sha(now) !== was.put) return null;
-    await atomicWriteFile(was.from, await fs.readFile(was.kept));
-    const stat = await fs.lstat(was.from);
-    return { ...was.item, stamp: [stat.size, stat.mtimeMs] };
+    return inItsTurn(dir, was.item.file, async () => {
+      const now = await fs.readFile(was.from).catch(() => null);
+      if (!now || sha(now) !== was.put) return null;
+      await atomicWriteFile(was.from, await fs.readFile(was.kept));
+      const stat = await fs.lstat(was.from);
+      return { ...was.item, stamp: [stat.size, stat.mtimeMs] };
+    });
   }
   if (!unchanged(await statOrNull(was.to), was.item.stamp)) return null;
   await fs.mkdir(path.dirname(was.from), { recursive: true }); // its folder may have been removed since
@@ -209,12 +223,12 @@ function said(done, asked) {
   if (asked === 1) {
     const [{ item, to, dir, left }] = done;
     if (item.fix.kind === 'keep') return `It is in the ${path.relative(dir, to).split(path.sep)[0]} folder of your archive.`;
-    if (item.fix.mend) return left ? 'Part of it is mended. The rest is still listed.' : 'It is mended. The broken one is in the trash.';
+    if (item.fix.mend) return left ? 'Part of it is mended; the rest is still listed. The old file is in the trash.' : 'It is mended. The broken one is in the trash.';
     return item.fix.kind === 'restore' ? 'It is back. The broken one is in the trash.' : 'It is back.';
   }
   const left = asked - done.length;
   const how = done.every((d) => d.item.fix.mend) ? 'mended' : 'back';
-  return `${done.length.toLocaleString('en')} ${done.length === 1 ? 'file is' : 'files are'} ${how}.${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}`;
+  return `${done.length.toLocaleString('en')} ${done.length === 1 ? 'file is' : 'files are'} ${how}.${left ? ` ${left.toLocaleString('en')} could not be, and ${left === 1 ? 'is' : 'are'} still listed.` : ''}${done.every((d) => d.kept) ? ' The broken ones are in the trash.' : ''}`;
 }
 
 /** Do the one thing offered for an entry (or for several at once), or take back what was just done. */
@@ -231,7 +245,7 @@ export async function resolveCheck(archiveDir, body) {
       let failure = null;
       for (const was of a.undo.get(body.undo) || []) {
         try {
-          const item = await unact(was);
+          const item = await unact(a.dir, was);
           if (item) { back.push(item); done.push(was); }
         } catch (err) {
           failure = err;

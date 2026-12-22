@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
+import { archiveQueueKey, enqueueWrite } from '../server/writes.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../server/check/files.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
@@ -250,7 +251,7 @@ await check('a broken file is called what you call it, and brought back from the
   assert.deepEqual(items.map((i) => i.name).sort(), ['A conversation, 12 January', 'Tides, in The Harbour', 'Your notes of 4 March', '“Why does the whale matter so…”'].sort());
   assert.deepEqual([...new Set(items.map((i) => `${i.fix.kind} ${i.fix.label}`))], ['restore Bring back yesterday’s']);
   const back = await resolveCheck(dir, { ids: items.map((i) => i.id) });
-  assert.equal(back.done, '4 files are back.');
+  assert.equal(back.done, '4 files are back. The broken ones are in the trash.');
   assert.deepEqual(back.items, []);
   for (const rel of Object.keys(broken)) assert.equal(await fs.readFile(path.join(dir, rel), 'utf8'), good[rel], rel);
   assert.ok((await fs.readdir(path.join(dir, '.trash'))).length >= 4, 'the broken ones are kept');
@@ -292,7 +293,7 @@ await check('bringing back never takes away what can still be read', async () =>
   assert.deepEqual(items['notes/w.jsonl'].fix, { kind: 'restore', mend: true, label: 'Mend from yesterday’s' });
   assert.equal(items['manuscripts/m/01-a.md'].fix.kind, 'open', 'a page with words in it is not traded for an older one');
   const done = await resolveCheck(dir, { id: items['notes/w.jsonl'].id });
-  assert.equal(done.done, 'Part of it is mended. The rest is still listed.');
+  assert.equal(done.done, 'Part of it is mended; the rest is still listed. The old file is in the trash.');
   assert.equal(await fs.readFile(path.join(dir, 'notes/w.jsonl'), 'utf8'), mark('a-1', 'first') + mark('a-2', 'second') + mark('a-3', 'third') + '{"id":"a-4","no\n' + mark('a-5', 'fifth'));
   await runCheck(dir, { retryMs: 0, synced: false });
   items = await at();
@@ -300,6 +301,26 @@ await check('bringing back never takes away what can still be read', async () =>
   assert.equal(await fs.readFile(path.join(dir, 'manuscripts/m/01-a.md'), 'utf8'), page);
   await resolveCheck(dir, { undo: done.undo });
   assert.equal(await fs.readFile(path.join(dir, 'notes/w.jsonl'), 'utf8'), torn);
+  closeArchiveIndex(dir);
+});
+
+await check('a mend waits its turn, and keeps a mark saved while it waited', async () => {
+  const mark = (id, note) => JSON.stringify({ id, workId: 'w', note }) + '\n';
+  const dir = await archive('turn', { 'notes/w.jsonl': mark('a-1', 'first') + mark('a-2', 'second') });
+  await captureArchiveSnapshot(dir, { auto: true, day: '2026-01-02' });
+  const notes = await put(dir, 'notes/w.jsonl', mark('a-1', 'first') + '{"id":"a-2","no\n');
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const [item] = (await getCheck(dir)).items;
+  let release;
+  const saving = enqueueWrite(archiveQueueKey(dir, 'notes'), () => new Promise((done) => { release = done; }));
+  let finished = false;
+  const mending = resolveCheck(dir, { id: item.id }).finally(() => { finished = true; });
+  await new Promise((done) => setTimeout(done, 500));
+  assert.equal(finished, false, 'it did not wait');
+  await fs.appendFile(notes, mark('a-3', 'just now'));
+  release();
+  await Promise.all([saving, mending]);
+  assert.equal(await fs.readFile(notes, 'utf8'), mark('a-1', 'first') + mark('a-2', 'second') + mark('a-3', 'just now'));
   closeArchiveIndex(dir);
 });
 

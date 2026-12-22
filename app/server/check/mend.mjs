@@ -36,7 +36,7 @@ export function mend(current, earlier) {
     const id = idOf(torn);
     const was = (id && old.find((l) => idOf(l) === id)) || (torn.length >= 20 && old.find((l) => l.startsWith(torn)));
     if (was && !have.has(idOf(was))) { out.push(was); have.add(idOf(was)); mended++; }
-    else { out.push(torn); left++; }
+    else { out.push(tail ? torn : line); left++; } // left exactly as it was
     if (tail) { out.push(tail); have.add(idOf(tail)); whole++; mended++; }
   }
   let text = out.join('\n');
