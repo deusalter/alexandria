@@ -3,6 +3,8 @@
 const NS = 'http://www.w3.org/2000/svg';
 const GAP = 14, FAR = 200, LONG = 230;   // as they are at 1280; on a large screen they grow with what stands there
 const tall = (it) => it.el.getBoundingClientRect().height;
+// How large things stand there. One that belongs to another sheet is hidden, and says 1 whatever the screen.
+const grown = (items) => items.find((it) => it._shown)?.el.currentCSSZoom || 1;
 
 const topOf = (it) => {
   const a = it.anchor; if (!a) return null;
@@ -18,7 +20,6 @@ export const fold = (it, yes) => { it.el.classList.toggle('folded', yes); it._fo
 export function layoutMargins(P, { view = null, tethers = true } = {}) {
   const body = P.body.getBoundingClientRect(), col = P.col.getBoundingClientRect();
   const height = view ? view.bottom - body.top : Infinity;
-  const z = [...P.items.left, ...P.items.right].map((it) => it.el.isConnected && it.el.currentCSSZoom).find(Boolean) || 1, gap = GAP * z;
   for (const side of ['left', 'right']) {
     const items = P.items[side].filter((it) => !it.el.classList.contains('under')), off = P[side].getBoundingClientRect().top - body.top;   // the margin may begin below the body's edge
     // read everything first, write afterwards
@@ -28,7 +29,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
       it._y = r ? r.top - body.top : 0;
     }
     items.forEach((it) => { it.el.hidden = !it._shown; if (it._shown && it._fold) fold(it, false); });
-    const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0));
+    const shown = items.filter((it) => it._shown).sort((a, b) => a._y - b._y || (a.order || 0) - (b.order || 0)), z = grown(shown), gap = GAP * z;
     // A long footnote does not take the margin until it is asked for.
     for (const it of shown) if (it.kind === 'book' && !it.open && tall(it) > LONG * z) fold(it, true);
     // On a spread your notes on the left page stand across the right one: a number joins them to their words.
@@ -56,7 +57,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
     const need = Math.max(0, ...[...P.items.left, ...P.items.right].filter((i) => i._shown).map((i) => i._top + i._h)) + 40;
     P.body.style.minHeight = need > col.height ? need + 'px' : '';
   } else P.body.style.minHeight = '';
-  if (tethers) drawTethers(P, body, col, view, z);
+  if (tethers) drawTethers(P, body, col, view, grown([...P.items.left, ...P.items.right].filter((it) => !it.el.classList.contains('under'))));
 }
 
 function drawTethers(P, body, col, view, z) {
@@ -73,7 +74,7 @@ function drawTethers(P, body, col, view, z) {
   // What an agent says about the right page stands across the left one, and answers to a number beside its paragraph.
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
-    const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; if (who) { if (far) who.dataset.no = ++no; else delete who.dataset.no; }
+    const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
     if (far) { const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
     line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }

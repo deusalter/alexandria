@@ -162,10 +162,13 @@ function specimenSVG(w, g) {
 // A short note is in the hand throughout, a long one in italic throughout: one note, one hand.
 // Zeyada has the letters of western Europe and no others, so a note in any other script is in italic too.
 const HAND = 160;
+// Says whether that changed.
 function inHand(el) {
-  const t = el.textContent.trim();
-  el.classList.toggle('lg-hand', t.length > 0 && t.length <= HAND && /^[\s\x20-\x7E\u00A1-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2026]*$/.test(t));
+  const t = el.textContent.trim(), was = el.classList.contains('lg-hand');
+  return was !== el.classList.toggle('lg-hand', t.length > 0 && t.length <= HAND && /^[\s\x20-\x7E\u00A1-\u00FF\u2013\u2014\u2018\u2019\u201C\u201D\u2026]*$/.test(t));
 }
+// While you write it too: it begins in the hand, and goes over to italic with the letter that makes it long.
+document.addEventListener('input', e => { if (e.target.matches?.('.note .nt') && kit.state.theme === 'legenda') inHand(e.target); }, true);
 
 kit.registerTheme({
   id: 'legenda',
@@ -226,6 +229,9 @@ kit.registerTheme({
     furniture(el, ctx) {
       const P = ctx.page;
       if (!P || !P.col || !P.body) return;
+      // The notes beside this page take their hand, whenever they came; one that grew or shrank by it is given its place again.
+      const hands = () => { if ([...P.page.querySelectorAll('.note .nt')].filter(inHand).length) requestAnimationFrame(() => { const flow = P.flow || kit.state.page?.flow; if (flow) flow.settle(P); else P.lay?.(); }); };
+      hands(); if (P.notes && !(P.notes instanceof Map)) P.onNotes = hands;
       const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
       const pageR = P.page.getBoundingClientRect();
       const bodyR = P.body.getBoundingClientRect();

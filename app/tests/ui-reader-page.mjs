@@ -58,6 +58,25 @@ await t.together([
     }
     equal([one, wrong], [[], []], 'one page only, contents in the way');
   }),
+  () => check('on a large screen what stands beside the words keeps to its lines when pages turn, forth and back', async () => {
+    const dir = path.join(t.dir, 'memory', 'agents', 'codex'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), [1, 5, 9, 12].map((n) => JSON.stringify({ id: 'cx-i-32-' + n, agent: 'codex', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-32:' + n, title: 'A title', text: 'Words of an agent beside the page.' })).join('\n') + '\n');
+    const p = await t.page(M + '32', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); const wrong = [], met = new Set();
+    for (const key of ['', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft']) {
+      if (key) await press(p, key); const r = await p.evaluate(() => { const P = AX.state.page, top = P.body.getBoundingClientRect().top, foot = document.querySelector('.read-foot').getBoundingClientRect().top;
+        return P.items.left.filter((x) => x._shown).map((x) => { const b = x.el.getBoundingClientRect(); return { id: x.block, sheet: P.flow.place().sheet, off: Math.round(b.top - top - x._top), line: Math.round(x._top - x._y), over: Math.round(b.bottom - foot) }; }); });
+      for (const x of r) { met.add(x.sheet); if (Math.abs(x.off) > 2 || x.over > 0) wrong.push(x); }
+    }
+    equal([...met].sort(), [1, 2, 3], 'they stand on three sheets'); equal(wrong, [], 'where they were put');
+  }),
+  () => check('a chapter is measured once and then drawn, however many paragraphs it has, in every theme', async () => {
+    const p = await t.page(M + '42'), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const count = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value;
+    const many = {}; ok(await p.evaluate(() => AX.state.page.col.querySelectorAll('[data-block]').length) > 20, 'paragraphs');
+    for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
+      await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const before = await count(); await p.evaluate(() => { const P = AX.state.page; P.flow.settle(P); document.body.offsetHeight; }); const n = await count() - before; if (n > 9) many[theme] = n;
+    }
+    equal(many, {}, 'times the book was laid out');
+  }),
   () => check('on a large screen what stands beside the words grows with them, in every theme, and keeps clear of its neighbours and of the edge', async () => {
     const dir = path.join(t.dir, 'memory', 'agents', 'claude'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'cl-i-33', agent: 'claude', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-33:2', title: 'A title', text: 'Words of an agent that take more than one line in the margin beside the page.' }) + '\n');
     const p = await t.page(M + '33', { w: 1920, h: 1080 }); await p.waitForFunction(() => document.querySelectorAll('.book').length > 1); await p.waitForSelector('.margin.left .gloss'); for (const [n, w] of [[1, 'Concerning the officers'], [2, 'The large importance']]) { await select(p, 't-moby-dick-33:' + n, w); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('A note that is as long as it takes to fill two or three lines of the margin, and then goes on for a while.'); await press(p, 'Escape'); }

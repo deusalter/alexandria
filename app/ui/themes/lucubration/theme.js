@@ -162,7 +162,6 @@ kit.registerTheme({
       });
       // Chapters that follow each other down the page lie on one leaf: a strip of it alone is a blot on the sky
       if (P.page.parentElement?.classList.contains('page-run') && !P.page.classList.contains('turned')) { well.classList.add('runs-on'); well.style.top = well.style.height = ''; }
-      el.append(well);
 
       // Age-coloured vertical flame-wick rail on the outer viewport margin
       const wick = document.createElement('div');
@@ -215,7 +214,7 @@ kit.registerTheme({
       here.append(svgEl('path', { d: 'M12 -19C12.6 -14.4 16.4 -11.6 16.4 -6.2C16.4 -2.6 14.4 0 12 0C9.6 0 7.6 -2.6 7.6 -6.2C7.6 -9.6 10.6 -12.6 12 -19Z' }), svgEl('path', { class: 'wk-core', d: 'M12 -10.5C12.4 -8.2 14 -7 14 -4.4C14 -2.4 13.2 -1 12 -1C10.8 -1 10 -2.4 10 -4.4C10 -6.2 11.4 -7.8 12 -10.5Z' }));
       svg.append(here);
       wick.append(svg);
-      el.append(wick);
+      el.append(well, wick);   // only now: what is drawn before the marks are measured has the whole book laid out again
 
       P.onProgress = p => {
         const y = Math.round(clamp(p || 0, 0, 1) * (railH - 14));

@@ -590,10 +590,11 @@ html[data-theme=tacet] .summon.answer[data-agent=codex] {
 
 /* Beside a page one mark is enough: the part's own articulation (a slur, dots, a glissando). The bracket, the band behind it
    and the rule under the name are for the wider places. */
-html[data-theme=tacet] .margin > .gloss::before { background-color: transparent; border-top: 0; }
-html[data-theme=tacet] .margin > .gloss::after { display: none; }
+html[data-theme=tacet] :is(.margin > .gloss, .gloss.under)::before { background-color: transparent; border-top: 0; }
+html[data-theme=tacet] :is(.margin > .gloss, .gloss.under)::after { display: none; }
 html[data-theme=tacet] .margin > .gloss { padding-left: 22px; }
-html[data-theme=tacet] .margin > .gloss .who { padding-bottom: 0; margin-bottom: 4px; border-bottom: 0; }
+html[data-theme=tacet] .book.narrow .gloss.under { padding-inline-start: 26px; border-inline-start: 0; }
+html[data-theme=tacet] :is(.margin > .gloss, .gloss.under) .who { padding-bottom: 0; margin-bottom: 4px; border-bottom: 0; }
 
 html[data-theme=tacet] .glosses-folded .gloss {
   padding: 4px 4px 4px 28px;

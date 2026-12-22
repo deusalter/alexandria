@@ -294,4 +294,7 @@ html[data-theme=zwischenraum] .book:not(.turned)::before { --to: bottom; positio
 html[data-theme=zwischenraum] .book:not(.turned)::after { position: sticky; bottom: 0; margin: calc(var(--z-b, 0px) - 38px) 0 calc(-1 * var(--z-b, 0px)); }   /* at a chapter’s end it lies on the empty foot of the sheet, under the last line */
 html[data-theme=zwischenraum] .writing-page::before { --to: bottom; position: absolute; inset: 0 0 auto; opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); }
 html[data-theme=zwischenraum] .writing-page.cut::before { opacity: 1; }
+/* Once the words have moved, the sheet has too: its upper edge and its pins are above the window. */
+html[data-theme=zwischenraum] .writing-page.cut .z-leaf { box-sizing: content-box; margin-top: calc(-2px - var(--z-t, 0px)); padding-top: calc(var(--z-t, 0px) + 2px); }
+html[data-theme=zwischenraum] .writing-page.cut .z-tack { visibility: hidden; }
 html[data-theme=zwischenraum] .writing-page::after { position: absolute; inset: auto 0 0; }
