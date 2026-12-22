@@ -2,6 +2,7 @@
    archive, a list that rests on whole rows, and an agent's confidence. */
 import { A, provLabel } from './archive.js';
 import { h } from './dom.js';
+import { openMenu } from './menu.js';
 import { PLACES, hrefFor } from './router.js';
 
 let toastTimer = null;
@@ -89,35 +90,16 @@ export function confMeter(c) {
   return h('div', { class: 'conf', style: { '--c': c } }, h('span', { class: 'bar' }, h('i')), h('span', { class: 'cn label' }, 'confidence ' + c.toFixed(2)));
 }
 
-/** A word that opens a short list under it, to put another in its place. options: [[id, label], …] */
+/** A word that opens a menu under it, to put another in its place. options: [[id, label], …] */
 export function pick(name, options, chosen, choose) {
   const label = (options.find(o => o[0] === chosen) || options[0])[1];
   if (options.length < 2) return h('span', { class: 'menu-word' }, label);
-  const button = h('button', { type: 'button', 'aria-haspopup': 'listbox', 'aria-expanded': 'false', 'aria-label': name + ': ' + label, html: '' }, label);
+  const button = h('button', { type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': name + ': ' + label }, label);
   button.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M1 2.5 4 5.5 7 2.5"/></svg>');
   const root = h('span', { class: 'menu-word' }, button);
-  let list = null, at = 0;
-  const mark = () => { [...list.children].forEach((o, i) => o.classList.toggle('at', i === at)); list.setAttribute('aria-activedescendant', list.children[at].id); list.children[at].scrollIntoView({ block: 'nearest' }); };
-  const close = focus => { if (!list) return; list.remove(); list = null; button.setAttribute('aria-expanded', 'false'); removeEventListener('pointerdown', away, true); if (focus) button.focus(); };
-  const away = e => { if (!root.contains(e.target)) close(false); };
-  const open = () => {
-    at = Math.max(0, options.findIndex(o => o[0] === chosen));
-    list = h('div', { class: 'menu-list even', role: 'listbox', tabindex: -1, 'aria-label': name,
-      onkeydown: e => {
-        const by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-        const typed = /^\S$/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey ? options.findIndex((o, i) => i > at && o[1].toLowerCase().startsWith(e.key.toLowerCase())) : -1;
-        if (by) at = (at + by + options.length) % options.length;
-        else if (e.key === 'Home' || e.key === 'PageUp') at = 0; else if (e.key === 'End' || e.key === 'PageDown') at = options.length - 1;
-        else if (e.key === 'Enter' || e.key === ' ') { const id = options[at][0]; close(true); choose(id); }
-        else if (e.key === 'Escape') close(true); else if (e.key === 'Tab') { close(true); return; }
-        else if (typed >= 0) at = typed; else if (!/^(\S|Arrow.*)$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey) return;
-        e.preventDefault(); e.stopPropagation(); if (list) mark();
-      } }, options.map(([id, text], i) => h('div', { role: 'option', id: 'pick-' + id.replace(/\W+/g, '-'), 'aria-selected': String(id === chosen), onclick: () => { close(true); choose(id); }, onpointermove: () => { if (at !== i) { at = i; mark(); } } }, text)));
-    root.append(list); button.setAttribute('aria-expanded', 'true'); mark(); list.focus({ preventScroll: true });
-    addEventListener('pointerdown', away, true);
-  };
-  button.addEventListener('click', () => (list ? close(true) : open()));
-  button.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !list) { e.preventDefault(); e.stopPropagation(); open(); } });
+  const open = () => openMenu(button, options.map(([id, text]) => ({ label: text, on: id === chosen, act: () => choose(id) })), { within: root, label: name });
+  button.addEventListener('click', open);
+  button.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); open(); } });
   return root;
 }
 

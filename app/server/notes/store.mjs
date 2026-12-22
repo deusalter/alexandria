@@ -20,8 +20,10 @@ import {
   recordIndexedFolder,
   isFullSyncDone,
   indexSingleFile,
+  applyMoveIndexUpdate,
   removeIndexedPaths,
-  buildLookupFromDb,
+  markInAppPath,
+  getCachedLookup,
   resolveLinkTarget,
   queryBacklinks,
   queryOutgoingLinks,
@@ -206,6 +208,51 @@ async function resolveCanonicalRelPath(rootDir, relPath) {
     curAbs = path.join(curAbs, match);
   }
   return resolvedSegs.join('/');
+}
+
+/**
+ * Canonicalize any existing leading directory segments of `relPath` to their exact
+ * on-disk casing (so on case-insensitive disks, writing `F/H/x.md` when `f/H` already
+ * exists indexes and returns `f/H/x.md`, matching a full rebuild).
+ *
+ * Uses `pathStat` on each candidate segment first so case-sensitive filesystems (Linux)
+ * keep distinct-case folder names verbatim.
+ *
+ * When `includeFinal` is true (e.g. `createFolder`), the final segment is also
+ * canonicalized if it already exists as a directory. When false (files or move targets),
+ * only existing parent directory segments are canonicalized so case-only renames work.
+ */
+async function canonicalizeExistingSegments(rootDir, relPath, { includeFinal = false } = {}) {
+  if (!relPath) return '';
+  const segments = relPath.split('/');
+  const limit = includeFinal ? segments.length : segments.length - 1;
+  let curAbs = path.resolve(rootDir);
+  const out = [];
+
+  for (let i = 0; i < segments.length; i++) {
+    const seg = segments[i];
+    if (i < limit) {
+      const segSt = await pathStat(path.join(curAbs, seg));
+      if (segSt && segSt.isDirectory()) {
+        let match = seg;
+        try {
+          const entries = await fsp.readdir(curAbs);
+          if (!entries.includes(seg)) {
+            const lower = seg.toLowerCase();
+            const ci = entries.find((e) => e.toLowerCase() === lower);
+            if (ci) match = ci;
+          }
+        } catch {}
+        out.push(match);
+        curAbs = path.join(curAbs, match);
+        continue;
+      }
+      for (let j = i; j < segments.length; j++) out.push(segments[j]);
+      return out.join('/');
+    }
+    out.push(seg);
+  }
+  return out.join('/');
 }
 
 /**
@@ -824,7 +871,7 @@ export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {
     const content = decoded.text;
     const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
     const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
-    const lookup = buildLookupFromDb(db);
+    const lookup = getCachedLookup(archiveDir, db);
     const outgoingLinks = parsed.links.map((link) => {
       const resolved = resolveLinkTarget(lookup, link, normPath);
       const targetInfo = resolved.resolvedPath ? lookup.byPath.get(resolved.resolvedPath) : null;
@@ -1022,7 +1069,10 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
     if (untitledMode) {
-      const folderNorm = validateRelPath(folder || '', { allowEmpty: true });
+      const rawFolder = validateRelPath(folder || '', { allowEmpty: true });
+      const folderNorm = rawFolder
+        ? await canonicalizeExistingSegments(root, rawFolder, { includeFinal: true })
+        : '';
       let candidate = folderNorm ? `${folderNorm}/Untitled.md` : 'Untitled.md';
       let n = 2;
       while (await pathStat(await assertNoSymlinkEscape(root, candidate))) {
@@ -1030,6 +1080,8 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
         n += 1;
       }
       relPath = candidate;
+    } else {
+      relPath = await canonicalizeExistingSegments(root, relPath, { includeFinal: false });
     }
 
     await assertNoLinkMetaOnNewSegments(root, relPath);
@@ -1038,6 +1090,7 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
       throw httpError(409, `A note already exists at "${relPath}".`);
     }
 
+    markInAppPath(archiveDir, relPath);
     await atomicWriteFile(absPath, content, 'utf8');
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [relPath]);
@@ -1091,6 +1144,7 @@ export async function saveNote(
     }
 
     // Write the person's words verbatim, atomically.
+    markInAppPath(archiveDir, normPath);
     await atomicWriteFile(absPath, content, 'utf8');
 
     // Guarantee mtime advances strictly beyond prevDiskMs so concurrent saves with
@@ -1112,9 +1166,10 @@ export async function saveNote(
  * Create a folder inside `memory/notes/`.
  */
 export async function createFolder(archiveDir, folderPath) {
-  const norm = validateRelPath(folderPath);
+  const requested = validateRelPath(folderPath);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
+    const norm = await canonicalizeExistingSegments(root, requested, { includeFinal: true });
     await assertNoLinkMetaOnNewSegments(root, norm);
     const absDir = await assertNoSymlinkEscape(root, norm);
     const existing = await pathStat(absDir);
@@ -1122,6 +1177,7 @@ export async function createFolder(archiveDir, folderPath) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
     await ensureDir(absDir);
+    markInAppPath(archiveDir, norm);
     await recordIndexedFolder(archiveDir, norm);
     return { folder: norm, ref: `note-folder:${norm}` };
   });
@@ -1131,14 +1187,24 @@ export async function createFolder(archiveDir, folderPath) {
  * Save a binary or text attachment atomically inside `memory/notes/`.
  */
 export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = false } = {}) {
-  const normPath = validateRelPath(relPath);
+  const requested = validateRelPath(relPath);
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
+    let normPath = await canonicalizeExistingSegments(root, requested, { includeFinal: false });
     await assertNoLinkMetaOnNewSegments(root, normPath);
-    const absPath = await assertNoSymlinkEscape(root, normPath);
-    if (!overwrite && (await pathStat(absPath))) {
-      throw httpError(409, `A file already exists at "${normPath}".`);
+    let absPath = await assertNoSymlinkEscape(root, normPath);
+    const existingStat = await pathStat(absPath);
+    if (existingStat) {
+      if (!overwrite) {
+        throw httpError(409, `A file already exists at "${normPath}".`);
+      }
+      const exactExisting = await resolveCanonicalRelPath(root, normPath);
+      if (exactExisting) {
+        normPath = exactExisting;
+        absPath = await assertNoSymlinkEscape(root, normPath);
+      }
     }
+    markInAppPath(archiveDir, normPath);
     await atomicWriteFile(absPath, buffer);
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
     safeNotifyDataIndex(archiveDir, [normPath]);
@@ -1277,10 +1343,11 @@ function buildPostMoveLookup(preLookup, movedMap) {
  */
 export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks = true } = {}) {
   const requestedFrom = validateRelPath(fromRaw);
-  const toPath = validateRelPath(toRaw);
+  const requestedTo = validateRelPath(toRaw);
 
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
+    const toPath = await canonicalizeExistingSegments(root, requestedTo, { includeFinal: false });
     await assertNoSymlinkEscape(root, requestedFrom);
     await assertNoLinkMetaOnNewSegments(root, toPath);
     const canonicalFrom = await resolveCanonicalRelPath(root, requestedFrom);
@@ -1318,9 +1385,9 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
       throw httpError(409, `Destination "${toPath}" already exists.`);
     }
 
-    // Ensure index is current BEFORE the move so we know exact pre-move link resolutions!
+    // Ensure index is current BEFORE the move so any externally written notes/canvas files are included
     const { db } = await syncNoteIndex(archiveDir, { alreadyQueued: true });
-    const preLookup = buildLookupFromDb(db);
+    const preLookup = getCachedLookup(archiveDir, db);
 
     // Build map of every moved file: oldRelPath -> newRelPath
     const movedMap = new Map();
@@ -1405,6 +1472,8 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Perform the filesystem move (for case-only rename on case-insensitive FS, use temp hop)
+    markInAppPath(archiveDir, fromPath);
+    markInAppPath(archiveDir, toPath);
     if (isCaseOnlyRename) {
       const tmpAbs = path.join(path.dirname(srcAbs), `.rename-${crypto.randomBytes(6).toString('hex')}.tmp`);
       await moveFileOrDirAtomic(srcAbs, tmpAbs);
@@ -1549,6 +1618,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         }
 
         if (changes > 0) {
+          markInAppPath(archiveDir, newSourceRel);
           await atomicWriteFile(sourceAbs, rewritten, 'utf8');
           updatedFiles.push({ path: newSourceRel, count: changes });
         }
@@ -1574,14 +1644,36 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         }
         const { content: rewrittenCanvas, changes: canvasChanges } = rewriteCanvasFileRefs(decoded.text, movedMap);
         if (canvasChanges > 0) {
+          markInAppPath(archiveDir, newCanvasRel);
           await atomicWriteFile(canvasAbs, rewrittenCanvas, 'utf8');
           updatedFiles.push({ path: newCanvasRel, count: canvasChanges });
         }
       }
     }
 
-    // Resync index cleanly after move + rewrites
-    await syncNoteIndex(archiveDir, { alreadyQueued: true });
+    // Update index incrementally for single-note renames and small folder moves (avoids walking 10k+ files)
+    if (movedMap.size + updatedFiles.length <= 100) {
+      const addedFolders = [];
+      if (isDir) {
+        addedFolders.push(toPath);
+        for (const dest of movedMap.values()) {
+          const d = path.posix.dirname(dest);
+          if (d && d !== '.') addedFolders.push(d);
+        }
+      } else {
+        const d = path.posix.dirname(toPath);
+        if (d && d !== '.') addedFolders.push(d);
+      }
+      await applyMoveIndexUpdate(archiveDir, {
+        deletedPaths: [...movedMap.keys()],
+        updatedPaths: [...movedMap.values(), ...updatedFiles.map((f) => f.path)],
+        removedFolderPrefix: isDir ? fromPath : null,
+        renamedFolderTo: isDir ? toPath : null,
+        addedFolders,
+      });
+    } else {
+      await syncNoteIndex(archiveDir, { alreadyQueued: true });
+    }
     safeNotifyDataIndex(archiveDir, [
       ...movedMap.keys(),
       ...movedMap.values(),
@@ -1654,6 +1746,7 @@ export async function trashPath(archiveDir, relPath) {
     const trashRelPath = `${trashId}/${baseName}`;
     const destAbs = safeResolve(archiveDir, 'trash', 'notes', trashId, baseName);
 
+    markInAppPath(archiveDir, normPath);
     await moveFileOrDirAtomic(srcAbs, destAbs);
 
     const entry = {
@@ -1699,9 +1792,14 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     }
 
     const entry = entries[idx];
-    const destRel = validateRelPath(targetPath || entry.originalPath);
+    const root = notesRootDir(archiveDir);
+    const destRel = await canonicalizeExistingSegments(
+      root,
+      validateRelPath(targetPath || entry.originalPath),
+      { includeFinal: false }
+    );
     const srcAbs = safeResolve(archiveDir, 'trash', 'notes', ...entry.trashRelPath.split('/'));
-    const destAbs = await assertNoSymlinkEscape(notesRootDir(archiveDir), destRel);
+    const destAbs = await assertNoSymlinkEscape(root, destRel);
 
     if (!(await pathStat(srcAbs))) {
       throw httpError(404, 'Trashed file is no longer on disk.');
@@ -1710,6 +1808,7 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
       throw httpError(409, `Cannot restore: "${destRel}" already exists.`);
     }
 
+    markInAppPath(archiveDir, destRel);
     await moveFileOrDirAtomic(srcAbs, destAbs);
     // Clean empty wrapper dir `<archive>/trash/notes/<trashId>`
     await fsp.rmdir(safeResolve(archiveDir, 'trash', 'notes', trashId)).catch(() => {});
@@ -1742,7 +1841,7 @@ export async function getOutgoingLinks(archiveDir, relPath, { sync = false } = {
 
 export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync = false } = {}) {
   const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
-  const lookup = buildLookupFromDb(db);
+  const lookup = getCachedLookup(archiveDir, db);
   const fromNorm = fromPath ? validateRelPath(fromPath) : '';
 
   const hashIdx = String(rawTarget || '').indexOf('#');

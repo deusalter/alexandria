@@ -377,8 +377,11 @@ async function run() {
         const bodyText = await page.locator('.page.reader').innerText();
         assert.ok(!bodyText.includes('No text on file'), 'Unindexed book must never display "No text on file."');
         assert.ok(bodyText.includes('quick brown fox'), 'Expected Chapter 1 text of unindexed book w-b80');
-        const chapOptions = await page.locator('.live-chap-select option').count();
-        assert.equal(chapOptions, 100, `Expected 100 chapters in reader selector for w-b80, got ${chapOptions}`);
+        const chapCount = await page.evaluate(() => {
+          const w = window.ALEXANDRIA && window.ALEXANDRIA.get('w-b80');
+          return w && Array.isArray(w.anchorTexts) ? w.anchorTexts.length : 0;
+        });
+        assert.equal(chapCount, 100, `Expected 100 chapters loaded in Reader for w-b80, got ${chapCount}`);
         assert.equal(pageErrors.length, 0, `Unexpected browser page errors: ${pageErrors.join('; ')}`);
       } finally {
         if (browser) await browser.close().catch(() => {});

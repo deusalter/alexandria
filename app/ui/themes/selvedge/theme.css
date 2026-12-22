@@ -146,14 +146,9 @@ html[data-theme=selvedge] .k {
 
 /* ── Top navigation: woven selvedge header band (never moved or reordered) ─ */
 /* Head & panel contrast: keep disabled Back, labels, menu subtext, and accent text >= 4.5:1 day & night */
-html[data-theme=selvedge] #graph-menu small.of {
-  opacity: 1;
-  color: var(--ink-soft);
-}
 html[data-theme=selvedge] .fnref,
 html[data-theme=selvedge] .fnmark,
 html[data-theme=selvedge] .he .hw,
-html[data-theme=selvedge] #graph-menu .arr,
 html[data-theme=selvedge] .err {
   color: var(--accent-ink);
 }
@@ -1499,17 +1494,6 @@ html[data-theme=selvedge] .your-verdict {
 }
 
 /* ── Graph place ─────────────────────────────────────────────────────────── */
-html[data-theme=selvedge] .graph-bar .place-title {
-  font-size: calc(36px * var(--ax-scale, 1));
-}
-html[data-theme=selvedge] .graph-btn {
-  font-family: var(--f-label);
-  font-weight: 600;
-  font-size: calc(13px * var(--ax-scale, 1));
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  border-bottom: 1.5px dashed var(--ink);
-}
-html[data-theme=selvedge] .graph-stage {
-  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 40%, transparent);
-}
+
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }
