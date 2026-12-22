@@ -101,6 +101,7 @@ try {
   });
 
   await check('a question you are writing over Agents\u2019 memory stays, and what an agent wrote down is there after it', async () => {
+    await page.route('**/api/agents', r => r.fulfill({ json: { agents: [{ id: 'claude', name: 'Claude', installed: true, supported: true }] } })); // so that there is one to ask, on any computer; nothing is sent
     await start('#agent-memory');
     await page.waitForSelector('#main .page');
     await page.keyboard.press('@');
