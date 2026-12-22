@@ -186,6 +186,7 @@ export class ImportQueue extends EventEmitter {
     this.saveChain = Promise.resolve();
     this.persistTimer = null;
     this.persistDirtyCount = 0;
+    this.pendingUnlinks = [];
     this.dupIndex = null;
     this.seq = 0;
   }
@@ -238,15 +239,11 @@ export class ImportQueue extends EventEmitter {
         mode: r.mode || 'normal',
         replaceWorkId: typeof r.replaceWorkId === 'string' ? r.replaceWorkId : null,
       };
-      // Recover items that were mid-read when the server shut down
+      // Recover items that were mid-read when the server shut down.
+      // Always route back through 'waiting' so _processOne can check _findExistingByQueueId
+      // even if the staged upload file was already unlinked after the book committed.
       if (rec.state === 'reading') {
-        const hasSource = (await fileExists(rec.stagedPath)) || (await fileExists(rec.sourcePath));
-        if (hasSource) {
-          rec.state = 'waiting';
-        } else {
-          rec.state = 'failed';
-          rec.error = 'Import stopped before finishing. Try adding the file again.';
-        }
+        rec.state = 'waiting';
         dirty = true;
       }
       this.records.push(rec);
@@ -270,6 +267,7 @@ export class ImportQueue extends EventEmitter {
       this.persistTimer = null;
     }
     this.persistDirtyCount = 0;
+    const toUnlink = this.pendingUnlinks.length > 0 ? this.pendingUnlinks.splice(0) : [];
     const snapshot = {
       version: 1,
       items: this.records.map((r) => ({
@@ -283,10 +281,16 @@ export class ImportQueue extends EventEmitter {
       if (this.closed) return;
       await ensureDir(path.dirname(this.queueFile));
       await atomicWriteJson(this.queueFile, snapshot);
+      // Unlink staged files strictly AFTER the updated queue state is safely on disk
+      for (const p of toUnlink) await safeUnlink(p);
     };
     const next = this.saveChain.then(write, write);
     this.saveChain = next.catch(() => {});
     return next;
+  }
+
+  _queueStagedUnlink(stagedPath) {
+    if (stagedPath) this.pendingUnlinks.push(stagedPath);
   }
 
   _schedulePersist() {
@@ -306,25 +310,26 @@ export class ImportQueue extends EventEmitter {
     return Promise.resolve();
   }
 
-  async _countBookDirs() {
+  async _booksDirSignature() {
     const booksDir = safeResolve(this.archiveDir, 'books');
     try {
       const entries = await fs.readdir(booksDir, { withFileTypes: true });
-      let count = 0;
+      const names = [];
       for (const e of entries) {
-        if (e.isDirectory() && !e.name.startsWith('.')) count += 1;
+        if (e.isDirectory() && !e.name.startsWith('.')) names.push(e.name);
       }
-      return count;
+      names.sort();
+      return names.join('\n');
     } catch {
-      return 0;
+      return '';
     }
   }
 
   async _ensureDupIndex() {
-    const dirCount = await this._countBookDirs();
-    if (!this.dupIndex || this.dupIndex.dirCount !== dirCount) {
+    const dirSig = await this._booksDirSignature();
+    if (!this.dupIndex || this.dupIndex.dirSig !== dirSig) {
       this.dupIndex = await buildDuplicateWorkIndex(this.archiveDir);
-      this.dupIndex.dirCount = dirCount;
+      this.dupIndex.dirSig = dirSig;
     }
     return this.dupIndex;
   }
@@ -642,10 +647,16 @@ export class ImportQueue extends EventEmitter {
           await this.activeDonePromise;
         }
       }
+      const wasDone = rec.state === 'done';
       const curIdx = this.records.findIndex((r) => r.id === rec.id);
       if (curIdx !== -1) this.records.splice(curIdx, 1);
-      await safeUnlink(rec.stagedPath);
-      await this._persist();
+      this._queueStagedUnlink(rec.stagedPath);
+      const hasMoreWaiting = this.processing && this.records.some((r) => r.state === 'waiting');
+      if (wasDone && hasMoreWaiting) {
+        await this._schedulePersist();
+      } else {
+        await this._persist();
+      }
       this._emitRemoved(rec.id);
       return { ok: true, id: rec.id };
     }
@@ -658,7 +669,6 @@ export class ImportQueue extends EventEmitter {
     let cancelled = 0;
     let dismissed = 0;
     const touched = [];
-    const stagedToUnlink = [];
 
     let waitReading = null;
     const remaining = [];
@@ -669,10 +679,14 @@ export class ImportQueue extends EventEmitter {
         cancelled += 1;
         if (dismiss) {
           dismissed += 1;
-          if (rec.stagedPath) stagedToUnlink.push(rec.stagedPath);
+          this._queueStagedUnlink(rec.stagedPath);
           continue;
         }
         touched.push(rec);
+      } else if (dismiss && rec.state === 'cancelled') {
+        dismissed += 1;
+        this._queueStagedUnlink(rec.stagedPath);
+        continue;
       } else if (includeReading && rec.state === 'reading') {
         if (this.activeItemId === rec.id && !this.activeCommitted && this.activeAbort) {
           this.activeAbort.abort();
@@ -684,7 +698,6 @@ export class ImportQueue extends EventEmitter {
 
     if (dismiss && dismissed > 0) {
       this.records = remaining;
-      for (const p of stagedToUnlink) await safeUnlink(p);
       await this._persist();
       this._emitSnapshot();
     } else if (touched.length > 0) {
@@ -707,7 +720,7 @@ export class ImportQueue extends EventEmitter {
           if (idx !== -1) {
             this.records.splice(idx, 1);
             dismissed += 1;
-            await safeUnlink(waitReading.rec.stagedPath);
+            this._queueStagedUnlink(waitReading.rec.stagedPath);
             await this._persist();
             this._emitSnapshot();
           }
@@ -778,16 +791,20 @@ export class ImportQueue extends EventEmitter {
           });
           if (updated) finalWork = updated;
         }
-        if (this.dupIndex) this.dupIndex.add(finalWork, { isNewDir: false });
-        await safeUnlink(rec.stagedPath);
-        rec.stagedPath = null;
+        if (this.dupIndex) {
+          this.dupIndex.add(finalWork, { isNewDir: false });
+          this.dupIndex.dirSig = await this._booksDirSignature();
+        }
         await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
+        const oldStaged = rec.stagedPath;
         rec.state = 'done';
         rec.work = compactWorkSummary(finalWork);
         rec.highlights = undefined;
         rec.calibreMeta = null;
         rec.same = undefined;
         rec.error = undefined;
+        rec.stagedPath = null;
+        this._queueStagedUnlink(oldStaged);
         const hasMoreWaiting = this.records.some((r) => r.state === 'waiting');
         if (hasMoreWaiting) await this._schedulePersist();
         else await this._persist();
@@ -876,14 +893,14 @@ export class ImportQueue extends EventEmitter {
       if (finalWork && finalWork.id && this.dupIndex) {
         const isNewDir = rec.mode !== 'replace';
         this.dupIndex.add(finalWork, { isNewDir });
+        this.dupIndex.dirSig = await this._booksDirSignature();
       }
 
-      // Once committed, notify the index, then mark 'done' and persist — never report 'cancelled' for a written book.
-      await safeUnlink(rec.stagedPath);
-      rec.stagedPath = null;
+      // Once committed, notify the index, mark 'done', persist, and unlink staged file ONLY after persist succeeds.
       const scopes = res && res.kind === 'highlights' ? ['notes'] : ['books'];
       await notifyArchiveChanged(this.archiveDir, scopes).catch(() => {});
 
+      const oldStaged = rec.stagedPath;
       rec.state = 'done';
       if (res && res.kind === 'highlights') {
         rec.work = undefined;
@@ -902,6 +919,8 @@ export class ImportQueue extends EventEmitter {
       rec.calibreMeta = null;
       rec.same = undefined;
       rec.error = undefined;
+      rec.stagedPath = null;
+      this._queueStagedUnlink(oldStaged);
 
       const hasMoreWaiting = this.records.some((r) => r.state === 'waiting');
       if (hasMoreWaiting) {

@@ -712,16 +712,26 @@ async function run() {
       });
       assert.equal(cancelDis.status, 200);
       assert.ok(cancelDis.json.cancelled >= 1, 'Expected at least 1 item cancelled');
-      assert.equal(cancelDis.json.dismissed, cancelDis.json.cancelled, 'All cancelled items must be dismissed');
+      assert.ok(cancelDis.json.dismissed >= cancelDis.json.cancelled, 'All cancelled items (including prior cancelled) must be dismissed');
       assert.equal(
-        cancelDis.json.items.some((x) => enqIds.has(x.id) && (x.state === 'cancelled' || x.state === 'waiting')),
+        cancelDis.json.items.some((x) => x.state === 'cancelled' || (enqIds.has(x.id) && x.state === 'waiting')),
         false,
-        'No newly cancelled or waiting batch items should remain after cancel-all { dismiss: true }'
+        'No cancelled or newly cancelled waiting items should remain after cancel-all { dismiss: true }'
       );
-      assert.ok(cancelDis.json.items.length >= beforeItems, 'Earlier unrelated items stay untouched');
 
-      // (b) Crash-after-write recovery: simulate a server killed AFTER books/<id>/meta.json was written
-      //     (with importQueueId matching the queue entry) and BEFORE import-queue.json recorded state: 'done'
+      // (a2) Sending cancel-all { dismiss: true } AFTER an earlier Stop also drops previously cancelled entries
+      const enq2 = await apiJson(srv.baseUrl, 'POST', '/api/import/queue', { folder: 'inbox/BulkCancel' });
+      assert.equal(enq2.status, 202);
+      const stopOnly = await apiJson(srv.baseUrl, 'POST', '/api/import/cancel-all', { includeReading: true });
+      assert.equal(stopOnly.status, 200);
+      if (stopOnly.json.cancelled > 0) {
+        const dismissLater = await apiJson(srv.baseUrl, 'POST', '/api/import/cancel-all', { dismiss: true });
+        assert.equal(dismissLater.status, 200);
+        assert.ok(dismissLater.json.dismissed >= stopOnly.json.cancelled, 'Second call with dismiss:true must drop previously cancelled items');
+        assert.equal(dismissLater.json.items.some((x) => x.state === 'cancelled'), false);
+      }
+
+      // (b) Crash-after-write recovery for BOTH sourcePath AND staged upload whose staged file is already gone
       const crashFile = path.join(tmpArchive, 'inbox', 'crash-after-write.md');
       await fs.writeFile(
         crashFile,
@@ -736,9 +746,30 @@ async function run() {
       crashMeta.importQueueId = 'imp-crashed-right-after-write';
       await fs.writeFile(crashMetaPath, JSON.stringify(crashMeta, null, 2), 'utf8');
 
+      // Also upload a book through POST /api/import/queue (staged upload) and simulate a crash where
+      // its staged file is already gone while import-queue.json still says state: 'reading'
+      const upBuf = Buffer.from('---\ntitle: Uploaded Crash Book\nauthor: Nora Quay\n---\n\n# Tide\n\nFog cleared at noon.\n', 'utf8');
+      const upRes = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'uploaded-crash.md' },
+        body: upBuf,
+      });
+      assert.equal(upRes.status, 202);
+      const upItem = (await upRes.json()).item;
+      const upDone = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === upItem.id);
+        return cur && cur.state === 'done' ? cur : null;
+      }, 10000);
+      const upWorkId = upDone.work.id;
+      const queuePath = path.join(tmpArchive, '.alexandria', 'import-queue.json');
+      await waitFor(async () => {
+        const d = JSON.parse(await fs.readFile(queuePath, 'utf8'));
+        return d.items.some((x) => x.id === upItem.id && x.state === 'done') ? true : null;
+      }, 5000);
+
       await srv.close();
       closeImportQueue(tmpArchive);
-      const queuePath = path.join(tmpArchive, '.alexandria', 'import-queue.json');
       const qData = JSON.parse(await fs.readFile(queuePath, 'utf8'));
       qData.items.push({
         id: 'imp-crashed-right-after-write',
@@ -758,6 +789,12 @@ async function run() {
         mode: 'normal',
         replaceWorkId: null,
       });
+      // Revert the staged upload entry to state: 'reading' with a missing stagedPath (simulating kill after commit/unlink)
+      const upDiskRec = qData.items.find((x) => x.id === upItem.id);
+      assert.ok(upDiskRec, 'Expected uploaded item in persisted queue');
+      upDiskRec.state = 'reading';
+      delete upDiskRec.work;
+      upDiskRec.stagedPath = `.alexandria/import-staging/${upItem.id}.md`;
       await fs.writeFile(queuePath, JSON.stringify(qData, null, 2), 'utf8');
 
       srv = await bootServer(tmpArchive);
@@ -769,6 +806,14 @@ async function run() {
       assert.equal(recovered.state, 'done', `Expected recovered item to finish as 'done', got '${recovered.state}'`);
       assert.equal(recovered.work.id, crashWorkId);
       assert.equal(recovered.work.series, 'Seawall Trilogy', 'Unfinished calibreMeta must be applied on crash recovery');
+
+      const upRecovered = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === upItem.id);
+        return cur && cur.state !== 'waiting' && cur.state !== 'reading' ? cur : null;
+      }, 10000);
+      assert.equal(upRecovered.state, 'done', `Expected staged upload crash recovery as 'done', got '${upRecovered.state}'`);
+      assert.equal(upRecovered.work.id, upWorkId);
 
       // (c) Persisted import-queue.json trims toc/textIds/calibreMeta on done items
       const recOnDisk = await waitFor(async () => {
