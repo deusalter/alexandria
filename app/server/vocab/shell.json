@@ -837,7 +837,7 @@
         "passage": {
           "type": "object",
           "strictFields": true,
-          "description": "A sentence or two of a book in the archive, word for word.",
+          "description": "A sentence or two of a book in the archive, word for word. Not from the page they are reading, which already stands there, nor from further on in that book: they have not read it yet.",
           "fields": {
             "ref": { "type": "string", "required": true, "nonEmpty": true, "description": "The paragraph it stands in (t-…:n)." },
             "quote": { "type": "string", "required": true, "nonEmpty": true, "maxLength": 600, "description": "The words, exactly as they stand there." }
@@ -846,7 +846,7 @@
         "question": {
           "type": "object",
           "strictFields": true,
-          "description": "One question of your own.",
+          "description": "One question of your own, about something particular in what they read or write, that only they can answer. It gives away nothing they have not read yet.",
           "fields": {
             "text": { "type": "string", "required": true, "nonEmpty": true, "maxLength": 200, "description": "One sentence that ends in a question mark." },
             "about": { "type": "string", "required": true, "nonEmpty": true, "description": "The chapter, paragraph, note or memory it is about: it opens there." }

@@ -89,6 +89,8 @@ const GENERAL_ARRANGE_RE = new RegExp(
 
 // Place-specific short commands on non-reading surfaces (library, memory, discovery).
 const LIST_SURFACE_RE = /\b(?:clear\s+(?:pull|filter|set)|show\s+(?:all|research|readings?|hypothes[ei]s|believes)|(?:my|your)\s+notes|contested|dismissed|unreviewed|by\s+(?:kind|title|count|agent|status)|when\s+acquired|acquired)\b/i;
+// On the morning page: what leads it, and what stands on it.
+const MORNING_RE = /\b(?:page|leads?|begins?|starts?|compose|another|instead|without|leave\s+out|put)\b/i;
 
 /** True when a request is about how things are shown, not a question for an answer in words. */
 export function shouldArrange(request, place) {
@@ -97,7 +99,7 @@ export function shouldArrange(request, place) {
   if (place === 'graph') return true;
   if (STRONG_ARRANGE_RE.test(line)) return true;
   if (LITERARY_QUESTION_RE.test(line)) return false;
-  if (GENERAL_ARRANGE_RE.test(line)) return true;
+  if (GENERAL_ARRANGE_RE.test(line) || (place === 'morning' && MORNING_RE.test(line))) return true;
   return place !== 'reader' && place !== 'studio' && LIST_SURFACE_RE.test(line);
 }
 

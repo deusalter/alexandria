@@ -736,7 +736,8 @@ function brief({ verb, target: t, params: p }) {
 hand.brief = brief;
 function drawStamp() {
   const s = document.getElementById('stamp');
-  const act = effectiveActive().filter(isHere), last = act.at(-1);
+  // A page made for the day takes the place of the one before it: only the last is signed.
+  const act = effectiveActive().filter(isHere).filter((e, i, all) => !LAID[e.d.verb]?.over || !all.slice(i + 1).some(x => x.d.verb === e.d.verb)), last = act.at(-1);
   if (!act.length) { s.hidden = true; s.replaceChildren(); document.body.removeAttribute('data-arranged'); return; }
   const agents = [...new Set(act.map(x => AGENT_ALIAS[x.d.agent]).reverse())]; // the latest first: it is the one you would step back
   document.body.dataset.arranged = agents[0];

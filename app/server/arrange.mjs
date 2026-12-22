@@ -31,6 +31,7 @@ import {
   matchExclusion,
   recordOutbound,
 } from './memory/index.mjs';
+import { morningBrief } from './morning.mjs';
 
 const ARRANGE_TIMEOUT_MS = 120_000;
 
@@ -490,6 +491,7 @@ export function buildArrangePrompt({
   shellVocab = null,
   retryError = null,
   useMcp = false,
+  morning = null, // the brief of the morning page, when that is what is asked about
 }) {
   const canonicalAgent = canonicalizeAgent(agent, shellVocab || vocab) || 'claude';
   const persona = AGENT_PERSONAS[canonicalAgent] || AGENT_PERSONAS.claude;
@@ -568,6 +570,7 @@ export function buildArrangePrompt({
     }
   }
   sections.push(locationLines.join('\n'));
+  if (morning) sections.push(`--- The morning page (morning.compose) ---\n${morning}`);
 
   if (isGraphPlace) {
     const graphVocabBlock = [`--- Graph Vocabulary (${resolvedGraph}) ---`];
@@ -984,6 +987,8 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     }
   }
 
+  const morning = place === 'morning' && cleanState?.supportedVerbs?.includes('morning.compose') ? await morningBrief(resolvedArchiveDir) : null;
+
   const useMcpForArrange = opts?.useMcp !== undefined ? Boolean(opts.useMcp) : !injectedRunner;
 
   const firstPrompt = buildArrangePrompt({
@@ -992,6 +997,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     place,
     graph,
     state: promptState,
+    morning: morning?.text,
     vocab: isGraphPlace ? graphVocab : shellVocab,
     shellVocab,
     retryError: null,
@@ -1026,6 +1032,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
       text: promptState.archiveContext,
     });
   }
+  if (morning) ledgerItems.push(...morning.items);
   await recordOutbound(resolvedArchiveDir, {
     agent,
     purpose: 'arrange',
@@ -1095,6 +1102,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
           place,
           graph,
           state: promptState,
+          morning: morning?.text,
           vocab: isGraphPlace ? graphVocab : shellVocab,
           shellVocab,
           retryError,
