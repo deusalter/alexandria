@@ -186,7 +186,6 @@ export function openLabel(w) {
 }
 /** Where anything in the archive can be seen, by its id. */
 export function hrefFor(id) {
-  if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
   const x = A.get(id);
   switch (A.typeOf(id)) {
     case 'block': case 'footnote': return '#reader/' + id.split(':')[0] + '?at=' + id;
