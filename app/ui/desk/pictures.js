@@ -79,7 +79,7 @@ export function makePictures(room) {
     const view = room.view(), st = view.state, s = section(st, indexAt(st, st.selection.main.head)); let line = st.doc.lineAt(Math.max(s.body, st.selection.main.head)); const blank = !line.text.trim();
     while (!blank && line.to < s.end && line.number < st.doc.lines && st.doc.line(line.number + 1).text.trim()) line = st.doc.line(line.number + 1);
     const from = blank ? line.from : line.to, before = st.sliceDoc(Math.max(s.body, from - 2), from), after = st.sliceDoc(line.to, Math.min(s.end, line.to + 2)), lead = from === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n', tail = !after || after === '\n\n' ? '' : after.startsWith('\n') ? '\n' : '\n\n';
-    view.dispatch({ changes: { from, to: blank ? line.to : from, insert: `${lead}![](${src})${tail}` }, selection: { anchor: from + lead.length + 2 }, userEvent: 'structure', effects: EditorView.scrollIntoView(from + lead.length + 2, { y: 'nearest', yMargin: 96 }) });
+    view.dispatch({ changes: { from, to: blank ? line.to : from, insert: `${lead}![](${src})${tail}` }, selection: { anchor: from + lead.length + 2 }, userEvent: 'structure', effects: EditorView.scrollIntoView(from + lead.length + 2, { y: 'end', yMargin: 96 }) });
   }
   async function bring(files) {
     const view = room.view(), s = section(view.state, indexAt(view.state, view.state.selection.main.head)); if (s?.kind !== 'chapter') return room.say('A part has no text of its own.');

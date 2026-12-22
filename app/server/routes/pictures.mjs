@@ -28,7 +28,7 @@ export const routes = [
     async handler(_req, res, { archiveDir, params, httpError }) {
       const picture = await getPicture(manuscriptDir(archiveDir, params.id), params.name);
       if (!picture) throw httpError(404, 'This picture is not in the archive.');
-      res.writeHead(200, { 'Content-Type': picture.mime, 'Content-Length': String(picture.data.length), 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
+      res.writeHead(200, { 'Content-Type': picture.mime, 'Content-Length': String(picture.data.length), 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
       res.end(picture.data);
     },
   },
