@@ -71,7 +71,7 @@ export function makeFlow(scroller, o) {
     // unless a mark, note, or footnote is anchored to it.
     const titleNorm = normHead(title);
     const first = chapter.blocks[0];
-    const skipFirstHead = chapter.blocks.length > 1 && first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm && !(marks.get(first.id)?.length) && !(first.refs?.length);
+    const skipFirstHead = chapter.blocks.length > 1 && (first?.duplicateTitle || (first?.kind === 'h' && Boolean(titleNorm) && normHead(first.text) === titleNorm)) && !(marks.get(first.id)?.length) && !(first.refs?.length);
     let leaf = null; const newLeaf = (at, x) => { if (!x.page || x.page === leaf) return []; leaf = x.page; return [{ at, page: x.page, label: x.pageLabel || String(x.page) }]; };
     const els = [];
     for (let i = 0; i < chapter.blocks.length; i++) {

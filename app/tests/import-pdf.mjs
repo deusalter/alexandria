@@ -554,19 +554,15 @@ try {
     assert.equal(p2Block.pageLabel, '2', `Expected page 2 label '2', got ${p2Block.pageLabel}`);
     assert.equal(p3Block.pageLabel, '3', `Expected page 3 label '3', got ${p3Block.pageLabel}`);
 
-    // Headings detected: leading title matching chapter title is not duplicated as block 0,
-    // while genuine subheadings ("1 Introduction", "2 Conclusion") stay as heading blocks.
+    // Headings detected: leading title matching chapter title is flagged duplicateTitle (keeping block IDs stable),
+    // while genuine subheadings ("1 Introduction", "2 Conclusion") stay visible heading blocks.
     const headings = allBlocks.filter((b) => b.kind === 'h');
-    assert.ok(headings.length >= 2, `Expected >=2 subheading blocks, got ${headings.length}`);
+    assert.ok(headings.length >= 2, `Expected >=2 heading blocks, got ${headings.length}`);
     assert.ok(headings.some((h) => h.text.includes('1 Introduction')), 'Missing section subheading');
     for (const ch of chapters) {
       const first = ch.blocks[0];
-      if (first && first.kind === 'h') {
-        assert.notEqual(
-          first.text.trim().toLowerCase(),
-          String(ch.title || '').trim().toLowerCase(),
-          `Chapter "${ch.title}" duplicated its heading as block 0`
-        );
+      if (first && first.kind === 'h' && first.text.trim().toLowerCase() === String(ch.title || '').trim().toLowerCase()) {
+        assert.equal(first.duplicateTitle, true, `Chapter "${ch.title}" leading duplicate heading must carry duplicateTitle: true`);
       }
     }
 
@@ -696,61 +692,33 @@ try {
     assert.equal(w.toc[2].label, 'Part II: Reflection');
     assert.ok(w.toc[2].textId && w.toc[2].chars > 0);
 
-    // No outlined chapter repeats its own title as block 0.
+    // Outlined chapters whose block 0 repeats their title flag duplicateTitle: true while keeping block IDs stable.
     for (let i = 0; i < res.texts.length; i++) {
       const ch = JSON.parse(
         await fs.readFile(path.join(tmpDir, 'books', w.id, 'text', `${String(i + 1).padStart(3, '0')}.json`), 'utf8')
       );
-      if (ch.blocks[0]?.kind === 'h') {
-        assert.notEqual(
-          ch.blocks[0].text.trim().toLowerCase(),
-          String(ch.title || '').trim().toLowerCase(),
-          `Outlined chapter "${ch.title}" duplicated its heading as block 0`
-        );
+      if (ch.blocks[0]?.kind === 'h' && ch.blocks[0].text.trim().toLowerCase() === String(ch.title || '').trim().toLowerCase()) {
+        assert.equal(ch.blocks[0].duplicateTitle, true, `Outlined chapter "${ch.title}" must flag duplicateTitle: true`);
       }
     }
 
-    // Replacing or trashing+re-importing an older archived PDF whose block 1 was the duplicate heading
-    // preserves :2, :3... block IDs so existing marks and notes stay anchored to the exact same paragraph!
+    // Block IDs stay 100% stable across 1st Replace, 2nd Replace, and remove+re-import (zero drift for marks/bookmarks!).
     const ch1Path = path.join(tmpDir, 'books', w.id, 'text', '001.json');
-    const ch1Now = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
-    const firstParaText = ch1Now.blocks[0].text;
-    const legacyCh1 = {
-      ...ch1Now,
-      blocks: [
-        { id: `${ch1Now.id}:1`, n: 1, type: 'heading', kind: 'h', level: 2, page: 1, pageLabel: 'i', text: ch1Now.title },
-        ...ch1Now.blocks.map((b, idx) => ({ ...b, id: `${ch1Now.id}:${idx + 2}`, n: idx + 2 })),
-      ],
-    };
-    await fs.writeFile(ch1Path, JSON.stringify(legacyCh1, null, 2));
-    await fs.mkdir(path.join(tmpDir, 'notes'), { recursive: true });
-    await fs.writeFile(
-      path.join(tmpDir, 'notes', `${w.id}.jsonl`),
-      JSON.stringify({
-        id: 'a-replace-1',
-        kind: 'highlight',
-        workId: w.id,
-        textId: ch1Now.id,
-        target: `${ch1Now.id}:2`,
-        start: 0,
-        end: Math.min(18, firstParaText.length),
-        quote: firstParaText.slice(0, Math.min(18, firstParaText.length)),
-        date: '2026-01-01',
-      }) + '\n'
-    );
+    const ch1Orig = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    const origIds = ch1Orig.blocks.map((b) => `${b.id}:${b.text}`);
 
-    // 1. Replace in-place: duplicate heading stays removed AND first prose paragraph stays at :2
     await importPdfBuffer(tmpDir, buf, 'optics.pdf', { replaceWorkId: w.id });
-    const ch1Replaced = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
-    assert.equal(ch1Replaced.blocks[0].id, `${ch1Now.id}:2`, 'Replace must preserve :2 block ID for existing marks');
-    assert.equal(ch1Replaced.blocks[0].text, firstParaText);
+    const ch1Rep1 = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    assert.deepEqual(ch1Rep1.blocks.map((b) => `${b.id}:${b.text}`), origIds, '1st Replace must keep exact block IDs');
 
-    // 2. Remove book folder (simulating trash) and re-import same file: notes keep :2 anchored
+    await importPdfBuffer(tmpDir, buf, 'optics.pdf', { replaceWorkId: w.id });
+    const ch1Rep2 = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
+    assert.deepEqual(ch1Rep2.blocks.map((b) => `${b.id}:${b.text}`), origIds, '2nd Replace must keep exact block IDs');
+
     await fs.rm(path.join(tmpDir, 'books', w.id), { recursive: true, force: true });
     await importPdfBuffer(tmpDir, buf, 'optics.pdf', { replaceWorkId: w.id });
     const ch1Reimp = JSON.parse(await fs.readFile(ch1Path, 'utf8'));
-    assert.equal(ch1Reimp.blocks[0].id, `${ch1Now.id}:2`, 'Re-import after removal must preserve :2 block ID for existing marks');
-    assert.equal(ch1Reimp.blocks[0].text, firstParaText);
+    assert.deepEqual(ch1Reimp.blocks.map((b) => `${b.id}:${b.text}`), origIds, 'Remove + re-import must keep exact block IDs');
   });
 
   // 5. Scanned / image-only PDF

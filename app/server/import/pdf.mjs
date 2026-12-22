@@ -2305,28 +2305,6 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
       const outlineTree = await resolveOutlineTree(doc, rawOutline);
       const sections = splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short);
 
-      // Load any existing notes for this workId once so Replace or trash+re-import of an older PDF
-      // never shifts block IDs away from existing marks, notes, quotations, or bookmarks.
-      const existingNotesByTextId = new Map();
-      try {
-        const rawNotes = await fs.readFile(safeResolve(archiveDir, 'notes', `${workId}.jsonl`), 'utf8');
-        for (const line of rawNotes.split(/\r?\n/)) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          try {
-            const obj = JSON.parse(trimmed);
-            const tid = obj && typeof obj.textId === 'string' ? obj.textId : null;
-            if (!tid) continue;
-            if (!existingNotesByTextId.has(tid)) existingNotesByTextId.set(tid, []);
-            existingNotesByTextId.get(tid).push(obj);
-          } catch {
-            // ignore malformed lines
-          }
-        }
-      } catch {
-        // no existing notes file
-      }
-
       // Map outline nodes to their resolved chapter textId.
       const outlineNodeToTextId = new Map();
       const pageToFirstTextId = new Map();
@@ -2335,82 +2313,26 @@ export async function importPdfBuffer(archiveDir, buffer, filename = 'document.p
         const sec = sections[si];
         const textId = `t-${workSlug}-${si + 1}`;
         const fileStem = String(si + 1).padStart(3, '0');
-
-        // When a section starts with a heading block identical to its chapter title,
-        // avoid repeating it as block 0 (the Reader and Discoveries already display sec.title).
-        // Preserve page mapping for TOC lookups, keep block 0 if it carries footnotes or an existing mark,
-        // and preserve legacy :2, :3... numbering when replacing/re-importing an older archived PDF.
-        let secBlocks = sec.blocks;
-        let blockStartN = 1;
         const secTitleNorm = normHeadingForMatch(sec.title);
-        const canStripLeading =
-          secBlocks.length > 1 &&
-          secBlocks[0].kind === 'h' &&
+        const firstRepeatsTitle =
+          sec.blocks.length > 1 &&
+          sec.blocks[0].kind === 'h' &&
           Boolean(secTitleNorm) &&
-          normHeadingForMatch(secBlocks[0].text) === secTitleNorm &&
-          !(secBlocks[0].supers && secBlocks[0].supers.length);
+          normHeadingForMatch(sec.blocks[0].text) === secTitleNorm &&
+          !(sec.blocks[0].supers && sec.blocks[0].supers.length);
 
-        if (canStripLeading) {
-          const chNotes = existingNotesByTextId.get(textId) || [];
-          let keepHeadingForMark = false;
-          let oldNumberingHits = 0;
-          let newNumberingHits = 0;
-          for (const note of chNotes) {
-            const target = note.target || note.block || '';
-            const m = String(target).match(/:(\d+)$/);
-            if (!m) continue;
-            const num = Number(m[1]);
-            const q = String(note.quote || '').trim();
-            if (num === 1 && (!q || secBlocks[0].text.includes(q))) {
-              keepHeadingForMark = true;
-              break;
-            }
-            if (q) {
-              if (secBlocks[num - 1] && secBlocks[num - 1].text.includes(q)) oldNumberingHits++;
-              if (secBlocks[num] && secBlocks[num].text.includes(q)) newNumberingHits++;
-            } else if (num >= 2) {
-              oldNumberingHits++;
-            }
-          }
-
-          let legacyChapterOnDisk = false;
-          if (!keepHeadingForMark && oldNumberingHits === 0 && newNumberingHits === 0) {
-            try {
-              const prevRaw = await fs.readFile(safeResolve(archiveDir, 'books', workId, 'text', `${fileStem}.json`), 'utf8');
-              const prevCh = JSON.parse(prevRaw);
-              const prevFirst = Array.isArray(prevCh?.blocks) ? prevCh.blocks[0] : null;
-              if (
-                prevFirst &&
-                prevFirst.id === `${textId}:1` &&
-                prevFirst.kind === 'h' &&
-                normHeadingForMatch(prevFirst.text) === secTitleNorm
-              ) {
-                legacyChapterOnDisk = true;
-              }
-            } catch {
-              // brand-new book or no prior chapter on disk
-            }
-          }
-
-          if (!keepHeadingForMark) {
-            if (secBlocks[0].page && !pageToFirstTextId.has(secBlocks[0].page)) {
-              pageToFirstTextId.set(secBlocks[0].page, textId);
-            }
-            secBlocks = secBlocks.slice(1);
-            if (oldNumberingHits > newNumberingHits || legacyChapterOnDisk) {
-              blockStartN = 2;
-            }
-          }
-        }
-
-        const chapterBlocks = secBlocks.map((rb, bi) => {
-          const n = blockStartN + bi;
+        // Keep block 0 in place so block IDs (:1, :2, ...) NEVER shift across Replace,
+        // remove+re-import, bookmarks, or repeated paragraphs; flag duplicateTitle so Reader
+        // and Discoveries hide it unless a mark, note, or footnote is anchored to it.
+        const chapterBlocks = sec.blocks.map((rb, bi) => {
+          const n = bi + 1;
           const blk = {
             id: `${textId}:${n}`,
             n,
             type: rb.kind === 'h' ? 'heading' : 'para',
             kind: rb.kind,
             ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
+            ...(bi === 0 && firstRepeatsTitle ? { duplicateTitle: true } : {}),
             page: rb.page,
             pageLabel: rb.pageLabel,
             ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),

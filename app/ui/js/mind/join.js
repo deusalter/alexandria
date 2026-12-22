@@ -96,14 +96,19 @@ export function leaf(n, side) {
 
   const normHead = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
   const chapterNorm = normHead(p.chapter);
-  if (opensChapter && chapterNorm && !p.say && before.length > 0 && before[0].kind === 'h' && normHead(textOf(before[0])) === chapterNorm) {
+  if (
+    opensChapter &&
+    !p.say &&
+    before.length > 0 &&
+    (before[0].duplicateTitle || (chapterNorm && before[0].kind === 'h' && normHead(textOf(before[0])) === chapterNorm))
+  ) {
     before.shift();
   }
   const showChapterTitle =
     opensChapter &&
     p.chapter &&
     !p.say &&
-    !(p.at === 0 && p.blocks[0]?.kind === 'h' && chapterNorm && normHead(p.text) === chapterNorm);
+    !(p.at === 0 && (p.blocks[0]?.duplicateTitle || (p.blocks[0]?.kind === 'h' && chapterNorm && normHead(p.text) === chapterNorm)));
 
   // A stop or a closing quotation mark belongs to the line it ends, not to the next one.
   let { start, end } = p;
