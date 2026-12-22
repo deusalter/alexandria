@@ -41,32 +41,49 @@ function normalizeAgent(raw) {
   return VALID_AGENTS.includes(s) ? s : 'claude';
 }
 
+function needsElectronNodeEnv(nodeBin) {
+  if (!process.versions || !process.versions.electron) return false;
+  if (!nodeBin || !process.execPath) return false;
+  const a = path.resolve(String(nodeBin));
+  const b = path.resolve(String(process.execPath));
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
 /**
  * Build one copyable command per coding agent CLI (Claude Code, Codex, Antigravity)
  * so the person can register the Alexandria MCP server outside the app in one paste.
  */
-export function buildMcpCommands(archiveDir, { platform = process.platform, nodeBin = 'node', serverName = 'alexandria' } = {}) {
+export function buildMcpCommands(archiveDir, { platform = process.platform, nodeBin = undefined, serverName = 'alexandria' } = {}) {
   const resolvedArchive = path.resolve(archiveDir);
   const entrypoint = getMcpServerEntrypoint();
+  const packagedAsar = Boolean(process.versions?.electron && entrypoint.includes('.asar'));
+  const effectiveNodeBin = nodeBin !== undefined ? nodeBin : (packagedAsar ? process.execPath : 'node');
+  const electronNode = needsElectronNodeEnv(effectiveNodeBin);
   const safeName = /^[a-z0-9_-]+$/i.test(serverName) ? serverName : 'alexandria';
 
   const makeEntry = (agent, cliPrefix) => {
     const args = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
+    const envFlags = electronNode ? ['--env', 'ELECTRON_RUN_AS_NODE=1'] : [];
     const cmdTokens = [
       ...cliPrefix,
       safeName,
+      ...envFlags,
       '--',
-      quoteShellArg(nodeBin, platform),
+      quoteShellArg(effectiveNodeBin, platform),
       ...args.map((a) => quoteShellArg(a, platform)),
     ];
+    const stdio = {
+      command: effectiveNodeBin,
+      args,
+    };
+    if (electronNode) {
+      stdio.env = { ELECTRON_RUN_AS_NODE: '1' };
+    }
     return {
       agent,
       serverName: safeName,
       command: cmdTokens.join(' '),
-      stdio: {
-        command: nodeBin,
-        args,
-      },
+      stdio,
     };
   };
 

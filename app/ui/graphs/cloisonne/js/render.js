@@ -1,6 +1,7 @@
 // render.js — WebGL2 for the window: glass (one pass, exact cell SDF from the polygon), gold seams, brass studs,
 // HDR target with a small bloom, tonemapped composite.
 
+import { beginPrograms } from '../../programs.js';
 const TEXW = 2048;
 
 const GLASS_VS = `#version 300 es
@@ -16,6 +17,7 @@ void main(){
 
 const GLASS_FS = `#version 300 es
 precision highp float; precision highp int;
+uniform int uOne;   // always 1 (../../programs.js)
 in vec2 vW; flat in int vCell;
 uniform sampler2D uEdges, uCells, uState, uArr;
 uniform float uZoom, uTime, uDecor, uYear, uMeanR, uFocusOn, uLeadScale;
@@ -39,10 +41,10 @@ float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); 
 vec2 h22(vec2 p){ float a = h21(p); return vec2(a, h21(p + a + 17.1)); }
 float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
-float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4; i++){ s += a * vnoise(p); p = p * 2.03 + 11.7; a *= 0.5; } return s; }
+float fbm(vec2 p){ float s = 0.0, a = 0.5; for (int i = 0; i < 4 * uOne; i++){ s += a * vnoise(p); p = p * 2.03 + 11.7; a *= 0.5; } return s; }
 // cellular: x = F1, y = F2, zw = id of nearest
 vec4 cellular(vec2 p){ vec2 i = floor(p), f = fract(p); float d1 = 9.0, d2 = 9.0; vec2 id = vec2(0);
-  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++){ vec2 g = vec2(x, y); vec2 r = g + h22(i + g) * 0.85 + 0.075 - f; float d = dot(r, r);
+  for (int y = -1; y <= uOne; y++) for (int x = -1; x <= uOne; x++){ vec2 g = vec2(x, y); vec2 r = g + h22(i + g) * 0.85 + 0.075 - f; float d = dot(r, r);
     if (d < d1){ d2 = d1; d1 = d; id = i + g; } else if (d < d2) d2 = d; }
   return vec4(sqrt(d1), sqrt(d2), id); }
 
@@ -827,18 +829,24 @@ void main(){
   o = vec4(m, 1.0);
 }`;
 
-function compile(gl, type, src) {
-  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const log = gl.getShaderInfoLog(s); console.error(log, src.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n')); throw new Error('shader: ' + log); }
-  return s;
-}
-function program(gl, vs, fs) {
-  const p = gl.createProgram(); gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
-  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
-  return { p, u };
-}
+// The programs are begun as soon as the canvas is there, while the archive is still on its way (index.html).
+const NO_CRAFT = { uCraft: 'vec4(0.0)', uWeather: 'vec4(0.0)', uSpotOn: '0.0' };   // what only an arrangement changes
+const none = (v) => !v || v.every((x) => x === 0);
+const early = (() => {
+  const canvas = document.getElementById('gl');
+  const gl = canvas && canvas.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: false, powerPreference: 'high-performance' });
+  if (!gl) return null;
+  const hasFloatRT = !!gl.getExtension('EXT_color_buffer_float');
+  gl.getExtension('OES_texture_float_linear');
+  return { canvas, gl, hasFloatRT, programs: beginPrograms(gl, {
+    glass: [GLASS_VS, GLASS_FS, NO_CRAFT],
+    seam: [SEAM_VS, SEAM_FS],
+    stud: [STUD_VS, STUD_FS],
+    bright: [QUAD_VS, BRIGHT_FS],
+    blur: [QUAD_VS, BLUR_FS],
+    comp: [QUAD_VS, COMP_FS],
+  }) };
+})();
 function dataTex(gl, w, h, internal, format, type, data, filter) {
   const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter || gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter || gl.NEAREST);
@@ -848,20 +856,11 @@ function dataTex(gl, w, h, internal, format, type, data, filter) {
   return t;
 }
 
-export function createRenderer(canvas) {
-  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, premultipliedAlpha: false, powerPreference: 'high-performance' });
-  if (!gl) return null;
-  const hasFloatRT = !!gl.getExtension('EXT_color_buffer_float');
-  gl.getExtension('OES_texture_float_linear');
+export async function createRenderer() {
+  if (!early) return null;
+  const { canvas, gl, hasFloatRT, programs } = early;
   const timerExt = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-  const P = {
-    glass: program(gl, GLASS_VS, GLASS_FS),
-    seam: program(gl, SEAM_VS, SEAM_FS),
-    stud: program(gl, STUD_VS, STUD_FS),
-    bright: program(gl, QUAD_VS, BRIGHT_FS),
-    blur: program(gl, QUAD_VS, BLUR_FS),
-    comp: program(gl, QUAD_VS, COMP_FS),
-  };
+  const P = await programs.ready();
   const emptyVao = gl.createVertexArray();
   const R = { gl, P, hasFloatRT, timerExt, sets: {}, gpuMs: 0, queries: [] };
 
@@ -1030,7 +1029,7 @@ export function createRenderer(canvas) {
     const list = v.names || [], dpr = v.dpr, h = canvas.height; const n = Math.min(32, list.length);
     for (let k = 0; k < n; k++) { const [x0, y0, x1, y1, a] = list[k];
       nameR[k * 4] = (x0 + x1) / 2 * dpr; nameR[k * 4 + 1] = h - (y0 + y1) / 2 * dpr; nameR[k * 4 + 2] = (x1 - x0) / 2 * dpr; nameR[k * 4 + 3] = (y1 - y0) / 2 * dpr; nameA[k] = a; }
-    gl.uniform4fv(prog.u['uNameR[0]'], nameR); gl.uniform1fv(prog.u['uNameA[0]'], nameA); gl.uniform1i(prog.u.uNameN, n);
+    gl.uniform4fv(prog.u.uNameR, nameR); gl.uniform1fv(prog.u.uNameA, nameA); gl.uniform1i(prog.u.uNameN, n);
   };
   // ---------------------------------------------------------------- draw
   R.draw = (v) => {
@@ -1043,7 +1042,7 @@ export function createRenderer(canvas) {
     gl.disable(gl.BLEND);
     const zp = zoom * dpr;
     // glass
-    const G = P.glass; gl.useProgram(G.p);
+    const G = programs.pick('glass', none(v.craft) && none(v.weather) && !v.spotOn); gl.useProgram(G.p);
     gl.uniform2f(G.u.uCenter, cx, cy); gl.uniform1f(G.u.uZoom, zp); gl.uniform2f(G.u.uRes, w, h);
     gl.uniform1f(G.u.uTime, v.time); gl.uniform1f(G.u.uDecor, v.decor); gl.uniform1f(G.u.uYear, v.year);
     gl.uniform1f(G.u.uMeanR, v.meanR); gl.uniform2f(G.u.uSun, v.sun[0], v.sun[1]); gl.uniform4f(G.u.uBounds, ...v.bounds);

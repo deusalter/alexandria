@@ -343,7 +343,7 @@ const canvas = $('#gl');
 let STUBW = 50;   // world length of a mid-zoom trace stub, from its motif centre
 let AGG_MS = 0;   // time spent building the aggregates (bundles, traces, currents), read by __pf.aggMs
 let R;
-try { R = new Renderer(canvas); }
+try { R = await Renderer.open(); }
 catch (err) {
   $('#fail').hidden = false; $('#fail .why').textContent = err.message;
   throw err;
