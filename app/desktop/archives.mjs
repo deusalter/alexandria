@@ -1,0 +1,261 @@
+import fsSync from 'node:fs';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { importEpubFile } from '../server/epub.mjs';
+import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { normalizeDesktopConfig } from './config.mjs';
+
+const MAX_RECENT_ARCHIVES = 10;
+
+function pathKey(p) {
+  const resolved = path.resolve(p || '');
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export function defaultArchiveDir(documentsDir) {
+  return path.join(path.resolve(documentsDir), 'Alexandria');
+}
+
+export function resolveStarterLibraryDir({ appDir, resourcesPath = null } = {}) {
+  if (resourcesPath) {
+    const packaged = path.join(resourcesPath, 'starter-library');
+    if (fsSync.existsSync(packaged)) return packaged;
+  }
+  if (appDir) {
+    const local = path.join(path.resolve(appDir), 'starter-library');
+    if (fsSync.existsSync(local)) return local;
+  }
+  return null;
+}
+
+async function countSubdirs(dirPath) {
+  try {
+    const entries = await fs.readdir(dirPath, { withFileTypes: true });
+    return entries.filter((e) => e.isDirectory()).length;
+  } catch {
+    return 0;
+  }
+}
+
+async function isPathWritable(targetPath) {
+  let cursor = path.resolve(targetPath);
+  for (let i = 0; i < 16; i++) {
+    try {
+      await fs.access(cursor, fsSync.constants.W_OK);
+      return true;
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        const parent = path.dirname(cursor);
+        if (parent === cursor) return false;
+        cursor = parent;
+        continue;
+      }
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Inspect a candidate archive folder without creating or modifying anything on disk.
+ */
+export async function inspectArchiveFolder(dirPath) {
+  if (typeof dirPath !== 'string' || !dirPath.trim()) {
+    return {
+      path: '',
+      valid: false,
+      error: 'Choose a folder for your archive.',
+      exists: false,
+      isArchive: false,
+      bookCount: 0,
+      manuscriptCount: 0,
+      canOfferStarterBooks: false,
+    };
+  }
+
+  const resolved = path.resolve(dirPath.trim());
+  let stat = null;
+  try {
+    stat = await fs.stat(resolved);
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') {
+      return {
+        path: resolved,
+        valid: false,
+        error: 'Cannot read that folder.',
+        exists: false,
+        isArchive: false,
+        bookCount: 0,
+        manuscriptCount: 0,
+        canOfferStarterBooks: false,
+      };
+    }
+  }
+
+  if (stat && !stat.isDirectory()) {
+    return {
+      path: resolved,
+      valid: false,
+      error: 'That path is a file. Choose a folder instead.',
+      exists: true,
+      isArchive: false,
+      bookCount: 0,
+      manuscriptCount: 0,
+      canOfferStarterBooks: false,
+    };
+  }
+
+  const writable = await isPathWritable(resolved);
+  if (!writable) {
+    return {
+      path: resolved,
+      valid: false,
+      error: 'Alexandria cannot write to that folder. Choose another location.',
+      exists: Boolean(stat),
+      isArchive: false,
+      bookCount: 0,
+      manuscriptCount: 0,
+      canOfferStarterBooks: false,
+    };
+  }
+
+  if (!stat) {
+    return {
+      path: resolved,
+      valid: true,
+      error: null,
+      exists: false,
+      isArchive: false,
+      bookCount: 0,
+      manuscriptCount: 0,
+      empty: true,
+      canOfferStarterBooks: true,
+    };
+  }
+
+  const entries = await fs.readdir(resolved).catch(() => []);
+  const entrySet = new Set(entries);
+  const isArchive =
+    entrySet.has('books') ||
+    entrySet.has('manuscripts') ||
+    entrySet.has('state.json') ||
+    entrySet.has('notes') ||
+    entrySet.has('memory');
+
+  const [bookCount, manuscriptCount] = await Promise.all([
+    countSubdirs(path.join(resolved, 'books')),
+    countSubdirs(path.join(resolved, 'manuscripts')),
+  ]);
+
+  return {
+    path: resolved,
+    valid: true,
+    error: null,
+    exists: true,
+    isArchive,
+    bookCount,
+    manuscriptCount,
+    empty: entries.length === 0,
+    canOfferStarterBooks: bookCount === 0,
+  };
+}
+
+/**
+ * Seed the ten public-domain starter books into an archive that has no books yet.
+ * Never touches or overwrites books that already exist.
+ */
+export async function seedStarterBooks(archiveDir, { starterDir, onProgress } = {}) {
+  const base = path.resolve(archiveDir);
+  await ensureArchiveLayout(base);
+
+  const existingBooks = await countSubdirs(path.join(base, 'books'));
+  if (existingBooks > 0) {
+    return { seeded: 0, skipped: true };
+  }
+
+  if (!starterDir || !fsSync.existsSync(starterDir)) {
+    throw new Error('Starter books were not found in this installation.');
+  }
+
+  const corrections = JSON.parse(await fs.readFile(path.join(starterDir, 'library.json'), 'utf8'));
+  const epubs = (await fs.readdir(starterDir)).filter((n) => n.toLowerCase().endsWith('.epub')).sort();
+  const stageRelDir = path.join('inbox', `.starter-${process.pid}-${Date.now()}`);
+  const stageDir = path.join(base, stageRelDir);
+  await fs.mkdir(stageDir, { recursive: true });
+
+  let seeded = 0;
+  try {
+    for (let i = 0; i < epubs.length; i++) {
+      const filename = epubs[i];
+      const corr = corrections[filename] || {};
+      const label = corr.short || corr.title || filename.replace(/\.epub$/i, '');
+      if (typeof onProgress === 'function') {
+        onProgress({ current: i + 1, total: epubs.length, title: label });
+      }
+
+      const tempStageFile = path.join(stageDir, filename);
+      await fs.copyFile(path.join(starterDir, filename), tempStageFile);
+      try {
+        const { work } = await importEpubFile(base, path.join(stageRelDir, filename));
+        const metaPath = path.join(base, 'books', work.id, 'meta.json');
+        const existingMeta = JSON.parse(await fs.readFile(metaPath, 'utf8'));
+        await atomicWriteJson(metaPath, { ...existingMeta, ...corr });
+        seeded++;
+      } finally {
+        await fs.unlink(tempStageFile).catch(() => {});
+      }
+    }
+  } finally {
+    await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+    const inboxDir = path.join(base, 'inbox');
+    const remainingInbox = await fs.readdir(inboxDir).catch(() => []);
+    if (remainingInbox.length === 0) {
+      await fs.rmdir(inboxDir).catch(() => {});
+    }
+  }
+
+  return { seeded, skipped: false };
+}
+
+export function recordActiveArchive(config, archiveDir, max = MAX_RECENT_ARCHIVES) {
+  const normalized = normalizeDesktopConfig(config);
+  if (typeof archiveDir !== 'string' || !archiveDir.trim()) return normalized;
+  const resolved = path.resolve(archiveDir.trim());
+  const key = pathKey(resolved);
+  const entry = {
+    path: resolved,
+    name: path.basename(resolved) || resolved,
+    lastOpened: new Date().toISOString(),
+  };
+  const rest = normalized.recentArchives.filter((item) => pathKey(item.path) !== key);
+  return {
+    ...normalized,
+    activeArchive: resolved,
+    recentArchives: [entry, ...rest].slice(0, max),
+  };
+}
+
+export function shouldShowFirstRun({ cliArchiveDir, config, existsSync = fsSync.existsSync } = {}) {
+  if (typeof cliArchiveDir === 'string' && cliArchiveDir.trim()) {
+    return false;
+  }
+  const active = config && typeof config.activeArchive === 'string' ? config.activeArchive.trim() : '';
+  if (!active) return true;
+  try {
+    return !existsSync(path.resolve(active));
+  } catch {
+    return true;
+  }
+}
+
+export function formatWindowTitle(archiveDir, defaultDir) {
+  if (!archiveDir) return 'Alexandria';
+  const resolved = path.resolve(archiveDir);
+  if (defaultDir && pathKey(resolved) === pathKey(defaultDir)) {
+    return 'Alexandria';
+  }
+  const name = path.basename(resolved);
+  if (!name || name.toLowerCase() === 'alexandria') return 'Alexandria';
+  return `Alexandria — ${name}`;
+}

@@ -3,9 +3,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { safeResolve, ensureDir } from '../fs-atomic.mjs';
-import { parseMarkdown, normalizeHeading, slugifyHeading } from './markdown.mjs';
+import { parseMarkdown, normalizeHeading, slugifyHeading, extractOpening } from './markdown.mjs';
 
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 3;
 const MAX_FTS_TEXT_BYTES = 8 * 1024 * 1024; // Safety guard per single file for FTS
 const MAX_READ_CONCURRENCY = 32;
 
@@ -15,7 +15,36 @@ const VIDEO_EXTS = new Set(['.mp4', '.webm', '.mov', '.mkv']);
 const WORD_EXTS = new Set(['.docx', '.doc']);
 const TABLE_EXTS = new Set(['.csv', '.tsv']);
 
-const dbCache = new Map(); // resolvedArchiveDir -> { db, dbPath }
+const dbCache = new Map(); // resolvedArchiveDir -> { db, dbPath, lastSyncMs, bgSync }
+const archiveQueues = new Map(); // resolvedArchiveDir -> Promise chain (shared with store.mjs)
+const archiveWriteGen = new Map(); // resolvedArchiveDir -> monotonic mutation counter
+
+/**
+ * Serialize archive note index and filesystem mutations per archive so background
+ * syncs and concurrent writes can never race or drop newly created notes.
+ */
+export function enqueueArchiveOp(archiveDir, fn) {
+  const key = path.resolve(archiveDir);
+  const prev = archiveQueues.get(key) || Promise.resolve();
+  const next = prev.then(fn, fn);
+  archiveQueues.set(key, next.catch(() => {}));
+  return next;
+}
+
+export function bumpArchiveWriteGen(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const next = (archiveWriteGen.get(key) || 0) + 1;
+  archiveWriteGen.set(key, next);
+  return next;
+}
+
+export function getArchiveWriteGen(archiveDir) {
+  return archiveWriteGen.get(path.resolve(archiveDir)) || 0;
+}
+
+export function escapeSqlLike(str) {
+  return String(str || '').replace(/[\\%_]/g, '\\$&');
+}
 
 export function classifyExtension(ext) {
   const e = String(ext || '').toLowerCase();
@@ -51,6 +80,10 @@ function initSchema(db) {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS folders (
+      path TEXT PRIMARY KEY
+    );
+
     CREATE TABLE IF NOT EXISTS files (
       path TEXT PRIMARY KEY,
       folder TEXT NOT NULL,
@@ -61,6 +94,7 @@ function initSchema(db) {
       ext TEXT NOT NULL,
       kind TEXT NOT NULL,
       title TEXT NOT NULL,
+      opening TEXT NOT NULL DEFAULT '',
       mtime_ms REAL NOT NULL,
       size INTEGER NOT NULL,
       words INTEGER NOT NULL DEFAULT 0,
@@ -86,6 +120,9 @@ function initSchema(db) {
       kind TEXT NOT NULL,
       line INTEGER NOT NULL,
       snippet TEXT NOT NULL DEFAULT '',
+      sentence TEXT NOT NULL DEFAULT '',
+      link_start INTEGER NOT NULL DEFAULT 0,
+      link_end INTEGER NOT NULL DEFAULT 0,
       resolved_path TEXT,
       matched_by TEXT,
       status TEXT NOT NULL DEFAULT 'unresolved'
@@ -103,6 +140,11 @@ function initSchema(db) {
       status TEXT NOT NULL,
       done INTEGER NOT NULL,
       text TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS fts_map (
+      path TEXT PRIMARY KEY,
+      fts_rowid INTEGER NOT NULL
     );
 
     CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(
@@ -180,7 +222,7 @@ export async function openNoteIndex(archiveDir) {
     initSchema(db);
   }
 
-  dbCache.set(key, { db, dbPath });
+  dbCache.set(key, { db, dbPath, lastSyncMs: 0, bgSync: null });
   return db;
 }
 
@@ -294,6 +336,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     ext,
     kind,
     title: stem || name,
+    opening: '',
     mtime_ms: mtimeMs,
     size,
     words: 0,
@@ -311,8 +354,10 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
 
   if (kind === 'markdown') {
     const raw = await fsp.readFile(absPath, 'utf8');
-    const parsed = parseMarkdown(raw, { fallbackTitle: stem || name });
+    const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && raw.trim() === '';
+    const parsed = parseMarkdown(raw, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
     baseRecord.title = parsed.title;
+    baseRecord.opening = parsed.opening || '';
     baseRecord.words = parsed.words;
     baseRecord.has_frontmatter = parsed.frontMatter.hasFrontMatter ? 1 : 0;
     baseRecord.aliases = parsed.aliases;
@@ -331,6 +376,7 @@ async function parseFileForIndex(relPath, absPath, mtimeMs, size) {
     const raw = await fsp.readFile(absPath, 'utf8');
     const words = (raw.match(/\S+/g) || []).length;
     baseRecord.words = words;
+    baseRecord.opening = extractOpening(raw, 0, 140);
     baseRecord.ftsBody = raw.length <= MAX_FTS_TEXT_BYTES ? raw : raw.slice(0, MAX_FTS_TEXT_BYTES);
     return baseRecord;
   }
@@ -613,7 +659,17 @@ export function resolveLinkTarget(lookup, { target, heading = null, blockId = nu
   return { resolvedPath: null, status: 'unresolved', matchedBy: null, candidates: [] };
 }
 
+function recordAncestorsInDb(stmts, folderPath) {
+  if (!folderPath) return;
+  const parts = folderPath.split('/');
+  for (let i = 1; i <= parts.length; i++) {
+    stmts.upsertFolder.run(parts.slice(0, i).join('/'));
+  }
+}
+
 function writeFileRecordToDb(db, stmts, rec) {
+  recordAncestorsInDb(stmts, rec.folder);
+
   stmts.upsertFile.run(
     rec.path,
     rec.folder,
@@ -624,6 +680,7 @@ function writeFileRecordToDb(db, stmts, rec) {
     rec.ext,
     rec.kind,
     rec.title,
+    rec.opening || '',
     rec.mtime_ms,
     rec.size,
     rec.words,
@@ -650,6 +707,9 @@ function writeFileRecordToDb(db, stmts, rec) {
       link.kind,
       link.line,
       link.snippet,
+      link.sentence || link.snippet || '',
+      typeof link.sentenceStart === 'number' ? link.sentenceStart : 0,
+      typeof link.sentenceEnd === 'number' ? link.sentenceEnd : 0,
       null,
       null,
       link.external ? 'external' : 'unresolved'
@@ -666,28 +726,35 @@ function writeFileRecordToDb(db, stmts, rec) {
     stmts.insertTask.run(rec.path, task.line, task.status, task.done ? 1 : 0, task.text);
   }
 
-  stmts.deleteFts.run(rec.path);
+  const mapped = stmts.getFtsRowid.get(rec.path);
+  if (mapped) {
+    stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+    stmts.deleteFtsMap.run(rec.path);
+  }
   if (rec.ftsBody || rec.title) {
-    stmts.insertFts.run(rec.path, rec.title, rec.tags.join(' '), rec.ftsBody);
+    const res = stmts.insertFts.run(rec.path, rec.title, rec.tags.join(' '), rec.ftsBody);
+    stmts.upsertFtsMap.run(rec.path, Number(res.lastInsertRowid));
   }
 }
 
 function prepareStatements(db) {
   return {
+    upsertFolder: db.prepare('INSERT OR IGNORE INTO folders (path) VALUES (?)'),
+    clearFolders: db.prepare('DELETE FROM folders'),
     upsertFile: db.prepare(`
       INSERT OR REPLACE INTO files (
-        path, folder, name, stem, stem_lower, name_lower, ext, kind, title,
+        path, folder, name, stem, stem_lower, name_lower, ext, kind, title, opening,
         mtime_ms, size, words, has_frontmatter,
         aliases_json, tags_json, headings_json, blocks_json, tasks_json, features_json, frontmatter_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     deleteFile: db.prepare('DELETE FROM files WHERE path = ?'),
     deleteLinksForSource: db.prepare('DELETE FROM links WHERE source_path = ?'),
     insertLink: db.prepare(`
       INSERT INTO links (
         source_path, raw_target, target_path_raw, subpath, heading, block_id,
-        alias, kind, line, snippet, resolved_path, matched_by, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        alias, kind, line, snippet, sentence, link_start, link_end, resolved_path, matched_by, status
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `),
     updateLinkResolution: db.prepare(
       'UPDATE links SET resolved_path = ?, matched_by = ?, status = ? WHERE id = ?'
@@ -696,7 +763,10 @@ function prepareStatements(db) {
     insertTag: db.prepare('INSERT INTO tags (tag_lower, tag, source_path) VALUES (?, ?, ?)'),
     deleteTasksForSource: db.prepare('DELETE FROM tasks WHERE source_path = ?'),
     insertTask: db.prepare('INSERT INTO tasks (source_path, line, status, done, text) VALUES (?, ?, ?, ?, ?)'),
-    deleteFts: db.prepare('DELETE FROM notes_fts WHERE path = ?'),
+    getFtsRowid: db.prepare('SELECT fts_rowid FROM fts_map WHERE path = ?'),
+    upsertFtsMap: db.prepare('INSERT OR REPLACE INTO fts_map (path, fts_rowid) VALUES (?, ?)'),
+    deleteFtsMap: db.prepare('DELETE FROM fts_map WHERE path = ?'),
+    deleteFtsByRowid: db.prepare('DELETE FROM notes_fts WHERE rowid = ?'),
     insertFts: db.prepare('INSERT INTO notes_fts (path, title, tags, body) VALUES (?, ?, ?, ?)'),
   };
 }
@@ -741,86 +811,155 @@ async function mapConcurrent(items, limit, fn) {
 /**
  * Incrementally sync `<archive>/.alexandria/notes.db` with `<archive>/memory/notes/`.
  * Only reads & parses files whose `(mtimeMs, size)` changed since the last sync.
+ * Uses the per-archive write generation and queue so concurrent creates/saves can
+ * never be deleted or overwritten by a stale walk.
  */
-export async function syncNoteIndex(archiveDir) {
-  const db = await openNoteIndex(archiveDir);
-  const { files, folders } = await walkNotesRoot(archiveDir);
+export async function syncNoteIndex(archiveDir, { alreadyQueued = false } = {}) {
+  const runSync = async () => {
+    const db = await openNoteIndex(archiveDir);
+    const { files, folders } = await walkNotesRoot(archiveDir);
 
-  const existingRows = db.prepare('SELECT path, mtime_ms, size FROM files').all();
-  const existing = new Map();
-  for (const r of existingRows) {
-    existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
-  }
-
-  const seenPaths = new Set();
-  const toParse = [];
-  let structuralChange = false;
-
-  for (const f of files) {
-    seenPaths.add(f.path);
-    const prev = existing.get(f.path);
-    if (!prev) {
-      structuralChange = true;
-      toParse.push(f);
-    } else if (prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
-      toParse.push(f);
+    const existingRows = db.prepare('SELECT path, mtime_ms, size FROM files').all();
+    const existing = new Map();
+    for (const r of existingRows) {
+      existing.set(r.path, { mtimeMs: r.mtime_ms, size: r.size });
     }
-  }
 
-  const toDelete = [];
-  for (const p of existing.keys()) {
-    if (!seenPaths.has(p)) {
-      structuralChange = true;
-      toDelete.push(p);
+    const seenPaths = new Set();
+    const toParse = [];
+    let structuralChange = false;
+
+    for (const f of files) {
+      seenPaths.add(f.path);
+      const prev = existing.get(f.path);
+      if (!prev) {
+        structuralChange = true;
+        toParse.push(f);
+      } else if (prev.mtimeMs !== f.mtimeMs || prev.size !== f.size) {
+        toParse.push(f);
+      }
     }
-  }
 
-  if (toParse.length === 0 && toDelete.length === 0) {
-    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
-    return { db, folders, addedOrUpdated: 0, deleted: 0 };
-  }
+    const toDelete = [];
+    for (const p of existing.keys()) {
+      if (!seenPaths.has(p)) {
+        structuralChange = true;
+        toDelete.push(p);
+      }
+    }
 
-  const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
+    if (toParse.length === 0 && toDelete.length === 0) {
+      const stmts = prepareStatements(db);
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        stmts.clearFolders.run();
+        for (const fl of folders) stmts.upsertFolder.run(fl);
+        db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
+        db.exec('COMMIT');
+      } catch (err) {
+        try { db.exec('ROLLBACK'); } catch {}
+        throw err;
+      }
+      const entry = dbCache.get(path.resolve(archiveDir));
+      if (entry) entry.lastSyncMs = Date.now();
+      return { db, folders, addedOrUpdated: 0, deleted: 0 };
+    }
+
+    const parsedRaw = await mapConcurrent(toParse, MAX_READ_CONCURRENCY, async (f) => {
+      try {
+        return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
+      } catch (err) {
+        if (err && err.code === 'ENOENT') return null; // File vanished concurrently during scan
+        throw err;
+      }
+    });
+    const parsed = parsedRaw.filter(Boolean);
+
+    const stmts = prepareStatements(db);
+    db.exec('BEGIN IMMEDIATE');
     try {
-      return await parseFileForIndex(f.path, f.absPath, f.mtimeMs, f.size);
+      stmts.clearFolders.run();
+      for (const fl of folders) stmts.upsertFolder.run(fl);
+
+      for (const delPath of toDelete) {
+        stmts.deleteFile.run(delPath);
+        stmts.deleteLinksForSource.run(delPath);
+        stmts.deleteTagsForSource.run(delPath);
+        stmts.deleteTasksForSource.run(delPath);
+        const mapped = stmts.getFtsRowid.get(delPath);
+        if (mapped) {
+          stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+          stmts.deleteFtsMap.run(delPath);
+        }
+      }
+      for (const rec of parsed) {
+        writeFileRecordToDb(db, stmts, rec);
+      }
+
+      if (structuralChange || parsed.length > 0) {
+        resolveLinksInDb(db, stmts, null);
+      }
+      db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
+      db.exec('COMMIT');
     } catch (err) {
-      if (err && err.code === 'ENOENT') return null; // File vanished concurrently during scan
+      try { db.exec('ROLLBACK'); } catch {}
       throw err;
     }
-  });
-  const parsed = parsedRaw.filter(Boolean);
 
-  const stmts = prepareStatements(db);
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    for (const delPath of toDelete) {
-      stmts.deleteFile.run(delPath);
-      stmts.deleteLinksForSource.run(delPath);
-      stmts.deleteTagsForSource.run(delPath);
-      stmts.deleteTasksForSource.run(delPath);
-      stmts.deleteFts.run(delPath);
-    }
-    for (const rec of parsed) {
-      writeFileRecordToDb(db, stmts, rec);
-    }
+    const entry = dbCache.get(path.resolve(archiveDir));
+    if (entry) entry.lastSyncMs = Date.now();
+    return { db, folders, addedOrUpdated: parsed.length, deleted: toDelete.length };
+  };
 
-    // Re-resolve all links if files were added/deleted, or if any modified file could affect heading/block/alias targets
-    if (structuralChange || parsed.length > 0) {
-      resolveLinksInDb(db, stmts, null);
-    }
-    db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)').run('full_sync_done', '1');
-    db.exec('COMMIT');
-  } catch (err) {
-    try { db.exec('ROLLBACK'); } catch {}
-    throw err;
-  }
-
-  return { db, folders, addedOrUpdated: parsed.length, deleted: toDelete.length };
+  if (alreadyQueued) return runSync();
+  return enqueueArchiveOp(archiveDir, runSync);
 }
 
 export function isFullSyncDone(db) {
   const row = db.prepare('SELECT value FROM meta WHERE key = ?').get('full_sync_done');
   return row?.value === '1';
+}
+
+/**
+ * Return the ready SQLite handle immediately when a warm cache already exists,
+ * avoiding a full filesystem walk on every folder open or search keystroke.
+ * On first open of an existing saved index after startup, triggers one coalesced
+ * background sync so external edits are picked up without blocking the first screen.
+ */
+export async function ensureNoteIndexReady(archiveDir, { force = false } = {}) {
+  const db = await openNoteIndex(archiveDir);
+  if (force || !isFullSyncDone(db)) {
+    const res = await syncNoteIndex(archiveDir);
+    return { db: res.db, folders: res.folders };
+  }
+
+  const key = path.resolve(archiveDir);
+  const cached = dbCache.get(key);
+  if (cached && cached.lastSyncMs === 0 && !cached.bgSync) {
+    cached.bgSync = syncNoteIndex(archiveDir)
+      .catch(() => {})
+      .finally(() => {
+        const cur = dbCache.get(key);
+        if (cur) cur.bgSync = null;
+      });
+  }
+
+  const folders = db.prepare('SELECT path FROM folders ORDER BY path ASC').all().map((r) => r.path);
+  return { db, folders };
+}
+
+export async function recordIndexedFolder(archiveDir, folderPath) {
+  if (!folderPath) return;
+  const db = await openNoteIndex(archiveDir);
+  const stmts = prepareStatements(db);
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    recordAncestorsInDb(stmts, folderPath);
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch {}
+    throw err;
+  }
 }
 
 /**
@@ -871,7 +1010,11 @@ export async function removeIndexedPaths(archiveDir, relPaths) {
       stmts.deleteLinksForSource.run(p);
       stmts.deleteTagsForSource.run(p);
       stmts.deleteTasksForSource.run(p);
-      stmts.deleteFts.run(p);
+      const mapped = stmts.getFtsRowid.get(p);
+      if (mapped) {
+        stmts.deleteFtsByRowid.run(mapped.fts_rowid);
+        stmts.deleteFtsMap.run(p);
+      }
     }
     resolveLinksInDb(db, stmts, null);
     db.exec('COMMIT');
@@ -882,13 +1025,17 @@ export async function removeIndexedPaths(archiveDir, relPaths) {
 }
 
 /**
- * Query backlinks pointing at `relPath`.
+ * Query backlinks pointing at `relPath`, including the full sentence (or list item)
+ * holding the link and exact `[start, end]` character offsets of the link inside `text`.
  */
 export function queryBacklinks(db, relPath) {
-  return db.prepare(`
+  const rows = db.prepare(`
     SELECT
+      l.source_path AS path,
       l.source_path AS sourcePath,
+      f.title AS title,
       f.title AS sourceTitle,
+      f.folder AS folder,
       f.folder AS sourceFolder,
       l.raw_target AS raw,
       l.kind,
@@ -898,12 +1045,36 @@ export function queryBacklinks(db, relPath) {
       l.alias,
       l.line,
       l.snippet,
+      l.sentence,
+      l.link_start AS start,
+      l.link_end AS end,
       l.status
     FROM links l
     JOIN files f ON f.path = l.source_path
     WHERE l.resolved_path = ?
     ORDER BY l.source_path ASC, l.line ASC
   `).all(relPath);
+
+  return rows.map((r) => ({
+    path: r.path,
+    sourcePath: r.sourcePath,
+    title: r.title,
+    sourceTitle: r.sourceTitle,
+    folder: r.folder,
+    sourceFolder: r.sourceFolder,
+    text: r.sentence || r.snippet || '',
+    start: r.start,
+    end: r.end,
+    line: r.line,
+    raw: r.raw,
+    kind: r.kind,
+    subpath: r.subpath,
+    heading: r.heading,
+    blockId: r.blockId,
+    alias: r.alias,
+    snippet: r.snippet,
+    status: r.status,
+  }));
 }
 
 /**
@@ -939,7 +1110,7 @@ export function queryOutgoingLinks(db, relPath) {
 export function queryUnresolvedLinks(db, { folder = null, limit = 5000 } = {}) {
   const cap = Math.max(1, Math.min(50000, Number(limit) || 5000));
   if (folder) {
-    const prefix = `${folder}/%`;
+    const prefix = `${escapeSqlLike(folder)}/%`;
     return db.prepare(`
       SELECT
         source_path AS sourcePath,
@@ -951,7 +1122,7 @@ export function queryUnresolvedLinks(db, { folder = null, limit = 5000 } = {}) {
         status
       FROM links
       WHERE status IN ('unresolved', 'ambiguous', 'missing-heading', 'missing-block')
-        AND (source_path LIKE ? OR source_path = ?)
+        AND (source_path LIKE ? ESCAPE '\\' OR source_path = ?)
       ORDER BY source_path ASC, line ASC
       LIMIT ?
     `).all(prefix, folder, cap);
@@ -972,19 +1143,11 @@ export function queryUnresolvedLinks(db, { folder = null, limit = 5000 } = {}) {
   `).all(cap);
 }
 
-/**
- * Full-text search over indexed notes using FTS5 (local fallback & direct notes search).
- */
-export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limit = 50 } = {}) {
-  const q = String(rawQuery || '').trim();
-  if (!q) return [];
-  const cap = Math.max(1, Math.min(200, Number(limit) || 50));
-
-  // Build safe FTS5 match expression supporting phrases and prefix terms
+function buildFtsMatchExpr(rawQuery) {
   const tokens = [];
   const phraseRe = /"([^"]+)"|(\S+)/g;
   let m;
-  while ((m = phraseRe.exec(q)) !== null) {
+  while ((m = phraseRe.exec(rawQuery)) !== null) {
     if (m[1]) {
       const clean = m[1].replace(/"/g, '""').trim();
       if (clean) tokens.push(`"${clean}"`);
@@ -993,15 +1156,150 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
       if (clean) tokens.push(`"${clean}"*`);
     }
   }
-  if (tokens.length === 0) return [];
-  const matchExpr = tokens.join(' AND ');
+  return tokens.join(' AND ');
+}
+
+function parseMarkedSnippet(rawMarked) {
+  const s = String(rawMarked || '');
+  const openIdx = s.indexOf('\x01');
+  if (openIdx === -1) return { text: s, start: 0, end: 0 };
+  const closeIdx = s.indexOf('\x02', openIdx + 1);
+  const clean = s.replace(/\x01/g, '').replace(/\x02/g, '');
+  if (closeIdx === -1) return { text: clean, start: openIdx, end: openIdx };
+  return { text: clean, start: openIdx, end: Math.max(openIdx, closeIdx - 1) };
+}
+
+/**
+ * Fast title-first then body-words search for `GET /api/notes/list?q=...`.
+ * Returns `{ total, rows }` where body-only matches include `match: { text, start, end }`.
+ */
+export function queryListSearch(
+  db,
+  rawQuery,
+  { folder = '', recursive = true, tag = null, kind = null, limit = 100, offset = 0 } = {}
+) {
+  const q = String(rawQuery || '').trim();
+  const qLower = q.toLowerCase();
+  const cap = Math.max(1, Math.min(500, Number(limit) || 100));
+  const off = Math.max(0, Number(offset) || 0);
+
+  const scopeConds = [];
+  const scopeParams = [];
+  if (folder) {
+    if (recursive) {
+      scopeConds.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+      scopeParams.push(folder, `${escapeSqlLike(folder)}/%`);
+    } else {
+      scopeConds.push('f.folder = ?');
+      scopeParams.push(folder);
+    }
+  } else if (!recursive) {
+    scopeConds.push("f.folder = ''");
+  }
+  if (kind) {
+    scopeConds.push('f.kind = ?');
+    scopeParams.push(String(kind));
+  }
+  if (tag) {
+    const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();
+    scopeConds.push('EXISTS (SELECT 1 FROM tags t WHERE t.source_path = f.path AND t.tag_lower = ?)');
+    scopeParams.push(tLower);
+  }
+  const scopeSql = scopeConds.length ? `AND ${scopeConds.join(' AND ')}` : '';
+
+  // 1. Title matches first (exact, prefix, then substring)
+  const likeSub = `%${qLower.replace(/[%_\\]/g, '\\$&')}%`;
+  const likePre = `${qLower.replace(/[%_\\]/g, '\\$&')}%`;
+  const titleRows = db.prepare(`
+    SELECT
+      f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
+      f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
+      CASE
+        WHEN lower(f.title) = ? THEN 0
+        WHEN lower(f.title) LIKE ? ESCAPE '\\' THEN 1
+        ELSE 2
+      END AS title_rank
+    FROM files f
+    WHERE (lower(f.title) LIKE ? ESCAPE '\\' OR f.stem_lower LIKE ? ESCAPE '\\')
+      ${scopeSql}
+    ORDER BY title_rank ASC, f.mtime_ms DESC, f.path ASC
+    LIMIT 500
+  `).all(qLower, likePre, likeSub, likeSub, ...scopeParams);
+
+  const seen = new Set(titleRows.map((r) => r.path));
+  const combined = titleRows.map((r) => ({ ...r, match: null }));
+
+  // 2. Words (body/tags) matches via FTS5 (rank without snippet first; compute snippets only for the returned page)
+  const matchExpr = buildFtsMatchExpr(q);
+  if (matchExpr) {
+    try {
+      const ftsRows = db.prepare(`
+        SELECT
+          notes_fts.rowid AS fts_rowid,
+          f.path, f.folder, f.name, f.ext, f.kind, f.title, f.opening, f.words,
+          f.mtime_ms, f.size, f.has_frontmatter, f.tags_json, f.aliases_json,
+          bm25(notes_fts, 10.0, 5.0, 1.0) AS rank
+        FROM notes_fts
+        JOIN files f ON f.path = notes_fts.path
+        WHERE notes_fts MATCH ?
+          ${scopeSql}
+        ORDER BY rank ASC
+        LIMIT 500
+      `).all(matchExpr, ...scopeParams);
+
+      for (const r of ftsRows) {
+        if (seen.has(r.path)) continue;
+        seen.add(r.path);
+        combined.push({ ...r, _ftsRowid: r.fts_rowid, match: null });
+      }
+    } catch {
+      // Malformed FTS syntax falls back cleanly to title matches
+    }
+  }
+
+  const page = combined.slice(off, off + cap);
+  const ftsPageRows = page.filter((r) => r._ftsRowid !== undefined);
+  if (matchExpr && ftsPageRows.length > 0) {
+    try {
+      const placeholders = ftsPageRows.map(() => '?').join(',');
+      const snippetRows = db.prepare(
+        `SELECT rowid, snippet(notes_fts, 3, char(1), char(2), '…', 24) AS marked_snippet FROM notes_fts WHERE notes_fts MATCH ? AND rowid IN (${placeholders})`
+      ).all(matchExpr, ...ftsPageRows.map((r) => r._ftsRowid));
+      const byRowid = new Map(snippetRows.map((s) => [s.rowid, s.marked_snippet]));
+      for (const r of ftsPageRows) {
+        r.match = parseMarkedSnippet(byRowid.get(r._ftsRowid) || '');
+        delete r._ftsRowid;
+      }
+    } catch {
+      for (const r of ftsPageRows) {
+        r.match = { text: '', start: 0, end: 0 };
+        delete r._ftsRowid;
+      }
+    }
+  }
+
+  return {
+    total: combined.length,
+    rows: page,
+  };
+}
+
+/**
+ * Full-text search over indexed notes using FTS5 (local fallback & direct notes search).
+ */
+export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limit = 50 } = {}) {
+  const q = String(rawQuery || '').trim();
+  if (!q) return [];
+  const cap = Math.max(1, Math.min(200, Number(limit) || 50));
+  const matchExpr = buildFtsMatchExpr(q);
+  if (!matchExpr) return [];
 
   const conditions = ['notes_fts MATCH ?'];
   const params = [matchExpr];
 
   if (folder) {
-    conditions.push('(f.folder = ? OR f.folder LIKE ?)');
-    params.push(folder, `${folder}/%`);
+    conditions.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+    params.push(folder, `${escapeSqlLike(folder)}/%`);
   }
   if (tag) {
     const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();
@@ -1019,6 +1317,7 @@ export function querySearchNotes(db, rawQuery, { folder = null, tag = null, limi
         f.ext,
         f.kind,
         f.title,
+        f.opening,
         f.words,
         f.mtime_ms AS mtimeMs,
         snippet(notes_fts, 3, '[[', ']]', '…', 24) AS snippet,

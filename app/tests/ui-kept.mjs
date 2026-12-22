@@ -36,6 +36,14 @@ try {
     await page.reload();
     await page.waitForSelector('.page.library');
     if (await worn() !== chosen) throw new Error('Chose ' + chosen + ', got ' + await worn());
+    // The way in from outside: the plain address, and one that names a theme for this visit only.
+    const open = async rest => { await page.goto('about:blank'); await page.goto(srv.baseUrl + rest); await page.waitForSelector('.page.library'); return worn(); };
+    let got = await open('/');
+    if (got !== chosen) throw new Error('Chose ' + chosen + ', and the plain address opened ' + got);
+    got = await open('/?theme=tacet');
+    if (!got.startsWith('tacet ')) throw new Error('Asked for tacet, got ' + got);
+    got = await open('/');
+    if (got !== chosen) throw new Error('A theme named once replaced ' + chosen + ' with ' + got);
   });
 
   await runner.check('words whose save failed outlast a new theme and a reload, and are sent again', async () => {
