@@ -6,11 +6,13 @@
      #human-memory/f/<folder>      a folder
      #human-memory/n/<path>        a note (mind/note.js)
      #human-memory/new/<folder>    a new one in that folder
-     #human-memory/trash           what you threw away */
+     #human-memory/trash           what you threw away
+     #human-memory/movein          moving in from Obsidian (mind/movein.js) */
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { daybook, toToday } from '../mind/daybook.js';
 import { column, contents, newNote, nowOpen, parent, setOpen, trash } from '../mind/folders.js';
+import { backOut, moveIn } from '../mind/movein.js';
 import { note } from '../mind/note.js';
 
 export function mount(main, r, ctx) {
@@ -21,6 +23,11 @@ export function mount(main, r, ctx) {
     side = h('aside', { class: 'nt-side' }),
     page = h('div', { class: 'page mind nts even' }, col, leaf, side);
   main.append(page);
+  if (kind === 'movein') {
+    moveIn({ page });
+    ctx.onKey(['Escape'], backOut);
+    return {};
+  }
   const folder = kind === 'f' || kind === 'new' ? path : kind === 'n' ? parent(path) : '';
   const P = setOpen({ page, col, leaf, side, folder, path: kind === 'n' ? path : null, stop: [] });
   column(P);

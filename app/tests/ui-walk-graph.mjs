@@ -194,9 +194,9 @@ try {
 
     try {
       await page.locator('#ask').click();
-      await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
-      await page.waitForSelector('.summon.composer .ask-agents button[data-agent="claude"]:not([disabled])', { timeout: 5000 });
-      const askInput = page.locator('.summon.composer .ask-input');
+      await page.waitForSelector('.dl-line', { timeout: 5000 });
+      await page.waitForSelector('.dl-who button[data-agent="claude"]', { timeout: 5000 });
+      const askInput = page.locator('.dl-line');
       await askInput.fill(`@claude switch the celestial chart to ${targetCondition}`);
       await askInput.press('Enter');
 

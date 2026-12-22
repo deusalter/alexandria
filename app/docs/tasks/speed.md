@@ -8,9 +8,11 @@ Make Alexandria feel instant, on a laptop, with a real person's archive. You own
 | Next chapter on screen | 50 ms | 50 ms |
 | Go to another place | 100 ms | 150 ms |
 | First search result as you type | 50 ms | 150 ms |
-| Memory, server and page together, after ten minutes | 300 MB | 600 MB |
+| Memory, server and page together, after ten minutes (private working set) | 300 MB | 600 MB |
 | Any graph while it moves, 1920×1080 | 60 frames | 60 frames |
 | Processor while nothing moves | under 1% | under 1% |
+
+Memory budgets count private working set (`WorkingSetPrivate` on Windows, as Task Manager shows it) summed across all app processes; report summed total working set (`WorkingSetSize`, which counts shared executable and system DLL pages once per process) beside it so the two numbers are never confused.
 
 1. **Measure first.** One command, `node scripts/bench.mjs`, that prints this table for a given archive in about a minute. Run each measure enough times to give a middle value and a spread. Other threads share this computer, so write down the load, and compare two versions by alternating them, never one after the other.
 2. **Then the worst number.** Profile it, fix the cause, measure again, one pull request each with both numbers. Do not trade away looks: nothing may change on screen except speed.

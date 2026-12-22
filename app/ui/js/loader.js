@@ -20,6 +20,7 @@ export const THEME_IDS = [
 const PLACE_CSS_ORDER = [
   'css/library.css',
   'css/notes.css',
+  'css/adding.css',
   'css/stand.css',
   'css/details.css',
   'css/studio.css',
@@ -39,8 +40,8 @@ const PLACE_CSS_ORDER = [
 ];
 
 const PLACE_SPECS = {
-  library: { css: ['css/library.css', 'css/stand.css', 'css/details.css'], load: () => import('./places/library.js') },
-  reader: { css: ['css/notes.css', 'css/page.css'], load: () => import('./places/reader.js') },
+  library: { css: ['css/library.css', 'css/adding.css', 'css/stand.css', 'css/details.css'], load: () => import('./places/library.js') },
+  reader: { css: ['css/notes.css', 'css/adding.css', 'css/page.css'], load: () => import('./places/reader.js') },
   studio: { css: ['css/notes.css', 'css/studio.css', 'css/page.css'], load: () => import('./places/studio.js') },
   'human-memory': { css: ['css/notes.css', 'css/mind.css'], load: () => import('./places/your-memory.js') },
   'agent-memory': { css: ['css/mind.css'], load: () => import('./places/agents-memory.js') },
@@ -55,7 +56,7 @@ const PLACE_SPECS = {
 
 const OVERLAY_CSS = {
   search: ['css/search.css'],
-  ask: ['css/ask.css', 'css/arrange.css'],
+  ask: ['css/ask.css', 'css/arrange.css', 'css/mind.css'],
 };
 
 const cssLoaded = new Set();
