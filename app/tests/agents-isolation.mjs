@@ -85,12 +85,13 @@ async function main() {
       }
     });
 
-    await check('Codex always disables shell, unified_exec, view_image, code_mode_host, user config, and subagents', () => {
+    await check('Codex always disables shell, unified_exec, view_image, apps/plugins/hooks/browser/computer, user config, and subagents (while keeping MCP working)', () => {
       const bin = { executable: 'fake-codex', prefixArgs: [] };
       const inv = buildAgentInvocation('codex', bin, '/tmp/empty-dir', 'Hello', { useMcp: false, mcpArgs: [] });
       assert.ok(inv.args.includes('--ignore-user-config'));
       assert.ok(inv.args.includes('--ignore-rules'));
       assert.ok(inv.args.includes('--no-subagents'));
+      assert.ok(!inv.args.includes('code_mode_host'), 'code_mode_host must stay enabled so Codex can invoke Alexandria MCP tools');
       for (const feat of CODEX_DISABLED_FEATURES) {
         let found = false;
         for (let i = 0; i < inv.args.length - 1; i++) {

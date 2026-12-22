@@ -391,7 +391,6 @@ export const CODEX_DISABLED_FEATURES = [
   'shell_tool',
   'unified_exec',
   'view_image',
-  'code_mode_host',
   'apps',
   'plugins',
   'hooks',
@@ -708,6 +707,8 @@ export async function streamAgentReply({
         throw new Error('Refusing to start agent inside the archive directory.');
       }
       for (const arg of invocation.args) {
+        // Antigravity passes the user prompt via -p=<prompt>; check only non-prompt CLI arguments.
+        if (agent === 'antigravity' && String(arg).startsWith('-p=')) continue;
         const cmp = isWin ? String(arg).toLowerCase() : String(arg);
         if (cmp.includes(normArch) || cmp.includes(normArchFwd)) {
           throw new Error('Refusing to pass the archive path in agent CLI arguments.');
@@ -871,6 +872,6 @@ export async function streamAgentReply({
     });
   } finally {
     if (mcpSession) await mcpSession.cleanup().catch(() => {});
-    await fs.rm(emptyWorkDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(emptyWorkDir, { recursive: true, force: true, maxRetries: 6, retryDelay: 120 }).catch(() => {});
   }
 }
