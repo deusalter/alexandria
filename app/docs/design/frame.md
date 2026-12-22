@@ -165,6 +165,15 @@ An empty archive opens on the Library with ten classics in outline. *Add your ow
 - A book you have already is not added twice. Its row says so, with *Replace* and *Keep both*.
 - Nothing is asked before it is added. What the file got wrong is put right in Details, afterwards, or never.
 
+## Highlights that wait for their book
+
+What you marked in another reader, in a book you do not have, waits on a page of its own: *Waiting for their book*, among the choices of the Library while any wait, and nowhere otherwise. At the left the books, in outline; at the right what you marked in the one in hand, in the book's face, with your own note under it in yours.
+
+- *Add the book* is the main act. When it comes, what waited for it is in its place, and you are in the Library with the book in hand.
+- *Match a book* is for one that has another name here; the likeliest come first. If none of the words are in it, nothing changes.
+- A book you have, but in another edition, is drawn as yours.
+- *Leave out* asks nothing and can be undone. The last one out takes you back to the Library.
+
 ## A book's details
 
 The book at the left, bound as you say; its fields at the right. No Save: a field keeps itself when you leave it or pause, says *Saved* with *Undo*, and if it could not, keeps your words and offers to try again. *Remove* is at the foot, asks nothing, and can be undone there and from Settings. Your notes stay in any case.
