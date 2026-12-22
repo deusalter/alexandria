@@ -6,7 +6,7 @@
 
 import crypto from 'node:crypto';
 import { todayIso } from '../fs-atomic.mjs';
-import { probeSingleAgent, streamAgentReply } from '../agents/cli.mjs';
+import { getAgentIsolation, getConversationRunner, probeSingleAgent, streamAgentReply } from '../agents/cli.mjs';
 import {
   getExclusions,
   loadArchiveExclusionMap,
@@ -26,10 +26,11 @@ import { countWords, locateVerbatimQuote } from './text-utils.mjs';
 import { resolveArchiveRefText } from './units.mjs';
 
 export const VALID_AGENT_IDS = ['claude', 'codex', 'antigravity'];
-// Only CLIs that enforce true zero-tool, passage-only isolation are permitted for live judging.
-// Codex and Antigravity CLIs currently expose shell or file-reading tools even in sandbox/plan mode
-// and are rejected for live judging until their CLIs support disabling all tools.
+// Connection judging currently remains limited to Claude Code; contest replies use
+// CONTEST_ANSWER_AGENT_IDS below across every CLI marked isolated in agents/cli.mjs
+// (all run with useMcp: false and zero file or shell tools).
 export const JUDGE_AGENT_IDS = ['claude'];
+export const CONTEST_ANSWER_AGENT_IDS = VALID_AGENT_IDS.filter((id) => getAgentIsolation(id).isolated);
 export const VALID_DISCOVERY_KINDS = [
   'echo',
   'argument',
@@ -66,6 +67,16 @@ export function assertIsolatedJudgeAgent(agentId) {
   if (!JUDGE_AGENT_IDS.includes(agentId)) {
     const err = new Error(
       `Agent ${agentId} cannot be restricted to the two passages alone (its CLI does not support disabling file and shell tools). Use ${JUDGE_AGENT_IDS.join(' or ')} for connection judging.`
+    );
+    err.statusCode = 400;
+    throw err;
+  }
+}
+
+export function assertIsolatedContestAgent(agentId) {
+  if (!getAgentIsolation(agentId).isolated) {
+    const err = new Error(
+      `Agent ${agentId} cannot be restricted to the two passages alone. Use ${CONTEST_ANSWER_AGENT_IDS.join(', ')} to answer a contested discovery.`
     );
     err.statusCode = 400;
     throw err;
@@ -322,6 +333,8 @@ export async function runIsolatedAgentPrompt({
   signal = null,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   bin = null,
+  onDelta = null,
+  allowContestAgents = false,
 }) {
   const agentId = normalizeAgentId(agent);
   if (!agentId) {
@@ -329,15 +342,19 @@ export async function runIsolatedAgentPrompt({
     err.statusCode = 400;
     throw err;
   }
-  assertIsolatedJudgeAgent(agentId);
+  const activeRunner = getConversationRunner();
+  if (!activeRunner) {
+    if (allowContestAgents) assertIsolatedContestAgent(agentId);
+    else assertIsolatedJudgeAgent(agentId);
+  }
   if (signal?.aborted) {
     const err = new Error('Discovery check cancelled.');
     err.aborted = true;
     throw err;
   }
 
-  const resolvedBin = bin || await resolveInstalledJudgeBin(agentId);
-  if (!resolvedBin) {
+  const resolvedBin = activeRunner ? null : (bin || await resolveInstalledJudgeBin(agentId));
+  if (!activeRunner && !resolvedBin) {
     const err = new Error(`Agent ${agentId} is not installed.`);
     err.statusCode = 503;
     throw err;
@@ -349,6 +366,7 @@ export async function runIsolatedAgentPrompt({
       prompt,
       archiveDir,
       signal,
+      onDelta,
       useMcp: false,
       timeoutMs,
       bin: resolvedBin,
@@ -541,6 +559,151 @@ function stripCodeFence(text) {
   const m2 = trimmed.match(/^```(?:json|JSON)?[ \t]*([\s\S]*?)[ \t]*```$/);
   if (m2) return m2[1].trim();
   return trimmed;
+}
+
+/**
+ * Incrementally decode a top-level string field (such as "text") from a streaming JSON
+ * reply so the person sees plain prose as it arrives rather than raw JSON syntax.
+ */
+export function createJsonFieldStreamer(fieldName, onDelta) {
+  if (typeof onDelta !== 'function') return () => {};
+  let started = false;
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  let unicodeHex = null;
+  let strBuf = '';
+  let keyMode = false;
+  let expectKey = false;
+  let matchedKey = false;
+  let afterColon = false;
+  let streaming = false;
+  let finished = false;
+  let pendingHighSurrogate = '';
+
+  return (chunk) => {
+    if (finished || typeof chunk !== 'string' || !chunk) return;
+    let batch = '';
+    const emitChar = (ch) => {
+      const code = ch.charCodeAt(0);
+      if (pendingHighSurrogate) {
+        if (code >= 0xDC00 && code <= 0xDFFF) {
+          batch += pendingHighSurrogate + ch;
+          pendingHighSurrogate = '';
+          return;
+        }
+        batch += pendingHighSurrogate;
+        pendingHighSurrogate = '';
+      }
+      if (code >= 0xD800 && code <= 0xDBFF) {
+        pendingHighSurrogate = ch;
+        return;
+      }
+      batch += ch;
+    };
+    const pushChar = (ch) => {
+      if (streaming) emitChar(ch);
+      else if (keyMode) strBuf += ch;
+    };
+
+    for (let i = 0; i < chunk.length && !finished; i++) {
+      const ch = chunk[i];
+      if (!started) {
+        if (ch === '{') {
+          started = true;
+          depth = 1;
+          expectKey = true;
+        }
+        continue;
+      }
+
+      if (inString) {
+        if (unicodeHex !== null) {
+          if (/[0-9a-fA-F]/.test(ch)) {
+            unicodeHex += ch;
+            if (unicodeHex.length === 4) {
+              pushChar(String.fromCharCode(parseInt(unicodeHex, 16)));
+              unicodeHex = null;
+            }
+          } else {
+            unicodeHex = null;
+          }
+          continue;
+        }
+        if (escape) {
+          escape = false;
+          if (ch === 'u') { unicodeHex = ''; continue; }
+          if (ch === 'n') pushChar('\n');
+          else if (ch === 'r') pushChar('\r');
+          else if (ch === 't') pushChar('\t');
+          else if (ch === 'b') pushChar('\b');
+          else if (ch === 'f') pushChar('\f');
+          else pushChar(ch);
+          continue;
+        }
+        if (ch === '\\') { escape = true; continue; }
+        if (ch === '"') {
+          inString = false;
+          if (streaming) {
+            if (pendingHighSurrogate) {
+              batch += pendingHighSurrogate;
+              pendingHighSurrogate = '';
+            }
+            streaming = false;
+            finished = true;
+          } else if (keyMode) {
+            keyMode = false;
+            matchedKey = strBuf === fieldName;
+            strBuf = '';
+            expectKey = false;
+          }
+          continue;
+        }
+        pushChar(ch);
+        continue;
+      }
+
+      if (ch === '"') {
+        inString = true;
+        escape = false;
+        unicodeHex = null;
+        if (depth === 1 && expectKey) {
+          keyMode = true;
+          strBuf = '';
+        } else if (depth === 1 && matchedKey && afterColon) {
+          streaming = true;
+          matchedKey = false;
+          afterColon = false;
+        }
+        continue;
+      }
+
+      if (ch === '{' || ch === '[') {
+        depth += 1;
+        matchedKey = false;
+        afterColon = false;
+      } else if (ch === '}' || ch === ']') {
+        depth -= 1;
+        matchedKey = false;
+        afterColon = false;
+        if (depth <= 0) finished = true;
+      } else if (depth === 1) {
+        if (ch === ':' && matchedKey) {
+          afterColon = true;
+        } else if (ch === ',') {
+          expectKey = true;
+          matchedKey = false;
+          afterColon = false;
+        } else if (!/\s/.test(ch)) {
+          if (afterColon) {
+            matchedKey = false;
+            afterColon = false;
+          }
+        }
+      }
+    }
+    if (batch) onDelta(batch);
+  };
 }
 
 /**
@@ -861,6 +1024,8 @@ export async function invokeAgentWithAudit({
   signal,
   timeoutMs,
   runnerMeta,
+  onDelta = null,
+  allowContestAgents = false,
 }) {
   if (signal?.aborted) {
     const err = new Error('Discovery check cancelled.');
@@ -869,10 +1034,14 @@ export async function invokeAgentWithAudit({
     throw err;
   }
 
+  const globalRunner = typeof runner === 'function' ? null : getConversationRunner();
+  const hasRunner = typeof runner === 'function' || typeof globalRunner === 'function';
+
   let preResolvedBin = null;
-  if (typeof runner !== 'function') {
+  if (!hasRunner) {
     try {
-      assertIsolatedJudgeAgent(agentId);
+      if (allowContestAgents) assertIsolatedContestAgent(agentId);
+      else assertIsolatedJudgeAgent(agentId);
     } catch (err) {
       if (err && typeof err === 'object') err.dispatched = false;
       throw err;
@@ -906,9 +1075,31 @@ export async function invokeAgentWithAudit({
 
   let raw;
   try {
-    raw = typeof runner === 'function'
-      ? await runner({ agent: agentId, prompt, signal, timeoutMs, purpose: runnerMeta.purpose, ...runnerMeta.extra })
-      : await runIsolatedAgentPrompt({ agent: agentId, prompt, archiveDir, signal, timeoutMs, bin: preResolvedBin });
+    if (typeof runner === 'function') {
+      raw = await runner({ agent: agentId, prompt, signal, timeoutMs, onDelta, purpose: runnerMeta.purpose, ...runnerMeta.extra });
+    } else if (globalRunner) {
+      raw = await streamAgentReply({
+        agent: agentId,
+        prompt,
+        archiveDir,
+        signal,
+        onDelta,
+        useMcp: false,
+        timeoutMs,
+        runner: globalRunner,
+      });
+    } else {
+      raw = await runIsolatedAgentPrompt({
+        agent: agentId,
+        prompt,
+        archiveDir,
+        signal,
+        timeoutMs,
+        bin: preResolvedBin,
+        onDelta,
+        allowContestAgents,
+      });
+    }
   } catch (err) {
     if (err && typeof err === 'object') err.dispatched = true;
     throw err;
@@ -1126,6 +1317,7 @@ export async function answerContestedDiscovery(
     objection = null,
     runner = null,
     signal = null,
+    onDelta = null,
     timeoutMs = DEFAULT_TIMEOUT_MS,
     date = null,
   } = {}
@@ -1141,8 +1333,8 @@ export async function answerContestedDiscovery(
     err.statusCode = 400;
     throw err;
   }
-  if (typeof runner !== 'function') {
-    assertIsolatedJudgeAgent(agentId);
+  if (typeof runner !== 'function' && !getConversationRunner()) {
+    assertIsolatedContestAgent(agentId);
   }
 
   const verbatimObjection = typeof objection === 'string' && objection.trim()
@@ -1189,6 +1381,8 @@ export async function answerContestedDiscovery(
     objection: verbatimObjection,
   });
 
+  const streamTextDelta = typeof onDelta === 'function' ? createJsonFieldStreamer('text', onDelta) : null;
+
   const { raw, outboundId } = await invokeAgentWithAudit({
     archiveDir,
     agentId,
@@ -1197,6 +1391,8 @@ export async function answerContestedDiscovery(
     runner,
     signal,
     timeoutMs,
+    onDelta: streamTextDelta,
+    allowContestAgents: true,
     runnerMeta: { purpose: 'contest-answer', extra: { discovery } },
     items: [
       {

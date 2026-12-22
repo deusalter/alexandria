@@ -45,7 +45,7 @@ const CALLOUT_TONES = {
   info: 'note',
   abstract: 'note',
   todo: 'note',
-  tip: 'note',
+  tip: 'good',
   question: 'note',
   example: 'note',
   success: 'good',

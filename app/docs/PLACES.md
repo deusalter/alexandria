@@ -55,6 +55,7 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | File | Owns |
 |---|---|
 | `archive.js` | the archive in memory (`A`), asking the server (`api`), reading it again (`refresh`) |
+| `live.js` | what another window, an agent or your own editor writes: reads it, and draws the open place again when nothing is in your hands |
 | `notes.js` | saving, changing and removing marks and notes, and the form they are written in |
 | `store.js` | what the interface remembers (`state.json` in the archive) |
 | `router.js` | addresses, Back and Forward, scroll positions, where a thing can be seen (`hrefFor`) |
