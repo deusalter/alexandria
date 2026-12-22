@@ -10,9 +10,11 @@ const inNotes = (rel) => rel.slice(NOTES.length);
 const refOf = (rel) => noteRef(inNotes(rel));
 const isPrivate = (doc, rel) => !evaluateAgentAccess(doc, inNotes(rel)).allowed;
 
-/** The lines that tell one page from another, without the short ones every page has. */
+/** The lines that tell one page from another, without the short ones every page has, unless it has no others. */
 function tellingLines(buf) {
-  return new Set(buf.toString('utf8').split(/\r?\n/).map((l) => l.trim()).filter((l) => l.length >= 12));
+  const all = buf.toString('utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const long = all.filter((l) => l.length >= 12);
+  return new Set(long.length >= 3 ? long : all);
 }
 
 /** Whether half of either page is in the other. */
@@ -29,7 +31,8 @@ function areTheSamePage(a, b) {
  * kept them out since:
  * - a note that is not here now, if it was private that day, or if any note was made private since. Which
  *   of the notes that was cannot be known once its words were edited, so all of them stay private;
- * - a note that is here now and gets the words of a page that is private under another name.
+ * - a note that is here now and gets the words of a page that is private under another name, or whose name
+ *   now belongs to quite another page, if any note was made private since.
  * A note you allowed by its own name stays allowed. `comingBack` is `[{ path, existedBefore, buf }]`.
  */
 export async function notesToKeepPrivate(base, record, comingBack) {
@@ -82,13 +85,18 @@ export async function notesToKeepPrivate(base, record, comingBack) {
     return [...since].some((p) => !inRecord.has(p) && !broughtByRestore.has(p) && isPrivate(now, p));
   };
 
-  const keep = [];
-  const returning = open.filter((x) => !x.existedBefore);
-  if (returning.length > 0) {
-    const all = await madePrivateSince();
-    for (const x of returning) if (all || isPrivate(then, x.path)) keep.push(x.path);
+  const keep = new Set();
+  let answer = null;
+  const anyMadePrivate = () => (answer ??= madePrivateSince());
+  for (const x of open) {
+    if (!x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
   }
   const replaced = open.filter((x) => x.existedBefore).map((x) => ({ ...x, lines: tellingLines(x.buf) }));
+  for (const x of replaced) {
+    if (x.lines.size === 0) continue;
+    const buf = await fs.readFile(safeResolve(base, ...x.path.split('/'))).catch(() => Buffer.alloc(0));
+    if (!areTheSamePage(x, { buf, lines: tellingLines(buf) }) && (await anyMadePrivate())) keep.add(x.path);
+  }
   if (replaced.length > 0 && live.length > 0) {
     const byLine = new Map(); // so each page is compared only with the private pages that share a line
     const privatePages = new Array(live.length);
@@ -105,10 +113,10 @@ export async function notesToKeepPrivate(base, record, comingBack) {
     }
     for (const x of replaced) {
       const near = new Set([...x.lines, `=${x.buf.length}`].flatMap((key) => byLine.get(key) || []));
-      if ([...near].some((p) => areTheSamePage(x, p))) keep.push(x.path);
+      if ([...near].some((p) => areTheSamePage(x, p))) keep.add(x.path);
     }
   }
-  return keep.sort();
+  return [...keep].sort();
 }
 
 export async function keepNotesPrivate(base, paths) {

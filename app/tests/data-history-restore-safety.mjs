@@ -116,6 +116,44 @@ try {
     assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
   });
 
+  await check('a private note comes back private when its words changed since and a new note has its old name', async () => {
+    const dir = await archive('private-taken', { [note('Journal')]: JOURNAL, [note('Pins')]: 'pin 4821\nbank Ab\n', [note('Edited')]: 'One line.\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await setFolderAgentAccess(dir, 'Private', false);
+    for (const n of ['Journal', 'Pins']) await moveNoteOrFolder(dir, `${n}.md`, `Private/${n}.md`);
+    await write(dir, note('Private/Journal'), 'Every word of this page is new.\n');
+    await write(dir, note('Private/Pins'), 'pin 4821\nbank Ab\ndoor 9\n');
+    for (const n of ['Journal', 'Pins']) await write(dir, note(n), 'Shopping: bread and two lemons.\n');
+    await write(dir, note('Edited'), 'One line.\nAnd another.\n');
+    const there = await restoreArchiveToDaySafe(dir, day.id);
+    assert.deepEqual(there.madePrivate, [note('Journal'), note('Pins')]);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Edited.md'), true, 'A page that was only written on stays as open as it was');
+  });
+
+  await check('a private note edited between a crash and the next start stays private', async () => {
+    const dir = await archive('private-crash', { [note('Journal')]: JOURNAL, [note('Other')]: 'day\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await setFolderAgentAccess(dir, 'Private', false);
+    await moveNoteOrFolder(dir, 'Journal.md', 'Private/Journal.md');
+    await write(dir, note('Other'), 'now\n');
+    await assert.rejects(restoreArchiveToDaySafe(dir, day.id, { _faultAfter: 'mid-swap' }), { code: 'SIMULATED_CRASH' });
+    assert.equal(await read(dir, note('Journal')), JOURNAL);
+    await fs.appendFile(abs(dir, note('Journal')), 'One more line.\n');
+    assert.equal((await recoverInterruptedHistoryRestore(dir)).endedIn, 'old');
+    assert.equal(await read(dir, note('Journal')), `${JOURNAL}One more line.\n`);
+    assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
+  });
+
+  await check('a record that cannot be written does not turn a finished restore into a failure', async () => {
+    const dir = await archive('no-record', { [note('1')]: 'day 1\n' });
+    const day = await captureArchiveSnapshot(dir, daysOf);
+    await write(dir, note('1'), 'now 1\n');
+    await fs.writeFile(abs(dir, 'history/restores'), ''); // a file where the folder must go
+    const there = await restoreArchiveToDaySafe(dir, day.id);
+    assert.equal(there.warnings.length, 1);
+    assert.equal((await getHistoryRestoreStatus(dir)).pendingRecovery, false);
+  });
+
   await check('a deleted note comes back as open as it was when nothing was made private since', async () => {
     const dir = await archive('still-open', { [note('Gone')]: 'Words.\n', [note('Private/Old')]: 'Old.\n' });
     await setFolderAgentAccess(dir, 'Private', false);
