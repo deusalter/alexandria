@@ -11,7 +11,7 @@
 //   POST /api/discoveries/:id/verdict           ({ verdict: kept|contested|dismissed|new, reason?, answer?, agent? })
 //   POST /api/discoveries/:id/answer            ({ agent?, reason? })
 //   DELETE /api/discoveries/:id                 (moves to trash/discoveries/, never deletes)
-//   POST /api/connections/while-writing         ({ paragraph, manuscriptId?, chapterId?, dismissedRefs?, judge?, agent?, limit? })
+//   POST /api/connections/while-writing         ({ paragraph, manuscriptId?, chapterId?, dismissedRefs?, judge?, asked?, agent? })
 
 import { loadArchive } from '../archive.mjs';
 import { broadcastArchiveChange } from '../events.mjs';
@@ -574,24 +574,8 @@ export const routes = [
       if (body.dismissedRefs !== undefined && (!Array.isArray(body.dismissedRefs) || body.dismissedRefs.some((x) => typeof x !== 'string'))) {
         throw httpError(400, 'dismissedRefs must be an array of strings.');
       }
-      let limit;
-      if (body.limit !== undefined && body.limit !== null) {
-        const n = Number(body.limit);
-        if (!Number.isInteger(n) || n < 1 || n > 5) {
-          throw httpError(400, 'limit must be an integer between 1 and 5.');
-        }
-        limit = n;
-      }
       const judge = Boolean(body.judge);
       const asked = Boolean(body.asked);
-      let maxJudge;
-      if (body.maxJudge !== undefined && body.maxJudge !== null) {
-        const mj = Number(body.maxJudge);
-        if (!Number.isInteger(mj) || mj < 1 || mj > 5) {
-          throw httpError(400, 'maxJudge must be an integer between 1 and 5.');
-        }
-        maxJudge = mj;
-      }
       let agent = null;
       if (body.agent !== undefined && body.agent !== null) {
         agent = normalizeAgentId(body.agent);
@@ -605,19 +589,17 @@ export const routes = [
 
       const ac = new AbortController();
       const onClose = () => {
-        if (!res.writableEnded) ac.abort();
+        if (!res.writableFinished) ac.abort();
       };
-      req.on('close', onClose);
+      res.on('close', onClose);
       try {
         const result = await findWhileWriting(archiveDir, {
           paragraph: body.paragraph,
           manuscriptId: body.manuscriptId || null,
           chapterId: body.chapterId || null,
           dismissedRefs: body.dismissedRefs || [],
-          limit,
           judge,
           asked,
-          maxJudge,
           agent,
           runner: testRunner,
           powerProbe: testPowerProbe,
@@ -625,7 +607,7 @@ export const routes = [
         });
         if (!res.writableEnded) sendJson(res, 200, result);
       } finally {
-        req.off('close', onClose);
+        res.off('close', onClose);
       }
     },
   },

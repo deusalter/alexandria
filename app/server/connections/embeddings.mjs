@@ -60,7 +60,7 @@ export const CONCEPT_AXES = [
     id: 'forgetting-erasure',
     label: 'forgetting and erasure',
     terms: [
-      'forget', 'forgetting', 'forgotten', 'forgetful', 'forgetfulness', 'oblivion', 'amnesia', 'blank', 'blankness', 'unmarked', 'uncharted',
+      'forget', 'forgetting', 'forgotten', 'oblivion', 'amnesia', 'blank', 'blankness', 'unmarked', 'uncharted',
       'erased', 'erase', 'efface', 'nameless', 'unrecorded', 'unwritten', 'obscure', 'obscurity', 'unknown',
       'omission', 'omitted', 'gap', 'missing', 'lost', 'vanish', 'fade', 'faded', 'silence', 'buried',
     ],
@@ -777,7 +777,6 @@ export async function buildUnitEmbeddings(units, opts = {}) {
         fingerprint,
         modelTag,
         dim: totalDim,
-        unitRefs: units.map((u) => [u.ref, u.workId || '', u.textId || '', u.type || '']),
         embeddingsB64: Buffer.from(flatEmb.buffer, flatEmb.byteOffset, flatEmb.byteLength).toString('base64'),
         conceptsB64: Buffer.from(flatCp.buffer, flatCp.byteOffset, flatCp.byteLength).toString('base64'),
         conceptNormsB64: Buffer.from(flatNorms.buffer, flatNorms.byteOffset, flatNorms.byteLength).toString('base64'),

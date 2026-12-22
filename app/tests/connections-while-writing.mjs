@@ -1,15 +1,12 @@
 #!/usr/bin/env node
-// Comprehensive test suite for Alexandria "while you write" (connections 6):
-//   - Offline retrieval across books, Reader notes, memories, and linked notes
-//   - Silence as the normal state on short/boilerplate/unrelated paragraphs
-//   - Honest offline relation classification (earlier / agrees / null — NEVER contradicts offline)
-//   - Suppression of already-quoted ax-quote blocks, dismissed refs, bare highlights, agent turns,
-//     boilerplate chapters, and draft manuscripts
-//   - Exact verbatim UTF-16 quote offsets (including linked-note front matter & comment stripping)
-//   - Pre-existing passage vector lookup (connections-cache.json) without synchronous rebuilds
-//   - Opt-in agent judgement strictly gated by mode, daily ceiling, privacy exclusions (on both
-//     draft and archive sides), outbound logging, and isolated-CLI enforcement
-//   - Live HTTP endpoint POST /api/connections/while-writing + 500-book speed check (< 100 ms)
+// "While you write" (connections 6):
+//   - The free local check: an earlier passage in nearly the same words, or silence
+//   - What the person quoted, dismissed, only highlighted, drafted, or an agent said is never shown
+//   - Exact UTF-16 offsets for the quote in its source and for the sentence in the paragraph
+//   - The agent path (a stand-in runner): search terms, local shortlist, one passage or none
+//   - Nothing invented is shown; a doubtful choice is silence
+//   - Mode, battery, ceiling, exclusions on the draft and every passage, outbound log, Off in flight
+//   - POST /api/connections/while-writing, and speed with 500 books
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -21,21 +18,20 @@ import { startServer } from '../server/index.mjs';
 import {
   closeArchiveIndex,
   ensureArchiveLayout,
-  loadArchive,
   retainArchiveIndex,
   releaseArchiveIndex,
 } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir } from '../server/fs-atomic.mjs';
 import { listOutbound, setAllowance, setExclusion } from '../server/memory/privacy.mjs';
 import { setFolderAgentAccess } from '../server/notes/privacy.mjs';
-import { buildUnitEmbeddings } from '../server/connections/embeddings.mjs';
-import { extractArchiveUnits } from '../server/connections/units.mjs';
 import {
   getDiscoverySettings,
   updateDiscoverySettings,
 } from '../server/connections/store.mjs';
 import {
   findWhileWriting,
+  forgetWhileWritingAnswers,
+  MIN_FIT,
   parseDraftParagraph,
 } from '../server/connections/while-writing.mjs';
 import {
@@ -335,7 +331,7 @@ async function run() {
       });
       assert.equal(res.silent, false);
       assert.equal(res.judged, false);
-      assert.ok(res.items.length >= 1 && res.items.length <= 2);
+      assert.equal(res.items.length, 1);
       const top = res.items[0];
       assert.equal(top.ref, 't-urn-burial-5:1');
       assert.equal(top.kind, 'book');
@@ -344,20 +340,27 @@ async function run() {
       assert.equal(top.relation, 'earlier');
       assert.equal(top.open, '#reader/t-urn-burial-5?at=t-urn-burial-5:1');
       assert.equal(browneBlock.slice(top.start, top.end), top.quote);
+      assert.ok(top.quote.includes('iniquity of oblivion'));
     });
 
-    // 3. Non-lexical conceptual parallel (zero shared content words!)
-    await check('detects zero-shared-word conceptual parallel (furniture/possessions <-> Browne urns/monuments)', async () => {
+    await check('says which sentence of the raw paragraph it bears on, in UTF-16 offsets', async () => {
+      const said = 'And yet the iniquity of oblivion blindly scattereth her poppy over every ambition.';
+      const paragraph = `Is it naïve 🏛️ to build *monuments* so that our names survive? ${said} We go on building.`;
+      const { sentence } = (await findWhileWriting(tmpArch, { paragraph })).items[0];
+      assert.equal(paragraph.slice(sentence.start, sentence.end).trim(), said);
+    });
+
+    // 3. Without an agent only nearly the same words count: a shared idea is not guessed at
+    await check('the local check stays silent on a shared idea in other words', async () => {
       const res = await findWhileWriting(tmpArch, {
         paragraph: 'People spend their whole lives accumulating furniture, heirlooms, and houses, only for those encumbered belongings to outlive the vanity that gathered them.',
-        manuscriptId: 'ms-essay',
       });
-      assert.equal(res.silent, false, 'Expected conceptual match against Urn-Burial');
-      const top = res.items[0];
-      assert.equal(top.workId, 'w-urn-burial');
-      assert.notEqual(top.relation, 'contradicts', 'Offline matching must never claim contradicts');
-      assert.equal(top.judged, false);
-      assert.equal(browneBlock.slice(top.start, top.end), top.quote);
+      assert.equal(res.silent, true, JSON.stringify(res.items));
+    });
+
+    await check('a list is not a thought: silent, even word for word', async () => {
+      const res = await findWhileWriting(tmpArch, { paragraph: `- ${browneBlock}\n- candles, two boxes\n- limes and coriander` });
+      assert.equal(res.silent, true);
     });
 
     // 4. Suppression of already-quoted ax-quote blocks and dismissedRefs
@@ -460,258 +463,180 @@ async function run() {
       assert.equal(hiddenRes.silent, true, 'Front matter and comments must never trigger matches');
     });
 
-    // 7. Contradiction honesty: offline NEVER returns 'contradicts' and never falsely stamps 'agrees'
-    await check('offline mode never claims contradicts (and leaves polarity tension unlabeled)', async () => {
-      const contraPara =
-        'External written characters never weaken human memory; on the contrary, writing is a remedy that fortifies recollection and prevents forgetfulness in the souls of learners.';
-      const res = await findWhileWriting(tmpArch, { paragraph: contraPara });
-      assert.equal(res.silent, false);
-      assert.equal(res.items[0].ref, 't-phaedrus-1:1');
+    // 7. The local check can't read: it says 'earlier' or nothing about how the two relate
+    await check('the local check never claims agrees or contradicts', async () => {
+      const res = await findWhileWriting(tmpArch, {
+        paragraph: 'Writing is truly a remedy for memory; it never induces forgetfulness in learners, whose souls trust external characters while calling knowledge up from within.',
+      });
+      assert.equal(res.items[0]?.ref, 't-phaedrus-1:1');
+      assert.equal(res.items[0].relation, null);
       assert.equal(res.items[0].judged, false);
-      assert.equal(res.items[0].relation, null, `Expected null offline relation on tension, got ${res.items[0].relation}`);
     });
 
-    // 8. Opt-in agent judgement: mode off, ceiling, privacy exclusions (book, note folder, manuscript), and real 'contradicts'
-    await check('agent judgement respects mode off, ceiling, privacy exclusions on both sides, outbound logging, and enables contradicts only when judged', async () => {
-      const contraPara =
-        'External written characters never weaken human memory; on the contrary, writing is a remedy that fortifies recollection and prevents forgetfulness in the souls of learners.';
-
-      let calls = 0;
-      const mockRunner = async ({ prompt }) => {
-        calls++;
-        assert.ok(prompt.includes('Writing is not a remedy for memory'), 'Prompt should include only the archive passage');
-        assert.ok(!prompt.includes('xylophone_quartz'), 'Prompt must not leak unrelated archive data');
-        return JSON.stringify({
-          relevant: true,
-          relation: 'contradicts',
-          quote: 'Writing is not a remedy for memory, but a poison that induces forgetfulness in the souls of learners',
-        });
+    // 8. The agent path, with a stand-in for the CLI
+    const mains = async () => ({ onBattery: false, source: 'test' });
+    const IDEA = 'Keeping a notebook has made my mind sharper, not slacker. What I have put on paper stays with me for years afterwards.';
+    const SEARCH = JSON.stringify({
+      idea: true,
+      same: ['Writing strengthens memory.'],
+      against: ['Writing induces forgetfulness in the souls of those who trust it.'],
+      recalled: [{ text: 'This invention will produce forgetfulness in the minds of those who learn to use it, who trust external written characters.', from: 'Plato, Phaedrus' }],
+    });
+    const PHAEDRUS_QUOTE = 'Writing is not a remedy for memory, but a poison that induces forgetfulness in the souls of learners';
+    const isSearch = (prompt) => prompt.includes('Say what to search the library for');
+    const numberOf = (prompt, words) => {
+      const at = prompt.slice(0, prompt.indexOf(words)).match(/\n\[(\d+)\] /g);
+      return at ? Number(at.at(-1).match(/\d+/)[0]) : null;
+    };
+    const agentThat = ({ search = SEARCH, words = 'Writing is not a remedy', quote = PHAEDRUS_QUOTE, relation = 'contradicts', fit = 95, sentence = 'What I have put on paper' } = {}) => {
+      const prompts = [];
+      const runner = async ({ prompt }) => {
+        prompts.push(prompt);
+        return isSearch(prompt) ? search : JSON.stringify({ choice: words && numberOf(prompt, words), relation, fit, quote, sentence });
       };
+      return { runner, prompts };
+    };
+    const ask = (agent, extra = {}) => {
+      forgetWhileWritingAnswers();
+      return findWhileWriting(tmpArch, { paragraph: IDEA, manuscriptId: 'ms-essay', chapterId: 'ms-essay/01', judge: true, powerProbe: mains, runner: agent.runner, ...extra });
+    };
 
-      // Mode is 'off' by default -> ZERO calls (even when asked: true)!
-      const offRes = await findWhileWriting(tmpArch, {
-        paragraph: contraPara,
-        manuscriptId: 'ms-essay',
-        chapterId: 'ms-essay/01',
-        judge: true,
-        asked: true,
-        runner: mockRunner,
-      });
-      assert.equal(calls, 0, 'mode: off must make zero agent calls');
-      assert.equal(offRes.judged, false);
-      assert.equal(offRes.agentSkippedReason, 'mode-off');
-      assert.notEqual(offRes.items[0]?.relation, 'contradicts');
+    await check('never asks the agent when discoveries are off, only on request, on battery, or at the ceiling', async () => {
+      const a = agentThat();
+      assert.equal((await ask(a, { asked: true })).agentSkippedReason, 'mode-off');
+      await updateDiscoverySettings(tmpArch, { mode: 'ask', ceiling: 10 });
+      assert.equal((await ask(a)).agentSkippedReason, 'unasked-disallowed');
+      await updateDiscoverySettings(tmpArch, { mode: 'daily', respectBattery: true });
+      assert.equal((await ask(a, { powerProbe: async () => ({ onBattery: true, source: 'test' }) })).agentSkippedReason, 'battery');
+      await updateDiscoverySettings(tmpArch, { ceiling: 1 });
+      assert.equal((await ask(a)).agentSkippedReason, 'ceiling', 'One call left is not enough for a paragraph');
+      assert.equal(a.prompts.length, 0);
+      assert.equal((await getDiscoverySettings(tmpArch)).usedToday, 0);
+      await updateDiscoverySettings(tmpArch, { ceiling: 100 });
+    });
 
-      // Mode 'ask' disallows unasked judgement (judge: true without asked: true) -> ZERO calls!
-      await updateDiscoverySettings(tmpArch, { mode: 'ask', ceiling: 1 });
-      const unaskedInAskRes = await findWhileWriting(tmpArch, {
-        paragraph: contraPara,
-        manuscriptId: 'ms-essay',
-        chapterId: 'ms-essay/01',
-        judge: true,
-        runner: mockRunner,
-      });
-      assert.equal(calls, 0, 'mode: ask must disallow unasked while-writing judgement');
-      assert.equal(unaskedInAskRes.judged, false);
-      assert.equal(unaskedInAskRes.agentSkippedReason, 'unasked-disallowed');
-      assert.notEqual(unaskedInAskRes.items[0]?.relation, 'contradicts');
+    await check('shows the one passage the agent picks, in the source\'s own words, and logs both calls', async () => {
+      const a = agentThat();
+      const res = await ask(a);
+      assert.equal(res.judged, true);
+      assert.equal(res.items.length, 1);
+      const top = res.items[0];
+      assert.equal(top.ref, 't-phaedrus-1:1');
+      assert.equal(top.relation, 'contradicts');
+      assert.equal(top.agent, 'claude');
+      assert.equal(phaedrusBlock.slice(top.start, top.end), PHAEDRUS_QUOTE);
+      assert.equal(IDEA.slice(top.sentence.start, top.sentence.end).trim(), 'What I have put on paper stays with me for years afterwards.');
+      assert.equal(a.prompts.length, 2);
+      assert.ok(!a.prompts[0].includes('Writing is not a remedy'), 'The first call carries the paragraph and nothing from the archive');
+      assert.ok(!a.prompts[1].includes('Chronometric escapements'), 'Drafts are not offered');
+      const sent = (await listOutbound(tmpArch, { limit: 10 })).filter((r) => r.purpose === 'while-writing' && r.place === 'studio');
+      assert.equal(sent.length, 2);
+      assert.ok(JSON.stringify(sent).includes('t-phaedrus-1:1'), 'The log names the passages that were sent');
+      assert.equal((await getDiscoverySettings(tmpArch)).usedToday, 2);
+    });
 
-      // Mode 'daily' on battery with respectBattery: true disallows unasked judgement -> ZERO calls!
-      await updateDiscoverySettings(tmpArch, { mode: 'daily', ceiling: 1, respectBattery: true });
-      const batteryRes = await findWhileWriting(tmpArch, {
-        paragraph: contraPara,
-        manuscriptId: 'ms-essay',
-        chapterId: 'ms-essay/01',
-        judge: true,
-        powerProbe: async () => ({ onBattery: true, source: 'test' }),
-        runner: mockRunner,
-      });
-      assert.equal(calls, 0, 'Unasked while-writing judgement must pause on battery when respectBattery is true');
-      assert.equal(batteryRes.judged, false);
-      assert.equal(batteryRes.agentSkippedReason, 'battery');
-      assert.notEqual(batteryRes.items[0]?.relation, 'contradicts');
+    await check('a paragraph that holds no idea ends after one call', async () => {
+      const a = agentThat({ search: '{"idea": false}' });
+      const res = await ask(a);
+      assert.deepEqual([res.silent, res.judged, res.agentSkippedReason, a.prompts.length], [true, true, undefined, 1]);
+    });
 
-      // Mode 'daily' on mains power with ceiling 1 -> agent judges once and returns 'contradicts'
-      const judgedRes = await findWhileWriting(tmpArch, {
-        paragraph: contraPara,
-        manuscriptId: 'ms-essay',
-        chapterId: 'ms-essay/01',
-        judge: true,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: mockRunner,
-      });
-      assert.equal(calls, 1, 'Expected exactly 1 agent call');
-      assert.equal(judgedRes.judged, true);
-      assert.ok(judgedRes.items.length >= 1 && judgedRes.items.length <= 5);
-      assert.equal(judgedRes.items[0].relation, 'contradicts');
-      assert.equal(judgedRes.items[0].agent, 'claude');
-      assert.equal(
-        phaedrusBlock.slice(judgedRes.items[0].start, judgedRes.items[0].end),
-        judgedRes.items[0].quote
-      );
-      if (judgedRes.items.length > 1) {
-        assert.equal(judgedRes.items[1].judged, false, 'Ceiling of 1 must leave remaining items unjudged');
-        assert.notEqual(judgedRes.items[1].relation, 'contradicts');
+    await check('silent when the agent picks none or is not sure enough', async () => {
+      assert.equal((await ask(agentThat({ words: null }))).silent, true);
+      assert.equal((await ask(agentThat({ fit: MIN_FIT - 1 }))).silent, true);
+      assert.equal((await ask(agentThat({ fit: MIN_FIT }))).silent, false);
+    });
+
+    await check('never shows words that are not in the passage, or an answer it can\'t read', async () => {
+      for (const bad of [
+        { quote: 'This fabricated sentence does not appear anywhere inside the Phaedrus at all.' },
+        { quote: 'iniquity of oblivion blindly scattereth her poppy' },
+        { relation: 'proves' },
+        { fit: 'very' },
+        { search: 'I would rather talk about something else.' },
+      ]) {
+        const res = await ask(agentThat(bad));
+        assert.equal(res.silent, true, JSON.stringify(bad));
+        assert.equal(res.agentSkippedReason, 'malformed', JSON.stringify(bad));
       }
+    });
 
-      // Verify outbound privacy ledger recorded the call
-      const outbound = await listOutbound(tmpArch, { limit: 10 });
-      assert.ok(outbound.some((r) => r.purpose === 'while-writing' && r.place === 'studio'));
+    await check('the same paragraph is not paid for twice, and a dismissed passage stays away', async () => {
+      const a = agentThat();
+      await ask(a);
+      const again = await findWhileWriting(tmpArch, { paragraph: IDEA, manuscriptId: 'ms-essay', chapterId: 'ms-essay/01', judge: true, powerProbe: mains, runner: a.runner });
+      assert.equal(a.prompts.length, 2);
+      assert.equal(again.items[0].ref, 't-phaedrus-1:1');
+      const b = agentThat();
+      await ask(b, { dismissedRefs: ['t-phaedrus-1:1'] });
+      assert.ok(b.prompts.every((p) => !p.includes('Writing is not a remedy')), 'A dismissed passage is not even offered');
+    });
 
-      // Daily ceiling (1) is now reached -> second judge call makes ZERO agent calls
-      const ceilRes = await findWhileWriting(tmpArch, {
-        paragraph: contraPara,
-        manuscriptId: 'ms-essay',
-        chapterId: 'ms-essay/01',
-        judge: true,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: mockRunner,
-      });
-      assert.equal(calls, 1, 'Daily ceiling must prevent further agent calls');
-      assert.equal(ceilRes.judged, false);
-      assert.equal(ceilRes.agentSkippedReason, 'ceiling');
-      assert.notEqual(ceilRes.items[0]?.relation, 'contradicts');
+    await check('very nearly the same words are shown without asking anybody', async () => {
+      const a = agentThat();
+      const res = await ask(a, { paragraph: 'We build monuments hoping our names survive, yet the iniquity of oblivion blindly scattereth her poppy over every ambition.' });
+      assert.equal(res.items[0].relation, 'earlier');
+      assert.equal(a.prompts.length, 0);
+    });
 
-      // Raise ceiling and test agent returning relevant:false on every candidate -> silence
-      await updateDiscoverySettings(tmpArch, { ceiling: 10 });
-      const callsBeforeSilent = calls;
-      const silentJudgeRes = await findWhileWriting(tmpArch, {
-        paragraph: contraPara,
-        manuscriptId: 'ms-essay',
-        judge: true,
-        maxJudge: 3,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: async () => {
-          calls++;
-          return JSON.stringify({ relevant: false, relation: 'none' });
-        },
-      });
-      assert.ok(calls > callsBeforeSilent, 'Expected agent to judge candidates');
-      assert.equal(silentJudgeRes.judged, true);
-      assert.equal(silentJudgeRes.silent, true);
-      assert.equal(silentJudgeRes.items.length, 0);
-
-      // Hallucinated quote from agent is rejected (never shown as judged contradicts)
-      const hallRes = await findWhileWriting(tmpArch, {
-        paragraph: contraPara,
-        manuscriptId: 'ms-essay',
-        judge: true,
-        maxJudge: 1,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: async () => JSON.stringify({
-          relevant: true,
-          relation: 'contradicts',
-          quote: 'This fabricated sentence does not appear anywhere inside Plato Phaedrus at all.',
-        }),
-      });
-      assert.equal(hallRes.judged, false);
-      assert.equal(hallRes.agentSkippedReason, 'malformed');
-      assert.notEqual(hallRes.items[0]?.relation, 'contradicts');
-
-      // Privacy exclusion on candidate linked-note folder -> offline still finds locally, judge makes ZERO calls & leaks nothing!
+    await check('excluded books, note folders and drafts never reach the agent or the log', async () => {
+      const cello = JSON.stringify({ idea: true, same: ['Resonance inside cello soundboxes depends on bass-bar tension and spruce varnish.'], against: [], recalled: [] });
+      const open = agentThat({ search: cello, words: null });
+      await ask(open);
+      assert.ok(open.prompts[1].includes('Acoustic resonance inside cedar'), 'Allowed at first, or this proves nothing');
       await setFolderAgentAccess(tmpArch, 'private', false);
-      const callsBeforePriv = calls;
-      const celloPara =
-        'Acoustic resonance inside cedar cello soundboxes depends on asymmetric bass-bar tension and aged spruce varnish elasticity over decades.';
-      const privNoteRes = await findWhileWriting(tmpArch, {
-        paragraph: celloPara,
-        manuscriptId: 'ms-essay',
-        judge: true,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: async () => {
-          calls++;
-          return JSON.stringify({ relevant: true, relation: 'contradicts' });
-        },
-      });
-      assert.equal(calls, callsBeforePriv, 'Excluded note folder must never be sent to an agent');
-      assert.equal(privNoteRes.judged, false);
-      assert.equal(privNoteRes.agentSkippedReason, 'excluded');
-      assert.equal(privNoteRes.items[0].ref, 'note:private/cello.md');
-      assert.notEqual(privNoteRes.items[0].relation, 'contradicts');
-
-      // Privacy exclusion on candidate book -> ZERO calls for that excluded book!
       await setExclusion(tmpArch, 'w-phaedrus', true, { label: 'Phaedrus' });
-      const privBookRes = await findWhileWriting(tmpArch, {
-        paragraph: contraPara,
-        manuscriptId: 'ms-essay',
-        judge: true,
-        maxJudge: 1,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: mockRunner,
-      });
-      assert.equal(calls, callsBeforePriv, 'Excluded book must never be sent to an agent');
-      assert.equal(privBookRes.agentSkippedReason, 'excluded');
+      const logged = (await listOutbound(tmpArch, { limit: 100 })).length;
+      const a = agentThat({ search: cello, words: null });
+      await ask(a);
+      const b = agentThat({ words: null });
+      await ask(b);
+      for (const p of [...a.prompts, ...b.prompts]) {
+        assert.ok(!p.includes('Acoustic resonance inside cedar'));
+        assert.ok(!p.includes('Writing is not a remedy'));
+      }
+      const all = await listOutbound(tmpArch, { limit: 100 });
+      const since = JSON.stringify(all.slice(0, all.length - logged));
+      assert.ok(all.length > logged && !since.includes('cello.md') && !since.includes('t-phaedrus-1'));
 
-      // Privacy exclusion on the draft manuscript itself -> ZERO calls even for an allowed book!
-      await setExclusion(tmpArch, 'ms-essay', true, { label: 'Working Essay' });
-      const privDraftRes = await findWhileWriting(tmpArch, {
-        paragraph: 'The inhabitants of oceanic islands generally bear the closest affinity to those of the nearest mainland continent because colonists migrated and underwent natural selection.',
-        manuscriptId: 'ms-essay',
-        chapterId: 'ms-essay/01',
-        judge: true,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: mockRunner,
-      });
-      assert.equal(calls, callsBeforePriv, 'Excluded draft manuscript must never be sent to an agent');
-      assert.equal(privDraftRes.agentSkippedReason, 'excluded');
-
-      // Confirm private note text, title, and folder NEVER appeared in privacy/outbound.jsonl
-      const allOut = await listOutbound(tmpArch, { limit: 50 });
-      const serializedOut = JSON.stringify(allOut);
-      assert.ok(!serializedOut.includes('soundboxes'), 'Excluded note body leaked to outbound log');
-      assert.ok(!serializedOut.includes('Private Ledger'), 'Excluded note title leaked to outbound log');
-      assert.ok(!serializedOut.includes('private/cello.md'), 'Excluded note path leaked to outbound log');
-
-      // Linked note front matter & comments must never reach agent prompt when judging an allowed note
-      await setExclusion(tmpArch, 'ms-essay', false);
-      await setAllowance(tmpArch, 'ms-essay', true);
-      let sawPrompt = '';
-      await findWhileWriting(tmpArch, {
-        paragraph: 'Leadline hydrographic soundings along tidal estuaries reveal buried shoals and shifting sandbars long before charts register coastal erosion.',
-        manuscriptId: 'ms-essay',
-        judge: true,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: async ({ prompt }) => {
-          sawPrompt = prompt;
-          return JSON.stringify({ relevant: true, relation: 'agrees' });
-        },
-      });
-      assert.ok(sawPrompt.includes('Leadline hydrographic soundings'), 'Allowed note prose should reach agent');
-      assert.ok(!sawPrompt.includes('xylophone_quartz'), 'YAML front matter leaked to agent prompt');
-      assert.ok(!sawPrompt.includes('hidden_comment_token'), 'HTML comment leaked to agent prompt');
-      assert.ok(!sawPrompt.includes('obsidian_hidden_token'), 'Obsidian comment leaked to agent prompt');
-
-      // Root folder exclusion (`note-folder:.`, the default for moved-in Obsidian vaults) blocks judging any linked note
+      // Moved-in vaults start with their root folder closed.
       await setFolderAgentAccess(tmpArch, '.', false);
-      const rootPrivRes = await findWhileWriting(tmpArch, {
-        paragraph: 'Leadline hydrographic soundings along tidal estuaries reveal buried shoals and shifting sandbars long before charts register coastal erosion.',
-        manuscriptId: 'ms-essay',
-        judge: true,
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
-        runner: async () => {
-          calls++;
-          return JSON.stringify({ relevant: true, relation: 'contradicts' });
-        },
-      });
-      assert.equal(calls, callsBeforePriv, 'Root note-folder:. exclusion must block agent judging of linked notes');
-      assert.equal(rootPrivRes.judged, false);
-      assert.equal(rootPrivRes.agentSkippedReason, 'excluded');
+      const sounding = JSON.stringify({ idea: true, same: ['Leadline soundings reveal buried shoals and shifting sandbars.'], against: [], recalled: [] });
+      const c = agentThat({ search: sounding, words: null });
+      await ask(c);
+      assert.ok(c.prompts.every((p) => !p.includes('Leadline hydrographic')));
       await setFolderAgentAccess(tmpArch, '.', true);
 
-      // Explicit asked: true IS allowed in mode: 'ask'
-      await updateDiscoverySettings(tmpArch, { mode: 'ask' });
-      const explicitAskRes = await findWhileWriting(tmpArch, {
-        paragraph: 'Leadline hydrographic soundings along tidal estuaries reveal buried shoals and shifting sandbars long before charts register coastal erosion.',
-        manuscriptId: 'ms-essay',
-        judge: true,
-        asked: true,
-        runner: async () => JSON.stringify({ relevant: true, relation: 'agrees' }),
-      });
-      assert.equal(explicitAskRes.judged, true);
-      assert.equal(explicitAskRes.items[0].relation, 'agrees');
+      await setExclusion(tmpArch, 'ms-essay', true, { label: 'Working Essay' });
+      const d = agentThat();
+      assert.equal((await ask(d)).agentSkippedReason, 'excluded');
+      assert.equal(d.prompts.length, 0);
+      await setExclusion(tmpArch, 'ms-essay', false);
+      await setAllowance(tmpArch, 'ms-essay', true);
+      await setExclusion(tmpArch, 'w-phaedrus', false);
+      await setAllowance(tmpArch, 'w-phaedrus', true);
+    });
 
-      const settingsAfter = await getDiscoverySettings(tmpArch);
-      assert.equal(settingsAfter.usedToday, calls + 3, 'Only genuinely dispatched calls should consume daily slots');
+    await check('a linked note is quoted from its file, without front matter or comments', async () => {
+      const a = agentThat({
+        search: JSON.stringify({ idea: true, same: ['Harbor pilots trusted depth lines coated in tallow in foggy channels.'], against: [], recalled: [] }),
+        words: 'Harbor pilots trusted hemp',
+        quote: 'Harbor pilots trusted hemp depth lines coated in tallow to read mud',
+        relation: 'agrees',
+      });
+      const top = (await ask(a, { asked: true })).items[0];
+      assert.equal(top.ref, 'note:reading/soundings.md');
+      assert.equal(publicLinkedRaw.slice(top.start, top.end), top.quote);
+      assert.ok(!/xylophone_quartz|hidden_comment_token|obsidian_hidden_token/.test(a.prompts.join('\n')));
+    });
+
+    await check('a runner that never starts gives its place in the day back', async () => {
+      const before = (await getDiscoverySettings(tmpArch)).usedToday;
+      forgetWhileWritingAnswers();
+      await assert.rejects(findWhileWriting(tmpArch, {
+        paragraph: IDEA, judge: true, powerProbe: mains, runner: async () => { throw Object.assign(new Error('not installed'), { dispatched: false }); },
+      }));
+      assert.equal((await getDiscoverySettings(tmpArch)).usedToday, before);
     });
 
     // 8b. Hostile FTS5 punctuation, operators, accents, and non-Latin input never throw
@@ -726,26 +651,6 @@ async function run() {
         assert.ok(Array.isArray(res.items));
         assert.equal(res.judged, false);
       }
-    });
-
-    // 9. Pre-existing connections-cache.json vectors are reused lazily
-    await check('reuses pre-existing passage vectors in connections-cache.json without rebuilding', async () => {
-      const archive = await loadArchive(tmpArch);
-      const units = extractArchiveUnits(archive);
-      await buildUnitEmbeddings(units, { archiveDir: tmpArch, useCache: true });
-
-      const cachePath = path.join(tmpArch, '.alexandria', 'connections-cache.json');
-      const cacheJson = JSON.parse(await fs.readFile(cachePath, 'utf8'));
-      assert.ok(Array.isArray(cacheJson.unitRefs) && cacheJson.unitRefs.length === units.length);
-      const mtimeBefore = (await fs.stat(cachePath)).mtimeMs;
-
-      const res = await findWhileWriting(tmpArch, {
-        paragraph: 'Accumulated furniture and heirlooms outlive the vanity of the people who built storehouses to preserve them against oblivion.',
-      });
-      assert.equal(res.silent, false);
-      assert.equal(res.items[0].workId, 'w-urn-burial');
-      const mtimeAfter = (await fs.stat(cachePath)).mtimeMs;
-      assert.equal(mtimeAfter, mtimeBefore, 'while-writing must never rewrite connections-cache.json');
     });
 
     // 10. HTTP route POST /api/connections/while-writing validation & live isolation guard
@@ -788,7 +693,6 @@ async function run() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           paragraph: 'The inhabitants of oceanic islands generally bear the closest affinity to those of the nearest mainland continent because colonists migrated across sea barriers.',
-          limit: 1,
         }),
       });
       assert.equal(okRes.status, 200);
@@ -802,17 +706,20 @@ async function run() {
       await authedFetch(srv, `${base}/api/discoveries/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'daily', ceiling: 20 }),
+        body: JSON.stringify({ mode: 'daily', ceiling: 100 }),
       });
+      forgetWhileWritingAnswers();
+      const online = agentThat();
       setConnectionsTestHooks({
-        runner: async () => JSON.stringify({ relevant: true, relation: 'contradicts' }),
-        powerProbe: async () => ({ onBattery: false, source: 'test' }),
+        // Slower than the request's body: the connection staying open is what counts.
+        runner: async (call) => { await new Promise((r) => setTimeout(r, 60)); return online.runner(call); },
+        powerProbe: mains,
       });
       const judgedHttp = await authedFetch(srv, `${base}/api/connections/while-writing`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          paragraph: 'Oceanic island species never resemble nearby mainland continents, because separate island creation contradicts migration and natural selection.',
+          paragraph: IDEA,
           manuscriptId: 'ms-essay',
           judge: true,
           agent: 'claude',
@@ -823,6 +730,7 @@ async function run() {
       assert.equal(judgedBody.judged, true);
       assert.equal(judgedBody.items[0].relation, 'contradicts');
 
+      forgetWhileWritingAnswers();
       // Choosing Off while a while-writing judge call is in flight aborts it cleanly without claiming contradicts
       let signalAborted = false;
       let releaseRunner = null;
@@ -837,7 +745,7 @@ async function run() {
               err.aborted = true;
               rejRun(err);
             }, { once: true });
-            releaseRunner = () => resRun(JSON.stringify({ relevant: true, relation: 'contradicts' }));
+            releaseRunner = () => resRun(SEARCH);
           }),
         });
       });
@@ -846,7 +754,7 @@ async function run() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          paragraph: 'Oceanic island species never resemble nearby mainland continents, because separate island creation contradicts migration and natural selection.',
+          paragraph: IDEA,
           manuscriptId: 'ms-essay',
           judge: true,
           agent: 'claude',
@@ -936,11 +844,6 @@ async function run() {
           expectMatch: 't-urn-burial-5:1',
         },
         {
-          label: 'conceptual-zero-overlap',
-          paragraph: 'People spend whole lifetimes accumulating furniture, heirlooms, and houses, only for those encumbered belongings to outlive the vanity that collected them.',
-          expectWork: 'w-urn-burial',
-        },
-        {
           label: 'linked-note-match',
           paragraph: 'Leadline hydrographic soundings along tidal estuaries reveal buried shoals and shifting sandbars well before printed charts record coastal erosion.',
           expectMatch: 'note:bench/estuary.md',
@@ -975,7 +878,7 @@ async function run() {
         const resp = await authedFetch(bigSrv, `${bigBase}/api/connections/while-writing`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ paragraph: p.paragraph, limit: 5 }),
+          body: JSON.stringify({ paragraph: p.paragraph }),
         });
         assert.equal(resp.status, 200);
         const res = await resp.json();
@@ -986,9 +889,6 @@ async function run() {
         } else if (p.expectMatch) {
           assert.equal(res.silent, false, `Expected match for ${p.label}`);
           assert.equal(res.items[0].ref, p.expectMatch, `Expected ${p.expectMatch} first for ${p.label}, got ${res.items[0]?.ref}`);
-        } else if (p.expectWork) {
-          assert.equal(res.silent, false, `Expected match for ${p.label}`);
-          assert.equal(res.items[0].workId, p.expectWork, `Expected ${p.expectWork} first for ${p.label}, got ${res.items[0]?.workId}`);
         }
       }
 
