@@ -11,6 +11,7 @@ const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
 let srv = null,
+  alone = null, // an archive with notes and no book
   browser = null;
 
 const POND = `---
@@ -181,7 +182,7 @@ try {
     await page.click('text=Let Claude Code answer');
     await page.waitForSelector('.th-answer');
     must(asked.agent === 'claude', 'another agent was asked');
-    must((await page.innerText('.th-answer')).trim() === 'Then I read you wrongly.', 'the answer is not there');
+    must((await page.innerText('.th-answer')).trim() === 'Claude Code Then I read you wrongly.', 'the answer is not there, with its name');
     must((await page.textContent('.th-reply')) === 'Counting is  not\na guard.', 'your words were changed');
     must((await page.locator('text=Let Claude Code answer').count()) === 0, 'it is offered twice');
   });
@@ -219,6 +220,7 @@ try {
     await page.click('text=Look between them');
     await page.waitForSelector('text=Choose two different folders.');
     must(!sent.length, 'one folder was looked at against itself');
+    must((await call('GET', '/api/discoveries/settings')).mode === 'off', 'it was turned on for nothing');
     await second.getByRole('radio', { name: book.name }).click();
     await page.click('text=Look between them');
     await page.waitForSelector('.th-working.ended');
@@ -233,9 +235,59 @@ try {
     await page.waitForSelector('.join .th-title');
   });
 
+  await runner.check('coming back from your notes, what you changed there is seen here', async () => {
+    const offered = () => page.locator('.pick').nth(0).getByRole('radio').allInnerTexts();
+    const away = async () => {
+      await page.evaluate(() => (location.hash = '#library'));
+      await page.waitForFunction(() => document.documentElement.dataset.surface === 'library');
+    };
+    const to = place => page.evaluate(p => (location.hash = '#' + p), place);
+    await at('discovery/d-001');
+    await page.waitForSelector('.leaf.l strong');
+    await away();
+    write('memory/notes/Reading/On keeping a pond.md', POND.replace('He measures everything.', 'He measures all of it.'));
+    await to('discovery/d-001');
+    await page.waitForFunction(() => document.querySelector('.leaf.l .lf-text')?.innerText.includes('measures all of it'));
+    write('memory/notes/Reading/On keeping a pond.md', POND);
+
+    await to('discovery/look');
+    await page.waitForSelector('.pick');
+    must((await offered()).includes('Reading'), 'the folder is not offered');
+    await away();
+    await call('PUT', '/api/notes/privacy', { folder: 'Reading', allowAgents: false });
+    await to('discovery/look');
+    await page.waitForFunction(() => document.querySelector('.pick') && !document.querySelector('.pick').innerText.includes('Reading'));
+    must((await offered()).includes('Your notes'), 'your other notes are not offered');
+
+    // With the notes in no folder kept from the agents, all of them together cannot be read.
+    await away();
+    await call('PUT', '/api/notes/privacy', { folder: '', allowAgents: false });
+    await call('PUT', '/api/notes/privacy', { folder: 'Essays', allowAgents: true });
+    await to('discovery/look');
+    await page.waitForFunction(() => document.querySelector('.pick') && !document.querySelector('.pick').innerText.includes('Your notes'));
+    must((await offered()).includes('Essays'), 'a folder they may read is not offered');
+  });
+
+  await runner.check('without a book, there is still something to find between two of your notes', async () => {
+    alone = await startRealServer();
+    const folder = path.join(alone.archiveDir, 'memory/notes/Essays');
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'Margins.md'), MARGIN);
+    fs.writeFileSync(path.join(folder, 'Counting.md'), 'Counting is not a guard.\n');
+    await fetch(alone.baseUrl + '/api/notes/tree?sync=1', { headers: alone.headers });
+    const other = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await authenticateContext(other, alone);
+    const p = await other.newPage();
+    await p.goto(`${alone.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#discovery`);
+    await p.waitForSelector('.pick');
+    must((await p.locator('.pick').nth(0).innerText()).includes('Essays'), 'your folder is not offered');
+    await other.close();
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop();
+  if (alone) await alone.stop();
 }
 process.exit(runner.finish() ? 1 : 0);

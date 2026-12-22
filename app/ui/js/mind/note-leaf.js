@@ -5,22 +5,35 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { blocksOf, inline } from './markdown.js';
 
-const read = new Map(); // what has been read: its ref → { title, folder, content }
-on('archive:changed', () => read.clear());
+const read = new Map(), // what has been read: its ref → { title, folder, content }
+  old = new Set(); // of these, what may have been changed since: it stands until it has been read again
+/** The notes may have been changed. */
+export function readAgain() {
+  for (const ref of read.keys()) old.add(ref);
+}
+on('archive:changed', readAgain);
 
 export const isNote = ref => String(ref || '').startsWith('note:');
 const pathOf = ref => String(ref).slice(5);
 
-/** Reads the notes among these that have not been read. True when one of them came. */
+/** Reads the notes among these that have not been read, or not since they may have changed. True when one of them is new. */
 export async function readNotes(refs) {
-  const missing = [...new Set(refs)].filter(ref => isNote(ref) && !read.has(ref));
+  const missing = [...new Set(refs)].filter(ref => isNote(ref) && (!read.has(ref) || old.has(ref)));
   const came = await Promise.all(
-    missing.map(ref =>
-      api('GET', '/api/notes/file?path=' + encodeURIComponent(pathOf(ref))).then(
-        ({ note }) => typeof note?.content === 'string' && !!read.set(ref, note),
-        () => false,
-      ),
-    ),
+    missing.map(async ref => {
+      const was = read.get(ref);
+      old.delete(ref);
+      try {
+        const { note } = await api('GET', '/api/notes/file?path=' + encodeURIComponent(pathOf(ref)));
+        if (typeof note?.content !== 'string') return false;
+        read.set(ref, note);
+        return !was || was.content !== note.content || was.title !== note.title || was.folder !== note.folder;
+      } catch (e) {
+        if (was && e.status === 404) return read.delete(ref); // it is gone
+        if (was) old.add(ref); // not now: it is asked for again the next time
+        return false;
+      }
+    }),
   );
   return came.some(Boolean);
 }
@@ -38,9 +51,11 @@ const lines = text =>
   text
     .replace(/^ {0,3}(> ?)+(\[![\w-]+\][+-]? ?)?/gm, '')
     .replace(/^(\s*)[-*+] +(\[[ xX/-]\] +)?/gm, '$1• ')
-    .replace(/ +\^[\w-]+$/gm, '');
+    .replace(/ +\^[\w-]+(?=\r?$)/gm, '');
 /** Words of a note, as they are read. */
 export const noteWords = text => inline(lines(text), still);
+/** The same on one line. */
+export const noteLine = text => inline(lines(text).replace(/\s*\n\s*/g, ' '), still);
 
 export const noteTitle = n =>
   read.get(n.ref)?.title ||
@@ -62,6 +77,8 @@ export function noteAsPage(n) {
     const text = src.slice(b.start, b.end);
     return b.kind === 'head' ? { kind: 'h', text: text.replace(/^\s*#+\s*|\s+#+\s*$/g, '') } : { kind: 'p', text };
   });
+  const sign = at >= 0 && all[at].kind === 'head' ? /^\s*#+\s*/.exec(src.slice(all[at].start))[0].length : 0;
+  const start = at < 0 ? 0 : Math.max(0, from - all[at].start - sign);
   // Its own name at the top of the file is already at the head of the page.
   const named = at > 0 && blocks[0].kind === 'h' && blocks[0].text === title;
   return {
@@ -69,8 +86,8 @@ export function noteAsPage(n) {
     chapter: (note ? note.folder : n.folder || '').split('/').filter(Boolean).join(' / '),
     cloth: 'var(--p-you)',
     text: at < 0 ? n.quote : blocks[at].text,
-    start: at < 0 ? 0 : from - all[at].start,
-    end: (at < 0 ? 0 : from - all[at].start) + n.quote.length,
+    start,
+    end: start + n.quote.length,
     blocks: at < 0 ? [] : blocks.slice(named ? 1 : 0),
     at: at < 0 ? -1 : at - (named ? 1 : 0),
     yours: true,

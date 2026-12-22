@@ -10,7 +10,7 @@ import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
 import { slashTo } from '../mind/find-key.js';
 import { join, leaf, readFor, settleLeaf, wholeOf } from '../mind/join.js';
-import { isNote, noteTitle, noteWords } from '../mind/note-leaf.js';
+import { isNote, noteLine, noteTitle, readAgain } from '../mind/note-leaf.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
@@ -23,7 +23,7 @@ const MODES = { off: 'Off', ask: 'When you ask', daily: 'A few a day' };
 const PAGE = 200;
 
 // ---------- what the server knows ----------
-const known = { items: null, settings: null, folders: [], failed: false, absent: false, loading: null };
+const known = { items: null, settings: null, folders: [], notes: 0, failed: false, absent: false, loading: null };
 let looking = null; // { ctrl, left, right, say, ended }
 
 async function readAll() {
@@ -36,16 +36,11 @@ async function readAll() {
   return items;
 }
 function load() {
-  known.loading ||= Promise.all([
-    readAll(),
-    api('GET', '/api/discoveries/settings').catch(() => null),
-    api('GET', '/api/notes/tree?sync=0').catch(() => null),
-  ])
+  known.loading ||= Promise.all([readAll(), api('GET', '/api/discoveries/settings').catch(() => null), readFolders()])
     .then(
-      ([items, settings, notes]) => {
+      ([items, settings]) => {
         known.items = A.discoveries = items;
         known.settings = settings;
-        known.folders = foldersOf(notes);
         known.failed = known.absent = false;
       },
       e => {
@@ -60,11 +55,17 @@ function load() {
     });
   return known.loading;
 }
-/** All your notes as one, and each folder of them: those an agent may read. */
-function foldersOf(notes) {
-  const open = (notes?.folders || []).filter(f => f.notes && f.allowAgents !== false);
-  if (!open.length && !(notes?.files || []).some(f => f.allowAgents !== false)) return [];
-  return [{ id: 'note-folder:.', title: 'Your notes' }, ...open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }))];
+/** All your notes as one, and each folder of them: those an agent may read. True when they are others than before. */
+async function readFolders() {
+  const tree = await api('GET', '/api/notes/tree?sync=0&includeAttachments=false').catch(() => null);
+  if (!tree) return false;
+  const was = JSON.stringify([known.notes, known.folders]),
+    may = x => x.allowAgents !== false;
+  const open = (tree.folders || []).filter(f => f.notes && may(f));
+  known.notes = open.reduce((n, f) => n + f.notes, (tree.files || []).filter(may).length);
+  known.folders = open.map(f => ({ id: 'note-folder:' + f.path, title: f.name }));
+  if (known.notes && may(tree)) known.folders.unshift({ id: 'note-folder:.', title: 'Your notes' });
+  return was !== JSON.stringify([known.notes, known.folders]);
 }
 /** The agents that can look. */
 const lookers = () => {
@@ -72,6 +73,16 @@ const lookers = () => {
   return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
 };
 const here = () => state.route && state.route.surface === 'discovery';
+/* Your notes say nothing when you change them or what agents may read: coming back here, they are looked at again. */
+let away = false;
+on('route', () => (away ||= !here()));
+function comeBack() {
+  if (!away) return;
+  away = false;
+  readAgain();
+  if (known.items) readFolders().then(other => other && here() && choosing() && redraw());
+}
+const choosing = () => !looking && (state.route.arg === 'look' || !known.items.length);
 on('archive:changed', () => {
   if (known.items) load().then(() => here() && !(looking && onLook()) && redraw());
 });
@@ -152,6 +163,7 @@ function openAt(arg) {
 }
 
 export function mount(main, r) {
+  comeBack();
   show(main, r);
   return { key: slashTo(() => main.querySelector('.ix-find')), destroy: () => closeMenu(false) };
 }
@@ -325,7 +337,13 @@ function one(page, d) {
                 b(`Let ${agentName(d.agent)} answer`, () => hear(d)),
               )
             : null,
-          ...(d.answers || []).map(a => h('div', { class: 'th-answer mk-agent', 'data-agent': a.agent }, h('p', null, a.text))),
+          ...(d.answers || []).map(a =>
+            h(
+              'div',
+              { class: 'th-answer mk-agent', 'data-agent': a.agent },
+              h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
+            ),
+          ),
         ]
       : null;
   const el = join(d, { below: [said, acts].flat(), arriving });
@@ -409,7 +427,7 @@ function index(page, kind) {
     h(
       'span',
       { class: `ix-words ${side} ${isNote(n.ref) ? 'mk-you' : 'mk-book'}` },
-      h('bdi', null, isNote(n.ref) ? noteWords(n.quote) : n.quote),
+      h('bdi', null, isNote(n.ref) ? noteLine(n.quote) : n.quote),
     );
   const row = (d, i) =>
     h(
@@ -433,12 +451,12 @@ function index(page, kind) {
     }
   }
   const measure = () => {
-    // As high as the longest title wants: a title is never cut.
+    // As high as the longest title wants, its own or a book's: no title is cut.
     const p = h('div', { style: { height: 'var(--row-h)' } }),
-      longest = [...all]
-        .sort((a, b) => b.title.length - a.title.length)
-        .slice(0, 12)
-        .map(d => row(d, 0));
+      most = long => [...all].sort((a, b) => long(b) - long(a)).slice(0, 12);
+    const longest = [
+      ...new Set([...most(d => d.title.length), ...most(d => about.get(d)[0].length), ...most(d => about.get(d)[1].length)]),
+    ].map(d => row(d, 0));
     for (const r of longest) Object.assign(r.style, { height: 'auto', visibility: 'hidden' });
     view.append(p, ...longest);
     height = Math.max(p.offsetHeight || 44, ...longest.map(r => r.offsetHeight + 8));
@@ -488,7 +506,7 @@ const clothOf = id => (isFolder(id) ? 'var(--p-you)' : (id && A.get(id) && A.get
 function choose(page) {
   const books = A.works.filter(w => (w.anchorTexts || []).length),
     sources = [...known.folders, ...books];
-  if (books.length + Math.min(1, known.folders.length) < 2) {
+  if (books.length + known.notes < 2) {
     page.append(
       h(
         'div',
@@ -505,7 +523,7 @@ function choose(page) {
     agent = lookers().includes(chosen) ? chosen : lookers()[0];
   const side = k => {
     const el = h('article', { class: 'leaf ' + k }),
-      list = h('div', { class: 'pick', role: 'radiogroup', 'aria-label': k === 'l' ? 'First book' : 'Second book' });
+      list = h('div', { class: 'pick', role: 'radiogroup', 'aria-label': k === 'l' ? 'On the left' : 'On the right' });
     const draw = focus => {
       el.style.setProperty('--cloth', clothOf(wanted[k]) || 'transparent');
       list.replaceChildren(
@@ -579,7 +597,7 @@ function choose(page) {
         h(
           'div',
           { class: 'th-acts col' },
-          b('Look between them', async () => (await lookWhenAsked(), startLook(agent)), 'main big'),
+          b('Look between them', () => startLook(agent), 'main big'),
           who,
         ),
       ),
@@ -591,12 +609,13 @@ function choose(page) {
 }
 /** The looking itself is on screen, not another discovery. */
 const onLook = () => here() && (state.route.arg === 'look' || !known.items.length);
-function startLook(agent) {
+async function startLook(agent) {
   const between = [wanted.l, wanted.r].filter(Boolean);
   if (between.length === 2 && between[0] === between[1]) {
     toast(isFolder(between[0]) ? 'Choose two different folders.' : 'Choose two different books.');
     return;
   }
+  await lookWhenAsked();
   looking = { ctrl: new AbortController(), agent, left: null, right: null, say: '' };
   const S = looking,
     end = say => {

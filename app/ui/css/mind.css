@@ -330,6 +330,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .leaf.r .pick { align-items: flex-end; text-align: right; }
 .pick button { font: var(--t-3)/1.3 var(--f-text); color: var(--ink-soft); padding: var(--s-1) 0; text-align: inherit; }
 .pick button.on { font-size: var(--t-5); color: var(--ink); }
+.pick button.mk-you { font-family: var(--f-you); color: var(--ink-you); }
 .pick button:hover { color: var(--ink); }
 .mind .th-working { font: var(--t-4)/1.4 var(--f-label); margin-bottom: var(--s-4); text-wrap: balance; }
 .ix { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; }
