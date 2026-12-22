@@ -2,7 +2,7 @@
 #two, .page.two { --tw-line: color-mix(in srgb, var(--ground-ink) 26%, transparent); }
 #two { position: fixed; z-index: 29; top: calc(var(--bar-h) - 1px); right: var(--edge); margin: 0; padding: var(--s-2) var(--s-3); font: var(--t-2)/1 var(--f-label); color: var(--ground-ink); background: var(--ground); border: 1px solid var(--tw-line); border-top: 2px solid var(--accent); text-decoration: none; }
 a#two:hover { background: color-mix(in srgb, var(--ground-ink) 7%, var(--ground)); }
-:is(body.quiet, body.chrome-quiet) #two:not(:hover):not(:focus) { opacity: 0; }
+:is(body.quiet, body.chrome-quiet, body.writing) #two:not(:hover):not(:focus) { opacity: 0; }
 p#two { color: var(--ground-soft); border-top-color: var(--tw-line); }
 
 .page.two { height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr); padding: var(--s-5) 0 0; color: var(--ground-ink); --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }

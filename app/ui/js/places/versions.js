@@ -93,7 +93,7 @@ export function mount(main, route, ctx) {
     const kids = parts.map((x, i) => ('same' in x ? same(x.same, i === 0, i === parts.length - 1) : fork(x, n++)));
     page.classList.toggle('taking', picks.some(p => p && (p.mine || p.theirs)));
     page.replaceChildren(
-      h('header', { class: 'tw-head' }, h('h1', null, name(c)), press('Keep both', () => settle({ choice: 'keep-both' }, () => 'Both are kept, as two pages.')), c.recordConflicts ? null : press('Put together', byHand, 'tw-go')),
+      h('header', { class: 'tw-head' }, h('h1', null, name(c)), press('Keep both', () => settle({ choice: 'keep-both' }, () => (c.recordConflicts ? 'Both are kept.' : 'Both are kept, as two pages.'))), c.recordConflicts ? null : press('Put together', byHand, 'tw-go')),
       h('div', { class: 'tw-tops' },
         h('div', null, says(c.current), press('Keep this', () => settle({ choice: 'keep-current' }, other), 'tw-keep')),
         h('div', null, says(c.other), press('Keep this', () => settle({ choice: 'keep-other' }, other), 'tw-keep'))),
