@@ -113,7 +113,7 @@ kit.registerTheme({
       // Keep left ring rule close to the agent margin so two-digit paragraph numbers (.pn) stay clear
       const gutterL = Math.max(0, colR.left - leftR.right);
       const xLeftRule = leftR.right + Math.max(5, Math.min(18 * z, gutterL * 0.24)) - pageR.left;
-      const xRightRule = (colR.right + rightR.left) / 2 - pageR.left;
+      const xRightRule = (rightR.width ? (colR.right + rightR.left) / 2 : colR.right + 14 * z) - pageR.left;
       const cs = getComputedStyle(document.documentElement);
       const ruleCol = cs.getPropertyValue('--rule').trim() || '#BFB8A6';
       const faintCol = cs.getPropertyValue('--gl-faint').trim() || '#DAD5C7';
