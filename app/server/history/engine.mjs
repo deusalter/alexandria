@@ -25,7 +25,7 @@ export const DEFAULT_MAX_HISTORY_BYTES = 256 * 1024 * 1024; // 256 MB
 const MAX_SINGLE_OBJECT_BYTES = 10 * 1024 * 1024; // 10 MB cap per binary attachment object
 const MAX_DIFF_TEXT_BYTES = 2 * 1024 * 1024;
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-const SCHEDULER_INITIAL_DELAY_MS = 5_000;
+const SCHEDULER_INITIAL_DELAY_MS = 60_000;
 const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000; // 1 hour
 const IDLE_QUIET_MS = 10_000; // wait until at least 10 s after last write
 
