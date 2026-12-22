@@ -12,7 +12,7 @@ import { indexAt, section } from '../studio/text.js';
 // Whether there is such a thing at all. You turn it off under Type.
 export const READY = true;
 
-const REST = 2500, GAP = 10, SIDE = { agrees: 'for', contradicts: 'against' }, KEEP = 200;
+const REST = 2500, BREATH = 700, GAP = 10, SIDE = { agrees: 'for', contradicts: 'against' }, KEEP = 200;
 // Words of any script, also where no space parts them. Little words of Latin script do not count.
 const CUT = new Intl.Segmenter(undefined, { granularity: 'word' }), wordsOf = (t) => new Set([...CUT.segment(t.toLowerCase())].filter((s) => s.isWordLike && !/^[a-z0-9]{1,2}$/.test(s.segment)).map((s) => s.segment));
 // The sentence of yours that an open slip is about, underlined as lightly as can be, as long as it says what it said.
@@ -41,50 +41,55 @@ export function around(text, start, end) {
 
 // room: { yes: { asks(agent), whileWriting(), setWhileWriting(change) }, id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, { text, block, start, end }), quote(q), say(text), busy() }
 export function makeNear(room) {
-  const key = 'near.' + room.id; let timer = 0, dead = false, typed = 0, here = null, about = null, flight = null, asked = [], quiet = false, wentOn = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [];
-  // here: the paragraph you are in. about: the one that is asked about, or that has a slip beside it: this one, or the one you have just finished.
+  const key = 'near.' + room.id; let timer = 0, dead = false, typed = 0, here = null, stand = null, flight = null, asked = [], quiet = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [];
+  // here: the paragraph you are in. stand: { p, went }, the one that has a slip beside it. flight: { p, went, ac }, the one that is asked about.
+  // Each is this paragraph, or the one you have just finished (went: you have gone on into the next).
   const on = () => READY && !none && room.store.get('type.studio', {}).near !== false, fresh = (p) => p && { ...p };
-  const kept = () => room.store.get(key, []), put = (list, x) => [...list, { ref: x.ref, beside: about.text.slice(0, 600) }].slice(-KEEP);
+  const kept = () => room.store.get(key, []), put = (list, x) => [...list, { ref: x.ref, beside: stand.p.text.slice(0, 600) }].slice(-KEEP);
   const not = (text) => [...new Set([...kept(), ...away].filter((x) => samePlace(x.beside, text)).map((x) => x.ref))];
 
   function under(on) { for (const x of room.sides()?.P?.items.right || []) x.el.classList.toggle('under-near', !!on?.(x.el.getBoundingClientRect())); }   // a footnote the open slip would cut in two steps aside
   function take() { under(); if (el) line(null); el?.remove(); thread?.remove(); el = thread = it = null; whole = false; }
-  function drop() { flight?.abort(); flight = about = null; wentOn = false; take(); }
-  function leave() { clearTimeout(timer); here = null; quiet = false; drop(); }
+  function drop() { stand = null; take(); }
+  function halt() { flight?.ac.abort(); flight = null; }
+  function leave() { clearTimeout(timer); here = null; quiet = false; halt(); drop(); }
   const map = (p, ch) => { if (p) { p.from = ch.mapPos(p.from, 1); p.to = ch.mapPos(p.to, -1); } };
   // Your sentence keeps its place while you write around it, and is let go once it says something else.
   function moved(u) { const s = it?.said; if (!s) return; const from = u.changes.mapPos(s.from, 1), to = u.changes.mapPos(s.to, -1); it.said = u.state.sliceDoc(from, Math.max(from, to)) === s.words ? { ...s, from, to } : null; }
   // Whether you are in the paragraph it is about, or have gone on writing into the one directly after it.
-  function by(state, wrote) {
-    const at = state.selection.main.head; if (at >= about.from && at <= about.to) { wentOn = false; return true; } if (at < about.from || !(wentOn || wrote)) return false;
-    const doc = state.doc; let a = doc.lineAt(at); if (a.text.trim()) while (a.from > about.to + 1 && doc.line(a.number - 1).text.trim()) a = doc.line(a.number - 1); wentOn = !doc.sliceString(Math.min(about.to, a.from), a.from).trim(); return wentOn;
+  function by(x, state, wrote) {
+    const at = state.selection.main.head, { p } = x; if (at >= p.from && at <= p.to) { x.went = false; return true; } if (at < p.from || !(x.went || wrote)) return false;
+    const doc = state.doc; let a = doc.lineAt(at); if (a.text.trim()) while (a.from > p.to + 1 && doc.line(a.number - 1).text.trim()) a = doc.line(a.number - 1); x.went = !doc.sliceString(Math.min(p.to, a.from), a.from).trim(); return x.went;
   }
+  // A rest at the end of the paragraph you are writing, not in the middle of a thought.
+  function wait(state) { clearTimeout(timer); if (here?.mine && !quiet && !/[\p{L}\p{N}]/u.test(state.sliceDoc(state.selection.main.head, here.to))) timer = setTimeout(() => ask(here), REST); }
   function update(u) {
-    if (!on()) { if (here || about) leave(); return; }
-    if (u.docChanged) { map(here, u.changes); map(about, u.changes); if (about) about.to = u.state.doc.lineAt(about.to).to; moved(u); typed = performance.now(); }
+    if (!on()) { if (here || stand || flight) leave(); return; }
+    if (u.docChanged) { map(here, u.changes); for (const x of [stand, flight]) if (x) { map(x.p, u.changes); x.p.to = u.state.doc.lineAt(x.p.to).to; } moved(u); typed = performance.now(); }
     const r = u.state.selection.main, inside = !u.docChanged && !r.empty && here && r.from >= here.from && r.to <= here.to;   // words chosen in the same paragraph: you are still there
     if ((u.docChanged || u.selectionSet) && !inside) {
       const p = paragraph(u.state), same = p && here && p.from <= here.to && p.to >= here.from && p.n === here.n, wrote = u.docChanged && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete')), was = here;
-      if (about && !by(u.state, wrote)) drop();
+      if (stand && !by(stand, u.state, wrote)) drop(); if (flight && !by(flight, u.state, wrote)) halt();
       if (!same) { clearTimeout(timer); const done = wrote && was?.mine && !quiet && r.head > was.to; quiet = false; here = p; if (done) ask({ ...was, text: u.state.sliceDoc(was.from, was.to) }, true); }
-      else if (u.docChanged && p.text !== here.text) { clearTimeout(timer); here = { ...p, mine: here.mine }; if (it?.asks && !samePlace(about.text, p.text)) take(); }
-      if (p && wrote && !quiet) { here.mine = true; if (!it && !/[\p{L}\p{N}]/u.test(u.state.sliceDoc(r.head, p.to))) timer = setTimeout(() => ask(here), REST);   // at its end, not in the middle of a thought
-      }
+      else if (u.docChanged && p.text !== here.text) { clearTimeout(timer); here = { ...p, mine: here.mine }; if (it?.asks && !samePlace(stand.p.text, p.text)) drop(); }
+      if (p && wrote && !quiet) { here.mine = true; wait(u.state); }
     }
     if (el && (u.docChanged || u.geometryChanged)) settle();
   }
-  // One at a time. An agent takes a while: meanwhile you go on, and the answer comes beside the paragraph it is about.
+  // One at a time. An agent takes a while: meanwhile you go on, and the answer comes beside the paragraph it is about. What
+  // stands beside the one before it stays until then.
   async function ask(p, done) {
-    const view = room.view(); if (dead || !p || it || flight || !view?.hasFocus || room.narrow() || asked.includes(p.text) || wordsOf(p.text).size < 8) return; const mine = flight = new AbortController(), sent = p.text.slice(0, 6000), current = () => !dead && flight === mine && about; about = fresh(p); wentOn = !!done; asked = [...asked, p.text].slice(-40);
-    let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text) }, { signal: mine.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.signal.aborted) asked = asked.filter((x) => x !== p.text); if (current()) flight = about = null; return; }
-    if (answer.agentSkippedReason === 'busy') asked = asked.filter((x) => x !== p.text);   // the next pause asks again
-    const found = answer.items?.[0], question = !found && answer.asks && !sitting.asked && room.store.get('near.asked', 0) < SITTINGS; if (!current()) return; if (!found && !question) { flight = about = null; return; }
+    const view = room.view(), beside = (x) => x && x.p.n === p.n && x.p.from <= p.to && x.p.to >= p.from; if (dead || !p || flight || whole || beside(stand) || !view?.hasFocus || room.narrow() || asked.includes(p.text) || wordsOf(p.text).size < 8) return;
+    const mine = flight = { p: { ...p }, went: !!done, ac: new AbortController() }, sent = p.text.slice(0, 6000), current = () => !dead && flight === mine, over = (next = true) => { if (!current()) return; flight = null; if (next) wait(room.view().state); }; asked = [...asked, p.text].slice(-40);
+    let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text) }, { signal: mine.ac.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.ac.signal.aborted) asked = asked.filter((x) => x !== p.text); return over(); }
+    if (answer.agentSkippedReason === 'busy') { asked = asked.filter((x) => x !== p.text); if (!answer.items?.length) return over(false); }   // the next pause asks again
+    const found = answer.items?.[0], question = !found && answer.asks && !sitting.asked && room.store.get('near.asked', 0) < SITTINGS; if (!found && !question) return over();
     let rest = ['', '']; if (found?.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
-    let asks; if (question) try { asks = room.yes.asks((await room.yes.whileWriting()).agent); } catch { if (current()) flight = about = null; return; }
-    while (current() && performance.now() - typed < REST / 2) await new Promise((d) => setTimeout(d, 100));   // never while you type
-    if (!current()) return; flight = null; const now = room.view().state.sliceDoc(about.from, about.to); if (room.busy() || quiet || !samePlace(now, p.text)) { about = null; return; }
-    const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1;
-    if (question) it = { asks }; else it = { ...found, rest, said: at < 0 ? null : { from: about.from + at, to: about.from + at + words.length, words } }; draw(); settle(true);
+    let asks; if (question) try { asks = room.yes.asks((await room.yes.whileWriting()).agent); } catch { return over(); }
+    while (current() && (whole || performance.now() - typed < BREATH)) await new Promise((d) => setTimeout(d, 60));   // never while you type, nor over one you have opened
+    if (!current()) return; flight = null; const q = mine.p, now = room.view().state.sliceDoc(q.from, q.to); if (room.busy() || quiet || !samePlace(now, p.text)) return;
+    const s = found?.sentence, words = s && sent.slice(s.start, s.end), at = words ? now.indexOf(words) : -1; drop(); stand = { p: q, went: mine.went };
+    it = question ? { asks } : { ...found, rest, said: at < 0 ? null : { from: q.from + at, to: q.from + at + words.length, words } }; draw(); settle(true); wait(room.view().state);
   }
 
   // ---- how it stands ----
@@ -104,14 +109,14 @@ export function makeNear(room) {
     const P = room.sides()?.P; if (!P) return drop(); el = h('div', { class: 'near even asks', role: 'group', 'aria-label': 'While you write' }, h('p', { class: 'near-words' }, it.asks), h('div', { class: 'near-acts' }, word('Yes', () => answer(true)), word('No', () => answer(false)))); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => e.preventDefault()); el.addEventListener('keydown', keys);
   }
   async function answer(yes) {
-    try { await room.yes.setWhileWriting({ allowed: yes }); } catch (e) { return room.say(e.message); } if (dead) return; const ours = it?.asks, p = about && { ...about, text: room.view().state.sliceDoc(about.from, about.to) };   // as it stands now
-    if (ours) { room.view().focus(); take(); about = null; }
-    if (yes && ours && p) { asked = asked.filter((x) => x !== p.text); ask(p, wentOn); }
+    try { await room.yes.setWhileWriting({ allowed: yes }); } catch (e) { return room.say(e.message); } if (dead) return; const ours = it?.asks, x = stand, p = x && { ...x.p, text: room.view().state.sliceDoc(x.p.from, x.p.to) };   // as it stands now
+    if (ours) { room.view().focus(); drop(); }
+    if (yes && ours && p) { asked = asked.filter((x) => x !== p.text); halt(); ask(p, x.went); }
   }
   // Beside its paragraph, where nothing else stands. A footnote that needs the place has it.
   function settle(first) {
     if (!el) return; const mine = it; if (first) el.style.width = Math.min(room.sides().P.right.getBoundingClientRect().width, 300) + 'px'; room.view().requestMeasure({ key: keys, read: (view) => {
-      if (!el || it !== mine || !about) return null; const P = room.sides().P, body = P.body.getBoundingClientRect(), m = P.right.getBoundingClientRect(), a = view.coordsAtPos(about.from, 1), b = view.coordsAtPos(Math.min(about.to, view.state.doc.length), -1); if (!a || !b) return first ? { gone: true } : null; if (room.narrow() || m.width < 150) return { gone: true };
+      if (!el || it !== mine || !stand) return null; const P = room.sides().P, body = P.body.getBoundingClientRect(), m = P.right.getBoundingClientRect(), a = view.coordsAtPos(stand.p.from, 1), b = view.coordsAtPos(Math.min(stand.p.to, view.state.doc.length), -1); if (!a || !b) return first ? { gone: true } : null; if (room.narrow() || m.width < 150) return { gone: true };
       const top = a.top - body.top, end = b.bottom - body.top, page = view.scrollDOM.getBoundingClientRect(), H = el.offsetHeight, taken = P.items.right.filter((x) => x.el.isConnected && !x.el.hidden).map((x) => { const r = x.el.getBoundingClientRect(); return [r.top - body.top, r.bottom - body.top]; }), bottom = page.bottom - body.top - 64;
       if (first) { const from = Math.max(top, page.top - body.top + GAP); let y = freeAt(from, Math.max(top, end - 24, end > from ? from : 0), H, taken); if (y != null && y + H > bottom) { y = bottom - H; if (y + H < from || taken.some(([p, q]) => y < q + GAP && y + H + GAP > p)) y = null; } if (y == null) return { gone: true }; dy = y - top; }   /* near the foot of the page it stands a little higher */ else if (!whole && taken.some(([p, q]) => top + dy < q && top + dy + H > p)) return { gone: true };
       const y = top + dy; return { x: m.left - body.left, w: m.width, top, end, y: whole ? Math.min(y, Math.max(page.top - body.top + GAP, bottom - H)) : y };
@@ -127,7 +132,7 @@ export function makeNear(room) {
     else if (e.key === 'Tab') { const to = i + (e.shiftKey ? -1 : 1); if (!all[to]) { e.preventDefault(); room.view().focus(); } }
   }
   const back = () => { room.view().focus(); drop(); };
-  function later() { quiet = true; drop(); }
+  function later() { quiet = true; halt(); drop(); }
   function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
   function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; quiet = true; back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
   function never() { room.store.set(key, put(kept(), it)); quiet = true; back(); }
