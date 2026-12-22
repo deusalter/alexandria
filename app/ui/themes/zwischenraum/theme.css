@@ -67,6 +67,8 @@ html[data-theme=zwischenraum] .reading-body { padding-top: 70px; }
 html[data-theme=zwischenraum]:not([style*="--measure"]) .page.studio { --measure: 59ch; }
 html[data-theme=zwischenraum] .reading-body[data-arranged-by]::before { color: var(--red-dark); border-color: var(--red-dark); }
 html[data-theme=zwischenraum] .column { background: transparent; }
+/* The leaf's inner margin: the agents' film lies on the cloth, clear of it. */
+html[data-theme=zwischenraum] :is(.book, .writing-page):not(.narrow) .margin.left { margin-right: clamp(0px, calc(var(--margin-w, 300px) - 236px * var(--ax-scale, 1)), 52px * var(--ax-scale, 1)); }
 html[data-theme=zwischenraum] .desk-beside .book { background: var(--leaf); } /* a book beside a manuscript is on a lit leaf too */
 html[data-theme=zwischenraum] mark.hl { background: none; text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; text-decoration-color: #54514b; }
 html[data-theme=zwischenraum][data-light=night] mark.hl { text-decoration-color: #9e998d; }
@@ -429,9 +431,10 @@ html[data-theme=zwischenraum] .st-group { font-family: "Special Elite"; margin-t
 /* set horizontally and turned, so an apostrophe stays in the line; a long title wraps onto a second line, never cut */
 
 /* furniture: the leaf under the lamp, pinned; edge-lettering down its side */
+.z-tack { position: absolute; width: calc(5 * var(--u, 1px)); height: calc(5 * var(--u, 1px)); border-radius: 50%; background: #6d675b; box-shadow: 0 1px 0 rgba(255, 255, 255, .5); } html[data-light=night] .z-tack { background: #8d8574; box-shadow: 0 1px 1px #000; }
 .z-leaf { position: absolute; background: var(--leaf); box-shadow: 0 0 0 1px rgba(0,0,0,.4), 0 40px 120px rgba(0,0,0,.7); }
-html[data-light=night] .z-leaf { box-shadow: 0 0 0 1px #2a2927; }
+html[data-light=night] .z-leaf { box-shadow: 0 0 0 1px #35322c, 0 30px 90px rgba(0, 0, 0, .6); }
 .z-lamp { position: absolute; inset: 0; background: radial-gradient(ellipse 60% 70% at 50% 30%, rgba(255, 238, 200, .07), transparent 70%); }
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
-html[data-theme=zwischenraum] { --page-fade: 0px; }
+html[data-theme=zwischenraum] { --page-fade: 0px; } html[data-theme=zwischenraum] body.quiet .reading-host > .page-run { --fade-top: 40px; }

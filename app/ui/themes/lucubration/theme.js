@@ -147,8 +147,9 @@ kit.registerTheme({
       // Calm opaque flat --leaf cast-shadow well strictly behind .column
       const well = document.createElement('div');
       well.className = 'luc-well';
-      const gutter = Math.max(24, parseFloat(getComputedStyle(P.body).columnGap) || 44);
-      const padX = Math.min(34, Math.floor(gutter * 0.62)) * z;
+      // The sheet ends a little before what stands beside it, and as far from the words on one side as on the other
+      const k = kit.scale, beside = [colR.left - P.left.getBoundingClientRect().right, P.right.getBoundingClientRect().left - colR.right];
+      const padX = Math.max(16 * k, Math.min(...beside) - 13 * k);
       const L = colR.left - pageR.left - padX;
       const W = colR.width + padX * 2;
       const T = Math.max(12, bodyR.top - pageR.top + Math.round(14 * z));
