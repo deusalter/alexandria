@@ -75,6 +75,7 @@ try {
     await p.keyboard.press('/'); await p.keyboard.type('Soundings 7'); await p.waitForFunction(() => /Soundings 7/.test(document.querySelector('#goto, #finder').innerText)); await p.keyboard.press('Enter');
     await p.waitForFunction(() => location.hash !== '#library'); await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library/w7'); await p.reload(); await p.waitForSelector('#book-w7[aria-selected=true]');
     ok(await p.locator('.shelf [role=option]').count() === 10, 'the others are still away');
+    await p.getByRole('button', { name: /^Order/ }).click(); await p.getByRole('option', { name: 'by author' }).click(); await p.waitForFunction(() => location.hash === '#library'); ok(await chosen() === 'book-w7', 'another order let go of it');
     await p.locator('.shelf').focus(); await p.keyboard.press('ArrowRight'); const next = await chosen(); ok(next !== 'book-w7', 'the arrow did nothing'); ok(await p.evaluate(() => location.hash) === '#library', 'the address still names it');
     await p.getByRole('button', { name: /^Order/ }).click(); await p.keyboard.press('ArrowRight'); ok(await chosen() === next, 'an arrow in a menu moved the shelf'); await p.getByRole('option', { name: 'by title' }).click();
     await p.waitForFunction((id) => document.getElementById(id).getAttribute('aria-selected') === 'true', next); await p.close();
@@ -100,7 +101,7 @@ try {
 
   await runner.check('a book opens again where you left it', async () => {
     const p = await browser.newPage({ viewport: { width: 1280, height: 800 } }); p.on('pageerror', (e) => pageErrors.push(e.message));
-    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`); await p.waitForSelector('.lib-go .primary'); ok(await p.locator('.lib-go .primary').innerText() === 'Read', 'a new book says something else');
+    await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint&fresh#library`); await p.waitForSelector('.lib-go .primary'); ok(await p.locator('.lib-go .primary').innerText() === 'Read', 'a new book says ' + await p.locator('.lib-go .primary').innerText());
     await p.locator('.lib-go .primary').click(); await p.waitForSelector('.page.reader .blk'); const first = await p.evaluate(() => location.hash);
     await p.keyboard.press(']'); await p.waitForFunction((h) => location.hash !== h && document.querySelector('.page.reader .blk'), first); const second = await p.evaluate(() => location.hash);
     await p.click('#places a[href="#library"]'); await p.waitForSelector('.lib-go .primary'); ok(/^Continue/.test(await p.locator('.lib-go .primary').innerText()), await p.locator('.lib-go .primary').innerText());

@@ -59,41 +59,41 @@ try {
   });
 
   // 2. G go-to: type, arrows, Enter, Esc
-  await runner.check('Shell: G opens Go to; Esc closes; type + arrows + Enter navigates', async () => {
+  await runner.check('Shell: G opens Search; Esc closes; type + arrows + Enter navigates', async () => {
     await pressShortcut(page, 'g', { waitGuard: true });
-    await page.waitForSelector('#goto:not([hidden]) .go-input', { timeout: 4000 });
+    await page.waitForSelector('#finder:not([hidden]) input', { timeout: 4000 });
     await page.keyboard.press('Escape');
-    await page.waitForSelector('#goto[hidden]', { state: 'attached', timeout: 4000 });
+    await page.waitForSelector('#finder[hidden]', { state: 'attached', timeout: 4000 });
 
     await pressShortcut(page, 'g', { waitGuard: true });
-    const goInput = page.locator('#goto .go-input');
+    const goInput = page.locator('#finder input');
     await goInput.waitFor({ state: 'visible', timeout: 4000 });
     await goInput.fill('Discoveries');
     await page.waitForFunction(
-      () => document.querySelector('#goto .go-item.on')?.textContent.includes('Discoveries'),
+      () => document.querySelector('#finder .fi-hit[aria-selected=true]')?.textContent.includes('Discoveries'),
       undefined,
       { timeout: 4000 }
     );
     // Clear and test arrow navigation in the list
     await goInput.fill('');
-    await page.waitForSelector('#goto .go-item', { timeout: 4000 });
+    await page.waitForSelector('#finder .fi-hit', { timeout: 4000 });
     await goInput.press('ArrowDown');
     await page.waitForFunction(
       () => {
-        const items = [...document.querySelectorAll('#goto .go-item')];
-        return items.length >= 2 && items[1].classList.contains('on');
+        const items = [...document.querySelectorAll('#finder .fi-hit')];
+        return items.length >= 2 && items[1].getAttribute('aria-selected') === 'true';
       },
       undefined,
       { timeout: 4000 }
     );
     await goInput.fill('Northern Soundings');
     await page.waitForFunction(
-      () => document.querySelector('#goto .go-item')?.textContent.includes('Northern Soundings'),
+      () => document.querySelector('#finder .fi-hit')?.textContent.includes('Northern Soundings'),
       undefined,
       { timeout: 4000 }
     );
     await goInput.press('Enter');
-    await page.waitForSelector('#goto[hidden]', { state: 'attached', timeout: 4000 });
+    await page.waitForSelector('#finder[hidden]', { state: 'attached', timeout: 4000 });
   });
 
   // 3. ? shows the keys and Esc goes back
