@@ -4,7 +4,8 @@ export function lay(list, fresh) {
   const had = new Map([...list.children].filter((el) => el.id).map((el) => [el.id, el]));
   const rows = fresh.map((el) => {
     const was = el.id && had.get(el.id);
-    if (!was || was === el || was.innerHTML !== el.innerHTML || was.ariaLabel !== el.ariaLabel) return el;
+    if (!was || was === el || was.textContent !== el.textContent || was.ariaLabel !== el.ariaLabel || was.ariaChecked !== el.ariaChecked) return el;
+    if (was.innerHTML !== el.innerHTML) was.replaceChildren(...el.childNodes);   // the same words, set otherwise
     was.className = el.className; was._r = el._r; if (el._r) el._r.el = was; return was;
   });
   for (const el of [...list.children]) if (!rows.includes(el)) el.remove();

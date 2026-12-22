@@ -7,6 +7,7 @@ import { h } from '../reader/set.js';
 import { pattern } from '../reader/book.js';
 import { indexAt, section, sections } from './text.js';
 import { footnotes } from './sides.js';
+import { lay } from './rows.js';
 
 const MOST = 400, HIT = Decoration.mark({ class: 'ed-hit' }), HERE = Decoration.mark({ class: 'ed-hit here' }), tell = StateEffect.define();
 // The found words, marked in the text while the panel is open.
@@ -50,10 +51,10 @@ export function makeFind(o) {
     for (const x of shown) {
       if (x.i !== last) { last = x.i; const s = section(st(), x.i); out.push(h('div', { class: 'pp-head', role: 'presentation' }, s ? o.nameOf(s) : '')); }
       const [a, b] = around(x), key = x.from, off = left.has(key), now = replacing ? suited(x.was, into.value, exact) : null, r = { x, key };
-      r.el = h('div', { class: 'pp-row words' + (off ? ' off' : ''), role: 'option', id: 'fd-' + rows.length, 'aria-selected': 'false', 'aria-label': now == null || !into.value ? null : `${tidy(x.was)} becomes ${now}: ${a}${tidy(x.was)}${b}`, 'aria-checked': replacing ? String(!off) : null }, h('span', { class: 'pp-line' }, a, replacing && into.value && !off ? [h('s', null, tidy(x.was)), now ? h('b', null, now) : null] : h('b', null, tidy(x.was)), b), replacing ? h('button', { type: 'button', tabindex: '-1', class: 'pp-leave', onclick: (e) => { e.stopPropagation(); leave(rows.indexOf(r)); } }, off ? 'Change' : 'Leave') : null); r.el._r = r; rows.push(r); out.push(r.el);
+      r.el = h('div', { class: 'pp-row words' + (off ? ' off' : ''), role: 'option', id: 'fd-' + rows.length, 'aria-selected': 'false', 'aria-label': now == null || !into.value ? null : `${tidy(x.was)} becomes ${now}: ${a}${tidy(x.was)}${b}`, 'aria-checked': replacing ? String(!off) : null }, h('span', { class: 'pp-line' }, a, replacing && into.value && !off ? [h('s', null, tidy(x.was)), now ? h('b', null, now) : null] : h('b', null, tidy(x.was)), b), replacing ? h('button', { type: 'button', tabindex: '-1', class: 'pp-leave', onclick: (e) => { e.stopPropagation(); leave(rows.indexOf(e.currentTarget.closest('.pp-row')._r)); } }, off ? 'Change' : 'Leave') : null); r.el._r = r; rows.push(r); out.push(r.el);
     }
     if (found.length > MOST) out.push(h('p', { class: 'pp-none', role: 'presentation' }, `and ${o.num(found.length - MOST)} more`));
-    list.replaceChildren(...out); if (on >= rows.length) on = rows.length - 1; if (on >= 0) choose(on, null); const q = field.value.trim(); const many = !q ? '' : found.length ? o.num(found.length) : 'Not in it'; if (count.firstChild?.data !== (many || undefined)) count.replaceChildren(many, ...(found.length ? [h('span', { class: 'sr-only' }, ' found')] : [])); act.hidden = !replacing || !q || !found.length; all.textContent = `${into.value ? 'Replace' : 'Take out'} ${o.num(found.length - left.size)}`; all.disabled = found.length === left.size;
+    lay(list, out); if (on >= rows.length) on = rows.length - 1; if (on >= 0) choose(on, null); const q = field.value.trim(); const many = !q ? '' : found.length ? o.num(found.length) : 'Not in it'; if (count.firstChild?.data !== (many || undefined)) count.replaceChildren(many, ...(found.length ? [h('span', { class: 'sr-only' }, ' found')] : [])); act.hidden = !replacing || !q || !found.length; all.textContent = `${into.value ? 'Replace' : 'Take out'} ${o.num(found.length - left.size)}`; all.disabled = found.length === left.size;
   }
   function choose(i, how = 'nearest') { if (!rows.length) { on = -1; return; } i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.el.setAttribute('aria-selected', 'false'); on = i; const r = rows[on].el; r.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', r.id); if (how) r.scrollIntoView({ block: how }); }
   // Words in a footnote stand in the margin: the page goes to where its number is.

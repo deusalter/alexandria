@@ -63,7 +63,7 @@ export function setting(o = {}) {
       const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
       if (kind === 'p' && (x.prev === 'p' || x.prev === 'line')) cls.push('ind');
       if (kind === 'opening' || kind === 'part') {
-        const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; if (label) attributes['data-label'] = label;
+        const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; attributes.role = 'heading'; attributes['aria-level'] = '2'; if (label) attributes['data-label'] = label;
         if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
         atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
       } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);

@@ -132,12 +132,16 @@ export function mount(host, route, ctx) {
   // An agent may open the contents, or close them.
   let set = null; function arranged() { const want = ctx.chapters?.() || null; if (want === set) return; set = want; if (want === 'open' && !contents.open) toggle('contents'); else if (want === 'folded') contents.close(); }
 
+  // A name nobody has written yet is seen as a faint "Chapter 1"; what you write there becomes the name, so it is said when you come to it.
+  let nameless = null; const naming = () => { const s = now(), at = st().selection.main.head; return s && !s.title.trim() && at >= s.pos && at <= s.head ? s : null; };
+  function atName(anew) { const s = naming(), k = s && s.kind + s.n; if (s && view.hasFocus && (anew || k !== nameless)) ctx.announce?.(essay && s.kind === 'chapter' ? 'Its name' : 'The name of ' + generic(s.i, st())); nameless = k; }
+
   // ---- keys ----
   const doing = {
     'alt+c': () => toggle('contents'), 'alt+v': () => toggle('versions'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => sides.note(), 'mod+alt+f': () => sides.foot(), 'alt+a': () => ctx.ask?.(),
-    'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => { const bad = draft.trouble; draft.save().then((kept) => kept && !bad && !dead && ctx.announce?.('Saved.')); }, 'mod+enter': () => { const s = split(st(), draft.newN()); if (s) { view.dispatch(s); view.focus(); ctx.announce?.(nameOf(now())); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
+    'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => { const bad = draft.trouble; draft.save().then((kept) => kept && !bad && !dead && ctx.announce?.('Saved.')); }, 'mod+enter': () => { const s = split(st(), draft.newN()); if (s) { view.dispatch(s); view.focus(); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
   };
-  const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) { go(s.kind === 'chapter' ? s.body : s.name); ctx.announce?.(nameOf(s)); } };
+  const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) { go(s.kind === 'chapter' ? s.body : s.name); if (!naming()) ctx.announce?.(nameOf(s)); } };
   function key(e) {
     if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */ if (beside?.key(e)) return true; const k = [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', e.key.toLowerCase()].filter(Boolean).join('+');
     if (e.key === 'Escape' && root.contains(e.target)) { if (line.open) { line.close(); return true; } if (root.classList.contains('away')) { wake(); return view.hasFocus; } return false; }
@@ -148,7 +152,7 @@ export function mount(host, route, ctx) {
 
   // ---- opening it ----
   function update(u) {
-    draft.changed(u); sides?.update(u); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: 5 } }); if (u.docChanged || u.selectionSet) tell();
+    draft.changed(u); sides?.update(u); if (view && u.selectionSet) atName(); if (u.transactions.some((t) => t.scrollIntoView)) aim({ pos: st().selection.main.head, how: { y: 'nearest', yMargin: 5 } }); if (u.docChanged || u.selectionSet) tell();
     if (u.docChanged) { contents?.later(); find?.later(); if (u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) wrote(); }
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('select'))) requestAnimationFrame(() => !dead && !find.open && hold());
   }
@@ -158,7 +162,7 @@ export function mount(host, route, ctx) {
     if (!sections(st()).some((s) => s.kind === 'chapter')) view.dispatch(add(st(), st().field(places).length - 1, 'chapter', draft.newN()));
     sides = makeSides({ printed: desk?.printed, press: desk?.press, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });
     sides.P.getEditorSelection = () => { const r = st().selection.main, seen = view.coordsAtPos(r.head), box = page.getBoundingClientRect(); let { from, to } = r, seenFrom = r.head; if (r.empty && !(seen && seen.top > box.top && seen.bottom < box.bottom)) seenFrom = from = to = view.posAtCoords({ x: box.left + box.width / 2, y: box.top + 2 * geo.line }, false); const s = section(st(), indexAt(st(), from)); if (r.empty) { const l = st().doc.lineAt(from), t = l.text, a = Math.max(t.lastIndexOf('. ', from - l.from - 1) + 1, 0), b = t.indexOf('. ', from - l.from); from = l.from + a; to = b < 0 ? l.to : l.from + b + 1; } sides.P.asked = r.empty ? Math.max(from, seenFrom) : from; const el = view.domAtPos(from).node; return { el: (el.nodeType === 1 ? el : el.parentElement).closest('.cm-line') || page, quote: bodyless(st().sliceDoc(from, to)), block: null, textId: s ? `${ms.id}/${two(s.n)}` : ms.id }; };
-    view.contentDOM.addEventListener('focus', () => { if (tabbed) requestAnimationFrame(sight); });
+    view.contentDOM.addEventListener('focus', () => { atName(true); if (tabbed) requestAnimationFrame(sight); });
     const room = { ways: ctx.ways?.(ms.id) || [], host: root, page, view, draft, essay, width: leftRoom, go, back, spot, nameOf, generic, words, total, today, num, say, announce: ctx.announce, meta: () => draft.meta, undo: () => undo(view), redo: () => redo(view) };
     contents = makeContents({ ...room, onClose: (from) => { press(buttons.contents, false); refocus(from); } }); find = makeFind({ ...room, onClose: (from) => { press(buttons.find, false); refocus(from); } }); versions = makeVersions({ ...room, onClose: (from) => { press(buttons.versions, false); refocus(from); } });
     await draft.start(st()); if (dead) return; day = store.get('day.' + ms.id, null); landing(route); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(); press(buttons.beside, true); view.focus(); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush();

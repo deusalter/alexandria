@@ -9,7 +9,7 @@ const srv = await startRealServer(), browser = await launchBrowser({ args: EAR }
 const send = (method, p, body) => fetch(srv.baseUrl + p, { method, headers: { 'Content-Type': 'application/json', ...srv.headers }, body: JSON.stringify(body) }).then((r) => r.json());
 try {
   await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub');
-  const id = (await send('POST', '/api/manuscripts', { title: 'The Sounding Ledger', kind: 'novel' })).manuscript.id, long = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}. Surveyors cut a mark into stone.`).join('\n\n');
+  const id = (await send('POST', '/api/manuscripts', { title: 'The Sounding Ledger', kind: 'novel' })).manuscript.id, id2 = (await send('POST', '/api/manuscripts', { title: 'Neap', kind: 'essay' })).manuscript.id, long = Array.from({ length: 60 }, (_, i) => `Paragraph ${i + 1}. Surveyors cut a mark into stone.`).join('\n\n');
   await send('PUT', `/api/manuscripts/${id}/chapters/1`, { title: 'Benchmarks in Fog', text: long }); await send('PUT', `/api/manuscripts/${id}/chapters/2`, { title: 'Low Water', text: 'The second chapter is short.' });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(ctx, srv);
   const page = await ctx.newPage(), ear = await listen(page); page.setDefaultTimeout(process.env.CI ? 30000 : 9000); page.on('pageerror', (e) => errors.push(e.message));
@@ -39,6 +39,11 @@ try {
     await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.keyboard.press('Control+End'); await page.keyboard.type(' And one more line.'); await ear.said(); await press('Alt+v'); await page.waitForSelector('#then-list .pp-row'); await ear.said();
     once(await press('ArrowDown'), /^¶ Changed since: Low Water\.$/, 'one changed'); once(await press('ArrowDown'), /^Low Water, 4 words more now, option, chosen$/, 'the chapter'); await press('Escape');
   });
+  await runner.check('The line round the chosen version belongs to the keyboard', async () => {
+    const lined = () => page.evaluate(() => getComputedStyle(document.querySelector('#then-list .pp-row[aria-selected=true]')).boxShadow !== 'none'), foot = page.locator('.read-foot button', { hasText: /^Versions$/ });
+    await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.locator('.cm-content').click({ position: { x: 200, y: 200 } }); await foot.click(); await page.waitForSelector('#then-list .pp-row[aria-selected=true]'); ok(!await lined(), 'a line after the mouse'); await press('ArrowDown'); ok(await lined(), 'no line after a key'); await press('Escape'); await press('Escape');
+    await page.evaluate(() => document.querySelector('.cm-content').focus()); await press('Alt+v'); await page.waitForSelector('#then-list .pp-row[aria-selected=true]'); ok(await lined(), 'no line from the keyboard'); await press('Escape');
+  });
   await runner.check('A source is offered with its name, once, and citing it is said', async () => {
     await page.evaluate(() => document.querySelector('.cm-content').focus()); await page.keyboard.press('Control+End'); await ear.said(); await page.keyboard.type(' @Fen', { delay: 40 }); await page.waitForSelector('.cite-row'); const offered = await ear.said({ quiet: 500 });
     once(offered, /^Fenwick, The Northern Soundings.*, option, chosen$/, 'the offer'); once(await press('Enter'), /^¶ Cited\.$/, 'cited');
@@ -50,6 +55,11 @@ try {
     once(await press('Alt+PageUp'), /^¶ Benchmarks in Fog$/, 'the chapter before'); await page.evaluate(() => { document.querySelector('.cm-scroller').scrollTop = 1e6; document.querySelector('.read-foot button').focus(); }); await page.waitForTimeout(100);
     const seen = () => page.evaluate(() => { const r = window.getSelection().getRangeAt(0), n = r.startContainer, b = (n.nodeType === 1 ? n : n.parentElement).getBoundingClientRect(), p = document.querySelector('.page.studio').getBoundingClientRect(); return document.activeElement.matches('.cm-content') && b.height > 0 && b.top >= p.top - 1 && b.bottom <= p.bottom + 1; });
     await page.keyboard.press('Shift+Tab'); for (let i = 0; i < 6 && !await page.evaluate(() => document.activeElement.matches('.cm-content')); i++) await page.keyboard.press('Shift+Tab'); await page.waitForTimeout(200); ok(await seen(), 'the caret is out of sight');
+  });
+  await runner.check('A name that is not written yet is said when you come to it, and names are headings', async () => {
+    await page.keyboard.press('Control+End'); await ear.said(); once(await press('Control+Enter'), /^¶ The name of Chapter 3$/, 'a new chapter'); await page.keyboard.type('Slack'); await page.keyboard.press('Enter'); await page.keyboard.type('At noon.'); same(await ear.said({ quiet: 400 }), [], 'while writing');
+    same(await page.evaluate(() => [...document.querySelectorAll('.cm-content [role="heading"][aria-level="2"]')].map((e) => e.textContent).at(-1)), 'Slack', 'the heading');
+    await page.evaluate((x) => window.AX.go('#studio/' + x), id2); await page.waitForFunction(() => document.querySelector('#main h1')?.textContent === 'Neap'); const heard = await ear.said({ quiet: 600 }); ok(heard.at(-1) === '¶ Its name', 'an essay: ' + JSON.stringify(heard));
   });
   ok(!errors.length, 'Page errors: ' + errors.join('; '));
 } finally { await browser.close(); await srv.stop(true); }
