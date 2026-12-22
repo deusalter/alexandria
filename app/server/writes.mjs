@@ -4,6 +4,11 @@ import {
   safeResolve,
   atomicWriteFile,
   atomicWriteJson,
+  areSameFile,
+  copyToTrash,
+  moveToTrash,
+  renameWithRetry,
+  contentRevision,
   readJsonIfExists,
   slugify,
   todayIso,
@@ -22,10 +27,63 @@ const ALLOWED_ANNOTATION_KINDS = new Set([
 const ALLOWED_MANUSCRIPT_KINDS = new Set(['novel', 'essay', 'essays']);
 const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
+const writeQueues = new Map();
+
+/**
+ * Serialize async write operations sharing a resource key so concurrent
+ * read-modify-write sequences never interleave or drop updates.
+ */
+export function enqueueWrite(key, fn) {
+  const k = String(key).toLowerCase();
+  const prev = writeQueues.get(k) || Promise.resolve();
+  const run = prev.then(() => fn());
+  const tail = run
+    .then(
+      () => {},
+      () => {}
+    )
+    .finally(() => {
+      if (writeQueues.get(k) === tail) {
+        writeQueues.delete(k);
+      }
+    });
+  writeQueues.set(k, tail);
+  return run;
+}
+
+function archiveQueueKey(archiveDir, scope) {
+  const resolved = path.resolve(archiveDir);
+  return `${resolved.toLowerCase()}::${String(scope).toLowerCase()}`;
+}
+
 function httpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
+}
+
+function conflictError(currentRevision, currentText, message = 'This chapter changed since you opened it.') {
+  const err = httpError(409, message);
+  err.conflict = true;
+  err.currentRevision = currentRevision;
+  err.currentText = currentText;
+  return err;
+}
+
+async function readTextIfExists(filePath) {
+  try {
+    return await fs.readFile(filePath, 'utf8');
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
+}
+
+async function safeUnlink(filePath) {
+  if (!filePath) return;
+  try {
+    await fs.unlink(filePath);
+  } catch {}
 }
 
 function assertObject(value, label = 'Request body') {
@@ -238,59 +296,61 @@ export async function createAnnotation(archiveDir, body) {
     throw httpError(400, 'Invalid annotation kind.');
   }
 
-  const workId = await resolveWorkIdForAnnotation(archiveDir, textId, body.workId);
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const workId = await resolveWorkIdForAnnotation(archiveDir, textId, body.workId);
 
-  let target;
-  if (body.block !== undefined && body.block !== null && String(body.block).trim() !== '') {
-    const blockStr = String(body.block).trim();
-    if (blockStr.includes(':')) {
-      target = blockStr;
-    } else if (textId) {
-      target = `${textId}:${blockStr}`;
+    let target;
+    if (body.block !== undefined && body.block !== null && String(body.block).trim() !== '') {
+      const blockStr = String(body.block).trim();
+      if (blockStr.includes(':')) {
+        target = blockStr;
+      } else if (textId) {
+        target = `${textId}:${blockStr}`;
+      } else {
+        target = `${workId}:${blockStr}`;
+      }
     } else {
-      target = `${workId}:${blockStr}`;
+      target = textId || workId;
     }
-  } else {
-    target = textId || workId;
-  }
 
-  const quote = String(body.quote);
-  const start = typeof body.start === 'number' && Number.isFinite(body.start) ? body.start : 0;
-  const end = typeof body.end === 'number' && Number.isFinite(body.end) ? body.end : quote.length;
-  const id = await nextAnnotationId(archiveDir);
+    const quote = String(body.quote);
+    const start = typeof body.start === 'number' && Number.isFinite(body.start) ? body.start : 0;
+    const end = typeof body.end === 'number' && Number.isFinite(body.end) ? body.end : quote.length;
+    const id = await nextAnnotationId(archiveDir);
 
-  const annotation = {
-    id,
-    date: todayIso(),
-    kind: rawKind,
-    workId,
-    textId: textId || null,
-    target,
-    targetType: target.includes(':') ? 'block' : 'text',
-    quote,
-    start,
-    end,
-    note: body.note != null ? String(body.note) : '',
-    motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
-    links: Array.isArray(body.links) ? body.links.map(String) : [],
-  };
+    const annotation = {
+      id,
+      date: todayIso(),
+      kind: rawKind,
+      workId,
+      textId: textId || null,
+      target,
+      targetType: target.includes(':') ? 'block' : 'text',
+      quote,
+      start,
+      end,
+      note: body.note != null ? String(body.note) : '',
+      motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
+      links: Array.isArray(body.links) ? body.links.map(String) : [],
+    };
 
-  const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
-  let existingLines = [];
-  try {
-    const raw = await fs.readFile(notesPath, 'utf8');
-    existingLines = raw
-      .replace(/\r\n/g, '\n')
-      .split('\n')
-      .filter((line) => line.trim().length > 0);
-  } catch (err) {
-    if (!err || err.code !== 'ENOENT') throw err;
-  }
+    const notesPath = safeResolve(archiveDir, 'notes', `${workId}.jsonl`);
+    let existingLines = [];
+    try {
+      const raw = await fs.readFile(notesPath, 'utf8');
+      existingLines = raw
+        .replace(/\r\n/g, '\n')
+        .split('\n')
+        .filter((line) => line.trim().length > 0);
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
 
-  existingLines.push(JSON.stringify(annotation));
-  await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8');
+    existingLines.push(JSON.stringify(annotation));
+    await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8');
 
-  return { annotation };
+    return { annotation };
+  });
 }
 
 export async function updateAnnotation(archiveDir, id, body) {
@@ -305,25 +365,27 @@ export async function updateAnnotation(archiveDir, id, body) {
     }
   }
 
-  const found = await findAnnotationFile(archiveDir, id);
-  if (!found) {
-    throw httpError(404, 'Annotation not found.');
-  }
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const found = await findAnnotationFile(archiveDir, id);
+    if (!found) {
+      throw httpError(404, 'Annotation not found.');
+    }
 
-  const { filePath, items, index } = found;
-  const updated = { ...items[index].obj };
-  if (body.note !== undefined) {
-    updated.note = body.note === null ? '' : String(body.note);
-  }
-  if (body.kind !== undefined) {
-    updated.kind = body.kind;
-  }
+    const { filePath, items, index } = found;
+    const updated = { ...items[index].obj };
+    if (body.note !== undefined) {
+      updated.note = body.note === null ? '' : String(body.note);
+    }
+    if (body.kind !== undefined) {
+      updated.kind = body.kind;
+    }
 
-  items[index] = { raw: JSON.stringify(updated), obj: updated };
-  const output = items.map((x) => x.raw).join('\n') + '\n';
-  await atomicWriteFile(filePath, output, 'utf8');
+    items[index] = { raw: JSON.stringify(updated), obj: updated };
+    const output = items.map((x) => x.raw).join('\n') + '\n';
+    await atomicWriteFile(filePath, output, 'utf8');
 
-  return { annotation: updated };
+    return { annotation: updated };
+  });
 }
 
 export async function deleteAnnotation(archiveDir, id) {
@@ -331,26 +393,24 @@ export async function deleteAnnotation(archiveDir, id) {
     throw httpError(400, 'Invalid annotation id.');
   }
 
-  const found = await findAnnotationFile(archiveDir, id);
-  if (!found) {
-    throw httpError(404, 'Annotation not found.');
-  }
-
-  const { filePath, items, index } = found;
-  items.splice(index, 1);
-
-  if (items.length === 0) {
-    try {
-      await fs.unlink(filePath);
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const found = await findAnnotationFile(archiveDir, id);
+    if (!found) {
+      throw httpError(404, 'Annotation not found.');
     }
-  } else {
-    const output = items.map((x) => x.raw).join('\n') + '\n';
-    await atomicWriteFile(filePath, output, 'utf8');
-  }
 
-  return { ok: true };
+    const { filePath, items, index } = found;
+    items.splice(index, 1);
+
+    if (items.length === 0) {
+      await moveToTrash(archiveDir, filePath);
+    } else {
+      const output = items.map((x) => x.raw).join('\n') + '\n';
+      await atomicWriteFile(filePath, output, 'utf8');
+    }
+
+    return { ok: true };
+  });
 }
 
 export async function createManuscript(archiveDir, body) {
@@ -368,34 +428,78 @@ export async function createManuscript(archiveDir, body) {
     throw httpError(400, 'Manuscript kind must be novel or essay.');
   }
 
-  const baseSlug = slugify(title, 'manuscript');
-  let id = `ms-${baseSlug}`;
-  let suffix = 2;
-  while (await pathExists(safeResolve(archiveDir, 'manuscripts', id))) {
-    id = `ms-${baseSlug}-${suffix}`;
-    suffix += 1;
+  return enqueueWrite(archiveQueueKey(archiveDir, 'manuscripts'), async () => {
+    const baseSlug = slugify(title, 'manuscript');
+    let id = `ms-${baseSlug}`;
+    let suffix = 2;
+    while (await pathExists(safeResolve(archiveDir, 'manuscripts', id))) {
+      id = `ms-${baseSlug}-${suffix}`;
+      suffix += 1;
+    }
+
+    const manuscript = {
+      id,
+      title,
+      kind: rawKind,
+      status: 'drafting',
+      started: todayIso(),
+      words: 0,
+      targetWords: rawKind === 'novel' ? 80000 : 30000,
+      premise: body.premise != null ? String(body.premise) : '',
+      synopsis: [],
+      parts: [],
+      characters: [],
+      motifs: [],
+      chapters: [],
+    };
+
+    const metaPath = safeResolve(archiveDir, 'manuscripts', id, 'manuscript.json');
+    await atomicWriteJson(metaPath, manuscript);
+
+    return { manuscript };
+  });
+}
+
+async function readExistingChapterOnDisk(msDir, chNum, oldFile, newFile) {
+  if (oldFile) {
+    const oldPath = safeResolve(msDir, oldFile);
+    try {
+      const text = await fs.readFile(oldPath, 'utf8');
+      return { existingPath: oldPath, existingFile: oldFile, currentText: text };
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
   }
 
-  const manuscript = {
-    id,
-    title,
-    kind: rawKind,
-    status: 'drafting',
-    started: todayIso(),
-    words: 0,
-    targetWords: rawKind === 'novel' ? 80000 : 30000,
-    premise: body.premise != null ? String(body.premise) : '',
-    synopsis: [],
-    parts: [],
-    characters: [],
-    motifs: [],
-    chapters: [],
-  };
+  const newPath = safeResolve(msDir, newFile);
+  if (!oldFile || newPath !== safeResolve(msDir, oldFile)) {
+    try {
+      const text = await fs.readFile(newPath, 'utf8');
+      return { existingPath: newPath, existingFile: newFile, currentText: text };
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
+  }
 
-  const metaPath = safeResolve(archiveDir, 'manuscripts', id, 'manuscript.json');
-  await atomicWriteJson(metaPath, manuscript);
+  const entries = await listDirEntries(msDir);
+  const mdFiles = entries
+    .filter((e) => e.isFile() && e.name.toLowerCase().endsWith('.md'))
+    .map((e) => e.name)
+    .sort();
+  for (const name of mdFiles) {
+    const m = /^(\d+)(?:-(.*))?\.md$/i.exec(name);
+    if (m && parseInt(m[1], 10) === chNum) {
+      const candidatePath = safeResolve(msDir, name);
+      try {
+        const text = await fs.readFile(candidatePath, 'utf8');
+        return { existingPath: candidatePath, existingFile: name, currentText: text };
+      } catch (err) {
+        if (!err || err.code !== 'ENOENT') throw err;
+      }
+    }
+  }
 
-  return { manuscript };
+  return { existingPath: null, existingFile: null, currentText: null };
 }
 
 export async function saveManuscriptChapter(archiveDir, msId, n, body) {
@@ -417,83 +521,327 @@ export async function saveManuscriptChapter(archiveDir, msId, n, body) {
     throw httpError(400, 'Chapter title must be a string.');
   }
 
-  const msDir = safeResolve(archiveDir, 'manuscripts', msId);
-  const metaPath = safeResolve(msDir, 'manuscript.json');
-  const meta = await readJsonIfExists(metaPath, null);
-  if (!meta) {
-    throw httpError(404, 'Manuscript not found.');
-  }
-
-  const nn = String(chNum).padStart(2, '0');
-  const chId = `${msId}/${nn}`;
-  const chapters = Array.isArray(meta.chapters) ? [...meta.chapters] : [];
-  const existingIdx = chapters.findIndex((c) => c && (c.n === chNum || c.id === chId));
-  const existing = existingIdx !== -1 ? chapters[existingIdx] : null;
-
-  const title =
-    body.title !== undefined && body.title !== null && body.title.trim() !== ''
-      ? body.title.trim()
-      : existing && existing.title
-        ? existing.title
-        : `Chapter ${chNum}`;
-
-  const newFile = `${nn}-${slugify(title, 'chapter')}.md`;
-  const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
-  const chapterPath = safeResolve(msDir, newFile);
-
-  // Write the author's words verbatim, atomically.
-  await atomicWriteFile(chapterPath, body.text, 'utf8');
-
-  if (oldFile && oldFile !== newFile) {
-    const oldPath = safeResolve(msDir, oldFile);
-    try {
-      await fs.unlink(oldPath);
-    } catch (err) {
-      if (!err || err.code !== 'ENOENT') throw err;
+  let checkRevision = false;
+  let expectedRev = null;
+  if (body.baseRevision !== undefined) {
+    if (body.baseRevision !== null && typeof body.baseRevision !== 'string') {
+      throw httpError(400, 'baseRevision must be a string or null.');
     }
+    checkRevision = true;
+    expectedRev = body.baseRevision;
+  } else if (body.expectedRevision !== undefined) {
+    if (body.expectedRevision !== null && typeof body.expectedRevision !== 'string') {
+      throw httpError(400, 'expectedRevision must be a string or null.');
+    }
+    checkRevision = true;
+    expectedRev = body.expectedRevision;
   }
 
-  const words = wordCount(body.text);
-  const chapterEntry = {
-    ...(existing || {}),
-    id: chId,
-    manuscriptId: msId,
-    n: chNum,
-    title,
-    file: newFile,
-    part: (existing && existing.part) || 1,
-    words,
-    status: existing && existing.status && existing.status !== 'unwritten' ? existing.status : 'drafted',
-    lastEdited: todayIso(),
-    summary: (existing && existing.summary) || '',
-    motifs: existing && Array.isArray(existing.motifs) ? existing.motifs : [],
-  };
-  delete chapterEntry.text;
-  delete chapterEntry.hasFullText;
+  return enqueueWrite(archiveQueueKey(archiveDir, `manuscript::${msId}`), async () => {
+    // Require exact-case directory and meta.id so case-differing ids (e.g. MS-BOOK vs ms-book)
+    // never split state or mix non-canonical ids into manuscript.json.
+    const manuscriptsRoot = safeResolve(archiveDir, 'manuscripts');
+    const msDirs = await listDirEntries(manuscriptsRoot);
+    const hasExactDir = msDirs.some((e) => e.isDirectory() && e.name === msId);
+    if (!hasExactDir) {
+      throw httpError(404, 'Manuscript not found.');
+    }
 
-  if (existingIdx !== -1) {
-    chapters[existingIdx] = chapterEntry;
-  } else {
-    chapters.push(chapterEntry);
-  }
-  chapters.sort((a, b) => (a.n || 0) - (b.n || 0));
+    const msDir = safeResolve(manuscriptsRoot, msId);
+    const metaPath = safeResolve(msDir, 'manuscript.json');
+    const meta = await readJsonIfExists(metaPath, null);
+    if (!meta) {
+      throw httpError(404, 'Manuscript not found.');
+    }
+    if (typeof meta.id === 'string' && meta.id && meta.id !== msId) {
+      throw httpError(404, 'Manuscript not found.');
+    }
 
-  const updatedMeta = {
-    ...meta,
-    chapters,
-    words: chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0),
-  };
-  await atomicWriteJson(metaPath, updatedMeta);
+    const nn = String(chNum).padStart(2, '0');
+    const chId = `${msId}/${nn}`;
+    const chapters = Array.isArray(meta.chapters) ? [...meta.chapters] : [];
+    const existingIdx = chapters.findIndex((c) => c && (c.n === chNum || c.id === chId));
+    const existing = existingIdx !== -1 ? chapters[existingIdx] : null;
 
-  const paragraphs = splitParagraphs(body.text);
-  return {
-    chapter: {
-      ...chapterEntry,
-      hasFullText: true,
-      text: paragraphs,
-    },
-    words,
-  };
+    const title =
+      body.title !== undefined && body.title !== null && body.title.trim() !== ''
+        ? body.title.trim()
+        : existing && existing.title
+          ? existing.title
+          : `Chapter ${chNum}`;
+
+    const newFile = `${nn}-${slugify(title, 'chapter')}.md`;
+    const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
+    const chapterPath = safeResolve(msDir, newFile);
+
+    const { existingPath, existingFile, currentText: currentDiskText } = await readExistingChapterOnDisk(
+      msDir,
+      chNum,
+      oldFile,
+      newFile
+    );
+    const currentRevision = currentDiskText !== null ? contentRevision(currentDiskText) : null;
+
+    if (checkRevision && expectedRev !== currentRevision) {
+      throw conflictError(currentRevision, currentDiskText);
+    }
+
+    const isSameAsExisting = existingPath ? await areSameFile(existingPath, chapterPath) : false;
+    const isRename = Boolean(existingPath && !isSameAsExisting);
+
+    // Keep the existing on-disk filename when the target is a case-only match on
+    // a case-insensitive filesystem (e.g. 01-Door.md vs 01-door.md on Windows/macOS).
+    const targetFile = isSameAsExisting && existingFile ? existingFile : newFile;
+    const targetPath = safeResolve(msDir, targetFile);
+
+    // If renaming to a distinct filename, check whether the destination already exists on disk
+    // (for instance, synced from another machine via OneDrive or iCloud).
+    let destDiskText = null;
+    if (isRename) {
+      destDiskText = await readTextIfExists(targetPath);
+      if (destDiskText !== null && checkRevision) {
+        throw conflictError(contentRevision(destDiskText), destDiskText);
+      }
+    }
+
+    const words = wordCount(body.text);
+    const newRevision = contentRevision(body.text);
+    const chapterEntry = {
+      ...(existing || {}),
+      id: chId,
+      manuscriptId: msId,
+      n: chNum,
+      title,
+      file: targetFile,
+      part: (existing && existing.part) || 1,
+      words,
+      status: existing && existing.status && existing.status !== 'unwritten' ? existing.status : 'drafted',
+      lastEdited: todayIso(),
+      summary: (existing && existing.summary) || '',
+      motifs: existing && Array.isArray(existing.motifs) ? existing.motifs : [],
+    };
+    delete chapterEntry.text;
+    delete chapterEntry.hasFullText;
+
+    if (existingIdx !== -1) {
+      chapters[existingIdx] = chapterEntry;
+    } else {
+      chapters.push(chapterEntry);
+    }
+    chapters.sort((a, b) => (a.n || 0) - (b.n || 0));
+
+    const updatedMeta = {
+      ...meta,
+      chapters,
+      words: chapters.reduce((sum, c) => sum + (Number(c.words) || 0), 0),
+    };
+
+    if (!isRename) {
+      // Same-file update or new chapter creation.
+      // When no baseRevision was provided and content differs, preserve a backup in .trash/
+      // so another window's work is never silently lost.
+      let trashBackupPath = null;
+      if (!checkRevision && currentDiskText !== null && currentDiskText !== body.text) {
+        trashBackupPath = await copyToTrash(archiveDir, targetPath);
+      }
+
+      const beforeWriteRename = checkRevision
+        ? async () => {
+            const latest = await readExistingChapterOnDisk(msDir, chNum, oldFile, newFile);
+            const latestRev = latest.currentText !== null ? contentRevision(latest.currentText) : null;
+            if (expectedRev !== latestRev) {
+              throw conflictError(latestRev, latest.currentText);
+            }
+          }
+        : undefined;
+
+      // Write the author's words verbatim, atomically.
+      try {
+        await atomicWriteFile(targetPath, body.text, 'utf8', { beforeRename: beforeWriteRename });
+      } catch (writeErr) {
+        await safeUnlink(trashBackupPath);
+        throw writeErr;
+      }
+
+      try {
+        await atomicWriteJson(metaPath, updatedMeta);
+      } catch (metaErr) {
+        let rolledBack = false;
+        try {
+          if (currentDiskText === null) {
+            await fs.unlink(targetPath);
+            rolledBack = true;
+          } else if (currentDiskText === body.text) {
+            rolledBack = true;
+          } else {
+            await atomicWriteFile(targetPath, currentDiskText, 'utf8');
+            rolledBack = true;
+          }
+        } catch {
+          rolledBack = false;
+        }
+
+        if (rolledBack) {
+          await safeUnlink(trashBackupPath);
+          throw metaErr;
+        }
+
+        const partialErr = httpError(
+          typeof metaErr?.statusCode === 'number' ? metaErr.statusCode : 500,
+          `Chapter text was saved, but manuscript metadata could not be updated: ${metaErr?.message || 'write failed.'}`
+        );
+        partialErr.code = metaErr?.code;
+        partialErr.cause = metaErr;
+        throw partialErr;
+      }
+    } else {
+      // Crash-safe chapter rename:
+      // 1. Back up existing destination (if any, only when !checkRevision) and source to .trash/.
+      // 2. Atomically write new text into existingPath in place (if changed).
+      // 3. Atomically rename existingPath -> targetPath (so two <nn>-*.md files never coexist).
+      // 4. Atomically update manuscript.json pointing to targetFile.
+      // Any crash leaves at most one chapter file on disk; any write/rename failure rolls back cleanly.
+      let destBackupPath = null;
+      let srcBackupPath = null;
+      try {
+        if (destDiskText !== null) {
+          destBackupPath = await copyToTrash(archiveDir, targetPath);
+        }
+        srcBackupPath = await copyToTrash(archiveDir, existingPath);
+      } catch (backupErr) {
+        await safeUnlink(destBackupPath);
+        await safeUnlink(srcBackupPath);
+        throw backupErr;
+      }
+
+      const beforeSourceWriteRename = checkRevision
+        ? async () => {
+            const latestSrc = await readTextIfExists(existingPath);
+            const latestRev = latestSrc !== null ? contentRevision(latestSrc) : null;
+            if (expectedRev !== latestRev) {
+              throw conflictError(latestRev, latestSrc);
+            }
+            const latestDest = await readTextIfExists(targetPath);
+            if (latestDest !== null) {
+              throw conflictError(contentRevision(latestDest), latestDest);
+            }
+          }
+        : undefined;
+
+      const textChanged = currentDiskText !== body.text;
+      if (textChanged) {
+        try {
+          await atomicWriteFile(existingPath, body.text, 'utf8', { beforeRename: beforeSourceWriteRename });
+        } catch (writeErr) {
+          await safeUnlink(destBackupPath);
+          await safeUnlink(srcBackupPath);
+          throw writeErr;
+        }
+      }
+
+      const beforeMoveRename = checkRevision
+        ? async () => {
+            const latestSrc = await readTextIfExists(existingPath);
+            const latestRev = latestSrc !== null ? contentRevision(latestSrc) : null;
+            const expectedSrcRev = textChanged ? newRevision : expectedRev;
+            if (latestRev !== expectedSrcRev) {
+              throw conflictError(latestRev, latestSrc);
+            }
+            const latestDest = await readTextIfExists(targetPath);
+            if (latestDest !== null) {
+              throw conflictError(contentRevision(latestDest), latestDest);
+            }
+          }
+        : undefined;
+
+      try {
+        await renameWithRetry(existingPath, targetPath, { beforeRename: beforeMoveRename });
+      } catch (renameErr) {
+        let rolledBack = !textChanged;
+        if (textChanged) {
+          const isExternalConflict = renameErr && renameErr.statusCode === 409 && renameErr.conflict;
+          if (isExternalConflict) {
+            const currentSrc = await readTextIfExists(existingPath);
+            if (currentSrc !== null && contentRevision(currentSrc) === newRevision) {
+              try {
+                await atomicWriteFile(existingPath, currentDiskText, 'utf8');
+                rolledBack = true;
+              } catch {
+                rolledBack = false;
+              }
+            } else {
+              rolledBack = true;
+            }
+          } else {
+            try {
+              await atomicWriteFile(existingPath, currentDiskText, 'utf8');
+              rolledBack = true;
+            } catch {
+              rolledBack = false;
+            }
+          }
+        }
+
+        if (rolledBack) {
+          await safeUnlink(destBackupPath);
+          await safeUnlink(srcBackupPath);
+          throw renameErr;
+        }
+
+        const partialErr = httpError(
+          typeof renameErr?.statusCode === 'number' ? renameErr.statusCode : 500,
+          `Chapter text was updated, but renaming the chapter file failed: ${renameErr?.message || 'rename failed.'}`
+        );
+        partialErr.code = renameErr?.code;
+        partialErr.cause = renameErr;
+        throw partialErr;
+      }
+
+      try {
+        await atomicWriteJson(metaPath, updatedMeta);
+      } catch (metaErr) {
+        let rolledBack = false;
+        try {
+          await renameWithRetry(targetPath, existingPath);
+          if (textChanged) {
+            await atomicWriteFile(existingPath, currentDiskText, 'utf8');
+          }
+          if (destDiskText !== null) {
+            await atomicWriteFile(targetPath, destDiskText, 'utf8');
+          }
+          rolledBack = true;
+        } catch {
+          rolledBack = false;
+        }
+
+        if (rolledBack) {
+          await safeUnlink(destBackupPath);
+          await safeUnlink(srcBackupPath);
+          throw metaErr;
+        }
+
+        const partialErr = httpError(
+          typeof metaErr?.statusCode === 'number' ? metaErr.statusCode : 500,
+          `Chapter text was saved to ${targetFile}, but manuscript metadata could not be updated: ${metaErr?.message || 'write failed.'}`
+        );
+        partialErr.code = metaErr?.code;
+        partialErr.cause = metaErr;
+        throw partialErr;
+      }
+    }
+
+    const paragraphs = splitParagraphs(body.text);
+    return {
+      chapter: {
+        ...chapterEntry,
+        hasFullText: true,
+        text: paragraphs,
+        revision: newRevision,
+      },
+      words,
+      revision: newRevision,
+    };
+  });
 }
 
 async function scanExistingMemoryIds(yourDir) {
@@ -550,66 +898,68 @@ export async function createMemoryEntry(archiveDir, body) {
       ? body.kind.trim()
       : 'journal';
 
-  const yourDir = safeResolve(archiveDir, 'memory', 'yours');
-  const { existingIds, existingFiles } = await scanExistingMemoryIds(yourDir);
+  return enqueueWrite(archiveQueueKey(archiveDir, 'memory::yours'), async () => {
+    const yourDir = safeResolve(archiveDir, 'memory', 'yours');
+    const { existingIds, existingFiles } = await scanExistingMemoryIds(yourDir);
 
-  const slug = slugify(title, 'entry');
+    const slug = slugify(title, 'entry');
 
-  let id = `h-${date}`;
-  if (existingIds.has(id)) {
-    const slugId = `h-${date}-${slug}`;
-    if (!existingIds.has(slugId)) {
-      id = slugId;
-    } else {
+    let id = `h-${date}`;
+    if (existingIds.has(id)) {
+      const slugId = `h-${date}-${slug}`;
+      if (!existingIds.has(slugId)) {
+        id = slugId;
+      } else {
+        let suffix = 2;
+        while (existingIds.has(`h-${date}-${suffix}`)) {
+          suffix += 1;
+        }
+        id = `h-${date}-${suffix}`;
+      }
+    }
+
+    let filename = `${date}-${slug}.md`;
+    if (existingFiles.has(filename)) {
       let suffix = 2;
-      while (existingIds.has(`h-${date}-${suffix}`)) {
+      while (existingFiles.has(`${date}-${slug}-${suffix}.md`)) {
         suffix += 1;
       }
-      id = `h-${date}-${suffix}`;
+      filename = `${date}-${slug}-${suffix}.md`;
     }
-  }
 
-  let filename = `${date}-${slug}.md`;
-  if (existingFiles.has(filename)) {
-    let suffix = 2;
-    while (existingFiles.has(`${date}-${slug}-${suffix}.md`)) {
-      suffix += 1;
-    }
-    filename = `${date}-${slug}-${suffix}.md`;
-  }
+    const filePath = safeResolve(yourDir, filename);
+    const frontMatter = [
+      '---',
+      `id: ${yamlScalar(id)}`,
+      `date: ${date}`,
+      `title: ${yamlScalar(title)}`,
+      `kind: ${yamlScalar(kind)}`,
+      '---',
+      '',
+      '',
+    ].join('\n');
 
-  const filePath = safeResolve(yourDir, filename);
-  const frontMatter = [
-    '---',
-    `id: ${yamlScalar(id)}`,
-    `date: ${date}`,
-    `title: ${yamlScalar(title)}`,
-    `kind: ${yamlScalar(kind)}`,
-    '---',
-    '',
-    '',
-  ].join('\n');
+    // Preserve the user's body verbatim.
+    await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');
 
-  // Preserve the user's body verbatim.
-  await atomicWriteFile(filePath, frontMatter + body.body, 'utf8');
+    const paragraphs = splitParagraphs(body.body);
+    const words = wordCount(body.body);
 
-  const paragraphs = splitParagraphs(body.body);
-  const words = wordCount(body.body);
+    const entry = {
+      id,
+      date,
+      kind,
+      title,
+      text: paragraphs,
+      source: filename,
+      voice: 'human',
+      links: Array.isArray(body.links) ? body.links.map(String) : [],
+      motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
+      words,
+    };
 
-  const entry = {
-    id,
-    date,
-    kind,
-    title,
-    text: paragraphs,
-    source: filename,
-    voice: 'human',
-    links: Array.isArray(body.links) ? body.links.map(String) : [],
-    motifs: Array.isArray(body.motifs) ? body.motifs.map(String) : [],
-    words,
-  };
-
-  return { entry };
+    return { entry };
+  });
 }
 
 export async function getState(archiveDir) {
@@ -618,8 +968,6 @@ export async function getState(archiveDir) {
   const state = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
   return { state };
 }
-
-const stateWriteQueues = new Map();
 
 export async function putState(archiveDir, body) {
   assertObject(body);
@@ -631,9 +979,8 @@ export async function putState(archiveDir, body) {
     throw httpError(400, 'Invalid state key.');
   }
 
-  const statePath = safeResolve(archiveDir, 'state.json');
-  const prev = stateWriteQueues.get(statePath) || Promise.resolve();
-  const run = prev.then(async () => {
+  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+    const statePath = safeResolve(archiveDir, 'state.json');
     const existing = await readJsonIfExists(statePath, {});
     const nextState = Object.create(null);
 
@@ -651,14 +998,4 @@ export async function putState(archiveDir, body) {
 
     return { state: plainState };
   });
-
-  const tail = run.catch(() => {});
-  stateWriteQueues.set(statePath, tail);
-  try {
-    return await run;
-  } finally {
-    if (stateWriteQueues.get(statePath) === tail) {
-      stateWriteQueues.delete(statePath);
-    }
-  }
 }
