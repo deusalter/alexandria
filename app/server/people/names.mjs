@@ -4,20 +4,20 @@ const list = (s) => new Set(s.trim().split(/\s+/));
 export const low = (s) => s.toLowerCase().replace(/[’‘]/g, "'");
 
 // ---- small words, in the languages people are likeliest to write in ----
-const HIM = list('mr sir lord uncle father brother king prince duke count baron emperor friar pope bishop deacon herr monsieur don señor signor père frère onkel tío graf master');
-const HER = list('mrs ms miss madam lady aunt auntie mother sister queen princess duchess countess baroness empress mistress frau fräulein madame mademoiselle mme mlle doña dona señora señorita signora signorina soeur tante tía gräfin baronin');
+const MEN = list('mr sir lord uncle father brother king prince duke count baron emperor friar pope bishop deacon herr monsieur don señor signor père frère onkel tío graf master');
+const WOMEN = list('mrs ms miss madam lady aunt auntie mother sister queen princess duchess countess baroness empress mistress frau fräulein madame mademoiselle mme mlle doña dona señora señorita signora signorina soeur tante tía gräfin baronin');
 const EITHER = list('dr doctor doktor captain capt major professor prof colonel col lieutenant lt sergeant corporal general admiral commander judge reverend rev inspector detective constable president senator governor pater geheimrat docteur capitaine');
 const PLAIN = list('mr sir mrs ms miss herr frau monsieur madame señor señora signor signora mademoiselle fräulein');   // any man, any woman: they set nobody apart
 const WIFE = list('mrs madam madame mme frau lady señora signora doña dona duchess countess baroness baronin gräfin queen');   // a name shared with somebody else, more often than not
 const SHORT = list('mr mrs ms dr capt prof rev lt col st mme mlle messrs jr');
-const TITLES = new Set([...HIM, ...HER, ...EITHER]);
+const TITLES = new Set([...MEN, ...WOMEN, ...EITHER]);
 const BEFORE = list('new old north south east west great upper lower little saint st san santa sankt mount cape lake fort port mont los las el');   // begins a name, is seldom one itself
 const PLACE_WORDS = list(`street st road lane avenue square bridge river lake sea ocean bay gulf strait straits cape island islands isle isles mount mountain mountains hill hills valley forest park harbor harbour hall abbey church cathedral inn tavern hotel lodge cottage villa palace castle tower terrace crescent wharf college school hospital prison theatre museum station county city town village farm falls creek beach coast desert plains manor grange court gardens
   straße strasse platz gasse berg see fluss insel stadt dorf wald rue place pont île mont ville plaza calle río monte isla ciudad via piazza ponte fiume isola`);
 const OF_WHAT = list('king queen prince princess duke duchess earl count countess baron emperor lord lady bishop cape bay gulf isle isles strait straits sea mount house church university city coast tower temple valley port land kingdom');
 const LINKS = list('de la le du des del della di da dei von van der den zu zur ten ter al el ibn bin ben y e of');
 const NOBODY = list(`i i'm i'll i've i'd he she it we they you him us them me who whom whose what which where when why how there here this that these those the a an and but or nor so if as no yes not oh o ah eh well now then my your his her its our their one two
-  god gods lord heaven heavens hell bible scripture scriptures gospel christian christians christianity sir madam ma'am amen ladyship lordship majesty highness esq copyright almighty providence dieu dios dio gott
+  god gods lord christ heaven heavens hell bible scripture scriptures gospel christian christians christianity sir madam ma'am amen ladyship lordship majesty highness esq copyright almighty providence dieu dios dio gott
   monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september october november december christmas easter
   montag dienstag mittwoch donnerstag freitag samstag sonnabend sonntag januar februar märz mai juni juli oktober dezember weihnachten ostern ich sie ihr ihnen ihre ihrem ihren ihrer und die der das
   chapter book part volume section act scene canto letter preface note figure table page north south east west`);
@@ -115,7 +115,7 @@ function gather({ found, nouns, words }) {
   const titled = new Map(), bare = new Map(), root = new Map(), maybe = [], sum = (l) => l.reduce((n, f) => n + f.count, 0), top = (f) => { while (root.has(f)) f = root.get(f); return f; }, join = (a, b) => { a = top(a); b = top(b); if (a !== b) root.set(a, b); };
   for (const f of all) if (f.lead) into(titled, f.core, f); else bare.set(f.core, f);
   for (const [core, those] of titled) {
-    const itself = bare.get(core), wives = those.filter((f) => WIFE.has(f.lead)), girls = those.filter((f) => HER.has(f.lead) && !WIFE.has(f.lead)), men = those.filter((f) => !HER.has(f.lead)), rank = men.filter((f) => HIM.has(f.lead) && !PLAIN.has(f.lead)).sort((a, b) => b.count - a.count)[0];
+    const itself = bare.get(core), wives = those.filter((f) => WIFE.has(f.lead)), girls = those.filter((f) => WOMEN.has(f.lead) && !WIFE.has(f.lead)), men = those.filter((f) => !WOMEN.has(f.lead)), rank = men.filter((f) => MEN.has(f.lead) && !PLAIN.has(f.lead)).sort((a, b) => b.count - a.count)[0];
     const man = men.filter((f) => f === rank || PLAIN.has(f.lead) || EITHER.has(f.lead)).sort((a, b) => b.count - a.count); for (const f of man.slice(1)) join(f, man[0]); for (const f of men) if (!man.includes(f)) maybe.push([f, itself || man[0]]); if (!itself) continue;
     if (man.length) { if (sum(man) >= 2 * (sum(wives) + sum(girls))) join(man[0], itself); else maybe.push([itself, man[0]]); } else { if (girls.length === 1 && !wives.length) join(girls[0], itself); for (const f of wives) maybe.push([itself, f]); }
   }
@@ -124,7 +124,7 @@ function gather({ found, nouns, words }) {
   for (const f of full) {
     if (f.lead) { if (bare.has(f.core)) join(f, bare.get(f.core)); continue; } if (BEFORE.has(f.first)) continue;
     const a = bare.get(f.first), z = bare.get(f.last), first = !!a && !a.geo && firsts.get(f.first).size === 1; if (first) join(f, a); if (!z || z.geo || z === a || lasts.get(f.last).size > 1) continue;
-    if (!first && !(a?.count > 1) && !(titled.get(f.last) || []).some((x) => HER.has(x.lead))) join(f, z); else maybe.push([first ? a : f, z]);
+    if (!first && !(a?.count > 1) && !(titled.get(f.last) || []).some((x) => WOMEN.has(x.lead))) join(f, z); else maybe.push([first ? a : f, z]);
   }
   // “The Vincys” are no person; “Effis Mutter” is Effi's.
   const gone = new Set(), name = (core) => bare.get(core) || titled.get(core)?.[0];
