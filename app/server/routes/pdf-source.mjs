@@ -1,39 +1,7 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { createRequire } from 'node:module';
 import { safeResolve, readJsonIfExists } from '../fs-atomic.mjs';
-
-const require = createRequire(import.meta.url);
-const PDFJS_ROOT = path.dirname(require.resolve('pdfjs-dist/package.json'));
-const PDFJS_BUILD_ALLOWLIST = new Set(['pdf.min.mjs', 'pdf.worker.min.mjs']);
-const PDFJS_DATA_MIME = {
-  '.bcmap': 'application/octet-stream',
-  '.pfb': 'application/octet-stream',
-  '.ttf': 'font/ttf',
-  '.otf': 'font/otf',
-  '.wasm': 'application/wasm',
-  '.js': 'text/javascript; charset=utf-8',
-};
-
-async function sendStaticAsset(res, filePath, contentType, httpError) {
-  let data;
-  try {
-    data = await fsp.readFile(filePath);
-  } catch (err) {
-    if (err && (err.code === 'ENOENT' || err.code === 'EISDIR')) {
-      throw httpError(404, 'Asset not found.');
-    }
-    throw err;
-  }
-  res.writeHead(200, {
-    'Content-Type': contentType,
-    'Content-Length': String(data.length),
-    'Cache-Control': 'public, max-age=86400',
-    'X-Content-Type-Options': 'nosniff',
-  });
-  res.end(data);
-}
 
 const SOURCE_MIME = {
   '.pdf': 'application/pdf',
@@ -218,62 +186,6 @@ export const routes = [
         return;
       }
       await streamFileToResponse(res, filePath, {});
-    },
-  },
-  {
-    method: 'GET',
-    path: '/api/pdfjs/:file',
-    paramLabels: { file: 'pdfjs file' },
-    async handler(_req, res, { params, httpError }) {
-      if (!PDFJS_BUILD_ALLOWLIST.has(params.file)) {
-        throw httpError(404, 'Asset not found.');
-      }
-      await sendStaticAsset(
-        res,
-        safeResolve(PDFJS_ROOT, 'build', params.file),
-        'text/javascript; charset=utf-8',
-        httpError
-      );
-    },
-  },
-  {
-    method: 'GET',
-    path: '/api/pdfjs/cmaps/:name',
-    paramLabels: { name: 'cmap file' },
-    async handler(_req, res, { params, httpError }) {
-      const ext = path.extname(params.name).toLowerCase();
-      if (!PDFJS_DATA_MIME[ext]) throw httpError(404, 'Asset not found.');
-      await sendStaticAsset(res, safeResolve(PDFJS_ROOT, 'cmaps', params.name), PDFJS_DATA_MIME[ext], httpError);
-    },
-  },
-  {
-    method: 'GET',
-    path: '/api/pdfjs/standard_fonts/:name',
-    paramLabels: { name: 'font file' },
-    async handler(_req, res, { params, httpError }) {
-      const ext = path.extname(params.name).toLowerCase();
-      if (!PDFJS_DATA_MIME[ext]) throw httpError(404, 'Asset not found.');
-      await sendStaticAsset(
-        res,
-        safeResolve(PDFJS_ROOT, 'standard_fonts', params.name),
-        PDFJS_DATA_MIME[ext],
-        httpError
-      );
-    },
-  },
-  {
-    method: 'GET',
-    path: '/api/pdfjs/wasm/:name',
-    paramLabels: { name: 'wasm file' },
-    async handler(_req, res, { params, httpError }) {
-      const ext = path.extname(params.name).toLowerCase();
-      if (ext !== '.wasm' && ext !== '.js') throw httpError(404, 'Asset not found.');
-      await sendStaticAsset(
-        res,
-        safeResolve(PDFJS_ROOT, 'wasm', params.name),
-        PDFJS_DATA_MIME[ext],
-        httpError
-      );
     },
   },
 ];

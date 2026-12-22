@@ -313,14 +313,18 @@ const pdfOpenWorks = new Set(); // remember open PDF split pane across redraws a
 
 async function loadPdfJs() {
   if (!pdfjsPromise) {
-    pdfjsPromise = import('/api/pdfjs/pdf.min.mjs').then((lib) => {
+    pdfjsPromise = import('/ui/vendor/pdfjs/pdf.min.mjs').then((lib) => {
       if (lib.GlobalWorkerOptions) {
-        lib.GlobalWorkerOptions.workerSrc = '/api/pdfjs/pdf.worker.min.mjs';
+        lib.GlobalWorkerOptions.workerSrc = '/ui/vendor/pdfjs/pdf.worker.min.mjs';
       }
       return lib;
     });
   }
   return pdfjsPromise;
+}
+
+function currentAuthToken() {
+  try { return window.localStorage.getItem('alexandria.token') || ''; } catch { return ''; }
 }
 
 function pdfSourceViewer(work, blocks, { scanned = false, onOpenChange = null } = {}) {
@@ -361,7 +365,18 @@ function pdfSourceViewer(work, blocks, { scanned = false, onOpenChange = null } 
   const zoomOutBtn = h('button', { type: 'button', class: 'live-chap-btn pdf-zoom-btn', 'aria-label': 'Zoom out PDF' }, '−');
   const zoomFitBtn = h('button', { type: 'button', class: 'live-chap-btn pdf-zoom-btn', 'aria-label': 'Fit PDF page to pane' }, 'Fit');
   const zoomInBtn = h('button', { type: 'button', class: 'live-chap-btn pdf-zoom-btn', 'aria-label': 'Zoom in PDF' }, '+');
-  const openLink = h('a', { class: 'live-chap-lib pdf-open-link', href: srcBase, target: '_blank', rel: 'noopener' }, 'Open PDF');
+  const openLink = h('button', { type: 'button', class: 'live-chap-btn pdf-open-link', title: 'Open full PDF in a new tab' }, 'Open PDF');
+  openLink.addEventListener('click', async () => {
+    try {
+      const res = await fetch(srcBase);
+      if (!res.ok) throw new Error('Could not load PDF.');
+      const blobUrl = URL.createObjectURL(await res.blob());
+      window.open(blobUrl, '_blank', 'noopener');
+      setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+    } catch (e) {
+      toast(e.message || 'Could not open PDF.');
+    }
+  });
   const closeBtn = scanned ? null : h('button', { type: 'button', class: 'live-chap-btn pdf-close-btn', 'aria-label': 'Close original PDF pane' }, 'Close');
   const canvas = h('canvas', { class: 'pdf-pane-canvas', 'aria-label': 'Original PDF page' });
   const msgEl = h('div', { class: 'pdf-pane-msg label', hidden: true });
@@ -410,12 +425,14 @@ function pdfSourceViewer(work, blocks, { scanned = false, onOpenChange = null } 
     if (!docPromise) {
       docPromise = loadPdfJs().then((lib) => {
         if (destroyed) return null;
+        const token = currentAuthToken();
         loadingTask = lib.getDocument({
           url: srcBase,
-          cMapUrl: '/api/pdfjs/cmaps/',
+          httpHeaders: token ? { 'X-Alexandria-Token': token } : undefined,
+          cMapUrl: '/ui/vendor/pdfjs/cmaps/',
           cMapPacked: true,
-          standardFontDataUrl: '/api/pdfjs/standard_fonts/',
-          wasmUrl: '/api/pdfjs/wasm/',
+          standardFontDataUrl: '/ui/vendor/pdfjs/standard_fonts/',
+          wasmUrl: '/ui/vendor/pdfjs/wasm/',
           disableAutoFetch: true,
         });
         return loadingTask.promise;

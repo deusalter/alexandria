@@ -3,7 +3,7 @@
 // scanned PDFs (including JBIG2/JPX via pdf.js WASM decoders) open as pages, render non-blank pixels, and say so.
 import { importPdfBuffer } from '../server/import/pdf.mjs';
 import { notifyArchiveChanged } from '../server/archive.mjs';
-import { startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { startRealServer, launchBrowser, createRunner, authenticateContext } from './ui-harness.mjs';
 
 /** Build a genuine 16x16 all-black JBIG2 stream (Page Info + Immediate Generic Region with MMR=1). */
 function buildBlackJbig2Stream(width = 16, height = 16) {
@@ -131,21 +131,22 @@ try {
 
   browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(page.context(), srv);
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (msg) => {
     if (msg.type() === 'error') consoleErrors.push(msg.text());
   });
 
   await runner.check('pdf.js WASM decoder routes serve openjpeg and jbig2 locally and block traversal', async () => {
-    const jpx = await fetch(`${srv.baseUrl}/api/pdfjs/wasm/openjpeg.wasm`);
+    const jpx = await fetch(`${srv.baseUrl}/ui/vendor/pdfjs/wasm/openjpeg.wasm`);
     if (jpx.status !== 200 || !(jpx.headers.get('content-type') || '').includes('application/wasm')) {
       throw new Error(`Expected 200 application/wasm for openjpeg.wasm, got ${jpx.status} ${jpx.headers.get('content-type')}`);
     }
-    const jb2 = await fetch(`${srv.baseUrl}/api/pdfjs/wasm/jbig2.wasm`);
+    const jb2 = await fetch(`${srv.baseUrl}/ui/vendor/pdfjs/wasm/jbig2.wasm`);
     if (jb2.status !== 200) throw new Error('Expected 200 for jbig2.wasm, got ' + jb2.status);
-    const bad = await fetch(`${srv.baseUrl}/api/pdfjs/wasm/..%2Fpackage.json`);
+    const bad = await fetch(`${srv.baseUrl}/ui/vendor/pdfjs/wasm/..%2Fpackage.json`);
     if (bad.status !== 400 && bad.status !== 403 && bad.status !== 404) {
-      throw new Error('Expected traversal rejection on /api/pdfjs/wasm/, got ' + bad.status);
+      throw new Error('Expected traversal rejection on /ui/vendor/pdfjs/wasm/, got ' + bad.status);
     }
   });
 
@@ -165,11 +166,13 @@ try {
     const dims = await page.locator('.pdf-pane-canvas').evaluate((c) => ({ w: c.width, h: c.height }));
     if (dims.w < 100 || dims.h < 100) throw new Error('Rendered PDF canvas too small: ' + JSON.stringify(dims));
 
-    // Verify source route actually returns PDF bytes with 200 and 206 Range
-    const fullRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(textImp.work.id)}/source`);
+    // Verify source route actually returns PDF bytes with 200 and 206 Range (authenticated)
+    const fullRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(textImp.work.id)}/source`, {
+      headers: srv.headers,
+    });
     if (fullRes.status !== 200) throw new Error('Expected 200 from PDF source route, got ' + fullRes.status);
     const rangeRes = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(textImp.work.id)}/source`, {
-      headers: { Range: 'bytes=0-15' },
+      headers: { ...srv.headers, Range: 'bytes=0-15' },
     });
     if (rangeRes.status !== 206) throw new Error('Expected 206 Range response, got ' + rangeRes.status);
 
