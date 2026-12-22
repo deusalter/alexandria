@@ -146,6 +146,8 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 | `library.order`, `library.pull` | `{ by: acquired \| author \| marked }`; `{ query }` or `{ clear: true }` | The pulled books are lit on the shelf the way Find lights them. |
 | `list.arrange` | `target: { surface }`: `human-memory`, `agent-memory` or `discovery`; which list or group is open, and in what order | |
 | `graph.direct` | `params: { list }` forwarded to the embedded graph (`{type:'graph.direct', list}`) | The graph applies its own rules and answers `{type:'graph.directed', ok, refused}`; its refusals go into the shell's log in its own words. Step back, Revert and hold-U reach the graph through `{type:'graph.control', op:'revert'\|'untouched'}`. |
+| `passages.gather` | `params: { title, passages: [{ ref, quote? }] }`: two to six passages side by side, each on its own leaf (`#gathered`) | Every `ref` opens something in a book, a chapter or a note of the person's. The leaves are the books'; the title and the signature are the agent's. |
+| `library.group` | `params: { title, groups: [{ name, ids }] }`: two to eight named shelves; what is on none of them stands under *The rest* | Real books only, each on one shelf. Choosing another order ends it. |
 | `view.keep` | `params: { name }` | Keeps the arrangement in force as a named view. |
 | `view.revert` | `params: { to: 'last' \| 'all' }` | |
 
