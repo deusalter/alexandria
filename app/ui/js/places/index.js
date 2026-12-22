@@ -6,6 +6,7 @@ import * as yourMemory from './your-memory.js';
 import * as agentsMemory from './agents-memory.js';
 import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
+import * as settings from './settings.js';
 
 export const places = {
   library,
@@ -15,4 +16,5 @@ export const places = {
   'agent-memory': agentsMemory,
   discovery: discoveries,
   graph,
+  settings,
 };
