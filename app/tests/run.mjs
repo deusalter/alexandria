@@ -1,7 +1,7 @@
 // Runs every test file, several at a time, and prints one line each. Full output only for failures.
 //   node tests/run.mjs [name ...]   ALEX_TEST_JOBS=<n> changes how many run together (default 4)
 //   node tests/run.mjs --list       names what it would run, and runs nothing
-// Many worktrees share one computer, so all runs together take at most a third of its cores' number of suites at once
+// Many worktrees share one computer, so all runs together run at most one suite for every four cores at once
 // (ALEX_TEST_PLACES); the others wait for a place.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -31,7 +31,7 @@ if (process.argv.includes('--list')) { console.log(suites.join('\n')); process.e
 // gone, or older than a suite may take, is free, so a wait always ends.
 const LONGEST = 300000;
 const PLACES = path.join(os.tmpdir(), 'alexandria-test-places');
-const places = Number(process.env.ALEX_TEST_PLACES) || Math.max(4, Math.round(os.cpus().length / 3));
+const places = Number(process.env.ALEX_TEST_PLACES) || Math.max(4, Math.round(os.cpus().length / 4));
 const mine = new Set(); let told = false;
 process.on('exit', () => { for (const file of mine) leave(file); });
 function leave(file) { mine.delete(file); try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file); } catch { /* already gone */ } }
