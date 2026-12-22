@@ -20,7 +20,7 @@ let timer = null, revision = null, reached = false; // reached: the server is th
 function busy() {
   if (askOpen() || searching()) return true;
   const { surface } = state.route;
-  if (surface === 'studio') return false; // it is never drawn again from here, and its words are safe from a reading (putChapter)
+  if (surface === 'studio') return false; // it is never drawn again from here, and has its words from the server, not from what is read here (studio/draft.js)
   if (surface === 'human-memory' && !days()) return false; // nor is a note, or a folder
   if (surface === 'graph') return true;   // it would begin again from nothing: it is drawn afresh when you come back
   const sel = getSelection();

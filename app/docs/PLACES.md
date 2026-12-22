@@ -14,7 +14,7 @@ export function mount(main, route, ctx) {
     destroy() {},          // stop timers, observers and listeners; save what is unsaved
     focus: () => find,     // the element where work begins ("Skip to the page")
     key: e => false,       // optional: sees every key before the shell, typing included; true when the place took it
-    page: P,               // only a page with margins (page.js): Ask answers beside the words when there is one
+    page: P,               // only a page with margins (the Reader, the Studio): Ask answers beside the words when there is one
   };
 }
 ```
@@ -70,7 +70,8 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `places/questions.js` | Questions: `#questions/<manuscript>`. Questions, claims, and what speaks for and against them, from `ui/desk/questions.js` |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |
-| `page.js` | the Studio’s page (column, margins, tethers), an agent’s words, the theme’s drawing around a page. A page with `lay()` lays out its own margins |
+| `ui/studio/` | the Studio: a whole manuscript in one editor (CodeMirror), its structure, notes, search, versions, and a book beside it. `places/studio.js` gives it the archive and an address |
+| `page.js` | what stands beside a page of words: an agent’s words, and the theme’s drawing around it. The Reader and the Studio lay out their own margins with `lay()` |
 | `ask.js`, `arrange.js` | asking an agent for an answer, or for an arrangement; `card.js` and `stream.js` are shared by both |
 | `hand.js` | carrying out what agents arrange, within limits, signed and undoable |
 | `search.js`, `match.js` | Search; finding words in text and marking them |
