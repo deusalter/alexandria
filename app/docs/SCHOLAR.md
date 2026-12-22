@@ -170,3 +170,31 @@ curl -X POST http://127.0.0.1:4180/api/scholar/citations/render \
   - Body: `{ doi?, isbn?, confirm: true, save?: false, onDuplicate?: "rename"|"skip"|"overwrite" }`
   - Refuses with `400` naming `Crossref` or `Open Library` unless `confirm === true`.
   - When `confirm === true`, contacts the disclosed service and maps the record to CSL-JSON; if `save === true`, saves it to `<archive>/scholar/sources/` and includes `saved` in the `201` response.
+
+---
+
+## CSL style compatibility
+
+Alexandria includes a zero-dependency CSL 1.0.2 XML engine (`app/server/scholar/csl-engine.mjs`) so user-added `.csl` files work without copyleft dependencies.
+
+To measure compatibility against external public fixtures without bundling them into the repository, run:
+
+```bash
+node app/scripts/prove-csl.mjs
+```
+
+External test fixtures (`citation-style-language/test-suite`) and official styles (`citation-style-language/styles`) are downloaded into the OS temporary folder only.
+
+### Measured results
+
+- **20 widely used official CSL styles (`20/20` clean on ordinary scholarly items)**: `apa`, `modern-language-association`, `chicago-notes-bibliography`, `chicago-notes-bibliography-17th-edition`, `chicago-author-date`, `oscola`, `harvard-cite-them-right`, `elsevier-harvard`, `american-sociological-association`, `american-political-science-association`, `american-anthropological-association`, `ieee`, `association-for-computing-machinery`, `nature`, `science`, `cell`, `american-medical-association`, `elsevier-vancouver`, `american-chemical-society`, and `springer-basic-author-date`.
+  - Verified on single-author books, 5-author `et al.` articles, same-author disambiguation (year suffixes `2020a`/`2020b` and MLA short titles), `Ibid.` and short subsequent notes, edited volumes and translated works, book chapters, unsigned web pages, undated works (`n.d.`), and non-English titles (`language: "fr"` preserved without English title-casing).
+- **Public CSL processor test suite (`435/845` passing, `0` crashes)**: strong coverage in `etal` (4/4), `condition` (16/17), `nameattr` (88/97), `textcase` (23/31), `group` (5/7), `decorations` (5/7), `plural` (5/7), `position` (10/16), and `collapse` (10/21).
+
+### What stays unsupported
+
+- **Dependent CSL styles** (files with an `independent-parent` link): refused with a clear message asking for the independent parent `.csl` file.
+- **Bundled non-English locale packs**: only `en-US` is bundled (styles may still override terms via inline `<locale>` elements, and non-English titles keep their original casing).
+- **Author-year collapsing & bibliography dashes**: `collapse="year"` / `year-suffix` author suppression (e.g. `(Smith 1990, 2000)`) and `subsequent-author-substitute` (`---`) are not implemented; numeric range collapsing (`collapse="citation-number"`, e.g. `[1–3]`) is supported.
+- **Advanced typography & legal extensions**: nested inline HTML flip-flopping (`<i>` inside italics), `page-range-format` shortening, `near-note-distance` tuning, multi-era/season date-range rules, and `citeproc-js` non-standard extensions.
+
