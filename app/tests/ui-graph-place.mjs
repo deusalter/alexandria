@@ -105,7 +105,10 @@ try {
       dispatchEvent(new MessageEvent('message', { data: { type: 'graph.link', link }, source: graphHost.win() }));
     }, book.chapter);
     must((await card.locator('.gc-name').allTextContents()).join() === 'I,II', 'its ends');
-    must((await card.locator('.gc-why').innerText()).split(/\n+/).join('|') === 'Both cut a mark above the tide.|Codex', 'why, and who says so');
+    must(
+      (await card.locator('.gc-why').innerText()).split(/\n+/).join('|') === 'Both cut a mark above the tide.|Codex',
+      'why, and who says so',
+    );
     await card.locator('.gc-end').first().click();
     await card.locator('h2').waitFor();
     await key('Escape');

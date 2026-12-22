@@ -137,7 +137,10 @@ try {
     await ask('@claude Where?');
     await page.waitForFunction(() => /second chapter/.test(document.querySelector('.dl-said')?.innerText || ''));
     await rests();
-    must(asked.at(-1).threadId === asked.at(-2).threadId && asked.at(-1).agent === 'claude' && asked.at(-1).prompt === 'Where?', 'the follow-up');
+    must(
+      asked.at(-1).threadId === asked.at(-2).threadId && asked.at(-1).agent === 'claude' && asked.at(-1).prompt === 'Where?',
+      'the follow-up',
+    );
     must(
       (await wordsOf()).length === 1 && (await page.textContent('.dl-fold')) === 'What is this about?',
       'the first exchange is not folded',
@@ -152,7 +155,10 @@ try {
   });
 
   await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
-    next = { text: 'It begins at the harbour, where the first mark was cut into the stone, and it goes on from there to the open sea.', hold: true };
+    next = {
+      text: 'It begins at the harbour, where the first mark was cut into the stone, and it goes on from there to the open sea.',
+      hold: true,
+    };
     await ask('And then?');
     await page.waitForFunction(() => /It begins/.test(document.querySelector('.dl-said').innerText));
     await page.keyboard.press('Escape');
