@@ -16,7 +16,7 @@ const pdfjs = () =>
   ));
 
 /** The pages of the PDF at `url`, for the page P, in what scrolls them. Fails when it cannot be read. */
-export async function pages(P, url, scroller) {
+export async function pages(P, url, scroller, opts = null) {
   const got = await fetch(url);
   if (!got.ok) throw new Error('This file could not be read.');
   const [lib, data] = await Promise.all([pdfjs(), got.arrayBuffer()]);
@@ -51,6 +51,7 @@ export async function pages(P, url, scroller) {
     await page.render({ canvasContext: canvas.getContext('2d', { alpha: false }), viewport }).promise;
     if (box.isConnected && box.near && mine === box.turn) box.replaceChildren(canvas);
   };
+  const singlePage = opts?.onlyPage ? Math.min(Math.max(1, opts.onlyPage), doc.numPages) : null;
   // A page far from view gives its picture back, so a long book stays light.
   const near = new IntersectionObserver(
     seen => {
@@ -61,7 +62,7 @@ export async function pages(P, url, scroller) {
         else target.replaceChildren();
       }
     },
-    { root: scroller, rootMargin: '100% 0px' },
+    { root: singlePage ? null : scroller, rootMargin: '100% 0px' },
   );
   // Another width, another picture: what is in sight is drawn again, sharp.
   let wide = 0,
@@ -75,7 +76,9 @@ export async function pages(P, url, scroller) {
   });
   grown.observe(el);
   P.stop.push(() => (near.disconnect(), grown.disconnect(), clearTimeout(soon)));
-  for (let n = 1; n <= doc.numPages; n++) {
+  const firstPage = singlePage || 1;
+  const lastPage = singlePage || doc.numPages;
+  for (let n = firstPage; n <= lastPage; n++) {
     const box = h('div', {
       class: 'ns-page',
       role: 'img',
