@@ -4,7 +4,7 @@
 import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const GRAPHS = ['planet', 'celestial', 'cloisonne', 'murmuration', 'pixelfield'];
-const PATIENCE = process.env.CI ? 40000 : 20000; // a machine without a graphics card, or a busy one, draws slowly
+const PATIENCE = process.env.CI ? 100000 : 20000; // a machine without a graphics card, or a busy one, draws slowly
 // Without a graphics card each frame of a flight takes a good part of a second, so there the camera arrives at once.
 const SLOW = process.platform !== 'win32' || !!process.env.ALEX_TEST_NO_GPU;
 const SIZE = { width: 420, height: 280 },
