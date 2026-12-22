@@ -6,13 +6,14 @@ import { on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
 import { h } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
+import { asRead, stem, toNote } from './mind/folders.js';
 import { choice } from './pieces.js';
 import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
 const host = document.getElementById('finder');
-const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
+const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['notes', 'Notes', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).join(', ');
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
 
@@ -38,7 +39,7 @@ function gather() {
 const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () => go('#' + p.id) })), ...commands().filter(c => !c.id.startsWith('go.') && c.id !== 'search').map(c => ({ name: c.name, key: c.keys && c.keys.at(-1), run: () => c.run() }))]
   .map(x => ({ ...x, group: 'do', under: '', text: [], folded: fold(x.name) }));
 
-/* Chapters, and the words in books, are too many for the page to hold: the server finds them, the best passage of
+/* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and are kept while the archive stays as it is. */
 const PART = 200, asked = new Map(); let wanted = false, asking = 0; // wanted: Enter was pressed before they came
 const hitOf = x => { const w = A.get(x.workId) || {}; return { group: 'words', line: x.snippet.map(s => s[0]).join('').replace(/…$/, ''), under: joined([w.short || w.title, x.subtitle !== w.title && x.subtitle]), hash: x.open, work: w, chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block }; };
@@ -52,13 +53,24 @@ async function chapters(words) {
     .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: 0 }));
   all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
+/** Your notes, those called so before those that say so. */
+async function notes(words) {
+  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(words.replace(/"/g, ' ').trim()));
+  const all = some.map(n => ({ group: 'notes', name: n.title || stem(n.path), under: n.folder, hash: toNote(n.path), note: n.path, you: true, text: paras(asRead(n.match ? n.match.text : n.opening || '')), line: n.match ? asRead(n.match.text) : '' }));
+  all.count = all.length.toLocaleString() + (total > all.length ? '+' : ''); return all;
+}
+/** The paragraphs of a note, from the first that says it. */
+async function readNote(x) {
+  const { note } = await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note)), all = String(note.content || '').replace(/^---\r?\n[^]*?\n---\r?\n/, '').split(/\r?\n\s*\r?\n/).map(p => asRead(p).trim()).filter(Boolean);
+  x.read = true; if (all.length) x.text = all.slice(Math.max(0, all.findIndex(p => holds(fold(p), terms))));
+}
 function askFor(words) {
-  if (asked.has(words)) return asked.get(words) || { chapters: [], words: [], total: 0 };
+  if (asked.has(words)) return asked.get(words) || { chapters: [], notes: [], words: [], total: 0 };
   asked.set(words, null); clearTimeout(asking);
   for (const [k, v] of asked) if (!v && k !== words) asked.delete(k); // typed over before it was asked
   asking = setTimeout(async () => {
     let got;
-    try { const [names, found] = await Promise.all([chapters(words), passages(words, 0)]); got = { chapters: names, words: found.hits.map(hitOf), total: found.total }; } catch (e) { got = { chapters: [], words: [], total: 0, why: e.message }; }
+    try { const [names, yours, found] = await Promise.all([chapters(words), notes(words).catch(() => []), passages(words, 0)]); got = { chapters: names, notes: yours, words: found.hits.map(hitOf), total: found.total }; } catch (e) { got = { chapters: [], notes: [], words: [], total: 0, why: e.message }; }
     if (!asked.has(words)) return;
     asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted) open(rows[chosen]); } wanted = false;
     if (got.why) asked.delete(words); // the next time it is asked again
@@ -85,7 +97,7 @@ function find(typed) {
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 });
   }
   for (const id in hits) hits[id].sort((a, b) => a.rank - b.rank);
-  const { chapters, words, total, why } = askFor(typed); hits.chapters = chapters; hits.words = words;
+  const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; hits.notes = notes; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
 /** Before anything is typed: where you have been, and what you can do. */
@@ -156,6 +168,7 @@ function show(x) {
   const book = x.work, begins = book && !x.chapter && x.group === 'books', chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
   if (!read && (x.chapter || begins)) bring(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
+  if (x.note && !x.read) readNote(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
   const around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const first = begins && read && (read.find(b => b.text.length > 160) || read[0]); // its first long paragraph
   const words = around ? around.map(b => b.text) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);

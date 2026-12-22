@@ -186,6 +186,7 @@ export function hrefFor(id) {
     case 'discovery': return '#discovery/' + id;
     case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return '#agent-memory/' + x.agent + '/' + id;
     case 'summons': return x.anchor && x.anchor.ref && x.anchor.ref !== id ? hrefFor(x.anchor.ref) : null;
-    default: return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
+    default: if (String(id).startsWith('note:')) return '#human-memory/n/' + id.slice(5).split('/').map(encodeURIComponent).join('/');
+      return isChapter(id) ? '#reader/' + id : chapterOf(id) ? '#reader/' + chapterOf(id) + '?at=' + id : null;
   }
 }
