@@ -9,6 +9,7 @@ import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
+import { daysHref } from '../edge.js';
 import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -168,6 +169,8 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
       el,
     );
     last = x.date;
+    const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
+    if (yoursId) row.firstChild.append(h('a', { class: 'db-then', href: daysHref(yoursId), 'aria-label': 'Earlier days' }, 'Earlier'));
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
