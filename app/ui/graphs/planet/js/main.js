@@ -9,6 +9,7 @@ import { createCamera, D_ORBIT } from './camera.js';
 import { createLabels } from './labels.js';
 import { fieldBook, quoteFor, lineSample, markSample, PROV_COL, fmtYear } from './text.js';
 import { createAgents, AGENTS, agentOf, ARR0, VERBS, REFUSED } from './agents.js';
+import { createRest } from '../../rest.js';
 
 const A = window.ALEXANDRIA;
 const Q = new URLSearchParams(location.search);
@@ -42,7 +43,7 @@ const short = (s, n) => (s.length > n ? s.slice(0, n - 1).replace(/[\s,·—-]+\
 // ------------------------------------------------------------------ state
 const S = {
   W: innerWidth, H: innerHeight, dpr: Math.min(devicePixelRatio || 1, 2),
-  time: 0, decor: PARAM.decor, hud: PARAM.hud, legend: false, ambient: false, untouched: PARAM.untouched,
+  time: 0, decoTime: 0, decor: PARAM.decor, hud: PARAM.hud, legend: false, ambient: false, untouched: PARAM.untouched,
   hover: -1, hoverMassif: -1, hoverRoute: -1, selected: -1, year: Y1 + 0.999, yearShown: -1,
   keys: new Set(), fly: null, drag: null, spin: null, logD: Math.log(D_ORBIT), tLogD: Math.log(D_ORBIT), anchor: null,
   sun: [0, 0, 1], sunCol: [1, 1, 1], skyCol: [1, 1, 1], dim: 0, levelW: [1, 0, 0, 0], I0: 0.04, hach: 0, shadeZ: 0.03,
@@ -57,7 +58,18 @@ let W, R, L, C, AG, lastT = performance.now(), dirty = true;
 let resolveReady;
 const bootReady = new Promise((r) => { resolveReady = r; });
 const timeline = [];   // [{ at, fn, tag }] on the frame clock
-const after = (sec, fn, tag = 'general') => { timeline.push({ at: S.time + Math.max(0, sec), fn, tag }); };
+const after = (sec, fn, tag = 'general') => { timeline.push({ at: S.time + Math.max(0, sec), fn, tag }); if (sched) { sched.nudge(); if (sched.isHidden()) queueMicrotask(finishUnseen); } };
+// Hidden, no frame is drawn and the frame clock stands still. What an agent was asked to do is then finished at once,
+// in its order: nobody is watching the steps, and the answer and Step back must not wait for somebody to come back.
+// (Not by timers, which a browser holds back to one a minute in a window out of sight.)
+function finishUnseen() {
+  if (!sched || !sched.isHidden()) return;
+  const step = timeline.filter((t) => t.tag === 'agent').sort((a, b) => a.at - b.at)[0];
+  if (!step) return;
+  timeline.splice(timeline.indexOf(step), 1);
+  step.fn();
+  queueMicrotask(finishUnseen);
+}
 
 let lastRevertAt = 0;
 // postMessage API for embedded iframe shells (strictly { type: 'graph.direct', list: [...] })
@@ -68,6 +80,7 @@ window.addEventListener('message', async (ev) => {
   else if (ev.source !== window) return;
   await bootReady;
   if (!AG) return;
+  if (sched) sched.wake();
   const replyTo = ev.source || (window.parent !== window ? window.parent : null);
   try {
     const instant = performance.now() - lastRevertAt <= 1000;
@@ -115,13 +128,13 @@ async function boot() {
   $('#btn-agent').addEventListener('click', () => { userInput(); toggleLeaf('commission'); });
   $('#btn-legend').addEventListener('click', () => { userInput(); toggleLeaf('legend'); });
   window.graph = {
-    direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
+    direct: (list) => { if (!PARAM.errata && $('#errata').classList.contains('on')) toggleLeaf('errata', false); sched.wake(); return AG.direct(list, { instant: performance.now() - lastRevertAt <= 1000 }); },
     compose: (ask, agent, target) => AG.compose(ask, agent, target ? parseTarget(target) : undefined),
     brief: () => AG.brief(), verbs: VERBS, refused: REFUSED,
     log: () => AG.G.log.map((e) => ({ ...e.d, ok: e.ok, reason: e.why, why: e.why, said: e.say })),
-    stepBack: () => !!AG.stepBack(),
-    revert: () => { lastRevertAt = performance.now(); AG.revertAll(); },
-    untouched: (on) => setUntouched(on ?? !S.untouched),
+    stepBack: () => { sched.wake(); return !!AG.stepBack(); },
+    revert: () => { lastRevertAt = performance.now(); AG.revertAll(); sched.wake(); },
+    untouched: (on) => { sched.wake(); return setUntouched(on ?? !S.untouched); },
   };
   window.__planet = { W, S, R, C, AG, get L() { return L; }, pickAt: (x, y) => pickAt(x, y), recP: (i) => recP(i), timings: W.timings, buildMs: performance.now() - tb };
   console.log(`[planet] n=${W.N} edges=${W.E} massifs=${W.C} summits=${W.heads.length} routes=${W.routes.length} seas=${W.seas.length} land=${(W.landShare * 100).toFixed(0)}% build ${(performance.now() - tb).toFixed(0)} ms`, JSON.stringify(W.timings));
@@ -135,13 +148,13 @@ async function boot() {
   if (PARAM.capped) flash(`You asked for ${fmt(nAsked)} records; the shared corpus stops at ${fmt(NMAX)}; this world shows ${fmt(W.N)}.`, 9);
   if (PARAM.agent && PARAM.ask) after(0.2, () => AG.direct(AG.compose(PARAM.ask, PARAM.agent, PARAM.target ? parseTarget(PARAM.target) : undefined)));
   if (PARAM.untouched) setUntouched(true);
-  if (PARAM.errata) setTimeout(() => toggleLeaf('errata', true), 50);
-  if (PARAM.brief) setTimeout(() => toggleLeaf('brief', true), 50);
-  if (PARAM.legend) setTimeout(() => toggleLeaf('legend', true), 50);
+  if (PARAM.errata) setTimeout(() => { toggleLeaf('errata', true); sched.nudge(); }, 50);
+  if (PARAM.brief) setTimeout(() => { toggleLeaf('brief', true); sched.nudge(); }, 50);
+  if (PARAM.legend) setTimeout(() => { toggleLeaf('legend', true); sched.nudge(); }, 50);
   if (PARAM.propose) { const [ag, ask] = PARAM.propose.split(':'); after(0.3, () => proposeNow(ag, ask || 'waters')); }
   if (PARAM.ambient) startAmbient();
   $('#loading').classList.add('gone'); setTimeout(() => $('#loading').remove(), 600);
-  requestAnimationFrame(frame);
+  sched.loop(frame);
 }
 function parseTarget(s) { if (typeof s !== 'string') return s; const i = W.g.nodes.findIndex((n) => n.id === s || n.ref === s); if (i >= 0) return { record: i }; return { massif: s }; }
 
@@ -163,6 +176,7 @@ const yIdx = () => Math.max(0, Math.min(16, Math.floor(S.year) - Y0 + 1));
 // ------------------------------------------------------------------ the sheet and the eye
 const MARGIN = (PARAM.embed || PARAM.hosted) ? { l: 0, t: 0, r: 0, b: 0 } : { l: 24, t: 46, r: 78, b: 24 };
 function resize() {
+  if (innerWidth <= 0 || innerHeight <= 0) return;
   S.W = innerWidth; S.H = innerHeight; S.dpr = Math.min(devicePixelRatio || 1, 2);
   canvas.width = Math.round(S.W * S.dpr); canvas.height = Math.round(S.H * S.dpr);
   canvas.style.width = S.W + 'px'; canvas.style.height = S.H + 'px';
@@ -173,8 +187,9 @@ function resize() {
   st.setProperty('--ml', MARGIN.l + 'px'); st.setProperty('--mt', MARGIN.t + 'px'); st.setProperty('--mr', MARGIN.r + 'px'); st.setProperty('--mb', MARGIN.b + 'px');
   st.setProperty('--ls', S.uiScale.toFixed(3));
   dirty = true;
+  labelSettled = false;
+  S.forceLabel = Math.max(S.forceLabel || 0, 2);
 }
-addEventListener('resize', () => { resize(); if (W) { buildColumn(); colGeom.yi = null; } });
 const north = (T) => { let n = add([0, 0, 1], T, -T[2]); if (Math.hypot(...n) < 1e-3) n = add([1, 0, 0], T, -T[0]); return norm(n); };
 function home(instant) {
   // the presented hemisphere: centred on the land's own weight, north up
@@ -276,7 +291,7 @@ function updateCamera(dt) {
   if (Math.abs(S.tLogD - S.logD) > 1e-5) {
     S.logD += (S.tLogD - S.logD) * k; C.D = Math.exp(S.logD); dirty = true;
     if (S.anchor) { C.update(0); const d2 = C.toGround(S.anchor.sx, S.anchor.sy, true); if (d2) C.turnTo(d2, S.anchor.d); }
-  } else S.anchor = null;
+  } else { S.logD = S.tLogD; S.anchor = null; }
   if (S.spin && !S.drag) { const s = S.spin; C.turn(s.axis, s.w * dt); s.w *= Math.exp(-dt / 0.45); dirty = true; if (Math.abs(s.w) < 1e-4) S.spin = null; }
   let kx = 0, ky = 0; if (S.keys.has('ArrowLeft')) kx--; if (S.keys.has('ArrowRight')) kx++; if (S.keys.has('ArrowUp')) ky++; if (S.keys.has('ArrowDown')) ky--;
   if (kx || ky) { const v = C.D * 0.9 * dt; C.turn(C.N, kx * v); C.turn(cross(C.N, C.T), -ky * v); dirty = true; }
@@ -436,6 +451,7 @@ function ease(dt) {
   for (let i = 0; i < 4; i++) {
     if (Math.abs(S.mood2[i] - m2Targets[i]) > 1e-3) { S.mood2[i] += (m2Targets[i] - S.mood2[i]) * km; moving = true; } else S.mood2[i] = m2Targets[i];
   }
+  easeBusy = moving;
   if (moving) dirty = true;
   for (const n of Object.keys(S.tau)) S.tau[n] = Math.min(S.tau[n] * 1.0, 3);
 }
@@ -1085,6 +1101,7 @@ function toggleLeaf(name, on) {
   const el = $('#' + name); on = on ?? !el.classList.contains('on');
   if (on) for (const n of LEAVES) if (n !== name && (n === 'legend' || n === 'errata') && (name === 'legend' || name === 'errata')) { $('#' + n).classList.remove('on'); L && L.reserve(n, null); }
   el.classList.toggle('on', on); L && L.reserve(name, on ? el : null);
+  labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); if (sched) sched.nudge(); // the names make room for it
   if (name === 'legend') { S.legend = on; if (on) buildLegend(); }
   if (name === 'errata') { if (on) { renderErrata(); scheduleErrataCollapse(); } else clearTimeout(errataIdleTimer); }
   if (name === 'brief' && on) $('#brief pre').textContent = AG.brief();
@@ -1327,10 +1344,11 @@ function updateScrub() {
   if (!colGeom) return;
   const yf = Math.max(Y0 - 1, Math.min(Y1 + 0.999, S.year)), k = Math.floor(yf) - Y0, f = yf - Math.floor(yf);
   let yy; if (k < 0) yy = colGeom.H; else { const g = colGeom.geo[Math.min(15, k)]; yy = g.bot - (g.bot - g.top) * (k > 15 ? 1 : Math.min(1, f + 0.001)); }
-  colGeom.rule.style.top = yy.toFixed(1) + 'px';
+  const topStr = yy.toFixed(1) + 'px';
+  if (colGeom.topStr !== topStr) { colGeom.topStr = topStr; colGeom.rule.style.top = topStr; }
   const yi = Math.floor(S.year);
   const showYr = scrubbing || !!S.yearAnim || yi < Y1;
-  $('#column').classList.toggle('show-yr', showYr);
+  if (colGeom.showYr !== showYr) { colGeom.showYr = showYr; $('#column').classList.toggle('show-yr', showYr); }
   if (colGeom.yi !== yi) {
     colGeom.yi = yi;
     for (const g of colGeom.geo) {
@@ -1513,8 +1531,10 @@ function applyViewParams() {
 
 // ------------------------------------------------------------------ frame
 const ft = new Float32Array(240); let fti = 0, hudT = 0, labelT = 0, briefT = 0;
-function frame(now) {
-  const dtRaw = (now - lastT) / 1000; lastT = now; const dt = Math.min(0.05, Math.max(0.0005, dtRaw)); S.frameDt = dt; S.time += dt; ft[fti++ % 240] = dtRaw * 1000;
+let easeBusy = false, labelSettled = false, lastTipTr = '', sched = null;
+const tipEl = $('#tip'), briefEl = $('#brief');
+function frame(now, dt, wind) {
+  const dtRaw = lastT ? (now - lastT) / 1000 : dt; lastT = now; S.frameDt = dt; S.time += dt; S.decoTime += dt * wind; ft[fti++ % 240] = dtRaw * 1000;
   for (let k = timeline.length - 1; k >= 0; k--) if (timeline[k].at <= S.time) { const t = timeline.splice(k, 1)[0]; t.fn(); }
   if (S.introAt !== undefined && S.introAt !== null) { S.introAt += dt; const t = Math.min(1, S.introAt / 3.2); const e = 1 - (1 - t) ** 2.2; S.year = Y0 - 1 + e * (Y1 + 0.999 - (Y0 - 1)); C.turn(north(C.T), dt * 0.05 * (1 - t)); if (t >= 1) S.introAt = null; dirty = true; }
   if (S.yearAnim) { const y = S.yearAnim; y.t = Math.min(1, y.t + dt / y.T); const t = y.t; S.year = y.from + (y.to - y.from) * (t < 0.5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2); if (t >= 1) { const d = y.done; S.yearAnim = null; d && d(); } dirty = true; }
@@ -1523,24 +1543,57 @@ function frame(now) {
   ease(dt);
   updateCamera(dt);
   bands(); updateLight(); updateHover();
-  const dimT = S.selected >= 0 ? 0.3 : 0; S.dim += (dimT - S.dim) * (1 - Math.exp(-dt / 0.25));
-  if (dirty || S.ambient || S.selected >= 0) { buildScene(); dirty = false; }
+  const dimT = S.selected >= 0 ? 0.3 : 0;
+  if (Math.abs(dimT - S.dim) < 1e-3 || REDUCED) S.dim = dimT;
+  else S.dim += (dimT - S.dim) * (1 - Math.exp(-dt / 0.25));
+  const camMoving = !!(S.fly || S.drag || S.spin || S.keys.size > 0 || Math.abs(S.tLogD - S.logD) > 0.005 || (S.ambient && S.amb && S.amb.walking));
+  if (dirty || camMoving || easeBusy) labelSettled = false;
+  if (dirty || S.ambient) { buildScene(); dirty = false; }
   // lettering: which (and in ink or light) at ~8 Hz at rest, ~20 Hz while camera moves (reusing last PBO probe) so zooming never lets labels converge
   labelT += dt;
-  const camMoving = !!(S.fly || S.drag || S.spin || Math.abs(S.tLogD - S.logD) > 0.01 || (S.ambient && S.amb && S.amb.walking));
   const forceL = (S.forceLabel || 0) > 0;
   if (forceL) S.forceLabel--;
-  if (forceL || labelT > (camMoving ? 0.05 : 0.12)) { labelT = 0; const pr = R.probe(S, C); L.place(labelSet(), toScreen, routeScreenPoints(), pr, 28, camMoving || forceL); }
+  const probeInFlight = !!(R.pr && R.pr.fence);
+  if (forceL || (!camMoving && !labelSettled && probeInFlight) || labelT > (camMoving ? 0.05 : 0.12)) {
+    labelT = 0;
+    const pr = R.probe(S, C);
+    L.place(labelSet(), toScreen, routeScreenPoints(), pr, 28, camMoving || forceL);
+    if (!camMoving && !easeBusy && !dirty && (!R.pr || (!R.pr.fence && R.pr.ready))) labelSettled = true;
+  }
   L.position(toScreen);
   const mk = L.knockoutBoxes();
   R.setLabelMasks(mk.arr, mk.n);
   R.draw(S, C);
   updateScrub();
-  if ($('#brief').classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
+  if (briefEl.classList.contains('on') && (briefT += dt) > 0.5) { briefT = 0; $('#brief pre').textContent = AG.brief(); }
   if (S.hud && (hudT += dt) > 0.25) { hudT = 0; hud(); }
-  const tip = $('#tip'); if (tip.classList.contains('on') && S.mx !== undefined) tip.style.transform = `translate(${Math.min(S.W - 340, S.mx + 16)}px, ${Math.min(S.H - 90, S.my + 18)}px)`;
-  requestAnimationFrame(frame);
+  if (tipEl.classList.contains('on') && S.mx !== undefined) {
+    const tr = `translate(${Math.min(S.W - 340, S.mx + 16)}px, ${Math.min(S.H - 90, S.my + 18)}px)`;
+    if (tr !== lastTipTr) { lastTipTr = tr; tipEl.style.transform = tr; }
+  }
 }
+
+function isBusy() {
+  if (!W || !C || !R) return true;
+  if (timeline.length > 0 || (S.introAt !== undefined && S.introAt !== null) || S.yearAnim) return true;
+  if (Math.abs(S.year - S.yearShown) > 1e-4) return true;
+  if (S.ambient || easeBusy || dirty || S.hoverDirty || (S.forceLabel || 0) > 0) return true;
+  if (S.fly || S.drag || S.spin || S.keys.size > 0 || S.anchor || Math.abs(S.tLogD - S.logD) > 1e-5) return true;
+  if (Math.abs(C.groundR(C.T) - C.rT) > 1e-4) return true;
+  if (Math.abs((S.selected >= 0 ? 0.3 : 0) - S.dim) > 1e-3) return true;
+  if (!labelSettled || (R.pr && R.pr.fence)) return true;
+  return false;
+}
+
+sched = createRest({
+  busy: isBusy,
+  hasDecor: () => S.decor && !REDUCED,
+  keepWind: () => S.ambient,
+  onResize: () => { resize(); if (W) { buildColumn(); colGeom.yi = null; } },
+  onShow: () => { dirty = true; labelSettled = false; S.forceLabel = Math.max(S.forceLabel || 0, 2); },
+  onHide: () => queueMicrotask(finishUnseen),
+});
+
 function hud() {
   const arr2 = Array.from(ft).filter((v) => v > 0).sort((a, b) => a - b);
   const avg = arr2.reduce((a, b) => a + b, 0) / arr2.length, p95 = arr2[Math.floor(arr2.length * 0.95)] || 0, mx = arr2[arr2.length - 1] || 0;
@@ -1551,7 +1604,7 @@ window.__planetFrames = () => Array.from(ft);
 $('#hud').hidden = !S.hud;
 boot().catch((e) => { console.error(e); const el = $('#nogl'); el.hidden = false; el.textContent = 'The world could not be drawn: ' + e.message; });
 
-// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend', on } from the
+// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on } from the
 // parent window -> { type: 'graph.controlled', op, ok }. Lets the shell's Revert, hold-U, Step back and Legend reach this graph.
 window.addEventListener('message', (e) => {
   const m = e.data;
@@ -1561,7 +1614,8 @@ window.addEventListener('message', (e) => {
     if (m.op === 'revert') { window.graph.revert(); ok = true; }
     else if (m.op === 'untouched') { window.graph.untouched(!!m.on); ok = true; }
     else if (m.op === 'stepBack') { ok = !!window.graph.stepBack(); }
-    else if (m.op === 'legend') { toggleLeaf('legend', typeof m.on === 'boolean' ? m.on : undefined); ok = true; }
+    else if (m.op === 'legend') { toggleLeaf('legend', typeof m.on === 'boolean' ? m.on : undefined); sched.wake(); ok = true; }
+    else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });
