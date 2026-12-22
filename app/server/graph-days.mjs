@@ -1,0 +1,343 @@
+// When things came into the archive: the day of every node and tie in the graph, for playing it through time.
+//
+// Only days that are really known. A day comes from the thing's own record, else from the first
+// daily copy in history/days/ that holds its file. Elsewhere in the app a missing date is filled in
+// with today or with the file's own time; those stand-ins are never used here: such a thing has no
+// day (null) and is there from the start.
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import { withArchiveIndex } from './archive.mjs';
+import { loadAllDiscoveries } from './connections/store.mjs';
+import { getCachedGraph } from './graph-cache.mjs';
+import { naturalSort } from './index-db.mjs';
+
+const AGENT_BUCKET_DATES = {
+  understanding: ['updated', 'date'],
+  interpretations: ['date'],
+  hypotheses: ['created', 'date'],
+  research: ['date'],
+};
+const READ_AT_ONCE = 16;
+
+const perIndex = new WeakMap(); // ArchiveIndex -> { rawDates: Map(rel -> { mtimeMs, size, value }), history: { key, first } }
+
+/** 'YYYY-MM-DD' when a value starts with a real calendar day that is not still to come, else null. */
+export function realDay(value, today = latestToday()) {
+  if (typeof value !== 'string') return null;
+  const m = /^[\s"'[]*(\d{4})-(\d{2})-(\d{2})(?!\d)/.exec(value);
+  if (!m) return null;
+  const day = `${m[1]}-${m[2]}-${m[3]}`;
+  const at = new Date(`${day}T00:00:00Z`);
+  if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== day) return null;
+  return day > today ? null : day;
+}
+
+/** Today by the clock or by UTC, whichever is later: records use one, daily copies the other. */
+function latestToday() {
+  const now = new Date();
+  const utc = now.toISOString().slice(0, 10);
+  const local = [now.getFullYear(), now.getMonth() + 1, now.getDate()]
+    .map((n, i) => String(n).padStart(i ? 2 : 4, '0'))
+    .join('-');
+  return local > utc ? local : utc;
+}
+
+const firstDay = (...values) => {
+  for (const v of values) {
+    const day = realDay(v);
+    if (day) return day;
+  }
+  return null;
+};
+const laterDay = (a, b) => (a === null ? b : b === null ? a : a > b ? a : b);
+
+function parse(json) {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+async function eachAtOnce(items, fn) {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(READ_AT_ONCE, items.length) }, async () => {
+      while (next < items.length) await fn(items[next++]);
+    })
+  );
+}
+
+/** Read a few small files again only when they changed; `pick(text)` keeps just the dates. */
+async function readDates(archiveDir, idx, memo, rels, pick) {
+  const stat = idx.db.prepare('SELECT mtime_ms, size FROM files WHERE rel_path = ?');
+  const out = new Map();
+  await eachAtOnce(rels, async (rel) => {
+    const row = stat.get(rel);
+    const had = memo.rawDates.get(rel);
+    if (row && had && had.mtimeMs === row.mtime_ms && had.size === row.size) {
+      out.set(rel, had.value);
+      return;
+    }
+    let value = null;
+    try {
+      value = pick(await fsp.readFile(path.join(archiveDir, ...rel.split('/')), 'utf8'));
+    } catch {
+      return; // Gone or half written: no day for it now, and it is read again next time.
+    }
+    if (row) memo.rawDates.set(rel, { mtimeMs: row.mtime_ms, size: row.size, value });
+    out.set(rel, value);
+  });
+  return out;
+}
+
+/**
+ * The first day each wanted file is in a daily copy. What is already in the oldest copy was there
+ * before the history begins, so its day is not known; the same goes for the copy after one that
+ * cannot be read.
+ */
+async function firstDaysInHistory(archiveDir, wanted) {
+  const first = new Map();
+  if (wanted.size === 0) return first;
+  const dir = path.join(archiveDir, 'history', 'days');
+  let names = [];
+  try {
+    names = (await fsp.readdir(dir)).filter((n) => /^\d{4}-\d{2}-\d{2}.*\.json$/.test(n)).sort();
+  } catch {
+    return first;
+  }
+  const left = new Set(wanted);
+  const beginning = names.length > 0 ? names[0].slice(0, 10) : null;
+  let afterGap = false;
+  for (const name of names) {
+    if (left.size === 0) break;
+    let rec = null;
+    try {
+      rec = parse(await fsp.readFile(path.join(dir, name), 'utf8'));
+    } catch {
+      // handled as unreadable below
+    }
+    if (!rec || !Array.isArray(rec.files)) {
+      afterGap = true;
+      continue;
+    }
+    const day = realDay(rec.day) || realDay(name);
+    const known = day !== null && !afterGap && name.slice(0, 10) !== beginning;
+    for (const f of rec.files) {
+      const rel = f && typeof f.path === 'string' ? f.path.normalize('NFC') : '';
+      if (left.delete(rel) && known) first.set(rel, day);
+    }
+    afterGap = false;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  return first;
+}
+
+async function historyKey(archiveDir) {
+  const dir = path.join(archiveDir, 'history', 'days');
+  try {
+    const names = (await fsp.readdir(dir)).filter((n) => n.endsWith('.json')).sort();
+    const parts = new Array(names.length);
+    await eachAtOnce(names.map((n, i) => [n, i]), async ([n, i]) => {
+      const st = await fsp.stat(path.join(dir, n)).catch(() => null);
+      parts[i] = st ? `${n}:${st.size}:${Math.round(st.mtimeMs)}` : n;
+    });
+    return parts.join('|');
+  } catch {
+    return '';
+  }
+}
+
+/** Map of graph node id -> day, for everything whose day is really known. */
+async function loadKnownDays(archiveDir, idx) {
+  let memo = perIndex.get(idx);
+  if (!memo) {
+    memo = { rawDates: new Map(), history: null, days: null };
+    perIndex.set(idx, memo);
+  }
+  const discoveries = await loadAllDiscoveries(archiveDir);
+  const histKey = await historyKey(archiveDir);
+  const key = JSON.stringify([
+    idx.getRevision(),
+    latestToday(),
+    histKey,
+    discoveries.map((d) => [d.id, d.date]),
+  ]);
+  if (memo.days && memo.days.key === key) return memo.days.value;
+
+  const db = idx.db;
+  const days = new Map();
+  const own = new Set(); // ids of records that make ties: marks, entries, agents' work
+  const byFile = new Map(); // rel path -> [node ids] still without a day
+  const set = (id, day, rel = null) => {
+    if (!id || days.has(id)) return;
+    if (day) days.set(id, day);
+    else if (rel) {
+      const ids = byFile.get(rel);
+      if (ids) ids.push(id);
+      else byFile.set(rel, [id]);
+    }
+  };
+
+  for (const r of db.prepare('SELECT id, dir_name, raw_meta_json FROM works').all()) {
+    const raw = parse(r.raw_meta_json);
+    set(r.id, firstDay(raw && raw.acquired), `books/${r.dir_name}/meta.json`);
+  }
+
+  for (const r of db.prepare('SELECT id, rel_path, file_name, meta_json FROM linked_notes').all()) {
+    const fm = parse(r.meta_json) || {};
+    set(r.id, firstDay(fm.created, fm.date, r.file_name), `memory/notes/${r.rel_path}`);
+  }
+
+  // Marks without an id of their own are numbered by their place in the list, as the graph does.
+  db.prepare('SELECT file_name, seq, id, has_explicit_id, raw_json FROM annotations')
+    .all()
+    .sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq)
+    .forEach((r, i) => {
+      const raw = parse(r.raw_json);
+      const id = r.has_explicit_id && r.id ? r.id : `a-${String(i + 1).padStart(3, '0')}`;
+      own.add(id);
+      set(id, firstDay(raw && raw.date));
+    });
+
+  const undatedNames = [];
+  for (const r of db.prepare('SELECT id, rel_path, file_name, date FROM memories').all()) {
+    own.add(r.id);
+    if (realDay(r.file_name)) set(r.id, firstDay(r.date, r.file_name));
+    else undatedNames.push(r);
+  }
+  const entryDates = await readDates(archiveDir, idx, memo, undatedNames.map((r) => r.rel_path), (text) => {
+    const head = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    const line = head && /^date\s*:\s*(.+)$/m.exec(head[1]);
+    return line ? line[1] : null;
+  });
+  for (const r of undatedNames) set(r.id, firstDay(entryDates.get(r.rel_path)), r.rel_path);
+
+  const drafts = db.prepare('SELECT id, dir_name, data_json FROM manuscripts').all();
+  const draftDates = await readDates(
+    archiveDir, idx, memo,
+    drafts.map((r) => `manuscripts/${r.dir_name}/manuscript.json`),
+    (text) => {
+      const m = parse(text) || {};
+      const edited = {};
+      for (const c of Array.isArray(m.chapters) ? m.chapters : []) if (c && c.id) edited[c.id] = c.lastEdited;
+      return { started: m.started, edited };
+    }
+  );
+  const chaptersOf = db.prepare('SELECT id, file_name FROM manuscript_chapters WHERE dir_name = ?');
+  const lastEdited = new Map();
+  for (const r of drafts) {
+    const rel = `manuscripts/${r.dir_name}/manuscript.json`;
+    const raw = draftDates.get(rel) || { edited: {} };
+    const started = firstDay(raw.started);
+    set(r.id, started, rel);
+    for (const c of (parse(r.data_json) || {}).characters || []) if (c) set(c.id, started, rel);
+    for (const c of chaptersOf.all(r.dir_name)) {
+      // Nothing says when a chapter was begun: the first copy that has it, else the day it was last written.
+      lastEdited.set(c.id, firstDay(raw.edited[c.id]));
+      set(c.id, null, c.file_name ? `manuscripts/${r.dir_name}/${c.file_name}` : rel);
+    }
+  }
+
+  const agentRows = db.prepare('SELECT agent_id, file_name, bucket, id FROM agent_memory').all();
+  const agentRel = (r) => `memory/agents/${r.agent_id}/${r.file_name}`;
+  const agentDates = await readDates(archiveDir, idx, memo, [...new Set(agentRows.map(agentRel))], (text) => {
+    const byId = {};
+    for (const line of text.split('\n')) {
+      const e = line.trim() ? parse(line) : null;
+      if (e && typeof e.id === 'string') byId[e.id.trim()] = { date: e.date, updated: e.updated, created: e.created };
+    }
+    return byId;
+  });
+  for (const r of agentRows) {
+    own.add(r.id);
+    const raw = (agentDates.get(agentRel(r)) || {})[r.id] || {};
+    set(r.id, firstDay(...(AGENT_BUCKET_DATES[r.bucket] || ['date']).map((k) => raw[k])));
+  }
+
+  const summonRows = db.prepare('SELECT id, file_name, data_json FROM summons').all();
+  const summonDates = await readDates(archiveDir, idx, memo, summonRows.map((r) => `summons/${r.file_name}`), (text) => {
+    const s = parse(text);
+    return s && typeof s.date === 'string' ? s.date : null;
+  });
+  const crossrefs = new Map(); // 'from to' -> day of the answer that drew the tie
+  for (const r of summonRows) {
+    own.add(r.id);
+    const rel = `summons/${r.file_name}`;
+    set(r.id, firstDay(summonDates.get(rel)), rel);
+    const refs = ((parse(r.data_json) || {}).residue || {}).crossrefs;
+    for (const c of Array.isArray(refs) ? refs : []) {
+      if (c && c.from && c.to && !crossrefs.has(`${c.from} ${c.to}`)) crossrefs.set(`${c.from} ${c.to}`, r.id);
+    }
+  }
+
+  for (const d of discoveries) {
+    own.add(d.id);
+    set(d.id, firstDay(d.date));
+  }
+
+  const wanted = new Set(byFile.keys());
+  const wantedKey = `${histKey}#${[...wanted].join('|')}`;
+  if (!memo.history || memo.history.key !== wantedKey) {
+    memo.history = { key: wantedKey, first: await firstDaysInHistory(archiveDir, wanted) };
+  }
+  for (const [rel, ids] of byFile) {
+    const day = memo.history.first.get(rel);
+    if (day) for (const id of ids) days.set(id, day);
+  }
+  for (const [id, day] of lastEdited) if (day && (!days.has(id) || day < days.get(id))) days.set(id, day);
+
+  const workOfText = new Map();
+  for (const r of db.prepare('SELECT id, work_id FROM texts').all()) workOfText.set(r.id, r.work_id);
+
+  const value = { days, own, crossrefs, workOfText };
+  memo.days = { key, value };
+  return value;
+}
+
+/** The graph as `getCachedGraph` gives it, with `day` on every node and edge and a `timeline`. */
+export async function getGraphTimeline(archiveDir, opts = {}) {
+  const graph = await getCachedGraph(archiveDir, opts);
+  if (!graph) return null;
+  const known = await withArchiveIndex(archiveDir, (idx) => loadKnownDays(archiveDir, idx));
+
+  const dayOf = (id) => {
+    if (known.days.has(id)) return known.days.get(id);
+    const colon = id.startsWith('note:') ? -1 : id.lastIndexOf(':');
+    const work = known.workOfText.get(colon > 0 ? id.slice(0, colon) : id);
+    return (work && known.days.get(work)) || null;
+  };
+  const nodes = graph.nodes.map((n) => ({ ...n, day: dayOf(n.id) }));
+
+  const edges = graph.edges.map((e) => {
+    const a = nodes[e.source];
+    const b = nodes[e.target];
+    // A tie made by a record is as old as the record; any other needs the day of both its ends.
+    const maker =
+      e.discovery ||
+      known.crossrefs.get(`${a.id} ${b.id}`) ||
+      (known.own.has(a.id) ? a.id : known.own.has(b.id) ? b.id : null);
+    const made = maker ? known.days.get(maker) || null : null;
+    const sure = maker ? made !== null : a.day !== null && b.day !== null;
+    return { ...e, day: sure ? laterDay(made, laterDay(a.day, b.day)) : null };
+  });
+
+  const days = [...new Set([...nodes, ...edges].map((x) => x.day).filter(Boolean))].sort();
+  const dated = (list) => list.reduce((n, x) => n + (x.day ? 1 : 0), 0);
+  const datedNodes = dated(nodes);
+  const datedEdges = dated(edges);
+  return {
+    ...graph,
+    nodes,
+    edges,
+    timeline: {
+      days,
+      firstDay: days[0] || null,
+      lastDay: days[days.length - 1] || null,
+      datedNodes,
+      unknownNodes: nodes.length - datedNodes,
+      datedEdges,
+      unknownEdges: edges.length - datedEdges,
+    },
+  };
+}
