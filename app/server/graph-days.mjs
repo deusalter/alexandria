@@ -99,7 +99,7 @@ const CHAPTER = /^(manuscripts\/[^/]+)\/([^/]+\.md)$/i;
 /**
  * Follow the chapters of one draft from one copy to the next: a new title or a new place in the order gives
  * a chapter's file a new name, and another chapter may get the old one. `before` and `now` are
- * Map(path -> sha256); `origin` is Map(path -> day or null) for everything seen so far. Gives the same for
+ * Map(path -> sha256, null for a chapter without words: those are all alike); `origin` is Map(path -> day or null) for everything seen so far. Gives the same for
  * `now`; `day` is for chapters that are really new, and null where that cannot be told.
  */
 export function followChapters(before, now, origin, day) {
@@ -114,11 +114,11 @@ export function followChapters(before, now, origin, day) {
     left.delete(b);
   };
   /** Join what has the same mark on both sides, as long as only one on each side has it. */
-  const joinBy = (mark) => {
+  const joinBy = (mark, among = () => true) => {
     const byMark = (files) => {
       const out = new Map();
       for (const [rel, sha] of files) {
-        const m = mark(rel, sha);
+        const m = among(rel) && mark(rel, sha);
         if (m) out.set(m, out.has(m) ? null : rel);
       }
       return out;
@@ -126,8 +126,23 @@ export function followChapters(before, now, origin, day) {
     const mine = byMark(left);
     for (const [m, a] of byMark(old)) if (a && mine.get(m)) join(a, mine.get(m));
   };
+  // The same words under the same name; then under another place or another title, if the name is gone.
   joinBy((rel, sha) => sha && `${rel} ${sha}`);
-  joinBy((_rel, sha) => sha);
+  const renamed = (rel) => !(before.has(rel) && now.has(rel));
+  joinBy((rel, sha) => sha && `${slug(rel)} ${sha}`, renamed);
+  joinBy((rel, sha) => sha && number(rel) && `${number(rel)} ${sha}`, renamed);
+  // The name stands for other words now, and its old words stand under the same title at another number:
+  // moved, or begun from the same words. That cannot be told, so neither gets a day.
+  const unsure = new Set();
+  for (const [a, sha] of old) {
+    if (!sha || !left.has(a)) continue;
+    for (const [b, there] of left) if (b !== a && there === sha && slug(b) === slug(a)) unsure.add(a).add(b);
+  }
+  for (const rel of unsure) {
+    next.set(rel, null);
+    old.delete(rel);
+    left.delete(rel);
+  }
   joinBy((rel) => rel);
   joinBy(slug);
   const numbers = new Set([...old.keys()].map(number));
@@ -182,7 +197,7 @@ async function firstDaysInHistory(archiveDir, wanted) {
       const rel = f && typeof f.path === 'string' ? f.path.normalize('NFC') : '';
       if (left.delete(rel) && known) first.set(rel, day);
       const m = CHAPTER.exec(rel);
-      if (m && inCopy.has(m[1])) inCopy.get(m[1]).set(rel, f.sha256);
+      if (m && inCopy.has(m[1])) inCopy.get(m[1]).set(rel, f.words === 0 || f.size === 0 ? null : f.sha256);
     }
     for (const [dir, now] of inCopy) {
       const draft = chapters.get(dir);
@@ -200,7 +215,7 @@ async function firstDaysInHistory(archiveDir, wanted) {
     if (files.some((rel) => !draft.last.has(rel))) {
       await eachAtOnce(files, async (rel) => {
         const buf = await fsp.readFile(path.join(archiveDir, ...rel.split('/'))).catch(() => null);
-        if (buf) now.set(rel, crypto.createHash('sha256').update(buf).digest('hex'));
+        if (buf && buf.toString('utf8').trim()) now.set(rel, crypto.createHash('sha256').update(buf).digest('hex'));
       });
     }
     for (const [rel, day] of followChapters(draft.last, now, draft.origin, null)) if (day) first.set(rel, day);

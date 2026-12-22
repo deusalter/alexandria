@@ -41,7 +41,7 @@ const book = async (id, extra) => {
 };
 const sha = (text) => crypto.createHash('sha256').update(text).digest('hex');
 const copy = (id, day, files) =>
-  put(`history/days/${id}.json`, { id, day, at: `${day}T20:00:00.000Z`, auto: true, files: files.map((p) => (typeof p === 'string' ? { path: p } : { path: p[0], sha256: sha(p[1]) })) });
+  put(`history/days/${id}.json`, { id, day, at: `${day}T20:00:00.000Z`, auto: true, files: files.map((p) => (typeof p === 'string' ? { path: p } : { path: p[0], sha256: sha(p[1]), size: p[1].length, words: p[1].trim() ? 1 : 0 })) });
 
 await book('w-dated', { acquired: '2025-03-04' });
 await book('w-later', { acquired: '2025-05-01' });
@@ -207,6 +207,27 @@ try {
     assert.equal(await day(), '2025-02-14');
   });
 
+  await check('an empty chapter written later keeps its day, and a new empty one gets its own', async () => {
+    await put('manuscripts/ms-two/manuscript.json', { id: 'ms-two', title: 'Two', chapters: [
+      { id: 'm-two-1', n: 1, file: '01-opening.md', title: 'Opening' }, { id: 'm-two-2', n: 2, file: '02-second.md', title: 'Second' },
+      { id: 'm-two-3', n: 3, file: '03-third.md', title: 'Third' },
+    ] });
+    await put('manuscripts/ms-two/01-opening.md', 'Words.\n');
+    await put('manuscripts/ms-two/02-second.md', 'Written now.\n');
+    await put('manuscripts/ms-two/03-third.md', '');
+    const chapter = (name, text) => [`manuscripts/ms-two/${name}.md`, text];
+    await copy('2025-03-01-aa', '2025-03-01', [chapter('01-opening', 'Words.\n'), chapter('02-second', '')]);
+    await copy('2025-06-01-aa', '2025-06-01', [chapter('01-opening', 'Words.\n'), chapter('02-second', 'Written now.\n'), chapter('03-third', '')]);
+    const until = Date.now() + 8000;
+    let days = {};
+    do {
+      const next = await (await get('/api/graph/timeline')).json();
+      days = Object.fromEntries(next.nodes.filter((n) => /^m-two-/.test(n.id)).map((n) => [n.id, n.day]));
+      if (Object.keys(days).length < 3) await new Promise((r) => setTimeout(r, 50));
+    } while (Object.keys(days).length < 3 && Date.now() < until);
+    assert.deepEqual(days, { 'm-two-1': '2025-03-01', 'm-two-2': '2025-03-01', 'm-two-3': '2025-06-01' });
+  });
+
   await check('chapters are followed when their numbers move, and a new one never takes another one\'s day', () => {
     const m = (o) => new Map(Object.entries(o).map(([k, v]) => [`manuscripts/ms/${k}.md`, v]));
     const follow = (before, now) => {
@@ -223,7 +244,15 @@ try {
     assert.deepEqual(follow(novel, { '01-arrival': 'a', '02-leaving': 'x' }), { '01-arrival': 'old', '02-leaving': null },
       'A new title and new words at once, or another chapter: not known');
     assert.deepEqual(follow({ '01-untitled': 'a', '02-untitled': 'b' }, { '01-untitled': 'n', '02-untitled': 'a', '03-untitled': 'b' }),
-      { '02-untitled': 'old', '03-untitled': 'old', '01-untitled': 'new' });
+      { '01-untitled': null, '02-untitled': null, '03-untitled': null }, 'Moved, or begun from the same words: not known');
+    assert.deepEqual(follow({ '01-opening': 'o', '02-second': null }, { '01-opening': 'o', '02-second': 's', '03-third': null }),
+      { '01-opening': 'old', '02-second': 'old', '03-third': 'new' }, 'Chapters without words are all alike');
+    assert.deepEqual(follow({ '01-opening': 'o', '02-second': 'todo' }, { '01-opening': 'o', '02-second': 's', '03-third': 'todo' }),
+      { '01-opening': 'old', '02-second': 'old', '03-third': 'new' }, 'So are those that begin with the same words');
+    for (const same of [null, 'todo']) {
+      assert.deepEqual(follow({ '01-opening': 'o', '02-second': same }, { '01-opening': 'o', '03-third': same }),
+        { '01-opening': 'old', '03-third': 'new' }, 'One is gone, and another one came');
+    }
   });
 
   await check('an entry from Obsidian without a date does not pass off its file time as one', async () => {
