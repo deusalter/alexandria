@@ -92,7 +92,7 @@ let landing = null; // where the last drawing was to be scrolled to
 
 function render({ restore = null, keepScroll = false } = {}) {
   const r = state.route, main = document.getElementById('main');
-  const keep = keepScroll ? scrollTop() : null;
+  const keep = !keepScroll ? null : state.place && state.place.arriving ? landing : scrollTop();
   document.documentElement.dataset.surface = r.surface;
   askOnRedraw();
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }

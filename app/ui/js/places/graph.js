@@ -5,7 +5,7 @@
      { type:'graph.control', op:'revert'|'untouched'|'stepBack'|'legend', on } → { type:'graph.controlled', op, ok }
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, closeAsk, openAsk } from '../ask.js';
-import { A, AGENTS, agentName, provLabel } from '../archive.js';
+import { A, AGENTS, agentName, isChapter, provLabel } from '../archive.js';
 import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { goTo, goToOpen } from '../goto.js';
@@ -127,9 +127,9 @@ let selEl = null;
 function openTargetFor(id) {
   if (!id) return null;
   const t = A.typeOf(id), it = A.get(id);
+  if (isChapter(id) || t === 'block' || t === 'footnote' || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' }; // its words may not be here yet
   if (!t || !it) return null;
   if (t === 'work') return { hash: openTarget(id), label: 'Open in Reader' };
-  if (t === 'text' || t === 'block' || t === 'footnote' || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' };
   if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Your memory', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
   if (t === 'memory') return { hash: '#human-memory/' + id, label: 'Open in Your memory' };
   if (t === 'manuscript' || t === 'chapter') return { hash: hrefFor(id), label: 'Open in Studio' };
@@ -165,7 +165,7 @@ function renderSelection(node) {
   const sub = node.held
     ? (node.degree ? node.degree + ' threads' : '')
     : 'Only named — no text behind this label.';
-  selEl.append(
+  selEl.append(...[
     h('div', { class: 'gs-top' },
       h('div', { class: 'gs-meta label' }, meta),
       h('button', { type: 'button', class: 'gs-close', 'aria-label': 'Close selection', title: 'Close (Esc)', onclick: () => renderSelection(null) }, '×')),
@@ -173,8 +173,8 @@ function renderSelection(node) {
     sub ? h('div', { class: 'gs-sub label' }, sub) : null,
     target ? h('div', { class: 'gs-act' },
       h('button', { type: 'button', class: 'gs-open', onclick: () => { renderSelection(null); go(target.hash); } }, target.label + ' →'),
-      target.altHash ? h('button', { type: 'button', class: 'gs-alt', onclick: () => { renderSelection(null); go(target.altHash); } }, 'In book →') : null) : null
-  );
+      target.altHash ? h('button', { type: 'button', class: 'gs-alt', onclick: () => { renderSelection(null); go(target.altHash); } }, 'In book →') : null) : null,
+  ].filter(Boolean));
   selEl.hidden = false;
 }
 export const closeGraphSelection = () => {

@@ -88,6 +88,60 @@ try {
     equal(left.join(), 'true,true,true', 'Words kept, page drawn, mark drawn');
   });
 
+  await check('turning to another chapter while the archive is read again keeps the words of the one you turned to', async () => {
+    const kept = await inPage(async ([from, to]) => {
+      const { refresh } = await import('/ui/js/archive.js'), { go } = await import('/ui/js/router.js'), A = window.ALEXANDRIA;
+      const real = window.fetch;
+      let turned = false;
+      window.fetch = async (...a) => { const res = await real(...a); if (String(a[0]).endsWith('/api/texts/' + from) && !turned) { turned = true; go('#reader/' + to); } return res; };
+      try { await refresh(); } finally { window.fetch = real; }
+      const words = A.isTextLoaded(to);
+      go('#reader/' + from);
+      return [turned, words];
+    }, [two, one]);
+    equal(kept.join(), 'true,true', 'Turned, and its words are here');
+    await words(two);
+  });
+
+  await check('changing the light while a chapter is on its way still puts you back where you were', async () => {
+    await remembered('scroll.' + two, 900);
+    const letGo = await hold(two);
+    await start('#reader/' + two);
+    await page.waitForSelector('.text-title');
+    await inPage(async () => (await import('/ui/js/themes.js')).toggleLight());
+    await letGo();
+    await waitForCondition(async () => await scrolled() === 900, 'Not put back');
+    await inPage(async () => (await import('/ui/js/themes.js')).toggleLight());
+  });
+
+  await check('a marked passage chosen in the Graph opens in the Reader before its chapter was ever read', async () => {
+    await start('#graph');
+    await page.waitForSelector('.page.graph');
+    await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(f => f.contentWindow && f.contentWindow.graph && document.querySelector('[data-state="ready"]')));
+    const block = await inPage(() => window.ALEXANDRIA.annotations[0].target);
+    equal(await inPage(ref => window.ALEXANDRIA.get(ref), block), null, 'The passage, before');
+    // From the graph's own window, as a graph does it.
+    await inPage(ref => [...document.querySelectorAll('iframe')].find(f => f.contentWindow.graph).contentWindow.eval('parent.postMessage(' + JSON.stringify({ type: 'graph.select', node: { id: ref, ref, kind: 'passage', title: 'A passage', held: true, degree: 1 } }) + ', "*")'), block);
+    await page.waitForSelector('.graph-sel .gs-open', { timeout: 5000 });
+    if (/null/.test(await page.locator('.graph-sel').innerText())) throw new Error('It says null');
+    await page.locator('.graph-sel .gs-open').click();
+    await words(two);
+    await page.waitForSelector(`[data-block="${block}"].flash, [data-block="${block}"] .flash`);
+  });
+
+  await check('the last answer opens beside its words in a chapter that has to be brought', async () => {
+    const letGo = await hold(two);
+    await start('#library');
+    await page.waitForSelector('.page.library');
+    await inPage(async ({ id, block, quote }) => {
+      (await import('/ui/js/store.js')).store.set('lastAnswer', { agent: 'claude', prompt: 'Why twelve?', gloss: 'Because it was deep.', reply: 'Because it was deep.', hash: '#reader/' + id, target: block, textId: id, quote });
+      (await import('/ui/js/ask.js')).showLastAnswer();
+    }, { id: two, ...await inPage(() => { const a = window.ALEXANDRIA.annotations[0]; return { block: a.target, quote: a.quote }; }) });
+    await page.waitForSelector('.page.reader .text-title');
+    await letGo();
+    await page.locator('.summon.answer', { hasText: 'Because it was deep.' }).waitFor({ timeout: 5000 });
+  });
+
   await check('a note taken away while the archive is read stays away', async () => {
     const left = await inPage(async () => {
       const { refresh } = await import('/ui/js/archive.js'), { removeNote, addNote } = await import('/ui/js/notes.js'), A = window.ALEXANDRIA, a = A.annotations[0];

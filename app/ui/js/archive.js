@@ -101,8 +101,10 @@ async function readAgain(changes) {
     fresh = new Function('window', 'globalThis', code + '\nreturn window.ALEXANDRIA;')(box, box);
     if (!fresh || typeof fresh !== 'object') throw new Error('Could not read the archive again.');
     missing.clear();
-    // What is on screen keeps its words.
-    await Promise.all([...inUse].map(id => openChapter(id, fresh).then(() => fresh.pinText(id)).catch(() => {})));
+    // What is on screen keeps its words, also when you turn to another chapter meanwhile.
+    const brought = new Set();
+    for (let id; (id = [...inUse].find(x => !brought.has(x)));) { brought.add(id); await openChapter(id, fresh).catch(() => {}); }
+    inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
   const descs = Object.getOwnPropertyDescriptors(fresh);
   for (const key of Object.keys(descs)) {

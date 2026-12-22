@@ -345,8 +345,7 @@ function mountWaiting(main, open, ctx) {
     failed = emptyState(e.message, { label: 'Try again', onclick: () => { failed.remove(); bring(); } });
     P.col.append(failed);
   });
-  bring();
-  return { page: P, destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
+  return { page: P, arriving: bring(), destroy: () => { left = true; closePage(P); }, focus: () => (failed && failed.querySelector('button')) || P.col.querySelector('button:not([disabled]), a[href]') };
 }
 
 let arrivedAt = null; // the arrival whose ?at= has been shown: drawing the place again must not jump there again
