@@ -6,7 +6,7 @@ import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
 import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { margin } from './margin.js';
-import { openMenu } from './menu.js';
+import { openMenu } from '../menu.js';
 import { sheet } from './sheet.js';
 import { failed } from './undo.js';
 
@@ -341,7 +341,7 @@ export async function note(P, at) {
                 label: 'Move to the trash',
                 act: () => P.save().then(() => (P.path ? throwAway(P.path, toFolder(P.folder)) : go(toFolder(P.folder)))),
               },
-            ]),
+            ], { label: 'This note' }),
         },
         '▾',
       ),
