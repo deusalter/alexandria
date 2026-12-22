@@ -78,7 +78,7 @@ A theme draws at the window's edges. It says how much it needs there with `--rai
 
 ### What it is built on
 
-CodeMirror 6 (MIT), loaded as plain modules, no build step.
+CodeMirror 6 (MIT), copied into `ui/vendor/codemirror` by `scripts/vendor-codemirror.mjs` so that its files import each other by path: plain modules, no build step, no import map, nothing to fetch.
 
 - The Markdown itself is the document, so the words are kept to the character, notes and citations keep their offsets, and an agent, a diff and a plain editor all see the same file. ProseMirror keeps a tree and writes Markdown out again, which rewrites a person's file.
 - It draws only what is on the screen. All of *Moby-Dick* (210,031 words) as one document opened in 121 ms, and a keystroke took 1.4 to 1.6 ms (95th percentile 3.4 ms) at the start, the middle and the end.
@@ -122,5 +122,5 @@ A chapter missing from `order` goes to the archive's trash with its words; putti
 - `data`: `chars` for every text, search in reading order with offsets, `clientId` on events. Chapters in the order of `manuscript.json`, never sorted by `n`: `archive.mjs`, `writes.mjs` and the index all sort them today. The change to the first two comes with the storage; the index is `data`'s. A missing or `null` target stays `null`: all three put 80,000 or 30,000 in its place today. The storage changes the first two here as well.
 - `scholar`: citations with exact offsets in the chapter, under 50 ms, numbered on from the chapter before.
 - `export`: leaves `.alexandria/` out of backups and does not put it back when restoring; in a manuscript, leaves out notes to self, sets `***` as a break, takes the order from `chapters`.
-- `server`: room for a whole manuscript (4 MB of text and undo history) in `PUT …/draft` and `PUT …/undo`; the content policy has to allow the import map in `index.html`, which must stand in the page itself.
-- `core`: places as `mount(host, route, ctx)`, finer position in `route.state`, an import map. The open place sees a key before the shell acts on it: `Alt` with the left arrow goes back in the app only when the place has not taken it.
+- `server`: room for a whole manuscript (4 MB of text and undo history) in `PUT …/draft` and `PUT …/undo`.
+- `core`: places as `mount(host, route, ctx)`, finer position in `route.state`. The open place sees a key before the shell acts on it: `Alt` with the left arrow goes back in the app only when the place has not taken it.

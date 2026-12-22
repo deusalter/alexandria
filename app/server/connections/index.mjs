@@ -3,8 +3,9 @@
 
 import path from 'node:path';
 import { loadArchive } from '../archive.mjs';
+import { broadcastArchiveChange } from '../events.mjs';
 import { todayIso } from '../fs-atomic.mjs';
-import { buildCandidateBetween, generateCandidates } from './candidates.mjs';
+import { buildCandidateBetween, buildCandidatesBetween, generateCandidates } from './candidates.mjs';
 import {
   answerContestedDiscovery,
   assertIsolatedJudgeAgent,
@@ -36,6 +37,20 @@ const VERDICT_SET = new Set(VALID_VERDICTS);
 const ERROR_COOLDOWN_MS = 10 * 60 * 1000;
 const inFlightPairs = new Set();
 const recentPairErrors = new Map();
+const activeLookControllers = new Map(); // resolvedArchiveDir -> Set<{ ac, reason }>
+
+/**
+ * Abort any active `lookForDiscovery` runs for an archive (for example when you turn mode Off).
+ */
+export function abortActiveLooks(archiveDir, reason = 'Discoveries were turned off.') {
+  const key = path.resolve(archiveDir);
+  const set = activeLookControllers.get(key);
+  if (!set) return;
+  for (const entry of [...set]) {
+    entry.reason = reason;
+    try { entry.ac.abort(); } catch {}
+  }
+}
 
 function cooldownKey(archiveDir, pairKey) {
   return `${path.resolve(archiveDir)}::${pairKey}`;
@@ -59,6 +74,15 @@ function markPairError(archiveDir, pairKey) {
     const oldest = recentPairErrors.keys().next().value;
     if (oldest) recentPairErrors.delete(oldest);
   }
+}
+
+function isBroadContainerRef(ref) {
+  if (typeof ref !== 'string') return false;
+  const r = ref.trim();
+  if (r.startsWith('w-')) return true;
+  if (r.startsWith('ms-') && !r.includes('/')) return true;
+  if (r.startsWith('t-') && !r.includes(':') && !r.includes('#')) return true;
+  return false;
 }
 
 function httpError(statusCode, message) {
@@ -87,6 +111,7 @@ export async function lookForDiscovery(
     archive = null,
     date = todayIso(),
     allowWhenOff = false,
+    shouldContinue = null,
   } = {}
 ) {
   const settings = await getDiscoverySettings(archiveDir, { date });
@@ -129,58 +154,101 @@ export async function lookForDiscovery(
     : null;
 
   let candidates = [];
+  const effectiveAbout = (Array.isArray(between) && between.length === 1 && typeof between[0] === 'string' && between[0].trim())
+    ? between[0].trim()
+    : about;
+
   if (Array.isArray(between) && between.length === 2) {
     const [refA, refB] = between;
-    const direct = await buildCandidateBetween(loadedArchive, refA, refB, {
-      archiveDir,
-      localModelName,
-      useCache: true,
-    });
-    if (!direct) {
-      return { status: 'none', reason: 'Could not resolve both requested passages in the archive.', attempts: 0 };
-    }
-    const priv = await checkRefsPrivacy(archiveDir, [direct.left, direct.right], { archive: loadedArchive });
-    if (!priv.allowed) {
-      return {
-        status: 'none',
-        blocked: true,
-        reason: priv.excluded[0]?.reason || 'One of those passages is marked never to be sent to agents.',
-        attempts: 0,
-      };
-    }
-    const existing = existingByPairKey.get(direct.key);
-    if (existing) {
-      if (existing.status === 'contested') {
+    if (isBroadContainerRef(refA) || isBroadContainerRef(refB)) {
+      const containerPriv = await checkRefsPrivacy(archiveDir, [{ ref: refA }, { ref: refB }], { archive: loadedArchive });
+      if (!containerPriv.allowed) {
         return {
           status: 'none',
-          alreadyContested: true,
-          existingDiscoveryId: existing.id,
-          reason: 'You already contested this connection; contested discoveries are answered rather than repeated.',
+          blocked: true,
+          reason: containerPriv.excluded[0]?.reason || 'One of those works is marked never to be sent to agents.',
           attempts: 0,
         };
       }
-      if (existing.status === 'dismissed') {
+      const pairList = await buildCandidatesBetween(loadedArchive, refA, refB, {
+        archiveDir,
+        localModelName,
+        excludeKeys: profile.excludedKeys,
+        limit: Math.max(12, maxAttempts * 3),
+        useCache: true,
+      });
+      for (const c of pairList) {
+        const refPair = canonicalPairKey(c.left.ref, c.right.ref);
+        if (profile.excludedRefPairs.has(refPair)) continue;
+        if (isInErrorCooldown(archiveDir, c.key)) continue;
+        const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive: loadedArchive });
+        if (!priv.allowed) continue;
+        candidates.push(c);
+        if (candidates.length >= Math.max(1, maxAttempts * 2)) break;
+      }
+    } else {
+      const direct = await buildCandidateBetween(loadedArchive, refA, refB, {
+        archiveDir,
+        localModelName,
+        useCache: true,
+      });
+      if (!direct) {
+        return { status: 'none', reason: 'Could not resolve both requested passages in the archive.', attempts: 0 };
+      }
+      const priv = await checkRefsPrivacy(archiveDir, [direct.left, direct.right], { archive: loadedArchive });
+      if (!priv.allowed) {
         return {
           status: 'none',
-          alreadyDismissed: true,
-          existingDiscoveryId: existing.id,
-          reason: 'You already dismissed this connection. Undo the dismissal if you want to revisit it.',
+          blocked: true,
+          reason: priv.excluded[0]?.reason || 'One of those passages is marked never to be sent to agents.',
           attempts: 0,
         };
       }
-      return {
-        status: 'none',
-        duplicate: true,
-        existingDiscoveryId: existing.id,
-        reason: `A discovery for these exact passages already exists (${existing.id}).`,
-        attempts: 0,
-      };
+      const existing = existingByPairKey.get(direct.key);
+      if (existing) {
+        if (existing.status === 'contested') {
+          return {
+            status: 'none',
+            alreadyContested: true,
+            existingDiscoveryId: existing.id,
+            reason: 'You already contested this connection; contested discoveries are answered rather than repeated.',
+            attempts: 0,
+          };
+        }
+        if (existing.status === 'dismissed') {
+          return {
+            status: 'none',
+            alreadyDismissed: true,
+            existingDiscoveryId: existing.id,
+            reason: 'You already dismissed this connection. Undo the dismissal if you want to revisit it.',
+            attempts: 0,
+          };
+        }
+        return {
+          status: 'none',
+          duplicate: true,
+          existingDiscoveryId: existing.id,
+          reason: `A discovery for these exact passages already exists (${existing.id}).`,
+          attempts: 0,
+        };
+      }
+      candidates = [direct];
     }
-    candidates = [direct];
   } else {
+    if (effectiveAbout) {
+      const aboutPriv = await checkRefsPrivacy(archiveDir, [{ ref: effectiveAbout }], { archive: loadedArchive });
+      if (!aboutPriv.allowed) {
+        return {
+          status: 'none',
+          blocked: true,
+          reason: aboutPriv.excluded[0]?.reason || 'That passage or book is marked never to be sent to agents.',
+          attempts: 0,
+        };
+      }
+    }
     const candRes = await generateCandidates(loadedArchive, {
       archiveDir,
-      about: about || null,
+      about: effectiveAbout || null,
       excludeKeys: profile.excludedKeys,
       preferences: profile.preferences,
       localModelName,
@@ -211,130 +279,209 @@ export async function lookForDiscovery(
   let attempts = 0;
   let lastReason = 'None of the candidate pairs held up as a genuine connection.';
 
-  for (let i = 0; i < candidates.length && attempts < maxToTry; i++) {
-    if (signal?.aborted) {
-      return { status: 'none', aborted: true, reason: 'Search was cancelled.', attempts };
-    }
+  const resolvedArchiveKey = path.resolve(archiveDir);
+  const lookAc = new AbortController();
+  const lookEntry = { ac: lookAc, reason: null };
+  let lookSet = activeLookControllers.get(resolvedArchiveKey);
+  if (!lookSet) {
+    lookSet = new Set();
+    activeLookControllers.set(resolvedArchiveKey, lookSet);
+  }
+  lookSet.add(lookEntry);
+  const onParentAbort = () => {
+    try { lookAc.abort(); } catch {}
+  };
+  if (signal) {
+    if (signal.aborted) lookAc.abort();
+    else signal.addEventListener('abort', onParentAbort, { once: true });
+  }
 
-    const cand = candidates[i];
-    const flightKey = cooldownKey(archiveDir, cand.key);
-    if (inFlightPairs.has(flightKey)) {
-      lastReason = 'That passage pair is already being checked.';
-      continue;
-    }
-    inFlightPairs.add(flightKey);
-
-    let slot = null;
-    try {
-      slot = await reserveUsageSlot(archiveDir, {
-        agent: chosenAgent,
-        purpose: 'judge',
-        pairKey: cand.key,
-        date,
-      });
-      if (!slot.allowed) {
+  try {
+    for (let i = 0; i < candidates.length && attempts < maxToTry; i++) {
+      if (lookAc.signal.aborted) {
         return {
           status: 'none',
-          reason: `Daily ceiling of ${slot.ceiling} agent calls reached.`,
+          aborted: true,
+          ...(lookEntry.reason ? { modeOff: true } : {}),
+          reason: lookEntry.reason || 'Search was cancelled.',
+          attempts,
+        };
+      }
+
+      // Re-check live settings (mode and daily ceiling) before EVERY agent call so choosing
+      // Off or exhausting the daily limit stops any multi-attempt look immediately.
+      const liveSettings = await getDiscoverySettings(archiveDir, { date });
+      if (liveSettings.mode === 'off' && !allowWhenOff) {
+        return {
+          status: 'none',
+          modeOff: true,
+          reason: 'Discoveries were turned off.',
+          attempts,
+        };
+      }
+      if (liveSettings.usedToday >= liveSettings.ceiling) {
+        return {
+          status: 'none',
+          reason: `Daily ceiling of ${liveSettings.ceiling} agent calls reached.`,
           attempts,
           ceilingReached: true,
         };
       }
 
-      attempts += 1;
-      if (typeof onLooking === 'function') {
-        try {
-          await onLooking({
-            left: {
-              ref: cand.left.ref,
-              workTitle: cand.left.workTitle,
-              author: cand.left.author,
-              quote: cand.left.quote,
-              start: cand.left.start,
-              end: cand.left.end,
-            },
-            right: {
-              ref: cand.right.ref,
-              workTitle: cand.right.workTitle,
-              author: cand.right.author,
-              quote: cand.right.quote,
-              start: cand.right.start,
-              end: cand.right.end,
-            },
-            signal: cand.signal,
-            attempt: attempts,
-            total: Math.min(maxToTry, candidates.length),
-          });
-        } catch (err) {
-          await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-          throw err;
+      // Re-check caller gate (typing activity, battery power, per-day target) before EVERY call.
+      if (typeof shouldContinue === 'function') {
+        const gate = await shouldContinue();
+        if (gate === false || (gate && gate.ok === false)) {
+          return {
+            status: 'none',
+            paused: true,
+            reason: (gate && gate.reason) || 'Discovery check paused.',
+            attempts,
+          };
         }
       }
 
-      let res;
+      const cand = candidates[i];
+      const flightKey = cooldownKey(archiveDir, cand.key);
+      if (inFlightPairs.has(flightKey)) {
+        lastReason = 'That passage pair is already being checked.';
+        continue;
+      }
+      inFlightPairs.add(flightKey);
+
+      let slot = null;
       try {
-        res = await judgeCandidate(archiveDir, loadedArchive, cand, {
+        slot = await reserveUsageSlot(archiveDir, {
           agent: chosenAgent,
-          tasteDigest: '',
-          tasteEntries: profile.tasteEntries,
-          runner,
-          signal,
+          purpose: 'judge',
+          pairKey: cand.key,
           date,
         });
-      } catch (err) {
-        // Refund ONLY when the call never dispatched to an agent (pre-aborted / invalid / not installed).
-        if (err?.dispatched === false) {
+        if (!slot.allowed) {
+          return {
+            status: 'none',
+            reason: `Daily ceiling of ${slot.ceiling} agent calls reached.`,
+            attempts,
+            ceilingReached: true,
+          };
+        }
+
+        attempts += 1;
+        if (typeof onLooking === 'function') {
+          try {
+            await onLooking({
+              left: {
+                ref: cand.left.ref,
+                workTitle: cand.left.workTitle,
+                author: cand.left.author,
+                quote: cand.left.quote,
+                start: cand.left.start,
+                end: cand.left.end,
+              },
+              right: {
+                ref: cand.right.ref,
+                workTitle: cand.right.workTitle,
+                author: cand.right.author,
+                quote: cand.right.quote,
+                start: cand.right.start,
+                end: cand.right.end,
+              },
+              signal: cand.signal,
+              attempt: attempts,
+              total: Math.min(maxToTry, candidates.length),
+            });
+          } catch (err) {
+            await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+            throw err;
+          }
+        }
+
+        let res;
+        try {
+          res = await judgeCandidate(archiveDir, loadedArchive, cand, {
+            agent: chosenAgent,
+            tasteDigest: '',
+            tasteEntries: profile.tasteEntries,
+            runner,
+            signal: lookAc.signal,
+            date,
+          });
+        } catch (err) {
+          // Refund ONLY when the call never dispatched to an agent (pre-aborted / invalid / not installed).
+          if (err?.dispatched === false) {
+            await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+          } else {
+            markPairError(archiveDir, cand.key);
+          }
+          if (lookEntry.reason && err?.aborted) {
+            return { status: 'none', aborted: true, modeOff: true, reason: lookEntry.reason, attempts };
+          }
+          throw err;
+        }
+
+        if (lookAc.signal.aborted) {
+          return {
+            status: 'none',
+            aborted: true,
+            ...(lookEntry.reason ? { modeOff: true } : {}),
+            reason: lookEntry.reason || 'Search was cancelled.',
+            attempts,
+          };
+        }
+
+        if (res.blocked || (!res.ok && !res.outboundId)) {
           await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+          lastReason = res.reason || 'Passage is marked never to be sent to agents.';
+          continue;
+        }
+
+        if (res.accepted && res.discovery) {
+          const saved = await saveDiscovery(archiveDir, res.discovery);
+          await recordJudgedPair(archiveDir, {
+            pairKey: cand.key,
+            refA: cand.left.ref,
+            refB: cand.right.ref,
+            signal: cand.signal,
+            accepted: true,
+            discoveryId: saved.id,
+            agent: chosenAgent,
+            date,
+          });
+          broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'add', id: saved.id }]);
+          return { status: 'found', discovery: saved, attempts };
+        }
+
+        lastReason = res.reason || lastReason;
+        // Record ONLY genuine non-malformed refusals in judged.jsonl so transient garbled replies
+        // never permanently ban a pair; put malformed glitches into temporary cooldown instead.
+        if (!res.malformed) {
+          await recordJudgedPair(archiveDir, {
+            pairKey: cand.key,
+            refA: cand.left.ref,
+            refB: cand.right.ref,
+            signal: cand.signal,
+            accepted: false,
+            agent: chosenAgent,
+            reason: res.reason,
+            date,
+          });
         } else {
           markPairError(archiveDir, cand.key);
         }
-        throw err;
+      } finally {
+        inFlightPairs.delete(flightKey);
       }
+    }
 
-      if (res.blocked || (!res.ok && !res.outboundId)) {
-        await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-        lastReason = res.reason || 'Passage is marked never to be sent to agents.';
-        continue;
-      }
-
-      if (res.accepted && res.discovery) {
-        const saved = await saveDiscovery(archiveDir, res.discovery);
-        await recordJudgedPair(archiveDir, {
-          pairKey: cand.key,
-          refA: cand.left.ref,
-          refB: cand.right.ref,
-          signal: cand.signal,
-          accepted: true,
-          discoveryId: saved.id,
-          agent: chosenAgent,
-          date,
-        });
-        return { status: 'found', discovery: saved, attempts };
-      }
-
-      lastReason = res.reason || lastReason;
-      // Record ONLY genuine non-malformed refusals in judged.jsonl so transient garbled replies
-      // never permanently ban a pair; put malformed glitches into temporary cooldown instead.
-      if (!res.malformed) {
-        await recordJudgedPair(archiveDir, {
-          pairKey: cand.key,
-          refA: cand.left.ref,
-          refB: cand.right.ref,
-          signal: cand.signal,
-          accepted: false,
-          agent: chosenAgent,
-          reason: res.reason,
-          date,
-        });
-      } else {
-        markPairError(archiveDir, cand.key);
-      }
-    } finally {
-      inFlightPairs.delete(flightKey);
+    return { status: 'none', reason: lastReason, attempts };
+  } finally {
+    if (signal) signal.removeEventListener('abort', onParentAbort);
+    const s = activeLookControllers.get(resolvedArchiveKey);
+    if (s) {
+      s.delete(lookEntry);
+      if (s.size === 0) activeLookControllers.delete(resolvedArchiveKey);
     }
   }
-
-  return { status: 'none', reason: lastReason, attempts };
 }
 
 /**
@@ -356,6 +503,7 @@ export async function applyDiscoveryVerdict(
     archive = null,
     date = todayIso(),
     allowWhenOff = false,
+    shouldContinue = null,
   } = {}
 ) {
   const cleanVerdict = typeof verdict === 'string' ? verdict.trim().toLowerCase() : '';
@@ -460,10 +608,14 @@ export async function respondToContestedDiscovery(
     archive = null,
     date = todayIso(),
     allowWhenOff = false,
+    shouldContinue = null,
   } = {}
 ) {
   const existing = await getDiscovery(archiveDir, discoveryId);
   if (!existing) throw httpError(404, `Discovery ${discoveryId} was not found.`);
+  if (existing.status !== 'contested') {
+    throw httpError(400, 'Only a contested discovery can be answered.');
+  }
 
   const settings = await getDiscoverySettings(archiveDir, { date });
   const chosenAgent = normalizeAgentId(agent || existing.agent || settings.agent || 'claude');

@@ -64,7 +64,14 @@ try {
     for (let i = 0; i < 2; i++) { // held twice within a moment, it answers both times, and says so however little room there is
       await page.keyboard.down('u'); await page.waitForFunction(() => document.getElementById('stamp').innerText === 'As it was', null, { timeout: 5000 }); await page.keyboard.up('u'); await page.locator('.st-back').waitFor();
     }
-    for (const some of steps) { await page.locator('.st-back').click(); await page.waitForTimeout(60); }
+    for (let i = 0; i < steps.length; i++) {
+      const before = await page.locator('#stamp').innerText();
+      await page.locator('.st-back').click();
+      if (i < steps.length - 1) {
+        await page.waitForFunction((prev) => document.querySelector('#stamp')?.innerText !== prev, before, { timeout: 5000 });
+      }
+    }
+    await page.locator('#stamp').waitFor({ state: 'hidden', timeout: 5000 });
     ok(await page.locator('#stamp').isHidden(), 'something is left'); await page.setViewportSize({ width: 1280, height: 800 });
   });
 
@@ -120,7 +127,7 @@ try {
 
   await runner.check('the parts of Settings are gone through with the arrows, and the page under them wears the new theme too', async () => {
     await open(page, '#settings/look'); await page.locator('.set-nav .on').focus();
-    for (const part of ['agents', 'archive', 'keys']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
+    for (const part of ['agents', 'archive', 'backup', 'keys']) { await page.keyboard.press('ArrowDown'); await page.waitForFunction((p) => location.hash === '#settings/' + p && document.activeElement.classList.contains('on') && !!document.activeElement.closest('.set-nav'), part); }
     ok(/Back/.test(await page.locator('.set-sheet').innerText()), 'Back is missing from the keys');
     await open(page, '#settings/look'); await page.locator('.look[data-id="mordant"]').click(); const before = await page.locator('#ornament').innerHTML();
     await page.locator('.look[data-id="tacet"]').click(); ok(before !== await page.locator('#ornament').innerHTML(), 'the ornament of the old theme is still there');

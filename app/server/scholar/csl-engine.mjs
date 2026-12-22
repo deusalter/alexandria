@@ -19,6 +19,8 @@ const xmlParser = new XMLParser({
 
 const STYLE_CACHE = new Map();
 const MAX_STYLE_CACHE = 64;
+const BIB_ENTRY_CACHE = new Map();
+const MAX_BIB_ENTRY_CACHE = 4096;
 let defaultLocaleCache = null;
 
 function httpError(statusCode, message) {
@@ -1551,12 +1553,14 @@ function extractSortKey(sortEl, item, ctx) {
   return parts;
 }
 
+const SORT_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+
 function compareSortKeys(a, b) {
   const len = Math.max(a.length, b.length);
   for (let i = 0; i < len; i++) {
     const av = a[i]?.val ?? '';
     const bv = b[i]?.val ?? '';
-    const cmp = av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' });
+    const cmp = SORT_COLLATOR.compare(av, bv);
     if (cmp !== 0) return a[i]?.desc ? -cmp : cmp;
   }
   return 0;
@@ -1982,7 +1986,9 @@ export function createCslProcessor({
     };
   }
 
-  function formatBibliography(ids = null) {
+  const styleUsesCitationNumber = /citation-number/.test(String(styleXml || ''));
+
+  function formatBibliography(ids = null, { entryCacheScope = null } = {}) {
     const bibEl = style.bibliography;
     const layoutEl = bibEl?.children.find((c) => c.tag === 'layout') || null;
     const sortEl = bibEl?.children.find((c) => c.tag === 'sort') || null;
@@ -2018,40 +2024,58 @@ export function createCslProcessor({
       macroDepth: 0,
     };
 
-    const withSortKeys = uniqueItems.map((item) => ({
-      item,
-      sortKey: extractSortKey(sortEl, item, baseCtx),
-    }));
+    const secondFieldAlign = Boolean(sectionAttrs['second-field-align']);
+    const prepared = uniqueItems.map((item) => {
+      const citNum = citationNumberMap.get(item.id) || null;
+      const ySuf = yearSuffixMap.get(item.id) || '';
+      const cacheKey = entryCacheScope
+        ? `${entryCacheScope}\0${item.id}\0${ySuf}\0${styleUsesCitationNumber ? (citNum || 0) : 0}`
+        : null;
+      if (cacheKey) {
+        const hit = BIB_ENTRY_CACHE.get(cacheKey);
+        if (hit) return hit;
+      }
 
-    if (sortEl) {
-      withSortKeys.sort((a, b) => compareSortKeys(a.sortKey, b.sortKey));
-    }
-
-    return withSortKeys.map(({ item }) => {
+      const sortCtx = { ...baseCtx, citationNumber: citNum, yearSuffix: ySuf, suppressedVars: new Set() };
+      const sortKey = extractSortKey(sortEl, item, sortCtx);
       const ctx = {
         ...baseCtx,
-        citationNumber: citationNumberMap.get(item.id) || null,
-        yearSuffix: yearSuffixMap.get(item.id) || '',
+        citationNumber: citNum,
+        yearSuffix: ySuf,
         yearSuffixApplied: false,
         suppressedVars: new Set(),
         macroDepth: 0,
       };
       let runs = layoutEl
-        ? renderSequence(layoutEl.children, item, ctx, '', {
-            secondFieldAlign: Boolean(sectionAttrs['second-field-align']),
-          }).runs
+        ? renderSequence(layoutEl.children, item, ctx, '', { secondFieldAlign }).runs
         : makeRun(item.title || item.id);
       if (layoutEl) {
         runs = wrapAffixes(runs, layoutEl.attrs, locale, item);
       }
       runs = coalesceRuns(runs);
-      return {
-        id: item.id,
-        runs,
-        text: runsToText(runs),
-        html: runsToHtml(runs),
+      const rec = {
+        sortKey,
+        entry: {
+          id: item.id,
+          runs,
+          text: runsToText(runs),
+          html: runsToHtml(runs),
+        },
       };
+      if (cacheKey) {
+        if (BIB_ENTRY_CACHE.size >= MAX_BIB_ENTRY_CACHE) {
+          BIB_ENTRY_CACHE.delete(BIB_ENTRY_CACHE.keys().next().value);
+        }
+        BIB_ENTRY_CACHE.set(cacheKey, rec);
+      }
+      return rec;
     });
+
+    if (sortEl) {
+      prepared.sort((a, b) => compareSortKeys(a.sortKey, b.sortKey));
+    }
+
+    return prepared.map((x) => x.entry);
   }
 
   return {

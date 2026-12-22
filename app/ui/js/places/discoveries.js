@@ -8,8 +8,9 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
+import { slashTo } from '../mind/find-key.js';
 import { join, leaf, readFor, settleLeaf } from '../mind/join.js';
-import { closeMenu, openMenu } from '../mind/menu.js';
+import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
 import { go, redraw, replace } from '../router.js';
 import { state } from '../state.js';
@@ -111,7 +112,7 @@ function openAt(arg) {
 
 export function mount(main, r) {
   show(main, r);
-  return { destroy: () => closeMenu(false) };
+  return { key: slashTo(() => main.querySelector('.ix-find')), destroy: () => closeMenu(false) };
 }
 function show(main, r) {
   const page = h('div', { class: 'page mind finds even' });
@@ -159,6 +160,8 @@ function foot(kind, middle, offered = false) {
       {
         type: 'button',
         class: 'mbt',
+        'aria-haspopup': 'menu',
+        'aria-expanded': 'false',
         onclick: e =>
           openMenu(e.currentTarget, [
             ...Object.keys(MODES).map(m => ({ label: MODES[m], on: s.mode === m, act: () => setMode({ mode: m }) })),
@@ -410,7 +413,6 @@ function index(page, kind) {
   });
   page.append(h('div', { class: 'ix' }, find, view), foot(kind));
   measure();
-  onKey(['/'], () => find.focus());
   onKey(['Escape'], () => go('#discovery'));
   const watch = new ResizeObserver(() => (view.isConnected ? measure() : watch.disconnect()));
   watch.observe(view);
@@ -483,6 +485,8 @@ function choose(page) {
     {
       type: 'button',
       class: 'mbt',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       onclick: e =>
         openMenu(
           e.currentTarget,

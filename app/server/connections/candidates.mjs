@@ -1487,14 +1487,14 @@ function resolveAboutIndices(units, aboutRef) {
 }
 
 /**
- * Build a direct candidate for user-requested `between: [refA, refB]`.
+ * Build ranked candidates for user-requested `between: [refA, refB]`.
  * When either side has multiple extracted paragraphs (e.g., a manuscript chapter, memory, or whole work),
- * scores all paragraph pairs and picks the most resonant pair rather than blindly taking paragraph 1.
+ * scores paragraph pairs across both sides, skips excluded keys, and returns up to `limit` distinct pairs.
  */
-export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
+export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
   const aRef = String(refA || '').trim();
   const bRef = String(refB || '').trim();
-  if (!aRef || !bRef || aRef === bRef) return null;
+  if (!aRef || !bRef || aRef === bRef) return [];
 
   const { units } = extractArchiveUnitsWithStats(archive, {
     ...opts,
@@ -1502,6 +1502,7 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
   });
   const idxA = resolveAboutIndices(units, aRef);
   const idxB = resolveAboutIndices(units, bRef);
+  const excludeSet = opts.excludeKeys ? new Set(opts.excludeKeys) : null;
 
   // Fast single-unit path ONLY when both sides map to exactly 1 passage unit
   if (idxA && idxA.size === 1 && idxB && idxB.size === 1) {
@@ -1509,7 +1510,7 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
     const uB = units[[...idxB][0]];
     const leftEp = makeEndpoint(uA);
     const rightEp = makeEndpoint(uB);
-    return {
+    const cand = {
       key: unitPairKey(uA, uB),
       signal: 'direct',
       rawScore: 1,
@@ -1521,6 +1522,7 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
       left: leftEp,
       right: rightEp,
     };
+    return isExcludedPair(excludeSet, cand) ? [] : [cand];
   }
 
   // Fallback for direct single-block refs or short memories/turns that did not meet length thresholds for unit extraction
@@ -1530,7 +1532,7 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
     if (directA && directB && directA.type !== 'text' && directB.type !== 'text') {
       const spanA = extractVerbatimSpan(directA.text, [], { minWords: 1, maxWords: 40 });
       const spanB = extractVerbatimSpan(directB.text, [], { minWords: 1, maxWords: 40 });
-      return {
+      const cand = {
         key: canonicalPairKey(directA.ref, directB.ref),
         signal: 'direct',
         rawScore: 1,
@@ -1568,11 +1570,14 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
           ...spanB,
         },
       };
+      return isExcludedPair(excludeSet, cand) ? [] : [cand];
     }
-    return null;
+    return [];
   }
 
-  // Multi-paragraph chapter, memory, or work-level between: pick the highest-resonance paragraph pair!
+  // Multi-paragraph chapter, memory, or work-level between: return up to `limit` top distinct
+  // unexcluded passage pairs between the two requested sources!
+  const limit = Math.max(1, Number(opts.limit) || 1);
   const embData = await buildUnitEmbeddings(units, opts);
   const listA = [...idxA]
     .sort((i, j) => argumentDensity(units[j].text, units[j].words) - argumentDensity(units[i].text, units[i].words))
@@ -1581,33 +1586,63 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
     .sort((i, j) => argumentDensity(units[j].text, units[j].words) - argumentDensity(units[i].text, units[i].words))
     .slice(0, 80);
 
-  let best = null;
+  const scored = [];
   for (const a of listA) {
     for (const b of listB) {
       if (units[a].unitId === units[b].unitId) continue;
       const sem = dotProduct(embData.embeddings[a], embData.embeddings[b]);
       const cSim = dotProduct(embData.conceptProfiles[a].conceptUnit, embData.conceptProfiles[b].conceptUnit);
       const sc = sem * 0.55 + cSim * 0.35 + (argumentDensity(units[a].text, units[a].words) + argumentDensity(units[b].text, units[b].words)) * 0.1;
-      if (!best || sc > best.sc) best = { a, b, sem, cSim, sc };
+      scored.push({ a, b, sem, cSim, sc });
     }
   }
-  if (!best) return null;
-  const setA = new Set(units[best.a].stems);
-  const setB = new Set(units[best.b].stems);
-  const shared = sharedRareStems(setA, setB, embData.idfMap);
-  const focus = shared.slice(0, 5).map((x) => x[0]);
-  return {
-    key: unitPairKey(units[best.a], units[best.b]),
-    signal: 'semantic',
-    rawScore: best.sc,
-    score: clamp(best.sc, 0, 0.92),
-    lexicalOverlap: Math.round(fastJaccard(setA, setB) * 1000) / 1000,
-    semanticScore: Math.round(best.sem * 1000) / 1000,
-    whyLocal: 'Highest-similarity passage pair between the two requested sources',
-    features: { requested: true, sharedTerms: focus },
-    left: makeEndpoint(units[best.a], focus),
-    right: makeEndpoint(units[best.b], focus),
-  };
+  if (!scored.length) return [];
+  scored.sort((x, y) => y.sc - x.sc);
+
+  const results = [];
+  const usedLeft = new Map();
+  const usedRight = new Map();
+  for (const item of scored) {
+    const uA = units[item.a];
+    const uB = units[item.b];
+    const key = unitPairKey(uA, uB);
+    const setA = new Set(uA.stems);
+    const setB = new Set(uB.stems);
+    const shared = sharedRareStems(setA, setB, embData.idfMap);
+    const focus = shared.slice(0, 5).map((x) => x[0]);
+    const cand = {
+      key,
+      signal: 'semantic',
+      rawScore: item.sc,
+      score: clamp(item.sc, 0, 0.92),
+      lexicalOverlap: Math.round(fastJaccard(setA, setB) * 1000) / 1000,
+      semanticScore: Math.round(item.sem * 1000) / 1000,
+      whyLocal: 'Highest-similarity passage pair between the two requested sources',
+      features: { requested: true, sharedTerms: focus },
+      left: makeEndpoint(uA, focus),
+      right: makeEndpoint(uB, focus),
+    };
+    if (isExcludedPair(excludeSet, cand)) continue;
+    if (limit > 1) {
+      const lc = usedLeft.get(uA.unitId) || 0;
+      const rc = usedRight.get(uB.unitId) || 0;
+      if (lc >= 2 || rc >= 2) continue;
+      usedLeft.set(uA.unitId, lc + 1);
+      usedRight.set(uB.unitId, rc + 1);
+    }
+    results.push(cand);
+    if (results.length >= limit) break;
+  }
+  return results;
+}
+
+/**
+ * Build the single best candidate between two requested archive refs (passages, chapters,
+ * notes, memories, or works). Backwards-compatible wrapper over buildCandidatesBetween.
+ */
+export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
+  const list = await buildCandidatesBetween(archive, refA, refB, { ...opts, limit: 1 });
+  return list[0] || null;
 }
 
 /**

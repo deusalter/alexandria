@@ -25,6 +25,7 @@ import {
 import {
   MAX_BACKUP_UNCOMPRESSED_BYTES,
   createArchiveBackup,
+  inspectBackup,
   restoreArchiveBackup,
   recoverInterruptedRestore,
   getBackupSettings,
@@ -242,9 +243,24 @@ function parseDraftQueryOptions(query) {
   return opts;
 }
 
+function encodeExportWarningsHeader(warnings) {
+  if (!Array.isArray(warnings) || warnings.length === 0) return null;
+  return JSON.stringify(warnings).replace(/[^\x20-\x7E]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
 function cleanExportOptions(body) {
   const opts = { ...body };
   delete opts.format;
+  // Never allow HTTP callers to override internal browser process controls or binaries.
+  delete opts.engine;
+  delete opts.electronBin;
+  delete opts.electronWorker;
+  delete opts.executablePath;
+  delete opts.onBeforePdf;
+  delete opts.signal;
+  delete opts.timeoutMs;
   // Empty string language/citationStyle means "use the manuscript's own setting" rather than overriding it.
   if (typeof opts.language === 'string' && !opts.language.trim()) {
     delete opts.language;
@@ -283,7 +299,20 @@ export const routes = [
       } else if (format === 'epub') {
         result = await exportManuscriptEpub(archiveDir, params.msId, opts);
       } else if (format === 'pdf') {
-        result = await exportManuscriptPdf(archiveDir, params.msId, opts);
+        const ac = new AbortController();
+        const onClose = () => {
+          if (!res.writableEnded) ac.abort(new Error('PDF export was cancelled.'));
+        };
+        res.on('close', onClose);
+        try {
+          result = await exportManuscriptPdf(archiveDir, params.msId, { ...opts, signal: ac.signal });
+        } catch (err) {
+          if (ac.signal.aborted && (res.destroyed || res.writableEnded)) return;
+          throw err;
+        } finally {
+          res.off('close', onClose);
+        }
+        if (ac.signal.aborted || res.destroyed || res.writableEnded) return;
       } else if (format === 'markdown' || format === 'md') {
         result = await exportManuscriptMarkdown(archiveDir, params.msId, opts);
       } else {
@@ -300,6 +329,10 @@ export const routes = [
       if (typeof result.chapterCount === 'number') {
         extraHeaders['X-Export-Chapter-Count'] = String(result.chapterCount);
       }
+      const encodedWarnings = encodeExportWarningsHeader(result.warnings);
+      if (encodedWarnings) {
+        extraHeaders['X-Export-Warnings'] = encodedWarnings;
+      }
       sendBinary(res, 200, result.buffer, {
         contentType: result.contentType,
         filename: result.filename,
@@ -312,15 +345,27 @@ export const routes = [
     method: 'GET',
     path: '/api/export/preview/:msId',
     paramLabels: { msId: 'manuscript id' },
-    async handler(req, res, { archiveDir, params, query, httpError }) {
+    async handler(req, res, { archiveDir, params, query, httpError, sendJson }) {
       assertLocalOrigin(req, httpError);
       const { format = '', night, ticket: _ticket, ...given } = Object.fromEntries(query);
       if (!canPreview(format)) throw httpError(400, 'Choose what to look at: docx, epub, pdf, or markdown.');
       const said = { true: true, false: false };
       const options = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, Object.hasOwn(said, v) ? said[v] : v]));
-      const { html, policy } = await previewExport(archiveDir, params.msId, format, cleanExportOptions(options), { night: night === '1' });
+      let page;
+      try {
+        page = await previewExport(archiveDir, params.msId, format, cleanExportOptions(options), { night: night === '1' });
+      } catch (err) {
+        if (!(err?.statusCode >= 400 && err.statusCode < 500)) throw err;
+        // The app reads the reason out of the frame, so this answer may be framed too.
+        sendJson(res, err.statusCode, { error: err.message }, { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'self'" });
+        return;
+      }
+      const { html, policy, warnings } = page;
       const body = Buffer.from(html, 'utf8');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' });
+      const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' };
+      const encodedWarnings = encodeExportWarningsHeader(warnings);
+      if (encodedWarnings) headers['X-Export-Warnings'] = encodedWarnings;
+      res.writeHead(200, headers);
       res.end(body);
     },
   },
@@ -541,6 +586,18 @@ export const routes = [
       const listAll = query.get('all') === 'true' || query.get('all') === '1';
       const backups = await listBackups(folder, listAll ? {} : { archiveDir });
       sendJson(res, 200, { folder, backups });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/backup/inspect',
+    async handler(req, res, { archiveDir, query, httpError, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      const { folder } = await getBackupSettings(archiveDir), file = query.get('file') || '';
+      const found = folder && (await listBackups(folder, { archiveDir })).find((b) => b.filename === file);
+      if (!found) throw httpError(404, 'That backup is not in the folder any more.');
+      const { manifest } = await inspectBackup(found.path);
+      sendJson(res, 200, { counts: manifest.counts, createdAt: manifest.createdAt });
     },
   },
   {

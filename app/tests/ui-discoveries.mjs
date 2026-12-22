@@ -52,9 +52,15 @@ try {
   const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#${place}`).then(() => page.reload());
 
   await runner.check('an archive without discoveries says so, and offers nothing it cannot do', async () => {
-    await at('discovery');
-    must((await page.textContent('.finds h1')) === 'No discoveries yet', 'wrong words');
-    must((await page.locator('.finds button, .finds a').count()) === 0, 'something is offered');
+    const missing = route => route.fulfill({ status: 404, json: { error: 'Not found.' } });
+    await page.route(/\/api\/discoveries/, missing);
+    try {
+      await at('discovery');
+      must((await page.textContent('.finds h1')) === 'No discoveries yet', 'wrong words');
+      must((await page.locator('.finds button, .finds a').count()) === 0, 'something is offered');
+    } finally {
+      await page.unroute(/\/api\/discoveries/, missing);
+    }
   });
 
   // Words that really are in the two books.
@@ -160,6 +166,9 @@ try {
     await at('discovery/kept');
     await page.waitForSelector('.ix-row');
     must((await page.locator('.ix-row').count()) === 9, 'not all of them are listed');
+    await page.waitForTimeout(760);
+    await page.keyboard.press('/');
+    await page.waitForFunction(() => document.activeElement?.className === 'ix-find');
     await page.fill('.ix-find', 'thought 7');
     await page.waitForFunction(() => document.querySelectorAll('.ix-row').length === 1);
     await page.keyboard.press('ArrowDown');

@@ -1,6 +1,6 @@
 # Places, events and who does what
 
-The interface is plain ES modules in `ui/js/`. `ui/index.html` loads the archive (`/api/corpus.js`) and `main.js`, which imports the themes and starts the shell. There is no build step, no inline script and no global of our own, except `window.alexandria`, the agents' way in from outside.
+The interface is plain ES modules in `ui/js/`. `ui/index.html` loads the archive (`/api/corpus.js`) and `main.js`, which imports the themes and starts the shell. There is no build step, no inline script and no global of our own, except two ways in from outside: `window.alexandria` for agents and `window.AX` for the desktop window.
 
 ## A place
 
@@ -69,7 +69,8 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `ask.js`, `arrange.js` | asking an agent for an answer, or for an arrangement; `card.js` and `stream.js` are shared by both |
 | `hand.js` | carrying out what agents arrange, within limits, signed and undoable |
 | `search.js`, `match.js` | Search; finding words in text and marking them |
-| `pieces.js`, `dom.js` | small shared pieces: message, choice of a few, empty state, title, link; elements and escaping |
+| `pieces.js`, `dom.js` | small shared pieces: message, choice of a few, a word that opens a menu (`pick`), empty state, title, link; elements and escaping |
+| `menu.js` | the one menu: `openMenu(button, items)`. Do not write another: it has the keys, the focus and the edges of the window right |
 | `places/graph.js` | the graph frames as well as the Graph place |
 
 A place never imports another place's inside, except the Reader, which borrows the Library's file chooser.
