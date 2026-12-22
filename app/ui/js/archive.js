@@ -18,7 +18,9 @@ export const date = iso => (iso ? A.formatDate(iso) : '');
 /** This window's name, sent with what it writes, so that it can tell its own changes from others'. */
 export const WINDOW = 'w-' + crypto.randomUUID();
 /** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
-export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[w.coverSeen || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
+const covered = new Map(); // when you last chose one, for the books where you did
+export const newCover = w => covered.set(w.id, Date.now());
+export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[covered.get(w.workId || w.id) || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
 
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {

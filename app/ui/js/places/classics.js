@@ -1,5 +1,6 @@
 /* The ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
+import { addingLine, chooseFiles } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
@@ -38,14 +39,14 @@ function plain(el, ctx) {
   el._update(ctx); el.append(row);
 }
 
-/** choose: asks for books of your own. fitTitle(strip): sets the title there as large as it can be. */
-export function mountClassics(page, app, choose, fitTitle) {
+/** fitTitle(strip): sets the title there as large as it can be. */
+export function mountClassics(page, app, fitTitle) {
   let books = [], ctx = null, gone = false, drawn = '';
   const all = h('button', { type: 'button', class: 'word', onclick: () => add(books) });
   const shelf = h('div', { class: 'shelf', role: 'listbox', 'aria-label': 'Ten classics', tabindex: '0' });
   const strip = h('section', { class: 'lib-hand lib-start', 'aria-live': 'polite' });
-  const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', 'data-label': name, onclick: choose }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
-  const lead = h('div', { class: 'lib-do' });
+  const own = (name, kind) => [h('button', { type: 'button', class: kind + ' lib-import', onclick: chooseFiles }, name), h('a', { class: 'word', href: '#studio' }, 'Start writing')];
+  const line = addingLine(), lead = h('div', { class: 'lib-do' }, line.el);
   page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, lead), shelf, strip);
   page.dataset.empty = '';
 
@@ -60,7 +61,7 @@ export function mountClassics(page, app, choose, fitTitle) {
     const b = chosen(), left = books.filter(x => x.offered), mine = A.works.length > 0, busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
     all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.disabled = left.every(x => adding.has(x.name));
     // At first your own books are the main act. Once there is a book, everything stands where it does in the Library.
-    strip.classList.toggle('lib-start', !mine); if (mine && !lead.firstChild) lead.append(...own('Add books', 'word').reverse());
+    strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[1]) lead.append(...own('Add books', 'word').reverse());
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
       h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (here(b) || mine ? 'primary' : 'word') + ' lib-act', disabled: busy, onclick: () => act(b.id) }, here(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
@@ -91,5 +92,5 @@ export function mountClassics(page, app, choose, fitTitle) {
   app.onKey(['Home'], () => { if (ctx) ctx.select(books[0].id); });
   app.onKey(['End'], () => { if (ctx) ctx.select(books.at(-1).id); });
   app.onKey(['Enter'], () => { if (ctx) act(ctx.selected); });
-  return { destroy: () => { gone = true; if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
+  return { destroy: () => { gone = true; line.leave(); if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
 }
