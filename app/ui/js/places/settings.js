@@ -207,7 +207,7 @@ function keys(host) {
 // ---------- about ----------
 function about(host) {
   const desktop = window.alexandriaDesktop;
-  const rows = [line('Version', (A.meta && A.meta.version) || '0.1.0')];
+  const rows = A.meta && A.meta.version ? [line('Version', A.meta.version)] : [];
   let stopProgress = null;
 
   if (desktop && typeof desktop.checkForUpdates === 'function') {

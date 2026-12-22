@@ -3695,6 +3695,7 @@ export class ArchiveIndex extends EventEmitter {
       note,
       motifs: Array.isArray(a.motifs) ? a.motifs : [],
       links: Array.isArray(a.links) ? a.links : [],
+      ...(Array.isArray(a.uids) && a.uids.length > 0 ? { uids: a.uids } : {}),
     };
     norm.rev = annotationRevision(norm, fileWorkId);
     return {
