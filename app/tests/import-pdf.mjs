@@ -993,6 +993,41 @@ try {
     const mEnd = mixedText.indexOf('MidCol line 7');
     const rStart = mixedText.indexOf('RightCol line 0');
     assert.ok(lEnd > 0 && mStart > lEnd && mEnd > mStart && rStart > mEnd, `Mixed table + 3-col interleaved: ${mixedText}`);
+
+    // 10f. Single-column page with a multi-column numeric table must stay single-column (Attention Table 4 pattern)
+    const scTableOps = [];
+    for (let i = 0; i < 10; i++) {
+      scTableOps.push({ text: `Single column body sentence ${i} running smoothly across the full width of the page.`, x: 72, yTop: 80 + i * 16, size: 10 });
+    }
+    for (let i = 0; i < 6; i++) {
+      scTableOps.push({ text: `Parser ${i}`, x: 80, yTop: 320 + i * 14, size: 9 });
+      scTableOps.push({ text: `WSJ only`, x: 260, yTop: 320 + i * 14, size: 9 });
+      scTableOps.push({ text: `9${i}.7`, x: 440, yTop: 320 + i * 14, size: 9 });
+    }
+    const scTablePdf = buildPdf({ info: { title: 'Single Col With Table' }, pages: [{ ops: scTableOps }] });
+    const scTableRes = await importPdfBuffer(tmpDir, scTablePdf, 'single-col-table.pdf');
+    const scTableCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', scTableRes.work.id, 'text', '001.json'), 'utf8'));
+    const scTableText = scTableCh.blocks.map((b) => b.text).join('\n');
+    assert.ok(scTableText.includes('Parser 0 WSJ only 90.7'), `Table row split across false columns: ${scTableText}`);
+
+    // 10g. 2-column-wide table on left beside a 3rd column on right (IRS p17 p.11 / p501 p.5 pattern)
+    const twoBesideOneOps = [];
+    for (let i = 0; i < 6; i++) {
+      twoBesideOneOps.push({ text: `TableRow ${i} spanning columns one and two cleanly across gutter one`, x: 50, yTop: 100 + i * 16, size: 8 });
+      twoBesideOneOps.push({ text: `RightSide prose line ${i} alpha beta`, x: 402, yTop: 102 + i * 16, size: 8 });
+    }
+    for (let i = 0; i < 10; i++) {
+      twoBesideOneOps.push({ text: `BottomCol1 line ${i} alpha beta`, x: 42, yTop: 360 + i * 14, size: 8 });
+      twoBesideOneOps.push({ text: `BottomCol2 line ${i} gamma delta`, x: 222, yTop: 362 + i * 14, size: 8 });
+      twoBesideOneOps.push({ text: `BottomCol3 line ${i} epsilon zeta`, x: 402, yTop: 360 + i * 14, size: 8 });
+    }
+    const tboPdf = buildPdf({ info: { title: 'Two Beside One' }, pages: [{ ops: twoBesideOneOps }] });
+    const tboRes = await importPdfBuffer(tmpDir, tboPdf, 'two-beside-one.pdf');
+    const tboCh = JSON.parse(await fs.readFile(path.join(tmpDir, 'books', tboRes.work.id, 'text', '001.json'), 'utf8'));
+    const tboText = tboCh.blocks.map((b) => b.text).join('\n');
+    const trEnd = tboText.indexOf('TableRow 5');
+    const rsStart = tboText.indexOf('RightSide prose line 0');
+    assert.ok(trEnd > 0 && rsStart > trEnd, `2-col table interleaved with 3rd column: ${tboText}`);
   });
 } finally {
   closeArchiveIndex(tmpDir);
