@@ -438,6 +438,8 @@ void main(){
     colLit = g * 1.45;
 #ifdef MADE
     colLit += base * madeLight * (0.45 + 0.75 * hgt) * (0.8 + 0.4 * hammer);
+    // however bright, it keeps the hue it was given: a knee on the strongest channel, and only a lamp's heart goes white
+    { float mx = max(colLit.r, max(colLit.g, colLit.b)); if (mx > 0.7){ float to = 0.7 + 0.3 * (1.0 - exp(-(mx - 0.7) / 0.45)); colLit = mix(colLit * to / mx, vec3(to), 0.18 * clamp((mx - 1.4) * 0.5, 0.0, 1.0)); } }
 #endif
   }
   vec3 col = mix(colFlat, colLit, decor);

@@ -203,10 +203,13 @@ void main(){
     float madeHeight = clamp((e - uSea) / max(uTop - uSea, 1e-3), 0.0, 1.0), madeDepth = clamp((uSea - e) / uSea, 0.0, 1.0), madeSteep = clamp(length(ge) * uSigF * 1.6, 0.0, 1.0);
     float madeCoast = 1.0 - smoothstep(0.4, 2.2, abs(e - uSea) / fwE), madeRim = 1.0 - max(dot(d, vdir), 0.0), madeBorder = 0.0, dens = 0.0;
     int who = 0;
-#if defined(USES_GROUP) || defined(USES_BORDER) || defined(USES_AGE) || defined(USES_TIES) || defined(USES_READ) || defined(USES_SIZE) || defined(USES_YOURS) || defined(USES_BOOK) || defined(USES_AGENT) || defined(USES_ONE)
-    { float a1 = 1e9, a2 = 1e9;
-      for (int c = 0; c < 48; c++) { if (c >= uNC) break; float th = acos(clamp(dot(d, uMC[c].xyz), -1.0, 1.0)) / uMC[c].w; if (th < a1) { a2 = a1; a1 = th; who = c; } else if (th < a2) a2 = th; }
-      float gap = a2 - a1; madeBorder = 1.0 - smoothstep(0.4, 2.0, gap / max(length(vec2(dFdx(vD.x), dFdy(vD.y))) * 6.0 * uDpr, 1e-5)); }
+#if defined(USES_GROUP) || defined(USES_BORDER) || defined(USES_AGE) || defined(USES_TIES) || defined(USES_READ) || defined(USES_CROWD) || defined(USES_YOURS) || defined(USES_BOOK) || defined(USES_AGENT) || defined(USES_ONE)
+    { float a1 = 1e9, a2 = 1e9; int next = 0;
+      for (int c = 0; c < 48; c++) { if (c >= uNC) break; float th = acos(clamp(dot(d, uMC[c].xyz), -1.0, 1.0)) / uMC[c].w; if (th < a1) { a2 = a1; next = who; a1 = th; who = c; } else if (th < a2) { a2 = th; next = c; } }
+      // two groups grow into each other: no ruled line between them, and no stairs along it
+      float wander = 0.5 * (f_noise(d * 6.0) - 0.5) + 0.3 * (f_noise(d * 15.0 + 5.0) - 0.5) + 0.16 * (f_noise(d * 41.0 + 9.0) - 0.5), pix = max(length(vec2(dFdx(vD.x), dFdy(vD.y))) * 6.0 * uDpr, 1e-5);
+      int lo = min(who, next), hi = max(who, next); float gap = (who == lo ? a1 - a2 : a2 - a1) + wander;
+      who = gap + (hash(gl_FragCoord.xy + 1.7) - 0.5) * pix < 0.0 ? lo : hi; madeBorder = 1.0 - smoothstep(0.4, 2.0, abs(gap) / pix); }
 #endif
 #ifdef USES_LATELY
     dens = 1.0 - exp(-texture(uF, vec3(tc, float(f))).g * 0.35);

@@ -1,0 +1,127 @@
+/* What an agent is told when it is asked to make a graph look: what the graph is, what can be said about each part of
+   it, what is true there, and the person's own things in numbers. All of it comes from PARTS (composed.js) and from the
+   graph itself, so it says what the checks allow and nothing else. */
+import { PARTS, facts } from './composed.js';
+
+export const GRAPHS = {
+  murmuration:
+    'A sky over still water. Every group is a flock of thousands of small birds that turns and folds in the air; the names float beside the flocks. Lines of birds fly from flock to flock where groups are tied. What the person wrote floats on the water as lanterns, with its folders’ names beside them; the lanterns and the years on the shore are drawn by the app.',
+  planet:
+    'A globe that fills the height of the picture, in space. Every thing raises the ground where it lies, so each group is an island or a massif with its name on its highest place, and height lines run around it. Roads run over land and sea between groups that are tied. What the person wrote circles the globe as moons on rings, drawn by the app.',
+  cloisonne:
+    'A window of enamel and glass that fills the picture, in a frame. Every thing is a small pane; the panes of one group lie together around a large round one, and carry the group’s name on a plate. Plain dark glass fills the rest. Metal runs between the panes, and wires over them join groups that are tied. Light falls through all of it from behind.',
+};
+
+const WRITING = `A formula is one line of text.
+Numbers: + - * / % ^ and < <= > >= == != and or not and a ? b : c. A comparison is 1 or 0.
+  sin cos sqrt exp abs floor fract min max clamp(x, low, high) step(edge, x) smoothstep(from, to, x)
+  wave(x)               0 to 1 and back, once for each whole number of x
+  hump(x, at, width)    1 where x is at, falling softly to 0 on both sides
+  line(x, width)        1 on a thin line wherever x is a whole number, 0 elsewhere; width in pixels, about 1 to 3
+  dist(x, y)            how far from 0, 0;  angle(x, y) 0 to 1 around it
+  noise(x, y, z)        0 to 1, soft and irregular, one patch about 1 wide;  clouds(x, y, z) the same with finer detail in it
+  random(x)             0 to 1, another for each x
+Colours: #rrggbb or one of your own names.
+  mix(a, b, t)          from a to b as t goes from 0 to 1 (numbers too)
+  ramp(t, a, b, c, …)   along all of them as t goes from 0 to 1
+  pick(n, a, b, c, …)   the n-th of them, from 0, and around again
+  lch(l, c, h)          lightness 0 to 1, strength 0 to 0.3, hue 0 to 1 (0.08 red, 0.2 orange, 0.3 yellow, 0.4 green, 0.55 cyan, 0.7 blue, 0.85 violet)
+  light(a, l)           a at another lightness;  lightness(a) reads it;  colourful(a, k) k times as strong
+  colour * number       darker or brighter;  colour + colour  their light added, as two lamps
+There is no other function, and no way to define one. “names” holds formulas of your own that the others may use by name; a name may use the names before it.`;
+
+const digits = v => (Math.abs(v) < 1e-9 ? '0' : String(+v.toFixed(2)));
+
+/** The person’s things, in numbers: a line for each group, and what is the same everywhere. */
+export function things(graph) {
+  const f = facts(graph),
+    kept = ['age', 'ties', 'read', 'crowd'],
+    title = g => graph.clusters?.[g]?.label || graph.nodes.find(n => (n.cluster || 0) === g)?.label;
+  const lines = [...f.groups.many.keys()]
+    .filter(g => f.groups.many[g])
+    .sort((a, b) => f.groups.many[b] - f.groups.many[a])
+    .slice(0, 40)
+    .map(g => {
+      const t = f.groups.of(g),
+        whose = t.yours ? 'the person’s own' : t.agent ? 'agents’' : 'a book',
+        n = f.groups.many[g];
+      return `  ${g}  ${title(g)} (${whose}): ${n} ${n === 1 ? 'thing' : 'things'}, age ${digits(t.age)}, ties ${digits(t.ties)}, crowd ${digits(t.crowd)}`;
+    });
+  const first = f.of(0),
+    same = kept.filter(k => graph.nodes.every((_, i) => Math.abs(f.of(i)[k] - first[k]) < 1e-6));
+  return `${graph.nodes.length} things in ${lines.length} groups, ${graph.edges.length} ties. Group, title, and the middle of its things:\n${lines.join('\n')}${
+    same.length ? `\nThe same for everything in this graph, so it will show nothing: ${same.map(k => `${k} (${digits(first[k])})`).join(', ')}.` : ''
+  }`;
+}
+
+/** What can be said about a graph: each part, what it gives and what it knows. */
+export function vocabulary(name) {
+  const said = new Set();
+  return Object.entries(PARTS[name])
+    .map(([part, p]) => {
+      const gives = Object.entries(p.gives).map(([k, v]) => `    "${k}": a ${v[0]}. ${v[1]}`);
+      const known = Object.entries(p.knows)
+        .filter(([, v]) => v[0])
+        .map(([k, v]) => {
+          const text = `${k}: ${v[0]}`;
+          if (said.has(text)) return null;
+          said.add(text);
+          return `    ${text}`;
+        });
+      const again = Object.entries(p.knows).filter(([k, v]) => !known.includes(`    ${k}: ${v[0]}`)).map(([k]) => k);
+      return `"${part}": ${p.about}\n  gives\n${gives.join('\n')}\n  knows\n${known.filter(Boolean).join('\n')}${again.length ? `\n    and, as above: ${again.join(', ')}` : ''}`;
+    })
+    .join('\n\n');
+}
+
+export function ask(name, graph) {
+  return `You are making a picture out of a person’s own library: the graph of the books they read, their notes and the ties between them. It fills their screen, it moves slowly, and they will live with it for days. They chose this app for its looks. Make something nobody has drawn before, and make it beautiful.
+
+THE GRAPH: ${name}
+${GRAPHS[name]}
+The picture attached shows it as it looks when nobody has changed it. Do not make a variation of that: it only shows you where things are.
+
+WHAT YOU WRITE
+One JSON object:
+{ "graph": "${name}", "title": "two to six words, as a painter would name it", "colours": { "yourname": "#rrggbb", … up to 16 }, "names": { "yourname": "formula", … up to 24 },
+  ${Object.keys(PARTS[name]).map(p => `"${p}": { … }`).join(', ')}, "reason": "one short sentence to the person: what they see and what it shows about their things" }
+Each part holds formulas, one for each thing it gives. Leave out a part, or a thing it gives, and the app draws it as it does now.
+
+${WRITING}
+
+THE PARTS OF THIS GRAPH
+${vocabulary(name)}
+
+THE PERSON’S THINGS
+${things(graph)}
+
+HOW TO MAKE IT GOOD
+Begin with something seen in the world: an hour, a weather, a material, a place, a craft. Not with a palette, and not with “glowing neon on black”.
+Few colours that belong together, and one that does not. Large calm areas, and one place the eye goes to first. Darks that have a colour of their own.
+Let something true decide what stands out: age, ties, how large its group is, whose it is. Somebody who looks for a while should be able to find out what.
+Surfaces have texture close by and stay quiet from far away. Movement is slow, like weather: time * 0.02 to time * 0.2.
+
+WHAT ALWAYS HOLDS
+The names have to be read: the app writes them light on dark or dark on light, as your picture is where they stand, so do not put strong patterns of light and dark there.
+What the person wrote, what a book said and what an agent supposed must stay possible to tell apart.
+Nothing may beat faster than three times a second. The app refuses what does.
+
+Answer with the JSON object alone.`;
+}
+
+/** After it was drawn: the picture goes back to the agent that made it. */
+export function again(name, graph, made, { round, rounds, refused = null, notes = [] }) {
+  return `${ask(name, graph).replace(/The picture attached shows[^\n]*\n/, 'The picture attached is yours, as the person would see it now.\n').replace(/\n\nAnswer with the JSON object alone\.$/, '')}
+
+WHAT YOU HAVE MADE
+${JSON.stringify(made)}
+
+${
+  refused
+    ? `The app could not draw it: ${refused}\nThe picture attached is the graph without it. Mend that and send the whole object again.`
+    : `Look at the picture as the person will: large, for a long time, for its beauty first. Compare it with what you meant. Is there one place the eye goes to? Is anything flat, muddy, garish, noisy, too dark to see, or like a default? Do the parts belong to one picture? Can every name be read?${
+        notes.length ? `\nMeasured by the app: ${notes.join(' ')}` : ''
+      }\nThis is look ${round} of ${rounds}. Change what is not beautiful yet, boldly where that is needed, and keep what is. Send the whole object again. If it cannot be made better, send {"done": true}.`
+}
+Answer with the JSON object alone.`;
+}

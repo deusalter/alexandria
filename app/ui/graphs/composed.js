@@ -14,16 +14,19 @@ const FASTEST = 3; // beats a second: more than that flashes
 const time = { kind: 'number', rate: 1, most: 1000 };
 /* name: [what it means, its place in the shader, its most when that is not 1] */
 const THING = {
-  age: ['how old it is among your things: 0 the newest, 1 the oldest', 'fact(who, 0).x'],
+  age: ['how old it is among the person’s things: 0 the newest, 1 the oldest', 'fact(who, 0).x'],
   ties: ['how much it is tied to: 0 nothing, 1 the most', 'fact(who, 0).y'],
-  read: ['how long since you read it: 0 just now, 1 never or long ago', 'fact(who, 0).z'],
-  size: ['how much there is of it: 0 a line, 1 a whole book', 'fact(who, 0).w'],
+  read: ['how long since the person read it: 0 just now, 1 never or long ago', 'fact(who, 0).z'],
+  crowd: ['how many things its group holds: 0 the smallest group, 1 the largest', 'fact(who, 0).w'],
+  whole: ['1 when it is a whole work, 0 when it is a passage, a note or a thought', 'fact(who, 1).w'],
   group: ['the number of its group: 0, 1, 2, …', 'fact(who, 1).x', 48],
-  yours: ['1 when you wrote it', 'float(abs(fact(who, 1).y - 1.0) < 0.5)'],
+  yours: ['1 when the person wrote it', 'float(abs(fact(who, 1).y - 1.0) < 0.5)'],
   book: ['1 when it is from a book', 'float(fact(who, 1).y < 0.5)'],
   agent: ['1 when an agent supposed it', 'float(fact(who, 1).y > 1.5)'],
   one: ['a number of its own between 0 and 1, always the same', 'fact(who, 1).z'],
 };
+/* the same for a whole group, where a place belongs to a group and to no one thing of it */
+const { whole, ...GROUP } = THING;
 const PLACE = {
   x: ['across the picture, 0 in the middle, 1 as far to the right as the picture is half high', 'here.x', 2],
   y: ['up the picture, -1 the bottom, 1 the top', 'here.y', 1],
@@ -48,7 +51,7 @@ export const PARTS = {
   murmuration: {
     bird: {
       at: 'MADE_BIRD',
-      about: 'every bird is a thing of yours or flies with one',
+      about: 'every bird is one of the person’s things or flies with one',
       knows: {
         ...THING,
         ...PLACE,
@@ -90,9 +93,9 @@ export const PARTS = {
   planet: {
     land: {
       at: 'MADE_LAND',
-      about: 'the ground your things have raised; the sun models it by itself',
+      about: 'the ground the person’s things have raised; the sun models it by itself. What is true of a thing is told here for its whole group: the middle of all its things',
       knows: {
-        ...THING,
+        ...GROUP,
         ...PLACE,
         ...GLOBE,
         height: ['0 at the coast, 1 on the highest peak', 'madeHeight'],
@@ -300,7 +303,7 @@ export function into(source, composed, pixels = false) {
   return out;
 }
 
-/** What is true of each thing, two texels for each: age ties read size | group whose one kind. */
+/** What is true of each thing, two texels for each: age ties read crowd | group whose one whole. */
 export function facts(graph, readAt = null) {
   const { nodes, edges } = graph,
     rank = values => {
@@ -320,8 +323,11 @@ export function facts(graph, readAt = null) {
   const year = nodes.map(n => n.year || 0),
     byYear = rank(year),
     byTies = spread(ties),
-    bySize = spread(nodes.map(n => n.weight || 0)),
+    count = new Map(),
     hands = ['book', 'human', 'claude', 'codex', 'antigravity'];
+  for (const n of nodes) count.set(n.cluster || 0, (count.get(n.cluster || 0) || 0) + 1);
+  const fewest = Math.log(Math.min(...count.values())),
+    most = Math.log(Math.max(...count.values()));
   const rows = Math.max(1, Math.ceil((nodes.length * 2) / 1024)),
     data = new Float32Array(1024 * rows * 4);
   nodes.forEach((n, i) => {
@@ -330,12 +336,13 @@ export function facts(graph, readAt = null) {
       age: 1 - byYear(year[i]),
       ties: byTies(ties[i]),
       read: readAt?.(n) ?? 1,
-      size: bySize(n.weight || 0),
+      crowd: most > fewest ? (Math.log(count.get(n.cluster || 0)) - fewest) / (most - fewest) : 0.5,
       group: n.cluster || 0,
       whose: Math.max(0, hands.indexOf(n.provenance)),
       one: s - Math.floor(s),
+      whole: +(n.type === 'work'),
     };
-    data.set([all.age, all.ties, all.read, all.size, all.group, all.whose, all.one, 0], i * 8);
+    data.set([all.age, all.ties, all.read, all.crowd, all.group, all.whose, all.one, all.whole], i * 8);
   });
   // the same for each group: what is true of its things on average
   const groups = 1 + Math.max(0, ...nodes.map(n => n.cluster || 0)),
@@ -346,12 +353,19 @@ export function facts(graph, readAt = null) {
     many[g]++;
     for (const k of [0, 1, 2, 3, 5]) ofGroups[g * 8 + k] += data[i * 8 + k];
   });
+  const share = Array.from({ length: groups }, (_, g) => ofGroups[g * 8 + 1] / (many[g] || 1)),
+    byShare = spread(share);
   for (let g = 0; g < groups; g++) {
     for (const k of [0, 1, 2, 3, 5]) ofGroups[g * 8 + k] /= many[g] || 1;
+    ofGroups[g * 8 + 1] = byShare(share[g]);
     ofGroups[g * 8 + 4] = g;
     ofGroups[g * 8 + 6] = (g * 0.618034 + 0.31) % 1;
   }
-  return { data, width: 1024, rows, groups: { data: ofGroups, width: 1024, rows: 1 }, of: i => ({ age: data[i * 8], ties: data[i * 8 + 1], read: data[i * 8 + 2], size: data[i * 8 + 3], group: data[i * 8 + 4], yours: +(data[i * 8 + 5] === 1), book: +(data[i * 8 + 5] === 0), agent: +(data[i * 8 + 5] > 1), one: data[i * 8 + 6] }) };
+  const told = all => i => {
+    const [age, ties, read, crowd, group, whose, one, whole] = all.subarray(i * 8, i * 8 + 8);
+    return { age, ties, read, crowd, group, yours: +(Math.abs(whose - 1) < 0.5), book: +(whose < 0.5), agent: +(whose > 1.5), one, whole };
+  };
+  return { data, width: 1024, rows, of: told(data), groups: { data: ofGroups, width: 1024, rows: 1, many, of: told(ofGroups) } };
 }
 export function factsTexture(gl, f) {
   const t = gl.createTexture();
