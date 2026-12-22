@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { loadArchive } from './archive.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
-import { getCachedGraph } from './graph-cache.mjs';
+import { getCachedGraph, loadGraphNodeTexts } from './graph-cache.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
@@ -85,11 +85,14 @@ function resolveDefaults(archive) {
   if (!defaultWork && works.length) defaultWork = works[0].id;
 
   let defaultText = pick([st.lastText, stDef.text, st['last.reader']], textIds);
+  if (!defaultText && archive.verifiedLastText) {
+    defaultText = archive.verifiedLastText;
+  }
   if (!defaultText && defaultWork) {
     const w = works.find((x) => x.id === defaultWork);
-    if (w && w.startTextId && textIds.has(w.startTextId)) {
+    if (w && w.startTextId && (textIds.size === 0 || textIds.has(w.startTextId))) {
       defaultText = w.startTextId;
-    } else if (w && w.anchorTexts && w.anchorTexts.length && textIds.has(w.anchorTexts[0])) {
+    } else if (w && w.anchorTexts && w.anchorTexts.length && (textIds.size === 0 || textIds.has(w.anchorTexts[0]))) {
       defaultText = w.anchorTexts[0];
     }
   }
@@ -158,7 +161,8 @@ function buildAgents(agentMemory, since) {
  */
 export async function buildCorpusData(archiveDir, opts = {}) {
   const includeBlocks = opts.includeBlocks !== false;
-  const archive = await loadArchive(archiveDir, { includeBlocks });
+  const includeTexts = opts.includeTexts !== undefined ? Boolean(opts.includeTexts) : includeBlocks;
+  const archive = await loadArchive(archiveDir, { includeBlocks, includeTexts });
   const { works, texts, annotations, manuscripts, memories, agentMemory, summons } = archive;
 
   const today = todayIso();
@@ -169,15 +173,27 @@ export async function buildCorpusData(archiveDir, opts = {}) {
   const agents = buildAgents(agentMemory, earliest);
 
   const allChapters = manuscripts.flatMap((ms) => ms.chapters || []);
+  const totalTexts = typeof archive.totalTextCount === 'number' ? archive.totalTextCount : texts.length;
+  const totalTextBlocks = typeof archive.totalTextBlocks === 'number'
+    ? archive.totalTextBlocks
+    : sum(texts, (t) => (typeof t.blockCount === 'number' ? t.blockCount : (t.blocks || []).length));
+  const totalTextWords = typeof archive.totalTextWords === 'number'
+    ? archive.totalTextWords
+    : sum(texts, (t) => t.words || 0);
+  const annCountsByText = countBy(annotations, (a) => a.textId);
+  const annotationsByText = includeTexts
+    ? Object.fromEntries(texts.map((t) => [t.id, annCountsByText[t.id] || 0]))
+    : annCountsByText;
+
   const counts = {
     works: works.length,
     worksQuotable: works.filter((w) => w.quotable).length,
     authors: new Set(works.map((w) => w.author).filter(Boolean)).size,
     passages: sum(works, (w) => (w.passages || []).length),
-    texts: texts.length,
-    textBlocks: sum(texts, (t) => (typeof t.blockCount === 'number' ? t.blockCount : (t.blocks || []).length)),
+    texts: totalTexts,
+    textBlocks: totalTextBlocks,
     textFootnotes: sum(texts, (t) => (t.footnotes || []).length),
-    textWords: sum(texts, (t) => t.words || 0),
+    textWords: totalTextWords,
     manuscripts: manuscripts.length,
     chapters: allChapters.length,
     chaptersFullText: allChapters.filter((c) => c.hasFullText || (c.text && c.text.length)).length,
@@ -189,7 +205,7 @@ export async function buildCorpusData(archiveDir, opts = {}) {
     motifs: motifs.length,
     annotations: annotations.length,
     annotationsByKind: countBy(annotations, (a) => a.kind),
-    annotationsByText: Object.fromEntries(texts.map((t) => [t.id, annotations.filter((a) => a.textId === t.id).length])),
+    annotationsByText,
     memories: memories.length,
     memoriesByKind: countBy(memories, (h) => h.kind),
     memoryWords: sum(memories, (h) => h.words || 0),
@@ -215,6 +231,8 @@ export async function buildCorpusData(archiveDir, opts = {}) {
       version: '0.1.0',
       live: true,
       textOnDemand: !includeBlocks,
+      chaptersOnDemand: !includeTexts,
+      graphOnDemand: !includeBlocks,
       today,
       earliest,
       alexandriaSince: earliest,
@@ -264,10 +282,35 @@ function serializeSafeJson(data) {
  * Build the classic browser script for GET /api/corpus.js.
  */
 export async function buildCorpusScript(archiveDir, opts = {}) {
-  const data = await buildCorpusData(archiveDir, opts);
+  const mode = String(opts.mode || '').toLowerCase();
+  const isGraphMode = mode === 'graph';
+  const includeBlocks = isGraphMode ? false : opts.includeBlocks !== false;
+  const includeTexts = isGraphMode
+    ? false
+    : (opts.includeTexts !== undefined ? Boolean(opts.includeTexts) : includeBlocks);
+  const includeGraph = isGraphMode
+    ? true
+    : (opts.includeGraph !== undefined ? Boolean(opts.includeGraph) : includeBlocks);
+
+  const data = await buildCorpusData(archiveDir, { includeBlocks, includeTexts });
   const runtime = getRuntimeSource();
-  const precomputed = await getCachedGraph(archiveDir, { seed: 1 });
-  const graphSource = buildClientGraphSource(data, { precomputed });
+  let graphSource;
+  if (isGraphMode) {
+    const precomputed = await getCachedGraph(archiveDir, { seed: 1 });
+    const graphTexts = await loadGraphNodeTexts(archiveDir, precomputed);
+    // Merge graph node texts (with openings & full marked blocks/footnotes) into lean data.texts
+    const existingById = new Map(data.texts.map((t) => [t.id, t]));
+    for (const gt of graphTexts) {
+      existingById.set(gt.id, gt);
+    }
+    data.texts = [...existingById.values()];
+    data.meta.graphOnDemand = false;
+    graphSource = buildClientGraphSource(data, { precomputed });
+  } else if (includeGraph) {
+    graphSource = buildClientGraphSource(data, { precomputed: await getCachedGraph(archiveDir, { seed: 1 }) });
+  } else {
+    graphSource = buildClientGraphSource(data, { lazy: true });
+  }
   const json = serializeSafeJson(data);
 
   return `(function (root) {

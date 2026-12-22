@@ -2,15 +2,42 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
 import {
+  STOP_WORDS,
+  BOILERPLATE_RE,
   buildRealGraph,
   extractChapterTerms,
   applySeedRotation,
 } from './graph-real.mjs';
 
 const TERMS_BATCH_SIZE = 48;
-const MAX_TERMS_PER_CHAPTER = 80;
+const LARGE_ARCHIVE_THRESHOLD = 2000;
+const LARGE_MAX_TERMS_PER_CHAPTER = 60;
+const GRAPH_CACHE_VERSION = 4;
 const MAX_LINKS_LIMIT = 100;
 const DEFAULT_LINKS_LIMIT = 50;
+const GRAPH_OPENING_CHARS = 400;
+
+function extractTermsFromPlainText(content, maxTerms = LARGE_MAX_TERMS_PER_CHAPTER) {
+  const tf = new Map();
+  const paras = String(content || '').split(/\n\n+/);
+  for (let pi = 0; pi < paras.length; pi++) {
+    const raw = paras[pi];
+    if (!raw || BOILERPLATE_RE.test(raw)) continue;
+    const cleaned = raw.toLowerCase().replace(/['’][a-z]+/g, ' ');
+    const matches = cleaned.match(/[a-z]{5,}/g);
+    if (!matches) continue;
+    for (let mi = 0; mi < matches.length; mi++) {
+      const w = matches[mi];
+      if (STOP_WORDS.has(w)) continue;
+      tf.set(w, (tf.get(w) || 0) + 1);
+    }
+  }
+  if (tf.size === 0) return [];
+  const entries = [];
+  for (const [w, count] of tf) entries.push([w, count, '']);
+  entries.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
+  return maxTerms > 0 && entries.length > maxTerms ? entries.slice(0, maxTerms) : entries;
+}
 
 function ensureGraphTables(idx) {
   if (idx._graphTablesEnsured) return;
@@ -28,6 +55,11 @@ function ensureGraphTables(idx) {
         );
         CREATE INDEX IF NOT EXISTS idx_graph_terms_work ON graph_terms(work_id);
       `);
+      const ver = Number(idx.getMeta('graph_cache_version') || 0);
+      if (ver !== GRAPH_CACHE_VERSION) {
+        idx.db.exec('DELETE FROM graph_terms; DELETE FROM graph_cache;');
+        idx.setMeta('graph_cache_version', String(GRAPH_CACHE_VERSION));
+      }
     } catch {
       // ignore if read-only
     }
@@ -44,8 +76,9 @@ function hasGraphTermsTable(idx) {
 
 /**
  * Incrementally keep `graph_terms` in sync with `texts` + `files`.
- * Only reads chapter JSON files whose `(mtime_ms, size)` changed (or that are newly added).
- * Returns `{ updated, removed, total }`.
+ * On small archives (<= 2,000 chapters), parses chapter JSONs for exact block-level term positions.
+ * On large archives (> 2,000 chapters), reads plain text directly from SQLite `search_docs` in
+ * batches (avoiding 36,000+ disk opens and keeping RSS well under 400 MB).
  */
 async function syncGraphTerms(idx) {
   ensureGraphTables(idx);
@@ -61,7 +94,6 @@ async function syncGraphTerms(idx) {
     )
     .all();
 
-  // Deduplicate logical text_id deterministically (same first dir_name rule as getTextById)
   const uniqueTexts = [];
   const seenTextIds = new Set();
   for (const r of textRows) {
@@ -70,21 +102,22 @@ async function syncGraphTerms(idx) {
     uniqueTexts.push(r);
   }
 
-  const existing = new Map();
+  const isLarge = uniqueTexts.length > LARGE_ARCHIVE_THRESHOLD;
+  const existingMeta = new Map();
   if (canPersist) {
-    for (const r of idx.db.prepare('SELECT text_id, dir_name, file_name, mtime_ms, size, terms_json FROM graph_terms').all()) {
-      existing.set(r.text_id, r);
+    for (const r of idx.db.prepare('SELECT text_id, dir_name, file_name, mtime_ms, size FROM graph_terms').all()) {
+      existingMeta.set(r.text_id, r);
     }
   }
 
   const toDelete = [];
-  for (const textId of existing.keys()) {
+  for (const textId of existingMeta.keys()) {
     if (!seenTextIds.has(textId)) toDelete.push(textId);
   }
 
   const toExtract = [];
   for (const t of uniqueTexts) {
-    const prev = existing.get(t.text_id);
+    const prev = existingMeta.get(t.text_id);
     if (
       prev &&
       prev.dir_name === t.dir_name &&
@@ -97,43 +130,13 @@ async function syncGraphTerms(idx) {
     toExtract.push(t);
   }
 
-  const extractedRows = [];
-  for (let i = 0; i < toExtract.length; i += TERMS_BATCH_SIZE) {
-    const slice = toExtract.slice(i, i + TERMS_BATCH_SIZE);
-    const batch = await Promise.all(
-      slice.map(async (t) => {
-        const filePath = path.join(idx.archiveDir, 'books', t.dir_name, 'text', t.file_name);
-        let terms = [];
-        try {
-          const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
-          const blocks = Array.isArray(raw && raw.blocks)
-            ? raw.blocks.map((b, bi) => {
-                const bn = typeof b?.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
-                return { ...b, n: bn, id: (b && typeof b.id === 'string' && b.id) || `${t.text_id}:${bn}` };
-              })
-            : [];
-          terms = extractChapterTerms(blocks, t.text_id, MAX_TERMS_PER_CHAPTER);
-        } catch {
-          terms = [];
-        }
-        return { ...t, termsJson: JSON.stringify(terms) };
-      })
-    );
-    extractedRows.push(...batch);
-  }
+  const inMemTerms = canPersist ? null : new Map();
 
-  if (canPersist && (toDelete.length > 0 || extractedRows.length > 0)) {
+  if (canPersist && toDelete.length > 0) {
     const delStmt = idx.db.prepare('DELETE FROM graph_terms WHERE text_id = ?');
-    const upStmt = idx.db.prepare(
-      `INSERT OR REPLACE INTO graph_terms (text_id, work_id, dir_name, file_name, mtime_ms, size, terms_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`
-    );
     idx.db.exec('BEGIN IMMEDIATE');
     try {
       for (const id of toDelete) delStmt.run(id);
-      for (const r of extractedRows) {
-        upStmt.run(r.text_id, r.work_id, r.dir_name, r.file_name, r.mtime_ms, r.size, r.termsJson);
-      }
       idx.db.exec('COMMIT');
     } catch (err) {
       try { idx.db.exec('ROLLBACK'); } catch {}
@@ -141,38 +144,98 @@ async function syncGraphTerms(idx) {
     }
   }
 
-  const termsByTextId = new Map();
-  for (const t of uniqueTexts) {
-    const prev = existing.get(t.text_id);
-    if (prev && !toExtract.includes(t)) {
-      try {
-        termsByTextId.set(t.text_id, JSON.parse(prev.terms_json));
-      } catch {
-        termsByTextId.set(t.text_id, []);
+  if (toExtract.length > 0) {
+    const upStmt = canPersist
+      ? idx.db.prepare(
+          `INSERT OR REPLACE INTO graph_terms (text_id, work_id, dir_name, file_name, mtime_ms, size, terms_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+      : null;
+
+    if (isLarge) {
+      // Fast SQLite batch extraction from search_docs.content (avoids 36,000+ Windows file opens)
+      const CHUNK = 400;
+      for (let i = 0; i < toExtract.length; i += CHUNK) {
+        const slice = toExtract.slice(i, i + CHUNK);
+        const ph = slice.map(() => '?').join(',');
+        const docRows = idx.db
+          .prepare(`SELECT text_id, content FROM search_docs WHERE kind = 'book' AND text_id IN (${ph})`)
+          .all(...slice.map((t) => t.text_id));
+        const contentById = new Map(docRows.map((d) => [d.text_id, d.content]));
+
+        if (canPersist) idx.db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const t of slice) {
+            const content = contentById.get(t.text_id) || '';
+            const terms = extractTermsFromPlainText(content, LARGE_MAX_TERMS_PER_CHAPTER);
+            if (canPersist) {
+              upStmt.run(t.text_id, t.work_id, t.dir_name, t.file_name, t.mtime_ms, t.size, JSON.stringify(terms));
+            } else {
+              inMemTerms.set(t.text_id, terms);
+            }
+          }
+          if (canPersist) idx.db.exec('COMMIT');
+        } catch (err) {
+          if (canPersist) { try { idx.db.exec('ROLLBACK'); } catch {} }
+          throw err;
+        }
       }
-    }
-  }
-  for (const r of extractedRows) {
-    try {
-      termsByTextId.set(r.text_id, JSON.parse(r.termsJson));
-    } catch {
-      termsByTextId.set(r.text_id, []);
+    } else {
+      // Small archive: exact JSON block extraction so densest block ids and small-archive parity are exact
+      for (let i = 0; i < toExtract.length; i += TERMS_BATCH_SIZE) {
+        const slice = toExtract.slice(i, i + TERMS_BATCH_SIZE);
+        const batch = await Promise.all(
+          slice.map(async (t) => {
+            const filePath = path.join(idx.archiveDir, 'books', t.dir_name, 'text', t.file_name);
+            let terms = [];
+            try {
+              const raw = JSON.parse(await fsp.readFile(filePath, 'utf8'));
+              const blocks = Array.isArray(raw && raw.blocks)
+                ? raw.blocks.map((b, bi) => {
+                    const bn = typeof b?.n === 'number' && Number.isFinite(b.n) ? b.n : bi + 1;
+                    return { ...b, n: bn, id: (b && typeof b.id === 'string' && b.id) || `${t.text_id}:${bn}` };
+                  })
+                : [];
+              terms = extractChapterTerms(blocks, t.text_id, 0);
+            } catch {
+              terms = [];
+            }
+            return { ...t, terms };
+          })
+        );
+        if (canPersist) idx.db.exec('BEGIN IMMEDIATE');
+        try {
+          for (const r of batch) {
+            if (canPersist) {
+              upStmt.run(r.text_id, r.work_id, r.dir_name, r.file_name, r.mtime_ms, r.size, JSON.stringify(r.terms));
+            } else {
+              inMemTerms.set(r.text_id, r.terms);
+            }
+          }
+          if (canPersist) idx.db.exec('COMMIT');
+        } catch (err) {
+          if (canPersist) { try { idx.db.exec('ROLLBACK'); } catch {} }
+          throw err;
+        }
+      }
     }
   }
 
   return {
-    updated: extractedRows.length,
+    updated: toExtract.length,
     removed: toDelete.length,
     total: uniqueTexts.length,
-    termsByTextId,
+    isLarge,
+    canPersist,
+    inMemTerms,
   };
 }
 
 /**
- * Compute cross-work distinctive vocabulary links and per-work keywords from cached per-chapter terms.
- * Records densest-match block ids (`fromBlockId`, `toBlockId`) on every cross-work link.
+ * Compute cross-work distinctive vocabulary links and per-work keywords from cached `graph_terms`.
+ * Streams rows from SQLite in two lightweight passes on large archives to keep RSS well under 400 MB.
  */
-function computeRelationsFromCachedTerms(works, texts, termsByTextId) {
+function computeRelationsFromDb(idx, works, texts, syncInfo) {
   const W = works.length;
   const T = texts.length;
   const workKeywords = new Map();
@@ -181,32 +244,56 @@ function computeRelationsFromCachedTerms(works, texts, termsByTextId) {
   const workIdxById = new Map();
   for (let i = 0; i < W; i++) workIdxById.set(works[i].id, i);
 
-  const chapEntries = new Array(T);
+  const textIdxById = new Map();
+  const textWorkIdx = new Int32Array(T).fill(-1);
+  for (let ti = 0; ti < T; ti++) {
+    textIdxById.set(texts[ti].id, ti);
+    const wi = workIdxById.get(texts[ti].workId);
+    if (wi !== undefined) textWorkIdx[ti] = wi;
+  }
+
   const chapDf = new Map();
   const workTf = Array.from({ length: W }, () => new Map());
   const workSeen = Array.from({ length: W }, () => new Set());
   const workDf = new Map();
 
-  for (let ti = 0; ti < T; ti++) {
-    const txt = texts[ti];
-    const wi = workIdxById.get(txt.workId);
-    const list = termsByTextId.get(txt.id) || [];
-    chapEntries[ti] = { list, wi };
+  const forEachChapterTerms = (cb) => {
+    if (syncInfo.canPersist) {
+      const stmt = idx.db.prepare('SELECT text_id, terms_json FROM graph_terms');
+      for (const row of stmt.iterate()) {
+        const ti = textIdxById.get(row.text_id);
+        if (ti === undefined) continue;
+        let list;
+        try { list = JSON.parse(row.terms_json); } catch { continue; }
+        cb(ti, list);
+      }
+    } else if (syncInfo.inMemTerms) {
+      for (const [textId, list] of syncInfo.inMemTerms) {
+        const ti = textIdxById.get(textId);
+        if (ti !== undefined) cb(ti, list);
+      }
+    }
+  };
+
+  // Pass 1: document frequencies and per-work term frequencies
+  forEachChapterTerms((ti, list) => {
+    const wi = textWorkIdx[ti];
     for (let k = 0; k < list.length; k++) {
       const w = list[k][0];
       const count = list[k][1];
       chapDf.set(w, (chapDf.get(w) || 0) + 1);
-      if (wi !== undefined) {
+      if (wi >= 0) {
         workSeen[wi].add(w);
         workTf[wi].set(w, (workTf[wi].get(w) || 0) + count);
       }
     }
-  }
+  });
 
   for (let wi = 0; wi < W; wi++) {
     for (const w of workSeen[wi]) {
       workDf.set(w, (workDf.get(w) || 0) + 1);
     }
+    workSeen[wi].clear();
   }
 
   for (let wi = 0; wi < W; wi++) {
@@ -221,21 +308,20 @@ function computeRelationsFromCachedTerms(works, texts, termsByTextId) {
     }
     scored.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
     workKeywords.set(works[wi].id, scored.slice(0, 8).map((x) => x[0]));
+    workTf[wi].clear();
   }
 
   if (W < 2) return { links: [], workKeywords };
 
   const maxWorkDf = W <= 2 ? 2 : Math.max(2, Math.floor(W * 0.6));
   const maxChapDf = Math.max(12, Math.floor(T * 0.08));
+  const maxPosting = W > 80 ? 28 : 48;
   const inv = new Map();
-  const chapMeta = new Array(T);
 
-  for (let ti = 0; ti < T; ti++) {
-    const { list, wi } = chapEntries[ti];
-    if (wi === undefined || list.length === 0) {
-      chapMeta[ti] = { wi: -1 };
-      continue;
-    }
+  // Pass 2: build pruned inverted index
+  forEachChapterTerms((ti, list) => {
+    const wi = textWorkIdx[ti];
+    if (wi < 0 || list.length === 0) return;
     const scored = [];
     for (let k = 0; k < list.length; k++) {
       const [w, count, blockId] = list[k];
@@ -247,12 +333,13 @@ function computeRelationsFromCachedTerms(works, texts, termsByTextId) {
       scored.push([w, val, idf, blockId || '']);
     }
     scored.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
-    const cap = Math.min(80, Math.max(30, scored.length));
+    const cap = syncInfo.isLarge
+      ? Math.min(36, scored.length)
+      : Math.min(140, Math.max(40, Math.round(Math.sqrt(list.length) * 2.8)));
     const top = scored.slice(0, cap);
     let norm2 = 0;
     for (let k = 0; k < top.length; k++) norm2 += top[k][1] * top[k][1];
     const norm = Math.sqrt(norm2) || 1;
-    chapMeta[ti] = { wi };
     for (let k = 0; k < top.length; k++) {
       const [w, val, idf, blockId] = top[k];
       let arr = inv.get(w);
@@ -260,20 +347,21 @@ function computeRelationsFromCachedTerms(works, texts, termsByTextId) {
         arr = [];
         inv.set(w, arr);
       }
-      arr.push([ti, val / norm, idf, blockId]);
+      if (arr.length <= maxPosting) {
+        arr.push([ti, val / norm, idf, blockId]);
+      }
     }
-  }
+  });
 
   const pairAcc = new Map();
-  const maxPosting = W > 80 ? 32 : 48;
   for (const [w, list] of inv) {
     if (list.length > maxPosting) continue;
     for (let i = 0; i < list.length; i++) {
       const [aIdx, aVal, idf, aBlk] = list[i];
-      const aWi = chapMeta[aIdx].wi;
+      const aWi = textWorkIdx[aIdx];
       for (let j = i + 1; j < list.length; j++) {
         const [bIdx, bVal, , bBlk] = list[j];
-        const bWi = chapMeta[bIdx].wi;
+        const bWi = textWorkIdx[bIdx];
         if (aWi === bWi) continue;
         const lo = aIdx < bIdx ? aIdx : bIdx;
         const hi = aIdx < bIdx ? bIdx : aIdx;
@@ -324,8 +412,8 @@ function computeRelationsFromCachedTerms(works, texts, termsByTextId) {
 
   for (let i = 0; i < candidates.length && links.length < maxTotalLinks; i++) {
     const c = candidates[i];
-    const wa = chapMeta[c.lo].wi;
-    const wb = chapMeta[c.hi].wi;
+    const wa = textWorkIdx[c.lo];
+    const wb = textWorkIdx[c.hi];
     const wpKey = wa < wb ? wa * W + wb : wb * W + wa;
     const wpCount = byWorkPair.get(wpKey) || 0;
     if (wpCount >= 5) continue;
@@ -346,8 +434,8 @@ function computeRelationsFromCachedTerms(works, texts, termsByTextId) {
     links.push({
       fromId: texts[c.lo].id,
       toId: texts[c.hi].id,
-      fromBlockId: pickBestBlock(c.loBlocks) || `${texts[c.lo].id}:1`,
-      toBlockId: pickBestBlock(c.hiBlocks) || `${texts[c.hi].id}:1`,
+      fromBlockId: pickBestBlock(c.loBlocks) || '',
+      toBlockId: pickBestBlock(c.hiBlocks) || '',
       kind,
       weight: Math.round(weight * 1000) / 1000,
       score: Math.round(c.dot * 10000) / 10000,
@@ -432,6 +520,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
 
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
+    ensureGraphTables(idx);
     const rev = idx.getRevision();
     const cacheKey = groupKey ? `group:${groupKey}` : 'default';
 
@@ -441,7 +530,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
       return applySeedRotation(cached, normSeed);
     }
 
-    // 2. Ensure default graph is built (needed both for default response and group lookup)
+    // 2. Ensure default graph is built
     let defaultGraph = readCachedJson(idx, 'default', rev);
     let cachedRelations = readCachedJson(idx, 'relations', rev);
     let archiveData = null;
@@ -450,9 +539,9 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
       const prevDefault = readCachedJson(idx, 'default', null);
       const prevPositions = extractPrevPositions(prevDefault);
       const termSync = await syncGraphTerms(idx);
-      archiveData = idx.loadArchiveData({ includeBlocks: false });
+      archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: true });
       const corpus = buildMinimalCorpusForGraph(archiveData);
-      const rel = computeRelationsFromCachedTerms(corpus.works, corpus.texts, termSync.termsByTextId);
+      const rel = computeRelationsFromDb(idx, corpus.works, corpus.texts, termSync);
       cachedRelations = {
         links: rel.links,
         workKeywords: Object.fromEntries(rel.workKeywords),
@@ -489,7 +578,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
     if (!targetCluster) return null;
 
     if (!archiveData) {
-      archiveData = idx.loadArchiveData({ includeBlocks: false });
+      archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: true });
     }
     const fullCorpus = buildMinimalCorpusForGraph(archiveData);
     const groupWorkIds = Array.isArray(targetCluster.workIds) ? new Set(targetCluster.workIds) : null;
@@ -554,10 +643,164 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
   });
 }
 
+/**
+ * Hydrate compact text records for every chapter, marked block, and footnote node present in `graph`
+ * so `/api/corpus.js?mode=graph` answers `A.get(ref)`, `A.label(ref)`, and `A.textOf(ref)` synchronously.
+ * Unmarked chapters carry a ~400-char opening; marked blocks/footnotes carry their full text.
+ */
+export async function loadGraphNodeTexts(archiveDir, graph) {
+  if (!graph || !Array.isArray(graph.nodes) || graph.nodes.length === 0) return [];
+
+  return withArchiveIndex(archiveDir, async (idx) => {
+    ensureGraphTables(idx);
+    const rev = idx.getRevision();
+    const cached = readCachedJson(idx, 'graph_node_texts', rev);
+    if (Array.isArray(cached)) return cached;
+
+    const chapterIds = new Set();
+    const blockNodesByText = new Map(); // textId -> Set<blockOrFnId>
+
+    for (const nd of graph.nodes) {
+      if (!nd || nd.type !== 'passage' || !nd.id) continue;
+      const colon = nd.id.lastIndexOf(':');
+      if (colon > 0) {
+        const tid = nd.id.slice(0, colon);
+        chapterIds.add(tid);
+        let set = blockNodesByText.get(tid);
+        if (!set) {
+          set = new Set();
+          blockNodesByText.set(tid, set);
+        }
+        set.add(nd.id);
+      } else {
+        chapterIds.add(nd.id);
+      }
+    }
+
+    if (chapterIds.size === 0) return [];
+
+    const ids = [...chapterIds];
+    const metaById = new Map();
+    const openingById = new Map();
+
+    const CHUNK = 400;
+    for (let i = 0; i < ids.length; i += CHUNK) {
+      const slice = ids.slice(i, i + CHUNK);
+      const ph = slice.map(() => '?').join(',');
+      const tRows = idx.db
+        .prepare(
+          `SELECT id, work_id, dir_name, file_name, title, label, short, form, author, translator,
+                  words, chars, block_count
+           FROM texts WHERE id IN (${ph}) ORDER BY dir_name ASC`
+        )
+        .all(...slice);
+      for (const r of tRows) {
+        if (!metaById.has(r.id)) metaById.set(r.id, r);
+      }
+      const oRows = idx.db
+        .prepare(
+          `SELECT text_id, substr(content, 1, ${GRAPH_OPENING_CHARS + 60}) AS opening
+           FROM search_docs WHERE kind = 'book' AND text_id IN (${ph})`
+        )
+        .all(...slice);
+      for (const r of oRows) {
+        if (!openingById.has(r.text_id)) openingById.set(r.text_id, r.opening || '');
+      }
+    }
+
+    // Read full JSON only for chapters that have marked block/footnote nodes in the graph
+    const fullByText = new Map();
+    const markedTextIds = [...blockNodesByText.keys()].filter((tid) => metaById.has(tid));
+    if (markedTextIds.length > 0) {
+      for (const ch of idx.getTextsByIds(markedTextIds)) {
+        if (ch && ch.id) fullByText.set(ch.id, ch);
+      }
+    }
+
+    const out = [];
+    for (const tid of ids) {
+      const r = metaById.get(tid);
+      if (!r) continue;
+      const wantedRefs = blockNodesByText.get(tid);
+      const fullCh = wantedRefs ? fullByText.get(tid) : null;
+
+      let blocks = [];
+      let footnotes = [];
+
+      if (fullCh && wantedRefs) {
+        const pickedBlocks = (fullCh.blocks || []).filter((b) => wantedRefs.has(b.id));
+        const pickedFns = (fullCh.footnotes || []).filter((f) => wantedRefs.has(f.id));
+        if (pickedBlocks.length === 0 && fullCh.blocks && fullCh.blocks.length > 0) {
+          const b0 = fullCh.blocks[0];
+          const raw = blockPlainText(b0).slice(0, GRAPH_OPENING_CHARS);
+          blocks = [{ id: b0.id, n: b0.n || 1, type: 'p', kind: 'p', text: raw }];
+        } else {
+          blocks = pickedBlocks;
+        }
+        footnotes = pickedFns;
+      } else {
+        const rawOpening = String(openingById.get(tid) || '').trim();
+        const clipped = rawOpening.length > GRAPH_OPENING_CHARS
+          ? rawOpening.slice(0, GRAPH_OPENING_CHARS).replace(/\s+\S*$/, '') + '…'
+          : rawOpening;
+        if (clipped) {
+          blocks = [{ id: `${tid}:1`, n: 1, type: 'p', kind: 'p', text: clipped }];
+        }
+      }
+
+      out.push({
+        id: r.id,
+        workId: r.work_id,
+        title: r.title,
+        label: r.label,
+        short: r.short,
+        form: r.form,
+        author: r.author,
+        translator: r.translator,
+        words: r.words,
+        chars: r.chars,
+        blockCount: r.block_count,
+        blocks,
+        footnotes,
+        _blocksLoaded: false,
+      });
+    }
+
+    writeCachedJson(idx, 'graph_node_texts', rev, out);
+    return out;
+  });
+}
+
 function blockPlainText(b) {
   if (!b) return '';
-  if (Array.isArray(b.lines)) return b.lines.map((l) => (l && l.text) || '').join('\n');
+  if (Array.isArray(b.lines)) return b.lines.map((l) => (typeof l === 'string' ? l : (l && l.text) || '')).join('\n');
   return typeof b.text === 'string' ? b.text : '';
+}
+
+function pickDensestBlockInChapter(ch, terms) {
+  const blocks = (ch && ch.blocks) || [];
+  if (blocks.length === 0) return null;
+  if (!Array.isArray(terms) || terms.length === 0) return blocks[0];
+  const lowerTerms = terms.map((w) => String(w).toLowerCase());
+  let best = blocks[0];
+  let bestScore = -1;
+  for (let i = 0; i < blocks.length; i++) {
+    const txt = blockPlainText(blocks[i]).toLowerCase();
+    if (!txt) continue;
+    let score = 0;
+    for (let k = 0; k < lowerTerms.length; k++) {
+      let pos = 0;
+      while ((pos = txt.indexOf(lowerTerms[k], pos)) !== -1) {
+        score += 1;
+        pos += lowerTerms[k].length;
+      }
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = blocks[i];
+    }
+  }
+  return best;
 }
 
 function locateTermSpan(text, terms) {
@@ -593,19 +836,19 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
   if (!targetRef) return [];
   const cap = Math.max(1, Math.min(MAX_LINKS_LIMIT, Number(limit) || DEFAULT_LINKS_LIMIT));
 
-  // Ensure relations cache is warm
   await getCachedGraph(archiveDir, { seed: 1 });
 
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
+    ensureGraphTables(idx);
     const rev = idx.getRevision();
     const rel = readCachedJson(idx, 'relations', rev) || { links: [] };
-    const archiveData = idx.loadArchiveData({ includeBlocks: false });
+    const archiveData = idx.loadArchiveData({ includeBlocks: false, includeTexts: false });
 
     const targetTextId = targetRef.includes(':') ? targetRef.split(':')[0] : targetRef;
-    const workTextIds = new Set(
-      (archiveData.texts || []).filter((t) => t.workId === targetRef).map((t) => t.id)
-    );
+    const workTextRows = idx.db.prepare('SELECT id FROM texts WHERE work_id = ?').all(targetRef);
+    const workTextIds = new Set(workTextRows.map((r) => r.id));
+
     const matchesRef = (candidate) => {
       if (!candidate) return false;
       if (candidate === targetRef) return true;
@@ -771,7 +1014,6 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
       }
     }
 
-    // Deduplicate and sort best-first
     const seen = new Set();
     const deduped = [];
     for (const item of rawLinks) {
@@ -782,7 +1024,6 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
     deduped.sort((a, b) => b.priority - a.priority || b.weight - a.weight || (a.id < b.id ? -1 : 1));
     const top = deduped.slice(0, cap);
 
-    // Resolve needed chapters in one pass to hydrate exact block spans
     const neededTextIds = new Set();
     for (const item of top) {
       for (const r of [item.hereRef, item.thereRef]) {
@@ -805,7 +1046,8 @@ export async function getLinksForRef(archiveDir, ref, { limit = DEFAULT_LINKS_LI
       const tid = r.includes(':') ? r.split(':')[0] : r;
       const ch = textMap.get(tid);
       if (ch) {
-        const blk = (ch.blocks || []).find((b) => b.id === r) || (ch.blocks || [])[0];
+        const blk = (r.includes(':') ? (ch.blocks || []).find((b) => b.id === r) : null) ||
+          pickDensestBlockInChapter(ch, terms);
         if (blk) {
           const span = locateTermSpan(blockPlainText(blk), terms);
           return { ref: blk.id, start: span.start, end: span.end, quote: span.quote };

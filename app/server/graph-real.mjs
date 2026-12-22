@@ -101,14 +101,16 @@ function fnv1aHash(str) {
  * Extract distinctive word counts and the densest block id for each word in a chapter's blocks.
  * Returns top `maxTerms` entries as `[word, count, bestBlockId]`.
  */
-export function extractChapterTerms(blocks, textId = '', maxTerms = 80) {
+export function extractChapterTerms(blocks, textId = '', maxTerms = 0) {
   const tf = new Map();
   const bestBlock = new Map(); // word -> [maxBlockCount, blockId]
   const list = Array.isArray(blocks) ? blocks : [];
 
   for (let bi = 0; bi < list.length; bi++) {
     const b = list[bi];
-    const raw = b && b.lines ? b.lines.map((l) => (l && l.text) || '').join(' ') : ((b && b.text) || '');
+    const raw = b && b.lines
+      ? b.lines.map((l) => (typeof l === 'string' ? l : (l && l.text) || '')).join(' ')
+      : ((b && b.text) || '');
     if (!raw || BOILERPLATE_RE.test(raw)) continue;
     const cleaned = raw.toLowerCase().replace(/['’][a-z]+/g, ' ');
     const matches = cleaned.match(/[a-z]{5,}/g);
@@ -136,7 +138,7 @@ export function extractChapterTerms(blocks, textId = '', maxTerms = 80) {
     entries.push([w, count, bb ? bb[1] : '']);
   }
   entries.sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
-  return entries.length > maxTerms ? entries.slice(0, maxTerms) : entries;
+  return maxTerms > 0 && entries.length > maxTerms ? entries.slice(0, maxTerms) : entries;
 }
 
 /**
@@ -1638,17 +1640,46 @@ function serializeSafeJson(data) {
  * server-computed real graph (instant in the browser and in Web Workers, deterministic per seed).
  */
 export function buildClientGraphSource(corpusData, opts = {}) {
-  const precomputed = opts && opts.precomputed ? opts.precomputed : buildRealGraph(corpusData, { seed: 1 });
-  const graphJson = serializeSafeJson(precomputed);
+  const lazy = Boolean(opts && opts.lazy);
+  const precomputed = lazy
+    ? null
+    : (opts && opts.precomputed ? opts.precomputed : buildRealGraph(corpusData, { seed: 1 }));
+  const graphJson = precomputed ? serializeSafeJson(precomputed) : 'null';
+  const todayYr = yearFrom(corpusData && corpusData.meta && corpusData.meta.today, new Date().getFullYear());
   return `
   // ---------------------------------------------------------------------------------------------
-  // Real-archive graph builder: makeGraph(opts) and graphToTyped(g), backed by app/server/graph-real.mjs.
+  // Real-archive graph builder: makeGraph(opts), loadGraph(opts), loadLinks(ref), and graphToTyped(g).
   // Built strictly from real archive items. Deterministic and empty-archive safe.
   // ---------------------------------------------------------------------------------------------
   var GRAPH_TYPES = ${JSON.stringify(GRAPH_TYPES)};
   var GRAPH_EDGE_KINDS = ${JSON.stringify(GRAPH_EDGE_KINDS)};
   var GRAPH_PROVENANCES = ${JSON.stringify(GRAPH_PROVENANCES)};
   var PRECOMPUTED_GRAPH = ${graphJson};
+  var GRAPH_INFLIGHT = Object.create(null);
+
+  function emptyGraph(seed) {
+    var byType = {}, byKind = {}, byProv = {};
+    GRAPH_TYPES.forEach(function (x) { byType[x] = 0; });
+    GRAPH_EDGE_KINDS.forEach(function (x) { byKind[x] = 0; });
+    GRAPH_PROVENANCES.forEach(function (x) { byProv[x] = 0; });
+    return {
+      nodes: [],
+      edges: [],
+      clusters: [],
+      types: GRAPH_TYPES.slice(),
+      edgeKinds: GRAPH_EDGE_KINDS.slice(),
+      provenances: GRAPH_PROVENANCES.slice(),
+      rule: null,
+      left: { chapters: 0 },
+      stats: {
+        nodes: 0, edges: 0, real: 0, synthetic: 0, clusters: 0,
+        edgesPerNode: 0, avgDegree: 0, medianDegree: 0, p90Degree: 0, p99Degree: 0,
+        maxDegree: 0, isolated: 0, interClusterRatio: 0, largestCluster: 0, smallestCluster: 0,
+        yearRange: [${todayYr}, ${todayYr}], byType: byType, byKind: byKind, byProvenance: byProv,
+        seed: seed, ms: 0,
+      },
+    };
+  }
 
   function cloneRealGraph(src, seed) {
     var nodes = src.nodes.map(function (n) {
@@ -1712,7 +1743,61 @@ export function buildClientGraphSource(corpusData, opts = {}) {
   function makeGraph(opts) {
     opts = opts || {};
     var seed = (opts.seed != null ? opts.seed : 1) | 0;
+    if (!PRECOMPUTED_GRAPH) return emptyGraph(seed);
     return cloneRealGraph(PRECOMPUTED_GRAPH, seed);
+  }
+
+  function loadGraph(opts) {
+    opts = opts || {};
+    var seed = (opts.seed != null ? opts.seed : 1) | 0;
+    var group = opts.group ? String(opts.group) : '';
+    if (!group && PRECOMPUTED_GRAPH && !opts.force) {
+      return Promise.resolve(cloneRealGraph(PRECOMPUTED_GRAPH, seed));
+    }
+    if (typeof fetch !== 'function') {
+      return Promise.reject(new Error('Graph cannot be fetched in this environment.'));
+    }
+    var key = group + '|' + seed;
+    if (GRAPH_INFLIGHT[key] && !opts.force) return GRAPH_INFLIGHT[key];
+    var qs = [];
+    if (group) qs.push('group=' + encodeURIComponent(group));
+    if (seed !== 1) qs.push('seed=' + encodeURIComponent(String(seed)));
+    var url = '/api/graph' + (qs.length ? '?' + qs.join('&') : '');
+    var req = fetch(url, { cache: 'no-store' })
+      .then(function (res) {
+        if (res.status === 404) throw new Error('Graph group not found.');
+        if (!res.ok) throw new Error('Could not load graph.');
+        return res.json();
+      }, function () {
+        throw new Error('Could not reach the local server.');
+      })
+      .then(function (g) {
+        delete GRAPH_INFLIGHT[key];
+        if (!group && seed === 1) PRECOMPUTED_GRAPH = g;
+        return g;
+      }, function (err) {
+        delete GRAPH_INFLIGHT[key];
+        throw err instanceof Error ? err : new Error('Could not load graph.');
+      });
+    GRAPH_INFLIGHT[key] = req;
+    return req;
+  }
+
+  function loadLinks(ref, opts) {
+    opts = opts || {};
+    if (!ref) return Promise.resolve([]);
+    if (typeof fetch !== 'function') {
+      return Promise.reject(new Error('Links cannot be fetched in this environment.'));
+    }
+    var qs = 'ref=' + encodeURIComponent(String(ref));
+    if (opts.limit != null) qs += '&limit=' + encodeURIComponent(String(opts.limit));
+    return fetch('/api/links?' + qs, { cache: 'no-store' })
+      .then(function (res) {
+        if (!res.ok) throw new Error('Could not load links.');
+        return res.json();
+      }, function () {
+        throw new Error('Could not reach the local server.');
+      });
   }
 
   function graphToTyped(g) {
@@ -1799,6 +1884,8 @@ export function buildClientGraphSource(corpusData, opts = {}) {
   }
 
   Object.defineProperty(A, 'makeGraph', { value: makeGraph, enumerable: false, writable: true, configurable: true });
+  Object.defineProperty(A, 'loadGraph', { value: loadGraph, enumerable: false, writable: true, configurable: true });
+  Object.defineProperty(A, 'loadLinks', { value: loadLinks, enumerable: false, writable: true, configurable: true });
   Object.defineProperty(A, 'graphToTyped', { value: graphToTyped, enumerable: false, writable: true, configurable: true });
 `;
 }

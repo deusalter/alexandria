@@ -3937,7 +3937,7 @@ export class ArchiveIndex extends EventEmitter {
     });
   }
 
-  loadArchiveData({ includeBlocks = true } = {}) {
+  loadArchiveData({ includeBlocks = true, includeTexts = true } = {}) {
     this._ensureOpen();
     const db = this.db;
 
@@ -3952,6 +3952,7 @@ export class ArchiveIndex extends EventEmitter {
     for (let i = 0; i < workRows.length; i++) {
       const w = parseCachedJson(workRows[i].meta_json);
       w.anchorTexts = [];
+      w.chapterCount = 0;
       w.annotationsInCorpus = 0;
       w.annotationCount = 0;
       works.push(w);
@@ -3962,59 +3963,97 @@ export class ArchiveIndex extends EventEmitter {
       list.push(w);
     }
 
-    // 2. Texts (ordered by book dir_name naturalSort, then chapter seq)
-    const textRows = db
-      .prepare(
-        `SELECT dir_name, file_name, id, work_id, seq, title, label, short, form, author, translator, source_json,
-                words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
-         FROM texts`
-      )
-      .all();
-    textRows.sort((a, b) => {
-      const da = dirOrder.get(a.dir_name) ?? 1e9;
-      const dbIdx = dirOrder.get(b.dir_name) ?? 1e9;
-      if (da !== dbIdx) return da - dbIdx;
-      return a.seq - b.seq;
-    });
-
-    const sourceCache = new Map();
-    const texts = new Array(textRows.length);
-    for (let i = 0; i < textRows.length; i++) {
-      const r = textRows[i];
-      let src = sourceCache.get(r.source_json);
-      if (src === undefined) {
-        src = parseCachedJson(r.source_json);
-        sourceCache.set(r.source_json, src);
+    // 2. Texts (full chapter list OR fast per-work count + essential chapter records when includeTexts=false)
+    let texts;
+    let totalTextCount = 0;
+    let totalTextWords = 0;
+    let totalTextBlocks = 0;
+    const essentialTextIds = !includeTexts ? new Set() : null;
+    if (!includeTexts) {
+      const countRows = db
+        .prepare('SELECT dir_name, COUNT(*) AS c, COALESCE(SUM(words), 0) AS w, COALESCE(SUM(block_count), 0) AS b FROM texts GROUP BY dir_name')
+        .all();
+      const firstRows = db
+        .prepare('SELECT dir_name, id FROM texts WHERE seq = 0')
+        .all();
+      const firstByDir = new Map();
+      for (const r of firstRows) firstByDir.set(r.dir_name, r.id);
+      for (const r of countRows) {
+        const c = Number(r.c) || 0;
+        totalTextCount += c;
+        totalTextWords += Number(r.w) || 0;
+        totalTextBlocks += Number(r.b) || 0;
+        const w = workByDir.get(r.dir_name);
+        if (w) {
+          w.chapterCount = c;
+          const firstId = w.startTextId || firstByDir.get(r.dir_name) || null;
+          if (firstId) {
+            w.anchorTexts = [firstId];
+            essentialTextIds.add(firstId);
+          }
+        }
       }
-      const extra = r.extra_json && r.extra_json !== '{}' ? parseCachedJson(r.extra_json) : null;
-      const body = includeBlocks
-        ? this._readChapterBlocksSync(r.id, r.dir_name, r.file_name)
-        : null;
-      const obj = {
-        ...(extra || {}),
-        id: r.id,
-        workId: r.work_id,
-        title: r.title,
-        label: r.label,
-        short: r.short,
-        form: r.form,
-        author: r.author,
-        translator: r.translator,
-        source: src,
-        words: r.words,
-        chars: r.chars,
-        blockCount: r.block_count,
-        paragraphs: r.paragraphs,
-        speeches: r.speeches,
-        stanzas: r.stanzas,
-        lines: r.lines,
-        blocks: body ? body.blocks : [],
-        footnotes: body ? body.footnotes : [],
-        ...(includeBlocks ? {} : { _blocksLoaded: false }),
-      };
-      texts[i] = obj;
-      const w = workByDir.get(r.dir_name);
-      if (w) w.anchorTexts.push(r.id);
+      texts = [];
+    } else {
+      const textRows = db
+        .prepare(
+          `SELECT dir_name, file_name, id, work_id, seq, title, label, short, form, author, translator, source_json,
+                  words, chars, block_count, paragraphs, speeches, stanzas, lines, extra_json
+           FROM texts`
+        )
+        .all();
+      textRows.sort((a, b) => {
+        const da = dirOrder.get(a.dir_name) ?? 1e9;
+        const dbIdx = dirOrder.get(b.dir_name) ?? 1e9;
+        if (da !== dbIdx) return da - dbIdx;
+        return a.seq - b.seq;
+      });
+
+      const sourceCache = new Map();
+      texts = new Array(textRows.length);
+      totalTextCount = textRows.length;
+      for (let i = 0; i < textRows.length; i++) {
+        const r = textRows[i];
+        totalTextWords += Number(r.words) || 0;
+        totalTextBlocks += Number(r.block_count) || 0;
+        let src = sourceCache.get(r.source_json);
+        if (src === undefined) {
+          src = parseCachedJson(r.source_json);
+          sourceCache.set(r.source_json, src);
+        }
+        const extra = r.extra_json && r.extra_json !== '{}' ? parseCachedJson(r.extra_json) : null;
+        const body = includeBlocks
+          ? this._readChapterBlocksSync(r.id, r.dir_name, r.file_name)
+          : null;
+        const obj = {
+          ...(extra || {}),
+          id: r.id,
+          workId: r.work_id,
+          title: r.title,
+          label: r.label,
+          short: r.short,
+          form: r.form,
+          author: r.author,
+          translator: r.translator,
+          source: src,
+          words: r.words,
+          chars: r.chars,
+          blockCount: r.block_count,
+          paragraphs: r.paragraphs,
+          speeches: r.speeches,
+          stanzas: r.stanzas,
+          lines: r.lines,
+          blocks: body ? body.blocks : [],
+          footnotes: body ? body.footnotes : [],
+          ...(includeBlocks ? {} : { _blocksLoaded: false }),
+        };
+        texts[i] = obj;
+        const w = workByDir.get(r.dir_name);
+        if (w) {
+          w.anchorTexts.push(r.id);
+          w.chapterCount += 1;
+        }
+      }
     }
 
     // 3. Annotations (assign fallback a-001.. ids in file naturalSort + row seq order, then sort by date/id)
@@ -4099,9 +4138,105 @@ export class ArchiveIndex extends EventEmitter {
     // 8. State
     const state = this.getState();
 
+    // When texts are omitted (lean mode), still verify any saved default text id and include
+    // lightweight chapter metadata for each book's first chapter, default text, and any chapter
+    // referenced by annotations, summons, or agent memory so A.label(ref) never shows raw ids.
+    let verifiedLastText = null;
+    if (!includeTexts) {
+      if (state && typeof state === 'object') {
+        const stDef = state.defaults && typeof state.defaults === 'object' ? state.defaults : {};
+        for (const cand of [state.lastText, stDef.text, state['last.reader']]) {
+          if (typeof cand === 'string' && cand) {
+            const hit = db.prepare('SELECT id FROM texts WHERE id = ? LIMIT 1').get(cand);
+            if (hit) {
+              verifiedLastText = hit.id;
+              essentialTextIds.add(hit.id);
+              break;
+            }
+          }
+        }
+      }
+      const addRefTextId = (ref) => {
+        if (typeof ref !== 'string' || !ref) return;
+        const colon = ref.lastIndexOf(':');
+        const tid = colon > 0 ? ref.slice(0, colon) : ref;
+        if (tid.startsWith('t-')) essentialTextIds.add(tid);
+      };
+      for (const a of annotations) {
+        if (a.textId) essentialTextIds.add(a.textId);
+        addRefTextId(a.target);
+        for (const l of a.links || []) addRefTextId(l);
+      }
+      for (const s of summons) {
+        if (s.anchor && s.anchor.ref) addRefTextId(s.anchor.ref);
+        if (s.residue && Array.isArray(s.residue.crossrefs)) {
+          for (const c of s.residue.crossrefs) {
+            addRefTextId(c.from);
+            addRefTextId(c.to);
+          }
+        }
+      }
+      for (const aid of AGENT_IDS) {
+        const mem = agentMemory[aid] || {};
+        for (const x of mem.interpretations || []) addRefTextId(x.target);
+        for (const x of mem.hypotheses || []) {
+          for (const ev of x.evidence || []) addRefTextId(ev.ref);
+        }
+        for (const x of mem.research || []) {
+          for (const sr of x.sources || []) addRefTextId(sr.ref);
+        }
+      }
+
+      if (essentialTextIds.size > 0) {
+        const idsArr = [...essentialTextIds];
+        const fetched = [];
+        const seenIds = new Set();
+        const CHUNK = 400;
+        for (let i = 0; i < idsArr.length; i += CHUNK) {
+          const slice = idsArr.slice(i, i + CHUNK);
+          const ph = slice.map(() => '?').join(',');
+          const rows = db
+            .prepare(
+              `SELECT dir_name, seq, id, work_id, title, label, short, form, words, chars, block_count
+               FROM texts WHERE id IN (${ph})`
+            )
+            .all(...slice);
+          for (const r of rows) {
+            if (seenIds.has(r.id)) continue;
+            seenIds.add(r.id);
+            fetched.push(r);
+          }
+        }
+        fetched.sort((a, b) => {
+          const da = dirOrder.get(a.dir_name) ?? 1e9;
+          const dbIdx = dirOrder.get(b.dir_name) ?? 1e9;
+          if (da !== dbIdx) return da - dbIdx;
+          return a.seq - b.seq;
+        });
+        texts = fetched.map((r) => ({
+          id: r.id,
+          workId: r.work_id,
+          title: r.title,
+          label: r.label,
+          short: r.short,
+          form: r.form,
+          words: r.words,
+          chars: r.chars,
+          blockCount: r.block_count,
+          blocks: [],
+          footnotes: [],
+          _blocksLoaded: false,
+        }));
+      }
+    }
+
     return {
       works,
       texts,
+      totalTextCount,
+      totalTextWords,
+      totalTextBlocks,
+      verifiedLastText,
       annotations,
       manuscripts,
       memories,
@@ -4109,6 +4244,65 @@ export class ArchiveIndex extends EventEmitter {
       summons,
       state,
     };
+  }
+
+  /**
+   * Accent- and case-insensitive chapter title lookup for Go to (`GET /api/texts?q=&limit=40`).
+   * Matches when every query word appears across work title, work short name, chapter title, or chapter short name.
+   */
+  searchTextsByName(rawQuery, { limit = 40 } = {}) {
+    this._ensureOpen();
+    const norm = (s) =>
+      String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase();
+    const words = norm(rawQuery).trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) return [];
+    const cap = Math.max(1, Math.min(100, Number(limit) || 40));
+
+    const rev = this.getRevision();
+    if (!this._chapterNameCache || this._chapterNameCache.revision !== rev) {
+      const worksByDir = new Map();
+      for (const w of this.db.prepare('SELECT dir_name, title, short FROM works').all()) {
+        worksByDir.set(w.dir_name, `${w.title || ''} ${w.short || ''}`);
+      }
+      const rows = this.db
+        .prepare('SELECT dir_name, seq, id, work_id, title, short FROM texts ORDER BY dir_name ASC, seq ASC')
+        .all();
+      const seen = new Set();
+      const entries = [];
+      for (const r of rows) {
+        if (seen.has(r.id)) continue;
+        seen.add(r.id);
+        const wStr = worksByDir.get(r.dir_name) || '';
+        entries.push({
+          id: r.id,
+          workId: r.work_id,
+          title: r.title,
+          short: r.short,
+          haystack: norm(`${wStr} ${r.title || ''} ${r.short || ''}`),
+        });
+      }
+      this._chapterNameCache = { revision: rev, entries };
+    }
+
+    const out = [];
+    const entries = this._chapterNameCache.entries;
+    for (let i = 0; i < entries.length && out.length < cap; i++) {
+      const e = entries[i];
+      let ok = true;
+      for (let w = 0; w < words.length; w++) {
+        if (!e.haystack.includes(words[w])) {
+          ok = false;
+          break;
+        }
+      }
+      if (ok) {
+        out.push({ id: e.id, workId: e.workId, title: e.title, short: e.short });
+      }
+    }
+    return out;
   }
 
   // ---------- File Watcher ----------
