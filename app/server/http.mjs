@@ -113,7 +113,9 @@ export async function readJsonBody(req, maxBytes = MAX_JSON_BYTES) {
       }
       const tail = decoder.end();
       if (tail) parts.push(tail);
-      resolve(parts.join(''));
+      const joined = parts.join('');
+      parts.length = 0;
+      resolve(joined);
     });
 
     req.on('error', (err) => {
