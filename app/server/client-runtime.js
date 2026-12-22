@@ -405,6 +405,8 @@
       if (A.meta && A.meta.indexing && A.meta.indexing.active) return false;
       return true;
     }
+    // Chapters fetched one by one are here, but the book does not name them yet.
+    if ((w.anchorTexts || []).length < expected) return false;
     var count = 0;
     for (var i = 0; i < A.texts.length; i++) {
       if (A.texts[i].workId === workId) count++;

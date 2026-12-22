@@ -2,6 +2,7 @@
 // in, on a thread. Mostly nothing does. It takes only room that is free, never moves the page, does not change while you
 // type, and goes with the paragraph or with Esc.
 import { EditorView } from '../vendor/codemirror/view.js';
+import { keyLabel } from '../js/commands.js';
 import { h } from '../js/dom.js';
 import { textOf } from '../reader/set.js';
 import { pictureIn } from '../studio/picture.js';
@@ -29,7 +30,7 @@ export function around(text, start, end) {
   const before = text.slice(0, start), after = text.slice(end), a = Math.max(0, before.length - 180), s = a ? before.slice(a).replace(/^.*?[.!?]["”’)]*\s+|^\S*\s+/s, '') : before, t = after.length > 180 ? after.slice(0, 180).replace(/(?<=[.!?]["”’)]*)\s+[^.!?]*$|\s+\S*$/s, '') : after; return [s, t];
 }
 
-// room: { id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, to), quote(q), busy() }
+// room: { id, A, api, go, store, agentName, view(), sides(), narrow(), readAt(workId, { text, block, start, end }), quote(q), busy() }
 export function makeNear(room) {
   const key = 'near.' + room.id; let timer = 0, turn = 0, dead = false, here = null, asked = '', quiet = false, it = null, el = null, thread = null, whole = false, dy = 0, none = false, away = [];
   const on = () => READY && !none && room.store.get('type.studio', {}).near !== false;
@@ -42,7 +43,8 @@ export function makeNear(room) {
   function update(u) {
     if (!on()) { if (here || el) leave(); return; }
     if (u.docChanged && here) { here.from = u.changes.mapPos(here.from, 1); here.to = u.changes.mapPos(here.to, -1); }
-    if (u.docChanged || u.selectionSet) {
+    const r = u.state.selection.main, inside = !u.docChanged && !r.empty && here && r.from >= here.from && r.to <= here.to;   // words chosen in the same paragraph: you are still there
+    if ((u.docChanged || u.selectionSet) && !inside) {
       const p = paragraph(u.state), same = p && here && p.from <= here.to && p.to >= here.from && p.n === here.n, wrote = !same || p.text !== here.text; if (!same) leave(); if (p) here = p;
       if (p && u.docChanged && wrote) {   /* what changes elsewhere in the draft is no reason to ask, or not to */ clearTimeout(timer); turn++; if (!quiet && !it && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete'))) timer = setTimeout(ask, REST); }
     }
@@ -61,12 +63,12 @@ export function makeNear(room) {
   function draw() {
     const held = el?.contains(document.activeElement), agent = it.judged && it.agent, side = agent && SIDE[it.relation] || 'for', by = h('div', { class: 'near-by' }, h('span', null, from()), agent ? h('b', null, room.agentName(agent)) : null), cls = `near even ${side}${agent ? ' signed' : ''}${whole ? ' whole' : ''}`, P = room.sides()?.P; if (!P) return take();
     if (!el) { el = h('div'); thread = h('div', { class: 'near-thread', 'aria-hidden': 'true' }); P.body.append(thread, el); el.addEventListener('mousedown', (e) => { if (!whole) e.preventDefault(); }); el.addEventListener('click', () => { if (!whole) open(); }); el.addEventListener('keydown', keys); el.addEventListener('focusout', (e) => { if (whole && !el.contains(e.relatedTarget) && document.hasFocus()) fold(); }); }
-    el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${it.quote}`, title: 'Alt W' })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
+    el.className = cls; if (agent) el.dataset.agent = agent; for (const [k, v] of Object.entries(whole ? { role: 'group', tabindex: '-1', 'aria-label': from(), title: '' } : { role: 'button', tabindex: '-1', 'aria-label': `${from()}: ${it.quote}`, title: keyLabel('Alt W') })) if (v) el.setAttribute(k, v); else el.removeAttribute(k);
     el.replaceChildren(...(whole ? [h('p', { class: 'near-words' }, it.rest[0] ? h('span', null, it.rest[0]) : null, it.quote, it.rest[1] ? h('span', null, it.rest[1]) : null), by, h('div', { class: 'near-acts' }, word('Open', read), it.kind === 'book' && it.workId && it.textId ? word('Quote', quote) : null, word('Not this', never))] : [h('p', { class: 'near-words' }, it.quote), by])); if (held) el.querySelector('button')?.focus({ preventScroll: true });
   }
   // Beside its paragraph, where nothing else stands. A footnote that needs the place has it.
   function settle(first) {
-    const mine = it; room.view().requestMeasure({ key: keys, read: (view) => {
+    if (!el) return; const mine = it; if (first) el.style.width = Math.min(room.sides().P.right.getBoundingClientRect().width, 300) + 'px'; room.view().requestMeasure({ key: keys, read: (view) => {
       if (!el || it !== mine || !here) return null; const P = room.sides().P, body = P.body.getBoundingClientRect(), m = P.right.getBoundingClientRect(), a = view.coordsAtPos(here.from, 1), b = view.coordsAtPos(Math.min(here.to, view.state.doc.length), -1); if (!a || !b) return first ? { gone: true } : null; if (room.narrow() || m.width < 150) return { gone: true };
       const top = a.top - body.top, end = b.bottom - body.top, page = view.scrollDOM.getBoundingClientRect(), H = el.offsetHeight, taken = P.items.right.filter((x) => x.el.isConnected && !x.el.hidden).map((x) => { const r = x.el.getBoundingClientRect(); return [r.top - body.top, r.bottom - body.top]; }), bottom = page.bottom - body.top - 64;
       if (first) { const from = Math.max(top, page.top - body.top + GAP); let y = freeAt(from, Math.max(top, end - 24, end > from ? from : 0), H, taken); if (y != null && y + H > bottom) { y = bottom - H; if (y + H < from || taken.some(([p, q]) => y < q + GAP && y + H + GAP > p)) y = null; } if (y == null) return { gone: true }; dy = y - top; }   /* near the foot of the page it stands a little higher */ else if (!whole && taken.some(([p, q]) => top + dy < q && top + dy + H > p)) return { gone: true };
@@ -83,10 +85,10 @@ export function makeNear(room) {
     else if (e.key === 'Tab') { const to = i + (e.shiftKey ? -1 : 1); if (!all[to]) { e.preventDefault(); room.view().focus(); } }
   }
   const back = () => { room.view().focus(); take(); };
-  function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { textId: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
+  function read() { const x = it; if (x.kind === 'book' && x.workId) { room.view().focus(); fold(); room.readAt(x.workId, { text: x.textId, block: x.blockId, start: x.start, end: x.end }); } else room.go(x.open); }
   function quote() { const x = it, work = room.A.get(x.workId) || { id: x.workId }; quiet = true; back(); room.quote({ text: x.quote, work, textId: x.textId, block: x.blockId }); }
   function never() { room.store.set(key, put(kept(), it)); quiet = true; back(); }
   // Esc: this one goes, and nothing else comes beside this paragraph until you have been somewhere else.
   function hush(target) { if (!it || whole || !room.view().contentDOM.contains(target)) return false; away = put(away, it); quiet = true; take(); return true; }
-  return { extensions: [EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) leave(); }, destroy() { dead = true; leave(); } };
+  return { extensions: [EditorView.updateListener.of(update)], hush, open: () => (whole ? (room.view().focus(), fold(), true) : open()), get up() { return !!it; }, get whole() { return whole; }, retune() { if (!on()) leave(); }, again() { if (el) settle(); }, destroy() { dead = true; leave(); } };
 }
