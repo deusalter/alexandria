@@ -159,7 +159,7 @@ try {
   await runner.check('a PDF with its words: each printed page is numbered at the line where it begins, and O brings that page beside them', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html#reader/${textImp.texts[0]}`); await page.waitForSelector(words + ' .leaf-no');
     equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
-    ok(await page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="2"]'), b = p.closest('.blk'); return b.textContent.includes('Tidal Observations') && b.dataset.block && !b._text.includes('p. 2'); }), 'the number stands where the page begins, and is not one of the words');
+    ok(await page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="2"]'), b = p.closest('.blk'); return b.textContent.replaceAll('\u00ad', '').includes('Tidal Observations') && b.dataset.block && !b._text.includes('p. 2'); }), 'the number stands where the page begins, and is not one of the words');
     ok(await page.isHidden('.original'), 'closed at first');
     await page.keyboard.press('o'); await drawn(1);
     const size = await page.locator('.orig-page').evaluate((c) => [c.width, c.height]); ok(size[0] > 300 && size[1] > size[0], 'too small to read: ' + size);
