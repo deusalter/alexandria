@@ -127,12 +127,23 @@ try {
     must(near < 40, `the slip stands ${near} px from the words`);
   });
 
+  /** Closed to its few words in the margin and opened again, with what the server has kept of it read. */
+  const reopen = async () => {
+    await page.keyboard.press('Escape');
+    await slip.waitFor({ state: 'detached' });
+    const read = page.waitForResponse('**/api/conversations/*');
+    await page.locator('.margin.left .gloss button').click();
+    await slip.waitFor();
+    await (await read).finished();
+    await page.evaluate(() => new Promise(done => setTimeout(done))); // and the page has seen it
+  };
   await runner.check('a second agent answers the same question unseen, and what divides them is said', async () => {
     next = { fail: 'Codex is signed out.' };
     await page.click('.dl-foot >> text=Codex too');
     await page.waitForSelector('.dl-failed');
     const q = asked.at(-1);
     must(q.agent === 'codex' && q.blind === true && !q.prompt && q.threadId, `sent ${JSON.stringify(q)}`);
+    await reopen();
     next = { text: 'It says that a coast is a habit.' + LONG, crux: 'A decision, or a habit?' };
     await page.click('.dl-again button');
     await page.waitForSelector('.dl-crux');
@@ -191,6 +202,13 @@ try {
     await page.keyboard.press('Escape');
     await rests();
     must((await wordsOf()).at(-1).includes('It begins'), 'what had come is gone');
+    await reopen();
+    next = { text: 'It goes out with the tide.', hold: true };
+    await page.click('.dl-again button');
+    await page.waitForFunction(() => /It goes out/.test(document.querySelector('.dl-said').innerText));
+    await page.keyboard.press('Escape'); // it is stopped, not closed
+    await rests();
+    must((await slip.count()) === 1, 'opened again and tried again, Esc closes it instead of stopping the answer');
     next = { fail: 'Codex is signed out.' };
     slow = 2;
     await page.click('.dl-again button');
@@ -233,9 +251,9 @@ try {
     await slip.waitFor();
     await address('#reader/' + book.text);
     const before = await page.locator('.dl-said').innerText();
-    must(/It goes on/.test(before), 'the last answer is not there at once');
     kept();
     await page.unroute('**/api/conversations/*', hold);
+    must(/It goes on/.test(before), 'the last answer is not there at once');
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
     for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
@@ -254,6 +272,34 @@ try {
     await gloss.locator('button').click();
     await page.waitForFunction(() => document.querySelectorAll('.dl-said .dl-fold').length === 2);
     must((await page.locator('.dl-fold').first().innerText()) === 'What is this about?', 'the first question');
+    await page.keyboard.press('Escape');
+  });
+
+  await runner.check('what you go on with is not taken back by an older copy that comes late', async () => {
+    let release = () => {};
+    const late = new Promise(done => (release = done)),
+      hold = async route => {
+        const old = await route.fetch();
+        await late;
+        await route.fulfill({ response: old }).catch(() => {});
+      };
+    await page.route('**/api/conversations/*', hold);
+    try {
+      await page.locator('.margin.left .gloss button').click();
+      await slip.waitFor();
+      next = { text: 'Still here.' };
+      await ask('Are you there?');
+      await page.waitForFunction(() => /Still here/.test(document.querySelector('.dl-said').innerText));
+      await rests();
+      const read = page.waitForResponse('**/api/conversations/*');
+      release();
+      await (await read).finished();
+      await page.evaluate(() => new Promise(done => setTimeout(done)));
+      must(/Still here/.test(await page.locator('.dl-said').innerText()), 'the last answer has gone');
+    } finally {
+      release();
+      await page.unroute('**/api/conversations/*', hold);
+    }
     await page.keyboard.press('Escape');
   });
 
