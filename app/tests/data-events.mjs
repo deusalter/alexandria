@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout, getActiveArchiveIndex } from '../server/archive.mjs';
+import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
@@ -296,6 +296,26 @@ async function run() {
         .slice(patchIdx, delIdx)
         .filter((e) => e.event === 'change' && e.data.changes.some((c) => c.kind === 'work' && c.id === 'w-sea'));
       assert.equal(patchEvents.length, 1, `Expected 1 work change event on PATCH, got ${patchEvents.length}`);
+    });
+
+    // 3d. Long-running scoped mutation (e.g. /api/summon) must not silence unrelated SSE events
+    await check('unrelated disk edits still stream on /api/events while a long-running summon mutation is open', async () => {
+      const startIdx = sse1.events.length;
+      beginArchiveMutation(tmpArchive, ['summons'], { clientId: 'win-summon-open' });
+      try {
+        await atomicWriteFile(
+          path.join(tmpArchive, 'memory', 'notes', 'Research', 'DuringSummon.md'),
+          '# Written during open summon\n\nMust stream without waiting for summon to finish.\n'
+        );
+        const ev = await sse1.waitFor(
+          (e) => e.event === 'change' && e.data.changes.some((c) => c.id === 'note:Research/DuringSummon.md'),
+          4000,
+          startIdx
+        );
+        assert.equal(ev.data.clientId, undefined, 'Unrelated disk edit during open summon must not carry summon clientId');
+      } finally {
+        await endArchiveMutation(tmpArchive, ['summons'], { clientId: 'win-summon-open' });
+      }
     });
 
     // 4. Last-Event-ID replays missed events across reconnects

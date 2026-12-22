@@ -1533,11 +1533,15 @@ export class ArchiveIndex extends EventEmitter {
 
   async flushWatchChanges() {
     if (this.closed) return null;
-    if (!this._watchNeedsFullScan && this._watchDirtyPaths.size === 0) return null;
     if (this._watchTimer) {
       clearTimeout(this._watchTimer);
       this._watchTimer = null;
     }
+    // Wait for any watcher scan already in flight inside _syncQueue so it cannot pick up a
+    // subsequent HTTP write without its clientId.
+    await this._syncQueue;
+    if (this.closed) return null;
+    if (!this._watchNeedsFullScan && this._watchDirtyPaths.size === 0) return null;
     return this.sync({ clientId: null });
   }
 
@@ -1567,7 +1571,7 @@ export class ArchiveIndex extends EventEmitter {
           (sp) =>
             wp === sp ||
             wp.startsWith(`${sp}/`) ||
-            (sp === 'books:meta' && wp.startsWith('books/'))
+            (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
         );
         if (covered) this._watchDirtyPaths.delete(wp);
       }
@@ -4216,13 +4220,48 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
+  _pathOverlapsPendingScope(wp) {
+    if (this._pendingFullMutations > 0) return true;
+    for (const sp of this._pendingMutationScopes.keys()) {
+      if (
+        wp === sp ||
+        wp.startsWith(`${sp}/`) ||
+        sp.startsWith(`${wp}/`) ||
+        (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   _scheduleWatchSync() {
     if (this._watchTimer) clearTimeout(this._watchTimer);
     this._watchTimer = setTimeout(() => {
       this._watchTimer = null;
       if (this.closed) return;
       if (this._hasPendingMutations()) {
-        this._scheduleWatchSync();
+        if (this._pendingFullMutations > 0 || this._watchNeedsFullScan) {
+          this._scheduleWatchSync();
+          return;
+        }
+        // Flush any dirty watcher paths outside active mutation scopes right away so long-running
+        // requests (like /api/summon or /api/arrange) never silence unrelated SSE events.
+        const readyPaths = [];
+        for (const wp of [...this._watchDirtyPaths]) {
+          if (!this._pathOverlapsPendingScope(wp)) {
+            readyPaths.push(wp);
+            this._watchDirtyPaths.delete(wp);
+          }
+        }
+        if (readyPaths.length > 0) {
+          this.sync({ dirtyPaths: new Set(readyPaths), clientId: null }).catch((err) => {
+            if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
+          });
+        }
+        if (this._watchDirtyPaths.size > 0) {
+          this._scheduleWatchSync();
+        }
         return;
       }
       this.sync().catch((err) => {
