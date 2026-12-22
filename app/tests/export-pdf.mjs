@@ -334,6 +334,76 @@ try {
       assert.equal(fRes.footnoteOverlaps, 0, `Expected 0 footnote/body overlaps at ${trimSize}, got ${fRes.footnoteOverlaps}`);
       assert.ok(fRes.pageCount >= 3, `Expected >= 3 pages for >2-page footnote at ${trimSize}, got ${fRes.pageCount}`);
       assert.equal(fRes.footnoteCount, 3);
+      assert.ok(fRes.placedFootnoteWords >= 500, `Expected all footnote words placed at ${trimSize}, got ${fRes.placedFootnoteWords}`);
+    }
+
+    // Regression: long paragraphs with an oversized note at paragraph 5 (Case A), multiple mixed notes across pages (Case B),
+    // and a tall nested list inside a footnote (Case C) must keep every body word and every footnote word without overflow.
+    const S = 'Along the northern quay the lanterns burned through the mist while the harbour master compared the old charts with fresh soundings taken before dawn. ';
+    const N = 'The archival surveys compiled between 1848 and 1892 record how each coastal observatory calibrated its brass circle against the winter stars. ';
+    const tok = (p, n, refs = {}) => Array.from({ length: n }, (_, i) => `${p}x${String(i).padStart(4, '0')}${refs[i] || ''}`).join(' ');
+
+    const regCases = [
+      {
+        id: 'ms-fn-case-a',
+        trimSize: '6x9',
+        more: {},
+        md: Array.from({ length: 8 }, (_, i) => `Paragraph ${i + 1} starts. ${S.repeat(6)}Paragraph ${i + 1} ends.${i === 4 ? '[^1]' : ''}`).join('\n\n')
+          + `\n\n[^1]: Note starts. ${N.repeat(20)}Note ends.`,
+        minBodyWords: 1180,
+        minFnWords: 410,
+        maxPages: 8,
+      },
+      {
+        id: 'ms-fn-case-b',
+        trimSize: '5x8',
+        more: { hyphenate: false },
+        md: [
+          tok('B0', 118, { 88: '[^1]' }),
+          tok('B1', 51, { 11: '[^2]' }),
+          tok('B2', 163, { 151: '[^3]' }),
+          tok('B3', 165, { 63: '[^4]' }),
+          '[^1]: ' + tok('N10', 45),
+          '[^2]: ' + tok('N20', 4),
+          '[^3]: ' + tok('N30', 56),
+          '    ' + tok('N31', 299),
+          '[^4]: ' + tok('N40', 7),
+        ].join('\n\n'),
+        minBodyWords: 495,
+        minFnWords: 410,
+        maxPages: 8,
+      },
+      {
+        id: 'ms-fn-case-c',
+        trimSize: '6x9',
+        more: {},
+        md: `${S}[^1]\n\n${S}\n\n[^1]: See the list.\n\n    - First\n        - ${N.repeat(26)}`,
+        minBodyWords: 48,
+        minFnWords: 500,
+        maxPages: 8,
+      },
+    ];
+
+    for (const rc of regCases) {
+      const rcDir = safeResolve(tmpDir, 'manuscripts', rc.id);
+      await atomicWriteJson(safeResolve(rcDir, 'manuscript.json'), {
+        id: rc.id,
+        title: rc.id,
+        kind: 'essay',
+        chapters: [{ n: 1, title: 'One', file: '01.md' }],
+      });
+      await fs.writeFile(safeResolve(rcDir, '01.md'), rc.md, 'utf8');
+      const r = await exportManuscriptPdf(tmpDir, rc.id, {
+        trimSize: rc.trimSize,
+        includeHalfTitle: false,
+        rectoChapters: false,
+        ...rc.more,
+      });
+      assert.equal(r.overflowSheets, 0, `${rc.id}: expected 0 overflowSheets, got ${r.overflowSheets}`);
+      assert.equal(r.footnoteOverlaps, 0, `${rc.id}: expected 0 footnoteOverlaps, got ${r.footnoteOverlaps}`);
+      assert.ok(r.pageCount <= rc.maxPages, `${rc.id}: expected <= ${rc.maxPages} pages, got ${r.pageCount}`);
+      assert.ok(r.placedWords >= rc.minBodyWords, `${rc.id}: lost body words (${r.placedWords} < ${rc.minBodyWords})`);
+      assert.ok(r.placedFootnoteWords >= rc.minFnWords, `${rc.id}: lost footnote words (${r.placedFootnoteWords} < ${rc.minFnWords})`);
     }
   });
 

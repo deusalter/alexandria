@@ -726,24 +726,42 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       }
       if (fitCount === 0 && !forceSplit) return { action: 'moveAll' };
       if (fitCount === 0 && forceSplit) {
-        // Single giant <li> taller than a page: try splitting its first overflowing <p>
+        // Single giant <li> taller than a page: walk its children (paragraphs, nested lists, quotes, verse, code)
         const li = items[0];
-        const pChild = li.querySelector('p');
-        if (pChild) {
-          const pSplit = splitParagraphToFit(pChild, maxBottom, 1, 1, 'cont-para');
-          if (pSplit.action === 'split') {
+        const liKids = Array.from(li.children);
+        let firstOver = liKids.length;
+        for (let i = 0; i < liKids.length; i++) {
+          if (liKids[i].getBoundingClientRect().bottom > maxBottom + 0.5) {
+            firstOver = i;
+            break;
+          }
+        }
+        if (firstOver < liKids.length) {
+          const overEl = liKids[firstOver];
+          const trailing = liKids.slice(firstOver + 1);
+          const childForce = firstOver === 0;
+          const subSplit = overEl.tagName === 'P'
+            ? splitParagraphToFit(overEl, maxBottom, childForce ? 1 : 2, childForce ? 1 : 2, 'cont-para')
+            : splitBlockToFit(overEl, maxBottom, childForce);
+          if (subSplit.action === 'split') {
             const restList = document.createElement(node.tagName.toLowerCase());
             restList.className = 'flow-block list-cont';
             if (node.tagName === 'OL') restList.setAttribute('start', String(baseStart));
             const contLi = document.createElement('li');
             contLi.className = 'cont-li';
-            contLi.appendChild(pSplit.restEl);
-            let nextSib = pChild.nextSibling;
-            while (nextSib) {
-              const mv = nextSib;
-              nextSib = nextSib.nextSibling;
-              contLi.appendChild(mv);
-            }
+            contLi.appendChild(subSplit.restEl);
+            for (const t of trailing) contLi.appendChild(t);
+            restList.appendChild(contLi);
+            for (let i = 1; i < items.length; i++) restList.appendChild(items[i]);
+            return { action: 'split', restEl: restList };
+          }
+          if (firstOver > 0) {
+            const restList = document.createElement(node.tagName.toLowerCase());
+            restList.className = 'flow-block list-cont';
+            if (node.tagName === 'OL') restList.setAttribute('start', String(baseStart));
+            const contLi = document.createElement('li');
+            contLi.className = 'cont-li';
+            for (let i = firstOver; i < liKids.length; i++) contLi.appendChild(liKids[i]);
             restList.appendChild(contLi);
             for (let i = 1; i < items.length; i++) restList.appendChild(items[i]);
             return { action: 'split', restEl: restList };
@@ -858,7 +876,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
    * Any blocks or split paragraph tails that exceed maxFnHeight are returned in overflow so they
    * continue cleanly at the foot of the next page beneath a full-width continuation rule.
    */
-  function mountFootnotesBounded(sheet, entries, hasContRule, maxFnHeight) {
+  function mountFootnotesBounded(sheet, entries, hasContRule, maxFnHeight, allowForceUnsplittable = false) {
     const fnBox = sheet.querySelector('.page-footnotes');
     if (!fnBox) return { placedItems: [], overflow: entries.slice() };
     fnBox.innerHTML = '';
@@ -914,6 +932,10 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         if (split.action === 'split' && blk.getBoundingClientRect().bottom <= maxBottom + 1.5) {
           keptBlocks.push(blk.cloneNode(true));
           overflowBlocks = [split.restEl, ...blocks.slice(bi + 1)];
+        } else if (isFirstBlockInBox && allowForceUnsplittable) {
+          // On a fresh footnote-only page, keep an indivisible block so we always make forward progress and never lose text.
+          keptBlocks.push(blk.cloneNode(true));
+          overflowBlocks = blocks.slice(bi + 1);
         } else {
           itemEl.removeChild(blk);
           overflowBlocks = blocks.slice(bi);
@@ -928,7 +950,12 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       }
 
       if (overflowBlocks && overflowBlocks.length > 0) {
-        overflow.push({ id: entry.id, isContinuation: true, blocks: overflowBlocks });
+        overflow.push({
+          id: entry.id,
+          // Only mark as continuation when part of this footnote actually printed on the current page.
+          isContinuation: keptBlocks.length > 0 || Boolean(entry.isContinuation),
+          blocks: overflowBlocks,
+        });
         for (let restIdx = ei + 1; restIdx < entries.length; restIdx++) {
           overflow.push(entries[restIdx]);
         }
@@ -1044,11 +1071,12 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       if (pendingFns.length > 0) {
         const bounds = typeAreaBoundsFor(nextSheet);
         const budget = hasMoreBody ? Math.floor(bounds.height * 0.72) : Math.floor(bounds.height * 0.96);
-        const res = mountFootnotesBounded(nextSheet, pendingFns, true, budget);
+        const firstIsCont = Boolean(pendingFns[0]?.isContinuation);
+        const res = mountFootnotesBounded(nextSheet, pendingFns, firstIsCont, budget, !hasMoreBody);
         sheetFnState = {
           baseItems: res.placedItems,
           baseOverflow: res.overflow,
-          hasContRule: true,
+          hasContRule: firstIsCont,
           placedIds: placedFnIds,
           finalOverflow: null,
         };
@@ -1131,11 +1159,25 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
       );
 
       if (hasNewFnOnSheet && sheetFnState.baseOverflow.length === 0 && (fnHeight > bounds.height * 0.55 || (isSole && bodyFitsWithoutFn))) {
+        let didSplitBody = false;
         // If body itself also runs past the bottom margin, split body first leaving room for at least 3 footnote lines.
         if (!bodyFitsWithoutFn) {
+          const beforeBody = node.cloneNode(true);
           const splitBody = splitBlockToFit(node, bounds.bottom - 52, isSole);
           if (splitBody.action === 'split') {
             queue.unshift(splitBody.restEl);
+            didSplitBody = true;
+          } else {
+            body.replaceChild(beforeBody, node);
+            if (!isSole) {
+              body.removeChild(beforeBody);
+              syncPageFootnotes(sheet, fnMap, sheetFnState);
+              queue.unshift(beforeBody);
+              finalizeSheetFootnotes(sheet);
+              sheet = openChapterPage(true);
+              body = sheet.querySelector('.page-body');
+              continue;
+            }
           }
         }
         const finalBodyBottom = body.lastElementChild ? body.lastElementChild.getBoundingClientRect().bottom : bounds.top;
@@ -1147,12 +1189,18 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
           ...refsNow.map((id) => ({ id, isContinuation: false, html: fnMap.get(id) })),
         ];
         const bounded = mountFootnotesBounded(sheet, allItems, sheetFnState.hasContRule, fnBudget);
-        for (const id of refsNow) placedFnIds.add(id);
-        sheetFnState.finalOverflow = bounded.overflow;
-        if (bounded.overflow.length > 0 && queue.length > 0) {
-          finalizeSheetFootnotes(sheet);
-          sheet = openChapterPage(true);
-          body = sheet.querySelector('.page-body');
+        if (didSplitBody || bounded.overflow.length > 0 || !bodyFitsWithoutFn) {
+          for (const id of refsNow) placedFnIds.add(id);
+          sheetFnState.finalOverflow = bounded.overflow;
+          if (queue.length > 0) {
+            finalizeSheetFootnotes(sheet);
+            sheet = openChapterPage(true);
+            body = sheet.querySelector('.page-body');
+          }
+        } else {
+          // Footnotes fit on this sheet with room left for more body blocks: keep them synced via baseItems
+          // without prematurely hiding them from subsequent syncPageFootnotes calls on this sheet.
+          syncPageFootnotes(sheet, fnMap, sheetFnState);
         }
         continue;
       }
@@ -1210,6 +1258,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
   let overflowSheets = 0;
   let footnoteOverlaps = 0;
   const placedChunks = [];
+  const placedFnChunks = [];
   for (const sh of output.querySelectorAll('.book-sheet:not(.is-blank)')) {
     const b = sh.querySelector('.page-body');
     const fnBox = sh.querySelector('.page-footnotes');
@@ -1225,6 +1274,11 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
         if (last.getBoundingClientRect().bottom > allowedBottomFor(sh) + 1.5) overflowSheets++;
       }
       if (fnBox && fnBox.style.display !== 'none') {
+        const fnWalker = document.createTreeWalker(fnBox, NodeFilter.SHOW_TEXT);
+        let ftn;
+        while ((ftn = fnWalker.nextNode())) {
+          if (ftn.nodeValue && ftn.nodeValue.trim()) placedFnChunks.push(ftn.nodeValue);
+        }
         const fnRect = fnBox.getBoundingClientRect();
         if (fnRect.top < bounds.top - 1 || (last && fnRect.top < last.getBoundingClientRect().bottom + 4)) {
           footnoteOverlaps++;
@@ -1234,6 +1288,8 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
   }
   const placedText = placedChunks.join(' ').replace(/\\u00AD/g, '').replace(/\\s+/g, ' ').trim();
   const placedWords = placedText ? placedText.split(' ').length : 0;
+  const placedFnText = placedFnChunks.join(' ').replace(/\\u00AD/g, '').replace(/\\s+/g, ' ').trim();
+  const placedFootnoteWords = placedFnText ? placedFnText.split(' ').length : 0;
   return {
     totalPages: physicalPage,
     bodyPages: bodyFolio,
@@ -1241,6 +1297,7 @@ window.__ALEX_PAGINATE__ = function paginateBook() {
     overflowSheets,
     footnoteOverlaps,
     placedWords,
+    placedFootnoteWords,
   };
 };
 `;
@@ -2464,6 +2521,7 @@ export async function exportManuscriptPdf(archiveDir, msId, options = {}) {
       overflowSheets: stats?.overflowSheets ?? 0,
       footnoteOverlaps: stats?.footnoteOverlaps ?? 0,
       placedWords: stats?.placedWords ?? 0,
+      placedFootnoteWords: stats?.placedFootnoteWords ?? 0,
       wordCount: ms.words,
       chapterCount: ms.chapters.length,
       footnoteCount: totalFootnotes,
