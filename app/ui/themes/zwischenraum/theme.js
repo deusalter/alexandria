@@ -169,7 +169,7 @@ kit.registerTheme({
     furniture(el, ctx) {
       const P = ctx.page; if (!P) return;
       const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
-      const pageR = P.page.getBoundingClientRect(), colR = P.col.getBoundingClientRect(), rightR = P.right.getBoundingClientRect(), bodyR = P.body.getBoundingClientRect();
+      const pageR = P.page.getBoundingClientRect(), colR = P.col.getBoundingClientRect(), rightR = (P.right.offsetWidth ? P.right : P.col).getBoundingClientRect(), bodyR = P.body.getBoundingClientRect();
       const leaf = document.createElement('div'); leaf.className = 'z-leaf';
       // the leaf lies wholly on the table and follows .reading-body's zoomed height at 1920 and 2560
       const L = Math.max(10, colR.left - pageR.left - Math.round(48 * z));

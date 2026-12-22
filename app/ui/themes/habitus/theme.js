@@ -564,7 +564,7 @@ kit.registerTheme({
       if (!P || !P.col || !P.right) return;
       const pageR = P.page.getBoundingClientRect();
       const colR = P.col.getBoundingClientRect();
-      const rightR = P.right.getBoundingClientRect();
+      const rightR = (P.right.offsetWidth ? P.right : P.col).getBoundingClientRect();
       const bodyR = P.body.getBoundingClientRect();
 
       // Inset flat cream reading leaf behind .column and .margin.right, extending slightly behind
