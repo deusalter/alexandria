@@ -120,6 +120,16 @@ try {
     equal(read, 1, 'Readings: one, for the other window');
   });
 
+  await check('a reading that fails is tried again by itself', async () => {
+    await start('#human-memory');
+    let failed = 0;
+    await page.route('**/api/corpus.js*', r => (failed++ ? r.continue() : r.abort()));
+    await send('POST', '/api/memory', { title: 'After a stumble', body: 'Words.' });
+    await onPage('After a stumble');
+    await page.unroute('**/api/corpus.js*');
+    equal(failed > 1, true, 'It failed once, and was tried again');
+  });
+
   await check('what was written while the server was away is there when it is back', async () => {
     await start('#human-memory');
     const heard = await page.evaluate(() => window.__heard);

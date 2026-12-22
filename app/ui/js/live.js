@@ -13,7 +13,7 @@ const GATHER = 250; // one saving often touches several files
 
 let news = [];       // changes told of and not read yet
 let all = false;     // some were missed: read everything
-let timer = null, revision = null;
+let timer = null, revision = null, reached = false; // reached: the server is there
 
 /** Whether something is in your hands that drawing again would take away. The places draw themselves again when
     the archive is read, so while this holds it is not read either: what came is kept until you are done. */
@@ -55,9 +55,10 @@ async function read() {
         if (shown(changes, everything)) draw();
         return;
       }
-    } catch (e) { // the server is away: the stream says when it is back, and what was missed
+    } catch (e) {
       console.error(e);
       all = true;
+      if (reached) timer = setTimeout(read, 3000); // else the stream says when it is back
       return;
     }
     news = [...changes, ...news]; // you began something while it was being read
@@ -79,10 +80,10 @@ export async function listen() {
     const { ticket } = await api('POST', '/api/session/ticket?target=events');
     stream = new EventSource('/api/events?ticket=' + encodeURIComponent(ticket) + (heard === null ? '' : '&lastEventId=' + encodeURIComponent(heard)));
   } catch (e) { again(); return; }
-  stream.onerror = () => { stream.close(); again(); };
+  stream.onerror = () => { reached = false; stream.close(); again(); };
   const told = (name, fn) => stream.addEventListener(name, e => fn(JSON.parse(e.data), e.lastEventId));
   told('ready', (r, id) => {
-    pause = 1000;
+    pause = 1000; reached = true;
     if (heard === null) heard = id;
     if (all || (revision !== null && r.revision !== revision)) { all = true; soon(); }
     revision = r.revision;
