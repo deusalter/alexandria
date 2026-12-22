@@ -54,7 +54,7 @@ try {
     });
     if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   }
-  await post('/api/manuscripts', { title: 'On Being Counted', kind: 'essay' });
+  const draft = (await post('/api/manuscripts', { title: 'On Being Counted', kind: 'essay' })).manuscript.id;
   const mine = (await post('/api/memory', { title: 'Tolls', body: MINE })).entry?.id;
 
   browser = await launchBrowser();
@@ -250,6 +250,131 @@ try {
         await page.evaluate(() => Math.abs(document.querySelector('.reader-place').getBoundingClientRect().bottom - innerHeight) < 2),
         'the page has its room back',
       );
+    },
+  );
+
+  await runner.check('your desk: what you need lies beside the chapter, opens beside it, and is quoted into it', async () => {
+    await at('studio/' + draft);
+    await page.waitForSelector('.cm-content');
+    await page.keyboard.type('Who counts?');
+    await page.waitForFunction(id => window.ALEXANDRIA.get(id + '/01'), draft).catch(() => null);
+    const chapter = draft + '/01',
+      wide = await page.evaluate(() => document.querySelector('.reader-place').clientWidth);
+    await at(start.slice(1));
+    await page.waitForSelector('[data-block]');
+    const [no] = await direct('desk.set', { chapter: draft, beside: [road.id] });
+    must(no.status === 'refused', 'a whole manuscript is not a chapter');
+    const [r] = await direct('desk.set', { chapter, beside: [road.id, mine, tide.id, ledger.id] });
+    must(r.status === 'applied', r.why);
+    await is('#studio/' + chapter);
+    await page.waitForFunction(
+      () => document.querySelectorAll('.dk-pile .leaf').length === 4 && document.querySelector('.dk-pile .leaf.on .lf-words'),
+    );
+    const desk = await page.evaluate(() => ({
+      open: document.querySelectorAll('.dk-pile .leaf.on').length,
+      words: [...document.querySelectorAll('.dk-pile .lf-words')].map(w => w.textContent),
+      edge: document.querySelector('.reader-place').getBoundingClientRect().right,
+      left: document.querySelector('.dk').getBoundingClientRect().left,
+      foot: document.querySelector('.dk').getBoundingClientRect().bottom,
+    }));
+    must(desk.open === 1 && road.text.startsWith(desk.words[0]) && desk.words[1] === MINE, JSON.stringify(desk));
+    must(Math.abs(desk.edge - desk.left) < 1 && desk.edge < wide && desk.foot <= 801, 'the page and the desk are not side by side');
+    // The archive is read again while their chapters are on the way, as after every answer: the words still come.
+    await page.evaluate(() => window.alexandria.stepBack());
+    await is(start);
+    await page.route(/\/api\/texts\//, async route => {
+      await new Promise(go => setTimeout(go, 400));
+      await route.continue();
+    });
+    await page.evaluate(() => import('/ui/js/archive.js').then(m => m.refresh())); // no chapter is in memory but the one on screen
+    await direct('desk.set', { chapter, beside: [road.id, mine, tide.id, ledger.id] });
+    await page.evaluate(() => import('/ui/js/archive.js').then(m => m.refresh()));
+    const said4 = () => [...document.querySelectorAll('.dk-pile .leaf')].filter(l => l.words.textContent.length > 20).length === 4;
+    must(await page.waitForFunction(said4, null, { timeout: 5000 }).catch(() => null), 'leaves without words');
+    await page.unroute(/\/api\/texts\//);
+    // The open leaf shows every word, though the passage were as long as a page.
+    for (const height of [560, 800]) {
+      await page.evaluate(() => {
+        const { words } = document.querySelector('.dk-pile .leaf.on');
+        if (words.textContent.length < 900) words.textContent = `${words.textContent} `.repeat(Math.ceil(900 / words.textContent.length));
+      });
+      await page.setViewportSize({ width: 1280, height });
+      const whole = () => {
+        const { words, view } = document.querySelector('.dk-pile .leaf.on');
+        return words.offsetHeight > 200 && words.offsetHeight <= view.clientHeight;
+      };
+      must(await page.waitForFunction(whole, null, { timeout: 4000 }).catch(() => null), `words are missing from a leaf at ${height}`);
+    }
+    await signed();
+    // By keyboard along the leaves: the one you are at opens.
+    await page.focus('.dk-pile .leaf a');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(id => document.querySelector('.dk-pile .leaf.on').dataset.id === id, tide.id);
+    // Its book opens beside the draft, in place of the pile, and closing it brings the pile back.
+    await page.keyboard.press('Enter');
+    await page.waitForSelector(`.desk-beside [data-block="${tide.id}"]`);
+    must((await hash()).startsWith('#studio/') && !(await page.isVisible('.dk')), 'you were taken from your draft');
+    await page.click('.beside-shut');
+    await page.waitForSelector('.dk', { state: 'visible' });
+    await page.click('.dk-pile .leaf.on >> text=Quote');
+    const said = await page.textContent('.dk-pile .leaf.on .lf-words');
+    await page.waitForFunction(said => document.querySelector('.cm-content').textContent.includes(said), said);
+    must((await page.textContent('.cm-content')).includes('Who counts?'), 'your words were changed');
+    await page.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    await page.evaluate(to => (location.hash = to), start); // it lies there for this draft alone
+    await page.waitForSelector('.dk', { state: 'detached' });
+    must((await page.evaluate(() => document.querySelector('.reader-place').clientWidth)) === wide, 'the page has not its room back');
+    await page.evaluate(() => window.alexandria.stepBack());
+    await is(start);
+    await page.evaluate(to => (location.hash = to), '#studio/' + chapter);
+    await page.waitForSelector('.cm-content');
+    must((await page.locator('.dk').count()) === 0, 'it was stepped back, and still lies there');
+  });
+
+  await runner.check(
+    'a desk turns to its chapter, and a book that stood open beside the draft gives way to it and comes back',
+    async () => {
+      const id = (await post('/api/manuscripts', { title: 'Of Tolls', kind: 'essay' })).manuscript.id;
+      const rev = (await (await fetch(`${srv.baseUrl}/api/manuscripts/${id}/draft`, { headers: srv.headers })).json()).texts?.['01']?.rev;
+      const order = [
+        { n: 1, title: 'One' },
+        { n: 2, title: 'Two' },
+      ];
+      await send('PUT', `/api/manuscripts/${id}/draft`, {
+        base: rev ? { '01': rev } : {},
+        order,
+        texts: { '01': 'The first of them.', '02': 'The second.' },
+      });
+      const one = `#studio/${id}/01`,
+        two = `${id}/02`,
+        seen = what => page.locator(what).isVisible();
+      await at(one.slice(1));
+      await page.waitForSelector('.cm-content');
+      await page.waitForFunction(id => window.ALEXANDRIA.get(id), two);
+      await page.click('.read-foot >> text=Beside');
+      await page.click('.beside-choose >> text=Letters to a Tide');
+      await page.waitForSelector('.desk-beside [data-block]');
+      await page.focus('.cm-content');
+      const [r] = await direct('desk.set', { chapter: two, beside: [road.id] });
+      must(r.status === 'applied', r.why);
+      await is('#studio/' + two);
+      await page.waitForSelector('.dk-pile .leaf');
+      must((await seen('.dk')) && !(await seen('.desk-beside')), 'the book still stands before the desk');
+      must(await page.evaluate(() => !!document.activeElement.closest('.cm-content')), 'the caret was taken from your draft');
+      await page.evaluate(() => window.alexandria.stepBack());
+      await is(one);
+      await page.waitForSelector('.desk-beside [data-block]');
+      must((await page.locator('.dk').count()) === 0, 'the desk still lies there');
+      // From elsewhere, too.
+      await page.evaluate(to => (location.hash = to), start);
+      await is(start);
+      await direct('desk.set', { chapter: two, beside: [road.id] });
+      await is('#studio/' + two);
+      await page.waitForSelector('.dk-pile .leaf');
+      must((await seen('.dk')) && !(await seen('.desk-beside')), 'the book still stands before the desk');
+      await page.evaluate(() => window.alexandria.stepBack());
+      await is(start);
     },
   );
 

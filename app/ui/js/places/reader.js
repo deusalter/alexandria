@@ -41,7 +41,7 @@ function original(work) {
   if (work.sourceFormat !== 'pdf') return null;
   const url = `/api/works/${encodeURIComponent(work.id)}/source`, assets = '/ui/vendor/pdfjs/';
   return {
-    scan: !!work.scanned, count: work.pageCount,
+    scan: !!work.scanned && !work.machineReading, count: work.pageCount,
     bring: async () => (await pdfjs()).getDocument({ url, httpHeaders: { 'X-Alexandria-Token': localStorage.getItem('alexandria.token') || '' }, disableAutoFetch: true,
       cMapUrl: assets + 'cmaps/', cMapPacked: true, standardFontDataUrl: assets + 'standard_fonts/', wasmUrl: assets + 'wasm/' }),
     async save() {

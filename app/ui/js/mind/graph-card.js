@@ -2,6 +2,7 @@
    The drawing itself is a page of its own; ui/graphs/hosted.js says what they tell each other. */
 import { A, agentName, chapterOf, isChapter, provLabel } from '../archive.js';
 import { h } from '../dom.js';
+import { announce } from '../pieces.js';
 import { go, hrefFor, openTarget } from '../router.js';
 import { join, readFor } from './join.js';
 
@@ -26,8 +27,8 @@ const TIE = {
   recalls: 'recalls',
   drafts: 'drafts',
   links: 'links',
-  inferred: 'inferred',
-  bridges: 'bridges',
+  inferred: 'related',
+  bridges: 'echoes',
 };
 const AGENTS = ['claude', 'codex', 'antigravity'];
 const GUESSED = ['inferred', 'bridges', 'echoes'];
@@ -68,23 +69,65 @@ const said = (why, by, kind) =>
     : h('p', null, why);
 
 /** stage: where to stand. tell(message): speaks to the drawing. */
-export function graphCard(stage, tell) {
-  const card = h('aside', { class: 'gc even', hidden: true, 'aria-live': 'polite' });
+export function graphCard(stage, tell, opts = {}) {
+  const card = h('div', { class: 'gc even', hidden: true });
   stage.append(card);
   new ResizeObserver(() => over && over.settle()).observe(stage);
   let over = null,
-    from = null; // the thing you came to a link from: it stands on top
-  /* parts, and what Enter does next if you are not somewhere else, as in the drawing or in Ask. */
-  const show = (parts, next) => {
-    const here = document.activeElement === document.body || card.contains(document.activeElement);
+    from = null, // the thing you came to a link from: it stands on top
+    cur = null,  // { type: 'node', id, node } | { type: 'link', link, from } | null
+    trail = [],  // node ids walked through, for ArrowLeft back-stepping
+    walking = false; // whether the next selection came from a keyboard walk
+
+  const listIndex = () => (typeof opts.index === 'function' ? opts.index() : []) || [];
+  const pushTrail = id => { if (id && trail.at(-1) !== id) trail.push(id); if (trail.length > 40) trail.shift(); };
+  const visitNode = (id, { record = true, key = false } = {}) => {
+    if (!id) return false;
+    if (record && cur?.type === 'node' && cur.id !== id) pushTrail(cur.id);
+    if (key) walking = true;
+    tell({ op: 'go', id });
+    return true;
+  };
+  const visitLink = (linkId, { key = false } = {}) => {
+    if (linkId == null) return false;
+    if (cur?.type === 'node') pushTrail(cur.id);
+    if (key) walking = true;
+    tell({ op: 'link', id: linkId });
+    return true;
+  };
+  const stepHub = dir => {
+    const hubs = listIndex();
+    if (!hubs.length) return false;
+    const atId = cur?.type === 'node' ? cur.id : cur?.type === 'link' ? from : null;
+    const i = hubs.findIndex(x => x.id === atId);
+    const next = i < 0 ? (dir < 0 ? hubs.length - 1 : 0) : (i + dir + hubs.length) % hubs.length;
+    trail = [];
+    return visitNode(hubs[next].id, { record: false, key: true });
+  };
+  const surface = () => (!card.hidden ? card : over);
+  const focusables = () => {
+    const box = surface();
+    return box ? [...box.querySelectorAll('button:not([disabled]), a[href]')].filter(el => el.getClientRects().length) : [];
+  };
+
+  /* parts, what Enter does next if you are not somewhere else, as in the drawing or in Ask, and what this is in words.
+     The words name the group the focus goes into, so they are said once and before the button; if the focus stays
+     where it is, they are announced. first: a moment to wait, when something else is about to stand here instead. */
+  const show = (parts, next, words, whole = words, first = null) => {
+    const ae = document.activeElement;
+    const here = walking || !ae || ae === document.body || ae.id === 'main' || card.contains(ae) || (over && over.contains(ae)) || ae.closest?.('.gfoot') != null;
+    walking = false;
     if (over) over.remove();
     over = null;
-    card.replaceChildren(...parts.filter(Boolean));
+    card.replaceChildren(h('div', { class: 'gc-in', role: 'group', 'aria-label': words }, parts));
     card.hidden = false;
     card.scrollTop = 0;
-    const el = here && card.querySelector(next);
-    if (el) el.focus({ preventScroll: true });
+    if (!here) return void announce(whole);
+    const el = card.querySelector(next) || focusables()[0];
+    if (!first) return void el?.focus({ preventScroll: true });
+    Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && lost() && el.focus({ preventScroll: true }));
   };
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   const open = id => {
     const hash = addressOf(id);
     return hash && h('button', { type: 'button', class: 'mbt main', onclick: () => go(hash) }, 'Open');
@@ -92,7 +135,7 @@ export function graphCard(stage, tell) {
   const end = n =>
     h(
       'button',
-      { type: 'button', class: 'gc-end', style: { '--cloth': cloth(n.id) || 'transparent' }, onclick: () => tell({ op: 'go', id: n.id }) },
+      { type: 'button', class: 'gc-end', 'data-id': n.id, style: { '--cloth': cloth(n.id) || 'transparent' }, onclick: () => visitNode(n.id, { record: false, key: true }) },
       h('span', { class: 'gc-kind' }, above(n)),
       h('span', { class: 'gc-name' }, split(n)[1]),
     );
@@ -114,14 +157,22 @@ export function graphCard(stage, tell) {
       const w = word(t),
         first = w !== last;
       last = w;
+      const toShort = short(t.to.title);
       return h(
         'li',
         { class: first ? 'first' : null },
         h(
           'button',
-          { type: 'button', onclick: () => tell(inside(t) ? { op: 'go', id: t.to.id } : { op: 'link', id: t.id }) },
-          h('span', { class: 'gc-tie' + (first ? '' : ' same') }, w),
-          h('span', { class: 'gc-to' }, short(t.to.title)),
+          {
+            type: 'button',
+            'aria-label': `${w}: ${toShort}`,
+            'data-tie-id': t.id,
+            'data-to-id': t.to.id,
+            'data-inside': inside(t) ? '1' : '',
+            onclick: () => (inside(t) ? visitNode(t.to.id, { key: true }) : visitLink(t.id, { key: true })),
+          },
+          h('span', { class: 'gc-tie' + (first ? '' : ' same'), 'aria-hidden': 'true' }, w),
+          h('span', { class: 'gc-to', 'aria-hidden': 'true' }, toShort),
         ),
       );
     };
@@ -133,7 +184,78 @@ export function graphCard(stage, tell) {
     );
   }
 
+  function stepKey(key) {
+    if (key === 'PageDown') return stepHub(1);
+    if (key === 'PageUp') return stepHub(-1);
+    const box = surface();
+    if (!box || !cur) {
+      if (key === 'ArrowDown' || key === 'ArrowRight') return stepHub(1);
+      if (key === 'ArrowUp' || key === 'ArrowLeft') return stepHub(-1);
+      return false;
+    }
+    const items = focusables();
+    const ae = document.activeElement;
+    const idx = items.indexOf(ae);
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      if (!items.length) return false;
+      const dir = key === 'ArrowDown' ? 1 : -1;
+      const next = idx < 0 ? (dir > 0 ? 0 : items.length - 1) : (idx + dir + items.length) % items.length;
+      items[next].focus();
+      items[next].scrollIntoView({ block: 'nearest' });
+      return true;
+    }
+    if (key === 'ArrowRight') {
+      if (cur.type === 'node') {
+        const tieBtn = ae && ae.closest?.('.gc-ties button');
+        if (tieBtn) {
+          tieBtn.click();
+          return true;
+        }
+        const firstTie = card.querySelector('.gc-ties button');
+        if (firstTie) {
+          firstTie.focus();
+          firstTie.scrollIntoView({ block: 'nearest' });
+          return true;
+        }
+        if (items.length && idx < 0) {
+          items[0].focus();
+          return true;
+        }
+        return stepHub(1);
+      }
+      if (cur.type === 'link') {
+        const endBtn = ae && ae.closest?.('.gc-end');
+        if (endBtn) {
+          endBtn.click();
+          return true;
+        }
+        if (cur.to) return visitNode(cur.to, { record: false, key: true });
+      }
+      return false;
+    }
+    if (key === 'ArrowLeft') {
+      if (cur.type === 'link') {
+        const prev = trail.pop() || cur.from || from;
+        if (prev) return visitNode(prev, { record: false, key: true });
+      }
+      if (cur.type === 'node') {
+        const tieBtn = ae && ae.closest?.('.gc-ties button');
+        const mainBtn = card.querySelector('.gc-head .main');
+        if (tieBtn && mainBtn) {
+          mainBtn.focus({ preventScroll: true });
+          return true;
+        }
+        const prev = trail.pop();
+        if (prev) return visitNode(prev, { record: false, key: true });
+        return stepHub(-1);
+      }
+      return false;
+    }
+    return false;
+  }
+
   return {
+    stepKey,
     /** How much of the drawing it covers, from the right, in pixels. */
     room() {
       const s = getComputedStyle(card);
@@ -141,36 +263,55 @@ export function graphCard(stage, tell) {
     },
     close() {
       const was = !card.hidden || !!over;
+      const hadFocus = card.contains(document.activeElement) || (over && over.contains(document.activeElement));
       if (over) over.remove();
       over = null;
+      cur = null;
+      trail = [];
+      walking = false;
       card.hidden = true;
+      if (was && hadFocus && typeof opts.onCloseFocus === 'function') opts.onCloseFocus();
       return was;
     },
     node(n) {
       from = n.id;
+      cur = { type: 'node', id: n.id, node: n };
       const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', null, split(n)[1]), open(n.id));
-      show([head, tiesOf(n)], '.main');
       card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
+      const tied = n.tied || (n.ties || []).length;
+      show([head, tiesOf(n)], '.main', [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', '));
     },
     /** A link: both ends, and why. One that is a discovery is shown as Discoveries shows it. */
     link(l) {
       const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery);
       card.style.setProperty('--cloth', 'transparent');
       const [top, foot] = l.target.id === from ? [l.target, l.source] : [l.source, l.target];
+      cur = { type: 'link', link: l, from: top.id, to: foot.id };
       const why = h(
         'div',
         { class: 'gc-why', 'data-tie': l.kind, 'data-agent': AGENTS.includes(l.by) ? l.by : null },
         said(l.why || TIE[l.kind] || l.kind, l.by, l.kind),
       );
-      show([end(top), why, end(foot)], '.gc-why + .gc-end');
+      const endName = n => {
+        const [book, title] = split(n);
+        return book ? `${title} (${book})` : title;
+      };
+      const who = AGENTS.includes(l.by) ? agentName(l.by) + ': ' : '';
+      const tie = TIE[l.kind] || l.kind;
+      const pages = found && readFor(found.nodes);
+      // Coming from one end you have heard it, and the button says the other: what is new is why.
+      show([end(top), why, end(foot)], '.gc-why + .gc-end', l.why ? who + l.why : tie, `${endName(top)} ${tie} ${endName(foot)}.${l.why ? ` ${who}${l.why}` : ''}`, pages);
       if (!found) return;
       // Its two pages may have to be brought first; meanwhile the card says why.
-      readFor(found.nodes).then(() => {
+      pages.then(() => {
         if (!why.isConnected || card.hidden) return;
         const open = h('a', { class: 'mbt main', href: '#discovery/' + found.id }, 'Open');
-        const here = document.activeElement === document.body || card.contains(document.activeElement);
+        const here = lost() || card.contains(document.activeElement);
         over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
         over.classList.add('gc-over');
+        over.setAttribute('role', 'group');
+        over.setAttribute('aria-label', [found.title, `${agentName(found.agent)}: ${found.thesis}`].filter(Boolean).join('. '));
+        over.querySelector('.th-title')?.setAttribute('aria-level', '2');
         card.hidden = true;
         stage.append(over);
         over.settle();
@@ -267,7 +408,7 @@ export function graphFind(foot, tell) {
         q = '';
         ask();
       }
-      document.activeElement.blur();
+      if (was) document.activeElement.blur();
       return was;
     },
   };
