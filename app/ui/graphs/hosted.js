@@ -205,7 +205,12 @@ export function hosted(g) {
     return true;
   };
 
-  Object.assign((window.graph ??= {}), { view: g.view, at: g.at, resting: g.sched.isResting });
+  Object.assign((window.graph ??= {}), {
+    view: g.view,
+    at: g.at,
+    resting: g.sched.isResting,
+    lit: () => (chosenLink >= 0 ? [about(edges[chosenLink].source), about(edges[chosenLink].target)] : chosen >= 0 ? [about(chosen)] : []),
+  });
   say({ type: 'graph.ready', index: indexNodes() });
   return {
     /** The pointer went down and up on node i, or on none: then a link under it, or nothing, which lets go. */

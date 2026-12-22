@@ -118,14 +118,26 @@ try {
     // ArrowRight follows the tie to the link card showing both ends and why
     await page.keyboard.press('ArrowRight');
     await page.waitForSelector('.gc .gc-why');
-    const linkState = await page.evaluate(() => ({
-      ends: [...document.querySelectorAll('.gc-end .gc-name')].map(e => e.textContent.trim()),
-      why: document.querySelector('.gc-why')?.textContent?.trim(),
-      activeCls: document.activeElement?.className,
-      activeName: document.activeElement?.querySelector('.gc-name')?.textContent?.trim(),
-      said: document.getElementById('say')?.textContent?.trim(),
-    }));
+    await page.waitForTimeout(150);
+    const linkState = await page.evaluate(() => {
+      const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+      const doc = f?.contentDocument;
+      const lit = f?.contentWindow?.graph?.lit?.() || [];
+      const ghostIns = doc ? [...doc.querySelectorAll('#ins .ins:not(.pin)')].filter(el => el.classList.contains('on') && el.style.visibility !== 'hidden').length : -1;
+      return {
+        ends: [...document.querySelectorAll('.gc-end .gc-name')].map(e => e.textContent.trim()),
+        endIds: [...document.querySelectorAll('.gc-end')].map(e => e.dataset.id),
+        why: document.querySelector('.gc-why')?.textContent?.trim(),
+        activeCls: document.activeElement?.className,
+        activeName: document.activeElement?.querySelector('.gc-name')?.textContent?.trim(),
+        said: document.getElementById('say')?.textContent?.trim(),
+        litIds: lit.map(x => x.id),
+        ghostIns,
+      };
+    });
     ok(linkState.ends.length === 2 && linkState.why, 'Link card missing ends or why: ' + JSON.stringify(linkState));
+    ok(linkState.litIds.length === 2 && linkState.endIds.every(id => linkState.litIds.includes(id)), 'Lit tie ends in picture do not match card ends: ' + JSON.stringify(linkState));
+    ok(linkState.ghostIns === 0, 'Ghost inscription stayed visible over Cloisonne link: ' + linkState.ghostIns);
     ok(linkState.activeCls === 'gc-end', 'Focus not on far end of link: ' + JSON.stringify(linkState));
     ok(linkState.said && linkState.said.includes(linkState.why), 'Link reason not announced in #say: ' + JSON.stringify(linkState));
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
@@ -153,17 +165,42 @@ try {
     ok(afterEsc.tag === 'BUTTON' && afterEsc.cls.includes('gfoot-which'), 'Esc did not restore focus to graph foot button: ' + JSON.stringify(afterEsc));
   });
 
-  await runner.check('Works across another graph drawing (Uranographia) too', async () => {
-    await page.click('.gfoot-which');
-    await page.click('.mind-menu >> text=Uranographia');
-    await page.waitForSelector('#graph-host[data-graph="celestial"][data-state="ready"]', { state: 'attached', timeout: PATIENCE });
-    await page.evaluate(() => document.getElementById('main')?.focus());
-    await page.keyboard.press('ArrowDown');
-    await page.waitForSelector('.gc:not([hidden]) h2');
-    const title = (await page.locator('.gc h2').textContent())?.trim();
-    ok(Boolean(title), 'Uranographia did not open node card on ArrowDown');
-    await page.keyboard.press('Escape');
-    await page.waitForSelector('.gc[hidden]', { state: 'attached' });
+  await runner.check('Works across Murmuration and Planet (Mordant night) too', async () => {
+    await page.evaluate(() => window.AX.setLight('night'));
+    for (const [label, gid] of [['Murmuration', 'murmuration'], ['Planet', 'planet']]) {
+      await page.click('.gfoot-which');
+      await page.click(`.mind-menu >> text=${label}`);
+      await page.waitForSelector(`#graph-host[data-graph="${gid}"][data-state="ready"]`, { state: 'attached', timeout: PATIENCE });
+      await page.evaluate(() => document.getElementById('main')?.focus());
+      await page.keyboard.press('ArrowDown');
+      await page.waitForSelector('.gc:not([hidden]) h2');
+      // Step to a cross-tie link so both ends light up
+      const ties = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside })));
+      let cross = ties.find(t => !t.inside);
+      if (!cross) {
+        const was = (await page.locator('.gc h2').textContent())?.trim();
+        await page.keyboard.press('ArrowDown');
+        await page.keyboard.press('ArrowRight');
+        await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== was, `${label}: did not step into chapter`);
+        const chTies = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside })));
+        cross = chTies.find(t => !t.inside);
+      }
+      ok(cross, `${label}: expected a cross-tie`);
+      for (let s = 0; s <= cross.i; s++) await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('ArrowRight');
+      await page.waitForSelector('.gc .gc-why');
+      await page.waitForTimeout(300);
+      const match = await page.evaluate(() => {
+        const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
+        const litIds = (f?.contentWindow?.graph?.lit?.() || []).map(x => x.id);
+        const endIds = [...document.querySelectorAll('.gc-end')].map(e => e.dataset.id);
+        return litIds.length === 2 && endIds.every(id => litIds.includes(id));
+      });
+      ok(match, `${label}: lit ends do not match card ends`);
+      if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(/\.png$/, `-${gid}-night.png`) });
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('.gc[hidden]', { state: 'attached' });
+    }
   });
 
   ok(errors.length === 0, 'Page errors: ' + errors.join('; '));

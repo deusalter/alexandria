@@ -27,8 +27,8 @@ const TIE = {
   recalls: 'recalls',
   drafts: 'drafts',
   links: 'links',
-  inferred: 'inferred',
-  bridges: 'bridges',
+  inferred: 'related',
+  bridges: 'echoes',
 };
 const AGENTS = ['claude', 'codex', 'antigravity'];
 const GUESSED = ['inferred', 'bridges', 'echoes'];
