@@ -1511,7 +1511,8 @@ async function listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths =
 
 /**
  * Names in `.trash/` that are certainly copies of this page. A copy's name writes `/` as `__`, so
- * `a/b.md` and `a__b.md` are kept under one name: where both pages were ever here, neither is touched.
+ * `a/b.md` and `a__b.md` are kept under one name: where both pages are known, neither is touched. While a day cannot be read
+ * such a page may be unknown, so then only copies go whose words a readable day has of this page.
  */
 async function listForgettableTrashCopies(archiveDir, relPath, alternateRelPaths, manifests) {
   const flat = (p) => p.replace(/\//g, '__').toLowerCase();
@@ -1522,9 +1523,12 @@ async function listForgettableTrashCopies(archiveDir, relPath, alternateRelPaths
     ...(await collectTrackedArchiveFiles(archiveDir)).map((f) => f.path),
   ];
   if (known.some((p) => !own.has(p.toLowerCase()) && ownFlat.has(flat(p)))) return [];
-  return (await listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths)).map((v) =>
-    v.id.slice('trash:'.length)
+  const words = new Set(
+    manifests.flatMap((m) => m.files.filter((f) => own.has(f.path.toLowerCase())).map((f) => f.sha256))
   );
+  return (await listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths))
+    .filter((v) => !(manifests._unreadableCount > 0) || words.has(v.sha256))
+    .map((v) => v.id.slice('trash:'.length));
 }
 
 async function listManuscriptChapterVersions(archiveDir, relPath, declaredChapter = null) {
