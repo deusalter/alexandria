@@ -343,7 +343,7 @@ async function run() {
       );
       assert.equal(replayed.data.clientId, 'win-mem-9');
 
-      // Stale future Last-Event-ID (e.g. after a server restart) emits reset
+      // Stale future Last-Event-ID emits sequence-reset
       const sseReset = openSse(`${base}/api/events`, { 'Last-Event-ID': '999999' });
       try {
         await sseReset.ready;
@@ -351,6 +351,19 @@ async function run() {
         assert.equal(resetEv.data.reason, 'sequence-reset');
       } finally {
         sseReset.close();
+      }
+
+      // Epoch-qualified Last-Event-ID from a previous server run always emits server-restart reset
+      const oldEpochId = `deadbeef0001:${Math.max(1, lastSeq - 1)}`;
+      const sseEpochReset = openSse(`${base}/api/events`, { 'Last-Event-ID': oldEpochId });
+      try {
+        await sseEpochReset.ready;
+        const resetEv = await sseEpochReset.waitFor((e) => e.event === 'reset', 4000);
+        assert.equal(resetEv.data.reason, 'server-restart');
+        assert.equal(typeof resetEv.data.epoch, 'string');
+        assert.ok(resetEv.data.epoch.length >= 8);
+      } finally {
+        sseEpochReset.close();
       }
     });
 

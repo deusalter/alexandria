@@ -20,8 +20,17 @@ const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const DEFAULT_PORT = 4180;
 const BIND_HOST = '127.0.0.1';
 
+function isLongRunningAgentRoute(pathname) {
+  return (
+    pathname === '/api/summon' ||
+    pathname.startsWith('/api/summon/') ||
+    pathname === '/api/arrange' ||
+    pathname.startsWith('/api/arrange/')
+  );
+}
+
 function mutationScopeForPath(pathname) {
-  if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return ['arrangements'];
+  if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
   if (pathname === '/api/drafts' || pathname.startsWith('/api/drafts/')) return ['manuscripts'];
@@ -87,26 +96,33 @@ export function createAppServer({ archiveDir, routesDir, routes } = {}) {
         const rawClientId = req.headers['x-alexandria-client'];
         const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
         const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
-        if (isMutation) {
+        const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
+        const tracksCloseWait = isMutation && !isLongRunningAgentRoute(parsedUrl.pathname);
+        if (tracksIndexMutation) {
           await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
           beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
         }
         let settleMutation = null;
         let mutationToken = null;
-        if (isMutation) {
+        if (tracksCloseWait) {
           mutationToken = new Promise((resolve) => { settleMutation = resolve; });
           inFlightMutations.add(mutationToken);
         }
         try {
           await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
         } finally {
-          if (isMutation) {
+          if (tracksIndexMutation) {
             try {
               await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
             } finally {
-              inFlightMutations.delete(mutationToken);
-              settleMutation();
+              if (tracksCloseWait) {
+                inFlightMutations.delete(mutationToken);
+                settleMutation();
+              }
             }
+          } else if (tracksCloseWait) {
+            inFlightMutations.delete(mutationToken);
+            settleMutation();
           }
         }
         return;
@@ -155,9 +171,19 @@ export async function startServer({
     throw httpError(400, 'Alexandria server only binds to 127.0.0.1.');
   }
 
-  await ensureArchiveLayout(resolvedArchiveDir);
+  const routesPromise = loadRoutes(routesDir);
+  await ensureArchiveLayout(resolvedArchiveDir, { deferTempCleanup: true });
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
-  await archiveIndex.warmStart({ watch: true });
+  let routes;
+  try {
+    [, routes] = await Promise.all([
+      archiveIndex.warmStart({ watch: true }),
+      routesPromise,
+    ]);
+  } catch (err) {
+    releaseArchiveIndex(resolvedArchiveDir);
+    throw err;
+  }
   attachArchiveEvents(resolvedArchiveDir);
   ensureBackupScheduler(resolvedArchiveDir);
   let releasedIndex = false;
@@ -168,14 +194,6 @@ export async function startServer({
     closeEventStreams(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
   };
-
-  let routes;
-  try {
-    routes = await loadRoutes(routesDir);
-  } catch (err) {
-    releaseIndexOnce();
-    throw err;
-  }
 
   const server = createAppServer({
     archiveDir: resolvedArchiveDir,
