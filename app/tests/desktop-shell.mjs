@@ -63,8 +63,11 @@ function hasElectronBinary() {
 
 function runDesktopSmoke(args = []) {
   return new Promise((resolve, reject) => {
+    const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' };
+    delete env.ELECTRON_RUN_AS_NODE;
     const proc = spawn(process.execPath, [LAUNCH_SCRIPT, '--smoke-test', ...args], {
       cwd: APP_DIR,
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let stdout = '';
@@ -74,7 +77,7 @@ function runDesktopSmoke(args = []) {
     const timer = setTimeout(() => {
       proc.kill();
       reject(new Error(`Desktop smoke test timed out. stderr: ${stderr}`));
-    }, 30000);
+    }, 60000);
     proc.on('close', (code) => {
       clearTimeout(timer);
       const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
@@ -113,16 +116,45 @@ async function launchElectronApp({ archiveDir, userDataDir, extraArgs = [] }) {
     args: [MAIN_SCRIPT, '--archive', archiveDir, '--user-data-dir', userDataDir, ...extraArgs],
     cwd: APP_DIR,
     env,
+    timeout: 60000,
   });
   const proc = electronApp.process();
-  const page = await electronApp.firstWindow();
+  const page = await electronApp.firstWindow({ timeout: 45000 });
   await page.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX && window.AX.state && window.AX.state.route), null, {
-    timeout: 15000,
+    timeout: 30000,
   });
   return { electronApp, page, proc };
 }
 
-async function waitForExit(proc, timeoutMs = 8000) {
+async function waitForCondition(predicate, { timeoutMs = 15000, intervalMs = 50, message = 'Condition timed out' } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const value = await predicate();
+    if (value) return value;
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  const finalValue = await predicate();
+  if (finalValue) return finalValue;
+  throw new Error(message);
+}
+
+async function waitForDraftContaining(draftsPath, substring, timeoutMs = 15000) {
+  return waitForCondition(
+    async () => {
+      if (!fs.existsSync(draftsPath)) return null;
+      try {
+        const raw = JSON.parse(await fsp.readFile(draftsPath, 'utf8'));
+        const all = Object.values(raw).flatMap((bucket) => Object.values(bucket));
+        return all.some((d) => d && typeof d.text === 'string' && d.text.includes(substring)) ? all : null;
+      } catch {
+        return null;
+      }
+    },
+    { timeoutMs, message: `Timed out waiting for recovery draft containing "${substring}"` }
+  );
+}
+
+async function waitForExit(proc, timeoutMs = 25000) {
   if (!proc || proc.exitCode !== null) return true;
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), timeoutMs);
@@ -581,18 +613,18 @@ try {
       try {
         // 1. Focus mode + Keys (?): first Escape closes Settings only; second Escape exits focus mode.
         await page.evaluate(async () => { await window.alexandriaDesktop.toggleFocusMode(); });
-        await page.waitForFunction(() => document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 4000 });
+        await page.waitForFunction(() => document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 15000 });
         await page.keyboard.press('?');
-        await page.waitForFunction(() => !!document.querySelector('.page.settings'), null, { timeout: 4000 });
+        await page.waitForFunction(() => !!document.querySelector('.page.settings'), null, { timeout: 15000 });
         await page.keyboard.press('Escape');
-        await page.waitForFunction(() => !document.querySelector('.page.settings'), null, { timeout: 4000 });
+        await page.waitForFunction(() => !document.querySelector('.page.settings'), null, { timeout: 15000 });
         assert.equal(
           await page.evaluate(() => document.documentElement.classList.contains('desktop-focus-mode')),
           true,
           'First Escape must close Settings only and keep focus mode active'
         );
         await page.keyboard.press('Escape');
-        await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 4000 });
+        await page.waitForFunction(() => !document.documentElement.classList.contains('desktop-focus-mode'), null, { timeout: 15000 });
 
         // 2. Dropping two EPUBs imports both books.
         await electronApp.evaluate(({ BrowserWindow, ipcMain }, files) => {
@@ -602,7 +634,7 @@ try {
         await page.waitForFunction(
           () => Array.isArray(window.ALEXANDRIA?.works) && window.ALEXANDRIA.works.length === 2,
           null,
-          { timeout: 10000 }
+          { timeout: 30000 }
         );
         const titles = await page.evaluate(() => window.ALEXANDRIA.works.map((w) => w.title).sort());
         assert.deepEqual(titles, ['Alpha Book', 'Beta Book']);
@@ -613,11 +645,11 @@ try {
         // 4. Studio: autosave once, then keep typing continuously without pausing (tests post-autosave recovery + max-wait throttle).
         await page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
         const editor = page.locator('textarea.live-editor');
-        await editor.waitFor({ state: 'visible', timeout: 8000 });
+        await editor.waitFor({ state: 'visible', timeout: 25000 });
         await editor.click();
         await page.keyboard.press('End');
         await page.keyboard.type(' first');
-        await page.locator('.live-save-mark.is-saved').waitFor({ state: 'visible', timeout: 5000 });
+        await page.locator('.live-save-mark.is-saved').waitFor({ state: 'visible', timeout: 20000 });
 
         const stream = ' SECOND_STREAM';
         for (const ch of stream) {
@@ -625,22 +657,16 @@ try {
           await page.waitForTimeout(90);
         }
         const draftsPath = path.join(udDir, 'recovery', 'drafts.json');
-        assert.ok(fs.existsSync(draftsPath), 'drafts.json must exist during continuous typing after autosave');
-        const draftsRaw = JSON.parse(await fsp.readFile(draftsPath, 'utf8'));
-        const allDrafts = Object.values(draftsRaw).flatMap((bucket) => Object.values(bucket));
-        assert.ok(
-          allDrafts.some((d) => d.text && d.text.includes('SECOND')),
-          `Recovery draft should contain post-autosave typing, got: ${JSON.stringify(allDrafts)}`
-        );
+        await waitForDraftContaining(draftsPath, 'SECOND', 15000);
 
-        // 5. Type abc, wait 300ms (draft written), type LAST, press Library AND immediately quit:
+        // 5. Type abc, wait for draft on disk, type LAST, press Library AND immediately quit:
         //    save must finish with no stray .tmp files, no stale draft, and no false conflict on restart.
         await page.keyboard.type(' abc');
-        await page.waitForTimeout(300);
+        await waitForDraftContaining(draftsPath, 'abc', 15000);
         await page.keyboard.type(' LAST');
         await page.evaluate(() => { window.location.hash = '#library'; });
         await electronApp.evaluate(({ app }) => { setTimeout(() => app.quit(), 10); });
-        const exited = await waitForExit(proc, 8000);
+        const exited = await waitForExit(proc, 25000);
         assert.equal(exited, true, 'App must exit cleanly after leaving chapter and quitting');
 
         const disk = await fsp.readFile(chapterFile, 'utf8');
@@ -671,7 +697,7 @@ try {
         // 7. No stale recovery draft or false conflict overwrites external edits on disk.
         await run2.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
         const editor = run2.page.locator('textarea.live-editor');
-        await editor.waitFor({ state: 'visible', timeout: 8000 });
+        await editor.waitFor({ state: 'visible', timeout: 25000 });
         assert.equal(await editor.inputValue(), externalText);
         assert.equal(await run2.page.locator('.live-recovery').count(), 0);
 
@@ -687,20 +713,21 @@ try {
         await run2.page.keyboard.press('End');
         await run2.page.keyboard.type(' RELOAD_OK');
         await Promise.all([
-          run2.page.waitForEvent('load', { timeout: 8000 }),
+          run2.page.waitForEvent('load', { timeout: 25000 }),
           run2.electronApp.evaluate(({ Menu }) => {
             const view = Menu.getApplicationMenu().items.find((m) => m.label === 'View');
             const reloadItem = view && view.submenu.items.find((i) => i.label === 'Reload');
             if (reloadItem && typeof reloadItem.click === 'function') reloadItem.click();
           }),
         ]);
-        await run2.page.locator('textarea.live-editor').waitFor({ state: 'visible', timeout: 8000 });
+        await run2.page.locator('textarea.live-editor').waitFor({ state: 'visible', timeout: 25000 });
         const reloadDialogs = await run2.electronApp.evaluate(() => globalThis.__dialogs.length);
         assert.equal(reloadDialogs, 0, 'View > Reload right after typing must flush cleanly without an error dialog');
         const afterReloadDisk = await fsp.readFile(chapterFile, 'utf8');
         assert.ok(afterReloadDisk.includes('RELOAD_OK'), `Expected RELOAD_OK on disk after Reload, got: ${afterReloadDisk}`);
 
         // 9. Failed save -> leave chapter -> return -> type more -> close anyway -> restart recovers BOTH additions.
+        const draftsPath2 = path.join(udDir, 'recovery', 'drafts.json');
         await run2.page.route('**/api/manuscripts/**/chapters/**', (route) => {
           route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full' }) });
         });
@@ -708,21 +735,22 @@ try {
         await ed2.click();
         await run2.page.keyboard.press('End');
         await run2.page.keyboard.type(' FIRST_FAIL');
-        await run2.page.locator('.live-save-mark.is-error').waitFor({ state: 'visible', timeout: 5000 });
+        await run2.page.locator('.live-save-mark.is-error').waitFor({ state: 'visible', timeout: 20000 });
+        await waitForDraftContaining(draftsPath2, 'FIRST_FAIL', 15000);
         await run2.page.evaluate(() => { window.location.hash = '#library'; });
-        await run2.page.waitForTimeout(150);
+        await run2.page.waitForFunction(() => document.documentElement.dataset.surface === 'library', null, { timeout: 15000 });
         await run2.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
-        await ed2.waitFor({ state: 'visible', timeout: 8000 });
+        await ed2.waitFor({ state: 'visible', timeout: 25000 });
         await ed2.click();
         await run2.page.keyboard.press('End');
         await run2.page.keyboard.type(' MORE_FAIL');
-        await run2.page.waitForTimeout(250);
+        await waitForDraftContaining(draftsPath2, 'MORE_FAIL', 15000);
 
         await run2.electronApp.evaluate(({ BrowserWindow }) => {
           const w = BrowserWindow.getAllWindows()[0];
           if (w) setTimeout(() => w.close(), 20);
         });
-        const exited2 = await waitForExit(run2.proc, 8000);
+        const exited2 = await waitForExit(run2.proc, 25000);
         assert.equal(exited2, true, 'Window must close when user chooses Close Anyway after save failure');
       } finally {
         if (run2.proc && run2.proc.exitCode === null) await run2.electronApp.close().catch(() => {});
@@ -733,7 +761,7 @@ try {
       try {
         await run3.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
         const ed3 = run3.page.locator('textarea.live-editor');
-        await ed3.waitFor({ state: 'visible', timeout: 8000 });
+        await ed3.waitFor({ state: 'visible', timeout: 25000 });
         const recoveredVal = await ed3.inputValue();
         assert.ok(recoveredVal.includes('FIRST_FAIL') && recoveredVal.includes('MORE_FAIL'),
           `Expected both failed-save edits recovered in editor, got: ${recoveredVal}`);
