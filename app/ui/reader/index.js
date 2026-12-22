@@ -6,7 +6,7 @@ import { rangeOf } from './offsets.js';
 import { openBook, nameOf, pattern } from './book.js';
 import { makeNotes } from './notes.js';
 import { makePanel } from './panel.js';
-import { makeTypeLine, fit } from './type.js';
+import { makeTypeLine, fit, fits } from './type.js';
 import { makeOriginal } from './original.js';
 
 // What stands on the paper while the words are on their way: seen only when that takes a while.
@@ -71,11 +71,12 @@ export function mount(host, route, ctx) {
   }
   const keep = () => store.set(KEY.place, { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 });   // at once: the window may close
   let sayTimer = 0;
-  function say(text, act) {
-    clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); wake();
-    sayTimer = setTimeout(hush, act ? 9000 : 2200);
+  function say(text, act, long) {
+    clearTimeout(sayTimer); sayTimer = 0; status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(foot, status); wake();
+    if (!long) sayTimer = setTimeout(hush, act ? 9000 : 2200);
   }
-  function hush() { clearTimeout(sayTimer); foot.classList.remove('saying'); status.replaceChildren(); }
+  // Words the archive does not have are said for as long as it is so. soft: what is being said just now is not cut short.
+  function hush(soft) { if (dead || (soft === true && sayTimer)) return; clearTimeout(sayTimer); sayTimer = 0; foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (notes.trouble) say(notes.trouble, { word: 'Try again', fn: notes.retry }, true); }
 
   // ---- going somewhere, and back again ----
   const spot = () => { const p = flow.place(); return p && { textId: p.textId, block: p.block, at: p.at }; };
@@ -186,7 +187,7 @@ export function mount(host, route, ctx) {
     if (!flow.type.turned || e.ctrlKey || e.target.closest?.('.brim')) return; e.preventDefault(); const t = performance.now(); if (t - rolledAt > 400) rolled = 0;
     rolled += Math.abs(e.deltaY) > Math.abs(e.deltaX) ? e.deltaY : e.deltaX; if (Math.abs(rolled) >= 60 && t - rolledAt > 260) { flow.turn(rolled > 0 ? 1 : -1); rolled = 0; rolledAt = t; away(true); } else if (!rolledAt) rolledAt = t - 300;
   }, { passive: false });
-  const ro = new ResizeObserver(() => { paint(); panel.resize(); original?.resize(); }); ro.observe(root);
+  const ro = new ResizeObserver(() => { paint(); fits(foot, status); panel.resize(); original?.resize(); }); ro.observe(root);
 
   // ---- opening it ----
   async function show(r, again = () => show(r)) {
