@@ -60,6 +60,7 @@ files:
   - "!**/tests/**"
   - "!dev-archive/**"
   - "!docs/**"
+  - "!models/**"
   - "!scripts/**"
   - "!starter-library/**"
   - "!tests/**"
@@ -69,6 +70,10 @@ extraResources:
     to: starter-library
     filter:
       - "**/*"
+  - from: models
+    to: models
+    filter:
+      - "*.alxvec"
 
 win:
   icon: desktop/icons/app.ico
