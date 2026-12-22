@@ -51,8 +51,6 @@ export async function note(P, at) {
     busy = null,
     timer = null,
     untitled = !P.path || (/^Untitled( \d+)?$/.test(stem(P.path)) && !n.content.trim());
-  const found = new Map((n.outgoingLinks || []).map(l => [l.target, l]));
-  const resolved = t => found.get(t) || found.get(t.split('#')[0]);
   const web = s => /^(https?|mailto):/i.test(s);
   const plain = s => {
     try {
@@ -61,6 +59,12 @@ export async function note(P, at) {
       return s; // a % that stands for itself
     }
   };
+  /* [[Beds]], Beds.md#Soil and ./Beds.md are one note, however the link is written. */
+  const named = t => plain(t).split('#')[0].replace(/^\.\//, '').replace(/\.md$/i, '');
+  const found = new Map();
+  const learned = links => links.forEach(l => found.set(named(l.target), l));
+  learned(n.outgoingLinks || []);
+  const resolved = t => found.get(named(t));
   const link = (target, shown) => {
     const l = resolved(target),
       path = l && l.resolvedPath;
@@ -68,6 +72,7 @@ export async function note(P, at) {
       'a',
       {
         class: 'wl' + (l && !path ? ' new' : ''),
+        'data-to': path ? null : target,
         href: path ? toNote(path) + (target.includes('#') ? '?at=' + encodeURIComponent(target.split('#')[1]) : '') : '#',
         onclick: path
           ? null
@@ -159,7 +164,7 @@ export async function note(P, at) {
 
   // One thing at a time: a save waits for a rename that is under way, and the other way round.
   let under = 0; // how many are under way
-  P.save = () => save();
+  P.save = () => (clearTimeout(timer), inTurn(() => (untitled ? rename() : write()))); // it moves with the name it gets
   const inTurn = act => {
     under++;
     return (busy = (busy || Promise.resolve())
@@ -202,7 +207,11 @@ export async function note(P, at) {
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     n.embeds = now.embeds || n.embeds;
-    for (const l of now.outgoingLinks || []) found.set(l.target, l);
+    learned(now.outgoingLinks || []);
+    for (const x of body.el.querySelectorAll('a[data-to]')) {
+      const l = resolved(x.dataset.to);
+      if (l && (l.resolvedPath || !x.classList.contains('new'))) x.replaceWith(link(x.dataset.to, [...x.childNodes]));
+    }
     for (const x of body.el.querySelectorAll('[data-embed]')) {
       const el = ctx.embed(x.dataset.embed, x.dataset.alt);
       if (!el.dataset.embed) x.replaceWith(el);
@@ -243,6 +252,8 @@ export async function note(P, at) {
     mtime = made.note.mtimeMs;
     saved = text;
     untitled = !title.value.trim();
+    learn(made.note);
+    aside.say(made.note);
     forget(P.folder);
     if (nowOpen() !== P) return nowOpen()?.redrawColumn?.(true);
     replace(toNote(P.path));
@@ -326,11 +337,11 @@ export async function note(P, at) {
             openMenu(e.currentTarget, [
               {
                 label: 'Move',
-                act: () => save().then(() => P.path && startMoving(P.path)),
+                act: () => P.save().then(() => P.path && startMoving(P.path)),
               },
               {
                 label: 'Move to the trash',
-                act: () => save().then(() => (P.path ? throwAway(P.path, toFolder(P.folder)) : go(toFolder(P.folder)))),
+                act: () => P.save().then(() => (P.path ? throwAway(P.path, toFolder(P.folder)) : go(toFolder(P.folder)))),
               },
             ]),
         },
