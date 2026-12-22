@@ -7,6 +7,10 @@
 //                blobs: [[cx, cy, half width, half height, falloff, turn, strength], …] }] })
 //
 // Returns false when the computer has no WebGL2, having drawn nothing: the caller then fills its shapes flat.
+//
+//   Wash.away(what, done)                the same without holding the page still: making a context and drawing wait for
+//                                        the graphics card, which may be busy with something else for seconds.
+//                                        done(picture) comes later, or never without WebGL2. Returns how to call it off.
 
 const NOISE = `
 float hash(vec2 p){ uvec2 q=uvec2(ivec2(p))*uvec2(1597334673u,3812015801u); uint n=(q.x^q.y)*1597334673u; return float(n>>8)*(1./16777215.); }
@@ -137,7 +141,7 @@ function loc(p, names) { const o = {}; for (const n of names) o[n] = gl.getUnifo
 function init() {
   if (gl && !gl.isContextLost()) return true;
   fieldW = fieldH = 0;
-  cv = document.createElement('canvas');
+  cv = globalThis.document ? document.createElement('canvas') : new OffscreenCanvas(1, 1);
   gl = cv.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false });
   if (!gl || gl.isContextLost()) { gl = null; return false; }
   floatOK = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
@@ -191,7 +195,7 @@ function apart(boxes) {
   return out;
 }
 
-function paint(ctx, o) {
+function draw(o) {
   if (!init()) return false;
   const dpr = o.dpr || 1, W = Math.max(1, Math.round(o.w * dpr)), H = Math.max(1, Math.round(o.h * dpr));
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
@@ -259,9 +263,20 @@ function paint(ctx, o) {
     gl.disable(gl.SCISSOR_TEST);
   }
   gl.disable(gl.BLEND); gl.bindVertexArray(null);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(cv, 0, 0, W, H, 0, 0, ctx.canvas.width, ctx.canvas.height);
   return true;
 }
+function paint(ctx, o) {
+  if (!draw(o)) return false;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(cv, 0, 0, cv.width, cv.height, 0, 0, ctx.canvas.width, ctx.canvas.height);
+  return true;
+}
+const picture = (o) => (draw(o) ? cv.transferToImageBitmap() : null); // only in a worker
+function away(o, done) {
+  const hand = new Worker(new URL('./wash-worker.js', import.meta.url), { type: 'module' });
+  hand.onmessage = ({ data }) => { hand.terminate(); if (data) done(data); };
+  hand.onerror = (e) => { e.preventDefault(); hand.terminate(); };
+  hand.postMessage(o); return () => hand.terminate();
+}
 
-export const Wash = { paint };
+export const Wash = { paint, picture, away };
