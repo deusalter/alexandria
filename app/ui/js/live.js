@@ -33,9 +33,11 @@ function show() {
   if (state.place?.follow) { state.place.follow(); return; }
   if (!['library', 'human-memory'].includes(state.route.surface)) return;
   const main = document.getElementById('main'), at = main.contains(document.activeElement) ? document.activeElement : null;
-  const href = at && at.getAttribute('href');
+  const name = x => [x.tagName, x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent, x.getAttribute('role')].join();
+  const was = at && name(at);
   redraw();
-  if (href) { const same = [...main.querySelectorAll('a[href]')].find(a => a.getAttribute('href') === href); if (same) same.focus({ preventScroll: true }); }
+  const same = at && [...main.querySelectorAll('a[href], button, [tabindex]')].find(x => name(x) === was);
+  if (same) same.focus({ preventScroll: true });
 }
 
 async function read() {

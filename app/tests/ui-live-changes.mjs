@@ -53,6 +53,18 @@ try {
     await onPage('Low Water');
   });
 
+  await check('the classic you chose stays chosen, with the keyboard on the shelf, when another is added elsewhere', async () => {
+    await start('#library/classics');
+    await page.waitForSelector('.shelf .offered');
+    await page.locator('.shelf').focus(); await page.keyboard.press('End');
+    const title = await page.locator('.lib-title').innerText(), outlines = await page.locator('.shelf .offered').count();
+    const { books } = await (await fetch(srv.baseUrl + '/api/starters', { headers: srv.headers })).json();
+    await send('POST', '/api/starters/' + books[1].name);
+    await page.waitForFunction(n => document.querySelectorAll('.shelf .offered').length === n - 1, outlines);
+    equal(await page.locator('.lib-title').innerText(), title, 'The one chosen');
+    equal(await page.evaluate(() => document.activeElement === document.querySelector('.shelf')), true, 'The keyboard is on the shelf');
+  });
+
   await check('an entry written with another editor appears among your memory', async () => {
     await start('#human-memory');
     const dir = path.join(srv.archiveDir, 'memory', 'yours');
