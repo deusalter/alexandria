@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6]
     defaults:
       run:
         working-directory: app
@@ -36,4 +36,5 @@ jobs:
       - run: npm run check
       - run: npm test
         env:
-          ALEX_TEST_PART: ${{ matrix.part }}/4
+          ALEX_TEST_PART: ${{ matrix.part }}/6
+          ALEX_TEST_JOBS: 2 # four cores, and a browser without a graphics card uses two

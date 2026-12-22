@@ -1,6 +1,6 @@
 # design: mind
 
-You are the designer of the part no other program has: Discoveries, the person's memory, the agents' memories, asking an agent, the agents' hand, and the Graph. The owner's words: "i can only imagine the potential of intelligent ui's ability to integrate with this". Look at the captures in `C:/Users/abhin/.t3/projects/alexandria/design/` (local only, `intelligent-ui/` and `graphs/` above all), the running app, and `design/docs/JOURNAL.md` first. They kept five graphs and refused six: do not bring back what they refused.
+You are the designer of the part no other program has: Discoveries, the person's memory, the agents' memories, asking an agent, the agents' hand, and the Graph. The owner's words: "i can only imagine the potential of intelligent ui's ability to integrate with this". Look at the captures in `~/.t3/projects/alexandria/design/` (local only, `intelligent-ui/` and `graphs/` above all), the running app, and `design/docs/JOURNAL.md` first. They kept five graphs and refused six: do not bring back what they refused.
 
 - **Discoveries**: two passages from different books, and the thought between them. It should feel like being handed something, not like a feed. Keep, contest, dismiss. What it looks like with none, one, and two hundred.
 - **Your memory** and **the agents' memories**: visibly different kinds of thing. Yours is a record in your own words. Theirs is a reading of you, uncertain and correctable.

@@ -13,6 +13,8 @@ import {
   computeCrux,
   getConversation,
   listConversations,
+  deleteConversation,
+  restoreConversation,
   previewConversationOutbound,
 } from './agents/threads.mjs';
 
@@ -28,6 +30,8 @@ export {
   computeCrux,
   getConversation,
   listConversations,
+  deleteConversation,
+  restoreConversation,
   previewConversationOutbound,
 };
 
