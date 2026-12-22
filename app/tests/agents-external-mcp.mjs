@@ -167,6 +167,9 @@ async function writeBook(archiveDir, { id, title, author = 'Author', blocks }) {
   return textId;
 }
 
+/** An agent as it stands once it is connected, for the checks that are not about connecting. */
+const isConnected = (scope, projects = []) => ({ connected: true, scope, projects, places: [''] });
+
 async function run() {
   const rootTmp = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-ext-mcp-'));
   const archiveDir = path.join(rootTmp, 'archive');
@@ -201,6 +204,8 @@ async function run() {
     });
     await setExclusion(archiveDir, 'w-secret-ledger', true, { label: 'Private Family Ledger' });
 
+    await fs.mkdir(path.join(archiveDir, 'memory', 'yours'), { recursive: true });
+    await fs.writeFile(path.join(archiveDir, 'memory', 'yours', '2026-12-20-quince.md'), '---\nid: m-quince\ndate: 2026-12-20\ntitle: Quince\n---\n\nThe quince tree came down in the night.\n', 'utf8');
     await fs.mkdir(path.join(archiveDir, 'memory', 'notes', 'PublicNotes'), { recursive: true });
     await fs.mkdir(path.join(archiveDir, 'memory', 'notes', 'SecretDiary'), { recursive: true });
     await fs.writeFile(
@@ -238,6 +243,8 @@ async function run() {
       assert.equal(st.readable.manuscripts, 1);
       assert.match(st.readable.summary, /1 book/i);
       assert.match(st.readable.summary, /1 draft/i);
+      assert.equal(st.readable.memories, 1);
+      assert.match(st.readable.summary, /1 journal entry/, 'What becomes readable must name the journal');
       assert.match(st.readable.summary, /kept back/i);
       assert.equal(st.readable.summary.includes('SecretDiary'), false, 'Summary leaked private folder name');
       assert.equal(st.readable.summary.includes('Private Family Ledger'), false, 'Summary leaked private book title');
@@ -273,6 +280,8 @@ async function run() {
       });
       assert.equal(putRes.status, 200);
       assert.equal((await putRes.json()).enabled, true);
+      assert.equal(evaluateExternalAccess(await getExternalMcpConfig(archiveDir), allowedProject, 'codex').code, 'agent_not_connected');
+      await setExternalMcpConfig(archiveDir, { agents: { codex: isConnected('projects', [allowedProject]), claude: isConnected('projects', [allowedProject]), antigravity: isConnected('projects', [allowedProject]) } });
 
       // Stranger repository is refused
       const stranger = startExternalMcp({ archiveDir, agent: 'codex', cwd: strangerRepo });
@@ -507,7 +516,8 @@ async function run() {
         assert.deepEqual(off.warnings, [{ agent: 'codex', text: 'config.toml is locked' }]);
         assert.equal(off.config.agents.codex.problem, 'config.toml is locked');
         assert.equal(off.config.enabled, false);
-        assert.equal(off.config.agents.codex.connected, true, 'What was left behind must not be forgotten');
+        assert.equal(off.config.agents.codex.connected, false, 'It reads nothing more, whatever its CLI kept');
+        assert.deepEqual(off.config.agents.codex.places, [''], 'What was left behind must not be forgotten');
         refuse = false;
         const again = await disableExternalMcp(archiveDir);
         assert.deepEqual(again.disconnected, ['codex']);
@@ -599,27 +609,92 @@ async function run() {
       let stuck = false;
       setExternalMcpExecHook((call) => {
         said.push([call.agent, call.action]);
-        return stuck && call.agent === 'codex' && call.action === 'add' ? new Promise(() => {}) : Promise.resolve({ code: 0, stdout: '', stderr: '' });
+        return stuck && call.agent === 'claude' && call.action === 'add' ? new Promise(() => {}) : Promise.resolve({ code: 0, stdout: '', stderr: '' });
       }, { budgetMs: 400 });
       try {
         const empty = await put({ enabled: true, scope: 'projects', projects: [] });
         assert.equal(empty.enabled, true);
         assert.deepEqual(empty.warnings, []);
-        assert.equal(evaluateExternalAccess(await getExternalMcpConfig(archiveDir), allowedProject).allowed, false);
+        assert.equal(evaluateExternalAccess(await getExternalMcpConfig(archiveDir), allowedProject, 'codex').allowed, false);
 
         await put({ projects: [allowedProject] });
-        await connectExternalAgent(archiveDir, 'codex');
+        await connectExternalAgent(archiveDir, 'claude');
         await connectExternalAgent(archiveDir, 'antigravity');
+        said.length = 0;
         stuck = true;
         const st = await put({ scope: 'all' });
-        assert.deepEqual(st.warnings, [{ agent: 'codex', text: 'Codex did not answer in time. Try again.' }]);
+        assert.deepEqual(st.warnings, [{ agent: 'claude', text: 'Claude Code did not answer in time. Try again.' }]);
         const row = (id) => st.agents.find((a) => a.id === id);
-        assert.equal(row('codex').connected, false);
-        assert.match(row('codex').problem, /in time/);
+        assert.equal(row('claude').connected, false);
+        assert.match(row('claude').problem, /in time/);
         assert.equal(row('antigravity').connected, true);
         assert.equal(row('antigravity').scope, 'all');
-        assert.deepEqual(said.at(-1), ['codex', 'remove'], 'One that was cut off may have written its entry');
+        assert.deepEqual(said.at(-1), ['claude', 'remove'], 'One that was cut off may have written its entry');
+        assert.ok(!said.some(([agent]) => agent === 'antigravity'), 'Its one entry says nothing about projects: there is nothing to tell it');
         await put({ enabled: false });
+      } finally {
+        resetExternalMcpExecHook();
+      }
+    });
+
+    await check('what one agent is given changes nothing for another, also when its connection fails', async () => {
+      const second = path.join(rootTmp, 'second-project');
+      let fail = false;
+      setExternalMcpExecHook(async (call) => (fail && call.action === 'add' ? { code: 1, stdout: '', stderr: 'no' } : { code: 0, stdout: '', stderr: '' }));
+      const may = async (agent, cwd) => evaluateExternalAccess(await getExternalMcpConfig(archiveDir), cwd, agent).allowed;
+      try {
+        await connectExternalAgent(archiveDir, 'codex', { scope: 'projects', projects: [allowedProject] });
+        assert.equal(await may('codex', allowedSubdir), true);
+        assert.equal(await may('codex', strangerRepo), false);
+        fail = true;
+        await assert.rejects(connectExternalAgent(archiveDir, 'claude', { scope: 'all' }), /no/);
+        assert.equal(await may('codex', strangerRepo), false, 'A connection that failed let another agent in');
+        assert.equal(await may('claude', allowedProject), false);
+        fail = false;
+        await connectExternalAgent(archiveDir, 'claude', { scope: 'all' });
+        assert.equal(await may('claude', strangerRepo), true);
+        assert.equal(await may('codex', strangerRepo), false, 'Connecting one agent let another in');
+        await connectExternalAgent(archiveDir, 'claude', { scope: 'projects', projects: [second] });
+        assert.equal(await may('codex', allowedProject), true);
+        assert.equal(await may('codex', second), false);
+        // Changed by the person for all of them, the limits hold at once.
+        await setExternalMcpConfig(archiveDir, { scope: 'projects', projects: [second] }, { everyAgent: true });
+        assert.equal(await may('codex', allowedProject), false);
+        assert.equal(await may('codex', second), true);
+        await disableExternalMcp(archiveDir);
+      } finally {
+        resetExternalMcpExecHook();
+      }
+    });
+
+    await check('every folder Claude Code was told of is written down, so a connection that broke off leaves nothing after Off', async () => {
+      const folders = [];
+      for (let i = 1; i <= 14; i++) { folders.push(path.join(rootTmp, 'many', String(i))); await fs.mkdir(folders.at(-1), { recursive: true }); }
+      const inside = new Set();
+      let locked = false;
+      setExternalMcpExecHook(async ({ action, cwd }) => {
+        if (action === 'get') return { code: 0, stdout: 'Command: node\n  Args: something.js', stderr: '' };
+        if (action === 'add' && cwd === folders[13]) return { code: 1, stdout: '', stderr: 'MCP server alexandria already exists in local config' };
+        if (action === 'add') inside.add(cwd);
+        if (action === 'remove' && locked && inside.size <= 7) return { code: 1, stdout: '', stderr: 'too slow' };
+        if (action === 'remove') { assert.notEqual(cwd, folders[13], 'An entry that is not ours was removed'); inside.delete(cwd); }
+        return { code: 0, stdout: '', stderr: '' };
+      });
+      try {
+        locked = true;
+        await assert.rejects(connectExternalAgent(archiveDir, 'claude', { scope: 'projects', projects: folders }), /another entry named/);
+        const now = await getExternalMcpConfig(archiveDir);
+        assert.equal(inside.size, 7);
+        assert.deepEqual([...now.agents.claude.places].sort(), [...inside].sort());
+        assert.equal(now.agents.claude.connected, false);
+        const st = (await (await authedFetch(srv, `http://${srv.host}:${srv.port}/api/mcp/external`)).json()).agents.find((a) => a.id === 'claude');
+        assert.equal(st.leftBehind, true);
+        assert.match(st.problem, /another entry named/);
+        locked = false;
+        const off = await disableExternalMcp(archiveDir);
+        assert.deepEqual(off.warnings, []);
+        assert.equal(inside.size, 0, 'Off left entries behind');
+        await assert.rejects(fs.access(launcherDir));
       } finally {
         resetExternalMcpExecHook();
       }
@@ -672,13 +747,45 @@ async function run() {
       }
     });
 
+    await check('an agent asks in sentences and gets every passage that answers, never a private one or its footnote', async () => {
+      const talk = path.join(rootTmp, 'talk');
+      await ensureArchiveLayout(talk);
+      const t = await writeBook(talk, { id: 'w-whale', title: 'The Whale', blocks: [
+        ...Array.from({ length: 30 }, (_, i) => `Remark ${i + 1}: the soul is a harbour, said the mate.`),
+        'Ahab gave no reason but his leg for hunting the white whale.',
+        'They ate, and what they ate was how they thought about the day.',
+      ] });
+      const file = path.join(talk, 'books', 'w-whale', 'text', '001.json');
+      const chapter = JSON.parse(await fs.readFile(file, 'utf8'));
+      chapter.footnotes = [{ id: `${t}#1`, block: `${t}:2`, paragraphs: ['A footnote on ambergris.'] }];
+      await atomicWriteJson(file, chapter);
+      const d = createMcpDispatcher({ archiveDir: talk, agent: 'claude' });
+      const ask = async (args) => {
+        const r = await d.handleMessage({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'search_archive', arguments: args } });
+        return [...r.result.content[0].text.matchAll(/<archive-material ref="([^"]+)"/g)].map((m) => m[1]);
+      };
+      try {
+        assert.equal((await ask({ query: 'soul', workId: 'w-whale', limit: 25 })).length, 25);
+        assert.deepEqual(await ask({ query: 'how does Ahab justify hunting the white whale?' }), [`${t}:31`]);
+        assert.deepEqual(await ask({ query: 'passages about souls and loneliness', limit: 3 }), [1, 2, 3].map((n) => `${t}:${n}`));
+        assert.deepEqual(await ask({ query: 'ambergris' }), [`${t}#1`]);
+        assert.deepEqual(await ask({ query: 'penguins' }), []);
+        await setExclusion(talk, `${t}:2`, true, { label: 'One remark' });
+        assert.deepEqual(await ask({ query: 'ambergris' }), [], 'The footnote of a private paragraph was sent');
+        assert.ok(!(await ask({ query: 'soul', limit: 25 })).includes(`${t}:2`));
+      } finally {
+        d.close();
+        await closeArchiveIndex(talk);
+      }
+    });
+
     // Close the HTTP server BEFORE testing the stable launcher to prove it works while the app is closed!
     await srv.close();
     srv = null;
 
     // 5. Stable launcher works while app is closed, handles spaces/non-ASCII/% paths, and updates in place
     await check('stable launcher works while Alexandria is closed, handles non-ASCII/% paths, and refreshes on update', async () => {
-      await setExternalMcpConfig(archiveDir, { enabled: true, scope: 'projects', projects: [allowedProject] });
+      await setExternalMcpConfig(archiveDir, { enabled: true, agents: { claude: isConnected('projects', [allowedProject]) } });
       const launcher = await ensureStableMcpLauncher({ launcherDir });
       const raw1 = await fs.readFile(launcher.path, 'utf8');
       assert.ok(raw1.includes('ELECTRON_RUN_AS_NODE=1'), 'Launcher must set ELECTRON_RUN_AS_NODE=1');
@@ -732,7 +839,7 @@ async function run() {
       }
       await Promise.all(bookWrites);
       await setExclusion(bigArchive, 'w-book-499', true, { label: 'Chronicle 499' });
-      await setExternalMcpConfig(bigArchive, { enabled: true, scope: 'all' });
+      await setExternalMcpConfig(bigArchive, { enabled: true, agents: { claude: isConnected('all') } });
 
       // Pre-build the archive SQLite index (as an ordinary opened 500-book archive has on disk)
       await withArchiveIndex(bigArchive, async (idx) => {

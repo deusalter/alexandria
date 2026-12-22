@@ -115,7 +115,7 @@ export const routes = [
           ...(body.enabled !== undefined ? { enabled: Boolean(body.enabled) } : {}),
           ...(body.scope !== undefined ? { scope: body.scope } : {}),
           ...(body.projects !== undefined ? { projects: body.projects } : {}),
-        }, { validateProjects: body.projects !== undefined });
+        }, { validateProjects: body.projects !== undefined, everyAgent: body.scope !== undefined || body.projects !== undefined });
         warnings = (await reconnectExternalAgents(archiveDir)).warnings;
       }
       const status = await getExternalMcpStatus(archiveDir);
