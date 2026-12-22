@@ -348,6 +348,31 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
   const first = byAgent[byAgent.length - 2];
   const second = byAgent[byAgent.length - 1];
   const judgeAgent = normalizeAgentId(agent) || second.by;
+
+  // Enforce privacy exclusions on the thread's anchor before sending answers to any agent.
+  const preview = await previewOutbound(resolvedArchiveDir, {
+    agent: judgeAgent,
+    prompt: question,
+    place: thread.place || 'reader',
+    anchor: thread.anchor || null,
+  });
+  if (!preview.allowed) {
+    throw httpError(403, preview.blockedReason || 'This item is marked never to be sent to agents.');
+  }
+
+  await recordOutbound(resolvedArchiveDir, {
+    agent: judgeAgent,
+    purpose: 'conversation:crux',
+    threadId: thread.id,
+    place: thread.place || 'reader',
+    items: [
+      { ref: `${thread.id}:${first.id}`, kind: 'conversation-turn', title: `${first.by} (${first.id})`, text: first.text },
+      { ref: `${thread.id}:${second.id}`, kind: 'conversation-turn', title: `${second.by} (${second.id})`, text: second.text },
+    ],
+    excluded: preview.excluded,
+    promptChars: question.length,
+  });
+
   const cruxPrompt = buildCruxPrompt({
     question,
     firstAgent: first.by,

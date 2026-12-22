@@ -494,24 +494,45 @@ function trimSpanToMaxWords(sourceText, spanStart, spanEnd, focusSet, maxWords) 
   return { quote: sourceText.slice(start, end), start, end };
 }
 
+const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+
+function isWordBoundaryMatch(src, start, end) {
+  if (start > 0 && WORD_CHAR_RE.test(src[start - 1]) && WORD_CHAR_RE.test(src[start])) {
+    return false;
+  }
+  if (end < src.length && WORD_CHAR_RE.test(src[end - 1]) && WORD_CHAR_RE.test(src[end])) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Locate a quote inside sourceText and return exact { start, end, quote } from sourceText.
  * Tolerates smart/straight quote differences and collapsed whitespace, while ALWAYS returning
- * the exact verbatim slice `sourceText.slice(start, end)` so offsets never drift.
+ * the exact verbatim slice `sourceText.slice(start, end)` so offsets never drift (including across
+ * Unicode characters whose lowercase form expands to multiple UTF-16 code units, such as 'İ').
+ * Pass `{ wholeWords: true }` to reject mid-word starts/ends.
  * Returns null if not found.
  */
-export function locateVerbatimQuote(sourceText, rawQuote) {
+export function locateVerbatimQuote(sourceText, rawQuote, { wholeWords = false } = {}) {
   const src = String(sourceText || '');
   const q = String(rawQuote || '').trim();
   if (!src || !q) return null;
 
-  // 1. Exact match
-  const exactIdx = src.indexOf(q);
-  if (exactIdx !== -1) {
-    return { start: exactIdx, end: exactIdx + q.length, quote: src.slice(exactIdx, exactIdx + q.length) };
+  // 1. Exact match (scan all occurrences when wholeWords is required)
+  let searchFrom = 0;
+  while (searchFrom <= src.length - q.length) {
+    const exactIdx = src.indexOf(q, searchFrom);
+    if (exactIdx === -1) break;
+    const endIdx = exactIdx + q.length;
+    if (!wholeWords || isWordBoundaryMatch(src, exactIdx, endIdx)) {
+      return { start: exactIdx, end: endIdx, quote: src.slice(exactIdx, endIdx) };
+    }
+    searchFrom = exactIdx + 1;
   }
 
   // 2. Normalized punctuation/whitespace map back to exact original offsets
+  // Push one origOffsets entry per UTF-16 code unit of lowercased char so normSrc.length === origOffsets.length.
   const normChars = [];
   const origOffsets = [];
   let prevWasSpace = false;
@@ -531,8 +552,11 @@ export function locateVerbatimQuote(sourceText, rawQuote) {
       continue;
     }
     prevWasSpace = false;
-    normChars.push(ch.toLowerCase());
-    origOffsets.push(i);
+    const lower = ch.toLowerCase();
+    for (let k = 0; k < lower.length; k++) {
+      normChars.push(lower[k]);
+      origOffsets.push(i);
+    }
   }
 
   const normSrc = normChars.join('');
@@ -545,16 +569,24 @@ export function locateVerbatimQuote(sourceText, rawQuote) {
     .toLowerCase();
 
   if (!normQ) return null;
-  const hit = normSrc.indexOf(normQ);
-  if (hit === -1) return null;
+  let normFrom = 0;
+  while (normFrom <= normSrc.length - normQ.length) {
+    const hit = normSrc.indexOf(normQ, normFrom);
+    if (hit === -1) break;
 
-  const start = origOffsets[hit];
-  const lastNormIdx = hit + normQ.length - 1;
-  let end = origOffsets[lastNormIdx] + 1;
-  // Consume any trailing combining diacritic attached to the final char
-  while (end < src.length && /[\u0300-\u036f]/.test(src[end])) end++;
+    const start = origOffsets[hit];
+    const lastNormIdx = hit + normQ.length - 1;
+    let end = origOffsets[lastNormIdx] + 1;
+    // Consume any trailing combining diacritic attached to the final char
+    while (end < src.length && /[\u0300-\u036f]/.test(src[end])) end++;
 
-  return { start, end, quote: src.slice(start, end) };
+    if (!wholeWords || isWordBoundaryMatch(src, start, end)) {
+      return { start, end, quote: src.slice(start, end) };
+    }
+    normFrom = hit + 1;
+  }
+
+  return null;
 }
 
 /**
