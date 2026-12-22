@@ -10,7 +10,7 @@ import path from 'node:path';
 import { todayIso } from '../fs-atomic.mjs';
 import { getPowerStatus } from './power.mjs';
 import { getDiscoverySettings } from './store.mjs';
-import { lookForDiscovery } from './index.mjs';
+import { lookForOne } from './finding.mjs';
 
 const DEFAULT_POLL_MS = 60_000;
 const schedulersByArchive = new Map();
@@ -120,7 +120,8 @@ export function createDiscoveryScheduler({
       lastRunAt = nowFn();
 
       const remainingCalls = Math.max(1, gate.settings.ceiling - gate.settings.usedToday);
-      const result = await lookForDiscovery(resolvedDir, {
+      const result = await lookForOne(resolvedDir, {
+        unasked: true,
         agent: gate.settings.agent,
         maxAttempts: Math.min(3, remainingCalls),
         signal: ac.signal,

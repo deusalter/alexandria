@@ -1,15 +1,18 @@
 #!/usr/bin/env node
 // Looking for a discovery from one passage (server/connections/look.mjs), with a stand-in for the agent:
-// where it begins, what goes out, what it costs, and what is never offered.
+// where it begins, what goes out, what it costs, and what is never offered. Then "Look now" and the
+// unasked look (finding.mjs), which begin that way too.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { closeArchiveIndex, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
+import { abortActiveLooks } from '../server/connections/index.mjs';
+import { lookForOne } from '../server/connections/finding.mjs';
 import { LEAST_FIT, chooseStart, findStart, lookFromStart } from '../server/connections/look.mjs';
 import { buildLearningProfile } from '../server/connections/learning.mjs';
-import { getDiscoverySettings, saveDiscovery, updateDiscoverySettings } from '../server/connections/store.mjs';
+import { getDiscoverySettings, listDiscoveries, saveDiscovery, updateDiscoverySettings } from '../server/connections/store.mjs';
 import { canonicalPairKey } from '../server/connections/text-utils.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { listOutbound, setExclusion } from '../server/memory/privacy.mjs';
@@ -201,7 +204,12 @@ try {
     await note(dir, 'third.md', NOTE + ' It is a small pride.');
     const slow = { runner: async ({ prompt }) => { if (isIdea(prompt)) return IDEA; throw new Error('timed out'); } }, before = await used();
     for (let start, n = 0; (start = await chooseStart(dir)) && n < 9; n++) await assert.rejects(look(start, slow));
-    assert.equal(await used() - before, 3, 'The idea once, the choice twice');
+    assert.equal(await used() - before, 2, 'Where the agent failed, not again today');
+    const day = (n) => new Date(Date.now() + n * 86_400_000).toISOString().slice(0, 10);
+    assert.equal((await chooseStart(dir, { date: day(1) }))?.ref, 'note:third.md', 'but tomorrow');
+    await look(await chooseStart(dir, { date: day(1) }), agentThat({ words: null }), { date: day(1) });
+    assert.equal(await chooseStart(dir, { date: day(20) }), null);
+    assert.equal((await chooseStart(dir, { date: day(40) }))?.ref, 'note:tools.md', 'After a month the one longest ago comes again');
   });
 
   await check('hundreds of newer highlights do not hide what you wrote; what a note only quotes is not yours', async () => {
@@ -236,6 +244,64 @@ try {
     const gone = new AbortController(); gone.abort();
     await updateDiscoverySettings(dir, { ceiling: 9 });
     await assert.rejects(look(start, a, { signal: gone.signal })); assert.equal(await used(), 2);
+  });
+  // ---------- "Look now", a book or a folder you chose, and the look nobody asked for ----------
+  const isPair = (prompt) => !isIdea(prompt) && !prompt.includes('<LIBRARY_');
+  const one = (dir, agent, more = {}) => lookForOne(dir, { runner: agent.runner, ...more });
+
+  await check('Look now begins with your own words, shows the page it reads, and keeps what it finds', async () => {
+    const { dir, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const seen = [], a = agentThat(), res = await one(dir, a, { onLooking: (x) => seen.push([x.left.ref, x.left.quote, x.right, x.attempt]) });
+    assert.deepEqual([res.status, res.attempts, res.discovery.id], ['found', 2, 'd-001'], res.reason);
+    assert.deepEqual(seen, [['note:tools.md', NOTE, null, 1], ['note:tools.md', NOTE, null, 2]]);
+    assert.equal((await listDiscoveries(dir)).total, 1);
+    assert.ok(!a.prompts.some(isPair));
+    const next = await one(dir, a, { unasked: true });
+    assert.deepEqual([next.status, next.attempts, await used()], ['none', 0, 2], 'Nothing is left to begin with');
+  });
+
+  await check('untouched books: unasked nothing is spent, asked by hand the pairs are judged as before', async () => {
+    const { dir, used } = await anArchive(books), a = agentThat();
+    const res = await one(dir, a, { unasked: true });
+    assert.deepEqual([res.status, res.attempts, a.prompts.length, await used()], ['none', 0, 0, 0]);
+    await one(dir, a); assert.ok(a.prompts.every(isPair));
+    await note(dir, 'tools.md', NOTE);
+    const b = agentThat(); await one(dir, b, { between: ['w-river', 'w-roads'] }); assert.ok(b.prompts.every(isPair), 'Between two books you chose');
+  });
+
+  await check('a book or a folder you chose is where it begins, and a passage you point at', async () => {
+    const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await note(d, 'Letters/debt.md', SECRET); await mark(d, 'roads', 1, TOLL, '2026-12-19'); });
+    const first = async (more) => { let ref; await one(dir, agentThat({ words: null }), { maxAttempts: 1, onLooking: (x) => { ref = x.left.ref; }, ...more }); return ref; };
+    assert.equal(await first({ about: 'w-roads' }), 't-roads-1:1');
+    assert.equal(await first({ between: ['note-folder:Letters'] }), 'note:Letters/debt.md');
+    assert.equal(await first({ about: 't-river-1:1' }), 't-river-1:1');
+  });
+
+  await check('the number of calls is kept to, and what was begun goes on the next time', async () => {
+    const { dir, used } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await note(d, 'debt.md', SECRET); });
+    const a = agentThat({ words: null }), res = await one(dir, a, { maxAttempts: 3, unasked: true });
+    assert.deepEqual([res.status, res.attempts, await used(), a.prompts.map(isIdea)], ['none', 3, 3, [true, false, true]]);
+    const b = agentThat({ words: null }); await one(dir, b, { maxAttempts: 3, unasked: true });
+    assert.deepEqual(b.prompts.map(isIdea), [false]);
+  });
+
+  await check('Off, your first key or a private book stop it between the two calls; Off beforehand asks nothing', async () => {
+    const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); });
+    const once = (then) => { const a = agentThat(); return { ...a, runner: async (c) => { const said = await a.runner(c); await then(); return said; } }; };
+    let typing = false; const typed = once(() => { typing = true; });
+    assert.equal((await one(dir, typed, { shouldContinue: () => !typing })).paused, true); assert.equal(typed.prompts.length, 1);
+    const off = once(async () => { await updateDiscoverySettings(dir, { mode: 'off' }); abortActiveLooks(dir); });
+    assert.equal((await one(dir, off)).modeOff, true); assert.equal(off.prompts.length, 1);
+    assert.equal((await one(dir, off)).modeOff, true); assert.equal(off.prompts.length, 1);
+    await updateDiscoverySettings(dir, { mode: 'ask' }); await setExclusion(dir, 'w-river', true, { label: 'The Lower River' });
+    const a = agentThat(), blocked = await one(dir, a, { about: 'w-river' }); assert.deepEqual([blocked.blocked, a.prompts.length], [true, 0]);
+  });
+
+  await check('two looks at once do not begin with the same passage', async () => {
+    const { dir } = await anArchive(async (d) => { await books(d); await note(d, 'tools.md', NOTE); await note(d, 'debt.md', SECRET); });
+    const began = [], a = agentThat({ words: null }), slow = { runner: async (c) => { await new Promise((r) => setTimeout(r, 60)); return a.runner(c); } };
+    await Promise.all([1, 2].map(() => one(dir, slow, { maxAttempts: 2, onLooking: (x) => began.push(x.left.ref) })));
+    assert.deepEqual([...began].sort(), ['note:debt.md', 'note:debt.md', 'note:tools.md', 'note:tools.md']);
   });
 } finally {
   for (const dir of dirs) { closeArchiveIndex(dir); await fs.rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {}); }

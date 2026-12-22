@@ -1,0 +1,116 @@
+// "Look now", one book or folder you chose, and the look nobody asked for: they begin with one of your
+// own passages or marks and look for what bears on it (look.mjs). What stays with the pairs of index.mjs:
+// - two books, folders or passages chosen by you: "between these";
+// - a look you asked for where you have written and marked nothing yet. Unasked, that costs nothing.
+
+import path from 'node:path';
+import { loadArchive } from '../archive.mjs';
+import { broadcastArchiveChange } from '../events.mjs';
+import { todayIso } from '../fs-atomic.mjs';
+import { isBroadContainerRef, lookForDiscovery, withLook } from './index.mjs';
+import { assertIsolatedJudgeAgent, checkRefsPrivacy, normalizeAgentId } from './judge.mjs';
+import { buildLearningProfile } from './learning.mjs';
+import { SIGNAL, chooseStart, findStart, lookFromStart, startKey } from './look.mjs';
+import { getDiscoverySettings, recordJudgedPair, saveDiscovery } from './store.mjs';
+
+const underWay = new Set(); // passages being looked from now, so that two looks at once don't begin alike
+
+/** Which passages lie in a book, a chapter or a folder of notes. */
+function within(ref) {
+  if (ref.startsWith('w-')) return (p) => p.workId === ref || p.sourceWorkId === ref;
+  if (ref.startsWith('t-')) return (p) => p.textId === ref;
+  if (!ref.startsWith('note-folder:')) return null;
+  const folder = ref.slice('note-folder:'.length).replace(/^\.?\/*|\/+$/g, '').toLowerCase();
+  return (p) => p.kind === 'linked-note' && (!folder || p.relPath.toLowerCase().startsWith(`${folder}/`));
+}
+
+const sideOf = (p) => ({
+  ref: p.ref,
+  workTitle: p.title,
+  ...(p.folder !== undefined ? { folder: p.folder } : {}),
+  author: p.author,
+  quote: p.text,
+  start: p.charOffset,
+  end: p.charOffset + p.text.length,
+});
+
+/** The same options and answers as `lookForDiscovery`; `unasked` when nobody pressed anything. */
+export async function lookForOne(archiveDir, options = {}) {
+  const { between = null, about = null, maxAttempts = 4, unasked = false, onLooking = null, signal = null, runner = null, date = todayIso(), shouldContinue = null } = options;
+  const inPairs = () => lookForDiscovery(archiveDir, options);
+  if (Array.isArray(between) && between.length === 2) return inPairs();
+  const from = (between?.[0] || about || '').trim() || null;
+  const inside = from && isBroadContainerRef(from) ? within(from) : null;
+  if (from && isBroadContainerRef(from) && !inside) return inPairs();
+
+  const settings = await getDiscoverySettings(archiveDir, { date });
+  const agent = normalizeAgentId(options.agent || settings.agent || 'claude');
+  // Turned off, used up, private, or no such agent: said there, without a call.
+  if (!agent || settings.mode === 'off' || settings.usedToday >= settings.ceiling) return inPairs();
+  if (from && !(await checkRefsPrivacy(archiveDir, [{ ref: from }])).allowed) return inPairs();
+  if (typeof runner !== 'function') assertIsolatedJudgeAgent(agent);
+
+  const archive = options.archive || await loadArchive(archiveDir);
+  const most = Math.max(1, Number(maxAttempts) || 4);
+  const root = path.resolve(archiveDir);
+  let attempts = 0;
+  let began = 0;
+  let reason = 'Nothing new to begin with.';
+
+  const looked = await withLook(archiveDir, signal, async (now) => {
+    const stop = (more) => ({ status: 'none', attempts, ...more });
+    while (attempts < most) {
+      if (now.signal.aborted) return stop({ aborted: true, ...(now.reason() ? { modeOff: true } : {}), reason: now.reason() || 'Search was cancelled.' });
+      const start = from && !inside
+        ? await findStart(archiveDir, from)
+        : await chooseStart(archiveDir, { date, inside, skip: (key) => underWay.has(`${root}\0${key}`) });
+      if (!start) break;
+      const mark = `${root}\0${startKey(start)}`;
+      if (underWay.has(mark)) {
+        // Another look chose it at the same moment: this one chooses again, unless you pointed at it.
+        if (from && !inside) return stop({ reason: 'That passage is being looked from already.' });
+        continue;
+      }
+      underWay.add(mark);
+      const before = attempts;
+      began += 1;
+      try {
+        // Asked before every call: nothing goes on after Off, the last call of the day, or your first key.
+        const gate = async (calls) => {
+          attempts = before + calls;
+          const live = await getDiscoverySettings(archiveDir, { date });
+          if (live.mode === 'off') return { modeOff: true, reason: 'Discoveries were turned off.' };
+          const go = typeof shouldContinue === 'function' ? await shouldContinue() : true;
+          if (go === false || go?.ok === false) return { paused: true, reason: go?.reason || 'Discovery check paused.' };
+          if (attempts >= most) return { enough: true };
+          if (typeof onLooking === 'function') await onLooking({ left: sideOf(start), right: null, signal: SIGNAL, attempt: attempts + 1, total: most });
+          return null;
+        };
+        const profile = await buildLearningProfile(archiveDir, { archive, includeTasteDigest: false });
+        const res = await lookFromStart(archiveDir, archive, start, { agent, runner, signal: now.signal, date, profile, gate });
+        attempts = before + res.calls;
+        if (now.signal.aborted) return stop({ aborted: true, ...(now.reason() ? { modeOff: true } : {}), reason: now.reason() || 'Search was cancelled.' });
+        if (res.status === 'found') {
+          const saved = await saveDiscovery(archiveDir, res.discovery);
+          const [a, b] = res.discovery.nodes;
+          await recordJudgedPair(archiveDir, { pairKey: res.discovery.pairKey, refA: a.ref, refB: b.ref, signal: SIGNAL, accepted: true, discoveryId: saved.id, agent, date });
+          broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'add', id: saved.id }]);
+          return { status: 'found', discovery: saved, attempts };
+        }
+        if (res.modeOff || res.paused || res.ceilingReached) return stop(res);
+        if (res.enough) break;
+        reason = res.reason;
+      } catch (err) {
+        if (now.reason() && err?.aborted) return stop({ aborted: true, modeOff: true, reason: now.reason() });
+        throw err;
+      } finally {
+        underWay.delete(mark);
+      }
+      if (from && !inside) break;
+    }
+    return null;
+  });
+  if (looked) return looked;
+  if (!began && !unasked) return inPairs();
+  return { status: 'none', reason, attempts };
+}

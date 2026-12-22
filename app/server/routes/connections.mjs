@@ -45,7 +45,6 @@ import {
   applyDiscoveryVerdict,
   getDiscoveryGraphLinks,
   isContestAnswerInFlight,
-  lookForDiscovery,
   respondToContestedDiscovery,
 } from '../connections/index.mjs';
 import {
@@ -54,6 +53,7 @@ import {
   forgetWhileWritingTrouble,
   whileWritingTrouble,
 } from '../connections/while-writing.mjs';
+import { lookForOne } from '../connections/finding.mjs';
 
 let testRunner = null;
 let testPowerProbe = null;
@@ -354,7 +354,7 @@ export const routes = [
       };
 
       try {
-        const result = await lookForDiscovery(archiveDir, {
+        const result = await lookForOne(archiveDir, {
           between: normalizedBetween,
           about: normalizedAbout,
           agent: chosenAgent,

@@ -1,4 +1,4 @@
-// Looking for a discovery the other way round (not used by any route yet): begin with one passage, and
+// Looking for a discovery the other way round (finding.mjs decides when): begin with one passage, and
 // look for what bears on it, for it or against it.
 //
 // 1. Your agent reads the starting passage alone and says its idea in plain sentences. They are only
@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import { withArchiveIndex } from '../archive.mjs';
 import { atomicWriteJson, readJsonIfExists, safeResolve, todayIso } from '../fs-atomic.mjs';
+import { withArchiveLock } from '../memory/lock.mjs';
 import { recordOutbound } from '../memory/privacy.mjs';
 import { findShortlist, readSearchAnswer, safeTag, sentText } from './bearing.mjs';
 import { checkRefsPrivacy, extractJsonObjectWithPredicate, runIsolatedAgentPrompt, validateJudgementOutput } from './judge.mjs';
@@ -24,17 +25,18 @@ import { canonicalPairKey, countWords, createYieldBudget, extractContentTokens }
 /** How sure the agent must be. The same for both ways, so a find that argues back is not held to more than one that agrees. */
 export const LEAST_FIT = Object.freeze({ agrees: 60, contradicts: 60 });
 export const CALLS_PER_LOOK = 2;
-const SIGNAL = 'bears-on';
+export const SIGNAL = 'bears-on';
 const MIN_START_WORDS = 12;
 const MAX_START_CHARS = 1_600;
 const AT_ONCE = 100;
 const TRIES = 2;
+const AGAIN_AFTER_DAYS = 30; // by then the archive holds other things, and the idea is still there
 const KEPT_STARTS = 2_000;
 const AGENT_TIMEOUT_MS = 90_000;
 const TENSE = new Set(['tension', 'argument']);
 
 const hashOf = (text) => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16);
-const startKey = (p) => `${p.ref}@${hashOf(p.text)}`;
+export const startKey = (p) => `${p.ref}@${hashOf(p.text)}`;
 const pairKeyOf = (a, b) => canonicalPairKey(startKey(a), startKey(b));
 
 /** The same words twice, as when a note copies a paragraph out: not two passages that meet. */
@@ -53,10 +55,11 @@ async function readStarts(archiveDir) {
 }
 
 async function rememberStart(archiveDir, entry) {
-  const starts = (await readStarts(archiveDir)).filter((s) => s.key !== entry.key);
-  starts.push(entry);
-  // A cache: losing it costs a call or two, never a discovery.
-  await atomicWriteJson(startsFile(archiveDir), { version: 1, starts: starts.slice(-KEPT_STARTS) }).catch(() => {});
+  await withArchiveLock(archiveDir, 'discovery-starts', async () => {
+    const starts = (await readStarts(archiveDir)).filter((s) => s.key !== entry.key);
+    starts.push(entry);
+    await atomicWriteJson(startsFile(archiveDir), { version: 1, starts: starts.slice(-KEPT_STARTS) });
+  }).catch(() => {}); // a cache: losing it costs a call or two, never a discovery
 }
 
 const fit = (p) => countWords(p.text) >= MIN_START_WORDS && new Set(extractContentTokens(p.text).stems).size >= 4;
@@ -95,12 +98,19 @@ async function* yourMarks(archiveDir, idx, cache, maybeYield) {
 
 /**
  * A passage to begin with that has never been one: your own words and your marks take turns, and when
- * there are none of the one kind left, the other. Null when there is neither: nothing is asked then.
+ * there are none of the one kind left, the other. When there is none at all, the one looked from longest
+ * ago, if that is a month. Null when there is neither: nothing is asked then.
+ * `inside(passage)` keeps to a part of the archive, `skip(key)` leaves passages out.
  */
-export async function chooseStart(archiveDir, { sync = true } = {}) {
-  // Looked from to the end, or given up after two answers that were of no use. One cut short comes again.
-  const starts = (await readStarts(archiveDir)).filter((s) => s.done || s.tries >= TRIES);
-  const used = new Set(starts.map((s) => s.key));
+export async function chooseStart(archiveDir, { sync = true, date = todayIso(), inside = null, skip = null } = {}) {
+  // Looked from to the end, or given up after two answers that were of no use. One cut short comes again;
+  // one at which the agent failed, not before tomorrow.
+  const all = await readStarts(archiveDir);
+  const starts = all.filter((s) => s.done || s.tries >= TRIES);
+  const used = new Set([...starts, ...all.filter((s) => s.failedOn === date)].map((s) => s.key));
+  const longAgo = new Date(Date.parse(date) - AGAIN_AFTER_DAYS * 86_400_000 || 0).toISOString().slice(0, 10);
+  const old = new Map(starts.filter((s) => s.done && s.search?.idea && s.date <= longAgo && s.failedOn !== date).map((s) => [s.key, s.date]));
+  let again = null;
   const ownFirst = starts.filter((s) => s.from === 'marked').length >= starts.filter((s) => s.from === 'written').length;
   const maybeYield = createYieldBudget(10);
   return withArchiveIndex(archiveDir, async (idx) => {
@@ -109,11 +119,15 @@ export async function chooseStart(archiveDir, { sync = true } = {}) {
     const kinds = [['written', yourWords], ['marked', yourMarks]];
     for (const [from, list] of ownFirst ? kinds : kinds.reverse()) {
       for await (const p of list(archiveDir, idx, cache, maybeYield)) {
-        if (used.has(startKey(p))) continue;
-        if ((await checkRefsPrivacy(archiveDir, [privacyEntryFor(p)])).allowed) return { ...p, from };
+        const key = startKey(p);
+        const seen = used.has(key);
+        if ((seen && !(old.get(key) < (again?.date || '9'))) || (inside && !inside(p)) || skip?.(key)) continue;
+        if (!(await checkRefsPrivacy(archiveDir, [privacyEntryFor(p)])).allowed) continue;
+        if (!seen) return { ...p, from };
+        again = { date: old.get(key), start: { ...p, from } };
       }
     }
-    return null;
+    return again?.start || null;
   });
 }
 
@@ -199,10 +213,11 @@ function readPick(raw, { start, startText, shortlist, archive, archiveDir, agent
 
 /**
  * Look for the one passage that bears on `start` (from `chooseStart`, or `findStart`).
+ * `gate(calls)` is asked before each call: what it gives, if anything, ends the look and is in the answer.
  * Returns { status: 'found', discovery, relation, fit, calls } (not saved) or { status: 'none', reason, calls }.
  */
 export async function lookFromStart(archiveDir, archive, start, {
-  agent = 'claude', runner = null, signal = null, date = todayIso(), profile = null, timeoutMs = AGENT_TIMEOUT_MS,
+  agent = 'claude', runner = null, signal = null, date = todayIso(), profile = null, timeoutMs = AGENT_TIMEOUT_MS, gate = null,
 } = {}) {
   const key = startKey(start);
   const startText = start.text.length <= MAX_START_CHARS ? start.text : `${start.text.slice(0, MAX_START_CHARS).replace(/\s+\S*$/, '')}`;
@@ -217,9 +232,13 @@ export async function lookFromStart(archiveDir, archive, start, {
   const known = (await readStarts(archiveDir)).find((s) => s.key === key);
   let kept = { key, from: start.from || known?.from || 'asked', date, search: known?.search || null, tries: known?.tries || 0, ...(known?.done ? { done: true } : {}) };
   const remember = (more) => { kept = { ...kept, ...more }; return rememberStart(archiveDir, kept); };
+  const usedUp = () => none(halted?.reason, halted || { reason: 'The day\'s calls are used up.', ceilingReached: true });
   const useless = () => remember({ tries: kept.tries + 1 });
 
+  let halted = null;
   const ask = async (prompt, items) => {
+    halted = (await gate?.(calls)) || null;
+    if (halted) return null;
     const slot = await reserveUsageSlot(archiveDir, { agent, purpose: 'judge', pairKey: key, date });
     if (!slot.allowed) return null;
     let sent = false;
@@ -233,7 +252,7 @@ export async function lookFromStart(archiveDir, archive, start, {
         : runIsolatedAgentPrompt({ agent, prompt, archiveDir, signal, timeoutMs }));
     } catch (err) {
       if (!sent || err?.dispatched === false) await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-      else if (!signal?.aborted) await useless();
+      else if (!signal?.aborted) await remember({ failedOn: date });
       throw err;
     }
   };
@@ -241,10 +260,10 @@ export async function lookFromStart(archiveDir, archive, start, {
   let { search } = kept;
   if (!search) {
     const raw = await ask(buildIdeaPrompt(startText), [itemOf(start, startText)]);
-    if (raw === null) return none('The day\'s calls are used up.', { ceilingReached: true });
+    if (raw === null) return usedUp();
     search = readSearchAnswer(raw);
     if (!search) { await useless(); return none('The agent\'s answer could not be read.', { malformed: true }); }
-    await remember({ search, tries: 0, ...(search.idea ? {} : { done: true }) });
+    await remember({ search, date, tries: 0, ...(search.idea ? {} : { done: true }) });
   }
   if (!(await open(start))) return none(...PRIVATE);
   if (!search.idea) return none('That passage holds no idea to look for.');
@@ -262,12 +281,12 @@ export async function lookFromStart(archiveDir, archive, start, {
     && !areTwoNotesDirectlyLinkedSync(archiveDir, archive, start.ref, p.ref);
   const shortlist = (await withArchiveIndex(archiveDir, (idx) => findShortlist(archiveDir, idx, search, keep, createYieldBudget(10))))
     .filter((x) => !sameWords(startText, x.p.text));
-  if (shortlist.length === 0) { await remember({ done: true }); return none('Nothing in the archive comes near it.'); }
+  if (shortlist.length === 0) { await remember({ done: true, date }); return none('Nothing in the archive comes near it.'); }
 
   const raw = await ask(buildPickPrompt(startText, shortlist.map(sentText)), [itemOf(start, startText), ...shortlist.map((x) => itemOf(x.p, sentText(x)))]);
-  if (raw === null) return none('The day\'s calls are used up.', { ceilingReached: true });
+  if (raw === null) return usedUp();
   const pick = readPick(raw, { start, startText, shortlist, archive, archiveDir, agent, date });
-  if (pick.malformed) await useless(); else await remember({ done: true });
+  if (pick.malformed) await useless(); else await remember({ done: true, date });
   if (pick.discovery && !(await open(start, shortlist.find((x) => x.p.ref === pick.discovery.nodes[1].ref).p))) return none(...PRIVATE);
   return pick.discovery ? { status: 'found', calls, ...pick } : none(pick.reason, pick);
 }

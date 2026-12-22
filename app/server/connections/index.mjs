@@ -65,6 +65,25 @@ export function abortActiveLooks(archiveDir, reason = 'Discoveries were turned o
   }
 }
 
+/** Runs `fn({ signal, reason })` as a look that `abortActiveLooks` can stop; `reason()` says why it did. */
+export async function withLook(archiveDir, signal, fn) {
+  const key = path.resolve(archiveDir);
+  const entry = { ac: new AbortController(), reason: null };
+  if (!activeLookControllers.has(key)) activeLookControllers.set(key, new Set());
+  activeLookControllers.get(key).add(entry);
+  const onAbort = () => entry.ac.abort();
+  if (signal?.aborted) onAbort();
+  else signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    return await fn({ signal: entry.ac.signal, reason: () => entry.reason });
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+    const all = activeLookControllers.get(key);
+    all?.delete(entry);
+    if (all?.size === 0) activeLookControllers.delete(key);
+  }
+}
+
 function cooldownKey(archiveDir, pairKey) {
   return `${path.resolve(archiveDir)}::${pairKey}`;
 }
@@ -89,7 +108,7 @@ function markPairError(archiveDir, pairKey) {
   }
 }
 
-function isBroadContainerRef(ref) {
+export function isBroadContainerRef(ref) {
   if (typeof ref !== 'string') return false;
   const r = ref.trim();
   if (r.startsWith('w-')) return true;

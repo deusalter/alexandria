@@ -815,6 +815,6 @@ function look(page) {
     foot(null),
   );
   for (const x of [l, r]) if (x.view) settleLeaf(x);
-  if (S.left && S.right) fetchPages(l, [S.left, S.right]);
+  if (S.left) fetchPages(l, [S.left, S.right].filter(Boolean));
   onKey(['Escape'], () => (S.ended && known.items.length ? go('#discovery') : stopLook()));
 }

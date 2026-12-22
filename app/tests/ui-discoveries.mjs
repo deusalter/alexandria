@@ -109,7 +109,7 @@ try {
     if (url.pathname.endsWith('/settings')) return json({ mode: 'ask', perDay: 3, agent: 'claude' });
     if (url.pathname.endsWith('/look')) {
       const say = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('none', { reason: looksEnd }) });
+      if (looksEnd) return route.fulfill({ contentType: 'text/event-stream', body: say('looking', { left: words[0], right: null }) + say('none', { reason: looksEnd }) });
       const found = make(4);
       items.push(found);
       return route.fulfill({
@@ -260,6 +260,8 @@ try {
     await page.click('text=Look between them');
     await page.waitForSelector('.th-working.ended');
     must((await page.textContent('.th-working')) === looksEnd, 'it does not say why');
+    must((await page.textContent('.looking .leaf.l .lf-words')).trim() === words[0].quote, 'the page it began with does not lie open');
+    must((await page.textContent('.looking .leaf.r')) === '', 'there is something on the other page');
     await page.click('.fd-kinds >> text=Kept');
     await page.waitForSelector('.ix-row');
     await pause();
