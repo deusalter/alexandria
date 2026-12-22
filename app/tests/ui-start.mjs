@@ -104,7 +104,7 @@ try {
     });
     await page.waitForLoadState('load');
     await page.keyboard.press('g');
-    await page.waitForSelector('.go-input', { timeout: 5000 });
+    await page.waitForSelector('#finder:not([hidden]) input', { timeout: 5000 });
     await page.keyboard.press('Escape');
     await page.evaluate(to => { location.hash = to; }, '#reader/' + id);
     await page.waitForSelector('.page.reader [data-block]');
