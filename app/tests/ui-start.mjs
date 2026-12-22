@@ -56,6 +56,7 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
     await page.click('#places a[href="#reader"]');
     await page.waitForSelector('.page.reader [data-block]');
+    await page.waitForFunction(() => location.hash.includes('/')); // the Reader names the chapter once the page has settled
     text = await page.evaluate(() => location.hash);
     const top = await scrollTo(page, 900); if (Math.abs(top - 900) > 60) throw new Error('scrolled to 900, and is at ' + top); place = await reading(page);
     await page.close({ runBeforeUnload: true });
