@@ -540,15 +540,13 @@ export function resolveSafeCanonicalUrl(finalUrl, canonicalHref) {
 const LAYOUT_MODIFIER_TOKEN_RE = /^(?:has|no|with|without|is|layout|page|grid|col|cols|show|hide)-/i;
 
 const BOILERPLATE_TOKEN_RE =
-  /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|post-nav|post-navigation|nav-links|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share|sharing|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|comments-area|comment-respond|comment-form|disqus|respond|newsletter|newsletter-box|newsletter-signup|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal|legal-notice|legal-footer|copyright|disclaimer|privacy-notice|terms-notice)$/i;
+  /^(?:nav|navbar|navigation|site-nav|main-nav|top-nav|post-nav|post-navigation|nav-links|menu|menubar|sidebar|side-bar|right-sidebar|left-sidebar|breadcrumb|breadcrumbs|cookie|cookies|cookie-banner|cookie-banner-wrapper|cookie-notice|cookie-consent|consent-banner|gdpr|gdpr-banner|popup|modal|overlay|share|sharing|share-bar|share-buttons|share-links|social-share|social-links|social-buttons|related-posts|related-articles|related-stories|more-stories|read-next|recommended-posts|comments?|comment-list|comment-section|comments-area|comment-respond|comment-form|disqus|respond|newsletter|newsletter-box|newsletter-signup|subscribe-box|subscription-box|signup-box|sign-up-box|paywall|promo|promo-box|advert|advertisement|ad-slot|ad-container|ad-banner|sponsored|footer|site-footer|page-footer|site-header|top-bar|topbar|toolbar|skip-link|screen-reader|sr-only|visually-hidden|print-only|author-bio-box|tags-list|legal-notice|legal-footer|copyright|privacy-notice|terms-notice)$/i;
 
 const BOILERPLATE_COMPOUND_RE =
   /(?:^|[-_])(?:comments?-area|comment-list|comment-respond|comment-form|post-navigation|nav-links|related-posts|related-articles|related-stories|share-buttons|social-share|newsletter-signup|newsletter-box|cookie-banner|cookie-notice|cookie-consent|ad-slot|ad-container|site-footer|page-footer|site-header)(?:$|[-_])/i;
 
-const EXPLICIT_CHROME_NO_ARTICLE_WRAP_RE =
-  /\b(?:comments?|comments-area|comment-list|comment-respond|disqus|respond|related-posts|related-articles|related-stories|share-buttons|social-share|newsletter|cookie-banner|cookie-consent|sidebar|side-bar|post-navigation)\b/i;
-
-const COMMENT_OR_CARD_ARTICLE_RE = /\b(?:comment|comment-body|reply|related|card|teaser|promo)\b/i;
+const COMMENT_OR_CARD_ARTICLE_RE =
+  /\b(?:comment|comments|comment-body|comment-content|comment-list|comment-item|reply|related|card|teaser|promo)\b/i;
 
 const POSITIVE_CONTENT_RE =
   /\b(?:article|article-body|article-content|post-content|post-body|entry-content|entry-body|story-body|story-content|main-content|page-content|markdown-body|prose|reading-body|rich-text|text-body|blog-post)\b/i;
@@ -875,6 +873,7 @@ const NEVER_BOILERPLATE_TAGS = new Set([
   'p',
   'blockquote',
   'pre',
+  'code',
   'table',
   'figure',
   'figcaption',
@@ -894,13 +893,23 @@ function containsProtectedArticle(node) {
   for (const ch of node.children) {
     if (!isElement(ch)) continue;
     const t = tagName(ch);
+    if (PRUNE_TAGS.has(t) || isHiddenElement(ch)) continue;
     const sig = `${getAttr(ch, 'id')} ${getAttr(ch, 'class')}`;
+    const isCommentOrCard = COMMENT_OR_CARD_ARTICLE_RE.test(sig);
+    const isPositive = sig.trim() && POSITIVE_CONTENT_RE.test(sig);
+    if (isCommentOrCard && !isPositive) continue;
     if (t === 'article') {
-      if (!COMMENT_OR_CARD_ARTICLE_RE.test(sig)) return true;
+      if (isCommentOrCard) continue;
+      if (wordCount(collapseProseWhitespace(extractPlainTextSimple(ch))) >= 80) return true;
       continue;
     }
-    if (t === 'main' || getAttr(ch, 'role').toLowerCase() === 'main') return true;
-    if (sig.trim() && POSITIVE_CONTENT_RE.test(sig) && !COMMENT_OR_CARD_ARTICLE_RE.test(sig)) return true;
+    if (t === 'main' || getAttr(ch, 'role').toLowerCase() === 'main') {
+      if (wordCount(collapseProseWhitespace(extractPlainTextSimple(ch))) >= 80) return true;
+      continue;
+    }
+    if (isPositive && !isCommentOrCard) {
+      if (wordCount(collapseProseWhitespace(extractPlainTextSimple(ch))) >= 80) return true;
+    }
     if (containsProtectedArticle(ch)) return true;
   }
   return false;
@@ -918,7 +927,7 @@ function isBoilerplateContainer(node) {
   const rawId = getAttr(node, 'id').trim();
   const sig = `${rawId} ${rawClass}`.trim();
   if (!sig) return false;
-  if (POSITIVE_CONTENT_RE.test(sig) && !EXPLICIT_CHROME_NO_ARTICLE_WRAP_RE.test(sig)) return false;
+  if (POSITIVE_CONTENT_RE.test(sig) && !COMMENT_OR_CARD_ARTICLE_RE.test(sig)) return false;
 
   // Check CSS class tokens on any non-prose container, and check id on non-section containers
   // (keeping <section id="related-work"> and <section id="share-of-income"> safe while stripping <div id="comments"> and <div id="sidebar">).
@@ -938,11 +947,8 @@ function isBoilerplateContainer(node) {
   }
   if (!matchedChrome) return false;
 
-  // Explicit comment/related/share/sidebar boxes are chrome even if they contain comment <article> cards
-  if (EXPLICIT_CHROME_NO_ARTICLE_WRAP_RE.test(tokensToCheck.join(' '))) {
-    return true;
-  }
-  // Never discard a generic layout wrapper that wraps the real <article>, <main>, or .entry-content
+  // Never discard a layout wrapper (e.g. "site-content right-sidebar", "wrap sidebar", "post comments")
+  // that encloses the actual <article>, <main>, or .entry-content; comment/card articles are skipped inside containsProtectedArticle.
   if (containsProtectedArticle(node)) return false;
   return true;
 }
@@ -954,7 +960,7 @@ function computeTextStats(node, { insideArticle = false } = {}) {
   let pChars = 0;
   let commas = 0;
 
-  function walk(n, inLink) {
+  function walk(n, inLink, inCode) {
     if (!n) return;
     if (n.type === 'text') {
       const txt = collapseProseWhitespace(n.data || '');
@@ -967,13 +973,14 @@ function computeTextStats(node, { insideArticle = false } = {}) {
     }
     if (n.type === 'root') {
       if (n.children) {
-        for (const ch of n.children) walk(ch, inLink);
+        for (const ch of n.children) walk(ch, inLink, inCode);
       }
       return;
     }
     if (!isElement(n)) return;
     const t = tagName(n);
-    if (PRUNE_TAGS.has(t) || isHiddenElement(n) || isBoilerplateContainer(n, { insideArticle })) return;
+    if (PRUNE_TAGS.has(t) || isHiddenElement(n)) return;
+    if (!inCode && isBoilerplateContainer(n, { insideArticle })) return;
     if (t === 'p') {
       const pt = collapseProseWhitespace(extractPlainTextSimple(n));
       if (pt.length >= 25) {
@@ -982,11 +989,12 @@ function computeTextStats(node, { insideArticle = false } = {}) {
       }
     }
     const nextInLink = inLink || t === 'a';
+    const nextInCode = inCode || t === 'pre' || t === 'code';
     if (n.children) {
-      for (const ch of n.children) walk(ch, nextInLink);
+      for (const ch of n.children) walk(ch, nextInLink, nextInCode);
     }
   }
-  walk(node, false);
+  walk(node, false, false);
 
   const linkDensity = totalChars > 0 ? linkChars / totalChars : 1;
   return { totalChars, linkChars, linkDensity, pCount, pChars, commas };
@@ -1028,7 +1036,17 @@ function pickBestArticleNode(doc) {
         if (POSITIVE_CONTENT_RE.test(sig)) score *= 1.25;
         if (stats.linkDensity > 0.5) score *= 0.15;
         else if (stats.linkDensity > 0.3) score *= 0.6;
-        if (t === 'body' || t === 'html') score *= 0.88;
+        if (t === 'body' || t === 'html') {
+          score *= containsProtectedArticle(node) ? 0.45 : 0.88;
+        } else if (
+          t !== 'article' &&
+          t !== 'main' &&
+          role !== 'main' &&
+          !POSITIVE_CONTENT_RE.test(sig) &&
+          containsProtectedArticle(node)
+        ) {
+          score *= 0.55;
+        }
         candidates.push({ node, score, stats });
       }
     }
@@ -1105,7 +1123,7 @@ const KEPT_ATTRS = new Set(['href', 'alt', 'title', 'lang', 'dir', 'colspan', 'r
 function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
   const seenImgSet = new Set();
 
-  function walk(node, isRoot, insideArticle) {
+  function walk(node, isRoot, insideArticle, inCode) {
     if (!node) return '';
     if (node.type === 'text') {
       return escapeHtmlText(node.data || '');
@@ -1113,20 +1131,20 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
     if (node.type === 'root') {
       let inner = '';
       if (node.children) {
-        for (const ch of node.children) inner += walk(ch, false, insideArticle);
+        for (const ch of node.children) inner += walk(ch, false, insideArticle, inCode);
       }
       return inner;
     }
     if (!isElement(node)) return '';
     const t = tagName(node);
     if (PRUNE_TAGS.has(t) || isHiddenElement(node)) return '';
-    if (!isRoot && isBoilerplateContainer(node, { insideArticle })) return '';
+    if (!isRoot && !inCode && isBoilerplateContainer(node, { insideArticle })) return '';
 
     // Unwrap top-level html/body containers cleanly so valid HTML without <body> never emits nested <html>/<body>
     if (t === 'html' || t === 'body') {
       let inner = '';
       if (node.children) {
-        for (const ch of node.children) inner += walk(ch, false, insideArticle);
+        for (const ch of node.children) inner += walk(ch, false, insideArticle, inCode);
       }
       return inner;
     }
@@ -1206,14 +1224,15 @@ function serializeCleanedArticle(rootNode, baseUrl, imageUrlsOut) {
     }
 
     const nextInsideArticle = insideArticle || t === 'article' || t === 'main' || isRoot;
+    const nextInCode = inCode || t === 'pre' || t === 'code';
     let inner = '';
     if (node.children) {
-      for (const ch of node.children) inner += walk(ch, false, nextInsideArticle);
+      for (const ch of node.children) inner += walk(ch, false, nextInsideArticle, nextInCode);
     }
     return `<${t}${attrs.length ? ' ' + attrs.join(' ') : ''}>${inner}</${t}>`;
   }
 
-  let bodyInner = walk(rootNode, true, true);
+  let bodyInner = walk(rootNode, true, true, false);
   // Split classic <br><br> essay paragraphs outside <pre> blocks into real <p> blocks
   if (/(?:<br\s*\/>\s*){2,}/i.test(bodyInner)) {
     bodyInner = bodyInner
@@ -1413,7 +1432,8 @@ export async function importWebPage(archiveDir, rawUrl, options = {}) {
     throw httpError(422, 'Could not find enough readable text on this page to save as a book.');
   }
 
-  if (articleStats && articleStats.linkDensity > 0.55) {
+  const nonLinkChars = articleStats ? Math.max(0, articleStats.totalChars - articleStats.linkChars) : 0;
+  if (articleStats && (articleStats.linkDensity > 0.75 || (articleStats.linkDensity > 0.55 && nonLinkChars < 1200))) {
     throw httpError(422, 'This page looks like a list of links rather than an article.');
   }
 

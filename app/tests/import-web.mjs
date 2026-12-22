@@ -765,6 +765,60 @@ async function main() {
         }),
         /signing in|subscription/i
       );
+
+      // 11. Layout wrappers mentioning sidebar/newsletter/comments that wrap the real article MUST NOT drop it
+      const wrapperCases = [
+        ['right-sidebar-entry', `<div class="site-content right-sidebar"><div class="entry-content">${repeatP(10)}<p>WRAPPER_OK_1</p></div></div>`],
+        ['left-sidebar-article', `<div class="row left-sidebar"><article>${repeatP(10)}<p>WRAPPER_OK_2</p></article></div>`],
+        ['content-right-sidebar', `<div id="content" class="right-sidebar"><main><article>${repeatP(10)}<p>WRAPPER_OK_3</p></article></main></div>`],
+        ['wrap-sidebar', `<div class="wrap sidebar"><article>${repeatP(10)}<p>WRAPPER_OK_4</p></article></div>`],
+        ['post-newsletter', `<div class="post newsletter"><article>${repeatP(10)}<p>WRAPPER_OK_5</p></article></div>`],
+        ['post-comments', `<div class="post comments"><article>${repeatP(10)}<p>WRAPPER_OK_6</p></article></div>`],
+        ['id-sidebar', `<div id="sidebar"><article>${repeatP(10)}<p>WRAPPER_OK_7</p></article></div>`],
+        ['sidebar-vs-about', `<div class="container sidebar"><article>${repeatP(10)}<p>WRAPPER_OK_8</p></article></div><div class="about">${repeatP(8)}<p>WRONG_ABOUT</p></div>`],
+      ];
+      for (let i = 0; i < wrapperCases.length; i++) {
+        const [slug, bodyHtml] = wrapperCases[i];
+        const html = `<!doctype html><html><head><title>Wrapper ${slug}</title></head><body>${bodyHtml}</body></html>`;
+        const res = await importWebPage(dir, `https://example.org/wrap-${slug}`, {
+          _prefetchedHtmlBuffer: Buffer.from(html, 'utf8'),
+          _prefetchedFinalUrl: `https://example.org/wrap-${slug}`,
+        });
+        const ch = JSON.parse(await fs.readFile(path.join(dir, 'books', res.work.id, 'text', '001.json'), 'utf8'));
+        const txt = ch.blocks.map((b) => b.text || '').join('\n');
+        assert.ok(txt.includes(`WRAPPER_OK_${i + 1}`), `Wrapper case ${slug} dropped article content`);
+        if (slug === 'sidebar-vs-about') {
+          assert.ok(!txt.includes('WRONG_ABOUT'), 'Must save the article, not the outside about block');
+        }
+      }
+
+      // 12. Prism-highlighted code comments inside <pre>/<code> and <div id="disclaimer"> / <ol class="legal"> survive
+      const codeAndLegalHtml = `<!doctype html><html><head><title>Code & Legal</title></head><body><article>
+        ${repeatP(9)}
+        <pre><code><span class="token comment">// PRISM_COMMENT_KEPT</span>\nconst answer = 42;</code></pre>
+        <div id="disclaimer"><p>DISCLAIMER_KEPT: Author worked on a related compiler.</p></div>
+        <ol class="legal"><li>LEGAL_CLAUSE_KEPT: Notice must be given in writing.</li></ol>
+      </article></body></html>`;
+      const rCode = await importWebPage(dir, 'https://example.org/code-legal', {
+        _prefetchedHtmlBuffer: Buffer.from(codeAndLegalHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/code-legal',
+      });
+      const chCode = JSON.parse(await fs.readFile(path.join(dir, 'books', rCode.work.id, 'text', '001.json'), 'utf8'));
+      const txtCode = chCode.blocks.map((b) => b.text || '').join('\n');
+      assert.ok(txtCode.includes('PRISM_COMMENT_KEPT'), 'Prism code comments inside <pre><code> must be preserved');
+      assert.ok(txtCode.includes('DISCLAIMER_KEPT'), '<div id="disclaimer"> inside article must be preserved');
+      assert.ok(txtCode.includes('LEGAL_CLAUSE_KEPT'), '<ol class="legal"> inside article must be preserved');
+
+      // 13. Long article with a large linked contributor list (high overall link density, plenty of prose) is saved
+      const releaseHtml = `<!doctype html><html><head><title>Release 6.6</title></head><body><article>
+        ${repeatP(12)}
+        <p>${Array.from({ length: 180 }, (_, i) => `<a href="/u/${i}">ContributorName${i}</a>`).join(', ')}</p>
+      </article></body></html>`;
+      const rRel = await importWebPage(dir, 'https://example.org/release-notes', {
+        _prefetchedHtmlBuffer: Buffer.from(releaseHtml, 'utf8'),
+        _prefetchedFinalUrl: 'https://example.org/release-notes',
+      });
+      assert.equal(rRel.texts.length, 1);
     });
   } finally {
     await new Promise((resolve) => mockWeb.close(resolve));
