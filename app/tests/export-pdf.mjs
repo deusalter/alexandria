@@ -1,0 +1,303 @@
+#!/usr/bin/env node
+// Tests for print PDF exporter and English hyphenation engine.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+
+import { ensureArchiveLayout } from '../server/archive.mjs';
+import { createManuscript, saveManuscriptChapter } from '../server/writes.mjs';
+import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
+import { exportManuscriptPdf, TRIM_SIZES } from '../server/export/pdf.mjs';
+import { hyphenateText, hyphenateWord } from '../server/export/hyphenate.mjs';
+import { getExportOptions } from '../server/export/options.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS ${name}`);
+  } catch (err) {
+    failed += 1;
+    const msg = err && err.message ? err.message.replace(/\s+/g, ' ').trim() : String(err);
+    console.log(`FAIL ${name} — ${msg}`);
+  }
+}
+
+function parsePdfMediaBoxes(buffer) {
+  const raw = buffer.toString('latin1');
+  assert.ok(raw.startsWith('%PDF-'), 'Output buffer is not a valid PDF');
+  const boxes = [];
+  for (const m of raw.matchAll(/\/MediaBox\s*\[\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*\]/g)) {
+    boxes.push({
+      x: parseFloat(m[1]),
+      y: parseFloat(m[2]),
+      w: parseFloat(m[3]),
+      h: parseFloat(m[4]),
+    });
+  }
+  return boxes;
+}
+
+const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-export-pdf-'));
+
+try {
+  await ensureArchiveLayout(tmpDir);
+
+  await atomicWriteJson(safeResolve(tmpDir, 'scholar', 'sources', 'plato.json'), {
+    id: 'plato-phaedrus',
+    type: 'book',
+    title: 'Phaedrus',
+    author: [{ literal: 'Plato' }],
+    publisher: 'Oxford University Press',
+    issued: { 'date-parts': [[2002]] },
+  });
+
+  const msId = 'ms-print-test';
+  const msDir = safeResolve(tmpDir, 'manuscripts', msId);
+  await atomicWriteJson(safeResolve(msDir, 'manuscript.json'), {
+    id: msId,
+    title: 'The Northern Soundings',
+    subtitle: 'Notes on Charts and Memory',
+    byline: 'Clara Fenwick',
+    kind: 'novel',
+    epigraph: {
+      text: 'Nothing on a nautical chart speaks louder than an empty bay.',
+      source: 'Admiralty Manual, 1857',
+    },
+    parts: [{ n: 1, title: 'Outer Skerries' }],
+    chapters: [
+      { n: 2, title: 'Benchmarks', part: 1, file: '02-benchmarks.md' },
+      { n: 1, title: 'White Paper', part: 1, file: '01-white-paper.md' },
+    ],
+  });
+
+  const longParagraph =
+    'In 1894 the extraordinary hydrographical expedition measured the northern coastline through wintertime squalls and phosphorescent meteorological disturbances, recording every depth with unhurried precision. '.repeat(14);
+
+  await fs.writeFile(
+    safeResolve(msDir, '02-benchmarks.md'),
+    [
+      'Every coast begins with a mark cut into stone above the highest tide.[^1]',
+      '',
+      '<!-- private note to self: never print -->',
+      '',
+      longParagraph + ' [@plato-phaedrus, 274b]',
+      '',
+      '> What the white whale was to Ahab, has been hinted; what, at times, he was to me, as yet remains unsaid.',
+      '',
+      '***',
+      '',
+      '## On Doubts Kept Visible',
+      '',
+      'By noon the mist lifted across the firth, clearing the granite coping along the harbour wall.',
+      '',
+      '[^1]: First cut into granite in 1894; see *Admiralty Ledger* (1895).',
+    ].join('\n'),
+    'utf8'
+  );
+
+  await fs.writeFile(
+    safeResolve(msDir, '01-white-paper.md'),
+    [
+      '| Midway upon the journey of our life',
+      '| I found myself within a forest dark,',
+      '| For the straightforward pathway had been lost.',
+      '',
+      'When fog settled over the outer skerries, the chart held nothing but white paper and a date in pencil.',
+    ].join('\n'),
+    'utf8'
+  );
+
+  const { manuscript: emptyMs } = await createManuscript(tmpDir, { title: 'Empty Print Book', kind: 'essay' });
+
+  await check('options catalog includes pdf format with trim sizes and bundled book typefaces', async () => {
+    const opts = getExportOptions();
+    const pdfOpt = opts.formats.find((f) => f.id === 'pdf');
+    assert.ok(pdfOpt, 'Missing pdf entry in export options');
+    assert.equal(pdfOpt.mimeType, 'application/pdf');
+    const trims = pdfOpt.options.find((o) => o.id === 'trimSize').choices.map((c) => c.id);
+    assert.ok(trims.includes('6x9') && trims.includes('5x8') && trims.includes('trade-uk') && trims.includes('a5'));
+  });
+
+  await check('English hyphenator uses TeX/Liang patterns without breaking short words, acronyms, silent -ed/-es, digraphs, or URLs', async () => {
+    assert.equal(hyphenateWord('short'), 'short');
+    assert.equal(hyphenateWord('HTML'), 'HTML');
+    const hyd = hyphenateWord('hydrographical');
+    assert.ok(hyd.includes('\u00AD'), `Expected soft hyphens in ${hyd}`);
+    assert.equal(hyd.replace(/\u00AD/g, ''), 'hydrographical');
+    // Must not mis-hyphenate single-syllable -ed/-es words or leave 2-letter right orphans (TeX righthyphenmin=3)
+    for (const noBreak of ['watched', 'called', 'seemed', 'looked', 'clothes', 'needed', 'preacher', 'hatchet', 'clinched', 'tallest', 'Crossed', 'Wretched', 'moored', 'showed', 'crushed']) {
+      assert.equal(hyphenateWord(noBreak), noBreak, `Unexpected break in ${noBreak}: ${hyphenateWord(noBreak).replace(/\u00AD/g, '-')}`);
+    }
+    const expectedBreaks = {
+      leaning: 'lean-ing',
+      seemingly: 'seem-ingly',
+      sleeping: 'sleep-ing',
+      pressure: 'pres-sure',
+      restless: 'rest-less',
+      sometimes: 'some-times',
+      anything: 'any-thing',
+      uninterruptedly: 'un-in-ter-rupt-edly',
+    };
+    for (const [word, expected] of Object.entries(expectedBreaks)) {
+      assert.equal(hyphenateWord(word).replace(/\u00AD/g, '-'), expected, `Bad TeX hyphenation for ${word}`);
+    }
+    for (const w of ['weather', 'nothing', 'merchant', 'benchmark', 'measurements']) {
+      const h = hyphenateWord(w);
+      assert.equal(h.replace(/\u00AD/g, ''), w);
+      assert.ok(!/(?:t\u00ADh|c\u00ADh|s\u00ADh|p\u00ADh)/i.test(h), `Split digraph in ${w}: ${h}`);
+    }
+    const line = hyphenateText('Visit https://example.org/extraordinary for extraordinary measurements.');
+    assert.ok(line.includes('https://example.org/extraordinary'), 'URL was corrupted by hyphenation');
+    assert.ok(line.includes('ex\u00ADtra\u00ADor'), 'Long prose word was not hyphenated');
+  });
+
+  await check('Print PDF (6x9 trade, EB Garamond) renders exact trim MediaBox, recto chapter openings, and footnotes', async () => {
+    const res = await exportManuscriptPdf(tmpDir, msId, {
+      trimSize: '6x9',
+      font: 'EB Garamond',
+      publisher: 'Leith Press',
+      rectoChapters: true,
+    });
+
+    assert.equal(res.filename, 'the-northern-soundings.pdf');
+    assert.equal(res.contentType, 'application/pdf');
+    assert.equal(res.trimSize, '6x9');
+    assert.equal(res.chapterCount, 2);
+    assert.equal(res.footnoteCount, 2);
+    assert.ok(res.buffer.length > 20000, `PDF unexpectedly small: ${res.buffer.length} bytes`);
+
+    const boxes = parsePdfMediaBoxes(res.buffer);
+    assert.equal(boxes.length, res.pageCount, `MediaBox count (${boxes.length}) != reported pageCount (${res.pageCount})`);
+    for (const box of boxes) {
+      assert.ok(Math.abs(box.w - 432) < 1.5 && Math.abs(box.h - 648) < 1.5, `Expected 6x9in (432x648pt), got ${box.w}x${box.h}`);
+    }
+
+    // Every chapter and Bibliography must open on a recto (odd physical page)
+    assert.equal(res.chapterStarts.length, 3, `Expected 2 chapters + Bibliography, got ${JSON.stringify(res.chapterStarts)}`);
+    assert.equal(res.chapterStarts[0].title, 'Benchmarks', 'Array chapter order was not honored');
+    assert.equal(res.chapterStarts[1].title, 'White Paper');
+    assert.equal(res.chapterStarts[2].title, 'Bibliography');
+    for (const st of res.chapterStarts) {
+      assert.equal(st.side, 'recto', `${st.title} opened on ${st.side} instead of recto`);
+      assert.equal(st.physicalPage % 2, 1, `${st.title} physicalPage ${st.physicalPage} is not odd`);
+    }
+  });
+
+  await check('Print PDF supports alternate trim sizes (5x8 pocket trade) and Libertinus Serif without half-title', async () => {
+    const res = await exportManuscriptPdf(tmpDir, emptyMs.id, {
+      trimSize: '5x8',
+      font: 'Libertinus Serif',
+      includeHalfTitle: false,
+      rectoChapters: false,
+    });
+
+    const boxes = parsePdfMediaBoxes(res.buffer);
+    assert.equal(boxes.length, 1);
+    assert.ok(Math.abs(boxes[0].w - 360) < 1.5 && Math.abs(boxes[0].h - 576) < 1.5, `Expected 5x8in (360x576pt), got ${boxes[0].w}x${boxes[0].h}`);
+  });
+
+  await check('Print PDF splits multi-page poems, blockquotes, lists, and code blocks without clipping or losing words', async () => {
+    const longMsId = 'ms-long-blocks';
+    const longMsDir = safeResolve(tmpDir, 'manuscripts', longMsId);
+    await atomicWriteJson(safeResolve(longMsDir, 'manuscript.json'), {
+      id: longMsId,
+      title: 'Long Blocks </script> & Edge Cases',
+      byline: 'Clara Fenwick',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: 'In Which the Keeper Sets Out Across the Frozen Harbour and Finds That Nothing There Is as It Was Left Before', file: '01-poem.md' },
+        { n: 2, title: '', file: '02-quote.md' },
+        { n: 3, title: 'Inventory & Listing', file: '03-list-code.md' },
+      ],
+    });
+    const poem = Array.from({ length: 70 }, (_, i) => `| Stanza line number ${i + 1} holds its exact place on the printed sheet.`).join('\n');
+    const longQuote = Array.from({ length: 14 }, (_, i) =>
+      `> Quoted paragraph ${i + 1} continues at substantial length so that the long letter must flow cleanly across several printed pages without losing a single sentence or slicing across a baseline of type in the margin. Again, paragraph ${i + 1} insists that every line survives.`
+    ).join('\n>\n');
+    const longList = Array.from({ length: 60 }, (_, i) => `${i + 1}. Ordered ledger entry number ${i + 1} with enough detail to span two pages.`).join('\n');
+    const longCode = '```\n' + Array.from({ length: 70 }, (_, i) => `const entry_${i + 1} = "line_${i + 1}";`).join('\n') + '\n```';
+
+    await fs.writeFile(safeResolve(longMsDir, '01-poem.md'), poem, 'utf8');
+    await fs.writeFile(safeResolve(longMsDir, '02-quote.md'), longQuote, 'utf8');
+    await fs.writeFile(safeResolve(longMsDir, '03-list-code.md'), `${longList}\n\n${longCode}`, 'utf8');
+
+    const res = await exportManuscriptPdf(tmpDir, longMsId, {
+      trimSize: '6x9',
+      includeHalfTitle: false,
+      rectoChapters: false,
+      fontSizePt: 11,
+    });
+
+    assert.equal(res.overflowSheets, 0, `Expected 0 overflowing sheets, got ${res.overflowSheets}`);
+    // 70-line poem (>=2 pages) + 14-para quote (>=3 pages) + 60-item list (>=2 pages) + 70-line code (>=2 pages)
+    assert.ok(res.pageCount >= 8, `Expected multi-page pagination >= 8 pages, got ${res.pageCount}`);
+    // Markdown syntax tokens (`|`, `>`, `1.`..`60.`, fence markers) are stripped from rendered text; verify all real prose words survive
+    const syntaxTokens = 70 + 14 + 13 + 60 + 2;
+    assert.ok(res.placedWords >= res.wordCount - syntaxTokens, `Lost words during pagination: placed ${res.placedWords} < expected ${res.wordCount - syntaxTokens}`);
+  });
+
+  await check('Print PDF splits multi-page poems and lists nested inside blockquotes without clipping', async () => {
+    const nestedId = 'ms-nested-blocks';
+    const nestedDir = safeResolve(tmpDir, 'manuscripts', nestedId);
+    await atomicWriteJson(safeResolve(nestedDir, 'manuscript.json'), {
+      id: nestedId,
+      title: 'Quoted Verse and Lists',
+      kind: 'novel',
+      chapters: [
+        { n: 1, title: '', file: '01-quoted-poem.md' },
+        { n: 2, title: 'Quoted List', file: '02-quoted-list.md' },
+      ],
+    });
+    const quotedPoem = Array.from({ length: 70 }, (_, i) => `> | Quoted stanza line ${i + 1} stays inside the book margin.`).join('\n');
+    const quotedList = Array.from({ length: 70 }, (_, i) => `> - Quoted list item ${i + 1} continues onto the next page cleanly.`).join('\n');
+    await fs.writeFile(safeResolve(nestedDir, '01-quoted-poem.md'), quotedPoem, 'utf8');
+    await fs.writeFile(safeResolve(nestedDir, '02-quoted-list.md'), quotedList, 'utf8');
+
+    const res = await exportManuscriptPdf(tmpDir, nestedId, {
+      trimSize: '6x9',
+      includeHalfTitle: false,
+      rectoChapters: false,
+    });
+
+    assert.equal(res.overflowSheets, 0, `Expected 0 overflowing sheets for nested blockquote blocks, got ${res.overflowSheets}`);
+    assert.ok(res.pageCount >= 4, `Expected >= 4 pages for 70-line quoted poem + 70-item quoted list, got ${res.pageCount}`);
+    assert.equal(res.chapterStarts[0].title, 'Chapter I', 'Untitled novel chapter running head should use Roman numerals');
+    // Subtract `>` and `|` / `-` Markdown markers (2 per line * 140 lines = 280)
+    assert.ok(res.placedWords >= res.wordCount - 280, `Lost words in quoted poem/list: placed ${res.placedWords} < expected ${res.wordCount - 280}`);
+
+    // Quoted paragraphs followed by a list of long 60-word items must not force-clip the first item at the page foot
+    const letterId = 'ms-letter-tail-list';
+    const letterDir = safeResolve(tmpDir, 'manuscripts', letterId);
+    const longItem = 'The harbour log records each sounding taken from the outer beacon across the shoal and back along the granite pier in winter weather when the tide stood high above the benchmark stone and every watch kept count of the drift and current with patient care along the frozen quay and headland. ';
+    const paras47 = Array.from({ length: 47 }, (_, i) => `> Short letter paragraph ${i + 1} notes the bearing.`).join('\n>\n');
+    const tailList = Array.from({ length: 4 }, (_, i) => `> - Entry ${i + 1}: ${longItem}`).join('\n');
+    await atomicWriteJson(safeResolve(letterDir, 'manuscript.json'), {
+      id: letterId,
+      title: 'Long Letter With Tail List',
+      kind: 'novel',
+      chapters: [{ n: 1, title: 'Letter', file: '01-letter.md' }],
+    });
+    await fs.writeFile(safeResolve(letterDir, '01-letter.md'), `${paras47}\n>\n${tailList}`, 'utf8');
+    for (const trimSize of ['6x9', '5x8']) {
+      const lRes = await exportManuscriptPdf(tmpDir, letterId, { trimSize, includeHalfTitle: false, rectoChapters: false });
+      assert.equal(lRes.overflowSheets, 0, `Expected 0 overflowing sheets at ${trimSize}, got ${lRes.overflowSheets}`);
+      // Subtract `>` on 47 paras + 47 blank `>` + 4 `> -` markers (= 102)
+      assert.ok(lRes.placedWords >= lRes.wordCount - 102, `Lost words in letter tail list at ${trimSize}: placed ${lRes.placedWords} < expected ${lRes.wordCount - 102}`);
+    }
+  });
+
+  await check('Print PDF rejects invalid path traversal manuscript id', async () => {
+    await assert.rejects(
+      () => exportManuscriptPdf(tmpDir, '../books/w-moby-dick'),
+      (err) => err && err.statusCode === 400
+    );
+  });
+} finally {
+  await fs.rm(tmpDir, { recursive: true, force: true });
+}
+
+console.log(`failed: ${failed}`);
+process.exit(failed ? 1 : 0);

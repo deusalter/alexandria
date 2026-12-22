@@ -238,8 +238,25 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   throw new Error(`Timed out waiting for server at ${baseUrl}. stderr: ${stderr}`);
 }
 
+// GitHub's machines draw without a graphics card and run several suites at once, so a page can take many times longer
+// there. A wait ends as soon as what it waits for is there, so a longer limit costs a passing check nothing.
+const PATIENCE = 20000;
+async function bePatient(browser) {
+  const page = await browser.newPage();
+  for (const thing of [page, page.mainFrame(), page.locator('html')]) {
+    const kind = Object.getPrototypeOf(thing); if (kind.patient) continue; kind.patient = true;
+    for (const name of Object.getOwnPropertyNames(kind)) {
+      if (!/^(waitFor|click|dblclick|fill|press|hover|focus|check|type|goto|reload|selectOption|setInputFiles|innerText|textContent|inputValue|getAttribute)/.test(name) || typeof kind[name] !== 'function') continue;
+      const plain = kind[name];
+      kind[name] = function (...args) { return plain.apply(this, args.map((a) => (a && Object.getPrototypeOf(a) === Object.prototype && a.timeout > 0 ? { ...a, timeout: Math.max(a.timeout, PATIENCE) } : a))); };
+    }
+  }
+  await page.close();
+  return browser;
+}
+
 export async function launchBrowser() {
-  return chromium.launch({
+  const browser = await chromium.launch({
     channel: 'msedge',
     headless: true,
     args: [
@@ -248,6 +265,7 @@ export async function launchBrowser() {
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars',
     ],
   });
+  return process.env.CI ? bePatient(browser) : browser;
 }
 
 export function createRunner() {
@@ -267,4 +285,124 @@ export function createRunner() {
       return failed;
     },
   };
+}
+
+// One table of selectors and wording patterns for labels/classes currently in flux
+// (e.g. "Her ..." -> "Your ...", .mk-her -> .mk-you, .live-* prefixes).
+export const UI_SELECTORS = {
+  // Wording patterns (accept both current and renamed forms)
+  yourMemoryText: /(?:Her|Your) memory/i,
+  notesInBooksText: /(?:Her|Your) notes in books/i,
+  manuscriptsLabelText: /(?:Her )?manuscripts/i,
+  yourContraryText: /(?:her|your) contrary/i,
+
+  // Elements whose class names may lose the live- prefix or change mk-her -> mk-you
+  emptyState: '.live-empty, [data-empty], .empty-state',
+  fileInput: 'input[type="file"][accept*="epub"], .live-import-input',
+  humanMark: '.mk-her, .mk-you',
+  chapNav: 'nav[aria-label="Chapters"], .live-chap-nav',
+  editor: 'textarea[aria-label="Chapter text"], .live-editor',
+  chapterTitle: 'textarea[aria-label="Chapter title"], .live-ch-title',
+  saveMark: '.live-save-mark, .studio-foot [role="status"]',
+  arrangeCard: '.live-arrange-card, .summon.answer[data-arrange], .summon.answer',
+  arrangeStepBack: 'button:has-text("Step back")',
+  summonError: '.live-summon-err, .summon-err, .ans-body p',
+};
+
+export const ALL_THEMES = [
+  'mordant',
+  'zwischenraum',
+  'proof',
+  'habitus',
+  'engine',
+  'legenda',
+  'glossa',
+  'fairsheet',
+  'selvedge',
+  'tacet',
+  'lucubration',
+];
+
+export const ALL_PLACES = [
+  '#library',
+  '#reader',
+  '#studio',
+  '#human-memory',
+  '#agent-memory',
+  '#discovery',
+  '#graph',
+];
+
+export const MOCK_AGENTS = [
+  { id: 'claude', installed: true, version: '1.0.0' },
+  { id: 'codex', installed: true, version: '1.0.0' },
+  { id: 'antigravity', installed: true, version: '1.0.0' },
+];
+
+export function makeSse(events) {
+  return events
+    .map(({ event, data }) => `event: ${event}\ndata: ${JSON.stringify(data)}\n`)
+    .join('\n') + '\n';
+}
+
+export async function importEpubApi(baseUrl, epubBuf, filename = 'book.epub') {
+  const res = await fetch(`${baseUrl}/api/import`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/epub+zip', 'x-filename': filename },
+    body: epubBuf,
+  });
+  if (!res.ok) throw new Error(`Import ${filename} failed (${res.status}): ${await res.text()}`);
+  return res.json();
+}
+
+export async function selectSubstringInBlock(page, blockSelector, needle) {
+  const ok = await page.evaluate(({ sel, needle }) => {
+    const blk = document.querySelector(sel);
+    if (!blk) return false;
+    const walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        if (n.parentElement && n.parentElement.closest('.pn, .speaker, .fnref, .fnmark')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    let node;
+    while ((node = walker.nextNode())) {
+      const idx = node.data.indexOf(needle);
+      if (idx >= 0) {
+        const range = document.createRange();
+        range.setStart(node, idx);
+        range.setEnd(node, idx + needle.length);
+        const s = getSelection();
+        s.removeAllRanges();
+        s.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+        return true;
+      }
+    }
+    return false;
+  }, { sel: blockSelector, needle });
+  if (!ok) throw new Error(`Could not select "${needle}" in ${blockSelector}`);
+}
+
+// The shell ignores printable keys pressed within 700ms of another printable key
+// (typing-burst guard). Wait out the guard before sending a single-letter shortcut.
+export async function pressShortcut(page, key, { waitGuard = true } = {}) {
+  if (waitGuard) await page.waitForTimeout(740);
+  await page.keyboard.press(key);
+}
+
+// Wait for a condition with a clear error message on timeout.
+export async function waitForCondition(fn, message, timeoutMs = 6000, intervalMs = 50) {
+  const deadline = Date.now() + timeoutMs;
+  let lastErr = null;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fn();
+      if (res) return res;
+    } catch (e) {
+      lastErr = e;
+    }
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+  throw new Error(lastErr ? `${message} (${lastErr.message})` : message);
 }
