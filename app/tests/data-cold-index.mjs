@@ -137,17 +137,17 @@ async function run() {
       h.enable();
 
       const rootRes = await fetch(`${base}/`);
-      assert.equal(rootRes.status, 200);
+      assert.equal(rootRes.status, 200, `GET / expected 200, got ${rootRes.status}`);
       await rootRes.text();
 
       const leanRes = await fetch(`${base}/api/corpus.js?mode=lean`, { headers: auth });
-      assert.equal(leanRes.status, 200);
+      assert.equal(leanRes.status, 200, `GET /api/corpus.js?mode=lean expected 200, got ${leanRes.status}`);
       const leanText = await leanRes.text();
       assert.ok(leanText.includes('ALEXANDRIA'), 'Expected lean corpus script');
 
       // On-demand chapter lookup works even while cold indexing may still be running
       const chRes = await fetch(`${base}/api/texts/t-moby-dick-1`, { headers: auth });
-      assert.equal(chRes.status, 200);
+      assert.equal(chRes.status, 200, `GET /api/texts/t-moby-dick-1 expected 200, got ${chRes.status}`);
       const chJson = await chRes.json();
       assert.equal(chJson.id, 't-moby-dick-1');
       assert.ok(Array.isArray(chJson.blocks) && chJson.blocks.length > 0);
@@ -173,7 +173,7 @@ async function run() {
 
       // Also touch /api/notes so .alexandria/notes.db is opened, then verify server.close() releases BOTH dbs cleanly
       const notesRes = await fetch(`${base}/api/notes`, { headers: auth });
-      assert.equal(notesRes.status, 200);
+      assert.equal(notesRes.status, 200, `GET /api/notes expected 200, got ${notesRes.status}`);
       await notesRes.json();
 
       await srv.close();
@@ -182,6 +182,8 @@ async function run() {
       // Strict rm (force: false) fails with EBUSY on Windows if index.db or notes.db is still open
       await fs.rm(tmp10, { recursive: true, force: false });
     });
+
+    if (srv) { await srv.close().catch(() => {}); srv = null; }
 
     // 2. Interrupting a cold index halfway preserves committed books/chapters and resumes cleanly
     await check('interrupted cold index preserves committed progress and resumes without redoing committed chapters', async () => {
