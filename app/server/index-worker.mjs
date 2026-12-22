@@ -69,10 +69,17 @@ async function run() {
       }
     }
 
+    const stmtBookFiles = idx.db.prepare(
+      'SELECT rel_path, mtime_ms, size, kind, entity_id FROM files WHERE rel_path >= ? AND rel_path < ?'
+    );
     let indexedWorks = 0;
     for (let i = 0; i < bookDirs.length; i++) {
       if (stopping || idx.closed || !idx.db) return;
       const dirName = bookDirs[i];
+      const prefix = `books/${dirName}/`;
+      for (const row of stmtBookFiles.all(prefix, `${prefix}\uffff`)) {
+        existingFiles.set(row.rel_path, row);
+      }
       const prep = await idx._prepareBookChanges(dirName, existingFiles);
       if (stopping || idx.closed || !idx.db) return;
       if (prep.hasChanges) {

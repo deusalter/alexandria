@@ -349,6 +349,66 @@ async function run() {
       const wtJson = await wtRes.json();
       assert.equal(wtJson.texts.length, 100, `Expected full 100 chapters for w-b55, got ${wtJson.texts.length}`);
 
+      // Deleting a work during cold indexing must NOT trigger main-thread re-indexing of remaining books
+      const tDel0 = performance.now();
+      const delRes = await fetch(`${base}/api/works/w-b50`, { method: 'DELETE', headers: auth });
+      const delMs = Math.round(performance.now() - tDel0);
+      assert.equal(delRes.status, 200, `Expected 200 deleting work during cold index, got ${delRes.status}`);
+      assert.ok(delMs < 1500, `Deleting work during cold index stalled: ${delMs} ms`);
+      const delJson = await delRes.json();
+
+      // Saving a note right after deleting a work must also stay fast (< 1 s) and hit disk immediately
+      const tSave2 = performance.now();
+      const saveRes2 = await fetch(`${base}/api/annotations`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({ textId: 't-b56-3', quote: 'quick brown fox', note: 'after delete' }),
+      });
+      const saveMs2 = Math.round(performance.now() - tSave2);
+      assert.equal(saveRes2.status, 201);
+      assert.ok(saveMs2 < 1000, `Saving note right after delete during cold index stalled: ${saveMs2} ms`);
+      const onDisk2 = await fs.stat(path.join(tmpBig, 'notes', 'w-b56.jsonl')).then(() => true, () => false);
+      assert.equal(onDisk2, true, 'Note saved after delete must be on disk immediately');
+
+      // Restoring the deleted work during cold indexing must also stay fast
+      const trashId = delJson && (delJson.id || delJson.trashId);
+      assert.ok(trashId, `Expected trash id from DELETE /api/works/w-b50, got ${JSON.stringify(delJson)}`);
+      const tRest0 = performance.now();
+      const restRes = await fetch(`${base}/api/trash/${encodeURIComponent(trashId)}/restore`, {
+        method: 'POST',
+        headers: auth,
+      });
+      const restMs = Math.round(performance.now() - tRest0);
+      assert.equal(restRes.status, 200, `Expected 200 restoring work during cold index, got ${restRes.status}`);
+      assert.ok(restMs < 1500, `Restoring work during cold index stalled: ${restMs} ms`);
+
+      // Importing a new book during cold indexing must NOT stall subsequent note saves
+      const tImp0 = performance.now();
+      const impRes = await fetch(`${base}/api/import`, {
+        method: 'POST',
+        headers: {
+          'X-Alexandria-Token': srv.token,
+          'Content-Type': 'text/plain; charset=utf-8',
+          'X-Filename': 'fresh-import.txt',
+        },
+        body: 'Chapter 1\n\nA freshly imported passage during cold indexing with plenty of readable words.\n',
+      });
+      const impMs = Math.round(performance.now() - tImp0);
+      assert.equal(impRes.status, 200, `Expected 200 importing work during cold index, got ${impRes.status}`);
+      assert.ok(impMs < 2000, `Importing work during cold index stalled: ${impMs} ms`);
+
+      const tSave3 = performance.now();
+      const saveRes3 = await fetch(`${base}/api/annotations`, {
+        method: 'POST',
+        headers: auth,
+        body: JSON.stringify({ textId: 't-b57-3', quote: 'quick brown fox', note: 'after import' }),
+      });
+      const saveMs3 = Math.round(performance.now() - tSave3);
+      assert.equal(saveRes3.status, 201);
+      assert.ok(saveMs3 < 1000, `Saving note right after import during cold index stalled: ${saveMs3} ms`);
+      const onDisk3 = await fs.stat(path.join(tmpBig, 'notes', 'w-b57.jsonl')).then(() => true, () => false);
+      assert.equal(onDisk3, true, 'Note saved after import must be on disk immediately');
+
       await srv.close();
       srv = null;
       await fs.rm(tmpBig, { recursive: true, force: false });

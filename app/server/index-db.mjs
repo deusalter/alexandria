@@ -1142,6 +1142,7 @@ export class ArchiveIndex extends EventEmitter {
     this._coldIndexing = { active: false, indexedWorks: 0, totalWorks: 0 };
     this._coldIndexPromise = null;
     this._coldWorker = null;
+    this._coldBookDirs = null;
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
     this._activeMutationClientIds = [];
@@ -1458,6 +1459,7 @@ export class ArchiveIndex extends EventEmitter {
     const doneCount = this.db
       ? Number(this.db.prepare("SELECT COUNT(*) AS c FROM files WHERE kind = 'book_meta'").get()?.c || 0)
       : 0;
+    this._coldBookDirs = new Set(diskBookDirs);
     this._coldIndexing = {
       active: true,
       indexedWorks: Math.min(doneCount, totalWorks),
@@ -1474,6 +1476,7 @@ export class ArchiveIndex extends EventEmitter {
           if (settled) return;
           settled = true;
           this._coldWorker = null;
+          this._coldBookDirs = null;
           this._coldIndexing.active = false;
           this._coldIndexPromise = null;
           resolve();
@@ -1648,6 +1651,7 @@ export class ArchiveIndex extends EventEmitter {
       } catch (err) {
         if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
       } finally {
+        this._coldBookDirs = null;
         this._coldIndexing.active = false;
         this._coldIndexPromise = null;
         if (!this.closed && this.db) {
@@ -1854,9 +1858,10 @@ export class ArchiveIndex extends EventEmitter {
       const indexedBookMeta = new Set(
         this.db.prepare("SELECT rel_path FROM files WHERE kind = 'book_meta'").all().map((r) => r.rel_path)
       );
-      const hasUnfinishedBooks = diskBookDirs.some((d) => !indexedBookMeta.has(`books/${d}/meta.json`));
+      const unfinishedDirs = diskBookDirs.filter((d) => !indexedBookMeta.has(`books/${d}/meta.json`));
+      const hasUnfinishedBooks = unfinishedDirs.length > 0;
 
-      if (hasUnfinishedBooks) {
+      if (hasUnfinishedBooks && diskBookDirs.length > 3) {
         // Resuming an interrupted cold index (or many newly dropped book folders):
         // sync editable folders now and resume book indexing progressively in the background.
         await this.sync({
@@ -1935,9 +1940,10 @@ export class ArchiveIndex extends EventEmitter {
       ]),
     });
 
-    if (diskBookDirs.length === 0) {
-      const lnRes = await this.sync({ dirtyPaths: new Set(['memory/notes']) });
-      return { warm: false, ...lnRes };
+    if (diskBookDirs.length <= 3) {
+      // Tiny archive (0-3 books): complete sliced async indexing directly without worker spawn overhead.
+      const res = await this.sync({ force: true });
+      return { warm: false, ...res };
     }
 
     const bgPromise = this._startColdBackgroundSync(diskBookDirs);
@@ -2218,7 +2224,14 @@ export class ArchiveIndex extends EventEmitter {
       if (isIgnoredWatchPath(rel)) continue;
       const parts = rel.split('/');
       if (parts[0] === 'books') {
-        if (parts.length === 1) { needsFallbackFull = true; break; }
+        if (parts.length === 1) {
+          if (this._coldIndexing.active) {
+            scanBooksMeta = true;
+            continue;
+          }
+          needsFallbackFull = true;
+          break;
+        }
         const dirName = parts[1];
         if (parts.length === 2) {
           touchedBookDirs.add(dirName);
@@ -2292,6 +2305,14 @@ export class ArchiveIndex extends EventEmitter {
         .map((d) => d.name);
       const diskBookSet = new Set(diskBookDirs);
 
+      if (this._coldIndexing.active && this._coldBookDirs) {
+        for (const coldDir of [...this._coldBookDirs]) {
+          if (!diskBookSet.has(coldDir)) {
+            this._coldBookDirs.delete(coldDir);
+          }
+        }
+      }
+
       for (const row of this.db.prepare('SELECT dir_name FROM works').all()) {
         if (!diskBookSet.has(row.dir_name)) {
           touchedBookDirs.add(row.dir_name);
@@ -2317,9 +2338,19 @@ export class ArchiveIndex extends EventEmitter {
       filesScanned += metaChecks.length;
       for (const { dirName, metaRel, st } of metaChecks) {
         const prev = existingFiles.get(metaRel);
+        // While the cold-index worker is indexing pre-existing books, do not let a `books:meta`
+        // mutation (delete, patch, import, restore) pull every unindexed pre-existing book onto
+        // the main thread. Sync only already-indexed books whose meta changed or brand-new books
+        // that were not part of the initial cold set.
+        if (this._coldIndexing.active && !prev && this._coldBookDirs && this._coldBookDirs.has(dirName)) {
+          continue;
+        }
         if (!st || !st.isFile() || !isSameStat(st, prev)) {
           touchedBookDirs.add(dirName);
           touchedBookMetaDirs.add(dirName);
+          if (this._coldIndexing.active && this._coldBookDirs && st && st.isFile()) {
+            this._coldBookDirs.add(dirName);
+          }
         }
       }
     }
@@ -5282,6 +5313,12 @@ export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null, opt
   const effectiveClientId = opts.clientId !== undefined ? opts.clientId : idx._getActiveMutationClientId();
   if (dirtyRelPaths && dirtyRelPaths.length > 0) {
     return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: effectiveClientId || null });
+  }
+  if (idx._coldIndexing.active) {
+    return idx.sync({
+      dirtyPaths: new Set(['books:meta', 'notes', 'manuscripts', 'memory', 'summons', 'state.json']),
+      clientId: effectiveClientId || null,
+    });
   }
   return idx.sync({ force: true, clientId: effectiveClientId || null });
 }
