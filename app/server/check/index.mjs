@@ -10,7 +10,7 @@ import { broadcastArchiveChange } from '../events.mjs';
 import { httpError } from '../http.mjs';
 import { closeNoteIndex, noteIndexDbPath, syncNoteIndex } from '../notes/index-db.mjs';
 import { statOrNull } from './files.mjs';
-import { byRisk, readState, writeState } from './scan.mjs';
+import { UNFINISHED_DIR, byRisk, readState, writeState } from './scan.mjs';
 
 const START_MS = 3000;
 const BUSY_MS = 2000;
@@ -92,13 +92,19 @@ export function runCheck(archiveDir, { full = false, retryMs, synced } = {}) {
 
 const unchanged = (stat, stamp) => Boolean(stat && stamp && stat.size === stamp[0] && stat.mtimeMs === stamp[1]);
 
+// An entry is still true while its file is as it was read. A stopped restore has only its marker to be there or not.
+async function stillStands(dir, item) {
+  const stat = await statOrNull(path.join(dir, item.file));
+  return item.stamp ? unchanged(stat, item.stamp) : Boolean(stat);
+}
+
 /** The list as it stands: an entry whose file has since changed is read again, not shown as it was. */
 export async function getCheck(archiveDir) {
   const a = of(archiveDir);
   const state = await readState(a.dir);
   const items = [];
   for (const item of state.items) {
-    if (!item.stamp || unchanged(await statOrNull(path.join(a.dir, item.file)), item.stamp)) items.push(item);
+    if (await stillStands(a.dir, item)) items.push(item);
   }
   if ((!state.checkedAt || items.length !== state.items.length) && !a.running) runCheck(a.dir).catch(() => {});
   return { items: items.map(shown), checkedAt: state.checkedAt ? new Date(state.checkedAt).toISOString() : null, checking: a.running > 0 };
@@ -119,10 +125,13 @@ async function moveBeside(from, to) {
   await fs.unlink(from); // the words are at `to`, under the second name of the same file
 }
 
-async function freeName(target) {
-  const { dir, name, ext } = path.parse(target);
+// A place of its own, under the path the file has. Beside its file, the app would read it as one more.
+async function asideName(dir, rel) {
+  const to = path.join(dir, UNFINISHED_DIR, rel);
+  const { dir: folder, name, ext } = path.parse(to);
+  await fs.mkdir(folder, { recursive: true });
   for (let n = 1; ; n++) {
-    const file = path.join(dir, `${name} (unfinished${n > 1 ? ' ' + n : ''})${ext}`);
+    const file = path.join(folder, `${name}${n > 1 ? ' ' + n : ''}${ext}`);
     if (!(await statOrNull(file))) return file;
   }
 }
@@ -145,9 +154,8 @@ export async function resolveCheck(archiveDir, body) {
     const item = state.items.find((i) => i.id === body.id);
     if (!item || (item.fix.kind !== 'bring' && item.fix.kind !== 'keep')) throw httpError(404, 'There is nothing to do for that entry.');
     const from = path.join(a.dir, item.file);
-    const target = path.join(a.dir, item.target);
     if (!unchanged(await statOrNull(from), item.stamp)) throw await changedSince(a, state);
-    const to = item.fix.kind === 'bring' ? target : await freeName(target);
+    const to = item.fix.kind === 'bring' ? path.join(a.dir, item.target) : await asideName(a.dir, item.target);
     try {
       await moveBeside(from, to);
     } catch (err) {
@@ -158,7 +166,7 @@ export async function resolveCheck(archiveDir, body) {
     a.undo.set(token, { from, to, item });
     state.items = state.items.filter((i) => i.id !== item.id);
     await writeState(a.dir, state);
-    return { items: state.items.map(shown), done: item.fix.kind === 'bring' ? 'It is back.' : 'Both are kept.', undo: token };
+    return { items: state.items.map(shown), done: item.fix.kind === 'bring' ? 'It is back.' : 'It is in the unfinished folder of your archive.', undo: token };
   });
 }
 
@@ -167,7 +175,7 @@ async function changedSince(a, state) {
   const err = httpError(409, 'It changed since it was listed.');
   err.items = [];
   for (const item of state.items) {
-    if (!item.stamp || unchanged(await statOrNull(path.join(a.dir, item.file)), item.stamp)) err.items.push(shown(item));
+    if (await stillStands(a.dir, item)) err.items.push(shown(item));
   }
   if (!a.running) setImmediate(() => runCheck(a.dir).catch(() => {}));
   return err;

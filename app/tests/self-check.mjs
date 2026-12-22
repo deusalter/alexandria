@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { closeArchiveIndex, loadArchive } from '../server/archive.mjs';
 import { getCheck, resolveCheck, runCheck } from '../server/check/index.mjs';
 import { isOnlineOnly, isSyncedFolder } from '../server/check/files.mjs';
 import { readState, scanArchive } from '../server/check/scan.mjs';
@@ -106,6 +107,10 @@ await check('nothing is put away while a restore is unfinished, and the restore 
   const { items } = await look(dir);
   assert.deepEqual(items.map((i) => [i.code, i.fix.href]), [['restore', '#settings/backup']]);
   assert.ok(await there(spare));
+  assert.equal((await getCheck(dir)).items.length, 1);
+  await fs.unlink(path.join(dir, '.trash/.restore-in-progress.json'));
+  assert.deepEqual((await getCheck(dir)).items, [], 'put right, so no longer listed');
+  await runCheck(dir, { retryMs: 0, synced: false });
 });
 
 await check('a file being saved, or still on its way, is not listed', async () => {
@@ -118,6 +123,8 @@ await check('a file being saved, or still on its way, is not listed', async () =
   assert.deepEqual((await look(cloud, { synced: true })).items, [], 'just arrived in a synced folder');
   await fs.utimes(path.join(cloud, 'state.json'), DAY, DAY);
   assert.deepEqual(listed((await look(cloud, { synced: true })).items), ['unreadable state.json']);
+  await put(cloud, tmp('note.md'), 'a few words', DAY);
+  assert.deepEqual(listed((await look(cloud, { synced: true })).items), [`alone ${tmp('note.md')}`, 'unreadable state.json'], 'the only copy is named without being opened');
 });
 
 await check('only what changed is read again; a full reading reads everything', async () => {
@@ -142,11 +149,11 @@ await check('a file only in the cloud is not fetched, and a small file on Window
   assert.equal(isSyncedFolder(path.join(root, 'archive')), false);
 });
 
-await check('bring it back and keep both write over nothing, can be taken back, and refuse what has changed', async () => {
+await check('bring it back and set aside write over nothing, can be taken back, and refuse what has changed', async () => {
   const dir = await archive('resolve', { 'notes/w.jsonl': '{"id":"a"}' });
   const lost = await put(dir, `manuscripts/m/${tmp('02-sea.md', 1)}`, 'the only copy', DAY);
   const other = await put(dir, `notes/${tmp('w.jsonl', 2)}`, '{"id":"other"}', DAY);
-  const taken = await put(dir, 'notes/w (unfinished).jsonl', '{}');
+  const taken = await put(dir, 'unfinished/notes/w.jsonl', '{}');
   await runCheck(dir, { retryMs: 0, synced: false });
   const [alone, differs] = (await getCheck(dir)).items;
   assert.equal(alone.stamp, undefined);
@@ -159,7 +166,7 @@ await check('bring it back and keep both write over nothing, can be taken back, 
   assert.equal(await fs.readFile(lost, 'utf8'), 'the only copy');
 
   await resolveCheck(dir, { id: differs.id });
-  assert.equal(await fs.readFile(path.join(dir, 'notes/w (unfinished 2).jsonl'), 'utf8'), '{"id":"other"}');
+  assert.equal(await fs.readFile(path.join(dir, 'unfinished/notes/w 2.jsonl'), 'utf8'), '{"id":"other"}');
   assert.equal(await fs.readFile(taken, 'utf8'), '{}');
   assert.ok(!(await there(other)));
 
@@ -198,6 +205,24 @@ await check('a page and its unfinished save are read side by side, and settled l
   } finally {
     await srv.close();
   }
+});
+
+await check('setting an unfinished save aside brings nothing back into your marks', async () => {
+  const mark = (id, note) => JSON.stringify({ id, workId: 'w-one', note }) + '\n';
+  const dir = await archive('marks', { 'books/w-one/meta.json': '{"id":"w-one","title":"One"}', 'notes/w-one.jsonl': mark('a-001', 'my better thought') });
+  const old = mark('a-001', 'first thought') + mark('a-002', 'second thought'); // before a change and a deletion
+  const save = await put(dir, `notes/${tmp('w-one.jsonl')}`, old, DAY);
+  const read = async () => (await loadArchive(dir)).annotations.map((a) => `${a.id} ${a.note}`);
+  assert.deepEqual(await read(), ['a-001 my better thought']);
+  await runCheck(dir, { retryMs: 0, synced: false });
+  const [item] = (await getCheck(dir)).items;
+  const done = await resolveCheck(dir, { id: item.id });
+  assert.deepEqual(await read(), ['a-001 my better thought']);
+  assert.equal(await fs.readFile(path.join(dir, 'unfinished/notes/w-one.jsonl'), 'utf8'), old);
+  assert.deepEqual((await look(dir, { full: true })).items, [], 'what was set aside is not listed again');
+  await resolveCheck(dir, { undo: done.undo });
+  assert.equal(await fs.readFile(save, 'utf8'), old);
+  closeArchiveIndex(dir);
 });
 
 await check('a broken cache is set aside, built again, and only then let go', async () => {
