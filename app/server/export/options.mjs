@@ -94,7 +94,7 @@ export const EXPORT_OPTIONS = {
       mimeType: 'application/epub+zip',
       options: [
         { id: 'author', label: 'Author', type: 'text', default: '' },
-        { id: 'language', label: 'Language', type: 'text', default: 'en' },
+        { id: 'language', label: 'Language', type: 'text', default: '' },
         { id: 'publisher', label: 'Publisher', type: 'text', default: '' },
         { id: 'rights', label: 'Rights', type: 'text', default: '' },
         {
@@ -222,6 +222,12 @@ export const EXPORT_OPTIONS = {
     { id: 'text', label: 'Plain text' },
     { id: 'markdown', label: 'Markdown' },
     { id: 'html', label: 'HTML' },
+  ],
+  draftImportFormats: [
+    { id: 'docx', label: 'Word (.docx)', extensions: ['.docx'] },
+    { id: 'markdown', label: 'Markdown (.md)', extensions: ['.md', '.markdown'] },
+    { id: 'text', label: 'Plain text (.txt)', extensions: ['.txt'] },
+    { id: 'scrivener', label: 'Scrivener (.scriv, .scriv.zip)', extensions: ['.scriv', '.scriv.zip', '.zip'] },
   ],
 };
 

@@ -61,7 +61,7 @@ Labels must be crisp, decluttered and stable (no jitter).
 4. Then motion (record short videos and extract/inspect frames), camera, semantic zoom, labels, interaction, honesty toggle, ambient mode.
 5. Look–fix loops throughout: at least a dozen screenshot inspections over the session, at all three zoom levels and in ambient mode. Zero console/shader errors. Test `?n=10000`.
 
-Plain HTML/JS/GLSL, ES modules welcome, no build step, no network. Run all commands from the repo root `C:\Users\abhin\.t3\projects\alexandria` (Git Bash on Windows; forward slashes; quote URLs containing `?`). Do not edit anything outside your folder (except your model-id file). Nothing gets committed to git.
+Plain HTML/JS/GLSL, ES modules welcome, no build step, no network. Run all commands from the repo root `~\.t3\projects\alexandria` (Git Bash on Windows; forward slashes; quote URLs containing `?`). Do not edit anything outside your folder (except your model-id file). Nothing gets committed to git.
 
 ## Final report (your last message)
 
