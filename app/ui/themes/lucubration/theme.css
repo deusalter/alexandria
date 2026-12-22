@@ -345,11 +345,10 @@ html[data-theme=lucubration] .luc-wick .wk-line {
   stroke: var(--rule);
   stroke-width: 1;
 }
-html[data-theme=lucubration] .luc-wick .wk-here {
-  fill: var(--accent);
-  opacity: .9;
-  transition: y 180ms var(--ease);
-}
+html[data-theme=lucubration] .luc-wick .burnt { opacity: .4; }
+html[data-theme=lucubration] .luc-wick .wk-here { fill: var(--accent); }
+html[data-theme=lucubration] .luc-wick .wk-core { fill: #FFE9C2; opacity: .75; }
+html[data-theme=lucubration] .luc-wick :is(.wk-here, .wk-line:not(.burnt)) { transition: transform 180ms var(--ease); }
 
 html[data-theme=lucubration] .column {
   background: var(--leaf);

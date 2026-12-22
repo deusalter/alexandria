@@ -170,7 +170,8 @@ kit.registerTheme({
       const railH = innerWidth >= 1920 ? 340 : innerWidth <= 1440 ? 220 : 280;
       wick.style.height = railH + 'px';
       const svg = svgEl('svg', { width: 24, height: railH, viewBox: `0 0 24 ${railH}` });
-      svg.append(svgEl('line', { class: 'wk-line', x1: 12, y1: 0, x2: 12, y2: railH }));
+      const burnt = svgEl('line', { class: 'wk-line burnt', x1: 12, y1: 0, x2: 12, y2: railH }), left = svgEl('line', { class: 'wk-line', x1: 12, y1: 0, x2: 12, y2: railH });
+      svg.append(burnt, left);
 
       const isDay = ctx.light === 'day';
       const colH = Math.max(1, P.col.offsetHeight * z);
@@ -209,21 +210,18 @@ kit.registerTheme({
         });
       }
 
-      const barH = 18;
-      const here = svgEl('rect', {
-        class: 'wk-here',
-        x: 10,
-        y: Math.round(clamp(ctx.progress || 0, 0, 1) * (railH - barH)),
-        width: 4,
-        height: barH,
-      });
+      // The flame stands at your place, and what you have read of the wick is burnt.
+      const here = svgEl('g', { class: 'wk-here' });
+      here.append(svgEl('path', { d: 'M12 -19C12.6 -14.4 16.4 -11.6 16.4 -6.2C16.4 -2.6 14.4 0 12 0C9.6 0 7.6 -2.6 7.6 -6.2C7.6 -9.6 10.6 -12.6 12 -19Z' }), svgEl('path', { class: 'wk-core', d: 'M12 -10.5C12.4 -8.2 14 -7 14 -4.4C14 -2.4 13.2 -1 12 -1C10.8 -1 10 -2.4 10 -4.4C10 -6.2 11.4 -7.8 12 -10.5Z' }));
       svg.append(here);
       wick.append(svg);
       el.append(wick);
 
       P.onProgress = p => {
-        here.setAttribute('y', Math.round(clamp(p || 0, 0, 1) * (railH - barH)));
+        const y = Math.round(clamp(p || 0, 0, 1) * (railH - 14));
+        here.style.transform = `translateY(${y}px)`; left.style.transform = `translateY(${y}px) scaleY(${1 - y / railH})`;
       };
+      P.onProgress(ctx.progress);
     },
   },
 
