@@ -84,6 +84,13 @@ const checks = [
     for (const [theme, paper] of [['zwischenraum', '.z-leaf'], ['habitus', '.hb-leaf']]) { await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((s) => { const l = document.querySelector('.writing-page ' + s)?.getBoundingClientRect(), c = document.querySelector('.writing-page .cm-content').getBoundingClientRect(); return document.querySelector('.writing-page.narrow') && l && l.left < c.left && l.right > c.right - 1; }, paper); }   // the paper of a theme lies under all of the text
     await p.keyboard.press('Alt+b'); await p.waitForSelector('.desk-beside', { state: 'hidden' });
   }),
+  () => check('a note or a footnote asked for inside a word stands after the word, and no word is cut in two', async () => {
+    const text = 'She was twenty-one, and didn’t say *so much* [@weil, 12]. 今天天气很好。', a = await t.archive({ title: 'T', chapters: [{ n: 1, title: 'One', text }] }), p = await open(a, `/${t.MS}/01`); await here(p);
+    const count = () => p.textContent('.read-foot'), was = await count();
+    for (const [i, [at, then]] of [['twen', 'twenty-one<!-- N0 -->,'], ['did', 'didn’t<!-- N1 -->'], ['so mu', 'much<!-- N2 -->*'], ['@we', '[@weil, 12]<!-- N3 -->.'], ['She', 'She<!-- N4 --> was'], ['say ', 'say <!-- N5 -->*so']].entries()) { await put(p, at); await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('N' + i); await p.keyboard.press('Escape'); await within(() => a.files()['01'].includes(then), then); }
+    equal(await count(), was, 'as many words as before'); await put(p, '今天天'); await p.keyboard.press('Control+Alt+f'); await p.keyboard.type('F'); await within(() => /今天天气\[\^1\]很好。/.test(a.files()['01']), 'where no spaces stand, after that word and not after the sentence');
+    equal(a.files()['01'].replace(/<!--.*?-->|\[\^1\](?!:)|\n\n\[\^1\]: F$/g, ''), text, 'your words are as they were');
+  }),
   () => check('a note taken out while you are in it never costs a word around it', async () => {
     const a = await t.archive(), p = await open(a, `/${t.MS}/01`), one = async () => (await words(p))[1].split('\n').slice(1).join('\n').trimEnd(), was = 'The lorries came down before light.\n\nNobody spoke.'; await here(p); await put(p, 'before light'); equal(await one(), was, 'as it was');
     await p.keyboard.press('Control+Alt+m'); await p.keyboard.type('Hm'); for (let i = 0; i < 5 && (await one()) !== was; i++) await p.keyboard.press('Control+z'); equal(await one(), was, 'undone'); ok(await p.evaluate(() => !!document.activeElement.closest('.cm-content')), 'you are in the text again'); await p.keyboard.type('!'); equal(await one(), was.replace('light', 'light!'), 'what you type next is text'); await p.keyboard.press('Control+z'); equal(await one(), was, 'and undone');
