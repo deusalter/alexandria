@@ -63,6 +63,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/import` | raw EPUB bytes with header `x-filename`, or `{ path }` to a local file | `{ work, texts: [ids] }` |
 | `GET /api/works/:id/cover` | | Cover image bytes for the work |
 | `GET /api/works/:id/assets/:name` | | Illustration asset bytes for the work |
+| `GET /api/works/:id/source` | | Original imported source file (`source.pdf`, `source.epub`, etc.) with HTTP `Range` support |
 | `PATCH /api/works/:id` | partial metadata (`title`, `short`, `subtitle`, `author`, `authorSort`, `translator`, `translationYear`, `year`, `yearLabel`, `language`, `originalLanguage`, `kind`, `edition`, `note`, `status`, `subjects`, `tags`, `collections`, `spineColor`, `format`, `rights`, `quotable`) | `{ work }` |
 | `DELETE /api/works/:id` | | Moves book folder to `trash/books/<id>/`, leaves `notes/<workId>.jsonl` untouched; `{ ok, id, workId, title, notesPreserved }` |
 | `GET /api/collections` | | `{ collections: [{ name, count }], tags: [{ name, count }] }` |
@@ -78,7 +79,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
 | `POST /api/summon` | `{ agent, prompt, anchor?, place, threadId?, graph?, state?, allowRearrange?, useMcp?, blind?, replyToTurnId?, retry? }` | `text/event-stream`: `started { threadId, turnId, agent, outboundId }`, `delta { text }` repeated, optional `arrangement { id, agent, scope, graph, say, do, refused }`, then `done { summon, thread, turn, do, refused, arrangement, memoryUpdates, outbound, ms }` or `error { message, code }`. Saved under `summons/`. Returns HTTP 403 JSON if the anchor is excluded. |
 | `GET /api/conversations`, `POST /api/conversations` | `?anchorRef=&limit=` / same body as `/api/summon` | `{ conversations }` / SSE conversation stream. |
-| `GET /api/conversations/:id` | | `{ conversation }` (`{ id, anchor, turns, participants, crux }`). |
+| `GET /api/conversations/:id`, `DELETE /api/conversations/:id`, `POST /api/conversations/restore` | `{ id }` | Get a conversation, move it from `summons/` to `trash/summons/` (`{ trashed: { id } }`, 409 while streaming), or restore it (`{ conversation }`). |
 | `POST /api/conversations/:id/turns`, `/invite`, `/retry`, `/stop`, `/crux` | `{ agent, prompt?, blind?, replyToTurnId? }` | Follow-up turn, second-agent invite (with optional blind mode + crux), retry, abort stream (`{ stopped }`), or compute `{ crux, conversation }`. |
 | `GET /api/arrangements`, `GET /api/arrangements/kept`, `POST /api/arrangements/kept`, `GET/DELETE /api/arrangements/kept/:name` | `{ name, agent, scope?, graph?, say?, do }` | List past and kept arrangements, save a validated arrangement by name under `arrangements/kept/`, read or move it to archive trash. |
 | `GET /api/agent-memory`, `POST /api/agent-memory`, `GET/PATCH/DELETE /api/agent-memory/:id` | `?agent=&kind=&includeWithdrawn=` / entry body | Read (withdrawn omitted by default; evidence titles enriched), add, revise/withdraw (enforcing agent ownership), or trash-delete (`{ trashed: { id } }`). |
@@ -102,7 +103,18 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
 | `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 | `POST /api/notes/import/obsidian/dry-run` | `{ vaultPath }` | Strictly read-only Obsidian vault preview: folder list (`path`, `depth`, `notes`, `words`, `attachments`, `new`, `changed`, `same`, `conflict`, `suggest`, `allowAgents: false`, optional `chapters`), totals, and `skipped[]` |
+| `POST /api/notes/import/obsidian/run` | `{ vaultPath, folders?: [{ path, action, allowAgents?, title?, chapterOrder? }] }` (`?stream=1` or `Accept: text/event-stream` for SSE) | Copies from the vault strictly read-only into `notes`, `daybook`, `manuscript`, `sources`, or `exclude` with incremental hash tracking, keep-both conflicts, and default `allowAgents: false`; returns `{ report }` (or SSE `progress` events followed by `done { report }`) |
 | `GET /api/notes/import/obsidian/reports` | | `{ reports }` — saved Obsidian import reports, newest first |
+| `GET /api/export/options` | | `{ formats, citationStyles, citationFormats, draftImportFormats }` (plain option definitions for Studio) |
+| `POST /api/export/manuscript/:msId` | `{ format: 'docx'\|'epub'\|'pdf'\|'markdown', ...options }` | Binary download (`Content-Disposition: attachment`, `X-Export-Word-Count`, `X-Export-Page-Count` for PDF) |
+| `POST /api/export/citation` | `{ textId?, blockId?, workId?, quote?, style?: 'chicago'\|'mla'\|'apa'\|'plain', format?, page?, chapter?, locator? }` | `{ style, quote, citation, citeTag, text, markdown, html, source }` |
+| `POST /api/drafts/preview` | raw file upload (`x-filename`: `.docx`, `.md`, `.txt`, `.scriv.zip`) or `{ path, splitMode?, title?, kind? }` | `{ title, subtitle, byline, kind, parts, chapters: [{ title, part, firstWords, words, text }], warnings }` without writing to disk |
+| `POST /api/drafts/import` | raw file upload (`x-filename`), `{ path, ... }`, or edited split `{ title, subtitle?, byline?, kind?, parts?, chapters }` | `201 { manuscript, chapters, warnings }` |
+| `POST /api/backup` | `{ save?: boolean, destDir?, includeTrash?, thin?: boolean }` (optional) | `.zip` binary download, or `{ ok, path, filename, size, fileCount, totalBytes, manifest, thinned? }` when saving to a folder |
+| `GET /api/backup/settings`, `PUT /api/backup/settings` | `{ enabled?, folder?, keepDaily?, keepWeekly?, keepMonthly?, runNow? }` | `{ settings, interruptedRestore? }` (stored locally in `backup-settings.json`, excluded from backups) |
+| `GET /api/backup/list` | optional `?dir=<folder>` | `{ folder, backups }` |
+| `POST /api/backup/restore` | raw `.zip` upload or `{ path }` | `{ ok, restoredFiles, preservedAt, manifest }` (verifies checksums first and preserves prior archive under `.trash/pre-restore-.../`) |
+| `POST /api/backup/recover` | | `{ recovered, restoredFrom?, movedInterruptedTo?, restoredEntries? }` |
 
 ## Rules both sides keep
 

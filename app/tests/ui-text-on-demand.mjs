@@ -4,7 +4,7 @@ import { createSampleEpub, importEpubApi, launchBrowser, createRunner, selectSub
 
 const { check, finish } = createRunner(), errors = [];
 const equal = (got, want, what) => { if (got !== want) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
-const chapter = (name, n) => ({ title: name, body: Array.from({ length: n }, (_, i) => `${name}, paragraph ${i + 1}: the lead found twelve fathoms of cold water over clean shingle, and the line was tallied at every half cable along the granite foreshore.`) });
+const chapter = (name, n) => ({ title: name, body: Array.from({ length: n }, (_, i) => `${name}, paragraph ${i + 1}: the lead found twelve fathoms of cold water over clean shingle, and the line was tallied at every half cable along the granite foreshore. A second line, let down an hour later, agreed with it.`) });
 let srv = null, browser = null;
 try {
   srv = await startRealServer();
@@ -172,9 +172,14 @@ try {
     await words(four);
   });
 
+  await check('Settings shows each theme with words from the book you were reading', async () => {
+    await start('#settings/look');
+    await page.waitForFunction(() => { const all = [...document.querySelectorAll('.look')]; return all.length > 5 && all.every(l => /twelve fathoms/.test((l.querySelector('.look-words') || {}).textContent)); }, null, { timeout: 5000 });
+  });
+
   await check('Go to finds a chapter by its name', async () => {
     await start('#library');
-    await page.locator('#goto-btn').click();
+    await page.keyboard.press('g');
     await page.locator('.go-input').fill('soundings skerries');
     await page.locator('.go-item', { hasText: 'Skerries' }).first().click();
     await words(book.texts[2]);

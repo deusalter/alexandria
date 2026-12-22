@@ -98,7 +98,7 @@ Separate things by space first, then by a thin line in `--rule`. Boxes, shadows 
 
 ## Keyboard
 
-- Everything can be done from the keyboard. Tab goes between groups, arrows move inside a group: a shelf, a list, a menu or the bar is one stop.
+- Everything can be done from the keyboard. Tab goes between groups, arrows move inside a group: a shelf, a list or a menu is one stop. The bar's words are links, each a stop; the first stop of all goes past them to the page.
 - **Enter** opens. **Esc** closes the last thing opened, one at a time, and puts focus back where it was.
 - A single letter works only when nothing is being typed. While typing, the same letter works with Alt. `Ctrl` with a letter always works.
 - Opening something moves focus into it. Closing it returns focus. Focus is never lost to the top of the page.

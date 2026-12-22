@@ -173,91 +173,6 @@ html[data-theme=fairsheet] ::selection {
 }
 
 /* ── Top navigation strip (#head) in outer chart margin ─────────────────── */
-html[data-theme=fairsheet] #head {
-  background: var(--head-bg);
-  color: var(--head-ink);
-  border-bottom: 1px solid var(--fs-hair2);
-}
-html[data-theme=fairsheet] .head-row {
-  padding: 0 18px;
-  gap: 20px;
-}
-html[data-theme=fairsheet] .wordmark {
-  font-family: var(--f-label);
-  font-style: normal;
-  font-size: 13.5px;
-  letter-spacing: .2em;
-  text-transform: uppercase;
-  color: var(--head-ink);
-}
-html[data-theme=fairsheet] .place {
-  font-family: var(--f-label);
-  font-style: italic;
-  font-size: 13.5px;
-  padding: 0 10px;
-  color: var(--ground-soft);
-  opacity: 1;
-}
-html[data-theme=fairsheet] .place .n {
-  font-family: var(--f-label);
-  font-style: normal;
-  font-size: 10.5px;
-  letter-spacing: .04em;
-  opacity: 1;
-}
-html[data-theme=fairsheet] .place:hover {
-  color: var(--head-ink);
-  opacity: 1;
-}
-html[data-theme=fairsheet] .place.here {
-  font-style: normal;
-  text-transform: uppercase;
-  letter-spacing: .12em;
-  font-size: 12px;
-  color: var(--head-ink);
-  opacity: 1;
-}
-html[data-theme=fairsheet] .place.here::after {
-  height: 2px;
-  background: var(--ink);
-  bottom: 0;
-  left: 8px;
-  right: 8px;
-}
-html[data-theme=fairsheet] .tool {
-  font-family: var(--f-label);
-  font-style: italic;
-  font-size: 13px;
-  color: var(--head-ink);
-  padding: 6px 9px;
-}
-html[data-theme=fairsheet] #head #back:disabled {
-  opacity: 1;
-  color: var(--ground-soft);
-}
-html[data-theme=fairsheet] #head #back:disabled .k {
-  color: var(--ground-soft);
-}
-html[data-theme=fairsheet] .tool .k {
-  font-style: normal;
-  font-family: var(--f-label);
-  color: var(--accent);
-}
-html[data-theme=fairsheet] .tool .lbl {
-  font-style: normal;
-  text-transform: uppercase;
-  font-size: 10.5px;
-  letter-spacing: .1em;
-  opacity: 1;
-  color: var(--ground-soft);
-}
-html[data-theme=fairsheet] #theme-name[data-chosen-by]:not([data-chosen-by=""]) {
-  text-decoration: underline dashed var(--p-claude);
-  text-underline-offset: 4px;
-}
-html[data-theme=fairsheet] #theme-name[data-chosen-by]:not([data-chosen-by=""])::after {
-  color: var(--p-claude);
-}
 
 /* ── Place headings & labels ─────────────────────────────────────────────── */
 html[data-theme=fairsheet] .label {
@@ -1536,28 +1451,12 @@ html[data-theme=fairsheet] .reading-body[data-arranged-by]::before {
   border: 1px dashed var(--p-claude);
   background: var(--leaf);
 }
-html[data-theme=fairsheet] #stamp {
-  font-family: var(--f-label);
-  font-style: italic;
-  background: var(--leaf);
-  color: var(--ink);
-  border: 1.4px dashed var(--p-claude);
-  left: 26px;
-  bottom: 26px;
-}
-html[data-theme=fairsheet] #stamp b {
-  font-style: normal;
-  color: var(--p-claude);
-}
 html[data-theme=fairsheet] .menu,
-html[data-theme=fairsheet] #hand,
-html[data-theme=fairsheet] #keys {
+html[data-theme=fairsheet] #hand {
   background: var(--leaf);
   border-color: var(--ink);
   font-family: var(--f-label);
 }
-html[data-theme=fairsheet] .theme-opt .tn small,
-html[data-theme=fairsheet] #theme-menu .light-opt small,
 html[data-theme=fairsheet] #graph-menu small.of {
   opacity: 1;
   color: var(--ink-soft);
