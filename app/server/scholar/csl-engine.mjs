@@ -404,7 +404,7 @@ function isEnglishItem(item) {
   if (!item || !item.language) return true;
   const lang = String(item.language).trim();
   if (!lang) return true;
-  return /^en(?:[-_]|$)/i.test(lang);
+  return /^(?:en(?:[-_]|$)|eng(?:[-_]|$)|english(?:\b|$))/i.test(lang);
 }
 
 function splitNocaseSegments(str) {
@@ -423,15 +423,17 @@ function splitNocaseSegments(str) {
   return out;
 }
 
+const CASE_WORD_RE = /[\p{L}\p{N}]+(?:[’'`][\p{L}\p{N}]+)*/gu;
+
 function hasInternalOrAllCaps(word) {
-  if (word.length > 1 && word === word.toUpperCase() && /[A-Z\u00c0-\u00de]/.test(word)) return true;
-  if (/[A-Z\u00c0-\u00de]/.test(word.slice(1))) return true;
+  if (word.length > 1 && word === word.toUpperCase() && /\p{Lu}/u.test(word)) return true;
+  if (/\p{Lu}/u.test(word.slice(1))) return true;
   return false;
 }
 
 function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
   const s = String(str || '');
-  const tokens = [...s.matchAll(/[A-Za-z\u00c0-\u00ff0-9’'`]+/g)];
+  const tokens = [...s.matchAll(CASE_WORD_RE)];
   if (!tokens.length) return s;
 
   let out = '';
@@ -462,19 +464,21 @@ function titleCasePlain(str, { isStart = true, isEnd = true } = {}) {
     const beforeText = s.slice(0, start);
     const isFirst = isStart && ti === 0;
     const isLast = isEnd && ti === tokens.length - 1;
-    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘(\[]*$/.test(beforeText);
+    const afterStopPunct = /(?:[:?!.]|—)\s*["“‘'(\[]*$/.test(beforeText);
     const lower = word.toLowerCase();
 
     const nextTok = tokens[ti + 1]?.[0] || '';
-    if (!isFirst && !afterStopPunct && NAME_PARTICLES.has(lower) && word === lower && /^[A-Z\u00c0-\u00de]/.test(nextTok)) {
+    if (!isFirst && !afterStopPunct && NAME_PARTICLES.has(lower) && word === lower && /^\p{Lu}/u.test(nextTok)) {
       out += word;
       continue;
     }
 
     if (!isFirst && !isLast && !afterStopPunct && TITLE_CASE_MINOR.has(lower)) {
       out += lower;
-    } else {
+    } else if (/^\p{Script=Latin}/u.test(word)) {
       out += word[0].toUpperCase() + word.slice(1);
+    } else {
+      out += word;
     }
   }
   out += s.slice(lastIdx);
@@ -485,7 +489,7 @@ function sentenceCasePlain(str) {
   const s = String(str || '');
   let out = '';
   let lastIdx = 0;
-  const tokens = [...s.matchAll(/[A-Za-z\u00c0-\u00ff0-9’'`]+/g)];
+  const tokens = [...s.matchAll(CASE_WORD_RE)];
   for (let ti = 0; ti < tokens.length; ti++) {
     const tok = tokens[ti];
     const word = tok[0];
@@ -496,7 +500,7 @@ function sentenceCasePlain(str) {
 
     const beforeText = s.slice(0, start);
     const isFirst = ti === 0;
-    const afterStopPunct = /[:?!.]\s*["“‘(\[]*$/.test(beforeText);
+    const afterStopPunct = /[:?!.]\s*["“‘'(\[]*$/.test(beforeText);
     if (isFirst || afterStopPunct) {
       out += hasInternalOrAllCaps(word) ? word : (word[0].toUpperCase() + word.slice(1).toLowerCase());
     } else if (hasInternalOrAllCaps(word)) {
@@ -521,8 +525,8 @@ function applyTextCase(str, textCase, item = null) {
     return segments
       .map((seg) => {
         if (seg.nocase || done) return seg.text;
-        const next = seg.text.replace(/^(\s*["“‘(\[]*)([a-z\u00e0-\u00ff])/, (m, pre, ch) => pre + ch.toUpperCase());
-        if (next !== seg.text || /[A-Za-z\u00c0-\u00ff]/.test(seg.text)) done = true;
+        const next = seg.text.replace(/^(\s*["“‘'(\[]*)(\p{Ll})/u, (m, pre, ch) => pre + ch.toUpperCase());
+        if (next !== seg.text || /\p{L}/u.test(seg.text)) done = true;
         return next;
       })
       .join('');
@@ -534,7 +538,7 @@ function applyTextCase(str, textCase, item = null) {
       if (textCase === 'lowercase') return s.toLowerCase();
       if (textCase === 'uppercase') return s.toUpperCase();
       if (textCase === 'capitalize-all') {
-        return s.replace(/\b([a-z\u00e0-\u00ff])/g, (ch) => ch.toUpperCase());
+        return s.replace(CASE_WORD_RE, (w) => w[0].toUpperCase() + w.slice(1));
       }
       if (textCase === 'title') {
         return titleCasePlain(s, { isStart: idx === 0, isEnd: idx === segments.length - 1 });
@@ -555,7 +559,7 @@ function applyCaseToRuns(runs, textCase, item = null) {
     return runs.map((r) => {
       if (done || !r.text) return r;
       const nextText = applyTextCase(r.text, 'capitalize-first', item);
-      if (nextText !== r.text || /[A-Za-z\u00c0-\u00ff]/.test(r.text)) done = true;
+      if (nextText !== r.text || /\p{L}/u.test(r.text)) done = true;
       return { ...r, text: nextText };
     });
   }
@@ -1464,7 +1468,7 @@ function renderNode(el, item, ctx) {
   return { runs: [], varsAttempted: 0, varsRendered: 0 };
 }
 
-function renderSequence(nodes, item, ctx, delimiter = '') {
+function renderSequence(nodes, item, ctx, delimiter = '', { secondFieldAlign = false } = {}) {
   const expanded = expandTransparentNodes(nodes, item, ctx);
   const renderedParts = [];
   let varsAttempted = 0;
@@ -1481,11 +1485,13 @@ function renderSequence(nodes, item, ctx, delimiter = '') {
 
   const out = [];
   let prevDisplay = '';
-  for (const part of renderedParts) {
+  for (let pi = 0; pi < renderedParts.length; pi++) {
+    const part = renderedParts[pi];
     if (out.length) {
       if (delimiter) {
         appendSmartText(out, delimiter, ctx.locale.punctuationInQuote);
       } else if (
+        (secondFieldAlign && pi === 1) ||
         prevDisplay === 'left-margin' ||
         part.display === 'right-inline' ||
         prevDisplay === 'block' ||
@@ -1658,23 +1664,65 @@ export function createCslProcessor({
     citeSectionAttrs['disambiguate-add-title'] === 'true' || style.hasDisambiguateCondition;
 
   if (disambigScopeIds.length >= 2 && (wantsAddNames || wantsAddGiven || wantsAddYearSuffix || wantsDisambigCond)) {
-    // Step 1: disambiguate-add-names (expand et al. counts for colliding multi-author works)
+    // Step 1: disambiguate-add-names (expand et al. counts for colliding multi-author works,
+    // rolling back any item whose added names fail to reduce its collision group)
     if (wantsAddNames) {
-      for (let step = 1; step <= 6; step++) {
+      function bucketSizes(ids) {
+        const counts = new Map();
+        const textById = new Map();
+        for (const id of ids) {
+          const txt = previewCiteText(id);
+          textById.set(id, txt);
+          if (txt) counts.set(txt, (counts.get(txt) || 0) + 1);
+        }
+        const sizes = new Map();
+        for (const id of ids) {
+          const txt = textById.get(id);
+          sizes.set(id, txt ? counts.get(txt) : 1);
+        }
+        return sizes;
+      }
+
+      const bestExtra = new Map();
+      const bestGroupSize = bucketSizes(disambigScopeIds);
+      let maxAuthors = 0;
+      for (const id of disambigScopeIds) {
+        bestExtra.set(id, 0);
+        const item = canonicalById.get(id);
+        const n = (item?.author || item?.editor || []).length;
+        if (n > maxAuthors) maxAuthors = n;
+      }
+      const maxSteps = Math.min(Math.max(maxAuthors, 1), 32);
+
+      for (let step = 1; step <= maxSteps; step++) {
         const cols = findCollisionGroups(disambigScopeIds);
         if (!cols.length) break;
-        let changed = false;
+        const expandedIds = [];
         for (const group of cols) {
           for (const id of group) {
             const item = canonicalById.get(id);
             const authorCount = (item?.author || item?.editor || []).length;
             if (authorCount > 1 && (extraEtAlMap.get(id) || 0) < authorCount) {
               extraEtAlMap.set(id, step);
-              changed = true;
+              expandedIds.push(id);
             }
           }
         }
-        if (!changed) break;
+        if (!expandedIds.length) break;
+        const nextSizes = bucketSizes(disambigScopeIds);
+        for (const id of expandedIds) {
+          const sz = nextSizes.get(id) ?? 1;
+          if (sz < (bestGroupSize.get(id) ?? Infinity)) {
+            bestGroupSize.set(id, sz);
+            bestExtra.set(id, step);
+          }
+        }
+      }
+
+      // Restore the smallest extraEtAl count that actually reduced each item's collision group
+      extraEtAlMap.clear();
+      for (const [id, extra] of bestExtra.entries()) {
+        if (extra > 0) extraEtAlMap.set(id, extra);
       }
     }
 
@@ -1707,7 +1755,6 @@ export function createCslProcessor({
     if (wantsAddYearSuffix) {
       const cols = findCollisionGroups(disambigScopeIds);
       for (const group of cols) {
-        // Also collapse back extraEtAl if year-suffix is needed for identical author lists
         const sorted = [...group].sort((a, b) =>
           (canonicalById.get(a)?.title || '').localeCompare(canonicalById.get(b)?.title || '')
         );
@@ -1865,11 +1912,15 @@ export function createCslProcessor({
       renderedItems.length >= 3 &&
       clusterItems.every((ci) => !ci.prefix && !ci.suffix && !ci.locator && resolveSource(ci.key))
     ) {
-      // Collapse consecutive runs of >= 3 citation numbers (e.g. [1], [2], [3] -> [1]–[3])
+      // Collapse consecutive runs of >= 3 citation numbers (e.g. [4], [2], [1], [3] -> [1]–[4])
       const numbered = renderedItems.map((runs, idx) => ({
         num: citationNumberMap.get(resolveSource(clusterItems[idx].key).id),
         runs,
       }));
+      const citeSortEl = style.citation?.children.find((c) => c.tag === 'sort');
+      if (citeSortEl) {
+        numbered.sort((a, b) => a.num - b.num);
+      }
       const collapsedGroups = [];
       let i = 0;
       while (i < numbered.length) {
@@ -1986,7 +2037,9 @@ export function createCslProcessor({
         macroDepth: 0,
       };
       let runs = layoutEl
-        ? renderSequence(layoutEl.children, item, ctx, '').runs
+        ? renderSequence(layoutEl.children, item, ctx, '', {
+            secondFieldAlign: Boolean(sectionAttrs['second-field-align']),
+          }).runs
         : makeRun(item.title || item.id);
       if (layoutEl) {
         runs = wrapAffixes(runs, layoutEl.attrs, locale, item);

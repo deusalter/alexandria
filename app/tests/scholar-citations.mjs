@@ -861,6 +861,121 @@ await check('CSL 1.0.2 ordinary-use rules: non-English title case, nocase spans,
   assert.equal(nBib[0].text, '1. L’ordre des livres : lecteurs en Europe');
 });
 
+await check('CSL disambiguate-add-names rollback, English language variants, Unicode/quoted title case, second-field-align, sorted numeric collapse', async () => {
+  const sixAuthors = [
+    { family: 'Alvarez', given: 'Maria' },
+    { family: 'Bauer', given: 'Lukas' },
+    { family: 'Chen', given: 'Wei' },
+    { family: 'Diallo', given: 'Aminata' },
+    { family: 'Evans', given: 'Gareth' },
+    { family: 'Fox', given: 'Hannah' },
+  ];
+  const sameTeamSources = [
+    { id: 't-zeta', type: 'article-journal', title: 'Zeta', author: sixAuthors, issued: { 'date-parts': [[2020]] } },
+    { id: 't-alpha', type: 'article-journal', title: 'Alpha', author: sixAuthors, issued: { 'date-parts': [[2020]] } },
+  ];
+
+  // Style with disambiguate-add-names + disambiguate-add-year-suffix (like official APA / Chicago author-date)
+  const addNamesStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>Add Names</title><id>http://example.org/an</id></info>
+  <citation et-al-min="3" et-al-use-first="1" disambiguate-add-names="true" disambiguate-add-year-suffix="true">
+    <layout prefix="(" suffix=")" delimiter="; ">
+      <names variable="author"><name form="short" and="symbol" delimiter=", "/></names>
+      <date variable="issued" prefix=", "><date-part name="year"/></date>
+    </layout>
+  </citation>
+  <bibliography><layout><text variable="title"/></layout></bibliography>
+</style>`;
+
+  const procIdentical = createCslProcessor({
+    styleXml: addNamesStyle,
+    styleId: 'an',
+    sources: sameTeamSources,
+    citedIds: ['t-zeta', 't-alpha'],
+  });
+  assert.equal(procIdentical.formatCitationCluster([{ key: 't-zeta' }]).text, '(Alvarez et al., 2020b)');
+  assert.equal(procIdentical.formatCitationCluster([{ key: 't-alpha' }]).text, '(Alvarez et al., 2020a)');
+
+  // When a third work has a different 2nd author, expand only enough to split it while keeping et al. for the identical pair
+  const thirdWork = {
+    id: 't-other',
+    type: 'article-journal',
+    title: 'Beta',
+    author: [
+      { family: 'Alvarez', given: 'Maria' },
+      { family: 'Smith', given: 'Jo' },
+      { family: 'Jones', given: 'K.' },
+      { family: 'Brown', given: 'L.' },
+    ],
+    issued: { 'date-parts': [[2020]] },
+  };
+  const procMixed = createCslProcessor({
+    styleXml: addNamesStyle,
+    styleId: 'an',
+    sources: [...sameTeamSources, thirdWork],
+    citedIds: ['t-zeta', 't-alpha', 't-other'],
+  });
+  assert.equal(procMixed.formatCitationCluster([{ key: 't-other' }]).text, '(Alvarez, Smith, et al., 2020)');
+  const mixedZeta = procMixed.formatCitationCluster([{ key: 't-zeta' }]).text;
+  const mixedAlpha = procMixed.formatCitationCluster([{ key: 't-alpha' }]).text;
+  assert.equal(mixedZeta, '(Alvarez, Bauer, et al., 2020b)');
+  assert.equal(mixedAlpha, '(Alvarez, Bauer, et al., 2020a)');
+
+  // Identical 6-author team in MLA-like style (disambiguate-add-names + <if disambiguate="true">): stays et al. + title
+  const mlaLikeStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>MLA Like</title><id>http://example.org/ml</id></info>
+  <citation et-al-min="3" et-al-use-first="1" disambiguate-add-names="true" disambiguate-add-title="true">
+    <layout prefix="(" suffix=")" delimiter="; ">
+      <names variable="author"><name form="short" and="text" delimiter=", "/></names>
+      <choose><if disambiguate="true"><text variable="title" prefix=", "/></if></choose>
+    </layout>
+  </citation>
+  <bibliography><layout><text variable="title"/></layout></bibliography>
+</style>`;
+  const procMla = createCslProcessor({
+    styleXml: mlaLikeStyle,
+    styleId: 'ml',
+    sources: sameTeamSources,
+    citedIds: ['t-zeta', 't-alpha'],
+  });
+  assert.equal(procMla.formatCitationCluster([{ key: 't-zeta' }]).text, '(Alvarez et al., Zeta)');
+  assert.equal(procMla.formatCitationCluster([{ key: 't-alpha' }]).text, '(Alvarez et al., Alpha)');
+
+  // English language tags ("eng", "English") + single quotes + extended Latin letters in title case
+  const tcStyle = `<?xml version="1.0" encoding="utf-8"?>
+<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">
+  <info><title>TC</title><id>http://example.org/tc</id></info>
+  <citation collapse="citation-number">
+    <sort><key variable="citation-number"/></sort>
+    <layout prefix="[" suffix="]" delimiter=", "><text variable="citation-number"/></layout>
+  </citation>
+  <bibliography second-field-align="flush">
+    <layout>
+      <text variable="citation-number" suffix="."/>
+      <text variable="title" text-case="title"/>
+    </layout>
+  </bibliography>
+</style>`;
+  const tcSources = [
+    { id: 's1', type: 'book', language: 'eng', title: "a 'quoted' history of łódź" },
+    { id: 's2', type: 'book', language: 'English', title: "l'œuvre of čapek" },
+    { id: 's3', type: 'book', language: 'fr', title: "l'œuvre de čapek" },
+    { id: 's4', type: 'book', title: 'saline solution of β-carotine' },
+  ];
+  const tcProc = createCslProcessor({ styleXml: tcStyle, styleId: 'tc', sources: tcSources, citedIds: ['s1', 's2', 's3', 's4'] });
+  // Cite out of order after registering 1..4: sorted numeric collapse turns [4, 2, 1, 3] into [1–4]
+  for (const id of ['s1', 's2', 's3', 's4']) tcProc.formatCitationCluster([{ key: id }]);
+  assert.equal(tcProc.formatCitationCluster([{ key: 's4' }, { key: 's2' }, { key: 's1' }, { key: 's3' }]).text, '[1–4]');
+
+  const tcBib = tcProc.formatBibliography(['s1', 's2', 's3', 's4']);
+  assert.equal(tcBib[0].text, "1. A 'Quoted' History of Łódź");
+  assert.equal(tcBib[1].text, "2. L'œuvre of Čapek");
+  assert.equal(tcBib[2].text, "3. l'œuvre de čapek");
+  assert.equal(tcBib[3].text, '4. Saline Solution of β-Carotine');
+});
+
 if (failed > 0) {
   console.log(`scholar-citations: ${failed} failed`);
   process.exit(1);

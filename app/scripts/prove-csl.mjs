@@ -130,6 +130,40 @@ const ORDINARY_CORPUS = [
     'publisher-place': 'London',
   },
   {
+    id: 'same-team-a',
+    type: 'article-journal',
+    title: 'Zeta indexing in historical archives',
+    author: [
+      { family: 'Alvarez', given: 'Maria' },
+      { family: 'Bauer', given: 'Lukas' },
+      { family: 'Chen', given: 'Wei' },
+      { family: 'Diallo', given: 'Aminata' },
+      { family: 'Evans', given: 'Gareth' },
+      { family: 'Fox', given: 'Hannah' },
+    ],
+    'container-title': 'Journal of Archival Studies',
+    volume: '41',
+    page: '10-25',
+    issued: { 'date-parts': [[2020]] },
+  },
+  {
+    id: 'same-team-b',
+    type: 'article-journal',
+    title: 'Alpha indexing in historical archives',
+    author: [
+      { family: 'Alvarez', given: 'Maria' },
+      { family: 'Bauer', given: 'Lukas' },
+      { family: 'Chen', given: 'Wei' },
+      { family: 'Diallo', given: 'Aminata' },
+      { family: 'Evans', given: 'Gareth' },
+      { family: 'Fox', given: 'Hannah' },
+    ],
+    'container-title': 'Journal of Archival Studies',
+    volume: '41',
+    page: '26-40',
+    issued: { 'date-parts': [[2020]] },
+  },
+  {
     id: 'french-book',
     type: 'book',
     title: 'L’ordre des livres : lecteurs, auteurs, bibliothèques en Europe',
@@ -376,6 +410,8 @@ async function runTop20Benchmark(verbose) {
         { name: 'book-subsequent', items: [{ key: 'book-one', sourceId: 'book-one', locator: '50', label: 'page' }] },
         { name: 'same-author-a', items: [{ key: 'same-author-a', sourceId: 'same-author-a' }] },
         { name: 'same-author-b', items: [{ key: 'same-author-b', sourceId: 'same-author-b' }] },
+        { name: 'same-team-a', items: [{ key: 'same-team-a', sourceId: 'same-team-a' }] },
+        { name: 'same-team-b', items: [{ key: 'same-team-b', sourceId: 'same-team-b' }] },
         { name: 'translated', items: [{ key: 'translated-book', sourceId: 'translated-book', locator: '275a', label: 'page' }] },
         { name: 'chapter', items: [{ key: 'edited-chapter', sourceId: 'edited-chapter', locator: '271', label: 'page' }] },
         { name: 'webpage', items: [{ key: 'webpage-unsigned', sourceId: 'webpage-unsigned' }] },
@@ -395,6 +431,12 @@ async function runTop20Benchmark(verbose) {
       if (styleClass === 'in-text' && !/^\s*[\[(]?\d+[\])]?\s*$/.test(citeOutputs['same-author-a'])) {
         if (citeOutputs['same-author-a'] === citeOutputs['same-author-b']) {
           issues.push(`disambiguation: same-author-a and same-author-b rendered identically ("${citeOutputs['same-author-a']}")`);
+        }
+        if (citeOutputs['same-team-a'] === citeOutputs['same-team-b']) {
+          issues.push(`disambiguation: same-team-a and same-team-b rendered identically ("${citeOutputs['same-team-a']}")`);
+        }
+        if (/et al\./i.test(citeOutputs.etal) && citeOutputs['same-team-a'].includes('Fox')) {
+          issues.push(`disambiguation: same-team-a expanded all 6 identical authors instead of et al. ("${citeOutputs['same-team-a']}")`);
         }
       }
       if (styleClass === 'note') {
