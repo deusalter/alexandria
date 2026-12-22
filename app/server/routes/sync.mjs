@@ -35,6 +35,7 @@ export const routes = [
       const result = await reconcileSyncArchive(archiveDir, {
         autoMerge: true,
         cleanCache: true,
+        force: true,
       });
       await syncIndexIfMerged(archiveDir, result);
       sendJson(res, 200, {
@@ -73,7 +74,16 @@ export const routes = [
     paramLabels: { id: 'conflict id' },
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
-      const result = await resolveSyncConflict(archiveDir, params.id, body);
+      let result;
+      try {
+        result = await resolveSyncConflict(archiveDir, params.id, body);
+      } catch (err) {
+        if (err && err.statusCode === 409 && err.conflict) {
+          sendJson(res, 409, { error: err.message, conflict: err.conflict });
+          return;
+        }
+        throw err;
+      }
       const idx = getActiveArchiveIndex(archiveDir);
       if (idx && !idx.closed) {
         await idx.sync({ force: true }).catch(() => {});

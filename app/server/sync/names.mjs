@@ -404,32 +404,38 @@ export function classifyArchiveFile(relPath) {
   }
   if (top === 'memory' && parts[1] === 'notes' && parts.length >= 3) {
     const noteRel = parts.slice(2).join('/');
-    return { domain: 'note', isAppendOnlyJsonl: false, openRoute: `#notes/${encodeURIComponent(noteRel)}` };
+    const encoded = noteRel.split('/').map(encodeURIComponent).join('/');
+    return { domain: 'note', isAppendOnlyJsonl: false, openRoute: `#human-memory/n/${encoded}` };
   }
   if (top === 'memory' && (parts[1] === 'yours' || parts[1] === 'her')) {
-    return { domain: 'memory', isAppendOnlyJsonl: false, openRoute: '#memory' };
+    const file = parts[2] || '';
+    const dateM = /^(\d{4}-\d{2}-\d{2})/.exec(file);
+    const fallbackId = dateM ? `h-${dateM[1]}` : null;
+    return { domain: 'memory', isAppendOnlyJsonl: false, openRoute: fallbackId ? `#human-memory/${fallbackId}` : '#human-memory' };
   }
   if (top === 'memory' && parts[1] === 'agents' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: '#agents' };
+    const agent = parts[2] || '';
+    return { domain: 'agent-memory', isAppendOnlyJsonl: true, openRoute: agent ? `#agent-memory/${encodeURIComponent(agent)}` : '#agent-memory' };
   }
   if (top === 'proposals' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#notes' };
+    return { domain: 'proposals', isAppendOnlyJsonl: true, openRoute: '#human-memory' };
   }
   if (top === 'privacy' && rel.toLowerCase().endsWith('.jsonl')) {
     return { domain: 'privacy-log', isAppendOnlyJsonl: true, openRoute: '#settings' };
   }
   if (top === 'discoveries' && rel.toLowerCase().endsWith('.jsonl')) {
-    return { domain: 'discovery-log', isAppendOnlyJsonl: true, openRoute: '#discoveries' };
+    return { domain: 'discovery-log', isAppendOnlyJsonl: true, openRoute: '#discovery' };
   }
   if (top === 'discoveries' && rel.toLowerCase().endsWith('.json')) {
-    return { domain: 'discovery', isAppendOnlyJsonl: false, openRoute: '#discoveries' };
+    const discId = path.posix.basename(rel, '.json');
+    return { domain: 'discovery', isAppendOnlyJsonl: false, openRoute: discId && discId !== 'settings' ? `#discovery/${encodeURIComponent(discId)}` : '#discovery' };
   }
   if (top === 'books' && parts.length >= 3) {
     const workId = parts[1];
     if (parts[2].toLowerCase() === 'meta.json') {
-      return { domain: 'book-meta', isAppendOnlyJsonl: false, openRoute: `#library/${workId}` };
+      return { domain: 'book-meta', isAppendOnlyJsonl: false, openRoute: `#reader/${workId}` };
     }
-    return { domain: 'book-text', isAppendOnlyJsonl: false, openRoute: `#library/${workId}` };
+    return { domain: 'book-text', isAppendOnlyJsonl: false, openRoute: `#reader/${workId}` };
   }
   if (rel.toLowerCase() === 'state.json') {
     return { domain: 'state', isAppendOnlyJsonl: false, openRoute: null };
@@ -438,7 +444,7 @@ export function classifyArchiveFile(relPath) {
     return { domain: 'scholar', isAppendOnlyJsonl: false, openRoute: '#sources' };
   }
   if (top === 'summons') {
-    return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#memory' };
+    return { domain: 'summon', isAppendOnlyJsonl: false, openRoute: '#human-memory' };
   }
   return { domain: 'other', isAppendOnlyJsonl: rel.toLowerCase().endsWith('.jsonl'), openRoute: null };
 }
