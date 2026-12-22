@@ -128,6 +128,29 @@ try {
     await page.locator('.mg-from').first().focus();
     for (let i = 0; i < 14; i++) await page.keyboard.press('Tab');
     await waitForCondition(seen, 'Tab goes where nothing is seen');
+    // Beside a page that turns, the margin is back at its top when the page is.
+    put('Garden/Hub.md', 'See [[Seen]].\n\n' + 'A line of it.\n\n'.repeat(24));
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Hub.md');
+    await page.locator('.mg-more').focus();
+    await page.keyboard.press('Enter');
+    const inSight = () => page.evaluate(() => {
+      const a = document.activeElement.getBoundingClientRect(),
+        b = document.querySelector('.nt-side').getBoundingClientRect();
+      return document.activeElement.matches('.mg-from') && a.top >= b.top && a.bottom <= b.bottom;
+    });
+    await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 15);
+    must(await inSight(), 'the first of the rest is not in sight');
+    const leaf = await page.locator('.nt-leaf').boundingBox();
+    await page.mouse.move(leaf.x + 200, leaf.y + 200);
+    const top = () => page.evaluate(() => document.querySelector('.ns').scrollTop);
+    await page.mouse.wheel(0, 5000);
+    await waitForCondition(async () => (await top()) > 50, 'the page does not turn');
+    await page.mouse.wheel(0, 5000);
+    await waitForCondition(seen, 'the last is not reached over the page');
+    await page.mouse.wheel(0, -(await top()));
+    await waitForCondition(async () => (await top()) === 0, 'the page is not at its top');
+    await waitForCondition(() => page.evaluate(() => /translateY\(-?0px\)/.test(document.querySelector('.mg').style.transform)), 'the margin stayed behind');
   });
 
   await runner.check('what a line leads to stands beside it as soon as it is saved, however the link is written', async () => {
