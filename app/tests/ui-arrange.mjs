@@ -55,12 +55,8 @@ const MOCK_AGENTS = [
 
 async function openAskAndSubmit(page, text, agentId = 'claude') {
   await page.locator('#ask').click();
-  await page.waitForSelector('.summon.composer .ask-input', { timeout: 5000 });
-  await page.waitForSelector(
-    `.summon.composer .ask-agents button[data-agent="${agentId}"]:not([disabled]):not(.is-checking)`,
-    { timeout: 5000 }
-  );
-  const input = page.locator('.summon.composer .ask-input');
+  await page.waitForSelector(`.dl-who button[data-agent="${agentId}"]`, { timeout: 5000 });
+  const input = page.locator('.dl-line');
   await input.fill(text);
   await input.press('Enter');
 }

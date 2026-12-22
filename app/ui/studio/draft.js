@@ -109,7 +109,7 @@ async function load(id, o, free) {
     if (fresh.length) { const now = await o.api('GET', url + '/draft'); learn(now.manuscript); for (const c of now.manuscript.chapters) if (fresh.includes(nn(c.n))) { apply(add(st, st.field(places).length - 1, 'chapter', c.n, c.title)); apply(rewrite(st, st.field(places).length - 1, plain(now.texts[nn(c.n)].text))); nextN = Math.max(nextN, c.n + 1); } }
   }
   async function keepOther(chapters) { const r = await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); o.onOutside?.({ kept: r.version, chapters: chapters.map(Number) }); }
-  let looked = 0;
+  let looked = 0; const patching = new Set();   // the title and the numbers, on their way
   async function check(now) {
     if (dead || busy || !st || (!now && Date.now() - looked < 4000)) return; looked = Date.now(); let r; try { r = await o.api('GET', url + '/draft'); } catch { return; }
     if (dead || busy || !settled(st)) return;        // what is being written now meets the other text when it is saved
@@ -128,10 +128,10 @@ async function load(id, o, free) {
     async start(state) { st = state; if (crossed.length) await keepOther(crossed).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
-    async patch(what) { const r = await o.api('PATCH', url, what); meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
+    async patch(what) { const sent = o.api('PATCH', url, what); patching.add(sent); let r; try { r = await sent; } finally { patching.delete(sent); } meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
     versions: () => o.api('GET', url + '/versions'), async version(v) { const r = await o.api('GET', url + '/versions/' + encodeURIComponent(v)); return { ...r, texts: words(r.texts) }; },
     // The window is about to close: the words, and the undo history with them.
-    async last() { const ok = await save(); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
+    async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
     async keep(name) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
     async close() { journal(true); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
   };

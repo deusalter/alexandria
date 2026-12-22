@@ -1,6 +1,7 @@
 // The ten public-domain books in starter-library/, offered to an empty archive and added one at a time.
 // library.json corrects what the files themselves get wrong or leave out, and says how each book is bound.
 import { createHash } from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -8,11 +9,43 @@ import { importEpubBuffer } from './epub.mjs';
 import { atomicWriteJson, readJsonIfExists } from './fs-atomic.mjs';
 import { httpError } from './http.mjs';
 
-const SHELF = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'starter-library');
-const catalogue = async () => JSON.parse(await fs.readFile(path.join(SHELF, 'library.json'), 'utf8'));
+const DEV_SHELF = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'starter-library');
+
+export function resolveStarterLibraryPath({
+  envDir = process.env.ALEXANDRIA_STARTER_LIBRARY,
+  resourcesPath = process.resourcesPath,
+  devDir = DEV_SHELF,
+  existsSync = fsSync.existsSync,
+} = {}) {
+  if (typeof envDir === 'string' && envDir.trim()) {
+    const custom = path.resolve(envDir.trim());
+    if (existsSync(path.join(custom, 'library.json'))) return custom;
+  }
+  if (typeof resourcesPath === 'string' && resourcesPath.trim()) {
+    const packaged = path.join(path.resolve(resourcesPath.trim()), 'starter-library');
+    if (existsSync(path.join(packaged, 'library.json'))) return packaged;
+  }
+  return devDir;
+}
+
+const shelfDir = () => resolveStarterLibraryPath();
+const catalogue = async () => JSON.parse(await fs.readFile(path.join(shelfDir(), 'library.json'), 'utf8'));
 
 let files = null; // the hash of each file → its name
-const known = () => (files ??= catalogue().then(async (all) => new Map(await Promise.all(Object.keys(all).map(async (f) => [createHash('sha256').update(await fs.readFile(path.join(SHELF, f))).digest('hex'), f])))).catch((e) => { files = null; throw e; }));
+let filesShelf = null;
+const known = () => {
+  const dir = shelfDir();
+  if (files && filesShelf === dir) return files;
+  filesShelf = dir;
+  files = catalogue()
+    .then(async (all) => new Map(await Promise.all(Object.keys(all).map(async (f) => [createHash('sha256').update(await fs.readFile(path.join(dir, f))).digest('hex'), f]))))
+    .catch((e) => {
+      files = null;
+      filesShelf = null;
+      throw e;
+    });
+  return files;
+};
 
 /** Which of them are in the archive, however they came there: a map from file name to work id. */
 async function added(archiveDir) {
@@ -46,7 +79,7 @@ async function add(archiveDir, name) {
   if (!Object.hasOwn(all, file)) throw httpError(404, 'There is no such book here.');
   const have = (await added(archiveDir)).get(file);
   if (have) return { work: await readJsonIfExists(path.join(archiveDir, 'books', have, 'meta.json'), null), texts: [] };
-  const { work, texts } = await importEpubBuffer(archiveDir, await fs.readFile(path.join(SHELF, file)), file);
+  const { work, texts } = await importEpubBuffer(archiveDir, await fs.readFile(path.join(shelfDir(), file)), file);
   const metaPath = path.join(archiveDir, 'books', work.id, 'meta.json');
   const meta = { ...await readJsonIfExists(metaPath, {}), ...all[file], starter: file };
   await atomicWriteJson(metaPath, meta);
