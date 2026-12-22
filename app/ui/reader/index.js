@@ -51,7 +51,7 @@ export function mount(host, route, ctx) {
     onPlace(p) { if (p.read && at && p.book !== at.book) ctx.quiet?.(p.block != null && p.book > at.book); at = p; tellPlace(); }, onTrouble: (e, again) => trouble(e, again),
     onSet() { panel.resize(); },   // a face that came late moves the margin the panel stands on
   });
-  const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say });
+  const notes = makeNotes({ host: root, scroller, flow: () => flow, ctx, say, hush });
 
   // ---- where you are ----
   function tellPlace() {
@@ -158,9 +158,15 @@ export function mount(host, route, ctx) {
   // True when the key was the Reader's.
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
   function keys(e, done) {
-    if (dead || e.defaultPrevented || ctx.over?.(e)) return;
+    if (dead || e.defaultPrevented) return;
     const k = e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
-    if ((e.ctrlKey || e.metaKey) && !e.altKey) { if (low === 'f' && !scan) { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); } return; }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+      if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
+      if (ctx.over?.(e)) return;
+      if (low === 'f' && !scan) { done(); panel.open ? panel.el.querySelector('input').focus() : togglePanel('search'); }
+      return;
+    }
+    if (ctx.over?.(e)) return;
     if (!flow.active && !/^([cfy]|escape)$/i.test(k)) return;   // no chapter is here yet
     if (e.altKey && k === 'ArrowLeft' && trail.length) { done(); back(); return; }
     if (typing && !(e.altKey && letters[low])) return;
