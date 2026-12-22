@@ -723,6 +723,58 @@ async function run() {
         runner: async () => JSON.stringify({ text: 'You are right and the claim does not hold here.' }),
       });
       assert.equal(missingStance.ok, false, 'Missing stance should be rejected instead of silently saved as defend');
+
+      // Combining-accent word boundaries: must NOT cut a combining mark off a base letter or start mid-cluster
+      const decomposed = 'They walked past the quiet cafe\u0301 by the river.';
+      assert.equal(locateVerbatimQuote(decomposed, '\u0301 by the river', { wholeWords: true }), null, 'wholeWords must reject starting on a combining mark');
+      const expandedAccent = locateVerbatimQuote(decomposed, 'quiet cafe', { wholeWords: true });
+      assert.ok(expandedAccent && expandedAccent.quote === 'quiet cafe\u0301', 'Matching base letters before a combining mark must preserve the full accented word, never cut off the accent');
+      const fullAccent = locateVerbatimQuote(decomposed, 'quiet cafe\u0301', { wholeWords: true });
+      assert.ok(fullAccent && fullAccent.quote === 'quiet cafe\u0301', 'Full combining-accent phrase must match verbatim');
+
+      // Plain unchecked tasteDigest string is dropped when exclusions exist in archive
+      let seenPlainTastePrompt = '';
+      await judgeCandidate(tmpDir, archive, cand, {
+        agent: 'claude',
+        tasteDigest: '- Unchecked Plain Taste String Secret',
+        runner: async ({ prompt }) => { seenPlainTastePrompt = prompt; return '{"connect": false, "reason": "No."}'; },
+      });
+      assert.equal(seenPlainTastePrompt.includes('Unchecked Plain Taste String Secret'), false, 'Plain tasteDigest must be dropped when exclusions exist');
+
+      // Long passage (> 2,400 chars): quote outside the sent window must be rejected!
+      const farEndText = 'Buried clay urns outlast marble mausoleums. ' + 'word '.repeat(560) + 'Hidden distant sentence far beyond the sent excerpt window.';
+      const longArchive = {
+        works: [{ id: 'w-long', title: 'Long Book', author: 'Browne' }, { id: 'w-short', title: 'Short Book', author: 'Thoreau' }],
+        texts: [
+          { id: 't-long-1', workId: 'w-long', title: 'Ch 1', blocks: [{ id: 't-long-1:1', kind: 'p', text: farEndText }] },
+          { id: 't-short-1', workId: 'w-short', title: 'Ch 1', blocks: [{ id: 't-short-1:1', kind: 'p', text: 'Young men inherit farms and barns that outlive the purpose for which they were built.' }] },
+        ],
+        annotations: [],
+        manuscripts: [],
+        memories: [],
+      };
+      const longCand = {
+        key: 't-long-1:1@a\0t-short-1:1@b',
+        signal: 'argument-parallel',
+        left: { ref: 't-long-1:1', start: 0, end: 43, text: farEndText },
+        right: { ref: 't-short-1:1', start: 0, end: 85, text: 'Young men inherit farms and barns that outlive the purpose for which they were built.' },
+      };
+      const outsideWindowRes = await judgeCandidate(null, longArchive, longCand, {
+        agent: 'claude',
+        runner: async () => JSON.stringify({
+          connect: true,
+          title: 'Kept Things Outlast Owners',
+          kind: 'argument',
+          thesis: 'Both passages argue that kept property outlasts living owners.',
+          explanation: 'Each author contrasts durable holdings with short human intentions.',
+          strength: 0.85,
+          wrongIf: 'This fails if either passage praised keeping inherited objects.',
+          leftQuote: 'Hidden distant sentence far beyond the sent excerpt window',
+          rightQuote: 'Young men inherit farms and barns that outlive the purpose',
+        }),
+      });
+      assert.equal(outsideWindowRes.accepted, false, 'Quote outside sent 2400-char prompt window must be rejected');
+      assert.equal(outsideWindowRes.malformed, true);
     });
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
