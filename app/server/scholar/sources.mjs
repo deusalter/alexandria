@@ -796,7 +796,14 @@ export async function createImportBatchIndex(archiveDir) {
     findByExplicitKey(rawKey, rawCitationKey = '', extraExcluded = null) {
       const lookupKey = String(rawCitationKey || rawKey || '').trim().toLowerCase();
       if (!lookupKey) return null;
-      const found = byKey.get(lookupKey) || null;
+      let found = byKey.get(lookupKey) || null;
+      if (!found && rawCitationKey && rawKey) {
+        const idCand = byId.get(String(rawKey).trim().toLowerCase()) || null;
+        // Match an existing record by id when a citation-key is being added to a record that previously had none
+        if (idCand && !idCand['citation-key']) {
+          found = idCand;
+        }
+      }
       if (!found) return null;
       const fid = found.id.toLowerCase();
       if (batchCreatedIds.has(fid)) return null;

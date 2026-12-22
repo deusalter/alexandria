@@ -9,6 +9,7 @@ import {
   makeSse,
   importEpubApi,
   waitForCondition,
+  authenticateContext,
 } from './ui-harness.mjs';
 
 const runner = createRunner();
@@ -69,6 +70,7 @@ try {
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
   page.on('response', res => {

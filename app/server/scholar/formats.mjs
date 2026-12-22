@@ -302,11 +302,15 @@ export function parseBibtex(text) {
       const closeIdx = scan - 1;
       const lineStart = src.lastIndexOf('\n', closeIdx - 1) + 1;
       const afterClose = src.slice(scan).trimStart();
-      const continuesSameEntry = afterClose.startsWith(',') || afterClose.startsWith('#');
+      const continuesSameEntry =
+        afterClose.startsWith(',') ||
+        afterClose.startsWith('#') ||
+        afterClose.startsWith('}') ||
+        afterClose.startsWith(')');
       const stoleEntryClose =
         looksLikeEntryCloseLineAt(lineStart) &&
         (!afterClose || /^@[A-Za-z][A-Za-z0-9_-]*\s*[{(]/.test(afterClose));
-      if ((!crossedNewEntry && !stoleEntryClose) || (crossedNewEntry && continuesSameEntry)) {
+      if ((!crossedNewEntry && !stoleEntryClose) || (crossedNewEntry && !stoleEntryClose && continuesSameEntry)) {
         pos = scan;
         return src.slice(start, closeIdx);
       }
