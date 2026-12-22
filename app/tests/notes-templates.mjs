@@ -168,7 +168,7 @@ try {
 
     const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
     await fs.writeFile(path.join(dir, 'templates', 'note', 'Old.md'), latin1);
-    await assert.rejects(() => saveTemplate(dir, 'note/Old.md', { isDefault: true }), err => err.statusCode === 409);
+    await assert.rejects(() => saveTemplate(dir, 'note/Old.md', { isDefault: true }), err => err.statusCode === 422);
     assert.deepEqual(await fs.readFile(path.join(dir, 'templates', 'note', 'Old.md')), latin1);
   });
 
