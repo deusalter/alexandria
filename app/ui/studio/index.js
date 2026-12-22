@@ -118,6 +118,24 @@ export function mount(host, route, ctx) {
   const shut = (but) => { if (but !== contents) contents?.close(); if (but !== find) find?.close(); if (but !== versions) versions?.close(); if (but !== days) days?.close(); if (but !== line) line.close(); if (but !== desk?.sources) desk?.sources.close(); if (but !== desk?.suggest) desk?.suggest.close(); };
   function toggle(what, by, more) { if (!view) return; const x = { contents, find, versions, days, type: line, sources: desk?.sources, suggest: desk?.suggest }[what]; if (!x) return; if (x.open && !more) return x.close(); shut(x); wake(); x.show(by, more); press(buttons[what], true); }
 
+  // ---- a page with nothing on it but your lines ----
+  // Everything else keeps its room and is only out of sight, so nothing on the page moves. What you call for comes, and goes
+  // again; a message that your words are not saved is still told.
+  const heard = h('div', { class: 'only-heard', role: 'status' }); root.append(heard); let only = null;
+  function onlyPage(yes = !only) {
+    if (!view || yes === !!only) return; if (yes) {
+      const held = document.activeElement, panels = { contents, find, versions, days, sources: desk?.sources, suggest: desk?.suggest, type: line }, panel = Object.keys(panels).find((k) => panels[k]?.open), book = !!beside?.open;
+      shut(null); if (book) stand(false); only = { held, panel, book }; root.classList.add('only'); ctx.only?.(true); view.focus();
+      if (store.get('only.told', false)) heard.textContent = 'Only the page. Esc brings the rest back.'; else { store.set('only.told', true); say('Esc brings the rest back.'); }
+    } else {
+      const { held, panel, book } = only; only = null; root.classList.remove('only', 'aside'); ctx.only?.(false); wake(); if (book) stand(true); shut(null); if (panel) toggle(panel);
+      const there = held?.isConnected && root.contains(held) && held.getClientRects().length ? held : null; if (panel && there) there.focus({ preventScroll: true }); else view.focus(); heard.textContent = 'Everything is back.';
+    }
+  }
+  // What is out of sight takes no focus, and a note needs it before the first letter: the margins are there while you write in one.
+  const aside = () => { if (only) root.classList.add('aside'); }; page.addEventListener('focusin', (e) => { if (view?.contentDOM.contains(e.target)) root.classList.remove('aside'); });
+  root.addEventListener('keydown', (e) => { if (only && e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); onlyPage(false); } });   // after whatever is open in the text has had it
+
   // ---- a book beside it ----
   const beside = ctx.reader && makeBeside({ host, root, ctx: ctx.reader, store, scale: () => ctx.scale?.() || 1, get: () => draft.meta.beside, set: (v) => draft.patch({ beside: v }).catch(() => say('It could not be kept for next time.')), quote: (q) => desk?.quote ? desk.quote(q) : take(q), onClose: (from) => { press(buttons.beside, beside.open); store.set('beside.' + ms.id, beside.open); refocus(from); } });
   function readAt(...a) { shut(null); wake(); beside.at(...a); press(buttons.beside, true); store.set('beside.' + ms.id, true); }
@@ -137,14 +155,14 @@ export function mount(host, route, ctx) {
 
   // ---- keys ----
   const doing = {
-    'alt+c': () => toggle('contents'), 'alt+v': () => toggle('versions'), 'alt+d': () => toggle('days'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => sides.note(), 'mod+alt+f': () => sides.foot(), 'alt+a': () => ctx.ask?.(),
+    'alt+c': () => toggle('contents'), 'alt+v': () => toggle('versions'), 'alt+d': () => toggle('days'), 'alt+s': () => toggle('sources'), 'alt+g': () => toggle('suggest'), 'alt+b': () => next(), 'alt+y': () => toggle('type'), 'mod+f': () => find.open ? find.focus() : toggle('find'), 'mod+h': () => find.open ? find.swap() : toggle('find', null, 'replace'), 'mod+alt+m': () => { aside(); sides.note(); }, 'mod+alt+f': () => { aside(); sides.foot(); }, 'alt+a': () => ctx.ask?.(),
     'mod+g': () => find.next(1), 'f3': () => find.next(1), 'mod+s': () => draft.save(), 'mod+enter': () => { const s = split(st(), draft.newN()); if (s) { view.dispatch(s); view.focus(); } }, 'alt+pageup': () => step(-1), 'alt+pagedown': () => step(1),
   };
   const step = (d) => { const l = sections(st()), i = now()?.i ?? 0, s = l[i + d]; if (s) go(s.kind === 'chapter' ? s.body : s.name); };
   function key(e) {
     if (dead || !view || ctx.over?.(e) || (e.key.length === 1 && e.getModifierState?.('AltGraph'))) return false; /* AltGr types a sign */ if (beside?.key(e)) return true; const k = [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', e.key.toLowerCase()].filter(Boolean).join('+');
-    if (e.key === 'Escape' && root.contains(e.target)) { if (line.open) { line.close(); return true; } if (root.classList.contains('away')) { wake(); return true; } return false; }
-    if (e.key === 'Escape' && e.target === document.body) { const p = [contents, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } }   // what you pressed last has gone, and the panel is still open
+    if (e.key === 'Escape' && root.contains(e.target)) { if (line.open) { line.close(); return true; } if (!only && root.classList.contains('away')) { wake(); return true; } return false; }
+    if (e.key === 'Escape' && e.target === document.body) { const p = [contents, find, versions, days, desk?.sources].find((x) => x?.open); if (p) { p.close(); return true; } if (only) { onlyPage(false); return true; } }   // what you pressed last has gone, and the panel is still open
     if (!doing[k] || (e.shiftKey && k !== 'alt+a') || (k === 'mod+enter' && !view.hasFocus)) return false; doing[k](); return true;   // a chapter begins where you write; in a panel or a note the same keys are theirs
   }
   const onKey = (e) => { if (!e.defaultPrevented && key(e)) { e.preventDefault(); e.stopImmediatePropagation(); } }; document.addEventListener('keydown', onKey, true);
@@ -179,9 +197,9 @@ export function mount(host, route, ctx) {
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
 
   return {
-    ready, key, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, beside: { readAt, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand },
+    ready, key, id: ms.id, get view() { return view; }, get draft() { return draft; }, get sides() { return sides; }, only: onlyPage, beside: { readAt, quote: (q) => desk?.quote(q), focus: () => view?.focus(), stand },
     show(r) { const id = String(r.arg || ms.id).split('/')[0]; if (id !== ms.id) return false; if (r.arg && view) { const s = now(); if (`${ms.id}/${two(s?.n ?? 0)}` !== r.arg || r.query?.get?.('at')) landing({ ...r, fresh: true }); } return true; },
-    again() { if (!view) return; contents?.commit(); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); }, retune() { if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); return draft.last(); },
-    destroy() { if (view) contents?.commit(); removeEventListener('pagehide', going, true); dead = true; const left = draft?.close(); cancelAnimationFrame(aiming); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); root.remove(); return left; },
+    again() { if (!view) return; contents?.commit(); beside?.resize(); dress(anchored); beside?.again(); sides.remarks(); arranged(); ctx.only?.(!!only); }, retune() { if (view) dress(); }, focus() { view ? view.focus() : page.focus?.(); }, save: () => { if (!draft || !view) return null; contents?.commit(); return draft.last(); },
+    destroy() { if (view) contents?.commit(); removeEventListener('pagehide', going, true); dead = true; const left = draft?.close(); cancelAnimationFrame(aiming); clearTimeout(resting); clearTimeout(typing); clearTimeout(telling); clearTimeout(sayTimer); document.removeEventListener('pointermove', onMove); document.removeEventListener('keydown', onKey, true); document.fonts.removeEventListener('loadingdone', faces); ro.disconnect(); wider.disconnect(); beside?.destroy(); contents?.destroy(); find?.destroy(); versions?.destroy(); days?.destroy(); desk?.destroy(); line.destroy(); sides?.destroy(); ed?.destroy(); ctx.quiet?.(false); ctx.only?.(false); root.remove(); return left; },
   };
 }

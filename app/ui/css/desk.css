@@ -48,6 +48,13 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 .desk-host.away .read-foot .middle, .desk-host.away .read-thread, .desk-host.away .margin > :not(:focus-within), .desk-host.away .tethers { opacity: 0; pointer-events: none; }
 .desk-host.away .cm-content { cursor: none; } body.writing #head { opacity: 0; transition: opacity var(--m-2, 240ms) var(--ease); } body.writing #head:focus-within { opacity: 1; }
 
+/* Only the page: your lines on their own leaf, to the edges of the window. All else keeps its room, unseen and unheard. */
+body.only-page, body.only-page #main, .desk-host.only { background: var(--leaf) !important; }
+body.only-page :is(#head > :not(#stamp), #ornament, #two), .desk-host.only > :is(.read-foot, .read-thread, .thread-label), .desk-host.only :is(.furniture, .note-layer), .desk-host.only .desk-sides::before, .desk-host.only .desk-sides::after, .desk-host.only:not(.aside) :is(.margin > *, .desk-dock), .desk-host.only .tethers, .desk-host.only .ed-mark, .desk-host.only .ed-from { visibility: hidden; }
+body.only-page #head, body.only-page #head::after { background: none; border-color: transparent; box-shadow: none; } .desk-host.only .read-foot.saying .read-status { visibility: visible; } .desk-host.only.aside .margin > :not(:focus-within) { opacity: 0; pointer-events: none; }
+.desk-host.only { --page-fade: 60px; } .desk-host.only .cm-scroller { scrollbar-color: transparent transparent; } .desk-host.only [data-label]::before, .desk-host.only .unnamed[data-name]::after { color: transparent; }
+.only-heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* Contents: the structure, each chapter with a line as long as it is. */
 .desk-panel { --edge: 46px; } .desk-panel [hidden] { display: none !important; }
 .pp-field { width: 100%; border: 0; background: none; color: var(--ink); padding: 0 var(--s-1); margin-inline-start: calc(-1 * var(--s-1)); } .pp-field::placeholder, .pp-about::placeholder, .pp-goal::placeholder { color: var(--ink-soft); opacity: .7; }
