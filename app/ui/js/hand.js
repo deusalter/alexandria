@@ -10,6 +10,7 @@ import { h } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
 import { LAID } from './mind/laid.js';
+import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
 import { toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
@@ -265,6 +266,7 @@ hand.applyLayout = function () {
   const col = document.querySelector('.reading-body');
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
+  walk(hand.layout.laid.path);
   drawStamp();
 };
 

@@ -1,5 +1,5 @@
 /* What an agent may lay out for you beyond type and order, each a verb of the hand (hand.js): passages side by side,
-   and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
+   a path through your books, and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
 import { A } from '../archive.js';
 import { workOf } from './things.js';
@@ -25,6 +25,14 @@ export const LAID = {
     short: p => `${n(p.passages.length, 'passage')} side by side`,
     goes: () => '#gathered',
     in: () => state.route.surface === 'gathered',
+  },
+  'thread.follow': {
+    as: 'path',
+    check: p => titled(p) || oneOf(p.stops, 3, 24, 'stops'),
+    said: p => `laid a path of ${n(p.stops.length, 'page')}: “${p.title}”`,
+    short: p => `a path of ${n(p.stops.length, 'page')}`,
+    goes: p => hrefFor(p.stops[0].ref),
+    in: p => p.stops.some(s => hrefFor(s.ref).split('?')[0] === state.route.hash.split('?')[0]),
   },
   'library.group': {
     as: 'shelves',
