@@ -68,6 +68,8 @@ function mutationScopeForPath(pathname) {
   if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/history' || pathname.startsWith('/api/history/')) return [];
   if (pathname === '/api/sync' || pathname.startsWith('/api/sync/')) return [];
+  // Templates are not indexed: saving or filling one in must not rescan the archive.
+  if (pathname === '/api/templates' || pathname.startsWith('/api/templates/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
   if (pathname === '/api/drafts' || pathname.startsWith('/api/drafts/')) return ['manuscripts'];

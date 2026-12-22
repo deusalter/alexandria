@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { captureArchiveSnapshot, listPageHistory } from '../server/history/engine.mjs';
 import { startServer } from '../server/index.mjs';
 import {
   createTemplate,
@@ -134,6 +135,49 @@ try {
     const trashText = await fs.readFile(trashAbs, 'utf8');
     assert.ok(trashText.includes('# {{title}}'));
     await assert.rejects(() => getTemplate(tmpDir, t1.id), err => err && err.status === 404);
+  });
+
+  await check('an ordinary page becomes a template without losing its own properties or headings', async () => {
+    const dir = path.join(tmpDir, 'ordinary');
+    const page = '---\nfor: Alice\nname: Alice Liddell\nkind: person\ndefault: en\n---\n\n# Visit\n';
+    const made = await createTemplate(dir, { name: 'Visit', kind: 'note', content: page });
+    assert.equal(made.name, 'Visit', 'the name is the file name, not a property of the page');
+    assert.equal(made.kind, 'note');
+    assert.equal(made.isDefault, false);
+    assert.equal(made.content, page, 'the page is copied byte for byte');
+    assert.equal(renderTemplateText(made.content).text, page);
+
+    const ruled = '---\n# Morning\n---\n\nBody\n';
+    assert.equal(renderTemplateText(ruled).text, ruled, 'a heading between two rules stays');
+
+    const flagged = await createTemplate(dir, { name: 'Flagged', kind: 'day', content: '---\nfor: book\ndefault: true\n---\nx\n' });
+    assert.equal(flagged.kind, 'day', 'the folder says the kind');
+    assert.equal(flagged.isDefault, false, 'a copied page does not make itself the default');
+  });
+
+  await check('creates of one name never overwrite, and a save refuses what is not text', async () => {
+    const dir = path.join(tmpDir, 'races');
+    const both = await Promise.allSettled([
+      createTemplate(dir, { name: 'Same', content: 'first' }),
+      createTemplate(dir, { name: 'Same', content: 'second' }),
+    ]);
+    assert.deepEqual(both.map(r => r.status), ['fulfilled', 'rejected']);
+    assert.equal(both[1].reason.status, 409);
+    assert.equal((await getTemplate(dir, 'note/Same.md')).content, 'first');
+    await assert.rejects(() => saveTemplate(dir, 'note/Same.md', { content: null }), err => err.status === 400);
+
+    const latin1 = Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x0a]);
+    await fs.writeFile(path.join(dir, 'templates', 'note', 'Old.md'), latin1);
+    await assert.rejects(() => saveTemplate(dir, 'note/Old.md', { isDefault: true }), err => err.status === 409);
+    assert.deepEqual(await fs.readFile(path.join(dir, 'templates', 'note', 'Old.md')), latin1);
+  });
+
+  await check('templates have earlier days like other pages of yours', async () => {
+    const dir = path.join(tmpDir, 'days');
+    await createTemplate(dir, { name: 'Kept', content: 'as it was\n' });
+    await captureArchiveSnapshot(dir);
+    const history = await listPageHistory(dir, { relPath: 'templates/note/Kept.md' });
+    assert.ok(history.versions.length >= 1, 'no earlier version of the template was kept');
   });
 
   await check('path traversal and invalid kinds are rejected', async () => {

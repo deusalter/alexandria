@@ -53,6 +53,7 @@ const USER_SCAN_ROOTS = [
   'discoveries',
   'scholar',
   'summons',
+  'templates',
 ];
 
 const TEXT_EXTENSIONS = new Set([

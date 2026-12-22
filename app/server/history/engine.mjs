@@ -40,6 +40,7 @@ const TRACKED_ROOTS = [
   'discoveries',
   'scholar',
   'summons',
+  'templates',
 ];
 
 const TEXT_EXTS = new Set([

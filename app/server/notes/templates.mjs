@@ -6,6 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { isUtf8 } from 'node:buffer';
 import {
   atomicWriteFile,
   contentRevision,
@@ -24,6 +25,21 @@ const MONTHS_LONG = [
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// The two front-matter lines that belong to a template rather than to the page: `for: <kind>` and
+// `default: true|false`. A page may carry its own `for:` or `default:` property with another value.
+const FOR_LINE_RE = /^for[ \t]*:[ \t]*["']?(?:note|day|book|chapter)["']?[ \t]*$/i;
+const DEFAULT_LINE_RE = /^default[ \t]*:[ \t]*["']?(?:true|false|yes|no|1|0)["']?[ \t]*$/i;
+
+const writeQueues = new Map();
+
+/** One template write at a time per archive, so a check and the write after it cannot interleave. */
+function withTemplateLock(archiveDir, fn) {
+  const key = path.resolve(archiveDir);
+  const run = (writeQueues.get(key) || Promise.resolve()).then(fn);
+  writeQueues.set(key, run.catch(() => {}));
+  return run;
+}
 
 function httpError(status, message, extra = {}) {
   const err = new Error(message);
@@ -68,7 +84,7 @@ function sanitizeTemplateFileName(name) {
   if (!clean || RESERVED_WIN_RE.test(clean)) {
     throw httpError(400, 'Template name is required and must be a valid filename.');
   }
-  return clean.slice(0, 100);
+  return clean.slice(0, 100).replace(/[. ]+$/, '');
 }
 
 function normalizeKind(kind, fallback = 'note') {
@@ -80,13 +96,16 @@ function normalizeKind(kind, fallback = 'note') {
   return k;
 }
 
-/** Parses minimal template metadata (`for`, `default`, `name`) from leading YAML front matter. */
+/**
+ * The file name is the template's name and its folder is its kind. `for:` gives the kind only to a
+ * file lying directly in `templates/`.
+ */
 function parseTemplateMeta(rawContent, relPath) {
   const text = rawContent.startsWith('\uFEFF') ? rawContent.slice(1) : rawContent;
   const folder = relPath.includes('/') ? relPath.split('/')[0].toLowerCase() : null;
-  let kind = folder && KIND_SET.has(folder) ? folder : 'note';
+  const fromFolder = folder && KIND_SET.has(folder) ? folder : null;
+  let kind = fromFolder || 'note';
   let isDefault = false;
-  let explicitName = null;
 
   const fmMatch = /^---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
   if (fmMatch) {
@@ -95,17 +114,15 @@ function parseTemplateMeta(rawContent, relPath) {
       if (!m) continue;
       const key = m[1].toLowerCase();
       const val = m[2].trim().replace(/^["']|["']$/g, '').trim();
-      if ((key === 'for' || key === 'kind') && KIND_SET.has(val.toLowerCase())) {
+      if (key === 'for' && !fromFolder && KIND_SET.has(val.toLowerCase())) {
         kind = val.toLowerCase();
-      } else if (key === 'default') {
+      } else if (key === 'default' && DEFAULT_LINE_RE.test(line)) {
         isDefault = /^(true|yes|1)$/i.test(val);
-      } else if (key === 'template' || key === 'name') {
-        if (val) explicitName = val;
       }
     }
   }
   const stem = path.posix.basename(relPath).replace(/\.md$/i, '');
-  return { kind, isDefault, name: explicitName || stem };
+  return { kind, isDefault, name: stem };
 }
 
 function pad2(n) {
@@ -158,28 +175,26 @@ function formatDatePattern(pattern, parts) {
 }
 
 /**
- * Strips template-only front matter keys (`for`, `default`) while keeping all other user front-matter
- * properties intact, then performs single-pass token substitution and locates optional `{{cursor}}`.
+ * Strips the template-only front matter lines (`for`, `default`) while keeping all other user
+ * front-matter properties intact, then performs single-pass token substitution and locates optional `{{cursor}}`.
  */
 export function renderTemplateText(rawContent, vars = {}, { now = new Date() } = {}) {
   const hasBom = rawContent.startsWith('\uFEFF');
   let body = hasBom ? rawContent.slice(1) : rawContent;
   const eol = body.includes('\r\n') && !/(^|[^\r])\n/.test(body) ? '\r\n' : '\n';
 
-  // Strip template-control front matter keys (`for`, `default`) only; keep user properties untouched.
+  // Strip the template's own front-matter lines only; keep the person's properties untouched.
   const fmMatch = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))/.exec(body);
   if (fmMatch) {
-    const kept = [];
-    for (const line of fmMatch[2].split(/\r?\n/)) {
-      const m = /^([A-Za-z0-9_-]+)[ \t]*:/.exec(line);
-      if (m && (m[1].toLowerCase() === 'for' || m[1].toLowerCase() === 'default')) continue;
-      kept.push(line);
-    }
-    const rest = body.slice(fmMatch[0].length);
-    if (kept.some(l => l.trim() && !l.trim().startsWith('#'))) {
-      body = fmMatch[1] + kept.join(eol) + fmMatch[3] + rest;
-    } else {
-      body = rest.replace(/^\r?\n/, '');
+    const lines = fmMatch[2].split(/\r?\n/);
+    const kept = lines.filter(l => !FOR_LINE_RE.test(l) && !DEFAULT_LINE_RE.test(l));
+    // Nothing of the template's own there: leave the text alone. A page may open with a heading
+    // between two rules, which looks like front matter and is not.
+    if (kept.length !== lines.length) {
+      const rest = body.slice(fmMatch[0].length);
+      body = kept.some(l => l.trim())
+        ? fmMatch[1] + kept.join(eol) + fmMatch[3] + rest
+        : rest.replace(/^\r?\n/, '');
     }
   }
 
@@ -314,7 +329,9 @@ function setDefaultFrontMatter(content, isDefault) {
   const eol = text.includes('\r\n') && !/(^|[^\r])\n/.test(text) ? '\r\n' : '\n';
   const fmMatch = /^(---[ \t]*\r?\n)([\s\S]*?)(\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$))/.exec(text);
   if (fmMatch) {
-    const lines = fmMatch[2].split(/\r?\n/).filter(l => !/^default[ \t]*:/i.test(l));
+    const before = fmMatch[2].split(/\r?\n/);
+    const lines = before.filter(l => !DEFAULT_LINE_RE.test(l));
+    if (!isDefault && lines.length === before.length) return content;
     if (isDefault) lines.push('default: true');
     const rest = text.slice(fmMatch[0].length);
     if (lines.some(l => l.trim())) {
@@ -331,15 +348,22 @@ async function clearOtherDefaults(archiveDir, kind, keepRelPath) {
   const root = templatesRoot(archiveDir);
   for (const t of templates) {
     if (!t.isDefault || t.path === keepRelPath) continue;
+    const abs = safeResolve(root, t.path);
+    // A file that is not UTF-8 would not survive being written back.
+    if (!isUtf8(await fs.readFile(abs))) continue;
     const next = setDefaultFrontMatter(t.content, false);
     if (next !== t.content) {
-      await atomicWriteFile(safeResolve(root, t.path), next, 'utf8');
+      await atomicWriteFile(abs, next, 'utf8');
     }
   }
 }
 
 /** Creates a new template file atomically under `<archive>/templates/<kind>/<name>.md`. */
-export async function createTemplate(archiveDir, { name, kind = 'note', content = '', isDefault = false } = {}) {
+export async function createTemplate(archiveDir, input = {}) {
+  return withTemplateLock(archiveDir, () => createTemplateUnlocked(archiveDir, input || {}));
+}
+
+async function createTemplateUnlocked(archiveDir, { name, kind = 'note', content = '', isDefault = false }) {
   const normKind = normalizeKind(kind, 'note');
   const cleanName = sanitizeTemplateFileName(name);
   if (typeof content !== 'string') throw httpError(400, 'Template content must be a string.');
@@ -353,22 +377,29 @@ export async function createTemplate(archiveDir, { name, kind = 'note', content 
     await fs.access(abs);
     throw httpError(409, 'A template with that name already exists.');
   } catch (err) {
-    if (err && err.status === 409) throw err;
+    if (!err || err.code !== 'ENOENT') throw err;
   }
 
-  let body = content;
-  if (isDefault) body = setDefaultFrontMatter(body, true);
+  // A page's own `default: true` must not make its copy the default.
+  const body = setDefaultFrontMatter(content, Boolean(isDefault));
   await atomicWriteFile(abs, body, 'utf8');
   if (isDefault) await clearOtherDefaults(archiveDir, normKind, relPath);
   return getTemplate(archiveDir, relPath);
 }
 
 /** Saves an existing template atomically, verifying `expectedRev` / `expectedMtimeMs` when supplied. */
-export async function saveTemplate(
+export async function saveTemplate(archiveDir, id, input = {}) {
+  return withTemplateLock(archiveDir, () => saveTemplateUnlocked(archiveDir, id, input || {}));
+}
+
+async function saveTemplateUnlocked(
   archiveDir,
   id,
-  { content, isDefault, expectedRev = null, expectedMtimeMs = null } = {},
+  { content, isDefault, expectedRev = null, expectedMtimeMs = null },
 ) {
+  if (content !== undefined && typeof content !== 'string') {
+    throw httpError(400, 'Template content must be a string.');
+  }
   const relPath = normalizeRelTemplatePath(id);
   const abs = safeResolve(templatesRoot(archiveDir), relPath);
   let curBuf, curStat;
@@ -392,7 +423,10 @@ export async function saveTemplate(
     throw httpError(409, 'Template changed elsewhere.', { conflict: true, currentRev: curRev });
   }
 
-  let next = content !== undefined ? String(content) : curBuf.toString('utf8');
+  if (content === undefined && !isUtf8(curBuf)) {
+    throw httpError(409, 'This template is not UTF-8 text, so it was left as it is.');
+  }
+  let next = content !== undefined ? content : curBuf.toString('utf8');
   if (typeof isDefault === 'boolean') {
     next = setDefaultFrontMatter(next, isDefault);
   }
@@ -404,6 +438,10 @@ export async function saveTemplate(
 
 /** Moves a template into `<archive>/trash/templates/` instead of deleting it permanently. */
 export async function trashTemplate(archiveDir, id) {
+  return withTemplateLock(archiveDir, () => trashTemplateUnlocked(archiveDir, id));
+}
+
+async function trashTemplateUnlocked(archiveDir, id) {
   const relPath = normalizeRelTemplatePath(id);
   const abs = safeResolve(templatesRoot(archiveDir), relPath);
   try {
@@ -432,6 +470,6 @@ export async function renderSavedTemplate(archiveDir, { id = null, kind = null, 
     throw httpError(400, 'Provide template id or kind.');
   }
   if (!tpl) return { template: null, text: '', cursorOffset: null };
-  const { text, cursorOffset } = renderTemplateText(tpl.content, vars, { now });
+  const { text, cursorOffset } = renderTemplateText(tpl.content, vars || {}, { now });
   return { template: { id: tpl.id, name: tpl.name, kind: tpl.kind, isDefault: tpl.isDefault }, text, cursorOffset };
 }
