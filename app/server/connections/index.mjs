@@ -313,6 +313,14 @@ export async function lookForDiscovery(
           attempts: 0,
         };
       }
+      if (profile.dismissedPairKeys && profile.dismissedPairKeys.has(direct.key)) {
+        return {
+          status: 'none',
+          alreadyDismissed: true,
+          reason: 'You already dismissed this connection; dismissed discoveries are not repeated.',
+          attempts: 0,
+        };
+      }
       candidates = [direct];
     }
   } else {
@@ -812,7 +820,7 @@ export async function respondToContestedDiscovery(
       };
     }
 
-    const priv = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(existing), { archive: loadedArchive });
+    const priv = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(existing, { archive: loadedArchive }), { archive: loadedArchive });
     if (!priv.allowed) {
       return {
         ok: true,

@@ -291,7 +291,7 @@ kit.registerTheme({
           const silk = h('canvas', { class: 'sv-silk', style: { width: W + 'px', height: H + 'px' } }), out = [];
           if (!w.offered) { const of = mine ? { ...mine, mine: true } : w, hem = hangs(hankFacts(of, now), W, H, rod * u).hem * H; paintSoon(silk, () => paintHank(silk, of, seed, W, H, rod * u, now, night)); out.push(silk, h('i', { class: 'sv-plumb', style: { top: hem + 'px', height: Math.max(0, H - hem) + 'px' } })); }
           else out.push(h('i', { class: 'sv-empty' }));
-          return [...out, h('span', { class: 'sv-title', style: { top: H + 4 * u + 'px', fontSize: size + 'px' } }, h('span', { style: { '--wide': ticket(name, size, b.w - 22 * u, measure) + 'px' } }, name))];
+          return [...out, h('span', { class: 'sv-title', 'data-name': true, style: { top: H + 4 * u + 'px', fontSize: size + 'px' } }, h('span', { style: { '--wide': ticket(name, size, b.w - 22 * u, measure) + 'px' } }, name))];
         },
         row: (at, { u, top }) => at.append(h('i', { class: 'sv-iron-rod', style: { top: top + (rod - 5) * u + 'px' } })),
       });

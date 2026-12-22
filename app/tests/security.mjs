@@ -265,12 +265,17 @@ async function run() {
         assert.equal(res.status, 403, `Expected 403 for unauthenticated ${method} ${p}, got ${res.status}`);
       }
 
-      // Wrong token fails
+      // Wrong token fails with a plain restart message (not raw "Missing or invalid access token")
       const wrong = await rawRequest(srv.port, {
         path: '/api/health',
         headers: { Host: validHost, 'X-Alexandria-Token': '0'.repeat(64) },
       });
       assert.equal(wrong.status, 403);
+      const wrongJson = JSON.parse(wrong.body);
+      assert.equal(wrongJson.code, 'invalid_token');
+      assert.match(wrongJson.error, /restarted/i);
+      assert.match(wrongJson.error, /new link/i);
+      assert.ok(!/access token/i.test(wrongJson.error), `Raw token jargon leaked: ${wrongJson.error}`);
 
       // Bearer token succeeds
       const bearer = await rawRequest(srv.port, {
@@ -549,10 +554,26 @@ async function run() {
         const stillLive = await page1.evaluate(() => Boolean(window.ALEXANDRIA?.meta?.live));
         assert.equal(stillLive, true, 'First copy lost its session after opening second copy');
 
-        // Tab left open across a server restart picks up the fresh token once another tab opens the new link
+        // Tab left open across a server restart gets a plain message before another tab opens the new link,
+        // and picks up the fresh token once another tab opens the new link
         const restartedPort = srv.port;
         await srv.close();
         srv = await startServer({ archiveDir: tmpArchive, port: restartedPort, host: '127.0.0.1' });
+
+        const beforeNewLink = await page1.evaluate(async () => {
+          const r = await fetch('/api/state', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ key: 'beforeNewLink', value: true }),
+          });
+          return { status: r.status, body: await r.json().catch(() => null) };
+        });
+        assert.equal(beforeNewLink.status, 403);
+        assert.equal(beforeNewLink.body?.code, 'invalid_token');
+        assert.match(beforeNewLink.body?.error || '', /restarted/i);
+        assert.match(beforeNewLink.body?.error || '', /new link/i);
+        assert.ok(!/access token/i.test(beforeNewLink.body?.error || ''));
+
         const tabAfterRestart = await ctx.newPage();
         await tabAfterRestart.goto(`http://127.0.0.1:${srv.port}/?token=${encodeURIComponent(srv.token)}`, {
           waitUntil: 'load',

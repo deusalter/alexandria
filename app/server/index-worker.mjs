@@ -138,12 +138,30 @@ async function run() {
       });
     }
 
-    // Flush WAL frames off the main thread before exiting so the main thread's final
-    // wal_checkpoint(TRUNCATE) is near-instant and shrinks -wal back to 0 bytes.
-    try { idx.db.exec('PRAGMA wal_checkpoint(PASSIVE);'); } catch {}
-
     const finalRev = idx._bumpRevision();
-    parentPort?.postMessage({ type: 'done', indexedWorks, totalWorks, revision: finalRev });
+
+    // Truncate WAL and run incremental vacuum off the main thread so the main HTTP event loop
+    // does not stall when cold indexing finishes. Check `busy === 0` (retrying briefly if a
+    // main-thread read was mid-statement) so the main thread only falls back if needed.
+    let walTruncated = false;
+    try {
+      const ckptStmt = idx.db.prepare('PRAGMA wal_checkpoint(TRUNCATE)');
+      for (let attempt = 0; attempt < 4; attempt++) {
+        if (stopping || idx.closed || !idx.db) break;
+        const row = ckptStmt.get();
+        if (row && row.busy === 0 && row.log === row.checkpointed) {
+          idx.db.exec('PRAGMA incremental_vacuum(2000);');
+          const row2 = ckptStmt.get();
+          if (row2 && row2.busy === 0 && row2.log === row2.checkpointed) {
+            walTruncated = true;
+            break;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    } catch {}
+
+    parentPort?.postMessage({ type: 'done', indexedWorks, totalWorks, revision: finalRev, walTruncated });
   } finally {
     try { idx.close({ skipCheckpoint: true }); } catch {}
     idx = null;
