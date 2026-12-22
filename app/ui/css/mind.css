@@ -123,7 +123,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 
 /* ---------- the Graph ---------- */
 .mind.graph { overflow: visible; }
-.mind .graph-stage { height: 100%; border: 0; }
+.mind .graph-stage { height: 100%; }
 html[data-surface=graph] #main :is(.gfoot, .gc, .gc-over, .mind-empty) { pointer-events: auto; }
 body.graph-wide #head { pointer-events: none; background: none; }
 body.graph-wide #head::after, body.graph-wide #head > :not(#stamp) { display: none; }

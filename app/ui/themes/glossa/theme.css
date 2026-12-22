@@ -2035,9 +2035,6 @@ html[data-theme=glossa] .verdicts .vb {
 }
 
 /* ---------- GRAPH ---------- */
-html[data-theme=glossa] .graph-stage {
-  border-top: 1px solid var(--ink-soft);
-}
 
 /* ---------- STAMP, ARRANGED-BY, HAND, TOAST ---------- */
 html[data-theme=glossa] .reading-body[data-arranged-by]::before {

@@ -1608,6 +1608,3 @@ html[data-theme=selvedge] .your-verdict {
 }
 
 /* ── Graph place ─────────────────────────────────────────────────────────── */
-html[data-theme=selvedge] .graph-stage {
-  border-top: 1.5px dashed color-mix(in srgb, var(--ink) 40%, transparent);
-}

@@ -191,7 +191,7 @@ function resize() {
   dirty = true;
   labelSettled = false;
   S.forceLabel = Math.max(S.forceLabel || 0, 2);
-  if (S.unsized) { S.unsized = false; home(true); }   // it began without a window to fit
+  if (S.unsized) { S.unsized = false; home(true); if (PARAM.zoom || PARAM.focus || PARAM.select) applyViewParams(); }   // it began without a window to fit
 }
 const north = (T) => { let n = add([0, 0, 1], T, -T[2]); if (Math.hypot(...n) < 1e-3) n = add([1, 0, 0], T, -T[0]); return norm(n); };
 function home(instant) {

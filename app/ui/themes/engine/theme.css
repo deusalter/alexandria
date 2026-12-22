@@ -1644,9 +1644,6 @@ html[data-theme=engine] .your-verdict .label {
 }
 
 /* ---------- Graph — The Planisphere ---------- */
-html[data-theme=engine] .graph-stage {
-  border-top: 1px solid var(--ink);
-}
 
 /* ---------- Agent-Arranged Stamp & Banner ---------- */
 html[data-theme=engine] .reading-body[data-arranged-by]::before {

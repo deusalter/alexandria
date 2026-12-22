@@ -105,7 +105,7 @@ An agent that cannot do what was asked says so in one sentence and changes nothi
 
 ## The Graph
 
-- It fills everything under the bar. Nothing is laid over it at rest but one line at the foot: *Find*, the drawing in use, *Ask*. `F` hides the bar as well, except an agent's signature.
+- It fills everything under the bar. Nothing is laid over it at rest but one line at the foot: *Find* and the drawing in use. *Ask* is in the bar, as everywhere. `F` hides the bar as well, except an agent's signature.
 - Five drawings, one behaviour: Uranographia, Cloisonné, Murmuration, Pixelfield, Planet. Finding, choosing, opening, following a link and going back are the same keys and the same card in all five.
 - Pressing a thing shows its name, whose it is, and what it is tied to. *Enter* opens it.
 - Pressing a link brings both ends into view and opens the join over the graph: the two passages, and why. `Esc` gives you back exactly the view you had.

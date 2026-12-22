@@ -243,8 +243,7 @@ export function mount(main) {
     h('span', { class: 'gn' }, GRAPHS[gid].name),
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );
-  const ask = h('button', { type: 'button', class: 'mbt', onclick: () => openAsk() }, 'Ask');
-  const foot = h('div', { class: 'gfoot even' }, which, ask),
+  const foot = h('div', { class: 'gfoot even' }, which),
     stage = h('div', { class: 'graph-stage' }, foot);
   main.append(h('div', { class: 'page mind graph' }, stage));
   card = graphCard(stage, tell);

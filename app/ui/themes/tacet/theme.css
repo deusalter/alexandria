@@ -1428,9 +1428,6 @@ html[data-theme=tacet] .your-verdict {
 }
 
 /* ---------- Graph ---------- */
-html[data-theme=tacet] .graph-stage {
-  border-top: 2px solid var(--ink);
-}
 
 
 /* ---------- Stamp, Hand, Keys, Menus, Toast ---------- */

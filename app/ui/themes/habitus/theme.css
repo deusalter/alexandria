@@ -1662,9 +1662,6 @@ html[data-theme=habitus] .verdicts .vb:hover {
 /* ==========================================================================
    GRAPH PLACE — THE HAUL BAR & CHOOSER
    ========================================================================== */
-html[data-theme=habitus] .graph-stage {
-  border-top: 0;
-}
 
 /* ==========================================================================
    LARGE MONITORS (1920 and 2560): scale memory & discovery split panes

@@ -274,7 +274,7 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 
 /* ---------- graph ---------- */
 .page.graph { display: flex; flex-direction: column; height: 100%; }
-.graph-stage { position: relative; flex: 1; min-height: 0; border-top: var(--rule-w) var(--rule-style) var(--rule); }
+.graph-stage { position: relative; flex: 1; min-height: 0; }
 /* Selection card for hosted graphs that report clicks (hidden at rest; never always-on text). */
 /* the one graph frame: outside #main, so it lives on between visits */
 #graph-host { position: fixed; z-index: 0; visibility: hidden; pointer-events: none; background: var(--ground); overflow: hidden; }
