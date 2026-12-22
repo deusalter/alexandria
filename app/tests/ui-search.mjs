@@ -179,6 +179,45 @@ try {
       await page.keyboard.press('Escape');
     }
   });
+  await runner.check('words written in Studio are searchable immediately without leaking quote or note comments', async () => {
+    const msId = await page.evaluate(() => ALEXANDRIA.manuscripts.find((m) => m.title === 'Field Notes on Ice')?.id);
+    ok(msId, 'Field Notes on Ice missing');
+    await page.evaluate((id) => { location.hash = '#studio/' + id; }, msId);
+    await page.waitForSelector('.cm-content');
+    await page.click('.cm-content');
+    await page.keyboard.type('The glacier creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table -->');
+    // Open Search immediately without leaving Studio (and without waiting for a reload).
+    const hitRows = await type('starlight');
+    ok(hitRows.some((r) => /glacier creaked under starlight/.test(r)), `new Studio words missing: ${hitRows.join(' / ')}`);
+    const preview = await seen();
+    ok(/glacier creaked under starlight/.test(preview), `preview missing new words: ${preview}`);
+    ok(!hitRows.join(' ').includes('<!--') && !hitRows.join(' ').includes('ax-quote') && !preview.includes('<!--') && !preview.includes('ax-quote'), `raw comment leaked: ${hitRows[0]} | ${preview}`);
+    // Internal quote markers and HTML comments must not match as prose.
+    const qHits = await type('ax-quote');
+    ok(!qHits.some((r) => /Field Notes on Ice/.test(r)), `ax-quote matched manuscript: ${qHits.join(' / ')}`);
+    const cHits = await type('tide table');
+    ok(!cHits.some((r) => /Field Notes on Ice/.test(r)), `comment matched manuscript: ${cHits.join(' / ')}`);
+    // Pressing Enter on the already-open chapter restores focus to the editor.
+    await type('starlight');
+    await page.locator('#finder input').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#finder', { state: 'hidden' });
+    ok(await page.evaluate(() => !!document.activeElement?.closest('.cm-editor')), 'focus did not return to Studio editor');
+    // Split a second chapter, write in it, and find it immediately in Search.
+    await page.keyboard.press('End');
+    await page.keyboard.press('Control+Enter');
+    await page.keyboard.type('Icebound anchorage beyond the cape.');
+    const ch2Rows = await type('icebound');
+    ok(ch2Rows.some((r) => /Icebound anchorage/.test(r)), `second chapter words missing: ${ch2Rows.join(' / ')}`);
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#finder', { state: 'hidden' });
+    // Leave Studio and search immediately before reload.
+    await page.evaluate(() => { location.hash = '#library'; });
+    await page.waitForSelector('.page.library');
+    const afterLeave = await type('icebound');
+    ok(afterLeave.some((r) => /Icebound anchorage/.test(r)), `words missing after leaving Studio: ${afterLeave.join(' / ')}`);
+    await page.keyboard.press('Escape');
+  });
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));
 } finally { await browser.close(); await srv.stop(); }
 process.exit(runner.finish() ? 1 : 0);

@@ -2,7 +2,7 @@
    left, all of them; the chosen one is at the right, in its place. Enter opens it. */
 import { showLastAnswer } from './ask.js';
 import { A, agentName, api, date, hasWords } from './archive.js';
-import { on } from './bus.js';
+import { emit, on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
 import { h, twin } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
@@ -18,6 +18,9 @@ const host = document.getElementById('finder');
 const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['notes', 'Notes', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).join(', ');
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
+const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
+  .replace(/([ \t]*)<!--[\s\S]*?-->([ \t]*)/g, (_, a, b) => (a && b ? ' ' : ''))
+  .split(/\n\n+/).map(s => s.trim()).filter(Boolean);
 
 // ---------- what there is ----------
 /* A thing: { group, name, under, hash, work?, agent?, you?, text: [paragraphs], act }. Its name is searched, and its text. */
@@ -25,8 +28,8 @@ let things = null;
 function gather() {
   const out = [], add = x => out.push({ under: '', text: [], ...x });
   for (const m of A.manuscripts) {
-    add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), act: openLabel(m), you: true, text: paras(m.premise), quiet: true });
-    for (const c of m.chapters) add({ group: 'yours', name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: paras(c.text) });
+    add({ group: 'books', name: m.title, under: 'Yours', hash: openTarget(m.id), act: openLabel(m), you: true, text: msParas(m.premise), quiet: true });
+    for (const c of m.chapters) add({ group: 'yours', name: c.title || 'Chapter ' + c.n, under: m.title, hash: '#studio/' + c.id, you: true, text: msParas(c.text) });
   }
   for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, act: openLabel(w), text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
   for (const a of A.annotations) if (a.note) { const w = A.get(a.workId); add({ group: 'yours', name: '', under: joined(['Your note', w && (w.short || w.title)]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, you: true, quote: a.quote, text: paras(a.note) }); }
@@ -231,15 +234,17 @@ function open(x) {
   const was = from, at = location.hash;
   searchFor(false, true);
   if (x.run) { x.run(); if (location.hash === at && document.activeElement === document.body) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
-  else if (x.back) history.go(-x.back); else go(x.hash);
+  else if (x.back) history.go(-x.back);
+  else { go(x.hash); if (location.hash === at && document.activeElement === document.body) twin(was)?.focus({ preventScroll: true }); }
 }
 
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. */
 export function searchFor(show = host.hidden, keepFocus = false) {
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
-  host.hidden = !show;
-  if (!show) { cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { host.hidden = true; cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  emit('search:open');
+  host.hidden = false;
   from = document.activeElement;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', 'aria-label': 'Search', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
@@ -278,3 +283,4 @@ host.addEventListener('keydown', e => {
 on('archive:changed', () => { cancelAsking(); things = null; asked.clear(); if (searching()) look(); });
 // So did your notes, maybe by the last words you wrote before you came here: an Enter already pressed still counts.
 on('notes:changed', () => { const enter = wanted; cancelAsking(); things = null; asked.clear(); if (searching()) { look(false); wanted = enter; } });
+on('manuscripts:changed', () => { things = null; if (searching()) look(false); });
