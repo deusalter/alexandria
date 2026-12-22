@@ -155,7 +155,7 @@ export function makeNotes(o) {
         if (stays) { if (m.conflict) newer(page, m, n); continue; }
         const mine = written(m); clearConflict(m); if (!mine.trim()) { moved = true; discard(page, m); continue; }
         safe.drop(m.id, m._keepKey); rename(page, m, fresh()); Object.assign(m, { draft: true, rev: null, baseRev: null });   // the next note made anywhere may be given its old id
-        m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: mine }); continue;
+        m._keepKey = safe.put(m.id, { ...text(m), textId: page.id, note: mine }); if (m._words !== document.activeElement) save(page, m, mine, true); continue;
       }
       moved = true; const it = page.items.right.find((x) => x.id === m.id), was = m.block;
       if (!n) { discard(page, m); continue; }

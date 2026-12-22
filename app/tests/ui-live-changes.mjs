@@ -220,6 +220,18 @@ try {
     }
   });
 
+  await check('a note removed elsewhere while you write in it is saved as a new one when you leave it', async () => {
+    const { annotation: { id } } = await send('POST', '/api/annotations', { textId: one, block: 7, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Last' });
+    const words = page.locator('.note .nt', { hasText: 'Last' }); await words.waitFor(); await words.click(); await page.keyboard.press('Control+End');
+    await page.route('**/api/annotations/' + id + '*', r => r.abort()); await page.keyboard.type(' of all'); await page.locator('.note .nt[data-unsaved]').waitFor();
+    await send('DELETE', '/api/annotations/' + id); await page.unroute('**/api/annotations/' + id + '*'); await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !localStorage.getItem('alexandria.unsaved-notes') && !document.querySelector('.note[data-a^="draft-"], .nt[data-unsaved]')); // the new one may be given the old id
+    equal(await words.allInnerTexts(), ['Last of all'], 'Your words');
+    const now = await page.locator('.note', { hasText: 'Last of all' }).getAttribute('data-a'), { annotations } = await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json();
+    equal(annotations.filter(a => a.note === 'Last of all').map(a => a.id), [now], 'On disk');
+    await send('DELETE', '/api/annotations/' + now); await words.waitFor({ state: 'detached' });
+  });
+
   await check('an address that names a passage stays, and so does the passage, whatever comes from elsewhere meanwhile', async () => {
     const { texts: [two] } = await importEpubApi(srv.baseUrl, book('Harbour Lights'), 'harbour.epub');
     for (const [width, block, turned] of [[1280, 9], [820, 10], [1280, 9, true], [820, 10, true]]) { // in a narrow window notes stand among the paragraphs
