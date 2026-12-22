@@ -1,0 +1,2527 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import * as pdfjsLib from 'pdfjs-dist/legacy/build/pdf.mjs';
+import {
+  httpError,
+  stripSoftHyphens,
+  collapseProseWhitespace,
+  normalizeLanguage,
+  detectDirection,
+  countTextWords,
+  parseAuthor,
+  parseShortTitle,
+  inferKind,
+  deterministicShelfStyle,
+  computeSourceHash,
+  computeFingerprint,
+  makeWorkSlug,
+  resolveAvailableWorkId,
+  normalizeRanges,
+  writeImportedWork,
+  safeResolve,
+  todayIso,
+} from './common.mjs';
+
+const require = createRequire(import.meta.url);
+const PDFJS_ROOT = path.dirname(require.resolve('pdfjs-dist/package.json'));
+const STANDARD_FONT_DATA_URL = pathToFileURL(path.join(PDFJS_ROOT, 'standard_fonts')).href.replace(/\/?$/, '/');
+const CMAP_URL = pathToFileURL(path.join(PDFJS_ROOT, 'cmaps')).href.replace(/\/?$/, '/');
+
+const SCANNED_NOTICE =
+  'This PDF appears to be scanned pages with no text layer. View the original pages alongside to read it.';
+
+// Prefixes that stay hyphenated unconditionally when broken across lines.
+const KEEP_HYPHEN_PREFIXES = new Set([
+  'self', 'well', 'non', 'multi', 'anti', 'semi', 'quasi', 'vice', 'cross',
+]);
+
+// Ambiguous short prefixes (co-, re-, pre-, post-) that stay hyphenated only before
+// specific roots or when the compound also appears mid-line in the document.
+const CONDITIONAL_HYPHEN_PREFIXES = new Set(['co', 're', 'pre', 'post']);
+const CONDITIONAL_HYPHEN_ROOTS = {
+  co: /^(?:author|authors|authored|operate|operation|operative|occur|occurrence|training|trained|exist|ordinate|working|worker|design|evolution|opt|own)/i,
+  re: /^(?:enter|entering|use|used|using|train|training|trained|evaluate|evaluation|order|ordering|read|reading|write|writing|run|running|index|encode|examine|establish|enact|emerge|educate|align|apply|assign|attach|create|cycle)/i,
+  pre: /^(?:train|training|trained|process|processing|processed|exist|existing|order|compute|computed|computed|condition|defined|determine|eminent|empt|face|fill|fix|heat|load|pack|paid|print|release|requisite|school|set|test|trial|war)/i,
+  post: /^(?:process|processing|processed|train|training|trained|modern|war|doctoral|doc|graduate|script|hoc|mortem|industrial|colonial|structural|operative|partum|test|trial|fix)/i,
+};
+
+const BOLD_FONT_RE =
+  /(?:bold|black|heavy|demi|semibold|extrabold|ultrabold|medi(?:um)?|cmbx|ptmb|phvb|utmr?b|nimbusrom.*medi|sfbx|lmbx|bx\d{2,4}|[-_]b$|[-_]bd$)/i;
+const ITALIC_FONT_RE =
+  /(?:italic|oblique|slant|ital|cmti|cmsl|sfti|sfsl|lmti|ptmri|phvro|nimbusrom.*ital|[-_]it$|[-_]i$|ti\d{2,4}$)/i;
+
+const FOOTNOTE_MARK_RE = /^(?:\d{1,3}|[*∗†‡§¶])$/;
+const FOOTNOTE_LINE_RE = /^(\d{1,3}|[*∗†‡§¶])(?:[.)]?\s+)(.+)$/;
+const CAPTION_START_RE = /^(?:figure|fig\.|table|algorithm|listing|plate|chart|box)\s+\d/i;
+const BULLET_START_RE = /^(?:[•◦▪▫‣⁃–—*-]\s+|\(?[a-z0-9]{1,3}[.)]\s+)/i;
+
+function classifyFontStyle(fontName, fontObj, styleObj) {
+  const rawName = String(fontObj?.name || fontName || '').replace(/^[A-Z]{6}\+/, '');
+  const bold = Boolean(fontObj?.bold || fontObj?.black || BOLD_FONT_RE.test(rawName));
+  const italic = Boolean(fontObj?.italic || ITALIC_FONT_RE.test(rawName));
+  const mono = Boolean(
+    styleObj?.fontFamily === 'monospace' ||
+    /(?:mono|courier|consolas|menlo|cmtt|sftt|lmtt|typewriter|code)/i.test(rawName)
+  );
+  return { name: rawName, bold, italic, mono };
+}
+
+function weightedMedian(pairs) {
+  if (!pairs.length) return 10;
+  const sorted = pairs.slice().sort((a, b) => a[0] - b[0]);
+  let total = 0;
+  for (const [, w] of sorted) total += w;
+  if (total <= 0) return sorted[Math.floor(sorted.length / 2)][0];
+  let acc = 0;
+  const half = total / 2;
+  for (const [val, w] of sorted) {
+    acc += w;
+    if (acc >= half) return val;
+  }
+  return sorted[sorted.length - 1][0];
+}
+
+function median(values, fallback = 0) {
+  if (!values.length) return fallback;
+  const s = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 === 0 ? (s[mid - 1] + s[mid]) / 2 : s[mid];
+}
+
+function isValidRoman(s) {
+  const lower = String(s || '').toLowerCase();
+  if (!lower || lower.length > 9) return false;
+  return /^m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})$/.test(lower);
+}
+
+function extractStandalonePageNumber(text) {
+  const clean = collapseProseWhitespace(text);
+  if (!clean || clean.length > 24) return null;
+
+  let m = /^(\d{1,5})$/.exec(clean);
+  if (m) return m[1];
+
+  m = /^[-–—·•\[(\s]+(\d{1,5})[-–—·•\])\s]+$/.exec(clean);
+  if (m) return m[1];
+
+  m = /^(?:page|p\.?)\s*(\d{1,5}|[ivxlcdm]{1,8})$/i.exec(clean);
+  if (m && (/^\d+$/.test(m[1]) || isValidRoman(m[1]))) return m[1];
+
+  m = /^(\d{1,5})\s*(?:\/|of)\s*\d{1,5}$/i.exec(clean);
+  if (m) return m[1];
+
+  m = /^[-–—\s]*([ivxlcdm]{1,8})[-–—\s]*$/i.exec(clean);
+  if (m && isValidRoman(m[1])) return m[1];
+
+  return null;
+}
+
+function extractEdgePageNumber(text) {
+  const clean = collapseProseWhitespace(text);
+  if (!clean) return null;
+  const standalone = extractStandalonePageNumber(clean);
+  if (standalone) return standalone;
+
+  const lead = /^(\d{1,5})\s+\S/.exec(clean);
+  if (lead) return lead[1];
+  const trail = /\S\s+(\d{1,5})$/.exec(clean);
+  if (trail) return trail[1];
+  return null;
+}
+
+function normalizeRunningHeaderKey(text) {
+  return collapseProseWhitespace(text)
+    .replace(/\b\d+\b/g, '')
+    .replace(/^(?:page|p\.?)\s*[ivxlcdm]*\b/i, '')
+    .replace(/[-–—·•|]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function parsePdfMetadata(metaObj, filename) {
+  const info = metaObj?.info || {};
+  const xmp = metaObj?.metadata || null;
+  const xmpAll = xmp && typeof xmp.getAll === 'function' ? xmp.getAll() : {};
+
+  const getXmp = (...keys) => {
+    for (const k of keys) {
+      const val = xmp && typeof xmp.get === 'function' ? xmp.get(k) : xmpAll[k];
+      if (val !== undefined && val !== null && val !== '') return val;
+      const alt = xmpAll[k];
+      if (alt !== undefined && alt !== null && alt !== '') return alt;
+    }
+    return null;
+  };
+
+  const xmpStr = (val) => {
+    if (val === undefined || val === null) return '';
+    if (Array.isArray(val)) return val.map((v) => String(v || '').trim()).filter(Boolean).join(', ');
+    return String(val).trim();
+  };
+
+  const xmpList = (val) => {
+    if (val === undefined || val === null) return [];
+    if (Array.isArray(val)) return val.map((v) => collapseProseWhitespace(String(v || ''))).filter(Boolean);
+    return String(val)
+      .split(/[;,]/)
+      .map((v) => collapseProseWhitespace(v))
+      .filter(Boolean);
+  };
+
+  let rawTitle = collapseProseWhitespace(info.Title || xmpStr(getXmp('dc:title', 'pdf:title')) || '');
+  // Ignore generic placeholder titles or raw filenames with extensions so page-1 heading can shine.
+  if (
+    !rawTitle ||
+    /^(?:untitled|document|microsoft word|latex|slide\s*\d*|presentation)$/i.test(rawTitle) ||
+    /\.(?:pdf|tex|dvi|docx?|rtf|ps)$/i.test(rawTitle)
+  ) {
+    rawTitle = '';
+  }
+
+  const rawAuthor = collapseProseWhitespace(info.Author || xmpStr(getXmp('dc:creator', 'pdf:author')) || '');
+  const rawLang = collapseProseWhitespace(info.Language || xmpStr(getXmp('dc:language')) || '');
+
+  const subjectSet = new Set();
+  const addSubjects = (val) => {
+    for (const s of xmpList(val)) {
+      if (s && s.length <= 120) subjectSet.add(s);
+    }
+  };
+  if (info.Subject) {
+    const subj = collapseProseWhitespace(info.Subject);
+    if (subj && subj.length <= 120) subjectSet.add(subj);
+  }
+  if (info.Keywords) addSubjects(info.Keywords);
+  addSubjects(getXmp('dc:subject', 'pdf:keywords'));
+
+  // Never fabricate a publication year from CreationDate or ModDate!
+  // Only accept an explicitly marked original publication year/date in Custom or XMP.
+  let year = null;
+  let yearLabel = '';
+  const custom = info.Custom && typeof info.Custom === 'object' ? info.Custom : {};
+  const explicitDateCandidates = [
+    custom.OriginalPublicationYear,
+    custom.OriginalYear,
+    custom.PublicationYear,
+    custom.Year,
+    xmpStr(getXmp('prism:publicationDate', 'dcterms:issued', 'prism:coverDate')),
+  ];
+  for (const cand of explicitDateCandidates) {
+    if (!cand) continue;
+    const m = /\b(1[0-9]{3}|20[0-9]{2})\b/.exec(String(cand));
+    if (m) {
+      year = parseInt(m[1], 10);
+      yearLabel = String(year);
+      break;
+    }
+  }
+
+  let author = 'Unknown';
+  let authorSort = 'Unknown';
+  if (rawAuthor) {
+    if (/[;]|\band\b/i.test(rawAuthor)) {
+      const parts = rawAuthor
+        .split(/\s*;\s*|\s+\band\b\s+/i)
+        .map((p) => collapseProseWhitespace(p))
+        .filter(Boolean);
+      const parsedFirst = parseAuthor(parts[0] || rawAuthor);
+      author = parts.map((p) => parseAuthor(p).author).join(', ');
+      authorSort = parsedFirst.authorSort;
+    } else {
+      const parsed = parseAuthor(rawAuthor);
+      author = parsed.author;
+      authorSort = parsed.authorSort;
+    }
+  }
+
+  const fallbackFilenameTitle = collapseProseWhitespace(
+    path.basename(filename || 'document.pdf', path.extname(filename || 'document.pdf')).replace(/[_-]+/g, ' ')
+  );
+
+  return {
+    rawTitle,
+    fallbackFilenameTitle: fallbackFilenameTitle || 'Untitled PDF',
+    author,
+    authorSort,
+    rawLang,
+    language: normalizeLanguage(rawLang),
+    subjects: [...subjectSet],
+    year,
+    yearLabel,
+  };
+}
+
+function isRotatedMarginItem(tx, x, y, pageW, pageH) {
+  const horiz = Math.abs(tx[0]);
+  const vert = Math.abs(tx[1]);
+  const isVertical = vert > horiz * 1.5 && vert > 0.5;
+  if (!isVertical) return false;
+  // Filter rotated margin stamps (e.g. arXiv identifier along outer left/right edge).
+  return x < pageW * 0.1 || x > pageW * 0.9 || y < pageH * 0.08 || y > pageH * 0.92;
+}
+
+// Group raw items on a page into visual segments (y-bands split horizontally across wide gaps).
+function buildPageSegments(items) {
+  if (!items.length) return [];
+
+  // Sort by y ascending (top to bottom), then x ascending (left to right).
+  const sorted = items.slice().sort((a, b) => a.y - b.y || a.x - b.x);
+  const yBands = [];
+
+  for (const it of sorted) {
+    let targetBand = null;
+    let bestDy = Infinity;
+    for (let i = yBands.length - 1; i >= Math.max(0, yBands.length - 6); i--) {
+      const band = yBands[i];
+      const tol = Math.max(2.0, 0.35 * Math.min(it.height, band.height));
+      const dy = Math.abs(it.y - band.y);
+      if (dy <= tol && dy < bestDy) {
+        bestDy = dy;
+        targetBand = band;
+      }
+    }
+    if (!targetBand) {
+      yBands.push({ y: it.y, height: it.height, items: [it] });
+    } else {
+      targetBand.items.push(it);
+      // Keep representative baseline weighted toward larger body items on the band.
+      if (it.height > targetBand.height) {
+        targetBand.height = it.height;
+        targetBand.y = it.y;
+      }
+    }
+  }
+
+  // Also absorb small raised superscript items into the nearest body band right below them
+  // (per-item so multiple superscripts on one author/prose row each attach to their own host).
+  for (let i = 0; i < yBands.length; i++) {
+    const b = yBands[i];
+    const remaining = [];
+    for (const it of b.items) {
+      const cleanStr = it.str.trim();
+      const isCandidateSup =
+        cleanStr.length > 0 &&
+        cleanStr.length <= 5 &&
+        (FOOTNOTE_MARK_RE.test(cleanStr) || /^[(\[]?(?:\d{1,3}|[*∗†‡§¶])[)\]]?$/.test(cleanStr));
+
+      if (!isCandidateSup) {
+        remaining.push(it);
+        continue;
+      }
+
+      let bestHost = null;
+      let bestScore = Infinity;
+      for (let j = i + 1; j < Math.min(yBands.length, i + 4); j++) {
+        const host = yBands[j];
+        const dy = host.y - it.y;
+        if (dy <= 0.1 * host.height || dy > 0.75 * host.height) continue;
+        if (it.height > host.height * 0.85) continue;
+        for (const hit of host.items) {
+          const dx = Math.min(
+            Math.abs(it.x - hit.x1),
+            Math.abs(it.x1 - hit.x),
+            it.x >= hit.x && it.x1 <= hit.x1 ? 0 : Infinity
+          );
+          if (dx <= host.height * 1.4 && dy + dx * 0.1 < bestScore) {
+            bestScore = dy + dx * 0.1;
+            bestHost = host;
+          }
+        }
+      }
+
+      if (bestHost) {
+        it.isSuper = true;
+        bestHost.items.push(it);
+      } else {
+        remaining.push(it);
+      }
+    }
+    b.items = remaining;
+  }
+
+  const cleanBands = [];
+  for (let i = 0; i < yBands.length; i++) {
+    const band = yBands[i];
+    if (!band.items.length) continue;
+    band.items.sort((a, b) => a.x - b.x);
+    // Split band into horizontal segments whenever there is a large gap (potential column gutter).
+    const segments = [];
+    let cur = null;
+    for (const it of band.items) {
+      if (!cur) {
+        cur = { x0: it.x, x1: it.x1, y: band.y, height: it.height, items: [it] };
+        segments.push(cur);
+        continue;
+      }
+      const gap = it.x - cur.x1;
+      const refH = Math.max(cur.height, it.height, 8);
+      // Split across wide horizontal gaps (column gutters / tabular columns > 0.9 * font height, at least 7.5pt).
+      // Normal word spaces are ~0.2..0.55 * font height (1.6..5.5pt).
+      if (gap > Math.max(7.5, refH * 0.9)) {
+        cur = { x0: it.x, x1: it.x1, y: band.y, height: it.height, items: [it] };
+        segments.push(cur);
+      } else {
+        cur.items.push(it);
+        if (it.x1 > cur.x1) cur.x1 = it.x1;
+        if (it.x < cur.x0) cur.x0 = it.x;
+        if (!it.isSuper && it.height > cur.height) cur.height = it.height;
+      }
+    }
+    cleanBands.push({ y: band.y, height: band.height, segments });
+  }
+
+  cleanBands.sort((a, b) => a.y - b.y);
+  return cleanBands;
+}
+
+function segmentTextLength(seg) {
+  let n = 0;
+  for (const it of seg.items || []) {
+    if (it.str) n += it.str.trim().length;
+  }
+  return n;
+}
+
+function detectColumnGuttersInSubset(bodyBands, pageW) {
+  if (bodyBands.length < 5) return [];
+
+  const bodySegs = [];
+  for (const b of bodyBands) {
+    for (const seg of b.segments) {
+      if (seg.x1 > seg.x0 + 1) bodySegs.push(seg);
+    }
+  }
+  if (bodySegs.length < 8) return [];
+
+  const evalGutterX = (gx) => {
+    let leftCount = 0;
+    let rightCount = 0;
+    let leftChars = 0;
+    let rightChars = 0;
+    let leftProseBands = 0;
+    let rightProseBands = 0;
+    let crossing = 0;
+    let crossingBands = 0;
+    let leftWidthMax = 0;
+    let rightWidthMax = 0;
+    let leftMinY = Infinity, leftMaxY = -Infinity;
+    let rightMinY = Infinity, rightMaxY = -Infinity;
+    let maxLeftX1 = -Infinity;
+    let minRightX0 = Infinity;
+
+    for (const b of bodyBands) {
+      let bandCrosses = false;
+      let bandLeftChars = 0;
+      let bandRightChars = 0;
+      for (const seg of b.segments) {
+        if (seg.x1 <= seg.x0 + 1) continue;
+        if (seg.x0 < gx - 2 && seg.x1 > gx + 2) {
+          crossing++;
+          bandCrosses = true;
+        } else if (seg.x1 <= gx + 2) {
+          leftCount++;
+          const c = segmentTextLength(seg);
+          leftChars += c;
+          bandLeftChars += c;
+          leftWidthMax = Math.max(leftWidthMax, seg.x1 - seg.x0);
+          if (seg.y < leftMinY) leftMinY = seg.y;
+          if (seg.y > leftMaxY) leftMaxY = seg.y;
+          if (seg.x1 > maxLeftX1) maxLeftX1 = seg.x1;
+        } else if (seg.x0 >= gx - 2) {
+          rightCount++;
+          const c = segmentTextLength(seg);
+          rightChars += c;
+          bandRightChars += c;
+          rightWidthMax = Math.max(rightWidthMax, seg.x1 - seg.x0);
+          if (seg.y < rightMinY) rightMinY = seg.y;
+          if (seg.y > rightMaxY) rightMaxY = seg.y;
+          if (seg.x0 < minRightX0) minRightX0 = seg.x0;
+        }
+      }
+      if (bandCrosses) crossingBands++;
+      else {
+        if (bandLeftChars >= 16) leftProseBands++;
+        if (bandRightChars >= 16) rightProseBands++;
+      }
+    }
+
+    const overlapY = Math.max(0, Math.min(leftMaxY, rightMaxY) - Math.max(leftMinY, rightMinY));
+    const spanY = Math.max(1, Math.max(leftMaxY, rightMaxY) - Math.min(leftMinY, rightMinY));
+    const overlapRatio = leftCount > 0 && rightCount > 0 ? overlapY / spanY : 0;
+    const gapWidth = maxLeftX1 > -Infinity && minRightX0 < Infinity ? minRightX0 - maxLeftX1 : 0;
+
+    return { leftCount, rightCount, leftChars, rightChars, leftProseBands, rightProseBands, crossing, crossingBands, leftWidthMax, rightWidthMax, overlapRatio, gapWidth };
+  };
+
+  const findBestGutter = (minX, maxX) => {
+    let best = null;
+    for (let gx = Math.round(minX); gx <= Math.round(maxX); gx += 2) {
+      const st = evalGutterX(gx);
+      if (st.leftCount < 4 || st.rightCount < 4) continue;
+      if (st.overlapRatio < 0.25) continue;
+      const sideMin = Math.min(st.leftCount, st.rightCount);
+      const score = sideMin * 2 - st.crossing * 3;
+      if (
+        !best ||
+        score > best.score ||
+        (score === best.score && st.gapWidth > best.gapWidth)
+      ) {
+        best = { gx, ...st, score };
+      }
+    }
+    if (!best) return null;
+    let start = best.gx;
+    let end = best.gx;
+    for (let x = best.gx - 10; x <= best.gx + 10; x += 1) {
+      const st = evalGutterX(x);
+      if (st.crossing <= best.crossing && Math.min(st.leftCount, st.rightCount) >= Math.min(best.leftCount, best.rightCount) - 1) {
+        if (x < start) start = x;
+        if (x > end) end = x;
+      }
+    }
+    const center = (start + end) / 2;
+    return { gx: center, ...evalGutterX(center), corridorW: end - start };
+  };
+
+  // 1. Check 3-column layout: two gutters near 1/3 and 2/3 of page width
+  const g3a = findBestGutter(pageW * 0.27, pageW * 0.42);
+  const g3b = findBestGutter(pageW * 0.58, pageW * 0.73);
+  if (g3a && g3b && g3b.gx - g3a.gx >= pageW * 0.20) {
+    let c0 = 0, c1 = 0, c2 = 0, crossingAny = 0;
+    let c0Chars = 0, c1Chars = 0, c2Chars = 0;
+    let c0ProseBands = 0, c1ProseBands = 0, c2ProseBands = 0, crossingBands3 = 0;
+    let c0MinY = Infinity, c0MaxY = -Infinity;
+    let c1MinY = Infinity, c1MaxY = -Infinity;
+    let c2MinY = Infinity, c2MaxY = -Infinity;
+    let c0MaxX = -Infinity, c1MinX = Infinity, c1MaxX = -Infinity, c2MinX = Infinity;
+
+    for (const b of bodyBands) {
+      let bCross = false;
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (const seg of b.segments) {
+        if (seg.x1 <= seg.x0 + 1) continue;
+        const crossA = seg.x0 < g3a.gx - 2 && seg.x1 > g3a.gx + 2;
+        const crossB = seg.x0 < g3b.gx - 2 && seg.x1 > g3b.gx + 2;
+        const chars = segmentTextLength(seg);
+        if (crossA || crossB) {
+          crossingAny++;
+          bCross = true;
+        } else if (seg.x1 <= g3a.gx + 2) {
+          c0++; c0Chars += chars; b0 += chars;
+          if (seg.y < c0MinY) c0MinY = seg.y;
+          if (seg.y > c0MaxY) c0MaxY = seg.y;
+          if (seg.x1 > c0MaxX) c0MaxX = seg.x1;
+        } else if (seg.x0 >= g3a.gx - 2 && seg.x1 <= g3b.gx + 2) {
+          c1++; c1Chars += chars; b1 += chars;
+          if (seg.y < c1MinY) c1MinY = seg.y;
+          if (seg.y > c1MaxY) c1MaxY = seg.y;
+          if (seg.x0 < c1MinX) c1MinX = seg.x0;
+          if (seg.x1 > c1MaxX) c1MaxX = seg.x1;
+        } else if (seg.x0 >= g3b.gx - 2) {
+          c2++; c2Chars += chars; b2 += chars;
+          if (seg.y < c2MinY) c2MinY = seg.y;
+          if (seg.y > c2MaxY) c2MaxY = seg.y;
+          if (seg.x0 < c2MinX) c2MinX = seg.x0;
+        }
+      }
+      if (bCross) crossingBands3++;
+      else {
+        if (b0 >= 14) c0ProseBands++;
+        if (b1 >= 14) c1ProseBands++;
+        if (b2 >= 14) c2ProseBands++;
+      }
+    }
+
+    const totalNonCross = c0 + c1 + c2;
+    const crossRatio = crossingAny / Math.max(1, bodySegs.length);
+    const crossBandRatio = crossingBands3 / Math.max(1, bodyBands.length);
+    const gapA = c0MaxX > -Infinity && c1MinX < Infinity ? c1MinX - c0MaxX : 0;
+    const gapB = c1MaxX > -Infinity && c2MinX < Infinity ? c2MinX - c1MaxX : 0;
+    const yOv01 = Math.max(0, Math.min(c0MaxY, c1MaxY) - Math.max(c0MinY, c1MinY));
+    const yOv12 = Math.max(0, Math.min(c1MaxY, c2MaxY) - Math.max(c1MinY, c2MinY));
+    const ySpan = Math.max(1, Math.max(c0MaxY, c1MaxY, c2MaxY) - Math.min(c0MinY, c1MinY, c2MinY));
+    // Require real prose lines in all three columns (never split short chart/table numbers or author blocks)
+    const minColChars = Math.min(c0Chars, c1Chars, c2Chars);
+
+    if (
+      c0 >= 4 && c1 >= 4 && c2 >= 4 &&
+      c0ProseBands >= 4 && c1ProseBands >= 4 && c2ProseBands >= 4 &&
+      totalNonCross >= 14 &&
+      minColChars >= 65 &&
+      crossRatio <= 0.40 &&
+      crossBandRatio <= 0.45 &&
+      (gapA >= 5 || g3a.corridorW >= 6) &&
+      (gapB >= 5 || g3b.corridorW >= 6) &&
+      yOv01 / ySpan >= 0.25 &&
+      yOv12 / ySpan >= 0.25
+    ) {
+      return [g3a.gx, g3b.gx];
+    }
+  }
+
+  // 2. Check 2-column layout near center [0.34W, 0.68W]
+  const g2 = findBestGutter(pageW * 0.34, pageW * 0.68);
+  if (
+    g2 &&
+    g2.leftCount >= 4 &&
+    g2.rightCount >= 4 &&
+    g2.leftProseBands >= 4 &&
+    g2.rightProseBands >= 4 &&
+    g2.leftChars >= 80 &&
+    g2.rightChars >= 80 &&
+    g2.crossing / Math.max(1, bodySegs.length) <= 0.30 &&
+    g2.crossingBands / Math.max(1, bodyBands.length) <= 0.45 &&
+    g2.leftWidthMax >= pageW * 0.16 &&
+    g2.rightWidthMax >= pageW * 0.16 &&
+    g2.overlapRatio >= 0.25
+  ) {
+    const gaps = [];
+    for (const band of bodyBands) {
+      let maxL = -Infinity;
+      let minR = Infinity;
+      let crosses = false;
+      for (const seg of band.segments) {
+        if (seg.x0 < g2.gx - 3 && seg.x1 > g2.gx + 3) { crosses = true; break; }
+        if (seg.x1 <= g2.gx + 3) maxL = Math.max(maxL, seg.x1);
+        else if (seg.x0 >= g2.gx - 3) minR = Math.min(minR, seg.x0);
+      }
+      if (!crosses && maxL > -Infinity && minR < Infinity) {
+        gaps.push(minR - maxL);
+      }
+    }
+    const medGap = gaps.length ? median(gaps, 0) : g2.gapWidth;
+    if (medGap >= 7 || g2.corridorW >= 7) {
+      return [g2.gx];
+    }
+  }
+
+  return [];
+}
+
+// Detect 2-column or 3-column layout across body segments.
+// Also checks contiguous narrow-segment prose sub-regions so pages mixing a full-width table with
+// 3-column prose detect all 3 columns, without misclassifying single-column papers or 2-column papers with charts.
+function detectColumnGutters(bands, pageW, pageH) {
+  const bodyBands = bands.filter((b) => b.y > pageH * 0.055 && b.y < pageH * 0.945);
+  if (bodyBands.length < 6) return [];
+
+  const whole = detectColumnGuttersInSubset(bodyBands, pageW);
+  if (whole.length === 2) return whole;
+
+  // Check ONLY contiguous vertical blocks of narrow prose bands
+  // so tables, author blocks, or figure labels on single-column / 2-column pages never trigger false splits.
+  const findContiguousNarrowRegion = (maxSegWidthRatio, wantCols, minBands) => {
+    const isWide = (b) => b.segments.some((s) => s.x1 - s.x0 > pageW * maxSegWidthRatio);
+    let bestG = [];
+    let bestBands = [];
+    let cur = [];
+
+    const flush = () => {
+      if (cur.length >= minBands) {
+        const g = detectColumnGuttersInSubset(cur, pageW);
+        if (g.length === wantCols - 1 && cur.length > bestBands.length) {
+          bestG = g;
+          bestBands = cur.slice();
+        }
+      }
+      cur = [];
+    };
+
+    for (const b of bodyBands) {
+      if (isWide(b)) flush();
+      else cur.push(b);
+    }
+    flush();
+    return { gutters: bestG, bandCount: bestBands.length, bands: bestBands };
+  };
+
+  // Prefer 3-column prose if a substantial contiguous region (>= 7 bands) clearly has 3 dense prose columns
+  // (handles IRS p501 p.5 & p.12 where a 2-column table sits above 3-column prose, without overriding BERT p.16 charts).
+  const r3 = findContiguousNarrowRegion(0.36, 3, 7);
+  if (r3.gutters.length === 2) {
+    // Verify it isn't just a short chart/figure on a dominant 2-column paper (like BERT p.16)
+    const isDominantCenteredTwoCol =
+      whole.length === 1 &&
+      whole[0] >= pageW * 0.44 &&
+      whole[0] <= pageW * 0.56 &&
+      r3.bandCount < 10;
+    if (!isDominantCenteredTwoCol) return r3.gutters;
+  }
+
+  if (whole.length) return whole;
+
+  // Fall back to a contiguous 2-column prose sub-region (e.g. BERT p.15 with Figure 4 in top 60% + 2-col prose below)
+  // requiring dense prose in both columns so tables/author blocks on single-column papers never trigger false splits.
+  const r2 = findContiguousNarrowRegion(0.50, 2, 6);
+  if (r2.gutters.length === 1) {
+    const gx = r2.gutters[0];
+    let lc = 0, rc = 0, lch = 0, rch = 0;
+    for (const b of r2.bands) {
+      for (const s of b.segments) {
+        if (s.x1 <= gx + 2) { lc++; lch += segmentTextLength(s); }
+        else if (s.x0 >= gx - 2) { rc++; rch += segmentTextLength(s); }
+      }
+    }
+    if (lc >= 5 && rc >= 5 && lch >= 150 && rch >= 150 && lch / lc >= 20 && rch / rc >= 20) {
+      return r2.gutters;
+    }
+  }
+
+  return [];
+}
+
+const RTL_ITEM_CHAR_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const ARABIC_PRES_FORMS_RE = /[\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
+
+function normalizeArabicPresentationForms(str) {
+  if (!ARABIC_PRES_FORMS_RE.test(str)) return str;
+  ARABIC_PRES_FORMS_RE.lastIndex = 0;
+  return str.replace(ARABIC_PRES_FORMS_RE, (m) => m.normalize('NFKC'));
+}
+
+function isRtlItem(it) {
+  if (it.dir === 'rtl') return true;
+  if (it.dir === 'ltr') return false;
+  return RTL_ITEM_CHAR_RE.test(it.str || '');
+}
+
+// Order items on an RTL line right-to-left (descending x), keeping embedded LTR runs left-to-right.
+function orderLineItems(items) {
+  let rtlWeight = 0;
+  let ltrWeight = 0;
+  for (const it of items) {
+    const len = (it.str || '').replace(/\s+/g, '').length;
+    if (!len) continue;
+    if (it.dir === 'rtl' || RTL_ITEM_CHAR_RE.test(it.str || '')) rtlWeight += len;
+    else if (/[A-Za-z0-9]/.test(it.str || '')) ltrWeight += len;
+  }
+
+  const isRtlLine = rtlWeight > 0 && rtlWeight >= ltrWeight;
+  if (!isRtlLine) {
+    return { ordered: items.slice().sort((a, b) => a.x - b.x), isRtlLine: false };
+  }
+
+  // Sort visually right-to-left (highest x first)
+  const desc = items.slice().sort((a, b) => b.x - a.x);
+  // Keep contiguous purely-LTR runs (e.g. embedded numbers/Latin) in ascending x order
+  const ordered = [];
+  let i = 0;
+  while (i < desc.length) {
+    if (!isRtlItem(desc[i]) && /[A-Za-z0-9]/.test(desc[i].str || '')) {
+      const ltrRun = [];
+      while (i < desc.length && !isRtlItem(desc[i]) && /[A-Za-z0-9.,:/%-]/.test(desc[i].str || '')) {
+        ltrRun.push(desc[i]);
+        i++;
+      }
+      ltrRun.sort((a, b) => a.x - b.x);
+      ordered.push(...ltrRun);
+    } else {
+      ordered.push(desc[i]);
+      i++;
+    }
+  }
+  return { ordered, isRtlLine: true };
+}
+
+// Convert a list of items on one visual line into clean text + inline em/strong spans + superscript markers.
+export function buildLineFromItems(items, fontStyles, pageNum, colIndex, colBounds) {
+  const { ordered: sorted, isRtlLine } = orderLineItems(items);
+  let text = '';
+  const emRanges = [];
+  const strongRanges = [];
+  const superMarks = [];
+
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let baseY = 0;
+  let baseYWeight = 0;
+  let mainHeight = 0;
+  let maxCharWeight = 0;
+  const heightPairs = [];
+  let boldChars = 0;
+  let totalChars = 0;
+
+  let prevItem = null;
+
+  for (const it of sorted) {
+    const rawStr = normalizeArabicPresentationForms(stripSoftHyphens(it.str));
+    const hadTrailingSoftHyphen = /\u00AD\s*$/.test(it.str);
+    if (!rawStr) continue;
+
+    const style = fontStyles.get(it.fontName) || { name: '', bold: false, italic: false, mono: false };
+    const isSuper = Boolean(it.isSuper);
+
+    if (it.x < x0) x0 = it.x;
+    if (it.x1 > x1) x1 = it.x1;
+    if (!isSuper) {
+      const w = Math.max(1, rawStr.trim().length);
+      baseY += it.y * w;
+      baseYWeight += w;
+      heightPairs.push([it.height, w]);
+      if (w > maxCharWeight) {
+        maxCharWeight = w;
+        mainHeight = it.height;
+      }
+    }
+
+    // Insert inter-item space when horizontal gap indicates a word boundary.
+    if (prevItem && text.length > 0 && !text.endsWith(' ') && !rawStr.startsWith(' ')) {
+      const gap = isRtlLine
+        ? (prevItem.x >= it.x1 ? prevItem.x - it.x1 : it.x - prevItem.x1)
+        : (it.x - prevItem.x1);
+      const refH = Math.max(prevItem.height, it.height, 8);
+      const avgCharW = prevItem.str.length > 0 && prevItem.width > 0
+        ? prevItem.width / prevItem.str.length
+        : refH * 0.45;
+      const spaceThreshold = isSuper ? Math.max(2.5, refH * 0.35) : Math.max(1.2, Math.min(refH * 0.22, avgCharW * 0.35));
+      if (gap > spaceThreshold) {
+        text += ' ';
+      }
+    }
+
+    const start = text.length;
+    text += rawStr;
+    const end = text.length;
+
+    const nonWs = rawStr.replace(/\s+/g, '').length;
+    totalChars += nonWs;
+    if (style.bold) boldChars += nonWs;
+
+    if (isSuper) {
+      const cleanMark = rawStr.trim().replace(/^[(\[]|[)\]]$/g, '');
+      if (FOOTNOTE_MARK_RE.test(cleanMark)) {
+        superMarks.push({ start, end, mark: cleanMark, atStart: start === 0 });
+      }
+    } else {
+      if (style.italic && nonWs > 0) emRanges.push([start, end]);
+      if (style.bold && nonWs > 0) strongRanges.push([start, end]);
+    }
+
+    prevItem = { ...it, hadTrailingSoftHyphen };
+  }
+
+  // Trim leading/trailing spaces and adjust offsets cleanly.
+  let leadTrim = 0;
+  while (leadTrim < text.length && text[leadTrim] === ' ') leadTrim++;
+  let trailTrim = text.length;
+  while (trailTrim > leadTrim && text[trailTrim - 1] === ' ') trailTrim--;
+
+  const trimmed = text.slice(leadTrim, trailTrim);
+  const shiftRange = ([s, e]) => [Math.max(0, s - leadTrim), Math.min(trimmed.length, e - leadTrim)];
+  const em = normalizeRanges(emRanges.map(shiftRange), trimmed.length);
+  const strong = normalizeRanges(strongRanges.map(shiftRange), trimmed.length);
+  const supers = superMarks
+    .map((m) => ({
+      start: Math.max(0, m.start - leadTrim),
+      end: Math.min(trimmed.length, m.end - leadTrim),
+      mark: m.mark,
+      atStart: m.start === leadTrim,
+    }))
+    .filter((m) => m.end > m.start);
+
+  const fontSize = heightPairs.length ? weightedMedian(heightPairs) : (mainHeight || sorted[0]?.height || 10);
+  const y = baseYWeight > 0 ? baseY / baseYWeight : (sorted[0]?.y || 0);
+  const endsWithSoftHyphen = Boolean(sorted[sorted.length - 1] && /\u00AD\s*$/.test(sorted[sorted.length - 1].str));
+
+  return {
+    page: pageNum,
+    col: colIndex,
+    colX0: colBounds[0],
+    colX1: colBounds[1],
+    x0: Number.isFinite(x0) ? x0 : 0,
+    x1: Number.isFinite(x1) ? x1 : 0,
+    y,
+    height: fontSize,
+    text: trimmed,
+    em,
+    strong,
+    supers,
+    allBold: totalChars > 0 && boldChars / totalChars >= 0.85,
+    endsWithSoftHyphen,
+  };
+}
+
+// Segment a page into ordered visual lines respecting full-width top/bottom zones and multi-column reading order.
+function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
+  const bands = buildPageSegments(rawItems);
+  if (!bands.length) return { lines: [], gutters: [] };
+
+  const gutters = detectColumnGutters(bands, pageW, pageH);
+  if (!gutters.length) {
+    const lines = [];
+    for (const band of bands) {
+      const allItems = band.segments.flatMap((s) => s.items);
+      const line = buildLineFromItems(allItems, fontStyles, pageNum, 0, [0, pageW]);
+      if (line.text) lines.push(line);
+    }
+    return { lines, gutters };
+  }
+
+  const colEdges = [0, ...gutters, pageW];
+  const colCount = gutters.length + 1;
+
+  // Classify each band against gutters. On 3-column pages, a 2-column-wide table/box beside a 3rd column
+  // (crossing only gutter 0 or only gutter 1) forms a 2-column zone rather than chopping the 3rd column row-by-row!
+  const classifyBand = (band) => {
+    const isEdgeBand = band.y <= pageH * 0.055 || band.y >= pageH * 0.945;
+    if (isEdgeBand) return 'full';
+    const crossed = gutters.map((g) => band.segments.some((seg) => seg.x0 < g - 6 && seg.x1 > g + 6));
+    if (gutters.length === 1) {
+      return crossed[0] ? 'full' : 'multi';
+    }
+    if (crossed[0] && crossed[1]) return 'full';
+    if (crossed[0]) return 'multi2R'; // spans cols 0+1 on left [0..g1], col 2 on right [g1..pageW]
+    if (crossed[1]) return 'multi2L'; // col 0 on left [0..g0], spans cols 1+2 on right [g0..pageW]
+    return 'multi';
+  };
+
+  const baseKinds = bands.map(classifyBand);
+  const rawKinds = baseKinds.slice();
+
+  // Smooth isolated non-crossing short lines inside or immediately trailing a spanning table/box (multi2R/multi2L):
+  // Always inspect `baseKinds` (genuine gutter-crossing bands) so trailing lines never chain down the page.
+  if (gutters.length === 2) {
+    const hasMiddleColSeg = (band) =>
+      band.segments.some((seg) => {
+        const cx = (seg.x0 + seg.x1) / 2;
+        return cx > gutters[0] && cx < gutters[1];
+      });
+    const hasLeftColSeg = (band) =>
+      band.segments.some((seg) => (seg.x0 + seg.x1) / 2 <= gutters[0]);
+    const hasRightColSeg = (band) =>
+      band.segments.some((seg) => (seg.x0 + seg.x1) / 2 >= gutters[1]);
+
+    const yGaps = [];
+    for (let k = 1; k < bands.length; k++) {
+      const dy = bands[k].y - bands[k - 1].y;
+      if (dy > 2 && dy < 40) yGaps.push(dy);
+    }
+    const medianStep = yGaps.length ? median(yGaps) : 12;
+    const maxWrapGap = Math.max(medianStep * 1.7, 16);
+
+    for (let i = 0; i < baseKinds.length; i++) {
+      if (baseKinds[i] !== 'multi') continue;
+      let prevSpan = null;
+      let prevSpanIdx = -1;
+      for (let j = i - 1; j >= Math.max(0, i - 3); j--) {
+        if (baseKinds[j] === 'multi2R' || baseKinds[j] === 'multi2L') {
+          prevSpan = baseKinds[j];
+          prevSpanIdx = j;
+          break;
+        }
+        if (baseKinds[j] === 'full') break;
+      }
+      if (!prevSpan) continue;
+      let nextSpan = null;
+      for (let j = i + 1; j <= Math.min(baseKinds.length - 1, i + 3); j++) {
+        if (baseKinds[j] === 'multi2R' || baseKinds[j] === 'multi2L') { nextSpan = baseKinds[j]; break; }
+        if (baseKinds[j] === 'full') break;
+      }
+      if (nextSpan === prevSpan) {
+        // Interior short line bracketed on both sides by genuine crossing bands of the same spanning table/box
+        rawKinds[i] = prevSpan;
+      } else if (i - prevSpanIdx <= 2) {
+        // At most 2 tightly-spaced trailing wrap-up lines directly below a genuine multi-line spanning table
+        let tightlySpaced = true;
+        for (let k = prevSpanIdx + 1; k <= i; k++) {
+          if (bands[k].y - bands[k - 1].y > maxWrapGap) {
+            tightlySpaced = false;
+            break;
+          }
+        }
+        if (!tightlySpaced) continue;
+        let spanSupport = 0;
+        for (let k = Math.max(0, prevSpanIdx - 5); k <= prevSpanIdx; k++) {
+          if (baseKinds[k] === prevSpan) spanSupport++;
+        }
+        if (spanSupport < 2) continue;
+
+        if (prevSpan === 'multi2R' && hasLeftColSeg(bands[i]) && !hasMiddleColSeg(bands[i])) {
+          let cleanGap = true;
+          for (let k = prevSpanIdx + 1; k < i; k++) {
+            if (hasMiddleColSeg(bands[k])) { cleanGap = false; break; }
+          }
+          if (cleanGap) {
+            for (let k = prevSpanIdx + 1; k <= i; k++) rawKinds[k] = 'multi2R';
+          }
+        } else if (prevSpan === 'multi2L' && hasMiddleColSeg(bands[i]) && !hasRightColSeg(bands[i])) {
+          let cleanGap = true;
+          for (let k = prevSpanIdx + 1; k < i; k++) {
+            if (hasLeftColSeg(bands[k]) && hasRightColSeg(bands[k])) { cleanGap = false; break; }
+          }
+          if (cleanGap) {
+            for (let k = prevSpanIdx + 1; k <= i; k++) rawKinds[k] = 'multi2L';
+          }
+        }
+      }
+    }
+  }
+
+  const zones = [];
+  let curZone = null;
+
+  for (let bi = 0; bi < bands.length; bi++) {
+    const band = bands[bi];
+    const kind = rawKinds[bi];
+
+    if (kind === 'full') {
+      curZone = null;
+      zones.push({ kind: 'full', bands: [band] });
+      continue;
+    }
+
+    const activeGutters =
+      kind === 'multi2R' ? [gutters[1]] :
+      kind === 'multi2L' ? [gutters[0]] :
+      gutters;
+    const activeEdges = [0, ...activeGutters, pageW];
+    const activeCols = activeGutters.length + 1;
+
+    if (!curZone || curZone.kind !== kind) {
+      curZone = {
+        kind,
+        edges: activeEdges,
+        cols: Array.from({ length: activeCols }, () => []),
+      };
+      zones.push(curZone);
+    }
+
+    const colBuckets = Array.from({ length: activeCols }, () => []);
+    for (const seg of band.segments) {
+      const cx = (seg.x0 + seg.x1) / 2;
+      let ci = activeCols - 1;
+      for (let k = 0; k < activeGutters.length; k++) {
+        if (cx <= activeGutters[k]) { ci = k; break; }
+      }
+      colBuckets[ci].push(...seg.items);
+    }
+    for (let ci = 0; ci < activeCols; ci++) {
+      if (colBuckets[ci].length) {
+        curZone.cols[ci].push({ y: band.y, items: colBuckets[ci] });
+      }
+    }
+  }
+
+  const lines = [];
+  for (const zone of zones) {
+    if (zone.kind === 'full') {
+      for (const band of zone.bands) {
+        const allItems = band.segments.flatMap((s) => s.items);
+        const line = buildLineFromItems(allItems, fontStyles, pageNum, -1, [0, pageW]);
+        if (line.text) lines.push(line);
+      }
+    } else {
+      for (let ci = 0; ci < zone.cols.length; ci++) {
+        const colBands = zone.cols[ci];
+        const bounds = [zone.edges[ci], zone.edges[ci + 1]];
+        for (const cb of colBands) {
+          const line = buildLineFromItems(cb.items, fontStyles, pageNum, ci, bounds);
+          if (line.text) lines.push(line);
+        }
+      }
+    }
+  }
+
+  return { lines, gutters };
+}
+
+function romanToIntSmall(s) {
+  const vals = { i: 1, v: 5, x: 10, l: 50, c: 100, d: 500, m: 1000 };
+  const low = String(s || '').toLowerCase();
+  let total = 0;
+  let prev = 0;
+  for (let i = low.length - 1; i >= 0; i--) {
+    const v = vals[low[i]] || 0;
+    if (!v) return null;
+    total += v < prev ? -v : v;
+    prev = v;
+  }
+  return total > 0 ? total : null;
+}
+
+function isPlausiblePageNumber(numStr, pageNum, totalPages, pdfLabel) {
+  if (!numStr) return false;
+  if (pdfLabel && numStr.toLowerCase() === pdfLabel.toLowerCase()) return true;
+  if (/^\d+$/.test(numStr)) {
+    const n = parseInt(numStr, 10);
+    // Reject years like "1984" on short documents; allow offset numbering (e.g. journal articles p. 412-430)
+    if (n >= 1000 && totalPages < 500) return false;
+    return n >= 1 && n <= Math.max(totalPages + 80, 300);
+  }
+  // Only treat lowercase Roman numerals (i, ii, iii, iv...) as standalone page numbers unless PDF page label matches;
+  // uppercase "II" / "IV" near top of a page is often a section/chapter heading!
+  if (/^[ivxlcdm]+$/.test(numStr)) {
+    const v = romanToIntSmall(numStr);
+    return Boolean(v && v <= Math.max(totalPages + 20, 60));
+  }
+  return false;
+}
+
+const EXPLICIT_RUNNING_HEAD_RE = /^(?:cite\s+as:|page\s+\d+|p\.\s*\d+|\d+\s+u\.\s*s\.|appendix\b)/i;
+
+// Detect repeated running headers/footers and standalone page numbers across all pages.
+// Handles generous top margins (e.g. Supreme Court "Cite as:" at ~15-19% from top) while
+// refusing to delete repeated body prose on narrow-margin pages!
+function stripRunningHeadsAndDetectLabels(pages, pdfPageLabels) {
+  // Compute typical body line spacing & font size across pages
+  const allSteps = [];
+  const allSizes = [];
+  for (const pg of pages) {
+    const byY = pg.lines.slice().sort((a, b) => a.y - b.y);
+    for (let k = 0; k < byY.length; k++) {
+      const w = byY[k].text.replace(/\s+/g, '').length;
+      if (w > 0) allSizes.push([byY[k].height, w]);
+      if (k > 0) {
+        const dy = byY[k].y - byY[k - 1].y;
+        if (dy > 4 && dy < 35) allSteps.push(dy);
+      }
+    }
+  }
+  const medBodySize = allSizes.length ? weightedMedian(allSizes) : 10;
+  const medLineStep = allSteps.length ? median(allSteps, medBodySize * 1.2) : medBodySize * 1.2;
+
+  // Identify top/bottom header/footer candidates on each page:
+  // A line is a running-head candidate only if it sits in the top 20% (top 1-2 lines) or bottom 15% (bottom 1-2 lines)
+  // AND is separated from body text OR visually distinct (smaller font, centered, or explicit header pattern).
+  const getEdgeCandidates = (pg) => {
+    const byY = pg.lines.slice().sort((a, b) => a.y - b.y);
+    const topCands = new Set();
+    const botCands = new Set();
+    if (!byY.length) return { topCands, botCands };
+
+    // Top 1..2 lines within top 20% of page
+    const topSlice = byY.slice(0, 2).filter((l) => l.y <= pg.height * 0.205);
+    if (topSlice.length > 0) {
+      const afterTopIdx = topSlice.length;
+      const nextBody = byY[afterTopIdx] || null;
+      const gapAfterBlock = nextBody ? nextBody.y - topSlice[topSlice.length - 1].y : Infinity;
+      const topGap0 = byY[1] ? byY[1].y - topSlice[0].y : Infinity;
+
+      for (let ti = 0; ti < topSlice.length; ti++) {
+        // A second top line can only be a running head if the first top line is also a running head
+        if (ti > 0 && !topCands.has(topSlice[0])) break;
+        const l = topSlice[ti];
+        const gapBelow = ti === 0 ? topGap0 : gapAfterBlock;
+        const isSeparated = gapBelow >= medLineStep * 1.42;
+        const isSmaller = l.height <= medBodySize * 0.94;
+        const isCentered = Math.abs((l.x0 + l.x1) / 2 - pg.width / 2) <= pg.width * 0.08 && (l.x1 - l.x0) < pg.width * 0.65;
+        const isExplicit = EXPLICIT_RUNNING_HEAD_RE.test(l.text);
+        const isVeryEdge = l.y <= pg.height * 0.095;
+        // Reject prose dialogue/sentences at normal body size & normal line spacing on narrow margins!
+        const looksLikeBodyProse =
+          !isSeparated && !isSmaller && !isCentered && !isExplicit &&
+          (l.text.length >= 25 || /["“”‘’?!]/.test(l.text));
+
+        if (!looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
+          topCands.add(l);
+        }
+      }
+    }
+
+    // Bottom 1..2 lines within bottom 15% of page
+    const botSlice = byY.slice(-2).filter((l) => l.y >= pg.height * 0.85);
+    if (botSlice.length > 0) {
+      const beforeBotIdx = byY.length - botSlice.length - 1;
+      const prevBody = beforeBotIdx >= 0 ? byY[beforeBotIdx] : null;
+      const gapBeforeBlock = prevBody ? botSlice[0].y - prevBody.y : Infinity;
+      const lastLine = botSlice[botSlice.length - 1];
+      const gapBeforeLast = byY.length >= 2 ? lastLine.y - byY[byY.length - 2].y : Infinity;
+
+      for (let bi = botSlice.length - 1; bi >= 0; bi--) {
+        // A second-from-bottom line can only be a running footer if the bottom-most line is also a running footer
+        if (bi < botSlice.length - 1 && !botCands.has(botSlice[botSlice.length - 1])) break;
+        const l = botSlice[bi];
+        const gapAbove = bi === botSlice.length - 1 ? gapBeforeLast : gapBeforeBlock;
+        const isSeparated = gapAbove >= medLineStep * 1.42;
+        const isSmaller = l.height <= medBodySize * 0.94;
+        const isCentered = Math.abs((l.x0 + l.x1) / 2 - pg.width / 2) <= pg.width * 0.08 && (l.x1 - l.x0) < pg.width * 0.65;
+        const isExplicit = EXPLICIT_RUNNING_HEAD_RE.test(l.text);
+        const isVeryEdge = l.y >= pg.height * 0.905;
+        const looksLikeBodyProse =
+          !isSeparated && !isSmaller && !isCentered && !isExplicit &&
+          (l.text.length >= 25 || /["“”‘’?!]/.test(l.text));
+
+        if (!looksLikeBodyProse && (isSeparated || isSmaller || isCentered || isExplicit || (isVeryEdge && l.text.length <= 80 && !/["“”]/.test(l.text)))) {
+          botCands.add(l);
+        }
+      }
+    }
+
+    return { topCands, botCands };
+  };
+
+  const pageCands = pages.map((pg) => getEdgeCandidates(pg));
+  const topCounts = new Map();
+  const botCounts = new Map();
+
+  for (let i = 0; i < pages.length; i++) {
+    const { topCands, botCands } = pageCands[i];
+    const topSeen = new Set();
+    const botSeen = new Set();
+    for (const line of topCands) {
+      const key = normalizeRunningHeaderKey(line.text);
+      if (key && key.length <= 120 && !topSeen.has(key)) {
+        topSeen.add(key);
+        topCounts.set(key, (topCounts.get(key) || 0) + 1);
+      }
+    }
+    for (const line of botCands) {
+      const key = normalizeRunningHeaderKey(line.text);
+      if (key && key.length <= 120 && !botSeen.has(key)) {
+        botSeen.add(key);
+        botCounts.set(key, (botCounts.get(key) || 0) + 1);
+      }
+    }
+  }
+
+  const repeatedTop = new Set();
+  const repeatedBot = new Set();
+  const minRepeat = pages.length >= 2 ? 2 : Infinity;
+  for (const [key, count] of topCounts) {
+    if (count >= minRepeat) repeatedTop.add(key);
+  }
+  for (const [key, count] of botCounts) {
+    if (count >= minRepeat) repeatedBot.add(key);
+  }
+
+  for (let i = 0; i < pages.length; i++) {
+    const pg = pages[i];
+    const { topCands, botCands } = pageCands[i];
+    const pdfLabel =
+      Array.isArray(pdfPageLabels) && typeof pdfPageLabels[i] === 'string' && pdfPageLabels[i].trim()
+        ? pdfPageLabels[i].trim()
+        : null;
+    let detectedNum = null;
+    const kept = [];
+
+    for (const line of pg.lines) {
+      const inTop = topCands.has(line);
+      const inBot = botCands.has(line);
+
+      if (inTop || inBot) {
+        const standaloneNum = extractStandalonePageNumber(line.text);
+        if (standaloneNum && isPlausiblePageNumber(standaloneNum, pg.page, pages.length, pdfLabel)) {
+          if (!detectedNum || inBot) detectedNum = standaloneNum;
+          continue;
+        }
+        const key = normalizeRunningHeaderKey(line.text);
+        const isRepeated = (inTop && repeatedTop.has(key)) || (inBot && repeatedBot.has(key));
+        if (isRepeated) {
+          const edgeNum = extractEdgePageNumber(line.text);
+          if (edgeNum && isPlausiblePageNumber(edgeNum, pg.page, pages.length, pdfLabel) && !detectedNum) {
+            detectedNum = edgeNum;
+          }
+          continue;
+        }
+      }
+      kept.push(line);
+    }
+
+    pg.pageLabel = pdfLabel || detectedNum || String(pg.page);
+    pg.lines = kept;
+  }
+}
+
+const LEGAL_CITE_RE = /^\d+\s+U\.\s*S\.\s+\d|^\d+\s+F\.\s*(?:2d|3d|4th|Supp)/i;
+const STREET_ADDR_RE = /^\d+\s+[A-Z][\w.-]+(?:\s+[A-Z][\w.-]+)?\s+(?:Drive|Dr\.?|Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Boulevard|Blvd\.?|Lane|Ln\.?|Way|Place|Pl\.?|Court|Ct\.?|Parkway|Pkwy\.?)\b/;
+
+function looksLikeNonFootnoteContent(fullText, restText) {
+  if (LEGAL_CITE_RE.test(fullText) || STREET_ADDR_RE.test(fullText)) return true;
+  // Reject table rows and chart axes that start with a number or are mostly digits/numbers
+  const trimmedRest = restText.trim();
+  if (/^\d/.test(trimmedRest)) return true;
+  const nonWs = trimmedRest.replace(/\s+/g, '');
+  if (!nonWs.length) return true;
+  const digits = (nonWs.match(/\d/g) || []).length;
+  const letters = (nonWs.match(/\p{L}/gu) || []).length;
+  if (letters < 4 || digits / nonWs.length > 0.35) return true;
+  return false;
+}
+
+// Extract bottom-of-page smaller-font footnotes from each page.
+// Requires either a matching superscript reference in body text on the page, a symbol/small leading superscript,
+// or a clear vertical footnote separation with prose text (never extracts citations, addresses, table rows, or chart axes).
+function extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords) {
+  const lowerY = pg.height * 0.72;
+  const maxFnSize = bodyFontSize * 0.88;
+  const maxSupFnSize = bodyFontSize * 0.92;
+
+  // Collect all superscript marks appearing mid-line in body text on this page
+  const pageBodyMarks = new Set();
+  for (const line of pg.lines) {
+    for (const sup of line.supers || []) {
+      if (!sup.atStart || line.y < lowerY) {
+        pageBodyMarks.add(sup.mark);
+      }
+    }
+  }
+
+  const isFootnoteStartLine = (line, prevLine, inActiveFnBlock) => {
+    if (line.y < lowerY) return null;
+    if (CAPTION_START_RE.test(line.text)) return null;
+
+    // Case 1: Leading superscript marker (e.g. LaTeX `†Work performed...` or `1Note text...`)
+    if (line.supers.length > 0 && line.supers[0].atStart && line.height <= maxSupFnSize) {
+      const sup = line.supers[0];
+      const rest = line.text.slice(sup.end).trim();
+      const mark = sup.mark;
+      const isSym = /^[*∗†‡§¶]$/.test(mark);
+      const numVal = /^\d+$/.test(mark) ? parseInt(mark, 10) : null;
+      const plausibleMark = isSym || pageBodyMarks.has(mark) || (numVal !== null && numVal >= 1 && numVal <= 60);
+      if (plausibleMark && rest.length >= 4 && !looksLikeNonFootnoteContent(line.text, rest)) {
+        return { mark, bodyStartOffset: line.text.indexOf(rest, sup.end), hasLeadingSuper: true };
+      }
+    }
+
+    // Case 2: Smaller font (>= 12% smaller than median body font) starting with marker + whitespace
+    if (line.height <= maxFnSize) {
+      const m = FOOTNOTE_LINE_RE.exec(line.text);
+      if (m && m[2].trim().length >= 4 && !looksLikeNonFootnoteContent(line.text, m[2])) {
+        const mark = m[1];
+        const isSym = /^[*∗†‡§¶]$/.test(mark);
+        const numVal = /^\d+$/.test(mark) ? parseInt(mark, 10) : null;
+        const matchedInBody = pageBodyMarks.has(mark);
+        const hasVerticalGap =
+          !prevLine ||
+          prevLine.col !== line.col ||
+          line.y - prevLine.y >= bodyFontSize * 1.45;
+        const startsLikeProse = /^[A-Z\u00C0-\u024F"'(\u2018\u201C]/.test(m[2].trim());
+
+        // Require EITHER a matching superscript in the body text on this page,
+        // OR (symbol / small integer 1..40 starting like prose AND separated from body text or continuing a footnote block)
+        if (
+          matchedInBody ||
+          ((isSym || (numVal !== null && numVal >= 1 && numVal <= 40)) &&
+            startsLikeProse &&
+            (hasVerticalGap || inActiveFnBlock))
+        ) {
+          return { mark, bodyStartOffset: line.text.indexOf(m[2], m[1].length), hasLeadingSuper: false };
+        }
+      }
+    }
+    return null;
+  };
+
+  // Scan within each column group in pg.lines; once a footnote starts in the lower band of a column,
+  // capture it and any immediately following smaller-font footnote/continuation lines in that column.
+  const bodyLines = [];
+  const footnotes = [];
+  let activeFn = null;
+  let activeCol = null;
+
+  for (let i = 0; i < pg.lines.length; i++) {
+    const line = pg.lines[i];
+    const prevLine = i > 0 ? pg.lines[i - 1] : null;
+    const fnStart = isFootnoteStartLine(line, prevLine, Boolean(activeFn && activeCol === line.col));
+
+    if (fnStart) {
+      const bodyText = line.text.slice(fnStart.bodyStartOffset).trim();
+      const shift = fnStart.bodyStartOffset;
+      activeFn = {
+        mark: fnStart.mark,
+        page: pg.page,
+        pageLabel: pg.pageLabel,
+        hasLeadingSuper: fnStart.hasLeadingSuper,
+        lines: [{
+          ...line,
+          text: bodyText,
+          em: normalizeRanges(line.em.map(([s, e]) => [s - shift, e - shift]), bodyText.length),
+          strong: normalizeRanges(line.strong.map(([s, e]) => [s - shift, e - shift]), bodyText.length),
+          supers: [],
+        }],
+      };
+      footnotes.push(activeFn);
+      activeCol = line.col;
+      continue;
+    }
+
+    if (
+      activeFn &&
+      line.col === activeCol &&
+      line.y >= lowerY &&
+      line.height <= maxSupFnSize &&
+      !CAPTION_START_RE.test(line.text) &&
+      line.y - activeFn.lines[activeFn.lines.length - 1].y <= bodyFontSize * 2.2
+    ) {
+      activeFn.lines.push(line);
+      continue;
+    }
+
+    activeFn = null;
+    activeCol = null;
+    bodyLines.push(line);
+  }
+
+  // Join lines inside each extracted footnote with proper hyphenation handling.
+  const builtFootnotes = footnotes.map((fn) => {
+    const joined = joinLinesIntoParagraph(fn.lines, documentHyphenWords, false);
+    return {
+      mark: fn.mark,
+      page: fn.page,
+      pageLabel: fn.pageLabel,
+      paragraphs: [joined.text],
+      ...(joined.em.length ? { em: joined.em } : {}),
+      ...(joined.strong.length ? { strong: joined.strong } : {}),
+    };
+  });
+
+  pg.lines = bodyLines;
+  pg.footnotes = builtFootnotes;
+}
+
+// Collect mid-line hyphenated compounds appearing across the document (e.g. "pre-training", "self-attention")
+// so line-break hyphenation joining preserves genuine compounds automatically.
+function collectDocumentHyphenWords(pages) {
+  const set = new Set();
+  const re = /\b([a-z]{2,14}-[a-z]{2,18})\b/gi;
+  for (const pg of pages) {
+    for (const line of pg.lines) {
+      let m;
+      while ((m = re.exec(line.text)) !== null) {
+        set.add(m[1].toLowerCase());
+      }
+    }
+  }
+  return set;
+}
+
+function shouldDeHyphenate(prevText, nextText, prevEndedSoftHyphen, documentHyphenWords) {
+  if (prevEndedSoftHyphen) return { join: true, stripHyphen: false };
+  if (!prevText || !nextText) return { join: false, stripHyphen: false };
+  // Only consider a single trailing hyphen (`-`, `\u2010`, `\u2011`), never `--`, `—`, `–`, or ` -`.
+  if (!/\p{L}[-\u2010\u2011]$/u.test(prevText)) return { join: false, stripHyphen: false };
+  if (/--$/.test(prevText)) return { join: false, stripHyphen: false };
+  // Capitalized second half (e.g. non-Euclidean, Trans-Atlantic): join directly while keeping the hyphen.
+  if (/^\p{Lu}/u.test(nextText)) return { join: true, stripHyphen: false };
+  // Next line must begin with a lowercase letter to join/de-hyphenate.
+  if (!/^\p{Ll}/u.test(nextText)) return { join: false, stripHyphen: false };
+
+  const prefixMatch = /([\p{L}]+)[-\u2010\u2011]$/u.exec(prevText);
+  const nextWordMatch = /^([\p{L}]+)/u.exec(nextText);
+  if (!prefixMatch || !nextWordMatch) return { join: false, stripHyphen: false };
+
+  const prefix = prefixMatch[1].toLowerCase();
+  const nextWord = nextWordMatch[1].toLowerCase();
+  const compound = `${prefix}-${nextWord}`;
+
+  // If the hyphenated compound appears mid-line in this document, keep the hyphen (no space!).
+  if (documentHyphenWords && documentHyphenWords.has(compound)) {
+    return { join: true, stripHyphen: false };
+  }
+  if (KEEP_HYPHEN_PREFIXES.has(prefix)) {
+    return { join: true, stripHyphen: false };
+  }
+  if (CONDITIONAL_HYPHEN_PREFIXES.has(prefix)) {
+    const rootRe = CONDITIONAL_HYPHEN_ROOTS[prefix];
+    if (rootRe && rootRe.test(nextWord)) {
+      return { join: true, stripHyphen: false };
+    }
+  }
+  return { join: true, stripHyphen: true };
+}
+
+function joinLinesIntoParagraph(lines, documentHyphenWords, trackPageBreaks = true) {
+  let text = '';
+  const em = [];
+  const strong = [];
+  const supers = [];
+  const pageBreaks = [];
+  let startPage = lines[0]?.page || 1;
+  let startPageLabel = lines[0]?.pageLabel || String(startPage);
+  let lastPage = startPage;
+  let prevEndedSoftHyphen = false;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const lineText = line.text;
+    if (!lineText) continue;
+
+    let offset;
+    if (text.length === 0) {
+      offset = 0;
+      text = lineText;
+    } else {
+      const hy = shouldDeHyphenate(text, lineText, prevEndedSoftHyphen, documentHyphenWords);
+      if (hy.join) {
+        if (hy.stripHyphen) {
+          text = text.slice(0, -1);
+          // Clamp any ranges that ended on the stripped hyphen.
+          for (const r of em) { if (r[1] > text.length) r[1] = text.length; }
+          for (const r of strong) { if (r[1] > text.length) r[1] = text.length; }
+        }
+        offset = text.length;
+        text += lineText;
+      } else {
+        text += ' ';
+        offset = text.length;
+        text += lineText;
+      }
+    }
+
+    if (trackPageBreaks && line.page !== lastPage) {
+      pageBreaks.push({ offset, page: line.page, pageLabel: line.pageLabel });
+      lastPage = line.page;
+    }
+
+    for (const [s, e] of line.em || []) {
+      em.push([s + offset, e + offset]);
+    }
+    for (const [s, e] of line.strong || []) {
+      strong.push([s + offset, e + offset]);
+    }
+    for (const sup of line.supers || []) {
+      supers.push({
+        start: sup.start + offset,
+        end: sup.end + offset,
+        mark: sup.mark,
+        page: line.page,
+      });
+    }
+
+    prevEndedSoftHyphen = Boolean(line.endsWithSoftHyphen);
+  }
+
+  return {
+    text,
+    em: normalizeRanges(em, text.length),
+    strong: normalizeRanges(strong, text.length),
+    supers,
+    page: startPage,
+    pageLabel: startPageLabel,
+    endPage: lastPage,
+    pageBreaks,
+  };
+}
+
+function classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWords) {
+  // Compute normal line leading across body lines.
+  const leadings = [];
+  for (const pg of pages) {
+    for (let i = 1; i < pg.lines.length; i++) {
+      const prev = pg.lines[i - 1];
+      const cur = pg.lines[i];
+      if (cur.col !== prev.col) continue;
+      if (Math.abs(cur.height - bodyFontSize) > bodyFontSize * 0.15) continue;
+      const dy = cur.y - prev.y;
+      if (dy > bodyFontSize * 0.8 && dy < bodyFontSize * 2.2) {
+        leadings.push(dy);
+      }
+    }
+  }
+  const normalLeading = median(leadings, bodyFontSize * 1.25);
+
+  // Compute distinct heading font-size tiers (>= 1.18 * bodyFontSize) to assign heading levels 1..6.
+  const headingSizeThreshold = bodyFontSize * 1.18;
+  const headingBuckets = [];
+  for (const pg of pages) {
+    for (const line of pg.lines) {
+      if (line.height >= headingSizeThreshold && line.text.length <= 220) {
+        const rounded = Math.round(line.height * 2) / 2;
+        if (!headingBuckets.some((b) => Math.abs(b - rounded) <= 0.6)) {
+          headingBuckets.push(rounded);
+        }
+      }
+    }
+  }
+  headingBuckets.sort((a, b) => b - a);
+
+  const headingLevelForLine = (line, prevLine) => {
+    const text = line.text;
+    if (!text || text.length > 160) return 0;
+    if (CAPTION_START_RE.test(text)) return 0;
+    if (/^\d+$/.test(text)) return 0;
+    // Reject long prose sentences that happen to be set in a slightly larger font (e.g. permission notices).
+    if (text.length > 60 && /[.!?]$/.test(text)) return 0;
+
+    // Primary rule: font size >= 1.18 * median body font size.
+    if (line.height >= headingSizeThreshold && !/[,;]$/.test(text)) {
+      const idx = headingBuckets.findIndex((b) => Math.abs(b - line.height) <= 0.75);
+      return Math.min(6, Math.max(1, (idx === -1 ? 1 : idx + 1)));
+    }
+
+    // Secondary rule: standalone short bold numbered/named section heading (e.g. "2 Related Work", "2.1 Encoder", "Abstract").
+    if (
+      line.allBold &&
+      text.length <= 100 &&
+      line.height >= bodyFontSize * 0.98 &&
+      !/[.!?,;]$/.test(text) &&
+      (line.height >= bodyFontSize * 1.07 ||
+        !prevLine ||
+        prevLine.col !== line.col ||
+        line.y - prevLine.y > normalLeading * 1.18)
+    ) {
+      const secNum = /^(\d+(?:\.\d+)*|[A-Z])\.?\s+[A-Z]/.exec(text);
+      if (secNum) {
+        const depth = secNum[1].includes('.') ? secNum[1].split('.').length : 1;
+        return Math.min(6, depth + 1);
+      }
+      if (/^(?:abstract|introduction|background|related work|method|methods|methodology|experiments|results|discussion|conclusion|conclusions|acknowledgments?|references|appendix|bibliography|preface|foreword|epilogue)$/i.test(text)) {
+        return 2;
+      }
+    }
+
+    return 0;
+  };
+
+  // Compute per-column left & right margins per page for indent & short-line paragraph break detection.
+  const colMargins = new Map();
+  for (const pg of pages) {
+    const byCol = new Map();
+    for (const line of pg.lines) {
+      if (Math.abs(line.height - bodyFontSize) > bodyFontSize * 0.2) continue;
+      if (!byCol.has(line.col)) byCol.set(line.col, { xs: [], x1s: [] });
+      byCol.get(line.col).xs.push(line.x0);
+      byCol.get(line.col).x1s.push(line.x1);
+    }
+    for (const [col, data] of byCol) {
+      data.xs.sort((a, b) => a - b);
+      data.x1s.sort((a, b) => a - b);
+      const left = data.xs[Math.floor(data.xs.length * 0.15)] ?? 0;
+      const right = data.x1s[Math.floor(data.x1s.length * 0.85)] ?? pg.width;
+      colMargins.set(`${pg.page}:${col}`, { left, right, width: Math.max(40, right - left) });
+    }
+  }
+
+  // Build ordered stream of lines with heading levels attached.
+  const allLines = [];
+  for (const pg of pages) {
+    for (let i = 0; i < pg.lines.length; i++) {
+      const line = pg.lines[i];
+      const prev = i > 0 ? pg.lines[i - 1] : null;
+      line.pageLabel = pg.pageLabel;
+      line.headingLevel = headingLevelForLine(line, prev);
+      allLines.push(line);
+    }
+  }
+
+  const rawBlocks = [];
+  let curBlock = null;
+
+  const flushBlock = () => {
+    if (!curBlock || !curBlock.lines.length) {
+      curBlock = null;
+      return;
+    }
+    const joined = joinLinesIntoParagraph(curBlock.lines, documentHyphenWords, true);
+    if (joined.text) {
+      rawBlocks.push({
+        kind: curBlock.kind,
+        level: curBlock.level,
+        ...joined,
+      });
+    }
+    curBlock = null;
+  };
+
+  for (let i = 0; i < allLines.length; i++) {
+    const line = allLines[i];
+    const margin = colMargins.get(`${line.page}:${line.col}`) || {
+      left: line.colX0,
+      right: line.colX1,
+      width: Math.max(40, line.colX1 - line.colX0),
+    };
+
+    if (line.headingLevel > 0) {
+      // Merge consecutive lines of the same multi-line heading (same page, same col, same size/level, tight leading).
+      if (
+        curBlock &&
+        curBlock.kind === 'h' &&
+        curBlock.level === line.headingLevel &&
+        curBlock.lines[curBlock.lines.length - 1].page === line.page &&
+        curBlock.lines[curBlock.lines.length - 1].col === line.col &&
+        Math.abs(curBlock.lines[curBlock.lines.length - 1].height - line.height) <= 0.8 &&
+        line.y - curBlock.lines[curBlock.lines.length - 1].y <= line.height * 1.55
+      ) {
+        curBlock.lines.push(line);
+        continue;
+      }
+      flushBlock();
+      curBlock = { kind: 'h', level: line.headingLevel, lines: [line] };
+      continue;
+    }
+
+    // Current line is prose.
+    if (!curBlock || curBlock.kind !== 'p') {
+      flushBlock();
+      curBlock = { kind: 'p', level: 0, lines: [line] };
+      continue;
+    }
+
+    const prev = curBlock.lines[curBlock.lines.length - 1];
+    const prevMargin = colMargins.get(`${prev.page}:${prev.col}`) || margin;
+    const samePageAndCol = line.page === prev.page && line.col === prev.col;
+    const isBullet = BULLET_START_RE.test(line.text);
+    const isCaption = CAPTION_START_RE.test(line.text);
+    const isIndented = line.x0 - margin.left >= Math.max(8, bodyFontSize * 0.7) &&
+      line.x0 - margin.left <= margin.width * 0.35;
+    const prevEndedHyphen = prev.endsWithSoftHyphen || (/\p{L}[-\u2010\u2011]$/u.test(prev.text) && !/--$/.test(prev.text));
+    const prevEndedTerminal = /[.!?]["'”’)\]]*$/.test(prev.text);
+    const startsLower = /^\p{Ll}/u.test(line.text);
+
+    let startNewParagraph = false;
+
+    if (isBullet || isCaption) {
+      startNewParagraph = true;
+    } else if (samePageAndCol) {
+      const dy = line.y - prev.y;
+      const gapBreak = dy > normalLeading * 1.35 || dy < -bodyFontSize * 0.5;
+      const prevShort = prevMargin.right - prev.x1 > Math.max(bodyFontSize * 2.5, prevMargin.width * 0.22);
+      if (gapBreak) {
+        startNewParagraph = true;
+      } else if (isIndented && !prevEndedHyphen && (prevEndedTerminal || !startsLower)) {
+        startNewParagraph = true;
+      } else if (prevShort && prevEndedTerminal && !startsLower) {
+        startNewParagraph = true;
+      }
+    } else {
+      // Column break or page break: merge seamlessly when prose flows across the boundary,
+      // but never merge into a figure/table/diagram in a different font size or full-width zone.
+      const prevWidthRatio = (prev.x1 - prevMargin.left) / Math.max(1, prevMargin.width);
+      const fontSizeJump = Math.abs(line.height - prev.height) > bodyFontSize * 0.14;
+      const zoneChangedToFull = prev.col >= 0 && line.col === -1;
+      const backwardSamePageCol =
+        line.page === prev.page && prev.col > line.col && line.y >= prev.y - bodyFontSize;
+      if (fontSizeJump || zoneChangedToFull || backwardSamePageCol) {
+        startNewParagraph = true;
+      } else if (prevEndedHyphen || !prevEndedTerminal || startsLower) {
+        startNewParagraph = false;
+      } else if (isIndented || prevWidthRatio < 0.78) {
+        startNewParagraph = true;
+      } else {
+        startNewParagraph = false;
+      }
+    }
+
+    if (startNewParagraph) {
+      flushBlock();
+      curBlock = { kind: 'p', level: 0, lines: [line] };
+    } else {
+      curBlock.lines.push(line);
+    }
+  }
+  flushBlock();
+
+  return rawBlocks;
+}
+
+// Resolve a PDF outline tree (from doc.getOutline()) into a clean tree with 1-based page numbers.
+async function resolveOutlineTree(doc, items, depth = 0) {
+  if (!Array.isArray(items) || !items.length) return [];
+  const out = [];
+  for (const item of items) {
+    const label = collapseProseWhitespace(item?.title || '');
+    let page = null;
+    try {
+      let dest = item?.dest;
+      if (typeof dest === 'string') {
+        dest = await doc.getDestination(dest);
+      }
+      if (Array.isArray(dest) && dest.length > 0) {
+        if (typeof dest[0] === 'number') {
+          page = dest[0] + 1;
+        } else if (dest[0] && typeof dest[0] === 'object') {
+          const idx = await doc.getPageIndex(dest[0]);
+          if (Number.isInteger(idx) && idx >= 0) page = idx + 1;
+        }
+      }
+    } catch {
+      // Unresolvable outline destination; keep children if any.
+    }
+    const children = await resolveOutlineTree(doc, item?.items || [], depth + 1);
+    if (label || children.length) {
+      out.push({
+        label: label || 'Section',
+        page,
+        depth,
+        children,
+      });
+    }
+  }
+  return out;
+}
+
+function normHeadingForMatch(s) {
+  return collapseProseWhitespace(s || '')
+    .toLowerCase()
+    .replace(/^\d+(?:\.\d+)*\.?\s*/, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+function findBlockIndexForOutlineEntry(blocks, entry, minIdx) {
+  if (!entry.page) return -1;
+  const targetNorm = normHeadingForMatch(entry.label);
+
+  // First look for a matching heading on entry.page at or after minIdx.
+  if (targetNorm) {
+    for (let i = minIdx; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (b.page > entry.page) break;
+      if (b.page < entry.page) continue;
+      if (b.kind === 'h') {
+        const bn = normHeadingForMatch(b.text);
+        if (bn && (bn === targetNorm || bn.includes(targetNorm) || targetNorm.includes(bn))) {
+          return i;
+        }
+      }
+    }
+  }
+
+  // Fallback: first block on or after entry.page.
+  for (let i = minIdx; i < blocks.length; i++) {
+    if (blocks[i].page >= entry.page) return i;
+  }
+  return -1;
+}
+
+function flattenOutline(tree, out = []) {
+  for (const node of tree) {
+    out.push(node);
+    if (node.children?.length) flattenOutline(node.children, out);
+  }
+  return out;
+}
+
+function splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, shortTitle) {
+  const sections = [];
+
+  if (outlineTree && outlineTree.length > 0) {
+    const flatAll = flattenOutline(outlineTree);
+    // Avoid creating 100 tiny chapters from deeply nested outlines: pick split depth cleanly.
+    let splitCandidates = flatAll.filter((n) => n.page !== null);
+    if (splitCandidates.length > 60) {
+      const shallow = splitCandidates.filter((n) => n.depth <= 1);
+      splitCandidates = shallow.length >= 2 && shallow.length <= 60
+        ? shallow
+        : splitCandidates.filter((n) => n.depth === 0);
+    }
+
+    // Resolve start block indices monotonically.
+    let cursor = 0;
+    const resolved = [];
+    for (const node of splitCandidates) {
+      const idx = findBlockIndexForOutlineEntry(rawBlocks, node, cursor);
+      if (idx !== -1) {
+        resolved.push({ node, startIdx: idx });
+        cursor = idx;
+      }
+    }
+
+    // Group entries that land on the exact same startIdx (e.g. Part -> Chapter 1 at same block).
+    const deduped = [];
+    for (const r of resolved) {
+      if (deduped.length > 0 && deduped[deduped.length - 1].startIdx === r.startIdx) {
+        deduped[deduped.length - 1].aliases.push(r.node);
+      } else {
+        deduped.push({ primary: r.node, startIdx: r.startIdx, aliases: [r.node] });
+      }
+    }
+
+    if (deduped.length > 0) {
+      if (deduped[0].startIdx > 0) {
+        sections.push({
+          title: shortTitle || 'Opening',
+          depth: 0,
+          tocPath: [shortTitle || 'Opening'],
+          blocks: rawBlocks.slice(0, deduped[0].startIdx),
+          outlineNodes: [],
+        });
+      }
+      for (let i = 0; i < deduped.length; i++) {
+        const start = deduped[i].startIdx;
+        const end = i + 1 < deduped.length ? deduped[i + 1].startIdx : rawBlocks.length;
+        const slice = rawBlocks.slice(start, end);
+        if (!slice.length) continue;
+        sections.push({
+          title: deduped[i].primary.label,
+          depth: deduped[i].primary.depth || 0,
+          tocPath: [deduped[i].primary.label],
+          blocks: slice,
+          outlineNodes: deduped[i].aliases,
+        });
+      }
+    }
+  }
+
+  // Fallback 1: split on detected major headings (level <= 2) when no outline produced sections.
+  if (sections.length === 0) {
+    const majorIndices = [];
+    for (let i = 0; i < rawBlocks.length; i++) {
+      if (rawBlocks[i].kind === 'h' && rawBlocks[i].level <= 2) {
+        if (i === 0) continue;
+        // Require at least one prose paragraph (or substantial text) since the previous split so
+        // title/author/affiliation headers never splinter into tiny empty chapters.
+        const prevStart = majorIndices.length > 0 ? majorIndices[majorIndices.length - 1] : 0;
+        const sliceSoFar = rawBlocks.slice(prevStart, i);
+        const proseCount = sliceSoFar.filter((b) => b.kind === 'p').length;
+        const charsSoFar = sliceSoFar.reduce((s, b) => s + b.text.length, 0);
+        if (proseCount === 0 && charsSoFar < 200) continue;
+        majorIndices.push(i);
+      }
+    }
+
+    if (majorIndices.length >= 2 && majorIndices.length <= 40) {
+      if (majorIndices[0] > 0) {
+        sections.push({
+          title: shortTitle || 'Opening',
+          depth: 0,
+          tocPath: [shortTitle || 'Opening'],
+          blocks: rawBlocks.slice(0, majorIndices[0]),
+          outlineNodes: [],
+        });
+      }
+      for (let i = 0; i < majorIndices.length; i++) {
+        const start = majorIndices[i];
+        const end = i + 1 < majorIndices.length ? majorIndices[i + 1] : rawBlocks.length;
+        const slice = rawBlocks.slice(start, end);
+        if (!slice.length) continue;
+        const title = collapseProseWhitespace(rawBlocks[start].text).slice(0, 120) || `Section ${i + 1}`;
+        sections.push({
+          title,
+          depth: Math.max(0, (rawBlocks[start].level || 1) - 1),
+          tocPath: [title],
+          blocks: slice,
+          outlineNodes: [],
+        });
+      }
+    }
+  }
+
+  // Fallback 2: clean ~15-page sections (or a single section for <= 15 pages).
+  if (sections.length === 0) {
+    const chunkSize = 15;
+    if (pageCount <= chunkSize) {
+      sections.push({
+        title: shortTitle || 'Document',
+        depth: 0,
+        tocPath: [shortTitle || 'Document'],
+        blocks: rawBlocks,
+        outlineNodes: [],
+      });
+    } else {
+      for (let startPage = 1; startPage <= pageCount; startPage += chunkSize) {
+        const endPage = Math.min(pageCount, startPage + chunkSize - 1);
+        const slice = rawBlocks.filter((b) => b.page >= startPage && b.page <= endPage);
+        if (!slice.length) continue;
+        const startLabel = pages[startPage - 1]?.pageLabel || String(startPage);
+        const endLabel = pages[endPage - 1]?.pageLabel || String(endPage);
+        const title = startPage === endPage ? `Page ${startLabel}` : `Pages ${startLabel}–${endLabel}`;
+        sections.push({
+          title,
+          depth: 0,
+          tocPath: [title],
+          blocks: slice,
+          outlineNodes: [],
+        });
+      }
+    }
+  }
+
+  return sections;
+}
+
+// Attach page footnotes to body blocks inside the chapter that owns that page.
+function attachFootnotesToChapter(chapterBlocks, chapterId, footnotesByPage) {
+  const chapterFootnotes = [];
+  const pagesInChapter = new Set();
+  for (const b of chapterBlocks) {
+    pagesInChapter.add(b.page);
+    if (Array.isArray(b.pages) && b.pages.length === 2) {
+      for (let p = b.pages[0]; p <= b.pages[1]; p++) pagesInChapter.add(p);
+    }
+  }
+
+  const orderedPages = [...pagesInChapter].sort((a, b) => a - b);
+
+  for (const pgNum of orderedPages) {
+    const fns = footnotesByPage.get(pgNum);
+    if (!fns || !fns.length) continue;
+    footnotesByPage.delete(pgNum);
+
+    // Candidate blocks that contain text from this page (prefer prose blocks).
+    const pageBlocks = chapterBlocks.filter(
+      (b) =>
+        b.page === pgNum ||
+        (Array.isArray(b.pages) && b.pages[0] <= pgNum && b.pages[1] >= pgNum)
+    );
+    const proseBlocks = pageBlocks.filter((b) => b.kind === 'p');
+    const fallbackBlock = proseBlocks[proseBlocks.length - 1] || pageBlocks[pageBlocks.length - 1];
+    if (!fallbackBlock) continue;
+
+    for (const fn of fns) {
+      const fnId = `${chapterId}:fn${chapterFootnotes.length + 1}`;
+      let matchedBlock = null;
+      let matchedSuper = null;
+
+      // Look for a matching superscript marker on this page.
+      for (const blk of pageBlocks) {
+        if (!blk._supers || !blk._supers.length) continue;
+        const supIdx = blk._supers.findIndex(
+          (s) => !s.used && s.page === pgNum && s.mark === fn.mark
+        );
+        if (supIdx !== -1) {
+          matchedBlock = blk;
+          matchedSuper = blk._supers[supIdx];
+          matchedSuper.used = true;
+          break;
+        }
+      }
+
+      const caller = matchedBlock || fallbackBlock;
+      if (!caller._pendingRefs) caller._pendingRefs = [];
+      caller._pendingRefs.push({
+        fnId,
+        mark: fn.mark,
+        sup: matchedSuper,
+      });
+
+      chapterFootnotes.push({
+        id: fnId,
+        mark: fn.mark,
+        block: caller.id,
+        page: fn.page,
+        pageLabel: fn.pageLabel,
+        paragraphs: fn.paragraphs,
+        ...(fn.em ? { em: fn.em } : {}),
+        ...(fn.strong ? { strong: fn.strong } : {}),
+      });
+    }
+  }
+
+  // Strip matched superscript markers from block.text and compute exact UTF-16 refs/ranges/pageBreaks.
+  for (const blk of chapterBlocks) {
+    const pending = blk._pendingRefs || [];
+    delete blk._pendingRefs;
+    delete blk._supers;
+    if (!pending.length) continue;
+
+    // Sort deletions from highest offset to lowest so earlier offsets stay valid,
+    // while tracking exact final ref positions.
+    const matched = pending.filter((p) => p.sup).sort((a, b) => a.sup.start - b.sup.start);
+    const unmatched = pending.filter((p) => !p.sup);
+
+    const refs = [];
+    let removedSoFar = 0;
+
+    for (const item of matched) {
+      const s = item.sup.start - removedSoFar;
+      const e = item.sup.end - removedSoFar;
+      const len = e - s;
+      if (s >= 0 && e <= blk.text.length && len > 0) {
+        blk.text = blk.text.slice(0, s) + blk.text.slice(e);
+        const shiftPos = (pos) => (pos <= s ? pos : pos >= e ? pos - len : s);
+        if (blk.em) blk.em = normalizeRanges(blk.em.map(([a, b]) => [shiftPos(a), shiftPos(b)]), blk.text.length);
+        if (blk.strong) blk.strong = normalizeRanges(blk.strong.map(([a, b]) => [shiftPos(a), shiftPos(b)]), blk.text.length);
+        if (blk.pageBreaks) {
+          for (const pb of blk.pageBreaks) pb.offset = shiftPos(pb.offset);
+        }
+        removedSoFar += len;
+        refs.push({ at: s, id: item.fnId, mark: item.mark });
+      } else {
+        refs.push({ at: blk.text.length, id: item.fnId, mark: item.mark });
+      }
+    }
+
+    for (const item of unmatched) {
+      refs.push({ at: blk.text.length, id: item.fnId, mark: item.mark });
+    }
+
+    if (blk.em && !blk.em.length) delete blk.em;
+    if (blk.strong && !blk.strong.length) delete blk.strong;
+
+    refs.sort((a, b) => a.at - b.at);
+    blk.refs = refs;
+    blk.fn = [...new Set(refs.map((r) => r.id))];
+  }
+
+  return chapterFootnotes;
+}
+
+function inferPageOneTitle(pages, bodyFontSize) {
+  if (!pages.length) return '';
+  const p1 = pages[0];
+  const topLines = p1.lines.filter(
+    (l) => l.y <= p1.height * 0.42 && l.height >= bodyFontSize * 1.18 && l.text.length >= 3 && l.text.length <= 200
+  );
+  if (!topLines.length) return '';
+
+  let maxH = 0;
+  for (const l of topLines) {
+    if (l.height > maxH) maxH = l.height;
+  }
+  const titleLines = [];
+  for (const l of topLines) {
+    if (Math.abs(l.height - maxH) <= 0.8) {
+      if (titleLines.length > 0 && l.y - titleLines[titleLines.length - 1].y > maxH * 2.2) {
+        break;
+      }
+      titleLines.push(l);
+    } else if (titleLines.length > 0) {
+      break;
+    }
+  }
+  return collapseProseWhitespace(titleLines.map((l) => l.text).join(' '));
+}
+
+export async function importPdfBuffer(archiveDir, buffer, filename = 'document.pdf', options = {}) {
+  if (!archiveDir || typeof archiveDir !== 'string') {
+    throw httpError(400, 'Archive directory is required.');
+  }
+  if (!Buffer.isBuffer(buffer) && !(buffer instanceof Uint8Array)) {
+    throw httpError(400, 'PDF buffer is required.');
+  }
+  const buf = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer);
+  if (buf.length === 0) {
+    throw httpError(400, 'PDF file is empty.');
+  }
+
+  // Validate %PDF- magic bytes within the first 1024 bytes (per PDF spec).
+  const headSlice = buf.subarray(0, Math.min(buf.length, 1024));
+  if (headSlice.indexOf(Buffer.from('%PDF-')) === -1) {
+    throw httpError(400, 'File is not a valid PDF document.');
+  }
+
+  // Compute sourceHash before handing a copy to pdfjs-dist (pdfjs transfers data.buffer and detaches it).
+  const sourceHash = computeSourceHash(buf);
+
+  let loadingTask = null;
+  let doc = null;
+
+  try {
+    loadingTask = pdfjsLib.getDocument({
+      data: new Uint8Array(buf),
+      disableWorker: true,
+      useSystemFonts: false,
+      disableFontFace: true,
+      fontExtraProperties: true,
+      isEvalSupported: false,
+      standardFontDataUrl: STANDARD_FONT_DATA_URL,
+      cMapUrl: CMAP_URL,
+      cMapPacked: true,
+      verbosity: 0,
+    });
+    doc = await loadingTask.promise;
+  } catch (err) {
+    if (loadingTask) {
+      await loadingTask.destroy().catch(() => {});
+    }
+    if (
+      err &&
+      (err.name === 'PasswordException' ||
+        /password/i.test(String(err.name || '')) ||
+        err.code === pdfjsLib.PasswordResponses?.NEED_PASSWORD ||
+        err.code === pdfjsLib.PasswordResponses?.INCORRECT_PASSWORD)
+    ) {
+      throw httpError(400, 'This PDF is password-protected and cannot be read.');
+    }
+    throw httpError(400, 'File is not a valid PDF document.');
+  }
+
+  try {
+    const pageCount = doc.numPages || 0;
+    if (pageCount < 1) {
+      throw httpError(400, 'File is not a valid PDF document.');
+    }
+
+    const [metaObj, pdfPageLabels, rawOutline] = await Promise.all([
+      doc.getMetadata().catch(() => null),
+      doc.getPageLabels().catch(() => null),
+      doc.getOutline().catch(() => null),
+    ]);
+
+    const parsedMeta = parsePdfMetadata(metaObj, filename);
+    const fontStyles = new Map();
+    const pageSizes = [];
+    const pages = [];
+    let totalNonWsChars = 0;
+
+    for (let pageNum = 1; pageNum <= pageCount; pageNum++) {
+      const page = await doc.getPage(pageNum);
+      const vp = page.getViewport({ scale: 1 });
+      const width = Math.round(vp.width * 100) / 100;
+      const height = Math.round(vp.height * 100) / 100;
+      pageSizes.push({ page: pageNum, width, height });
+
+      const tc = await page.getTextContent();
+
+      // Resolve real embedded font names lazily (calling getOperatorList only when unseen fonts appear).
+      let needOpList = false;
+      for (const fn of Object.keys(tc.styles || {})) {
+        if (fontStyles.has(fn)) continue;
+        if (page.commonObjs.has(fn)) {
+          fontStyles.set(fn, classifyFontStyle(fn, page.commonObjs.get(fn), tc.styles[fn]));
+        } else {
+          needOpList = true;
+        }
+      }
+      if (needOpList) {
+        await page.getOperatorList().catch(() => {});
+        for (const fn of Object.keys(tc.styles || {})) {
+          if (fontStyles.has(fn)) continue;
+          const fobj = page.commonObjs.has(fn) ? page.commonObjs.get(fn) : null;
+          fontStyles.set(fn, classifyFontStyle(fn, fobj, tc.styles[fn]));
+        }
+      }
+
+      const rawItems = [];
+      for (const item of tc.items || []) {
+        if (!item || typeof item.str !== 'string') continue;
+        const cleanCheck = item.str.replace(/[\s\u00AD]+/g, '');
+        if (!cleanCheck) continue;
+        totalNonWsChars += cleanCheck.length;
+
+        const tx = pdfjsLib.Util.transform(vp.transform, item.transform);
+        const x = tx[4];
+        const y = tx[5];
+        if (isRotatedMarginItem(tx, x, y, width, height)) continue;
+
+        const itemH = Math.hypot(tx[2], tx[3]) || item.height || Math.hypot(tx[0], tx[1]) || 10;
+        const itemW = typeof item.width === 'number' && item.width >= 0 ? item.width : Math.abs(tx[0]) * item.str.length * 0.5;
+
+        rawItems.push({
+          str: item.str,
+          x,
+          x1: x + itemW,
+          width: itemW,
+          y,
+          height: itemH,
+          fontName: item.fontName || '',
+          dir: item.dir || '',
+        });
+      }
+
+      const { lines } = extractOrderedPageLines(rawItems, fontStyles, pageNum, width, height);
+      pages.push({ page: pageNum, width, height, pageLabel: String(pageNum), lines, footnotes: [] });
+    }
+
+    // Determine running headers/footers and page labels.
+    stripRunningHeadsAndDetectLabels(pages, pdfPageLabels);
+
+    const avgCharsPerPage = totalNonWsChars / Math.max(1, pageCount);
+    const emptyTextPages = pages.filter(
+      (p) => p.lines.reduce((s, l) => s + l.text.replace(/\s+/g, '').length, 0) < 10
+    ).length;
+    const scanned = avgCharsPerPage < 15 || (pageCount >= 3 && emptyTextPages / pageCount >= 0.75);
+    const hasTextLayer = !scanned;
+
+    // Compute median body font size across non-header/non-footer lines.
+    const fontSizeSamples = [];
+    for (const pg of pages) {
+      for (const l of pg.lines) {
+        const w = l.text.replace(/\s+/g, '').length;
+        if (w > 0) fontSizeSamples.push([l.height, w]);
+      }
+    }
+    const bodyFontSize = fontSizeSamples.length ? weightedMedian(fontSizeSamples) : 10;
+
+    // Finalize title (PDF metadata -> page 1 title heading -> filename stem).
+    const pageOneTitle = !scanned ? inferPageOneTitle(pages, bodyFontSize) : '';
+    const title = parsedMeta.rawTitle || pageOneTitle || parsedMeta.fallbackFilenameTitle;
+    const short = parseShortTitle(title);
+    const { author, authorSort, rawLang, language, subjects, year, yearLabel } = parsedMeta;
+
+    // Collision-safe workId (never overwrite a different book or steal a trashed book's id/notes).
+    const baseSlug = options.workSlugOverride || makeWorkSlug(short, title, filename, sourceHash);
+    const { workSlug, workId } = await resolveAvailableWorkId(archiveDir, baseSlug, sourceHash, options);
+
+    const builtTexts = [];
+    let tocTree = [];
+    let totalWords = 0;
+
+    if (scanned) {
+      const textId = `t-${workSlug}-1`;
+      const blocks = [
+        {
+          id: `${textId}:1`,
+          n: 1,
+          type: 'para',
+          kind: 'p',
+          page: 1,
+          pageLabel: pages[0]?.pageLabel || '1',
+          text: SCANNED_NOTICE,
+        },
+      ];
+      for (let i = 0; i < pageSizes.length; i++) {
+        const ps = pageSizes[i];
+        const blockN = blocks.length + 1;
+        blocks.push({
+          id: `${textId}:${blockN}`,
+          n: blockN,
+          type: 'pdf-page',
+          kind: 'pdf-page',
+          page: ps.page,
+          pageLabel: pages[i]?.pageLabel || String(ps.page),
+          width: ps.width,
+          height: ps.height,
+          text: '',
+        });
+      }
+      const words = countTextWords(SCANNED_NOTICE);
+      const chars = SCANNED_NOTICE.length;
+      totalWords = words;
+
+      builtTexts.push({
+        filename: '001.json',
+        data: {
+          id: textId,
+          workId,
+          n: 1,
+          title: short || title,
+          short: short || title,
+          matter: 'body',
+          depth: 0,
+          tocPath: [short || title],
+          form: 'prose',
+          words,
+          chars,
+          blocks,
+          footnotes: [],
+        },
+      });
+      tocTree = [
+        {
+          label: short || title,
+          textId,
+          depth: 0,
+          chars,
+          page: 1,
+          pageLabel: pages[0]?.pageLabel || '1',
+        },
+      ];
+    } else {
+      const documentHyphenWords = collectDocumentHyphenWords(pages);
+      const footnotesByPage = new Map();
+      for (const pg of pages) {
+        extractFootnotesFromPage(pg, bodyFontSize, documentHyphenWords);
+        if (pg.footnotes.length) {
+          footnotesByPage.set(pg.page, pg.footnotes);
+        }
+      }
+
+      const rawBlocks = classifyHeadingsAndAssembleBlocks(pages, bodyFontSize, documentHyphenWords);
+      const outlineTree = await resolveOutlineTree(doc, rawOutline);
+      const sections = splitBlocksIntoSections(rawBlocks, outlineTree, pageCount, pages, short);
+
+      // Map outline nodes to their resolved chapter textId.
+      const outlineNodeToTextId = new Map();
+      const pageToFirstTextId = new Map();
+
+      for (let si = 0; si < sections.length; si++) {
+        const sec = sections[si];
+        const textId = `t-${workSlug}-${si + 1}`;
+        const fileStem = String(si + 1).padStart(3, '0');
+
+        const chapterBlocks = sec.blocks.map((rb, bi) => {
+          const n = bi + 1;
+          const blk = {
+            id: `${textId}:${n}`,
+            n,
+            type: rb.kind === 'h' ? 'heading' : 'para',
+            kind: rb.kind,
+            ...(rb.kind === 'h' ? { level: rb.level || 2 } : {}),
+            page: rb.page,
+            pageLabel: rb.pageLabel,
+            ...(rb.endPage && rb.endPage !== rb.page ? { pages: [rb.page, rb.endPage] } : {}),
+            ...(rb.pageBreaks && rb.pageBreaks.length ? { pageBreaks: rb.pageBreaks } : {}),
+            text: rb.text,
+            ...(rb.em && rb.em.length ? { em: rb.em } : {}),
+            ...(rb.strong && rb.strong.length ? { strong: rb.strong } : {}),
+            _supers: rb.supers || [],
+          };
+          if (!pageToFirstTextId.has(rb.page)) pageToFirstTextId.set(rb.page, textId);
+          return blk;
+        });
+
+        const footnotes = attachFootnotesToChapter(chapterBlocks, textId, footnotesByPage);
+
+        const chapterWords =
+          chapterBlocks.reduce((sum, b) => sum + countTextWords(b.text), 0) +
+          footnotes.reduce((sum, f) => sum + countTextWords(f.paragraphs), 0);
+        const chapterChars =
+          chapterBlocks.reduce((sum, b) => sum + (b.text ? b.text.length : 0), 0) +
+          footnotes.reduce((sum, f) => sum + f.paragraphs.reduce((ps, p) => ps + p.length, 0), 0);
+        totalWords += chapterWords;
+
+        const sampleText = chapterBlocks.slice(0, 6).map((b) => b.text).join(' ');
+        const chapDir = detectDirection(sampleText, '', rawLang);
+
+        builtTexts.push({
+          filename: `${fileStem}.json`,
+          data: {
+            id: textId,
+            workId,
+            n: si + 1,
+            title: sec.title,
+            short: sec.title,
+            matter: 'body',
+            depth: sec.depth || 0,
+            tocPath: sec.tocPath,
+            ...(chapDir === 'rtl' ? { dir: 'rtl' } : {}),
+            form: 'prose',
+            words: chapterWords,
+            chars: chapterChars,
+            blocks: chapterBlocks,
+            footnotes,
+          },
+        });
+
+        for (const onode of sec.outlineNodes || []) {
+          outlineNodeToTextId.set(onode, textId);
+        }
+      }
+
+      // If any footnote page had no body blocks (rare), attach to the nearest chapter cleanly.
+      if (footnotesByPage.size > 0 && builtTexts.length > 0) {
+        const lastChap = builtTexts[builtTexts.length - 1].data;
+        const lastBlock = lastChap.blocks[lastChap.blocks.length - 1];
+        for (const [, fns] of [...footnotesByPage.entries()].sort((a, b) => a[0] - b[0])) {
+          for (const fn of fns) {
+            const fnId = `${lastChap.id}:fn${lastChap.footnotes.length + 1}`;
+            lastChap.footnotes.push({
+              id: fnId,
+              mark: fn.mark,
+              block: lastBlock ? lastBlock.id : null,
+              page: fn.page,
+              pageLabel: fn.pageLabel,
+              paragraphs: fn.paragraphs,
+              ...(fn.em ? { em: fn.em } : {}),
+              ...(fn.strong ? { strong: fn.strong } : {}),
+            });
+            if (lastBlock) {
+              if (!lastBlock.refs) lastBlock.refs = [];
+              if (!lastBlock.fn) lastBlock.fn = [];
+              lastBlock.refs.push({ at: lastBlock.text.length, id: fnId, mark: fn.mark });
+              if (!lastBlock.fn.includes(fnId)) lastBlock.fn.push(fnId);
+            }
+          }
+        }
+      }
+
+      // Build nested TOC tree with textId and chars per entry.
+      const charsByTextId = new Map(builtTexts.map((t) => [t.data.id, t.data.chars]));
+      const fallbackTextIdForPage = (p) => {
+        if (!p) return builtTexts[0]?.data.id || null;
+        if (pageToFirstTextId.has(p)) return pageToFirstTextId.get(p);
+        for (let k = p; k >= 1; k--) {
+          if (pageToFirstTextId.has(k)) return pageToFirstTextId.get(k);
+        }
+        return builtTexts[0]?.data.id || null;
+      };
+
+      const mapOutlineToToc = (node) => {
+        const resolvedId = outlineNodeToTextId.get(node) || fallbackTextIdForPage(node.page);
+        const children = (node.children || []).map(mapOutlineToToc).filter(Boolean);
+        if (!resolvedId && !children.length) return null;
+        return {
+          label: node.label,
+          ...(resolvedId ? { textId: resolvedId, chars: charsByTextId.get(resolvedId) ?? 0 } : {}),
+          depth: node.depth || 0,
+          ...(node.page ? { page: node.page, pageLabel: pages[node.page - 1]?.pageLabel || String(node.page) } : {}),
+          ...(children.length ? { children } : {}),
+        };
+      };
+
+      if (outlineTree.length > 0) {
+        tocTree = outlineTree.map(mapOutlineToToc).filter(Boolean);
+      }
+      if (!tocTree.length) {
+        tocTree = builtTexts.map((t) => ({
+          label: t.data.title,
+          textId: t.data.id,
+          depth: t.data.depth || 0,
+          chars: t.data.chars,
+          ...(t.data.blocks[0]?.page ? { page: t.data.blocks[0].page, pageLabel: t.data.blocks[0].pageLabel } : {}),
+        }));
+      }
+    }
+
+    const startTextId = builtTexts[0]?.data.id || null;
+    const textIds = builtTexts.map((t) => t.data.id);
+    const kind = inferKind(title, subjects, builtTexts.map((t) => t.data));
+    const shelfPages = Math.max(1, pageCount);
+    const format = scanned ? 'scans' : (shelfPages < 60 ? 'article' : shelfPages > 300 ? 'hardback' : 'trade paperback');
+    const { spineColor, heightMm, spineMm } = deterministicShelfStyle(workId, title, shelfPages, null);
+    const sampleDocText = builtTexts[0]?.data.blocks.slice(0, 6).map((b) => b.text).join(' ') || title;
+    const workDir = detectDirection(sampleDocText, '', rawLang);
+
+    const workMeta = {
+      id: workId,
+      title,
+      short,
+      author,
+      authorSort,
+      year,
+      yearLabel,
+      language,
+      originalLanguage: language,
+      dir: workDir,
+      kind,
+      subjects,
+      tags: [],
+      collections: Array.isArray(options.collections) ? [...options.collections] : [],
+      motifs: [],
+      acquired: todayIso(),
+      lastOpened: null,
+      status: 'unread',
+      progress: 0,
+      timesRead: 0,
+      note: '',
+      edition: 'PDF',
+      sourceFormat: 'pdf',
+      sourceFilename: filename,
+      sourceHash,
+      fingerprint: computeFingerprint(title, author),
+      pages: pageCount,
+      pageCount,
+      pageSizes,
+      scanned,
+      hasTextLayer,
+      format,
+      spineColor,
+      heightMm,
+      spineMm,
+      rights: 'unknown',
+      quotable: !scanned,
+      startTextId,
+      toc: tocTree,
+      textIds,
+    };
+
+    return writeImportedWork(archiveDir, {
+      workMeta,
+      sourceBuffer: buf,
+      sourceExt: '.pdf',
+      builtTexts,
+    });
+  } finally {
+    if (loadingTask) {
+      await loadingTask.destroy().catch(() => {});
+    }
+  }
+}
+
+export async function importPdfFile(archiveDir, filePath, options = {}) {
+  if (!archiveDir || typeof archiveDir !== 'string') {
+    throw httpError(400, 'Archive directory is required.');
+  }
+  if (!filePath || typeof filePath !== 'string') {
+    throw httpError(400, 'PDF file path is required.');
+  }
+  const resolved = options.allowOutsideArchive ? path.resolve(filePath) : safeResolve(archiveDir, filePath);
+  let buf;
+  try {
+    buf = await fs.readFile(resolved);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      throw httpError(404, 'PDF file was not found.');
+    }
+    if (err && err.code === 'EISDIR') {
+      throw httpError(400, 'Path points to a folder, not a PDF file.');
+    }
+    throw err;
+  }
+  return importPdfBuffer(archiveDir, buf, path.basename(resolved), options);
+}

@@ -207,6 +207,15 @@ async function nextThreadId(archiveDir) {
       if (n > maxNum) maxNum = n;
     }
   }
+  const trashDir = safeResolve(archiveDir, 'trash', 'summons');
+  const trashFiles = await fs.readdir(trashDir).catch(() => []);
+  for (const f of trashFiles) {
+    const m = /-s-(\d+)\.json$/.exec(f);
+    if (m) {
+      const n = Number(m[1]);
+      if (n > maxNum) maxNum = n;
+    }
+  }
   const next = maxNum + 1;
   counters.summons = next;
   await atomicWriteJson(counterPath, counters);
@@ -245,7 +254,8 @@ function hydrateThread(raw) {
 
 export async function getConversation(archiveDir, id) {
   if (typeof id !== 'string' || !/^s-\d+$/i.test(id.trim())) return null;
-  const filePath = safeResolve(archiveDir, 'summons', `${id.trim()}.json`);
+  const cleanId = id.trim().toLowerCase();
+  const filePath = safeResolve(archiveDir, 'summons', `${cleanId}.json`);
   const raw = await readJsonIfExists(filePath, null);
   return hydrateThread(raw);
 }
@@ -273,6 +283,76 @@ export async function listConversations(archiveDir, { anchorRef = null, limit = 
 
 export function isConversationRunning(threadId) {
   return typeof threadId === 'string' && activeRuns.has(threadId);
+}
+
+/**
+ * Move a conversation file from summons/ to trash/summons/ so it can be restored (Undo).
+ * Refuses with 409 while an answer is currently being written on that conversation.
+ */
+export async function deleteConversation(archiveDir, id) {
+  const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
+  if (!/^s-\d+$/.test(cleanId)) {
+    throw httpError(404, `Conversation "${id}" not found.`);
+  }
+  if (isConversationRunning(cleanId)) {
+    throw httpError(409, 'This conversation is currently writing an answer. Stop it before removing.');
+  }
+
+  const resolvedArchiveDir = path.resolve(archiveDir);
+  return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
+    if (isConversationRunning(cleanId)) {
+      throw httpError(409, 'This conversation is currently writing an answer. Stop it before removing.');
+    }
+    const filePath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
+    const raw = await readJsonIfExists(filePath, null);
+    if (!raw) {
+      throw httpError(404, `Conversation "${cleanId}" not found.`);
+    }
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const trashPath = safeResolve(resolvedArchiveDir, 'trash', 'summons', `${stamp}-${cleanId}.json`);
+    await atomicWriteJson(trashPath, {
+      deletedAt: new Date().toISOString(),
+      id: cleanId,
+      conversation: raw,
+    });
+    await fs.unlink(filePath);
+    return { ok: true, id: cleanId, trashPath };
+  });
+}
+
+/**
+ * Restore a previously trashed conversation back into summons/.
+ */
+export async function restoreConversation(archiveDir, id) {
+  const cleanId = typeof id === 'string' ? id.trim().toLowerCase() : '';
+  if (!/^s-\d+$/.test(cleanId)) {
+    throw httpError(404, `Conversation "${id}" not found.`);
+  }
+
+  const resolvedArchiveDir = path.resolve(archiveDir);
+  return withArchiveLock(resolvedArchiveDir, 'summons', async () => {
+    const destPath = safeResolve(resolvedArchiveDir, 'summons', `${cleanId}.json`);
+    const existing = await readJsonIfExists(destPath, null);
+    if (existing) {
+      return hydrateThread(existing);
+    }
+
+    const trashDir = safeResolve(resolvedArchiveDir, 'trash', 'summons');
+    const files = await fs.readdir(trashDir).catch(() => []);
+    const suffix = `-${cleanId}.json`;
+    const matching = files.filter((f) => f.endsWith(suffix)).sort().reverse();
+    for (const fname of matching) {
+      const snapPath = safeResolve(trashDir, fname);
+      const snap = await readJsonIfExists(snapPath, null);
+      if (!snap || !snap.conversation || typeof snap.conversation !== 'object') continue;
+      const record = { ...snap.conversation, id: cleanId };
+      await atomicWriteJson(destPath, record);
+      await fs.unlink(snapPath).catch(() => {});
+      return hydrateThread(record);
+    }
+
+    throw httpError(404, `Conversation "${cleanId}" not found in archive or trash.`);
+  });
 }
 
 /**
@@ -683,6 +763,8 @@ export async function runConversationTurn(
         residue: { gloss: '', crossrefs: [], memory: [] },
       };
       priorTurnsForPrompt = [];
+      reservedThreadId = id;
+      activeRuns.set(id, { runId: `${id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
       await saveThreadRecord(resolvedArchiveDir, thread);
       return;
     }
