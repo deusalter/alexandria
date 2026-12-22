@@ -429,67 +429,6 @@ function stepGraphBack(e) {
   if (e.applied === 0) return; // refused whole; a reply still on its way still counts (the graph takes messages in order)
   graphHost.post({ type: 'graph.control', op: 'stepBack' }, e.graph);
 }
-// Idle "Let them take turns" mode: replaces any prior active turn on gid so 1 Step back always returns to original.
-hand.applyGraphTurn = function (agent, gid, improvised) {
-  const G = graphHost;
-  gid = gid || G.gid;
-  const a = AGENT_ALIAS[agent] || 'claude';
-  const wireAgent = a === 'claude' ? 'claude-code' : a;
-  if (!gid || G.gid !== gid || !G.ready) return false;
-  const g = GRAPHS[gid];
-  if (!g || !g.embed) return false;
-
-  let list = null, lookName = null, reason = null, isImprov = false;
-  if (improvised) {
-    list = improvised.list; lookName = improvised.name; reason = improvised.reason; isImprov = !!improvised.improvised;
-  } else {
-    const looks = graphLooks.forAgent(gid, a);
-    if (looks.length) ({ list, name: lookName, reason } = looks[Math.floor(Math.random() * looks.length)]);
-  }
-  if (!list) {
-    const composed = G.compose(a);
-    if (composed && composed.length) { list = composed; reason = (g.reasons && g.reasons[a]) || ''; }
-  }
-  if (!list || !list.length) return false;
-
-  const runDirect = () => {
-    if (G.gid !== gid || !G.ready) return;
-    const dir = {
-      agent: wireAgent,
-      verb: 'graph.direct',
-      target: { graph: gid },
-      params: Object.assign({ list }, lookName ? { lookName } : {}, isImprov ? { improvised: true } : {}),
-      reason: reason || (g.reasons && g.reasons[a]) || '',
-    };
-    const res = hand.direct([dir]);
-    const entry = res && res[0] ? hand.log.find(x => x.n === res[0].n) : null;
-    if (entry) entry._turn = true;
-  };
-
-  const prevTurns = hand.log.filter(e => e._turn && e.graph === gid && (e.status === 'applied' || e.status === 'sent'));
-  if (prevTurns.length) {
-    prevTurns.forEach(e => { e.status = 'superseded'; e.statusNote = STATUS.replaced; });
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      window.removeEventListener('message', onControlled);
-      clearTimeout(timer);
-      runDirect();
-    };
-    const onControlled = ev => {
-      const m = ev.data || {};
-      if (m.type === 'graph.controlled' && m.op === 'stepBack' && G.gidOf(ev.source) === gid) finish();
-    };
-    window.addEventListener('message', onControlled);
-    const timer = setTimeout(finish, 180);
-    G.post({ type: 'graph.control', op: 'stepBack' }, gid);
-    drawStamp(); hand.redraw();
-  } else {
-    runDirect();
-  }
-  return true;
-};
 // Your graph was let go with an arrangement still on it: say so in the log, once.
 hand.graphLeft = function (gid) {
   let any = false;
@@ -547,7 +486,7 @@ hand.userSuperseded = function (verb, surface, opts = {}) {
   hand.log.forEach(e => {
     if (e.status !== 'applied') return;
     if (verb && e.d.verb !== verb) return;
-    if (surface && (!e.d.target || e.d.target.surface !== surface)) return;
+    if (surface && (!e.d.target || ![e.d.target.surface, e.d.target.region].includes(surface))) return;
     e.status = 'superseded';
     e.statusNote = STATUS.superseded;
     any = true;
@@ -597,7 +536,6 @@ function drawStamp() {
 const STATUS = {
   superseded: 'Superseded by your choice.',
   supersededTheme: 'Superseded: you chose a theme yourself.',
-  replaced: 'Replaced by the next turn.',
   'stepped-back': 'Stepped back.',
   sent: 'With the graph…',
   silent: 'The graph did not answer.',
