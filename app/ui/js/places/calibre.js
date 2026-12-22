@@ -120,7 +120,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.state === 'ready' || b.state === 'here' ? [b.series && b.series + (b.place ? ' ' + b.place : ''), b.yearLabel, b.format].filter(Boolean).join(' · ') : why(b))),
       h('div', { class: 'lib-go' },
         ready.length ? h('button', { type: 'button', class: 'primary', 'aria-disabled': n && !S.going ? null : 'true', onclick: bring }, S.going ? 'Bringing in…' : n ? `Bring in ${count(n, 'book')}` : 'Bring in') : null,
-        h('div', { class: 'cal-words' }, theirs && b.state === 'ready' ? word(gone ? `Take all of ${set.name}` : `Leave out ${set.name}`, () => leave(theirs, !gone)) : null,
+        h('div', { class: 'cal-words' }, theirs && b.state === 'ready' ? word((gone ? 'Take ' : 'Leave out ') + (sort === 'series' ? 'the series' : `all ${set.ids.length} here`), () => leave(theirs, !gone)) : null,
           b.state === 'here' ? word('Read', () => ctx.open(b.id)) : b.state === 'ready' ? word(out ? 'Take it' : 'Leave it out', () => leave([b], !out)) : null)));
     fitTitle(strip);
     if (on !== false) (strip.querySelectorAll('button')[on] || strip.querySelector('button'))?.focus({ preventScroll: true });
