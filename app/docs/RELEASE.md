@@ -10,7 +10,7 @@ npm run dist:win     # Windows per-user NSIS installer + portable executable in 
 npm run dist:mac     # macOS arm64 + x64 DMGs in app/dist/ (run on a Mac)
 ```
 
-The Windows installer installs per-user with no administrator prompt, lets you choose the install folder (refusing archive folders or non-empty non-Alexandria folders), registers Alexandria in Explorer's "Open with" menu for `.epub` and `.pdf` without hijacking existing default apps, and removes only its own application files on uninstall or upgrade so user files and archives are never touched. Passing `/NOASSOC` skips file-association registry entries completely (useful for temporary test installs).
+The Windows installer installs per-user with no administrator prompt, lets you choose an install folder or parent folder (refusing archive folders or non-empty non-Alexandria targets), registers Alexandria in Explorer's "Open with" menu for `.epub` and `.pdf` without hijacking existing default apps, and removes only its own application files and updater cache on uninstall or upgrade so user files and archives are never touched. Passing `/NOASSOC` skips file-association registry entries completely (useful for temporary test installs). If the portable build is opened from a read-only folder, Alexandria explains this plainly and lets you quit or choose a writable folder for your archive.
 
 ## GitHub Actions release workflow
 
@@ -54,6 +54,6 @@ Measured on Windows x64 with a temporary per-user install (`/S /NOASSOC`), a 10-
 - **NSIS per-user installer (`Alexandria-Setup-0.1.0-x64.exe`):** 139.42 MB
 - **Portable build (`Alexandria-Portable-0.1.0-x64.exe`):** ~125 MB
 - **`resources/app.asar`:** 42.42 MB (25.2 MB is bundled offline theme fonts; includes `pdfjs-dist` extraction + PDF page viewer runtime/WASM; trimmed 47.7 MB of unused Chromium locale packs, 34.2 MB of dev/starter/macOS icon files, ~27 MB of unused `pdfjs-dist` web viewer/unminified/source-map files, and 8.3 MB of unused hyphenation languages)
-- **Start time (installed `Alexandria.exe`):** cold 1.06 s to window / 1.21 s live / 2.41 s Library rendered; warm 0.79 s to window / 0.84 s live / 1.05 s Library rendered (overlapped config, window bounds, recovery store, and local server startup with Electron initialization)
-- **Memory (all 5 Electron processes combined):** 429–441 MB working set / 329–354 MB private bytes (main ~145 MB WS, renderer ~109 MB WS / ~51 MB private, GPU ~114 MB WS, utility ~59 MB WS)
+- **Start time (installed `Alexandria.exe`, 10-book archive):** warm 0.58–0.76 s to window / 0.85 s live (packaged app overlaps config, window bounds, recovery store, and local server startup with Electron initialization)
+- **Memory (all 5 Electron processes combined, 10-book archive):** 182–185 MB unique physical RAM (`WorkingSetPrivate`, matching Windows Task Manager; main+server 61 MB, GPU 69 MB, renderer 42 MB, network utility 9.5 MB, crashpad 2.2 MB — well under the 300 MB budget). Summing each process's total `WorkingSetSize` gives 475 MB only because shared read-only executable and system DLL pages are counted once per process.
 - **Uninstall & archive safety:** all 760 archive files kept identical SHA-256 hashes after uninstall; zero leftover shortcuts, processes, or Uninstall registry entries.
