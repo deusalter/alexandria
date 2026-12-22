@@ -37,6 +37,7 @@ const checks = [
     const { p, melville, plato } = await open(); await after(p, 'days aloud'); await p.keyboard.type(` [@${melville}, 12]`); await p.keyboard.press('Control+Alt+c'); await p.waitForSelector('.pp-row.cite'); await p.keyboard.type('plato 274b'); await p.waitForSelector('.pp-row.cite .pp-w'); await p.keyboard.press('Enter');
     const text = () => p.evaluate(() => AX.state.page.view.state.doc.toString()); await within(async () => (await text()).includes(`[@${melville}, 12; @${plato}, 274b].`), 'both in one'); await p.keyboard.press('Control+z'); await within(async () => (await text()).includes(`[@${melville}, 12].`), 'undone');
     await after(p, 'two calendars'); await p.keyboard.type(' [@nobody-at-all, 3]'); await after(p, 'A ship'); await within(async () => (await drawn(p)).length === 1, 'the known one'); ok((await p.locator('.cm-content').textContent()).includes('[@nobody-at-all, 3]'), 'the unknown one');
+    await after(p, 'A ship'); await p.keyboard.type(`[@${melville}, 3][@${plato}, 4]`); await after(p, 'keeps'); await within(async () => (await drawn(p)).length === 3, 'two in a row'); equal(await p.locator('.ed-and').count(), 1, 'a comma between their numbers');
   }),
 ];
 await Promise.all(checks.map((run) => run())); await t.finish();

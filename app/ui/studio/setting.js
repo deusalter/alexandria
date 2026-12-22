@@ -72,10 +72,11 @@ export function setting(o = {}) {
       if (x.hidden || kind === 'blank' || kind === 'break') continue;
       const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || 0;
       if (lead) deco.push((touch(line.from, line.to) ? SIGN : HIDE).range(line.from, line.from + lead));
+      let number = -1;   // where the last note's number ended: the next one, straight after it, takes a comma
       for (const p of pieces(line.text.slice(lead + off), line.from + lead + off)) {
         if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
-        else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref', o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
-        else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p, st); if (s) deco.push(Decoration.replace({ widget: new Sign(s.note ? 'ed-ref ed-cited' : 'ed-cite', s.text, String(p.from)) }).range(p.from - (s.note && p.from > line.from && /\s/.test(line.text[p.from - line.from - 1]) ? 1 : 0), p.to)); } }
+        else if (p.kind === 'ref') { deco.push(Decoration.replace({ widget: new Sign('ed-ref' + (p.from === number ? ' ed-and' : ''), o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to)); number = p.to; }
+        else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p, st), from = p.from - (s?.note && p.from > line.from && /\s/.test(line.text[p.from - line.from - 1]) ? 1 : 0); if (s) deco.push(Decoration.replace({ widget: new Sign(s.note ? 'ed-ref ed-cited' + (from === number ? ' ed-and' : '') : 'ed-cite', s.text, String(p.from)) }).range(from, p.to)); if (s?.note) number = p.to; } }
         else if (p.kind === 'esc') { if (!touch(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
         else {
           const on = touch(p.from, p.to), sign = on ? SIGN : HIDE; if (p.kind !== 'strong') deco.push(EM.range(p.from + p.a, p.to - p.b)); if (p.kind !== 'em') deco.push(STRONG.range(p.from + p.a, p.to - p.b));

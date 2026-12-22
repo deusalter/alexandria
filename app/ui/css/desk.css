@@ -36,6 +36,7 @@ html .writing-page .desk-sides .column { background: none; border: 0; box-shadow
 .desk-host .note { font-size: var(--t-3); line-height: var(--l-3); cursor: text; } .desk-host .note .nt { font-size: inherit; line-height: inherit; font-style: italic; min-height: 1.4em; min-width: 1ch; outline: none; text-wrap: pretty; } .desk-host .note .nt em { font-style: normal; }
 .desk-host .fnote { font-family: var(--f-you); font-size: var(--t-2); line-height: 1.45; color: var(--ink); font-variant-numeric: oldstyle-nums; display: flex; gap: .4em; cursor: text; } .desk-host .fnote .nt { flex: 1; min-width: 1ch; min-height: 1.45em; outline: none; } .desk-host .fnmark { color: var(--accent); }
 .desk-host .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; }
+.writing-page .ed-and { padding-inline-start: 0; } .writing-page .ed-and::before { content: ','; }
 .writing-page .ed-mark.lit, .writing-page .ed-ref.lit { outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent); outline-offset: 2px; }
 .writing-page .ed-hit { background: color-mix(in srgb, var(--accent) 22%, transparent); } .writing-page .ed-hit.here { background: color-mix(in srgb, var(--accent) 46%, transparent); }
 .writing-page ::selection { background: color-mix(in srgb, var(--p-you) 26%, transparent); }
