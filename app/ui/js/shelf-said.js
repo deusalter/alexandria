@@ -2,7 +2,7 @@
    A theme draws the books, each with role=option and the id book-<id>, and may draw a row only when it comes near. */
 import { announce } from './pieces.js';
 
-/** now(): { id, ids, more } the book in hand, all of them in order, and what else to say of it. Returns { point(), told(name), stop() }. */
+/** now(): { id, ids, more } the book in hand, all of them in order, and what else to say of it. Returns { point(), told(title, by), stop() }. */
 export function shelfSaid(shelf, name, now) {
   Object.assign(shelf, { tabIndex: 0, role: 'listbox', ariaLabel: name });
   const point = () => {
@@ -18,8 +18,8 @@ export function shelfSaid(shelf, name, now) {
   point();
   return {
     point,
-    /** Another book was chosen from somewhere that does not say so by itself, such as the bar. */
-    told: words => { const at = document.activeElement; if (!shelf.contains(at) && !at?.closest('.lib-hand')) announce(words); },
+    /** Another book was chosen from somewhere that does not say so by itself, such as the bar. The way in to a book has its title in its name. */
+    told: (title, by) => { const at = document.activeElement; if (!shelf.contains(at) && !at?.ariaLabel?.endsWith(title)) announce([title, by].filter(Boolean).join(', ')); },
     stop: () => watch.disconnect(),
   };
 }
