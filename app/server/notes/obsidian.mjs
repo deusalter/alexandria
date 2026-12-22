@@ -1015,12 +1015,24 @@ export async function importObsidianVault(
         seen.add(refLower);
         needed.push(item);
       }
-      if (needed.length === 0) return;
+      if (needed.length === 0) return [];
       await setEntityAgentAccess(archiveDir, needed);
       for (const item of needed) {
         const refLower = item.ref.trim().toLowerCase();
         existingExcludedRefs.add(refLower);
         existingAllowRefs.delete(refLower);
+      }
+      return needed;
+    };
+    const rollbackUnwrittenExclusions = async (addedItems, startedRefsLower) => {
+      const toRemove = addedItems.filter((item) => !startedRefsLower.has(item.ref.trim().toLowerCase()));
+      if (toRemove.length === 0) return;
+      await setEntityAgentAccess(
+        archiveDir,
+        toRemove.map((item) => ({ ref: item.ref, kind: item.kind, label: item.label, allowAgents: true }))
+      ).catch(() => {});
+      for (const item of toRemove) {
+        existingExcludedRefs.delete(item.ref.trim().toLowerCase());
       }
     };
 
@@ -1181,7 +1193,7 @@ export async function importObsidianVault(
         if (isStopping()) break;
         const chunk = daybookBucket.slice(offset, offset + PRIVACY_BATCH_SIZE);
         const prepared = [];
-        const samePrivToApply = [];
+        const sameItems = [];
         const preparedPrivToApply = [];
 
         for (const { file, allowAgents } of chunk) {
@@ -1196,20 +1208,20 @@ export async function importObsidianVault(
 
             const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'daybook');
             if (cls.status === 'same') {
-              collectNotUnderstood(file, buf, decoded, parsed, notUnderstood);
-              unchanged += 1;
-              if (cls.prev?.memoryId) {
-                const privItem = {
-                  ref: cls.prev.memoryId,
-                  kind: 'memory',
-                  label: file.stem,
-                  allowAgents,
-                };
-                if (!allowAgents) samePrivToApply.push(privItem);
-                entityPrivacyEntries.push(privItem);
-              }
-              doneCount += 1;
-              emitProgress(file.folder);
+              sameItems.push({
+                file,
+                buf,
+                decoded,
+                parsed,
+                privItem: cls.prev?.memoryId
+                  ? {
+                      ref: cls.prev.memoryId,
+                      kind: 'memory',
+                      label: file.stem,
+                      allowAgents,
+                    }
+                  : null,
+              });
               continue;
             }
 
@@ -1278,6 +1290,11 @@ export async function importObsidianVault(
               prepared.push({
                 kind: 'conflict',
                 file,
+                allowAgents,
+                entryDate,
+                slug,
+                title,
+                buildMemoryBuf,
                 buf,
                 decoded,
                 parsed,
@@ -1299,6 +1316,11 @@ export async function importObsidianVault(
               prepared.push({
                 kind: 'changed',
                 file,
+                allowAgents,
+                entryDate,
+                slug,
+                title,
+                buildMemoryBuf,
                 buf,
                 decoded,
                 parsed,
@@ -1324,6 +1346,11 @@ export async function importObsidianVault(
               prepared.push({
                 kind: 'new',
                 file,
+                allowAgents,
+                entryDate,
+                slug,
+                title,
+                buildMemoryBuf,
                 buf,
                 decoded,
                 parsed,
@@ -1344,19 +1371,101 @@ export async function importObsidianVault(
           }
         }
 
-        // B5: persist fail-closed privacy exclusions for the chunk BEFORE any daybook file hits disk
-        if (isStopping()) {
-          if (samePrivToApply.length > 0) await ensureEntityExclusions(samePrivToApply);
-          break;
-        }
-        const daybookPrivBatch = [...samePrivToApply, ...preparedPrivToApply];
-        if (daybookPrivBatch.length > 0) {
-          await ensureEntityExclusions(daybookPrivBatch);
+        // Handle unchanged items first (record per-file errors instead of aborting if privacy fails)
+        if (sameItems.length > 0) {
+          const samePriv = sameItems.map((s) => s.privItem).filter((p) => p && !p.allowAgents);
+          try {
+            if (samePriv.length > 0) await ensureEntityExclusions(samePriv);
+            for (const s of sameItems) {
+              collectNotUnderstood(s.file, s.buf, s.decoded, s.parsed, notUnderstood);
+              unchanged += 1;
+              if (s.privItem) entityPrivacyEntries.push(s.privItem);
+              doneCount += 1;
+              emitProgress(s.file.folder);
+            }
+          } catch (privErr) {
+            for (const s of sameItems) {
+              errors.push({ path: s.file.relPath, error: privErr?.message || String(privErr) });
+              doneCount += 1;
+              emitProgress(s.file.folder);
+            }
+          }
         }
 
+        if (isStopping()) break;
+
+        // B5: persist fail-closed privacy exclusions for the chunk BEFORE any daybook file hits disk
+        let addedPreparedPriv = [];
+        try {
+          if (preparedPrivToApply.length > 0) {
+            addedPreparedPriv = await ensureEntityExclusions(preparedPrivToApply);
+          }
+        } catch (privErr) {
+          for (const item of prepared) {
+            errors.push({ path: item.file.relPath, error: privErr?.message || String(privErr) });
+            doneCount += 1;
+            emitProgress(item.file.folder);
+          }
+          continue;
+        }
+
+        const startedRefsLower = new Set();
         for (const item of prepared) {
           if (isStopping()) break;
+          for (const p of item.privItems) startedRefsLower.add(p.ref.trim().toLowerCase());
           try {
+            // Re-check live archive hash right before writing so an edit saved in Alexandria
+            // while earlier files in this chunk were writing is never overwritten.
+            if (item.kind === 'changed' || item.kind === 'new') {
+              const liveCls = await classifyFileAgainstArchive(
+                archiveDir,
+                vaultEntry.files,
+                item.file,
+                item.srcHash,
+                'daybook'
+              );
+              if (liveCls.status === 'same') {
+                collectNotUnderstood(item.file, item.buf, item.decoded, item.parsed, notUnderstood);
+                unchanged += 1;
+                if (item.privItems.length) entityPrivacyEntries.push(...item.privItems);
+                continue;
+              }
+              if (liveCls.status === 'conflict') {
+                const origAbs = safeResolve(archiveDir, ...(liveCls.prev?.destRelPath || item.destRel).split('/'));
+                const siblingAbs = await pickConflictSiblingPath(origAbs, today);
+                existingFiles.add(path.basename(siblingAbs).toLowerCase());
+                const conflictId = allocateDaybookId(item.entryDate, item.slug, existingIds);
+                const conflictBuf = item.buildMemoryBuf(conflictId);
+                const conflictPriv = [];
+                if (!item.allowAgents) {
+                  conflictPriv.push({ ref: conflictId, kind: 'memory', label: item.title, allowAgents: false });
+                  if (liveCls.prev?.memoryId) {
+                    conflictPriv.push({ ref: liveCls.prev.memoryId, kind: 'memory', label: item.title, allowAgents: false });
+                  }
+                  await ensureEntityExclusions(conflictPriv);
+                  for (const p of conflictPriv) startedRefsLower.add(p.ref.trim().toLowerCase());
+                  entityPrivacyEntries.push(...conflictPriv);
+                }
+                collectNotUnderstood(item.file, item.buf, item.decoded, item.parsed, notUnderstood);
+                await atomicWriteFile(siblingAbs, conflictBuf);
+                const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
+                conflicts.push({
+                  path: item.file.relPath,
+                  kept: keptRel,
+                  reason: liveCls.conflictReason || 'edited-in-both',
+                });
+                await journalFile(item.file.relPath, {
+                  ...(liveCls.prev || item.cls.prev || {}),
+                  sourceSha256: item.srcHash,
+                  lastConflictCopy: keptRel,
+                  importedAt: new Date().toISOString(),
+                });
+                daybookEntries += 1;
+                totalWords += item.entryWords;
+                continue;
+              }
+            }
+
             collectNotUnderstood(item.file, item.buf, item.decoded, item.parsed, notUnderstood);
             if (item.privItems.length) entityPrivacyEntries.push(...item.privItems);
             await atomicWriteFile(item.destAbs, item.outBuf);
@@ -1394,6 +1503,10 @@ export async function importObsidianVault(
             doneCount += 1;
             emitProgress(item.file.folder);
           }
+        }
+
+        if (addedPreparedPriv.length > 0 && isStopping()) {
+          await rollbackUnwrittenExclusions(addedPreparedPriv, startedRefsLower);
         }
       }
     }
@@ -2232,7 +2345,7 @@ export async function importObsidianVault(
         if (isStopping()) break;
         const chunk = otherSources.slice(offset, offset + PRIVACY_BATCH_SIZE);
         const prepared = [];
-        const samePrivToApply = [];
+        const sameItems = [];
         const preparedPrivToApply = [];
 
         await mapConcurrent(chunk, COPY_CONCURRENCY, async ({ file, allowAgents }) => {
@@ -2243,14 +2356,12 @@ export async function importObsidianVault(
             const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, file, srcHash, 'sources');
 
             if (cls.status === 'same') {
-              unchanged += 1;
-              if (cls.prev?.workId && !allowAgents) {
-                const privItem = { ref: cls.prev.workId, kind: 'work', label: file.stem, allowAgents: false };
-                samePrivToApply.push(privItem);
-                entityPrivacyEntries.push(privItem);
-              }
-              doneCount += 1;
-              emitProgress(file.folder);
+              sameItems.push({
+                file,
+                privItem: cls.prev?.workId && !allowAgents
+                  ? { ref: cls.prev.workId, kind: 'work', label: file.stem, allowAgents: false }
+                  : null,
+              });
               return;
             }
 
@@ -2264,6 +2375,7 @@ export async function importObsidianVault(
               prepared.push({
                 kind: 'conflict',
                 file,
+                allowAgents,
                 buf,
                 srcHash,
                 cls,
@@ -2328,6 +2440,7 @@ export async function importObsidianVault(
             prepared.push({
               kind: 'doc',
               file,
+              allowAgents,
               buf,
               decoded,
               parsed,
@@ -2346,18 +2459,47 @@ export async function importObsidianVault(
           }
         });
 
-        // B5: write fail-closed privacy exclusions for the chunk BEFORE any book files hit disk
-        if (isStopping()) {
-          if (samePrivToApply.length > 0) await ensureEntityExclusions(samePrivToApply);
-          break;
-        }
-        const sourcePrivBatch = [...samePrivToApply, ...preparedPrivToApply];
-        if (sourcePrivBatch.length > 0) {
-          await ensureEntityExclusions(sourcePrivBatch);
+        // Handle unchanged items first (record per-file errors instead of aborting if privacy fails)
+        if (sameItems.length > 0) {
+          const samePriv = sameItems.map((s) => s.privItem).filter(Boolean);
+          try {
+            if (samePriv.length > 0) await ensureEntityExclusions(samePriv);
+            for (const s of sameItems) {
+              unchanged += 1;
+              if (s.privItem) entityPrivacyEntries.push(s.privItem);
+              doneCount += 1;
+              emitProgress(s.file.folder);
+            }
+          } catch (privErr) {
+            for (const s of sameItems) {
+              errors.push({ path: s.file.relPath, error: privErr?.message || String(privErr) });
+              doneCount += 1;
+              emitProgress(s.file.folder);
+            }
+          }
         }
 
+        if (isStopping()) break;
+
+        // B5: write fail-closed privacy exclusions for the chunk BEFORE any book files hit disk
+        let addedPreparedPriv = [];
+        try {
+          if (preparedPrivToApply.length > 0) {
+            addedPreparedPriv = await ensureEntityExclusions(preparedPrivToApply);
+          }
+        } catch (privErr) {
+          for (const item of prepared) {
+            errors.push({ path: item.file.relPath, error: privErr?.message || String(privErr) });
+            doneCount += 1;
+            emitProgress(item.file.folder);
+          }
+          continue;
+        }
+
+        const startedRefsLower = new Set();
         await mapConcurrent(prepared, COPY_CONCURRENCY, async (item) => {
           if (isStopping()) return;
+          if (item.privItem) startedRefsLower.add(item.privItem.ref.trim().toLowerCase());
           const { file } = item;
           try {
             if (item.privItem) entityPrivacyEntries.push(item.privItem);
@@ -2372,6 +2514,39 @@ export async function importObsidianVault(
               });
               await journalFile(file.relPath, {
                 ...item.cls.prev,
+                sourceSha256: item.srcHash,
+                lastConflictCopy: keptRel,
+                importedAt: new Date().toISOString(),
+              });
+              return;
+            }
+
+            // Re-check live archive hash right before writing so an edit saved while earlier
+            // files in this chunk were writing is never overwritten.
+            const liveCls = await classifyFileAgainstArchive(
+              archiveDir,
+              vaultEntry.files,
+              file,
+              item.srcHash,
+              'sources'
+            );
+            if (liveCls.status === 'same') {
+              unchanged += 1;
+              return;
+            }
+            if (liveCls.status === 'conflict') {
+              const origRel = liveCls.prev?.destRelPath || `books/${item.workId}/source${file.ext || ''}`;
+              const origAbs = safeResolve(archiveDir, ...origRel.split('/'));
+              const siblingAbs = await pickConflictSiblingPath(origAbs, today);
+              await atomicWriteFile(siblingAbs, item.buf);
+              const keptRel = toArchiveRelPosix(archiveDir, siblingAbs);
+              conflicts.push({
+                path: file.relPath,
+                kept: keptRel,
+                reason: liveCls.conflictReason || 'edited-in-both',
+              });
+              await journalFile(file.relPath, {
+                ...(liveCls.prev || item.cls.prev || {}),
                 sourceSha256: item.srcHash,
                 lastConflictCopy: keptRel,
                 importedAt: new Date().toISOString(),
@@ -2484,6 +2659,10 @@ export async function importObsidianVault(
             emitProgress(file.folder);
           }
         });
+
+        if (addedPreparedPriv.length > 0 && isStopping()) {
+          await rollbackUnwrittenExclusions(addedPreparedPriv, startedRefsLower);
+        }
       }
     }
 

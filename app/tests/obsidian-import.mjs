@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1845,8 +1846,119 @@ async function run() {
       const priv3 = await readPrivacyDoc(bArchive);
       assert.ok(priv3.items.some((x) => x.ref === firstWorkId), 'Removed exclusion must be restored on re-import');
 
-      closeNoteIndex(bArchive);
-      closeArchiveIndex(bArchive);
+      // 1. Blocking regression: editing a daybook entry in Alexandria mid-reimport (after chunk
+      // classification started) must NEVER be overwritten — must produce a conflict copy instead.
+      const dbArchive = path.join(tmpRoot, 'mid-edit-daybook-archive');
+      const dbVault = path.join(tmpRoot, 'mid-edit-daybook-vault');
+      await fsp.mkdir(dbArchive, { recursive: true });
+      await fsp.mkdir(dbVault, { recursive: true });
+      for (let i = 1; i <= 40; i++) {
+        const day = String(((i - 1) % 28) + 1).padStart(2, '0');
+        const month = i <= 28 ? '01' : '02';
+        await writeFixture(dbVault, `Journal/2025-${month}-${day}.md`, `# Entry ${i}\n\nInitial text ${i}.\n`);
+      }
+      const dbChoices = [{ path: 'Journal', action: 'daybook', allowAgents: false }];
+      const dbR1 = await importObsidianVault(dbArchive, { vaultPath: dbVault, folders: dbChoices });
+      assert.equal(dbR1.copied, 40);
+
+      // Modify all 40 vault files; find the 30th daybook file in Alexandria
+      for (let i = 1; i <= 40; i++) {
+        const day = String(((i - 1) % 28) + 1).padStart(2, '0');
+        const month = i <= 28 ? '01' : '02';
+        await writeFixture(dbVault, `Journal/2025-${month}-${day}.md`, `# Entry ${i}\n\nVault v2 text ${i}.\n`);
+      }
+      const yourDir = path.join(dbArchive, 'memory', 'yours');
+      const yourFiles = (await fsp.readdir(yourDir)).sort();
+      const targetDayFile = yourFiles.find((f) => f.startsWith('2025-02-02'));
+      assert.ok(targetDayFile, 'Expected 30th daybook file 2025-02-02* in memory/yours');
+      const targetDayAbs = path.join(yourDir, targetDayFile);
+
+      // Edit the 30th daybook file as soon as entry 1 finishes (while chunk 1 is mid-write!)
+      let midEdited = false;
+      const dbR2 = await importObsidianVault(dbArchive, {
+        vaultPath: dbVault,
+        folders: dbChoices,
+        onProgress: (p) => {
+          if (!midEdited && p.done >= 1) {
+            midEdited = true;
+            const cur = fs.readFileSync(targetDayAbs, 'utf8');
+            fs.writeFileSync(targetDayAbs, cur + '\nMY OWN WORDS\n', 'utf8');
+          }
+        },
+      });
+      assert.equal(midEdited, true, 'Mid-reimport edit must have run');
+      assertAccounting(dbR2, 'mid-reimport daybook edit');
+      assert.equal(dbR2.conflicts.length, 1, 'Mid-reimport daybook edit must produce 1 conflict');
+      assert.equal(dbR2.updated, 39);
+      const survivedText = await fsp.readFile(targetDayAbs, 'utf8');
+      assert.ok(survivedText.includes('MY OWN WORDS'), 'User edit saved during re-import must never be overwritten');
+
+      // 2. Stopping mid-chunk rolls back unused chunk exclusions so a follow-up import with
+      // allowAgents: true does not hide books that were never written before Stop.
+      const stSrcArchive = path.join(tmpRoot, 'stop-sources-archive');
+      const stSrcVault = path.join(tmpRoot, 'stop-sources-vault');
+      await fsp.mkdir(stSrcArchive, { recursive: true });
+      await fsp.mkdir(stSrcVault, { recursive: true });
+      for (let i = 10; i < 50; i++) {
+        await writeFixture(stSrcVault, `Sources/d${i}.md`, `# Doc ${i}\n\nSource paragraph ${i}.\n`);
+      }
+      let issuedStop = false;
+      const stSrcR1 = await importObsidianVault(stSrcArchive, {
+        vaultPath: stSrcVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: false }],
+        onProgress: (p) => {
+          if (!issuedStop && p.done >= 1) {
+            issuedStop = true;
+            stopObsidianImport(stSrcArchive);
+          }
+        },
+      });
+      assert.equal(stSrcR1.stopped, true);
+      assert.ok(stSrcR1.copied > 0 && stSrcR1.copied < 40);
+      const privAfterSrcStop = await readPrivacyDoc(stSrcArchive);
+      assert.equal(
+        privAfterSrcStop.items.length,
+        stSrcR1.copied,
+        'Unwritten chunk exclusions must be rolled back on Stop'
+      );
+      const stSrcR2 = await importObsidianVault(stSrcArchive, {
+        vaultPath: stSrcVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: true }],
+      });
+      assert.equal(stSrcR2.copied + stSrcR2.unchanged, 40);
+      const privAfterAllow = await readPrivacyDoc(stSrcArchive);
+      assert.equal(
+        privAfterAllow.items.length,
+        stSrcR1.copied,
+        'Only books written during the private run stay excluded after opting in on resume'
+      );
+
+      // 3. A privacy write failure records per-file errors and finishes with a report instead of aborting
+      const failPrivArchive = path.join(tmpRoot, 'fail-priv-archive');
+      await fsp.mkdir(failPrivArchive, { recursive: true });
+      let brokePriv = false;
+      const failPrivRep = await importObsidianVault(failPrivArchive, {
+        vaultPath: stSrcVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: false }],
+        onProgress: (p) => {
+          if (!brokePriv && p.done >= 1) {
+            brokePriv = true;
+            const pPath = path.join(failPrivArchive, 'privacy', 'exclusions.json');
+            fs.rmSync(pPath, { force: true });
+            fs.mkdirSync(pPath, { recursive: true });
+          }
+        },
+      });
+      assert.equal(brokePriv, true);
+      assertAccounting(failPrivRep, 'privacy write failure report');
+      assert.ok(failPrivRep.errors.length > 0, 'Second chunk failure must be reported in errors');
+      assert.equal(failPrivRep.copied, 32, 'First chunk succeeded while second chunk failed closed without writing');
+      assert.equal(failPrivRep.errors.length, 8, 'Remaining 8 files recorded as per-file errors');
+
+      for (const d of [bArchive, dbArchive, stSrcArchive, failPrivArchive]) {
+        closeNoteIndex(d);
+        closeArchiveIndex(d);
+      }
     });
   } finally {
     if (srv) await srv.close().catch(() => {});
