@@ -278,7 +278,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
 // GitHub's machines draw without a graphics card and run several suites at once, so a page can take many times longer
 // there. A wait ends as soon as what it waits for is there, so a longer limit costs a passing check nothing.
 const PATIENCE = 20000;
-const patient = (ms) => (process.env.CI ? Math.max(ms, PATIENCE) : ms);
+export const patient = (ms) => (process.env.CI ? Math.max(ms, PATIENCE) : ms);
 async function bePatient(browser) {
   const page = await browser.newPage();
   for (const thing of [page, page.mainFrame(), page.locator('html')]) {

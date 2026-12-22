@@ -60,8 +60,7 @@ try {
   });
 
   await check('you are put back where you were in a chapter that has to be brought', async () => {
-    await inPage(() => { document.querySelector('#main .page-run').scrollBy(0, 900); });
-    await waitForCondition(async () => / t-.*:\d/.test(await place()), 'Never scrolled');
+    await waitForCondition(async () => { if (/ t-.*:\d/.test(await place())) return true; await inPage(() => { document.querySelector('#main .page-run').scrollBy(0, 300); }); return false; }, 'Never scrolled');
     await kept(); const was = await place();
     const letGo = await hold(two);
     await start('#reader/' + two);

@@ -2,9 +2,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
+import { patient } from './ui-harness.mjs';
 
 const B = (n, b = 2) => `t-moby-dick-${n}:${b}`;
-const until = async (fn, what) => { for (let i = 0; i < 120; i++) { if (await fn()) return; await new Promise((r) => setTimeout(r, 50)); } throw new Error('never: ' + what); };
+const until = async (fn, what) => { for (const end = Date.now() + patient(6000); Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return; throw new Error('never: ' + what); };
 const words = async (p, n, len = 24, b = 2) => { const w = await p.evaluate(([id, len]) => document.querySelector(`[data-block="${id}"]`)._text.slice(4, 4 + len).trim(), [B(n, b), len]); await select(p, B(n, b), w); await p.waitForSelector('.selbar:not([hidden])'); return w; };
 
 // Two archives side by side; in each, one check after another, because they write to the same files.
