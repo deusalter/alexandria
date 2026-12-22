@@ -295,6 +295,7 @@ export async function startServer({
   }
   attachArchiveEvents(resolvedArchiveDir);
   const syncMonitor = startSyncMonitor(resolvedArchiveDir, {
+    isBusy: () => archiveIndex.isColdIndexing(),
     onAutoMerged: async () => {
       if (!archiveIndex.closed) {
         await archiveIndex.sync({ force: true }).catch(() => {});

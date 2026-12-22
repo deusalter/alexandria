@@ -407,7 +407,7 @@ export function classifyArchiveFile(relPath) {
     const encoded = noteRel.split('/').map(encodeURIComponent).join('/');
     return { domain: 'note', isAppendOnlyJsonl: false, openRoute: `#human-memory/n/${encoded}` };
   }
-  if (top === 'memory' && (parts[1] === 'yours' || parts[1] === 'her')) {
+  if (top === 'memory' && parts[1] === 'yours') {
     const file = parts[2] || '';
     const dateM = /^(\d{4}-\d{2}-\d{2})/.exec(file);
     const fallbackId = dateM ? `h-${dateM[1]}` : null;

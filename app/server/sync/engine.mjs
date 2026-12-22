@@ -45,7 +45,6 @@ const USER_SCAN_ROOTS = [
   'notes',
   'manuscripts',
   'memory/yours',
-  'memory/her',
   'memory/notes',
   'memory/agents',
   'proposals',
@@ -1305,7 +1304,10 @@ export async function saveConflictCopy(archiveDir, { relPath, text, label = null
 /**
  * Start background peer presence heartbeat + initial sync protection & reconciliation for a server.
  */
-export function startSyncMonitor(archiveDir, { onAutoMerged = null, onRetryComplete = null } = {}) {
+export function startSyncMonitor(
+  archiveDir,
+  { onAutoMerged = null, onRetryComplete = null, isBusy = null } = {}
+) {
   const base = path.resolve(archiveDir);
   const key = archiveKey(base);
   const existing = syncMonitors.get(key);
@@ -1323,6 +1325,7 @@ export function startSyncMonitor(archiveDir, { onAutoMerged = null, onRetryCompl
     stopped: false,
     startedAt,
     heartbeatTimer: null,
+    initTimer: null,
     retryTimer: null,
     retryAttempt: 0,
     lastStatus: null,
@@ -1336,12 +1339,19 @@ export function startSyncMonitor(archiveDir, { onAutoMerged = null, onRetryCompl
     .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
     .catch(() => {});
 
-  state.initPromise = state.readyPromise
-    .then(() => {
-      if (state.stopped) return;
-      return reconcileSyncArchive(base, { autoMerge: true, cleanCache: false, onAutoMerged });
-    })
-    .catch(() => {});
+  // Defer background reconciliation briefly so cold startup and indexing never share the event loop.
+  const runDeferredReconcile = () => {
+    state.initTimer = null;
+    if (state.stopped) return;
+    if (typeof isBusy === 'function' && isBusy()) {
+      state.initTimer = setTimeout(runDeferredReconcile, 1500);
+      if (typeof state.initTimer.unref === 'function') state.initTimer.unref();
+      return;
+    }
+    reconcileSyncArchive(base, { autoMerge: true, cleanCache: false, onAutoMerged }).catch(() => {});
+  };
+  state.initTimer = setTimeout(runDeferredReconcile, 2000);
+  if (typeof state.initTimer.unref === 'function') state.initTimer.unref();
 
   const hb = setInterval(() => {
     if (state.stopped) return;
@@ -1369,6 +1379,10 @@ export async function stopSyncMonitor(archiveDir) {
   if (state.heartbeatTimer) {
     clearInterval(state.heartbeatTimer);
     state.heartbeatTimer = null;
+  }
+  if (state.initTimer) {
+    clearTimeout(state.initTimer);
+    state.initTimer = null;
   }
   if (state.retryTimer) {
     clearTimeout(state.retryTimer);
