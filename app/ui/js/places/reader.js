@@ -175,7 +175,7 @@ function selected(P) {
   if (text.slice(start, end) !== quote && text.includes(quote)) { start = text.indexOf(quote); end = start + quote.length; }
   return { blk, block: blk.dataset.block, start, end, quote };
 }
-const saved = (P, sel, kind, note) => addNote({ textId: P.kind === 'text' ? P.textId : null, block: sel.block, start: sel.start, end: sel.end, quote: sel.quote, kind, note });
+const saved = (P, sel, kind, note) => addNote({ workId: P.workId, textId: P.kind === 'text' ? P.textId : null, block: sel.block, start: sel.start, end: sel.end, quote: sel.quote, kind, note });
 
 /** What M and N act on: the selection, or the one you had when you pressed a button over it. */
 function takeSelection(P, key) {
@@ -328,13 +328,14 @@ function textHead(work, open, line, nav) {
   return h('header', { class: 'text-head' },
     running ? h('div', { class: 'running label' }, running) : null,
     line && line.trim().toLowerCase() !== title.trim().toLowerCase() ? h('div', { class: 'chap label' }, line) : null,
-    h('h1', { class: 'text-title' }, title), nav);
+    title ? h('h1', { class: 'text-title' }, title) : null, nav);
 }
 
 /** A chapter whose words are not here yet: its title and place at once, and the page as soon as they are. */
 function mountWaiting(main, open, ctx) {
   const work = bookOf(open), chapters = chaptersOf(work), P = readingPage('reader');
   P.col.append(textHead(work, open, open.label, chapters.length > 1 ? chapterNav(work, open, chapters) : null));
+  P.col.style.minHeight = '100vh'; // the paper is there before the words
   main.append(h('div', { class: 'scroller' }, P.page));
   settle(P);
   let left = false, failed = null;

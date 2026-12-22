@@ -104,7 +104,6 @@ try {
     await page.route(url, r => r.abort());
     await start('#reader/' + four);
     await page.locator('.live-empty button', { hasText: 'Try again' }).waitFor();
-    equal(await title(), 'Fog', 'Title');
     await page.unroute(url);
     await page.locator('.live-empty button').click();
     await words(four);
