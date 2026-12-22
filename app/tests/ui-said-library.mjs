@@ -47,17 +47,55 @@ try {
     await page.keyboard.press('Tab');
     once(await ear.said(), /^Read .+, button$/, 'The way in');
     once(await ear.press('ArrowRight'), /^Read .+, button$/, 'Another book, from the way in');
+    await page.keyboard.press('Tab');
+    await ear.said();
+    const there = await ear.press('ArrowLeft');
+    ok(there.filter((l) => /^¶ The Northern Soundings, /.test(l)).length === 1 && !twice(there).length, 'Another book, from Details: ' + JSON.stringify(there));
     await page.locator('#to-search').focus();
     await ear.said();
     once(await ear.press('ArrowRight'), /^¶ .+/, 'Another book, from the bar');
     await page.close();
   });
 
+  await runner.check('With no books yet, adding a classic is said, and so is adding the rest', async () => {
+    const empty = await startRealServer(), ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    try {
+      await authenticateContext(ctx, empty);
+      const page = await ctx.newPage(), ear = await listen(page);
+      page.on('pageerror', (e) => pageErrors.push('empty: ' + e.message));
+      const until = async (what, n) => { const heard = []; for (let i = 0; i < 150 && !heard.some((l) => what.test(l)); i++) heard.push(...await ear.said({ quiet: 200 })); ok(heard.filter((l) => what.test(l)).length === n && !twice(heard).length, `${what}: ${JSON.stringify(heard)}`); return heard; };
+      await page.goto(`${empty.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#library`, { waitUntil: 'load' });
+      await page.waitForSelector('.shelf[aria-activedescendant]');
+      await page.locator('.shelf').focus();
+      const title = (await page.locator('.lib-title').innerText()).trim();
+      await ear.said();
+      await page.keyboard.press('Enter');
+      const heard = await until(/added to your books/, 1);
+      ok(heard.filter((l) => l === `¶ Adding ${title}.`).length === 1 && heard.includes(`¶ ${title} added to your books.`), 'one: ' + JSON.stringify(heard));
+      await page.waitForSelector('.lib-act[aria-label^="Read "]'); // the page is drawn anew with the book in it, and has the focus back
+      await ear.said({ quiet: 500 });
+      await page.keyboard.press('ArrowRight');
+      await page.waitForSelector('.lib-act[aria-label^="Add "]');
+      await page.locator('.lib-hand .lib-act').focus();
+      await ear.said({ quiet: 400 });
+      await page.keyboard.press('Enter');
+      const pressed = await until(/^Read .+, button$/, 1);
+      ok(!pressed.some((l) => l.startsWith('¶')), 'the button says it, and it is said besides: ' + JSON.stringify(pressed));
+      await page.waitForTimeout(1500); // the page is drawn anew when the archive tells of the book
+      ok(await page.evaluate(() => document.activeElement.matches('.lib-act')), 'the focus is gone');
+      await page.getByRole('button', { name: 'Add the rest' }).focus();
+      await ear.said();
+      await page.keyboard.press('Enter');
+      const rest = await until(/8 books added to your books/, 1);
+      ok(rest.includes('¶ Adding 8 books.') && await page.evaluate(() => document.activeElement.matches('.shelf')), 'the rest: ' + JSON.stringify(rest));
+    } finally { await ctx.close(); await empty.stop(true); }
+  });
+
   await runner.check('In Search a hit is said once for each letter, and Settings once', async () => {
     const { page, ear } = await open(6);
     await page.keyboard.press('Control+k');
     await ear.said();
-    for (const letter of 'tide') { const heard = await ear.press(letter, { quiet: 300 }); ok(heard.length === 1 && !twice(heard).length, `"${letter}": ${JSON.stringify(heard)}`); }
+    for (const letter of 'tide') { const heard = await ear.press(letter, { quiet: 300 }); for (let i = 0; i < 20 && !heard.length; i++) heard.push(...await ear.said({ quiet: 200 })); ok(heard.length === 1 && !twice(heard).length, `"${letter}": ${JSON.stringify(heard)}`); }
     const line = () => page.locator('.fi-field').evaluate((e) => getComputedStyle(e).boxShadow);
     ok(await line() !== 'none', 'nothing shows that the field has the focus');
     await page.keyboard.press('Tab');

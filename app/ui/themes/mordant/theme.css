@@ -243,6 +243,7 @@ html[data-theme=mordant][data-light=day] { --paper: url("data:image/svg+xml,%3Cs
 .m-washes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .5s ease-out; }
 .m-washes.is-wet { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { .m-washes { transition: none; } }
+html[data-theme=mordant][data-surface=morning] #ornament { transform: scaleX(1.036); } /* the words there are large, and run to the edge */
 html[data-theme=mordant] #ornament, .page.library > .m-washes, .m-shelf canvas { mix-blend-mode: multiply; }
 html[data-theme=mordant][data-light=night] #ornament, html[data-light=night] .page.library > .m-washes, html[data-light=night] .m-shelf canvas { mix-blend-mode: lighten; }
 .page.library > .shelf.m-shelf { overflow: hidden auto; margin-top: 0; scrollbar-width: thin; }

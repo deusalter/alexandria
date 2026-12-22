@@ -31,7 +31,7 @@ const same = (a, b) => (a || '').toLowerCase() === (b || '').toLowerCase();
 const light = c => { const n = parseInt(c.slice(1), 16); return (.3 * (n >> 16 & 255) + .59 * (n >> 8 & 255) + .11 * (n & 255)) > 140; };
 
 /** For a theme that cannot draw one book alone. */
-function plainBook(el, ctx) {
+export function plainBook(el, ctx) {
   el._update = () => { const w = ctx.all[0], c = w.spineColor || '#7a6a58', picture = w.cover && w.binding !== 'cloth';
     el.replaceChildren(h('div', { class: 'det-book' + (light(c) ? ' light' : ''), style: { background: c } }, picture ? pictureOf(coverOf(w)) : [h('b', null, w.short || w.title), h('span', null, w.author)])); };
   el._update();
@@ -136,7 +136,7 @@ export function mountDetails(page, app, w) {
     if (shelf._update) shelf._update(ctx);
     // The buttons stay the same ones: one you are pressing must still be there when you let go.
     const [book, ways] = inHand({ ...w, note: '' }, ctx.open).filter(Boolean), way = strip.querySelector('.primary'); // your note stands in its field
-    if (!way) { ways.append(removing); strip.append(book, ways); } else { strip.firstChild.replaceWith(book); if (way.textContent !== ways.textContent) way.textContent = ways.textContent; }
+    if (!way) { ways.append(removing); strip.append(book, ways); } else { strip.firstChild.replaceWith(book); way.ariaLabel = ways.querySelector('.primary').ariaLabel; if (way.textContent !== ways.textContent) way.textContent = ways.textContent; }
     fitTitle(strip);
   }
   fit(); draw();
