@@ -735,6 +735,72 @@ async function run() {
       }
     });
 
+    await check('a folder that is gone and taken off the list is named too', async () => {
+      const gone = path.join(rootTmp, 'renamed-project');
+      await fs.mkdir(gone);
+      setExternalMcpExecHook(async () => ({ code: 0, stdout: '', stderr: '' }));
+      try {
+        const first = await connectExternalAgent(archiveDir, 'claude', { projects: [gone, allowedProject] });
+        assert.deepEqual(first.warnings, []);
+        await fs.rmdir(gone);
+        const { warnings } = await changeExternalLimits(archiveDir, { projects: [allowedProject] });
+        assert.equal(warnings.length, 1);
+        assert.ok(warnings[0].text.includes('renamed-project') && /may still list/.test(warnings[0].text));
+        assert.equal((await getExternalMcpConfig(archiveDir)).agents.claude.connected, true);
+      } finally {
+        await disableExternalMcp(archiveDir);
+        resetExternalMcpExecHook();
+      }
+    });
+
+    await check('connected once more without a word about limits, an agent keeps its own', async () => {
+      setExternalMcpExecHook(async () => ({ code: 0, stdout: '', stderr: '' }));
+      try {
+        await connectExternalAgent(archiveDir, 'codex', { scope: 'all' });
+        await connectExternalAgent(archiveDir, 'claude', { projects: [allowedProject] });
+        assert.equal((await getExternalMcpConfig(archiveDir)).scope, 'all');
+        const { config } = await connectExternalAgent(archiveDir, 'claude');
+        assert.deepEqual([config.agents.claude.scope, config.agents.claude.projects.length], ['projects', 1]);
+        const again = await connectExternalAgent(archiveDir, 'codex');
+        assert.equal(again.config.agents.codex.scope, 'all');
+      } finally {
+        await disableExternalMcp(archiveDir);
+        resetExternalMcpExecHook();
+      }
+    });
+
+    await check('a first connection that fails leaves access off, also when the limits were changed meanwhile, unless you switched it on', async () => {
+      for (const patch of [{ projects: [allowedProject] }, { enabled: true }]) {
+        let started;
+        const adding = new Promise((r) => { started = r; });
+        let finish;
+        const answer = new Promise((r) => { finish = r; });
+        setExternalMcpExecHook(async ({ action }) => {
+          if (action !== 'add') return { code: 0, stdout: '', stderr: '' };
+          started();
+          await answer;
+          return { code: 1, stdout: '', stderr: 'No.' };
+        });
+        try {
+          const connecting = connectExternalAgent(archiveDir, 'codex', { projects: [allowedProject] });
+          const failed = assert.rejects(connecting, /No\./);
+          await adding;
+          const { updatedAt } = await getExternalMcpConfig(archiveDir);
+          const changing = changeExternalLimits(archiveDir, patch);
+          // The change is written before it waits for the connection.
+          while ((await getExternalMcpConfig(archiveDir)).updatedAt === updatedAt) await new Promise((r) => setTimeout(r, 5));
+          finish();
+          await Promise.all([failed, changing]);
+          const now = await getExternalMcpConfig(archiveDir);
+          assert.equal(now.enabled, patch.enabled === true);
+          assert.deepEqual(now.agents, {});
+        } finally {
+          await disableExternalMcp(archiveDir);
+          resetExternalMcpExecHook();
+        }
+      }
+    });
+
     await check('every folder Claude Code was told of is written down, so a connection that broke off leaves nothing after Off', async () => {
       const folders = [];
       for (let i = 1; i <= 14; i++) { folders.push(path.join(rootTmp, 'many', String(i))); await fs.mkdir(folders.at(-1), { recursive: true }); }

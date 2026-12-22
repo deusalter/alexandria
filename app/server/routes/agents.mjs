@@ -129,11 +129,11 @@ export const routes = [
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
-      await connectExternalAgent(archiveDir, body.agent, {
+      const { warnings } = await connectExternalAgent(archiveDir, body.agent, {
         ...(body.scope !== undefined ? { scope: body.scope } : {}),
         ...(body.projects !== undefined ? { projects: body.projects } : {}),
       });
-      sendJson(res, 200, await getExternalMcpStatus(archiveDir));
+      sendJson(res, 200, { ...(await getExternalMcpStatus(archiveDir)), warnings });
     },
   },
   {
