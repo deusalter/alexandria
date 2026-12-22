@@ -510,7 +510,10 @@ function renderInlinesHtml(inlines, ctx, chapterFootnotes, allowFootnotes = true
       out += '<br/>';
     } else if (node.type === 'link') {
       const safeUrl = normalizeHref(node.href);
-      const validExternal = Boolean(safeUrl && !safeUrl.startsWith('#') && !(safeUrl.startsWith('mailto:') && !safeUrl.slice(7).trim()));
+      const isMailto = Boolean(safeUrl && safeUrl.toLowerCase().startsWith('mailto:'));
+      const mailTarget = isMailto ? safeUrl.slice(7).trim() : '';
+      const validMail = !isMailto || Boolean(mailTarget && !mailTarget.startsWith('//') && !mailTarget.startsWith('#') && !/\s/.test(mailTarget));
+      const validExternal = Boolean(safeUrl && !safeUrl.startsWith('#') && validMail);
       if (!inLink && validExternal) {
         const trailingNotes = [];
         const inner = renderInlinesHtml(node.children, ctx, chapterFootnotes, allowFootnotes, true, trailingNotes);
@@ -611,17 +614,17 @@ function renderFootnotesSectionHtml(ctx) {
 }
 
 function stripDuplicateChapterHeading(blocks, chapterTitle, smartTypography = true) {
-  if (!blocks.length || !chapterTitle) return blocks;
+  if (!blocks.length || !chapterTitle) return { blocks, headingInlines: null };
   const first = blocks[0];
   if (first.type === 'heading' && first.level === 1) {
     const text = inlinesToPlainText(first.inlines).trim().toLowerCase();
     const rawTarget = String(chapterTitle).trim().toLowerCase();
     const smartTarget = smartTypography ? smartenText(chapterTitle).trim().toLowerCase() : rawTarget;
     if (text === rawTarget || text === smartTarget) {
-      return blocks.slice(1);
+      return { blocks: blocks.slice(1), headingInlines: first.inlines };
     }
   }
-  return blocks;
+  return { blocks, headingInlines: null };
 }
 
 function detectCoverExtension(mimeType) {
@@ -767,21 +770,24 @@ export async function exportManuscriptEpub(archiveDir, msId, options = {}) {
 
     const rawTitle = String(ch.title || '').trim();
     const { blocks: rawBlocks, footnotes: chapterFootnotes } = parseMarkdown(ch.rawText, { smartTypography });
-    const blocks = stripDuplicateChapterHeading(rawBlocks, rawTitle, smartTypography);
+    const { blocks, headingInlines } = stripDuplicateChapterHeading(rawBlocks, rawTitle, smartTypography);
     const chDisplayTitle = rawTitle ? (smartTypography ? smartenText(rawTitle) : rawTitle) : '';
     const tocLabel = chDisplayTitle || `Chapter ${chOrder}`;
 
     const ctx = createChapterRenderContext({ citationStyle, sourcesMap, smartTypography, citedSources });
+    const h1Html = headingInlines
+      ? renderInlinesHtml(headingInlines, ctx, chapterFootnotes, true)
+      : escapeXml(chDisplayTitle || `Chapter ${chOrder}`);
     const bodyContent = renderBlocksHtml(blocks, ctx, chapterFootnotes, { firstAfterHeading: true });
     const fnHtml = renderFootnotesSectionHtml(ctx);
     totalFootnotes += ctx.footnotes.length;
 
     const isNovel = String(ms.kind || 'novel').toLowerCase() === 'novel';
     const headerParts = [];
-    if (isNovel && !/^chapter\b/i.test(chDisplayTitle)) {
+    if (isNovel && chDisplayTitle && !/^chapter\b/i.test(chDisplayTitle)) {
       headerParts.push(`<p class="chapter-num">Chapter ${chOrder}</p>`);
     }
-    headerParts.push(`<h1>${escapeXml(chDisplayTitle || `Chapter ${chOrder}`)}</h1>`);
+    headerParts.push(`<h1>${h1Html}</h1>`);
 
     const chapterXhtml = wrapXhtml({
       title: tocLabel,

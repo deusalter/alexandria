@@ -1,0 +1,245 @@
+/* The join: two open leaves and the thought between them. Discoveries, the reason behind a link in the graph,
+   and two agents who disagree are all drawn with it. docs/design/mind.md says why it looks as it does. */
+import { A, agentName } from '../archive.js';
+import { h } from '../dom.js';
+import { hrefFor } from '../router.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+export const svg = (tag, attrs) => {
+  const el = document.createElementNS(NS, tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  return el;
+};
+/** How sure an agent is, in a word. The number is never shown. */
+export const sureWord = s => (s >= 0.85 ? 'sure' : s >= 0.68 ? 'fairly sure' : 'a guess');
+
+const HEIGHT = 0.42; // where on a leaf the lifted words stand
+const textOf = b => b.text || (b.lines || []).map(l => (typeof l === 'string' ? l : l.text)).join('\n');
+const isVerse = s => s.includes('\n');
+const rect = el => el.getBoundingClientRect();
+
+/** Reads the chapters a join needs that are not in memory yet. True when one of them came. */
+export async function readFor(nodes) {
+  if (typeof A.loadText !== 'function') return false;
+  const read = id => (A.get(id)?.blocks || []).length > 0;
+  const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(
+    id => id.startsWith('t-') && A.get(id) && !read(id),
+  );
+  await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
+  return missing.some(read);
+}
+
+/* One side of a join: { ref, start, end, quote } from the archive, with the page it stands on.
+   When the words are no longer where they were, they are looked for again; if they are gone, they stand alone. */
+function pageOf(n) {
+  const [textId] = String(n.ref || '').split(':');
+  const chapter = A.get(textId),
+    blocks = (chapter && Array.isArray(chapter.blocks) && chapter.blocks) || [];
+  const work = chapter && A.get(chapter.workId || chapter.manuscriptId);
+  const at = blocks.findIndex(b => b.id === n.ref);
+  const own = at < 0 ? '' : textOf(blocks[at]);
+  let start = n.start,
+    end = n.end;
+  if (own && own.slice(start, end) !== n.quote) {
+    start = own.indexOf(n.quote);
+    end = start + n.quote.length;
+  }
+  const found = own && start >= 0 && end > start;
+  const name = (work && (work.short || work.title)) || n.title || '';
+  return {
+    name,
+    chapter: chapter && chapter.title !== name ? chapter.title || '' : '',
+    cloth: work && work.spineColor,
+    href: chapter ? hrefFor(at < 0 ? textId : n.ref) || '#reader/' + textId : null,
+    text: found ? own : n.quote,
+    start: found ? start : 0,
+    end: found ? end : n.quote.length,
+    blocks: found ? blocks : [],
+    at,
+    yours: !!(chapter && chapter.manuscriptId),
+  };
+}
+
+/** A leaf of a book with n's words lifted out of it. side: 'l' or 'r'. */
+export function leaf(n, side) {
+  const p = pageOf(n),
+    before = [],
+    after = [];
+  let count = 0,
+    k = p.at - 1;
+  for (; k >= 0 && count < 1500 && p.blocks.length; k--) {
+    before.unshift(p.blocks[k]);
+    count += textOf(p.blocks[k]).length;
+  }
+  const opensChapter = p.blocks.length > 0 && k < 0;
+  count = 0;
+  for (k = p.at + 1; k < p.blocks.length && count < 2600; k++) {
+    after.push(p.blocks[k]);
+    count += textOf(p.blocks[k]).length;
+  }
+
+  // A stop or a closing quotation mark belongs to the line it ends, not to the next one.
+  let { start, end } = p;
+  while (/[.,;:!?”’)\]]/.test(p.text[end] || '')) end++;
+  while (/[“‘(]/.test(p.text[start - 1] || '')) start--;
+
+  const para = b => h('p', { class: 'lf-p' + (b.kind === 'h' ? ' is-head' : '') + (isVerse(textOf(b)) ? ' is-verse' : '') }, textOf(b));
+  const words = h('span', null, p.text.slice(start, end));
+  const text = h(
+    'div',
+    { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
+    opensChapter && p.chapter ? h('p', { class: 'lf-title' }, p.chapter) : null,
+    before.map(para),
+    h(
+      'p',
+      { class: 'lf-p' + (isVerse(p.text) ? ' is-verse' : '') },
+      p.text.slice(0, start).trimEnd(),
+      h('span', { class: 'lf-words' }, words),
+      p.text.slice(end).trimStart(),
+    ),
+    after.map(para),
+  );
+  const view = h('div', { class: 'lf-view' }, text);
+  const el = h(
+    'article',
+    { class: 'leaf ' + side, style: { '--cloth': p.cloth || null } },
+    h(
+      p.href ? 'a' : 'div',
+      { class: 'lf-head', href: p.href },
+      h('span', { class: 'lf-book' }, p.name),
+      h('span', { class: 'lf-chapter' }, p.chapter),
+    ),
+    view,
+  );
+  return Object.assign(el, { words, text, view });
+}
+
+/** Sets the leaf so its words stand at the given height, and shows whole lines only. */
+export function settleLeaf(el, height = HEIGHT) {
+  const { view, text, words } = el;
+  text.style.transform = 'none';
+  view.style.clipPath = 'none';
+  const v = rect(view),
+    w = rect(words);
+  text.style.transform = `translateY(${Math.round(view.clientHeight * height - (w.top - v.top + w.height / 2))}px)`;
+  let top = v.top,
+    foot = v.bottom;
+  for (const p of text.children) {
+    const r = rect(p);
+    if (r.bottom < v.top - 2 || r.top > v.bottom + 2 || (r.top > v.top + 60 && r.bottom < v.bottom - 60)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(p);
+    for (const l of range.getClientRects()) {
+      if (l.top < v.top - 1 && l.bottom > v.top) top = Math.max(top, l.bottom + 4);
+      if (l.bottom > v.bottom + 1 && l.top < v.bottom) foot = Math.min(foot, l.top);
+    }
+  }
+  view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;
+}
+
+/** A dotted thread with its knot at x1, y1. Coordinates are the window's. */
+export function thread(canvas, x1, y1, x2, y2, side) {
+  const o = rect(canvas.parentElement),
+    m = (x1 + x2) / 2 - o.left;
+  const g = svg('g', { class: side });
+  g.append(
+    svg('path', { d: `M${x1 - o.left},${y1 - o.top} C${m},${y1 - o.top} ${m},${y2 - o.top} ${x2 - o.left},${y2 - o.top}` }),
+    svg('circle', { cx: x1 - o.left, cy: y1 - o.top, r: 3.4 }),
+  );
+  canvas.append(g);
+}
+export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true' });
+
+/* d: { title, agent, thesis, strength, status, nodes: [left, right], wrongIf? }
+   below: what stands under the thought (your reply, the buttons).
+   arriving: it is being handed over for the first time. Call settle() once it is in the page. */
+export function join(d, { below = [], arriving = false } = {}) {
+  const left = leaf(d.nodes[0], 'l'),
+    right = leaf(d.nodes[1], 'r');
+  const say = h('div', { class: 'th-say mk-agent mk-inferred', 'data-agent': d.agent }, h('p', null, d.thesis));
+  const doubt = d.wrongIf ? h('p', { class: 'th-doubt', hidden: true }, d.wrongIf) : null;
+  const sure =
+    d.strength == null
+      ? null
+      : h(
+          doubt ? 'button' : 'span',
+          {
+            class: 'th-sure',
+            type: doubt ? 'button' : null,
+            'aria-expanded': doubt ? 'false' : null,
+            title: doubt ? 'What would make it wrong' : null,
+            onclick: doubt
+              ? () => {
+                  doubt.hidden = !doubt.hidden;
+                  sure.setAttribute('aria-expanded', String(!doubt.hidden));
+                  settle();
+                }
+              : null,
+          },
+          sureWord(d.strength),
+        );
+  const middle = h(
+    'div',
+    { class: 'thought' },
+    d.title ? h('h1', { class: 'th-title' }, d.title) : null,
+    say,
+    h('div', { class: 'th-by' }, h('span', { class: 'mk-name', 'data-agent': d.agent }, agentName(d.agent)), sure),
+    doubt,
+    below,
+  );
+  const canvas = threads();
+  const el = h('section', { class: 'join', 'data-agent': d.agent, 'data-status': d.status || 'new' }, left, middle, right, canvas);
+
+  /* Both phrases stand level, and the thought stands between them. */
+  function settle() {
+    if (!el.isConnected || el.classList.contains('arriving') || el.classList.contains('waiting')) return; // the words are still rising: measured again when they have
+    rect(el); // asks for the typefaces it is set in
+    if (arriving && document.fonts.status === 'loading') {
+      // It arrives in its own typeface, or in what there is after a second.
+      el.classList.add('waiting');
+      Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 1000))]).then(() => {
+        el.classList.remove('waiting');
+        settle();
+      });
+      return;
+    }
+    settleLeaf(left);
+    settleLeaf(right);
+    const all = rect(el),
+      level = rect(left.view).top + left.view.clientHeight * HEIGHT;
+    middle.style.transform = 'none';
+    const s = rect(say),
+      m = rect(middle);
+    const shift = Math.max(all.top - m.top + 10, Math.min(level - (s.top + s.height / 2), all.bottom - m.bottom - 10));
+    middle.style.transform = `translateY(${shift}px)`;
+    const b = rect(say),
+      within = y => Math.max(b.top + 16, Math.min(y, b.bottom - 16));
+    canvas.replaceChildren();
+    canvas.setAttribute('width', all.width);
+    canvas.setAttribute('height', all.height);
+    const nearest = (words, onLeft) => {
+      // the end of the line that reaches furthest towards the thought
+      const lines = [...words.getClientRects()],
+        edge = onLeft ? Math.max(...lines.map(l => l.right)) : Math.min(...lines.map(l => l.left));
+      return lines
+        .filter(l => Math.abs((onLeft ? l.right : l.left) - edge) < 14)
+        .reduce((x, l) => (Math.abs(l.top + l.height / 2 - level) < Math.abs(x.top + x.height / 2 - level) ? l : x));
+    };
+    const a = nearest(left.words, true),
+      z = nearest(right.words, false),
+      ya = a.top + a.height / 2,
+      yz = z.top + z.height / 2;
+    thread(canvas, a.right + 9, ya, b.left, within(ya), 'l');
+    thread(canvas, z.left - 9, yz, b.right, within(yz), 'r');
+    if (arriving && matchMedia('(prefers-reduced-motion: reduce)').matches) arriving = false;
+    if (arriving) {
+      arriving = false;
+      el.classList.add('arriving');
+      setTimeout(() => {
+        el.classList.remove('arriving');
+        settle();
+      }, 1500);
+    }
+  }
+  return Object.assign(el, { settle });
+}
