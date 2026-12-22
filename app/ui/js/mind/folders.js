@@ -45,8 +45,19 @@ export const startMoving = (path, isFolder = false) => {
   movingFolder = isFolder;
   go(toFolder(parent(path)));
 };
-on('archive:changed', e => {
-  if ((e.changes || []).some(c => c.kind === 'notes')) forget();
+// Another window, an agent or your own editor wrote among your notes.
+let heard = null;
+on('elsewhere', ({ changes }) => {
+  const notes = changes && changes.filter(c => c.kind === 'note-doc');
+  if (notes && !notes.length) return;
+  const P = openPage;
+  if (P?.path && (!notes || notes.some(c => c.relPath === P.path))) P.follow?.();
+  clearTimeout(heard);
+  heard = setTimeout(() => {
+    forget();
+    openPage?.redrawColumn?.();
+    openPage?.redrawFolder?.();
+  }, 300); // many files may change at once
 });
 
 // ---------- the column: one folder, like a page of contents ----------
@@ -233,6 +244,7 @@ export function column(P) {
       return;
     }
     if (mine !== turn) return;
+    const held = list.contains(document.activeElement) && document.activeElement.getAttribute('href');
     const low = q.toLowerCase(),
       days = A.memories
         .filter(m => (m.title + '\n' + (m.text || []).join('\n')).toLowerCase().includes(low))
@@ -276,7 +288,9 @@ export function column(P) {
         }),
       );
     list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
-    list.scrollTop = 0;
+    const same = held && rows.find(r => r.getAttribute('href') === held); // you had moved to it, and something came from elsewhere
+    if (same) same.focus();
+    else list.scrollTop = 0;
   }
   P.col.addEventListener('keydown', e => {
     const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
@@ -424,6 +438,18 @@ export const asRead = s =>
     .replace(/[*_=~]{2}|`/g, '');
 /** The folder on the page: its notes, the last one written on first. */
 export async function contents(P) {
+  P.redrawFolder = async () => {
+    const old = P.leaf.firstElementChild;
+    if (!old || !getSelection().isCollapsed) return;
+    const top = old.scrollTop,
+      held = old.contains(document.activeElement) && document.activeElement.getAttribute('href');
+    await contents(P);
+    if (P.leaf.lastElementChild === old) return;
+    old.remove();
+    const now = P.leaf.firstElementChild;
+    now.scrollTop = top;
+    if (held) [...now.querySelectorAll('a')].find(a => a.getAttribute('href') === held)?.focus({ preventScroll: true });
+  };
   const [at, deep] = await Promise.all([
     level(P.folder).catch(() => null),
     ask('/api/notes/list', { folder: P.folder, sort: 'updated', limit: 200 }).catch(() => ({ notes: [] })),

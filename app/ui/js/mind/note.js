@@ -217,6 +217,30 @@ export async function note(P, at) {
       }
     }
   }
+  /* The file changed somewhere else. While all you wrote is saved, the page follows it, when neither your caret nor the
+     words you chose are in what changed. What is not saved yet meets it in write(). */
+  let later = null;
+  async function follow() {
+    clearTimeout(later);
+    if (!P.path || left || !P.page.isConnected || body.text() !== saved) return;
+    let now;
+    try {
+      now = (await ask('/api/notes/file', { path: P.path })).note;
+    } catch (e) {
+      return; // it is gone: yours stays on the page, and is kept when you write in it
+    }
+    if (left || body.text() !== saved || now.content == null) return;
+    const sel = getSelection(),
+      chosen = !sel.isCollapsed && body.el.contains(sel.anchorNode);
+    if (now.content !== saved && (chosen || !body.follow(now.content))) return void (later = setTimeout(() => inTurn(follow), 1000));
+    mtime = now.mtimeMs;
+    rev = now.rev || null;
+    saved = body.text();
+    learn(now);
+    aside.say(now);
+  }
+  P.follow = () => inTurn(follow);
+  P.stop.push(() => clearTimeout(later));
   /** What was linked or shown a moment ago is known now. */
   function learn(now) {
     emit('notes:changed');

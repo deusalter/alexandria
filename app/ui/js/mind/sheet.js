@@ -64,13 +64,13 @@ export function sheet({ text, ctx, onChange, complete }) {
     for (const d of el.children) if (d.reads) had.set(d.reads, [...(had.get(d.reads) || []), d]);
     const want = blocks.map((b, i) => {
       const reads = b.kind + src.slice(b.start, b.end);
-      let d = had.has(reads) && had.get(reads).shift();
+      let d = open && b.start === open.start ? open.box : had.has(reads) && had.get(reads).shift();
       if (!d) {
         d = draw({ ...b, start: 0, end: b.end - b.start }, src.slice(b.start, b.end), { ...ctx, tick: (at, on) => tick(d, at, on) });
         d.classList.add('md-block');
         d.reads = reads;
       }
-      d.dataset.i = i;
+      if (d !== open?.box) d.dataset.i = i;
       return d;
     });
     want.push(end);
@@ -393,6 +393,26 @@ export function sheet({ text, ctx, onChange, complete }) {
       open = null;
       hide();
       paint();
+    },
+    /** Takes in what was written elsewhere. The block under your hands keeps its place and your caret; false when the
+        change is in it, or a press is under way, and nothing was done. */
+    follow(t) {
+      if (pressing || bare()) return false;
+      const now = plain(t);
+      if (open) {
+        // Yours is found again by its words, and by what stands before or after it where the same words stand twice.
+        const same = blocksOf(now).filter(b => now.slice(b.start, b.end) === open.box.value),
+          mine = same.length === 1 ? same[0] : same.find(b => now.slice(0, b.start) === src.slice(0, open.start) || now.slice(b.end) === src.slice(open.end));
+        if (!mine) return false;
+        open.start = editedAt = mine.start;
+        open.end = mine.end;
+      }
+      src = told = now;
+      crlf = ends(t);
+      before.length = after.length = 0; // going back would take away what the other wrote
+      if (open) before.push(src);
+      paint();
+      return true;
     },
     destroy() {
       hide();

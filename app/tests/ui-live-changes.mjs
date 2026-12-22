@@ -318,6 +318,50 @@ try {
     await page.unroute(draft);
   });
 
+  await check('a manuscript you have open follows what another editor writes, and your caret stays at its words', async () => {
+    const { manuscript } = await send('POST', '/api/manuscripts', { title: 'Shoal', kind: 'novel' }), put = (n, text) => send('PUT', `/api/manuscripts/${manuscript.id}/chapters/${n}`, { title: 'Chapter ' + n, text });
+    await put('01', 'The buoy swung.\n\nNobody rowed out.'); await put('02', 'A second watch.');
+    const doc = () => page.evaluate(() => window.AX.state.page?.view?.state.doc.toString() || ''), says = text => page.waitForFunction(t => window.AX.state.page?.view?.state.doc.toString().includes(t), text);
+    const caret = () => page.evaluate(() => { const v = window.AX.state.page.view, at = v.state.selection.main.head; return [v.hasFocus, v.state.sliceDoc(at - 11, at)]; });
+    await start('#studio/' + manuscript.id + '/01'); await says('Nobody rowed out.');
+    await page.evaluate(() => { const v = window.AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf('Nobody rowed') + 12 } }); v.focus(); });
+    equal(await caret(), [true, 'obody rowed'], 'The caret');
+    await put('01', 'The buoy swung twice in the dark.\n\nNobody rowed out.'); await says('twice in the dark');
+    equal(await caret(), [true, 'obody rowed'], 'The caret after a line above it changed');
+    await put('02', 'A second watch, and colder.'); await says('and colder');
+    await page.keyboard.type(' far'); await page.waitForTimeout(100);
+    equal((await doc()).includes('Nobody rowed far out.'), true, 'Your words');
+    await waitForCondition(async () => (await (await fetch(`${srv.baseUrl}/api/manuscripts/${manuscript.id}/draft`, { headers: srv.headers })).json()).texts['01'].text.includes('swung twice in the dark.\n\nNobody rowed far out.'), 'Both are in the archive');
+  });
+
+  await check('a note you have open follows its file: the page, the block under your caret, and the folder beside it', async () => {
+    const dir = path.join(srv.archiveDir, 'memory', 'notes', 'Tides'), file = path.join(dir, 'Moon.md'), write = text => fs.writeFileSync(file, text), text = () => fs.readFileSync(file, 'utf8');
+    fs.mkdirSync(dir, { recursive: true }); write('First line.\n\nThe second one.\n\nThe last.\n');
+    await start('#human-memory/n/Tides/Moon.md'); await onPage('The second one.');
+    write('First line, longer now.\n\nThe second one.\n\nThe last.\n'); await onPage('longer now');
+    // The caret in one block, changes above it and below it.
+    await page.locator('.sheet .md-block', { hasText: 'The second one.' }).click();
+    const box = page.locator('.sheet textarea.md-edit'); await box.waitFor(); await page.keyboard.press('Home');
+    for (let i = 0; i < 4; i++) await page.keyboard.press('ArrowRight');
+    await box.evaluate(b => { b.same = true; });
+    write('A new opening.\n\nFirst line, longer now.\n\nThe second one.\n\nThe last, and one more.\n'); await onPage('A new opening.'); await onPage('one more');
+    equal(await box.evaluate(b => [b.same, b === document.activeElement, b.selectionStart, b.value]), [true, true, 4, 'The second one.'], 'The block under your caret');
+    await page.keyboard.type('very ');
+    await waitForCondition(() => text() === 'A new opening.\n\nFirst line, longer now.\n\nThe very second one.\n\nThe last, and one more.\n', 'Both are in the file');
+    // Written in the very block you are in: yours stays, and both are kept.
+    write(text().replace('second one.', 'second one, said the other.')); await page.waitForTimeout(1500);
+    equal(await box.inputValue(), 'The very second one.', 'Your block');
+    await page.keyboard.type('much ');
+    await waitForCondition(() => fs.readdirSync(dir).some(f => f.startsWith('Moon (yours')), 'What you wrote is beside it');
+    equal(text().includes('said the other'), true, 'The other text');
+    // The folder you have open.
+    await start('#human-memory/f/Tides'); await page.waitForSelector('.fp-row');
+    fs.writeFileSync(path.join(dir, 'Neap.md'), 'Half of it.\n');
+    await page.waitForSelector('.fp-row:has-text("Neap")'); await page.waitForSelector('.nc-list [data-id="Tides/Neap.md"]');
+    fs.rmSync(path.join(dir, 'Neap.md'));
+    await page.waitForFunction(() => !document.getElementById('main').innerText.includes('Neap'));
+  });
+
   await check('an objection you are writing in Discoveries stays, and what became of the others is there after it', async () => {
     const node = n => ({ ref: `${one}:${n}`, quote: 'twelve fathoms' });
     for (const n of [1, 2]) await saveDiscovery(srv.archiveDir, { agent: 'claude', kind: 'resonance', title: 'Thought ' + n, thesis: 'What joins them.', explanation: 'Because.', wrongIf: 'If not.', strength: n / 10, nodes: [node(n), node(n + 5)] });
