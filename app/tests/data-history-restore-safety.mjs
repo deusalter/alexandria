@@ -130,6 +130,51 @@ try {
     assert.equal(await isNoteAllowedForAgents(dir, 'Edited.md'), true, 'A page that was only written on stays as open as it was');
   });
 
+  const LETTER = 'The letter I never sent is under the stairs.';
+  const cases = {
+    'the new note has the same heading': {
+      day: { Journal: `# Journal\n\n${LETTER}\nNobody in the house knows about it.\n` },
+      move: ['Journal', 'Private/Journal'],
+      now: { 'Private/Journal': '# Journal\n\nA wholly different entry today.\nAnd a second new sentence.\n', Journal: '# Journal\n\nShopping: bread and two lemons.\n' },
+    },
+    'the new note is only a heading': {
+      day: { Journal: `# Journal\n\n${LETTER}\n` },
+      move: ['Journal', 'Private/Journal'],
+      now: { 'Private/Journal': '# Journal\n\nA wholly different entry today.\n', Journal: '# Journal\n' },
+    },
+    'one line of it is still in the private note': {
+      day: { Journal: `# Journal\n\n${LETTER}\n- mum\n` },
+      move: ['Journal', 'Private/Diary'],
+      now: { 'Private/Diary': `# Diary\n\n${LETTER}\n- dad\n`, Journal: '# Journal\nShopping: bread and two lemons.\n' },
+    },
+    'the line was cut out and put into a private note': {
+      day: { Journal: `# Journal\n\nBread.\n${LETTER}\n`, 'Private/Diary': '# Diary\n\nRain all of Monday.\n' },
+      now: { 'Private/Diary': `# Diary\n\nRain all of Monday.\n${LETTER}\n`, Journal: '# Journal\n\nBread.\n' },
+    },
+    'its words went into a private note and it was deleted': {
+      day: { Journal: `${LETTER}\n`, 'Private/Diary': 'Rain all of Monday.\n' },
+      now: { 'Private/Diary': `Rain all of Monday.\n${LETTER}\n` },
+      gone: 'Journal',
+    },
+  };
+  await check('words that now stand only in a private note are not opened again', async () => {
+    for (const [i, [name, c]] of Object.entries(cases).entries()) {
+      const dir = await archive(`private-words-${i}`, Object.fromEntries(Object.entries(c.day).map(([n, text]) => [note(n), text])));
+      await fs.mkdir(abs(dir, 'memory/notes/Private'), { recursive: true });
+      await setFolderAgentAccess(dir, 'Private', false);
+      const day = await captureArchiveSnapshot(dir, daysOf);
+      if (c.move) await moveNoteOrFolder(dir, `${c.move[0]}.md`, `${c.move[1]}.md`);
+      if (c.gone) await fs.unlink(abs(dir, note(c.gone)));
+      for (const [n, text] of Object.entries(c.now)) await write(dir, note(n), text);
+      const there = await restoreArchiveToDaySafe(dir, day.id);
+      assert.deepEqual(there.madePrivate, [note('Journal')], name);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false, name);
+      const back = await restoreArchiveToDaySafe(dir, there.checkpointId);
+      assert.deepEqual(back.madePrivate, [], `${name}: the undo makes nothing private`);
+      assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), true, name);
+    }
+  });
+
   await check('a private note edited between a crash and the next start stays private', async () => {
     const dir = await archive('private-crash', { [note('Journal')]: JOURNAL, [note('Other')]: 'day\n' });
     const day = await captureArchiveSnapshot(dir, daysOf);
@@ -139,7 +184,8 @@ try {
     await assert.rejects(restoreArchiveToDaySafe(dir, day.id, { _faultAfter: 'mid-swap' }), { code: 'SIMULATED_CRASH' });
     assert.equal(await read(dir, note('Journal')), JOURNAL);
     await fs.appendFile(abs(dir, note('Journal')), 'One more line.\n');
-    assert.equal((await recoverInterruptedHistoryRestore(dir)).endedIn, 'old');
+    const recovered = await recoverInterruptedHistoryRestore(dir);
+    assert.deepEqual([recovered.endedIn, recovered.madePrivate], ['old', [note('Journal')]]);
     assert.equal(await read(dir, note('Journal')), `${JOURNAL}One more line.\n`);
     assert.equal(await isNoteAllowedForAgents(dir, 'Journal.md'), false);
   });
@@ -350,7 +396,7 @@ try {
     assert.equal(await read(dir, note('Gone 2')), null);
     assert.match(await read(dir, 'manuscripts/ms-sea/manuscript.json'), /Uno/, 'Saving a chapter does not hold back the draft\'s order');
     assert.deepEqual(back.leftFiles, [
-      'manuscripts/ms-old/01-one.md', 'manuscripts/ms-sea/01-one.md', note('Back'), note('Gone'), note('Same'),
+      'manuscripts/ms-old/01-one.md', 'manuscripts/ms-old/manuscript.json', 'manuscripts/ms-sea/01-one.md', note('Back'), note('Gone'), note('Same'),
     ]);
 
     const again = await restoreArchiveToDaySafe(dir, back.checkpointId, { undo: true });
@@ -360,6 +406,50 @@ try {
     await assert.rejects(restoreArchiveToDaySafe(dir, day.id, { undo: true }), { statusCode: 409 });
     await forgetHistoryPaths(dir, { relPath: note('Back 2') });
     assert.doesNotMatch(await read(dir, `history/days/${there.checkpointId}.json`), /Back 2/);
+  });
+
+  await check('the undo never takes new words out of a draft', async () => {
+    const dir = await archive('undo-draft', {});
+    const srv = await startServer({ archiveDir: dir, port: 0 });
+    try {
+      const api = async (method, url, body) => {
+        const base = `http://${srv.host}:${srv.port}`;
+        const headers = { Origin: base, 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
+        const res = await fetch(base + url, { method, headers, body: body && JSON.stringify(body) });
+        const json = await res.json();
+        assert.ok(res.ok, `${method} ${url}: ${res.status} ${json.error}`);
+        return json;
+      };
+      const draft = async (id) => (await api('GET', `/api/manuscripts/${id}/draft`));
+      const files = (id) => fs.readdir(abs(dir, `manuscripts/${id}`)).then((l) => l.filter((n) => n.endsWith('.md')).sort());
+      const save = async (id, chapters) => {
+        const key = (c) => String(c.n).padStart(2, '0');
+        const order = chapters.map(({ n, title }) => ({ n, title }));
+        const texts = Object.fromEntries(chapters.map((c) => [key(c), c.text]));
+        const base = Object.fromEntries((await draft(id)).manuscript.chapters.map((c) => [key(c), c.rev]));
+        return api('PUT', `/api/manuscripts/${id}/draft`, { base, order, texts });
+      };
+      for (const [name, after] of Object.entries({
+        words: [{ n: 1, title: 'First', text: 'text\nA whole new page of writing.\n' }, { n: 2, title: 'Two', text: 'two\n' }],
+        titles: [{ n: 1, title: 'First', text: 'text\n' }, { n: 2, title: 'Another', text: 'two\n' }],
+      })) {
+        const { id } = (await api('POST', '/api/manuscripts', { title: name })).manuscript;
+        await save(id, [{ n: 1, title: 'First', text: 'text\n' }, { n: 2, title: 'Two', text: 'two\n' }]);
+        const day = await captureArchiveSnapshot(dir, { ...daysOf, name, auto: false, checkpoint: true });
+        await save(id, [{ n: 1, title: 'Second', text: 'text\n' }, { n: 2, title: 'Two', text: 'two, later\n' }]);
+        const there = await api('POST', `/api/history/days/${day.id}/restore`, {});
+        assert.deepEqual((await draft(id)).manuscript.chapters.map((c) => c.title), ['First', 'Two'], name);
+        await save(id, after);
+        const wanted = await draft(id);
+        const back = await api('POST', `/api/history/days/${there.checkpointId}/restore`, { undo: true });
+        const got = await draft(id);
+        assert.deepEqual(got.manuscript.chapters.map((c) => [c.title, c.words]), wanted.manuscript.chapters.map((c) => [c.title, c.words]), name);
+        assert.ok(back.leftFiles.includes(`manuscripts/${id}/manuscript.json`), name);
+        assert.ok((await files(id)).includes('01-first.md'), name);
+      }
+    } finally {
+      await srv.close();
+    }
   });
 
   await check('the undo puts back what the restore took away, unless you deleted or wrote it since', async () => {

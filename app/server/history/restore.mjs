@@ -68,6 +68,30 @@ function draftShape(rel, buf) {
   }
 }
 
+const draftOf = (rel) => /^manuscripts\/([^/]+)\//.exec(rel)?.[1] || null;
+
+/**
+ * Drafts an undo leaves whole. A draft's manuscript.json names the file of every chapter, so the two go
+ * back together: not when you changed the titles or the order since, and not when you wrote in a chapter
+ * whose file the older manuscript.json does not name. Your new words would drop out of the draft.
+ */
+async function draftsToLeaveWhole(base, record, leftFiles) {
+  const whole = new Set();
+  for (const draft of new Set(leftFiles.map(draftOf).filter(Boolean))) {
+    const names = `manuscripts/${draft}/manuscript.json`;
+    const f = record.files.find((x) => x && normalizePosix(x.path) === names);
+    let chapters = [];
+    try {
+      chapters = JSON.parse((await readHistoryObject(base, f.obj, f.sha256)).toString('utf8')).chapters;
+    } catch {
+      // There was no such draft, or it cannot be read: then no chapter of it is named.
+    }
+    const named = new Set((Array.isArray(chapters) ? chapters : []).map((c) => `manuscripts/${draft}/${c?.file}`));
+    if (leftFiles.some((rel) => draftOf(rel) === draft && !named.has(rel))) whole.add(draft);
+  }
+  return whole;
+}
+
 function formatStamp(nowMs = Date.now()) {
   return new Date(nowMs)
     .toISOString()
@@ -358,11 +382,12 @@ export async function restoreArchiveToDay(
           if (curBuf && beforeSha === broughtBack.get(rel)) toRemove.push({ path: rel, beforeSha });
           else if (undo && curBuf) leftFiles.push(rel);
         }
-        // A draft whose chapter stays keeps the file that names its chapters.
-        const draftsLeft = new Set(leftFiles.filter((rel) => rel.startsWith('manuscripts/')).map((rel) => rel.split('/')[1]));
-        for (let i = toRemove.length - 1; i >= 0; i -= 1) {
-          const m = /^manuscripts\/([^/]+)\/manuscript\.json$/i.exec(toRemove[i].path);
-          if (m && draftsLeft.has(m[1])) toRemove.splice(i, 1);
+        if (undo) {
+          const wholeDrafts = await draftsToLeaveWhole(base, record, leftFiles);
+          for (const list of [toRestore, toRemove]) {
+            for (const x of list) if (wholeDrafts.has(draftOf(x.path))) leftFiles.push(x.path);
+            list.splice(0, list.length, ...list.filter((x) => !wholeDrafts.has(draftOf(x.path))));
+          }
         }
       } else {
         for (const rel of newerFiles) {
@@ -779,6 +804,7 @@ async function finishInterruptedRestore(base, current, jPath) {
       return report;
     }
 
+    const madePrivate = rulesAdded.filter((rel) => left.has(rel));
     await forgetRestoreRules(base, rulesAdded.filter((rel) => !left.has(rel)));
     if (stagingAbs) await fs.rm(stagingAbs, { recursive: true, force: true }).catch(() => {});
     await fs.unlink(jPath).catch(() => {});
@@ -794,6 +820,7 @@ async function finishInterruptedRestore(base, current, jPath) {
       day: current.day,
       at: recoveredAt,
       preservedAt: current.preservedRel || null,
+      madePrivate,
       message: 'A whole-archive restore stopped halfway through and was rolled back cleanly to the previous state.',
     };
     await writeRestoreReport(base, report);

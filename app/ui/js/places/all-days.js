@@ -30,6 +30,12 @@ function named(f) {
   return [stem, ''];
 }
 const many = (list, one, more, rest, rests = rest) => (list.length ? `${list.length} ${list.length === 1 ? one + ' ' + rest : more + ' ' + rests}.` : null);
+/** How much an Undo left: a draft is one, however many of its files are named. */
+function leftOf(paths) {
+  const drafts = new Set(paths.map(p => /^manuscripts\/([^/]+)\//.exec(p)?.[1]).filter(Boolean)).size, pages = paths.filter(p => !/^manuscripts\/[^/]+\//.test(p)).length;
+  const say = (n, one) => (n ? (n === 1 ? 'a ' + one : `${n} ${one}s`) : null);
+  return [say(drafts, 'draft'), say(pages, 'page')].filter(Boolean).join(' and ');
+}
 /** Pages of words can be read as they were; lists and settings of the app cannot. */
 const read = f => /\.(md|markdown|txt)$/i.test(f.path) && /^(note|memory|manuscript)$/.test(f.domain);
 
@@ -69,7 +75,7 @@ export function mount(main, route, ctx) {
         try {
           toast('Going back…', 120000);
           const { leftFiles: left = [] } = await restore(checkpointId, true);
-          toast(left.length ? `As it was, except ${left.length === 1 ? 'a page' : left.length + ' pages'} you have changed since.` : 'As it was.', 6000);
+          toast(left.length ? `As it was, except ${leftOf(left)} you have changed since.` : 'As it was.', 6000);
         } catch (e) { console.error(e); toast('It could not be undone. What was there is kept as a day of its own.', 6000); }
         busy = false; page.removeAttribute('aria-busy');
       } } : null);

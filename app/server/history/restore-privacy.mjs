@@ -10,19 +10,21 @@ const inNotes = (rel) => rel.slice(NOTES.length);
 const refOf = (rel) => noteRef(inNotes(rel));
 const isPrivate = (doc, rel) => !evaluateAgentAccess(doc, inNotes(rel)).allowed;
 
-/** The lines that tell one page from another, without the short ones every page has, unless it has no others. */
-function tellingLines(buf) {
-  const all = buf.toString('utf8').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const long = all.filter((l) => l.length >= 12);
-  return new Set(long.length >= 3 ? long : all);
+const LONG = 12; // characters: a line this long does not stand in two notes by chance
+const isHeading = (line) => /^#{1,6}\s/.test(line);
+
+/** The lines of a note with words in them, without its front matter. */
+function linesOf(buf) {
+  const body = buf.toString('utf8').replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(\r?\n|$)/, '');
+  return new Set(body.split(/\r?\n/).map((l) => l.trim()).filter((l) => /[\p{L}\p{N}]/u.test(l)));
 }
 
-/** Whether half of either page is in the other. */
-function areTheSamePage(a, b) {
-  if (a.buf.length > 0 && a.buf.equals(b.buf)) return true;
-  let shared = 0;
-  for (const line of a.lines) if (b.lines.has(line)) shared += 1;
-  return shared > 0 && shared * 2 >= Math.min(a.lines.size, b.lines.size);
+/** Whether half of either note is in the other. A heading alone does not make two notes the same. */
+function areTheSameNote(a, b) {
+  const [x, y] = [a, b].map((lines) => [...lines].filter((l) => !isHeading(l)));
+  if (x.length === 0 && y.length === 0) return [...a].some((l) => b.has(l));
+  const shared = x.filter((l) => b.has(l)).length;
+  return shared > 0 && shared * 2 >= Math.min(x.length, y.length);
 }
 
 /**
@@ -31,8 +33,8 @@ function areTheSamePage(a, b) {
  * kept them out since:
  * - a note that is not here now, if it was private that day, or if any note was made private since. Which
  *   of the notes that was cannot be known once its words were edited, so all of them stay private;
- * - a note that is here now and gets the words of a page that is private under another name, or whose name
- *   now belongs to quite another page, if any note was made private since.
+ * - a note whose name now belongs to quite another one, if any note was made private since;
+ * - a note that would open words again that now stand in a private note, and not in the open one.
  * A note you allowed by its own name stays allowed. `comingBack` is `[{ path, existedBefore, buf }]`.
  */
 export async function notesToKeepPrivate(base, record, comingBack) {
@@ -91,29 +93,32 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   for (const x of open) {
     if (!x.existedBefore && (isPrivate(then, x.path) || (await anyMadePrivate()))) keep.add(x.path);
   }
-  const replaced = open.filter((x) => x.existedBefore).map((x) => ({ ...x, lines: tellingLines(x.buf) }));
-  for (const x of replaced) {
-    if (x.lines.size === 0) continue;
-    const buf = await fs.readFile(safeResolve(base, ...x.path.split('/'))).catch(() => Buffer.alloc(0));
-    if (!areTheSamePage(x, { buf, lines: tellingLines(buf) }) && (await anyMadePrivate())) keep.add(x.path);
+  const read = (rel) => fs.readFile(safeResolve(base, ...rel.split('/'))).catch(() => Buffer.alloc(0));
+  const opened = []; // the words each note would show agents that it does not show them now
+  for (const x of open) {
+    if (keep.has(x.path)) continue;
+    const thatDay = linesOf(x.buf);
+    const today = linesOf(x.existedBefore ? await read(x.path) : Buffer.alloc(0));
+    const lines = [...thatDay].filter((l) => !today.has(l));
+    if (lines.length === 0) continue;
+    if (x.existedBefore && !areTheSameNote(thatDay, today) && (await anyMadePrivate())) keep.add(x.path);
+    else opened.push({ path: x.path, lines });
   }
-  if (replaced.length > 0 && live.length > 0) {
-    const byLine = new Map(); // so each page is compared only with the private pages that share a line
-    const privatePages = new Array(live.length);
+  if (opened.length > 0 && live.length > 0) {
+    const standsIn = new Map(); // line -> the private notes it stands in
     await eachAtOnce(live, async (f, i) => {
-      const buf = await fs.readFile(safeResolve(base, ...f.path.split('/'))).catch(() => null);
-      if (buf) privatePages[i] = { buf, lines: tellingLines(buf) };
-    });
-    for (const p of privatePages) {
-      if (!p) continue;
-      for (const key of [...p.lines, `=${p.buf.length}`]) {
-        if (!byLine.has(key)) byLine.set(key, []);
-        byLine.get(key).push(p);
+      for (const line of linesOf(await read(f.path))) {
+        if (!standsIn.has(line)) standsIn.set(line, []);
+        standsIn.get(line).push(i);
       }
-    }
-    for (const x of replaced) {
-      const near = new Set([...x.lines, `=${x.buf.length}`].flatMap((key) => byLine.get(key) || []));
-      if ([...near].some((p) => areTheSamePage(x, p))) keep.add(x.path);
+    });
+    for (const x of opened) {
+      const short = x.lines.filter((l) => l.length < LONG && !isHeading(l));
+      const shared = new Map(); // private note -> how many of the short lines stand in it
+      for (const l of short) for (const i of standsIn.get(l) || []) shared.set(i, (shared.get(i) || 0) + 1);
+      const inPrivate =
+        x.lines.some((l) => l.length >= LONG && standsIn.has(l)) || [...shared.values()].some((n) => n * 2 >= short.length);
+      if (inPrivate) keep.add(x.path);
     }
   }
   return [...keep].sort();

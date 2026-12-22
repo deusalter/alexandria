@@ -83,6 +83,10 @@ try {
     await answer(200, { ok: true, checkpointId: null, madePrivate: ['a', 'b'], changedMeanwhile: ['c'], booksNotBroughtBack: [{ id: 'w-x', title: 'X' }] });
     await button('Bring this day back').press('Enter'); await said('is back. 2 notes stay closed to agents. 1 page has newer words and stays as it is. 1 book stays in the trash.');
     must(!(await page.locator('#toast button').count()), 'an Undo of nothing');
+    await page.waitForSelector('.page.all:not([aria-busy])'); await answer(200, { ok: true, checkpointId: 'x' });
+    await button('Bring this day back').press('Enter'); await page.waitForSelector('#toast button'); await page.waitForSelector('.page.all:not([aria-busy])');
+    await answer(200, { ok: true, leftFiles: ['manuscripts/ms-a/01-one.md', 'manuscripts/ms-a/manuscript.json', 'memory/notes/a.md', 'memory/notes/b.md'] });
+    await page.locator('#toast button').click(); await said('As it was, except a draft and 2 pages you have changed since.');
     await page.waitForSelector('.page.all:not([aria-busy])'); await answer(409, { error: 'x' });
     await button('Bring this day back').press('Enter'); await said('Another day is being brought back');
   });
