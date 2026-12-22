@@ -151,7 +151,7 @@ export function inline(text, ctx) {
       const to = g.href.split(/\s+"/)[0];
       out.push(...(opensPage(to) ? [ctx.address(to, inline(g.text, ctx))] : inline(g.text, ctx)));
     } else if (g.foot) out.push(h('sup', null, g.foot));
-    else if (g.math) out.push(h('code', { class: 'md-math' }, g.math));
+    else if (g.math) out.push(h('code', { class: 'md-math', 'data-math': g.math }, g.math));
     else if (g.b1 || g.b2) out.push(h('strong', null, inline(g.b1 || g.b2, ctx)));
     else if (g.i1 || g.i2) out.push(h('em', null, inline(g.i1 || g.i2, ctx)));
     else if (g.gone) out.push(h('s', null, inline(g.gone, ctx)));
@@ -294,11 +294,15 @@ export function draw(b, src, ctx) {
     }
     case 'code': {
       const lines = text.split('\n'),
-        closed = lines.length > 1 && FENCE.test(lines.at(-1));
-      return h('pre', null, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
+        closed = lines.length > 1 && FENCE.test(lines.at(-1)),
+        fenceMatch = FENCE.exec(lines[0]),
+        lang = fenceMatch ? lines[0].slice(fenceMatch[0].length).trim().split(/\s+/)[0].toLowerCase() : '';
+      return h('pre', { 'data-lang': lang || null }, h('code', null, lines.slice(1, closed ? -1 : undefined).join('\n')));
     }
-    case 'math':
-      return h('pre', { class: 'md-math' }, text.replace(/^\s*\$\$|\$\$\s*$/g, '').trim());
+    case 'math': {
+      const expr = text.replace(/^\s*\$\$|\$\$\s*$/g, '').trim();
+      return h('pre', { class: 'md-math md-math-block', 'data-math': expr }, expr);
+    }
     case 'comment':
       return h('p', { class: 'md-aside' }, text.replace(/^\s*%%|%%\s*$/g, '').trim());
     case 'rule':

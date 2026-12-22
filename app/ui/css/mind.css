@@ -199,6 +199,17 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet pre { margin: 0; font: var(--t-2)/1.55 var(--f-mono); overflow-x: auto; padding: var(--s-3) 0; border-block: 1px solid var(--rule); }
 .sheet code { font: .88em var(--f-mono); }
 .sheet pre code { font: inherit; }
+.sheet .md-math.is-rendered { font-family: inherit; font-size: inherit; color: inherit; }
+.sheet pre.md-math.is-rendered { border-block: 0; padding: var(--s-2) 0; overflow-x: auto; max-width: 100%; }
+.sheet .md-math-display.is-rendered { display: block; overflow-x: auto; max-width: 100%; padding: var(--s-2) 0; }
+.sheet .md-math.is-rendered math { color: inherit; font-size: 1em; }
+.sheet pre.md-mermaid { border-block: 0; padding: var(--s-3) 0; font-family: var(--f-label); overflow-x: auto; }
+.md-mermaid-svg { display: flex; justify-content: center; }
+.md-mermaid-svg svg { max-width: 100%; height: auto; }
+.md-mermaid-svg .cluster rect,
+.md-mermaid-svg [data-role="cluster"] rect { fill: none !important; stroke-dasharray: 4 3; }
+.md-mermaid-svg .node rect,
+.md-mermaid-svg rect.actor { rx: 0; ry: 0; }
 .sheet hr { border: 0; border-top: 1px solid var(--rule); padding: 4px 0; }
 .sheet mark { background: color-mix(in srgb, var(--p-you) 18%, transparent); color: inherit; }
 .sheet img { max-width: 100%; height: auto; display: block; }
