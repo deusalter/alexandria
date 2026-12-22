@@ -1,10 +1,12 @@
 // What a voice is given to say, and where each character of it stands in the text it was taken from.
 
 // Never said: soft hyphens, and the marks of notes that were printed among the words. skip: [{ start, end }]
-export function plain(text, from = 0, to = text.length, skip = []) {
+// verse: a line ends as a line, also where the poet put no comma.
+export function plain(text, from = 0, to = text.length, skip = [], verse = false) {
   let say = ''; const at = [];
   for (let i = from; i < to; i++) {
     if (text[i] === '\u00ad' || skip.some((s) => i >= s.start && i < s.end)) continue;
+    if (verse && text[i] === '\n' && /[\p{L}\p{N}’'”]$/u.test(say)) { say += ','; at.push(i); }
     say += /\s/.test(text[i]) ? ' ' : text[i]; at.push(i);
   }
   at.push(to); return { say, at };
@@ -32,7 +34,11 @@ export const sentenceFrom = (list, at) => list.findIndex((s) => s.end > at);
 /** “Microsoft Zira - English (United States)” is called Zira. */
 export const calledBy = (name) => name.replace(/^(?:Microsoft|Google|Apple)\s+/i, '').replace(/\s+-\s+.*$/, '').replace(/\s+(?:Desktop|Online)\b.*$/i, '').replace(/\s*\((?!Enhanced|Premium).*\)$/, '').trim() || name;
 
-/** Only voices that are on this computer; those that speak the language of the text, when there are any. */
+export const base = (lang) => String(lang || '').toLowerCase().split(/[-_]/)[0];
+/** What a language is called in English: “French”. Or null. */
+export function languageOf(lang) { const b = base(lang); try { const n = new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(b); return n || null; } catch { return null; } }
+
+/** Only voices that are on this computer: one that is not would send the words to somebody. Those that speak the language of the text, when there are any. */
 export function voicesFor(all, lang) {
-  const own = all.filter((v) => v.localService === true), base = (x) => String(x || '').toLowerCase().split(/[-_]/)[0], same = own.filter((v) => base(v.lang) === base(lang)); return same.length ? same : own;
+  const own = all.filter((v) => v.localService === true), same = own.filter((v) => base(v.lang) === base(lang)); return same.length ? same : own;
 }

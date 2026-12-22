@@ -1,16 +1,16 @@
 // The voice that reads aloud. It belongs to no page: it goes on while you write or walk about, and whoever shows the text
 // asks it where it is. It speaks one sentence at a time, with the voices of this computer and never with one from the network.
 //
-// A text: { key, title, lang, href(place), get(place) → { text, skip, lang } | null,
+// A text: { key, title, lang, href(place), get(place) → { text, skip, lang, verse?, title?: a pause comes after it, who?: said before it } | null,
 //           next(place, d) → place | null, kept(place, at, away), ended?() }.  A place names one paragraph; only the text knows how.
-import { plain, sentenceFrom, sentences, voicesFor } from './words.js';
+import { base, calledBy, languageOf, plain, sentenceFrom, sentences, voicesFor } from './words.js';
 
-const SLOW = .5, FAST = 3;
+const SLOW = .5, FAST = 3, REST = 650;   // after a title
 
-export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechSynthesisUtterance, store, say = () => {} }) {
+export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechSynthesisUtterance, store, say = () => {}, patience = 15000 }) {
   let text = null, place = null, para = null, list = [], n = 0, from = 0, word = null, on = false, turn = 0, shown = null, waiting = 0, moves = [];
   const listeners = new Set(), tell = (what) => { for (const fn of [...listeners]) try { fn(what); } catch (e) { console.error(e); } };
-  const wish = () => { const w = store.get('aloud', null) || {}; return { voice: typeof w.voice === 'string' ? w.voice : null, speed: Math.min(FAST, Math.max(SLOW, Number(w.speed) || 1)) }; };
+  const wish = () => { const w = store.get('aloud', null) || {}; return { voices: w.voices && typeof w.voices === 'object' ? w.voices : {}, speed: Math.min(FAST, Math.max(SLOW, Number(w.speed) || 1)) }; };
 
   // ---- the voices ----
   let known = null;
@@ -20,7 +20,11 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
     const come = () => { if (!all().length) return; synth.removeEventListener?.('voiceschanged', come); clearTimeout(late); done(voicesFor(all()).length > 0); }, late = setTimeout(() => { synth.removeEventListener?.('voiceschanged', come); known = null; done(false); }, 4000); synth.addEventListener?.('voiceschanged', come);
   });
   const voices = () => voicesFor(all(), para?.lang || text?.lang);
-  const chosen = () => { const l = voices(), w = wish().voice; return l.find((v) => v.voiceURI === w) || l.find((v) => v.default) || l[0] || null; };
+  const tongue = () => base(para?.lang || text?.lang) || 'any';   // one voice is remembered for each language
+  const chosen = () => { const l = voices(), w = wish().voices[tongue()]; return l.find((v) => v.voiceURI === w) || l.find((v) => v.default) || l[0] || null; };
+
+  // Another language than the voice has: it is read, but not without a word about it.
+  let told = new Set(); function mind(voice) { const l = tongue(), name = l !== 'any' && l !== base(voice.lang) && languageOf(l); if (!name || told.has(l)) return; told.add(l); say(`There is no ${name} voice on this computer: ${calledBy(voice.name)} reads it.`); }
 
   const keep = () => { if (place && list.length) text?.kept?.(place, from, shown !== text.key); };
 
@@ -28,18 +32,20 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   function silence() { turn++; clearTimeout(waiting); try { synth.cancel(); } catch { /* nothing was said */ } }
   function speak() {
     silence(); const mine = turn, s = list[n]; if (!s || !on) return; const voice = chosen(); if (!voice) return trouble('There is no voice on this computer.');
-    const { say: words, at } = plain(para.text, Math.max(s.start, Math.min(from, s.end)), s.end, para.skip); if (!/[\p{L}\p{N}]/u.test(words)) return void step(1, true); const its = para.text;
+    const begin = Math.max(s.start, Math.min(from, s.end)), it = plain(para.text, begin, s.end, para.skip, para.verse), who = para.who && begin === list[0].start ? para.who + '. ' : '', words = who + it.say, at = it.at; mind(voice); if (!/[\p{L}\p{N}]/u.test(it.say)) return void step(1, true); const its = para.text;
     moves = []; const moved = (x, side) => moves.reduce((y, fn) => fn(y, side), x);   // what you wrote in the paragraph since this sentence began
     const u = new Say(words); u.voice = voice; u.lang = voice.lang; u.rate = wish().speed;
-    const begun = () => { clearTimeout(waiting); };
+    // A computer that slept, or an engine that lost its thread, says nothing more: then it begins again at the same word.
+    const begun = () => { clearTimeout(waiting); waiting = setTimeout(() => { if (mine === turn) speak(); }, patience + words.length * 200 / u.rate); };
     u.onstart = () => { if (mine === turn) begun(); };
     u.onboundary = (e) => {
-      if (mine !== turn || (e.name && e.name !== 'word')) return; begun(); const long = e.charLength || /^\S+/.exec(words.slice(e.charIndex))?.[0].length || 1, a0 = at[Math.min(e.charIndex, at.length - 1)], b0 = at[Math.min(e.charIndex + long, at.length) - 1] + 1, a = moved(a0, 1), b = moved(b0, -1); if (word && word.start === a) return;
+      if (mine !== turn || (e.name && e.name !== 'word')) return; begun(); const i = e.charIndex - who.length, long = e.charLength || /^\S+/.exec(words.slice(e.charIndex))?.[0].length || 1; if (i < 0) return; const a0 = at[Math.min(i, at.length - 1)], b0 = at[Math.min(i + long, at.length) - 1] + 1, a = moved(a0, 1), b = moved(b0, -1); if (word && word.start === a) return;
       word = { start: a, end: Math.max(a + 1, b), said: its.slice(a0, Math.max(a0 + 1, b0)) }; from = a; tell('word');
     };
     u.onend = () => {
       if (mine !== turn) return; clearTimeout(waiting); const more = moves.length && list[n]; let end = moved(s.end, -1); if (more) end += /^[\p{L}\p{N}’']*/u.exec(para.text.slice(Math.max(0, end)))[0].length;
-      if (more && end >= more.start && /[\p{L}\p{N}]/u.test(para.text.slice(end, more.end))) { from = end; word = null; return speak(); } step(1, true);   // two sentences have become one: the rest of it
+      if (more && end >= more.start && /[\p{L}\p{N}]/u.test(para.text.slice(end, more.end))) { from = end; word = null; return speak(); }
+      if (para.title && !list[n + 1]) waiting = setTimeout(() => { if (mine === turn) step(1, true); }, REST / u.rate); else step(1, true);   // two sentences have become one: the rest of it
     };
     u.onerror = (e) => { if (mine !== turn) return; if (/interrupted|canceled/.test(e.error)) { on = false; turn++; clearTimeout(waiting); tell('state'); } else trouble('The voice stopped.'); };
     spoken.current = u;   // held on to: some browsers forget an utterance nobody holds, and never say that it ended
@@ -69,7 +75,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   /** Reads a text from a place on. */
   async function read(what, where, at = 0) {
     silence(); if (!await ready()) { say('There is no voice on this computer.'); return false; }
-    text = what; on = true; place = where; para = null; list = []; word = null; tell('state'); let yes; try { yes = await enter(where, at); } catch (e) { trouble(e.message); return false; }
+    text = what; told = new Set(); on = true; place = where; para = null; list = []; word = null; tell('state'); let yes; try { yes = await enter(where, at); } catch (e) { trouble(e.message); return false; }
     if (yes === null) return false; if (!yes) { stop(); return false; } speak(); return true;
   }
   /** The paragraph being read was changed. map(offset, side): where an offset is now. What is being said is said to its end. */
@@ -80,7 +86,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   function pause() { if (!on) return; on = false; silence(); keep(); tell('state'); }
   function resume() { if (on || !text) return; on = true; tell('state'); if (list.length) speak(); else read(text, place, from); }
   function stop() { if (!text) return; on = false; silence(); keep(); text = para = place = word = null; list = []; tell('state'); }
-  function set(change) { store.set('aloud', { ...wish(), ...change }); tell('wish'); if (on && list.length) speak(); }
+  function set({ voice, ...change }) { const w = wish(); store.set('aloud', { ...w, ...change, ...(voice && { voices: { ...w.voices, [tongue()]: voice } }) }); tell('wish'); if (on && list.length) speak(); }
 
   window.addEventListener?.('pagehide', () => silence());
   return {

@@ -150,7 +150,7 @@ export function mount(host, route, ctx) {
   // ---- read aloud ----
   let aloud = null, draftVoice = null, voicePage = null, drawing = 0;
   function speaking() {
-    const { voice } = ctx, [near, , far] = foot.children; if (!voice) return; const text = draftVoice = draftText({ id: ms.id, title: draft.meta.title || ms.title, lang: ms.lang || 'en', store, voice }); text.open(view);
+    const { voice } = ctx, [near, , far] = foot.children; if (!voice) return; const text = draftVoice = draftText({ id: ms.id, title: draft.meta.title || ms.title, lang: ms.lang, store, voice }); text.open(view);
     voicePage = draftPage({ voice, text, store, foot, view: () => view, bring(pos) { const a = { pos, how: { y: 'start', yMargin: geo.H * .3 } }; view.dispatch({ effects: EditorView.scrollIntoView(a.pos, a.how) }); aim(a); } });
     aloud = makeReading({ voice, text, page: voicePage, key: keyLabel('Alt R'), root, near, far, refocus, onLine() { shut(null); wake(); } });
   }
