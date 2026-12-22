@@ -151,7 +151,8 @@ export function validateRelPath(rawPath, { allowEmpty = false, forWriteTarget = 
       throw httpError(400, `Name "${seg}" cannot contain #, ^, [, or ].`);
     }
   }
-  return segments.join('/');
+  const normalizedSegments = forWriteTarget ? segments.map((s) => s.normalize('NFC')) : segments;
+  return normalizedSegments.join('/');
 }
 
 /**
@@ -202,8 +203,12 @@ async function resolveCanonicalRelPath(rootDir, relPath) {
     }
     let match = entries.find((e) => e === seg);
     if (!match) {
-      const lower = seg.toLowerCase();
-      match = entries.find((e) => e.toLowerCase() === lower);
+      const segNfc = seg.normalize('NFC');
+      match = entries.find((e) => e.normalize('NFC') === segNfc);
+    }
+    if (!match) {
+      const lower = seg.normalize('NFC').toLowerCase();
+      match = entries.find((e) => e.normalize('NFC').toLowerCase() === lower);
     }
     if (!match) return null;
     resolvedSegs.push(match);
@@ -240,9 +245,15 @@ async function canonicalizeExistingSegments(rootDir, relPath, { includeFinal = f
         try {
           const entries = await fsp.readdir(curAbs);
           if (!entries.includes(seg)) {
-            const lower = seg.toLowerCase();
-            const ci = entries.find((e) => e.toLowerCase() === lower);
-            if (ci) match = ci;
+            const segNfc = seg.normalize('NFC');
+            const nfcMatch = entries.find((e) => e.normalize('NFC') === segNfc);
+            if (nfcMatch) {
+              match = nfcMatch;
+            } else {
+              const lower = segNfc.toLowerCase();
+              const ci = entries.find((e) => e.normalize('NFC').toLowerCase() === lower);
+              if (ci) match = ci;
+            }
           }
         } catch {}
         out.push(match);

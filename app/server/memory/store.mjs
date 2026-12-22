@@ -9,6 +9,7 @@ import {
   todayIso,
 } from '../fs-atomic.mjs';
 import { withArchiveLock } from './lock.mjs';
+import { isSyncTempFile, parseConflictFilename } from '../sync/names.mjs';
 import {
   getExclusions,
   loadArchiveExclusionMap,
@@ -274,8 +275,15 @@ async function listAgentJsonlFiles(archiveDir, agentId) {
     if (err && err.code === 'ENOENT') return [];
     throw err;
   }
+  const siblingNames = dirents.filter((d) => d.isFile()).map((d) => d.name);
   return dirents
-    .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
+    .filter(
+      (d) =>
+        d.isFile() &&
+        d.name.toLowerCase().endsWith('.jsonl') &&
+        !isSyncTempFile(d.name) &&
+        parseConflictFilename(d.name, siblingNames, { allowAmbiguous: true }) === null
+    )
     .map((d) => d.name)
     .sort(naturalSort)
     .map((name) => safeResolve(agentDir, name));
