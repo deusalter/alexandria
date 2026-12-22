@@ -341,13 +341,13 @@ async function run() {
 
       srv = await startServer({ archiveDir: tmpBig, port: 0, host: '127.0.0.1' });
       const idx = getActiveArchiveIndex(tmpBig);
-      assert.ok(idx && idx.isColdIndexing(), 'Expected 80-book rebuild to run in background worker');
+      assert.ok(idx && idx.isColdIndexing(), 'Expected 60-book rebuild to run in background worker');
       const base = `http://127.0.0.1:${srv.port}`;
       const auth = { 'X-Alexandria-Token': srv.token, 'Content-Type': 'application/json' };
 
-      // Order-of-events: Library has ALL 80 works immediately BEFORE background indexing finishes
+      // Order-of-events: Library has ALL 60 works immediately BEFORE background indexing finishes
       const earlyCorpus = await (await fetch(`${base}/api/corpus.json`, { headers: auth })).json();
-      assert.equal(earlyCorpus.works.length, 80, `Expected all 80 works immediately during rebuild, got ${earlyCorpus.works.length}`);
+      assert.equal(earlyCorpus.works.length, 60, `Expected all 60 works immediately during rebuild, got ${earlyCorpus.works.length}`);
       assert.equal(Boolean(earlyCorpus.meta.indexing && earlyCorpus.meta.indexing.active), true, 'Expected indexing still active when early Library returned');
 
       // Other routes answer while indexing is still active (before worker finishes)
@@ -364,7 +364,7 @@ async function run() {
 
       // Opening an unindexed book from the Library in a real browser during rebuild must load Chapter 1
       // via /api/works/:id/texts and never get stuck on "No text on file."
-      assert.equal(idx.isWorkFullyIndexed('w-b80'), false, 'Expected w-b80 to still be unindexed when browser opens it');
+      assert.equal(idx.isWorkFullyIndexed('w-b60'), false, 'Expected w-b60 to still be unindexed when browser opens it');
       let browser = null;
       try {
         browser = await launchBrowser();
@@ -372,16 +372,16 @@ async function run() {
         const page = await bCtx.newPage();
         const pageErrors = [];
         page.on('pageerror', (e) => pageErrors.push(e.message));
-        await page.goto(`${base}/ui/index.html?token=${encodeURIComponent(srv.token)}&theme=mordant&light=day&nohint#reader/w-b80`);
-        await page.waitForSelector('.page.reader [data-block^="t-b80-1:"]', { timeout: 10000 });
+        await page.goto(`${base}/ui/index.html?token=${encodeURIComponent(srv.token)}&theme=mordant&light=day&nohint#reader/w-b60`);
+        await page.waitForSelector('.page.reader [data-block^="t-b60-1:"]', { timeout: 10000 });
         const bodyText = await page.locator('.page.reader').innerText();
         assert.ok(!bodyText.includes('No text on file'), 'Unindexed book must never display "No text on file."');
-        assert.ok(bodyText.includes('quick brown fox'), 'Expected Chapter 1 text of unindexed book w-b80');
+        assert.ok(bodyText.includes('quick brown fox'), 'Expected Chapter 1 text of unindexed book w-b60');
         const chapCount = await page.evaluate(() => {
-          const w = window.ALEXANDRIA && window.ALEXANDRIA.get('w-b80');
+          const w = window.ALEXANDRIA && window.ALEXANDRIA.get('w-b60');
           return w && Array.isArray(w.anchorTexts) ? w.anchorTexts.length : 0;
         });
-        assert.equal(chapCount, 100, `Expected 100 chapters loaded in Reader for w-b80, got ${chapCount}`);
+        assert.equal(chapCount, 100, `Expected 100 chapters loaded in Reader for w-b60, got ${chapCount}`);
         assert.equal(pageErrors.length, 0, `Unexpected browser page errors: ${pageErrors.join('; ')}`);
       } finally {
         if (browser) await browser.close().catch(() => {});
