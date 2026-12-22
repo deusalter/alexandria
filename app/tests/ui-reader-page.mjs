@@ -56,6 +56,19 @@ await t.together([
     answer(); await active(p, 't-moby-dick-70'); await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash'); await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
     await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
   }),
+  () => check('wheel momentum from a departing chapter does not drag the next chapter off its passage', async () => {
+    const p = await t.page(M + '5'), asked = '#reader/t-moby-dick-70?at=t-moby-dick-70:3', hash = () => p.evaluate(() => location.hash); let answer; const held = new Promise((r) => { answer = r; });
+    await p.route('**/api/texts/t-moby-dick-70', async (r) => { await held; await r.continue(); });
+    await p.route('**/api/texts/t-moby-dick-69', async (r) => { await new Promise((done) => setTimeout(done, 300)); await r.continue().catch(() => {}); });
+    await p.route('**/api/texts/t-moby-dick-71', async (r) => { await new Promise((done) => setTimeout(done, 300)); await r.continue().catch(() => {}); });
+    const going = p.waitForRequest('**/api/texts/t-moby-dick-70'); await p.evaluate((to) => { location.hash = to; }, asked); await going;
+    await p.evaluate(() => addEventListener('wheel', () => { window.wheeled = true; }, { capture: true, passive: true }));
+    await p.mouse.move(600, 400); await p.mouse.wheel(0, 300); await p.waitForFunction(() => window.wheeled);
+    answer(); await active(p, 't-moby-dick-70'); await p.waitForSelector('[data-block="t-moby-dick-70:3"].flash, [data-block="t-moby-dick-70:3"] .flash');
+    await p.setViewportSize({ width: 900, height: 600 }); await settle(p); equal(await hash(), asked, 'after narrower window');
+    await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(700); equal(await hash(), asked, 'when it is there');
+    await p.mouse.wheel(0, 400); await p.waitForFunction(() => location.hash === '#reader/t-moby-dick-70');
+  }),
   () => check('a chapter that cannot be brought is said, you stay where you are, and it can be tried again', async () => {
     const p = await t.page(M + '42?at=t-moby-dick-42:9'), url = '**/api/texts/t-moby-dick-90'; await p.route(url, (r) => r.abort()); const was = await at(p);
     await press(p, 'c'); await p.click('.pp-row.chapter >> text=Heads or Tails'); await p.waitForSelector('.saying .read-status >> text=Could not reach the local server.'); equal([(await at(p)).textId, (await at(p)).block], [was.textId, was.block], 'stays'); equal(await p.locator('.way-back').count(), 0, 'nothing to go back to');
