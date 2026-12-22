@@ -2,6 +2,7 @@
 // Search (docs/design/frame.md): what is found, by name and by the words inside, that every hit can be reached and
 // seen in its place, and that Enter opens exactly it.
 import { authenticateContext, startRealServer, launchBrowser, createRunner, createSampleEpub, importEpubApi, waitForCondition } from './ui-harness.mjs';
+import { marked, termsOf } from '../ui/js/match.js';
 
 const runner = createRunner(), ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
@@ -83,6 +84,19 @@ try {
     for (let i = 0; i < 12; i++) { await page.keyboard.press('Tab'); ok(await page.evaluate(() => !!document.activeElement.closest('#finder')), 'Tab left Search'); }
     ok(await page.evaluate(() => document.getElementById('main').inert && document.getElementById('head').inert), 'the page under it answers');
     await page.keyboard.press('Escape'); ok(await page.evaluate(() => document.activeElement.id === 'to-settings' && !document.getElementById('main').inert), 'the focus is lost');
+  });
+  await runner.check('what is done where you are leaves you there, and a click on All goes on by keyboard', async () => {
+    await page.locator('#to-settings').focus(); await page.keyboard.press('Control+k'); await type('day or night'); await page.keyboard.press('Enter'); ok(await page.evaluate(() => document.activeElement.id) === 'to-settings', 'the focus is lost'); await page.keyboard.press('d');
+    await page.keyboard.press('Control+k'); await type('light'); const all = page.locator('.fi-hit.more').first(); await all.click(); ok(await page.evaluate(() => document.activeElement.matches('#finder input')), 'the keyboard is outside Search'); await page.keyboard.press('Escape');
+  });
+  await runner.check('the list stays where it is when more passages come', async () => {
+    await type('lantern above'); const list = page.locator('.fi-list'); let at = 0;
+    for (let i = 0; i < 14; i++) { const now = await list.evaluate((e) => { const was = e.scrollTop; e.scrollTop = e.scrollHeight; return was; }); ok(now >= at - 2, `it jumped from ${at} to ${now}`); at = await list.evaluate((e) => e.scrollTop); await page.waitForTimeout(60); }
+    ok(await page.locator('.fi-hit').count() >= 230, 'not all of them came: ' + await page.locator('.fi-hit').count()); await page.keyboard.press('Escape');
+  });
+  await runner.check('a phrase is marked from its first letter to its last, whatever stands between', () => {
+    const said = (text, typed) => marked(text, termsOf(typed)).filter((p) => p[1]).map((p) => p[0]).join('|');
+    ok(said('See a, — b here.', '"a b"') === 'a, — b', said('See a, — b here.', '"a b"')); ok(said('See a b here.', '"a, — b"') === 'a b', said('See a b here.', '"a, — b"'));
   });
   await runner.check('before you type it offers where you have been', async () => { const r = await type(''); ok(r.some((x) => /^Reader · /.test(x)), r.slice(0, 5).join(' / ')); await page.keyboard.press('Escape'); });
   await runner.check('the words of books stay with the server: the passage is shown in its place, and Enter waits for it', async () => {
