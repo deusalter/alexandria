@@ -9,7 +9,8 @@ import { store } from './store.js';
 import { hearServer } from './stream.js';
 
 const KINDS = ['.epub', '.pdf', '.docx', '.md', '.markdown', '.txt', '.html', '.htm', '.xhtml'];
-const readable = name => !name.startsWith('.') && KINDS.some(k => name.toLowerCase().endsWith(k));
+const readable = name => KINDS.some(k => name.toLowerCase().endsWith(k));
+const hidden = name => /^\.|^(node_modules|__MACOSX)$/.test(name); // what a program keeps for itself in a folder of yours
 
 // ---------- the queue ----------
 const queue = new Map();  // id → { id, filename, state, same, error }, as the server says
@@ -18,7 +19,8 @@ let sending = [], onWay = null; // [{ file, into }] not yet with the server, and
 let added = [], stopped = false, events = null, closing = 0, fresh = 0;
 let line = null;          // draws the line above the shelf, while there is one
 const active = () => [...queue.values()].filter(x => x.state === 'waiting' || x.state === 'reading');
-const waiting = () => { const at = active(); return sending.length + at.length + (onWay && !at.some(x => x.filename === onWay.file.name) ? 1 : 0); };
+const toSend = () => (onWay && !active().some(x => x.filename === onWay.file.name) ? [onWay, ...sending] : sending);
+const waiting = () => active().length + toSend().length;
 const asked = () => [...queue.values()].filter(x => x.state === 'same' || x.state === 'failed');
 const tell = () => { if (line) line(); };
 
@@ -49,9 +51,11 @@ async function show() {
   const first = newly && added[shown]; newly = false; shown = added.length;
   try { await refresh(); } catch (e) { toast(e.message); return; }
   if (first) { store.set('libSel', first); store.set('libShow', 'all'); if (state.route.surface === 'library' && state.route.arg && !/details$/.test(state.route.arg)) replace('#library/' + first); }
-  if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.route.arg) return; // a Reader with no book opens it
-  const words = () => [...document.querySelectorAll('.adding button')], at = words().indexOf(document.activeElement);
-  redraw(); if (at >= 0) (words()[at] || words()[0])?.focus({ preventScroll: true }); // the list is drawn again too: stay on the same word
+  // Nothing is drawn again under your hands: only the shelf, and a Reader that has no book open yet.
+  if (state.route.surface === 'library' ? /details$/.test(state.route.arg || '') : state.route.surface !== 'reader' || state.place?.page) return;
+  // What you were on is drawn again too: stay on the same word.
+  const words = () => [...document.querySelectorAll('.adding button')], on = document.activeElement, at = words().indexOf(on), same = ['.shelf', '.lib-import', '.lib-hand .primary'].find(x => on?.matches(x));
+  redraw(); (at >= 0 ? words()[at] || words()[0] : same && document.querySelector(same))?.focus({ preventScroll: true });
 }
 /** When nothing is left to wait for: say so to someone who is elsewhere, and stop listening. */
 function settle() {
@@ -62,7 +66,7 @@ function settle() {
     if (events) { events.abort(); events = null; }
     await show();
     const n = added.length, left = asked().length; added = []; shown = 0;
-    if (state.route.surface !== 'library' && (n || left)) toast([n ? `${count(n, 'book')} added.` : '', left ? `${left} not added.` : ''].filter(Boolean).join(' '), 5000);
+    if (!line && (n || left)) toast([n ? `${count(n, 'book')} added.` : '', left ? `${left} not added.` : ''].filter(Boolean).join(' '), 5000);
     tell();
   }, 200);
 }
@@ -87,6 +91,7 @@ export function add(files) {
   if (!files.length) return;
   if (!waiting()) newly = true;
   stopped = false; sending.push(...files); tell(); send();
+  if (!line) toast(files.length > 1 ? `Adding ${count(files.length, 'file')}.` : 'Adding…');
 }
 function stop() { stopped = true; sending = []; api('POST', '/api/import/cancel-all', { includeReading: true }).catch(e => toast(e.message)); tell(); }
 async function act(item, action) {
@@ -94,7 +99,7 @@ async function act(item, action) {
   try {
     if (action === 'dismiss') { queue.delete(item.id); over.add(item.id); } else { queue.set(item.id, { ...item, state: 'waiting' }); listen(); }
     tell(); await api('POST', '/api/import/' + item.id, { action });
-  } catch (e) { queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle(); }
+  } catch (e) { over.delete(item.id); queue.set(item.id, { ...item, state: 'failed', error: e.message }); tell(); settle(); }
 }
 /** What was left when the window closed goes on, or is still asked. */
 export async function goOnAdding() { try { const { items } = await api('GET', '/api/import'); if (items.length) { items.forEach(hear); if (waiting()) listen(); } } catch { /* an archive that cannot be asked has nothing waiting */ } }
@@ -102,7 +107,7 @@ export async function goOnAdding() { try { const { items } = await api('GET', '/
 // ---------- choosing files ----------
 const asks = folder => {
   const input = h('input', { type: 'file', multiple: true, class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', ...(folder ? { webkitdirectory: '' } : { accept: KINDS.join(',') }),
-    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(files.map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
+    onchange: () => { const files = [...input.files]; input.value = ''; folder ? fromFolder(files.filter(file => !file.webkitRelativePath.split('/').slice(1).some(hidden)).map(file => ({ file, into: file.webkitRelativePath.split('/')[0] }))) : add(files.map(file => ({ file }))); } });
   document.body.append(input); return input;
 };
 const one = asks(false), many = asks(true);
@@ -117,7 +122,7 @@ async function dropped(items) {
   const walk = async (entry, into) => {
     if (entry.isFile) { out.push({ file: await new Promise((ok, no) => entry.file(ok, no)), into }); return; }
     const reader = entry.createReader();
-    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const x of part) if (!x.name.startsWith('.')) await walk(x, into);
+    for (let part; (part = await new Promise((ok, no) => reader.readEntries(ok, no))).length;) for (const x of part) if (!hidden(x.name)) await walk(x, into);
   };
   const entries = [...items].filter(x => x.kind === 'file').map(x => { const e = x.webkitGetAsEntry && x.webkitGetAsEntry(); if (!e) files.push(x.getAsFile()); return e; }).filter(Boolean); // all at once: they are gone after a pause
   for (const e of entries) await walk(e, e.isDirectory ? e.name : '');
@@ -159,13 +164,14 @@ export function addingLine() {
   function turn(on) { open = on; draw(); if (on) (list.querySelector('.word') || list).focus({ preventScroll: true }); }
   const away = e => { if (open && !root.contains(e.target)) turn(false); };
   function draw() {
-    const left = waiting(), ask = asked(), all = [...ask, ...active(), ...sending.map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' }))];
+    const at = document.activeElement, inside = root.contains(at), left = waiting(), ask = asked(), all = [...ask, ...active(), ...toSend().map((x, i) => ({ id: 'to-send-' + i + x.file.name, filename: x.file.name, state: 'waiting' }))];
     root.hidden = !left && !ask.length; if (root.hidden) open = false;
     word.textContent = left > 1 ? `Adding, ${left.toLocaleString()} left` : left ? 'Adding…' : `${ask.length.toLocaleString()} not added`;
     halt.hidden = !left; word.setAttribute('aria-expanded', String(open)); list.hidden = !open;
-    const at = document.activeElement, held = list.contains(at) && at !== list;
+    const held = list.contains(at) && at !== list;
     if (open) list.replaceChildren(...all.slice(0, 200).map(rowOf), ...(ask.length > 1 ? [h('div', { class: 'adding-foot' }, h('button', { type: 'button', class: 'word', onclick: () => ask.forEach(x => act(x, 'dismiss')) }, 'Leave them all'))] : []));
-    if (held) (at.isConnected ? at : list.querySelector('.word') || list).focus({ preventScroll: true });
+    if (root.hidden && inside) document.querySelector('.lib-import')?.focus({ preventScroll: true });
+    else if (held) (at.isConnected ? at : list.querySelector('.word') || list).focus({ preventScroll: true });
   }
   root.append(word, halt, list); line = draw; draw();
   document.addEventListener('pointerdown', away, true);

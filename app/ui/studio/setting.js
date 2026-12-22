@@ -1,0 +1,93 @@
+// How the words of a manuscript look while they are written: set as they will print. Paragraphs are parted by an empty
+// line in the text and by an indent on the page; the signs behind italics and the rest show only where the caret is.
+import { RangeSet, RangeSetBuilder, RangeValue } from '../vendor/codemirror/state.js';
+import { Decoration, EditorView, ViewPlugin, WidgetType } from '../vendor/codemirror/view.js';
+import { places, indexAt } from './text.js';
+
+// ---- what each line is ----
+const DEF = /^\[\^([^\]\s]+)\]:(\s|$)/;
+// Lines from one position to another, each with its kind. Hidden lines are the empty ones between paragraphs and the
+// words of footnotes, which stand in the margin.
+//   part  opening  p (a paragraph)  line (goes on after a single break)  h  q  break  blank (an empty paragraph)  gap  def
+export function lines(state, from, to) {
+  const doc = state.doc, at = state.field(places), out = [], isOpening = (l) => { const e = at[indexAt(state, l.from)]; return e && e.pos === l.from ? e : null; };
+  let line = doc.lineAt(from); while (line.number > 1 && !isOpening(line)) { line = doc.line(line.number - 1); if (line.text.trim() && !DEF.test(line.text)) break; }
+  let run = 0, prev = null;                          // empty lines since the last full one; the last line that shows
+  for (;; line = doc.line(line.number + 1)) {
+    const e = isOpening(line), t = line.text; let kind, hidden = false, extra = {};
+    if (e) { kind = e.kind === 'part' ? 'part' : 'opening'; extra = { e }; run = 0; }
+    else if (!t.trim()) { run++; hidden = run % 2 === 1 && !(prev && (prev.kind === 'opening' || prev.kind === 'part') && run === 1); kind = hidden ? 'gap' : 'blank'; if (prev?.kind === 'opening' && run === 1) run = 0; }
+    else if (DEF.test(t)) { kind = 'def'; hidden = true; run = 0; }
+    else {
+      const close = prev && line.number - prev.line.number === 1 && !['opening', 'part', 'h', 'break'].includes(prev.kind); run = 0;
+      kind = /^#{1,3}\s/.test(t) ? 'h' : /^\s*(\*\s?\*\s?\*|#)\s*$/.test(t) ? 'break' : /^>\s?/.test(t) ? 'q' : close ? 'line' : 'p';
+    }
+    const it = { line, kind, hidden, prev: prev?.kind || null, ...extra }; if (!hidden) prev = it; out.push(it);
+    if (line.to >= to || line.number === doc.lines) return out;
+  }
+}
+
+// ---- what stands inside a line ----
+// em, strong: { from, to, a, b } with the signs a long before and b after; note, ref, cite: whole pieces.
+const INLINE = /(?<note><!--[\s\S]*?-->)|(?<ref>\[\^[^\]\s]+\])|(?<cite>\[(?:[^\[\]]*?\s)?-?@[^\[\]]+\])|(?<esc>\\[*_\\[\]<>#])|(?<star>\*{1,3})(?=[^\s*])(?<inner>(?:\\.|[^\\])+?)(?<=[^\s\\])\k<star>(?!\*)|(?<![\p{L}\p{N}_])_(?=[^\s_])(?<under>[^_]+?)(?<=\S)_(?![\p{L}\p{N}_])/gu;
+export function pieces(text, base = 0, out = []) {
+  for (const m of text.matchAll(INLINE)) {
+    const g = m.groups, from = base + m.index, to = from + m[0].length;
+    if (g.note) out.push({ kind: 'note', from, to, text: g.note.slice(4, -3).trim() });
+    else if (g.ref) out.push({ kind: 'ref', from, to, id: g.ref.slice(2, -1) });
+    else if (g.cite) out.push({ kind: 'cite', from, to, text: g.cite });
+    else if (g.esc) out.push({ kind: 'esc', from, to });
+    else { const n = g.star ? g.star.length : 1, inner = g.star ? g.inner : g.under; out.push({ kind: n === 1 ? 'em' : n === 2 ? 'strong' : 'both', from, to, a: n, b: n }); pieces(inner, from + n, out); }
+  }
+  return out;
+}
+export const LEAD = { h: /^#{1,3}\s+/, q: /^>\s?/ };
+
+// ---- drawing ----
+class Sign extends WidgetType {
+  constructor(cls, text, data) { super(); this.cls = cls; this.text = text; this.data = data; }
+  eq(o) { return o.cls === this.cls && o.text === this.text && o.data === this.data; }
+  toDOM() { const s = document.createElement('span'); s.className = this.cls; s.textContent = this.text; if (this.data) s.dataset.id = this.data; return s; }
+  ignoreEvent() { return false; }
+}
+const HIDE = Decoration.replace({}), EM = Decoration.mark({ class: 'ed-em' }), STRONG = Decoration.mark({ class: 'ed-strong' }), SIGN = Decoration.mark({ class: 'ed-sign' });
+class Whole extends RangeValue {} const WHOLE = new Whole();
+
+// o: { label(index, state) what stands over a chapter's name, unnamed(state, e), cite(text, state), refs(id, from, state) }
+export function setting(o = {}) {
+  const draw = (view) => {
+    const st = view.state, sel = st.selection, deco = [], atoms = new RangeSetBuilder(), touch = (a, b) => sel.ranges.some((r) => r.from <= b && r.to >= a);
+    const near = view.visibleRanges, from = near[0]?.from ?? 0, to = near.at(-1)?.to ?? 0, all = lines(st, from, to);
+    let start = -1;                                  // the end of the last line that shows, while hidden ones follow it
+    for (const x of all) {
+      const { line, kind } = x, cls = ['ed-' + kind], attributes = {};
+      if (kind === 'p' && (x.prev === 'p' || x.prev === 'line')) cls.push('ind');
+      if (kind === 'opening' || kind === 'part') {
+        const name = line.from + x.e.len, i = st.field(places).indexOf(x.e), label = o.label?.(i, st) || ''; if (label) attributes['data-label'] = label;
+        if (name === line.to) { cls.push('unnamed'); attributes['data-name'] = o.unnamed?.(i, st) || ''; }
+        atoms.add(start >= 0 ? start : Math.max(0, line.from - 1), name, WHOLE); deco.push(HIDE.range(line.from, name));
+      } else if (start >= 0 && !x.hidden) atoms.add(start, line.from, WHOLE);
+      if (x.hidden) { if (start < 0 && line.from > 0) start = line.from - 1; cls.push('ed-hidden'); } else start = -1;
+      attributes.class = cls.join(' '); deco.push(Decoration.line({ attributes }).range(line.from));
+      if (x.hidden || kind === 'blank' || kind === 'break') continue;
+      const lead = LEAD[kind]?.exec(line.text)?.[0].length || 0, off = x.e?.len || 0;
+      if (lead) deco.push((touch(line.from, line.to) ? SIGN : HIDE).range(line.from, line.from + lead));
+      for (const p of pieces(line.text.slice(lead + off), line.from + lead + off)) {
+        if (p.kind === 'note') deco.push(Decoration.replace({ widget: new Sign('ed-mark', '', String(p.from)) }).range(p.from, p.to));
+        else if (p.kind === 'ref') deco.push(Decoration.replace({ widget: new Sign('ed-ref', o.refs?.(p.id, p.from, st) || p.id, p.id) }).range(p.from, p.to));
+        else if (p.kind === 'cite') { if (!touch(p.from, p.to)) { const s = o.cite?.(p.text, st); if (s) deco.push(Decoration.replace({ widget: new Sign('ed-cite', s, p.text) }).range(p.from, p.to)); } }
+        else if (p.kind === 'esc') { if (!touch(p.from, p.to)) deco.push(HIDE.range(p.from, p.from + 1)); }
+        else {
+          const on = touch(p.from, p.to), sign = on ? SIGN : HIDE; if (p.kind !== 'strong') deco.push(EM.range(p.from + p.a, p.to - p.b)); if (p.kind !== 'em') deco.push(STRONG.range(p.from + p.a, p.to - p.b));
+          deco.push(sign.range(p.from, p.from + p.a), sign.range(p.to - p.b, p.to));
+        }
+      }
+    }
+    if (start >= 0) { const last = all.at(-1).line.to; if (last > start) atoms.add(start, last, WHOLE); }
+    return { deco: Decoration.set(deco, true), atoms: atoms.finish() };
+  };
+  return ViewPlugin.fromClass(class {
+    constructor(view) { Object.assign(this, draw(view)); }
+    update(u) { if (u.docChanged || u.selectionSet || u.viewportChanged || u.transactions.some((t) => t.reconfigured || t.effects.length)) Object.assign(this, draw(u.view)); }
+  }, { decorations: (v) => v.deco, provide: (plugin) => EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atoms || RangeSet.empty) });
+}

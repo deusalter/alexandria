@@ -12,16 +12,31 @@ const node = (args, env) => new Promise((done) => { let out = ''; const p = spaw
   p.stdout.on('data', (d) => { out += d; }); p.stderr.on('data', (d) => { out += d; }); p.on('close', (code) => done({ code, out: out.trim() })); });
 const list = async (part) => { const { code, out } = await node(['run.mjs', '--list'], { ALEX_TEST_PART: part }); assert.equal(code, 0, out); return out.split(/\r?\n/).filter(Boolean); };
 
-await check('four parts together hold every suite exactly once', async () => {
-  const [all, ...parts] = await Promise.all(['', '1/4', '2/4', '3/4', '4/4'].map(list));
-  assert.ok(all.includes('harness.mjs') && all.length > 40);
-  assert.ok(parts.every((p) => p.length));
-  assert.deepEqual(parts.flat().sort(), all.sort());
+await check('four and six parts together hold every suite exactly once', async () => {
+  for (const n of [4, 6]) {
+    const reqs = ['', ...Array.from({ length: n }, (_, i) => `${i + 1}/${n}`)];
+    const [all, ...parts] = await Promise.all(reqs.map(list));
+    assert.ok(all.includes('harness.mjs') && all.length > 40);
+    assert.ok(parts.every((p) => p.length));
+    assert.deepEqual(parts.flat().sort(), all.sort());
+  }
 });
 await check('a part that makes no sense is refused', async () => {
   for (const { code, out } of await Promise.all(['0/4', '5/4', '1.5/4', '1/Infinity', '1/2.5', '2/4/9', 'two', '-1/4'].map((p) => node(['run.mjs', '--list'], { ALEX_TEST_PART: p })))) {
     assert.equal(code, 2, out); assert.match(out, /looks like 2\/4/);
   }
+});
+await check('--repeat runs a suite the requested number of times and rejects invalid counts', async () => {
+  for (const bad of ['0', '-2', '1.5', 'abc', '']) {
+    const { code, out } = await node(['run.mjs', `--repeat=${bad}`, 'old-archive.mjs'], { CI: '1' });
+    assert.equal(code, 2, out);
+    assert.match(out, /positive integer/);
+  }
+  // CI=1 skips shared-computer places so a nested run inside harness.mjs cannot deadlock when ALEX_TEST_PLACES=1.
+  const { code, out } = await node(['run.mjs', '--repeat', '3', 'old-archive.mjs'], { CI: '1' });
+  assert.equal(code, 0, out);
+  assert.match(out, /ok\s+old-archive\.mjs 3\/3 \(avg /);
+  assert.match(out, /1 suites x 3 runs \(3 total\), failed: 0/);
 });
 
 // Each wait is given 0.3 s for something that takes 1 s.

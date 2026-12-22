@@ -1,0 +1,34 @@
+// The setting of the type, on one line above the foot. The page changes as you do, and none of it is covered.
+import { h } from './set.js';
+
+export const TYPE = { size: 20, leading: 1.56, chars: 66, edge: 'even', turned: false, numbers: false };
+const STEP = { size: [17, 24, 1], leading: [1.45, 1.8, .05], chars: [56, 72, 2] };
+export function fit(t) {
+  const out = { ...TYPE, ...t };
+  for (const k in STEP) out[k] = Math.min(STEP[k][1], Math.max(STEP[k][0], Number(out[k]) || TYPE[k]));
+  return out;
+}
+
+// o: { host, get(), set(type), onClose(from) }
+export function makeTypeLine(o) {
+  let open = false, from = null;
+  const el = h('div', { class: 'type-line even', role: 'group', 'aria-label': 'Type', hidden: true }); o.host.append(el);
+  const change = (patch) => { o.set(fit({ ...o.get(), ...patch })); draw(); };
+  function dial(name, key, show) {
+    const [lo, hi, by] = STEP[key], v = o.get()[key], to = (d) => change({ [key]: Math.round((v + d * by) * 100) / 100 });
+    return h('div', { class: 'dial', role: 'spinbutton', tabindex: '0', 'data-k': key, 'aria-label': name, 'aria-valuemin': lo, 'aria-valuemax': hi, 'aria-valuenow': v, 'aria-valuetext': show(v), onkeydown: (e) => { const d = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); to(d); } } },
+      h('span', { class: 'dial-n' }, name),
+      h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v <= lo, onclick: () => to(-1) }, '−'), h('span', { class: 'dial-v' }, show(v)), h('button', { type: 'button', tabindex: '-1', 'aria-hidden': 'true', disabled: v >= hi, onclick: () => to(1) }, '+'));
+  }
+  const pick = (key, ...opts) => h('div', { class: 'picks', role: 'radiogroup', 'data-k': key }, opts.map(([v, name]) => { const yes = o.get()[key] === v; return h('button', { type: 'button', role: 'radio', 'aria-checked': String(yes), tabindex: yes ? '0' : '-1', onclick: () => change({ [key]: v }), onkeydown: (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); e.stopPropagation(); const i = opts.findIndex((x) => x[0] === o.get()[key]); change({ [key]: opts[(i + 1) % opts.length][0] }); } }, name); }));
+  function draw() {
+    const f = el.contains(document.activeElement) && document.activeElement.closest('[data-k]')?.dataset.k;
+    el.replaceChildren(dial('Size', 'size', String), dial('Lines', 'leading', (v) => v.toFixed(2)), dial('Width', 'chars', String), pick('edge', ['even', 'Even'], ['ragged', 'Ragged']), pick('turned', [false, 'Scroll'], [true, 'Turn']),
+      h('button', { type: 'button', class: 'one', 'data-k': 'numbers', 'aria-pressed': String(!!o.get().numbers), onclick: () => change({ numbers: !o.get().numbers }) }, 'Numbers'));
+    if (f) { const x = el.querySelector(`[data-k="${f}"]`); (x.matches('[tabindex],button') ? x : x.querySelector('[tabindex="0"]')).focus({ preventScroll: true }); }
+  }
+  function show(by) { from = by || document.activeElement; open = true; el.hidden = false; draw(); el.querySelector('.dial').focus({ preventScroll: true }); }
+  function close() { if (!open) return; open = false; el.hidden = true; o.onClose(from); }
+  el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } });
+  return { el, show, close, draw, get open() { return open; }, destroy() { el.remove(); } };
+}

@@ -1127,17 +1127,7 @@ html[data-theme=tacet] .your-verdict {
 }
 
 /* ---------- Graph ---------- */
-html[data-theme=tacet] .graph-stage {
-  border-top: 2px solid var(--ink);
-}
 
-html[data-theme=tacet] .graph-btn {
-  font-family: var(--f-display);
-  font-style: italic;
-  font-size: 16px;
-  color: var(--ink);
-  border-bottom: 1.5px solid var(--p-you);
-}
 
 /* ---------- Stamp, Hand, Keys, Menus, Toast ---------- */
 
@@ -1164,10 +1154,6 @@ html[data-theme=tacet] #hand {
   border-left: 2px solid var(--ink);
 }
 
-html[data-theme=tacet] #graph-menu small.of {
-  opacity: 1;
-  color: var(--ink-soft);
-}
 
 html[data-theme=tacet] #toast {
   background: var(--ink);
@@ -1305,5 +1291,7 @@ html[data-theme=tacet] .t-playhead-line::before {
   html[data-theme=tacet] .your-verdict p { font-size: calc(17px * var(--ax-scale, 1)); }
 }
 
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=tacet] { --f-sc: "Source Serif 4", serif; --rail-r: 10; }
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=tacet] .even { font-variation-settings: "opsz" 13; }

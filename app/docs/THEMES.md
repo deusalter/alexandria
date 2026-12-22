@@ -32,6 +32,11 @@ They come from `ui/css/scale.css`, by the rules in `design/frame.md`. As each pl
 steps; from then on a theme sets no size, space or time in that place. `--label-size`, `--title-size` and `--dur` stay for the
 places not yet rebuilt.
 
+**The page of a book is set by the Reader** (`ui/css/page.css`, `design/page.md`): its size, leading, measure and margins are the person's
+choice and the window's, not the theme's. A theme gives it faces, inks and marks, and may set the four tokens under "The page" in §2.
+Pages may be turned, and two may stand side by side. What a theme draws beside the text asks `ctx.page.seen(el)` where a paragraph
+stands: its box on the open page with `pageLeft`, or `null` when it is on another page. Draw nothing for `null`.
+
 ## 1. The manifest
 
 ```js
@@ -65,6 +70,7 @@ Every theme sets all of these on `html[data-theme=<id>]`.
 | Bar | `--head-bg`, `--head-ink`; if it must differ: `--bar-face`, `--bar-style`, `--bar-weight`, `--bar-case`, `--bar-track`, `--bar-mark` | The bar's ground and ink; its face (`--f-label`), how its words are set, and the line under the place you are in (`--accent`). |
 | Action | `--act`, `--on-act` | The one filled button of a screen, and the words on it. |
 | Type | `--f-text` (the book), `--f-you` (your writing and notes), `--f-display` (place and chapter titles), `--f-label` (furniture), `--f-mono`, `--f-claude`, `--f-codex`, `--f-antigravity`, `--label-size`, `--label-case`, `--label-track` | From `ui/fonts/` only. |
+| The page | `--f-sc`, `--rail-l`, `--rail-r`, `--page-fade` | All optional. `--f-sc`: a face with real small capitals for the opening words, when `--f-text` has none; without it they are made from `--f-text`. `--rail-l`, `--rail-r`: plain numbers, how much of the window's left and right edge the theme draws on, so that margins keep clear. `--page-fade`: how softly text ends at the foot (30px; `0px` for a sheet with an edge). |
 | Measure and rhythm | `--text-size`, `--leading`, `--measure`, `--margin-w`, `--gutter`, `--title-size`, `--title-style`, `--title-weight` | Within the limits in §5. |
 | Line | `--rule-w`, `--rule-style` | Square by default; a theme may round what it draws. |
 | Texture | `body` background (theme CSS) | Texture may lie on the ground, never on the leaf behind body text. |
@@ -94,7 +100,7 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 |---|---|---|
 | `shelf(el, ctx)` — the library's picture | Almost always `kit.stand(el, ctx, how)` or `kit.grid(el, ctx, how)`, below. `ctx.all` (books and manuscripts, in order), `ctx.groups` (`[{ name, ids }]`), `ctx.selected`, `ctx.matches` (a Set or null: what an agent pulled forward), `ctx.select(id)`, `ctx.open(id)`, `ctx.room()` → `{ row, case }` (the height there is above a full strip and above a low one), `ctx.onMode('faces' \| 'row' \| 'case')` (which of them it uses), `ctx.index(scrolls)` → the width the letters beside it take, `ctx.first` (bring the chosen one to the top) | Show everything in `ctx.all`, with its title in full; mark the chosen one unmistakably and keep it in sight; dim what is not in `ctx.matches`; set `el._update(ctx)`, and `el._beside(id, by)` for the keys up and down. A manuscript's id begins with `ms-`. A work that is `offered` is not in the library yet: draw it in outline. |
 | `ornament(el, ctx)` — a fixed layer behind everything | `ctx.surface`, `ctx.light` | `pointer-events: none`; never behind the reading column. |
-| `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. |
+| `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
 A slot that throws, or is missing, falls back to the skeleton's plain version.
@@ -117,7 +123,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 - **Lists rest on a whole row.** Headings `.yr` and `.dl-h` are sticky on `--list-ground`; do not set their `position` or give them a top margin.
 - **Focus.** `:focus-visible` belongs to the skeleton; a theme may set `--focus`, `--focus-head` and `--focus-halo`.
 - **Controls are at least 28 px tall.** Readable text is never dimmed with opacity, and nothing you wrote and no title is cut with an ellipsis.
-- **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style; the bar above it is (`.graph-bar`, `.graph-btn`, `.commission-switch`).
+- **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style. What stands over it is: the line at its foot (`.gfoot`) and the card of what you chose (`.gc`), both on `--leaf`.
 - **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll.
 
 ## 5. What a theme may not change

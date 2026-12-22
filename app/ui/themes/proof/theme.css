@@ -39,7 +39,6 @@ html[data-theme=proof][data-light=night] {
 html[data-theme=proof] { font-synthesis: none; }
 /* keep every key glyph >= 10px and full contrast */
 html[data-theme=proof] .k { font-size: 1em; }
-html[data-theme=proof] #graph-menu small { opacity: 1; color: var(--ink-soft); }
 
 /* the slug line — calm registration mark for the active place (no abrasive solid block) */
 /* drop the PROOF badge cleanly before tools condense to icons */
@@ -49,7 +48,6 @@ html[data-theme=proof] .place-title { color: var(--accent); }
 html[data-theme=proof] .place-title canvas { display: block; image-rendering: pixelated; max-width: 100%; height: auto; }
 html[data-theme=proof] .place-title .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 html[data-theme=proof] .where { align-items: flex-end; gap: 22px; }
-html[data-theme=proof] .graph-bar .where { padding-top: 12px; padding-bottom: 10px; }
 html[data-theme=proof] .text-title { font-weight: 400; font-size: 54px; letter-spacing: -.01em; }
 html[data-theme=proof] .column { font-optical-sizing: auto; }
 html[data-theme=proof] .pn { font-family: "Departure Mono"; font-size: 11px; opacity: 1; color: var(--ink-soft); background: var(--leaf); padding: 0 2px; }
@@ -308,7 +306,7 @@ html[data-theme=proof] .st-book.offered .p-plate { outline: 1px dashed var(--gro
 .p-reg { position: absolute; width: 10px; height: 10px; opacity: .45; }
 .p-reg::before, .p-reg::after { content: ""; position: absolute; background: var(--ink); }
 .p-reg::before { left: 4px; top: 0; width: 1px; height: 10px; } .p-reg::after { top: 4px; left: 0; height: 1px; width: 10px; }
-.p-fore { position: fixed; right: 20px; top: 76px; bottom: 24px; width: 40px; image-rendering: pixelated; }
+.p-fore { position: fixed; right: 20px; top: 76px; bottom: 72px; width: 24px; image-rendering: pixelated; }
 @media (max-width: 1180px) {
   html[data-theme=proof] .where { padding: 18px 32px 0; gap: 18px; }
   html[data-theme=proof] .page.library .shelf { margin-top: 8px; }
@@ -320,4 +318,7 @@ html[data-theme=proof] .st-book.offered .p-plate { outline: 1px dashed var(--gro
   html[data-theme=proof] .page.discovery .disc-pane { padding: 24px 32px 72px; }
   .p-reg.b { display: none; }
 }
-@media (max-width: 1500px) { .p-fore { width: 10px; right: 6px; top: 76px; bottom: 24px; } }
+@media (max-width: 1500px) { .p-fore { width: 10px; right: 6px; top: 76px; bottom: 60px; } }
+
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=proof] { --f-sc: "Source Serif 4", serif; --rail-r: 22; }

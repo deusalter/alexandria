@@ -28,6 +28,7 @@ const desktopApi = Object.freeze({
   getState: () => ipcRenderer.invoke('desktop:get-state'),
   toggleFocusMode: () => ipcRenderer.invoke('desktop:toggle-focus-mode'),
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
+  chooseFolder: (from) => ipcRenderer.invoke('desktop:choose-folder', String(from || '')),
   switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
   onMenuAction: (listener) => {
     if (typeof listener !== 'function') return () => {};
@@ -372,6 +373,8 @@ function findOpenUnsavedComposers() {
 
 // Flush pending saves cleanly before window closes or switches archive.
 ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
+  // A note in a margin is saved when it is left.
+  if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
   const freeze = Boolean(opts && opts.freeze);
   const info = syncTrackedEditor();
   if (freeze && info) {
