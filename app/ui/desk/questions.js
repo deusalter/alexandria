@@ -71,7 +71,7 @@ export async function makeQuestions(o) {
   const goto = (q, c, focus = true) => { choose({ q: q.id, c: c?.id ?? null }); draw(); if (focus) side.querySelector('.on')?.focus(); };
 
   // How a claim stands: what is for it goes left from the middle, what is against it goes right.
-  const balance = (c, most) => h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${c.supports.length} for, ${c.contradicts.length} against` }, h('i', { style: { width: c.supports.length / most * 50 + '%' } }), h('b', { style: { width: c.contradicts.length / most * 50 + '%' } }));
+  const balance = (c, most) => !c.supports.length && !c.contradicts.length ? null : h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${c.supports.length} for, ${c.contradicts.length} against` }, h('i', { style: { width: c.supports.length / most * 50 + '%' } }), h('b', { style: { width: c.contradicts.length / most * 50 + '%' } }));
   function evidence(n, name) {
     const from = (n.links || []).filter((l) => l.textId || l.workId), l = from[0], book = l && (l.textId && o.bookOf(l.textId) || l.workId && o.bookOf(l.workId));
     const at = l?.blockId ? '?at=' + encodeURIComponent(l.blockId) + (l.start != null ? '&start=' + l.start + (l.end != null ? '&end=' + l.end : '') : '') : '';
