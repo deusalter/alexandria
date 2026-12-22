@@ -1,0 +1,39 @@
+// A word looked up, offline. See app/CONTRACT.md.
+import { sizes, sources } from '../dictionary/english.mjs';
+import { lookUp, spellings } from '../dictionary/lookup.mjs';
+
+const LONGEST = 80;
+
+export const routes = [
+  {
+    method: 'GET',
+    path: '/api/dictionary/lookup',
+    async handler(_req, res, { archiveDir, query, httpError, sendJson }) {
+      const word = query.get('word') || '';
+      if (!spellings(word).length) throw httpError(400, 'Which word?');
+      if (word.length > LONGEST) throw httpError(400, 'That is more than a word or a short phrase.');
+      sendJson(res, 200, await lookUp(archiveDir, {
+        word,
+        lang: query.get('lang'),
+        workId: query.get('workId'),
+        textId: query.get('textId'),
+        blockId: query.get('blockId'),
+        manuscript: query.get('manuscript'),
+        places: query.get('places') !== '0',
+      }));
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/dictionary/list',
+    async handler(_req, res, { sendJson }) {
+      const { wordnet, webster } = sources();
+      sendJson(res, 200, {
+        dictionaries: [
+          { ...wordnet, language: 'en', builtIn: true, words: sizes().wordnet },
+          { ...webster, language: 'en', builtIn: true, words: sizes().webster },
+        ],
+      });
+    },
+  },
+];
