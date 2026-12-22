@@ -10,6 +10,7 @@ import * as settings from './settings.js';
 import * as exporting from './export.js';
 import * as bringIn from './bring-in.js';
 import * as sources from './sources.js';
+import * as questions from './questions.js';
 
 export const places = {
   library,
@@ -23,4 +24,5 @@ export const places = {
   export: exporting,
   'bring-in': bringIn,
   sources,
+  questions,
 };

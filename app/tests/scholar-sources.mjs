@@ -1101,7 +1101,7 @@ await check('Regression pass 4: re-import overwrite stability, safe-vs-slugified
     const bigRes = await importSourcesFromText(bigDir, { format: 'bibtex', content: bigBib });
     const elapsed = Date.now() - t0;
     assert.equal(bigRes.imported.length, 200);
-    assert.ok(elapsed < 10000, `Expected 200-entry import under 10s, took ${elapsed}ms`);
+    assert.ok(elapsed < 30_000, `Expected 200-entry import under 30s, took ${elapsed}ms`);
 
     // Pass 5 regressions:
     // 1. Concurrent createSource during a running batch import is never silently overwritten

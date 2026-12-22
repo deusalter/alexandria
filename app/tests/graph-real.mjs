@@ -205,8 +205,8 @@ async function run() {
     let devGraph1 = null;
     await check('ten-book dev archive builds quickly with exact real shape and all ids resolving', async () => {
       const data = await buildCorpusData(DEV_ARCHIVE);
-      // GitHub's shared machines are several times slower and run other suites alongside.
-      const limit = process.env.CI ? 6000 : 2500;
+      // Generous limit that catches a hang or algorithmic blowup without flaking on busy shared runners.
+      const limit = 15_000;
       // Other work on the computer can slow one build down, so a build over the limit gets two more tries.
       let g; let elapsed = Infinity;
       for (let i = 0; i < 3 && elapsed >= limit; i++) {

@@ -476,6 +476,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     threadId: thread.id,
     place: thread.place || 'reader',
     items: [
+      ...(question ? [{ ref: `${thread.id}:question`, kind: 'conversation-question', title: 'Reader question', text: question }] : []),
       { ref: `${thread.id}:${first.id}`, kind: 'conversation-turn', title: `${first.by} (${first.id})`, text: first.text },
       { ref: `${thread.id}:${second.id}`, kind: 'conversation-turn', title: `${second.by} (${second.id})`, text: second.text },
     ],
@@ -700,13 +701,37 @@ export async function runConversationTurn(
       }
     }
     if (!effectivePrompt) {
-      const lastHumanTurn = [...existingThread.turns].reverse().find((t) => t.by === 'you');
-      if (retry && lastHumanTurn) {
-        effectivePrompt = lastHumanTurn.text;
-      } else if (replyToTurn) {
-        effectivePrompt = `Respond to ${replyToTurn.by}'s turn above on this question.`;
-      } else if (lastHumanTurn) {
-        effectivePrompt = lastHumanTurn.text;
+      if (retry) {
+        const isRetryableStatus = (st) => st === 'failed' || st === 'stopped' || st === 'streaming';
+        let retryIdx = -1;
+        if (retryTurnId) {
+          retryIdx = existingThread.turns.findIndex((t) => t.id === retryTurnId && t.by !== 'you');
+        } else {
+          for (let i = existingThread.turns.length - 1; i >= 0; i--) {
+            if (existingThread.turns[i].by !== 'you' && isRetryableStatus(existingThread.turns[i].status)) {
+              retryIdx = i;
+              break;
+            }
+          }
+        }
+        if (retryIdx > 0) {
+          for (let i = retryIdx - 1; i >= 0; i--) {
+            if (existingThread.turns[i]?.by === 'you' && existingThread.turns[i].text) {
+              effectivePrompt = existingThread.turns[i].text;
+              break;
+            }
+          }
+        }
+      }
+      if (!effectivePrompt) {
+        const lastHumanTurn = [...existingThread.turns].reverse().find((t) => t.by === 'you');
+        if (retry && lastHumanTurn) {
+          effectivePrompt = lastHumanTurn.text;
+        } else if (replyToTurn) {
+          effectivePrompt = `Respond to ${replyToTurn.by}'s turn above on this question.`;
+        } else if (lastHumanTurn) {
+          effectivePrompt = lastHumanTurn.text;
+        }
       }
     }
   }
@@ -769,6 +794,7 @@ export async function runConversationTurn(
   let thread;
   let agentTurn;
   let priorTurnsForPrompt;
+  let priorRetryText = '';
   let askForCrux = false;
 
   await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
@@ -828,6 +854,10 @@ export async function runConversationTurn(
         throw httpError(400, 'No failed, stopped, or interrupted turn to retry.');
       }
       priorTurnsForPrompt = turns.slice(0, targetIdx);
+      // Only preserve prior partial text when retrying with the same agent (never attribute A's words to B).
+      priorRetryText = turns[targetIdx].by === agent && typeof turns[targetIdx].text === 'string'
+        ? turns[targetIdx].text
+        : '';
       agentTurn = {
         ...turns[targetIdx],
         by: agent,
@@ -1151,7 +1181,7 @@ export async function runConversationTurn(
       const idx = latest.turns.findIndex((t) => t.id === agentTurn.id);
       const failedTurn = {
         ...agentTurn,
-        text: partial.prose || '',
+        text: partial.prose || priorRetryText || '',
         at: errAt,
         status: isStopped ? 'stopped' : 'failed',
         error: errorMessage,
