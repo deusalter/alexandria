@@ -153,6 +153,7 @@ try {
   await runner.check('a claim with no passages stands in the middle', async () => {
     const id = await add('codex', 'You read at night.', 0.5, { kind: 'research', evidence: [] });
     await at('agent-memory/codex/' + id);
+    await page.waitForSelector('.cm-mid');
     const off = await page.evaluate(() => {
       const r = document.querySelector('.cm-mid').getBoundingClientRect();
       return Math.abs((r.left + r.right) / 2 - innerWidth / 2);
