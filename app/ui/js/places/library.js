@@ -12,6 +12,7 @@ import { store } from '../store.js';
 import { slot } from '../themes.js';
 import { mountClassics } from './classics.js';
 import { mountDetails } from './details.js';
+import { howMany, mountWaiting } from './waiting.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
 const joined = parts => parts.map(x => String(x == null ? '' : x).trim()).filter(Boolean).join(' · ');
@@ -90,6 +91,7 @@ export function mount(main, r, app) {
   main.append(page);
   takeDrops(page);
   if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, fitTitle);
+  if (r.arg === 'waiting') return mountWaiting(page, app);
   const [about, part] = (r.arg || '').split('/');
   if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) return mountDetails(page, app, A.get(about));
 
@@ -116,8 +118,11 @@ export function mount(main, r, app) {
   const unname = () => { if (state.route.arg) replace('#library'); }; // you have gone on from the book the address names
   const choose = (key, was = []) => id => { if (id === 'laid') return; unname(); store.set(key, id); was.forEach(verb => hand.userSuperseded(verb, null, { noRender: true })); redraw({ keepScroll: false }); };
   const adding = addingLine();
+  // Highlights that wait for a book you do not have stand on a page of their own, offered with the other choices.
+  const which = n => pick('Which books', n ? [...shows, ['waiting', 'Waiting for their book']] : shows, show[0], id => (id === 'waiting' ? app.go('#library/waiting') : choose('libShow')(id)));
+  let books = which(howMany(n => { if (page.isConnected && !books.contains(document.activeElement)) { const now = which(n); books.replaceWith(now); books = now; } }));
   const lead = h('div', { class: 'lib-lead' },
-    h('h1', null, pick('Which books', shows, show[0], choose('libShow')), ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...Object.entries(ORDERS).map(([id, [name]]) => [id, name])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
+    h('h1', null, books, ' ', pick('Order', [...(shelves ? [['laid', shelves.title]] : []), ...Object.entries(ORDERS).map(([id, [name]]) => [id, name])], shelves ? 'laid' : sort, choose('libSort', ['library.order', 'library.group']))),
     h('div', { class: 'lib-do' }, adding.el, h('button', { type: 'button', class: 'word', onclick: chooseFolder }, 'Add a folder'), h('button', { type: 'button', class: 'word lib-import', onclick: chooseFiles }, 'Add books')));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand', 'aria-live': 'polite' });
   page.append(lead, shelf, strip);
