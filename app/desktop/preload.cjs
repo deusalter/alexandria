@@ -569,8 +569,7 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
       break;
     }
     case 'open-help': {
-      const btn = document.getElementById('keys-btn');
-      if (btn) btn.click();
+      window.location.hash = '#settings/keys';
       break;
     }
     case 'command': {
@@ -606,7 +605,7 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
 function hasOpenOverlay() {
   return Boolean(
     document.querySelector(
-      '#goto:not([hidden]), #keys:not([hidden]), #theme-menu:not([hidden]), #graph-menu:not([hidden]), #commission-menu:not([hidden]), #hand:not([hidden]), .summon.composer'
+      '.page.settings, #goto:not([hidden]), #graph-menu:not([hidden]), #commission-menu:not([hidden]), #hand:not([hidden]), .summon.composer'
     )
   );
 }

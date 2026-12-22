@@ -234,32 +234,32 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
   return enqueuePrivacy(archiveDir, async () => {
     const doc = await readPrivacyDoc(archiveDir);
-    let items = [...doc.items];
-    let allow = [...doc.allow];
+    const itemsMap = new Map(doc.items.map((x) => [x.ref.toLowerCase(), x]));
+    const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
     const today = todayIso();
 
     for (const { folder, allowAgents } of normalized) {
       const ref = folderRef(folder);
       const refLower = ref.toLowerCase();
       const label = folder || 'Notes root';
-      items = items.filter((x) => x.ref.toLowerCase() !== refLower);
-      allow = allow.filter((x) => x.ref.toLowerCase() !== refLower);
+      itemsMap.delete(refLower);
+      allowMap.delete(refLower);
 
       if (!allowAgents) {
-        items.push({ ref, kind: 'note-folder', label, added: today });
+        itemsMap.set(refLower, { ref, kind: 'note-folder', label, added: today });
       } else {
         // Check if any ancestor folder or global scope is excluded; if so, add explicit allow override
         const ancestorExcluded = ancestorFolders(folder, true)
           .slice(1)
-          .some((anc) => items.some((x) => x.ref.toLowerCase() === folderRef(anc).toLowerCase()));
+          .some((anc) => itemsMap.has(folderRef(anc).toLowerCase()));
         if (ancestorExcluded) {
-          allow.push({ ref, kind: 'note-folder', label, added: today });
+          allowMap.set(refLower, { ref, kind: 'note-folder', label, added: today });
         }
       }
     }
 
-    items.sort((a, b) => a.ref.localeCompare(b.ref));
-    allow.sort((a, b) => a.ref.localeCompare(b.ref));
+    const items = [...itemsMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+    const allow = [...allowMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
 
     const next = {
       ...doc,
@@ -278,6 +278,57 @@ export async function setFoldersAgentAccess(archiveDir, entries) {
 
 export async function setFolderAgentAccess(archiveDir, folderPath, allowAgents) {
   return setFoldersAgentAccess(archiveDir, [{ folder: folderPath, allowAgents }]);
+}
+
+/**
+ * Atomically add or clear non-note archive exclusions (manuscripts `ms-*`,
+ * works `w-*`, memories `h-*`) in `<archive>/privacy/exclusions.json`.
+ *
+ * `entries`: `[{ ref: string, kind: string, label?: string, allowAgents: boolean }]`
+ */
+export async function setEntityAgentAccess(archiveDir, entries) {
+  const list = (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && typeof e.ref === 'string' && e.ref.trim())
+    .map((e) => ({
+      ref: e.ref.trim(),
+      kind: typeof e.kind === 'string' && e.kind.trim() ? e.kind.trim() : 'item',
+      label: typeof e.label === 'string' ? e.label : '',
+      allowAgents: Boolean(e.allowAgents),
+    }));
+
+  if (list.length === 0) return readPrivacyDoc(archiveDir);
+
+  return enqueuePrivacy(archiveDir, async () => {
+    const doc = await readPrivacyDoc(archiveDir);
+    const itemsMap = new Map(doc.items.map((x) => [x.ref.toLowerCase(), x]));
+    const allowMap = new Map(doc.allow.map((x) => [x.ref.toLowerCase(), x]));
+    const today = todayIso();
+
+    for (const { ref, kind, label, allowAgents } of list) {
+      const refLower = ref.toLowerCase();
+      itemsMap.delete(refLower);
+      allowMap.delete(refLower);
+      if (!allowAgents) {
+        itemsMap.set(refLower, { ref, kind, label: label || ref, added: today });
+      }
+    }
+
+    const items = [...itemsMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+    const allow = [...allowMap.values()].sort((a, b) => a.ref.localeCompare(b.ref));
+
+    const next = {
+      ...doc,
+      version: 1,
+      updated: new Date().toISOString(),
+      items,
+      ...(allow.length ? { allow } : {}),
+    };
+    if (!allow.length) delete next.allow;
+
+    const filePath = safeResolve(archiveDir, ...EXCLUSIONS_REL);
+    await atomicWriteJson(filePath, next);
+    return next;
+  });
 }
 
 /**

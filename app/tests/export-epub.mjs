@@ -405,6 +405,27 @@ try {
     assert.ok(ch1.includes('Footnote inside link text.'), 'Footnote referenced inside link must still be emitted');
     assert.ok(!ch1.includes('href="mailto:"'), 'Empty mailto: href should not be emitted');
     assert.ok(ch2.includes('<title>Chapter 2</title>') && nav.includes('>Chapter 2</a>'), 'Whitespace-only chapter title must fall back to Chapter 2');
+
+    // Heading footnote preservation & invalid mailto:// / mailto:#x rejection
+    const fnHeadId = 'ms-epub-headfn';
+    const fnHeadDir = safeResolve(tmpDir, 'manuscripts', fnHeadId);
+    await atomicWriteJson(safeResolve(fnHeadDir, 'manuscript.json'), {
+      id: fnHeadId,
+      title: 'Heading Note Test',
+      kind: 'novel',
+      chapters: [{ n: 1, title: "Don't Look", file: '01-dont.md' }],
+    });
+    await fs.writeFile(
+      safeResolve(fnHeadDir, '01-dont.md'),
+      "# Don't Look[^1]\n\nBad links: [a](mailto://) and [b](mailto:#x).\n\n[^1]: Note attached to the chapter title.",
+      'utf8'
+    );
+    const fnRes = await exportManuscriptEpub(tmpDir, fnHeadId);
+    const { xmlText: fnXml } = validateEpub3(fnRes.buffer);
+    const fnCh1 = fnXml.get('OEBPS/ch001.xhtml');
+    assert.ok(fnCh1.includes('Note attached to the chapter title.'), 'Footnote on duplicate chapter heading was lost');
+    assert.ok(!fnCh1.includes('href="mailto://'), 'Invalid mailto:// link was emitted');
+    assert.ok(!fnCh1.includes('href="mailto:#'), 'Invalid mailto:# link was emitted');
   });
 } finally {
   await fs.rm(tmpDir, { recursive: true, force: true });

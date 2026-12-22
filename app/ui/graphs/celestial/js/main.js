@@ -3,6 +3,7 @@ import { buildSky, GREEK, TYPES, KINDS, PROVS, FIG_EXT, FIG_RES, FIG_COLS, eclTo
 import * as S from './shaders.js';
 import { compile, target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
+import { createRest } from '../../rest.js';
 
 const A = window.ALEXANDRIA;
 const fmtYear = (y) => (y < 0 ? `${Math.abs(y)} BC` : String(y));
@@ -27,7 +28,7 @@ const st = {
   ambient: Q.get('ambient') === '1',
   epoch: TODAY_EPOCH, epochShown: 2010.0, growT: Q.get('still') === '1' || PINNED_T !== null ? 99 : 0,
   hover: -1, sel: -1, focusCluster: -1, focusOn: 0, focusClusterOn: 0,
-  lastInput: -1e9, time: 0,
+  lastInput: -1e9, time: 0, decoTime: 0,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -478,6 +479,7 @@ const uiScale = () => Math.max(1, Math.min(1.44, Math.min(W, H) / 1000));
 const rimPad = () => Math.round(58 * uiScale());
 const scaleFar = () => Math.max(120, Math.min(W, H) * 0.5 - rimPad()) / THETA_CHART;
 function resize() {
+  if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
   const oldLogFar = prevLogFar;
   dpr = Math.min(window.devicePixelRatio || 1, 2);
   W = window.innerWidth; H = window.innerHeight;
@@ -502,7 +504,6 @@ function resize() {
   uiBoxesDirty = true;
 }
 resize();
-window.addEventListener('resize', () => { resize(); });
 
 // ------------------------------------------------------------------------------------------ camera (quaternion: view → world)
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -620,7 +621,7 @@ function updateCamera(dt) {
     if (f.t >= 1) { cam.fly = null; if (f.onDone) f.onDone(); }
   } else {
     const diff = cam.logST - cam.logS;
-    if (reduceMotion) {
+    if (reduceMotion || Math.abs(diff) < 1e-4) {
       cam.logS = cam.logST;
     } else {
       // smooth velocity-capped zoom easing so fast wheel input glides through powers instead of cutting
@@ -1092,7 +1093,7 @@ function drawLegend() {
   const inkC = night ? '#d8ccb0' : '#2a2118';
   const provC = night ? ['#d9e2ff', '#ffd58e', '#ffa46e', '#86b4ff', '#ff7a6a'] : ['#22201e', '#a52a2a', '#b8731c', '#1f4e8c', '#2f7d6a'];
   for (const cv of document.querySelectorAll('.lg-c')) {
-    const r = window.devicePixelRatio || 1; cv.width = 120 * r; cv.height = 26 * r;
+    const r = Math.min(window.devicePixelRatio || 1, 2); cv.width = 120 * r; cv.height = 26 * r;
     const c = cv.getContext('2d'); c.scale(r, r); c.clearRect(0, 0, 120, 26);
     const k = cv.dataset.k;
     const disc = (x, y, rad, col) => { c.fillStyle = col; c.beginPath(); c.arc(x, y, rad, 0, 7); c.fill(); };
@@ -1410,7 +1411,7 @@ function caption(a, b) {
   amb.lastCap = st.time;
   if (reduceMotion) { capA.textContent = a; capB.innerHTML = b; cap.classList.add('on'); return; }
   cap.classList.remove('on');
-  setTimeout(() => { capA.textContent = a; capB.innerHTML = b; cap.classList.add('on'); }, cap.classList.contains('on') ? 1400 : 50);
+  setTimeout(() => { capA.textContent = a; capB.innerHTML = b; cap.classList.add('on'); if (sched) sched.nudge(); }, cap.classList.contains('on') ? 1400 : 50);
 }
 function nextAct() {
   amb.act = (amb.act + 1) % ACTS.length; amb.actT = 0;
@@ -2491,6 +2492,7 @@ function drawOverlay() {
     }
   }
   for (const [i, a] of next) { labelAlpha.set(i, labelAlpha.get(i) ?? 0); labelRec.set(i, a); }
+  labelsFading = false;
   for (const i of [...labelAlpha.keys()]) {
     const tgt = next.has(i) ? 1 : 0; let v = labelAlpha.get(i);
     // Displaced labels fade rapidly and never overprint a newly placed label
@@ -2498,6 +2500,8 @@ function drawOverlay() {
     if (tgt === 0 && (v < 0.03 || !occFree(labelRec.get(i)[3], labelRec.get(i)[4], labelRec.get(i)[5], labelRec.get(i)[6]))) {
       labelAlpha.delete(i); labelRec.delete(i); continue;
     }
+    if (Math.abs(tgt - v) < 0.015) v = tgt;
+    else labelsFading = true;
     labelAlpha.set(i, v);
   }
   shown = next;
@@ -2662,10 +2666,16 @@ const pal = () => {
     rimInk: p.rimInk.map((x, k) => x * ri[k]),
   };
 };
-function setProj(p, vp = [canvas.width, canvas.height]) {
+const _projM = new Float32Array(9);
+const _viewT = new Float32Array(9);
+const _lineAlpha = new Float32Array(8);
+const _flatBufs = new Map();
+function setProj(p) {
   const u = p.u;
-  const m = [B.R[0], B.U[0], B.F[0], B.R[1], B.U[1], B.F[1], B.R[2], B.U[2], B.F[2]];   // column-major, rows R U F
-  gl.uniformMatrix3fv(u.uView, false, m);
+  _projM[0] = B.R[0]; _projM[1] = B.U[0]; _projM[2] = B.F[0];
+  _projM[3] = B.R[1]; _projM[4] = B.U[1]; _projM[5] = B.F[1];
+  _projM[6] = B.R[2]; _projM[7] = B.U[2]; _projM[8] = B.F[2];
+  gl.uniformMatrix3fv(u.uView, false, _projM);
   gl.uniform1f(u.uScale, scale() * dpr);
   gl.uniform1f(u.uK, cam.k);
   gl.uniform1f(u.uStereo, stereoShown);
@@ -2675,7 +2685,14 @@ function setProj(p, vp = [canvas.width, canvas.height]) {
   gl.uniform2f(u.uOff, cam.off[0] * dpr, cam.off[1] * dpr);
 }
 function bindTex(unit, tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); }
-const flat = (a) => new Float32Array(a.flat());
+function flat(a, key) {
+  const rows = a.length, cols = rows ? a[0].length : 0, len = rows * cols;
+  let buf = key ? _flatBufs.get(key) : null;
+  if (!buf || buf.length !== len) { buf = new Float32Array(len); if (key) _flatBufs.set(key, buf); }
+  let o = 0;
+  for (let i = 0; i < rows; i++) { const r = a[i]; for (let j = 0; j < cols; j++) buf[o++] = r[j]; }
+  return buf;
+}
 
 function render() {
   const pl = pal();
@@ -2683,7 +2700,7 @@ function render() {
   const grow = Math.min(1, st.growT / 2.4);
   const figA = deco * smooth(1.6, 3.4, st.growT) * (0.9 * wFar + 0.6 * wMid + 0.22 * wNear);
   const gain = 1;
-  const mt = reduceMotion ? 0 : st.time;
+  const mt = PINNED_T !== null ? PINNED_T : (reduceMotion ? 0 : st.decoTime);
   let timer = null;
   if (extTimer && st.hud) { timer = gl.createQuery(); gl.beginQuery(extTimer.TIME_ELAPSED_EXT, timer); }
 
@@ -2696,9 +2713,10 @@ function render() {
   // graticule
   gl.useProgram(P.line.p); setProj(P.line);
   gl.uniform1f(P.line.u.uDpr, dpr);
-  gl.uniform3fv(P.line.u.uLineCol, flat(pl.lines));
+  gl.uniform3fv(P.line.u.uLineCol, flat(pl.lines, 'lines'));
   const ga = grow * (0.45 + 0.4 * wFar) * (1 - 0.5 * wNear);
-  gl.uniform1fv(P.line.u.uLineAlpha, new Float32Array(pl.lineA.map((x, k) => x * ga * (k >= 2 ? 1 : 0.9))));
+  for (let k = 0; k < pl.lineA.length; k++) _lineAlpha[k] = pl.lineA[k] * ga * (k >= 2 ? 1 : 0.9);
+  gl.uniform1fv(P.line.u.uLineAlpha, _lineAlpha.subarray(0, pl.lineA.length));
   if (!OFF.has('grid')) { gl.bindVertexArray(vaoLine); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, lineCount); }
 
   // engraved figures
@@ -2710,8 +2728,8 @@ function render() {
     gl.uniform1f(P.fig.u.uZoomL, Math.max(0, zl * 0.85)); gl.uniform1f(P.fig.u.uDpr, dpr);
     gl.uniform1f(P.fig.u.uFocusC, st.focusCluster); gl.uniform1f(P.fig.u.uFocusOn, st.focusClusterOn > 0.5 ? 1 : 0);
     gl.uniform1f(P.fig.u.uEpochF, st.epochShown); gl.uniform4fv(P.fig.u.uCl, cl48); gl.uniform1i(P.fig.u.uMode, 0);
-    gl.uniform3fv(P.fig.u.uAgentInk, flat(AGENT_IDS.map((a) => AGENTS[a].ink[st.theme === 1 ? 1 : 0].map((x) => (st.theme === 1 ? -Math.log(Math.max(x, 0.02)) * 0.9 : x)))));
-    gl.uniform3fv(P.fig.u.uInk, pl.figInk); gl.uniform3fv(P.fig.u.uWash, flat(pl.wash));
+    gl.uniform3fv(P.fig.u.uAgentInk, flat(AGENT_IDS.map((a) => AGENTS[a].ink[st.theme === 1 ? 1 : 0].map((x) => (st.theme === 1 ? -Math.log(Math.max(x, 0.02)) * 0.9 : x))), 'agentInk'));
+    gl.uniform3fv(P.fig.u.uInk, pl.figInk); gl.uniform3fv(P.fig.u.uWash, flat(pl.wash, 'wash'));
     gl.bindVertexArray(vaoFig); gl.drawArraysInstanced(gl.TRIANGLES, 0, FG * FG * 6, C);
     if (show.figA.some((x) => x > 0.002)) {
       // the agents' figures: the same burin, the agent's own skeleton, ink and stippled double outline
@@ -2767,7 +2785,7 @@ function render() {
   gl.uniform1f(E_.u.uBridge, grow * (0.24 + 0.39 * wMid + 0.5 * wNear));
   gl.uniform1f(E_.u.uKindOn, smooth(1.0, 2.0, zl)); gl.uniform2i(E_.u.uMet, meteor.a, meteor.b); gl.uniform1f(E_.u.uMetT, meteor.t);
   gl.uniform1fv(E_.u.uCG, cg48); gl.uniform1fv(E_.u.uKG, show.kg);
-  gl.uniform1f(E_.u.uSeg, SEG_E); gl.uniform3fv(E_.u.uProvE, flat(pl.provE)); gl.uniform3fv(E_.u.uConCol, pl.con); gl.uniform3fv(E_.u.uBridgeCol, pl.bridge);
+  gl.uniform1f(E_.u.uSeg, SEG_E); gl.uniform3fv(E_.u.uProvE, flat(pl.provE, 'provE')); gl.uniform3fv(E_.u.uConCol, pl.con); gl.uniform3fv(E_.u.uBridgeCol, pl.bridge);
   if (!OFF.has('edges') && vE.count > 0) { gl.bindVertexArray(vE.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG_E + 1) * 2, vE.count); }
   if (!OFF.has('bridges') && vB.count > 0) { gl.uniform1f(E_.u.uSeg, SEG_B); gl.bindVertexArray(vB.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (SEG_B + 1) * 2, vB.count); }
 
@@ -2780,7 +2798,7 @@ function render() {
   gl.uniform1f(St.u.uGlyph, smooth(1.6, 3.0, zl)); gl.uniform1f(St.u.uDpr, dpr); gl.uniform1f(St.u.uFocusOn, st.focusOn);
   const starThin = n > 5000 ? Math.min(1, Math.pow(5000 / n, 0.55) + (1 - Math.pow(5000 / n, 0.55)) * wNear) : 1;
   gl.uniform1f(St.u.uStarThin, starThin);
-  gl.uniform3fv(St.u.uProv, flat(pl.prov));
+  gl.uniform3fv(St.u.uProv, flat(pl.prov, 'prov'));
   if (!OFF.has('stars') && n > 0) { gl.bindVertexArray(vaoStar); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); }
 
   // ---- density of the catalogue (quarter resolution)
@@ -2842,7 +2860,10 @@ function render() {
   gl.uniform3fv(Cp.u.uRimCol, show.rimCol); gl.uniform3fv(Cp.u.uPlateTint, show.plateTint);
   gl.uniform1f(Cp.u.uFolio, show.folio); gl.uniform1f(Cp.u.uAstrolabe, show.astrolabe);
   gl.uniform1f(Cp.u.uAurora, show.aurora); gl.uniform1f(Cp.u.uDepth, show.depth);
-  gl.uniformMatrix3fv(Cp.u.uViewT, false, [...B.R, ...B.U, ...B.F]);
+  _viewT[0] = B.R[0]; _viewT[1] = B.R[1]; _viewT[2] = B.R[2];
+  _viewT[3] = B.U[0]; _viewT[4] = B.U[1]; _viewT[5] = B.U[2];
+  _viewT[6] = B.F[0]; _viewT[7] = B.F[1]; _viewT[8] = B.F[2];
+  gl.uniformMatrix3fv(Cp.u.uViewT, false, _viewT);
   gl.uniform1f(Cp.u.uScaleD, scale() * dpr); gl.uniform1f(Cp.u.uK, cam.k); gl.uniform1f(Cp.u.uDome, cam.k);
   { const H_ = horizonBasis(); gl.uniform3fv(Cp.u.uZen, H_.Z); gl.uniform3fv(Cp.u.uHN, H_.N); gl.uniform3fv(Cp.u.uHE, H_.E); }
   gl.uniform3fv(Cp.u.uSkyA, pl.skyA); gl.uniform3fv(Cp.u.uSkyB, pl.skyB); gl.uniform3fv(Cp.u.uMilkCol, pl.milk);
@@ -2885,7 +2906,7 @@ function placeNow(dir, s) { cam.fly = null; cam.anchor = null; cam.omega = null;
   if (fr >= 0) {
     placeNow([pos[3 * fr], pos[3 * fr + 1], pos[3 * fr + 2]], scaleFar() * 26); selectNode(fr, { fly: false });
     st.growT = 99;
-    setTimeout(() => { if (st.sel !== fr) return; st.sel = -1; entry.hidden = true; st.hover = fr; setFocus(fr); const c = comm[fr]; st.focusCluster = c; flyTo([pos[3 * fr], pos[3 * fr + 1], pos[3 * fr + 2]], (W * 0.62) / (sky.rho[c] * 2.6), { slow: 1.2 }); }, 2200);
+    setTimeout(() => { if (st.sel !== fr) return; st.sel = -1; entry.hidden = true; st.hover = fr; setFocus(fr); const c = comm[fr]; st.focusCluster = c; flyTo([pos[3 * fr], pos[3 * fr + 1], pos[3 * fr + 2]], (W * 0.62) / (sky.rho[c] * 2.6), { slow: 1.2 }); if (sched) sched.wake(); }, 2200);
   }
   const si = nodeByRef(sel);
   if (si >= 0) { if (!z) placeNow([pos[3 * si], pos[3 * si + 1], pos[3 * si + 2]], scaleFar() * 26); selectNode(si, { fly: false }); }
@@ -2941,29 +2962,37 @@ const DEFAULT_TINT = { sky: [1, 1, 1], milk: [1, 1, 1], paper: [1, 1, 1], lines:
 let orderBy = null, ordTarget = new Float32Array(C);
 const arrNow = () => (st.pristine || !hand ? EMPTY_ARR : hand.arr);
 const agentCss = (a, al = 1) => { const c = AGENTS[a] ? AGENTS[a].ink[st.theme] : [1, 1, 1]; return `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${al})`; };
+let arrEasing = false, labelsFading = false, sched = null;
 function updateArrangement(dt, instant = false) {
   const a = arrNow();
   const k = instant || reduceMotion ? 1 : 1 - Math.exp(-dt / 0.35);
+  let moving = false;
+  const step = (cur, tgt) => {
+    const d = tgt - cur;
+    if (Math.abs(d) < 1e-3 || k >= 1) return tgt;
+    moving = true;
+    return cur + d * k;
+  };
   for (let c = 0; c < C; c++) {
-    const f = a.fig[c] ? 1 : 0; show.figA[c] += (f - show.figA[c]) * k;
+    const f = a.fig[c] ? 1 : 0; show.figA[c] = step(show.figA[c], f);
     let gT = 1;
     if (a.promote) gT = a.promote.cs.includes(c) ? 1 : a.promote.others;
     if (a.fold && a.fold.cs.includes(c)) gT = Math.min(gT, a.fold.to);
-    show.cg[c] += (gT - show.cg[c]) * k;
+    show.cg[c] = step(show.cg[c], gT);
   }
-  for (let q = 0; q < 12; q++) { const t = a.weight ? (q === a.weight.kind ? a.weight.emphasis : 0.5) : 1; show.kg[q] += (t - show.kg[q]) * k; }
+  for (let q = 0; q < 12; q++) { const t = a.weight ? (q === a.weight.kind ? a.weight.emphasis : 0.5) : 1; show.kg[q] = step(show.kg[q], t); }
   const L = a.light || { exposure: 1, bloom: 0.5 };
-  show.exp += (L.exposure - show.exp) * k; show.bloom += (L.bloom - show.bloom) * k;
+  show.exp = step(show.exp, L.exposure); show.bloom = step(show.bloom, L.bloom);
   const tn = a.ink && a.ink.tint && TINTS[a.ink.tint] ? TINTS[a.ink.tint] : DEFAULT_TINT;
   for (let q = 0; q < 3; q++) {
-    show.tint[q] += (tn.sky[q] - show.tint[q]) * k;
-    show.milk[q] += ((tn.milk ? tn.milk[q] : tn.sky[q]) - show.milk[q]) * k;
-    show.paper[q] += (tn.paper[q] - show.paper[q]) * k;
-    show.lines[q] += ((tn.lines ? tn.lines[q] : 1) - show.lines[q]) * k;
-    show.figInk[q] += ((tn.figInk ? tn.figInk[q] : 1) - show.figInk[q]) * k;
-    show.rimInk[q] += ((tn.rimInk ? tn.rimInk[q] : 1) - show.rimInk[q]) * k;
-    show.rimCol[q] += ((tn.rimCol ? tn.rimCol[q] : DEFAULT_TINT.rimCol[q]) - show.rimCol[q]) * k;
-    show.plateTint[q] += ((tn.plateTint ? tn.plateTint[q] : DEFAULT_TINT.plateTint[q]) - show.plateTint[q]) * k;
+    show.tint[q] = step(show.tint[q], tn.sky[q]);
+    show.milk[q] = step(show.milk[q], tn.milk ? tn.milk[q] : tn.sky[q]);
+    show.paper[q] = step(show.paper[q], tn.paper[q]);
+    show.lines[q] = step(show.lines[q], tn.lines ? tn.lines[q] : 1);
+    show.figInk[q] = step(show.figInk[q], tn.figInk ? tn.figInk[q] : 1);
+    show.rimInk[q] = step(show.rimInk[q], tn.rimInk ? tn.rimInk[q] : 1);
+    show.rimCol[q] = step(show.rimCol[q], tn.rimCol ? tn.rimCol[q] : DEFAULT_TINT.rimCol[q]);
+    show.plateTint[q] = step(show.plateTint[q], tn.plateTint ? tn.plateTint[q] : DEFAULT_TINT.plateTint[q]);
   }
   const folioT = a.ink && (a.ink.plate === 'folio' || a.ink.tint === 'vellum') ? 1 : 0;
   const astroT = a.ink && (a.ink.plate === 'astrolabe' || a.ink.tint === 'boreal') ? 1 : 0;
@@ -2971,11 +3000,11 @@ function updateArrangement(dt, instant = false) {
   const depthT = a.ink && a.ink.depth ? a.ink.depth : 0;
   const stereoT = a.ink && a.ink.projection === 'stereographic' ? 0.52 : 0;
   stereoTarget = stereoT;
-  show.folio += (folioT - show.folio) * k;
-  show.astrolabe += (astroT - show.astrolabe) * k;
-  show.aurora += (aurT - show.aurora) * k;
-  show.depth += (depthT - show.depth) * k;
-  show.stereo += (stereoT - show.stereo) * k;
+  show.folio = step(show.folio, folioT);
+  show.astrolabe = step(show.astrolabe, astroT);
+  show.aurora = step(show.aurora, aurT);
+  show.depth = step(show.depth, depthT);
+  show.stereo = step(show.stereo, stereoT);
   if (Math.abs(stereoT - show.stereo) < 1e-4) show.stereo = stereoT;
   stereoShown = show.stereo;
   const th = a.ink && a.ink.condition != null ? a.ink.condition : st.userTheme;
@@ -2983,7 +3012,11 @@ function updateArrangement(dt, instant = false) {
   const by = a.order ? a.order.by : null;
   if (by !== orderBy) { orderBy = by; ordTarget = orderTargets(by); }
   const ko = instant || reduceMotion ? 1 : 1 - Math.exp(-dt / 0.55);
-  for (let c = 0; c < C; c++) { ordAng[c] += (ordTarget[c] - ordAng[c]) * ko; if (Math.abs(ordTarget[c] - ordAng[c]) < 1.5e-3) ordAng[c] = ordTarget[c]; }
+  for (let c = 0; c < C; c++) {
+    if (Math.abs(ordTarget[c] - ordAng[c]) < 1.5e-3 || ko >= 1) ordAng[c] = ordTarget[c];
+    else { ordAng[c] += (ordTarget[c] - ordAng[c]) * ko; moving = true; }
+  }
+  arrEasing = moving;
   applyOrder();
   for (let c = 0; c < Math.min(C, 48); c++) {
     cg48[c] = show.cg[c];
@@ -3741,12 +3774,19 @@ function drawHandChrome(cl, tm, plateR, cx0, cy0, plateA) {
 const commission = $('commission'), cmTrigger = $('cm-trigger'), errata = $('errata'), errataStamp = $('errata-stamp'), briefEl = $('brief'), proposalEl = $('proposal');
 let cmAgent = 'claude', cmLockedTarget = -1;
 function commissionTarget() { return cmLockedTarget >= 0 ? cmLockedTarget : viewCentreCluster(); }
+let _cmTargetTxt = '', _cmVis = null, _cmKey = '';
 function renderCommission() {
   if (HOSTED) return;
   const c = commissionTarget();
-  commission.querySelector('#cm-target').textContent = (c >= 0 && clusterName[c]) ? clusterName[c] : '—';
-  commission.style.visibility = st.sel >= 0 ? 'hidden' : '';   // the eyepiece has the corner while a star is open
-  commission.querySelectorAll('[data-agent]').forEach((b) => { b.classList.toggle('on', b.dataset.agent === cmAgent); b.style.setProperty('--ag', AGENTS[b.dataset.agent][st.theme ? 'cssChart' : 'css']); });
+  const txt = (c >= 0 && clusterName[c]) ? clusterName[c] : '—';
+  if (txt !== _cmTargetTxt) { _cmTargetTxt = txt; commission.querySelector('#cm-target').textContent = txt; }
+  const vis = st.sel >= 0 ? 'hidden' : '';
+  if (vis !== _cmVis) { _cmVis = vis; commission.style.visibility = vis; }
+  const key = cmAgent + '|' + st.theme;
+  if (key !== _cmKey) {
+    _cmKey = key;
+    commission.querySelectorAll('[data-agent]').forEach((b) => { b.classList.toggle('on', b.dataset.agent === cmAgent); b.style.setProperty('--ag', AGENTS[b.dataset.agent][st.theme ? 'cssChart' : 'css']); });
+  }
 }
 commission.addEventListener('pointerenter', () => { cmLockedTarget = viewCentreCluster(); renderCommission(); });
 commission.addEventListener('pointerleave', () => { cmLockedTarget = -1; commission.classList.remove('open'); if (cmTrigger) cmTrigger.setAttribute('aria-expanded', 'false'); });
@@ -3872,22 +3912,23 @@ function showProposal(p) {
   amb.propAge = 0;
 }
 window.graph = {
-  direct: (list, opts) => hand.direct(list, opts),
+  direct: (list, opts) => { const r = hand.direct(list, opts); if (sched) sched.wake(); return r; },
   plan: (agent, request, target) => hand.request(agent, request, target ?? viewCentreCluster()),
-  ask: (agent, request, target) => hand.direct(hand.request(agent, request, target ?? viewCentreCluster())),
+  ask: (agent, request, target) => { const r = hand.direct(hand.request(agent, request, target ?? viewCentreCluster())); if (sched) sched.wake(); return r; },
   requests: Object.keys(hand.REQUESTS), verbs: VERBS.map(([verb, kind, does]) => ({ verb, kind, does })),
   describe: () => hand.describe(), log: () => hand.log.map((e) => ({ ...e.d, words: e.words, refused: e.refused })),
-  stepTo: (k) => hand.stepTo(k),
+  stepTo: (k) => { const r = hand.stepTo(k); if (sched) sched.wake(); return r; },
   stepBack: () => {
     st.pristine = false; pristineSavedView = null;
     const r = hand.stepBack();
     if (!r.ok) showToast(r.message || 'Nothing to step back.');
+    if (sched) sched.wake();
     return r.ok;
   },
-  revert: () => { lastRevertAt = performance.now(); hand.revertAll(); },
-  pristine: (on) => togglePristine(on),
-  propose: (agent, target) => { const p = hand.propose(agent, hand.clusterOf(target ?? viewCentreCluster())); showProposal(p); return p; },
-  keep: (name) => hand.direct([{ agent: 'owner', verb: 'keep', target: null, params: { name }, reason: '' }]),
+  revert: () => { lastRevertAt = performance.now(); hand.revertAll(); if (sched) sched.wake(); },
+  pristine: (on) => { togglePristine(on); if (sched) sched.wake(); },
+  propose: (agent, target) => { const p = hand.propose(agent, hand.clusterOf(target ?? viewCentreCluster())); showProposal(p); if (sched) sched.wake(); return p; },
+  keep: (name) => { const r = hand.direct([{ agent: 'owner', verb: 'keep', target: null, params: { name }, reason: '' }]); if (sched) sched.wake(); return r; },
   busy: () => hand.busy(),
 };
 // embed bridge: accept { type: 'graph.direct', list: [...] } from window.parent;
@@ -3902,6 +3943,7 @@ window.addEventListener('message', (e) => {
   const instant = (performance.now() - lastRevertAt) < 1000;
   hand.direct(msg.list, { instant });
   if (instant) updateArrangement(0, true);
+  if (sched) sched.wake();
   const reply = { type: 'graph.directed', ok: refused.length === 0, applied, refused };
   const targetOrigin = e.origin && e.origin !== 'null' ? e.origin : '*';
   try { e.source.postMessage(reply, targetOrigin); } catch (_) {}
@@ -3943,15 +3985,17 @@ function ambientProposals(dt) {
 // ?arrange=agent:request:target[,agent:request:target] performs on load (for reproducible captures)
 if (Q.get('arrange')) {
   const steps = Q.get('arrange').split(',').map((x) => x.split(':'));
-  setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); }, reduceMotion ? 50 : 2600);
+  setTimeout(() => { for (const [ag, rq, tg] of steps) hand.direct(hand.request(ag, rq, tg ? hand.clusterOf(tg) : viewCentreCluster())); if (sched) sched.wake(); }, reduceMotion ? 50 : 2600);
 }
 window.__atlas = { names: () => namePlan && [...namePlan.plan].map(([c, p]) => clusterName[c] + ":" + (p.skip ? "skip" : "") + (p.cost||0).toFixed(2)).join(" | "), bundles, at: (i) => [Math.round(sx[i]), Math.round(sy[i])], perf: () => { const s = a => { const b = a.slice().sort((x, y) => x - y); return { avg: +(b.reduce((p, x) => p + x, 0) / b.length).toFixed(2), p95: +(b[Math.floor(b.length * 0.95)] || 0).toFixed(2) }; }; return { frame: s(frameMs), cpu: s(workMs), gpu: extTimer ? +gpuMs.toFixed(2) : null, n, E, px: canvas.width + "x" + canvas.height, layoutMs: Math.round(sky.ms) }; }, st, cam, sky, selectNode, flyTo, goCluster, nodeByRef, clusterByName, setAmbient, dbg: () => ({ shown: shown.size, la: labelAlpha.size, zl, wMid, inview: (() => { let k = 0; for (let i = 0; i < n; i++) if (sth[i] < thetaMax() - 0.06 && sx[i] > 0 && sx[i] < W && sy[i] > 0 && sy[i] < H) k++; return k; })(), ev: (() => { let k = 0; for (let i = 0; i < n; i++) if (epochVis(i)) k++; return k; })() }) };
 let lastErr = 0, lastCm = 0, lastEpochTxt = '', lastInstTxt = '', lastZoomedCls = null, lastErrataCls = null;
-function frame(now) {
+let lastScopeT = 0, lastOffT0 = 0, lastOffT1 = 0, lastFT = 0, lastFcT = 0;
+function frame(now, dt, wind) {
   const t0w = performance.now();
-  let dt = Math.min(0.05, (now - last) / 1000); last = now;
+  last = now;
   frameMs.push(dt * 1000); if (frameMs.length > 240) frameMs.shift();
   st.time = PINNED_T !== null ? PINNED_T : st.time + dt;
+  st.decoTime = PINNED_T !== null ? PINNED_T : st.decoTime + dt * wind;
   st.growT += dt;
   // decoration fades rather than snaps
   st.decoShown += (st.deco - st.decoShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.25));
@@ -3961,13 +4005,14 @@ function frame(now) {
   const epochT = Math.min(st.epoch, growEpoch);
   st.epochShown += (epochT - st.epochShown) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.12));
   if (st.growT < 2.4) st.epochShown = epochT;
+  else if (Math.abs(epochT - st.epochShown) < 0.002) st.epochShown = epochT;
   if (st.legend) {
     const epTxt = st.epochShown >= TODAY_EPOCH - 0.01 ? liveTodayLabel() : (st.growT < 2.4 ? fmtYear(Math.floor(st.epochShown)) : 'end of ' + fmtYear(Math.floor(st.epochShown)));
     if (epTxt !== lastEpochTxt) { $('f-epoch').textContent = epTxt; lastEpochTxt = epTxt; }
     const inTxt = instrument();
     if (inTxt !== lastInstTxt) { $('f-inst').textContent = inTxt; lastInstTxt = inTxt; }
   }
-  if (st.growT > 1.2) { const ld = $('loading'); if (!ld.hidden) { ld.classList.add('gone'); if (st.growT > 50 || EMBED || reduceMotion) ld.hidden = true; } }
+  if (st.growT > 1.2) { const ld = $('loading'); if (!ld.hidden) { ld.classList.add('gone'); if (st.growT > 2.6 || EMBED || reduceMotion) ld.hidden = true; } }
 
   applyHover();
   keyPan(dt);
@@ -3997,8 +4042,10 @@ function frame(now) {
   zl = Math.log2(scale() / scaleFar());
   wFar = 1 - smooth(0.6, 1.8, zl); wNear = smooth(3.2, 4.4, zl); wMid = Math.max(0, 1 - wFar - wNear);
   zoomF = Math.pow(2, 0.36 * Math.max(0, Math.min(zl, 6.5)));
-  const scopeT = st.sel >= 0 ? 1 : 0;
-  cam.scope += (scopeT * smooth(2.8, 4.0, zl) - cam.scope) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.3));
+  const scopeT = (st.sel >= 0 ? 1 : 0) * smooth(2.8, 4.0, zl);
+  lastScopeT = scopeT;
+  cam.scope += (scopeT - cam.scope) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.3));
+  if (Math.abs(scopeT - cam.scope) < 1e-3) cam.scope = scopeT;
   const errataOpen = !HOSTED && !errata.hidden && !errata.classList.contains('folded') && !st.ambient;
   if (errataOpen !== lastErrataCls) {
     body.classList.toggle('errata-open', errataOpen);
@@ -4007,24 +4054,32 @@ function frame(now) {
     uiBoxesDirty = true;
   }
   const erW = errataOpen ? (cachedErrataW + 24) : 0;
-  const offT = dissolveA > 0.01 ? [cam.off[0], cam.off[1]] : [
+  const offT0 = dissolveA > 0.01 ? cam.off[0] : (
     st.ambient ? 0.075 * W * wFar * (1 - cam.k)
       : st.sel >= 0 ? -0.2 * W
       : errataOpen ? Math.min(erW * 0.5, W * 0.22) * (1 - cam.k)
-      : 0,
-    0,
-  ];
-  for (let k = 0; k < 2; k++) cam.off[k] += (offT[k] - cam.off[k]) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.35));
+      : 0
+  );
+  const offT1 = dissolveA > 0.01 ? cam.off[1] : 0;
+  lastOffT0 = offT0; lastOffT1 = offT1;
+  const offK = reduceMotion ? 1 : 1 - Math.exp(-dt / 0.35);
+  cam.off[0] += (offT0 - cam.off[0]) * offK;
+  cam.off[1] += (offT1 - cam.off[1]) * offK;
+  if (Math.abs(offT0 - cam.off[0]) < 0.2) cam.off[0] = offT0;
+  if (Math.abs(offT1 - cam.off[1]) < 0.2) cam.off[1] = offT1;
   // the sky turns when nobody is touching it (decoration); a held star is tracked (clock drive)
   const idle = st.time - st.lastInput > 3 && !cam.fly && !cam.dragging && st.sel < 0 && !pointer.near && !(st.ambient && ACTS[amb.act] === 'dome') && !leafOpen && !reduceMotion && !st.pristine;
-  if (idle && st.decoShown > 0.01 && PINNED_T === null && Q.get('turn') !== '0') {
-    const rate = (2 * Math.PI / 3600) * (wFar + 0.12 * (1 - wFar)) * st.decoShown;
+  if (idle && st.decoShown > 0.01 && wind > 0 && PINNED_T === null && Q.get('turn') !== '0') {
+    const rate = (2 * Math.PI / 3600) * (wFar + 0.12 * (1 - wFar)) * st.decoShown * wind;
     cam.q = qNorm(qMul(qAxis([0, 0, 1], siderealSign * rate * dt), cam.q)); basis();
     st.lst += siderealSign * rate * dt;
   }
-  const fT = focusNode() >= 0 ? 1 : 0; st.focusOn += (fT - st.focusOn) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.15));
-  if (st.focusOn < 0.003) st.focusOn = 0;
-  const fcT = st.focusCluster >= 0 ? 1 : 0; st.focusClusterOn += (fcT - st.focusClusterOn) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.3));
+  const fT = focusNode() >= 0 ? 1 : 0; lastFT = fT;
+  st.focusOn += (fT - st.focusOn) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.15));
+  if (Math.abs(fT - st.focusOn) < 0.003) st.focusOn = fT;
+  const fcT = st.focusCluster >= 0 ? 1 : 0; lastFcT = fcT;
+  st.focusClusterOn += (fcT - st.focusClusterOn) * (reduceMotion ? 1 : 1 - Math.exp(-dt / 0.3));
+  if (Math.abs(fcT - st.focusClusterOn) < 0.003) st.focusClusterOn = fcT;
   const zoomedCls = zl > 1.0 || st.sel >= 0 || st.dome;
   if (zoomedCls !== lastZoomedCls) { body.classList.toggle('zoomed', zoomedCls); lastZoomedCls = zoomedCls; uiBoxesDirty = true; }
   updateFocus(dt);
@@ -4049,11 +4104,37 @@ function frame(now) {
   if (leafShot) snapField();
   workMs.push(performance.now() - t0w); if (workMs.length > 240) workMs.shift();
   if (st.hud && now - lastHud > 250) { hud.textContent = hudText(); lastHud = now; }
-  requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);
 
-// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend', on }
+function isBusy() {
+  if (!reduceMotion && st.growT < 3.45) return true;
+  if (Math.abs(st.deco - st.decoShown) > 0.001) return true;
+  if (Math.abs(st.epoch - st.epochShown) > 0.002) return true;
+  if (cam.fly || cam.dragging || cam.omega || keys.size > 0) return true;
+  if (Math.abs(cam.logST - cam.logS) > 1e-4) return true;
+  if (Math.abs((st.dome ? 1 : 0) - cam.k) > 1e-4) return true;
+  if (Math.abs(lastScopeT - cam.scope) > 1e-3) return true;
+  if (Math.abs(lastOffT0 - cam.off[0]) > 0.2 || Math.abs(lastOffT1 - cam.off[1]) > 0.2) return true;
+  if (Math.abs(lastFT - st.focusOn) > 0.003 || Math.abs(lastFcT - st.focusClusterOn) > 0.003) return true;
+  if (focusDirty || hoverCand !== st.hover || labelsFading) return true;
+  if (st.ambient || meteor.a >= 0) return true;
+  if (hand && (hand.busy() || hand.proposal)) return true;
+  if (arrEasing || errataDirty || toastT > 0) return true;
+  if (!HOSTED && errataMode === 'auto' && !hand.busy() && !errataHover && !st.ambient) return true;
+  if (pendingTheme !== null || dissolveA > 0 || leafShot) return true;
+  return false;
+}
+
+sched = createRest({
+  busy: isBusy,
+  hasDecor: () => st.decoShown > 0.01 && PINNED_T === null,
+  keepWind: () => st.ambient,
+  onResize: resize,
+  onShow: () => { uiBoxesDirty = true; },
+});
+sched.loop(frame);
+
+// shell control bridge (added for design/shell): { type: 'graph.control', op: 'revert' | 'untouched' | 'stepBack' | 'legend' | 'sleep', on }
 // from the parent window -> { type: 'graph.controlled', op, ok }.
 window.addEventListener('message', (e) => {
   const m = e.data;
@@ -4063,7 +4144,8 @@ window.addEventListener('message', (e) => {
     if (m.op === 'revert') { lastRevertAt = performance.now(); window.graph.revert(); ok = true; }
     else if (m.op === 'untouched') { window.graph.pristine(!!m.on); ok = true; }
     else if (m.op === 'stepBack') { ok = !!window.graph.stepBack(); }
-    else if (m.op === 'legend') { toggleLegend(m.on != null ? !!m.on : !st.legend); ok = true; }
+    else if (m.op === 'legend') { toggleLegend(m.on != null ? !!m.on : !st.legend); if (sched) sched.wake(); ok = true; }
+    else if (m.op === 'sleep') { sched.setSleeping(!!m.on); ok = true; }
   } catch (_) { ok = false; }
   try { e.source.postMessage({ type: 'graph.controlled', op: m.op, ok }, '*'); } catch (_) {}
 });
