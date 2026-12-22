@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="mordant" data-light="day">
+<head>
+<meta charset="utf-8">
+<title>Alexandria</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/ui/icon.png">
+<link rel="stylesheet" href="/ui/fonts/fonts.css">
+<link rel="stylesheet" href="/ui/css/scale.css">
+<link rel="stylesheet" href="/ui/themes/mordant/theme.css">
+<link rel="stylesheet" href="/ui/themes/zwischenraum/theme.css">
+<link rel="stylesheet" href="/ui/themes/proof/theme.css">
+<link rel="stylesheet" href="/welcome.css">
+</head>
+<body class="even">
+  <main class="sheet" id="sheet">
+    <header class="top">
+      <h1 class="setup-title t7">Alexandria</h1>
+      <div class="top-actions">
+        <button type="button" class="quiet-btn t2" id="light-btn" aria-label="Switch day or night">Night</button>
+        <button type="button" class="quiet-btn t2" id="cancel-btn" hidden>Back to archive</button>
+      </div>
+    </header>
+
+    <section class="block" aria-labelledby="folder-heading">
+      <h2 class="section-label t2 caps" id="folder-heading">Archive folder</h2>
+      <div class="folder-row">
+        <input type="text" class="path-field t3" id="path-input" autocomplete="off" spellcheck="false" aria-label="Archive folder path">
+        <button type="button" class="choose-btn t2" id="browse-btn">Choose folder…</button>
+      </div>
+      <p class="status-line t2" id="folder-status" role="status" aria-live="polite"></p>
+
+      <label class="starter-row" id="starter-row" hidden>
+        <input type="checkbox" class="starter-check" id="starter-check">
+        <span class="starter-copy">
+          <span class="t3 starter-title">Add ten public-domain books to start</span>
+          <span class="t1 starter-list">Moby-Dick, Walden, Frankenstein, Phaedrus, The Divine Comedy, and five more</span>
+        </span>
+      </label>
+
+      <div class="action-row">
+        <button type="button" class="main-action t4" id="open-btn">Create archive</button>
+        <p class="progress-line t2" id="progress-line" role="status" aria-live="polite" hidden></p>
+      </div>
+      <div class="progress-track" id="progress-track" hidden>
+        <div class="progress-fill" id="progress-fill"></div>
+      </div>
+    </section>
+
+    <section class="block recent-block" id="recent-block" hidden aria-labelledby="recent-heading">
+      <h2 class="section-label t2 caps" id="recent-heading">Recent archives</h2>
+      <ul class="recent-list" id="recent-list"></ul>
+    </section>
+  </main>
+
+  <script src="/welcome.js"></script>
+</body>
+</html>
