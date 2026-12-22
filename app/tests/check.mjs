@@ -63,11 +63,12 @@ await check('passes on a clean fixture covering static imports, re-exports, dyna
       'const fakeStr = "import(\'./string-only.js\')";',
       'const dynamicVar = "./runtime-" + a2 + ".js";',
       'export async function load() {',
-      '  const { alpha: loaded } = await import("./leaf.js");',
+      '  const { alpha: loaded, ...rest } = await import("./leaf.js");',
+      '  const { derived } = await import("./leaf.js").then((m) => ({ derived: m.alpha }));',
       '  await import(dynamicVar);',
       '  new Worker(new URL("./worker.js", import.meta.url));',
-      '  new Worker("./worker.js");',
-      '  return [leafDef, alpha, leafMain, readFileSync, loaded, fakeStr];',
+      '  new Worker("./js/worker.js");',
+      '  return [leafDef, alpha, leafMain, readFileSync, loaded, rest, derived, fakeStr];',
       '}',
     ].join('\n'),
     'ui/img/dot.png': 'png',
@@ -132,11 +133,14 @@ await check('catches missing named, default, re-exported, builtin, and dynamical
     'ui/js/barrel.js': "export * from './provider.js';\n",
     'ui/js/broken-dep.js': [
       "import { ghost } from './provider.js';",
-      'export const goodExport = ghost;',
+      "import { zzNope } from 'node:url';",
+      'export const goodExport = ghost || zzNope;',
     ].join('\n'),
     'ui/js/healthy-caller.js': [
+      "import { realOne } from './provider.js';",
+      "import { fileURLToPath } from 'node:url';",
       "import { goodExport } from './broken-dep.js';",
-      'export const result = goodExport;',
+      'export const result = [realOne, fileURLToPath, goodExport];',
     ].join('\n'),
     'ui/js/consumer.js': [
       "import defMissing, {",
@@ -156,6 +160,7 @@ await check('catches missing named, default, re-exported, builtin, and dynamical
     const res = runCheck(dir);
     assert.notEqual(res.status, 0, 'expected check to fail');
     assert.match(res.output, /ui\/js\/broken-dep\.js:1:.*'\.\/provider\.js' does not export 'ghost'/);
+    assert.match(res.output, /ui\/js\/broken-dep\.js:2:.*'node:url' does not export 'zzNope'/);
     assert.doesNotMatch(res.output, /ui\/js\/healthy-caller\.js:/, 'healthy caller must not get a false cascade error');
     assert.match(res.output, /ui\/js\/consumer\.js:1:.*'\.\/provider\.js' does not export 'default'/);
     assert.match(res.output, /ui\/js\/consumer\.js:3:.*'\.\/provider\.js' does not export 'missingNamed'/);
@@ -197,6 +202,38 @@ await check('catches missing HTML <script src>/<link href>, missing CSS url(...)
     assert.match(res.output, /ui\/css\/theme\.css:3:.*missing stylesheet url '\.\.\/img\/missing-bg\.png'/);
     assert.match(res.output, /ui\/index\.html:2:.*missing <link href> 'css\/missing\.css'/);
     assert.match(res.output, /ui\/index\.html:3:.*missing <script src> 'js\/missing-entry\.js'/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+await check('handles statement regexes after } and if (...), CSS strings containing /*, and page-relative Worker paths', () => {
+  const dir = makeFixture({
+    'ui/index.html': '<!doctype html><script type="module" src="js/app.js"></script>\n',
+    'ui/js/w.js': 'self.onmessage = () => {};\n',
+    'ui/js/app.js': [
+      'export function afterBlock(s) {',
+      '  if (s) { s = 1; }',
+      "  /'/.test(s);",
+      '}',
+      'export async function afterIf(s) {',
+      '  if (s) /`/.test(s);',
+      "  await import('./missing-after-regex.js');",
+      "  new Worker('./w.js');",
+      '}',
+    ].join('\n'),
+    'ui/css/strings.css': [
+      '.a::after { content: "/*"; }',
+      '.b { background: url("../img/missing-after-str.png"); }',
+      '/* trailing comment */',
+    ].join('\n'),
+  });
+  try {
+    const res = runCheck(dir);
+    assert.notEqual(res.status, 0, 'expected check to fail');
+    assert.match(res.output, /ui\/js\/app\.js:7:.*missing file '\.\/missing-after-regex\.js'/);
+    assert.match(res.output, /ui\/js\/app\.js:8:.*missing worker '\.\/w\.js'/);
+    assert.match(res.output, /ui\/css\/strings\.css:2:.*missing stylesheet url '\.\.\/img\/missing-after-str\.png'/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

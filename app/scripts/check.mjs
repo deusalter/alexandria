@@ -96,13 +96,17 @@ function tokenizeJs(src) {
 
   const isIdentStart = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || c > 127;
   const isIdentPart = (c) => isIdentStart(c) || (c >= 48 && c <= 57);
-  const regexPrevPunct = new Set(['(', '[', '{', ',', ';', ':', '?', '=', '!', '~', '&', '|', '^', '+', '-', '*', '%', '<', '>', '=>']);
+  const regexPrevPunct = new Set(['(', '[', '{', '}', ',', ';', ':', '?', '=', '!', '~', '&', '|', '^', '+', '-', '*', '%', '<', '>', '=>']);
   const regexPrevKw = new Set(['return', 'case', 'throw', 'in', 'instanceof', 'typeof', 'void', 'delete', 'new', 'do', 'else', 'of', 'yield', 'await']);
+  const controlParenKw = new Set(['if', 'while', 'for', 'with']);
+  const parenStack = [];
 
   const canStartRegex = () => {
     if (!tokens.length) return true;
     const prev = tokens[tokens.length - 1];
-    return prev.type === 'template' || (prev.type === 'punct' && regexPrevPunct.has(prev.value)) || (prev.type === 'ident' && regexPrevKw.has(prev.value));
+    if (prev.type === 'template') return true;
+    if (prev.type === 'punct') return regexPrevPunct.has(prev.value) || (prev.value === ')' && prev.afterControlParen);
+    return prev.type === 'ident' && regexPrevKw.has(prev.value);
   };
 
   const readTemplateChunk = (isStart) => {
@@ -218,6 +222,21 @@ function tokenizeJs(src) {
       continue;
     }
     if (c === 61 && src.charCodeAt(i + 1) === 62) { tokens.push({ type: 'punct', value: '=>', line }); i += 2; continue; }
+    if (c === 46 && src.charCodeAt(i + 1) === 46 && src.charCodeAt(i + 2) === 46) { tokens.push({ type: 'punct', value: '...', line }); i += 3; continue; }
+    if (c === 40) {
+      const prev = tokens[tokens.length - 1];
+      const prev2 = tokens[tokens.length - 2];
+      const isCtrl = prev?.type === 'ident' && controlParenKw.has(prev.value) && !(prev2?.type === 'punct' && prev2.value === '.');
+      parenStack.push(isCtrl);
+      tokens.push({ type: 'punct', value: '(', line });
+      i++;
+      continue;
+    }
+    if (c === 41) {
+      tokens.push({ type: 'punct', value: ')', line, afterControlParen: parenStack.pop() || false });
+      i++;
+      continue;
+    }
     if (c === 123) braceDepth++;
     else if (c === 125) braceDepth = Math.max(0, braceDepth - 1);
     tokens.push({ type: 'punct', value: src[i++], line });
@@ -307,7 +326,8 @@ function parseStaticImports(tokens) {
 
 function parseDynamicDestructureNames(tokens, importIdx) {
   let k = importIdx - 1;
-  if (tokens[k]?.type === 'ident' && tokens[k].value === 'await') k--;
+  if (tokens[k]?.type !== 'ident' || tokens[k].value !== 'await') return [];
+  k--;
   if (tokens[k]?.type !== 'punct' || tokens[k].value !== '=') return [];
   k--;
   if (tokens[k]?.type !== 'punct' || tokens[k].value !== '}') return [];
@@ -334,7 +354,7 @@ function parseDynamicDestructureNames(tokens, importIdx) {
       if (tok.value === '{' || tok.value === '[' || tok.value === '(') inner++;
       else if (tok.value === '}' || tok.value === ']' || tok.value === ')') inner = Math.max(0, inner - 1);
       else if (inner === 0 && tok.value === ',') expectKey = true;
-      else if (inner === 0 && (tok.value === ':' || tok.value === '=')) expectKey = false;
+      else if (inner === 0 && (tok.value === ':' || tok.value === '=' || tok.value === '...')) expectKey = false;
       continue;
     }
     if (inner === 0 && expectKey && (tok.type === 'ident' || tok.type === 'string')) {
@@ -363,7 +383,17 @@ function scanDynamicAndWorkers(tokens) {
       tokens[i + 2]?.type === 'string' &&
       tokens[i + 3]?.type === 'punct' && (tokens[i + 3].value === ')' || tokens[i + 3].value === ',')
     ) {
-      dynamicImports.push({ spec: tokens[i + 2].value, line: tokens[i + 2].line, names: parseDynamicDestructureNames(tokens, i) });
+      let closeIdx = i + 3;
+      if (tokens[closeIdx].value !== ')') {
+        let pDepth = 1;
+        for (let p = i + 2; p < tokens.length && pDepth > 0; p++) {
+          if (tokens[p].type === 'punct' && tokens[p].value === '(') pDepth++;
+          else if (tokens[p].type === 'punct' && tokens[p].value === ')') { pDepth--; if (pDepth === 0) closeIdx = p; }
+        }
+      }
+      const after = tokens[closeIdx + 1];
+      const chained = after?.type === 'punct' && (after.value === '.' || after.value === '[' || after.value === '(' || after.value === '?');
+      dynamicImports.push({ spec: tokens[i + 2].value, line: tokens[i + 2].line, names: chained ? [] : parseDynamicDestructureNames(tokens, i) });
       continue;
     }
     if (isSeq(i, [['ident', 'new'], ['ident', 'Worker'], ['punct', '(']])) {
@@ -404,24 +434,36 @@ function scanHtmlRefs(src) {
 }
 
 function scanCssUrls(src) {
-  const clean = stripCommentsPreserveLines(src, 'css');
   const refs = [];
-  const len = clean.length;
+  const len = src.length;
   const readQuoted = (pos) => {
-    const q = clean[pos++];
+    const q = src[pos++];
     const start = pos;
-    while (pos < len && clean[pos] !== q) pos += clean[pos] === '\\' && pos + 1 < len ? 2 : 1;
-    return { value: clean.slice(start, pos).trim(), next: pos < len ? pos + 1 : pos };
+    while (pos < len && src[pos] !== q) pos += src[pos] === '\\' && pos + 1 < len ? 2 : 1;
+    return { value: src.slice(start, pos).trim(), next: pos < len ? pos + 1 : pos };
+  };
+  const skipWsAndComments = (pos) => {
+    while (pos < len) {
+      if (/\s/.test(src[pos])) { pos++; continue; }
+      if (src[pos] === '/' && src[pos + 1] === '*') {
+        pos += 2;
+        while (pos + 1 < len && !(src[pos] === '*' && src[pos + 1] === '/')) pos++;
+        pos = Math.min(len, pos + 2);
+        continue;
+      }
+      break;
+    }
+    return pos;
   };
 
   for (let i = 0; i < len; ) {
-    const ch = clean[i];
+    const ch = src[i];
     if (ch === '"' || ch === "'") { i = readQuoted(i).next; continue; }
-    if (ch === '@' && clean.slice(i, i + 7).toLowerCase() === '@import' && /\s/.test(clean[i + 7] || '')) {
-      const startLine = lineAt(clean, i);
-      let j = i + 7;
-      while (j < len && /\s/.test(clean[j])) j++;
-      if (clean[j] === '"' || clean[j] === "'") {
+    if (ch === '/' && src[i + 1] === '*') { i = skipWsAndComments(i); continue; }
+    if (ch === '@' && src.slice(i, i + 7).toLowerCase() === '@import' && !(i + 7 < len && /[A-Za-z0-9_-]/.test(src[i + 7]))) {
+      const startLine = lineAt(src, i);
+      const j = skipWsAndComments(i + 7);
+      if (src[j] === '"' || src[j] === "'") {
         const q = readQuoted(j);
         if (q.value) refs.push({ value: q.value, line: startLine });
         i = q.next;
@@ -430,24 +472,22 @@ function scanCssUrls(src) {
       i += 7;
       continue;
     }
-    if ((ch === 'u' || ch === 'U') && clean.slice(i, i + 3).toLowerCase() === 'url' && !(i > 0 && /[A-Za-z0-9_-]/.test(clean[i - 1]))) {
-      let j = i + 3;
-      while (j < len && /\s/.test(clean[j])) j++;
-      if (clean[j] === '(') {
-        const startLine = lineAt(clean, i);
-        j++;
-        while (j < len && /\s/.test(clean[j])) j++;
+    if ((ch === 'u' || ch === 'U') && src.slice(i, i + 3).toLowerCase() === 'url' && !(i > 0 && /[A-Za-z0-9_-]/.test(src[i - 1]))) {
+      let j = skipWsAndComments(i + 3);
+      if (src[j] === '(') {
+        const startLine = lineAt(src, i);
+        j = skipWsAndComments(j + 1);
         let value = '';
-        if (clean[j] === '"' || clean[j] === "'") {
+        if (src[j] === '"' || src[j] === "'") {
           const q = readQuoted(j);
           value = q.value;
           j = q.next;
-          while (j < len && clean[j] !== ')') j++;
+          while (j < len && src[j] !== ')') j++;
           if (j < len) j++;
         } else {
           const start = j;
-          while (j < len && clean[j] !== ')') j++;
-          value = clean.slice(start, j).trim();
+          while (j < len && src[j] !== ')') j++;
+          value = src.slice(start, j).trim();
           if (j < len) j++;
         }
         if (value) refs.push({ value, line: startLine });
@@ -486,6 +526,18 @@ export async function checkApp(rootDir = DEFAULT_APP) {
     return null;
   }
 
+  function resolveUiWorkerBase(fromFile) {
+    const uiRoot = path.join(root, 'ui');
+    let dir = path.dirname(fromFile);
+    while (dir.startsWith(uiRoot)) {
+      if (isExistingFile(path.join(dir, 'index.html'))) return dir;
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+    return uiRoot;
+  }
+
   function resolveLocalPath(fromFile, rawSpec, { kind = 'module', fromMetaUrl = false } = {}) {
     const clean = rawSpec.split(/[?#]/)[0];
     if (!clean || SKIP_URI_RE.test(clean) || clean.startsWith('/api/') || VIRTUAL_ROUTES.has(clean)) return { skip: true };
@@ -498,14 +550,14 @@ export async function checkApp(rootDir = DEFAULT_APP) {
       }
       return { absPath: path.join(root, clean.slice(1)), local: true };
     }
+    const fromRel = relOf(fromFile);
+    if (kind === 'worker' && !fromMetaUrl && fromRel.startsWith('ui/')) {
+      // Browser relative string Worker paths resolve against the hosting HTML page, not the calling script.
+      return { absPath: path.resolve(resolveUiWorkerBase(fromFile), clean), local: true };
+    }
     if (clean.startsWith('./') || clean.startsWith('../')) {
       const direct = path.resolve(path.dirname(fromFile), clean);
-      const fromRel = relOf(fromFile);
       if (kind === 'dynamic' && fromRel.startsWith('tests/') && clean.startsWith('./') && !isExistingFile(direct)) {
-        const uiFallback = path.resolve(root, 'ui', clean);
-        if (isExistingFile(uiFallback)) return { absPath: uiFallback, local: true };
-      }
-      if (kind === 'worker' && !fromMetaUrl && fromRel.startsWith('ui/') && !isExistingFile(direct)) {
         const uiFallback = path.resolve(root, 'ui', clean);
         if (isExistingFile(uiFallback)) return { absPath: uiFallback, local: true };
       }
@@ -513,9 +565,7 @@ export async function checkApp(rootDir = DEFAULT_APP) {
     }
     if (kind === 'html' || kind === 'css') return { absPath: path.resolve(path.dirname(fromFile), clean), local: true };
     if (kind === 'worker' && !fromMetaUrl) {
-      const direct = path.resolve(path.dirname(fromFile), clean);
-      if (isExistingFile(direct)) return { absPath: direct, local: true };
-      return { absPath: relOf(fromFile).startsWith('ui/') ? path.resolve(root, 'ui', clean) : direct, local: true };
+      return { absPath: path.resolve(path.dirname(fromFile), clean), local: true };
     }
     return { bare: true, spec: clean };
   }
@@ -725,10 +775,9 @@ export async function checkApp(rootDir = DEFAULT_APP) {
     }
   }
 
-  async function reportMissingExportsInModule(abs, fallbackErr) {
+  async function reportMissingExportsInModule(abs) {
     const rel = relOf(abs);
     const imps = getStaticImports(abs);
-    let reported = 0;
 
     for (const imp of imps) {
       if (!imp.names.length) continue;
@@ -740,7 +789,6 @@ export async function checkApp(rootDir = DEFAULT_APP) {
         for (const req of imp.names) {
           if (!exported.has(req.name)) {
             problems.push(`${rel}:${req.line}: '${imp.spec}' does not export '${req.name}'`);
-            reported++;
           }
         }
         continue;
@@ -749,15 +797,8 @@ export async function checkApp(rootDir = DEFAULT_APP) {
       if (!isExistingFile(targetAbs) || syntaxBad.has(targetAbs)) continue;
       for (const req of imp.names) {
         const res = await probeExportExists(targetAbs, imp.spec, req.name);
-        if (!res.ok) { problems.push(`${rel}:${req.line}: ${res.reason}`); reported++; }
+        if (!res.ok) problems.push(`${rel}:${req.line}: ${res.reason}`);
       }
-    }
-
-    if (reported === 0) {
-      const msg = fallbackErr?.message || String(fallbackErr);
-      const specMatch = /module '([^']+)'/.exec(msg);
-      const directImp = specMatch ? imps.find((x) => x.spec === specMatch[1]) : null;
-      if (directImp) problems.push(`${rel}:${directImp.line}: ${msg}`);
     }
   }
 
@@ -789,8 +830,8 @@ export async function checkApp(rootDir = DEFAULT_APP) {
     try {
       await toLink.link(linkDependency);
       linkedOk.add(abs);
-    } catch (err) {
-      await reportMissingExportsInModule(abs, err);
+    } catch {
+      await reportMissingExportsInModule(abs);
     }
   }
 
