@@ -10,6 +10,7 @@ import {
   beginArchiveMutation,
   endArchiveMutation,
 } from './archive.mjs';
+import { attachArchiveEvents, closeEventStreams } from './events.mjs';
 import { httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
 
@@ -160,10 +161,12 @@ export async function startServer({
   await ensureArchiveLayout(resolvedArchiveDir);
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
   await archiveIndex.warmStart({ watch: true });
+  attachArchiveEvents(resolvedArchiveDir);
   let releasedIndex = false;
   const releaseIndexOnce = () => {
     if (releasedIndex) return;
     releasedIndex = true;
+    closeEventStreams(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
   };
 
@@ -204,6 +207,7 @@ export async function startServer({
 
   const close = () =>
     new Promise((resolve, reject) => {
+      closeEventStreams(resolvedArchiveDir);
       server.close(async (err) => {
         try {
           if (typeof server._waitForMutations === 'function') {

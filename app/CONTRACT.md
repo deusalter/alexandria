@@ -50,6 +50,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | Method and path | Body | Answer |
 | --- | --- | --- |
 | `GET /api/health` | | `{ ok, archive, counts: { works, texts, annotations, manuscripts, memory, summons } }` |
+| `GET /api/events` | | Server-Sent Events stream (`text/event-stream`). Emits `ready { seq, revision, watching }` on connect and `change { seq, revision, timestamp, clientId?, changes: [{ kind, action, id, workId?, textId?, relPath? }] }` whenever archive files change (via HTTP writes or direct edits on disk). Echoes `X-Alexandria-Client` as `clientId` and replays missed events on `Last-Event-ID`. |
 | `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true` and `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first). Pass `?mode=lean` to omit chapter `blocks`/`footnotes` (keeping chapter metadata including `chars` and `blockCount`) and load chapters on demand via `A.loadText(id)`. Never cached. |
 | `GET /api/corpus.json` | | JSON archive payload (`?mode=lean` by default, or `?mode=full`). Never cached. |
 | `GET /api/texts/:id` | | One chapter in full: metadata, `blocks`, `footnotes`, `annotations` on that chapter, and `prevId`/`nextId`. |
