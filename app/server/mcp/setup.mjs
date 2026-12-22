@@ -4,6 +4,20 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VALID_AGENTS = ['claude', 'codex', 'antigravity'];
 
+export const ALEXANDRIA_MCP_TOOL_NAMES = [
+  'search_archive',
+  'read_passage',
+  'list_notes',
+  'propose_note',
+  'list_own_memory',
+  'add_own_memory',
+  'revise_own_memory',
+];
+
+export const ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS = ALEXANDRIA_MCP_TOOL_NAMES.map(
+  (name) => `mcp__alexandria__${name}`
+);
+
 export function getMcpServerEntrypoint() {
   return path.resolve(HERE, 'server.mjs');
 }
@@ -82,8 +96,13 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
       },
     });
     return {
-      args: ['--strict-mcp-config', '--mcp-config', configJson],
+      args: [
+        '--strict-mcp-config',
+        '--mcp-config', configJson,
+        '--allowedTools', ALEXANDRIA_MCP_CLAUDE_ALLOWED_TOOLS.join(','),
+      ],
       serverArgs,
+      inlineSupported: true,
     };
   }
 
@@ -94,25 +113,22 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
       args: [
         '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
         '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
+        '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
       ],
       serverArgs,
+      inlineSupported: true,
     };
   }
 
   if (agent === 'antigravity') {
-    const settingsJson = JSON.stringify({
-      mcpServers: {
-        alexandria: {
-          command: nodeBin,
-          args: serverArgs,
-        },
-      },
-    });
+    // Antigravity does not accept an inline per-invocation MCP server flag via --settings;
+    // users register Alexandria once via `agy mcp add` (returned by GET /api/mcp/commands).
     return {
-      args: ['--settings', settingsJson],
+      args: [],
       serverArgs,
+      inlineSupported: false,
     };
   }
 
-  return { args: [], serverArgs };
+  return { args: [], serverArgs, inlineSupported: false };
 }
