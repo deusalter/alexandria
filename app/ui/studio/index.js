@@ -42,15 +42,16 @@ export function mount(host, route, ctx) {
     geo = { W, H: page.clientHeight, scale, write, line, measure: wide, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
     for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) page.style.setProperty('--' + k, v + 'px'); page.classList.toggle('narrow', narrow); root.classList.toggle('tight', W < 860 * scale);
   }
-  function dress(where) { if (!view) { measure(); return; } if (aimed) return again(); const { from, off } = where || stood(); measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
-    requestAnimationFrame(() => { if (dead) return; if (!aimed) { view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; } sides.dress(); sides.soon(); panelWidth(); paint(); }); }
+  function dress(where) { if (!view) { measure(); return; } if (aimed) return again(); const { from, off } = where || stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+    requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) { view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; } sides.dress(); sides.soon(); panelWidth(); paint(); }); }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
   let aimed = null, aiming = 0;
-  function aim(a) { aimed = a; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
+  function aim(a) { aimed = a; cancelAnimationFrame(aiming); const soon = (n) => { aiming = requestAnimationFrame(() => { if (dead) return; if (n) return soon(n - 1); if (!shown()) return; aimed = null; anchored = { ...stood(), top: view.scrollDOM.scrollTop }; }); }; soon(2); }
   function again() { const a = aimed; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(Math.min(a.pos, st().doc.length), a.how) }); aim(a); requestAnimationFrame(() => { if (dead) return; sides.dress(); sides.soon(); panelWidth(); paint(); }); }
   // The line at the head of the page and how far into it the page begins, in lines. Kept through several changes in a row.
-  let anchored = null; const inset = () => parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
-  function stood() { const y = view.scrollDOM.scrollTop; if (anchored && Math.abs(anchored.top - y) < 2 && anchored.from <= st().doc.length) return anchored; const b = view.lineBlockAtHeight(Math.max(0, y - inset() + 4)); return { from: b.from, off: Math.max(-inset(), y - inset() - b.top) / (geo?.line || 1) }; }
+  // While the page is set anew it is nowhere for a moment, and what it shows then is not your place.
+  let anchored = null, dressing = false; const shown = () => page.isConnected && page.clientHeight > 0, inset = () => parseFloat(getComputedStyle(view.contentDOM).paddingTop) || 0;
+  function stood() { const y = view.scrollDOM.scrollTop; if (anchored && (dressing || Math.abs(anchored.top - y) < 2) && anchored.from <= st().doc.length) return anchored; const b = view.lineBlockAtHeight(Math.max(0, y - inset() + 4)); return { from: b.from, off: Math.max(-inset(), y - inset() - b.top) / (geo?.line || 1) }; }
 
   // ---- names ----
   const st = () => view.state, now = () => section(st(), indexAt(st(), st().selection.main.head));
@@ -157,7 +158,7 @@ export function mount(host, route, ctx) {
     await draft.start(st()); if (dead) return; day = store.get('day.' + ms.id, null); landing(route); sides.dress(); sides.place(); paint(); tell(); desk?.start(); ctx.opened?.(sides.P); arranged(); if (beside && store.get('beside.' + ms.id, false) && host.clientWidth >= 1000 * (ctx.scale?.() || 1)) { beside.show(); press(buttons.beside, true); view.focus(); } view.scrollDOM.addEventListener('scroll', onScroll, { passive: true }); if (draft.trouble) hush();
   }
   const bodyless = (t) => t.replace(/<!--[\s\S]*?-->|\[\^[^\]]*\]/g, '').replace(/[*_]{1,3}(?=\S)|(?<=\S)[*_]{1,3}/g, '').trim();
-  let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (!dead) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; if (!dead) sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
+  let scrolled = 0; const onScroll = () => { if (!scrolled) scrolled = requestAnimationFrame(() => { scrolled = 0; if (dead || !shown()) return; if (!dressing && !aimed) anchored = { ...stood(), top: view.scrollDOM.scrollTop }; sides.P.onProgress?.(sides.P.progress = view.scrollDOM.scrollTop / Math.max(1, view.scrollDOM.scrollHeight - view.scrollDOM.clientHeight)); }); };
   // The chapter asked for, or the very place you left.
   function landing(r) {
     const n = Number(String(r.arg || '').split('/')[1]) || 0, kept = store.get(PLACE, null), k = kept && sectionOf(st(), kept.kind || 'chapter', kept.n), s = n && sectionOf(st(), 'chapter', n); let pos = null, words = r.query?.get?.('at');
@@ -165,7 +166,7 @@ export function mount(host, route, ctx) {
     if (k && (!n || (n === kept.n && store.get('last.studio', '') === r.arg))) pos = Math.min(k.end, k.pos + Math.max(0, kept.at || 0)); else if (s) pos = s.body; else { const f = sections(st()).find((x) => x.kind === 'chapter'); pos = f.title.trim() || !f.i ? (f.title.trim() ? f.body : f.name) : f.name; }
     const inside = section(st(), indexAt(st(), pos)); go(pos, { y: inside && pos <= inside.body + 1 ? air() : geo.H * .42 });
   }
-  const ro = new ResizeObserver(() => { if (geo && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && view) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces);
+  const ro = new ResizeObserver(() => { if (geo && shown() && (page.clientWidth !== geo.W || page.clientHeight !== geo.H)) dress(); }); ro.observe(page); const wider = new ResizeObserver(() => beside?.resize()); wider.observe(host); const faces = () => { if (!dead && view) dress(anchored); }; document.fonts.addEventListener('loadingdone', faces);
   const ready = start().catch((e) => { if (dead) return; run.replaceChildren(h('p', { class: 'desk-gone' }, e.status === 404 ? 'This manuscript is not in the archive.' : 'The manuscript could not be opened. ' + e.message)); });
 
   return {
