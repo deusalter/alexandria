@@ -1,0 +1,171 @@
+/* What stands beside a note: the notes it leads to and the sentences that lead to it. */
+import { h } from '../dom.js';
+import { asRead, b, isNote, stem, toNote } from './folders.js';
+
+/** Beside a note, level with the line that names it, stands each note it leads to. The sentences that lead here stand
+    together where there is room for them. A thread runs from the edge of the page, never over your words. */
+export function margin(P, n, scroll, body) {
+  const box = h('div', { class: 'mg' }),
+    lines = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  let out = [],
+    into = [],
+    frame = 0;
+  const later = () => (frame ||= requestAnimationFrame(place));
+  /** One for each note it leads to, at the first line that does. */
+  function say(now) {
+    const seen = new Set();
+    out = [];
+    for (const l of body ? now.outgoingLinks || [] : []) {
+      const path = l.resolvedPath;
+      if (!path || path === P.path || !isNote(path) || seen.has(path) || /embed/.test(l.kind)) continue;
+      seen.add(path);
+      const href = toNote(path),
+        el = h(
+          'a',
+          { class: 'mg-to', href },
+          h('span', { class: 'mg-title' }, l.title || stem(path)),
+          l.opening ? h('span', { class: 'mg-say' }, asRead(l.opening)) : null,
+        ),
+        lit = on => () => linksTo(href).forEach(a => a.classList.toggle('lit', on));
+      for (const [kind, on] of [['pointerenter', true], ['focus', true], ['pointerleave', false], ['blur', false]]) el.addEventListener(kind, lit(on));
+      out.push({ href, el });
+    }
+    const all = now.backlinks || [];
+    into = (all.length > FEW + 1 && !more ? all.slice(0, FEW) : all).map(l => ({
+      el: h(
+        'a',
+        { class: 'mg-from', href: toNote(l.path) },
+        h('span', { class: 'mg-by' }, l.title || stem(l.path)),
+        h(
+          'span',
+          { class: 'mg-say' },
+          l.start == null ? l.text : [l.text.slice(0, l.start), h('u', null, plainLink(l.text.slice(l.start, l.end))), l.text.slice(l.end)],
+        ),
+      ),
+    }));
+    if (into.length) into.unshift({ el: h('h3', null, 'Linked from') });
+    if (into.length - 1 < all.length && all.length)
+      into.push({
+        el: b(`${all.length - FEW} more`, () => {
+          more = true;
+          say(now);
+          box.querySelectorAll('.mg-from')[FEW]?.focus();
+        }, 'mg-more'),
+      });
+    box.replaceChildren(lines, ...into.map(x => x.el), ...out.map(x => x.el)); // Tab goes to what leads here first
+    later();
+  }
+  let more = false;
+  const linksTo = href => (body ? [...body.querySelectorAll('a.wl')].filter(a => a.getAttribute('href').split('?')[0] === href) : []);
+  function place() {
+    frame = 0;
+    if (!box.isConnected) return;
+    if (body) sameName(body, P);
+    const top = P.side.getBoundingClientRect().top,
+      gone = scroll.scrollTop,
+      u = box.offsetWidth / 244,
+      gap = 24 * u,
+      taken = [],
+      threads = [];
+    let end = 30 * u;
+    for (const x of out) {
+      const a = linksTo(x.href)[0],
+        r = a && a.getClientRects()[0];
+      x.el.hidden = !r;
+      if (!r) continue;
+      const line = r.top + r.height / 2 - top + gone,
+        want = line - 14 * u;
+      x.el.classList.remove('short');
+      if (end - want > 90 * u) x.el.classList.add('short'); // a line with many links: their names are enough
+      const y = Math.max(want, end);
+      x.el.style.top = y + 'px';
+      end = y + x.el.offsetHeight;
+      taken.push([y, end]);
+      end += x.el.classList.contains('short') ? 6 * u : gap;
+      threads.push([line, y + 14 * u]);
+    }
+    // What leads here stands together, in the first room that holds all of it.
+    const after = x => (x.el.tagName === 'H3' ? 6 * u : gap),
+      high = into.reduce((n, x) => n + x.el.offsetHeight + after(x), 0);
+    let y = 30 * u;
+    for (const [a, z] of taken) if (y + high > a && y < z + gap) y = z + 2 * gap;
+    for (const x of into) {
+      x.el.style.top = y + 'px';
+      y += x.el.offsetHeight + after(x);
+    }
+    box.style.height = Math.max(y, end) + 'px';
+    const w = parseFloat(getComputedStyle(P.page).columnGap) || 52;
+    lines.replaceChildren(
+      ...threads.map(([from, to]) => {
+        const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+        p.setAttribute('d', `M${-w} ${from} C${-w / 2} ${from} ${-w / 2} ${to} ${-10 * u} ${to}`);
+        return p;
+      }),
+    );
+    follow();
+  }
+  const follow = () => (box.style.transform = `translateY(${-scroll.scrollTop}px)`);
+  P.side.append(box);
+  say(n);
+  if (body) {
+    sameName(body, P);
+    P.unfold = list => headings(P, list, scroll, body);
+    P.unfold(P.col);
+    scroll.addEventListener('scroll', follow, { passive: true });
+    // Writing under it, folding, a typeface that comes late: whatever moves the lines moves what stands beside them.
+    const grows = new ResizeObserver(later),
+      drawn = new MutationObserver(later);
+    grows.observe(body);
+    grows.observe(P.side);
+    drawn.observe(body, { childList: true });
+    P.stop.push(() => (grows.disconnect(), drawn.disconnect(), cancelAnimationFrame(frame)));
+  }
+  // The margin is moved by the page. Turning the wheel over it turns the page.
+  P.side.addEventListener('wheel', e => scroll.scrollBy({ top: e.deltaY }), { passive: true });
+  return { say };
+}
+/** A note that opens with its own name as a heading says it once. */
+function sameName(body, P) {
+  const first = body.querySelector('.md-block:not(.md-front)'),
+    same = !!first && first.tagName === 'H2' && !!P.path && first.textContent.trim() === stem(P.path);
+  for (const x of body.querySelectorAll('.is-name')) if (x !== first || !same) x.classList.remove('is-name');
+  if (same) first.classList.add('is-name');
+}
+const FEW = 4; // sentences that lead here before the rest wait behind a line
+
+/** The headings of a long note unfold under its name in the column. */
+function headings(P, list, scroll, body) {
+  const all = [...body.querySelectorAll('.md-block:is(h2, h3, h4):not(.is-name)')],
+    top = Math.min(...all.map(x => +x.tagName[1])),
+    heads = all.filter(x => +x.tagName[1] <= top + (all.length > 12 ? 0 : 1)),
+    here = list.querySelector('.nc-note.on');
+  list.querySelector('.nc-heads')?.remove();
+  if (heads.length < 3 || !here) return;
+  const rows = heads.map(x =>
+    h(
+      'button',
+      {
+        type: 'button',
+        class: +x.tagName[1] > top ? 'deep' : null,
+        onclick: () => {
+          const now = [...body.querySelectorAll('.md-block')].find(y => y.id === x.id);
+          if (now) scroll.scrollTo({ top: now.offsetTop - 40, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+        },
+      },
+      x.textContent,
+    ),
+  );
+  here.after(h('div', { class: 'nc-heads', role: 'group', 'aria-label': 'In this note' }, rows));
+  const mark = () => {
+    const at = heads.findLastIndex(x => x.offsetTop - 80 <= scroll.scrollTop);
+    rows.forEach((r, i) => r.classList.toggle('on', i === at));
+  };
+  scroll.addEventListener('scroll', mark, { passive: true });
+  mark();
+}
+const plainLink = s => {
+  const m = /^!?\[\[([^\]]+)\]\]$/.exec(s);
+  if (m) return m[1].split('|').pop().split('/').pop();
+  const t = /^\[([^\]]*)\]\(/.exec(s);
+  return t ? t[1] : s;
+};

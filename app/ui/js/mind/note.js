@@ -1,10 +1,11 @@
-/* A note: its name, its words under your hands (mind/sheet.js). */
+/* A note: its name, its words under your hands (mind/sheet.js), and what stands beside it (mind/margin.js). */
 import { api } from '../archive.js';
 import { h } from '../dom.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
 import { ask, b, forget, isNote, linksFollowed, nowOpen, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { margin } from './margin.js';
 import { openMenu } from './menu.js';
 import { sheet } from './sheet.js';
 import { failed } from './undo.js';
@@ -141,6 +142,7 @@ export async function note(P, at) {
       const s = await api('PUT', '/api/notes/file', { path: P.path, content: text, expectedMtimeMs: mtime });
       mtime = s.note.mtimeMs;
       saved = text;
+      aside.say(s.note);
     } catch (e) {
       if (e.status !== 409 && e.status !== 404) {
         toast('Not saved yet. Trying again.');
@@ -289,6 +291,7 @@ export async function note(P, at) {
   P.leaf.append(scroll);
   fit();
   document.fonts.ready.then(fit);
+  const aside = margin(P, n, scroll, body.el);
   if (!P.path) title.focus({ preventScroll: true });
   if (at) {
     const t = [...body.el.querySelectorAll('[id]')].find(x => x.id === 'h-' + at.toLowerCase());
@@ -331,4 +334,5 @@ function file(P, n) {
             h('a', { class: 'mbt main big', href: src, download: name }, 'Save a copy'),
           ),
   );
+  margin(P, n, P.leaf, null);
 }
