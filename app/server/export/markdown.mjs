@@ -13,6 +13,7 @@ import {
   parseMarkdown,
   stripHtmlComments,
 } from './markdown-ast.mjs';
+import { isPartHeading } from './draft-import.mjs';
 import { buildZip } from './zip.mjs';
 
 function yamlScalar(value) {
@@ -387,8 +388,7 @@ export async function exportManuscriptMarkdown(archiveDir, msId, options = {}) {
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== lastPart) {
       lastPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
-      const hasPartNumber = /^(?:part|book)\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s*[:.\-\u2014\u2013]|$)/i.test(rawPartTitle.trim());
-      const partLabel = hasPartNumber
+      const partLabel = isPartHeading(rawPartTitle)
         ? rawPartTitle
         : `Part ${ch.part}: ${rawPartTitle}`;
       sections.push(`## ${partLabel}`);

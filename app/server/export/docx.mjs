@@ -12,6 +12,7 @@ import {
   smartenText,
   surnameOf,
 } from './markdown-ast.mjs';
+import { isPartHeading } from './draft-import.mjs';
 import { buildZip } from './zip.mjs';
 
 const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
@@ -1070,8 +1071,7 @@ export async function exportManuscriptDocx(archiveDir, msId, options = {}) {
     if (ch.part != null && partTitles.has(Number(ch.part)) && ch.part !== currentPart) {
       currentPart = ch.part;
       const rawPartTitle = partTitles.get(Number(ch.part));
-      const hasPartNumber = /^(?:part|book)\s+(?:[ivxlcdm]+|\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s*[:.\-\u2014\u2013]|$)/i.test(rawPartTitle.trim());
-      const partLabel = hasPartNumber
+      const partLabel = isPartHeading(rawPartTitle)
         ? rawPartTitle
         : `Part ${ch.part}: ${rawPartTitle}`;
       bodyParas.push(renderParagraph(renderTextRun(smartTypography ? smartenText(partLabel) : partLabel), {

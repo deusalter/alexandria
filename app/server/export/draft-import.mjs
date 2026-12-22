@@ -682,7 +682,7 @@ function isRomanHeadingLine(line, requireDotOrMulti = false) {
   return true;
 }
 
-function isPartHeading(line) {
+export function isPartHeading(line) {
   const trimmed = String(line || '').trim();
   if (!trimmed || trimmed.length > 60) return false;
   if (/[.!?]$/.test(trimmed)) return false;
