@@ -62,6 +62,10 @@ function openingPhrase(el) {
   const words = (stop < 0 ? text : text.slice(0, stop + (/[.!?]/.test(text[stop]) ? 1 : 0))).trim().split(/\s+/);
   return (words.length > 16 ? words.slice(0, 12) : words).join(' ').replace(/^[,\s]+|[,\s]+$/g, '');
 }
+/** The block a conversation stands beside. An editor has none, and says itself which of its lines it is. */
+const blockOf = (P, id, anchor) => blockIn(P.col, id) || (P.lineOf ? P.lineOf(anchor) : null);
+/** Its words there, to be marked. Nothing is put into an editor's text. */
+const wordsIn = (P, block, quote) => (block && !P.lineOf ? rangeOf(block, quote) : null);
 const openTextId = blockId => state.route.arg || lastText(state.route.surface) || (blockId ? blockId.split(/[:#]/)[0] : null);
 
 /** Where there is no page to stand beside: the thing you chose there, or the one in the address. */
@@ -188,13 +192,14 @@ export function askOnRedraw() {
   if (o.out) o.out.remove();
   o.out = null;
   o.mark = unmark(o.mark);
+  if (o.at.item && o.id) o.at.item.summons = o.id;
   requestAnimationFrame(() => {
     if (open) { leave(o); return; }
     if (mine !== drawing) { letGo(); return; }
-    const P = (o.about.P && state.place.pageOf && state.place.pageOf(o.about.textId)) || marginPage(), block = P && blockIn(P.col, o.about.blockId);
+    const P = (o.about.P && state.place.pageOf && state.place.pageOf(o.about.textId)) || marginPage(), block = P && blockOf(P, o.about.blockId, o.about);
     if (o.about.P && !block) { letGo(); return; }
     Object.assign(o.about, { P: o.about.P && P, block });
-    o.mark = markWords(P && rangeOf(block, o.about.quote), o.view.agent);
+    o.mark = markWords(P && wordsIn(P, block, o.about.quote), o.view.agent);
     open = o;
     stand(o);
     draw(o);
@@ -377,10 +382,10 @@ function openThread(s, el) {
   const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
   const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');
-  const blockId = known ? known.dataset.block : a.block || a.ref, block = P && blockIn(P.col, blockId);
+  const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
+  const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
-  const quote = a.quote || (saved.anchor || {}).quote || '';
-  const o = begin({ P: block ? P : null, block, blockId, quote, range: block && rangeOf(block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
+  const o = begin({ P: block ? P : null, block, blockId, quote, range: wordsIn(P, block, quote), textId: a.textId || lastText(state.route.surface), place: state.route.surface,
     ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   findWho(o);
   o.view.focus(draft);

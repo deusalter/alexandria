@@ -119,6 +119,8 @@ async function launchElectronApp({ archiveDir, userDataDir, extraArgs = [] }) {
     timeout: 60000,
   });
   const proc = electronApp.process();
+  // The app has ended by the time Node says this; now and then the debugger that Playwright attached never lets go.
+  proc.stderr.on('data', (d) => { if (/Waiting for the debugger to disconnect/.test(String(d))) proc.kill(); });
   const page = await electronApp.firstWindow({ timeout: 45000 });
   await page.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX && window.AX.state && window.AX.state.route), null, {
     timeout: 30000,
@@ -569,6 +571,13 @@ try {
     assert.deepEqual(added, ['teh']);
   });
 
+  // What the Studio shows of the chapter's words, and when its file has them.
+  const written = (page) => page.evaluate(() => [...document.querySelectorAll('.writing-page .cm-line:not(.ed-opening)')].map((l) => l.textContent).filter(Boolean).join('\n\n'));
+  const onDisk = async (file, words) => {
+    for (let i = 0; i < 200; i++) { if ((await fsp.readFile(file, 'utf8')).includes(words)) return; await new Promise((r) => setTimeout(r, 50)); }
+    throw new Error(`“${words}” did not reach ${file}`);
+  };
+
   if (hasElectronBinary()) {
     await runner.check('electron live: hardening, dark title bar, CLI EPUB open, and recovery hydration', async () => {
       const archiveDir = path.join(tempRoot, 'live-electron-archive');
@@ -644,12 +653,12 @@ try {
 
         // 4. Studio: autosave once, then keep typing continuously without pausing (tests post-autosave recovery + max-wait throttle).
         await page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
-        const editor = page.locator('textarea.live-editor');
+        const editor = page.locator('.writing-page .cm-content');
         await editor.waitFor({ state: 'visible', timeout: 25000 });
         await editor.click();
-        await page.keyboard.press('End');
+        await page.keyboard.press('Control+End');
         await page.keyboard.type(' first');
-        await page.locator('.live-save-mark.is-saved').waitFor({ state: 'visible', timeout: 20000 });
+        await onDisk(chapterFile, 'first');
 
         const stream = ' SECOND_STREAM';
         for (const ch of stream) {
@@ -696,10 +705,9 @@ try {
 
         // 7. No stale recovery draft or false conflict overwrites external edits on disk.
         await run2.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
-        const editor = run2.page.locator('textarea.live-editor');
+        const editor = run2.page.locator('.writing-page .cm-content');
         await editor.waitFor({ state: 'visible', timeout: 25000 });
-        assert.equal(await editor.inputValue(), externalText);
-        assert.equal(await run2.page.locator('.live-recovery').count(), 0);
+        assert.equal(await written(run2.page), externalText);
 
         // 8. View > Reload right after typing flushes cleanly without a false "could not be saved" dialog.
         await run2.electronApp.evaluate(({ dialog }) => {
@@ -710,7 +718,7 @@ try {
           };
         });
         await editor.click();
-        await run2.page.keyboard.press('End');
+        await run2.page.keyboard.press('Control+End');
         await run2.page.keyboard.type(' RELOAD_OK');
         await Promise.all([
           run2.page.waitForEvent('load', { timeout: 25000 }),
@@ -720,29 +728,29 @@ try {
             if (reloadItem && typeof reloadItem.click === 'function') reloadItem.click();
           }),
         ]);
-        await run2.page.locator('textarea.live-editor').waitFor({ state: 'visible', timeout: 25000 });
+        await run2.page.locator('.writing-page .cm-content').waitFor({ state: 'visible', timeout: 25000 });
         const reloadDialogs = await run2.electronApp.evaluate(() => globalThis.__dialogs.length);
         assert.equal(reloadDialogs, 0, 'View > Reload right after typing must flush cleanly without an error dialog');
         const afterReloadDisk = await fsp.readFile(chapterFile, 'utf8');
         assert.ok(afterReloadDisk.includes('RELOAD_OK'), `Expected RELOAD_OK on disk after Reload, got: ${afterReloadDisk}`);
 
-        // 9. Failed save -> leave chapter -> return -> type more -> close anyway -> restart recovers BOTH additions.
         const draftsPath2 = path.join(udDir, 'recovery', 'drafts.json');
-        await run2.page.route('**/api/manuscripts/**/chapters/**', (route) => {
+        // 9. Failed save -> leave chapter -> return -> type more -> close anyway -> restart recovers BOTH additions.
+        await run2.page.route('**/api/manuscripts/*/draft', (route) => {
+          if (route.request().method() !== 'PUT') { route.continue(); return; }
           route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Disk full' }) });
         });
-        const ed2 = run2.page.locator('textarea.live-editor');
+        const ed2 = run2.page.locator('.writing-page .cm-content');
         await ed2.click();
-        await run2.page.keyboard.press('End');
+        await run2.page.keyboard.press('Control+End');
         await run2.page.keyboard.type(' FIRST_FAIL');
-        await run2.page.locator('.live-save-mark.is-error').waitFor({ state: 'visible', timeout: 20000 });
-        await waitForDraftContaining(draftsPath2, 'FIRST_FAIL', 15000);
+        await run2.page.locator('.read-status', { hasText: 'Not saved' }).waitFor({ state: 'visible', timeout: 25000 });
         await run2.page.evaluate(() => { window.location.hash = '#library'; });
         await run2.page.waitForFunction(() => document.documentElement.dataset.surface === 'library', null, { timeout: 15000 });
         await run2.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
         await ed2.waitFor({ state: 'visible', timeout: 25000 });
         await ed2.click();
-        await run2.page.keyboard.press('End');
+        await run2.page.keyboard.press('Control+End');
         await run2.page.keyboard.type(' MORE_FAIL');
         await waitForDraftContaining(draftsPath2, 'MORE_FAIL', 15000);
 
@@ -760,9 +768,9 @@ try {
       const run3 = await launchElectronApp({ archiveDir, userDataDir: udDir });
       try {
         await run3.page.evaluate((id) => { window.location.hash = `#studio/${id}`; }, chId);
-        const ed3 = run3.page.locator('textarea.live-editor');
+        const ed3 = run3.page.locator('.writing-page .cm-content');
         await ed3.waitFor({ state: 'visible', timeout: 25000 });
-        const recoveredVal = await ed3.inputValue();
+        const recoveredVal = await written(run3.page);
         assert.ok(recoveredVal.includes('FIRST_FAIL') && recoveredVal.includes('MORE_FAIL'),
           `Expected both failed-save edits recovered in editor, got: ${recoveredVal}`);
         await run3.electronApp.close();

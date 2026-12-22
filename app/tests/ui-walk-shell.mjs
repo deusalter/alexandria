@@ -42,7 +42,7 @@ try {
 
     const expected = [
       ['2', '#reader', '.page.reader'],
-      ['3', '#studio', '.page.studio'],
+      ['3', '#studio', '.page.studio, .desk-begin'],
       ['4', '#human-memory', '.page.days'],
       ['5', '#agent-memory', '.page.minds'],
       ['6', '#discovery', '.page.finds'],

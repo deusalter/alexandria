@@ -102,10 +102,13 @@ export function makeNotes(o) {
   const said = (sel) => sel.other ? getSelection().toString().replaceAll(SHY, '') : sel.quote;   // with a table in it: as the browser gives it
   const sourced = (q) => ctx.source && ctx.store?.get('copy.source', false) ? `${q}\n${ctx.source(P()?.id)}` : q;
 
+  function quote(sel = current()) { if (!sel || sel.other) return; hide(); getSelection().removeAllRanges(); ctx.quote({ text: sel.quote, textId: P().id, block: sel.parts[0].block }); }
+
   // ---- the four words over a selection, and over a mark ----
   const bar = h('div', { class: 'selbar', role: 'toolbar', 'aria-label': 'The selected words', hidden: true }); host.append(bar);
   let held = null;                                    // the mark the bar is about, when it is not about a selection
   const word = (name, key, fn) => h('button', { type: 'button', title: key ? `${name} (${key})` : null, onpointerdown: (e) => e.preventDefault(), onclick: fn }, name);
+  const third = (sel) => ctx.quote ? word('Quote', 'Q', () => quote(sel?.())) : word('Ask', 'A', () => ask(sel?.()));   // beside a manuscript, words are quoted into it
   function show(rect, words) {
     bar.replaceChildren(...words); bar.hidden = false;
     const r = host.getBoundingClientRect(), w = bar.offsetWidth, x = Math.max(8 + w / 2, Math.min(r.width - w / 2 - 8, rect.left - r.left + rect.width / 2)), above = rect.top - r.top - bar.offsetHeight - 8;
@@ -120,7 +123,7 @@ export function makeNotes(o) {
     const sel = current(); if (!sel) return hide();
     held = null; const part = sel.parts[0], page = pageOf(part.el), old = sel.parts.length === 1 && same(page, part);
     const first = rangeOf(part.el, part.start, part.end).getClientRects()[0]; show(first || sel.range.getBoundingClientRect(), [
-      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), word('Ask', 'A', () => ask()), word('Copy', null, () => copy())]);
+      old ? word('Unmark', 'M', () => remove(page, old)) : word('Mark', 'M', () => mark()), word('Note', 'N', () => note()), third(), word('Copy', null, () => copy())]);
   }
   on(host, 'pointerdown', (e) => { if (!bar.contains(e.target)) { hide(); dragging = !!e.target.closest?.('.column'); } });
   on(window, 'pointerup', () => { if (dragging) { dragging = false; setTimeout(over); } });
@@ -134,7 +137,7 @@ export function makeNotes(o) {
     if (noted) { const it = page.items.right.find((x) => x.id === noted.id); if (it) { it.open = true; flow().settle(page); it.el.classList.remove('flash'); void it.el.offsetWidth; it.el.classList.add('flash'); } return; }
     const m = ms[0]; if (!m) return; held = m;
     const sel = () => { const b = page.blocks.get(m.block).el; return { parts: [{ block: m.block, el: b, start: m.start, end: m.end, quote: m.quote || b._text.slice(m.start, m.end) }], range: rangeOf(b, m.start, m.end), quote: b._text.slice(m.start, m.end) }; };
-    show(el.getClientRects()[0], [word('Note', 'N', () => { hide(); begin(page, m); }), word('Ask', 'A', () => ask(sel())), word('Copy', null, () => copy(sel())), word('Remove', null, () => { hide(); remove(page, m); })]);
+    show(el.getClientRects()[0], [word('Note', 'N', () => { hide(); begin(page, m); }), third(sel), word('Copy', null, () => copy(sel())), word('Remove', null, () => { hide(); remove(page, m); })]);
   });
 
   // ---- the empty margin: right begins a note on that line's sentence, left asks about it ----
@@ -156,17 +159,18 @@ export function makeNotes(o) {
     const s = getSelection(); if (s && !s.isCollapsed) return;
     const hit = at(e); if (!hit) return; glow?.clear(); last = '';
     const sel = { parts: [hit.part], range: rangeOf(hit.part.el, hit.part.start, hit.part.end), quote: hit.part.quote };
-    if (hit.right) note(sel); else ask(sel);
+    if (hit.right) note(sel); else if (ctx.quote) quote(sel); else ask(sel);
   });
 
   // What is copied is the book's text: no soft hyphens, no paragraph numbers.
   on(host, 'copy', (e) => { if (e.target.closest?.(EDIT)) return; const sel = current(); if (!sel) return; e.preventDefault(); e.clipboardData.setData('text/plain', sourced(said(sel))); });
 
-  return { items, mark, note, ask, copy, hide, current, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
+  return { items, mark, note, ask, quote, copy, hide, current, open: (page, id) => { const m = page.chapter.marks?.find((x) => x.id === id); if (m?.note) begin(page, m); },
     get held() { return held; }, get showing() { return !bar.hidden; },
     // What was left behind by a closed window goes into the archive, and stands on its page.
     async recover() {
-      for (const a of await safe.recover()) {
+      const { done, refused } = await safe.recover(); if (refused && !dead) o.say(refused > 1 ? `${refused} of your notes are not in the archive yet.` : 'A note of yours is not in the archive yet.', { word: 'Try again', fn: () => this.recover() });
+      for (const a of done) {
         const page = !dead && flow().pageOf?.(a.textId); if (!page) continue; const m = (page.chapter.marks || []).find((x) => x.id === a.id);
         if (!m) { const n = add(page, { id: a.id, block: a.target, start: a.start, end: a.end, quote: a.quote, kind: a.kind, note: a.note, date: a.date }); flow().add(page, 'right', item(page, n)); }
         else if (m._words !== document.activeElement) { m.note = a.note; if (m._words) m._words.textContent = a.note; else flow().add(page, 'right', item(page, m)); }

@@ -100,7 +100,7 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 |---|---|---|
 | `shelf(el, ctx)` — the library's picture | Almost always `kit.stand(el, ctx, how)` or `kit.grid(el, ctx, how)`, below. `ctx.all` (books and manuscripts, in order), `ctx.groups` (`[{ name, ids }]`), `ctx.selected`, `ctx.matches` (a Set or null: what an agent pulled forward), `ctx.select(id)`, `ctx.open(id)`, `ctx.room()` → `{ row, case }` (the height there is above a full strip and above a low one), `ctx.onMode('faces' \| 'row' \| 'case')` (which of them it uses), `ctx.index(scrolls)` → the width the letters beside it take, `ctx.first` (bring the chosen one to the top) | Show everything in `ctx.all`, with its title in full; mark the chosen one unmistakably and keep it in sight; dim what is not in `ctx.matches`; set `el._update(ctx)`, and `el._beside(id, by)` for the keys up and down. A manuscript's id begins with `ms-`. A work that is `offered` is not in the library yet: draw it in outline. |
 | `ornament(el, ctx)` — a fixed layer behind everything | `ctx.surface`, `ctx.light` | `pointer-events: none`; never behind the reading column. |
-| `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. |
+| `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. Where there is no room for margins they are still there, without width, close to the text. |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
 A slot that throws, or is missing, falls back to the skeleton's plain version.
@@ -124,7 +124,7 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 - **Focus.** `:focus-visible` belongs to the skeleton; a theme may set `--focus`, `--focus-head` and `--focus-halo`.
 - **Controls are at least 28 px tall.** Readable text is never dimmed with opacity, and nothing you wrote and no title is cut with an ellipsis.
 - **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style. What stands over it is: the line at its foot (`.gfoot`) and the card of what you chose (`.gc`), both on `--leaf`.
-- **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll.
+- **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll. In the Studio the whole manuscript runs under the furniture: what you draw at a note goes into `ctx.page.layer`, which runs with the text, from `ctx.page.onNotes = () => …`, called whenever `ctx.page.notes()` have moved.
 
 ## 5. What a theme may not change
 

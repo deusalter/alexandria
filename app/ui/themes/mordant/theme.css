@@ -304,6 +304,7 @@ html[data-theme=mordant] .page.graph { --title-size: calc(64px * var(--ax-scale,
 
 /* furniture: the vine */
 .m-vine { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+html[data-theme=mordant] .m-leaves { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 /* the vine climbs in the bitten edge of the plate, so it stands above the plate rather than behind it (at night the plate is opaque) */
 html[data-theme=mordant] .furniture { z-index: 2; pointer-events: none; }
 /* the menus' small words (a graph's theme, "default", the condition names) stay at 4.5:1 or better */

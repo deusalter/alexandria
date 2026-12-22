@@ -30,7 +30,7 @@ function glosses(P) {
 }
 
 // Your marks change in memory at once.
-const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
+export const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
 
 // A book that came as a PDF can show its pages as they were printed. pdf.js is only brought when they are asked for.
 let lib = null;
@@ -49,6 +49,9 @@ function original(work) {
   };
 }
 
+// Words that are not in the archive yet have changed: the desktop app keeps a copy of them.
+export const unsaved = () => dispatchEvent(new Event('ax:unsaved'));
+export const asset = (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`; // a picture is written down as assets/<name>
 // A line of a folded chapter was opened: the page is laid again, on the same words. Where pages turn, the keyboard turns them too.
 const lay = {
   opened(P, block) { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow({ textId: P.id, block, at: 0 }) : flow.settle(P); },
@@ -56,12 +59,12 @@ const lay = {
 };
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, api, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, session: window.sessionStorage,
+  A, store, api, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
   foldLeft: () => hand.layout.glosses === 'folded',
-  asset: (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`, // a picture is written down as assets/<name>
+  asset,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
@@ -95,10 +98,16 @@ function open(it, route, shell) {
     const said = stuck(e.message, () => { said.remove(); open(it, route, shell); }); it.host.append(said); said.querySelector('button').focus({ preventScroll: true });
   });
 }
-const stuck = (message, again) => h('div', { class: 'page reading reader' }, emptyState(message, { label: 'Try again', onclick: again }));
+export const stuck = (message, again) => h('div', { class: 'page reading reader' }, emptyState(message, { label: 'Try again', onclick: again }));
 // The keyboard is at the page when nothing else has it.
 const focusHere = it => { if (document.activeElement === document.body) it.reader?.ready?.then(() => { if (now === it && document.activeElement === document.body) it.reader.focus(); }); };
 
+/** A chapter that stands on the page, also one you have not read on to yet. */
+function pageOf(it, id) {
+  const flow = it.reader?.flow, P = flow?.pageOf(id) || null;
+  if (P) P.lay ||= () => flow.settle(P);
+  return P;
+}
 export function mount(main, route, shell) {
   if (now) { clearTimeout(now.leaving); main.append(now.host); if (now.reader?.flow) refold(now.reader.flow, lay); }
   if (now && !now.reader && now.arg === route.arg) { /* its chapters are on their way */ }
@@ -115,8 +124,8 @@ export function mount(main, route, shell) {
   return {
     arriving: it.arriving,
     get page() { return it.page; },
-    pageAt: el => it.reader?.flow?.pageOf(el.closest('.book')?.dataset.text) || null,
-    pageOf: id => it.reader?.flow?.pageOf(id) || null,
+    pageAt: el => pageOf(it, el.closest('.book')?.dataset.text),
+    pageOf: id => pageOf(it, id),
     key: e => (it.reader?.key ? it.reader.key(e) : false),
     focus: () => it.reader?.flow?.active?.col || it.host.querySelector('button'),
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
