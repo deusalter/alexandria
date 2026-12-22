@@ -31,6 +31,7 @@ export function mount(main, r, ctx) {
     const asked = hand.layout.lists['human-memory'] || {}, // how an agent put them, when one did
       beside = kind === 'notes';
     P.days = true;
+    page.classList.add('days');
     daybook(P, {
       entry: beside ? null : kind,
       book: (beside && path) || null,

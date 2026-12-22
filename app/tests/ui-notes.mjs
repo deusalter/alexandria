@@ -26,6 +26,8 @@ try {
   put('Garden/Diary.md', 'Beans went in by the [[South wall]] today.\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
+  // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
+  must((await fetch(`${srv.baseUrl}/api/notes/tree`)).ok, 'the folders cannot be read');
   browser = await launchBrowser();
   const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);

@@ -112,8 +112,13 @@ export function column(P) {
     const mine = ++turn;
     if (P.find.value.trim() && !moving) return results(P.find.value.trim(), mine);
     let at;
+    // The first time, a large folder of notes takes some seconds to read.
+    const slow = setTimeout(
+      () => mine === turn && list.replaceChildren(h('p', { class: 'nc-none', role: 'status' }, 'Reading your notes')),
+      600,
+    );
     try {
-      at = await level(P.folder);
+      at = await level(P.folder).finally(() => clearTimeout(slow));
     } catch (e) {
       if (mine === turn) list.replaceChildren(h('p', { class: 'nc-none' }, 'Your folders could not be read.'), b('Try again', draw));
       return;
