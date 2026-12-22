@@ -326,7 +326,8 @@ function answerPrompt(rec, findings) {
 
 export const oneLine = (s, max) => (typeof s === 'string' ? s.replace(/\s+/g, ' ').trim().slice(0, max) : '');
 
-/** Of an agent's quotations, those that stand in these passages ({ ref, workId, textId, n, title, whole }), in the book's own words. */
+/** Of an agent's quotations, those that stand in these passages ({ ref, workId, textId, n, title, whole }), in the book's own words.
+    from: where a passage begins in its paragraph, when it is only a part of it. */
 export function evidenceIn(raw, passages) {
   const evidence = [];
   for (const e of (Array.isArray(raw) ? raw : []).slice(0, 6)) {
@@ -338,7 +339,7 @@ export function evidenceIn(raw, passages) {
     if (!p) continue;
     const at = locateQuote(p.whole, quote);
     if (evidence.some((x) => x.ref === p.ref && x.start === at.start && x.end === at.end)) continue;
-    evidence.push({ ref: p.ref, workId: p.workId, textId: p.textId, chapter: p.n, title: p.title, ...at });
+    evidence.push({ ref: p.ref, workId: p.workId, textId: p.textId, chapter: p.n, title: p.title, start: at.start + (p.from || 0), end: at.end + (p.from || 0), quote: at.quote });
   }
   return evidence;
 }

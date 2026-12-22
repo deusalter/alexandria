@@ -31,6 +31,7 @@ const CALL_TIMEOUT_MS = 240_000;
 const PASSAGE_ROOM = 13_000;
 const EARLIER_ROOM = 4_500;
 const MAX_PASSAGES = 24;
+const LONG_PASSAGE = 1_300; // of a longer paragraph only what stands around the answer goes along
 // With less than this free, the second agent starts when the first is through. It is as blind as before.
 const FREE_FOR_BOTH = 2.5 * 1024 ** 3;
 let freeMemory = os.freemem;
@@ -53,13 +54,23 @@ async function bothOf(archiveDir, raw) {
   return agents;
 }
 
-const passageOf = (p) => ({ ...p, title: [p.work, p.chapter].filter(Boolean).join(', ') });
+/** Where in a long paragraph the excerpt stands that the search showed: { from, to }, or nothing for the whole of it. */
+function around(whole, excerpt) {
+  if (whole.length <= LONG_PASSAGE) return {};
+  const words = excerpt.replace(/^\s*…\s*|\s*…\s*$/g, '');
+  const at = Math.max(0, whole.replace(/[\r\n\t]/g, ' ').indexOf(words.slice(0, 60)));
+  let from = Math.max(0, at - 60);
+  let to = Math.min(whole.length, from + LONG_PASSAGE);
+  if (from > 0) from = whole.lastIndexOf(' ', from) + 1;
+  if (to < whole.length) to = Math.max(from + 1, whole.lastIndexOf(' ', to));
+  return { from, to };
+}
 
-/** The passages that may be read of these refs now, in the order they were named. */
-async function readRefs(archiveDir, refs, hidden) {
+/** The passages that may be read of these places now ({ ref, from?, to?, excerpt? }), in the order they were named. */
+async function readPlaces(archiveDir, places, hidden) {
   const texts = new Map();
   const out = [];
-  for (const ref of refs) {
+  for (const { ref, excerpt, ...cut } of places) {
     const textId = ref.split(/[:#]/)[0];
     if (!texts.has(textId)) {
       const text = await getTextById(archiveDir, textId);
@@ -73,28 +84,29 @@ async function readRefs(archiveDir, refs, hidden) {
     const note = block ? null : (at.text.footnotes || []).find((f) => f.id === ref);
     const words = block ? blockText(block) : (note?.paragraphs || []).join('\n');
     if (!words.trim() || hidden(at.work.id, { workId: at.work.id, kind: 'work' }) || hidden(ref, { workId: at.work.id, textId, kind: 'block' })) continue;
-    out.push(passageOf({ ref, workId: at.work.id, textId, n: at.n, work: at.work.title || '', chapter: at.text.title || '', whole: words }));
+    const { from = 0, to = words.length } = excerpt ? around(words, excerpt) : cut;
+    out.push({ ref, workId: at.work.id, textId, n: at.n, title: [at.work.title, at.text.title].filter(Boolean).join(', '), from, to: Math.min(to, words.length), long: words.length, whole: words.slice(from, to) });
   }
   return out;
 }
 
-/** What the question is about, and what else in the books answers it: as much as fits. refs: what was chosen before. */
-async function gather(archiveDir, { prompt, anchor, refs = null }) {
+/** What the question is about, and what else in the books answers it: as much as fits. places: what was chosen before. */
+async function gather(archiveDir, { prompt, anchor, places = null }) {
   const hidden = await privacyOf(archiveDir);
   const about = await loadAnchorContextBlocks(archiveDir, anchor);
   const own = about.blocks.filter((b) => b.kind === 'linked-note').map((b) => ({ ref: b.ref, workId: null, textId: null, n: 0, title: b.title, whole: b.text, asked: true }));
-  if (!refs) {
+  if (!places) {
     // The place it is asked about comes first, then its neighbours, then what the rest of the books say.
     const near = about.blocks.filter((b) => b.kind !== 'linked-note').sort((a, b) => Number(Boolean(b.isAnchored)) - Number(Boolean(a.isAnchored))).map((b) => b.ref);
     const found = await findPassages(archiveDir, {
-      q: [prompt, anchor?.quote].filter(Boolean).join(' '), kinds: 'passage', limit: MAX_PASSAGES,
+      q: [prompt, anchor?.quote].filter(Boolean).join(' '), kinds: 'passage', limit: MAX_PASSAGES, snippetChars: LONG_PASSAGE - 200,
       mayRead: (r) => !hidden(r.text_id, { workId: r.work_id, textId: r.text_id, kind: 'text' }),
     });
-    refs = [...new Set([...near.slice(0, 7), ...found.map((f) => f.ref)])].slice(0, MAX_PASSAGES);
+    places = [...near.slice(0, 7).map((ref) => ({ ref })), ...found.filter((f) => !near.slice(0, 7).includes(f.ref)).map((f) => ({ ref: f.ref, excerpt: f.snippet }))].slice(0, MAX_PASSAGES);
   }
   const passages = [];
   let left = PASSAGE_ROOM;
-  for (const p of [...own, ...await readRefs(archiveDir, refs, hidden)]) {
+  for (const p of [...own, ...await readPlaces(archiveDir, places, hidden)]) {
     const room = left - p.ref.length - roomOf(p.title) - 8;
     if (room < 200) break;
     let words = p.whole;
@@ -108,11 +120,14 @@ async function gather(archiveDir, { prompt, anchor, refs = null }) {
   return passages;
 }
 
+/** What is kept of a passage with the question, to find the same words again. A note is found by what was asked about. */
+const placeOf = (p) => (p.from || p.to < p.long ? { ref: p.ref, from: p.from, to: p.to } : { ref: p.ref });
+
 /** Passages of one chapter stand together, in the order of the book. */
 function asRead(passages) {
   const chapters = new Map();
   for (const p of passages) chapters.set(p.title, [...(chapters.get(p.title) || []), p]);
-  return [...chapters].map(([title, all]) => [`== ${title} ==`, ...all.sort((a, b) => a.ref.localeCompare(b.ref, 'en', { numeric: true })).map((p) => `[${p.ref}] ${p.whole}`)].join('\n')).join('\n\n');
+  return [...chapters].map(([title, all]) => [`== ${title} ==`, ...all.sort((a, b) => a.ref.localeCompare(b.ref, 'en', { numeric: true })).map((p) => `[${p.ref}] ${p.from ? '… ' : ''}${p.whole}${p.to < p.long ? ' …' : ''}`)].join('\n')).join('\n\n');
 }
 
 // ---------- what they are asked ----------
@@ -234,7 +249,7 @@ const itemsOf = (thread, question, passages) => [
 async function answer(archiveDir, id, agent, signal) {
   const thread = await getConversation(archiveDir, id);
   const { at, question } = lastRound(thread);
-  const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, refs: question.passages });
+  const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
   if (!passages.length) throw new Error('Nothing in your books bears on this.');
   const prior = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns.slice(0, at + 1));
   if (prior.excludedIds.has(question.id)) throw new Error('That question draws on material marked never to be sent to agents.');
@@ -259,7 +274,7 @@ async function read(archiveDir, id, agent, signal) {
   const other = answers.find((t) => t.by !== agent);
   const { excludedIds, excluded } = await filterPriorTurnsForPrivacy(archiveDir, thread, thread.turns);
   if (excludedIds.has(question.id) || excludedIds.has(other.id)) throw new Error('The other answer draws on material marked never to be sent to agents.');
-  const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, refs: question.passages });
+  const passages = await gather(archiveDir, { prompt: question.text, anchor: thread.anchor, places: question.passages });
   const { claims, outboundId } = await call(archiveDir, {
     agent, thread, signal, excluded, purpose: 'conversation:read',
     prompt: readPrompt({ agent, question: question.text, passages, claims: other.claims }),
@@ -376,7 +391,7 @@ export async function askTwo(archiveDir, body = {}) {
       id: await nextThreadId(archiveDir), date: at.slice(0, 10), createdAt: at, updatedAt: at,
       surface: normalizeSurface(place), place, agent: agents[0], participants: agents, two: agents,
       anchor: anchor || { ref: place, quote: '' }, prompt, response: [],
-      turns: [{ id: 'turn-1', by: 'you', text: prompt, at, status: 'done', passages: passages.map((p) => p.ref) }, waitingTurn(2, agents[0]), waitingTurn(3, agents[1])],
+      turns: [{ id: 'turn-1', by: 'you', text: prompt, at, status: 'done', passages: passages.map(placeOf) }, waitingTurn(2, agents[0]), waitingTurn(3, agents[1])],
       crux: null, followups: [], residue: { gloss: '', crossrefs: [], memory: [] },
     });
   });
@@ -405,7 +420,7 @@ export async function goOnTwo(archiveDir, id, body = {}) {
       const t = await mustBe(archiveDir, id);
       if (prompt) {
         const n = t.turns.length;
-        t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, at: new Date().toISOString(), status: 'done', passages: passages.map((p) => p.ref) }, waitingTurn(n + 2, t.two[0]), waitingTurn(n + 3, t.two[1]));
+        t.turns.push({ id: `turn-${n + 1}`, by: 'you', text: prompt, at: new Date().toISOString(), status: 'done', passages: passages.map(placeOf) }, waitingTurn(n + 2, t.two[0]), waitingTurn(n + 3, t.two[1]));
       } else {
         for (const turn of lastRound(t).answers) if (turn.status !== 'done') { Object.assign(turn, { status: 'streaming', text: '' }); delete turn.error; }
       }

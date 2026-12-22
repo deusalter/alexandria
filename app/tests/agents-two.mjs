@@ -139,6 +139,22 @@ try {
     await at.srv.close();
   });
 
+  await check('of a long paragraph what stands around the answer goes along, and a quotation is found in its place', async () => {
+    const long = (n) => Array.from({ length: 60 }, (_, i) => `Entry ${n} ${i} tells of oil, of rope and of the tide.`).join(' ');
+    const whole = `${long(1)} ${LAMP} ${long(2)}`;
+    const at = await open('long', { harbour: [whole], letters: [WIND] });
+    const seen = [];
+    setConversationRunner(async ({ prompt }) => {
+      seen.push(prompt);
+      return isRead(prompt) ? JSON.stringify({ claims: [{ id: 'c1', say: 'cannot say', why: 'It does not say.' }] }) : JSON.stringify({ claims: [{ text: 'The keeper did.', evidence: [{ ref: 't-harbour-1:0', quote: 'by the keeper\'s own hand' }] }] });
+    });
+    const c = await at.until((await at.ask({ prompt: 'Who put the lamp out, the keeper?' })).id);
+    assert.ok(seen.every((p) => p.includes(LAMP) && p.length < 5_000 && p.includes('[t-harbour-1:0] … ')), 'Not what stands around the answer');
+    const [e] = c.turns[1].claims[0].evidence;
+    assert.equal(whole.slice(e.start, e.end), 'by the keeper’s own hand');
+    await at.srv.close();
+  });
+
   await check('on a computer short of memory they go one after the other, and are as blind', async () => {
     const at = await open('memory');
     const seen = [];
