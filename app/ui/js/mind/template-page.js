@@ -25,7 +25,7 @@ export async function templates(P, path, naming) {
   const row = (t, every) =>
     h(
       'a',
-      { class: 'fp-row', href: toTemplate(t.id) },
+      { class: 'fp-row tp-row', href: toTemplate(t.id) },
       h('span', { class: 'fp-when' }),
       h('span', null, h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null)),
     );
