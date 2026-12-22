@@ -811,7 +811,7 @@ async function main() {
             title: '吾輩は猫である',
             author: '夏目漱石',
             chapters: [
-              { heading: '一', body: '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。' },
+              { heading: '一', body: '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ…そして夜が明けた。' },
             ],
           }),
           'utf8'
@@ -873,10 +873,20 @@ async function main() {
         '',
         '바다에서 갈매기',
         '==========',
+        '吾輩は猫である (夏目漱石)',
+        '- 位置No. 6-12のハイライト | 作成日: 2024年6月3日 9:05:00',
+        '',
+        '見当がつかぬ…そして夜が明けた。',
+        '==========',
+        '吾輩は猫である (夏目漱石)',
+        '- 位置No. 13-15のハイライト | 作成日: 2024年6月3日 9:06:00',
+        '',
+        '名前はまだ無い。'.normalize('NFD'),
+        '==========',
       ].join('\r\n');
 
       const res = await importHighlightsBuffer(dir, Buffer.from(clip, 'utf8'), 'My Clippings.txt');
-      assert.equal(res.placed, 5, `Expected all 5 JP/ZH/KO highlights placed, got ${JSON.stringify(res)}`);
+      assert.equal(res.placed, 6, `Expected all 6 unique JP/ZH/KO highlights (incl. ellipsis; NFD dedupes cleanly), got ${JSON.stringify(res)}`);
       assert.equal(res.waiting, 0);
     });
 

@@ -1087,6 +1087,7 @@ function buildFoldedIndex(raw) {
       .replace(/[’‘ʼ`´]/g, "'")
       .replace(/[“”„«»]/g, '"')
       .replace(/[—–‐‑−]/g, '-')
+      .replace(/…/g, '...')
       .toLowerCase();
     if (!folded) continue;
     for (let k = 0; k < folded.length; k++) {
@@ -1261,7 +1262,7 @@ function chapterWordCoverage(wordSet, qUniqueWords) {
 function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
   if (!quote || !quote.trim() || !workIndex || !workIndex.chapters.length) return null;
 
-  const qFold = buildFoldedIndex(quote);
+  const qFold = buildFoldedIndex(String(quote).normalize('NFC'));
   const qToks = tokenizeWithSpans(quote);
   if (qToks.length === 0 && qFold.norm.length < 2) return null;
 
@@ -1403,15 +1404,16 @@ function scoreBookTitleMatch(highlightTitle, highlightAuthor, workMeta) {
   const wFull = normalizeBookTitleForMatch(workMeta.title || workMeta.short || '');
   if (!hFull || !wFull) return 0;
 
-  // Never treat distinct numbered volumes ("Volume 0" vs "Volume 3") as the same book.
-  const hNums = hFull.match(/\d+/g) || [];
-  const wNums = wFull.match(/\d+/g) || [];
+  const hSub = normalizeBookTitleForMatch(stripSubtitle(highlightTitle));
+  const wSub = normalizeBookTitleForMatch(stripSubtitle(workMeta.title || workMeta.short || ''));
+
+  // Never treat distinct numbered volumes ("Volume 0" vs "Volume 3") as the same book,
+  // while still allowing subtitle edition numbers like "Catch-22: 50th Anniversary Edition".
+  const hNums = (hSub || hFull).match(/\d+/g) || [];
+  const wNums = (wSub || wFull).match(/\d+/g) || [];
   if (hNums.length > 0 && wNums.length > 0 && hNums.join(',') !== wNums.join(',')) {
     return 0;
   }
-
-  const hSub = normalizeBookTitleForMatch(stripSubtitle(highlightTitle));
-  const wSub = normalizeBookTitleForMatch(stripSubtitle(workMeta.title || workMeta.short || ''));
 
   let score = 0;
   if (hFull === wFull) score = 1.0;

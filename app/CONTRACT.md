@@ -277,6 +277,6 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - **`POST /api/import/highlights/reconcile`** (`{}` or `{ key, workId }`) — Example answer:
   `{ "placed": 1, "remaining": 0, "works": ["w-middlemarch"] }`
 - **`DELETE /api/import/highlights/waiting/:id`** — Moves a waiting highlight to `trash/highlights/`. Example answer:
-  `{ "ok": true, "id": "wh-001", "trashedTo": "trash/highlights/wh-001-1734880000000-a1b2c3.json" }`
+  `{ "ok": true, "id": "wh-001" }`
 - **`POST /api/import/highlights/waiting/:id/restore`** — Brings a trashed waiting highlight back. Example answer:
   `{ "ok": true, "item": { "id": "wh-001", "bookTitle": "Middlemarch", "bookAuthor": "George Eliot", "quote": "Miss Brooke had that kind of beauty..." } }`
