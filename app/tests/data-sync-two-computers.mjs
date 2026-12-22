@@ -395,20 +395,74 @@ async function run() {
       const draftBefore = await (await apiA.fetch('/api/manuscripts/ms-voyage/draft')).json();
       assert.equal(draftBefore.manuscript.chapters.length, 1);
 
-      // Inspect side-by-side detail + diff on the Syncthing manuscript conflict
+      // Waiting conflict copies must NOT appear in Notes list, Notes tree, Find, Graph, or Daybook
+      const notesList = await (await apiA.fetch('/api/notes/list')).json();
+      assert.ok(
+        !notesList.notes.some((n) => /DESKTOP-MAC99|Compass 2/i.test(n.path)),
+        `Conflict copies leaked into /api/notes/list: ${JSON.stringify(notesList.notes.map((n) => n.path))}`
+      );
+      const searchFind = await (await apiA.fetch('/api/search?q=' + encodeURIComponent('Tide table from Computer B'))).json();
+      assert.equal(searchFind.total, 0, 'Unresolved OneDrive conflict copy must not appear in Find');
+      const graphData = await (await apiA.fetch('/api/graph')).json();
+      assert.ok(
+        !graphData.nodes.some((n) => /DESKTOP-MAC99|Compass 2|sync-conflict|conflicted copy/i.test(String(n.id || ''))),
+        'Conflict copies must not appear as nodes in /api/graph'
+      );
+      const corpusData = await (await apiA.fetch('/api/corpus.json?mode=lean')).json();
+      assert.equal(
+        (corpusData.humanMemory || []).filter((m) => /conflicted copy/i.test(String(m.source || ''))).length,
+        0,
+        'Dropbox conflict copy must not appear as a second Daybook entry'
+      );
+
+      // Exact openRoute values matching ui/js/router.js hrefFor
+      assert.equal(byProvider.get('syncthing').openRoute, '#studio/ms-voyage/01');
+      assert.equal(byProvider.get('dropbox').openRoute, '#human-memory/h-2026-12-22');
+      assert.equal(byProvider.get('onedrive').openRoute, '#human-memory/n/Research/Harbour.md');
+      assert.equal(byProvider.get('icloud').openRoute, '#human-memory/n/Research/Compass.md');
+
+      // Inspect side-by-side detail: `by` (no fabricated labels), `rev`, `mtime: null` on git markers
       const msConflict = byProvider.get('syncthing');
       const detailRes = await (await apiA.fetch(`/api/sync/conflicts/${msConflict.id}`)).json();
+      assert.equal('label' in detailRes.conflict.current, false, 'Must not fabricate current.label');
+      assert.equal('label' in detailRes.conflict.other, false, 'Must not fabricate other.label');
+      assert.equal(detailRes.conflict.current.by, null);
+      assert.equal(detailRes.conflict.other.by, 'MAC01');
+      assert.ok(detailRes.conflict.rev && detailRes.conflict.rev.current && detailRes.conflict.rev.other);
       assert.ok(detailRes.conflict.current.text.includes('Computer A'));
       assert.ok(detailRes.conflict.other.text.includes('Computer B'));
       assert.ok(detailRes.conflict.diff.some((d) => d.type === 'removed'));
       assert.ok(detailRes.conflict.diff.some((d) => d.type === 'added'));
 
-      // Resolve manuscript conflict with `keep-both`: both versions stay as real chapters!
+      // Git markers detail must set mtime: null on both sides (file mtime is neither version's)
+      const gitDetailRes = await (await apiA.fetch(`/api/sync/conflicts/${byProvider.get('git').id}`)).json();
+      assert.equal(gitDetailRes.conflict.current.mtime, null);
+      assert.equal(gitDetailRes.conflict.other.mtime, null);
+      assert.equal(gitDetailRes.conflict.other.by, 'mac');
+
+      // iCloud conflict has no real device name -> other.by must be null
+      const icloudDetailRes = await (await apiA.fetch(`/api/sync/conflicts/${byProvider.get('icloud').id}`)).json();
+      assert.equal(icloudDetailRes.conflict.other.by, null);
+
+      // Optimistic `rev` check: stale rev returns 409 with fresh detail and writes nothing
+      const staleRes = await apiA.fetch(`/api/sync/conflicts/${msConflict.id}/resolve`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          choice: 'keep-current',
+          rev: { current: 'stale-rev-000', other: detailRes.conflict.rev.other },
+        }),
+      });
+      assert.equal(staleRes.status, 409, 'Stale rev must be rejected with 409');
+      const staleBody = await staleRes.json();
+      assert.ok(staleBody.conflict && staleBody.conflict.rev.current === detailRes.conflict.rev.current);
+
+      // Resolve manuscript conflict with `keep-both` passing the matching `rev`: both versions stay as real chapters!
       const keepBothRes = await (
         await apiA.fetch(`/api/sync/conflicts/${msConflict.id}/resolve`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ choice: 'keep-both' }),
+          body: JSON.stringify({ choice: 'keep-both', rev: detailRes.conflict.rev }),
         })
       ).json();
       assert.equal(keepBothRes.ok, true);
@@ -595,6 +649,50 @@ async function run() {
       assert.ok(kc.conflict && kc.conflict.provider === 'alexandria');
       const origHarbour = await fs.readFile(path.join(dirA, 'memory', 'notes', 'Research', 'Harbour.md'), 'utf8');
       assert.ok(origHarbour.includes('Computer A'), 'Primary file must not be overwritten by keep-copy');
+
+      // Live SSE /api/events emits { kind: 'sync', action: 'conflict', id, relPath } when a conflict file arrives on disk
+      const ac = new AbortController();
+      const evRes = await apiA.fetch('/api/events', { signal: ac.signal });
+      assert.equal(evRes.status, 200);
+      const reader = evRes.body.getReader();
+      const decoder = new TextDecoder();
+      let sseBuf = '';
+      let sawSyncConflict = null;
+      const readLoop = (async () => {
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            sseBuf += decoder.decode(value, { stream: true });
+            const frames = sseBuf.split('\n\n');
+            sseBuf = frames.pop() || '';
+            for (const f of frames) {
+              const dataLine = f.split('\n').find((l) => l.startsWith('data: '));
+              if (!dataLine) continue;
+              const payload = JSON.parse(dataLine.slice(6));
+              if (Array.isArray(payload.changes)) {
+                const hit = payload.changes.find((c) => c.kind === 'sync' && c.action === 'conflict' && c.id && c.relPath);
+                if (hit) {
+                  sawSyncConflict = hit;
+                  ac.abort();
+                  return;
+                }
+              }
+            }
+          }
+        } catch {}
+      })();
+
+      await new Promise((r) => setTimeout(r, 80));
+      await fs.writeFile(
+        path.join(dirA, 'memory', 'notes', 'Research', 'Compass.sync-conflict-20261222-150000-MAC02.md'),
+        'Compass bearing west from live sync.\n',
+        'utf8'
+      );
+      await Promise.race([readLoop, new Promise((r) => setTimeout(r, 4000))]);
+      ac.abort();
+      assert.ok(sawSyncConflict, 'Watcher must emit live SSE { kind: sync, action: conflict, id, relPath }');
+      assert.equal(sawSyncConflict.relPath, 'memory/notes/Research/Compass.md');
     });
 
     await check('name collisions on case-sensitive filesystems surface cleanly when two files differ only in case or accents', async () => {

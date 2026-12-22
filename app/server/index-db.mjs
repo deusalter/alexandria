@@ -7,7 +7,7 @@ import { Worker } from 'node:worker_threads';
 import { annotationRevision, slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 import { detectCloudPlaceholder, isSyncTempFile, parseConflictFilename } from './sync/names.mjs';
-import { reconcileSyncArchive } from './sync/engine.mjs';
+import { invalidateSyncCache, reconcileSyncArchive } from './sync/engine.mjs';
 
 export const SCHEMA_VERSION = 5;
 export const INDEX_DIR_NAME = '.alexandria';
@@ -2455,15 +2455,20 @@ export class ArchiveIndex extends EventEmitter {
     const syncChanges = [];
 
     // When external files arrive via a sync program (no clientId), check if any touched file
-    // looks like a sync conflict copy or cloud placeholder and run safe auto-merge first.
+    // could be a sync conflict copy, git conflict, or cloud placeholder, and run reconciliation first.
     if (!clientId) {
+      invalidateSyncCache(this.archiveDir);
       let maybeSyncArtifact = false;
       for (const rawRel of dirtyPaths) {
         const rel = toPosixRel(rawRel);
         const base = path.posix.basename(rel);
+        const lower = base.toLowerCase();
         if (
           /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
-          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)-/i.test(base)
+          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)-/i.test(base) ||
+          lower.endsWith('.md') ||
+          lower.endsWith('.jsonl') ||
+          lower === 'state.json'
         ) {
           maybeSyncArtifact = true;
           break;
@@ -2476,8 +2481,15 @@ export class ArchiveIndex extends EventEmitter {
             for (const mr of syncRes.status.mergedRelPaths || []) dirtyPaths.add(mr);
             syncChanges.push({ kind: 'sync', action: 'merged', count: syncRes.status.autoMerged });
           }
-          if (syncRes.conflicts.length > 0) {
-            syncChanges.push({ kind: 'sync', action: 'conflict', conflictsCount: syncRes.conflicts.length });
+          for (const c of syncRes.conflicts) {
+            syncChanges.push({
+              kind: 'sync',
+              action: 'conflict',
+              id: c.id,
+              relPath: c.relPath,
+              otherRelPath: c.otherRelPath,
+              conflictsCount: syncRes.conflicts.length,
+            });
           }
         } catch {
           // Non-fatal: continue normal indexing
@@ -5359,6 +5371,7 @@ export class ArchiveIndex extends EventEmitter {
 
     const onFsEvent = (_eventType, filename) => {
       if (this.closed) return;
+      invalidateSyncCache(this.archiveDir);
       if (!filename) {
         if (this._coldIndexing.active) {
           // Watcher buffer overflow while worker reads books/: only mark editable non-book scopes dirty.

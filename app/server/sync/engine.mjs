@@ -5,6 +5,7 @@ import {
   areSameFile,
   atomicWriteFile,
   atomicWriteJson,
+  contentRevision,
   copyToTrash,
   ensureDir,
   moveToTrash,
@@ -75,6 +76,50 @@ const PROCESS_MACHINE_ID = `${process.platform}-${crypto.randomBytes(4).toString
 
 // Per-archive live sync monitor state.
 const syncMonitors = new Map();
+// Lightweight per-archive file stat cache (`relPath -> { mtimeMs, size, status }`)
+// so repeated reconcile passes at 1,700+ notes never re-read unchanged files.
+const archiveFileCheckCaches = new Map();
+
+function getFileCheckCache(archiveDir) {
+  const k = archiveKey(archiveDir);
+  let map = archiveFileCheckCaches.get(k);
+  if (!map) {
+    map = new Map();
+    archiveFileCheckCaches.set(k, map);
+  }
+  return map;
+}
+
+/**
+ * Invalidate the cached reconcile snapshot for `archiveDir` (called when files change).
+ */
+export function invalidateSyncCache(archiveDir) {
+  const state = syncMonitors.get(archiveKey(archiveDir));
+  if (state) {
+    state.lastSnapshot = null;
+  }
+}
+
+function extractMemoryFrontMatterId(text) {
+  if (typeof text !== 'string') return null;
+  const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  if (!fm) return null;
+  const m = /^id:\s*(.+)$/m.exec(fm[1]);
+  if (!m) return null;
+  let val = m[1].trim();
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    val = val.slice(1, -1);
+  }
+  return val || null;
+}
+
+function resolveOpenRoute(cls, primaryText = null) {
+  if (cls.domain === 'memory' && typeof primaryText === 'string') {
+    const id = extractMemoryFrontMatterId(primaryText);
+    if (id) return `#human-memory/${encodeURIComponent(id)}`;
+  }
+  return cls.openRoute;
+}
 
 function archiveKey(archiveDir) {
   const resolved = path.resolve(archiveDir);
@@ -391,6 +436,7 @@ function makeConflictSummary(c) {
     detail: c.detail,
     ...(c.collisionKind ? { collisionKind: c.collisionKind } : {}),
     ...(c.recordConflictCount ? { recordConflictCount: c.recordConflictCount } : {}),
+    ...(c.otherBy !== undefined ? { otherBy: c.otherBy } : {}),
   };
 }
 
@@ -401,15 +447,59 @@ function makeConflictSummary(c) {
  */
 export async function reconcileSyncArchive(
   archiveDir,
-  { autoMerge = true, cleanCache = true, onAutoMerged = null } = {}
+  { autoMerge = true, cleanCache = true, force = false, onAutoMerged = null } = {}
 ) {
   const base = path.resolve(archiveDir);
   const nowIso = new Date().toISOString();
+  const fileCheckCache = getFileCheckCache(base);
+  const seenFilesThisPass = new Set();
 
   let cacheCleaned = 0;
   if (cleanCache) {
     cacheCleaned = await cleanCacheConflictCopies(base);
   }
+
+  // Fast path: when nothing changed since the last pass (watcher has not invalidated snapshot,
+  // all directory mtimes match, and any active conflict files still have identical mtime/size),
+  // answer from the last pass in < 1 ms while refreshing live peers.
+  const monitorState = syncMonitors.get(archiveKey(base));
+  if (!force && !cleanCache && monitorState && monitorState.lastSnapshot) {
+    const snap = monitorState.lastSnapshot;
+    let unchanged = snap.incompleteCount === 0 && (snap.autoMerge || !autoMerge);
+    if (unchanged) {
+      for (const [dirAbs, prevMtime] of snap.dirMtimes) {
+        const st = await safeStat(dirAbs);
+        if ((st ? st.mtimeMs : -1) !== prevMtime) {
+          unchanged = false;
+          break;
+        }
+      }
+    }
+    if (unchanged) {
+      for (const [fileAbs, prevStat] of snap.conflictFileStats) {
+        const st = await safeStat(fileAbs);
+        if (!st || st.mtimeMs !== prevStat.mtimeMs || st.size !== prevStat.size) {
+          unchanged = false;
+          break;
+        }
+      }
+    }
+    if (unchanged) {
+      const peers = await listActivePeers(base, { selfInstanceId: monitorState.instanceId });
+      const status = {
+        ...snap.status,
+        multipleOpen: peers.length > 0,
+        peers,
+        autoMerged: 0,
+        cacheCleaned: 0,
+        mergedRelPaths: [],
+      };
+      return { status, conflicts: snap.conflicts };
+    }
+  }
+
+  const visitedDirMtimes = new Map();
+  const conflictFileStats = new Map();
 
   const conflicts = [];
   const placeholders = [];
@@ -421,6 +511,8 @@ export async function reconcileSyncArchive(
   const seenConflictIds = new Set();
 
   async function inspectDirectory(dirAbs, relPrefix, { recursive = true } = {}) {
+    const dirStat = await safeStat(dirAbs);
+    visitedDirMtimes.set(dirAbs, dirStat ? dirStat.mtimeMs : -1);
     const entries = await safeReadDir(dirAbs);
     if (entries.length === 0) return;
 
@@ -629,7 +721,8 @@ export async function reconcileSyncArchive(
                 title: friendlyTitleForPath(primaryRel, cls.domain),
                 relPath: primaryRel,
                 otherRelPath: relPath,
-                openRoute: cls.openRoute,
+                otherBy: parsedConflict.device || null,
+                openRoute: resolveOpenRoute(cls, primaryInfo?.text),
                 detectedAt: nowIso,
                 currentMtime: primaryStat ? new Date(primaryStat.mtimeMs).toISOString() : null,
                 otherMtime: st ? new Date(st.mtimeMs).toISOString() : null,
@@ -655,7 +748,8 @@ export async function reconcileSyncArchive(
             title: friendlyTitleForPath(primaryRel, cls.domain),
             relPath: primaryRel,
             otherRelPath: relPath,
-            openRoute: cls.openRoute,
+            otherBy: parsedConflict.device || null,
+            openRoute: resolveOpenRoute(cls, primaryInfo?.text),
             detectedAt: nowIso,
             currentMtime: primaryStat ? new Date(primaryStat.mtimeMs).toISOString() : null,
             otherMtime: st ? new Date(st.mtimeMs).toISOString() : null,
@@ -669,11 +763,18 @@ export async function reconcileSyncArchive(
 
       // Non-conflict file: check integrity (half-written / git in-file markers).
       // Skip reading bodies of ordinary imported book chapters (`books/*/text/*.json`) to stay
-      // fast on 500-book archives (conflict copies, placeholders, and name collisions in books/*/text/
-      // are still checked above, and index-db guards half-written chapter JSONs during indexing).
+      // fast on 500-book archives, and reuse per-file stat cache for unchanged clean files.
       const isOrdinaryBookChapter = relPrefix.startsWith('books/') && relPrefix.endsWith('/text');
       if (isTextExt(name) && !isOrdinaryBookChapter) {
+        seenFilesThisPass.add(relPath);
+        const cached = st ? fileCheckCache.get(relPath) : null;
+        if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.status === 'ok') {
+          continue;
+        }
         const info = await inspectFileIntegrity(fullPath, name, st);
+        if (st) {
+          fileCheckCache.set(relPath, { mtimeMs: st.mtimeMs, size: st.size, status: info.status });
+        }
         if (info.status === 'incomplete') {
           incomplete.push({ relPath, reason: info.reason });
           continue;
@@ -685,6 +786,7 @@ export async function reconcileSyncArchive(
             if (res && res.recordConflicts.length === 0) {
               await copyToTrash(base, fullPath).catch(() => {});
               await atomicWriteFile(fullPath, res.mergedText, 'utf8');
+              fileCheckCache.delete(relPath);
               autoMerged += 1;
               mergedRelPaths.push(relPath);
               continue;
@@ -698,6 +800,7 @@ export async function reconcileSyncArchive(
                 const { merged } = mergeStateJson(oursObj, theirsObj);
                 await copyToTrash(base, fullPath).catch(() => {});
                 await atomicWriteJson(fullPath, merged);
+                fileCheckCache.delete(relPath);
                 autoMerged += 1;
                 mergedRelPaths.push(relPath);
                 continue;
@@ -717,10 +820,10 @@ export async function reconcileSyncArchive(
               title: friendlyTitleForPath(relPath, cls.domain),
               relPath,
               otherRelPath: relPath,
-              openRoute: cls.openRoute,
+              openRoute: resolveOpenRoute(cls, info.markers.oursText),
               detectedAt: nowIso,
-              currentMtime: st ? new Date(st.mtimeMs).toISOString() : null,
-              otherMtime: st ? new Date(st.mtimeMs).toISOString() : null,
+              currentMtime: null,
+              otherMtime: null,
               currentWords: wordCount(info.markers.oursText),
               otherWords: wordCount(info.markers.theirsText),
               detail: `Git conflict markers (${info.markers.hunkCount} section${info.markers.hunkCount === 1 ? '' : 's'})`,
@@ -772,9 +875,29 @@ export async function reconcileSyncArchive(
     lastReconcileAt: nowIso,
   };
 
+  for (const key of [...fileCheckCache.keys()]) {
+    if (!seenFilesThisPass.has(key)) fileCheckCache.delete(key);
+  }
+  for (const c of conflicts) {
+    for (const rel of [c.relPath, c.otherRelPath]) {
+      if (!rel) continue;
+      const abs = safeResolve(base, ...rel.split('/'));
+      const st = await safeStat(abs);
+      if (st) conflictFileStats.set(abs, { mtimeMs: st.mtimeMs, size: st.size });
+    }
+  }
+
   if (state) {
     state.lastStatus = summary;
     state.lastConflicts = conflicts;
+    state.lastSnapshot = {
+      dirMtimes: visitedDirMtimes,
+      conflictFileStats,
+      incompleteCount: incomplete.length,
+      autoMerge,
+      status: summary,
+      conflicts,
+    };
     if (incomplete.length > 0) {
       scheduleIncompleteRetry(base, state);
     } else {
@@ -821,7 +944,8 @@ function scheduleIncompleteRetry(archiveDir, state) {
  */
 export async function getSyncConflictDetail(archiveDir, conflictId) {
   const base = path.resolve(archiveDir);
-  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false });
+  invalidateSyncCache(base);
+  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
   const item = conflicts.find((c) => c.id === conflictId);
   if (!item) return null;
 
@@ -830,28 +954,34 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
 
   let currentText = '';
   let otherText = '';
-  let currentLabel = 'This computer';
-  let otherLabel = 'Other computer';
+  let currentBy = null;
+  let otherBy = null;
+  let currentRev = null;
+  let otherRev = null;
+  let currentMtime = item.currentMtime;
+  let otherMtime = item.otherMtime;
 
   if (item.kind === 'git-markers') {
     const info = await inspectFileIntegrity(currentAbs, path.posix.basename(item.relPath));
     if (info.status === 'git-markers') {
       currentText = info.markers.oursText;
       otherText = info.markers.theirsText;
-      currentLabel = info.markers.oursLabel ? `This computer (${info.markers.oursLabel})` : 'This computer';
-      otherLabel = info.markers.theirsLabel ? `Other version (${info.markers.theirsLabel})` : 'Other version';
+      currentBy = info.markers.oursLabel && info.markers.oursLabel !== 'HEAD' ? info.markers.oursLabel : null;
+      otherBy = info.markers.theirsLabel && info.markers.theirsLabel !== 'incoming' ? info.markers.theirsLabel : null;
+      currentRev = info.buf ? contentRevision(info.buf) : null;
+      otherRev = currentRev;
+      currentMtime = null;
+      otherMtime = null;
     }
   } else {
     const curRead = await safeReadBuffer(currentAbs);
     const othRead = await safeReadBuffer(otherAbs);
     currentText = curRead ? curRead.buf.toString('utf8') : '';
     otherText = othRead ? othRead.buf.toString('utf8') : '';
-    if (item.kind === 'name-collision') {
-      currentLabel = path.posix.basename(item.relPath);
-      otherLabel = path.posix.basename(item.otherRelPath);
-    } else if (item.provider && item.provider !== 'filesystem') {
-      otherLabel = `Other copy (${item.provider})`;
-    }
+    currentRev = curRead ? contentRevision(curRead.buf) : null;
+    otherRev = othRead ? contentRevision(othRead.buf) : null;
+    currentBy = null;
+    otherBy = item.otherBy || null;
   }
 
   let recordConflicts = null;
@@ -861,20 +991,24 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
   }
 
   const diff = computeLineDiff(currentText, otherText);
+  const rev = { current: currentRev, other: otherRev };
 
   return {
     ...makeConflictSummary(item),
+    rev,
     current: {
-      label: currentLabel,
+      by: currentBy,
       relPath: item.relPath,
-      mtime: item.currentMtime,
+      mtime: currentMtime,
+      rev: currentRev,
       words: wordCount(currentText),
       text: currentText,
     },
     other: {
-      label: otherLabel,
+      by: otherBy,
       relPath: item.otherRelPath,
-      mtime: item.otherMtime,
+      mtime: otherMtime,
+      rev: otherRev,
       words: wordCount(otherText),
       text: otherText,
     },
@@ -962,6 +1096,24 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
   const detail = await getSyncConflictDetail(base, conflictId);
   if (!detail) {
     throw httpError(404, 'Conflict not found.');
+  }
+
+  // Optimistic revision check: if either file changed since GET /api/sync/conflicts/:id,
+  // refuse with 409 and return the fresh conflict detail so nothing unseen is decided on.
+  if (body.rev !== undefined && body.rev !== null) {
+    const expected = body.rev;
+    let stale = false;
+    if (typeof expected === 'object' && !Array.isArray(expected)) {
+      if ('current' in expected && expected.current !== detail.rev.current) stale = true;
+      if ('other' in expected && expected.other !== detail.rev.other) stale = true;
+    } else {
+      stale = true;
+    }
+    if (stale) {
+      const err = httpError(409, 'One of the files changed since you opened this conflict.');
+      err.conflict = detail;
+      throw err;
+    }
   }
 
   const currentAbs = safeResolve(base, ...detail.relPath.split('/'));
@@ -1078,7 +1230,8 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
     }
   }
 
-  const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false });
+  invalidateSyncCache(base);
+  const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
   return {
     ok: true,
     id: conflictId,
@@ -1137,7 +1290,8 @@ export async function saveConflictCopy(archiveDir, { relPath, text, label = null
   await atomicWriteFile(conflictAbs, text, 'utf8');
   const otherRelPath = path.relative(base, conflictAbs).replace(/\\/g, '/');
 
-  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false });
+  invalidateSyncCache(base);
+  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
   const created = conflicts.find(
     (c) => canonicalPathKey(c.otherRelPath) === canonicalPathKey(otherRelPath)
   );
@@ -1221,6 +1375,7 @@ export async function stopSyncMonitor(archiveDir) {
     state.retryTimer = null;
   }
   syncMonitors.delete(key);
+  archiveFileCheckCaches.delete(key);
   await removePeerHeartbeat(base, { instanceId: state.instanceId });
 }
 
