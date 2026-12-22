@@ -321,6 +321,9 @@ html[data-light=night] .ns-page { filter: brightness(.82); }
 .mind .ns-title { flex: 1; min-width: 0; width: 100%; border: 0; background: none; resize: none; overflow: hidden; color: inherit; padding: 0; font: var(--title-weight, 400) var(--t-6)/1.1 var(--f-display); font-style: var(--title-style); }
 /* Where words are written the cursor is the focus: no box is drawn round a paragraph. */
 .mind :is(.ns-title, .md-edit, .db-write, .nc-find, .nc-name):focus-visible { outline: none !important; box-shadow: none !important; }
+.nc-top:has(.nc-find:focus-visible) { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)); }
+.mind .nc-name:focus-visible { border-color: var(--focus, var(--accent)); box-shadow: 0 1px 0 var(--focus, var(--accent)) !important; }
+.mind :is(.ns-title, .db-write:placeholder-shown):focus-visible { box-shadow: 0 2px 0 var(--focus, var(--accent)) !important; }
 .ns-title::placeholder { color: var(--ink-soft); opacity: 1; }
 .ns-body { max-width: calc(640 * var(--u)); font: calc(18 * var(--u))/1.6 var(--f-you); }
 .fp { padding: var(--s-6) var(--s-6) var(--s-7) 0; }

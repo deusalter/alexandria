@@ -27,7 +27,7 @@ export function picture(src, attrs) {
 }
 export const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 // Light markdown used by the corpus: *italic* only.
-export const md = s => esc(s).replace(/\*([^*]+)\*/g, '<em>$1</em>');
+export const md = s => esc(s).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
 
 // Split long prose cleanly at a sentence or clause boundary (never mid-word, never with "…").
 export function lead(s, n) {
