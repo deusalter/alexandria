@@ -27,7 +27,7 @@ try {
         const out = [], head = document.getElementById('head'), html = document.documentElement;
         for (const t of list) {
           html.dataset.theme = t; await document.fonts.ready; dispatchEvent(new Event('resize')); await new Promise((r) => requestAnimationFrame(r));
-          const words = [...head.querySelectorAll('.place, .tool')], said = words.map((w) => w.textContent.trim()).join(' | ');
+          const words = [...head.querySelectorAll('.place, .tool:not([hidden])')], said = words.map((w) => w.textContent.trim()).join(' | ');
           if (said !== 'Library | Reader | Studio | Notes | Agents’ memory | Discoveries | Graph | Search | Ask | Settings') out.push(`${t}: ${said}`);
           if (head.scrollWidth > head.clientWidth) out.push(`${t} is ${head.scrollWidth} wide`);
           words.forEach((w, i) => { const r = w.getBoundingClientRect(), n = words[i + 1] && words[i + 1].getBoundingClientRect(); if (r.height < 28 || w.scrollWidth > w.clientWidth + 1 || r.right > innerWidth || (n && n.left < r.right - 1)) out.push(`${t}: ${w.textContent}`); });

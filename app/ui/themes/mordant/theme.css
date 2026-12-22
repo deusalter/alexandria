@@ -7,6 +7,9 @@ html[data-theme=mordant] {
   --p-claude: #274764; --p-codex: #27483B; --p-antigravity: #7E2A40;
   --g-claude: #274764; --g-codex: #27483B; --g-antigravity: #7E2A40; --on-agent: #EEE5CE;
   --hl: rgba(224, 169, 46, .38); --head-bg: transparent; --head-ink: #24201C;
+  /* Inline SVG wash rather than CSS linear-gradient: Chromium drops CSS gradients on <mark> inside ::first-line. */
+  --md-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23E0A92E' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23E0A92E' stop-opacity='0.38'/%3E%3Cstop offset='88%25' stop-color='%23E0A92E' stop-opacity='0.38'/%3E%3Cstop offset='94%25' stop-color='%23E0A92E' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
+  --md-hl-objection: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23B8324A' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23B8324A' stop-opacity='0.25'/%3E%3Cstop offset='90%25' stop-color='%23B8324A' stop-opacity='0.25'/%3E%3Cstop offset='96%25' stop-color='%23B8324A' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
   --f-text: "Libre Caslon Text", serif; --f-you: "Alegreya", serif; --f-display: "IM Fell Double Pica", serif;
   --f-label: "Alegreya", serif; --f-mono: "Commit Mono", monospace;
   --f-claude: "Brygada 1918", serif; --f-codex: "Commit Mono", monospace; --f-antigravity: "Bricolage Grotesque", sans-serif;
@@ -22,6 +25,7 @@ html[data-theme=mordant][data-light=night] {
   /* at night each agent's bitten ground is its own ink, deep (Prussian, green-black, madder), the letters pale */
   --g-claude: #22384f; --g-codex: #1f362c; --g-antigravity: #4a2030; --on-agent: #E6DCC8;
   --hl: rgba(201, 138, 34, .30); --head-ink: #D8C8AC;
+  --md-hl-wash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' preserveAspectRatio='none' viewBox='0 0 100 100'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0%25' y1='0%25' x2='0%25' y2='100%25' gradientTransform='rotate(-4 0.5 0.5)'%3E%3Cstop offset='6%25' stop-color='%23C98A22' stop-opacity='0'/%3E%3Cstop offset='10%25' stop-color='%23C98A22' stop-opacity='0.26'/%3E%3Cstop offset='88%25' stop-color='%23C98A22' stop-opacity='0.26'/%3E%3Cstop offset='94%25' stop-color='%23C98A22' stop-opacity='0'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='100' height='100' fill='url(%23g)'/%3E%3C/svg%3E");
 }
 html[data-theme=mordant] body {
   background-color: var(--ground);
@@ -51,10 +55,10 @@ html[data-theme=mordant][data-light=night] .reading-body::after {
   border: 1.5px solid #6d4a33; box-shadow: 0 0 0 5px #100C0A, 0 0 0 6px rgba(109, 74, 51, .45), 0 30px 80px rgba(0, 0, 0, .55); }
 html[data-theme=mordant][data-light=night] .text-title { color: #E8DCC4; text-shadow: 0 1px 0 rgba(0, 0, 0, .6); }
 html[data-theme=mordant][data-light=night] .para, html[data-theme=mordant][data-light=night] .column { color: #DDCDB1; }
-html[data-theme=mordant][data-light=night] mark.hl { background: linear-gradient(176deg, transparent 6%, rgba(201, 138, 34, .26) 10%, rgba(201, 138, 34, .26) 88%, transparent 94%); color: #F0E2C6; }
+html[data-theme=mordant][data-light=night] mark.hl { color: #F0E2C6; }
 html[data-theme=mordant][data-light=night] .mk-agent::before { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .25); }
-html[data-theme=mordant] mark.hl { background: linear-gradient(176deg, transparent 6%, var(--hl) 10%, var(--hl) 88%, transparent 94%); }
-html[data-theme=mordant] mark.hl.k-objection { background: linear-gradient(176deg, transparent 6%, rgba(184, 50, 74, .25) 10%, rgba(184, 50, 74, .25) 90%, transparent); }
+html[data-theme=mordant] mark.hl { background: transparent var(--md-hl-wash) 0 0 / 100% 100% no-repeat; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+html[data-theme=mordant] mark.hl.k-objection { background-image: var(--md-hl-objection); }
 html[data-theme=mordant] .note .nt { font-size: 15.5px; }
 html[data-theme=mordant] .note .nd { font-variant: small-caps; font-style: normal; color: var(--p-you); }
 html[data-theme=mordant] .tether.you { stroke: #3B2416; stroke-width: 1.3; opacity: .7; }
