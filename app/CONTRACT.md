@@ -28,6 +28,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
   manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
+  manuscripts/<ms-id>/pictures/<name>.png|jpg|gif  the pictures; a chapter names one on a line of its own: `![Caption](pictures/<name>.png)`
   manuscripts/<ms-id>/suggestions.json    what agents would change: for each the agent, the date, what was asked, the chapter, the exact `words` with what stood `before` and `after` them, what would stand there `instead`, `kind`, `why`, and `state` (`open`, `taken`, `left`, `replaced`). The chapters never hold any of it
   .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
   .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted
@@ -127,6 +128,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/manuscripts/:id/versions` | `{ name? }` | `{ version }` |
 | `GET /api/manuscripts/:id/versions/:v` | | `{ version, order, texts }` |
 | `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
+| `POST /api/manuscripts/:id/pictures?name=` | the bytes of a PNG, JPEG or GIF (40 MB at most) | `201` `{ src, name, width, height }`; the same picture twice is kept once, and what a camera wrote about a photograph is left out. `415` for anything else |
+| `GET /api/manuscripts/:id/pictures` | | `{ pictures: [{ name, width, height }] }` |
+| `GET /api/manuscripts/:id/pictures/:name` | | the picture |
 | `GET /api/manuscripts/:id/suggestions` | | `{ suggestions }`, the open ones |
 | `POST /api/manuscripts/:id/suggestions/ask` | `{ agent, ask, where }` (`where`: `null` for the whole draft, or `[{ n, part?: { words, before, after, at } }]`) | Server-sent events: `started` `{ pieces, held }`, `suggestion` `{ suggestion, gone }` for each as it comes, `read` `{ n, done }`, then `done` `{ added, dropped }` or `error`. Writes only `suggestions.json` |
 | `PATCH /api/manuscripts/:id/suggestions` | `{ states: { "<id>": "taken", "left" or "open" } }` | `{ settled }`. The words themselves change by `PUT draft` |
