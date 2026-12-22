@@ -17,6 +17,15 @@ await runner.check('three hundred, or three thousand, fill the height and no mor
     must([open - 1, open, open + 1].every(i => !p[i] || p[i].tall >= 22), 'the open one and those beside it can be read');
   }
 });
+await runner.check('a name, and what lies beneath a day, keep their room among three hundred', () => {
+  const more = i => (i % 60 === 5 ? 19 : 0) + (i === 40 ? 200 : 0);
+  let last = -1;
+  for (let open = 0; open < 300; open++) {
+    const p = lay(300, open, 720, undefined, more), end = p.at(-1).y + p.at(-1).tall;
+    must(end <= 720.5 && [5, 40, 65].every(i => Math.abs(p[i].tall - p[i].line - more(i)) < .01), `open ${open}: ends at ${end}`);
+    must(p[open].y + p[open].tall > last, 'line ' + open + ' stands above the one before'); last = p[open].y + p[open].tall;
+  }
+});
 await runner.check('the open line goes down as you go down, so the pointer always has one under it', () => {
   let last = -1;
   for (let i = 0; i < 300; i++) { const p = lay(300, i, 560)[i], mid = p.y + p.tall / 2; must(mid > last, 'line ' + i + ' stands above the one before'); last = mid; }
