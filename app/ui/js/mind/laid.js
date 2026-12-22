@@ -1,8 +1,8 @@
 /* What an agent may lay out for you beyond type and order, each a verb of the hand (hand.js): passages side by side,
-   a path through your books, and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
+   a path through your books, a chapter folded to its argument, and books shelved by an idea. The server has checked every reference; they are looked at once more here, because
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
-import { A } from '../archive.js';
-import { workOf } from './things.js';
+import { A, chapterOf } from '../archive.js';
+import { bookName, workOf } from './things.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
 
@@ -13,6 +13,7 @@ const oneOf = (list, least, most, what) => {
   return gone ? `“${(gone && gone.ref) || gone}” is not in your archive.` : null;
 };
 const titled = p => (typeof p.title === 'string' && p.title.trim() ? null : 'It needs a title.');
+const here = text => state.route.surface === 'reader' && state.route.arg === text;
 const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /* as: its name in hand.layout.laid. check: why it cannot be done, or null. said: in the list of what was done.
@@ -33,6 +34,18 @@ export const LAID = {
     short: p => `a path of ${n(p.stops.length, 'page')}`,
     goes: p => hrefFor(p.stops[0].ref),
     in: p => p.stops.some(s => hrefFor(s.ref).split('?')[0] === state.route.hash.split('?')[0]),
+  },
+  'page.fold': {
+    as: 'fold',
+    check: p =>
+      !real(p.text)
+        ? `“${p.text}” is not in your archive.`
+        : oneOf(p.keep, 1, 4000, 'paragraphs') ||
+          (p.keep.every(id => chapterOf(id) === p.text) ? null : 'Those paragraphs are not all in that chapter.'),
+    said: p => `folded ${bookName(p.text)} to ${n(p.keep.length, 'paragraph')}`,
+    short: p => `folded to ${n(p.keep.length, 'paragraph')}`,
+    goes: p => (here(p.text) ? null : hrefFor(p.text)),
+    in: p => here(p.text),
   },
   'library.group': {
     as: 'shelves',

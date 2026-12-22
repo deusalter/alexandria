@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// UI test: what an agent lays out. Passages side by side, a path through the books, and shelves of an agent's own; each signed, each stepped back
+// UI test: what an agent lays out. Passages side by side, a path through the books, a chapter folded to its argument, and shelves of an agent's own; each signed, each stepped back
 // from, each refused when it names something you do not have; one kept for later; and one that comes with an answer.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -151,6 +151,7 @@ try {
           { ref: tide.id, why: '' },
         ],
       }),
+      await direct('page.fold', { text: road.id.split(':')[0], keep: [tide.id] }),
       await direct('library.group', {
         title: 'Twice',
         groups: [
@@ -206,6 +207,30 @@ try {
       );
     },
   );
+
+  await runner.check('a chapter folded to its argument: the words are all there, and any of them opens', async () => {
+    const text = book('The Salt Road').texts[0];
+    await at('reader/' + text.id);
+    await page.waitForSelector('[data-block]');
+    const words = () => page.evaluate(id => document.querySelector(`.book[data-text="${id}"] .column`).textContent, text.id);
+    const before = await words();
+    const [r] = await direct('page.fold', { text: text.id, keep: [road.id] });
+    must(r.status === 'applied', r.why);
+    const shut = page.locator('.shut');
+    await shut.first().waitFor();
+    const n = await shut.count();
+    must(n === text.blocks.length - 1 && (await page.locator(`[data-block="${road.id}"].shut`).count()) === 0, `${n} folded`);
+    must((await words()) === before, 'the words changed');
+    must((await shut.first().boundingBox()).height < 12, 'it is not folded away');
+    await shut.first().focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(n => document.querySelectorAll('.shut').length === n - 1, n);
+    await shut.nth(3).click();
+    await page.waitForFunction(n => document.querySelectorAll('.shut').length === n - 2, n);
+    await signed();
+    await stepBack('#reader/' + text.id);
+    must((await shut.count()) === 0 && (await words()) === before, 'it is not as it was');
+  });
 
   await runner.check('shelves of its own in the Library, until you choose another order', async () => {
     const groups = [
