@@ -19,18 +19,20 @@ export function join(pieces, i) {
 }
 export const FILES = '.docx,.md,.markdown,.txt,.zip';
 
-let kept = null; // a draft half divided is still here when you come back to it
+let kept = null, back = [], at = 0; // a draft half divided, and the way back through it, are still here when you come back
 // o: { host, api, still(), done(manuscript) }
 export function makeBringIn(o) {
-  let d = kept, back = [], at = 0, line = null, busy = false, dead = false; const drawn = new WeakMap();
+  let d = kept, line = null, busy = false, dead = false, typing = false; const drawn = new WeakMap(), counted = new WeakMap();
   const file = h('input', { type: 'file', hidden: true, accept: FILES, onchange: () => { if (file.files[0]) read(file.files[0]); file.value = ''; } }), choose = () => file.click();
   const root = h('div', { class: 'page bringin even' }), said = h('p', { class: 'bring-said', role: 'status' }); o.host.append(root);
 
+  // A header holds plain letters only. A file named with others is sent under this name, and gets its own back as title.
+  const PLAIN = 'zzdraft', plain = (name) => /^[\x20-\x7e]+$/.test(name) ? name : PLAIN + (/(\.scriv)?\.[a-z]+$/i.exec(name)?.[0] || '');
   async function read(f) {
     if (busy) return; busy = true; said.textContent = ''; root.classList.add('reading'); const slow = setTimeout(() => { said.textContent = 'Reading ' + f.name; }, 1500);
     try {
-      const r = await fetch('/api/drafts/preview', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-filename': encodeURIComponent(f.name) === f.name ? f.name : f.name.replace(/[^\x20-\x7e]/g, '_') }, body: f }), j = await r.json(); if (!r.ok) throw new Error(j.error); if (dead) return;
-      const title = f.name !== f.name.replace(/[^\x20-\x7e]/g, '_') && /_|^Untitled Draft$/.test(j.title) ? f.name.replace(/(\.scriv)?\.[^.]+$/, '') : j.title;
+      const r = await fetch('/api/drafts/preview', { method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-filename': plain(f.name) }, body: f }), j = await r.json(); if (!r.ok) throw new Error(j.error); if (dead) return;
+      const title = j.title.toLowerCase() === PLAIN ? f.name.replace(/(\.scriv)?\.[^.]+$/, '') : j.title;
       if (!j.chapters.some((c) => c.text.trim())) throw new Error('There are no words in it.');
       d = kept = { name: f.name, title, subtitle: j.subtitle, byline: j.byline, kind: j.kind === 'essay' || j.kind === 'essays' ? 'essay' : 'novel', parts: j.parts, warnings: j.warnings, pieces: j.chapters.map((c) => ({ title: c.title, text: c.text, part: c.part, summary: c.summary })) }; back = []; at = 0; said.textContent = ''; draw();
     } catch (e) { if (!dead) said.textContent = `${f.name} could not be read. ${e.message}`; } finally { clearTimeout(slow); busy = false; root.classList.remove('reading'); }
@@ -42,7 +44,7 @@ export function makeBringIn(o) {
   const kinds = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Kind' }, [['novel', 'Novel'], ['essay', 'Essay']].map(([id, name]) => h('button', { type: 'button', role: 'radio', 'data-id': id, onclick: () => { d.kind = id; kind(); } }, name)));
   const kind = () => kinds.querySelectorAll('button').forEach((b) => { const is = b.dataset.id === d.kind; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
   kinds.addEventListener('keydown', (e) => { if (!/^Arrow/.test(e.key)) return; e.preventDefault(); d.kind = d.kind === 'novel' ? 'essay' : 'novel'; kind(); kinds.querySelector('[tabindex="0"]').focus(); });
-  const words = (p) => { if (p.words == null) p.words = count(p.text); return p.words; };
+  const words = (p) => { if (!counted.has(p)) counted.set(p, count(p.text)); return counted.get(p); };
   function draw() {
     if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), said), file); return; }
     root.className = 'page bringin even'; title.value = d.title; by.value = d.byline || ''; kind();
@@ -52,7 +54,7 @@ export function makeBringIn(o) {
     const all = d.pieces, most = Math.max(1, ...all.map(words)), top = text.scrollTop; at = Math.max(0, Math.min(all.length - 1, at)); let n = 0; const parts = d.parts.length > 1 ? new Map(d.parts.map((p) => [p.n, p.title])) : new Map(); let part = null; const out = [];
     all.forEach((p, i) => {
       if (parts.has(p.part) && p.part !== part) { part = p.part; out.push(h('div', { class: 'bring-part', role: 'presentation' }, parts.get(p.part))); } if (!p.out) n++; const no = p.out ? '' : n;
-      const name = h('input', { type: 'text', value: p.title, placeholder: 'Chapter ' + no, 'aria-label': 'Name of chapter ' + (no || i + 1), autocomplete: 'off', onfocus: () => choose_(i, false), oninput: () => { p.title = name.value; p.mine = false; const t = drawn.get(p)?.querySelector('h2'); if (t) t.textContent = p.title || 'Chapter ' + no; } });
+      const name = h('input', { type: 'text', value: p.title, placeholder: 'Chapter ' + no, 'aria-label': 'Name of chapter ' + (no || i + 1), autocomplete: 'off', onfocus: () => { typing = false; choose_(i, false); }, oninput: () => { typing = true; p.title = name.value; p.mine = false; const t = drawn.get(p)?.querySelector('h2'); if (t) t.textContent = p.title || 'Chapter ' + no; } });
       out.push(h('div', { class: 'bring-row' + (i === at ? ' on' : '') + (p.out ? ' out' : ''), role: 'listitem', 'data-i': i, onclick: (e) => { if (!e.target.closest('button, input')) { choose_(i); name.focus({ preventScroll: true }); } } }, h('span', { class: 'bring-n' }, String(no)), name, h('span', { class: 'bring-w' }, many(words(p))), h('i', { class: 'bring-long', style: { width: words(p) / most * 100 + '%' } }),
         h('div', { class: 'bring-acts' }, i ? h('button', { type: 'button', onclick: () => change(join(all, i), i - 1) }, 'Join above') : null, h('button', { type: 'button', onclick: () => change(all.map((x) => x === p ? { ...p, out: !p.out } : x), i) }, p.out ? 'Bring back' : 'Leave out'))));
     });
@@ -83,7 +85,9 @@ export function makeBringIn(o) {
     const row = e.target.closest('.bring-row'); if (!row) return; const i = +row.dataset.i, by = { ArrowDown: 1, ArrowUp: -1 }[e.key];
     if (by && !e.altKey) { e.preventDefault(); const next = list.querySelector(`[data-i="${i + by}"] input`); next?.focus({ preventScroll: true }); next?.select(); } else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); list.querySelector(`[data-i="${i + 1}"] input`)?.focus(); } else if (e.key === 'Escape' && e.target.tagName === 'INPUT') { e.preventDefault(); e.stopPropagation(); text.focus({ preventScroll: true }); }
   });
-  function key(e) { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && back.length && e.target.tagName !== 'INPUT') { step(); return true; } return false; }
+  // Undo goes back through the cuts, unless you have just typed in a name: then it is the typing that is undone.
+  function key(e) { const own = e.target.tagName === 'INPUT' && (typing || !list.contains(e.target)); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !e.altKey && back.length && !own) { step(); return true; } return false; }
+  root.addEventListener('keydown', (e) => { if (key(e)) { e.preventDefault(); e.stopPropagation(); } });
   root.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); root.classList.add('over'); } }); root.addEventListener('dragleave', (e) => { if (!root.contains(e.relatedTarget)) root.classList.remove('over'); }); root.addEventListener('drop', (e) => { root.classList.remove('over'); if (e.dataTransfer.files[0]) { e.preventDefault(); read(e.dataTransfer.files[0]); } });
 
   async function bring() {
