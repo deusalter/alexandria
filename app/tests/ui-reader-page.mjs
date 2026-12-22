@@ -1,5 +1,5 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
-import { openReader, equal, ok, at, select } from './helpers/reader.mjs';
+import { openReader, equal, ok, at, kept, select } from './helpers/reader.mjs';
 
 const t = await openReader(), check = t.runner.check, M = '#reader/t-moby-dick-';
 const settle = (p) => p.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 60))));
@@ -73,17 +73,17 @@ await check('an address that leads nowhere opens the book you were in; an empty 
 });
 // What is saved is asked for one page at a time: pages open at once save over each other's state.
 await check('a bookmark is kept, listed, and taken away with undo', async () => {
-  const p = await t.page(M + '41?at=t-moby-dick-41:6'); const kept = p.waitForResponse((r) => r.url().endsWith('/api/state') && r.request().postData()?.includes('bookmarks')); await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept;
+  const p = await t.page(M + '41?at=t-moby-dick-41:6'); await press(p, 'b'); ok(await p.isVisible('.ribbon'), 'ribbon'); await kept(p, '"bookmarks.w-moby-dick":[{');
   await p.reload(); await p.waitForSelector('.ribbon:not([hidden])'); await press(p, 'c'); await p.click('.pp-tabs >> text=Bookmarks'); equal(await p.locator('.pp-row').count(), 1, 'listed'); await press(p, 'Escape', 'b'); ok(await p.isHidden('.ribbon'), 'gone'); await p.click('.read-status >> text=Undo'); ok(await p.isVisible('.ribbon'), 'back');
 });
 await check('opened from the Library, a book is where you left it, also after another', async () => {
-  const p = await t.page(M + '55'), kept = () => p.waitForResponse((r) => r.url().endsWith('/api/state') && r.request().postData()?.includes('place.')); await kept(); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
+  const p = await t.page(M + '55'); await kept(p, '"textId":"t-moby-dick-55"'); const open = async () => { await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.lib-go .primary'); await p.click('.lib-go .primary'); await p.waitForSelector('.book .blk'); };
   await open(); await active(p, 't-moby-dick-55'); await settle(p); equal(await p.evaluate(() => AX.state.page.id), 't-moby-dick-55', 'Read'); await p.close();
 });
 await check('it opens where you left it, on the last screen of a chapter too', async () => {
   const q = await t.page(M + '44'); await press(q, 'y'); await q.click('.type-line >> text=Scroll'); await press(q, 'Escape'); for (const n of [43, 45]) await q.waitForSelector(`.book[data-text="t-moby-dick-${n}"]`); const last = await q.evaluate(() => { const P = AX.state.page, end = P.page.getBoundingClientRect().bottom, b = [...P.col.querySelectorAll('.blk')].findLast((x) => end - x.getBoundingClientRect().top > 420), s = document.querySelector('.page-run'); s.scrollTop += b.getBoundingClientRect().top - s.getBoundingClientRect().top + 12; return b.dataset.block; });
   await settle(q); await settle(q); equal((await at(q)).block, last, 'at the end'); await q.evaluate(() => AX.go('#library')); await q.waitForSelector('.page.library'); await q.evaluate(() => AX.go('#reader/w-moby-dick')); await q.waitForSelector('.book[data-text="t-moby-dick-45"]');
   const top = await q.evaluate((id) => document.querySelector(`[data-block="${id}"]`).getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top, last); ok(top > -40 && top < 40, 'its words stand at the head of the page: ' + top); await q.close();
-  const p = await t.page(M + '42?at=t-moby-dick-42:9'), was = await at(p); await p.waitForResponse((r) => r.url().endsWith('/api/state') && r.request().postData()?.includes('place.')); await p.goto(t.base + '/ui/index.html#library'); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/w-moby-dick')); await p.waitForSelector('.book .blk'); await settle(p); const x = await at(p); equal([x.textId, x.block, x.at], [was.textId, was.block, was.at], 'place');
+  const p = await t.page(M + '42?at=t-moby-dick-42:9'), was = await at(p); await kept(p, '"block":"t-moby-dick-42:9"'); await p.goto(t.base + '/ui/index.html#library'); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/w-moby-dick')); await p.waitForSelector('.book .blk'); await settle(p); const x = await at(p); equal([x.textId, x.block, x.at], [was.textId, was.block, was.at], 'place');
 });
 await t.finish();

@@ -31,6 +31,8 @@ export async function openReader(books = ['w-moby-dick'], beside = null) {
 }
 // The paragraph and offset at the top of the page, as the Reader itself reports it.
 export const at = (p) => p.evaluate(() => { const f = window.AX.state.page.flow, x = f.place(); return { textId: x.textId, block: x.block, at: x.at, sheet: x.sheet, sheets: x.sheets, book: x.book }; });
+// Waits until the server has kept a state that holds these words, whether that was a moment ago or is still to come.
+export const kept = (p, words) => p.waitForFunction(async (w) => JSON.stringify(await (await fetch('/api/state')).json()).includes(w), words, { polling: 100 });
 // Selects words of a paragraph (counted in the book's own text).
 export const select = (p, block, words) => p.evaluate(async ([id, w]) => {
   const { rangeOf } = await import('/ui/reader/offsets.js'); const el = document.querySelector(`[data-block="${id}"]`), s = el._text.indexOf(w); if (s < 0) throw new Error('not in the paragraph: ' + w);
