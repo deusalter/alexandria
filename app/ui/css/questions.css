@@ -16,7 +16,7 @@
 
 /* Laying a passage from the Reader with a question or claim: one quiet leaf over the text. */
 .ev-pick { position: absolute; z-index: 26; width: calc(340 * var(--u, 1px)); max-width: calc(100% - 2 * var(--s-4)); max-height: min(calc(420 * var(--u, 1px)), calc(100% - 88 * var(--u, 1px))); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); font-family: var(--f-label); font-size: var(--t-2); line-height: var(--l-2); }
-.ev-pick.busy { opacity: .65; pointer-events: none; }
+.ev-pick.busy { opacity: .65; cursor: progress; }
 .ev-head { display: flex; align-items: center; padding: var(--s-1) var(--s-2) 0 calc(var(--s-4) - var(--s-2)); border-bottom: 1px solid var(--rule); }
 .ev-sides { display: flex; gap: var(--s-2); }
 .ev-side { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--control-h, 36px); min-height: var(--control-h, 36px); padding: 0 var(--s-2); color: var(--ink-soft); }

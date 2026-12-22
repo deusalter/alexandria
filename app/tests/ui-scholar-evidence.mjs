@@ -26,6 +26,13 @@ fs.writeFileSync(
   path.join(msDir, 'manuscript.json'),
   JSON.stringify({ id: 'ms-essay', title: 'On Memory', kind: 'essay', parts: [], chapters: [{ id: 'ms-essay/01', n: 1, title: 'On Memory', file: '01.md' }] })
 );
+const ms2Dir = path.join(root, 'manuscripts', 'ms-second');
+fs.mkdirSync(ms2Dir, { recursive: true });
+fs.writeFileSync(path.join(ms2Dir, '01.md'), '# The Harbor\n\nSecond draft.\n');
+fs.writeFileSync(
+  path.join(ms2Dir, 'manuscript.json'),
+  JSON.stringify({ id: 'ms-second', title: 'The Harbor', kind: 'essay', parts: [], chapters: [{ id: 'ms-second/01', n: 1, title: 'The Harbor', file: '01.md' }] })
+);
 
 const server = await startRealServer({ archiveDir: root, keepArchive: true });
 const notesOnDisk = () => {
@@ -155,6 +162,121 @@ try {
     await p.click('.read-status button:has-text("Questions")');
     await p.waitForSelector('.ask-supports .ask-one blockquote');
     ok((await p.textContent('.ask-side .on')).includes('Can writing preserve memory?'), 'new question opened directly');
+  });
+
+  await check('after writing in Studio (last.studio = draft/chapter), new question targets that draft and slow list / retry / double-click / keys behave cleanly', async () => {
+    // Open second draft (no questions yet) in Studio so last.studio becomes "ms-second/01"
+    await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#studio/ms-second`, { timeout: 45000 });
+    await p.waitForSelector('.writing-page .cm-content');
+    await p.click('.writing-page .cm-content');
+    await p.waitForFunction(() => /^#studio\/ms-second\//.test(location.hash));
+    // Navigate in-app (same as clicking Library/Reader) so store state stays live
+    await p.evaluate((bId) => { location.hash = `#reader/t-phaedrus-1?at=${encodeURIComponent(bId)}`; }, SECOND_BLOCK);
+    await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
+    await p.keyboard.press('e');
+    await p.waitForSelector('.ev-pick');
+    // Reader shortcut 'm' must not fire behind an open picker
+    const marksBefore = await p.locator(`[data-block="${SECOND_BLOCK}"] mark.hl`).count();
+    await p.focus('.ev-row');
+    await p.keyboard.press('m');
+    equal(await p.locator(`[data-block="${SECOND_BLOCK}"] mark.hl`).count(), marksBefore, 'm key blocked while picker is open');
+
+    await p.fill('.ev-new', 'Why build harbors?');
+    await p.press('.ev-new', 'Enter');
+    await p.waitForSelector('.ev-pick', { state: 'detached' });
+    await p.click('.read-status button:has-text("Questions")');
+    await p.waitForSelector('.ask-supports .ask-one blockquote');
+    equal(await p.evaluate(() => location.hash), '#questions/ms-second', 'filed under active Studio draft ms-second');
+    ok((await p.textContent('.ask-side .on')).includes('Why build harbors?'), 'new question shown under ms-second');
+
+    // Slow GET /api/scholar/projects must not create a second duplicate project for ms-second
+    await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#reader/t-phaedrus-1?at=${encodeURIComponent(SECOND_BLOCK)}`, { timeout: 45000 });
+    await p.route('**/api/scholar/projects', async (r) => {
+      if (r.request().method() === 'GET') await new Promise((x) => setTimeout(x, 500));
+      await r.continue();
+    });
+    await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
+    await p.keyboard.press('e');
+    await p.waitForSelector('.ev-pick');
+    await p.fill('.ev-new', 'Before list arrives?');
+    await p.press('.ev-new', 'Enter');
+    await p.waitForSelector('.ev-pick', { state: 'detached' });
+    await p.unrouteAll({ behavior: 'wait' });
+    const projDirs = fs.readdirSync(path.join(root, 'scholar', 'projects'));
+    const secondProjs = projDirs.filter((d) => {
+      const pj = JSON.parse(fs.readFileSync(path.join(root, 'scholar', 'projects', d, 'project.json'), 'utf8'));
+      return pj.manuscriptId === 'ms-second';
+    });
+    equal(secondProjs.length, 1, 'no duplicate project created while list is loading: ' + secondProjs.join(','));
+
+    // Retrying after a failed evidence POST reuses the created question without duplicating it
+    let postCount = 0;
+    await p.route('**/api/scholar/projects/*/notes', async (r) => {
+      if (r.request().method() === 'POST' && ++postCount === 2) {
+        return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Temporary failure"}' });
+      }
+      await r.continue();
+    });
+    await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
+    await p.keyboard.press('e');
+    await p.waitForSelector('.ev-pick');
+    await p.fill('.ev-new', 'Once only?');
+    await p.press('.ev-new', 'Enter');
+    await p.waitForFunction(() => /Temporary failure/.test(document.querySelector('.ev-say')?.textContent || ''));
+    await p.unrouteAll({ behavior: 'wait' });
+    await p.press('.ev-new', 'Enter');
+    await p.waitForSelector('.ev-pick', { state: 'detached' });
+    const onceFiles = notesOnDisk().filter((f) => f.includes('Once only?'));
+    equal(onceFiles.length, 1, 'retrying failed evidence does not duplicate question');
+
+    // Double-clicking a question still confirms "Laid for."
+    await selectInReader(p, SECOND_BLOCK, SECOND_WORDS);
+    await p.keyboard.press('e');
+    await p.waitForSelector('.ev-row.ev-q');
+    await p.dblclick('.ev-row.ev-q:has-text("Why build harbors?")');
+    await p.waitForSelector('.ev-pick', { state: 'detached' });
+    await p.waitForFunction(() => /Laid for\./.test(document.querySelector('.read-status')?.textContent || ''));
+  });
+
+  await check('with no draft in the archive, laid evidence opens in Questions from the confirmation and Ctrl+K, and links back to the Reader', async () => {
+    const noDraftRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-ev-nodraft-'));
+    fs.cpSync(SEED, path.join(noDraftRoot, 'books', 'w-phaedrus'), { recursive: true });
+    const s2 = await startRealServer({ archiveDir: noDraftRoot, keepArchive: true });
+    try {
+      const c2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+      await authenticateContext(c2, s2);
+      const p2 = await c2.newPage();
+      p2.setDefaultTimeout(15000);
+      p2.on('pageerror', (e) => errors.push(e.message));
+
+      await p2.goto(`${s2.baseUrl}/ui/index.html?theme=mordant&nohint#reader/t-phaedrus-1?at=${encodeURIComponent(SECOND_BLOCK)}`, { timeout: 45000 });
+      await selectInReader(p2, SECOND_BLOCK, SECOND_WORDS);
+      await p2.keyboard.press('e');
+      await p2.waitForSelector('.ev-pick');
+      await p2.fill('.ev-new', 'Standalone question?');
+      await p2.press('.ev-new', 'Enter');
+      await p2.waitForSelector('.ev-pick', { state: 'detached' });
+      await p2.waitForSelector('.read-status button:has-text("Questions")');
+      await p2.click('.read-status button:has-text("Questions")');
+      await p2.waitForSelector('.ask-supports .ask-one blockquote');
+      ok((await p2.textContent('.ask-side .on')).includes('Standalone question?'), 'standalone question opened');
+      ok((await p2.textContent('.ask-supports .ask-one blockquote')).includes(SECOND_WORDS), 'standalone evidence shown');
+
+      // Book link opens back in Reader at the exact block
+      await p2.click('.ask-supports .ask-one .ask-foot a');
+      await p2.waitForSelector(`[data-block="${SECOND_BLOCK}"]`);
+
+      // Later reachable from Reader via Ctrl+K -> Questions
+      await p2.keyboard.press('Control+k');
+      await p2.keyboard.type('questions');
+      await p2.locator('[role=option]:has-text("Questions")').first().click();
+      await p2.waitForSelector('.ask-supports .ask-one blockquote');
+      ok((await p2.textContent('.ask-side .on')).includes('Standalone question?'), 'reachable later via Ctrl+K');
+      await c2.close();
+    } finally {
+      await s2.stop(false);
+      fs.rmSync(noDraftRoot, { recursive: true, force: true });
+    }
   });
 
   await check('no page errors', () => equal(errors, [], 'page errors'));

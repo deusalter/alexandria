@@ -49,18 +49,24 @@ export function createEvidencePicker({ A, api, store, go }) {
     opener = null;
   }
 
+  function preferredManuscriptId() {
+    const raw = String(store?.get?.('last.studio', '') || '').split('/')[0].trim();
+    if (raw && /^ms-[^/]+$/.test(raw) && A.get?.(raw)?.title) return raw;
+    const first = (A.manuscripts || []).find((m) => m?.id && m?.title);
+    return first ? first.id : null;
+  }
+
   function preferredManuscript() {
-    const last = store?.get?.('last.studio', null);
-    if (last && A.get?.(last)?.title) return A.get(last);
-    return (A.manuscripts || []).find((m) => m?.id && m?.title) || null;
+    const id = preferredManuscriptId();
+    return id ? A.get(id) : null;
   }
 
   async function loadGroups() {
     const { projects = [] } = await api('GET', PROJECTS);
-    const preferred = store?.get?.('last.studio', null);
+    const preferred = preferredManuscriptId();
     const ordered = [...projects].sort((a, b) => {
-      if (a.manuscriptId === preferred && b.manuscriptId !== preferred) return -1;
-      if (b.manuscriptId === preferred && a.manuscriptId !== preferred) return 1;
+      if (preferred && a.manuscriptId === preferred && b.manuscriptId !== preferred) return -1;
+      if (preferred && b.manuscriptId === preferred && a.manuscriptId !== preferred) return 1;
       return String(a.title || '').localeCompare(String(b.title || ''));
     });
     const loaded = await Promise.all(
@@ -73,7 +79,7 @@ export function createEvidencePicker({ A, api, store, go }) {
         }
       })
     );
-    return loaded;
+    return { projects: ordered, groups: loaded };
   }
 
   function open({ sel, page, rect, host, say, hide }) {
@@ -93,7 +99,9 @@ export function createEvidencePicker({ A, api, store, go }) {
     const pageLabel = pageLabelAt(page, blockId, start);
 
     let side = 'supports';
-    let groups = [];
+    let allProjects = [];
+    let loadState = 'loading';
+    let pending = null; // { title, project, question } reused if evidence POST fails and user retries
 
     const sideButtons = [
       ['supports', 'For'],
@@ -126,11 +134,13 @@ export function createEvidencePicker({ A, api, store, go }) {
       }
     });
 
+    const targetMs = preferredManuscript();
+    const newHint = (A.manuscripts || []).length > 1 && targetMs?.title ? `A new question — ${targetMs.title}` : 'A new question';
     const shut = h('button', { type: 'button', class: 'ev-shut', 'aria-label': 'Close', onclick: () => close(true) }, '×');
     const head = h('div', { class: 'ev-head' }, sidesEl, shut);
     const noteInput = h('input', { type: 'text', class: 'ev-note', placeholder: 'A note', 'aria-label': 'A note', spellcheck: 'true' });
     const listEl = h('div', { class: 'ev-list', role: 'list' });
-    const newInput = h('input', { type: 'text', class: 'ev-new', placeholder: 'A new question', 'aria-label': 'A new question', spellcheck: 'true' });
+    const newInput = h('input', { type: 'text', class: 'ev-new', placeholder: newHint, 'aria-label': 'A new question', spellcheck: 'true' });
     const sayEl = h('p', { class: 'ev-say', role: 'status' });
 
     const el = h('div', { class: 'ev-pick', role: 'dialog', 'aria-label': 'Evidence', tabindex: '-1' }, head, noteInput, listEl, newInput, sayEl);
@@ -165,19 +175,46 @@ export function createEvidencePicker({ A, api, store, go }) {
           links: [link],
         });
         if (dead || pop !== el) return;
-        const msId = project.manuscriptId && A.get?.(project.manuscriptId)?.title ? project.manuscriptId : null;
-        if (msId) focusQuestion(msId, questionId, claimId);
+        const hasValidMs = Boolean(project.manuscriptId && A.get?.(project.manuscriptId)?.title);
+        const scopeId = hasValidMs ? project.manuscriptId : project.id;
+        focusQuestion(scopeId, questionId, claimId);
         close(false);
         getSelection()?.removeAllRanges();
         say?.(
           side === 'contradicts' ? 'Laid against.' : 'Laid for.',
-          msId ? { word: 'Questions', fn: () => go('#questions/' + msId) } : null
+          { word: 'Questions', fn: () => go('#questions/' + encodeURIComponent(scopeId)) }
         );
       } catch (e) {
         saving = false;
         el.classList.remove('busy');
         if (!dead && pop === el) sayEl.textContent = 'It could not be kept. ' + (e?.message || '');
       }
+    }
+
+    async function ensureTargetProject() {
+      if (loadState === 'loading') await loadPromise;
+      if (loadState !== 'ready') {
+        const { projects = [] } = await api('GET', PROJECTS);
+        allProjects = projects;
+        loadState = 'ready';
+      }
+      const ms = preferredManuscript();
+      if (ms) {
+        let project = allProjects.find((p) => p.manuscriptId === ms.id) || null;
+        if (!project) {
+          const created = await api('POST', PROJECTS, { title: ms.title, manuscriptId: ms.id });
+          project = created.project;
+          allProjects.push(project);
+        }
+        return project;
+      }
+      let project = allProjects.find((p) => !p.manuscriptId) || null;
+      if (!project) {
+        const created = await api('POST', PROJECTS, { title: 'Research' });
+        project = created.project;
+        allProjects.push(project);
+      }
+      return project;
     }
 
     async function createAndLay() {
@@ -187,16 +224,21 @@ export function createEvidencePicker({ A, api, store, go }) {
       sayEl.textContent = '';
       el.classList.add('busy');
       try {
-        let project = groups[0]?.project || null;
-        if (!project) {
-          const ms = preferredManuscript();
-          const created = await api('POST', PROJECTS, ms ? { title: ms.title, manuscriptId: ms.id } : { title: 'Research' });
-          project = created.project;
+        let project;
+        let madeQ;
+        if (pending && pending.title === qTitle) {
+          project = pending.project;
+          madeQ = pending.question;
+        } else {
+          project = await ensureTargetProject();
+          if (dead || pop !== el) return;
+          madeQ = (await api('POST', `${PROJECTS}/${encodeURIComponent(project.id)}/notes`, {
+            kind: 'question',
+            title: qTitle,
+          })).note;
+          pending = { title: qTitle, project, question: madeQ };
         }
-        const madeQ = (await api('POST', `${PROJECTS}/${encodeURIComponent(project.id)}/notes`, {
-          kind: 'question',
-          title: qTitle,
-        })).note;
+        if (dead || pop !== el) return;
         saving = false;
         await layEvidence({ project, parentId: madeQ.id, questionId: madeQ.id, claimId: null });
       } catch (e) {
@@ -238,7 +280,7 @@ export function createEvidencePicker({ A, api, store, go }) {
       }
     });
 
-    const onDown = (e) => { if (pop && !pop.contains(e.target)) close(false); };
+    const onDown = (e) => { if (pop && !saving && !pop.contains(e.target)) close(false); };
     const onResize = () => { if (pop === el) clampBox(el, host, rect); };
     document.addEventListener('pointerdown', onDown, true);
     window.addEventListener('resize', onResize);
@@ -247,10 +289,11 @@ export function createEvidencePicker({ A, api, store, go }) {
       window.removeEventListener('resize', onResize);
     };
 
-    loadGroups().then((loaded) => {
+    const loadPromise = loadGroups().then(({ projects, groups }) => {
       if (dead || pop !== el) return;
-      groups = loaded;
-      const nonEmpty = loaded.filter((g) => g.questions.length > 0);
+      allProjects = projects;
+      loadState = 'ready';
+      const nonEmpty = groups.filter((g) => g.questions.length > 0);
       const showProjectHead = nonEmpty.length > 1;
       const nodes = [];
       for (const { project, questions } of nonEmpty) {
@@ -282,12 +325,17 @@ export function createEvidencePicker({ A, api, store, go }) {
       }
       listEl.replaceChildren(...nodes);
       clampBox(el, host, rect);
-      (listEl.querySelector('.ev-row') || newInput).focus({ preventScroll: true });
+      if (!el.contains(document.activeElement) || document.activeElement === el) {
+        (listEl.querySelector('.ev-row') || newInput).focus({ preventScroll: true });
+      }
     }).catch((e) => {
       if (dead || pop !== el) return;
+      loadState = 'failed';
       sayEl.textContent = 'Questions could not be read. ' + (e?.message || '');
       clampBox(el, host, rect);
-      newInput.focus({ preventScroll: true });
+      if (!el.contains(document.activeElement) || document.activeElement === el) {
+        newInput.focus({ preventScroll: true });
+      }
     });
   }
 
@@ -300,7 +348,7 @@ export function createEvidencePicker({ A, api, store, go }) {
     key(e, reader) {
       if (pop) {
         if (e.key === 'Escape') { e.preventDefault(); close(true); return true; }
-        return false;
+        return !e.ctrlKey && !e.metaKey && !e.altKey;
       }
       if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return false;
       if (e.key.toLowerCase() !== 'e' || e.target?.closest?.(EDIT)) return false;
