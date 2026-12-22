@@ -63,6 +63,9 @@ export const BOILERPLATE_BLOCK_RE = new RegExp(
     'pglaf',
     'distributed proofreading',
     'transcriber[’\']s note',
+    'combination of etexts',
+    'contained both footnotes and endnotes',
+    'renumbered in continuous series',
     'produced by .+ online distributed',
     'end of (?:the )?project gutenberg',
     'start of (?:this|the) project gutenberg',
@@ -218,6 +221,22 @@ export function extractContentTokens(text, { includeDialogueFiller = false } = {
   return { words, tokens, stems };
 }
 
+function buildAuthorSurnameRe(workAuthor, global = false) {
+  if (!workAuthor) return null;
+  const rawParts = String(workAuthor)
+    .trim()
+    .replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\-\s]/g, ' ')
+    .split(/\s+/)
+    .filter((p) => p.length >= 4);
+  const last = rawParts.pop();
+  if (!last) return null;
+  const titled = last[0].toUpperCase() + last.slice(1).toLowerCase();
+  const upper = last.toUpperCase();
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = titled === upper ? `\\b${esc(titled)}\\b` : `\\b(?:${esc(titled)}|${esc(upper)})\\b`;
+  return new RegExp(pattern, global ? 'g' : '');
+}
+
 /**
  * Detect whether a chapter looks like edition frontmatter/backmatter/TOC/editorial commentary
  * rather than the work's own text.
@@ -227,38 +246,55 @@ export function isBoilerplateChapter(textObj, workAuthor = '') {
   const title = String(textObj.title || '').trim();
   const blocks = Array.isArray(textObj.blocks) ? textObj.blocks : [];
   if (blocks.length === 0) return true;
+
+  const blockText = (b) => (b && b.lines ? b.lines.map((l) => (typeof l === 'string' ? l : (l?.text || ''))).join(' ') : String(b?.text || ''));
+  const authorReSingle = buildAuthorSurnameRe(workAuthor, false);
+  const authorReGlobal = buildAuthorSurnameRe(workAuthor, true);
+
   if (title && BOILERPLATE_CHAPTER_TITLE_RE.test(title)) {
-    if (/^introduction$/i.test(title)) {
-      const sample = blocks.slice(0, 3).map((b) => b.text || '').join(' ');
-      if (/\b(?:treatise|published|edition|author|born in|was written|biography|readers of)\b/i.test(sample)) {
+    if (/^introduction\.?$/i.test(title)) {
+      const sample = blocks.slice(0, 5).map(blockText).join(' ');
+      const explicitEditor = /\b(?:translated by|edited by|introduction by|prefatory note by|biographical (?:note|sketch)|editor['’]s note|translator['’]s (?:note|preface))\b/i.test(sample);
+      if (explicitEditor) return true;
+
+      const authorThirdPerson = authorReSingle ? authorReSingle.test(sample) : false;
+      const firstPersonI = (sample.match(/\bI\b/g) || []).length;
+      // Preserve an author's own first-person Introduction (e.g., Darwin's Origin of Species
+      // or a writer's own opening essay) even if it mentions "works of", "criticism", or "published".
+      if (firstPersonI >= 2 && !authorThirdPerson) {
+        return false;
+      }
+
+      const hasEditorialCue = /\b(?:treatise|published|edition|author|born in|was written|biography|readers of|dialogues?|symposium|translator|writings? of|works? of|seventeenth century|eighteenth century|nineteenth century|literary history|criticism|commentary)\b/i.test(sample);
+      if ((hasEditorialCue && firstPersonI === 0) || (authorThirdPerson && firstPersonI <= 1)) {
         return true;
       }
-      return false;
+      // Fall through to general third-person commentary check
+    } else {
+      return true;
     }
-    return true;
   }
 
   // Detect unlabeled editorial introductions/critical commentary written in third person about the work's author
   // (e.g., Jowett's introduction to Plato's Phaedrus or critics' opinions of Emerson).
-  if (workAuthor && blocks.length >= 4) {
-    const surname = normalizeText(workAuthor).split(/\s+/).filter((p) => p.length >= 4).pop();
-    if (surname) {
-      const opening = blocks.slice(0, 4).map((b) => (b.lines ? b.lines.map((l) => l.text).join(' ') : (b.text || ''))).join(' ');
-      const authorRe = new RegExp(`\\b${surname}\\b`, 'gi');
-      const authorHits = (opening.match(authorRe) || []).length;
-      const commentaryRe = /\b(?:dialogues?|treatise|writings? of|works? of|philosophy of|poetical works|later writings|critic|criticism|biograph|edition|translated)\b/gi;
-      const commentaryHits = (opening.match(commentaryRe) || []).length;
-      if (authorHits >= 2 && commentaryHits >= 2) {
-        return true;
-      }
+  if (authorReGlobal && blocks.length >= 4) {
+    const opening = blocks.slice(0, 5).map(blockText).join(' ');
+    const firstPersonI = (opening.match(/\bI\b/g) || []).length;
+    const authorHits = (opening.match(authorReGlobal) || []).length;
+    const commentaryRe = /\b(?:dialogues?|treatise|writings? of|works? of|philosophy of|poetical works|later writings|critic|criticism|biograph|edition|translated|literary history)\b/gi;
+    const commentaryHits = (opening.match(commentaryRe) || []).length;
+    if (authorHits >= 2 && commentaryHits >= 2 && firstPersonI <= 1) {
+      return true;
     }
   }
 
-  // Very short frontmatter chapters like "Section 1" containing only title/author lines
-  const words = typeof textObj.words === 'number' ? textObj.words : 0;
-  if (blocks.length <= 5 && words < 55) {
-    const joined = blocks.map((b) => (b.lines ? b.lines.map((l) => l.text).join(' ') : (b.text || ''))).join(' ');
-    if (BOILERPLATE_BLOCK_RE.test(joined) || /^section\s+\d+$/i.test(title)) {
+  // Short frontmatter/endmatter chapters where every block is boilerplate or tiny edition notes
+  if (blocks.length <= 6) {
+    const nonBoilerplate = blocks.filter((b) => !isBoilerplateBlock(blockText(b), { kind: b?.kind || 'p', isHuman: false }));
+    if (nonBoilerplate.length === 0) return true;
+    const joined = blocks.map(blockText).join(' ');
+    const words = typeof textObj.words === 'number' ? textObj.words : countWords(joined);
+    if (blocks.length <= 5 && words < 55 && (BOILERPLATE_BLOCK_RE.test(joined) || /^section\s+\d+$/i.test(title))) {
       return true;
     }
   }

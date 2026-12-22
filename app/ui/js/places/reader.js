@@ -11,7 +11,6 @@ import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { mount as openReader, waiting } from '../../reader/index.js';
-import { chooseBook } from './library.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the same words stay under the eye.
 let now = null; // { host, arg, reader, page, arriving, leaving, kept }; no reader yet while a book's chapters are on their way
@@ -63,13 +62,14 @@ const context = shell => ({
   replace: (address, more) => { if (state.route.surface !== 'reader') return; shell.replace(address, more); if (now) now.arg = state.route.arg; },
   quiet: yes => document.body.classList.toggle('quiet', yes),
   over: e => ['theme-menu', 'hand'].some(isShown) || (askOpen() && /^([kcx]|escape)$/i.test(e.key)),
-  empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', { label: 'Import', onclick: chooseBook }))),
+  empty: host => host.append(h('div', { class: 'page reading reader' }, emptyState('No book open.', { label: 'Choose a book', onclick: () => go('#library') }))),
 });
 
 // ---------- what to open ----------
 /** What an address opens: the chapter or book it names, else the chapter you had last, else the first book with chapters. */
 const chaptersIn = work => work.chapterCount ?? (work.anchorTexts || []).length;
-const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && chaptersIn(A.get(id)) > 0));
+const indexing = () => Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
+const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && (chaptersIn(A.get(id)) > 0 || (indexing() && !A.isWorkTextsLoaded(id)))));
 const toOpen = arg => [arg, lastText('reader'), defaultText(), ...A.works.map(w => w.id)].find(readable) || null;
 /** Whether the list of its book's chapters is here. */
 const listed = id => { const x = A.get(id); return !!x && A.isWorkTextsLoaded(x.workId || x.id); };
