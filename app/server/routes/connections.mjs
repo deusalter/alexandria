@@ -149,6 +149,9 @@ export const routes = [
       if (updated.mode !== 'daily') {
         const sched = getDiscoveryScheduler(archiveDir);
         if (sched && typeof sched.abortActive === 'function') sched.abortActive();
+        if (updated.mode !== 'off') {
+          abortActiveWhileWriting(archiveDir, 'Unasked discovery work was turned off.', { unaskedOnly: true });
+        }
       }
       const payload = await buildSettingsPayload(archiveDir);
       sendJson(res, 200, payload);
@@ -458,12 +461,21 @@ export const routes = [
       let limit;
       if (body.limit !== undefined && body.limit !== null) {
         const n = Number(body.limit);
-        if (!Number.isInteger(n) || n < 1 || n > 2) {
-          throw httpError(400, 'limit must be 1 or 2.');
+        if (!Number.isInteger(n) || n < 1 || n > 5) {
+          throw httpError(400, 'limit must be an integer between 1 and 5.');
         }
         limit = n;
       }
       const judge = Boolean(body.judge);
+      const asked = Boolean(body.asked);
+      let maxJudge;
+      if (body.maxJudge !== undefined && body.maxJudge !== null) {
+        const mj = Number(body.maxJudge);
+        if (!Number.isInteger(mj) || mj < 1 || mj > 5) {
+          throw httpError(400, 'maxJudge must be an integer between 1 and 5.');
+        }
+        maxJudge = mj;
+      }
       let agent = null;
       if (body.agent !== undefined && body.agent !== null) {
         agent = normalizeAgentId(body.agent);
@@ -488,8 +500,11 @@ export const routes = [
           dismissedRefs: body.dismissedRefs || [],
           limit,
           judge,
+          asked,
+          maxJudge,
           agent,
           runner: testRunner,
+          powerProbe: testPowerProbe,
           signal: ac.signal,
         });
         if (!res.writableEnded) sendJson(res, 200, result);

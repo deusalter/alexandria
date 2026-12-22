@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { monitorEventLoopDelay } from 'node:perf_hooks';
 
 import { startServer } from '../server/index.mjs';
 import {
@@ -487,12 +488,13 @@ async function run() {
         });
       };
 
-      // Mode is 'off' by default -> ZERO calls!
+      // Mode is 'off' by default -> ZERO calls (even when asked: true)!
       const offRes = await findWhileWriting(tmpArch, {
         paragraph: contraPara,
         manuscriptId: 'ms-essay',
         chapterId: 'ms-essay/01',
         judge: true,
+        asked: true,
         runner: mockRunner,
       });
       assert.equal(calls, 0, 'mode: off must make zero agent calls');
@@ -500,24 +502,57 @@ async function run() {
       assert.equal(offRes.agentSkippedReason, 'mode-off');
       assert.notEqual(offRes.items[0]?.relation, 'contradicts');
 
-      // Turn mode to 'ask' with ceiling 1 -> agent judges once and returns 'contradicts'
+      // Mode 'ask' disallows unasked judgement (judge: true without asked: true) -> ZERO calls!
       await updateDiscoverySettings(tmpArch, { mode: 'ask', ceiling: 1 });
-      const judgedRes = await findWhileWriting(tmpArch, {
+      const unaskedInAskRes = await findWhileWriting(tmpArch, {
         paragraph: contraPara,
         manuscriptId: 'ms-essay',
         chapterId: 'ms-essay/01',
         judge: true,
         runner: mockRunner,
       });
+      assert.equal(calls, 0, 'mode: ask must disallow unasked while-writing judgement');
+      assert.equal(unaskedInAskRes.judged, false);
+      assert.equal(unaskedInAskRes.agentSkippedReason, 'unasked-disallowed');
+      assert.notEqual(unaskedInAskRes.items[0]?.relation, 'contradicts');
+
+      // Mode 'daily' on battery with respectBattery: true disallows unasked judgement -> ZERO calls!
+      await updateDiscoverySettings(tmpArch, { mode: 'daily', ceiling: 1, respectBattery: true });
+      const batteryRes = await findWhileWriting(tmpArch, {
+        paragraph: contraPara,
+        manuscriptId: 'ms-essay',
+        chapterId: 'ms-essay/01',
+        judge: true,
+        powerProbe: async () => ({ onBattery: true, source: 'test' }),
+        runner: mockRunner,
+      });
+      assert.equal(calls, 0, 'Unasked while-writing judgement must pause on battery when respectBattery is true');
+      assert.equal(batteryRes.judged, false);
+      assert.equal(batteryRes.agentSkippedReason, 'battery');
+      assert.notEqual(batteryRes.items[0]?.relation, 'contradicts');
+
+      // Mode 'daily' on mains power with ceiling 1 -> agent judges once and returns 'contradicts'
+      const judgedRes = await findWhileWriting(tmpArch, {
+        paragraph: contraPara,
+        manuscriptId: 'ms-essay',
+        chapterId: 'ms-essay/01',
+        judge: true,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
+        runner: mockRunner,
+      });
       assert.equal(calls, 1, 'Expected exactly 1 agent call');
       assert.equal(judgedRes.judged, true);
-      assert.equal(judgedRes.items.length, 1);
+      assert.ok(judgedRes.items.length >= 1 && judgedRes.items.length <= 5);
       assert.equal(judgedRes.items[0].relation, 'contradicts');
       assert.equal(judgedRes.items[0].agent, 'claude');
       assert.equal(
         phaedrusBlock.slice(judgedRes.items[0].start, judgedRes.items[0].end),
         judgedRes.items[0].quote
       );
+      if (judgedRes.items.length > 1) {
+        assert.equal(judgedRes.items[1].judged, false, 'Ceiling of 1 must leave remaining items unjudged');
+        assert.notEqual(judgedRes.items[1].relation, 'contradicts');
+      }
 
       // Verify outbound privacy ledger recorded the call
       const outbound = await listOutbound(tmpArch, { limit: 10 });
@@ -529,6 +564,7 @@ async function run() {
         manuscriptId: 'ms-essay',
         chapterId: 'ms-essay/01',
         judge: true,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
         runner: mockRunner,
       });
       assert.equal(calls, 1, 'Daily ceiling must prevent further agent calls');
@@ -536,18 +572,21 @@ async function run() {
       assert.equal(ceilRes.agentSkippedReason, 'ceiling');
       assert.notEqual(ceilRes.items[0]?.relation, 'contradicts');
 
-      // Raise ceiling and test agent returning relevant:false -> silence
+      // Raise ceiling and test agent returning relevant:false on every candidate -> silence
       await updateDiscoverySettings(tmpArch, { ceiling: 10 });
+      const callsBeforeSilent = calls;
       const silentJudgeRes = await findWhileWriting(tmpArch, {
         paragraph: contraPara,
         manuscriptId: 'ms-essay',
         judge: true,
+        maxJudge: 3,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
         runner: async () => {
           calls++;
           return JSON.stringify({ relevant: false, relation: 'none' });
         },
       });
-      assert.equal(calls, 2);
+      assert.ok(calls > callsBeforeSilent, 'Expected agent to judge candidates');
       assert.equal(silentJudgeRes.judged, true);
       assert.equal(silentJudgeRes.silent, true);
       assert.equal(silentJudgeRes.items.length, 0);
@@ -557,6 +596,8 @@ async function run() {
         paragraph: contraPara,
         manuscriptId: 'ms-essay',
         judge: true,
+        maxJudge: 1,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
         runner: async () => JSON.stringify({
           relevant: true,
           relation: 'contradicts',
@@ -569,32 +610,36 @@ async function run() {
 
       // Privacy exclusion on candidate linked-note folder -> offline still finds locally, judge makes ZERO calls & leaks nothing!
       await setFolderAgentAccess(tmpArch, 'private', false);
+      const callsBeforePriv = calls;
       const celloPara =
         'Acoustic resonance inside cedar cello soundboxes depends on asymmetric bass-bar tension and aged spruce varnish elasticity over decades.';
       const privNoteRes = await findWhileWriting(tmpArch, {
         paragraph: celloPara,
         manuscriptId: 'ms-essay',
         judge: true,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
         runner: async () => {
           calls++;
           return JSON.stringify({ relevant: true, relation: 'contradicts' });
         },
       });
-      assert.equal(calls, 2, 'Excluded note folder must never be sent to an agent');
+      assert.equal(calls, callsBeforePriv, 'Excluded note folder must never be sent to an agent');
       assert.equal(privNoteRes.judged, false);
       assert.equal(privNoteRes.agentSkippedReason, 'excluded');
       assert.equal(privNoteRes.items[0].ref, 'note:private/cello.md');
       assert.notEqual(privNoteRes.items[0].relation, 'contradicts');
 
-      // Privacy exclusion on candidate book -> ZERO calls!
+      // Privacy exclusion on candidate book -> ZERO calls for that excluded book!
       await setExclusion(tmpArch, 'w-phaedrus', true, { label: 'Phaedrus' });
       const privBookRes = await findWhileWriting(tmpArch, {
         paragraph: contraPara,
         manuscriptId: 'ms-essay',
         judge: true,
+        maxJudge: 1,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
         runner: mockRunner,
       });
-      assert.equal(calls, 2, 'Excluded book must never be sent to an agent');
+      assert.equal(calls, callsBeforePriv, 'Excluded book must never be sent to an agent');
       assert.equal(privBookRes.agentSkippedReason, 'excluded');
 
       // Privacy exclusion on the draft manuscript itself -> ZERO calls even for an allowed book!
@@ -604,9 +649,10 @@ async function run() {
         manuscriptId: 'ms-essay',
         chapterId: 'ms-essay/01',
         judge: true,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
         runner: mockRunner,
       });
-      assert.equal(calls, 2, 'Excluded draft manuscript must never be sent to an agent');
+      assert.equal(calls, callsBeforePriv, 'Excluded draft manuscript must never be sent to an agent');
       assert.equal(privDraftRes.agentSkippedReason, 'excluded');
 
       // Confirm private note text, title, and folder NEVER appeared in privacy/outbound.jsonl
@@ -624,6 +670,7 @@ async function run() {
         paragraph: 'Leadline hydrographic soundings along tidal estuaries reveal buried shoals and shifting sandbars long before charts register coastal erosion.',
         manuscriptId: 'ms-essay',
         judge: true,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
         runner: async ({ prompt }) => {
           sawPrompt = prompt;
           return JSON.stringify({ relevant: true, relation: 'agrees' });
@@ -640,18 +687,31 @@ async function run() {
         paragraph: 'Leadline hydrographic soundings along tidal estuaries reveal buried shoals and shifting sandbars long before charts register coastal erosion.',
         manuscriptId: 'ms-essay',
         judge: true,
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
         runner: async () => {
           calls++;
           return JSON.stringify({ relevant: true, relation: 'contradicts' });
         },
       });
-      assert.equal(calls, 2, 'Root note-folder:. exclusion must block agent judging of linked notes');
+      assert.equal(calls, callsBeforePriv, 'Root note-folder:. exclusion must block agent judging of linked notes');
       assert.equal(rootPrivRes.judged, false);
       assert.equal(rootPrivRes.agentSkippedReason, 'excluded');
       await setFolderAgentAccess(tmpArch, '.', true);
 
+      // Explicit asked: true IS allowed in mode: 'ask'
+      await updateDiscoverySettings(tmpArch, { mode: 'ask' });
+      const explicitAskRes = await findWhileWriting(tmpArch, {
+        paragraph: 'Leadline hydrographic soundings along tidal estuaries reveal buried shoals and shifting sandbars long before charts register coastal erosion.',
+        manuscriptId: 'ms-essay',
+        judge: true,
+        asked: true,
+        runner: async () => JSON.stringify({ relevant: true, relation: 'agrees' }),
+      });
+      assert.equal(explicitAskRes.judged, true);
+      assert.equal(explicitAskRes.items[0].relation, 'agrees');
+
       const settingsAfter = await getDiscoverySettings(tmpArch);
-      assert.equal(settingsAfter.usedToday, 4, 'Only genuinely dispatched calls should consume daily slots');
+      assert.equal(settingsAfter.usedToday, calls + 3, 'Only genuinely dispatched calls should consume daily slots');
     });
 
     // 8b. Hostile FTS5 punctuation, operators, accents, and non-Latin input never throw
@@ -738,9 +798,15 @@ async function run() {
       assert.equal(body.items.length, 1);
       assert.equal(body.items[0].workId, 'w-origin');
 
-      // Valid judged request with injected test runner
+      // Valid judged request with injected test runner (enable daily mode on mains power)
+      await authedFetch(srv, `${base}/api/discoveries/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'daily', ceiling: 20 }),
+      });
       setConnectionsTestHooks({
         runner: async () => JSON.stringify({ relevant: true, relation: 'contradicts' }),
+        powerProbe: async () => ({ onBattery: false, source: 'test' }),
       });
       const judgedHttp = await authedFetch(srv, `${base}/api/connections/while-writing`, {
         method: 'POST',
@@ -762,6 +828,7 @@ async function run() {
       let releaseRunner = null;
       const runnerStarted = new Promise((resolve) => {
         setConnectionsTestHooks({
+          powerProbe: async () => ({ onBattery: false, source: 'test' }),
           runner: ({ signal }) => new Promise((resRun, rejRun) => {
             resolve();
             signal?.addEventListener('abort', () => {
@@ -844,14 +911,22 @@ async function run() {
         )
       );
 
-      // Retain watched SQLite index (same as running server) and finish initial index sync
+      // Start real HTTP server on the 500-book + 200-note archive so we measure both
+      // answer speed AND event-loop / typing-activity responsiveness under load.
+      bigSrv = await startServer({ archiveDir: tmpBig, port: 0, quiet: true });
+      const bigBase = `http://${bigSrv.host}:${bigSrv.port}`;
       const idx = retainArchiveIndex(tmpBig, { watch: true });
       await idx.sync({ force: true });
       await idx.waitForColdIndex();
 
-      // Prime warm metadata cache once, then measure 5 distinct realistic paragraphs
-      await findWhileWriting(tmpBig, {
-        paragraph: 'The iniquity of oblivion blindly scattereth her poppy over monuments and urns.',
+      // Prime warm metadata cache once, then measure 4 distinct realistic paragraphs
+      // alongside continuous simulated typing ticks & event-loop delay monitoring.
+      await authedFetch(bigSrv, `${bigBase}/api/connections/while-writing`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          paragraph: 'The iniquity of oblivion blindly scattereth her poppy over monuments and urns.',
+        }),
       });
 
       const probes = [
@@ -877,10 +952,33 @@ async function run() {
         },
       ];
 
+      const hDelay = monitorEventLoopDelay({ resolution: 10 });
+      hDelay.enable();
+      const tickLatencies = [];
+      let keepTicking = true;
+      const ticker = (async () => {
+        while (keepTicking) {
+          const ts = performance.now();
+          await authedFetch(bigSrv, `${bigBase}/api/discoveries/activity`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
+          tickLatencies.push(performance.now() - ts);
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      })();
+
       const times = [];
       for (const p of probes) {
         const t0 = performance.now();
-        const res = await findWhileWriting(tmpBig, { paragraph: p.paragraph });
+        const resp = await authedFetch(bigSrv, `${bigBase}/api/connections/while-writing`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paragraph: p.paragraph, limit: 5 }),
+        });
+        assert.equal(resp.status, 200);
+        const res = await resp.json();
         const dt = performance.now() - t0;
         times.push(dt);
         if (p.expectSilent) {
@@ -894,14 +992,24 @@ async function run() {
         }
       }
 
+      keepTicking = false;
+      await ticker;
+      hDelay.disable();
+
       times.sort((a, b) => a - b);
+      tickLatencies.sort((a, b) => a - b);
       const medianMs = times[Math.floor(times.length / 2)];
       const maxMs = times[times.length - 1];
-      console.log(`  [500-book benchmark] median=${medianMs.toFixed(1)}ms max=${maxMs.toFixed(1)}ms all=[${times.map((x) => x.toFixed(1)).join(', ')}]`);
+      const loopP99Ms = hDelay.percentile(99) / 1e6;
+      const tickMaxMs = tickLatencies.length ? tickLatencies[tickLatencies.length - 1] : 0;
+      console.log(`  [500-book HTTP + typing] median=${medianMs.toFixed(1)}ms max=${maxMs.toFixed(1)}ms loopP99=${loopP99Ms.toFixed(1)}ms typingTickMax=${tickMaxMs.toFixed(1)}ms`);
       assert.ok(medianMs < 100, `Expected median < 100 ms on 500 books, got ${medianMs.toFixed(1)} ms`);
       assert.ok(maxMs < 250, `Expected max < 250 ms even under shared load, got ${maxMs.toFixed(1)} ms`);
+      assert.ok(loopP99Ms < 120, `Expected event loop p99 < 120 ms during 500-book checks, got ${loopP99Ms.toFixed(1)} ms`);
 
       releaseArchiveIndex(tmpBig);
+      await bigSrv.close();
+      bigSrv = null;
       closeArchiveIndex(tmpBig);
     });
   } finally {

@@ -60,7 +60,7 @@ export const CONCEPT_AXES = [
     id: 'forgetting-erasure',
     label: 'forgetting and erasure',
     terms: [
-      'forget', 'forgetting', 'forgotten', 'oblivion', 'amnesia', 'blank', 'blankness', 'unmarked', 'uncharted',
+      'forget', 'forgetting', 'forgotten', 'forgetful', 'forgetfulness', 'oblivion', 'amnesia', 'blank', 'blankness', 'unmarked', 'uncharted',
       'erased', 'erase', 'efface', 'nameless', 'unrecorded', 'unwritten', 'obscure', 'obscurity', 'unknown',
       'omission', 'omitted', 'gap', 'missing', 'lost', 'vanish', 'fade', 'faded', 'silence', 'buried',
     ],

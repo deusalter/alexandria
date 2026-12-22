@@ -41,6 +41,7 @@ import {
   parseLinkedNoteContent,
   prepareLinkedNotePromptText,
 } from './linked-notes.mjs';
+import { getPowerStatus } from './power.mjs';
 import {
   getDiscoverySettings,
   releaseUsageSlot,
@@ -48,6 +49,7 @@ import {
 } from './store.mjs';
 import {
   countWords,
+  createYieldBudget,
   extractContentTokens,
   extractRawWords,
   extractVerbatimSpan,
@@ -76,13 +78,14 @@ const activeJudgeControllers = new Map(); // resolvedArchiveDir -> Set<{ ac, rea
 
 /**
  * Abort any in-flight while-writing agent judgement calls for an archive
- * (for example when you turn Discoveries mode Off).
+ * (for example when you turn Discoveries mode Off, or turn off unasked work).
  */
-export function abortActiveWhileWriting(archiveDir, reason = 'Discoveries were turned off.') {
+export function abortActiveWhileWriting(archiveDir, reason = 'Discoveries were turned off.', { unaskedOnly = false } = {}) {
   const key = path.resolve(archiveDir);
   const set = activeJudgeControllers.get(key);
   if (!set) return;
   for (const entry of [...set]) {
+    if (unaskedOnly && entry.asked) continue;
     entry.reason = reason;
     try { entry.ac.abort(); } catch {}
   }
@@ -811,23 +814,29 @@ function evaluatePassageText(paraCtx, text, wc, vectorSim, preTokens = null) {
     }
   }
 
-  // Path 3: Pure conceptual/argumentative parallel with low or zero shared surface words
+  // Path 3: Pure conceptual/argumentative parallel with low or zero shared surface words.
+  // Allows both essayistic arguments (Browne <-> Thoreau) and sharp literary/thematic frames
+  // (Melville whiteness + dread, Frankenstein creator + alienation) while staying silent on
+  // mundane narrative prose or single-axis topical overlap.
   let path3 = 0;
+  const candNarr = (text.match(NARRATIVE_PAST_RE) || []).length;
+  const strongDoubleAxis = nonBroadShared.length >= 2 && hasAnchoredAxis && paraCtx.concept.conceptNorm >= 0.48 && cpCand.conceptNorm >= 0.48;
+  const strongArgBridge = nonBroadShared.length >= 1 && hasAnchoredAxis && paraCtx.argDensity >= 0.24 && candArg >= 0.30;
   if (
-    cSim >= 0.72 &&
+    cSim >= 0.70 &&
     sharedAxes.length >= 2 &&
-    nonBroadShared.length >= 1 &&
-    hasAnchoredAxis &&
+    (strongDoubleAxis || strongArgBridge) &&
     paraCtx.concept.conceptNorm >= 0.42 &&
     cpCand.conceptNorm >= 0.42 &&
-    paraCtx.argDensity >= 0.24 &&
-    candArg >= 0.30 &&
+    candNarr <= 1 &&
     wc >= 16 &&
     wc <= 340
   ) {
-    const raw3 = cSim * 0.72 + Math.min(paraCtx.argDensity, candArg) * 0.20 + (sharedAxes.length >= 3 ? 0.06 : 0) + (nonBroadShared.length >= 2 ? 0.06 : 0);
+    const argBonus = Math.min(0.18, Math.min(paraCtx.argDensity, candArg) * 0.22 + (paraCtx.argDensity + candArg) * 0.04);
+    const doubleBonus = nonBroadShared.length >= 2 ? 0.08 : 0;
+    const raw3 = cSim * 0.72 + argBonus + doubleBonus + (sharedAxes.length >= 3 ? 0.05 : 0);
     if (raw3 >= 0.64) {
-      path3 = clamp(raw3, 0, 0.85);
+      path3 = clamp(raw3, 0, 0.86);
     }
   }
 
@@ -1087,8 +1096,10 @@ function buildWhileWritingJudgePrompt(draftParagraph, item) {
 async function judgeWhileWritingItem(archiveDir, draftParagraph, item, {
   manuscriptId = null,
   chapterId = null,
+  asked = false,
   agent = null,
   runner = null,
+  powerProbe = null,
   signal = null,
   timeoutMs = DEFAULT_JUDGE_TIMEOUT_MS,
   date = todayIso(),
@@ -1096,6 +1107,16 @@ async function judgeWhileWritingItem(archiveDir, draftParagraph, item, {
   const settings = await getDiscoverySettings(archiveDir, { date });
   if (settings.mode === 'off') {
     return { judged: false, skippedReason: 'mode-off', item };
+  }
+  // Unasked judgement while writing runs ONLY when the person has allowed unasked work (`mode: 'daily'`).
+  if (!asked && settings.mode !== 'daily') {
+    return { judged: false, skippedReason: 'unasked-disallowed', item };
+  }
+  if (!asked && settings.respectBattery) {
+    const power = await getPowerStatus({ probe: powerProbe });
+    if (power.onBattery) {
+      return { judged: false, skippedReason: 'battery', item };
+    }
   }
   if (settings.usedToday >= settings.ceiling) {
     return { judged: false, skippedReason: 'ceiling', item };
@@ -1140,7 +1161,7 @@ async function judgeWhileWritingItem(archiveDir, draftParagraph, item, {
 
   const resolvedArchiveKey = path.resolve(archiveDir);
   const judgeAc = new AbortController();
-  const judgeEntry = { ac: judgeAc, reason: null };
+  const judgeEntry = { ac: judgeAc, reason: null, asked: Boolean(asked) };
   let activeSet = activeJudgeControllers.get(resolvedArchiveKey);
   if (!activeSet) {
     activeSet = new Set();
@@ -1172,11 +1193,12 @@ async function judgeWhileWritingItem(archiveDir, draftParagraph, item, {
       return { judged: false, skippedReason: 'ceiling', item };
     }
 
-    // Re-check mode after acquiring slot so switching Off right before dispatch never runs an agent
+    // Re-check mode after acquiring slot so switching Off (or away from daily for unasked work)
+    // right before dispatch never runs an agent.
     const liveSettings = await getDiscoverySettings(archiveDir, { date });
-    if (liveSettings.mode === 'off' || judgeAc.signal.aborted) {
+    if (liveSettings.mode === 'off' || (!asked && liveSettings.mode !== 'daily') || judgeAc.signal.aborted) {
       await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
-      return { judged: false, skippedReason: 'mode-off', item };
+      return { judged: false, skippedReason: liveSettings.mode === 'off' ? 'mode-off' : 'unasked-disallowed', item };
     }
 
     try {
@@ -1238,8 +1260,8 @@ async function judgeWhileWritingItem(archiveDir, draftParagraph, item, {
     return { judged: false, skippedReason: judgeEntry.reason ? 'mode-off' : 'aborted', item };
   }
   const postSettings = await getDiscoverySettings(archiveDir, { date });
-  if (postSettings.mode === 'off') {
-    return { judged: false, skippedReason: 'mode-off', item };
+  if (postSettings.mode === 'off' || (!asked && postSettings.mode !== 'daily')) {
+    return { judged: false, skippedReason: postSettings.mode === 'off' ? 'mode-off' : 'unasked-disallowed', item };
   }
 
   const extracted = extractJsonObjectWithPredicate(
@@ -1303,8 +1325,8 @@ async function judgeWhileWritingItem(archiveDir, draftParagraph, item, {
 // ---------- Main Entry Point ----------
 
 /**
- * Quietly find at most one (or two near-equal) passages in the archive's books and notes
- * relevant to the single paragraph where the writer's caret has rested.
+ * Quietly find the best 1 to 5 passages (0 when nothing is good enough) in the archive's books
+ * and notes relevant to the single paragraph where the writer's caret has rested.
  */
 export async function findWhileWriting(archiveDir, opts = {}) {
   const t0 = performance.now();
@@ -1321,8 +1343,13 @@ export async function findWhileWriting(archiveDir, opts = {}) {
   const chapterId = typeof opts.chapterId === 'string' && opts.chapterId.trim()
     ? opts.chapterId.trim()
     : null;
-  const maxItems = Number.isInteger(opts.limit) && opts.limit >= 1 ? Math.min(2, opts.limit) : 2;
+  const maxItems = Number.isInteger(opts.limit) && opts.limit >= 1 ? Math.min(5, opts.limit) : 5;
   const wantJudge = Boolean(opts.judge);
+  const asked = Boolean(opts.asked);
+  const maxJudge = Number.isInteger(opts.maxJudge) && opts.maxJudge >= 1
+    ? Math.min(maxItems, opts.maxJudge)
+    : Math.min(maxItems, 3);
+  const maybeYield = createYieldBudget(10);
   const dismissedSet = new Set();
   if (Array.isArray(opts.dismissedRefs)) {
     for (const r of opts.dismissedRefs.slice(0, 500)) {
@@ -1611,7 +1638,7 @@ export async function findWhileWriting(archiveDir, opts = {}) {
 
     if (candidateDocScores.size === 0) return [];
 
-    // 2. Diversify & cap candidate documents (at most 2 chapters per book, 16 books + 10 notes/memories)
+    // 2. Diversify & cap candidate documents (at most 2 chapters per book, 18 books + 10 notes/memories)
     const sortedDocs = [...candidateDocScores.entries()]
       .sort((a, b) => b[1].boost - a[1].boost || a[0] - b[0]);
 
@@ -1621,7 +1648,7 @@ export async function findWhileWriting(archiveDir, opts = {}) {
     let noteDocs = 0;
     for (const [docId, info] of sortedDocs) {
       if (info.kc === 1) {
-        if (bookDocs >= 16) continue;
+        if (bookDocs >= 18) continue;
         if (info.wi > 0) {
           const c = perWorkCount.get(info.wi) || 0;
           if (c >= 2) continue;
@@ -1634,7 +1661,7 @@ export async function findWhileWriting(archiveDir, opts = {}) {
         noteDocs++;
         selectedDocIds.push(docId);
       }
-      if (selectedDocIds.length >= 26) break;
+      if (selectedDocIds.length >= 28) break;
     }
 
     if (selectedDocIds.length === 0) return [];
@@ -1688,7 +1715,8 @@ export async function findWhileWriting(archiveDir, opts = {}) {
       if (hit) scored.push(hit);
     };
 
-    // 3a. Score book chapter blocks and author footnotes
+    // 3a. Score book chapter blocks and author footnotes (yield cooperatively so typing stays smooth)
+    let evalOps = 0;
     for (const entry of loadedChapters) {
       if (!entry) continue;
       const { tMeta, ch } = entry;
@@ -1699,6 +1727,7 @@ export async function findWhileWriting(archiveDir, opts = {}) {
       if (isBoilerplateChapter(ch, author)) continue;
 
       for (let bi = 0; bi < ch.blocks.length; bi++) {
+        if ((++evalOps & 31) === 31) await maybeYield();
         const b = ch.blocks[bi];
         if (!b.text || isBoilerplateBlock(b.text, { kind: b.kind || 'p', isHuman: false })) continue;
         evaluate({
@@ -1909,23 +1938,17 @@ export async function findWhileWriting(archiveDir, opts = {}) {
 
     if (scored.length === 0) return [];
 
-    // 4. Sort and keep at most 1 primary + 1 optional near-equal "Another" from a different source
+    // 4. Sort and keep up to maxItems (1..5) genuinely strong passages from distinct works/notes.
+    // Every kept item already cleared the strict silence bar; never pad with weak hits.
     scored.sort((a, b) => b.score - a.score || (a.ref < b.ref ? -1 : 1));
     const picked = [];
     const usedSources = new Set();
     for (const hit of scored) {
       if (usedSources.has(hit._dedupeKey)) continue;
-      if (picked.length === 0) {
-        picked.push(hit);
-        usedSources.add(hit._dedupeKey);
-        if (picked.length >= maxItems) break;
-      } else if (hit.score >= picked[0].score - 0.08) {
-        picked.push(hit);
-        usedSources.add(hit._dedupeKey);
-        if (picked.length >= maxItems) break;
-      } else {
-        break;
-      }
+      if (picked.length > 0 && hit.score < picked[0].score - 0.18) break;
+      picked.push(hit);
+      usedSources.add(hit._dedupeKey);
+      if (picked.length >= maxItems) break;
     }
     return picked;
   });
@@ -1934,36 +1957,49 @@ export async function findWhileWriting(archiveDir, opts = {}) {
     return silentResult();
   }
 
-  // Optional opt-in agent judgement (strictly gated by settings.mode, daily ceiling, and privacy)
+  // Optional opt-in agent judgement (strictly gated by unasked mode/battery limits, ceiling, and privacy).
   if (wantJudge) {
     const finalItems = [];
     let anyJudged = false;
     let skippedReason = null;
 
-    // Judge only the top candidate (1 call max per rest) so typing never burns the daily ceiling!
-    const top = ranked[0];
-    const jRes = await judgeWhileWritingItem(archiveDir, cleanPara, top, {
-      manuscriptId,
-      chapterId,
-      agent: opts.agent || null,
-      runner: opts.runner || null,
-      signal: opts.signal || null,
-      timeoutMs: opts.timeoutMs || DEFAULT_JUDGE_TIMEOUT_MS,
-      date: opts.date || todayIso(),
-    });
-    if (jRes.judged) {
-      anyJudged = true;
-      if (jRes.accepted && jRes.item) {
-        finalItems.push(stripInternal(jRes.item));
+    const toJudge = ranked.slice(0, maxJudge);
+    for (let i = 0; i < toJudge.length; i++) {
+      const cand = toJudge[i];
+      const jRes = await judgeWhileWritingItem(archiveDir, cleanPara, cand, {
+        manuscriptId,
+        chapterId,
+        asked,
+        agent: opts.agent || null,
+        runner: opts.runner || null,
+        powerProbe: opts.powerProbe || null,
+        signal: opts.signal || null,
+        timeoutMs: opts.timeoutMs || DEFAULT_JUDGE_TIMEOUT_MS,
+        date: opts.date || todayIso(),
+      });
+      if (jRes.judged) {
+        anyJudged = true;
+        if (jRes.accepted && jRes.item) {
+          finalItems.push(stripInternal(jRes.item));
+        }
+      } else {
+        skippedReason = jRes.skippedReason || skippedReason;
+        // Preserve offline result (guaranteed never 'contradicts') when agent could not run
+        finalItems.push(stripInternal(cand));
+        // Stop immediately on global gates (mode-off, unasked-disallowed, battery, ceiling, aborted)
+        if (['mode-off', 'unasked-disallowed', 'battery', 'ceiling', 'aborted'].includes(jRes.skippedReason)) {
+          for (let k = i + 1; k < toJudge.length; k++) {
+            finalItems.push(stripInternal(toJudge[k]));
+          }
+          break;
+        }
       }
-    } else {
-      skippedReason = jRes.skippedReason || null;
-      // Preserve offline result (guaranteed never 'contradicts') when agent could not run
-      finalItems.push(stripInternal(top));
     }
 
-    if (finalItems.length > 0 && ranked.length > 1 && maxItems > 1) {
-      finalItems.push(stripInternal(ranked[1]));
+    if (finalItems.length > 0 && ranked.length > toJudge.length && finalItems.length < maxItems) {
+      for (let k = toJudge.length; k < ranked.length && finalItems.length < maxItems; k++) {
+        finalItems.push(stripInternal(ranked[k]));
+      }
     }
 
     return {
