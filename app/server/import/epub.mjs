@@ -738,7 +738,11 @@ function isPureSkipSection(fullPath, items, tocLabel, metaFlags) {
   return false;
 }
 
-const EXACT_BACKMATTER_HEADING_RE = /^(?:colophon|imprint|uncopyright|copyright|copyright\s+notice|copyright\s+page|licence|license|title\s+page|half\s+title|about\s+the\s+publisher|about\s+this\s+edition|credits|publication\s+details|transcriber[’']?s?\s+notes?|original\s+transcriber[’']?s?\s+notes?|ebook\s+editor[’']?s?\s+notes?|editor[’']?s?\s+note\s+on\s+the\s+ebook|project\s+gutenberg\s+license|list\s+of\s+illustrations|illustrations)$/i;
+const EXACT_BACKMATTER_HEADING_RE = /^(?:colophon|uncopyright|copyright\s+notice|copyright\s+page|title\s+page|half\s+title|about\s+the\s+publisher|about\s+this\s+edition|publication\s+details|transcriber[’']?s?\s+notes?|original\s+transcriber[’']?s?\s+notes?|ebook\s+editor[’']?s?\s+notes?|editor[’']?s?\s+note\s+on\s+the\s+ebook|project\s+gutenberg\s+license|list\s+of\s+illustrations)$/i;
+const AMBIGUOUS_BACKMATTER_HEADING_RE = /^(?:copyright|licence|license|imprint|credits|illustrations)$/i;
+const UNAMBIGUOUS_BACK_FILE_RE = /(?:^|\/)(?:colophon|uncopyright|copyright-?page|transcriber|pg-?header|pg-?footer|halftitle|titlepage|title-?page|about-?the-?publisher|also-?by)\b/;
+const AMBIGUOUS_BACK_FILE_RE = /(?:^|\/)(?:imprint|copyright|license|licence|credits)\b/;
+const LEGAL_OR_CREDIT_SAMPLE_RE = /©|\(c\)|copyright\s+(?:©|\(c\)|\d{4}|by\b)|all\s+rights\s+reserved|no\s+part\s+of\s+this\s+(?:book|publication|work)\s+may\s+be\s+reproduced|without\s+(?:prior\s+)?written\s+permission|photograph\s+courtesy\s+of|illustration\s+credits|creative\s+commons|project\s+gutenberg|\bisbn\b|published\s+by\b|first\s+published\b|printed\s+in\b|public\s+domain\b|trademark\b/i;
 
 function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter, metaFlags }) {
   const pathLower = (sec.fullPath || '').toLowerCase();
@@ -752,22 +756,26 @@ function classifySectionMatter(sec, bookTitle, bookAuthor, { isBeforeBodymatter,
   const firstHeading = cleanHeadingTitle((sec.leadingHeadings || [])[0] || '').toLowerCase();
 
   // 1. Explicit publisher/licence/colophon/imprint/copyright landmarks or filenames -> keep at END
-  if (metaFlags.isBackBoilerplate) return 'back';
-  if (
-    /(?:^|\/)(?:imprint|colophon|uncopyright|copyright|copyright-?page|license|licence|transcriber|pg-?header|pg-?footer|halftitle|titlepage|title-?page|about-?the-?publisher|also-?by)\b/.test(pathLower)
-  ) {
+  if (metaFlags.isBackBoilerplate || UNAMBIGUOUS_BACK_FILE_RE.test(pathLower)) return 'back';
+  if (AMBIGUOUS_BACK_FILE_RE.test(pathLower) && (isBeforeBodymatter || totalWords < 350 || LEGAL_OR_CREDIT_SAMPLE_RE.test(combinedSample))) {
     return 'back';
   }
 
   // 2. Transcriber's notes, Ebook Editor's notes, PG edition notes, exact Colophon/Imprint/Licence headings -> keep at END
-  // Note: uses EXACT heading match for colophon/imprint/copyright so real titles like "The Colophon of Kells" stay in body!
+  // Note: uses EXACT heading match for colophon/imprint/copyright so real titles like "The Colophon of Kells" stay in body,
+  // and keeps substantive body chapters titled "Copyright" / "License" / "Credits" in reading order when they lack legal boilerplate.
   const hasBackSubheading = sec.bodyItems.some(
     (it) => it.kind === 'h' && /^(?:transcriber[’']?s?\s+notes?|original\s+transcriber[’']?s?\s+notes?|ebook\s+editor[’']?s?\s+notes?)$/i.test(cleanHeadingTitle(it.text))
   );
+  const isAmbiguousBackHeading =
+    AMBIGUOUS_BACKMATTER_HEADING_RE.test(labelLower) ||
+    AMBIGUOUS_BACKMATTER_HEADING_RE.test(headingLower) ||
+    AMBIGUOUS_BACKMATTER_HEADING_RE.test(firstHeading);
   if (
     EXACT_BACKMATTER_HEADING_RE.test(labelLower) ||
     EXACT_BACKMATTER_HEADING_RE.test(headingLower) ||
     EXACT_BACKMATTER_HEADING_RE.test(firstHeading) ||
+    (isAmbiguousBackHeading && (isBeforeBodymatter || totalWords < 350 || LEGAL_OR_CREDIT_SAMPLE_RE.test(combinedSample))) ||
     (isBeforeBodymatter && hasBackSubheading) ||
     /^(?:original\s+)?transcriber[’']?s?\s+notes?\b/i.test(firstLower) ||
     /^ebook\s+editor[’']?s?\s+notes?\b/i.test(firstLower) ||
