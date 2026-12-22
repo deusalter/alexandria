@@ -9,10 +9,11 @@ import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
 import { drawFurniture } from './page.js';
+import { announce } from './pieces.js';
 import { places } from './places/index.js';
 import { opensHere } from './morning.js';
 import { PLACES, back, behind, go, parse, placeName, replace, savedScroll, scrollTop, startRouter } from './router.js';
-import { fitScale } from './scale.js';
+import { fitScale, textZoom } from './scale.js';
 import { state } from './state.js';
 import { store } from './store.js';
 import { decorate, lightFor, slot, themeOrder, themes, wear } from './themes.js';
@@ -25,8 +26,14 @@ function fitHead() {
   const html = document.documentElement, head = document.getElementById('head');
   const last = document.getElementById('to-settings'), room = el => parseFloat(getComputedStyle(el).paddingRight);
   delete html.dataset.hangs;
-  for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1) return; }
-  if (!document.getElementById('stamp').hidden) html.dataset.hangs = '';
+  html.style.removeProperty('--bar-h');
+  const fits = () => last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1;
+  for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (fits()) return; }
+  if (!document.getElementById('stamp').hidden) { html.dataset.hangs = ''; if (fits()) return; }
+  if (textZoom() > 1.25) {
+    html.dataset.bar = 6;
+    html.style.setProperty('--bar-h', head.offsetHeight + 'px');
+  }
 }
 
 const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio' }; // screens of a place, marked in the bar as that place
@@ -40,6 +47,8 @@ function drawHead() {
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
   b.title = label + ' (' + keyLabel('Alt ←') + ')'; b.setAttribute('aria-label', label);
+  const title = placeName(state.route);
+  document.title = title ? title + ' — Alexandria' : 'Alexandria';
   drawUnsent();
   fitHead();
 }
@@ -52,7 +61,7 @@ const ctx = {
   /** Draws the open place once more, now that what it waited for is here, where it was to be scrolled to. */
   again: () => render({ restore: landing }),
 };
-let landing = null; // where the last drawing was to be scrolled to
+let landing = null, booted = false; // where the last drawing was to be scrolled to
 
 function drawOrnament() {
   const ornament = document.getElementById('ornament'); ornament.innerHTML = '';
@@ -80,6 +89,15 @@ function render({ restore = null, keepScroll = false } = {}) {
   // Once the margins are laid out; on a slow computer that can be a while, and if you have moved by then you stay where you are.
   if (scroll != null && scroller && !state.place.arriving) requestAnimationFrame(() => { if (scroller.scrollTop === 0) { scroller.scrollTop = scroll; scroller._placed = scroller.scrollTop; } });
   document.body.classList.remove('quiet');
+  if (!keepScroll) {
+    if (booted) {
+      announce(placeName(r));
+      const at = document.activeElement;
+      if (!at || at === document.body || !at.isConnected) main.focus({ preventScroll: true });
+    } else {
+      booted = true;
+    }
+  }
 }
 
 function rememberPlace() {
