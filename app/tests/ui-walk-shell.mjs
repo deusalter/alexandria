@@ -100,6 +100,7 @@ try {
 
   // 3. ? shows the keys and Esc goes back
   await runner.check('Shell: ? shows the keys and Esc goes back', async () => {
+    await page.waitForFunction(() => location.hash.startsWith('#reader/t-')); // a book's address becomes that of the chapter it opened at
     const from = await page.evaluate(() => location.hash);
     await pressShortcut(page, '?', { waitGuard: true });
     await page.waitForSelector('.set-keys', { timeout: 4000 });
