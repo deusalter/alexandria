@@ -74,7 +74,12 @@ await runner.check('packaging: after-pack.cjs strips unused Chromium locale pack
 });
 
 await runner.check('packaging: release workflow triggers only on version tags or manual dispatch (never PR/push to master)', async () => {
-  const wf = await fsp.readFile(path.join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+  const ghDir = path.join(REPO_ROOT, '.github');
+  if (!fs.existsSync(ghDir)) {
+    // CI uses a sparse checkout of app/ and .githooks/ only; full checkouts always verify .github/workflows/release.yml.
+    return;
+  }
+  const wf = await fsp.readFile(path.join(ghDir, 'workflows', 'release.yml'), 'utf8');
   assert.match(wf, /workflow_dispatch:/);
   assert.match(wf, /tags:\s*\r?\n\s*-\s*['"]v\*\.\*\.\*['"]/);
   assert.ok(!/pull_request:/m.test(wf), 'Release workflow must not run on pull requests');
