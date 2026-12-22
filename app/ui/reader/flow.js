@@ -1,6 +1,6 @@
 // The run of a book: chapter after chapter, scrolled or turned. Holds a few chapters at a time and says where the
 // reader is. Everything it shows is set by set.js; everything beside the text is placed by margin.js.
-import { h, setBlock, setOpening, setNote, markOpening } from './set.js';
+import { h, setBlock, setOpening, setNote, markOpening, opening } from './set.js';
 import { hyphenatorFor } from './hyphenate.js';
 import { fold, layoutMargins } from './margin.js';
 import { offsetAt, rangeOf, blockAt } from './offsets.js';
@@ -92,7 +92,7 @@ export function makeFlow(scroller, o) {
   function replaceBlock(P, id) {                   // after a mark is made or removed: only this block is set again
     const x = P.blocks.get(id); if (!x) return;
     const el = setBlock(x.b, { soften: P.soften, marks: (P.chapter.marks || []).filter((m) => (m.target || m.block) === id), asset: o.asset, n: x.n, leaves: x.leaves });
-    for (const c of ['first', 'drop']) if (x.el.classList.contains(c)) el.classList.add(c);
+    const is = ['first', 'drop'].filter((c) => x.el.classList.contains(c)); if (is.length) opening(el, ...is);
     x.el.replaceWith(el); x.el = el;
     for (const s of ['left', 'right']) for (const it of P.items[s]) if (it.block === id) it.anchor = it.find?.() || el; else if (it.kind === 'book' && !it.anchor.isConnected) it.anchor = P.col.querySelector(`.fnref[data-note="${CSS.escape(it.id)}"]`);
   }

@@ -3,7 +3,7 @@
 import { agentName } from '../archive.js';
 import { h } from '../dom.js';
 import { exchanges, paragraphs } from './dialogue.js';
-import { leaf, readFor, settleLeaf } from './join.js';
+import { keepSettled, leaf, readFor, settleLeaf } from './join.js';
 
 const settled = o =>
   exchanges(o.turns)
@@ -19,24 +19,12 @@ export function beside(o) {
   const node = { ref: o.about.blockId, quote: o.about.quote };
   const spread = h('div', { class: 'dl-spread' }, h('div', { class: 'dl-talk' }, o.view.el));
   const el = h('section', { class: 'page mind dl-out' }, back(o), spread);
-  let page = null;
-  const settle = () => page && page.isConnected && settleLeaf(page, 0.32);
   readFor([node]).then(() => {
-    page = leaf(node, 'r');
+    const page = leaf(node, 'r');
     spread.append(page);
-    settle();
-    document.fonts.ready.then(settle);
+    keepSettled(page, () => settleLeaf(page, 0.32));
   });
-  addEventListener('resize', settle);
-  const { remove } = el;
-  return Object.assign(el, {
-    two: false,
-    draw() {},
-    remove() {
-      removeEventListener('resize', settle);
-      remove.call(el);
-    },
-  });
+  return Object.assign(el, { two: false, draw() {} });
 }
 
 export function apart(o) {
