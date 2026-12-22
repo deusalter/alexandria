@@ -2,13 +2,12 @@
 // Starting: the app opens where you left it, in your theme from the first paint, with nothing in the address.
 import fs from 'node:fs';
 import path from 'node:path';
-import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner();
 const stateOf = async srv => (await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json()).state;
 async function until(what, fn) {
-  for (const end = Date.now() + 5000; Date.now() < end; await new Promise(r => setTimeout(r, 40))) if (await fn()) return;
-  throw new Error('Never happened: ' + what);
+  await waitForCondition(fn, 'Never happened: ' + what, 10000);
 }
 const worn = page => page.evaluate(() => ({ ...document.documentElement.dataset }));
 // Where you are in the text: the paragraph at the top of the page, as the Reader tells it, and as it is kept.

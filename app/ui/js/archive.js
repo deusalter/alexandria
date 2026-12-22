@@ -191,3 +191,50 @@ export function defaultChapter() {
   const ch = firstChapterOf(A.get(suggested('manuscript')) || A.manuscripts[0]);
   return ch ? ch.id : null;
 }
+
+// While a cold archive is still indexing in the background, listen to /api/events so the
+// Library fills as books are read, and close the stream as soon as indexing finishes.
+if (typeof EventSource === 'function' && A && A.meta && A.meta.indexing && A.meta.indexing.active) {
+  let es = null;
+  let timer = null;
+  let pendingChanges = [];
+  const stopWatchingIndex = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (es) { try { es.close(); } catch {} es = null; }
+  };
+  const scheduleRefresh = (changes) => {
+    if (Array.isArray(changes) && changes.length) pendingChanges.push(...changes);
+    if (timer) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      const batch = pendingChanges;
+      pendingChanges = [];
+      try {
+        await refresh(batch);
+      } catch {
+        // ignore transient refresh failure during indexing
+      }
+      if (!(A && A.meta && A.meta.indexing && A.meta.indexing.active)) {
+        stopWatchingIndex();
+      }
+    }, 200);
+  };
+  api('POST', '/api/session/ticket?target=events')
+    .then(({ ticket }) => {
+      if (!(A && A.meta && A.meta.indexing && A.meta.indexing.active)) return;
+      es = new EventSource('/api/events?ticket=' + encodeURIComponent(ticket));
+      es.addEventListener('change', (ev) => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          scheduleRefresh(data.changes || []);
+        } catch {
+          scheduleRefresh([]);
+        }
+      });
+      es.addEventListener('reset', () => scheduleRefresh([]));
+    })
+    .catch(() => {});
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('beforeunload', stopWatchingIndex);
+  }
+}

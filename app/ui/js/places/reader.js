@@ -68,7 +68,8 @@ const context = shell => ({
 // ---------- what to open ----------
 /** What an address opens: the chapter or book it names, else the chapter you had last, else the first book with chapters. */
 const chaptersIn = work => work.chapterCount ?? (work.anchorTexts || []).length;
-const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && chaptersIn(A.get(id)) > 0));
+const indexing = () => Boolean(A.meta && A.meta.indexing && A.meta.indexing.active);
+const readable = id => canOpen(id) && (isChapter(id) || (A.typeOf(id) === 'work' && (chaptersIn(A.get(id)) > 0 || (indexing() && !A.isWorkTextsLoaded(id)))));
 const toOpen = arg => [arg, lastText('reader'), defaultText(), ...A.works.map(w => w.id)].find(readable) || null;
 /** Whether the list of its book's chapters is here. */
 const listed = id => { const x = A.get(id); return !!x && A.isWorkTextsLoaded(x.workId || x.id); };
