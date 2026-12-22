@@ -1369,6 +1369,10 @@ export class ArchiveIndex extends EventEmitter {
       getMeta: db.prepare('SELECT value FROM meta WHERE key = ?'),
       setMeta: db.prepare('INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)'),
       allFiles: db.prepare('SELECT rel_path, kind, entity_id, mtime_ms, size FROM files'),
+      fileByPath: db.prepare('SELECT mtime_ms, size FROM files WHERE rel_path = ?'),
+      filesOfBook: db.prepare(
+        'SELECT rel_path, kind, entity_id, mtime_ms, size FROM files WHERE rel_path >= ? AND rel_path < ?'
+      ),
       upsertFile: db.prepare(
         'INSERT OR REPLACE INTO files (rel_path, kind, entity_id, mtime_ms, size) VALUES (?, ?, ?, ?, ?)'
       ),
@@ -2148,7 +2152,7 @@ export class ArchiveIndex extends EventEmitter {
         this._warmBgTimer = null;
         if (this.closed) return;
         this._warmReconciling = true;
-        this.sync({ force: true })
+        this._sweepQuietly()
           .catch((err) => {
             if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
           })
@@ -2196,6 +2200,58 @@ export class ArchiveIndex extends EventEmitter {
       }),
     ]);
     return { warm: false, indexing: this.getIndexingState(), revision: this.getRevision() };
+  }
+
+  /**
+   * The quiet sweep after a warm start: everything on disk compared with the index, each book in its
+   * own place in the queue. Whatever is asked for or saved meanwhile goes in between, instead of
+   * waiting until thousands of chapter files have been looked at.
+   */
+  async _sweepQuietly() {
+    const onDisk = (await safeReadDir(path.join(this.archiveDir, 'books')))
+      .filter((d) => d.isDirectory())
+      .map((d) => d.name);
+    if (this.closed || !this.db) return;
+    const indexed = this.db.prepare('SELECT dir_name FROM works').all().map((r) => r.dir_name);
+    try {
+      for (const dirName of new Set([...onDisk, ...indexed])) {
+        const task = this._syncQueue.then(() => this._sweepBook(dirName));
+        this._syncQueue = task.catch(() => {});
+        await task;
+        if (this.closed) return;
+        await yieldEventLoop();
+      }
+    } catch (err) {
+      if (this.closed) return;
+      if (isCorruptDbError(err)) {
+        await this.sync({ force: true });
+        return;
+      }
+      throw err;
+    }
+    await this.sync({ dirtyPaths: new Set(['notes', 'manuscripts', 'memory', 'summons', 'state.json']) });
+  }
+
+  async _sweepBook(dirName) {
+    if (this.closed || !this.db) return;
+    const t0 = performance.now();
+    // '0' is the character after '/', so this is every file of the book and of no other.
+    const rows = this._stmts.filesOfBook.all(`books/${dirName}/`, `books/${dirName}0`);
+    const { scanned, updated, removed, changes } = await this._syncSingleBook(
+      dirName,
+      new Map(rows.map((row) => [row.rel_path, row]))
+    );
+    if (this.closed || !this.db || (changes.length === 0 && updated === 0 && removed === 0)) return;
+    this._reconcileAnnotationsIfNeeded();
+    this.emit('change', {
+      changed: true,
+      revision: this._bumpRevision(),
+      changes,
+      filesScanned: scanned,
+      filesUpdated: updated,
+      filesRemoved: removed,
+      ms: Math.round((performance.now() - t0) * 100) / 100,
+    });
   }
 
   getRevision() {
@@ -2920,14 +2976,16 @@ export class ArchiveIndex extends EventEmitter {
       .sort(naturalSort);
     const diskBookSet = new Set(diskBookDirs);
 
-    const indexedBookDirs = new Set();
+    const rowsByBook = new Map();
     for (const [rel, row] of existingFiles) {
       if (row.kind === 'book_meta' || row.kind === 'book_text') {
         const parts = rel.split('/');
-        if (parts.length >= 2) indexedBookDirs.add(parts[1]);
+        if (parts.length < 2) continue;
+        if (!rowsByBook.has(parts[1])) rowsByBook.set(parts[1], new Map());
+        rowsByBook.get(parts[1]).set(rel, row);
       }
     }
-    const removedBookDirs = [...indexedBookDirs].filter((d) => !diskBookSet.has(d));
+    const removedBookDirs = [...rowsByBook.keys()].filter((d) => !diskBookSet.has(d));
     if (removedBookDirs.length > 0) {
       booksMutated = true;
       this._runTx(() => {
@@ -2942,7 +3000,7 @@ export class ArchiveIndex extends EventEmitter {
     for (let i = 0; i < diskBookDirs.length; i++) {
       if (this.closed || !this.db) return this._emptySyncResult(t0);
       const dirName = diskBookDirs[i];
-      const prep = await this._prepareBookChanges(dirName, existingFiles);
+      const prep = await this._prepareBookChanges(dirName, rowsByBook.get(dirName) || new Map());
       if (this.closed || !this.db) return this._emptySyncResult(t0);
       filesScanned += prep.scanned;
       if (prep.hasChanges) {
@@ -5412,8 +5470,9 @@ export class ArchiveIndex extends EventEmitter {
     if (this.watching || this.closed) return;
     if (!fs.existsSync(this.archiveDir)) return;
 
-    const onFsEvent = (_eventType, filename) => {
+    const onFsEvent = (eventType, filename) => {
       if (this.closed) return;
+      if (filename && eventType === 'change' && this._wasOnlyOpened(toPosixRel(String(filename)))) return;
       invalidateSyncCache(this.archiveDir);
       if (!filename) {
         if (this._coldIndexing.active) {
@@ -5488,8 +5547,9 @@ export class ArchiveIndex extends EventEmitter {
         const target = sub ? path.join(this.archiveDir, sub) : this.archiveDir;
         if (!fs.existsSync(target)) continue;
         try {
-          const w = fs.watch(target, { persistent: false }, (_ev, fn) => {
+          const w = fs.watch(target, { persistent: false }, (eventType, fn) => {
             if (this.closed) return;
+            if (fn && eventType === 'change' && this._wasOnlyOpened(toPosixRel(sub ? `${sub}/${fn}` : String(fn)))) return;
             if (!fn) {
               if (this._coldIndexing.active) {
                 if (sub === 'books') return;
@@ -5510,6 +5570,22 @@ export class ArchiveIndex extends EventEmitter {
         } catch {}
       }
       this.watching = this._watchers.length > 0;
+    }
+  }
+
+  /**
+   * Windows reports a file or a folder as changed when it was only opened, because the time of its last
+   * use moves. If the index already holds the file as it is on disk, there is nothing to look at; what
+   * really happens inside a folder is reported under its own name.
+   */
+  _wasOnlyOpened(rel) {
+    if (!this.db || rel.startsWith(`${INDEX_DIR_NAME}/`)) return false;
+    try {
+      const stat = fs.statSync(path.join(this.archiveDir, ...rel.split('/')));
+      if (stat.isDirectory()) return process.platform === 'win32';
+      return isSameStat(stat, this._stmts.fileByPath.get(rel)) && !detectCloudPlaceholder(rel, stat);
+    } catch {
+      return false;
     }
   }
 
