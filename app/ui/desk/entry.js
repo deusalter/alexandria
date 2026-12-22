@@ -38,9 +38,9 @@ const has = (s, f) => !!wordsOf(s, f).trim();
 export const missingIn = (s) => { const k = kindOf(s); return KINDS[k].need.filter((f) => !has(s, f) && !(f === 'author' && has(s, 'editor'))).map((f) => partName(k, f)); };
 
 // change(field, value) -> false when it could not be kept: a part was written, or emptied (null). The line is never built anew
-// under your hands. -> { el, open(field), write(field, text) for words that are not kept yet, now(source) when it is kept }
+// under your hands. -> { el, open(field), write(field, text) for words that are not kept yet, now(source) when it is kept, left() -> what could not be }
 export function makeEntry(source, { change, done }) {
-  const kind = kindOf(source), form = KINDS[kind], el = h('div', { class: 'src-entry', role: 'group', 'aria-label': 'The source' }), asked = new Set(), failed = new Set(), going = new Map();
+  const kind = kindOf(source), form = KINDS[kind], el = h('div', { class: 'src-entry', role: 'group', 'aria-label': 'The source' }), asked = new Set(), failed = new Set(), going = new Map(); let kept = source;
   const part = (f) => {
     const was = () => wordsOf(source, f), name = partName(kind, f);
     const x = h('span', { class: 'part part-' + f + (was() ? '' : ' gap'), contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'false', 'aria-label': name, 'data-name': name, 'data-field': f });
@@ -50,7 +50,7 @@ export function makeEntry(source, { change, done }) {
     };
     x.addEventListener('input', () => { if (!x.textContent.trim()) x.textContent = ''; x.classList.toggle('gap', !x.textContent); });
     x.addEventListener('blur', keep);
-    x.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); keep(); done?.(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); x.textContent = was(); x.classList.toggle('gap', !was()); done?.(); } });
+    x.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); keep(); done?.(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (failed.delete(f)) source = { ...source, [f]: kept[f] }; x.textContent = was(); x.classList.toggle('gap', !was()); done?.(); } });
     return x;
   };
   // “Frances A.” already ends in the full stop that would follow it.
@@ -69,6 +69,7 @@ export function makeEntry(source, { change, done }) {
   function open(f) { const x = (f && el.querySelector(`[data-field="${f}"]`)) || el.querySelector('.gap') || el.querySelector('.part'); x?.focus({ preventScroll: true }); if (x?.textContent) getSelection().selectAllChildren(x); }
   const write = (f, text) => { if (!el.querySelector(`[data-field="${f}"]`)) { asked.add(f); draw(); } const x = el.querySelector(`[data-field="${f}"]`); if (x) { x.textContent = text; x.classList.toggle('gap', !text); failed.add(f); } };
   // What the archive made of it is shown, but not in the part you are writing in, nor over words not kept yet.
-  const now = (s) => { source = { ...s, ...Object.fromEntries(going) }; for (const x of el.querySelectorAll('.part')) { const f = x.dataset.field; if (x === document.activeElement || failed.has(f)) continue; const t = wordsOf(source, f); if (x.textContent !== t) x.textContent = t; x.classList.toggle('gap', !t); } stops(); };
-  draw(); return { el, open, write, now };
+  const now = (s) => { kept = s; source = { ...s, ...Object.fromEntries(going) }; for (const x of el.querySelectorAll('.part')) { const f = x.dataset.field; if (x === document.activeElement || failed.has(f)) continue; const t = wordsOf(source, f); if (x.textContent !== t) x.textContent = t; x.classList.toggle('gap', !t); } stops(); };
+  const left = () => [...failed].map((f) => [f, el.querySelector(`[data-field="${f}"]`)?.textContent || '']).filter(([, t]) => t);
+  draw(); return { el, open, write, now, left };
 }
