@@ -277,7 +277,7 @@ export function mount(main) {
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );
   const foot = h('div', { class: 'gfoot even' }, which),
-    stage = h('div', { class: 'graph-stage' }, foot);
+    stage = h('div', { class: 'graph-stage', role: 'application', 'aria-label': 'Graph' }, foot); // application: a screen reader hands the arrows over
   main.append(h('div', { class: 'page mind graph' }, stage, h('h1', { class: 'sr-only' }, 'Graph')));
   card = graphCard(stage, tell, {
     index: () => (G.gid && G.frames[G.gid] && G.frames[G.gid].index) || [],

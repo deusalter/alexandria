@@ -4,6 +4,7 @@
 // nodes -> ties -> link (with why) -> far end -> back, PageDown across hubs, and Esc focus return.
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { EAR, listen, twice } from './ear.mjs';
 import {
   authenticateContext,
   createRunner,
@@ -70,11 +71,12 @@ try {
     motifs: [],
   }, null, 2));
 
-  browser = await launchBrowser();
+  browser = await launchBrowser({ args: EAR });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(PATIENCE);
+  const ear = await listen(page);
   page.on('pageerror', e => errors.push(e.message));
   const cdp = await ctx.newCDPSession(page);
   await cdp.send('Accessibility.enable');
@@ -109,11 +111,9 @@ try {
     const first = await page.evaluate(() => ({
       title: document.querySelector('.gc h2')?.textContent?.trim(),
       active: document.activeElement?.textContent?.trim(),
-      said: document.getElementById('say')?.textContent?.trim(),
       ties: [...document.querySelectorAll('.gc-ties button')].map(b => ({ label: b.getAttribute('aria-label'), inside: b.dataset.inside })),
     }));
     ok(first.title && first.active === 'Open', 'Did not open and focus node card: ' + JSON.stringify(first));
-    ok(first.said && first.said.includes(first.title), 'Node not announced in #say: ' + JSON.stringify(first));
     ok(first.ties.length > 0 && first.ties.every(t => t.label && t.label.includes(':')), 'Tie buttons missing full aria-label: ' + JSON.stringify(first.ties));
 
     // 2. Walk down to a tie and follow it with ArrowRight (if first node only has `holds`, step into its chapter to find a cross-tie `echoes`)
@@ -163,7 +163,7 @@ try {
         why: document.querySelector('.gc-why')?.textContent?.trim(),
         activeCls: document.activeElement?.className,
         activeName: document.activeElement?.querySelector('.gc-name')?.textContent?.trim(),
-        said: document.getElementById('say')?.textContent?.trim(),
+        said: document.activeElement?.closest('[role="group"]')?.getAttribute('aria-label'),
         litIds: lit.map(x => x.id),
         ghostIns,
       };
@@ -172,8 +172,7 @@ try {
     ok(linkState.litIds.length === 2 && linkState.endIds.every(id => linkState.litIds.includes(id)), 'Lit tie ends in picture do not match card ends: ' + JSON.stringify(linkState));
     ok(linkState.ghostIns === 0, 'Ghost inscription stayed visible over Cloisonne link: ' + linkState.ghostIns);
     ok(linkState.activeCls === 'gc-end', 'Focus not on far end of link: ' + JSON.stringify(linkState));
-    ok(linkState.said && linkState.said.includes(linkState.why), 'Link reason not announced in #say: ' + JSON.stringify(linkState));
-    ok(linkState.said.includes('The Northern Soundings') && linkState.said.includes('Letters from the Salt Marsh'), 'Link announcement missing book names: ' + linkState.said);
+    ok(linkState.said && linkState.said.includes(linkState.why), 'Why they are tied is not said: ' + JSON.stringify(linkState));
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     linkFound = true;
     ok(linkFound, 'Did not reach link card');
@@ -252,6 +251,34 @@ try {
     await page.keyboard.press('ArrowLeft');
     await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() === 'Two benchmarks', 'Trail lost after crossing discovery tie');
 
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.gc[hidden]', { state: 'attached' });
+  });
+
+  await runner.check('A screen reader hands the arrows over, and hears what a thing is, first and once', async () => {
+    await page.locator('.gfoot-which').focus();
+    await ear.said();
+    ear.kept.length = 0;
+    const node = await ear.press('ArrowDown');
+    const name = (await page.locator('.gc h2').textContent()).trim();
+    ok(node.length === 1 && node[0].startsWith(name + ', ') && node[0].endsWith('Open, button'), 'Heard at a thing: ' + JSON.stringify(node));
+    const walk = [];
+    for (const key of ['ArrowDown', 'ArrowRight', 'ArrowDown', 'ArrowRight', 'ArrowLeft', 'PageDown']) walk.push([key, await ear.press(key)]);
+    for (const [key, heard] of walk) ok(heard.length === 1 && !twice(heard).length, `${key} is not said once: ${JSON.stringify(heard)}`);
+    ok(!ear.kept.length, 'Keys the screen reader would keep for itself: ' + ear.kept.join(' '));
+
+    // Chosen while you are somewhere else, it is announced, both ends and why, and the focus stays.
+    await page.locator('#to-search').focus();
+    await ear.said();
+    const id = await page.evaluate(() => {
+      const w = document.querySelector('#graph-host iframe.graph-frame').contentWindow;
+      const n = document.querySelector('.gc-ties button').dataset.toId;
+      w.postMessage({ type: 'graph.control', op: 'go', id: n }, '*');
+      return n;
+    });
+    const away = await ear.said({ quiet: 400 });
+    ok(id && away.length === 1 && away[0].startsWith('¶ '), 'Heard from elsewhere: ' + JSON.stringify(away));
+    ok(await page.evaluate(() => document.activeElement.id === 'to-search'), 'The focus was taken');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.gc[hidden]', { state: 'attached' });
   });

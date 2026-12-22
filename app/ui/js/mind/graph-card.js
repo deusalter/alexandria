@@ -70,7 +70,7 @@ const said = (why, by, kind) =>
 
 /** stage: where to stand. tell(message): speaks to the drawing. */
 export function graphCard(stage, tell, opts = {}) {
-  const card = h('aside', { class: 'gc even', hidden: true, 'aria-label': 'In the graph' });
+  const card = h('div', { class: 'gc even', hidden: true });
   stage.append(card);
   new ResizeObserver(() => over && over.settle()).observe(stage);
   let over = null,
@@ -110,19 +110,24 @@ export function graphCard(stage, tell, opts = {}) {
     return box ? [...box.querySelectorAll('button:not([disabled]), a[href]')].filter(el => el.getClientRects().length) : [];
   };
 
-  /* parts, and what Enter does next if you are not somewhere else, as in the drawing or in Ask. */
-  const show = (parts, next) => {
+  /* parts, what Enter does next if you are not somewhere else, as in the drawing or in Ask, and what this is in words.
+     The words name the group the focus goes into, so they are said once and before the button; if the focus stays
+     where it is, they are announced. first: a moment to wait, when something else is about to stand here instead. */
+  const show = (parts, next, words, whole = words, first = null) => {
     const ae = document.activeElement;
     const here = walking || !ae || ae === document.body || ae.id === 'main' || card.contains(ae) || (over && over.contains(ae)) || ae.closest?.('.gfoot') != null;
     walking = false;
     if (over) over.remove();
     over = null;
-    card.replaceChildren(...parts.filter(Boolean));
+    card.replaceChildren(h('div', { class: 'gc-in', role: 'group', 'aria-label': words }, parts));
     card.hidden = false;
     card.scrollTop = 0;
-    const el = here && (card.querySelector(next) || focusables()[0]);
-    if (el) el.focus({ preventScroll: true });
+    if (!here) return void announce(whole);
+    const el = card.querySelector(next) || focusables()[0];
+    if (!first) return void el?.focus({ preventScroll: true });
+    Promise.race([first, new Promise(r => setTimeout(r, 300))]).then(() => el.isConnected && !card.hidden && lost() && el.focus({ preventScroll: true }));
   };
+  const lost = () => { const a = document.activeElement; return !a || a === document.body || a.id === 'main'; };
   const open = id => {
     const hash = addressOf(id);
     return hash && h('button', { type: 'button', class: 'mbt main', onclick: () => go(hash) }, 'Open');
@@ -272,11 +277,9 @@ export function graphCard(stage, tell, opts = {}) {
       from = n.id;
       cur = { type: 'node', id: n.id, node: n };
       const head = h('header', { class: 'gc-head' }, h('span', { class: 'gc-kind' }, above(n)), h('h2', null, split(n)[1]), open(n.id));
-      show([head, tiesOf(n)], '.main');
       card.style.setProperty('--cloth', cloth(n.id) || 'transparent');
       const tied = n.tied || (n.ties || []).length;
-      const bits = [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].filter(Boolean);
-      announce(bits.join(', ') + '.');
+      show([head, tiesOf(n)], '.main', [split(n)[1], above(n), tied ? `${tied} ${tied === 1 ? 'tie' : 'ties'}` : 'no ties'].join(', '));
     },
     /** A link: both ends, and why. One that is a discovery is shown as Discoveries shows it. */
     link(l) {
@@ -289,22 +292,26 @@ export function graphCard(stage, tell, opts = {}) {
         { class: 'gc-why', 'data-tie': l.kind, 'data-agent': AGENTS.includes(l.by) ? l.by : null },
         said(l.why || TIE[l.kind] || l.kind, l.by, l.kind),
       );
-      show([end(top), why, end(foot)], '.gc-why + .gc-end');
       const endName = n => {
         const [book, title] = split(n);
         return book ? `${title} (${book})` : title;
       };
       const who = AGENTS.includes(l.by) ? agentName(l.by) + ': ' : '';
-      const reason = l.why ? ` ${who}${l.why}` : '';
-      announce(`${endName(top)} ${TIE[l.kind] || l.kind} ${endName(foot)}.${reason}`);
+      const tie = TIE[l.kind] || l.kind;
+      const pages = found && readFor(found.nodes);
+      // Coming from one end you have heard it, and the button says the other: what is new is why.
+      show([end(top), why, end(foot)], '.gc-why + .gc-end', l.why ? who + l.why : tie, `${endName(top)} ${tie} ${endName(foot)}.${l.why ? ` ${who}${l.why}` : ''}`, pages);
       if (!found) return;
       // Its two pages may have to be brought first; meanwhile the card says why.
-      readFor(found.nodes).then(() => {
+      pages.then(() => {
         if (!why.isConnected || card.hidden) return;
         const open = h('a', { class: 'mbt main', href: '#discovery/' + found.id }, 'Open');
-        const here = document.activeElement === document.body || card.contains(document.activeElement);
+        const here = lost() || card.contains(document.activeElement);
         over = join(found, { below: [h('div', { class: 'th-acts' }, open)] });
         over.classList.add('gc-over');
+        over.setAttribute('role', 'group');
+        over.setAttribute('aria-label', [found.title, `${agentName(found.agent)}: ${found.thesis}`].filter(Boolean).join('. '));
+        over.querySelector('.th-title')?.setAttribute('aria-level', '2');
         card.hidden = true;
         stage.append(over);
         over.settle();
