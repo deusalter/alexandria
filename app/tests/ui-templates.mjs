@@ -60,6 +60,7 @@ try {
     await page.keyboard.press('Control+z');
     await name('Field walk').waitFor();
     await name('Field walk').click();
+    await page.locator('.ns-body textarea.md-edit').waitFor();
     await page.keyboard.type(' the tide');
     await until(() => list(notes).length === 2, 'writing on it made no file');
     const made = list(notes).find(f => f !== 'Field walk.md');
@@ -77,6 +78,7 @@ try {
     await page.keyboard.press('Control+z');
     must((await box.inputValue()) === '', 'Ctrl+Z did not take it back');
     await name('Morning').click();
+    await page.waitForFunction(() => document.querySelector('.db-write').value === 'Weather: \nRead:\n');
     await page.keyboard.type('fog');
     await until(() => list(days).length === 1 && read(days, list(days)[0]).includes('Weather: fog\nRead:'), 'the day was not kept');
   });

@@ -243,6 +243,20 @@ try {
     assert.equal(when, '22nd of December');
   });
 
+  await check('a sync copy starts nothing, and a name of emoji is short enough to be a file', async () => {
+    const dir = path.join(tmpDir, 'copies');
+    await createTemplate(dir, { name: 'Scene', kind: 'chapter', content: 'mine\n' });
+    const copy = path.join(dir, 'templates', 'chapter', 'Scene.sync-conflict-20261222-101010-ABCDEF1.md');
+    await fs.writeFile(copy, '---\ndefault: true\n---\ntheirs\n');
+    assert.equal((await renderSavedTemplate(dir, { kind: 'chapter' })).template, null);
+    await saveTemplate(dir, 'chapter/Scene.md', { isDefault: true });
+    assert.equal((await renderSavedTemplate(dir, { kind: 'chapter' })).text, 'mine\n');
+    assert.ok((await fs.readFile(copy, 'utf8')).includes('default: true'));
+    const long = await createTemplate(dir, { name: '🌊'.repeat(100), content: 'x' });
+    assert.ok(Buffer.byteLength(long.id) <= 200);
+    await trashTemplate(dir, long.id);
+  });
+
   await check('path traversal and invalid kinds are rejected', async () => {
     await assert.rejects(() => getTemplate(tmpDir, '../state.json'), err => err && err.statusCode === 400);
     await assert.rejects(() => getTemplate(tmpDir, 'note/../../secret.md'), err => err && err.statusCode === 400);

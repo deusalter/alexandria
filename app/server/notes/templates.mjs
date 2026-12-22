@@ -153,7 +153,10 @@ function sanitizeTemplateFileName(name) {
   if (!clean || RESERVED_WIN_RE.test(clean)) {
     throw httpError(400, 'Template name is required and must be a valid filename.');
   }
-  return Array.from(clean).slice(0, 100).join('').replace(/[. ]+$/, ''); // never half an emoji
+  // Whole characters only, and short enough in bytes for every file system, also with a trash stamp before it.
+  const some = Array.from(clean).slice(0, 100);
+  while (Buffer.byteLength(some.join('')) > 180) some.pop();
+  return some.join('').replace(/[. ]+$/, '');
 }
 
 function normalizeKind(kind, fallback = 'note') {
@@ -359,6 +362,9 @@ export async function listTemplates(archiveDir, { kind = null } = {}) {
   }
 
   await scan(root, '');
+  // A copy a sync left behind starts nothing and is not edited before you have compared the two.
+  const names = items.map(t => path.posix.basename(t.path));
+  for (const t of items) if (t.isDefault && parseConflictFilename(t.path, names)) t.isDefault = false;
   items.sort((a, b) => {
     if (a.kind !== b.kind) return TEMPLATE_KINDS.indexOf(a.kind) - TEMPLATE_KINDS.indexOf(b.kind);
     if (a.isDefault !== b.isDefault) return a.isDefault ? -1 : 1;
@@ -414,7 +420,6 @@ async function clearOtherDefaults(archiveDir, kind, keepRelPath) {
   const root = templatesRoot(archiveDir);
   for (const t of templates) {
     if (!t.isDefault || t.path === keepRelPath) continue;
-    if (parseConflictFilename(t.path, templates.map(x => path.posix.basename(x.path)))) continue;
     const abs = safeResolve(root, t.path);
     // A file that is not UTF-8 would not survive being written back.
     if (!isUtf8(await fs.readFile(abs))) continue;
