@@ -34,6 +34,7 @@
       ms.characters.forEach(function (c) { put(c.id, 'character', c, ms.id); });
     });
     A.annotations.forEach(function (a) { put(a.id, 'annotation', a, a.target); });
+    (A.linkedNotes || []).forEach(function (n) { put(n.id, 'note-doc', n); });
     A.memories.forEach(function (h) { put(h.id, 'memory', h); });
     A.agents.forEach(function (ag) {
       put(ag.id, 'agent', ag);
@@ -135,6 +136,7 @@
       case 'chapter': return (x.text || x.opening || [x.summary]).join('\n\n');
       case 'memory': return x.text.concat((x.turns || []).map(function (t) { return t.text; })).join('\n\n');
       case 'annotation': return x.note || x.quote;
+      case 'note-doc': return x.opening || x.text || '';
       case 'work': return x.note;
       case 'motif': return x.gloss;
       case 'character': return x.note;
@@ -187,6 +189,7 @@
       case 'character': return x.name;
       case 'motif': return x.name;
       case 'annotation': return x.kind + ', ' + formatDate(x.date) + ' — “' + clip(x.quote, 48) + '”';
+      case 'note-doc': return x.title || x.relPath || String(id);
       case 'memory': return x.kind.replace(/-/g, ' ') + ', ' + formatDate(x.date) + ' — ' + x.title;
       case 'agent': return x.name;
       case 'understanding': case 'interpretation': return x.title;
@@ -209,7 +212,7 @@
     switch (e.type) {
       case 'work': return e.item.id === 'w-tide-machine' ? 'human' : 'book';
       case 'passage': case 'text': case 'block': case 'footnote': return 'book';
-      case 'manuscript': case 'chapter': case 'character': case 'annotation': case 'motif': return 'human';
+      case 'manuscript': case 'chapter': case 'character': case 'annotation': case 'note-doc': case 'motif': return 'human';
       case 'memory': return e.item.voice || 'human';
       case 'agent': return e.item.id;
       case 'understanding': case 'interpretation': case 'hypothesis': case 'research': return e.parent;
@@ -398,7 +401,10 @@
     if (!w) return false;
     if (A.meta && !A.meta.chaptersOnDemand) return true;
     var expected = typeof w.chapterCount === 'number' ? w.chapterCount : 0;
-    if (expected === 0) return true;
+    if (expected === 0) {
+      if (A.meta && A.meta.indexing && A.meta.indexing.active) return false;
+      return true;
+    }
     var count = 0;
     for (var i = 0; i < A.texts.length; i++) {
       if (A.texts[i].workId === workId) count++;
