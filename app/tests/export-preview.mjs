@@ -28,4 +28,29 @@ await check('a frame is let in by one ticket, once, and only from the app itself
   } finally { await server.stop(false); }
 });
 await check('a numbered list in Word begins where it was begun', async () => { fs.writeFileSync(path.join(at, '02.md'), '5. five\n6. six\n'); const { html } = await previewExport(dir, 'ms-a', 'docx', {}); equal([...html.matchAll(/class="mark">(\d+\.)/g)].map((m) => m[1]), ['5.', '6.'], 'numbers'); });
+await check('preview gives the same warnings as the export, without breaking script safety', async () => {
+  fs.writeFileSync(path.join(at, '01.md'), 'Body with ![A sketch](sketch.png) and note.[^1]\n\n[^1]: Kept.\n\n[^orphan]: Never referenced.');
+  const server = await startRealServer({ archiveDir: dir, keepArchive: true }), own = { 'sec-fetch-site': 'same-origin' };
+  const ticket = async () => (await (await fetch(server.baseUrl + '/api/session/ticket?target=preview', { method: 'POST', headers: server.headers })).json()).ticket;
+  try {
+    for (const format of ['pdf', 'epub', 'docx', 'markdown']) {
+      const pre = await fetch(`${server.baseUrl}/api/export/preview/ms-a?format=${format}&ticket=${await ticket()}`, { headers: own });
+      const html = await pre.text();
+      equal(pre.status, 200, `${format} preview status`);
+      equal((html.match(/<script/gi) || []).length, 1, `${format} still one script despite </script> in warning`);
+      const exp = await fetch(`${server.baseUrl}/api/export/manuscript/ms-a`, {
+        method: 'POST',
+        headers: { ...server.headers, 'content-type': 'application/json' },
+        body: JSON.stringify({ format }),
+      });
+      equal(exp.status, 200, `${format} export status`);
+      equal(pre.headers.get('x-export-warnings'), exp.headers.get('x-export-warnings'), `${format} preview warnings match export`);
+      if (format !== 'markdown') {
+        const parsed = JSON.parse(pre.headers.get('x-export-warnings') || '[]');
+        ok(parsed.some((w) => w.includes('orphan')), `${format} warns on unreferenced footnote`);
+        ok(parsed.some((w) => w.includes('image')), `${format} warns on unembedded image`);
+      }
+    }
+  } finally { await server.stop(false); }
+});
 fs.rmSync(dir, { recursive: true, force: true }); process.exit(finish() ? 1 : 0);

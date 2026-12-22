@@ -25,6 +25,7 @@ import {
 import {
   MAX_BACKUP_UNCOMPRESSED_BYTES,
   createArchiveBackup,
+  inspectBackup,
   restoreArchiveBackup,
   recoverInterruptedRestore,
   getBackupSettings,
@@ -242,6 +243,13 @@ function parseDraftQueryOptions(query) {
   return opts;
 }
 
+function encodeExportWarningsHeader(warnings) {
+  if (!Array.isArray(warnings) || warnings.length === 0) return null;
+  return JSON.stringify(warnings).replace(/[^\x20-\x7E]/g, (ch) =>
+    `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`
+  );
+}
+
 function cleanExportOptions(body) {
   const opts = { ...body };
   delete opts.format;
@@ -297,6 +305,10 @@ export const routes = [
       if (typeof result.chapterCount === 'number') {
         extraHeaders['X-Export-Chapter-Count'] = String(result.chapterCount);
       }
+      const encodedWarnings = encodeExportWarningsHeader(result.warnings);
+      if (encodedWarnings) {
+        extraHeaders['X-Export-Warnings'] = encodedWarnings;
+      }
       sendBinary(res, 200, result.buffer, {
         contentType: result.contentType,
         filename: result.filename,
@@ -315,9 +327,12 @@ export const routes = [
       if (!canPreview(format)) throw httpError(400, 'Choose what to look at: docx, epub, pdf, or markdown.');
       const said = { true: true, false: false };
       const options = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, Object.hasOwn(said, v) ? said[v] : v]));
-      const { html, policy } = await previewExport(archiveDir, params.msId, format, cleanExportOptions(options), { night: night === '1' });
+      const { html, policy, warnings } = await previewExport(archiveDir, params.msId, format, cleanExportOptions(options), { night: night === '1' });
       const body = Buffer.from(html, 'utf8');
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' });
+      const headers = { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' };
+      const encodedWarnings = encodeExportWarningsHeader(warnings);
+      if (encodedWarnings) headers['X-Export-Warnings'] = encodedWarnings;
+      res.writeHead(200, headers);
       res.end(body);
     },
   },
@@ -538,6 +553,18 @@ export const routes = [
       const listAll = query.get('all') === 'true' || query.get('all') === '1';
       const backups = await listBackups(folder, listAll ? {} : { archiveDir });
       sendJson(res, 200, { folder, backups });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/backup/inspect',
+    async handler(req, res, { archiveDir, query, httpError, sendJson }) {
+      assertLocalOrigin(req, httpError);
+      const { folder } = await getBackupSettings(archiveDir), file = query.get('file') || '';
+      const found = folder && (await listBackups(folder, { archiveDir })).find((b) => b.filename === file);
+      if (!found) throw httpError(404, 'That backup is not in the folder any more.');
+      const { manifest } = await inspectBackup(found.path);
+      sendJson(res, 200, { counts: manifest.counts, createdAt: manifest.createdAt });
     },
   },
   {

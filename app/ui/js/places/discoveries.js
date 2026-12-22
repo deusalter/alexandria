@@ -8,6 +8,7 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { hand } from '../hand.js';
 import { onKey } from '../keys.js';
+import { slashTo } from '../mind/find-key.js';
 import { join, leaf, readFor, settleLeaf } from '../mind/join.js';
 import { closeMenu, openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
@@ -111,7 +112,7 @@ function openAt(arg) {
 
 export function mount(main, r) {
   show(main, r);
-  return { destroy: () => closeMenu(false) };
+  return { key: slashTo(() => main.querySelector('.ix-find')), destroy: () => closeMenu(false) };
 }
 function show(main, r) {
   const page = h('div', { class: 'page mind finds even' });
@@ -412,7 +413,6 @@ function index(page, kind) {
   });
   page.append(h('div', { class: 'ix' }, find, view), foot(kind));
   measure();
-  onKey(['/'], () => find.focus());
   onKey(['Escape'], () => go('#discovery'));
   const watch = new ResizeObserver(() => (view.isConnected ? measure() : watch.disconnect()));
   watch.observe(view);
