@@ -2268,6 +2268,7 @@ export class ArchiveIndex extends EventEmitter {
   }
 
   _rowsOfBook(dirName) {
+    if (this.closed || !this.db) return new Map();
     // '0' is the character after '/', so this is every file of the book and of no other.
     const rows = this._stmts.filesOfBook.all(`books/${dirName}/`, `books/${dirName}0`);
     return new Map(rows.map((row) => [row.rel_path, row]));
