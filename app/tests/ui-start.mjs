@@ -115,9 +115,10 @@ try {
     await page.context().close();
   });
 
-  await runner.check('the first paint of a night theme is night', async () => {
-    const put = (key, value) => fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key, value }) });
-    await put('theme', 'lucubration');
+  // A theme that is night by itself, and the first theme set to night without ever choosing a theme.
+  for (const [what, state] of [['a night theme', { theme: 'lucubration' }], ['the first theme, set to night,', { 'light.mordant': 'night' }]]) await runner.check('the first paint of ' + what + ' is night', async () => {
+    const write = () => fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), JSON.stringify(state)); // again if the last page still had something to say
+    await until('the server has that state', async () => write() || JSON.stringify(await stateOf(srv)) === JSON.stringify(state));
     let release;
     const held = new Promise(r => { release = r; });
     const page = await visit('/', p => p.route('**/js/main.js', async r => { await held; await r.continue(); }));

@@ -5,10 +5,9 @@ import { wrapState } from '../http.mjs';
 // a night theme does not open with a flash of day. With no light chosen for it, a theme's own first one shows.
 const script = state => `{
   const state = window.ALEXANDRIA_STATE = ${JSON.stringify(state)}, page = document.documentElement.dataset;
-  if (typeof state.theme === 'string') {
-    page.theme = state.theme;
-    if (state['light.' + state.theme]) page.light = state['light.' + state.theme]; else delete page.light;
-  }
+  if (typeof state.theme === 'string') page.theme = state.theme; // else the first one, which the page names itself
+  const light = state['light.' + page.theme];
+  if (typeof light === 'string') page.light = light; else delete page.light;
 }
 `;
 
