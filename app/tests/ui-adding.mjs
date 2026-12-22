@@ -10,7 +10,7 @@ const words = (title) => `# ${title}\n\nThe tide went out past the last marker, 
 const srv = await startRealServer(), browser = await launchBrowser(), pageErrors = [];
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }); await authenticateContext(page.context(), srv); page.on('pageerror', (e) => pageErrors.push(e.message));
 const works = async () => (await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json()).works, queue = async () => (await (await fetch(srv.baseUrl + '/api/import', { headers: srv.headers })).json()).items;
-const files = page.locator('.lib-picker').first(), folder = page.locator('.lib-picker').nth(1), line = page.locator('.adding'), rows = page.locator('.adding-row'), on = (n) => waitForCondition(async () => await page.locator('.shelf [role=option], .shelf .m-book').count() >= n && !await line.isVisible(), `not ${n} on the shelf`, 20000);
+const files = page.locator('.lib-picker').first(), folder = page.locator('.lib-picker').nth(1), line = page.locator('.adding'), rows = page.locator('.adding-row'), on = (n) => waitForCondition(async () => await page.locator('.shelf [role=option]:not(.offered)').count() >= n && !await line.isVisible(), `not ${n} on the shelf`, 20000);
 const reads = (rx, what) => waitForCondition(async () => rx.test(await line.innerText().catch(() => '')), what + ': ' + rx, 15000);
 
 try {
