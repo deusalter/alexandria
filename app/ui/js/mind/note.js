@@ -8,6 +8,7 @@ import { iso } from './daybook.js';
 import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
+import { daysHref } from '../edge.js';
 import { openMenu } from '../menu.js';
 import { renderEmbed } from './embed.js';
 import { pages } from './pdf.js';
@@ -363,6 +364,7 @@ export async function note(P, at) {
                 label: 'Move',
                 act: () => P.save().then(() => P.path && startMoving(P.path)),
               },
+              ...(P.path ? [{ label: 'Earlier days', act: () => P.save().then(() => go(daysHref('memory/notes/' + P.path))) }] : []),
               {
                 label: 'Move to the trash',
                 act: () => P.save().then(() => (P.path ? throwAway(P.path, toFolder(P.folder)) : go(toFolder(P.folder)))),
