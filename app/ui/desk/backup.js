@@ -7,7 +7,7 @@ const time = (d) => d.toLocaleTimeString('en', { hour: '2-digit', minute: '2-dig
 const at = (iso, now = new Date()) => { const d = new Date(iso); return `${day(d, now)}, ${time(d)}`; };
 /** "Today, 14:20" */
 export const saidOf = (iso, now) => { const s = at(iso, now).replace(/^on /, ''); return s[0].toUpperCase() + s.slice(1); };
-const holds = (c) => [['works', 'book'], ['manuscripts', 'manuscript'], ['annotations', 'mark'], ['memories', 'note']].map(([k, one]) => c[k] ? `${c[k].toLocaleString('en')} ${one}${c[k] === 1 ? '' : 's'}` : '').filter(Boolean).join(', ') || '';
+const holds = (c) => [['works', 'book'], ['manuscripts', 'manuscript'], ['annotations', 'mark'], ['memories', 'note']].map(([k, one]) => c[k] ? `${c[k].toLocaleString('en')} ${one}${c[k] === 1 ? '' : 's'}` : '').filter(Boolean).join(', ') || (c.files ? `${c.files.toLocaleString('en')} file${c.files === 1 ? '' : 's'}` : '');
 export const sizeOf = (n) => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' KB' : n < 1e9 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + ' MB' : (n / 1e9).toFixed(1) + ' GB';
 
 let brought = null; // said once, after the page has been read again
@@ -28,10 +28,10 @@ export function backup(host, o) {
   const root = h('div', { class: 'back set-lines', hidden: true }, line('Last', h('div', { class: 'back-do' }, when, go)), say, place, every, restore); host.append(root);
 
   const shut = () => { form.hidden = true; path.hidden = pick.hidden = false; pick.focus(); };
-  async function ask() { if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
+  async function ask() { if (busy) return; if (chooser) { const to = await chooser(set?.folder || ''); if (to && !dead) use(to); return; } typed.value = set?.folder || ''; form.hidden = false; path.hidden = pick.hidden = true; typed.focus(); typed.select(); }
   // The first folder chosen is also the first backup, and one a day from then on.
   const use = (folder) => run(async () => { const first = !set.folder; set = (await o.api('PUT', '/api/backup/settings', { folder, ...(first ? { enabled: true } : {}) })).settings; if (!form.hidden) shut(); await read(); if (!list.length) await now(); });
-  async function daily(enabled) { if (enabled === set.enabled) return; const was = set.enabled; set.enabled = enabled; draw(); try { set = (await o.api('PUT', '/api/backup/settings', { enabled, runNow: enabled })).settings; if (enabled) await read(); } catch (e) { set.enabled = was; tell(e); } if (!dead) draw(); }
+  async function daily(enabled) { if (busy || enabled === set.enabled) return; const was = set.enabled; set.enabled = enabled; draw(); try { set = (await o.api('PUT', '/api/backup/settings', { enabled, runNow: enabled })).settings; if (enabled) await read(); } catch (e) { set.enabled = was; tell(e, enabled ? undefined : 'turned off'); } if (!dead) draw(); }
   const tell = (e, what = 'backed up') => { say.textContent = `It could not be ${what}. ${e.message}`; };
   // Everything as it was: what there is now is backed up first, and nothing is touched if that fails.
   const bring = (b) => run(async () => { const { filename } = await now(); try { await o.api('POST', '/api/backup/restore', { path: b.path }); } catch (e) { e.what = 'restored'; throw e; } leave(`Everything is as it was ${at(b.mtime)}.`, filename); }, 'Restoring');
@@ -41,9 +41,9 @@ export function backup(host, o) {
     if (busy) return; busy = true; say.textContent = ''; go.disabled = true; root.classList.add('busy'); const slow = setTimeout(() => { when.textContent = words; }, 700);
     try { await what(); await read(); } catch (e) { if (!dead) { tell(e, e.what); await read().catch(() => {}); } } finally { clearTimeout(slow); busy = false; go.disabled = false; root.classList.remove('busy'); if (!dead) draw(); }
   }
-  async function read() { if (set.folder) list = (await o.api('GET', '/api/backup/list')).backups; else list = []; }
+  async function read() { if (set.folder) list = (await o.api('GET', '/api/backup/list')).backups; else list = []; if (!list.some((b) => b.path === open)) open = ''; }
   function draw() {
-    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = !list.length;
+    root.hidden = false; when.textContent = broken ? 'A restore was cut short' : list.length ? saidOf(list[0].mtime) : 'Never'; go.textContent = broken ? 'Put it back' : 'Back up now'; path.textContent = set.folder || ''; path.hidden = !form.hidden || !set.folder; pick.textContent = set.folder ? 'Change' : 'Choose a folder'; pick.disabled = broken; go.hidden = !broken && !set.folder; every.hidden = !set.folder; restore.hidden = !list.length;
     days.querySelectorAll('button').forEach((b) => { const is = b.dataset.on === String(set.enabled); b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; });
     const most = Math.max(1, ...list.map((b) => b.size)); 
     kept.replaceChildren(...list.map((b) => { const d = new Date(b.mtime), name = `${d.getDate()} ${d.toLocaleDateString('en', { month: 'long' })}${d.getFullYear() === new Date().getFullYear() ? '' : ' ' + d.getFullYear()}`, is = open === b.path, row = h('button', { type: 'button', class: 'back-row', 'aria-expanded': String(is), 'aria-label': `${name}, ${time(d)}, ${sizeOf(b.size)}`, title: b.filename, onclick: () => turn(b) }, h('span', { class: 'back-day' }, name), h('span', { class: 'back-time' }, time(d)), h('i', { class: 'back-long', style: { '--long': b.size / most } }), h('span', { class: 'back-size' }, sizeOf(b.size))); return h('li', { class: is ? 'on' : '' }, row, is ? inside(b) : null); }));
@@ -51,8 +51,8 @@ export function backup(host, o) {
   }
   // A backup opened: what it holds, and the way back to it.
   function inside(b) {
-    const what = h('span', { class: 'back-holds' }, b.holds || ''), bringer = h('button', { type: 'button', class: 'word', disabled: broken || busy, onclick: () => bring(b) }, 'Restore');
-    if (!b.holds) o.api('GET', '/api/backup/inspect?file=' + encodeURIComponent(b.filename)).then((x) => { b.holds = holds(x.counts) || 'Nothing in it'; what.textContent = b.holds; }, (e) => { b.holds = 'It cannot be read. ' + e.message; what.textContent = b.holds; bringer.disabled = true; });
+    const what = h('span', { class: 'back-holds' }, b.holds || ''), bringer = h('button', { type: 'button', class: 'word', disabled: broken || busy || !b.sound, onclick: () => bring(b) }, 'Restore');
+    if (!b.holds) o.api('GET', '/api/backup/inspect?file=' + encodeURIComponent(b.filename)).then((x) => { b.holds = holds(x.counts) || 'Nothing in it'; b.sound = true; what.textContent = b.holds; bringer.disabled = broken || busy; }, (e) => { b.holds = 'It cannot be read. ' + e.message; what.textContent = b.holds; });
     return h('div', { class: 'back-open' }, what, h('p', { class: 'back-warn' }, `This replaces everything here now${here ? ' (' + here + ')' : ''}, which is backed up first.`), h('div', { class: 'back-acts' }, bringer, h('button', { type: 'button', class: 'word', onclick: () => turn(b) }, 'Close')));
   }
   function turn(b) { if (busy) return; open = open === b.path ? '' : b.path; draw(); const i = list.indexOf(b); kept.children[i]?.querySelector('.back-row').focus({ preventScroll: true }); if (open) kept.children[i].scrollIntoView({ block: 'nearest' }); }
