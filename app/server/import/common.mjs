@@ -479,6 +479,7 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'lastOpened',
   'acquired',
   'spineColor',
+  'binding',
   'format',
   'rights',
   'quotable',
@@ -1212,7 +1213,11 @@ export async function writeImportedWork(archiveDir, {
   cover = null, // { ext, buffer, width?, height? }
   assets = [],  // [{ filename, buffer }]
   builtTexts = [], // [{ filename, data }]
+  onBeforeWrite = null,
 }) {
+  if (typeof onBeforeWrite === 'function') {
+    await onBeforeWrite(workMeta);
+  }
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
   const textDir = safeResolve(bookDir, 'text');
@@ -1545,7 +1550,8 @@ export function splitBlocksIntoChapters(items, { fallbackTitle = 'Untitled', exp
     }
     subLevel = hasDividerH2 && h3Count >= 2 ? 3 : 0;
   } else if (remainingH1 === 1 && remainingH2 === 0 && h3Count >= 2) {
-    topLevel = 3;
+    topLevel = 1;
+    subLevel = 3;
   }
 
   // If no multi-section heading split applies, return a single chapter
@@ -2103,6 +2109,7 @@ export async function finalizeDocumentWork(archiveDir, {
     cover,
     assets,
     builtTexts: builtTexts.map(({ filename: fn, data }) => ({ filename: fn, data })),
+    onBeforeWrite: options.onBeforeWrite,
   });
 }
 

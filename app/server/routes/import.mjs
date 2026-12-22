@@ -1,8 +1,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { importEpubBuffer, importEpubFile } from '../epub.mjs';
 import { safeResolve, readJsonIfExists } from '../fs-atomic.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
+import { notifyArchiveChanged } from '../archive.mjs';
+import { importBuffer, importFile, formatImportError } from '../import/index.mjs';
+import { getImportQueue } from '../import/queue.mjs';
+import { setWorkCover, deleteWorkCover } from '../import/works.mjs';
 
 const ASSET_MIME = {
   '.png': 'image/png',
@@ -41,34 +44,251 @@ async function sendImageFile(res, filePath, httpError) {
   res.end(data);
 }
 
+function parseCollectionsHeader(raw) {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+async function handleQueueEnqueue(req, res, { archiveDir, httpError, readJsonBody, readRawBody, sendJson }) {
+  const contentType = String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  const queue = getImportQueue(archiveDir);
+
+  if (contentType === 'application/json') {
+    const body = await readJsonBody(req);
+    const collections = Array.isArray(body.collections) ? body.collections : undefined;
+
+    if (typeof body.folder === 'string' && body.folder.trim()) {
+      const result = await queue.enqueueFolder(body.folder.trim(), {
+        collections,
+        recursive: body.recursive !== false,
+        allowOutsideArchive: false,
+      });
+      sendJson(res, 202, result);
+      return;
+    }
+
+    if (Array.isArray(body.paths) && body.paths.length > 0) {
+      const items = [];
+      for (const p of body.paths) {
+        if (typeof p !== 'string' || !p.trim()) {
+          throw httpError(400, 'Each import path must be a non-empty string.');
+        }
+        const added = await queue.enqueuePath(p.trim(), { collections: collections || [], allowOutsideArchive: false });
+        items.push(...added);
+      }
+      sendJson(res, 202, { items });
+      return;
+    }
+
+    if (typeof body.path === 'string' && body.path.trim()) {
+      const items = await queue.enqueuePath(body.path.trim(), {
+        collections: collections || [],
+        allowOutsideArchive: false,
+      });
+      sendJson(res, 202, items.length === 1 ? { item: items[0], items } : { items });
+      return;
+    }
+
+    throw httpError(400, 'Provide a file path, paths array, or folder to import.');
+  }
+
+  const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
+  if (!buf.length) {
+    throw httpError(400, 'This file is empty. Choose a file with readable text.');
+  }
+  const rawFilename = req.headers['x-filename'];
+  const filename =
+    typeof rawFilename === 'string' && rawFilename.trim()
+      ? rawFilename.trim()
+      : 'book.epub';
+  const collections = parseCollectionsHeader(req.headers['x-collections']);
+  const item = await queue.enqueueBuffer(buf, filename, { collections });
+  sendJson(res, 202, { item, items: [item] });
+}
+
 export const routes = [
+  {
+    method: 'GET',
+    path: '/api/import',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const queue = getImportQueue(archiveDir);
+      const data = await queue.list();
+      sendJson(res, 200, data);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/import/events',
+    async handler(req, res, { archiveDir }) {
+      const queue = getImportQueue(archiveDir);
+      const snapshot = await queue.list();
+
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+        'X-Accel-Buffering': 'no',
+      });
+
+      const writeEvent = (event, payload) => {
+        if (res.writableEnded || res.destroyed) return;
+        res.write(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+
+      writeEvent('snapshot', snapshot);
+
+      const onChange = (evt) => {
+        if (evt.type === 'item') writeEvent('item', { item: evt.item });
+        else if (evt.type === 'removed') writeEvent('removed', { id: evt.id });
+      };
+      queue.on('change', onChange);
+
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(': keepalive\n\n');
+        }
+      }, 25000);
+      heartbeat.unref();
+
+      const cleanup = () => {
+        clearInterval(heartbeat);
+        queue.off('change', onChange);
+      };
+      req.once('close', cleanup);
+      res.once('close', cleanup);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/queue',
+    handler: handleQueueEnqueue,
+  },
+  {
+    method: 'POST',
+    path: '/api/import/cancel-all',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      let includeReading = false;
+      const contentType = String(req.headers['content-type'] || '').toLowerCase();
+      if (contentType.includes('application/json')) {
+        const body = await readJsonBody(req).catch(() => ({}));
+        includeReading = Boolean(body && body.includeReading);
+      }
+      const queue = getImportQueue(archiveDir);
+      const result = await queue.cancelAllWaiting({ includeReading });
+      sendJson(res, 200, result);
+    },
+  },
   {
     method: 'POST',
     path: '/api/import',
-    async handler(req, res, { archiveDir, httpError, readJsonBody, readRawBody, sendJson }) {
+    async handler(req, res, ctx) {
+      const { archiveDir, query, httpError, readJsonBody, readRawBody, sendJson } = ctx;
+      const wantQueue =
+        query.get('queue') === '1' ||
+        query.get('queue') === 'true' ||
+        query.get('async') === '1';
+
+      if (wantQueue) {
+        await handleQueueEnqueue(req, res, ctx);
+        return;
+      }
+
       const contentType = String(req.headers['content-type'] || '')
         .split(';')[0]
         .trim()
         .toLowerCase();
-      let result;
+
       if (contentType === 'application/json') {
         const body = await readJsonBody(req);
-        if (typeof body.path !== 'string' || !body.path.trim()) {
+        if (body && (body.queue === true || typeof body.folder === 'string' || Array.isArray(body.paths))) {
+          const queue = getImportQueue(archiveDir);
+          const collections = Array.isArray(body.collections) ? body.collections : undefined;
+          if (typeof body.folder === 'string' && body.folder.trim()) {
+            const result = await queue.enqueueFolder(body.folder.trim(), {
+              collections,
+              recursive: body.recursive !== false,
+              allowOutsideArchive: false,
+            });
+            sendJson(res, 202, result);
+            return;
+          }
+          if (Array.isArray(body.paths) && body.paths.length > 0) {
+            const items = [];
+            for (const p of body.paths) {
+              if (typeof p !== 'string' || !p.trim()) {
+                throw httpError(400, 'Each import path must be a non-empty string.');
+              }
+              const added = await queue.enqueuePath(p.trim(), { collections: collections || [], allowOutsideArchive: false });
+              items.push(...added);
+            }
+            sendJson(res, 202, { items });
+            return;
+          }
+          if (typeof body.path === 'string' && body.path.trim()) {
+            const items = await queue.enqueuePath(body.path.trim(), {
+              collections: collections || [],
+              allowOutsideArchive: false,
+            });
+            sendJson(res, 202, items.length === 1 ? { item: items[0], items } : { items });
+            return;
+          }
+          throw httpError(400, 'Provide a file path, paths array, or folder to import.');
+        }
+
+        if (!body || typeof body.path !== 'string' || !body.path.trim()) {
           throw httpError(400, 'Import path must be a non-empty string.');
         }
-        result = await importEpubFile(archiveDir, body.path);
-      } else {
-        const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
-        if (!buf.length) {
-          throw httpError(400, 'Import body is empty.');
+        try {
+          const collections = Array.isArray(body.collections) ? body.collections : undefined;
+          const result = await importFile(archiveDir, body.path, {
+            ...(collections ? { collections } : {}),
+            allowOutsideArchive: false,
+          });
+          await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
+          sendJson(res, 200, result);
+          return;
+        } catch (err) {
+          const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
+          throw httpError(status, formatImportError(err, body.path));
         }
-        const rawFilename = req.headers['x-filename'];
-        const filename =
-          typeof rawFilename === 'string' && rawFilename.trim()
-            ? rawFilename.trim()
-            : 'book.epub';
-        result = await importEpubBuffer(archiveDir, buf, filename);
       }
+
+      const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
+      if (!buf.length) {
+        throw httpError(400, 'Import body is empty.');
+      }
+      const rawFilename = req.headers['x-filename'];
+      const filename =
+        typeof rawFilename === 'string' && rawFilename.trim()
+          ? rawFilename.trim()
+          : 'book.epub';
+      const collections = parseCollectionsHeader(req.headers['x-collections']);
+      try {
+        const result = await importBuffer(archiveDir, buf, filename, {
+          ...(collections.length ? { collections } : {}),
+        });
+        await notifyArchiveChanged(archiveDir, ['books']).catch(() => {});
+        sendJson(res, 200, result);
+      } catch (err) {
+        const status = err && typeof err.statusCode === 'number' ? err.statusCode : 400;
+        throw httpError(status, formatImportError(err, filename));
+      }
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/import/:id',
+    paramLabels: { id: 'import item id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const queue = getImportQueue(archiveDir);
+      const result = await queue.act(params.id, body && body.action);
       sendJson(res, 200, result);
     },
   },
@@ -76,7 +296,7 @@ export const routes = [
     method: 'GET',
     path: '/api/works/:id/cover',
     paramLabels: { id: 'work id' },
-    async handler(req, res, { archiveDir, params, httpError }) {
+    async handler(_req, res, { archiveDir, params, httpError }) {
       const bookDir = safeResolve(archiveDir, 'books', params.id);
       const meta = await readJsonIfExists(safeResolve(bookDir, 'meta.json'), null);
       if (!meta || !meta.cover) {
@@ -90,10 +310,31 @@ export const routes = [
     },
   },
   {
+    method: 'PUT',
+    path: '/api/works/:id/cover',
+    paramLabels: { id: 'work id' },
+    async handler(req, res, { archiveDir, params, readRawBody, sendJson }) {
+      const buf = await readRawBody(req, MAX_UPLOAD_BYTES);
+      const result = await setWorkCover(archiveDir, params.id, buf);
+      await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'DELETE',
+    path: '/api/works/:id/cover',
+    paramLabels: { id: 'work id' },
+    async handler(_req, res, { archiveDir, params, sendJson }) {
+      const result = await deleteWorkCover(archiveDir, params.id);
+      await notifyArchiveChanged(archiveDir, [`books/${params.id}/meta.json`]).catch(() => {});
+      sendJson(res, 200, result);
+    },
+  },
+  {
     method: 'GET',
     path: '/api/works/:id/assets/:name',
     paramLabels: { id: 'work id', name: 'asset name' },
-    async handler(req, res, { archiveDir, params, httpError }) {
+    async handler(_req, res, { archiveDir, params, httpError }) {
       const assetPath = safeResolve(archiveDir, 'books', params.id, 'assets', params.name);
       await sendImageFile(res, assetPath, httpError);
     },
