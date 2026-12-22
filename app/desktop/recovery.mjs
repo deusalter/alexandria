@@ -194,17 +194,18 @@ export class RecoveryStore {
   }
 
   _resolveBaseHashForDraft(archiveDir, key, draft, existingDraft) {
-    // Always anchor Studio recovery drafts to the real file on disk (never renderer DOM guesses),
-    // preserving the original baseHash if the file is still unchanged or if already anchored.
+    // Preserve an existing active draft's original baseHash so external disk edits made while
+    // the app is still open never get treated as the draft's starting point.
+    if (existingDraft && typeof existingDraft.baseHash === 'string' && existingDraft.baseHash) {
+      return existingDraft.baseHash;
+    }
+    // Otherwise anchor Studio recovery drafts to the real file on disk (never renderer DOM guesses).
     if (key.startsWith('studio:')) {
       const chId = key.slice('studio:'.length);
       const disk = readArchiveChapterSync(archiveDir, chId);
       if (disk) {
         return hashDraftContent(disk.title, disk.text);
       }
-    }
-    if (existingDraft && typeof existingDraft.baseHash === 'string' && existingDraft.baseHash) {
-      return existingDraft.baseHash;
     }
     if (typeof draft.baseHash === 'string' && draft.baseHash) {
       return draft.baseHash;
@@ -265,7 +266,7 @@ export class RecoveryStore {
     });
   }
 
-  clearDraftIfOlder(archiveDir, draftKey, maxUpdatedAt) {
+  clearOrReanchorAfterSave(archiveDir, draftKey, maxUpdatedAt) {
     if (!archiveDir || typeof draftKey !== 'string' || !draftKey.trim()) return Promise.resolve();
     const aKey = archiveKey(archiveDir);
     const key = draftKey.trim();
@@ -276,6 +277,17 @@ export class RecoveryStore {
       if (!existing) return;
       const ts = typeof existing.capturedAt === 'number' ? existing.capturedAt : existing.updatedAt;
       if (typeof maxUpdatedAt === 'number' && typeof ts === 'number' && ts > maxUpdatedAt) {
+        // User typed newer words while our own save was in flight: re-anchor baseHash to the
+        // file our server just saved so a subsequent crash recovers cleanly without a false conflict.
+        if (key.startsWith('studio:')) {
+          const chId = key.slice('studio:'.length);
+          const disk = readArchiveChapterSync(archiveDir, chId);
+          if (disk) {
+            existing.baseHash = hashDraftContent(disk.title, disk.text);
+            await ensureDir(this.recoveryDir);
+            await atomicWriteJson(this.draftsPath, map);
+          }
+        }
         return;
       }
       delete map[aKey][key];
@@ -285,6 +297,10 @@ export class RecoveryStore {
       await ensureDir(this.recoveryDir);
       await atomicWriteJson(this.draftsPath, map);
     });
+  }
+
+  clearDraftIfOlder(archiveDir, draftKey, maxUpdatedAt) {
+    return this.clearOrReanchorAfterSave(archiveDir, draftKey, maxUpdatedAt);
   }
 
   clearDraftSync(archiveDir, draftKey) {
