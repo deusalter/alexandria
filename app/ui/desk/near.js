@@ -13,7 +13,8 @@ import { indexAt, section } from '../studio/text.js';
 export const READY = true;
 
 const REST = 2500, GAP = 10, SIDE = { agrees: 'for', contradicts: 'against' }, KEEP = 200;
-const wordsOf = (t) => new Set(t.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) || []);
+// Words of any script, also where no space parts them. Little words of Latin script do not count.
+const CUT = new Intl.Segmenter(undefined, { granularity: 'word' }), wordsOf = (t) => new Set([...CUT.segment(t.toLowerCase())].filter((s) => s.isWordLike && !/^[a-z0-9]{1,2}$/.test(s.segment)).map((s) => s.segment));
 // The sentence of yours that an open slip is about, underlined as lightly as can be, as long as it says what it said.
 const SAID = Decoration.mark({ class: 'near-said' }), setSaid = StateEffect.define();
 const said = StateField.define({ create: () => Decoration.none, provide: (f) => EditorView.decorations.from(f),

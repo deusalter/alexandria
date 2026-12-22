@@ -23,7 +23,7 @@ const tops = (p) => p.evaluate(() => [...document.querySelectorAll('.ed-p')].map
 const checks = [
   () => check('a free place, the words around, and a paragraph known again after more was written', () => {
     equal([freeAt(0, 100, 50, []), freeAt(0, 100, 50, [[20, 60]]), freeAt(0, 100, 50, [[20, 60], [120, 200]]), freeAt(0, 300, 50, [[20, 60], [120, 200]])], [0, 70, null, 210], 'places'); equal(around(BLOCK, ONE.start, ONE.end), ['Ink forgets nothing at all. ', ' The page does not complain.'], 'around');
-    ok(samePlace(FIRST, FIRST + ', and that is why nobody minds.') && !samePlace(FIRST, TEXT.split('\n\n')[1]), 'the same place');
+    ok(samePlace(FIRST, FIRST + ', and that is why nobody minds.') && !samePlace(FIRST, TEXT.split('\n\n')[1]), 'the same place'); ok(samePlace('本棚は私たちの代わりに覚えている。', '本棚は私たちの代わりに覚えている。そう思う。') && !samePlace('本棚は私たちの代わりに覚えている。', '冬の道をトラックが走った。'), 'where no space parts the words');
   }),
   () => check('before your agent is asked you are told what goes out; Yes asks again for the same paragraph', async () => {
     const { p, asked, answers, file } = await open({ answer: (b, n) => (n === 1 ? { items: [], asks: true } : [ONE]) }), was = file(); await put(p, FIRST); await p.keyboard.type(' alone'); await p.waitForSelector('.near.there.asks'); ok((await p.textContent('.near-words')).includes('Your agent may read'), 'what goes out'); equal([await p.locator('.near-acts button').allTextContents(), answers], [['Yes', 'No'], []], 'yes or no, and nothing decided');
