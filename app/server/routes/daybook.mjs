@@ -1,15 +1,16 @@
 /* One entry of your own memory: read exactly as its file has it, and saved when you change it. */
 import fs from 'node:fs/promises';
 import { atomicWriteFile, safeResolve } from '../fs-atomic.mjs';
-import { parseFrontMatter, withArchiveIndex } from '../index-db.mjs';
+import { memoryEntries, parseFrontMatter, withArchiveIndex } from '../index-db.mjs';
+import { createMemoryEntry } from '../writes.mjs';
 
 const turns = new Map(); // file → the change to it that is under way: one at a time
 const HEAD = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)(?:[ \t]*\r?\n)?/;
 
-/** The file an entry is kept in, by the id the index gave it. */
+/** The file an entry is kept in, by the id the page knows it by. */
 const fileOf = (archiveDir, id) =>
   withArchiveIndex(archiveDir, async index => {
-    const look = () => index.db.prepare('SELECT rel_path FROM memories WHERE id = ?').get(id);
+    const look = () => memoryEntries(index.db).find(x => x.m.id === id);
     let row = look();
     if (!row) {
       await index.sync();
@@ -29,7 +30,8 @@ async function read(file, httpError) {
     throw httpError(415, 'That file is not in UTF-8, so it is left as it is.');
   }
   const head = (HEAD.exec(raw) || [''])[0];
-  return { head, body: raw.slice(head.length), voice: parseFrontMatter(raw.replace(/^\uFEFF/, '')).fm.voice };
+  const { voice, date, title } = parseFrontMatter(raw.replace(/^\uFEFF/, '')).fm;
+  return { head, body: raw.slice(head.length), voice, date, title };
 }
 
 export const routes = [
@@ -43,19 +45,27 @@ export const routes = [
     },
   },
   {
-    // { body, was }: `was` is the text you started from. If the file has changed since, nothing is written (409).
+    // { body, was, beside }: `was` is the text you started from, or several it may be. If the file has changed since,
+    // nothing is written (409). With `beside` (the window is closing) your words become an entry of the same day then.
     method: 'PUT',
     path: '/api/memory/:id',
     paramLabels: { id: 'entry id' },
     async handler(req, res, { archiveDir, params, readJsonBody, httpError, sendJson }) {
-      const { body, was } = await readJsonBody(req);
+      const { body, was, beside } = await readJsonBody(req);
       if (typeof body !== 'string') throw httpError(400, 'The text of the entry is missing.');
       const file = await fileOf(archiveDir, params.id);
       const change = async () => {
         const now = await read(file, httpError);
         if (now.voice && !['human', 'you', 'owner'].includes(now.voice)) throw httpError(403, 'Those are not your words to change.');
         if (now.body === body) return;
-        if (typeof was === 'string' && was !== now.body) throw httpError(409, 'This entry changed somewhere else.');
+        const known = [was].flat().filter(x => typeof x === 'string');
+        if (known.length && !known.includes(now.body)) {
+          if (!beside || !body.trim()) throw httpError(409, 'This entry changed somewhere else.');
+          const day = /^\d{4}-\d\d-\d\d/,
+            date = (day.exec(String(now.date)) || day.exec(String(beside)))?.[0];
+          await createMemoryEntry(archiveDir, { date, title: String(now.title || date || 'Entry'), body });
+          return;
+        }
         await atomicWriteFile(file, now.head + body, 'utf8');
       };
       const turn = (turns.get(file) || Promise.resolve()).catch(() => {}).then(change);
