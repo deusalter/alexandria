@@ -5,6 +5,7 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { iso } from './daybook.js';
 import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, stem, throwAway, toFolder, toNote } from './folders.js';
+import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { openMenu } from './menu.js';
 import { sheet } from './sheet.js';
@@ -126,6 +127,7 @@ export async function note(P, at) {
     rows: 1,
     placeholder: 'Untitled',
     'aria-label': 'Name of the note',
+    'data-kept': 'yes',
     spellcheck: 'true',
   });
   title.value = untitled ? '' : stem(P.path);
@@ -351,8 +353,11 @@ export async function note(P, at) {
     body.close();
     body.destroy();
     await save();
-    if (untitled) inTurn(rename); // it takes its name from its first line
+    if (untitled) await inTurn(rename); // it takes its name from its first line
+    if (safe()) done(); // or it goes on trying, and the window waits for it
   });
+  const safe = () => body.text() === saved || (!P.path && !body.text().trim());
+  const done = keeps(() => inTurn(rename).then(safe));
   /* The window closes: the last words go with it, or it waits for them. */
   const leaving = e => {
     const text = body.text();
