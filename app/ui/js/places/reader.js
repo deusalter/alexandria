@@ -32,7 +32,7 @@ function glosses(P) {
 }
 
 // Your marks change in memory at once; the rest of the archive is read again when you leave the book.
-function remember(action, a) {
+export function remember(action, a) {
   wrote = true;
   const i = A.annotations.findIndex(x => x.id === a.id), at = i < 0 ? a : A.annotations[i];
   if (action === 'add') A.annotations.push(a);
@@ -40,6 +40,7 @@ function remember(action, a) {
   emit('archive:changed', { changes: [{ kind: 'annotation', action, id: a.id, workId: at.workId, textId: at.textId }] });
 }
 
+export const asset = (work, src) => (src && src.startsWith('/') ? src : `/api/works/${encodeURIComponent(work)}/assets/${src}`);
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
   A, store, api, remember, glosses, go,
@@ -47,7 +48,7 @@ const context = shell => ({
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
   foldLeft: () => hand.layout.glosses === 'folded',
-  asset: (work, src) => (src && src.startsWith('/') ? src : `/api/works/${encodeURIComponent(work)}/assets/${src}`),
+  asset,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   opened(P) { if (now) now.page = P; P.lay = () => P.flow.settle(P); },

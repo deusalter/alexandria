@@ -50,6 +50,8 @@ contextBridge.exposeInMainWorld('alexandriaDesktop', desktopApi);
 
 // ---------- 1. Crash recovery hydration (runs before page scripts) ----------
 const hydratedChIds = new Set();
+const UNSAVED = 'alexandria.unsaved.'; // where the Studio keeps the words of a manuscript that are not in the archive yet
+const keptUnsaved = new Set();
 
 function hydrateRecoveredDrafts() {
   try {
@@ -57,7 +59,11 @@ function hydrateRecoveredDrafts() {
     if (!drafts || typeof drafts !== 'object') return;
     for (const [key, draft] of Object.entries(drafts)) {
       if (!draft || typeof draft.text !== 'string') continue;
-      if (key.startsWith('studio:')) {
+      if (key.startsWith('unsaved:')) {
+        const storageKey = UNSAVED + key.slice('unsaved:'.length);
+        if (window.localStorage.getItem(storageKey) === null) window.localStorage.setItem(storageKey, draft.text);
+        keptUnsaved.add(key);
+      } else if (key.startsWith('studio:')) {
         const chId = key.slice('studio:'.length);
         if (!chId) continue;
         hydratedChIds.add(chId);
@@ -324,8 +330,50 @@ function findOpenUnsavedComposers() {
   return fields;
 }
 
+// The Studio's unsaved words are copied here too: its own storage belongs to the port, which is another one each time.
+function copyUnsaved(sync = false) {
+  const now = new Set();
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const name = window.localStorage.key(i);
+    if (!name || !name.startsWith(UNSAVED)) continue;
+    const key = 'unsaved:' + name.slice(UNSAVED.length), text = window.localStorage.getItem(name);
+    let words = {};
+    try { words = JSON.parse(text).texts || {}; } catch { /* not the Studio's */ }
+    if (!Object.keys(words).length) continue;
+    now.add(key);
+    const payload = { key, title: '', text, route: window.location.hash || '', capturedAt: Date.now() };
+    if (sync) ipcRenderer.sendSync('desktop:save-draft-sync', payload);
+    else ipcRenderer.send('desktop:save-draft', payload);
+  }
+  for (const key of keptUnsaved) if (!now.has(key)) ipcRenderer.send('desktop:clear-draft', { key });
+  keptUnsaved.clear();
+  now.forEach((key) => keptUnsaved.add(key));
+}
+let copying = null;
+window.addEventListener('ax:unsaved', () => {
+  if (!copying) copying = setTimeout(() => { copying = null; copyUnsaved(); }, DRAFT_DEBOUNCE_MS);
+});
+
+/** Asks the Studio to save its last words. False if it has none. */
+function closeStudio() {
+  const root = document.documentElement;
+  root.removeAttribute('data-saved');
+  window.dispatchEvent(new Event('ax:save'));
+  if (root.dataset.saved !== 'no') return false;
+  const deadline = Date.now() + 2000;
+  const wait = () => {
+    if (root.dataset.saved === 'no' && Date.now() < deadline) { setTimeout(wait, 25); return; }
+    const saved = root.dataset.saved === 'yes';
+    copyUnsaved(true);
+    ipcRenderer.send('desktop:close-ready', { saved, dirty: !saved });
+  };
+  wait();
+  return true;
+}
+
 // Flush pending saves cleanly before window closes or switches archive.
 ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
+  if (closeStudio()) return;
   const freeze = Boolean(opts && opts.freeze);
   const info = syncTrackedEditor();
   if (freeze && info) {
@@ -523,11 +571,7 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
       break;
     }
     case 'new-manuscript': {
-      window.location.hash = '#studio';
-      setTimeout(() => {
-        const btn = document.querySelector('.live-desk-new, .live-studio-empty .live-action');
-        if (btn) btn.click();
-      }, 120);
+      window.location.hash = '#studio/new';
       break;
     }
     case 'focus-mode-changed': {
