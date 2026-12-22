@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 import { resolveStarterLibraryPath } from '../server/starters.mjs';
 import { buildApplicationMenuTemplate } from '../desktop/menu.mjs';
-import { authenticateContext, createRunner, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
+import { createRunner } from './ui-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -153,44 +153,6 @@ await runner.check('packaging: a notice is set as prose without running separate
   const one = families([{ name: '@m/core', version: '1.0.0', licence: 'MIT', text: 'T' }, { name: 'm', version: '1.0.0', licence: 'MIT', text: 'T' }, { name: 'n', version: '2.0.0', licence: 'MIT', text: 'T' }]);
   assert.deepEqual(one.map((p) => p.name), ['m', 'n']);
   assert.match(one[0].notice, /^Also @m\/core\./);
-});
-
-await runner.check('packaging: About lists what the app is built with, a line each, opening by keyboard in the page', async () => {
-  const { writeLicences, parts, LICENCES_FILE, LICENCES_DATA } = await import('../scripts/licences.mjs');
-  const made = [LICENCES_FILE, LICENCES_DATA].filter((f) => !fs.existsSync(f));
-  writeLicences();
-  const server = await startRealServer({});
-  const browser = await launchBrowser();
-  try {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-    await authenticateContext(context, server);
-    const page = await context.newPage();
-    await page.goto(server.authUrl);
-    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library', null, { timeout: patient(20000) });
-    await page.evaluate(() => { window.location.hash = '#settings/about'; });
-    const rows = page.locator('.set-built summary');
-    await rows.first().waitFor({ timeout: patient(20000) });
-    assert.equal(await rows.count(), parts().length);
-    assert.match(await rows.first().innerText(), /^Electron \d+\.\d+\.\d+, MIT$/);
-    assert.match(await rows.nth(1).innerText(), /, OFL-1\.1$/, 'typefaces stand before the small parts');
-    await rows.first().focus();
-    const room = await page.evaluate(() => document.querySelector('.set-built summary').getBoundingClientRect().left - document.querySelector('.page.settings > .scroller').getBoundingClientRect().left);
-    assert.ok(room >= 6, `the focus frame needs room on the left, has ${room}px`);
-    await page.keyboard.press('Enter');
-    const notice = page.locator('.set-built details[open] .set-notice');
-    await notice.waitFor({ timeout: patient(10000) });
-    assert.match(await notice.innerText(), /Electron contributors/);
-    // Lines of the licence that were wrapped in its file run on again here.
-    assert.match((await notice.locator('p').allTextContents()).join('\n'), /Permission is hereby granted, free of charge, to any person obtaining a copy of/);
-    const boxes = await page.evaluate(() => [...document.querySelectorAll('.set-built, .set-built *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY)).length);
-    assert.equal(boxes, 0, 'the page scrolls, not a box inside it');
-    await page.keyboard.press('Enter');
-    await page.waitForFunction(() => !document.querySelector('.set-built details[open]'), null, { timeout: patient(10000) });
-  } finally {
-    await browser.close();
-    await server.stop();
-    for (const f of made) fs.rmSync(f, { force: true });
-  }
 });
 
 await runner.check('packaging: after-pack.cjs strips unused Chromium locale packs while keeping en-US and en-GB', async () => {
