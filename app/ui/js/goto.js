@@ -27,7 +27,7 @@ function build() {
     const w = A.get(a.workId);
     out.push({ kind: 'Your note', label: a.note, sub: w ? (w.short || w.title) : '', hash: a.textId ? '#reader/' + a.textId + '?at=' + a.id : '#library/' + a.workId, you: true });
   });
-  (A.memories || []).forEach(m => out.push({ kind: 'Your memory', label: m.title || lead((m.text || [])[0], 24).lead, sub: date(m.date), hash: '#human-memory/' + m.id, you: true }));
+  (A.memories || []).forEach(m => out.push({ kind: 'Notes', label: m.title || lead((m.text || [])[0], 24).lead, sub: date(m.date), hash: '#human-memory/' + m.id, you: true }));
   (A.agents || []).forEach(ag => ['understanding', 'interpretations', 'hypotheses', 'research'].forEach(k => ((ag.memory && ag.memory[k]) || []).forEach(x =>
     out.push({ kind: ag.name, label: x.title || x.claim || x.text || x.statement || x.question || '', hash: '#agent-memory/' + ag.id + '/' + x.id, agent: ag.id }))));
   (A.discoveries || []).forEach(d => out.push({ kind: 'Discovery', label: d.title, sub: agentName(d.agent), hash: '#discovery/' + d.id, agent: d.agent }));

@@ -11,7 +11,7 @@ export const PLACES = [
   { id: 'library',      key: '1', name: 'Library',         line: 'Every book on your shelves, and your manuscripts. Choose one; Open reads it.' },
   { id: 'reader',       key: '2', name: 'Reader',          line: 'The book open. Your notes stand on the right, the agents on the left.' },
   { id: 'studio',       key: '3', name: 'Studio',          line: 'Your manuscripts, editable. The agents answer in the left margin.' },
-  { id: 'human-memory', key: '4', name: 'Your memory',     line: 'Your own words: journals, letters, conversations. Never rewritten by a machine.' },
+  { id: 'human-memory', key: '4', name: 'Notes',           line: 'Your own words: your days, your folders, and what you wrote beside your books.' },
   { id: 'agent-memory', key: '5', name: 'Agents’ memory',  line: 'What each agent believes about you and your work. Its reading, fallible and revisable.' },
   { id: 'discovery',    key: '6', name: 'Discoveries',     line: 'Connections the agents found unasked. Keep, contest or dismiss them.' },
   { id: 'graph',        key: '7', name: 'Graph',           line: 'Everything at once.' },

@@ -130,8 +130,8 @@ function openTargetFor(id) {
   if (!t || !it) return null;
   if (t === 'work') return { hash: openTarget(id), label: 'Open in Reader' };
   if (t === 'text' || t === 'block' || t === 'footnote' || t === 'passage') return { hash: hrefFor(id), label: 'Open in Reader' };
-  if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Your memory', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
-  if (t === 'memory') return { hash: '#human-memory/' + id, label: 'Open in Your memory' };
+  if (t === 'annotation') return { hash: '#human-memory/notes/' + it.workId, label: 'Open in Notes', altHash: it.textId ? '#reader/' + it.textId + '?at=' + id : null };
+  if (t === 'memory') return { hash: '#human-memory/' + id, label: 'Open in Notes' };
   if (t === 'manuscript' || t === 'chapter') return { hash: hrefFor(id), label: 'Open in Studio' };
   if (t === 'character') {
     const ms = A.manuscripts.find(m => (m.characters || []).some(c => c.id === id));

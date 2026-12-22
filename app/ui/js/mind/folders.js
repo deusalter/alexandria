@@ -1,0 +1,407 @@
+/* Your folders: one at a time, like a page of contents, with what you look for in place of it. */
+import { A, api } from '../archive.js';
+import { on } from '../bus.js';
+import { h } from '../dom.js';
+import { go, redraw } from '../router.js';
+import { state } from '../state.js';
+import { iso, longDate } from './daybook.js';
+import { toast } from '../pieces.js';
+import { openMenu } from './menu.js';
+import { failed, sayUndo } from './undo.js';
+
+export const HOME = '#human-memory';
+export const enc = p => p.split('/').map(encodeURIComponent).join('/');
+export const toFolder = p => (p ? `${HOME}/f/${enc(p)}` : HOME),
+  toNote = p => `${HOME}/n/${enc(p)}`;
+export const ask = (path, args) => api('GET', path + '?' + new URLSearchParams(args)),
+  b = (label, act, cls = '', more = {}) => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act, ...more }, label);
+export const parent = p => p.split('/').slice(0, -1).join('/'),
+  stem = p =>
+    p
+      .split('/')
+      .pop()
+      .replace(/\.(md|markdown|txt)$/i, ''),
+  isNote = p => /\.(md|markdown|txt)$/i.test(p);
+
+/* What the open page is, shared with mind/note.js: { page, col, leaf, side, find, folder, path, stop }. */
+let openPage = null;
+export const nowOpen = () => openPage;
+export const setOpen = P => (openPage = P);
+
+const levels = new Map(); // folder → what is in it, as last read
+/** One folder has changed, or any of them may have. */
+export const forget = folder => (folder == null ? levels.clear() : levels.delete(folder));
+let moving = null,
+  sought = '';
+export const startMoving = path => {
+  moving = path;
+  go(toFolder(parent(path)));
+};
+on('archive:changed', e => {
+  if ((e.changes || []).some(c => c.kind === 'notes')) forget();
+});
+
+// ---------- the column: one folder, like a page of contents ----------
+async function level(folder, again) {
+  if (!again && levels.has(folder)) return levels.get(folder);
+  const [tree, list] = await Promise.all([
+    ask('/api/notes/tree', { folder }),
+    ask('/api/notes/list', { folder, recursive: false, sort: 'name', limit: 5000 }),
+  ]);
+  const it = {
+    trail: tree.trail || [],
+    folders: tree.folders || [],
+    files: (tree.files || []).filter(f => !isNote(f.path)),
+    notes: list.notes || [],
+    allowAgents: tree.allowAgents,
+  };
+  levels.set(folder, it);
+  return it;
+}
+export function column(P) {
+  const list = h('div', { class: 'nc-list' });
+  let turn = 0,
+    timer = null;
+  P.find = h('input', {
+    class: 'nc-find',
+    type: 'search',
+    placeholder: 'Find',
+    'aria-label': 'Find in your notes',
+    value: sought,
+    oninput: () => {
+      sought = P.find.value;
+      clearTimeout(timer);
+      timer = setTimeout(draw, 70);
+    },
+  });
+  P.stop.push(() => clearTimeout(timer));
+  P.seek = words => {
+    P.find.value = sought = words;
+    draw();
+  };
+  const top = moving
+    ? h(
+        'div',
+        { class: 'nc-top' },
+        h('span', { class: 'nc-moving' }, stem(moving)),
+        b('Put it here', () => putHere(P), 'main'),
+        b('Cancel', () => {
+          moving = null;
+          redraw();
+        }),
+      )
+    : h(
+        'div',
+        { class: 'nc-top' },
+        P.find,
+        b('New', () => newNote(P), '', { title: 'New note (N)' }),
+      );
+  P.col.append(top, list, h('div', { class: 'nc-foot' }, h('a', { class: 'mbt', href: HOME + '/trash' }, 'Trash')));
+  const entry = n =>
+    h(
+      'a',
+      {
+        class: 'nc-note' + (P.path === n.path ? ' on' : ''),
+        'aria-current': P.path === n.path ? 'page' : null,
+        href: toNote(n.path),
+        'data-id': n.path,
+      },
+      n.title || stem(n.path),
+    );
+  async function draw() {
+    const mine = ++turn;
+    if (P.find.value.trim() && !moving) return results(P.find.value.trim(), mine);
+    let at;
+    try {
+      at = await level(P.folder);
+    } catch (e) {
+      if (mine === turn) list.replaceChildren(h('p', { class: 'nc-none' }, 'Your folders could not be read.'), b('Try again', draw));
+      return;
+    }
+    if (mine !== turn) return;
+    const up = P.folder ? P.folder.split('/') : [],
+      day = state.route.arg || '';
+    list.replaceChildren(
+      ...[
+        moving
+          ? null
+          : h('a', { class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''), href: HOME }, 'Daybook'),
+        up.length
+          ? h(
+              'div',
+              { class: 'nc-up' },
+              (moving ? [['', 'Notes']] : [])
+                .concat(up.slice(0, -1).map((n, i) => [up.slice(0, i + 1).join('/'), n]))
+                .map(([p, n]) => h('a', { href: toFolder(p) }, n)),
+            )
+          : null,
+        up.length
+          ? h(
+              'h2',
+              { class: 'nc-here' },
+              up.at(-1),
+              moving
+                ? null
+                : h(
+                    'button',
+                    { type: 'button', class: 'nc-more', 'aria-label': 'This folder', onclick: e => folderMenu(P, at, e.currentTarget) },
+                    '▾',
+                  ),
+            )
+          : null,
+        ...at.folders.map(f =>
+          h(
+            'a',
+            { class: 'nc-dir', href: toFolder(f.path), 'data-id': f.path },
+            h('span', null, f.name),
+            h('i'),
+            h('b', null, f.notes || ''),
+          ),
+        ),
+        at.folders.length && at.notes.length ? h('hr') : null,
+        ...at.notes.map(entry),
+        ...at.files.map(f =>
+          h('a', { class: 'nc-note file' + (P.path === f.path ? ' on' : ''), href: toNote(f.path), 'data-id': f.path }, f.name),
+        ),
+      ].filter(Boolean),
+    );
+    const here = list.querySelector('.on');
+    if (here && here.offsetTop > list.clientHeight - 40) here.scrollIntoView({ block: 'center' });
+  }
+  async function results(q, mine) {
+    let found;
+    try {
+      found = await ask('/api/notes/list', { q, limit: 60 });
+    } catch (e) {
+      return;
+    }
+    if (mine !== turn) return;
+    const low = q.toLowerCase(),
+      days = A.memories
+        .filter(m => (m.title + '\n' + (m.text || []).join('\n')).toLowerCase().includes(low))
+        .slice(-12)
+        .reverse();
+    const say = (text, start, end) => {
+      const from = Math.max(0, text.lastIndexOf(' ', Math.max(0, start - 36)));
+      return h(
+        'span',
+        { class: 'nc-say mk-you' },
+        from ? '… ' : '',
+        text.slice(from, start).trimStart(),
+        h('mark', null, text.slice(start, end)),
+        text.slice(end, end + 80),
+      );
+    };
+    const rows = (found.notes || [])
+      .map(n =>
+        h(
+          'a',
+          { class: 'nc-hit', href: toNote(n.path) },
+          h('span', { class: 'nc-t' }, n.title || stem(n.path)),
+          n.match ? say(n.match.text, n.match.start, n.match.end) : null,
+          n.folder ? h('span', { class: 'nc-in' }, n.folder.split('/').pop()) : null,
+        ),
+      )
+      .concat(
+        days.map(m => {
+          const text = (m.text || []).join(' '),
+            i = text.toLowerCase().indexOf(low);
+          return h(
+            'a',
+            { class: 'nc-hit', href: `${HOME}/${m.id}` },
+            h('span', { class: 'nc-t' }, longDate(m.date)),
+            i >= 0 ? say(text, i, i + q.length) : null,
+          );
+        }),
+      );
+    list.replaceChildren(...(rows.length ? rows : [h('p', { class: 'nc-none' }, 'Nothing')]));
+    list.scrollTop = 0;
+  }
+  P.col.addEventListener('keydown', e => {
+    const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
+    if (e.key === 'Escape' && P.find.value) {
+      e.stopPropagation();
+      P.find.value = sought = '';
+      draw();
+      P.find.focus();
+      return;
+    }
+    if (!s) return;
+    const all = [P.find, ...list.querySelectorAll('a')],
+      i = all.indexOf(document.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    (all[i + s] || all[i]).focus();
+  });
+  P.redrawColumn = again => {
+    if (again) forget(P.folder);
+    return draw();
+  };
+  draw();
+}
+function folderMenu(P, at, button) {
+  openMenu(button, [
+    {
+      label: 'New folder',
+      act: () =>
+        nameIt(P, '', async name => {
+          await api('POST', '/api/notes/folder', { path: (P.folder ? P.folder + '/' : '') + name });
+          await P.redrawColumn(true);
+        }),
+    },
+    {
+      label: 'Rename',
+      act: () => nameIt(P, P.folder.split('/').pop(), name => move(P.folder, [parent(P.folder), name].filter(Boolean).join('/'), true)),
+    },
+    {
+      label: 'Move',
+      act: () => startMoving(P.folder),
+    },
+    null,
+    ...[
+      [false, 'Private'],
+      [true, 'Agents may read'],
+    ].map(([v, label]) => ({
+      label,
+      on: !!at.allowAgents === v,
+      act: () => api('PUT', '/api/notes/privacy', { folder: P.folder, allowAgents: v }).then(() => P.redrawColumn(true), failed),
+    })),
+    null,
+    { label: 'Move to the trash', act: () => throwAway(P.folder, toFolder(parent(P.folder))) },
+  ]);
+}
+/** One line in the column to write a name on. */
+function nameIt(P, was, done) {
+  const box = h('input', { class: 'nc-name', value: was, 'aria-label': 'Name' });
+  (P.col.querySelector('.nc-here') || P.col.querySelector('.nc-day')).after(box);
+  box.focus();
+  box.select();
+  // Taking the box away takes the focus from it, so leaving is the one way out.
+  box.addEventListener('keydown', e => {
+    const v = box.value.trim();
+    if (e.key === 'Enter') {
+      box.blur();
+      if (v && v !== was) done(v).catch(failed);
+    } else if (e.key === 'Escape') {
+      e.stopPropagation();
+      box.blur();
+    }
+  });
+  box.addEventListener('blur', () => box.remove());
+}
+
+/** An empty page. It has no file until something is written on it. */
+export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
+async function move(from, to, isFolder) {
+  const done = await api('POST', '/api/notes/move', { from, to, updateLinks: true });
+  forget();
+  linksFollowed(done);
+  go((isFolder ? toFolder : toNote)(to), { replace: true });
+  return done;
+}
+export function linksFollowed(done) {
+  const n = (done.updatedFiles || []).length;
+  if (n) toast(n === 1 ? 'One link follows it.' : `${n} notes link to it. Their links follow.`);
+}
+async function putHere(P) {
+  const from = moving,
+    name = from.split('/').pop();
+  moving = null;
+  try {
+    await move(from, (P.folder ? P.folder + '/' : '') + name, !/\.[a-z0-9]+$/i.test(name));
+  } catch (e) {
+    failed(e);
+    redraw();
+  }
+}
+export async function throwAway(path, then) {
+  const from = openPage;
+  try {
+    const { trashed } = await api('POST', '/api/notes/trash', { path });
+    forget();
+    if (openPage === from) go(then, { replace: true });
+    sayUndo('In the trash.', async () => {
+      await api('POST', '/api/notes/trash/restore', { id: trashed.id });
+      forget();
+      go((isNote(path) ? toNote : toFolder)(path), { replace: true });
+    });
+  } catch (e) {
+    failed(e);
+  }
+}
+
+/** An opening line without the marks that only mean something in the source. */
+const asRead = s =>
+  s
+    .replace(/!?\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1')
+    .replace(/(^|\s)(?:[-*+]|\d+[.)]|#{1,6}|>)\s+(?:\[[ xX]\]\s+)?/g, '$1')
+    .replace(/[*_=~]{2}|`/g, '');
+/** The folder on the page: its notes, the last one written on first. */
+export async function contents(P) {
+  const at = await level(P.folder).catch(() => null);
+  if (!P.page.isConnected) return;
+  if (!at || !at.trail.length) {
+    P.leaf.append(
+      h(
+        'div',
+        { class: 'mind-empty' },
+        h('p', null, 'This folder is not here any more.'),
+        h('a', { class: 'mbt main big', href: HOME }, 'Notes'),
+      ),
+    );
+    return;
+  }
+  const year = String(new Date().getFullYear()),
+    when = n => {
+      const [d, m, y] = longDate(iso(new Date(n.mtimeMs))).split(' ');
+      return y === year ? `${d} ${m}` : `${m} ${y}`;
+    };
+  const notes = [...at.notes].sort((x, y) => (y.mtimeMs || 0) - (x.mtimeMs || 0));
+  P.leaf.append(
+    h(
+      'div',
+      { class: 'fp scroller' },
+      h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
+      notes.map(n =>
+        h(
+          'a',
+          { class: 'fp-row', href: toNote(n.path) },
+          h('span', { class: 'fp-when' }, n.mtimeMs ? when(n) : ''),
+          h('span', null, h('b', null, n.title || stem(n.path)), h('span', { class: 'fp-opening' }, asRead(n.opening || ''))),
+        ),
+      ),
+      notes.length ? null : b('New note', () => newNote(P), 'main big'),
+    ),
+  );
+}
+
+// ---------- the trash ----------
+export async function trash(P) {
+  const got = await api('GET', '/api/notes/trash').catch(() => ({ items: [] }));
+  if (!P.page.isConnected) return;
+  const { items } = got;
+  P.leaf.append(
+    h(
+      'div',
+      { class: 'ns scroller' },
+      h('h1', { class: 'ns-title tr-title' }, items.length ? 'Trash' : 'The trash is empty'),
+      items.map(t =>
+        h(
+          'div',
+          { class: 'tr-row' },
+          h('span', null, stem(t.originalPath)),
+          h('i', null, parent(t.originalPath)),
+          b('Put back', async () => {
+            try {
+              await api('POST', '/api/notes/trash/restore', { id: t.id });
+              forget();
+              redraw();
+            } catch (e) {
+              failed(e);
+            }
+          }),
+        ),
+      ),
+    ),
+  );
+}

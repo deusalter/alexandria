@@ -1,0 +1,161 @@
+#!/usr/bin/env node
+// UI test: Notes. A vault of 1,750 notes in folders six deep: opened, written, named, linked, moved, thrown away and found,
+// by mouse and keyboard, with the files on disk as the judge.
+import fs from 'node:fs';
+import path from 'node:path';
+import { generateSyntheticVault } from './fixtures/generate-vault.mjs';
+import { createRunner, launchBrowser, pressShortcut, startRealServer, waitForCondition } from './ui-harness.mjs';
+
+const runner = createRunner();
+const errors = [];
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+let srv = null,
+  browser = null;
+
+try {
+  srv = await startRealServer();
+  const root = path.join(srv.archiveDir, 'memory', 'notes');
+  await generateSyntheticVault(root);
+  fs.mkdirSync(path.join(root, 'Garden', 'Beds'), { recursive: true });
+  const put = (name, text) => fs.writeFileSync(path.join(root, name), text);
+  const read = name => fs.readFileSync(path.join(root, name), 'utf8');
+  const has = name => fs.existsSync(path.join(root, name));
+  put('Garden/South wall.md', 'Warm by noon.\r\n\r\n## Soil\r\n\r\nThin.\r\n');
+  put('Garden/Diary.md', 'Beans went in by the [[South wall]] today.\n');
+  put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
+
+  browser = await launchBrowser();
+  const page = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage();
+  page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
+  page.on('pageerror', e => errors.push(e.message));
+  const at = place => page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#human-memory${place}`).then(() => page.reload());
+  const open = name => page.waitForFunction(n => decodeURIComponent(location.hash) === '#human-memory/n/' + n, name);
+  const row = (kind, words) => page.locator(kind, { hasText: words }).first();
+
+  await runner.check('folders are a page of contents, and a folder opens on its notes', async () => {
+    await at('');
+    await page.waitForSelector('.nc-dir');
+    must((await page.locator('.db-day.today').count()) === 1, 'your days are not beside the folders');
+    await row('.nc-dir', 'Garden').click();
+    await page.waitForSelector('.fp-row');
+    must((await page.textContent('.nc-here')).startsWith('Garden'), 'the folder is not named');
+    must((await page.locator('.nc-dir', { hasText: 'Beds' }).count()) === 1, 'the folder inside it is missing');
+    await row('.fp-row', 'Diary').click();
+    await open('Garden/Diary.md');
+    must((await page.textContent('.sheet .wl')) === 'South wall', 'the link does not read as a link');
+  });
+
+  await runner.check('a link leads to its note, which says who links to it', async () => {
+    await page.click('.sheet .wl');
+    await open('Garden/South wall.md');
+    await page.waitForSelector('.bl-from');
+    must((await page.textContent('.bl-say')).trim() === 'Beans went in by the South wall today.', await page.textContent('.bl-say'));
+    await page.click('.bl-from');
+    await open('Garden/Diary.md');
+  });
+
+  await runner.check('a new note has no file until it is written on, then takes its name and links', async () => {
+    const files = fs.readdirSync(path.join(root, 'Garden')).length;
+    await pressShortcut(page, 'n');
+    await page.waitForSelector('.ns-title:focus');
+    must(fs.readdirSync(path.join(root, 'Garden')).length === files, 'an empty file was made');
+    await page.keyboard.type('Planting plan');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.type('Beans by the [[South');
+    await page.waitForSelector('.sheet-links button.on');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type(' in May.');
+    await waitForCondition(
+      () => has('Garden/Planting plan.md') && read('Garden/Planting plan.md') === 'Beans by the [[South wall]] in May.',
+      'the note is not in its file',
+    );
+    await open('Garden/Planting plan.md');
+    await page.waitForSelector('.nc-note.on');
+    must((await page.textContent('.nc-note.on')) === 'Planting plan', 'the column does not show it');
+  });
+
+  await runner.check('a note without a name takes it from its first line', async () => {
+    await page.click('.nc-top >> text=New');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Slugs: the usual war');
+    await page.keyboard.press('Escape');
+    await row('.nc-note', 'Diary').click();
+    await waitForCondition(() => has('Garden/Slugs the usual war.md'), 'it was not named');
+    must(!has('Garden/Untitled.md'), 'the nameless file is still there');
+  });
+
+  await runner.check('a new name is followed by every link, and nothing else in those notes changes', async () => {
+    await row('.nc-note', 'South wall').click();
+    await open('Garden/South wall.md');
+    await page.click('.ns-title');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Sunny wall');
+    await page.keyboard.press('Enter');
+    await open('Garden/Sunny wall.md');
+    must(read('Garden/Diary.md') === 'Beans went in by the [[Sunny wall]] today.\n', read('Garden/Diary.md'));
+    must(read('Garden/Planting plan.md') === 'Beans by the [[Sunny wall]] in May.', read('Garden/Planting plan.md'));
+    must(read('Garden/Sunny wall.md') === 'Warm by noon.\r\n\r\n## Soil\r\n\r\nThin.\r\n', 'its own words changed');
+  });
+
+  await runner.check('a note is moved into another folder, thrown away, and put back', async () => {
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=/^Move$/');
+    await page.waitForSelector('.nc-moving');
+    await row('.nc-dir', 'Beds').click();
+    await page.waitForFunction(() => document.querySelector('.nc-here')?.textContent.startsWith('Beds'));
+    await page.click('text=Put it here');
+    await open('Garden/Beds/Sunny wall.md');
+    must(has('Garden/Beds/Sunny wall.md') && !has('Garden/Sunny wall.md'), 'the file did not move');
+    await page.waitForSelector('.ns-head .nc-more');
+    await page.click('.ns-head .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    must(!has('Garden/Beds/Sunny wall.md'), 'it is still in its folder');
+    await page.click('.nc-foot >> text=Trash');
+    await page.click('.tr-row:has-text("Sunny wall") >> text=Put back');
+    await waitForCondition(() => has('Garden/Beds/Sunny wall.md'), 'it did not come back');
+  });
+
+  await runner.check('a note changed somewhere else is kept, and so is what you wrote', async () => {
+    await at('/n/Garden/Diary.md');
+    await page
+      .locator('.sheet .md-block')
+      .first()
+      .click({ position: { x: 2, y: 8 } });
+    await page.waitForSelector('.md-edit:focus');
+    await new Promise(r => setTimeout(r, 30));
+    put('Garden/Diary.md', 'From another computer.\n');
+    await page.keyboard.press('Home');
+    await page.keyboard.type('Broad ');
+    await page.waitForFunction(() => /yours, /.test(decodeURIComponent(location.hash)));
+    must(read('Garden/Diary.md') === 'From another computer.\n', 'the other version was written over');
+    const mine = fs.readdirSync(path.join(root, 'Garden')).find(n => n.startsWith('Diary (yours'));
+    must(read('Garden/' + mine).startsWith('Broad Beans went in'), 'what you wrote is lost');
+  });
+
+  await runner.check('words find notes and days, by keyboard', async () => {
+    await pressShortcut(page, 'Escape');
+    await pressShortcut(page, '/');
+    await page.keyboard.type('planting plan');
+    await row('.nc-hit', 'Planting plan').waitFor();
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await open('Garden/Planting plan.md');
+  });
+
+  await runner.check('a file that is not plain text is never opened for writing', async () => {
+    await at('/n/Garden/old.md');
+    await page.waitForSelector('.nt-leaf .mind-empty');
+    must((await page.locator('.nt-leaf .sheet').count()) === 0, 'it can be written on');
+  });
+
+  await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

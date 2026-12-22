@@ -9,7 +9,7 @@ import { state } from './state.js';
 import { currentTheme, menuKeys, nextTheme, themeMenu, toggleLight } from './themes.js';
 
 const KEYS = [
-  ['1 – 7', 'Go to a place (Library, Reader, Studio, Your memory, Agents’ memory, Discoveries, Graph)'],
+  ['1 – 7', 'Go to a place (Library, Reader, Studio, Notes, Agents’ memory, Discoveries, Graph)'],
   ['Alt + ←', 'Back to exactly where you were'],
   ['[  ]', 'Previous / next: book, chapter, entry, discovery or agent'],
   ['@', 'Ask an agent — about the passage, or to arrange any place'],

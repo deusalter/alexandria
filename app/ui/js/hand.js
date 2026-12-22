@@ -295,7 +295,7 @@ function sentence(d) {
         const ord = { chronological: 'chronological', reverse: 'newest first', kind: 'by kind', count: 'most notes first', title: 'by title' }[p.order] || p.order;
         if (p.list === 'notes') return `${a} opened Your notes in books` + (ord ? `, ordered ${ord}` : '');
         if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (ord ? `, ordered ${ord}` : '');
-        return `${a} arranged Your memory` + (ord ? `: ${ord}` : '');
+        return `${a} arranged Notes` + (ord ? `: ${ord}` : '');
       }
       if (surf === 'agent-memory') {
         const grp = { all: 'All', understanding: 'Believes', hypotheses: 'Testing', interpretations: 'Readings', research: 'Research' }[p.group] || p.group;
