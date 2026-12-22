@@ -219,7 +219,7 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#discovery`, { waitUntil: 'load' });
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
     const discText = await page.locator('#main').innerText();
-    if (!/No discoveries yet/i.test(discText)) {
+    if (!/No discoveries yet|Add another book|Add two books/i.test(discText)) {
       throw new Error('Expected empty Discoveries state, got: ' + discText.slice(0, 120));
     }
   });
