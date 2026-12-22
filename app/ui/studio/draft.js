@@ -4,14 +4,25 @@ import { Transaction } from '../vendor/codemirror/state.js';
 import { add, bodyOf, endings, entries, indexAt, join, nn, orderOf, places, replace, rewrite, sectionOf, sections, structure } from './text.js';
 import { packUndo } from './editor.js';
 
+const versioned = new Set();   // chapters as they were changed elsewhere, that are in a version already
 const PAUSE = 800, LONGEST = 5000, KEEP = 300, UNDO = 20000, AGAIN = [2000, 5000, 15000, 30000];
 // Words as they are written here. The empty lines a file ends with are not shown, and go back as they were.
 const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t) => /\n*$/.exec(t.replace(/\r\n?/g, '\n'))[0];
 // Tells whether two texts are the same without keeping either.
 const print = (doc) => { const s = doc.toString(); let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return (h >>> 0).toString(36) + '.' + s.length; };
 
-// o: { api(method, url, body), local, onTrouble(text or null), onOutside({ kept, chapters }), onMeta(manuscript) }
+// As long as a window has a manuscript open it holds a lock of this name, so that nothing else sends its words (unsent.js).
+export const nameOfLock = (id) => 'alexandria.studio.' + id;
+function hold(id) {
+  const locks = globalThis.navigator?.locks; let free = () => {}; if (!locks) return Promise.resolve(() => {});
+  return new Promise((go) => { const ready = () => go(() => free()); locks.request(nameOfLock(id), { mode: 'shared' }, () => new Promise((r) => { free = r; ready(); })).catch(ready); setTimeout(ready, 3000); });
+}
+
+// o: { api(method, url, body), local, alone, onTrouble(text or null), onOutside({ chapters }), onMeta(manuscript), onKept() }
 export async function openDraft(id, o) {
+  const free = o.alone ? () => {} : await hold(id); try { return await load(id, o, free); } catch (e) { free(); throw e; }
+}
+async function load(id, o, free) {
   const url = '/api/manuscripts/' + encodeURIComponent(id), KEY = 'alexandria.unsaved.' + id, got = await o.api('GET', url + '/draft');
   let meta = got.manuscript, nextN = got.nextN, st = null, dead = false, had = new Map(), order = '';
   const more = new Map(), touched = new Set();       // more: what is known of a chapter besides its name and its words
@@ -22,7 +33,10 @@ export async function openDraft(id, o) {
   const asSent = (list) => JSON.stringify(list.map((e) => e.kind === 'part' ? { part: e.n, title: e.title } : { ...more.get(e.n), n: e.n, title: e.title })); order = asSent(first);
 
   // Words this browser kept because the archive had not taken them when the window closed.
-  let kept = null; try { kept = JSON.parse(o.local?.getItem(KEY)); } catch { /* not ours, or cut short */ }
+  // copy: what stands there from this manuscript as it is open here. Another's copy is never taken away or written over
+  // by one that is being left: you may have come back, or have it open in another window, with newer words.
+  let copy = null, leaving = false; const there = () => { try { return o.local?.getItem(KEY) ?? null; } catch { return null; } };
+  let kept = null; try { kept = JSON.parse(copy = there()); } catch { /* not ours, or cut short */ }
   if (kept && !(Array.isArray(kept.order) && kept.texts && kept.base)) kept = null;
   const found = kept; if (kept?.clean) kept = null;  // everything was saved: only its undo history is of use
   const crossed = [];                                // chapters changed both here and elsewhere
@@ -43,15 +57,19 @@ export async function openDraft(id, o) {
   const sent = (state) => structure(state, more), revs = () => Object.fromEntries([...had].map(([k, v]) => [k, v.rev]));
   const settled = (state) => !dirty(state).length && JSON.stringify(sent(state)) === order;
   function journal(withUndo) {
-    clearTimeout(keeping); keeping = 0; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
-    if (clean && !withUndo) { try { if (o.local.getItem(KEY) !== null) { o.local.removeItem(KEY); o.onKept?.(); } } catch { /* nothing to keep */ } return; }
+    clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
+    if (clean && !withUndo) { try { if (copy !== null && there() === copy) { o.local.removeItem(KEY); copy = null; o.onKept?.(); } } catch { /* nothing to keep */ } return; }
+    if (o.alone || (leaving && ![copy, null].includes(there()))) return;
     const it = { at: new Date().toISOString(), base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(clean && { clean }) }, u = withUndo && packUndo(st);
-    for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { o.local.setItem(KEY, JSON.stringify(x)); o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
+    for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
+    nowhere = !clean;
   }
 
   // ---- saving ----
-  let elsewhere = false, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
+  let nowhere = false;                               // the archive has not taken the words, and this browser has no room for them
+  let denied = false, elsewhere = false, since = 0, timer = 0, keeping = 0, busy = null, again = false, tries = 0, undoing = 0, undone = '', trouble = null;
   const say = (t) => { if (t !== trouble) { trouble = t; o.onTrouble?.(t); } };
+  const stay = () => nowhere ? 'Keep this window open.' : 'Your words are kept in this window.';
   function changed(u) {
     st = u.state; if (!u.docChanged) return;
     u.changes.iterChangedRanges((_a, _b, from, to) => { const l = st.field(places); for (let i = Math.max(0, indexAt(st, from)); i < l.length && l[i].pos <= to; i++) if (l[i].kind === 'chapter') touched.add(l[i].n); });
@@ -66,16 +84,16 @@ export async function openDraft(id, o) {
     const state = st; if (!state) return true; const words = dirty(state), now = sent(state), named = JSON.stringify(now); if (!words.length && named === order) { since = 0; say(null); journal(); return true; }
     try {
       const r = await o.api('PUT', url + '/draft', { base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b, end, tail]) => [k, (b + tail).replaceAll('\n', end).toWellFormed()])) });
-      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; tries = 0; since = 0; say(null);
+      for (const [k, body, end, tail] of words) had.set(k, { body, end, tail, rev: r.revs[k] }); order = named; tries = 0; since = 0; denied = false; say(null);
       const here = new Set(now.filter((e) => e.n != null).map((e) => nn(e.n))); for (const k of had.keys()) if (!here.has(k)) had.delete(k);
       meta = r.manuscript; o.onMeta?.(meta); if (st.doc === state.doc) touched.clear(); journal(); undoing ||= setTimeout(keepUndo, UNDO);
       if ([...had].some(([k, v]) => r.revs[k] && v.rev !== r.revs[k])) elsewhere = true;
       return true;
     } catch (e) {
-      journal(); if (e.status === 409 && e.data?.changed) { await outside(e.data.changed); again = true; return true; }
-      say(e.status === 404 ? 'This manuscript is no longer in the archive. Your words are kept in this window.' : 'Not saved. Your words are kept in this window.');
-      const refused = e.status >= 400 && e.status < 500 && e.status !== 408 && e.status !== 429;   // asking again would not help; what you write next is sent
-      if (!dead && !refused) timer = setTimeout(save, AGAIN[Math.min(tries++, AGAIN.length - 1)]); return false;
+      journal(); if (e.status === 409 && e.data?.changed) try { await outside(e.data.changed); again = true; return true; } catch { /* the other text could not be kept yet, so yours waits */ }
+      say(e.status === 404 ? 'This manuscript is no longer in the archive. ' + stay() : e.status === 507 ? 'Not saved: the disk is full. ' + stay() : 'Not saved. ' + stay());
+      const refused = e.status >= 400 && e.status < 500 && ![408, 409, 429].includes(e.status);   // asking again would not help; what you write next is sent
+      denied = refused; if (!dead && (!refused || st.doc !== state.doc)) timer = setTimeout(save, AGAIN[Math.min(tries++, AGAIN.length - 1)]); return false;
     }
   }
   async function keepUndo() {
@@ -92,12 +110,17 @@ export async function openDraft(id, o) {
       const was = had.get(key), s = sectionOf(st, 'chapter', Number(key)); if (v.text == null) { had.delete(key); continue; }
       const body = plain(v.text), here = s && bodyOf(st, s);
       if (!s && !was) fresh.push(key); else if (!s || (here !== was?.body && here !== body)) both.push(key); else if (here !== body) apply(rewrite(st, s.i, body));
-      took(key, v.text, v.rev);
+      if (!both.includes(key)) took(key, v.text, v.rev);
     }
+    // Only when their text is kept is it known here, and may yours take its place.
+    if (both.length) { await keepOther(both, (key) => changed[key].rev); for (const key of both) took(key, changed[key].text, changed[key].rev); }
     if (fresh.length) { const now = await o.api('GET', url + '/draft'); learn(now.manuscript); for (const c of now.manuscript.chapters) if (fresh.includes(nn(c.n))) { apply(add(st, st.field(places).length - 1, 'chapter', c.n, c.title)); apply(rewrite(st, st.field(places).length - 1, plain(now.texts[nn(c.n)].text))); nextN = Math.max(nextN, c.n + 1); } }
-    if (both.length) await keepOther(both);
   }
-  async function keepOther(chapters) { const r = await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); o.onOutside?.({ kept: r.version, chapters: chapters.map(Number) }); }
+  async function keepOther(chapters, revOf) {
+    const them = chapters.map((key) => [id, key, revOf(key)].join(' '));
+    if (!them.every((x) => versioned.has(x))) { await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); for (const x of them) versioned.add(x); }
+    o.onOutside?.({ chapters: chapters.map(Number) });
+  }
   let looked = 0; const patching = new Set();   // the title and the numbers, on their way
   async function check(now) {
     if (dead || busy || !st || (!now && Date.now() - looked < 4000)) return; looked = Date.now(); let r; try { r = await o.api('GET', url + '/draft'); } catch { return; }
@@ -110,11 +133,12 @@ export async function openDraft(id, o) {
 
   // Leaving the window: what is not saved is kept here at once, with the undo history, and goes to the archive next time.
   const leave = () => { journal(true); if (st && !settled(st)) save(); }, back = () => { if (document.visibilityState === 'hidden') { journal(true); if (st && settled(st)) keepUndo(); else save().then((ok) => ok && keepUndo()); } else check(); };
+  const ask = (e) => { if (nowhere && !settled(st)) e.preventDefault(); }; addEventListener('beforeunload', ask);
   addEventListener('pagehide', leave); document.addEventListener('visibilitychange', back); addEventListener('focus', back);
 
   return {
-    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
-    async start(state) { st = state; if (crossed.length) await keepOther(crossed).catch(() => {}); if (found) { if (settled(st)) journal(); else later(); } },
+    id, doc, undo, more, get meta() { return meta; }, get trouble() { return trouble; }, get refused() { return denied; }, get kept() { return !!kept; }, changed, save, check, settled: () => !st || settled(st),
+    async start(state) { st = state; if (crossed.length) await keepOther(crossed, (key) => had.get(key).rev).catch(() => { for (const key of crossed) had.get(key).rev = kept.base[key]; }); if (found) { if (settled(st)) journal(); else later(); } },
     newN: () => nextN++, newPart: () => Math.max(0, ...st.field(places).filter((e) => e.kind === 'part').map((e) => e.n), ...(meta.parts || []).map((p) => p.n)) + 1,
     tell(n, what) { more.set(n, { summary: '', target: null, ...more.get(n), ...what }); later(); },
     async patch(what) { const sent = o.api('PATCH', url, what, { keepalive: true }); patching.add(sent); let r; try { r = await sent; } finally { patching.delete(sent); } meta = { ...meta, ...what, title: r.manuscript?.title ?? meta.title }; o.onMeta?.(meta); return meta; },
@@ -122,6 +146,7 @@ export async function openDraft(id, o) {
     // The window is about to close: the words, and the undo history with them.
     async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
     async keep(name) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
-    async close() { journal(true); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); return ok; },
+    // done: whether the words were saved, when that has just been tried.
+    async close(done) { journal(true); leaving = true; removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = done ?? await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
   };
 }

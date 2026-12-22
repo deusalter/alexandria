@@ -16,6 +16,7 @@ async function open(a, ctx) {
     window.texts = () => Object.fromEntries(M.sections(v.state).filter((s) => s.kind === 'chapter').map((s) => [s.n, M.bodyOf(v.state, s)]));
   }, t.MS); return p;
 }
+const until = async (fn, what) => { for (const end = Date.now() + 10000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return; throw new Error("never: " + what); };
 const saved = (p) => p.waitForFunction(() => draft.settled(), null, { timeout: 8000 });
 
 await Promise.all([
@@ -29,6 +30,19 @@ await Promise.all([
     ok((await p.evaluate(() => said[0])).includes('kept in this window'), 'says so'); await p.evaluate(() => type(1, 'More. ')); await p.close(); ok(a.files()['01'].startsWith('The lorries'), 'not saved');
     p = await open(a, c); ok((await p.evaluate(() => texts()[1])).startsWith('More. Kept. The'), 'there again'); await saved(p); ok(a.files()['01'].startsWith('More. Kept. The'), 'saved'); equal(await p.evaluate(() => other.length), 0, 'nothing to settle');
     await p.evaluate(() => { K.undo(v); K.undo(v); }); await saved(p); ok(a.files()['01'].startsWith('The lorries'), 'and undone after it');
+  }),
+  t.runner.check('a manuscript you left never takes the copy of what you wrote after coming back', async () => {
+    for (const status of [200, 500]) {
+      const a = await t.archive(), p = await open(a); let free, held = 0; const wait = new Promise((r) => { free = r; }); await p.route('**/draft', async (r) => { if (r.request().method() !== 'PUT') return r.continue(); if (held++) return; await wait; return status === 200 ? r.continue() : r.fulfill({ status, contentType: 'application/json', body: '{"error":"no"}' }); });
+      await p.evaluate(() => type(1, 'Left. ')); await until(() => held, 'a save on its way');
+      await p.evaluate(async (id) => { window.gone = draft.close(); const api = async (m, u, body) => { const r = await fetch(u, { method: m, headers: { 'content-type': 'application/json', 'x-alexandria-token': localStorage.getItem('alexandria.token') }, body: body && JSON.stringify(body) }), d = await r.json(); if (!r.ok) throw Object.assign(new Error(d.error), { status: r.status, data: d }); return d; }; window.draft = await D.openDraft(id, { api, local: localStorage, apply: (s) => window.v.dispatch(s) }); document.getElementById('d').replaceChildren(); window.ed = E.makeEditor({ parent: document.getElementById('d'), doc: draft.doc, undo: draft.undo, onChange: (u) => draft.changed(u) }); window.v = ed.view; await draft.start(v.state); type(1, 'Back. '); }, t.MS);
+      const copy = () => p.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith('alexandria.unsaved.'))?.[1] || ''); await until(async () => (await copy()).includes('Back. Left. '), 'the newer words are kept'); free(); await p.evaluate(() => gone); ok((await copy()).includes('Back. Left. '), 'and stay, after ' + status); await p.close();
+    }
+  }),
+  t.runner.check('it says why, and when this browser has no room for the words either', async () => {
+    const a = await t.archive(), p = await open(a); await p.route('**/draft', (r) => r.fulfill({ status: 507, contentType: 'application/json', body: '{"error":"Disk is full."}' })); await p.evaluate(() => type(1, 'Kept. ')); await p.waitForFunction(() => /disk is full. Your words are kept in this window/.test(said.at(-1)));
+    await p.evaluate(() => { const put = Storage.prototype.setItem; window.room = () => { Storage.prototype.setItem = put; }; Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; type(1, 'More. '); }); await p.waitForFunction(() => /disk is full. Keep this window open/.test(said.at(-1)));
+    equal(await p.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true }))), true, 'closing asks first'); await p.unroute('**/draft'); await p.evaluate(() => { room(); return draft.save(); }); await saved(p); ok(a.files()['01'].startsWith('More. Kept. The'), 'saved'); equal(await p.evaluate(() => dispatchEvent(new Event('beforeunload', { cancelable: true }))), true, 'and then it does not');
   }),
   t.runner.check('a chapter changed elsewhere: taken when you had not touched it, both kept when you had', async () => {
     const a = await t.archive(), p = await open(a); fs.writeFileSync(a.file(1), 'Changed by another program.'); await p.evaluate(() => type(2, 'Mine. ')); await saved(p);
@@ -62,6 +76,12 @@ await Promise.all([
   t.runner.check('a window closed with everything saved does not bring old names back over newer ones', async () => {
     const a = await t.archive(), c = await t.context(); let p = await open(a, c); await p.evaluate(() => type(1, 'One. ')); await saved(p); const [key, kept] = await p.evaluate(() => { dispatchEvent(new Event('pagehide')); return Object.entries(localStorage).find(([k]) => k.startsWith('alexandria.unsaved.')) || []; }); ok(kept, 'its history is kept here'); await p.close();
     const q = await open(a, await t.context()); await q.evaluate(() => v.dispatch(M.rename(v.state, 1, 'Renamed elsewhere'))); await saved(q); await q.close(); p = await c.newPage(); await p.goto(a.base + '/ui/css/scale.css'); await p.evaluate(([key, kept]) => localStorage.setItem(key, kept), [key, kept]); await p.close(); p = await open(a, c); equal(await p.evaluate(() => M.sections(v.state)[1].title), 'Renamed elsewhere', 'the newer name'); await p.evaluate(() => type(1, 'Two. ')); await saved(p); equal(a.meta().chapters[0].title, 'Renamed elsewhere', 'in the archive too');
+  }),
+  t.runner.check('while their text cannot be kept, yours does not take its place', async () => {
+    const a = await t.archive(), c = await t.context(), versions = '**/versions', theirs = async () => (await a.api('GET', `/api/manuscripts/${t.MS}/versions`)).filter((x) => x.name === 'Changed elsewhere').length; let p = await open(a, c);
+    await p.route(versions, (r) => r.request().method() === 'POST' ? r.abort() : r.continue()); fs.writeFileSync(a.file(2), 'Theirs.'); await p.evaluate(() => type(2, 'Mine. ')); await p.waitForFunction(() => said.length); equal(a.files()['02'], 'Theirs.', 'theirs stands'); await p.unroute(versions); await saved(p); ok(a.files()['02'].startsWith('Mine. '), 'then yours'); equal(await theirs(), 1, 'and theirs is a version');
+    await p.route('**/draft', (r) => r.abort()); await p.evaluate(() => { said.length = 0; type(1, 'Mine. '); }); await p.waitForFunction(() => said.some(Boolean)); await p.close(); fs.writeFileSync(a.file(1), 'Theirs too.');
+    p = await c.newPage(); await p.close(); let refusing = true; await c.route(versions, (r) => refusing && r.request().method() === 'POST' ? r.abort() : r.continue()); p = await open(a, c); await p.waitForFunction(() => said.length); equal(a.files()['01'], 'Theirs too.', 'the same after the window was closed'); refusing = false; await saved(p); ok(a.files()['01'].startsWith('Mine. '), 'then yours'); equal(await theirs(), 2, 'both are there');
   }),
   t.runner.check('two windows: what one writes reaches the other', async () => {
     const a = await t.archive(), p = await open(a), q = await open(a); await p.evaluate(() => type(1, 'First window. ')); await saved(p); await q.evaluate(() => draft.check(true)); ok((await q.evaluate(() => texts()[1])).startsWith('First window. '), 'there');
