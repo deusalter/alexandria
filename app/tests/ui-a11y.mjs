@@ -22,10 +22,10 @@ const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // The gaps of #256 that are not mended yet.
 const PENDING = {
-  NO_H1: new Set(['studio', 'human-memory', 'human-memory/notes', 'agent-memory', 'settings', 'settings/keys', 'graph']),
+  NO_H1: new Set(['studio', 'human-memory', 'human-memory/notes', 'agent-memory', 'graph']),
   MULTI_H1: new Set(['reader']),
   TRAPS: new Set(['graph']),
-  SAID: new Set(['library', 'library/classics', 'library/details', 'sources', 'reader']),
+  SAID: new Set(['reader']),
   INVISIBLE_FOCUS: {
     studio: ['.cm-content'],
     'human-memory': ['.nc-find', '.db-write'],

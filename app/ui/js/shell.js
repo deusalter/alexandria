@@ -90,8 +90,11 @@ function render({ restore = null, keepScroll = false } = {}) {
   document.body.classList.remove('quiet');
   if (!keepScroll) {
     if (booted) {
-      announce(placeName(r));
       const at = document.activeElement;
+      // A place that has put you into a part of it that goes by its own name has said where you are.
+      let told = false;
+      for (let p = main.contains(at) && at; p && p !== main; p = p.parentElement) told ||= p.getAttribute('aria-label') === placeName(r);
+      if (!told) announce(placeName(r));
       if (!at || at === document.body || !at.isConnected) main.focus({ preventScroll: true });
     } else {
       booted = true;
