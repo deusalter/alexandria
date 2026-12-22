@@ -12,6 +12,7 @@ import {
   endArchiveMutation,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
+import { closeNoteIndex } from './notes/index-db.mjs';
 import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
 import {
@@ -274,6 +275,7 @@ export async function startServer({
     releasedIndex = true;
     stopBackupScheduler(resolvedArchiveDir);
     closeEventStreams(resolvedArchiveDir);
+    closeNoteIndex(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
   };
 
@@ -313,6 +315,7 @@ export async function startServer({
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await archiveIndex.stopColdWorker().catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
         } finally {
           releaseIndexOnce();

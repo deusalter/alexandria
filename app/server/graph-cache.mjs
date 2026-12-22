@@ -588,6 +588,9 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
   }
 
   const runPromise = withArchiveIndex(archiveDir, async (idx) => {
+    if (idx.isColdIndexing()) {
+      await idx.waitForColdIndex();
+    }
     await idx.sync();
     ensureGraphTables(idx);
     const rev = idx.getRevision();

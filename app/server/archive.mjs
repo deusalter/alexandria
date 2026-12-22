@@ -108,7 +108,8 @@ export async function loadArchive(archiveDir, { includeBlocks = true, includeTex
     if (sync) {
       await idx.sync({ force: forceSync });
     }
-    return attachChapterRevisions(idx.loadArchiveData({ includeBlocks, includeTexts }));
+    const data = await idx.loadArchiveDataAsync({ includeBlocks, includeTexts });
+    return attachChapterRevisions(data);
   });
 }
 
@@ -118,7 +119,10 @@ export async function loadArchive(archiveDir, { includeBlocks = true, includeTex
 export async function getArchiveHealth(archiveDir) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getHealth();
+    const health = idx.getHealth();
+    const indexing = idx.getIndexingState();
+    if (indexing.active) health.indexing = indexing;
+    return health;
   });
 }
 
@@ -128,7 +132,12 @@ export async function getArchiveHealth(archiveDir) {
 export async function getTextById(archiveDir, textId) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getTextById(textId);
+    let hit = idx.getTextById(textId);
+    if (!hit && idx.isColdIndexing()) {
+      await idx.ensureBookIndexedForId(textId);
+      hit = idx.getTextById(textId);
+    }
+    return hit;
   });
 }
 
@@ -138,7 +147,15 @@ export async function getTextById(archiveDir, textId) {
 export async function getTextsByIds(archiveDir, ids) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getTextsByIds(ids);
+    let hits = idx.getTextsByIds(ids);
+    if (idx.isColdIndexing() && Array.isArray(ids) && hits.length < ids.length) {
+      const found = new Set(hits.map((t) => t.id));
+      for (const id of ids) {
+        if (!found.has(id)) await idx.ensureBookIndexedForId(id);
+      }
+      hits = idx.getTextsByIds(ids);
+    }
+    return hits;
   });
 }
 
@@ -158,7 +175,12 @@ export async function searchTextsByName(archiveDir, q, opts = {}) {
 export async function getWorkTexts(archiveDir, workId, { includeBlocks = false } = {}) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getWorkTexts(workId, { includeBlocks });
+    let texts = idx.getWorkTexts(workId, { includeBlocks });
+    if (texts.length === 0 && idx.isColdIndexing()) {
+      await idx.ensureBookIndexedForId(workId);
+      texts = idx.getWorkTexts(workId, { includeBlocks });
+    }
+    return texts;
   });
 }
 
@@ -168,7 +190,12 @@ export async function getWorkTexts(archiveDir, workId, { includeBlocks = false }
 export async function getWorkById(archiveDir, workId) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getWorkById(workId);
+    let work = idx.getWorkById(workId);
+    if (!work && idx.isColdIndexing()) {
+      await idx.ensureBookIndexedForId(workId);
+      work = idx.getWorkById(workId);
+    }
+    return work;
   });
 }
 
