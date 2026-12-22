@@ -385,7 +385,7 @@ export async function discoverUnlistedChapters(
     if (usedMdFiles.has(fileName) || usedFileNamesNfc.has(fileName.normalize('NFC'))) continue;
     if (/^readme\.md$/i.test(fileName)) continue;
     if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName)) continue;
-    if (parseConflictFilename(fileName, mdFiles) !== null) continue;
+    if (parseConflictFilename(fileName, mdFiles, { allowAmbiguous: true }) !== null) continue;
     const ours = /^(\d+)(?:-.*)?\.md$/i.exec(fileName);
     if (ours && declaredNs.has(parseInt(ours[1], 10))) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.

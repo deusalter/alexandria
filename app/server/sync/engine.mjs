@@ -23,6 +23,7 @@ import {
   computeLineDiff,
   detectCloudPlaceholder,
   detectGitConflictMarkers,
+  isStructuredArchiveDir,
   isSyncTempFile,
   normalizeNfcPath,
   parseConflictFilename,
@@ -298,7 +299,7 @@ export async function cleanCacheConflictCopies(archiveDir) {
       }
       if (!entry.isFile()) continue;
       if (
-        parseConflictFilename(entry.name, names) !== null ||
+        parseConflictFilename(entry.name, names, { allowAmbiguous: false }) !== null ||
         /conflicted copy|sync-conflict-/i.test(entry.name)
       ) {
         try {
@@ -640,7 +641,9 @@ export async function reconcileSyncArchive(
 
       if (collisionSecondaryNames.has(name)) continue;
 
-      const parsedConflict = parseConflictFilename(name, siblingFileNames);
+      const parsedConflict = parseConflictFilename(name, siblingFileNames, {
+        allowAmbiguous: isStructuredArchiveDir(relPrefix),
+      });
       if (parsedConflict) {
         const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
         const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
@@ -984,7 +987,8 @@ export async function getSyncConflictDetail(archiveDir, conflictId) {
   }
 
   let recordConflicts = null;
-  if (item.kind === 'jsonl-record') {
+  const cls = classifyArchiveFile(item.relPath);
+  if (item.kind === 'jsonl-record' || (item.kind === 'git-markers' && cls.isAppendOnlyJsonl)) {
     const merged = mergeJsonlContent(currentText, otherText, { domain: item.domain });
     recordConflicts = merged.recordConflicts;
   }
@@ -1131,7 +1135,44 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
     await snapshotManuscriptBeforeReplace(base, detail.relPath);
   }
 
-  if (detail.kind === 'git-markers') {
+  const isJsonlGitConflict = detail.kind === 'git-markers' && classifyArchiveFile(detail.relPath).isAppendOnlyJsonl;
+
+  if (detail.kind === 'jsonl-record' || isJsonlGitConflict) {
+    const isFilePair = detail.kind === 'jsonl-record';
+    if (choice === 'save-merged') {
+      for (const line of body.mergedText.replace(/\r\n/g, '\n').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          JSON.parse(line);
+        } catch {
+          throw httpError(400, 'mergedText for a .jsonl file must contain valid JSON on every line.');
+        }
+      }
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8');
+      if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
+    } else {
+      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain });
+      let finalText = merged.mergedText;
+      if (choice === 'keep-other') {
+        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain });
+        finalText = rev.mergedText;
+      } else if (choice === 'keep-both') {
+        // Keep current's records + all non-conflicting records from both sides, AND append each
+        // conflicting `other` record with a deterministic unique id inside the SAME .jsonl file!
+        const extraLines = [];
+        for (const rc of merged.recordConflicts) {
+          const suffix = crypto.createHash('sha256').update(JSON.stringify(rc.other)).digest('hex').slice(0, 6);
+          const cloned = { ...rc.other, id: `${rc.id}-${suffix}` };
+          extraLines.push(JSON.stringify(cloned));
+        }
+        finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');
+      }
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      await atomicWriteFile(currentAbs, finalText, 'utf8');
+      if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
+    }
+  } else if (detail.kind === 'git-markers') {
     trackTrash(await copyToTrash(base, currentAbs));
     if (choice === 'keep-current') {
       await atomicWriteFile(currentAbs, detail.current.text, 'utf8');
@@ -1147,57 +1188,23 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
     } else if (choice === 'save-merged') {
       await atomicWriteFile(currentAbs, body.mergedText, 'utf8');
     }
-  } else if (detail.kind === 'jsonl-record') {
-    if (choice === 'save-merged') {
-      for (const line of body.mergedText.replace(/\r\n/g, '\n').split('\n')) {
-        if (!line.trim()) continue;
-        try {
-          JSON.parse(line);
-        } catch {
-          throw httpError(400, 'mergedText for a .jsonl file must contain valid JSON on every line.');
-        }
-      }
-      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8');
-      trackTrash(await moveToTrash(base, otherAbs));
-    } else {
-      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain });
-      // Start from all non-conflicting lines (with current's version of conflicting records already in mergedText)
-      let finalText = merged.mergedText;
-      if (choice === 'keep-other') {
-        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain });
-        finalText = rev.mergedText;
-      } else if (choice === 'keep-both') {
-        // Keep current's records AND append each conflicting `other` record with a deterministic unique id!
-        const extraLines = [];
-        for (const rc of merged.recordConflicts) {
-          const suffix = crypto.createHash('sha256').update(JSON.stringify(rc.other)).digest('hex').slice(0, 6);
-          const cloned = { ...rc.other, id: `${rc.id}-${suffix}` };
-          extraLines.push(JSON.stringify(cloned));
-        }
-        finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');
-      }
-      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      await atomicWriteFile(currentAbs, finalText, 'utf8');
-      trackTrash(await moveToTrash(base, otherAbs));
-    }
   } else if (detail.kind === 'name-collision') {
     const sameInode = await areSameFile(currentAbs, otherAbs);
     const nfcAbs = safeResolve(base, ...normalizeNfcPath(detail.relPath).split('/'));
     if (choice === 'keep-current') {
       if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
     } else if (choice === 'keep-other') {
-      const otherRead = await safeReadBuffer(otherAbs);
+      const otherFullBuf = await fs.readFile(otherAbs).catch(() => Buffer.from(detail.other.text, 'utf8'));
       if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
       if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
-      await atomicWriteFile(nfcAbs, otherRead ? otherRead.buf : Buffer.from(detail.other.text, 'utf8'));
+      await atomicWriteFile(nfcAbs, otherFullBuf);
     } else if (choice === 'keep-both') {
       const dirAbs = path.dirname(currentAbs);
       const siblingName = await allocateNonConflictSibling(dirAbs, path.basename(nfcAbs), body.keepBothName, { domain: detail.domain });
       const siblingAbs = path.join(dirAbs, siblingName);
       if (sameInode) {
-        const otherRead = await safeReadBuffer(otherAbs);
-        await atomicWriteFile(siblingAbs, otherRead ? otherRead.buf : Buffer.from(detail.other.text, 'utf8'));
+        const otherFullBuf = await fs.readFile(otherAbs).catch(() => Buffer.from(detail.other.text, 'utf8'));
+        await atomicWriteFile(siblingAbs, otherFullBuf);
       } else {
         await renameWithRetry(otherAbs, siblingAbs);
       }
@@ -1212,9 +1219,9 @@ export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
     if (choice === 'keep-current') {
       trackTrash(await moveToTrash(base, otherAbs));
     } else if (choice === 'keep-other') {
-      const otherRead = await safeReadBuffer(otherAbs);
+      const otherFullBuf = await fs.readFile(otherAbs).catch(() => Buffer.from(detail.other.text, 'utf8'));
       if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
-      await atomicWriteFile(currentAbs, otherRead ? otherRead.buf : Buffer.from(detail.other.text, 'utf8'));
+      await atomicWriteFile(currentAbs, otherFullBuf);
       trackTrash(await moveToTrash(base, otherAbs));
     } else if (choice === 'keep-both') {
       const dirAbs = path.dirname(currentAbs);
@@ -1254,18 +1261,27 @@ export async function saveConflictCopy(archiveDir, { relPath, text, label = null
   if (typeof text !== 'string') {
     throw httpError(400, 'text must be a string.');
   }
-  const cleanRel = normalizeNfcPath(relPath);
+  const cleanRel = path.posix.normalize(normalizeNfcPath(relPath)).replace(/^\/+/, '');
+  const segs = cleanRel.split('/').filter(Boolean);
   if (
     !cleanRel ||
-    cleanRel.startsWith('.alexandria') ||
-    cleanRel.startsWith('.trash') ||
-    cleanRel.startsWith('trash/') ||
-    cleanRel.includes('..')
+    cleanRel === '.' ||
+    cleanRel === '..' ||
+    cleanRel.startsWith('../') ||
+    segs.some((s) => s === '.' || s === '..' || s.startsWith('.')) ||
+    segs[0] === 'trash'
   ) {
     throw httpError(400, 'Invalid archive path.');
   }
 
-  const targetAbs = safeResolve(base, ...cleanRel.split('/'));
+  const targetAbs = safeResolve(base, ...segs);
+  const targetSt = await safeStat(targetAbs);
+  if (!targetSt) {
+    throw httpError(404, 'Archive file not found.');
+  }
+  if (!targetSt.isFile()) {
+    throw httpError(400, 'relPath must point to a file, not a folder.');
+  }
   const dirAbs = path.dirname(targetAbs);
   const baseName = path.basename(targetAbs);
   const ext = path.posix.extname(baseName);

@@ -2754,7 +2754,7 @@ export class ArchiveIndex extends EventEmitter {
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.jsonl'))
       .map((d) => d.name);
     const diskNoteFiles = allNoteNames
-      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allNoteNames) === null)
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allNoteNames, { allowAmbiguous: true }) === null)
       .sort(naturalSort);
     const diskNoteSet = new Set(diskNoteFiles);
     const indexedNoteFiles = new Set();
@@ -2814,7 +2814,7 @@ export class ArchiveIndex extends EventEmitter {
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
         .map((d) => d.name);
       const entries = rawNames
-        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawNames) === null)
+        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawNames, { allowAmbiguous: true }) === null)
         .map((name) => `${memRelDir}/${name}`)
         .sort(naturalSort);
       diskMemRels.push(...entries);
@@ -3249,11 +3249,18 @@ export class ArchiveIndex extends EventEmitter {
     let allDiskTextFiles = null;
 
     if (opts.onlyTextFiles && !metaContentChanged) {
-      textFilesToCheck = [...opts.onlyTextFiles].sort(naturalSort);
-    } else {
-      allDiskTextFiles = (await safeReadDir(textDir))
+      const rawDiskNames = (await safeReadDir(textDir))
         .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
-        .map((d) => d.name)
+        .map((d) => d.name);
+      textFilesToCheck = [...opts.onlyTextFiles]
+        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawDiskNames, { allowAmbiguous: true }) === null)
+        .sort(naturalSort);
+    } else {
+      const rawDiskNames = (await safeReadDir(textDir))
+        .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+        .map((d) => d.name);
+      allDiskTextFiles = rawDiskNames
+        .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, rawDiskNames, { allowAmbiguous: true }) === null)
         .sort(naturalSort);
       textFilesToCheck = allDiskTextFiles;
     }
@@ -3704,7 +3711,7 @@ export class ArchiveIndex extends EventEmitter {
     const rel = `notes/${fileName}`;
     const notesDir = path.join(this.archiveDir, 'notes');
     const siblingNames = (await safeReadDir(notesDir)).filter((d) => d.isFile()).map((d) => d.name);
-    if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName) || parseConflictFilename(fileName, siblingNames) !== null) {
+    if (isSyncTempFile(fileName) || detectCloudPlaceholder(fileName) || parseConflictFilename(fileName, siblingNames, { allowAmbiguous: true }) !== null) {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
     const filePath = path.join(notesDir, fileName);
@@ -3829,7 +3836,7 @@ export class ArchiveIndex extends EventEmitter {
       .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.md'))
       .map((d) => d.name);
     const mdEntries = allMdNames
-      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allMdNames) === null)
+      .filter((name) => !isSyncTempFile(name) && !detectCloudPlaceholder(name) && parseConflictFilename(name, allMdNames, { allowAmbiguous: true }) === null)
       .sort(naturalSort);
 
     let scanned = 1;
@@ -4112,7 +4119,7 @@ export class ArchiveIndex extends EventEmitter {
     const absPath = path.join(this.archiveDir, ...relPath.split('/'));
     const memBase = path.posix.basename(relPath);
     const siblingNames = (await safeReadDir(path.dirname(absPath))).filter((d) => d.isFile()).map((d) => d.name);
-    if (isSyncTempFile(memBase) || detectCloudPlaceholder(memBase) || parseConflictFilename(memBase, siblingNames) !== null) {
+    if (isSyncTempFile(memBase) || detectCloudPlaceholder(memBase) || parseConflictFilename(memBase, siblingNames, { allowAmbiguous: true }) !== null) {
       return { scanned: 1, updated: 0, removed: 0, changes: [] };
     }
     const st = await safeStat(absPath);

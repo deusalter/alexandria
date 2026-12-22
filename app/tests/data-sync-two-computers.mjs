@@ -196,28 +196,60 @@ async function run() {
         'w-moby.jsonl',
         'Untitled.md',
         'Untitled 2.md',
-        'Research.md',
+        'Meditations.md',
+        'Meditations 2.md',
+        'Shakespeare.md',
+        'Shakespeare-Macbeth.md',
+        'Essay.md',
+        'Essay-winter.md',
+        'Intro.md',
+        'Intro-Machine-Learning.md',
+        'Trip.md',
+        'Trip (2).md',
+        'Plan.md',
+        'Plan - Copy.md',
+        'Lecture.md',
+        'Lecture 12.md',
         'state.json',
       ];
 
+      // Unambiguous patterns match everywhere (including free notes folders)
       assert.equal(parseConflictFilename('01-opening.sync-conflict-20261222-143012-MAC01.md', sibs)?.provider, 'syncthing');
       assert.equal(parseConflictFilename("01-opening (Work Mac's conflicted copy 2026-12-22).md", sibs)?.provider, 'dropbox');
       assert.equal(parseConflictFilename('01-opening-DESKTOP-9K2A.md', sibs)?.provider, 'onedrive');
-      assert.equal(parseConflictFilename('01-opening - Copy.md', sibs)?.provider, 'onedrive');
-      assert.equal(parseConflictFilename('01-opening (1).md', sibs)?.provider, 'onedrive');
-      assert.equal(parseConflictFilename('01-opening 2.md', sibs)?.provider, 'icloud');
+      assert.equal(parseConflictFilename('01-opening-MacBook-Pro.md', sibs)?.provider, 'onedrive');
       assert.equal(parseConflictFilename('01-opening.md.orig', sibs)?.provider, 'git');
       assert.equal(parseConflictFilename('01-opening.conflict-20261222-143012-win32.md', sibs)?.provider, 'alexandria');
 
-      // Normal files and user-created "Untitled 2.md" must NOT be flagged as conflicts
-      assert.equal(parseConflictFilename('01-opening.md', sibs), null);
-      assert.equal(parseConflictFilename('Untitled 2.md', sibs), null);
-      assert.equal(parseConflictFilename('02-mid-ocean.md', sibs), null);
+      // Ambiguous numbered/copy names match ONLY in structured archive directories (`allowAmbiguous: true`)
+      assert.equal(parseConflictFilename('01-opening - Copy.md', sibs, { allowAmbiguous: true })?.provider, 'onedrive');
+      assert.equal(parseConflictFilename('01-opening (1).md', sibs, { allowAmbiguous: true })?.provider, 'onedrive');
+      assert.equal(parseConflictFilename('01-opening 2.md', sibs, { allowAmbiguous: true })?.provider, 'icloud');
+
+      // Ordinary user-named notes must NEVER be mistaken for conflicts (default allowAmbiguous: false)
+      for (const ordinary of [
+        '01-opening.md',
+        'Untitled 2.md',
+        '02-mid-ocean.md',
+        'Meditations 2.md',
+        'Shakespeare-Macbeth.md',
+        'Essay-winter.md',
+        'Intro-Machine-Learning.md',
+        'Trip (2).md',
+        'Plan - Copy.md',
+        'Lecture 12.md',
+      ]) {
+        assert.equal(parseConflictFilename(ordinary, sibs), null, `Ordinary filename "${ordinary}" must not be treated as a conflict`);
+      }
 
       const markers = detectGitConflictMarkers('top\n<<<<<<< HEAD\nours\n=======\ntheirs\n>>>>>>> mac\nbottom');
       assert.ok(markers);
       assert.equal(markers.oursText, 'top\nours\nbottom');
       assert.equal(markers.theirsText, 'top\ntheirs\nbottom');
+
+      // Conflict markers quoted inside a fenced Markdown code block must NOT be flagged
+      const fenced = 'Example:\n```text\n<<<<<<< HEAD\nfoo\n=======\nbar\n>>>>>>> other\n```\nDone.\n';
+      assert.equal(detectGitConflictMarkers(fenced), null, 'Markers inside fenced code blocks must be ignored');
     });
 
     // 2. Unit checks for append-only .jsonl record merge and state.json _rev merge
@@ -297,6 +329,7 @@ async function run() {
       assert.ok(gitignore.includes('*'));
 
       // Copy B's peer heartbeat + deliberately corrupt a synced index conflict copy into A's .alexandria/
+      // ALSO place real undo files with titles containing "mac", "winter", "machine" that must NEVER be deleted!
       await copyTree(path.join(dirB, '.alexandria', 'peers'), path.join(dirA, '.alexandria', 'peers'));
       await fs.writeFile(path.join(dirA, '.alexandria', 'index.sync-conflict-20261222-143012-MAC01.db'), 'corrupt-sqlite-bytes');
       await fs.mkdir(path.join(dirA, '.alexandria', 'undo'), { recursive: true });
@@ -304,11 +337,24 @@ async function run() {
         path.join(dirA, '.alexandria', 'undo', "ms-voyage (Mac's conflicted copy 2026-12-22).json"),
         '{"broken":'
       );
+      const safeUndoFiles = [
+        'ms-my-book.json',
+        'ms-my-book-mac-diary.json',
+        'ms-essay.json',
+        'ms-essay-winter.json',
+        'ms-essay-machine-age.json',
+      ];
+      for (const uf of safeUndoFiles) {
+        await fs.writeFile(path.join(dirA, '.alexandria', 'undo', uf), JSON.stringify({ revs: {}, state: {} }));
+      }
 
       const scanRes = await (await apiA.fetch('/api/sync/scan', { method: 'POST' })).json();
       assert.equal(scanRes.status.multipleOpen, true, 'Server A must detect Server B open at the same time');
       assert.ok(scanRes.status.peers.length >= 1);
       assert.ok(scanRes.status.cacheCleaned >= 2, 'Disposable .alexandria/ conflict copies must be cleaned');
+      for (const uf of safeUndoFiles) {
+        await fs.access(path.join(dirA, '.alexandria', 'undo', uf));
+      }
 
       // Server A must still be completely healthy and able to serve books
       const health = await (await apiA.fetch('/api/health')).json();
@@ -362,50 +408,89 @@ async function run() {
         'Shared intro\nLine from B\n',
         'utf8'
       );
-      // iCloud conflict copy
+      // iCloud conflict copy on a structured archive file (books/w-moby/meta.json)
+      await atomicWriteJson(path.join(dirB, 'books', 'w-moby', 'meta.json'), {
+        id: 'w-moby',
+        title: 'Moby-Dick',
+        short: 'Moby-Dick',
+        author: 'Herman Melville',
+        year: 1851,
+        note: 'Mac edition note',
+      });
+      // Book chapter conflict copy must NOT appear as a duplicate chapter in /api/works/:id/texts
+      await atomicWriteJson(path.join(dirA, 'books', 'w-moby', 'text', '001.sync-conflict-20261222-143012-MAC01.json'), {
+        id: 't-moby-1',
+        n: 1,
+        title: 'Loomings (Mac copy)',
+        blocks: [{ id: 't-moby-1:1', n: 1, text: 'Conflicted chapter copy.' }],
+        footnotes: [],
+      });
+
+      // Ordinary user-named notes (including identical Standup templates & fenced code block with git markers)
+      // must stay listed, searchable, untouched, and never flagged as conflicts!
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Research', 'Meditations.md'), 'Marcus Aurelius Book 1.\n', 'utf8');
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Research', 'Meditations 2.md'), 'Marcus Aurelius Book 2 uniqueword.\n', 'utf8');
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Research', 'Shakespeare.md'), 'Plays overview.\n', 'utf8');
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Research', 'Shakespeare-Macbeth.md'), 'Macbeth tragedy macbethunique.\n', 'utf8');
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Research', 'Standup.md'), '- Yesterday\n- Today\n', 'utf8');
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Research', 'Standup 2.md'), '- Yesterday\n- Today\n', 'utf8');
       await atomicWriteFile(
-        path.join(dirA, 'memory', 'notes', 'Research', 'Compass.md'),
-        'Compass bearing north.\n',
+        path.join(dirA, 'memory', 'notes', 'Research', 'GitGuide.md'),
+        '# How git markers look\n\n```text\n<<<<<<< HEAD\na\n=======\nb\n>>>>>>> main\n```\n',
         'utf8'
       );
-      await atomicWriteFile(
-        path.join(dirB, 'memory', 'notes', 'Research', 'Compass.md'),
-        'Compass bearing east.\n',
-        'utf8'
-      );
+      await atomicWriteFile(path.join(dirA, 'memory', 'notes', 'Research', 'Compass.md'), 'Compass bearing north.\n', 'utf8');
 
       // Run deliberately bad syncs from B -> A across all 5 sync program styles!
       await badSyncOneWay(dirB, dirA, { provider: 'syncthing', device: 'MAC01', syncRelPaths: ['manuscripts/ms-voyage/01-opening.md'] });
       await badSyncOneWay(dirB, dirA, { provider: 'dropbox', device: 'MacBook', syncRelPaths: ['memory/yours/2026-12-22-morning.md'] });
       await badSyncOneWay(dirB, dirA, { provider: 'onedrive', device: 'MAC99', syncRelPaths: ['memory/notes/Research/Harbour.md'] });
-      await badSyncOneWay(dirB, dirA, { provider: 'icloud', syncRelPaths: ['memory/notes/Research/Compass.md'] });
+      await badSyncOneWay(dirB, dirA, { provider: 'icloud', syncRelPaths: ['books/w-moby/meta.json'] });
       await badSyncOneWay(dirB, dirA, { provider: 'git', device: 'mac', syncRelPaths: ['memory/notes/Research/GitNote.md'] });
 
       const listRes = await (await apiA.fetch('/api/sync/conflicts')).json();
-      assert.equal(listRes.count, 5, `Expected 5 conflicts (not Untitled 2.md), got ${listRes.count}: ${JSON.stringify(listRes.conflicts.map((c) => c.otherRelPath))}`);
+      assert.equal(listRes.count, 6, `Expected 6 conflicts (5 + book chapter conflict; no ordinary notes), got ${listRes.count}: ${JSON.stringify(listRes.conflicts.map((c) => c.otherRelPath))}`);
 
-      const byProvider = new Map(listRes.conflicts.map((c) => [c.provider, c]));
-      assert.ok(byProvider.has('syncthing'));
-      assert.ok(byProvider.has('dropbox'));
-      assert.ok(byProvider.has('onedrive'));
-      assert.ok(byProvider.has('icloud'));
-      assert.ok(byProvider.has('git'));
+      // Ordinary notes & identical Standup 2.md must stay on disk, in /api/notes/list, and in /api/search!
+      await fs.access(path.join(dirA, 'memory', 'notes', 'Research', 'Standup 2.md'));
+      const notesListAfter = await (await apiA.fetch('/api/notes/list?sync=1')).json();
+      for (const expectedNote of ['Research/Meditations 2.md', 'Research/Shakespeare-Macbeth.md', 'Research/Standup 2.md', 'Research/GitGuide.md']) {
+        assert.ok(
+          notesListAfter.notes.some((n) => n.path === expectedNote),
+          `Ordinary note "${expectedNote}" must remain visible in /api/notes/list`
+        );
+      }
+      const searchMacbeth = await (await apiA.fetch('/api/search?q=macbethunique')).json();
+      assert.ok(searchMacbeth.total >= 1, 'Shakespeare-Macbeth.md must stay searchable');
+      const searchMed2 = await (await apiA.fetch('/api/search?q=uniqueword')).json();
+      assert.ok(searchMed2.total >= 1, 'Meditations 2.md must stay searchable');
+
+      // Book chapter conflict copy must NOT appear as a second chapter in /api/works/w-moby/texts!
+      const bookTexts = await (await apiA.fetch('/api/works/w-moby/texts')).json();
+      assert.equal(bookTexts.texts.length, 1, 'Book chapter conflict copy must not appear as a second chapter');
+
+      const msConflict = listRes.conflicts.find((c) => c.provider === 'syncthing' && c.domain === 'manuscript');
+      const bookChConflict = listRes.conflicts.find((c) => c.provider === 'syncthing' && c.domain === 'book-text');
+      const dropboxConflict = listRes.conflicts.find((c) => c.provider === 'dropbox');
+      const onedriveConflict = listRes.conflicts.find((c) => c.provider === 'onedrive');
+      const icloudConflict = listRes.conflicts.find((c) => c.provider === 'icloud');
+      const gitConflict = listRes.conflicts.find((c) => c.provider === 'git');
+      assert.ok(msConflict && bookChConflict && dropboxConflict && onedriveConflict && icloudConflict && gitConflict);
 
       // Manuscript conflict copy must NOT show up as a bogus extra chapter before resolution
       const draftBefore = await (await apiA.fetch('/api/manuscripts/ms-voyage/draft')).json();
       assert.equal(draftBefore.manuscript.chapters.length, 1);
 
-      // Waiting conflict copies must NOT appear in Notes list, Notes tree, Find, Graph, or Daybook
-      const notesList = await (await apiA.fetch('/api/notes/list')).json();
+      // Waiting conflict copies must NOT appear in Notes list, Find, Graph, or Daybook
       assert.ok(
-        !notesList.notes.some((n) => /DESKTOP-MAC99|Compass 2/i.test(n.path)),
-        `Conflict copies leaked into /api/notes/list: ${JSON.stringify(notesList.notes.map((n) => n.path))}`
+        !notesListAfter.notes.some((n) => /DESKTOP-MAC99/i.test(n.path)),
+        `Conflict copies leaked into /api/notes/list: ${JSON.stringify(notesListAfter.notes.map((n) => n.path))}`
       );
       const searchFind = await (await apiA.fetch('/api/search?q=' + encodeURIComponent('Tide table from Computer B'))).json();
       assert.equal(searchFind.total, 0, 'Unresolved OneDrive conflict copy must not appear in Find');
       const graphData = await (await apiA.fetch('/api/graph')).json();
       assert.ok(
-        !graphData.nodes.some((n) => /DESKTOP-MAC99|Compass 2|sync-conflict|conflicted copy/i.test(String(n.id || ''))),
+        !graphData.nodes.some((n) => /DESKTOP-MAC99|sync-conflict|conflicted copy/i.test(String(n.id || ''))),
         'Conflict copies must not appear as nodes in /api/graph'
       );
       const corpusData = await (await apiA.fetch('/api/corpus.json?mode=lean')).json();
@@ -416,13 +501,12 @@ async function run() {
       );
 
       // Exact openRoute values matching ui/js/router.js hrefFor
-      assert.equal(byProvider.get('syncthing').openRoute, '#studio/ms-voyage/01');
-      assert.equal(byProvider.get('dropbox').openRoute, '#human-memory/h-2026-12-22');
-      assert.equal(byProvider.get('onedrive').openRoute, '#human-memory/n/Research/Harbour.md');
-      assert.equal(byProvider.get('icloud').openRoute, '#human-memory/n/Research/Compass.md');
+      assert.equal(msConflict.openRoute, '#studio/ms-voyage/01');
+      assert.equal(dropboxConflict.openRoute, '#human-memory/h-2026-12-22');
+      assert.equal(onedriveConflict.openRoute, '#human-memory/n/Research/Harbour.md');
+      assert.equal(icloudConflict.openRoute, '#reader/w-moby');
 
       // Inspect side-by-side detail: `by` (no fabricated labels), `rev`, `mtime: null` on git markers
-      const msConflict = byProvider.get('syncthing');
       const detailRes = await (await apiA.fetch(`/api/sync/conflicts/${msConflict.id}`)).json();
       assert.equal('label' in detailRes.conflict.current, false, 'Must not fabricate current.label');
       assert.equal('label' in detailRes.conflict.other, false, 'Must not fabricate other.label');
@@ -435,13 +519,13 @@ async function run() {
       assert.ok(detailRes.conflict.diff.some((d) => d.type === 'added'));
 
       // Git markers detail must set mtime: null on both sides (file mtime is neither version's)
-      const gitDetailRes = await (await apiA.fetch(`/api/sync/conflicts/${byProvider.get('git').id}`)).json();
+      const gitDetailRes = await (await apiA.fetch(`/api/sync/conflicts/${gitConflict.id}`)).json();
       assert.equal(gitDetailRes.conflict.current.mtime, null);
       assert.equal(gitDetailRes.conflict.other.mtime, null);
       assert.equal(gitDetailRes.conflict.other.by, 'mac');
 
       // iCloud conflict has no real device name -> other.by must be null
-      const icloudDetailRes = await (await apiA.fetch(`/api/sync/conflicts/${byProvider.get('icloud').id}`)).json();
+      const icloudDetailRes = await (await apiA.fetch(`/api/sync/conflicts/${icloudConflict.id}`)).json();
       assert.equal(icloudDetailRes.conflict.other.by, null);
 
       // Optimistic `rev` check: stale rev returns 409 with fresh detail and writes nothing
@@ -472,7 +556,6 @@ async function run() {
       assert.equal(draftAfter.manuscript.chapters.length, 2, 'keep-both must expose both versions as readable chapters');
 
       // Resolve Dropbox memory conflict with `keep-other` (primary must be backed up to .trash/)
-      const dropboxConflict = byProvider.get('dropbox');
       const keepOtherRes = await (
         await apiA.fetch(`/api/sync/conflicts/${dropboxConflict.id}/resolve`, {
           method: 'POST',
@@ -486,7 +569,6 @@ async function run() {
       assert.ok(memText.includes('Tea on Mac.'));
 
       // Resolve git-markers conflict with `save-merged`
-      const gitConflict = byProvider.get('git');
       const mergeRes = await (
         await apiA.fetch(`/api/sync/conflicts/${gitConflict.id}/resolve`, {
           method: 'POST',
@@ -498,8 +580,8 @@ async function run() {
       const gitFinal = await fs.readFile(path.join(dirA, 'memory', 'notes', 'Research', 'GitNote.md'), 'utf8');
       assert.equal(gitFinal, 'Shared intro\nLine from A\nLine from B\n');
 
-      // Resolve OneDrive and iCloud conflicts with `keep-current`
-      for (const c of [byProvider.get('onedrive'), byProvider.get('icloud')]) {
+      // Resolve OneDrive, iCloud, and book-chapter conflicts with `keep-current`
+      for (const c of [onedriveConflict, icloudConflict, bookChConflict]) {
         const r = await (
           await apiA.fetch(`/api/sync/conflicts/${c.id}/resolve`, {
             method: 'POST',
@@ -572,6 +654,63 @@ async function run() {
       const rawMerged = await fs.readFile(path.join(dirA, 'notes', 'w-moby.jsonl'), 'utf8');
       assert.ok(rawMerged.includes('Revised on Windows'));
       assert.ok(rawMerged.includes('Revised on Mac'));
+
+      // Git conflict markers in notes/w-moby.jsonl:
+      // - `keep-current` must preserve non-conflicting records from `theirs` (never drop a-902!)
+      // - `keep-both` must keep BOTH records in the SAME file with distinct ids (no duplicate id, no w-moby-other.jsonl!)
+      const recA = JSON.stringify({ id: 'a-901', workId: 'w-moby', textId: 't-moby-1', target: 't-moby-1:1', quote: 'Call me Ishmael.', start: 0, end: 16, note: 'MINEWORD', kind: 'note' });
+      const recB = JSON.stringify({ id: 'a-901', workId: 'w-moby', textId: 't-moby-1', target: 't-moby-1:1', quote: 'Call me Ishmael.', start: 0, end: 16, note: 'THEIRSWORD', kind: 'note' });
+      const recUnconflicted = JSON.stringify({ id: 'a-902', workId: 'w-moby', textId: 't-moby-1', target: 't-moby-1:2', quote: 'Manhattoes', start: 0, end: 10, note: 'ONLYTHEIRS', kind: 'note' });
+      const gitMarkedJsonl = `<<<<<<< HEAD\n${recA}\n=======\n${recB}\n${recUnconflicted}\n>>>>>>> other\n`;
+
+      // Test keep-current on git-marked JSONL
+      await atomicWriteFile(path.join(dirA, 'notes', 'w-moby.jsonl'), gitMarkedJsonl, 'utf8');
+      const gitList1 = await (await apiA.fetch('/api/sync/conflicts')).json();
+      const gitJsonl1 = gitList1.conflicts.find((c) => c.relPath === 'notes/w-moby.jsonl');
+      assert.ok(gitJsonl1, 'Git conflict in JSONL with edited a-901 must surface');
+      const kcJsonlRes = await (
+        await apiA.fetch(`/api/sync/conflicts/${gitJsonl1.id}/resolve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ choice: 'keep-current' }),
+        })
+      ).json();
+      assert.equal(kcJsonlRes.ok, true);
+      const afterKeepCur = await fs.readFile(path.join(dirA, 'notes', 'w-moby.jsonl'), 'utf8');
+      assert.ok(afterKeepCur.includes('MINEWORD'), 'keep-current must keep ours for conflicting a-901');
+      assert.ok(afterKeepCur.includes('ONLYTHEIRS'), 'keep-current must preserve non-conflicting a-902 from theirs');
+
+      // Test keep-both on git-marked JSONL: distinct ids in same file, PATCH edits ONLY yours!
+      await atomicWriteFile(path.join(dirA, 'notes', 'w-moby.jsonl'), gitMarkedJsonl, 'utf8');
+      const gitList2 = await (await apiA.fetch('/api/sync/conflicts')).json();
+      const gitJsonl2 = gitList2.conflicts.find((c) => c.relPath === 'notes/w-moby.jsonl');
+      assert.ok(gitJsonl2);
+      const kbJsonlRes = await (
+        await apiA.fetch(`/api/sync/conflicts/${gitJsonl2.id}/resolve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ choice: 'keep-both' }),
+        })
+      ).json();
+      assert.equal(kbJsonlRes.ok, true);
+      assert.equal(kbJsonlRes.createdPath, undefined, 'JSONL keep-both must stay inside notes/w-moby.jsonl without creating w-moby-other.jsonl');
+      const afterKeepBothLines = (await fs.readFile(path.join(dirA, 'notes', 'w-moby.jsonl'), 'utf8'))
+        .trim().split('\n').map((l) => JSON.parse(l));
+      const ids = afterKeepBothLines.map((r) => r.id);
+      assert.equal(new Set(ids).size, ids.length, 'Every annotation must have a unique id after keep-both');
+      assert.ok(afterKeepBothLines.some((r) => r.id === 'a-901' && r.note === 'MINEWORD'));
+      assert.ok(afterKeepBothLines.some((r) => r.id.startsWith('a-901-') && r.note === 'THEIRSWORD'));
+      assert.ok(afterKeepBothLines.some((r) => r.id === 'a-902' && r.note === 'ONLYTHEIRS'));
+
+      const patchMine = await apiA.fetch('/api/annotations/a-901', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ note: 'EDITED MY OWN' }),
+      });
+      assert.equal(patchMine.status, 200);
+      const afterPatch = await fs.readFile(path.join(dirA, 'notes', 'w-moby.jsonl'), 'utf8');
+      assert.ok(afterPatch.includes('EDITED MY OWN'), 'PATCH must update your a-901');
+      assert.ok(afterPatch.includes('THEIRSWORD'), 'PATCH must leave the other computer’s copy intact');
     });
 
     await check('half-written files and cloud placeholders never crash or wipe the index, and recover once complete', async () => {
@@ -650,6 +789,16 @@ async function run() {
       const origHarbour = await fs.readFile(path.join(dirA, 'memory', 'notes', 'Research', 'Harbour.md'), 'utf8');
       assert.ok(origHarbour.includes('Computer A'), 'Primary file must not be overwritten by keep-copy');
 
+      // POST /api/sync/keep-copy rejects directories, hidden/cache paths, and missing files
+      for (const bad of ['memory', './.alexandria/x.md', 'memory/notes/DoesNotExist.md']) {
+        const badRes = await apiA.fetch('/api/sync/keep-copy', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ relPath: bad, text: 'bad' }),
+        });
+        assert.ok(badRes.status === 400 || badRes.status === 404, `keep-copy must reject "${bad}", got ${badRes.status}`);
+      }
+
       // Live SSE /api/events emits { kind: 'sync', action: 'conflict', id, relPath } when a conflict file arrives on disk
       const ac = new AbortController();
       const evRes = await apiA.fetch('/api/events', { signal: ac.signal });
@@ -658,6 +807,8 @@ async function run() {
       const decoder = new TextDecoder();
       let sseBuf = '';
       let sawSyncConflict = null;
+      let resolveReady;
+      const readyPromise = new Promise((r) => { resolveReady = r; });
       const readLoop = (async () => {
         try {
           while (true) {
@@ -667,6 +818,7 @@ async function run() {
             const frames = sseBuf.split('\n\n');
             sseBuf = frames.pop() || '';
             for (const f of frames) {
+              if (f.includes('event: ready')) resolveReady();
               const dataLine = f.split('\n').find((l) => l.startsWith('data: '));
               if (!dataLine) continue;
               const payload = JSON.parse(dataLine.slice(6));
@@ -683,13 +835,13 @@ async function run() {
         } catch {}
       })();
 
-      await new Promise((r) => setTimeout(r, 80));
+      await Promise.race([readyPromise, new Promise((r) => setTimeout(r, 2000))]);
       await fs.writeFile(
         path.join(dirA, 'memory', 'notes', 'Research', 'Compass.sync-conflict-20261222-150000-MAC02.md'),
         'Compass bearing west from live sync.\n',
         'utf8'
       );
-      await Promise.race([readLoop, new Promise((r) => setTimeout(r, 4000))]);
+      await Promise.race([readLoop, new Promise((r) => setTimeout(r, 5000))]);
       ac.abort();
       assert.ok(sawSyncConflict, 'Watcher must emit live SSE { kind: sync, action: conflict, id, relPath }');
       assert.equal(sawSyncConflict.relPath, 'memory/notes/Research/Compass.md');
