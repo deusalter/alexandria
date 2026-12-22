@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import { unpack } from './packed.mjs';
 import { fold } from './fold.mjs';
-import { guesses } from './endings.mjs';
+import { contraction, guesses } from './endings.mjs';
 
 const FILE = new URL('./english.bin', import.meta.url);
 const IDLE = 10 * 60 * 1000;
@@ -42,17 +42,21 @@ function isA(dict, key, kinds, today = false) {
 
 /** The keys to answer for a word: the word itself where it is kept, then the words it is a form of. */
 function keysFor(dict, asked) {
+  const parts = !has(dict, asked) && contraction(asked);
+  if (parts) return { lemmas: parts.filter((key) => has(dict, key)) };
+  // Quotation marks picked up with a word, or the apostrophe of "the whales' road".
+  const bare = asked.replace(/^'+|'+$/g, '') || asked;
   const tries = [asked];
   // A word cut at the end of a line, or written open where the dictionary closes it up ("to-day").
   if (/[- ]/.test(asked)) tries.push(asked.replace(/[- ]/g, ''), asked.replace(/-/g, ' '), asked.replace(/ /g, '-'));
-  tries.push(asked.replace(/\.$/, ''), asked.replace(/^'+|'+$/g, ''));
+  tries.push(asked.replace(/\.$/, ''), bare);
   const own = tries.find((t) => has(dict, t));
-  const word = own ?? asked;
+  const word = own ?? bare;
   const lemmas = new Set(dict.find('forms', word) || []);
   for (const { base, kinds, unless } of guesses(word, own !== undefined)) {
     if (base === word || (unless && isA(dict, unless, kinds))) continue;
     if (isA(dict, base, kinds, own !== undefined)) lemmas.add(base);
-    else if (own === undefined) for (const further of dict.find('forms', base) || []) lemmas.add(further);
+    else if (own === undefined && base.length > 2) for (const further of dict.find('forms', base) || []) lemmas.add(further);
   }
   lemmas.delete(own);
   return { own, lemmas: [...lemmas].filter((key) => has(dict, key)).slice(0, 4) };
