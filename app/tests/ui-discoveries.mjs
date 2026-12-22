@@ -56,13 +56,13 @@ try {
   });
 
   // Words that really are in the two books.
-  const words = await page.evaluate(() => {
-    const said = ALEXANDRIA.works.map(w => {
-      const t = ALEXANDRIA.get(w.anchorTexts[0]),
+  const words = await page.evaluate(async () => {
+    const said = await Promise.all(ALEXANDRIA.works.map(async w => {
+      const t = await ALEXANDRIA.loadText(w.anchorTexts[0]),
         b = t.blocks.find(b => b.kind !== 'head' && b.text && b.text.length > 40);
       const quote = b.text.split(/(?<=\.)\s/)[0];
       return { ref: b.id, start: b.text.indexOf(quote), end: b.text.indexOf(quote) + quote.length, quote };
-    });
+    }));
     return said;
   });
   must(words.length === 2, 'two books are needed');
