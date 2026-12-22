@@ -2,6 +2,9 @@ import fs from 'node:fs/promises';
 import {
   ensureNoteIndexReady,
   notesRootDir,
+  openNoteIndex,
+  buildLookupFromDb,
+  resolveLinkTarget,
 } from '../notes/index-db.mjs';
 import {
   listNotes,
@@ -74,6 +77,13 @@ function isLinkTargetExcluded(exclusions, privacyDoc, archiveMap, link) {
       return true;
     }
   }
+  if (Array.isArray(link.candidates)) {
+    for (const cand of link.candidates) {
+      if (cand && checkNoteExcluded(exclusions, privacyDoc, archiveMap, cand, { isFolder: false })) {
+        return true;
+      }
+    }
+  }
   const rawTarget = typeof link.target === 'string' ? link.target.replace(/\\/g, '/').replace(/^\/+/, '').trim() : '';
   if (rawTarget && !rawTarget.startsWith('..') && !/^[a-z]+:/i.test(rawTarget)) {
     const cleanTarget = rawTarget.replace(/^\.\//, '');
@@ -108,16 +118,30 @@ function scrubExcludedLinksInText(text, links, exclusions, privacyDoc, archiveMa
   return out;
 }
 
-function scrubOpeningIfNeeded(opening, exclusions, privacyDoc, archiveMap) {
-  if (typeof opening !== 'string' || (!opening.includes('[[') && !opening.includes(']('))) {
-    return opening || '';
-  }
+async function scrubTitleLinks(archiveDir, rawTitle, sourcePath, allOutgoing, exclusions, privacyDoc, archiveMap) {
+  const titleStr = String(rawTitle || '');
+  if (!titleStr || !titleStr.includes('[')) return titleStr;
+  let out = scrubExcludedLinksInText(titleStr, allOutgoing, exclusions, privacyDoc, archiveMap);
+  if (!out.includes('[')) return out;
   try {
-    const parsed = parseMarkdown(opening);
-    return scrubExcludedLinksInText(opening, parsed.links, exclusions, privacyDoc, archiveMap);
+    const parsed = parseMarkdown(out);
+    if (parsed.links && parsed.links.length > 0) {
+      const db = await openNoteIndex(archiveDir);
+      const lookup = buildLookupFromDb(db);
+      const resolvedTitleLinks = parsed.links.map((l) => {
+        const resolved = resolveLinkTarget(lookup, l, sourcePath || '');
+        return {
+          ...l,
+          resolvedPath: resolved.resolvedPath,
+          candidates: resolved.candidates,
+        };
+      });
+      out = scrubExcludedLinksInText(out, resolvedTitleLinks, exclusions, privacyDoc, archiveMap);
+    }
   } catch {
-    return opening;
+    // Keep already-scrubbed title
   }
+  return out;
 }
 
 /**
@@ -180,11 +204,15 @@ export async function listAllowedLinkedNotes(
       continue;
     }
     if (allowed.length < cap) {
+      let safeTitle = n.title || n.name;
       let safeOpening = n.opening || '';
-      if (safeOpening.includes('[[') || safeOpening.includes('](')) {
+      if (safeTitle.includes('[') || safeOpening.includes('[')) {
         const full = await readAllowedLinkedNote(archiveDir, n.path, exclusions, archiveMap);
         if (full.excluded) continue;
-        safeOpening = full.note ? full.note.opening : scrubOpeningIfNeeded(safeOpening, exclusions, privacyDoc, archiveMap);
+        if (full.note) {
+          safeTitle = full.note.title;
+          safeOpening = full.note.opening;
+        }
       }
       allowed.push({
         id: `note:${n.path}`,
@@ -193,7 +221,7 @@ export async function listAllowedLinkedNotes(
         folder: n.folder || '',
         name: n.name,
         kind: n.kind,
-        title: n.title || n.name,
+        title: safeTitle,
         opening: safeOpening,
         words: n.words || 0,
         updated: n.updated || null,
@@ -283,12 +311,43 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       title: bl.sourceTitle || bl.sourcePath,
     }));
 
-  const safeContent = scrubExcludedLinksInText(loaded.content, allOutgoing, exclusions, privacyDoc, archiveMap);
-  const safeOpening = scrubExcludedLinksInText(loaded.opening || '', allOutgoing, exclusions, privacyDoc, archiveMap);
+  let safeContent = scrubExcludedLinksInText(loaded.content, allOutgoing, exclusions, privacyDoc, archiveMap);
+  // Also scrub any links inside YAML front matter (e.g. `title: "About [[Private/Note]]"`).
+  if (loaded.hasFrontMatter && safeContent.startsWith('---')) {
+    const fmEnd = safeContent.indexOf('\n---', 3);
+    if (fmEnd !== -1) {
+      const fmBlock = safeContent.slice(0, fmEnd + 4);
+      if (fmBlock.includes('[')) {
+        const scrubbedFm = await scrubTitleLinks(
+          archiveDir,
+          fmBlock,
+          loaded.path,
+          allOutgoing,
+          exclusions,
+          privacyDoc,
+          archiveMap
+        );
+        safeContent = scrubbedFm + safeContent.slice(fmEnd + 4);
+      }
+    }
+  }
+  // Derive opening AFTER scrubbing links from the full content so a link cut off at 140 chars can never leak.
+  const safeOpening = loaded.kind === 'markdown'
+    ? (parseMarkdown(safeContent).opening || '')
+    : safeContent.replace(/\s+/g, ' ').trim().slice(0, 140);
+  const safeTitle = await scrubTitleLinks(
+    archiveDir,
+    loaded.title || loaded.name,
+    loaded.path,
+    allOutgoing,
+    exclusions,
+    privacyDoc,
+    archiveMap
+  );
 
   const displayTitle = loaded.folder
-    ? `${loaded.folder} · ${loaded.title || loaded.name}`
-    : (loaded.title || loaded.name);
+    ? `${loaded.folder} · ${safeTitle}`
+    : safeTitle;
 
   return {
     notFound: false,
@@ -300,7 +359,7 @@ export async function readAllowedLinkedNote(archiveDir, rawRefOrPath, exclusions
       folder: loaded.folder || '',
       name: loaded.name,
       kind: loaded.kind,
-      title: loaded.title || loaded.name,
+      title: safeTitle,
       displayTitle,
       opening: safeOpening,
       updated: loaded.updated || null,

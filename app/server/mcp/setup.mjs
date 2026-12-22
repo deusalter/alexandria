@@ -95,6 +95,7 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
         alexandria: {
           command: nodeBin,
           args: serverArgs,
+          env: { ELECTRON_RUN_AS_NODE: '1' },
         },
       },
     });
@@ -116,6 +117,7 @@ export function buildInvocationMcpConfig(rawAgent, archiveDir, { nodeBin = proce
       args: [
         '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
         '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
+        '-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"',
         '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
       ],
       serverArgs,
@@ -230,6 +232,23 @@ export async function prepareIsolatedMcpInvocation(
         ].join('\n');
         await fs.writeFile(guardScriptPath, guardScript, { encoding: 'utf8', mode: 0o600 });
 
+        // Launch the guard with ELECTRON_RUN_AS_NODE=1 so it runs cleanly as Node even
+        // when Alexandria is hosted inside Electron (desktop/main.mjs or packaged app).
+        let hookCommand;
+        if (process.platform === 'win32') {
+          const guardCmdPath = path.join(agentsDir, 'alexandria-guard.cmd');
+          const safeBin = String(nodeBin).replace(/"/g, '');
+          const safeScript = String(guardScriptPath).replace(/"/g, '');
+          await fs.writeFile(
+            guardCmdPath,
+            `@echo off\r\nset ELECTRON_RUN_AS_NODE=1\r\n"${safeBin}" "${safeScript}"\r\n`,
+            { encoding: 'utf8' }
+          );
+          hookCommand = '.\\alexandria-guard.cmd';
+        } else {
+          hookCommand = `ELECTRON_RUN_AS_NODE=1 ${quoteShellArg(nodeBin, 'linux')} ./alexandria-guard.mjs`;
+        }
+
         await fs.writeFile(
           path.join(agentsDir, 'hooks.json'),
           JSON.stringify({
@@ -240,7 +259,7 @@ export async function prepareIsolatedMcpInvocation(
                   hooks: [
                     {
                       type: 'command',
-                      command: `${quoteShellArg(nodeBin)} ${quoteShellArg(guardScriptPath)}`,
+                      command: hookCommand,
                       timeout: 10,
                     },
                   ],
@@ -275,6 +294,7 @@ export async function prepareIsolatedMcpInvocation(
                 archive: {
                   command: nodeBin,
                   args: serverArgs,
+                  env: { ELECTRON_RUN_AS_NODE: '1' },
                 },
               },
             }),
@@ -326,6 +346,7 @@ export async function prepareIsolatedMcpInvocation(
             alexandria: {
               command: nodeBin,
               args: serverArgs,
+              env: { ELECTRON_RUN_AS_NODE: '1' },
             },
           },
         }),
@@ -356,6 +377,7 @@ export async function prepareIsolatedMcpInvocation(
       args: [
         '-c', `mcp_servers.alexandria.command=${tomlStr(nodeBin)}`,
         '-c', `mcp_servers.alexandria.args=${tomlArgs}`,
+        '-c', 'mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"',
         '-c', 'mcp_servers.alexandria.default_tools_approval_mode="approve"',
       ],
       serverArgs,

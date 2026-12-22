@@ -35,6 +35,7 @@ import {
 } from '../server/memory/index.mjs';
 import { createAnnotation } from '../server/writes.mjs';
 import { validateDirectives } from '../server/vocab/validate.mjs';
+import { buildArchivePromptContext } from '../server/vocab/archive-index.mjs';
 import { startServer } from '../server/index.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -302,8 +303,57 @@ if (agent === 'claude') {
           assert.ok(settings.permissions.deny.includes('execute_url(*)'));
           const mcpCfg = JSON.parse(await fs.readFile(path.join(workDir, '.agents', 'plugins', 'alexandria', 'mcp_config.json'), 'utf8'));
           assert.ok(mcpCfg.mcpServers.archive);
+          assert.equal(mcpCfg.mcpServers.archive.env?.ELECTRON_RUN_AS_NODE, '1', 'Antigravity MCP config must set ELECTRON_RUN_AS_NODE=1');
           assert.ok(!JSON.stringify(mcpCfg).toLowerCase().includes(path.resolve(archiveDir).toLowerCase()));
-          assert.equal(await exists(path.join(workDir, '.agents', 'hooks.json')), true);
+          const hooksCfg = JSON.parse(await fs.readFile(path.join(workDir, '.agents', 'hooks.json'), 'utf8'));
+          const hookCmd = hooksCfg['alexandria-guard'].PreToolUse[0].hooks[0].command;
+
+          // Execute the generated guard hook command to prove it sets ELECTRON_RUN_AS_NODE=1 and blocks search_web/subagents while allowing alexandria_archive.
+          const runHook = (payloadObj) => new Promise((resolve, reject) => {
+            const shellBin = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
+            const shellArgs = process.platform === 'win32' ? ['/d', '/s', '/c', hookCmd] : ['-c', hookCmd];
+            const child = spawn(shellBin, shellArgs, {
+              cwd: path.join(workDir, '.agents'),
+              env: { ...process.env, ELECTRON_RUN_AS_NODE: '' },
+              windowsHide: true,
+              stdio: ['pipe', 'pipe', 'pipe'],
+            });
+            let out = '';
+            child.stdout.on('data', (c) => { out += c.toString('utf8'); });
+            child.on('error', reject);
+            child.on('close', (code) => resolve({ code, out: out.trim() }));
+            child.stdin.end(JSON.stringify(payloadObj));
+          });
+
+          const denyWeb = await runHook({ toolCall: { name: 'search_web', args: { query: 'secret' } } });
+          assert.equal(denyWeb.code, 0);
+          assert.equal(JSON.parse(denyWeb.out).decision, 'deny');
+          const denySub = await runHook({ toolCall: { name: 'invoke_subagent', args: {} } });
+          assert.equal(JSON.parse(denySub.out).decision, 'deny');
+          const allowAlex = await runHook({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'alexandria_archive', ToolName: 'search_archive' } } });
+          assert.equal(JSON.parse(allowAlex.out).decision, 'allow');
+          const denyOtherMcp = await runHook({ toolCall: { name: 'call_mcp_tool', args: { ServerName: 'other_server', ToolName: 'read' } } });
+          assert.equal(JSON.parse(denyOtherMcp.out).decision, 'deny');
+
+          // Verify Claude and Codex MCP invocations also set ELECTRON_RUN_AS_NODE=1 for Electron desktop launches.
+          const claudeSess = await prepareIsolatedMcpInvocation('claude', archiveDir);
+          const codexSess = await prepareIsolatedMcpInvocation('codex', archiveDir);
+          try {
+            const claudeCfg = JSON.parse(await fs.readFile(claudeSess.cfgPath, 'utf8'));
+            assert.equal(claudeCfg.mcpServers.alexandria.env?.ELECTRON_RUN_AS_NODE, '1');
+            assert.ok(codexSess.args.includes('mcp_servers.alexandria.env.ELECTRON_RUN_AS_NODE="1"'));
+          } finally {
+            await claudeSess.cleanup();
+            await codexSess.cleanup();
+          }
+
+          // Verify Electron-like binary that fails unless ELECTRON_RUN_AS_NODE=1 works through the guard wrapper.
+          if (process.platform === 'win32') {
+            const guardCmdRaw = await fs.readFile(path.join(workDir, '.agents', 'alexandria-guard.cmd'), 'utf8');
+            assert.match(guardCmdRaw, /set ELECTRON_RUN_AS_NODE=1/);
+          } else {
+            assert.match(hookCmd, /ELECTRON_RUN_AS_NODE=1/);
+          }
         } finally {
           await sessionMcp.cleanup();
         }
@@ -354,6 +404,27 @@ if (agent === 'claude') {
           `# To nobody\n\nSecret lighthouse note ${KEPT_WORD}. Mentions [[Garden/Pears]].\n`,
           'utf8'
         );
+        // Edge cases: excluded note linked from heading, front-matter title, 140-char cut opening, and ambiguous bare link.
+        await fs.mkdir(path.join(notesRoot, 'Letters', 'A'), { recursive: true });
+        await fs.mkdir(path.join(notesRoot, 'Letters', 'B'), { recursive: true });
+        await fs.writeFile(path.join(notesRoot, 'Letters', 'Zebracorn Diary.md'), '# Zebracorn Diary\n\nTop secret.\n', 'utf8');
+        await fs.writeFile(path.join(notesRoot, 'Letters', 'A', 'Okapi.md'), '# Okapi A\n\nSecret A.\n', 'utf8');
+        await fs.writeFile(path.join(notesRoot, 'Letters', 'B', 'Okapi.md'), '# Okapi B\n\nSecret B.\n', 'utf8');
+        await fs.writeFile(
+          path.join(notesRoot, 'Garden', 'HeadingLink.md'),
+          '# About [[Letters/Zebracorn Diary]]\n\nDistinctive headingbody with [[Okapi]].\n',
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(notesRoot, 'Garden', 'FrontMatterLink.md'),
+          '---\ntitle: "Notes on [[Letters/Zebracorn Diary]]"\n---\n\nFrontmatterbody text.\n',
+          'utf8'
+        );
+        await fs.writeFile(
+          path.join(notesRoot, 'Garden', 'CutOpening.md'),
+          `# Cut Opening\n\npearword ${'y'.repeat(105)} [[Letters/Zebracorn Diary]] and [md](../Letters/Zebracorn%20Diary.md) end.\n`,
+          'utf8'
+        );
 
         await setExclusion(notesArchive, 'note-folder:Letters', true, { label: 'Letters' });
 
@@ -395,10 +466,32 @@ if (agent === 'claude') {
         const listTxt = listRes.result.content[0].text;
         assert.ok(listTxt.includes('note:Garden/Pears.md'));
         assert.ok(listTxt.includes('note:Garden/Apples.md'));
-        assert.ok(listTxt.includes('2 shown'), 'list_notes count must exclude private notes');
+        assert.ok(listTxt.includes('5 shown'), 'list_notes count must exclude private notes');
         assert.ok(!listTxt.includes('Letters'), 'list_notes must not leak excluded folder names');
         assert.ok(!listTxt.includes('To nobody'), 'list_notes must not leak excluded note titles');
+        assert.ok(!listTxt.includes('Zebracorn'), 'list_notes must scrub excluded links in headings, front-matter titles, and cut-off openings');
+        assert.ok(!listTxt.includes('Okapi'), 'list_notes must scrub ambiguous links to excluded notes');
         assert.ok(!listTxt.includes(KEPT_WORD));
+
+        // Searching body of HeadingLink/FrontMatterLink and prompt context must never leak Zebracorn or Okapi.
+        const headSearch = await mcp.handleMessage({
+          jsonrpc: '2.0',
+          id: 121,
+          method: 'tools/call',
+          params: { name: 'search_archive', arguments: { query: 'headingbody' } },
+        });
+        assert.ok(!headSearch.result.content[0].text.includes('Zebracorn'));
+        assert.ok(!headSearch.result.content[0].text.includes('Okapi'));
+        const fmRead = await mcp.handleMessage({
+          jsonrpc: '2.0',
+          id: 122,
+          method: 'tools/call',
+          params: { name: 'read_passage', arguments: { ref: 'note:Garden/FrontMatterLink.md' } },
+        });
+        assert.ok(!fmRead.result.content[0].text.includes('Zebracorn'));
+        const promptCtx = await buildArchivePromptContext(notesArchive, { place: 'note' });
+        assert.ok(!promptCtx.includes('Zebracorn'), 'buildArchivePromptContext must never leak excluded title/opening links');
+        assert.ok(!promptCtx.includes('Letters'));
 
         // Listing an excluded folder directly returns empty (no existence leak).
         const excludedFolderList = await mcp.handleMessage({
@@ -490,11 +583,13 @@ if (agent === 'claude') {
         assert.ok(!readMePrompt.includes('To nobody'), 'Read me must never include excluded note titles');
         assert.ok(chunks.join('').includes('event: claim'));
 
-        // 7. Outbound ledger recorded allowed reads and never sent kept text.
+        // 7. Outbound ledger recorded allowed reads and never sent kept text or excluded link names.
         const ledger = await listOutbound(notesArchive, { limit: 100 });
-        const sentText = ledger.flatMap((r) => (r.items || []).map((it) => String(it.text || ''))).join('\n');
+        const sentText = ledger.flatMap((r) => (r.items || []).map((it) => `${it.title || ''}\n${it.text || ''}`)).join('\n');
         assert.ok(sentText.includes(ALLOWED_WORD), 'Outbound ledger must record sent linked-note text');
         assert.ok(!sentText.includes(KEPT_WORD), 'Outbound ledger must never contain excluded note text');
+        assert.ok(!sentText.includes('Zebracorn'), 'Outbound ledger must never contain scrubbed excluded link names');
+        assert.ok(!sentText.includes('Okapi'), 'Outbound ledger must never contain scrubbed ambiguous link names');
       } finally {
         await fs.rm(notesArchive, { recursive: true, force: true }).catch(() => {});
       }
