@@ -34,10 +34,10 @@ import {
   findWhileWriting,
   forgetWhileWritingAnswers,
   forgetWhileWritingTrouble,
-  MIN_FIT,
   parseDraftParagraph,
   whileWritingTrouble,
 } from '../server/connections/while-writing.mjs';
+import { MIN_FIT } from '../server/connections/bearing.mjs';
 import {
   resetConnectionsTestHooks,
   setConnectionsTestHooks,
