@@ -10,7 +10,9 @@ export function command(c) {
   list.set(c.id, c);
   return () => { if (list.get(c.id) === c) list.delete(c.id); };
 }
-export const commands = () => [...list.values()].filter(c => !c.when || c.when());
+export const commands = () => every().filter(c => !c.when || c.when());
+/** Those that cannot be run just now too. */
+export const every = () => [...list.values()];
 export const commandFor = key => commands().find(c => c.keys && c.keys.includes(key));
 export function run(id, ...given) {
   const c = list.get(id);

@@ -11,7 +11,7 @@ import { h } from '../dom.js';
 import { goTo, goToOpen } from '../goto.js';
 import { graphLooks } from '../graph-looks.js';
 import { hand } from '../hand.js';
-import { run } from '../commands.js';
+import { commandFor, keyName, run } from '../commands.js';
 import { toast, where } from '../pieces.js';
 import { PLACES, back, go, hrefFor, openTarget, redraw } from '../router.js';
 import { state } from '../state.js';
@@ -222,7 +222,7 @@ function forwardKeys(win) {
   win.addEventListener('keydown', e => {
     if (forwardingD) return;
     if (typing(e.target) && !e.altKey) return;
-    if (e.ctrlKey || e.metaKey) return;
+    if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }

@@ -1,7 +1,7 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { A, AGENTS, agentName, api } from '../archive.js';
 import { on } from '../bus.js';
-import { commands, keyLabel, run } from '../commands.js';
+import { every, keyLabel, run } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
 import { PLACES, lastText } from '../router.js';
@@ -50,7 +50,7 @@ function sample() {
   for (const t of [...book.slice(at), ...book.slice(0, at)]) {
     const verse = t.blocks.filter(b => b.kind === 'verse');
     if (verse.length > t.blocks.length / 2) return verse.slice(0, 3).map(b => b.text).join('\n').split('\n').slice(0, 6).join('\n');
-    const long = t.blocks.find(b => b.text.length > 200); if (!long) continue;
+    const long = t.blocks.find(b => (b.text || '').length > 200); if (!long) continue;
     let out = ''; for (const s of long.text.match(/[^.!?]+[.!?]+["”’)]*\s*|[^.!?]+$/g)) { if (out && (out + s).length > 280) break; out += s; }
     return out.trim();
   }
@@ -102,7 +102,7 @@ function archive(host) {
 // ---------- keys ----------
 function keys(host) {
   const group = (name, rows) => h('section', null, h('h2', null, name), h('dl', null, rows.map(([key, what]) => h('div', null, h('dt', null, what), h('dd', null, keyLabel(key))))));
-  const said = g => commands().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
+  const said = g => every().filter(c => c.group === g && c.keys).map(c => [c.keys.join('   '), c.name]);
   host.append(h('div', { class: 'set-sheet' }, group('Go', said('Go')),
     group('Everywhere', [...said('Everywhere'), ['Hold ' + HELD.key, HELD.name], ['Esc', 'Close'], ['Alt + key', 'While you type']]),
     PLACES.filter(p => PLACE_KEYS[p.id]).map(p => group(p.name, PLACE_KEYS[p.id]))));
@@ -113,17 +113,21 @@ function about(host) {
   host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(line('Version', (A.meta && A.meta.version) || '0.1.0')));
 }
 
+let inNav = false; // the focus was in the list of parts, and stays there
 const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['keys', 'Keys', keys], ['about', 'About', about]];
 
 export function mount(main, route, ctx) {
+  const to = p => { inNav = nav.contains(document.activeElement); ctx.go('#settings/' + p, { replace: true }); };
   const [id, , draw] = PARTS.find(p => p[0] === route.arg) || PARTS[0];
   const host = h('div', { class: 'set-part set-' + id });
   const nav = h('nav', { class: 'set-nav', 'aria-label': 'Settings' }, PARTS.map(([p, name]) => h('a', { href: '#settings/' + p, class: p === id ? 'on' : null, 'aria-current': p === id ? 'true' : null,
-    onclick: e => { e.preventDefault(); ctx.go('#settings/' + p, { replace: true }); } }, name)));
+    onclick: e => { e.preventDefault(); to(p); } }, name)));
   main.append(h('div', { class: 'page settings even' }, nav, h('div', { class: 'scroller' }, host)));
   const stop = draw(host);
-  const step = by => ctx.go('#settings/' + PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0], { replace: true });
-  ctx.onKey([']', 'ArrowDown'], () => step(1));
-  ctx.onKey(['[', 'ArrowUp'], () => step(-1));
+  if (inNav) { inNav = false; nav.querySelector('.on').focus(); }
+  const step = by => to(PARTS[(PARTS.findIndex(p => p[0] === id) + by + PARTS.length) % PARTS.length][0]);
+  nav.addEventListener('keydown', e => { const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (by) { e.preventDefault(); step(by); } });
+  ctx.onKey([']'], () => step(1));
+  ctx.onKey(['['], () => step(-1));
   return { destroy: () => { if (stop) stop(); }, focus: () => nav.querySelector('.on') };
 }

@@ -23,6 +23,10 @@ import {
   setFolderAgentAccess,
   setFoldersAgentAccess,
 } from '../notes/privacy.mjs';
+import {
+  dryRunObsidianVault,
+  listObsidianReports,
+} from '../notes/obsidian-scan.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
 function parseBoolParam(val, fallback) {
@@ -322,6 +326,28 @@ export const routes = [
       }
       const result = await setFolderAgentAccess(archiveDir, body.folder, body.allowAgents);
       sendJson(res, 200, result);
+    },
+  },
+
+  // Obsidian vault read-only dry-run preview and saved import reports
+  {
+    method: 'POST',
+    path: '/api/notes/import/obsidian/dry-run',
+    async handler(req, res, { archiveDir, readJsonBody, httpError, sendJson }) {
+      const body = await readJsonBody(req);
+      if (typeof body.vaultPath !== 'string' || !body.vaultPath.trim()) {
+        throw httpError(400, 'Vault path is required.');
+      }
+      const result = await dryRunObsidianVault(archiveDir, { vaultPath: body.vaultPath });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/import/obsidian/reports',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const reports = await listObsidianReports(archiveDir);
+      sendJson(res, 200, { reports });
     },
   },
 ];

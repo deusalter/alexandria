@@ -27,22 +27,28 @@
 #skip:focus { transform: none; }
 
 /* An agent has arranged something: its name, what it did, and the way back. It stands here on every screen. */
-#stamp { display: flex; align-items: center; margin-left: auto; padding-left: var(--s-4); font-size: var(--t-2); min-width: 0; }
+#stamp { display: flex; align-items: center; flex: none; margin-left: auto; padding-left: var(--s-4); font-size: var(--t-2); }
 #stamp[hidden] { display: none; }
 #stamp:not([hidden]) + #tools { margin-left: var(--s-4); }
 #stamp button { height: var(--control-h); padding: 0 var(--s-2); white-space: nowrap; } #stamp button:hover { background: var(--wash-1); }
 #stamp .st-name { color: var(--v); font-family: var(--vf); }
-#stamp .st-what { color: var(--soft); overflow: hidden; text-overflow: clip; padding-right: var(--s-2); }
+#stamp .st-what { color: var(--soft); max-width: 24ch; overflow: hidden; text-overflow: ellipsis; padding-right: var(--s-2); }
+#stamp .st-few { display: none; }
 #stamp .st-back { text-decoration: underline; text-underline-offset: .2em; text-decoration-thickness: 1px; }
 #stamp[data-agent=claude] { --v: var(--v-claude, var(--p-claude)); --vf: var(--f-claude); }
 #stamp[data-agent=codex] { --v: var(--v-codex, var(--p-codex)); --vf: var(--f-codex); }
 #stamp[data-agent=antigravity] { --v: var(--v-antigravity, var(--p-antigravity)); --vf: var(--f-antigravity); }
 
 /* It fits every window by these steps, in this order (shell.js, fitHead). */
-html[data-bar="1"], html[data-bar="2"], html[data-bar="3"], html[data-bar="4"] { --bar-pad: var(--s-2); --bar-gap: var(--s-3); }
-html[data-bar="2"], html[data-bar="3"], html[data-bar="4"] { --bar-t: var(--t-2); --bar-track: 0; }
-html[data-bar="3"] #head .wordmark, html[data-bar="4"] #head .wordmark, html[data-bar="4"] #stamp .st-what { display: none; }
-html[data-bar="4"] { --bar-pad: calc(6 * var(--u)); --bar-gap: var(--s-1); }
+html:not([data-bar="0"]) { --bar-pad: var(--s-2); --bar-gap: var(--s-3); }
+html:not([data-bar="0"], [data-bar="1"]) { --bar-t: var(--t-2); --bar-track: 0; }
+html:not([data-bar="0"], [data-bar="1"]) #stamp .st-what { display: none; }
+html:is([data-bar="3"], [data-bar="4"], [data-bar="5"]) #head .wordmark { display: none; }
+html:is([data-bar="4"], [data-bar="5"]) { --bar-pad: calc(6 * var(--u)); --bar-gap: var(--s-1); }
+html:is([data-bar="4"], [data-bar="5"]) #stamp .st-rest { display: none; }
+html:is([data-bar="4"], [data-bar="5"]) #stamp .st-few { display: inline; }
+html[data-bar="5"] { --bar-pad: calc(4 * var(--u)); --bar-t: var(--t-1); }
+html[data-bar="5"] #stamp { font-size: var(--t-1); padding-left: var(--s-2); }
 
 /* Out of the way while you read on or write. Reaching for it, or scrolling up, brings it back; a signature stays. */
 body.quiet #head:not(:hover):not(:focus-within) > :not(#stamp), body.chrome-quiet #head:not(:hover):not(:focus-within) > :not(#stamp) { opacity: 0; }
