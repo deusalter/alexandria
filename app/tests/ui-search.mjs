@@ -59,7 +59,7 @@ try {
     await page.waitForSelector('.page.reader'); ok(/cafe/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));
   });
   await runner.check('narrowing to one kind shows all of that kind', async () => {
-    await type('lantern'); const chip = page.locator('.fi-chips [role=radio]', { hasText: 'Yours' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
+    await type('lantern'); const chip = page.locator('.fi-chips [role=radio]', { hasText: 'Notes' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
     await page.locator('.fi-chips [role=radio]', { hasText: 'Everything' }).click();
   });
   await runner.check('Enter opens the very paragraph', async () => {

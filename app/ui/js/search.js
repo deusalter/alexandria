@@ -30,11 +30,11 @@ function gather() {
   }
   for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, act: openLabel(w), text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
   for (const a of A.annotations) if (a.note) { const w = A.get(a.workId); add({ group: 'yours', name: '', under: joined(['Your note', w && (w.short || w.title)]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, you: true, quote: a.quote, text: paras(a.note) }); }
-  for (const m of A.memories) add({ group: 'yours', name: m.title === longDate(m.date) ? '' : m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
+  for (const m of A.memories) add({ group: 'notes', name: m.title === longDate(m.date) ? '' : m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const ag of A.agents) for (const list of Object.values(ag.memory || {})) for (const x of list || []) add({ group: 'agents', name: x.title || x.claim || x.question, under: joined([ag.name, 'memory']), hash: `#agent-memory/${ag.id}/${x.id}`, agent: ag.id, text: [...paras(x.text || x.summary), ...(x.findings || []).map(String)] });
   for (const d of A.discoveries) add({ group: 'agents', name: d.title, under: joined([agentName(d.agent), 'discovery']), hash: '#discovery/' + d.id, agent: d.agent, text: [...paras(d.thesis), ...paras(d.explanation)] });
   for (const s of A.summons) add({ group: 'agents', name: s.prompt, under: joined([agentName(s.agent), date(s.date)]), hash: s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, agent: s.agent, text: paras(s.response) });
-  for (const x of out) { x.folded = fold([x.name, x.short, x.group === 'yours' ? '' : x.under].filter(Boolean).join(' ')); x.inside = x.text.map(fold); }
+  for (const x of out) { x.folded = fold([x.name, x.short, x.group === 'yours' || x.group === 'notes' ? '' : x.under].filter(Boolean).join(' ')); x.inside = x.text.map(fold); }
   return out.filter(x => x.hash);
 }
 /** What you can do: the places, and the commands. */
@@ -58,8 +58,8 @@ async function chapters(words) {
 /** Your notes, those called so before those that say so. */
 async function notes(words) {
   const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(words.replace(/"/g, ' ').trim()));
-  const all = some.map(n => ({ group: 'notes', name: n.title || stem(n.path), under: n.folder, hash: toNote(n.path), note: n.path, you: true, text: paras(asRead(n.match ? n.match.text : n.opening || '')), line: n.match ? asRead(n.match.text) : '' }));
-  all.count = all.length.toLocaleString() + (total > all.length ? '+' : ''); return all;
+  const all = some.map(n => ({ group: 'notes', name: n.title || stem(n.path), under: n.folder, hash: toNote(n.path), note: n.path, you: true, text: paras(asRead(n.match ? n.match.text : n.opening || '')), line: n.match ? asRead(n.match.text) : '', rank: n.match ? 2 : 1 }));
+  all.more = total > all.length; return all;
 }
 /** A note as it is on its page, from the first part that says it. Its links are words here. */
 async function readNote(x) {
@@ -103,7 +103,7 @@ function find(typed) {
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 });
   }
   for (const id in hits) hits[id].sort((a, b) => a.rank - b.rank);
-  const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; hits.notes = notes; hits.words = words;
+  const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; const days = hits.notes.length; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = (days + notes.length).toLocaleString() + '+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
 /** Before anything is typed: where you have been, and what you can do. */
