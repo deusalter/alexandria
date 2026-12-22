@@ -234,20 +234,23 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 /* ---------- asking ---------- */
 /* A dialogue in the margin: your words in your hand on the bare paper, an agent's as the theme marks them. */
 .dlg { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); color: var(--ink); --soft: var(--ink-soft); }
+/* On the bare ground, not on a leaf. */
+:is(.margin, .dl-talk) > .dlg, .dl-between { --ink: var(--ground-ink); --ink-soft: var(--ground-soft); --own: var(--ground-you, var(--ink-you)); }
 .margin > .dlg { position: absolute; }
 .dlg [hidden] { display: none; }
 .dlg:focus, .dlg:focus-visible { outline: none !important; box-shadow: none !important; }
 .dlg p { margin: 0; }
 .dl-close { position: absolute; right: 0; top: 0; z-index: 1; width: var(--control-h); height: calc(var(--t-3) * 1.4); font: var(--t-3)/1 var(--f-label); color: var(--ink-soft); opacity: 0; }
 .dlg:is(:hover, :focus-within) > .dl-close { opacity: 1; }
-.dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) > .dl-close { top: auto; bottom: 0; height: var(--control-h); }
+.dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) > .dl-close { height: var(--control-h); }
+.dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) > .dl-form { margin-right: var(--control-h); }
 .dl-close:hover { color: var(--ink); background: var(--wash-1); }
 .dl-title { font: var(--t-2)/1.35 var(--f-label); color: var(--ink-soft); padding-right: var(--control-h); }
 .dl-said { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
 .dl-said:empty { display: none; }
-.dl-q, .dl-line, .dl-fold.mk-you { font-family: var(--f-you); font-size: var(--t-3); line-height: 1.4; color: var(--ink-you); }
+.dl-q, .dl-line, .dl-fold.mk-you { font-family: var(--f-you); font-size: var(--t-3); line-height: 1.4; color: var(--own, var(--ink-you)); }
 .dl-q { padding-right: var(--s-5); text-wrap: pretty; overflow-wrap: anywhere; }
-.dl-fold { display: block; width: 100%; min-width: 0; height: var(--row-h); padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .72; }
+.dl-fold { display: block; width: 100%; min-width: 0; height: var(--row-h); padding: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .84; }
 .dl-fold:hover { opacity: 1; }
 .dl-a { position: relative; min-width: 0; overflow-wrap: anywhere; }
 .dl-a .ans-body p:last-child { margin-bottom: 0; }
@@ -278,19 +281,20 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 .dl-out > .dl-close { opacity: 1; right: var(--s-3); top: var(--s-3); height: var(--control-h); color: var(--ground-soft); z-index: 3; }
 .dl-out .dlg > .dl-close { display: none; }
 .dl-spread { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: calc(64 * var(--u)); width: 100%; max-width: calc(1400 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
-.dl-talk { padding: calc(48 * var(--u)) 0 var(--s-6); overflow: auto; --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }
+.dl-talk { padding: calc(48 * var(--u)) 0 var(--s-6); overflow: auto; }
 .dl-out .dlg { position: relative; inset: auto; top: auto !important; gap: var(--s-4); }
 .dl-out .dl-q { font-size: var(--t-5); line-height: 1.25; }
 html .dl-out .dl-talk .summon.mk-agent[data-agent] { font-size: var(--t-3); line-height: 1.55; }
 .dl-out .summon { padding: var(--s-4) var(--s-5); }
 .dl-out .leaf { margin-bottom: calc(28 * var(--u)); }
 /* Two agents who do not agree: their answers face each other, and what divides them stands between. */
-.dl-apart { height: 100%; min-height: calc(480 * var(--u)); display: grid; grid-template-columns: minmax(0, 1fr) calc(320 * var(--u)) minmax(0, 1fr); align-items: center; gap: var(--s-6); max-width: calc(1560 * var(--u)); margin: 0 auto; padding: var(--s-6) var(--edge); box-sizing: border-box; }
-.dl-side { align-self: stretch; display: grid; }
-.dl-side .summon { display: grid; align-content: center; padding: var(--s-5) var(--s-6); overflow: auto; }
+.dl-apart { height: 100%; min-height: calc(480 * var(--u)); display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) calc(320 * var(--u)) minmax(0, 1fr); align-items: center; gap: var(--s-6); max-width: calc(1560 * var(--u)); margin: 0 auto; padding: var(--s-6) var(--edge); box-sizing: border-box; }
+.dl-side { align-self: stretch; display: grid; grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.dl-side .summon { display: flex; flex-direction: column; justify-content: center; min-height: 0; box-sizing: border-box; padding: var(--s-5) var(--s-6); }
+.dl-side .ans-body { min-height: 0; overflow: auto; scrollbar-width: none; }
 html .dl-out .dl-side .summon.mk-agent[data-agent] { font-size: var(--t-4); line-height: 1.5; }
-.dl-between { display: grid; gap: var(--s-5); text-align: center; --ink: var(--ground-ink); --ink-soft: var(--ground-soft); }
-.mind .dl-asked { font-family: var(--f-you); font-size: var(--t-3); line-height: 1.4; color: var(--ground-ink); }
+.dl-between { display: grid; gap: var(--s-5); text-align: center; max-height: 100%; overflow: auto; }
+.mind .dl-asked { font-family: var(--f-you); font-size: var(--t-3); line-height: 1.4; color: var(--own); }
 .dl-between .dl-crux { font-size: var(--t-6); line-height: 1.12; }
 .dl-between .dl-said { display: none; }
 .dl-between .dlg { text-align: left; }

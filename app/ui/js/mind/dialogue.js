@@ -19,8 +19,8 @@ export const paragraphs = text =>
     .filter(Boolean)
     .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
 
-/* act: { send(words, agent), stop(), again(turn), too(agent), out() | null, close() }. What it shows is given to draw():
-   { turns, crux, agents, agent, title, notice, out }. agents: the ones on this computer, or null while that is being found out. */
+/* act: { send(words, agent), stop(), again(turn), too(agent), out(), close() }. What it shows is given to draw():
+   { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
 export function dialogue(act) {
   const unfolded = new Set(),
     bodies = new WeakMap(); // turn → where its words stand
@@ -170,7 +170,7 @@ export function dialogue(act) {
         ? [button('Stop', act.stop)]
         : [
             ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
-            answered.length && act.out && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,
+            answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,
           ]
       ).filter(Boolean),
     );

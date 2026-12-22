@@ -180,6 +180,7 @@ export function mount(main, r, app) {
   }
 
   const hold = () => {
+    state.about = { ref: ctx.selected, title: A.label(ctx.selected) }; // Ask is about the book in hand
     if (!index.hidden) markIndex();
     strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open).filter(Boolean));
     // The title on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut.

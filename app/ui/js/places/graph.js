@@ -176,8 +176,8 @@ function forwardKeys(win) {
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'Escape') {
-      if (closeGraphSelection()) { stop(e); return; }
       if (askOpen()) { stop(e); closeAsk(); return; }
+      if (closeGraphSelection()) { stop(e); return; }
       if (searching()) { stop(e); searchFor(false); return; }
       if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
     }

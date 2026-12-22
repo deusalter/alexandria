@@ -30,8 +30,8 @@ const later = fn => { clearTimeout(pending); pending = setTimeout(() => { pendin
 /** Esc closes the last thing that opened, whatever it is, and says whether there was one. */
 function closeOne() {
   if (searching()) searchFor(false);
-  else if (closeGraphSelection()) return true;
   else if (askOpen()) closeAsk();
+  else if (closeGraphSelection()) return true;
   else if (!document.getElementById('hand').hidden) hand.toggle(false);
   else if (state.route.surface === 'settings') back();
   else return false;

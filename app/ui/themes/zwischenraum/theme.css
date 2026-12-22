@@ -2,7 +2,7 @@
    One colour, chinagraph red, and it belongs to your decisions. */
 html[data-theme=zwischenraum] {
   --ground: #0e0e0d; --ground-2: #060606; --leaf: #ebe5d6; --ink: #1e1c19; --ink-soft: #54514b; --rule: #2e2d2a; --accent: #c9432a;
-  --ground-ink: #d8d5cb; --ground-soft: #98958d;
+  --ground-ink: #d8d5cb; --ground-soft: #98958d; --ground-you: #d6cdbb;
   --ink-you: #2a2622; --p-you: #a62d18; --p-book: #1e1c19; --p-correspondent: #465059;
   --p-claude: #c2b8d4; --p-codex: #9fc6d6; --p-antigravity: #e0cb92;
   --g-claude: #0d0e13; --g-codex: #081012; --g-antigravity: #120f09; --on-agent: #e4e0ec;
@@ -93,6 +93,7 @@ html[data-theme=zwischenraum] .mk-agent {
   border: 1px solid #353430;
 }
 html[data-theme=zwischenraum] .mk-agent:not(.margin > *) { position: relative; }
+html[data-theme=zwischenraum] .margin.left > .dlg { box-sizing: border-box; padding-right: calc(16 * var(--u)); } /* clear of the page's edge */
 html[data-theme=zwischenraum] .mk-agent::before {
   content: ""; position: absolute; left: 0; right: 0; top: 0; height: 11px;
   background-repeat: no-repeat, no-repeat;

@@ -104,10 +104,11 @@ function markWords(range, agent) {
   try { range.surroundContents(mark); return mark; } catch (e) { return null; }
 }
 function unmark(mark) {
-  if (!mark || !mark.parentNode) return;
+  if (!mark || !mark.parentNode) return null;
   const parent = mark.parentNode;
   mark.replaceWith(...mark.childNodes);
   parent.normalize();
+  return null;
 }
 
 // ---------- where it stands ----------
@@ -144,7 +145,7 @@ function leave(o) {
   o.out = null;
   document.body.classList.remove('asking');
   const said = o.turns.some(t => t.by !== 'you' && t.text), { P, item } = o.at;
-  if (!said) unmark(o.mark);
+  if (!said) o.mark = unmark(o.mark);
   if (said && P && P.col.isConnected) {
     if (!P.items.left.includes(item)) P.items.left.push(item);
     item.summons = o.id;
@@ -171,14 +172,13 @@ export function askOnRedraw() {
   arrangeOnRedraw();
   if (!open) return;
   const o = open, words = o.view.words, writing = o.view.el.contains(document.activeElement);
-  const here = r => r.surface + '/' + (r.arg || '');
   open = null;
   document.body.classList.remove('asking');
   if (o.out) o.out.remove();
   o.out = null;
-  if (o.hash !== here(state.route)) { draft = words.trim(); return; }
+  if (o.hash !== whereOf(o.about)) { draft = words.trim(); return; }
   requestAnimationFrame(() => {
-    if (open || o.hash !== here(state.route)) return;
+    if (open || o.hash !== whereOf(o.about)) return;
     const P = marginPage(), block = P && blockIn(P.col, o.about.blockId);
     if (o.about.P && !block) return;
     Object.assign(o.about, { P: o.about.P && P, block });
@@ -191,14 +191,16 @@ export function askOnRedraw() {
 }
 
 // ---------- the question ----------
+/** The page a dialogue belongs to. Without a margin it belongs to the place, whatever you choose there next. */
+const whereOf = about => state.route.surface + (about.P ? '/' + (state.route.arg || '') : '');
 function begin(about, { id = null, turns = [], crux = null } = {}) {
-  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: state.route.surface + '/' + (state.route.arg || '') };
+  const o = { about, id, turns, crux, run: null, out: null, mark: null, hash: whereOf(about) };
   o.view = dialogue({
     send: words => send(o, words),
     stop: () => stop(o),
     again: t => ask(o, { agent: t.by, retry: t }),
     too: agent => ask(o, { agent, blind: true }),
-    out: canOpen(about) ? () => openOut(o) : null,
+    out: () => openOut(o),
     close: () => (o.out ? o.back() : closeAsk()),
     grown: () => { if (open === o && !o.out) { settleCard(o.at); keepInView(o); } },
     typed: () => draw(o, ''),
@@ -214,10 +216,11 @@ function begin(about, { id = null, turns = [], crux = null } = {}) {
 }
 const canOpen = about => !!(about.P && about.blockId && about.quote);
 function draw(o, notice) {
-  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, ...(notice == null ? {} : { notice }) });
+  o.view.draw({ turns: o.turns, crux: o.crux, title: o.about.P ? null : o.about.title, out: !!o.out, opens: canOpen(o.about) || twoOf(o), ...(notice == null ? {} : { notice }) });
   if (o.at && o.at.item) o.at.item.agent = o.view.agent;
   if (o.mark && o.view.agent) o.mark.dataset.agent = o.view.agent;
-  if (o.out && o.out.two !== twoOf(o) && !o.run) openOut(o); else if (o.out) o.out.draw();
+  // Asked on, two answers that faced each other make room for the next one.
+  if (o.out && o.out.two !== twoOf(o)) openOut(o, canOpen(o.about) || twoOf(o)); else if (o.out) o.out.draw();
 }
 async function findWho(o) {
   let map = knownAgents();
@@ -228,9 +231,9 @@ async function findWho(o) {
 }
 
 export function openAsk() {
-  const chosen = !getSelection().isCollapsed;
+  const about = passage(), page = about.P, inEditor = page && page.getEditorSelection && page.getEditorSelection();
+  const chosen = !getSelection().isCollapsed || !!(inEditor && inEditor.quote && about.quote !== (open && open.about.quote));
   if (open && !chosen) { open.view.focus(); return; }
-  const about = passage();
   closeAsk();
   const o = begin(about);
   findWho(o);
@@ -270,6 +273,8 @@ const lastQuestion = o => ([...o.turns].reverse().find(t => t.by === 'you') || {
 function ask(o, { agent, prompt = '', blind = false, retry = null }) {
   const { about } = o, ctrl = new AbortController();
   let turn = retry;
+  // Tried again, an answer beside another one is still asked for unseen.
+  if (retry) blind = exchanges(o.turns).some(x => x.answers.includes(retry) && x.answers.some(t => t.by !== retry.by && t.text));
   if (retry) Object.assign(turn, { text: '', status: 'streaming', error: null });
   else {
     if (prompt) o.turns.push({ id: 'mine-' + o.turns.length, by: 'you', text: prompt, status: 'done' });
@@ -293,12 +298,12 @@ function ask(o, { agent, prompt = '', blind = false, retry = null }) {
     if (o.at.P && o.at.P.col.isConnected && turn.text) leave(o);
     if (status === 'done') toast(agentName(agent) + ' answered.');
   };
-  run.stop = () => { ctrl.abort(); ended('stopped'); };
+  run.stop = () => { ctrl.abort(); o.letGoBy = performance.now() + 10000; ended('stopped'); };
   const anchor = about.P ? { textId: about.textId, block: about.blockId, quote: about.quote }
     : about.refs ? { refs: about.refs } : about.ref ? { ref: about.ref } : null;
   const known = !!(retry && o.id); // the archive has the question already
   askServer('/api/summon', { agent, prompt: retry && !known ? lastQuestion(o) : prompt, anchor, place: about.place, threadId: o.id, blind, retry: known, retryTurnId: known ? retry.id : null, allowRearrange: false }, {
-    ctrl, otherwise: 'delta', onFail: message => ended('failed', message),
+    ctrl, otherwise: 'delta', letGoBy: o.letGoBy, onFail: message => ended('failed', message),
     unfinished: () => ended(turn.text.trim() ? 'stopped' : 'failed'),
     onEvent(kind, data) {
       if (kind === 'started' && data) { o.id = data.threadId || o.id; turn.id = data.turnId || turn.id; return false; }
