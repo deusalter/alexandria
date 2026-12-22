@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { withArchiveIndex } from './archive.mjs';
+import { naturalSort, splitParagraphs } from './index-db.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import {
   STOP_WORDS,
@@ -863,10 +864,20 @@ function loadGraphArchiveInputs(idx, discoveries) {
 
   const annotations = [];
   const annRows = db
-    .prepare('SELECT file_name, seq, id, has_explicit_id, work_id, text_id, target, kind, date, quote, note FROM annotations ORDER BY file_name ASC, seq ASC')
+    .prepare('SELECT file_name, seq, id, has_explicit_id, work_id, text_id, target, kind, date, quote, note, data_json FROM annotations')
     .all();
+  annRows.sort((a, b) => naturalSort(a.file_name, b.file_name) || a.seq - b.seq);
   for (let i = 0; i < annRows.length; i++) {
     const r = annRows[i];
+    let links;
+    let motifs;
+    if (typeof r.data_json === 'string' && (r.data_json.includes('"links"') || r.data_json.includes('"motifs"'))) {
+      try {
+        const parsed = JSON.parse(r.data_json);
+        if (Array.isArray(parsed.links) && parsed.links.length) links = parsed.links;
+        if (Array.isArray(parsed.motifs) && parsed.motifs.length) motifs = parsed.motifs;
+      } catch {}
+    }
     annotations.push({
       id: r.has_explicit_id && r.id ? r.id : `a-${String(i + 1).padStart(3, '0')}`,
       workId: r.work_id,
@@ -876,6 +887,8 @@ function loadGraphArchiveInputs(idx, discoveries) {
       date: r.date,
       quote: r.quote,
       note: r.note,
+      ...(links ? { links } : {}),
+      ...(motifs ? { motifs } : {}),
     });
   }
 
@@ -1432,7 +1445,10 @@ export async function loadGraphNodeTexts(archiveDir, graph) {
                 if (!f || typeof f !== 'object') continue;
                 const fid = typeof f.id === 'string' && f.id ? f.id : `${tid}:fn${fi + 1}`;
                 if (wanted.has(fid)) {
-                  pickedFns.push({ ...f, id: fid });
+                  const paragraphs = Array.isArray(f.paragraphs)
+                    ? f.paragraphs.map((p) => String(p ?? ''))
+                    : (typeof f.text === 'string' ? splitParagraphs(f.text) : []);
+                  pickedFns.push({ ...f, id: fid, paragraphs });
                 }
               }
             }

@@ -1250,6 +1250,7 @@ export function buildRealGraph(corpusData, opts = {}) {
   const maxAnnotationsAllowed = Math.max(0, remainingAfterBase - minChaptersReserved - minLinkedNotesReserved);
   let keptAnnotations = annotations;
   let omittedAnnotations = 0;
+  let omittedWrittenNotes = 0;
   if (annotations.length > remainingAfterBase || (annotations.length > maxAnnotationsAllowed && annotations.length + texts.length + linkedNotes.length > remainingAfterBase)) {
     const annBudget = Math.min(annotations.length, Math.max(maxAnnotationsAllowed, remainingAfterBase - Math.min(texts.length, minChaptersReserved) - Math.min(linkedNotes.length, minLinkedNotesReserved)));
     if (annotations.length > annBudget) {
@@ -1265,10 +1266,17 @@ export function buildRealGraph(corpusData, opts = {}) {
       );
       keptAnnotations = rankedAnn.slice(0, annBudget);
       omittedAnnotations = annotations.length - keptAnnotations.length;
+      for (let i = annBudget; i < rankedAnn.length; i++) {
+        if (typeof rankedAnn[i].note === 'string' && rankedAnn[i].note.trim().length > 0) {
+          omittedWrittenNotes += 1;
+        }
+      }
     }
   }
 
   // Determine which chapters to keep when thinning large archives (never drop notes, drafts, memories, or discoveries)
+  const textById = new Map();
+  for (const t of texts) textById.set(t.id, t);
   const priorityTextIds = new Set();
   const annCountByText = new Map();
   for (const a of keptAnnotations) {
@@ -1276,6 +1284,12 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (tid) {
       priorityTextIds.add(tid);
       annCountByText.set(tid, (annCountByText.get(tid) || 0) + 1);
+    }
+    for (const l of a.links || []) {
+      if (typeof l === 'string' && l) {
+        const ltid = l.includes(':') ? l.slice(0, l.lastIndexOf(':')) : l;
+        priorityTextIds.add(ltid);
+      }
     }
   }
   for (const s of summons) {
@@ -1684,12 +1698,20 @@ export function buildRealGraph(corpusData, opts = {}) {
     if (nt === 'work' || nt === 'passage') return 'cites';
     return 'echoes';
   }
-  for (const a of annotations) {
+  for (const a of keptAnnotations) {
     const src = byId[a.id];
     if (src === undefined) continue;
     for (const lid of a.links || []) {
-      if (byId[lid] !== undefined) {
-        const tgt = byId[lid];
+      let tgt = byId[lid];
+      if (tgt === undefined && typeof lid === 'string' && lid.includes(':')) {
+        const chId = lid.slice(0, lid.lastIndexOf(':'));
+        tgt = byId[chId];
+        if (tgt === undefined) {
+          const tObj = textById.get(chId);
+          if (tObj && byId[tObj.workId] !== undefined) tgt = byId[tObj.workId];
+        }
+      }
+      if (tgt !== undefined && tgt !== src) {
         addEdge(src, tgt, humanLinkKind(src, tgt), 0.75, 'human', 1, `Linked in your note ${a.id}`);
       }
     }
@@ -1867,7 +1889,8 @@ export function buildRealGraph(corpusData, opts = {}) {
     ruleParts.push(`${omittedNotes} lower-link older notes thinned to stay under ${maxNodes.toLocaleString()} nodes (every folder keeps its most-linked notes)`);
   }
   if (omittedAnnotations > 0) {
-    ruleParts.push(`${omittedAnnotations} lower-priority highlights/marks thinned to stay under ${maxNodes.toLocaleString()} nodes`);
+    const label = omittedWrittenNotes > 0 ? 'lower-priority annotations' : 'lower-priority highlights/marks';
+    ruleParts.push(`${omittedAnnotations} ${label} thinned to stay under ${maxNodes.toLocaleString()} nodes`);
   }
   if (ruleParts.length > 0) {
     const joined = ruleParts.join('; ');

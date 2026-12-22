@@ -270,6 +270,7 @@ async function run() {
         const w = ((i - 1) % 500) + 1;
         const c = ((i - 1) % 4) + 1;
         const isWritten = i <= 1500;
+        const linkTarget = i <= 10 ? `t-heavy-${((w + 7) % 500) + 1}-1:4` : null;
         annotations.push({
           id: `a-heavy-${i}`,
           workId: `w-heavy-${w}`,
@@ -279,6 +280,7 @@ async function run() {
           date: isWritten ? '2026-02-01' : '2026-01-15',
           quote: `Quoted line ${i}`,
           note: isWritten ? `Written marginalia ${i}` : '',
+          ...(linkTarget ? { links: [linkTarget] } : {}),
         });
       }
 
@@ -299,8 +301,33 @@ async function run() {
       for (let m = 1; m <= 60; m++) {
         assert.ok(nodeIds.has(`h-mem-${m}`), `Memory h-mem-${m} must be kept`);
       }
+      // Explicit annotation.links to paragraph targets must survive even when paragraph nodes collapse
+      const noteLinkEdges = g.edges.filter((e) => typeof e.why === 'string' && e.why.startsWith('Linked in your note '));
+      assert.equal(noteLinkEdges.length, 10, `Expected all 10 explicit annotation.links edges preserved, got ${noteLinkEdges.length}`);
       const typed = graphToTyped(g);
       assert.equal(typed.nodeCount, g.nodes.length);
+
+      // Verify loadGraphArchiveInputs preserves annotation.links through SQLite GET /api/graph
+      const lBase = `http://127.0.0.1:${srvLarge.port}`;
+      const lHeaders = { 'X-Alexandria-Token': srvLarge.token };
+      const linkedAnnRes = await fetch(`${lBase}/api/annotations`, {
+        method: 'POST',
+        headers: { ...lHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          textId: 't-bulk-001-1',
+          target: 't-bulk-001-1:1',
+          quote: 'First passage',
+          note: 'Cross-referenced in SQLite graph',
+          links: ['t-bulk-002-1:1'],
+        }),
+      });
+      assert.equal(linkedAnnRes.status, 201);
+      const linkedAnn = await linkedAnnRes.json();
+      const gWithLink = await (await fetch(`${lBase}/api/graph`, { headers: lHeaders })).json();
+      assert.ok(
+        gWithLink.edges.some((e) => e.why === `Linked in your note ${linkedAnn.annotation.id}`),
+        'Expected SQLite-backed GET /api/graph to preserve annotation.links edges'
+      );
     });
   } finally {
     if (srvSmall) await srvSmall.close().catch(() => {});
