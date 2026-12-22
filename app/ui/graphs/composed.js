@@ -57,6 +57,48 @@ const SKYWARD = {
 };
 
 export const PARTS = {
+  pixelfield: {
+    plate: {
+      at: 'MADE_PLATE',
+      about:
+        'everything the things lie on, in large square pixels, each of one flat colour. Things lie close together in clouds, which are the land; between them is open sea. What is true of a thing is told here for the group whose land it is, or the nearest one',
+      knows: {
+        ...GROUP,
+        ...PLACE,
+        wx: ['a place on the plate itself, for patterns that move with it: wx and wy, -1 to 1 over all things', 'madeWorld.x', 4],
+        wy: ['', 'madeWorld.y', 4],
+        land: ['0 in the open sea, 1 where most things lie together', 'madeLand'],
+        shore: ['1 on the pixels where land begins', 'madeShore'],
+        dither: [
+          'another number from 0 to 1 for each pixel of a block of 8 by 8, evenly spread: land > dither prints as many pixels as there is land, and pick(floor(land * 4 + dither), a, b, c, d, e) goes from one colour to the next in pixels',
+          'madeDither',
+        ],
+        printed: ['1 on the pixels that are blue when nobody has changed the graph: the land, its shores and the currents between two clouds', 'madePrinted'],
+      },
+      gives: { colour: ['colour', 'its colour', 'madeColour'] },
+    },
+    thing: {
+      at: 'MADE_THING',
+      about: 'every mark of a few pixels is one of the person’s things; its form says what it is and whose',
+      knows: { ...THING, ...PLACE },
+      gives: {
+        colour: ['colour', 'its colour', 'madeColour'],
+        size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
+        light: ['number', 'the light it throws on the pixels around it: 0 none, 1 a lamp, 2 a bright lamp', 'madeLight', 0, 2],
+      },
+    },
+    dust: {
+      at: 'MADE_DUST',
+      about: 'single pixels adrift on the open sea',
+      knows: { ...PLACE },
+      gives: { colour: ['colour', 'their colour', 'madeColour'], seen: ['number', '0 not there, 1 whole', 'madeSeen', 0, 1] },
+    },
+    ties: {
+      about: 'the lines between things, and the broad roads between two clouds',
+      knows: { strength: ['1 for the roads between two clouds, 0.3 for all others'], agent: ['1 when an agent supposed it'] },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+    },
+  },
   celestial: {
     star: {
       at: 'MADE_STAR',
@@ -394,6 +436,7 @@ function partOf(part, said, known, colours, trees) {
     gives.map(g => g.line).join('');
   return {
     at: known.at,
+    gives: gives.map(g => g.channel),
     code,
     cost,
     uses: new Set([...gives, ...[...used].map(k => mine.get(k))].flatMap(g => [...g.uses])),
@@ -570,14 +613,16 @@ export const shade = (light, most) => {
     k = Math.min(1, most / Math.max(l, 1e-3));
   return written([l * k, a * k, b * k]).join(', ');
 };
+/** A light as #rrggbb. */
+export const hexOf = light =>
+  '#' +
+  written(fromLight(light))
+    .map(v => v.toString(16).padStart(2, '0'))
+    .join('');
 /** How names are written over a picture whose light there is one of these: ink, halo, and whether the ground is dark. */
 export function lettering(grounds) {
   const bright = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b,
-    hex = c =>
-      '#' +
-      written(c)
-        .map(v => v.toString(16).padStart(2, '0'))
-        .join('');
+    hex = c => hexOf(toLight(c));
   const all = grounds.map(bright).sort((a, b) => a - b),
     dark = all[all.length >> 1] < 0.2,
     [l, a, b] = fromLight([0, 1, 2].map(i => grounds.reduce((n, g) => n + g[i], 0) / grounds.length));

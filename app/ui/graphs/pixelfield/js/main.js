@@ -3,6 +3,7 @@ import { Renderer, IDX } from './gl.js';
 import { createNoise3D } from '/ui/vendor/simplex-noise.js';
 import { createRest } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
+import { compose, facts, lettering, hexOf } from '../../composed.js';
 import { yours } from '../../yours.js';
 import { page } from './yours.js';
 
@@ -514,7 +515,24 @@ function stepDust(t, dt) {
 // ------------------------------------------------------------------ overlay: pixel type at buffer resolution
 const ov = $('#ov'), octx = ov.getContext('2d');
 const bmpCache = new Map();
-function pal() { return (!state.original && ARR.st.ink) || PALETTES[palI]; }
+function pal() { return made || (!state.original && ARR.st.ink) || PALETTES[palI]; }
+/* What an agent composed (../../composed.js), worn instead of the inks: the palette all names are printed in. */
+let made = null, wears = 0;
+async function wear(composition) {
+  const c = composition && compose({ plate: { colour: 'printed ? #6d7f99 : #1a2130' }, thing: { colour: '#ece6d6' }, ...composition });
+  if (!await R.wear(c, c && facts(g, A.works, { kept: c.groups }))) return false;
+  if (!c) made = null;
+  else {
+    const spots = [-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.8, -0.4, 0, 0.4, 0.8].map((y) => [x, y]));
+    const plate = (land) => spots.map(([x, y], k) => c.parts.plate.value('colour', { x, y, wx: x, wy: y, time: 20, land, shore: 0, dither: (k * 0.618) % 1, printed: +(land > (k * 0.618) % 1), age: 0.5, ties: 0.5, read: 0.5, crowd: 0.5, group: k % 9, yours: 0, book: 1, agent: 0, one: (k * 0.37) % 1 }));
+    const l = lettering(plate(0)), dim = l.dark ? [0.62, 0.6, 0.55] : [0.07, 0.06, 0.06];
+    const tie = (strength, agent) => [...(c.parts.ties?.value('colour', { strength, agent }) || dim), c.parts.ties?.value('seen', { strength, agent }) ?? 0.8];
+    const ties = [tie(0.3, 0), tie(0.3, 1), tie(1, 0)], middle = (list) => hexOf([0, 1, 2].map((q) => list.reduce((s, v) => s + v[q], 0) / list.length)), readable = (light) => hexOf(light.map((v) => (l.dark ? Math.max(v, 0.3) : Math.min(v, 0.16))));
+    made = { id: 'made' + ++wears, name: c.title, note: '', paper: l.halo, ink: l.ink, field: middle(plate(0.7)), agent: readable(ties[1]), red: readable(ties[2]), dust: l.soft, dark: l.dark };
+    Object.assign(R.made, { ties: new Float32Array(ties.flat()), yours: l.dark ? [1, 1, 1] : [0, 0, 0] });
+  }
+  applyPalette(); return true;
+}
 function makeBitmap(text, font, px, mode /* 'halo' | 'halo2' | 'tab' | 'plate' */, color, weight = 400) {
   const p = pal();
   const key = `${text}|${font}|${px}|${mode}|${color}|${p.id}|${weight}`;
@@ -1891,7 +1909,7 @@ function frame(now, dt, wind) {
     for (const ni of mNodes) { const s = sizeOf(ni, sem, focusOn) || 1; const [bx, by] = toBuf(v, X[ni], Y[ni]); const sz = s + (v.P >= 4 ? 6 : 12); marks.push({ x: bx, y: by, size: sz % 2 ? sz : sz + 1, idx: IDX.RED }); }
   }
   const flowGF = FGF * (Wc > 1800 ? 0.56 : 0.72);
-  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
+  const common = { time: wind > 0 ? decoTime : 0 /* at rest the blink of what is recent stands on */, clock: Math.floor(decoTime * 12) / 12, still: REDUCED, tick, deco: N > 0 && state.deco, focusOn, fieldW: sem.fieldW, showCount: state.loaded ? sem.showCount : 0,
     maxLen: sem.maxLen * dpr / Pdev(shownP), edgeCount: state.loaded ? sem.edgeCount : 0, bridgeCount: state.loaded ? sem.bridgeCount : 0, sizeMin: sem.sizeMin, sizeK: sem.sizeK, g1: FG1, g2: FG2, coast: true, marks,
     flowW: state.loaded && (AGG.base || !AGG.gen) && !arrQuiet() ? sem.flowW : 0, gF: flowGF, flowCell: sem.flowCell, routes: state.loaded && !arrQuiet() ? sem.routes : 0, screen: state.original ? 0 : ARR.st.screen, routeMinN: sem.routeMinN, routeCull: sem.routeCull, stubW: STUBW, inView: shownP === 1 ? 2 : 1, fieldDim: selected >= 0 || hasAlone(), dustHL: now < state.dustHLUntil };   // the leaving dust holds steady red (never blinks): a blink always means recency
   R.beginTimer();
@@ -2939,6 +2957,7 @@ function handKey(e) {
   return false;
 }
 window.graph = {
+  wear: async (composition) => { if (!state.loaded) await loadedPromise; const worn = await wear(composition); sched.wake(); return worn; },
   direct: (list, opts) => { sched.wake(); return direct(list, opts); },
   plan: (agent, req, target) => plan(agent, req, target ? resolveTarget(target) : (ARR.lockedTarget || currentTarget())),
   request: (id, agent) => { sched.wake(); return request(id, agent); },

@@ -5,6 +5,7 @@
 // snapped to pixel centres, tone is ordered 8x8 Bayer dither anchored to the world grid.
 
 import { beginPrograms } from '../../programs.js';
+import { wardrobe, dress } from '../../composed.js';
 
 export const IDX = { PAPER: 0, FIELD: 1, INK: 2, AGENT: 3, RED: 4, DUST: 5 };
 
@@ -52,6 +53,15 @@ int nodeSize(int i){
 const FS_HEAD = `#version 300 es
 precision highp float; precision highp int;
 `;
+/* Where an agent's composition is worn (../../composed.js) a pixel also says what stands on it, in its fourth number:
+   1 a thing, whose number is in the second and third; a half a line; a quarter a mark of yours; 0 nothing. */
+const LINE = '0.5', YOURS = '0.25';
+const OUT = (idx, what) => `
+#ifdef MADE
+  o = vec4(${idx} / 255.0, 0.0, 0.0, ${what});
+#else
+  o = vec4(${idx} / 255.0, 0.0, 0.0, 1.0);
+#endif`;
 
 // ---------------------------------------------------------------- programs
 const SRC = {
@@ -162,8 +172,7 @@ void main(){
   if (uCoast > 0.5 && k == 1 && uScreen != 5) {
     int n = min(min(tierAt(px + vec2(1,0)), tierAt(px - vec2(1,0))), min(tierAt(px + vec2(0,1)), tierAt(px - vec2(0,1))));
     if (n == 0 && ((q.x + q.y) & 1) == 0) idx = 1;
-  }
-  o = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);
+  }` + OUT('float(idx)', '0.0') + `
 }`,
 
   // decoration: single-pixel dust adrift on a curl-noise current; never on land, never line-shaped
@@ -188,7 +197,7 @@ void main(){
   if (vOn < 0.5) discard;
   vec4 f = texture(uField, (vW - uBounds.xy) / uBounds.zw);
   if ((1.0 - exp(-(f.r * uG1 + f.g * uG2))) * max(uFieldW, 0.35) > 0.07) discard;  // the sea only
-  o = vec4(uDustIdx / 255.0, 0.0, 0.0, 1.0);
+` + OUT('uDustIdx', '0.0') + `
 }`,
 
   // real edges: 1-px lines; dotted at the confidence of an agent's inference; marching ants = direction
@@ -236,8 +245,7 @@ void main(){
   int per = int(uAntPer); if (uAnts > 0.5 && !inferred && ((ph % per + per) % per) >= int(uAntOn)) discard;
   int idx = 2;
   if (prov >= 2) idx = 3;
-  if (kind == 8) idx = 4;
-  o = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);
+  if (kind == 8) idx = 4;` + OUT('float(idx)', LINE) + `
 }`,
 
   // particles: integer-sized glyphs whose shape is the node's type and whose fill is its provenance
@@ -247,6 +255,10 @@ precision highp float; precision highp int;
 uniform float uPass;     // 0 = everything, 1 = focus set only
 uniform float uTime;
 flat out ivec4 vT; flat out int vS;
+#ifdef MADE
+MADE_TOOLS
+flat out int vId;
+#endif
 void main(){
   int i = gl_VertexID;
   vec4 P = texelFetch(uPos, tcOf(i), 0);
@@ -254,12 +266,26 @@ void main(){
   float f = texelFetch(uFocus, tcOf(i), 0).r;
   int S = nodeSize(i);
   if (uPass > 0.5 && f < 0.6) S = 0;
+#ifdef MADE
+  vId = i;
+  if (S > 0) {
+    int who = i; vec2 at = toBuf(P.xy), here = vec2(at.x - 0.5 * uBuf.x, 0.5 * uBuf.y - at.y) / (0.5 * uBuf.y); vec3 madeColour; float madeSize = 1.0, madeLight;
+    MADE_THING
+    S = clamp(2 * int(floor((float(S) * madeSize - 1.0) * 0.5 + 0.5)) + 1, 1, 17);
+  }
+#endif
   vS = S; vT = ivec4(int(A.x + 0.5), int(A.y + 0.5), int(A.w + 0.5), uFocusOn > 0.5 && f < 0.3 ? 1 : 0);
   gl_Position = S == 0 ? vec4(2.0, 2.0, 0.0, 1.0) : toClip(toBuf(P.xy));
   gl_PointSize = S <= 1 ? 1.0 : float(S + 2);
 }`,
   nodeF: FS_HEAD + BAYER + `
 flat in ivec4 vT; flat in int vS;
+#ifdef MADE
+flat in int vId;
+#define THING(idx) vec4(idx / 255.0, float(vId & 255) / 255.0, float((vId >> 8) & 255) / 255.0, 1.0)
+#else
+#define THING(idx) vec4(idx / 255.0, 0.0, 0.0, 1.0)
+#endif
 uniform float uTime, uShapes; uniform vec2 uBuf; uniform ivec2 uAnchor; uniform vec2 uHalf;
 out vec4 o;
 bool shape(int t, ivec2 c, int r){
@@ -283,9 +309,9 @@ void main(){
   if (uShapes < 0.5) type = 0;   // far: every resolved particle is a plain square, a city on the map
   if (vS <= 1) {
     if (vT.w == 1) {   // receded: print quietly in the field ink so the surrounding continent stays legible
-      o = vec4(1.0 / 255.0, 0.0, 0.0, 1.0); return;
+      o = THING(1.0); return;
     }
-    o = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0); return;
+    o = THING(float(idx)); return;
   }
   int r = (vS - 1) / 2;
   ivec2 c = ivec2(floor(gl_PointCoord * float(vS + 2))) - (r + 1);
@@ -303,7 +329,7 @@ void main(){
     if (prov == 3 && vS >= 7 && (c.y & 1) == 1) { o = vec4(0.0); return; }         // Codex: line screen
     if (prov == 4 && vS >= 7 && ((c.x - c.y) % 3) != 0) { o = vec4(0.0); return; }  // Antigravity: diagonal
   } else if (blinkOff && vS < 5) discard;
-  o = vec4(float(idx) / 255.0, 0.0, 0.0, 1.0);
+  o = THING(float(idx));
 }`,
 
   // orthogonal routes: one per pair of motifs joined by bridges; axis-aligned staircases, thickness = count
@@ -343,7 +369,7 @@ void main(){
   int s = int(floor(vArc));
   int ph = vDir > 0.5 ? s - int(uTick * uAntSpeed) : s + int(uTick * uAntSpeed);   // ants run source motif -> target motif
   if (((ph % 12) + 12) % 12 >= 10) discard;
-  o = vec4(uIdx / 255.0, 0.0, 0.0, 1.0);
+` + OUT('uIdx', LINE) + `
 }`,
   // filled square terminals (route ends, bundle ends) with a paper ring
   ptV: `#version 300 es
@@ -362,7 +388,7 @@ void main(){
   int S = int(vS) + 2, r = (S - 1) / 2;
   ivec2 c = ivec2(floor(gl_PointCoord * float(S))) - r;
   if (max(abs(c.x), abs(c.y)) == r) { o = vec4(0.0); return; }
-  o = vec4(vIdx / 255.0, 0.0, 0.0, 1.0);
+` + OUT('vIdx', LINE) + `
 }`,
 
   // corner marks for hover and selection
@@ -379,8 +405,7 @@ void main(){
   bool ring = max(ax, ay) == r;
   int arm = max(2, r / 2);
   bool corner = ax >= r - arm && ay >= r - arm;
-  if (!(ring && corner)) discard;
-  o = vec4(uIdx / 255.0, 0.0, 0.0, 1.0);
+  if (!(ring && corner)) discard;` + OUT('uIdx', YOURS) + `
 }`,
 
   // enlarge by an exact integer; develop between resolutions in Bayer order; map indices to inks
@@ -390,9 +415,21 @@ uniform vec2 uRes; uniform vec3 uPal[6]; uniform vec3 uPalOld[6]; uniform vec3 u
 uniform vec3 uDev; uniform float uDevProg; uniform vec3 uMask; uniform float uMaskK; uniform int uSignIdx;
 uniform int uPlate;
 out vec4 o;
+#ifdef MADE
+uniform int uOne;   // always 1 (../../programs.js)
+uniform vec4 uAt[2], uSet[2], uBounds, uTie[3]; uniform vec3 uYours; uniform float uG1, uG2, uLamps; uniform sampler2D uField, uGroups;
+MADE_TOOLS
+vec4 madeT; float madeP;   // the pixel that was taken, and how large it is
+vec4 thingAt(int who, vec2 here){ vec3 madeColour = vec3(0.9, 0.0, 0.0); float madeSize, madeLight = 0.0;
+  MADE_THING
+  return vec4(f_light(madeColour), madeLight); }
+#endif
 int fetchIdx(sampler2D t, vec2 dev, float P, vec2 S){
   ivec2 c = ivec2(floor(dev / P));
   c = clamp(c, ivec2(0), ivec2(S) - 1);
+#ifdef MADE
+  madeT = texelFetch(t, ivec2(c.x, int(S.y) - 1 - c.y), 0); madeP = P;
+#endif
   return int(texelFetch(t, ivec2(c.x, int(S.y) - 1 - c.y), 0).r * 255.0 + 0.5);
 }
 int resolveIdx(vec2 dev){
@@ -424,6 +461,44 @@ int resolveIdx(vec2 dev){
 void main(){
   vec2 dev = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
   int idx = resolveIdx(dev);
+#ifdef MADE
+  {
+    // an agent's composition (../../composed.js): every pixel in a colour of its own, still one flat colour each
+    bool finer = madeP != uPA; vec4 at = finer ? uAt[1] : uAt[0], set = finer ? uSet[1] : uSet[0];
+    vec2 cell = floor(dev / madeP), mid = (cell + 0.5) * madeP, here = vec2(mid.x - 0.5 * uRes.x, 0.5 * uRes.y - mid.y) / (0.5 * uRes.y);
+    vec2 w = at.xy + (cell + 0.5 - set.xy) / at.z, uv = (w - uBounds.xy) / uBounds.zw, madeWorld = (uv - 0.5) * vec2(2.0, -2.0);
+    vec4 took = madeT; float took1 = took.r * 255.0, P = madeP; bool over = idx != int(took1 + 0.5) && idx != 0; ivec2 q = ivec2(cell) - ivec2(set.xy) + ivec2(set.zw);
+#define LAND(uv) (1.0 - exp(-dot(texture(uField, uv).rg, vec2(uG1, uG2))))
+    float madeLand = LAND(uv), madeDither = bayer8(q), madePrinted = idx == 1 ? 1.0 : 0.0, madeShore = 0.0;
+#ifdef USES_SHORE
+    { vec2 s = 1.0 / (at.z * uBounds.zw); float n = min(min(LAND(uv + vec2(s.x, 0.0)), LAND(uv - vec2(s.x, 0.0))), min(LAND(uv + vec2(0.0, s.y)), LAND(uv - vec2(0.0, s.y)))); madeShore = madeLand > 0.07 && n <= 0.07 ? 1.0 : 0.0; }
+#endif
+    vec3 c;
+    { int who = (textureSize(uFacts, 0).y - 1) * 512 + int(texture(uGroups, uv).r * 255.0 + 0.5); vec3 madeColour = vec3(0.2, 0.0, 0.0);
+      MADE_PLATE
+      c = f_light(madeColour); }
+    if (over) c = uYours;
+    else if (idx == 5) { vec3 madeColour = vec3(0.6, 0.0, 0.0); float madeSeen = 0.6;
+      MADE_DUST
+      c = mix(c, f_light(madeColour), madeSeen); }
+    else if (idx >= 2 && took.a > 0.9) c = thingAt(int(took.g * 255.0 + 0.5) + 256 * int(took.b * 255.0 + 0.5), here).rgb;
+    else if (idx >= 2 && took.a > 0.4) c = mix(c, uTie[idx - 2].rgb, uTie[idx - 2].a);
+    else if (idx >= 2) c = uYours;
+    if (uLamps > 0.5 && !(idx >= 2 && took.a > 0.9)) {
+      // what a lamp throws on the pixels around it
+      vec3 thrown = vec3(0.0);
+      for (int k = 0; k < 12 * uOne; k++) {
+        vec2 d = k < 4 ? vec2(k < 2 ? 1 - 2 * k : 0, k < 2 ? 0 : 5 - 2 * k) : k < 8 ? vec2((k & 1) == 0 ? 1 : -1, k < 6 ? 1 : -1) : 2.0 * vec2(k < 10 ? 17 - 2 * k : 0, k < 10 ? 0 : 21 - 2 * k);
+        int i = finer ? fetchIdx(uB, mid + d * P, P, uSB) : fetchIdx(uA, mid + d * P, P, uSA);
+        if (i < 2 || madeT.a < 0.9) continue;
+        vec4 lamp = thingAt(int(madeT.g * 255.0 + 0.5) + 256 * int(madeT.b * 255.0 + 0.5), here);
+        thrown = max(thrown, lamp.rgb * lamp.a * (k < 4 ? 0.62 : k < 8 ? 0.36 : 0.18));
+      }
+      c += thrown;
+    }
+    o = vec4(f_screen(f_knee(c, 0.3, 0.35, 1.0)), 1.0); return;
+  }
+#endif
   vec3 c = dev.y <= uWipe ? uPal[idx] : uPalOld[idx];
   if (uPlate == 1) {
     // Letterpress relief & laid paper: crisp 1-cell raking northwest highlight / southeast blind-deboss impression
@@ -487,6 +562,15 @@ export class Renderer {
   }
   constructor(P) {
     this.gl = gl; this.canvas = canvas; this.P = P;
+    const plain = P, kept = (vs, fs) => [SRC[vs], SRC[fs]];
+    /* What an agent composed (../../composed.js), worn instead of the six inks; null: as it was. */
+    this.made = null;
+    const change = wardrobe(gl, programs, { field: kept('fsTri', 'fieldF'), dust: kept('dustV', 'dustF'), edge: kept('edgeV', 'edgeF'), node: kept('nodeV', 'nodeF'), mark: kept('markV', 'markF'), route: kept('routeV', 'routeF'), pt: kept('ptV', 'ptF'), comp: kept('fsTri', 'compF') });
+    this.wear = async (composed, truths) => {
+      const next = await change(composed, truths); if (next === undefined) return false;
+      this.made = next && { lamps: !!composed.parts.thing?.uses && composed.parts.thing.gives.includes('light') }; this.worn = next; this.P = next ? { ...plain, ...next } : plain;
+      if (this.made) this.setGroups(); return true;
+    };
     this.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     this.queries = []; this.gpuMs = 0;
     this.vao = gl.createVertexArray();
@@ -593,9 +677,17 @@ export class Renderer {
     const gl = this.gl; gl.bindBuffer(gl.ARRAY_BUFFER, this.dustBuf);
     gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW); this.dustCount = count;
   }
+  /** Whose land each place is: the group of the thing nearest to it, on a map as large as the field. */
+  setGroups() {
+    const n = 256, near = new Int16Array(n * n).fill(-1), [x0, y0, w, h] = this.bounds, queue = new Int32Array(n * n); let end = 0;
+    for (let i = 0; i < this.N; i++) { const x = Math.floor((this.posData[4 * i] - x0) / w * n), y = Math.floor((this.posData[4 * i + 1] - y0) / h * n), at = y * n + x; if (x >= 0 && y >= 0 && x < n && y < n && near[at] < 0) { near[at] = this.posData[4 * i + 3]; queue[end++] = at; } }
+    for (let k = 0; k < end; k++) { const at = queue[k], x = at % n, y = (at - x) / n; for (const [on, to] of [[x > 0, at - 1], [x < n - 1, at + 1], [y > 0, at - n], [y < n - 1, at + n]]) if (on && near[to] < 0) { near[to] = near[at]; queue[end++] = to; } }
+    if (this.groupTex) this.gl.deleteTexture(this.groupTex);
+    this.groupTex = this.tex(n, n, this.gl.R8, this.gl.RED, this.gl.UNSIGNED_BYTE, Uint8Array.from(near, (v) => Math.max(0, v)));
+  }
   computeField(bounds, s1, s2) {
     const gl = this.gl, P = this.P.splat;
-    this.bounds = bounds;
+    this.bounds = bounds; if (this.made) this.setGroups();
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fieldFbo);
     gl.viewport(0, 0, this.FS, this.FS);
     gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
@@ -639,7 +731,7 @@ export class Renderer {
 
   // ---- one scene into one level buffer
   drawScene(L, v) {
-    const gl = this.gl;
+    const gl = this.gl; L.v = v;
     gl.bindFramebuffer(gl.FRAMEBUFFER, L.fbo);
     gl.viewport(0, 0, L.w, L.h);
     gl.disable(gl.BLEND);
@@ -706,7 +798,7 @@ export class Renderer {
     };
     if (!v.fieldDim) routes();
     // 4. nodes
-    let Q = this.P.node; gl.useProgram(Q.p); nodeU(Q);
+    let Q = this.P.node; gl.useProgram(Q.p); nodeU(Q); if (this.made) dress(gl, this.worn, Q, v.clock, v.still, 6);
     gl.uniform1f(Q.u.uTime, v.time); gl.uniform1f(Q.u.uPass, 0); gl.uniform1f(Q.u.uShapes, v.P >= 4 * (v.dprI || 1) ? 0 : 1);
     if (this.N > 0) gl.drawArrays(gl.POINTS, 0, this.N);
     // 5. bridges and the focus neighbourhood on top, with marching ants (direction = data)
@@ -746,6 +838,12 @@ export class Renderer {
     gl.uniform1i(P.u.uPlate, arr.plate || 0);
     gl.uniform2f(P.u.uRes, Wd, Hd);
     gl.uniform3fv(P.u.uPal, this.pal); gl.uniform3fv(P.u.uPalOld, this.palOld);
+    if (this.made) {
+      const two = [A, B || A].map((l) => l.v), v = A.v; dress(gl, this.worn, P, v.clock, v.still, 6);
+      gl.uniform4fv(P.u.uAt, two.flatMap((l) => [l.cx, l.cy, l.scale, 0])); gl.uniform4fv(P.u.uSet, two.flatMap((l) => [l.hx, l.hy, l.ax, l.ay]));
+      this.bindTex(P, 'uField', this.fieldTex, 3); this.bindTex(P, 'uGroups', this.groupTex, 7); gl.uniform4fv(P.u.uBounds, this.bounds); gl.uniform1f(P.u.uG1, v.g1); gl.uniform1f(P.u.uG2, v.g2);
+      gl.uniform4fv(P.u.uTie, this.made.ties); gl.uniform3fv(P.u.uYours, this.made.yours); gl.uniform1f(P.u.uLamps, this.made.lamps ? 1 : 0); gl.uniform1i(P.u.uOne ?? null, 1);
+    }
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     gl.bindVertexArray(null);
   }
