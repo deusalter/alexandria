@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { slugify, todayIso, wordCount } from './fs-atomic.mjs';
 import { discoverUnlistedChapters } from './manuscripts/paths.mjs';
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 export const INDEX_DIR_NAME = '.alexandria';
 export const INDEX_FILE_NAME = 'index.db';
 

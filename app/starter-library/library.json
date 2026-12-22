@@ -8,7 +8,14 @@
     "subtitle": "Longfellow’s translation",
     "translator": "Henry Wadsworth Longfellow",
     "translationYear": 1867,
-    "originalTitle": "Divine Comedy, Longfellow's Translation, Complete"
+    "originalTitle": "Divine Comedy, Longfellow's Translation, Complete",
+    "author": "Dante Alighieri",
+    "authorSort": "Dante Alighieri",
+    "heightMm": 231,
+    "spineMm": 26,
+    "spineColor": "#3D3F22",
+    "kind": "poetry",
+    "pages": 406
   },
   "emerson-essays.epub": {
     "title": "Essays",
@@ -16,26 +23,61 @@
     "year": 1841,
     "yearLabel": "1841",
     "edition": "Project Gutenberg EPUB",
-    "originalTitle": "Essays by Ralph Waldo Emerson"
+    "originalTitle": "Essays by Ralph Waldo Emerson",
+    "author": "Ralph Waldo Emerson",
+    "authorSort": "Emerson, Ralph Waldo",
+    "heightMm": 217,
+    "spineMm": 18,
+    "spineColor": "#A3262F",
+    "binding": "cloth",
+    "kind": "essays",
+    "pages": 331
   },
   "frankenstein.epub": {
     "title": "Frankenstein; or, The Modern Prometheus",
     "year": 1818,
     "yearLabel": "1818",
     "edition": "Project Gutenberg EPUB",
-    "originalTitle": "Frankenstein; or, The modern Prometheus"
+    "originalTitle": "Frankenstein; or, The modern Prometheus",
+    "short": "Frankenstein",
+    "author": "Mary Wollstonecraft Shelley",
+    "authorSort": "Shelley, Mary Wollstonecraft",
+    "heightMm": 221,
+    "spineMm": 19,
+    "spineColor": "#A8552D",
+    "binding": "cloth",
+    "kind": "novel",
+    "pages": 272
   },
   "heart-of-darkness.epub": {
     "year": 1899,
     "yearLabel": "1899",
     "edition": "Project Gutenberg EPUB",
-    "originalTitle": "Heart of Darkness"
+    "originalTitle": "Heart of Darkness",
+    "title": "Heart of Darkness",
+    "short": "Heart of Darkness",
+    "author": "Joseph Conrad",
+    "authorSort": "Conrad, Joseph",
+    "heightMm": 213,
+    "spineMm": 12,
+    "spineColor": "#5F8A50",
+    "kind": "novel",
+    "pages": 138
   },
   "leaves-of-grass.epub": {
     "year": 1855,
     "yearLabel": "1855",
     "edition": "Project Gutenberg EPUB",
-    "originalTitle": "Leaves of Grass"
+    "originalTitle": "Leaves of Grass",
+    "title": "Leaves of Grass",
+    "short": "Leaves of Grass",
+    "author": "Walt Whitman",
+    "authorSort": "Whitman, Walt",
+    "heightMm": 236,
+    "spineMm": 28,
+    "spineColor": "#2B3A32",
+    "kind": "poetry",
+    "pages": 437
   },
   "moby-dick.epub": {
     "title": "Moby-Dick; or, The Whale",
@@ -43,7 +85,14 @@
     "year": 1851,
     "yearLabel": "1851",
     "edition": "Project Gutenberg EPUB",
-    "originalTitle": "Moby Dick; Or, The Whale"
+    "originalTitle": "Moby Dick; Or, The Whale",
+    "author": "Herman Melville",
+    "authorSort": "Melville, Herman",
+    "heightMm": 200,
+    "spineMm": 46,
+    "spineColor": "#1F1D1B",
+    "kind": "novel",
+    "pages": 769
   },
   "origin-of-species.epub": {
     "title": "On the Origin of Species",
@@ -52,14 +101,31 @@
     "yearLabel": "1859",
     "edition": "Project Gutenberg EPUB",
     "subtitle": "By Means of Natural Selection",
-    "originalTitle": "On the Origin of Species By Means of Natural Selection / Or, the Preservation of Favoured Races in the Struggle for Life"
+    "originalTitle": "On the Origin of Species By Means of Natural Selection / Or, the Preservation of Favoured Races in the Struggle for Life",
+    "author": "Charles Darwin",
+    "authorSort": "Darwin, Charles",
+    "heightMm": 216,
+    "spineMm": 35,
+    "spineColor": "#2A2620",
+    "kind": "natural history",
+    "pages": 560
   },
   "phaedrus.epub": {
     "year": -370,
     "yearLabel": "c. 370 BC",
     "edition": "Jowett translation · Project Gutenberg EPUB",
     "translator": "Benjamin Jowett",
-    "originalTitle": "Phaedrus"
+    "originalTitle": "Phaedrus",
+    "title": "Phaedrus",
+    "short": "Phaedrus",
+    "author": "Plato",
+    "authorSort": "Plato",
+    "heightMm": 196,
+    "spineMm": 12,
+    "spineColor": "#D0AE45",
+    "binding": "cloth",
+    "kind": "philosophy",
+    "pages": 139
   },
   "urn-burial.epub": {
     "title": "Religio Medici",
@@ -68,7 +134,14 @@
     "yearLabel": "1643",
     "edition": "With Hydriotaphia & Letter to a Friend · Project Gutenberg EPUB",
     "subtitle": "Hydriotaphia, and the Letter to a Friend",
-    "originalTitle": "Religio Medici, Hydriotaphia, and the Letter to a Friend"
+    "originalTitle": "Religio Medici, Hydriotaphia, and the Letter to a Friend",
+    "author": "Sir Thomas Browne",
+    "authorSort": "Browne, Sir Thomas",
+    "heightMm": 203,
+    "spineMm": 15,
+    "spineColor": "#5E1C16",
+    "kind": "essays",
+    "pages": 216
   },
   "walden.epub": {
     "title": "Walden",
@@ -77,6 +150,13 @@
     "yearLabel": "1854",
     "edition": "With Civil Disobedience · Project Gutenberg EPUB",
     "subtitle": "and On the Duty of Civil Disobedience",
-    "originalTitle": "Walden, and On The Duty Of Civil Disobedience"
+    "originalTitle": "Walden, and On The Duty Of Civil Disobedience",
+    "author": "Henry David Thoreau",
+    "authorSort": "Thoreau, Henry David",
+    "heightMm": 223,
+    "spineMm": 27,
+    "spineColor": "#D8C79C",
+    "kind": "natural history",
+    "pages": 421
   }
 }
