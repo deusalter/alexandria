@@ -7,6 +7,7 @@ import { hand } from './hand.js';
 import { graphHost } from './places/graph.js';
 import { PLACES, back, behind, go, lastText } from './router.js';
 import { state } from './state.js';
+import { travel } from './mind/travel.js';
 import { currentTheme, nextTheme, toggleLight } from './themes.js';
 
 /** The manuscript that is open in the Studio. */
@@ -26,7 +27,7 @@ export function addEverywhere() {
 
     { id: 'ask', name: 'Ask an agent', keys: ['@'], group: 'Everywhere', run: () => openAsk() },
     { id: 'hand', name: 'Agents’ changes', keys: ['H'], group: 'Everywhere', slow: true, run: () => hand.toggle() },
-    { id: 'step-back', name: 'Step back', group: 'Everywhere', when: () => hand.anyActive(), run: () => hand.stepBack() },
+    { id: 'step-back', name: 'Step back', keys: ['⌫'], group: 'Everywhere', when: () => hand.anyActive(), run: () => travel(hand.stepBack) },
     { id: 'light', name: 'Day or night', keys: ['D'], group: 'Everywhere', slow: true, when: () => currentTheme().conditions.length > 1, run: toggleLight },
     { id: 'theme', name: 'Next theme', keys: ['T'], group: 'Everywhere', slow: true, run: nextTheme },
     { id: 'legend', name: 'The graph’s legend', group: 'Everywhere', when: () => graphHost.shown && !!(graphHost.spec() || {}).embed, run: () => graphHost.post({ type: 'graph.control', op: 'legend' }) },

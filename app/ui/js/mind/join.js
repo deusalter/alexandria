@@ -130,6 +130,19 @@ export function leaf(n, side) {
   return Object.assign(el, { words, text, view });
 }
 
+/** Settles leaves now, and again when their room or a typeface changes, for as long as el is on the page. */
+export function keepSettled(el, settle) {
+  const again = () => {
+    if (el.isConnected) return settle();
+    document.fonts.removeEventListener('loadingdone', again);
+    room.disconnect();
+  };
+  const room = new ResizeObserver(again);
+  document.fonts.addEventListener('loadingdone', again);
+  settle();
+  room.observe(el);
+}
+
 /** Sets the leaf so its words stand at the given height, and shows whole lines only. */
 export function settleLeaf(el, height = HEIGHT) {
   const { view, text, words } = el;
@@ -137,17 +150,24 @@ export function settleLeaf(el, height = HEIGHT) {
   view.style.clipPath = 'none';
   const v = rect(view),
     w = rect(words);
-  text.style.transform = `translateY(${Math.round(view.clientHeight * height - (w.top - v.top + w.height / 2))}px)`;
+  // On a small leaf the first of the words comes before their middle: they are never cut at the top.
+  text.style.transform = `translateY(${Math.round(Math.max(0, view.clientHeight * height - w.height / 2) - (w.top - v.top))}px)`;
   let top = v.top,
     foot = v.bottom;
   for (const p of text.children) {
     const r = rect(p);
     if (r.bottom < v.top - 2 || r.top > v.bottom + 2 || (r.top > v.top + 60 && r.bottom < v.bottom - 60)) continue;
-    const range = document.createRange();
-    range.selectNodeContents(p);
-    for (const l of range.getClientRects()) {
+    // The lines of its text alone: an element in it would count as one tall line.
+    const texts = document.createTreeWalker(p, NodeFilter.SHOW_TEXT),
+      lines = [];
+    while (texts.nextNode()) {
+      const range = document.createRange();
+      range.selectNodeContents(texts.currentNode);
+      lines.push(...range.getClientRects());
+    }
+    for (const l of lines) {
       if (l.top < v.top - 1 && l.bottom > v.top) top = Math.max(top, l.bottom + 4);
-      if (l.bottom > v.bottom + 1 && l.top < v.bottom) foot = Math.min(foot, l.top);
+      if (l.bottom > v.bottom + 1 && l.top < v.bottom) foot = Math.min(foot, l.top - 3); // its tallest letters stand a little above it
     }
   }
   view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;

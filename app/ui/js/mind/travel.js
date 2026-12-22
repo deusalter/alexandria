@@ -1,0 +1,41 @@
+/* A rearrangement is watched, not found afterwards: what stays on the screen travels to its new place, all at once,
+   so that you can follow any one thing with your eye. What is new fades in. Books, notes, passages and paragraphs
+   are known by their data-id or data-block. Without View Transitions, or when you want less motion, it just happens. */
+import { graphHost } from '../places/graph.js';
+
+const seen = el => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+};
+/** Names what is on screen, so the browser can pair it with itself in the next drawing. */
+function name(only) {
+  const named = new Map();
+  for (const el of document.querySelectorAll('#main [data-id], #main [data-block]')) {
+    const id = el.dataset.id || el.dataset.block;
+    if (named.size >= 48) break;
+    if (named.has(id) || (only && !only.has(id)) || !seen(el) || el.closest('.is-named')) continue;
+    el.style.viewTransitionName = 'ax-' + id.replace(/[^\w-]/g, c => '_' + c.charCodeAt(0));
+    el.classList.add('is-named');
+    named.set(id, el);
+  }
+  return named;
+}
+const unname = named => named.forEach(el => { el.style.viewTransitionName = ''; el.classList.remove('is-named'); });
+
+let going = null;
+/** Makes a change to the page so that it can be watched. Resolves with what change returned, once it is made. */
+export async function travel(change) {
+  if (!document.startViewTransition || graphHost.shown || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return change();
+  if (going) going.skipTransition();
+  const before = name();
+  let after = new Map(), result;
+  const move = going = document.startViewTransition(() => {
+    unname(before);
+    result = change();
+    after = name(new Set(before.keys()));
+  });
+  move.ready.catch(() => {}); // skipped, because another change came
+  move.finished.catch(() => {}).finally(() => { unname(after); if (going === move) going = null; });
+  await move.updateCallbackDone;
+  return result;
+}
