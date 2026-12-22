@@ -30,3 +30,16 @@ Both prompts, `MIN_FIT` 85, 20 passages from books and 20 of the person's own, 4
 | dev-notes-40 | 18 of 20 | 18 | 0 | 0 of 20 |
 
 Without an agent only an earlier passage in nearly the same words is shown, which finds none of these.
+
+## The sealed set, run once
+
+Engine and threshold were committed in `be201ecb`; then `while-writing-blind-40-v2.json` was opened and run, once.
+
+**Found 14 of 16 (13 the very passage). Wrong 0. False alarms 0 of 24.** Half of the answers came within 10 seconds, the longest took 20. Each answer is in `while-writing-blind-40-v2.result.json`.
+
+What these numbers don't say:
+
+- They hold for the agent path, with Claude Opus 5.6 as the CLI's own default model. Another model may do better or worse. Without an agent the engine found nothing in any development set.
+- The ten books are famous and the agent remembers them, which helps it name what to search for. The invented notes are the fairer test for private writing, but they were a development set.
+- 5 of the 16 targets are also targets in the first set, with other paragraphs. Of the 11 that aren't, 10 were found.
+- None of the 24 quiet paragraphs argues a real opinion close to the books' own subjects. dev-96 and dev-notes-40 have 34 opinionated ones, with no false alarm.
