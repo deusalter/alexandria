@@ -919,11 +919,13 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
-  // The path of a folder the person picks, to look inside. Nothing is opened or read here.
   ipcMain.handle('desktop:choose-folder', async (event, from) => {
-    if (!isMainSender(event) || !mainWindow || mainWindow.isDestroyed()) return null;
-    const start = typeof from === 'string' && path.isAbsolute(from.trim()) ? from.trim() : undefined;
-    const res = await dialog.showOpenDialog(mainWindow, { defaultPath: start, properties: ['openDirectory'] });
+    if (!isMainSender(event)) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a Folder',
+      ...(typeof from === 'string' && path.isAbsolute(from) ? { defaultPath: from } : {}),
+      properties: ['openDirectory', 'createDirectory'],
+    });
     return res.canceled || !res.filePaths.length ? null : res.filePaths[0];
   });
 

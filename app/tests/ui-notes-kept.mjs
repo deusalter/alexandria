@@ -104,6 +104,58 @@ try {
     must(read('Garden/Barn 1.0/Tools.md').includes('Spade. Fork. Rake.'), read('Garden/Barn 1.0/Tools.md'));
   });
 
+  await runner.check('all that leads to a short note can be reached, by wheel and by keyboard', async () => {
+    put('Garden/Hub.md', 'Short.\n');
+    for (let i = 10; i < 25; i++) put(`Garden/Spoke ${i}.md`, `Number ${i} [[Hub]] and [[Seen|others]] [too](Seen.md).\n`);
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Hub.md');
+    await page.click('.mg-more');
+    await page.waitForFunction(() => document.querySelectorAll('.mg-from').length === 15);
+    must((await page.textContent('.mg-from .mg-say')).trim() === 'Number 10 Hub and others too.', await page.textContent('.mg-from .mg-say'));
+    const seen = () =>
+      page.evaluate(() => {
+        const a = [...document.querySelectorAll('.mg-from')].at(-1).getBoundingClientRect(),
+          b = document.querySelector('.nt-side').getBoundingClientRect();
+        return a.top >= b.top && a.bottom <= b.bottom;
+      });
+    must(!(await seen()), 'there is nothing to reach');
+    const side = await page.locator('.nt-side').boundingBox();
+    await page.mouse.move(side.x + 40, side.y + 200);
+    await page.mouse.wheel(0, 5000);
+    await waitForCondition(seen, 'the wheel does not reach the last');
+    await page.mouse.wheel(0, -5000);
+    await waitForCondition(async () => !(await seen()), 'it does not come back');
+    await page.locator('.mg-from').first().focus();
+    for (let i = 0; i < 14; i++) await page.keyboard.press('Tab');
+    await waitForCondition(seen, 'Tab goes where nothing is seen');
+  });
+
+  await runner.check('what a line leads to stands beside it as soon as it is saved, however the link is written', async () => {
+    await at('/new/Garden');
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('First [[Hub]] then [seen](./Seen.md) ![[dot.png]]');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => [...document.querySelectorAll('.mg-to:not([hidden]) .mg-title')].map(x => x.textContent).join() === 'Hub,Seen');
+    await page.waitForFunction(() => document.querySelector('.sheet img')?.naturalWidth === 1);
+    // Named by its first line before the folder it is in gets another name.
+    await row('.nc-top a, .nc-top button', 'New').click();
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Draft thought');
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Rename');
+    await page.keyboard.press('Control+a');
+    await page.keyboard.type('Orchard');
+    await page.keyboard.press('Enter');
+    await waitForCondition(() => has('Orchard/Draft thought.md'), 'it was left without a name');
+    must(!has('Garden') && read('Orchard/Draft thought.md') === 'Draft thought', 'the old folder came back');
+    await page.waitForTimeout(300);
+    must(await page.evaluate(() => document.getElementById('toast').hidden || !/not found/.test(document.getElementById('toast').textContent)), 'it says something is missing');
+    fs.renameSync(path.join(root, 'Orchard'), path.join(root, 'Garden'));
+    await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+  });
+
   await runner.check('a link says which of two notes it means, and one not written yet goes where it says', async () => {
     fs.mkdirSync(path.join(root, 'Kitchen'), { recursive: true });
     put('Garden/Twin.md', 'One.\n');

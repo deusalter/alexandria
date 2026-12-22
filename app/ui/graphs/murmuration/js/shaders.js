@@ -177,7 +177,7 @@ void main(){
   } else {
     vec2 fl = flightPos(c, H.zw, uTime - M2.y);
     target = mix(fl, H.xy, s);
-    om = mix(om, 3.3, s);
+    om = mix(om, F.g > 0.5 ? 9.0 : 3.3, s);
   }
   vec2 origin = uOrigin + (vec2(hh(seed * 7.0), hh(seed * 11.0)) - 0.5) * vec2(1400.0, 700.0);
   target = mix(origin, target, C7.y);
@@ -192,7 +192,7 @@ void main(){
   float sp = length(v); if (sp > 1500.0) v *= 1500.0 / sp;
   p += v * uDt;
   if (kind == 2 && R.z < R0.z) { p = R.xy; v = vec2(0.0); }
-  if (kind != 2 && s >= 0.999 && length(p - H.xy) < 0.75) { p = mix(p, H.xy, 0.35); v *= 0.5; }
+  if (kind != 2 && s >= 0.999 && length(p - H.xy) < 1.5) { p = mix(p, H.xy, 0.5); v *= 0.4; }
   o = vec4(p, v);
 }`;
 
@@ -214,7 +214,7 @@ export const BIRD_VS = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 layout(location=0) in vec2 aCorner;
 uniform sampler2D uState, uHome, uMeta, uMeta2, uFocus;
-uniform int uTexW, uNTexW, uSel, uHov;
+uniform int uTexW, uNTexW, uSel, uSel2, uHov;
 uniform vec2 uCenter, uViewport;
 uniform float uZoom, uZ0, uDpr, uTime, uDeco, uFocusOn, uNight, uGlint, uVpScale, uMist, uAurora;
 out vec2 vQ; out float vLand, vBird, vNode, vFlap, vA, vRing, vGlow, vGild; out vec3 vInk; flat out int vShape;
@@ -311,7 +311,8 @@ void main(){
   }
   ink *= mix(aerial * inkMul, vec3(1.0), land);
   if (uFocusOn > 0.5) a *= F.r < 0.3 ? 0.2 : 1.0;
-  float ring = (i == uSel) ? 1.0 : (i == uHov ? 0.55 : 0.0);
+  float ring = (i == uSel || i == uSel2) ? 1.0 : (i == uHov ? 0.55 : 0.0);
+  if (kind == 0 && uFocusOn > 0.5) { if (ring > 0.9) node = max(node, 4.2 * uDpr); else if (F.r > 0.85) node = max(node, 3.0 * uDpr); }
   float Rq = kind == 0 ? max(bird * 0.62, node + (ring > 0.0 || shape == 1 ? 7.5 * uDpr : 1.5)) + 1.0 : (kind == 2 ? bird * (shape == 4 ? 2.15 : 1.25) : bird * 0.62) + 1.0;
   if (glow > 0.001) Rq = max(Rq, (node * 0.75 + 0.8 * uDpr) * 3.2);
   vec2 px = (p - uCenter) * uZoom;
@@ -424,7 +425,8 @@ void main(){
   if (uFocusOn > 0.5) {
     bool inc = aSel > 0.5;
     g = inc ? 1.0 : g * 0.08;
-    if (inc) w *= 1.4;
+    if (inc) w *= aSel > 1.5 ? 2.0 : 1.4;
+    if (aSel > 1.5) w = max(w, 1.8 * uDpr);
   }
   float a = la * lb * g;
   if (a < 0.003) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
@@ -446,10 +448,11 @@ void main(){
   float diag = length(uViewport);
   // across roosts and flocks a single relation is drawn only while it is short on screen: it joins
   // neighbours; longer ties are carried by the bands (and always by the selected bird's own lines)
-  if (level >= 1 && !(uFocusOn > 0.5 && aSel > 0.5)) a *= 1.0 - smoothstep(0.16 * diag, 0.3 * diag, len);
+  if (uFocusOn > 0.5 && aSel > 1.5) ;
+  else if (level >= 1 && !(uFocusOn > 0.5 && aSel > 0.5)) a *= 1.0 - smoothstep(0.16 * diag, 0.3 * diag, len);
   else a *= 1.0 - smoothstep(0.75 * diag, 1.6 * diag, len);
   vA = a * fade;
-  vInk = kind == 8 ? INK_BRIDGE : provInk(prov) * 0.8;
+  vInk = kind == 8 ? INK_BRIDGE : provInk(prov) * (aSel > 1.5 ? 1.0 : 0.8);
   gl_Position = vec4(p * 2.0 / uViewport, 0.0, 1.0);
 }`;
 
