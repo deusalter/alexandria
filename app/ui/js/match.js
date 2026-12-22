@@ -1,0 +1,48 @@
+/* Words found in text. Accents, capitals and curly quotes do not count; the original keeps its length, so that
+   what is found can be marked in it. "quoted words" are a phrase, whatever stands between them; the last word may still be growing. */
+const PLAIN = { '’': "'", '‘': "'", '“': '"', '”': '"', '–': '-', '—': '-', 'ß': 's', 'ø': 'o', 'Ø': 'O', 'ł': 'l', 'Ł': 'L', 'đ': 'd', 'æ': 'a', 'Æ': 'A', 'œ': 'o', 'Œ': 'O' };
+export const fold = s => String(s || '').replace(/[^\x00-\x7f]/g, c => PLAIN[c] || c.normalize('NFD')[0]).toLowerCase();
+const LETTER = /[\p{L}\p{N}]/u;
+
+/** What was typed, as terms: { s, whole }. whole: the word ends where the term ends. */
+export function termsOf(typed) {
+  const out = [], q = fold(typed), rx = /"([^"]*)("?)|([^\s"]+)/g; let m;
+  while ((m = rx.exec(q))) {
+    const quoted = m[3] == null, s = (quoted ? m[1].replace(/\s+/g, ' ') : m[3]).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+    if (s) out.push({ s, whole: quoted ? !!m[2] : rx.lastIndex < q.length });
+  }
+  return out;
+}
+/** Where a term next stands in folded text, or -1. */
+export function seek(text, { s, whole }, from = 0) {
+  if (s.includes(' ')) { const rx = new RegExp(`(?<![\\p{L}\\p{N}])${s.split(/[^\p{L}\p{N}]+/u).join('[^\\p{L}\\p{N}]+')}${whole ? '(?![\\p{L}\\p{N}])' : ''}`, 'gu'); rx.lastIndex = from; const m = rx.exec(text); return m ? m.index : -1; }
+  for (let i = text.indexOf(s, from); i >= 0; i = text.indexOf(s, i + 1)) {
+    if (i && LETTER.test(text[i - 1])) continue;
+    if (whole && i + s.length < text.length && LETTER.test(text[i + s.length])) continue;
+    return i;
+  }
+  return -1;
+}
+export const holds = (text, terms) => terms.length > 0 && terms.every(t => seek(text, t) >= 0);
+
+/** The text in pieces, [[text, isMatch], …], cut to about `most` characters from a few words before the first match. */
+export function marked(text, terms, most = Infinity) {
+  text = String(text || ''); const folded = fold(text);
+  const found = [], at = [], gap = /^[^\p{L}\p{N}]{0,3}$/u;
+  for (const t of terms) for (let i = seek(folded, t); i >= 0; i = seek(folded, t, i + t.s.length)) found.push([i, i + t.s.length]);
+  // The whole word is marked, and words that stand side by side as one.
+  for (let [a, b] of found.sort((x, y) => x[0] - y[0])) {
+    while (b < text.length && LETTER.test(text[b])) b++;
+    const last = at.at(-1); if (last && gap.test(text.slice(last[1], a))) last[1] = Math.max(last[1], b); else at.push([a, b]);
+  }
+  let from = 0, to = text.length;
+  if (to > most) {
+    if (at.length && at[0][0] > most / 4) from = text.indexOf(' ', at[0][0] - Math.round(most / 4)) + 1;
+    if (from > (at[0] || [0])[0]) from = at[0][0];
+    if (from + most < to) to = Math.max(text.lastIndexOf(' ', from + most), from + 1);
+  }
+  const out = []; let x = from;
+  for (const [a, b] of at) { if (a < x || a >= to) continue; if (a > x) out.push([text.slice(x, a), false]); out.push([text.slice(a, Math.min(b, to)), true]); x = b; }
+  if (x < to) out.push([text.slice(x, to), false]);
+  return out;
+}
