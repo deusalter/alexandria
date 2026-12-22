@@ -283,6 +283,12 @@ function foot(agent, count, none) {
   );
 }
 
+/** Only passages for it: it stands right of the middle, beside them. */
+function leans(c) {
+  const all = (c.evidence || []).filter(e => e.quote || e.note);
+  return all.length > 0 && all.every(e => e.for);
+}
+
 /** One claim. What speaks for it stands on the left, what speaks against it on the right. */
 function one(page, c, ctx) {
   const { onKey } = ctx;
@@ -315,7 +321,7 @@ function one(page, c, ctx) {
   }
   const why = h('p', { class: 'cm-why voice', 'data-agent': c.agent, hidden: true }),
     whyOf = (s, e) => {
-      const open = why.hidden || why.textContent !== s.notes.join('\n');
+      const open = e.currentTarget.getAttribute('aria-expanded') !== 'true';
       why.textContent = open ? s.notes.join('\n') : '';
       why.hidden = !open;
       for (const x of e.currentTarget.closest('ol').querySelectorAll('button')) x.setAttribute('aria-expanded', String(open && x === e.currentTarget));
@@ -414,7 +420,7 @@ function one(page, c, ctx) {
   );
   const canvas = threads(),
     el = h('div', {
-      class: 'claim' + ((c.evidence || []).some(e => !e.for && (e.quote || e.note)) ? '' : ' unopposed'),
+      class: 'claim' + (leans(c) ? ' unopposed' : ''),
       'data-agent': c.agent,
       'data-id': c.id,
       'data-status': c.status === 'contested' ? 'contested' : c.reply ? 'kept' : 'new',
