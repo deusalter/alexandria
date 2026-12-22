@@ -46,7 +46,6 @@ html[data-theme=zwischenraum] #hand .he .hr { border: 0 !important; box-shadow: 
 html[data-theme=zwischenraum] #hand .he .hw,
 html[data-theme=zwischenraum] #graph-menu .arr { color: var(--red-light); }
 html[data-theme=zwischenraum] #graph-menu small { opacity: 1; color: var(--ink-soft); }
-html[data-theme=zwischenraum] #goto { --p-claude: #4c4066; --p-codex: #245163; --p-antigravity: #6c5115; }
 html[data-theme=zwischenraum] #toast { background: #ebe5d6; color: #1e1c19; font-family: "Special Elite"; }
 
 html[data-theme=zwischenraum][data-light=night] .menu,
@@ -60,7 +59,6 @@ html[data-theme=zwischenraum][data-light=night] #hand .mk-name[data-agent=codex]
 html[data-theme=zwischenraum][data-light=night] #hand .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
 html[data-theme=zwischenraum][data-light=night] #hand .he .hw,
 html[data-theme=zwischenraum][data-light=night] #graph-menu .arr { color: var(--red-dark); }
-html[data-theme=zwischenraum][data-light=night] #goto { --p-claude: #c2b8d4; --p-codex: #9fc6d6; --p-antigravity: #e0cb92; border-color: #46433d; }
 html[data-theme=zwischenraum][data-light=night] #toast { background: #262420; color: #e2dcd0; border: 1px solid #46433d; }
 
 /* the reading page: a lit leaf on the cloth; agents on film to its left */

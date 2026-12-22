@@ -607,7 +607,7 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
 function hasOpenOverlay() {
   return Boolean(
     document.querySelector(
-      '.page.settings, #goto:not([hidden]), #graph-menu:not([hidden]), #commission-menu:not([hidden]), #hand:not([hidden]), .summon.composer'
+      '.page.settings, #finder:not([hidden]), #graph-menu:not([hidden]), #commission-menu:not([hidden]), #hand:not([hidden]), .summon.composer'
     )
   );
 }

@@ -218,12 +218,12 @@ try {
     await page.waitForFunction(() => { const all = [...document.querySelectorAll('.look')]; return all.length > 5 && all.every(l => /twelve fathoms/.test((l.querySelector('.look-words') || {}).textContent)); }, null, { timeout: 5000 });
   });
 
-  await check('Go to finds a chapter by its name', async () => {
+  await check('Search finds a chapter by its name', async () => {
     await start('#library');
     await page.waitForSelector('.page.library');
     await page.keyboard.press('g');
-    await page.locator('.go-input').fill('soundings skerries');
-    await page.locator('.go-item', { hasText: 'Skerries' }).first().click();
+    await page.locator('#finder input').fill('soundings skerries');
+    await page.locator('.fi-hit', { hasText: 'Skerries' }).first().click();
     await words(book.texts[2]);
   });
 
