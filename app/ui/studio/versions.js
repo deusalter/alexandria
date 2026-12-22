@@ -45,7 +45,7 @@ export function makeVersions(o) {
     const here = section(st(), indexAt(st(), st().selection.main.head)), c = r.c ? full.diff.find((x) => x.key === r.c.key) : (n && full.diff.find((x) => x.n === n)) || full.diff.find((x) => x.n === here?.n) || full.diff.find((x) => !x.order) || full.diff[0]; page(c); foot.hidden = false; all.hidden = marks.hidden = false; one.hidden = !c || c.order || !c.w; shown = { full, c };
   }
   let shown = null;
-  const draws = { note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), em: (p) => h('em', null, p.text), strong: (p) => h('strong', null, p.text), 'em strong': (p) => h('em', null, h('strong', null, p.text)) };
+  const draws = { picture: (p) => h('span', { class: 'picture' }, p.text), note: (p) => h('span', { class: 'ed-mark', title: p.text }), ref: (p) => h('span', { class: 'ed-ref' }, p.text), em: (p) => h('em', null, p.text), strong: (p) => h('strong', null, p.text), 'em strong': (p) => h('em', null, h('strong', null, p.text)) };
   function page(c) {
     if (!c) { then.replaceChildren(h('div', { class: 'then-in' }, h('p', { class: 'then-same' }, 'Nothing has changed since.'))); then.hidden = false; return; }
     const paint = (l) => l.parts.map((p) => { const x = draws[p.c]?.(p) || p.text; return p.op ? h(p.op < 0 ? 'del' : 'ins', null, x) : x; }), out = []; let before = '';

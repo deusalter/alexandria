@@ -359,8 +359,12 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
         trail: nextTrail,
         skipLeadingTitle: kind === 'note' ? targetNote.title || stem(resolvedPath) : null,
       });
-      if (nodes.length) body.replaceChildren(...nodes);
-      else body.remove();
+      if (nodes.length) {
+        body.replaceChildren(...nodes);
+        if (body.querySelector('.md-math:not([data-math-done]), pre[data-lang="mermaid"]:not([data-mermaid-done])')) {
+          import('./enhance.js').then(m => m.enhance(body)).catch(() => {});
+        }
+      } else body.remove();
     });
 
     return wrap;

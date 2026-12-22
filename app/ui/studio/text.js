@@ -1,6 +1,7 @@
 // The manuscript as one text. Every part and chapter begins with a line of its own: a mark nobody sees, then its name.
 // The mark carries the chapter's number, which is its name in the archive and never changes, wherever the chapter goes.
 // Moving, adding and removing chapters are then ordinary changes of the text, and one undo takes any of them back.
+import { pictureIn } from './picture.js';
 import { Annotation, EditorSelection, EditorState, StateField, Text, Transaction } from '../vendor/codemirror/state.js';
 
 // Characters from the private area, so that no search and no reader ever meets them.
@@ -107,9 +108,11 @@ const tidy = EditorState.transactionFilter.of((tr) => {
 export const manuscript = [places, EditorState.changeFilter.of(kept), tidy];
 
 // ---- moving things about: each returns a transaction, or null when there is nothing to do ----
+// A caret that would stand in the hidden part of a picture's line stands in its caption.
+const inCaption = (doc, pos) => { const l = doc.lineAt(pos), p = pictureIn(l.text); return p ? Math.min(Math.max(pos, l.from + p.a), l.from + p.b) : pos; };
 function change(state, changes, more) {
-  const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection);
-  return right ? { ...spec, selection: right } : spec;
+  const spec = { changes, annotations: structural.of(true), userEvent: 'structure', ...more }, tr = state.update(spec), right = cleared(tr.newDoc, tr.newSelection), { empty, head } = (right || tr.newSelection).main, at = empty ? inCaption(tr.newDoc, head) : head;
+  return at !== head ? { ...spec, selection: { anchor: at } } : right ? { ...spec, selection: right } : spec;
 }
 // How many entries go with this one: a part takes its chapters along.
 export function reach(state, i) { const l = state.field(places); let k = i + 1; if (l[i]?.kind === 'part') while (k < l.length && l[k].kind === 'chapter') k++; return k - i; }
@@ -136,6 +139,7 @@ const IDS = /\[\^([^\]\s]+)\]/g, idsIn = (t) => new Set([...t.matchAll(IDS)].map
 // The words after the caret become a chapter of their own.
 export function split(state, n, pos = state.selection.main.head) {
   const s = section(state, indexAt(state, pos)); if (!s || s.kind !== 'chapter' || pos < s.body) return null;
+  const line = state.doc.lineAt(pos), pic = pictureIn(line.text); if (pic) pos = pos <= line.from + pic.a && pic.b > pic.a ? line.from : line.to;   // a picture is never cut in two
   let a = pos, b = pos; const ch = (p) => state.doc.sliceString(p, p + 1); while (a > s.body && ch(a - 1) === '\n') a--; while (b < s.end && ch(b) === '\n') b++;
   const mark = markOf('chapter', n), first = idsIn(state.doc.sliceString(s.body, a).replace(/^\[\^[^\]\s]+\]:/gm, '')), stay = [], gone = [];
   if (first.size) for (let l = state.doc.lineAt(b); l.from < s.end; l = state.doc.line(l.number + 1)) { const d = /^\[\^([^\]\s]+)\]:/.exec(l.text); if (d && l.from >= b && first.has(d[1])) { stay.push(l.text); if (!idsIn(state.doc.sliceString(b, s.end).replace(/^\[\^[^\]\s]+\]:/gm, '')).has(d[1])) gone.push({ from: Math.max(b, l.from - 1), to: l.to }); } if (l.number === state.doc.lines) break; }

@@ -18,6 +18,10 @@ import {
 const require = createRequire(import.meta.url);
 const PDFJS_ROOT = path.dirname(require.resolve('pdfjs-dist/package.json'));
 const PDFJS_BUILD_ALLOWLIST = new Set(['pdf.min.mjs', 'pdf.worker.min.mjs']);
+const TEMML_ROOT = path.dirname(require.resolve('temml/package.json'));
+const TEMML_ALLOWLIST = new Set(['temml.min.js', 'Temml-Local.css', 'Temml.woff2']);
+const MERMAID_ROOT = path.dirname(require.resolve('mermaid/package.json'));
+const MERMAID_ALLOWLIST = new Set(['mermaid.min.js']);
 const PDFJS_SUBDIR_EXTS = {
   cmaps: new Set(['.bcmap']),
   standard_fonts: new Set(['.pfb', '.ttf', '.otf']),
@@ -257,6 +261,39 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
     const isJs = ext === '.js' || ext === '.mjs';
     res.writeHead(200, {
       ...(isJs ? PDFJS_SCRIPT_HEADERS : STATIC_SECURITY_HEADERS),
+      'Content-Type': getMimeType(vendorPath),
+      'Content-Length': String(data.length),
+      'Cache-Control': 'public, max-age=86400',
+    });
+    res.end(isHead ? undefined : data);
+    return true;
+  }
+
+  // Bundled Temml mathematics runtime and Mermaid diagram runtime (strict read-only allowlist, lazy-loaded)
+  if (normalizedStaticPath.startsWith('/ui/vendor/temml/') || normalizedStaticPath.startsWith('/ui/vendor/mermaid/')) {
+    const isTemml = normalizedStaticPath.startsWith('/ui/vendor/temml/');
+    const sub = normalizedStaticPath.slice(isTemml ? '/ui/vendor/temml/'.length : '/ui/vendor/mermaid/'.length);
+    const allow = isTemml ? TEMML_ALLOWLIST : MERMAID_ALLOWLIST;
+    const root = isTemml ? TEMML_ROOT : MERMAID_ROOT;
+    const vendorPath = !sub.includes('/') && allow.has(sub) ? safeResolve(root, 'dist', sub) : null;
+    if (!vendorPath) {
+      sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
+      return true;
+    }
+    let data;
+    try {
+      data = await fs.readFile(vendorPath);
+    } catch (err) {
+      if (err && (err.code === 'ENOENT' || err.code === 'EISDIR')) {
+        sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
+        return true;
+      }
+      throw err;
+    }
+    const ext = path.extname(vendorPath).toLowerCase();
+    const isJs = ext === '.js' || ext === '.mjs';
+    res.writeHead(200, {
+      ...(isJs ? SCRIPT_SECURITY_HEADERS : STATIC_SECURITY_HEADERS),
       'Content-Type': getMimeType(vendorPath),
       'Content-Length': String(data.length),
       'Cache-Control': 'public, max-age=86400',
