@@ -385,7 +385,7 @@ export function glossOf(s) {
 function openThread(s, el) {
   const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
-  const a = s.anchor || {}, listed = A.get(s.id), saved = (s.turns?.length && s) || listed || s, known = item && item.anchor && item.anchor.closest('[data-block]');
+  const a = s.anchor || {}, saved = A.get(s.id) || s, known = item && item.anchor && item.anchor.closest('[data-block]');
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }
@@ -393,7 +393,7 @@ function openThread(s, el) {
     ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   findWho(o);
   o.view.focus(draft);
-  if (!saved.turns || saved !== listed) whole(o); // it may have gone on somewhere else
+  if (!saved.turns) whole(o);
   return o;
 }
 /** The conversation as it is kept: which answer was broken off, and what divides two of them. */
@@ -401,9 +401,8 @@ async function whole(o) {
   try {
     const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
     if (o.run || o.id !== c.id) return;
-    const seen = x => JSON.stringify([x.turns.map(t => [t.by, t.text, t.status, t.directives || []]), x.crux || null]), news = seen(o) !== seen(c);
     o.turns = c.turns; o.crux = c.crux;
-    if (news && open === o) draw(o); // else it stands as you left it
+    if (open === o) draw(o);
   } catch (e) { console.error(e); } // what the list had of it is there
 }
 
