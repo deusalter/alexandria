@@ -24,6 +24,12 @@ try {
   const has = name => fs.existsSync(path.join(root, name));
   put('Garden/South wall.md', 'Warm by noon.\r\n\r\n## Soil\r\n\r\nThin.\r\n');
   put('Garden/Diary.md', 'Beans went in by the [[South wall]] today.\n');
+  // How a note begins is kept to 140 letters: in a word, in a link, and in one long run of letters.
+  fs.mkdirSync(path.join(root, 'Cut'));
+  put('Cut/word.md', 'The tide '.repeat(15) + 'uncovers the bar.\n');
+  put('Cut/link.md', 'The tide '.repeat(15) + 'at [[The bar]] is out.\n');
+  put('Cut/run.md', '潮'.repeat(200) + '\n');
+  put('Cut/whole.md', 'Out by noon\n');
   put('Garden/old.md', Buffer.from([0x63, 0x61, 0x66, 0xe9]));
 
   // Read once before the browser comes: a slow computer takes some seconds over 1,750 notes the first time.
@@ -49,6 +55,19 @@ try {
     await row('.fp-row', 'Diary').click();
     await open('Garden/Diary.md');
     must((await page.textContent('.sheet .wl')) === 'South wall', 'the link does not read as a link');
+  });
+
+  await runner.check('how a note begins never stops inside a word', async () => {
+    await at('/f/Cut');
+    await page.waitForFunction(() => document.querySelectorAll('.fp-opening').length === 4);
+    const says = async name => (await row('.fp-row', name).locator('.fp-opening').textContent()).trim();
+    const whole = 'The tide '.repeat(15).trim();
+    must((await says('word')) === whole + '…', await says('word'));
+    must((await says('link')) === whole + ' at…', await says('link'));
+    must((await says('run')) === '潮'.repeat(140) + '…', await says('run'));
+    must((await says('whole')) === 'Out by noon', await says('whole'));
+    await at('/n/Garden/Diary.md');
+    await page.waitForSelector('.sheet .wl');
   });
 
   await runner.check('a link leads to its note, which says who links to it', async () => {
