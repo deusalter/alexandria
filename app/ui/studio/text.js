@@ -120,16 +120,23 @@ export function remove(state, i) {
   const next = section(state, i + 1), head = state.selection.main.head, inside = head >= s.pos && head <= s.end, from = next ? s.pos : Math.max(0, s.pos - 1);
   return change(state, { from, to: next ? next.pos : state.doc.length }, inside && { selection: { anchor: next ? from + (next.kind === 'chapter' ? next.body : next.name) - next.pos : from } });
 }
+// Footnotes belong to their chapter: their words go where their number goes, and no two in a chapter have the same sign.
+const IDS = /\[\^([^\]\s]+)\]/g, idsIn = (t) => new Set([...t.matchAll(IDS)].map((m) => m[1]));
 // The words after the caret become a chapter of their own.
 export function split(state, n, pos = state.selection.main.head) {
   const s = section(state, indexAt(state, pos)); if (!s || s.kind !== 'chapter' || pos < s.body) return null;
   let a = pos, b = pos; const ch = (p) => state.doc.sliceString(p, p + 1); while (a > s.body && ch(a - 1) === '\n') a--; while (b < s.end && ch(b) === '\n') b++;
-  const mark = markOf('chapter', n); return change(state, { from: a, to: b, insert: '\n' + mark + '\n' }, { selection: { anchor: a + 1 + mark.length }, scrollIntoView: true });
+  const mark = markOf('chapter', n), first = idsIn(state.doc.sliceString(s.body, a).replace(/^\[\^[^\]\s]+\]:/gm, '')), stay = [], gone = [];
+  if (first.size) for (let l = state.doc.lineAt(b); l.from < s.end; l = state.doc.line(l.number + 1)) { const d = /^\[\^([^\]\s]+)\]:/.exec(l.text); if (d && l.from >= b && first.has(d[1])) { stay.push(l.text); if (!idsIn(state.doc.sliceString(b, s.end).replace(/^\[\^[^\]\s]+\]:/gm, '')).has(d[1])) gone.push({ from: Math.max(b, l.from - 1), to: l.to }); } if (l.number === state.doc.lines) break; }
+  const notes = stay.length ? '\n\n' + stay.join('\n') : ''; return change(state, [{ from: a, to: b, insert: notes + '\n' + mark + '\n' }, ...gone], { selection: { anchor: a + notes.length + 1 + mark.length }, scrollIntoView: true });
 }
 // A chapter runs on from the one before it: only its name goes.
 export function joinUp(state, i) {
   const s = section(state, i), before = i > 0 && section(state, i - 1); if (!s || s.kind !== 'chapter' || !before || before.kind !== 'chapter') return null;
-  const gap = before.body === before.end || s.body === s.end ? '' : '\n\n'; return change(state, { from: before.end, to: s.body, insert: gap }, { selection: { anchor: before.end + gap.length }, scrollIntoView: true });
+  const gap = before.body === before.end || s.body === s.end ? '' : '\n\n', a = idsIn(state.doc.sliceString(before.body, before.end)), text = state.doc.sliceString(s.body, s.end), b = idsIn(text), other = new Map(); let k = 1;
+  for (const id of b) if (a.has(id)) { while (a.has(String(k)) || b.has(String(k))) k++; other.set(id, String(k++)); }
+  const renamed = other.size ? [...text.matchAll(IDS)].filter((m) => other.has(m[1])).map((m) => ({ from: s.body + m.index + 2, to: s.body + m.index + 2 + m[1].length, insert: other.get(m[1]) })) : [];
+  return change(state, [{ from: before.end, to: s.body, insert: gap }, ...renamed], { selection: { anchor: before.end + gap.length }, scrollIntoView: true });
 }
 export function rename(state, i, title) { const s = section(state, i); return s && { changes: { from: s.name, to: s.head, insert: oneLine(title) }, userEvent: 'input.name' }; }
 

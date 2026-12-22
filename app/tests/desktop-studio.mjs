@@ -1,0 +1,43 @@
+// The Studio in the desktop app: closing its window loses no word, no name and no undo, whether the archive takes them or not.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { fileURLToPath } from 'node:url';
+import { _electron as electron } from 'playwright-core';
+import { createRunner, waitForCondition } from './ui-harness.mjs';
+import { equal, ok } from './helpers/bare.mjs';
+
+const APP = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'), require = createRequire(import.meta.url), runner = createRunner();
+const binary = () => { if (process.env.ELECTRON_SKIP_BINARY_DOWNLOAD === '1' || (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY)) return null; try { const b = require('electron'); return fs.existsSync(b) ? b : null; } catch { return null; } };
+
+if (!binary()) console.log('SKIP desktop studio (no Electron binary or no display)');
+else {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-desktop-studio-')), archive = path.join(root, 'archive'), MS = 'ms-ferry', dir = path.join(archive, 'manuscripts', MS);
+  fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, '01-low-water.md'), 'The tide went out.'); fs.writeFileSync(path.join(dir, 'manuscript.json'), JSON.stringify({ id: MS, title: 'The Ferry', kind: 'novel', parts: [], chapters: [{ id: MS + '/01', n: 1, title: 'Low Water', file: '01-low-water.md' }] }));
+  const env = { ...process.env, ALEXANDRIA_HIDE_WINDOW: '1' }; delete env.ELECTRON_RUN_AS_NODE;
+  const start = async () => {
+    const app = await electron.launch({ executablePath: binary(), args: [path.join(APP, 'desktop', 'main.mjs'), '--archive', archive, '--user-data-dir', path.join(root, 'user')], cwd: APP, env });
+    const proc = app.process(); proc.stderr.on('data', (d) => { if (/Waiting for the debugger to disconnect/.test(String(d))) proc.kill(); });   // the app has ended by then, but the debugger may not let go
+    const page = await app.firstWindow(); await page.waitForFunction(() => window.AX?.state?.route, null, { timeout: 20000 });
+    await page.evaluate((id) => { location.hash = `#studio/${id}/01`; }, MS); await page.waitForFunction(() => window.AX.state.page?.view, null, { timeout: 20000 });
+    return { app, page, gone: new Promise((r) => proc.once('exit', r)) };
+  };
+  const put = (page, text, by = text.length) => page.evaluate(([text, by]) => { const v = AX.state.page.view; v.dispatch({ selection: { anchor: v.state.doc.toString().indexOf(text) + by } }); v.focus(); }, [text, by]), text = (page) => page.evaluate(() => AX.state.page.view.state.doc.toString());
+  const close = async (t) => { await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); let timer; const left = await Promise.race([t.gone.then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), 15000); })]); clearTimeout(timer); ok(left, 'the app has closed'); };
+  const file = () => fs.readFileSync(path.join(dir, '01-low-water.md'), 'utf8'), name = () => JSON.parse(fs.readFileSync(path.join(dir, 'manuscript.json'), 'utf8')).chapters[0].title;
+  const copies = () => { try { return fs.readFileSync(path.join(root, 'user', 'recovery', 'drafts.json'), 'utf8'); } catch { return ''; } };
+  let t = null;
+  try {
+    await runner.check('words just saved can be undone when the app opens again', async () => {
+      t = await start(); await put(t.page, 'went out.'); await t.page.keyboard.type(' Nobody saw it.'); await waitForCondition(() => file().includes('Nobody saw it.'), 'saved', 8000); await close(t); t = null;
+      t = await start(); ok((await text(t.page)).includes('Nobody saw it.'), 'there'); await put(t.page, 'Nobody saw it.'); await t.page.keyboard.press('Control+z'); await waitForCondition(() => file() === 'The tide went out.', 'undone in the file', 8000); await close(t); t = null;
+    });
+    await runner.check('a chapter’s name the archive would not take is there when the app opens again', async () => {
+      t = await start(); await t.page.route('**/draft', (r) => r.request().method() === 'PUT' ? r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' }) : r.continue()); await put(t.page, 'Low Water'); await t.page.keyboard.type(' at Dawn');
+      await waitForCondition(() => copies().includes('Low Water at Dawn'), 'not copied while the window is open, so a crash would lose it', 8000); await close(t); t = null; equal(name(), 'Low Water', 'not in the archive');
+      t = await start(); ok((await text(t.page)).includes('Low Water at Dawn'), 'there'); await waitForCondition(() => name() === 'Low Water at Dawn', 'in the archive now', 8000); await close(t); t = null; equal(/unsaved:/.test(copies()), false, 'and no copy is left');
+    });
+  } finally { if (t) await t.app.close().catch(() => {}); try { fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); } catch { /* Windows may hold a file of the closed browser for a while */ } }
+}
+process.exit(runner.finish() ? 1 : 0);

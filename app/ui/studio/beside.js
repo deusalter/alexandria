@@ -24,7 +24,7 @@ export function makeBeside(o) {
   function choose() {
     leave(); name.textContent = 'Books'; const books = (o.ctx.A.works || []).filter((w) => (w.chapterCount ?? (w.anchorTexts || []).length) > 0);
     const field = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Title or author', placeholder: 'Title or author', autocomplete: 'off', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'beside-list' }), list = h('div', { class: 'begin-list', id: 'beside-list', role: 'listbox' });
-    const draw = () => { const re = pattern(field.value); rows = books.filter((w) => !re || (re.lastIndex = 0, re.test(`${w.title} ${w.author || ''}`))); list.replaceChildren(...rows.map((w, i) => h('div', { role: 'option', id: 'bs-' + i, class: 'beside-book', 'aria-selected': String(i === on), onclick: () => take(w) }, h('span', { class: 'begin-name' }, w.title), h('span', { class: 'begin-n' }, w.author || '')))); field.setAttribute('aria-activedescendant', rows.length ? 'bs-' + on : ''); list.children[on]?.scrollIntoView({ block: 'nearest' }); };
+    const draw = () => { const re = pattern(field.value); rows = books.filter((w) => !re || (re.lastIndex = 0, re.test(`${w.title} ${w.author || ''}`))); list.replaceChildren(...rows.map((w, i) => h('div', { role: 'option', id: 'bs-' + i, class: 'beside-book', 'aria-selected': String(i === on), onclick: () => take(w) }, h('span', { class: 'begin-name' }, w.title), h('span', { class: 'begin-n' }, w.author || '')))); if (!books.length) { field.hidden = true; list.replaceChildren(h('p', { class: 'pp-none' }, 'No books yet')); } field.setAttribute('aria-activedescendant', rows.length ? 'bs-' + on : ''); list.children[on]?.scrollIntoView({ block: 'nearest' }); };
     field.addEventListener('input', () => { on = 0; draw(); }); field.addEventListener('keydown', (e) => { const d = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (d) { e.preventDefault(); on = Math.max(0, Math.min(rows.length - 1, on + d)); draw(); } else if (e.key === 'Enter' && rows[on]) { e.preventDefault(); take(rows[on]); } });
     on = 0; place.replaceChildren(h('div', { class: 'beside-choose' }, field, list)); draw(); field.focus({ preventScroll: true });
   }
@@ -36,6 +36,6 @@ export function makeBeside(o) {
   function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
   function focus() { reader ? reader.ready.then(() => reader?.focus()) : place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
-  function key(e) { if (!open || !el.contains(e.target)) return false; if (reader?.key(e)) return true; if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
+  function key(e) { if (!open || !el.contains(e.target)) return false; if (e.altKey && !e.ctrlKey && e.key.toLowerCase() === 'b') return false; if (reader?.key(e)) return true; if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
   return { el, show, close, resize, key, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
 }

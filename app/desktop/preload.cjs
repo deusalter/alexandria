@@ -388,9 +388,9 @@ async function copyUnsaved(how = 'soon') {
     const name = window.localStorage.key(i);
     if (!name || !name.startsWith(UNSAVED)) continue;
     const key = 'unsaved:' + name.slice(UNSAVED.length), text = window.localStorage.getItem(name);
-    let words = {};
-    try { words = JSON.parse(text); if (name !== UNSAVED + '-notes') words = words.texts || {}; } catch { /* not ours */ }
-    if (!Object.keys(words).length) continue;
+    let it = null;
+    try { it = JSON.parse(text); } catch { /* not ours */ }
+    if (!it || !(name === UNSAVED + '-notes' ? Object.keys(it).length : it.order && !it.clean)) continue; // words, names or their order
     now.add(key);
     const payload = { key, title: '', text, route: window.location.hash || '', capturedAt: Date.now() };
     if (how === 'now') ipcRenderer.sendSync('desktop:save-draft-sync', payload);
@@ -464,7 +464,7 @@ ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   copyUnsaved('now');
   const studio = studioSaved(), notes = keptUnsaved.has('unsaved:-notes') && notesSettled(), saved = await studio;
   await notes;
-  if (keptUnsaved.size) await copyUnsaved('last');
+  await copyUnsaved('last');
   if (studio) { ready({ saved, dirty: !saved }); return; }
   const info = syncTrackedEditor();
   if (freeze && info) {

@@ -42,6 +42,8 @@ export function makeSides(o) {
     }
     return out;
   }
+  // Whether it is still in the text: an undo, or a change from elsewhere, can take it out while you are in it.
+  const stands = (it) => { const t = view.state.doc.sliceString(it.from, it.to); return it.what === 'note' ? /^<!--[\s\S]*-->$/.test(t) : t === `[^${it.id}]`; };
   function make(x) {
     const words = h('div', { class: 'nt', contenteditable: 'plaintext-only', role: 'textbox', spellcheck: 'true', 'aria-label': x.kind === 'note' ? 'Note to self' : 'Footnote' });
     const el = x.kind === 'note' ? h('div', { class: 'note mk-you k-note' }, words) : h('div', { class: 'fnote' }, h('span', { class: 'fnmark', 'aria-hidden': 'true' }), words);
@@ -51,7 +53,7 @@ export function makeSides(o) {
     words.addEventListener('blur', () => { it.open = false; mark(it, false); if (!dead) { if (!it.text.trim() && !it.gone) remove(it); show(it); soon(); } });
     words.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); view.dispatch({ selection: { anchor: Math.min(it.to, view.state.doc.length) } }); view.focus(); }
-      else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation(); (e.key.toLowerCase() === 'y' || e.shiftKey ? redo : undo)(view); place(); show(it, true); }
+      else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation(); (e.key.toLowerCase() === 'y' || e.shiftKey ? redo : undo)(view); it.gone = !stands(it); place(); if (it.gone) view.focus(); else show(it, true); }
     });
     show(it, true); return it;
   }
@@ -64,9 +66,10 @@ export function makeSides(o) {
   }
   function write(it) {
     const typed = oneLine(it.words.textContent), text = it.what === 'note' ? typed.replaceAll('-->', '→') : typed, st = view.state; if (typed !== it.words.textContent) { it.words.textContent = text; getSelection().selectAllChildren(it.words); getSelection().collapseToEnd(); }
-    if (it.what === 'note') { const insert = `<!-- ${text} -->`; it.text = text; view.dispatch({ changes: { from: it.from, to: it.to, insert }, userEvent: 'input.note' }); it.to = it.from + insert.length; it.key = 'n' + it.from; return; }
-    const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s).defs.get(it.id); it.text = text; if (!s) return;
-    if (d) view.dispatch({ changes: { from: d.start, to: d.to, insert: text }, userEvent: 'input.note' }); else view.dispatch({ changes: { from: s.end, insert: defLine(st, s, it.id, text) }, userEvent: 'input.note' });
+    const at = it.from, here = stands(it);   // one that is gone is put in again, and nothing else is written over
+    if (it.what === 'note') { const insert = `<!-- ${text} -->`; it.text = text; view.dispatch({ changes: { from: at, to: here ? it.to : at, insert }, userEvent: 'input.note' }); it.from = at; it.to = at + insert.length; it.key = 'n' + at; return; }
+    const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s).defs.get(it.id), ref = `[^${it.id}]`; it.text = text; if (!s) return;
+    view.dispatch({ changes: [...(here ? [] : [{ from: at, insert: ref }]), d ? { from: d.start, to: d.to, insert: text } : { from: s.end, insert: defLine(st, s, it.id, text) }], userEvent: 'input.note' }); if (!here) { it.from = at; it.to = at + ref.length; }
   }
   // Footnotes are kept together at the end of their chapter, one to a line.
   function defLine(st, s, id, text) {
@@ -75,9 +78,9 @@ export function makeSides(o) {
     return gap + '[^' + id + ']: ' + text;
   }
   function remove(it) {
-    it.gone = true; const st = view.state, changes = [{ from: it.from, to: it.to }];
+    const there = stands(it); it.gone = true; if (!there) return; const st = view.state, changes = [{ from: it.from, to: it.to }];
     if (it.what === 'foot') { const s = sectionOf(st, 'chapter', it.n), d = s && footnotes(st, s).defs.get(it.id); if (d) changes.push({ from: Math.max(s.body, d.from - 1), to: d.to }); }
-    if (st.doc.sliceString(it.from, it.to).startsWith(it.what === 'note' ? '<!--' : '[^')) view.dispatch({ changes, userEvent: 'delete.note' });
+    view.dispatch({ changes, userEvent: 'delete.note' });
   }
   const mark = (it, yes) => { const e = [...view.contentDOM.querySelectorAll('.ed-mark, .ed-ref')].find((x) => view.posAtDOM(x) === it.from); e?.classList.toggle('lit', yes); };
 
