@@ -489,7 +489,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .dl-fold:hover { opacity: 1; }
 .dl-a { position: relative; min-width: 0; overflow-wrap: anywhere; }
 .dl-a .ans-body p:last-child { margin-bottom: 0; }
-.dl-a .ans-body p + p { margin-top: .6em; }
+:is(.dl-a, .dl-side) .ans-body p + p { margin-top: .6em; }
 .dl-again { margin-top: var(--s-2); }
 .dl-again .mbt { border: 1px solid currentColor; }
 .dl-crux { font: var(--title-weight, 400) var(--t-4)/1.25 var(--f-display); font-style: var(--title-style); text-wrap: balance; padding: var(--s-1) 0; }
@@ -516,11 +516,12 @@ html .dlg .dl-line:is(:focus, :focus-visible) { outline: none !important; box-sh
 #main:has(> .dl-out) > :not(.dl-out, .path) { visibility: hidden; }
 .dl-out > .dl-close { opacity: 1; right: var(--s-3); top: var(--s-3); height: var(--control-h); color: var(--ground-soft); z-index: 3; }
 .dl-out .dlg > .dl-close { display: none; }
-.dl-spread { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: calc(64 * var(--u)); width: 100%; max-width: calc(1400 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
+.dl-spread { position: relative; height: 100%; display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: calc(64 * var(--u)); width: 100%; max-width: calc(1400 * var(--u)); margin: 0 auto; padding: 0 var(--edge); box-sizing: border-box; }
 .dl-talk { padding: calc(48 * var(--u)) 0 var(--s-6); overflow: auto; }
 .dl-out .dlg { position: relative; inset: auto; top: auto !important; gap: var(--s-4); }
+.dl-talk > .dlg { margin-top: var(--down, 0); }
 .dl-out .dl-q { font-size: var(--t-5); line-height: 1.25; }
-html .dl-out .dl-talk .summon.mk-agent[data-agent] { font-size: var(--t-3); line-height: 1.55; }
+html .dl-out .dl-talk .summon.mk-agent[data-agent] { font-size: var(--t-4); line-height: 1.5; }
 .dl-out .summon { padding: var(--s-4) var(--s-5); }
 .dl-out .leaf { margin-bottom: calc(28 * var(--u)); }
 /* Two agents who do not agree: their answers face each other, and what divides them stands between. */
@@ -534,6 +535,15 @@ html .dl-out .dl-side .summon.mk-agent[data-agent] { font-size: var(--t-4); line
 .dl-between .dl-crux { font-size: var(--t-6); line-height: 1.12; }
 .dl-between .dl-said { display: none; }
 .dl-between .dlg { text-align: left; }
+@media (max-width: 859px) {
+  .dl-spread { grid-template: minmax(calc(190 * var(--u)), 2fr) minmax(0, 3fr) / minmax(0, 1fr); gap: var(--s-3); padding-inline: calc(var(--edge) + 10 * var(--u)); }
+  .dl-spread > .leaf { order: -1; margin: calc(36 * var(--u)) 0 var(--s-3); }
+  .dl-talk { padding: var(--s-4) var(--s-5) var(--s-4); }
+  .dl-apart { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-5) var(--s-3); }
+  .dl-apart > .dl-between { grid-area: 1 / 1 / 2 / 3; gap: var(--s-3); padding: 0 var(--s-6); }
+  .dl-side .summon { padding: var(--s-4); justify-content: start; }
+  html .dl-out .dl-side .summon.mk-agent[data-agent] { font-size: var(--t-3); }
+}
 
 /* ---------- what an agent lays out ---------- */
 .dl-lay { margin-top: var(--s-2); }

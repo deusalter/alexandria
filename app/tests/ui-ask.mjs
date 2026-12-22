@@ -180,6 +180,21 @@ try {
     await page.click('.dl-foot >> text=Open out');
     await page.waitForSelector('.dl-spread .leaf .lf-words');
     must((await page.locator('.lf-words').innerText()).startsWith(quote), 'the leaf does not hold the words');
+    const tied = () =>
+      page.waitForFunction(() => {
+        const at = s => document.querySelector(s)?.getBoundingClientRect(),
+          [dot, words, answer] = ['.dl-spread > .threads circle', '.lf-words > span', '.dl-talk .dl-a:last-of-type'].map(at);
+        return dot && answer && dot.top > words.top - 4 && dot.top < words.bottom + 4 && answer.bottom <= innerHeight;
+      });
+    await tied();
+    await page.setViewportSize({ width: 640, height: 900 }); // the conversation goes under the page, and is not lost
+    await page.waitForFunction(() => {
+      const [leaf, talk] = ['.dl-spread .leaf', '.dl-talk'].map(s => document.querySelector(s).getBoundingClientRect());
+      return leaf.bottom <= talk.top && document.querySelector('.dl-talk .dlg .dl-line');
+    });
+    await tied();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await tied();
     await page.keyboard.press('Escape');
     await slip.waitFor();
   });

@@ -174,17 +174,25 @@ export function settleLeaf(el, height = HEIGHT) {
   view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;
 }
 
-/** A dotted thread with its knot at x1, y1. Coordinates are the window's. It bends by way of cx: half-way, if nothing is said. */
-export function thread(canvas, x1, y1, x2, y2, side, cx = (x1 + x2) / 2) {
+/** A dotted thread with its knot at x1, y1. Coordinates are the window's. With an edge it does not go straight there: it
+    runs out level to that edge, down or up along it, and in again, so it crosses no line of the text. */
+export function thread(canvas, x1, y1, x2, y2, side, edge = null) {
   const box = canvas.parentElement,
-    at = rect(box),
-    o = { left: at.left, top: at.top - box.scrollTop },
-    m = cx - o.left;
+    o = rect(box),
+    top = o.top - box.scrollTop;
+  const [ax, ay, bx, by] = [x1 - o.left, y1 - top, x2 - o.left, y2 - top],
+    m = edge == null ? (ax + bx) / 2 : edge - o.left;
+  let d = `M${ax},${ay} C${m},${ay} ${m},${by} ${bx},${by}`;
+  if (edge != null) {
+    const out = Math.sign(m - ax),
+      back = Math.sign(bx - m),
+      down = Math.sign(by - ay),
+      r = Math.min(22, Math.abs(by - ay) / 2, Math.abs(m - ax));
+    d = `M${ax},${ay} H${m - out * r} Q${m},${ay} ${m},${ay + down * r}`;
+    d += back ? ` V${by - down * r} Q${m},${by} ${m + back * Math.min(r, Math.abs(bx - m))},${by} H${bx}` : ` V${by}`;
+  }
   const g = svg('g', { class: side });
-  g.append(
-    svg('path', { d: `M${x1 - o.left},${y1 - o.top} C${m},${y1 - o.top} ${m},${y2 - o.top} ${x2 - o.left},${y2 - o.top}` }),
-    svg('circle', { cx: x1 - o.left, cy: y1 - o.top, r: 3.4 }),
-  );
+  g.append(svg('path', { d }), svg('circle', { cx: ax, cy: ay, r: 3.4 }));
   canvas.append(g);
 }
 export const threads = () => svg('svg', { class: 'threads', 'aria-hidden': 'true' });
@@ -270,8 +278,9 @@ export function join(d, { below = [], arriving = false } = {}) {
       yz = z.top + z.height / 2;
     if (rect(left).bottom <= b.top) {
       // A narrow window: the leaves lie above and below the thought, and the threads go round by the margins.
-      thread(canvas, a.right + 9, ya, b.right, (b.top + b.bottom) / 2, 'l', all.right + 6);
-      thread(canvas, z.left - 9, yz, b.left, (b.top + b.bottom) / 2, 'r', all.left - 6);
+      const l = rect(left);
+      thread(canvas, a.right + 9, ya, b.right + 4, (b.top + b.bottom) / 2, 'l', (l.right + all.right) / 2 + 2);
+      thread(canvas, z.left - 9, yz, b.left - 4, (b.top + b.bottom) / 2, 'r', (l.left + all.left) / 2 - 2);
     } else {
       thread(canvas, a.right + 9, ya, b.left, within(ya), 'l');
       thread(canvas, z.left - 9, yz, b.right, within(yz), 'r');

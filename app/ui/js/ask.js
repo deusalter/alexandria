@@ -364,6 +364,8 @@ function openOut(o, show = true) {
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   o.out = twoOf(o) ? apart(o) : beside(o);
   if (o.at.dock) o.at.dock.remove();
+  const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
+  if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again
   document.getElementById('main').append(o.out);
   draw(o);
   o.view.focus();
