@@ -3,7 +3,7 @@
 import { coverOf, h, onBoard, picture } from '../../js/theme-kit.js';
 import { Grow as G } from './grow.js';
 import { Wash } from './wash.js';
-import { beside, plan, spineTitle } from '../../js/shelf-plan.js';
+import { beside, plan, spineTitle, standAt } from '../../js/shelf-plan.js';
 
 const INK = { day: { type: '#1f1b17', earth: '#4a2412' }, night: { type: '#6d5a48', earth: '#cdb48e' } };
 const PIGMENT = { a: [.93, .66, .12], b: [.86, .24, .12], c: [.62, .28, .1], d: [.95, .5, .08], e: [.5, .42, .12] };
@@ -251,10 +251,8 @@ export function shelf(el, ctx) {
   const rowOf = (id) => rows.find((r) => r.plan.books.some((b) => b.id === id));
   function bringIn(id, smooth, first) {
     const r = rowOf(id); if (!r) return;
-    const top = r.i * p.rowH, foot = top + p.rowH + (p.over || 0), s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!first && top >= s && foot <= s + H) return;
-    const to = first || top < s ? top : foot - H; // a long way is a jump: nobody can read what flies past, and it would all be painted
-    el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
+    const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
+    if (to != null) el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' }); // a long way is a jump: nobody can read what flies past, and it would all be painted
   }
 
   function draw(first) {

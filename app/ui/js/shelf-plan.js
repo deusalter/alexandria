@@ -109,7 +109,16 @@ export function plan({ books, groups, W, H, caseH = H, u, chosen, still, air = 1
     if (best && air >= 100) break;
   }
   if (best) return { ...best.p, over };
-  return { ...lay('case', 176 * u, 26 * u, 30 * u), over, scrolls: true };
+  const whole = Math.max(1, Math.floor((caseH - over) / (158 * u))); // as many rows as go whole into the window
+  p = lay('case', caseH / whole, 26 * u + over / whole, 30 * u);
+  return { ...p, over: 0, scrolls: p.rows.length > whole, shown: whole };
+}
+
+/** Where a shelf that scrolls has to stand so that row i is seen, with every row in the window whole; null when it stands
+    so already. s: where it stands, first: row i goes to the top. p.shown: how many rows go into the window. */
+export function standAt(p, i, s, first) {
+  const at = (m) => (m > 0 ? p.over + m * p.rowH : 0), top = at(i), low = at(i - p.shown + 1);
+  return !first && s <= top + 1 && s >= low - 1 ? null : first || s > top ? top : low;
 }
 
 /** The book straight above (by = -1) or below (by = 1) this one, or null. */
@@ -145,12 +154,21 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   }
   let room = H - over, at = best(room); const roomy = at.w >= least * 1.3 * u;
   if (!roomy) at = best(room = caseH - over);
-  const scrolls = !at.w;
-  if (scrolls) { const c = Math.max(1, Math.floor((W + gx) / (least * u + gx))); at = { c, w: (W - gx * (c - 1)) / c }; }
-  const h = scrolls || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [];
+  const tight = !at.w;
+  let whole = 0; // how many rows go into the window when not all do
+  if (tight) {
+    // As many columns as can be read, or a few less with larger cells, whichever lets the rows in the window be whole with the least between them.
+    const c0 = Math.max(1, Math.floor((W + gx) / (least * u + gx))), cell = (c) => (W - gx * (c - 1)) / c; let found = Infinity;
+    at = { c: c0, w: cell(c0) };
+    for (let c = c0; c >= c0 * .7; c--) {
+      const row = top + tall(cell(c) / u) * u, k = Math.floor(caseH / (row + Math.max(gy * .5, over))); if (!k) continue; // the gap under a row holds the room above the first
+      const cost = Math.abs(caseH / k - row - gy) / u + (c0 - c) * 5; if (cost < found) { found = cost; at = { c, w: cell(c) }; whole = k; }
+    }
+  }
+  const h = tight || grow === 1 ? tall(at.w / u) * u : high(at.c, at.w, room), count = Math.ceil(n / at.c), rows = [];
   // What is left over goes between the rows and the columns, up to a limit.
   if (n > at.c && at.c > 1) gx = Math.max(gx, Math.min(at.w * .7, (W - at.c * at.w) / (at.c - 1)));
-  const rowH = scrolls ? top + h + gy : Math.min(top + h * 1.3 + gy, (room + gy) / count);
+  const rowH = whole ? caseH / whole : tight ? top + h + gy : Math.min(top + h * 1.3 + gy, (room + gy) / count);
   let i = 0;
   for (const g of sets) g.ids.forEach((id, k) => {
     const x = (i % at.c) * (at.w + gx);
@@ -163,5 +181,5 @@ export function layGrid({ books, groups, W, H, caseH = H, u, least, most, tall, 
   });
   if (middle && rows.length === 1 && sets.length < 2) { const by = (W - rows[0].end) / 2; for (const list of [rows[0].books, rows[0].runs]) for (const o of list) { o.x += by; if (o.end) o.end += by; } rows[0].end += by; }
   const base = rowH - top - h;
-  return { mode: 'case', rows, rowH, growth: top, base, nameY: 0, width: W, over, roomy, scrolls };
+  return { mode: 'case', rows, rowH, growth: top, base, nameY: 0, width: W, over, roomy, scrolls: tight && rows.length > whole, shown: whole || 1 };
 }

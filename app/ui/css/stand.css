@@ -1,6 +1,7 @@
 /* Books standing on a shelf (js/stand.js). A theme colours them; this puts their words in place. */
 .page.library .shelf.stand { overflow: hidden auto; padding: 0 var(--edge); margin-top: 0; scrollbar-width: thin; }
 .stand[data-mode=row], .stand[data-mode=faces], .stand[data-scrolls=false] { overflow: hidden !important; }
+.stand[data-scrolls=true], .m-shelf[data-mode=case] { scroll-snap-type: y proximity; } .st-row, .m-row, :is(.st-stage, .m-stage) > :first-child { scroll-snap-align: start; } :is(.st-stage, .m-stage) > :first-child + * { scroll-snap-align: none; } /* it comes to rest on whole rows */
 .st-stage, .st-row { position: relative; } .st-behind { position: absolute; left: 0; top: 0; pointer-events: none; }
 .st-book { transform-origin: 50% 100%; position: absolute; left: 0; top: 0; box-sizing: border-box; cursor: pointer; overflow-wrap: anywhere; }
 .stand.live .st-stage > .st-book { transition: transform var(--m-3) cubic-bezier(.3, .7, .2, 1); } .stand.live .turned { animation: st-turn var(--m-3) cubic-bezier(.3, .7, .2, 1); }

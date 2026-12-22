@@ -34,6 +34,8 @@ const wrong = (page) => page.evaluate(() => {
   const chosen = box(shelf.querySelector('[aria-selected=true]')); if (chosen.top < S.top - 1 || chosen.bottom > S.bottom + 1) out.push('the chosen book is out of sight');
   const rows = new Map(); for (const b of shelf.querySelectorAll('[role=option]')) { const r = box(b), k = Math.round(r.bottom / 12); if (!rows.has(k)) rows.set(k, []); rows.get(k).push(r); }
   for (const r of rows.values()) { r.sort((a, b) => a.left - b.left); r.forEach((x, i) => { if (i && x.left < r[i - 1].right - 1) out.push('two books overlap'); }); }
+  // A shelf that scrolls stands on whole rows: no book is cut by the edge of the window. What a bent window hides is not hit.
+  for (const b of shelf.querySelectorAll('[role=option]')) { const B = box(b); for (const [cut, y] of [[B.top < S.top - 3 && B.bottom > S.top + 3, S.top + 3], [B.bottom > S.bottom + 3 && B.top < S.bottom - 3, S.bottom - 3]]) if (cut && document.elementFromPoint((B.left + B.right) / 2, y)?.closest('[role=option]') === b) out.push('a book is cut by the edge of the shelf: ' + b.getAttribute('aria-label')); }
   for (const t of shelf.querySelectorAll('.m-spine')) if (t.scrollWidth > t.clientWidth + 2 || t.scrollHeight > t.clientHeight + 2) out.push('a title is cut: ' + t.textContent);
   for (const t of shelf.querySelectorAll('.m-title')) if (box(t).bottom > box(t.nextSibling).top + 1 || t.scrollWidth > t.clientWidth + 2) out.push('a title runs into the author: ' + t.textContent);
   return out;

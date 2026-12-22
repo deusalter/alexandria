@@ -15,7 +15,7 @@
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
 import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
-import { beside, layGrid, linesOf, plan, spineTitle } from './shelf-plan.js';
+import { beside, layGrid, linesOf, plan, spineTitle, standAt } from './shelf-plan.js';
 
 const pen = document.createElement('canvas').getContext('2d');
 const units = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ax-scale')) || 1;
@@ -92,6 +92,13 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   const place = (b, floor) => { if (!bend) return `translate(${b.x}px, ${floor - b.h}px)`; const q = bent(b.x + b.w / 2); return `translate(${q.x - b.w / 2}px, ${floor - b.h + q.y}px) rotate(${q.deg}deg)`; };
   const arcOf = floor => (below, from = 0, to = look.width) => { const a = bent(from), b = bent(to), r = bend * look.width - below, at = q => `${(q.x - below * Math.sin(-q.deg * Math.PI / 180) * -1).toFixed(1)} ${(floor + q.y + below * Math.cos(q.deg * Math.PI / 180)).toFixed(1)}`; return `M${at(a)}A${r} ${r} 0 0 1 ${at(b)}`; };
 
+  // A bent shelf that scrolls is seen through a window with the same bend, so that no other row looks in above or below.
+  const pane = () => {
+    const x0 = parseFloat(getComputedStyle(el).paddingLeft), x1 = x0 * 1.5 + look.width, px = n => n.toFixed(1) + 'px';
+    const arc = [[0, look.sag], ...Array.from({ length: 25 }, (_, i) => bent(look.width * i / 24)).map(q => [x0 + q.x, q.y]), [x1, look.sag]];
+    return `polygon(${[...arc.map(([x, y]) => `${px(x)} ${px(y)}`), `${px(x1)} 0`, '100% 0', '100% 100%', ...arc.reverse().map(([x, y]) => `${px(x)} calc(100% - ${px(look.sag - y)})`)].join()})`;
+  };
+
   function layout() {
     const u = units(), W = width(), room = roomNow(), sag = bend ? bend * W * (1 - Math.cos(.5 / bend)) : 0;
     const books = now.all.map(w => ({ id: w.id, title: spineTitle(titleOf(w)), mm: w.heightMm || (w.id.startsWith('ms-') ? 240 : 0), thick: w.spineMm || (w.id.startsWith('ms-') ? 30 : 0), reading: /reading/i.test(w.status || ''), marks: w.annotationCount, times: w.timesRead, came: w.lastOpened || w.acquired }));
@@ -101,7 +108,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     if (bend && p.rows.length === 1) { const r = p.rows[0], by = Math.max(0, (across - r.end) / 2); for (const x of [...r.books, ...r.names, ...r.runs]) { x.x += by; if (x.end) x.end += by; } r.end += by; } // in the middle of its arc
     look = { u, night: night(), small: p.mode === 'case', width: across, measure: onSpine, sag, bent };
     if (ready && books.length) ready(p, look, now.all);
-    size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px');
+    size = sizeNow(); el.dataset.mode = p.mode; el.dataset.scrolls = !!p.scrolls; el.style.setProperty('--floor', p.base + 'px'); el.style.clipPath = bend && p.scrolls ? pane() : '';
   }
   const workOf = id => now.all.find(w => w.id === id);
   const keyOf = (w, b) => [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w), w.progress, w.status, w.annotationCount].join('|');
@@ -158,10 +165,8 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
   function bringIn(id, smooth, first) { // a long way is a jump: nobody can read what flies past
     if (!p.scrolls) return;
     const r = rows.find(x => x.plan.books.some(b => b.id === id)); if (!r) return;
-    const top = r.i * p.rowH, foot = top + p.rowH + (p.over || 0) + look.sag, s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!first && top >= s && foot <= s + H) return;
-    const to = first || top < s ? top : foot - H;
-    el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
+    const s = el.scrollTop, H = el.clientHeight, calm = matchMedia('(prefers-reduced-motion: reduce)').matches, to = standAt(p, r.i, s, first);
+    if (to != null) el.scrollTo({ top: to, behavior: smooth && !calm && Math.abs(to - s) < H * 1.5 ? 'smooth' : 'auto' });
   }
   function draw(first) {
     const mode = p && p.mode;
