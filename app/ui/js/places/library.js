@@ -124,7 +124,7 @@ export function inHand(w, open, more = null) {
 }
 
 /** The title in the strip on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut. */
-function fitTitle(strip) {
+export function fitTitle(strip) {
   const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case';
   for (const size of ['', 'long', 'longer']) {
     title.className = 'lib-title ' + size;

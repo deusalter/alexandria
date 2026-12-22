@@ -14,7 +14,7 @@
 .det-row ::placeholder { color: var(--ground-soft); opacity: .7; font-style: italic; }
 .det-row .choice { margin-left: calc(var(--s-1) * -1); } .det-row .choice button { padding: 0 var(--s-2); } .det-row .choice [aria-checked=true]::after { left: var(--s-2); right: var(--s-2); }
 .det-row:has(.det-said:not(:empty)) textarea { padding-right: calc(150 * var(--u)); }
-.det-cover { display: flex; align-items: center; gap: var(--s-4); padding-left: var(--s-1); } .det-cover .choice[hidden] { display: none; } .det-cover .word { font-size: var(--t-2); margin-left: 0; }
+.det-cover { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--s-3); padding-left: var(--s-1); } .det-cover .choice[hidden] { display: none; } .det-cover .word { font-size: var(--t-2); margin-left: 0; }
 .det-said { position: absolute; right: var(--s-2); top: 0; height: calc(45 * var(--u)); display: flex; align-items: center; gap: var(--s-3); padding-left: var(--s-3); font-size: var(--t-2); color: var(--ground-soft); }
 .det-said:empty { display: none; } .det-said .word { margin: 0; height: calc(30 * var(--u)); color: var(--ground-ink); }
 .det-cloth { display: flex; flex-wrap: wrap; gap: calc(5 * var(--u)); padding: calc(10 * var(--u)) var(--s-2); }

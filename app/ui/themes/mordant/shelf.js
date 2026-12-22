@@ -201,7 +201,7 @@ export function shelf(el, ctx) {
     stage.querySelectorAll('.m-name').forEach((n) => n.remove());
     stage.append(...names(row, floor + 7 * u));
     for (const b of row.books) {
-      const w = workOf(b.id), key = [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, w.filled, w.annotationCount, w.timesRead, titleOf(w), w.author, w.binding, w.cover && w.cover.file].join('|');
+      const w = workOf(b.id), key = [b.w.toFixed(1), b.h.toFixed(1), b.face, look.night, w.spineColor, w.offered, w.filled, w.annotationCount, w.timesRead, titleOf(w), w.author, w.binding, hasPicture(w) && coverOf(w)].join('|');
       let s = shown.get(b.id);
       if (!s || s.key !== key) {
         const d = drawing(w, b, p, look), it = buttonOf(w, b, d), cv = h('canvas', { 'aria-hidden': 'true' }), side = SIDE * u, head = Math.min(floor, b.h + p.growth + HEAD * u);
