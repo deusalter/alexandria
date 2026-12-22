@@ -211,6 +211,9 @@ const NULLABLE_STRINGS = [
   ['originalLanguage', 'Original language', null],
   ['edition', 'Edition', ''],
   ['rights', 'Rights', ''],
+  ['series', 'Series', null],
+  ['publisher', 'Publisher', null],
+  ['isbn', 'ISBN', null],
 ];
 
 const STRING_LISTS = [
@@ -268,6 +271,15 @@ export async function updateWorkMeta(archiveDir, workId, patch) {
 
     if (has('translationYear')) {
       next.translationYear = parseNullableYear(patch.translationYear, 'Translation year');
+    }
+    if (has('seriesIndex')) {
+      if (patch.seriesIndex === null || patch.seriesIndex === '') {
+        delete next.seriesIndex;
+      } else if (typeof patch.seriesIndex !== 'number' || !Number.isFinite(patch.seriesIndex) || patch.seriesIndex < 0) {
+        throw httpError(400, 'Series number must be a non-negative number or null.');
+      } else {
+        next.seriesIndex = patch.seriesIndex;
+      }
     }
     for (const [key, label] of REQUIRED_STRINGS) {
       if (has(key)) next[key] = parseNonEmptyString(patch[key], label);

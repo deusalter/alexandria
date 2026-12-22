@@ -162,8 +162,11 @@ try {
       }),
     );
     must(!off.length, `beside a long answer, out of sight: ${off}`);
+    const under = () => page.evaluate(() => getComputedStyle(document.querySelector('#main > :not(.dl-out)')).visibility);
+    must((await under()) === 'hidden', 'the page under it still shows and takes the keyboard');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.dl-out', { state: 'detached' });
+    must((await under()) === 'visible', 'the page is back');
     await slip.waitFor();
   });
 
@@ -188,10 +191,26 @@ try {
     await page.click('.dl-foot >> text=Open out');
     await page.waitForSelector('.dl-spread .leaf .lf-words');
     must((await page.locator('.lf-words').innerText()).startsWith(quote), 'the leaf does not hold the words');
+    const tied = () =>
+      page.waitForFunction(() => {
+        const at = s => document.querySelector(s)?.getBoundingClientRect(),
+          [dot, words, answer] = ['.dl-spread > .threads circle', '.lf-words > span', '.dl-talk .dl-a:last-of-type'].map(at);
+        return dot && answer && dot.top > words.top - 4 && dot.top < words.bottom + 4 && answer.bottom <= innerHeight;
+      });
+    await tied();
+    await page.setViewportSize({ width: 640, height: 900 }); // the conversation goes under the page, and is not lost
+    await page.waitForFunction(() => {
+      const [leaf, talk] = ['.dl-spread .leaf', '.dl-talk'].map(s => document.querySelector(s).getBoundingClientRect());
+      return leaf.bottom <= talk.top && document.querySelector('.dl-talk .dlg .dl-line');
+    });
+    await tied();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await tied();
     await page.keyboard.press('Escape');
     await slip.waitFor();
   });
 
+  let letCome;
   await runner.check('Esc stops an answer and keeps what had come; trying again asks for that turn', async () => {
     next = {
       text: 'It begins at the harbour, where the first mark was cut into the stone, and it goes on from there to the open sea.',
@@ -215,6 +234,9 @@ try {
     await page.waitForSelector('.dl-failed');
     must(asked.at(-1).retry === true && asked.at(-1).retryTurnId, `retry: ${JSON.stringify(asked.at(-1))}`);
     must((await page.textContent('.dl-failed')) === 'Codex is signed out.', 'the reason is not said');
+    // The archive is slow to be read again: that must not matter when you open it again at once.
+    const slowly = new Promise(done => (letCome = done)), wait = async r => { await slowly; await r.continue().catch(() => {}); };
+    for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.route(url, wait);
     next = { text: 'It goes on.' };
     await page.click('.dl-again button');
     await page.waitForFunction(() => /It goes on/.test(document.querySelector('.dl-said').innerText));
@@ -230,6 +252,9 @@ try {
     await gloss.locator('button').click();
     await slip.waitFor();
     must((await gloss.count()) === 0 && (await wordsOf()).length > 0, 'it did not open where it was');
+    must(/It goes on/.test(await page.locator('.dl-said').innerText()), 'the last answer is not there: ' + JSON.stringify(await page.locator('.dl-said').innerText()));
+    letCome();
+    for (const url of ['**/api/corpus.js*', '**/api/conversations/*']) await page.unroute(url);
     await page.keyboard.press('Escape');
     await page.waitForTimeout(760); // a letter pressed at once would be taken for typing
     await page.keyboard.press('@');
@@ -257,7 +282,8 @@ try {
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     const back = () => page.evaluate(async () => (await import('/ui/js/ask.js')).askOpen());
     for (let i = 0; i < 100 && !(await back()); i++) await page.waitForTimeout(50);
-    must((await page.locator('.margin.left .dl-said').innerText()) === before, 'it says something else');
+    const after = await page.locator('.margin.left .dl-said').innerText();
+    must(after === before, 'it says something else: ' + JSON.stringify([before, after]));
     must((await page.locator('.asked').count()) === 1, 'the words are marked twice');
     await page.keyboard.press('Escape');
     await slip.waitFor({ state: 'detached' });

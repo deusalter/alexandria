@@ -351,7 +351,9 @@ const rearrangeable = place => ({ state: arrangeState(place === 'graph' ? 'libra
 async function lay(o, t) {
   const agent = handName(t.by);
   const did = await travel(() => hand.direct(t.directives.map(d => ({ agent, verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || d.why || '' }))));
-  if (open === o && !did.some(r => r.status === 'applied')) draw(o, (did[0] && did[0].why) || 'That could not be done.');
+  if (did.some(r => r.status === 'applied')) return;
+  await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))); // the page was drawn again, and the dialogue with it
+  if (open === o) draw(o, (did[0] && did[0].why) || 'That could not be done.');
 }
 
 // ---------- opened out ----------
@@ -362,6 +364,8 @@ function openOut(o, show = true) {
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   o.out = twoOf(o) ? apart(o) : beside(o);
   if (o.at.dock) o.at.dock.remove();
+  const margin = o.at.P ? o.at.P.items.left : [], mine = margin.indexOf(o.at.item);
+  if (mine >= 0) margin.splice(mine, 1); // or the margin takes it back when it is laid out again
   document.getElementById('main').append(o.out);
   draw(o);
   o.view.focus();
@@ -381,7 +385,9 @@ export function glossOf(s) {
 function openThread(s, el) {
   const P = pageAt(el) || marginPage(), item = P && P.items.left.find(i => i.el === el);
   closeAsk();
-  const a = s.anchor || {}, listed = A.get(s.id), saved = (s.turns?.length && s) || listed || s, known = item && item.anchor && item.anchor.closest('[data-block]');
+  const a = s.anchor || {}, listed = A.get(s.id), known = item && item.anchor && item.anchor.closest('[data-block]');
+  // Closed a moment ago, it is what you saw: the archive may not have been read again since.
+  const saved = (s.turns?.length && !s.turns.some(t => t.status === 'streaming') && s) || listed || s;
   const blockId = known ? known.dataset.block : a.block || a.ref, quote = a.quote || (saved.anchor || {}).quote || '';
   const block = P && blockOf(P, blockId, { textId: a.textId || (saved.anchor || {}).textId, quote });
   if (item) { item.summons = s.id; if (item.anchor && item.anchor.matches('.asked')) unmark(item.anchor); }

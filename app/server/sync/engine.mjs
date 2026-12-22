@@ -1,0 +1,1425 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {
+  areSameFile,
+  atomicWriteFile,
+  atomicWriteJson,
+  contentRevision,
+  copyToTrash,
+  ensureDir,
+  moveToTrash,
+  renameWithRetry,
+  safeResolve,
+  wordCount,
+} from '../fs-atomic.mjs';
+import { httpError } from '../http.mjs';
+import { createVersionSnapshot } from '../manuscripts/versions.mjs';
+import { manuscriptMetaPath, withManuscriptLock } from '../manuscripts/paths.mjs';
+import {
+  canonicalPathKey,
+  checkPortableFilename,
+  classifyArchiveFile,
+  computeLineDiff,
+  detectCloudPlaceholder,
+  detectGitConflictMarkers,
+  isStructuredArchiveDir,
+  isSyncTempFile,
+  normalizeNfcPath,
+  parseConflictFilename,
+} from './names.mjs';
+import {
+  mergeGitConflictedJsonl,
+  mergeJsonlContent,
+  mergeStateJson,
+} from './merge.mjs';
+
+const PEER_HEARTBEAT_MS = 20_000;
+const PEER_STALE_MS = 90_000;
+const PEER_PRUNE_MS = 10 * 60 * 1000;
+const INCOMPLETE_RETRY_DELAYS_MS = [250, 750, 2000];
+const MAX_CONFLICT_TEXT_BYTES = 8 * 1024 * 1024;
+const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+const USER_SCAN_ROOTS = [
+  'books',
+  'notes',
+  'manuscripts',
+  'memory/yours',
+  'memory/notes',
+  'memory/agents',
+  'proposals',
+  'privacy',
+  'discoveries',
+  'scholar',
+  'summons',
+];
+
+const TEXT_EXTENSIONS = new Set([
+  '.md',
+  '.markdown',
+  '.txt',
+  '.json',
+  '.jsonl',
+  '.csv',
+  '.tsv',
+  '.yaml',
+  '.yml',
+  '.xml',
+  '.csl',
+  '.bib',
+  '.ris',
+]);
+
+// Process-scoped opaque machine identifier (no username or hostname ever written to disk).
+const PROCESS_MACHINE_ID = `${process.platform}-${crypto.randomBytes(4).toString('hex')}`;
+
+// Per-archive live sync monitor state.
+const syncMonitors = new Map();
+// Lightweight per-archive file stat cache (`relPath -> { mtimeMs, size, status }`)
+// so repeated reconcile passes at 1,700+ notes never re-read unchanged files.
+const archiveFileCheckCaches = new Map();
+
+function getFileCheckCache(archiveDir) {
+  const k = archiveKey(archiveDir);
+  let map = archiveFileCheckCaches.get(k);
+  if (!map) {
+    map = new Map();
+    archiveFileCheckCaches.set(k, map);
+  }
+  return map;
+}
+
+/**
+ * Invalidate the cached reconcile snapshot for `archiveDir` (called when files change).
+ */
+export function invalidateSyncCache(archiveDir) {
+  const state = syncMonitors.get(archiveKey(archiveDir));
+  if (state) {
+    state.lastSnapshot = null;
+  }
+}
+
+function extractMemoryFrontMatterId(text) {
+  if (typeof text !== 'string') return null;
+  const fm = /^\uFEFF?---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+  if (!fm) return null;
+  const m = /^id:\s*(.+)$/m.exec(fm[1]);
+  if (!m) return null;
+  let val = m[1].trim();
+  if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+    val = val.slice(1, -1);
+  }
+  return val || null;
+}
+
+function resolveOpenRoute(cls, primaryText = null) {
+  if (cls.domain === 'memory' && typeof primaryText === 'string') {
+    const id = extractMemoryFrontMatterId(primaryText);
+    if (id) return `#human-memory/${encodeURIComponent(id)}`;
+  }
+  return cls.openRoute;
+}
+
+function archiveKey(archiveDir) {
+  const resolved = path.resolve(archiveDir);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+export function getSyncMachineId() {
+  return PROCESS_MACHINE_ID;
+}
+
+async function safeReadDir(dirPath) {
+  try {
+    return await fs.readdir(dirPath, { withFileTypes: true });
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) return [];
+    throw err;
+  }
+}
+
+async function safeStat(filePath) {
+  try {
+    return await fs.stat(filePath);
+  } catch {
+    return null;
+  }
+}
+
+async function safeReadBuffer(filePath, maxBytes = MAX_CONFLICT_TEXT_BYTES) {
+  try {
+    const st = await fs.stat(filePath);
+    if (!st.isFile()) return null;
+    if (st.size > maxBytes) {
+      const fh = await fs.open(filePath, 'r');
+      try {
+        const buf = Buffer.alloc(maxBytes);
+        const { bytesRead } = await fh.read(buf, 0, maxBytes, 0);
+        return { buf: buf.subarray(0, bytesRead), stat: st, truncated: true };
+      } finally {
+        await fh.close().catch(() => {});
+      }
+    }
+    const buf = await fs.readFile(filePath);
+    return { buf, stat: st, truncated: false };
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+function sha256Hex(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function conflictIdFor(kind, relPath, otherRelPath = '') {
+  const digest = crypto
+    .createHash('sha256')
+    .update(`${kind}\0${canonicalPathKey(relPath)}\0${canonicalPathKey(otherRelPath)}`)
+    .digest('hex')
+    .slice(0, 16);
+  return `conf-${digest}`;
+}
+
+function isTextExt(fileName) {
+  return TEXT_EXTENSIONS.has(path.posix.extname(String(fileName || '')).toLowerCase());
+}
+
+function hasNullPadding(buf) {
+  if (!buf || buf.length < 4) return false;
+  // Detect sparse zero-filled transfer blocks (4+ consecutive NUL bytes in a text/JSON file).
+  return buf.includes(Buffer.from([0, 0, 0, 0]));
+}
+
+/**
+ * Inspect whether a text/JSON/JSONL file is ready to read, half-written during sync,
+ * a cloud placeholder, or contains git in-file conflict markers.
+ */
+export async function inspectFileIntegrity(filePath, fileName, preStat = null) {
+  const stat = preStat || (await safeStat(filePath));
+  const placeholder = detectCloudPlaceholder(fileName, stat);
+  if (placeholder) {
+    return { status: 'placeholder', placeholder, stat };
+  }
+  if (!stat || !stat.isFile()) {
+    return { status: 'missing', stat: null };
+  }
+  if (!isTextExt(fileName)) {
+    return { status: 'ok', binary: true, stat };
+  }
+
+  const read = await safeReadBuffer(filePath);
+  if (!read) {
+    return { status: 'incomplete', reason: 'File is busy or unavailable while syncing.', stat };
+  }
+  const { buf } = read;
+  if (hasNullPadding(buf)) {
+    return { status: 'incomplete', reason: 'File contains unwritten zero blocks (still syncing).', stat };
+  }
+
+  let text;
+  try {
+    text = STRICT_UTF8.decode(buf);
+  } catch {
+    return { status: 'incomplete', reason: 'File has incomplete UTF-8 bytes (still syncing).', stat };
+  }
+
+  const markers = detectGitConflictMarkers(text);
+  if (markers) {
+    return { status: 'git-markers', text, buf, markers, stat };
+  }
+
+  const ext = path.posix.extname(fileName).toLowerCase();
+  if (ext === '.json' && buf.length > 0) {
+    try {
+      const json = JSON.parse(text);
+      return { status: 'ok', text, buf, json, stat };
+    } catch {
+      return { status: 'incomplete', reason: 'JSON file is truncated (still syncing).', stat };
+    }
+  }
+
+  if (ext === '.jsonl' && buf.length > 0) {
+    const trimmedEnd = text.replace(/\r\n/g, '\n').trimEnd();
+    if (trimmedEnd.length > 0) {
+      const lastNl = trimmedEnd.lastIndexOf('\n');
+      const lastLine = lastNl === -1 ? trimmedEnd : trimmedEnd.slice(lastNl + 1);
+      try {
+        JSON.parse(lastLine);
+      } catch {
+        return { status: 'incomplete', reason: 'JSONL file ends with an incomplete record (still syncing).', stat };
+      }
+    }
+  }
+
+  return { status: 'ok', text, buf, stat };
+}
+
+/**
+ * Ensure `.alexandria/` has ignore markers so sync tools / git do not sync machine-local caches,
+ * and clean up any conflict copies that a sync tool created inside `.alexandria/`.
+ */
+export async function ensureCacheSyncProtection(archiveDir) {
+  const cacheDir = path.join(path.resolve(archiveDir), '.alexandria');
+  await ensureDir(cacheDir);
+  const gitignorePath = path.join(cacheDir, '.gitignore');
+  try {
+    await fs.access(gitignorePath);
+  } catch {
+    await atomicWriteFile(gitignorePath, '*\n', 'utf8').catch(() => {});
+  }
+  const nobackupPath = path.join(cacheDir, '.nobackup');
+  try {
+    await fs.access(nobackupPath);
+  } catch {
+    await atomicWriteFile(nobackupPath, '', 'utf8').catch(() => {});
+  }
+  return cleanCacheConflictCopies(archiveDir);
+}
+
+/**
+ * Remove unambiguous sync conflict copies inside `.alexandria/` (index, undo, caches).
+ * Uses strict `parseConflictFilename(..., { allowAmbiguous: false })` only, so real undo
+ * files (including titles like `ms-sync-conflict-diary.json`) are never removed.
+ */
+export async function cleanCacheConflictCopies(archiveDir) {
+  const cacheDir = path.join(path.resolve(archiveDir), '.alexandria');
+  let cleaned = 0;
+
+  async function walkCache(dirPath) {
+    const entries = await safeReadDir(dirPath);
+    const names = entries.filter((e) => e.isFile()).map((e) => e.name);
+    for (const entry of entries) {
+      const full = path.join(dirPath, entry.name);
+      if (entry.isDirectory()) {
+        await walkCache(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      if (parseConflictFilename(entry.name, names, { allowAmbiguous: false }) !== null) {
+        try {
+          await fs.unlink(full);
+          cleaned += 1;
+        } catch {
+          // Ignore locked files; will be cleaned on next pass.
+        }
+      }
+    }
+  }
+
+  await walkCache(cacheDir);
+  return cleaned;
+}
+
+/**
+ * Write or refresh this server instance's presence heartbeat file in `.alexandria/peers/`.
+ * Each instance owns its own filename so two open apps never conflict on presence.
+ */
+export async function writePeerHeartbeat(
+  archiveDir,
+  { instanceId = PROCESS_MACHINE_ID, machineId = PROCESS_MACHINE_ID, pid = process.pid, startedAt } = {}
+) {
+  const peersDir = path.join(path.resolve(archiveDir), '.alexandria', 'peers');
+  await ensureDir(peersDir);
+  const fileName = `${instanceId}.json`;
+  const filePath = path.join(peersDir, fileName);
+  const nowIso = new Date().toISOString();
+  const payload = {
+    instanceId,
+    machineId,
+    platform: process.platform,
+    pid,
+    startedAt: startedAt || nowIso,
+    heartbeatAt: nowIso,
+  };
+  await atomicWriteJson(filePath, payload).catch(() => {});
+  return filePath;
+}
+
+/**
+ * Remove this server instance's presence file on clean shutdown.
+ */
+export async function removePeerHeartbeat(archiveDir, { instanceId = PROCESS_MACHINE_ID } = {}) {
+  const filePath = path.join(path.resolve(archiveDir), '.alexandria', 'peers', `${instanceId}.json`);
+  await fs.unlink(filePath).catch(() => {});
+}
+
+/**
+ * List other live Alexandria instances currently open on this archive (same computer or synced).
+ */
+export async function listActivePeers(
+  archiveDir,
+  { selfInstanceId = null, selfMachineId = PROCESS_MACHINE_ID, selfPid = process.pid, nowMs = Date.now() } = {}
+) {
+  const peersDir = path.join(path.resolve(archiveDir), '.alexandria', 'peers');
+  const entries = await safeReadDir(peersDir);
+  const peers = [];
+
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.endsWith('.json')) continue;
+    const full = path.join(peersDir, entry.name);
+    let data = null;
+    try {
+      const raw = await fs.readFile(full, 'utf8');
+      data = JSON.parse(raw);
+    } catch {
+      continue;
+    }
+    if (!data || typeof data !== 'object') continue;
+    if (selfInstanceId && data.instanceId === selfInstanceId) {
+      continue;
+    }
+    if (!selfInstanceId && !data.instanceId && data.machineId === selfMachineId && Number(data.pid) === Number(selfPid)) {
+      continue;
+    }
+    const hbMs = Date.parse(data.heartbeatAt || '') || 0;
+    const ageMs = nowMs - hbMs;
+    if (ageMs > PEER_PRUNE_MS) {
+      await fs.unlink(full).catch(() => {});
+      continue;
+    }
+    if (ageMs <= PEER_STALE_MS && ageMs >= -60_000) {
+      peers.push({
+        instanceId: String(data.instanceId || `${data.machineId || 'unknown'}-${data.pid || 0}`),
+        machineId: String(data.machineId || 'unknown'),
+        platform: String(data.platform || 'unknown'),
+        startedAt: data.startedAt || null,
+        heartbeatAt: data.heartbeatAt || null,
+        sameMachine: data.machineId === selfMachineId,
+      });
+    }
+  }
+  return peers;
+}
+
+function friendlyTitleForPath(relPath, domain) {
+  const rel = normalizeNfcPath(relPath);
+  const base = path.posix.basename(rel);
+  const stem = base.replace(/\.[^.]+$/, '');
+  if (domain === 'manuscript') {
+    const parts = rel.split('/');
+    const msId = parts[1] || '';
+    return `${msId} · ${stem}`;
+  }
+  if (domain === 'annotations') {
+    return `Notes on ${stem}`;
+  }
+  if (domain === 'note') {
+    return rel.replace(/^memory\/notes\//, '').replace(/\.md$/i, '');
+  }
+  if (domain === 'memory') {
+    return stem;
+  }
+  return rel;
+}
+
+function makeConflictSummary(c) {
+  return {
+    id: c.id,
+    kind: c.kind,
+    provider: c.provider,
+    domain: c.domain,
+    title: c.title,
+    relPath: c.relPath,
+    otherRelPath: c.otherRelPath,
+    openRoute: c.openRoute,
+    detectedAt: c.detectedAt,
+    currentMtime: c.currentMtime,
+    otherMtime: c.otherMtime,
+    currentWords: c.currentWords,
+    otherWords: c.otherWords,
+    detail: c.detail,
+    ...(c.collisionKind ? { collisionKind: c.collisionKind } : {}),
+    ...(c.recordConflictCount ? { recordConflictCount: c.recordConflictCount } : {}),
+    ...(c.otherBy !== undefined ? { otherBy: c.otherBy } : {}),
+  };
+}
+
+/**
+ * Scan the archive for sync conflicts, cloud placeholders, half-written files, and
+ * Windows/macOS name collisions. Optionally auto-merges safe append-only `.jsonl`
+ * files and `state.json` (moving superseded conflict copies to `.trash/`).
+ */
+export async function reconcileSyncArchive(
+  archiveDir,
+  { autoMerge = true, cleanCache = true, force = false, onAutoMerged = null } = {}
+) {
+  const base = path.resolve(archiveDir);
+  const nowIso = new Date().toISOString();
+  const fileCheckCache = getFileCheckCache(base);
+  const seenFilesThisPass = new Set();
+
+  let cacheCleaned = 0;
+  if (cleanCache) {
+    cacheCleaned = await cleanCacheConflictCopies(base);
+  }
+
+  // Fast path: when nothing changed since the last pass (watcher has not invalidated snapshot,
+  // all directory mtimes match, and any active conflict files still have identical mtime/size),
+  // answer from the last pass in < 1 ms while refreshing live peers.
+  const monitorState = syncMonitors.get(archiveKey(base));
+  if (!force && !cleanCache && monitorState && monitorState.lastSnapshot) {
+    const snap = monitorState.lastSnapshot;
+    let unchanged = snap.incompleteCount === 0 && (snap.autoMerge || !autoMerge);
+    if (unchanged) {
+      for (const [dirAbs, prevMtime] of snap.dirMtimes) {
+        const st = await safeStat(dirAbs);
+        if ((st ? st.mtimeMs : -1) !== prevMtime) {
+          unchanged = false;
+          break;
+        }
+      }
+    }
+    if (unchanged) {
+      for (const [fileAbs, prevStat] of snap.conflictFileStats) {
+        const st = await safeStat(fileAbs);
+        if (!st || st.mtimeMs !== prevStat.mtimeMs || st.size !== prevStat.size) {
+          unchanged = false;
+          break;
+        }
+      }
+    }
+    if (unchanged) {
+      const peers = await listActivePeers(base, { selfInstanceId: monitorState.instanceId });
+      const status = {
+        ...snap.status,
+        multipleOpen: peers.length > 0,
+        peers,
+        autoMerged: 0,
+        cacheCleaned: 0,
+        mergedRelPaths: [],
+      };
+      return { status, conflicts: snap.conflicts };
+    }
+  }
+
+  const visitedDirMtimes = new Map();
+  const conflictFileStats = new Map();
+
+  const conflicts = [];
+  const placeholders = [];
+  const incomplete = [];
+  const nameIssues = [];
+  let autoMerged = 0;
+  const mergedRelPaths = [];
+
+  const seenConflictIds = new Set();
+
+  async function inspectDirectory(dirAbs, relPrefix, { recursive = true } = {}) {
+    const dirStat = await safeStat(dirAbs);
+    visitedDirMtimes.set(dirAbs, dirStat ? dirStat.mtimeMs : -1);
+    const entries = await safeReadDir(dirAbs);
+    if (entries.length === 0) return;
+
+    const fileEntries = entries.filter((e) => e.isFile());
+    const dirEntries = entries.filter((e) => e.isDirectory());
+    const siblingFileNames = fileEntries.map((e) => e.name);
+
+    // 1. Detect case-only and Unicode NFC/NFD name collisions among siblings in this directory.
+    const groups = new Map();
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      if (isSyncTempFile(e.name)) continue;
+      const key = canonicalPathKey(e.name);
+      let list = groups.get(key);
+      if (!list) {
+        list = [];
+        groups.set(key, list);
+      }
+      list.push(e);
+    }
+
+    const collisionSecondaryNames = new Set();
+    for (const [, list] of groups) {
+      if (list.length < 2) continue;
+      // Sort so NFC-normalized name (and lowercase / shorter) is preferred as `current`.
+      list.sort((a, b) => {
+        const aNfc = a.name === a.name.normalize('NFC') ? 0 : 1;
+        const bNfc = b.name === b.name.normalize('NFC') ? 0 : 1;
+        if (aNfc !== bNfc) return aNfc - bNfc;
+        return a.name.localeCompare(b.name, 'en');
+      });
+      const primary = list[0];
+      for (let i = 1; i < list.length; i++) {
+        const secondary = list[i];
+        if (!primary.isFile() || !secondary.isFile()) {
+          // Directory name collision (e.g. `Research` vs `research` or NFC/NFD folder): record name issue.
+          const relA = relPrefix ? `${relPrefix}/${primary.name}` : primary.name;
+          const relB = relPrefix ? `${relPrefix}/${secondary.name}` : secondary.name;
+          nameIssues.push({
+            relPath: relB,
+            conflictWith: relA,
+            reasons: [
+              primary.name.normalize('NFC') === secondary.name.normalize('NFC')
+                ? 'Two folders have the same name with different accent encoding (macOS NFD vs Windows NFC).'
+                : 'Two folders differ only in capital letters (Windows and macOS treat them as one folder).',
+            ],
+          });
+          continue;
+        }
+        collisionSecondaryNames.add(secondary.name);
+        const relA = relPrefix ? `${relPrefix}/${primary.name}` : primary.name;
+        const relB = relPrefix ? `${relPrefix}/${secondary.name}` : secondary.name;
+        const absA = path.join(dirAbs, primary.name);
+        const absB = path.join(dirAbs, secondary.name);
+        const isUnicode = primary.name.normalize('NFC') === secondary.name.normalize('NFC');
+        const infoA = await inspectFileIntegrity(absA, primary.name);
+        const infoB = await inspectFileIntegrity(absB, secondary.name);
+
+        if (infoA.status === 'incomplete' || infoB.status === 'incomplete') {
+          const badRel = infoA.status === 'incomplete' ? relA : relB;
+          incomplete.push({ relPath: badRel, openRoute: classifyArchiveFile(badRel).openRoute, reason: 'Incomplete file in name collision.' });
+          continue;
+        }
+        if (infoA.buf && infoB.buf && sha256Hex(infoA.buf) === sha256Hex(infoB.buf) && autoMerge) {
+          // Identical bytes under NFC vs NFD (or case duplicate): move non-preferred copy to .trash/.
+          if (!(await areSameFile(absA, absB))) {
+            await moveToTrash(base, absB).catch(() => {});
+            autoMerged += 1;
+            mergedRelPaths.push(relA);
+            continue;
+          }
+        }
+
+        const cls = classifyArchiveFile(relA);
+        const id = conflictIdFor('name-collision', relA, relB);
+        if (!seenConflictIds.has(id)) {
+          seenConflictIds.add(id);
+          conflicts.push({
+            id,
+            kind: 'name-collision',
+            collisionKind: isUnicode ? 'unicode' : 'case',
+            provider: 'filesystem',
+            domain: cls.domain,
+            title: friendlyTitleForPath(relA, cls.domain),
+            relPath: relA,
+            otherRelPath: relB,
+            openRoute: cls.openRoute,
+            detectedAt: nowIso,
+            currentMtime: infoA.stat ? new Date(infoA.stat.mtimeMs).toISOString() : null,
+            otherMtime: infoB.stat ? new Date(infoB.stat.mtimeMs).toISOString() : null,
+            currentWords: infoA.text ? wordCount(infoA.text) : 0,
+            otherWords: infoB.text ? wordCount(infoB.text) : 0,
+            detail: isUnicode
+              ? 'Same file name with different accent encoding (Windows NFC vs macOS NFD)'
+              : 'Two files differ only in capital letters (Windows/macOS collision)',
+          });
+        }
+      }
+    }
+
+    // 2. Inspect each file in this directory.
+    for (const entry of fileEntries) {
+      const name = entry.name;
+      const relPath = relPrefix ? `${relPrefix}/${name}` : name;
+      const fullPath = path.join(dirAbs, name);
+
+      // Cloud placeholders (including dot-prefixed `.file.icloud`)
+      const st = await safeStat(fullPath);
+      const placeholder = detectCloudPlaceholder(name, st);
+      if (placeholder) {
+        const originalRelPath = relPrefix ? `${relPrefix}/${placeholder.originalName}` : placeholder.originalName;
+        placeholders.push({
+          relPath,
+          originalRelPath,
+          provider: placeholder.provider,
+        });
+        continue;
+      }
+
+      if (name.startsWith('.') || isSyncTempFile(name)) continue;
+
+      // Cross-OS filename portability warnings
+      const portableProblems = checkPortableFilename(name);
+      if (portableProblems.length > 0) {
+        nameIssues.push({ relPath, reasons: portableProblems });
+      }
+
+      if (collisionSecondaryNames.has(name)) continue;
+
+      const parsedConflict = parseConflictFilename(name, siblingFileNames, {
+        allowAmbiguous: isStructuredArchiveDir(relPrefix),
+      });
+      if (parsedConflict) {
+        const primaryName = parsedConflict.matchedSibling || parsedConflict.originalName;
+        const primaryRel = relPrefix ? `${relPrefix}/${primaryName}` : primaryName;
+        const primaryAbs = path.join(dirAbs, primaryName);
+        const cls = classifyArchiveFile(primaryRel);
+
+        const conflictInfo = await inspectFileIntegrity(fullPath, name, st);
+        if (conflictInfo.status === 'incomplete') {
+          incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: conflictInfo.reason });
+          continue;
+        }
+
+        const primaryStat = await safeStat(primaryAbs);
+        const primaryExists = Boolean(primaryStat && primaryStat.isFile());
+        const primaryInfo = primaryExists ? await inspectFileIntegrity(primaryAbs, primaryName, primaryStat) : null;
+        if (primaryInfo && primaryInfo.status === 'incomplete') {
+          incomplete.push({ relPath: primaryRel, openRoute: classifyArchiveFile(primaryRel).openRoute, reason: primaryInfo.reason });
+          continue;
+        }
+
+        // Identical duplicate copy from a noisy sync tool -> safely retire copy to .trash/.
+        if (
+          primaryInfo &&
+          primaryInfo.buf &&
+          conflictInfo.buf &&
+          sha256Hex(primaryInfo.buf) === sha256Hex(conflictInfo.buf) &&
+          autoMerge
+        ) {
+          await moveToTrash(base, fullPath).catch(() => {});
+          autoMerged += 1;
+          mergedRelPaths.push(primaryRel);
+          continue;
+        }
+
+        // Smart merge for `state.json` conflict copies (never resurrects stepped-back arrangements).
+        if (cls.domain === 'state' && autoMerge && conflictInfo.status === 'ok' && conflictInfo.json) {
+          const primaryObj = primaryInfo && primaryInfo.status === 'ok' && primaryInfo.json ? primaryInfo.json : {};
+          const { merged, changed } = mergeStateJson(primaryObj, conflictInfo.json, {
+            primaryMtimeMs: primaryStat ? primaryStat.mtimeMs : 0,
+            conflictMtimeMs: st ? st.mtimeMs : 0,
+          });
+          if (changed || !primaryExists) {
+            if (primaryExists) await copyToTrash(base, primaryAbs).catch(() => {});
+            await atomicWriteJson(primaryAbs, merged);
+          }
+          await moveToTrash(base, fullPath).catch(() => {});
+          autoMerged += 1;
+          mergedRelPaths.push(primaryRel);
+          continue;
+        }
+
+        // Record-level merge for append-only `.jsonl` files (notes/*.jsonl, agent memory, logs).
+        if (cls.isAppendOnlyJsonl && conflictInfo.status === 'ok') {
+          const primaryRaw = primaryInfo && primaryInfo.text ? primaryInfo.text : '';
+          const conflictRaw = conflictInfo.text || '';
+          const res = mergeJsonlContent(primaryRaw, conflictRaw, { domain: cls.domain });
+          if (res.recordConflicts.length === 0) {
+            if (autoMerge) {
+              if (res.changed || !primaryExists) {
+                await atomicWriteFile(primaryAbs, res.mergedText, 'utf8');
+              }
+              await moveToTrash(base, fullPath).catch(() => {});
+              autoMerged += 1;
+              mergedRelPaths.push(primaryRel);
+              continue;
+            }
+          } else {
+            // Same record edited differently on both computers -> keep BOTH files and surface conflict!
+            const id = conflictIdFor('jsonl-record', primaryRel, relPath);
+            if (!seenConflictIds.has(id)) {
+              seenConflictIds.add(id);
+              conflicts.push({
+                id,
+                kind: 'jsonl-record',
+                provider: parsedConflict.provider,
+                domain: cls.domain,
+                title: friendlyTitleForPath(primaryRel, cls.domain),
+                relPath: primaryRel,
+                otherRelPath: relPath,
+                otherBy: parsedConflict.device || null,
+                openRoute: resolveOpenRoute(cls, primaryInfo?.text),
+                detectedAt: nowIso,
+                currentMtime: primaryStat ? new Date(primaryStat.mtimeMs).toISOString() : null,
+                otherMtime: st ? new Date(st.mtimeMs).toISOString() : null,
+                currentWords: primaryInfo?.text ? wordCount(primaryInfo.text) : 0,
+                otherWords: conflictInfo.text ? wordCount(conflictInfo.text) : 0,
+                detail: `${parsedConflict.detail} (${res.recordConflicts.length} edited record conflict${res.recordConflicts.length === 1 ? '' : 's'})`,
+                recordConflictCount: res.recordConflicts.length,
+              });
+            }
+            continue;
+          }
+        }
+
+        // Prose / page / metadata conflict copy: ALWAYS keep both and surface to the user!
+        const id = conflictIdFor('file-copy', primaryRel, relPath);
+        if (!seenConflictIds.has(id)) {
+          seenConflictIds.add(id);
+          conflicts.push({
+            id,
+            kind: 'file-copy',
+            provider: parsedConflict.provider,
+            domain: cls.domain,
+            title: friendlyTitleForPath(primaryRel, cls.domain),
+            relPath: primaryRel,
+            otherRelPath: relPath,
+            otherBy: parsedConflict.device || null,
+            openRoute: resolveOpenRoute(cls, primaryInfo?.text),
+            detectedAt: nowIso,
+            currentMtime: primaryStat ? new Date(primaryStat.mtimeMs).toISOString() : null,
+            otherMtime: st ? new Date(st.mtimeMs).toISOString() : null,
+            currentWords: primaryInfo?.text ? wordCount(primaryInfo.text) : 0,
+            otherWords: conflictInfo.text ? wordCount(conflictInfo.text) : 0,
+            detail: parsedConflict.detail,
+          });
+        }
+        continue;
+      }
+
+      // Non-conflict file: check integrity (half-written / git in-file markers).
+      // Skip reading bodies of ordinary imported book chapters (`books/*/text/*.json`) to stay
+      // fast on 500-book archives, and reuse per-file stat cache for unchanged clean files.
+      const isOrdinaryBookChapter = relPrefix.startsWith('books/') && relPrefix.endsWith('/text');
+      if (isTextExt(name) && !isOrdinaryBookChapter) {
+        seenFilesThisPass.add(relPath);
+        const cached = st ? fileCheckCache.get(relPath) : null;
+        if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size && cached.status === 'ok') {
+          continue;
+        }
+        const info = await inspectFileIntegrity(fullPath, name, st);
+        if (st) {
+          fileCheckCache.set(relPath, { mtimeMs: st.mtimeMs, size: st.size, status: info.status });
+        }
+        if (info.status === 'incomplete') {
+          incomplete.push({ relPath, openRoute: classifyArchiveFile(relPath).openRoute, reason: info.reason });
+          continue;
+        }
+        if (info.status === 'git-markers') {
+          const cls = classifyArchiveFile(relPath);
+          if (cls.isAppendOnlyJsonl && autoMerge) {
+            const res = mergeGitConflictedJsonl(info.text, { domain: cls.domain });
+            if (res && res.recordConflicts.length === 0) {
+              await copyToTrash(base, fullPath).catch(() => {});
+              await atomicWriteFile(fullPath, res.mergedText, 'utf8');
+              fileCheckCache.delete(relPath);
+              autoMerged += 1;
+              mergedRelPaths.push(relPath);
+              continue;
+            }
+          }
+          if (cls.domain === 'state' && autoMerge) {
+            try {
+              const oursObj = JSON.parse(info.markers.oursText);
+              const theirsObj = JSON.parse(info.markers.theirsText);
+              if (oursObj && typeof oursObj === 'object' && theirsObj && typeof theirsObj === 'object') {
+                const { merged } = mergeStateJson(oursObj, theirsObj);
+                await copyToTrash(base, fullPath).catch(() => {});
+                await atomicWriteJson(fullPath, merged);
+                fileCheckCache.delete(relPath);
+                autoMerged += 1;
+                mergedRelPaths.push(relPath);
+                continue;
+              }
+            } catch {
+              // Fall through to surface git conflict
+            }
+          }
+          const id = conflictIdFor('git-markers', relPath, '');
+          if (!seenConflictIds.has(id)) {
+            seenConflictIds.add(id);
+            conflicts.push({
+              id,
+              kind: 'git-markers',
+              provider: 'git',
+              domain: cls.domain,
+              title: friendlyTitleForPath(relPath, cls.domain),
+              relPath,
+              otherRelPath: relPath,
+              openRoute: resolveOpenRoute(cls, info.markers.oursText),
+              detectedAt: nowIso,
+              currentMtime: null,
+              otherMtime: null,
+              currentWords: wordCount(info.markers.oursText),
+              otherWords: wordCount(info.markers.theirsText),
+              detail: `Git conflict markers (${info.markers.hunkCount} section${info.markers.hunkCount === 1 ? '' : 's'})`,
+            });
+          }
+        }
+      }
+    }
+
+    // 3. Recurse into subdirectories (skipping version blobs & hidden/trash directories).
+    if (recursive) {
+      for (const dir of dirEntries) {
+        if (dir.name.startsWith('.')) continue;
+        if (dir.name === 'versions' && relPrefix.startsWith('manuscripts/')) continue;
+        const childRel = relPrefix ? `${relPrefix}/${dir.name}` : dir.name;
+        await inspectDirectory(path.join(dirAbs, dir.name), childRel, { recursive: true });
+      }
+    }
+  }
+
+  // Scan archive root non-recursively (catches `state.json` conflicts & root placeholders).
+  await inspectDirectory(base, '', { recursive: false });
+  // Scan every user archive root recursively.
+  for (const rootRel of USER_SCAN_ROOTS) {
+    const abs = path.join(base, ...rootRel.split('/'));
+    const st = await safeStat(abs);
+    if (st && st.isDirectory()) {
+      await inspectDirectory(abs, rootRel, { recursive: true });
+    }
+  }
+
+  conflicts.sort((a, b) => a.relPath.localeCompare(b.relPath, 'en') || a.id.localeCompare(b.id, 'en'));
+
+  const state = syncMonitors.get(archiveKey(base));
+  const peers = await listActivePeers(base, {
+    selfInstanceId: state ? state.instanceId : null,
+  });
+  const summary = {
+    machineId: PROCESS_MACHINE_ID,
+    multipleOpen: peers.length > 0,
+    peers,
+    conflictsCount: conflicts.length,
+    placeholders,
+    incomplete: incomplete.map(x => ({ ...x, openRoute: classifyArchiveFile(x.relPath).openRoute })),
+    nameIssues,
+    autoMerged,
+    cacheCleaned,
+    mergedRelPaths,
+    lastReconcileAt: nowIso,
+  };
+
+  for (const key of [...fileCheckCache.keys()]) {
+    if (!seenFilesThisPass.has(key)) fileCheckCache.delete(key);
+  }
+  for (const c of conflicts) {
+    for (const rel of [c.relPath, c.otherRelPath]) {
+      if (!rel) continue;
+      const abs = safeResolve(base, ...rel.split('/'));
+      const st = await safeStat(abs);
+      if (st) conflictFileStats.set(abs, { mtimeMs: st.mtimeMs, size: st.size });
+    }
+  }
+
+  if (state) {
+    state.lastStatus = summary;
+    state.lastConflicts = conflicts;
+    state.lastSnapshot = {
+      dirMtimes: visitedDirMtimes,
+      conflictFileStats,
+      incompleteCount: incomplete.length,
+      autoMerge,
+      status: summary,
+      conflicts,
+    };
+    if (incomplete.length > 0) {
+      scheduleIncompleteRetry(base, state);
+    } else {
+      state.retryAttempt = 0;
+      if (state.retryTimer) {
+        clearTimeout(state.retryTimer);
+        state.retryTimer = null;
+      }
+    }
+  }
+
+  if (autoMerged > 0 && typeof onAutoMerged === 'function') {
+    await onAutoMerged(mergedRelPaths);
+  }
+
+  return { status: summary, conflicts };
+}
+
+function scheduleIncompleteRetry(archiveDir, state) {
+  if (state.stopped || state.retryTimer) return;
+  if (state.retryAttempt >= INCOMPLETE_RETRY_DELAYS_MS.length) return;
+  const delay = INCOMPLETE_RETRY_DELAYS_MS[state.retryAttempt++];
+  const timer = setTimeout(() => {
+    state.retryTimer = null;
+    if (state.stopped) return;
+    reconcileSyncArchive(archiveDir, {
+      autoMerge: true,
+      cleanCache: false,
+      onAutoMerged: state.onAutoMerged,
+    })
+      .then((res) => {
+        if (typeof state.onRetryComplete === 'function') {
+          state.onRetryComplete(res);
+        }
+      })
+      .catch(() => {});
+  }, delay);
+  if (typeof timer.unref === 'function') timer.unref();
+  state.retryTimer = timer;
+}
+
+/**
+ * Load full side-by-side detail (both texts + line diff + allowed actions) for one conflict id.
+ */
+export async function getSyncConflictDetail(archiveDir, conflictId) {
+  const base = path.resolve(archiveDir);
+  invalidateSyncCache(base);
+  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
+  const item = conflicts.find((c) => c.id === conflictId);
+  if (!item) return null;
+
+  const currentAbs = safeResolve(base, ...item.relPath.split('/'));
+  const otherAbs = safeResolve(base, ...item.otherRelPath.split('/'));
+
+  let currentText = '';
+  let otherText = '';
+  let currentBy = null;
+  let otherBy = null;
+  let currentRev = null;
+  let otherRev = null;
+  let currentMtime = item.currentMtime;
+  let otherMtime = item.otherMtime;
+
+  if (item.kind === 'git-markers') {
+    const info = await inspectFileIntegrity(currentAbs, path.posix.basename(item.relPath));
+    if (info.status === 'git-markers') {
+      currentText = info.markers.oursText;
+      otherText = info.markers.theirsText;
+      currentBy = info.markers.oursLabel && info.markers.oursLabel !== 'HEAD' ? info.markers.oursLabel : null;
+      otherBy = info.markers.theirsLabel && info.markers.theirsLabel !== 'incoming' ? info.markers.theirsLabel : null;
+      currentRev = info.buf ? contentRevision(info.buf) : null;
+      otherRev = currentRev;
+      currentMtime = null;
+      otherMtime = null;
+    }
+  } else {
+    const curRead = await safeReadBuffer(currentAbs);
+    const othRead = await safeReadBuffer(otherAbs);
+    currentText = curRead ? curRead.buf.toString('utf8') : '';
+    otherText = othRead ? othRead.buf.toString('utf8') : '';
+    currentRev = curRead ? contentRevision(curRead.buf) : null;
+    otherRev = othRead ? contentRevision(othRead.buf) : null;
+    currentBy = null;
+    otherBy = item.otherBy || null;
+  }
+
+  let recordConflicts = null;
+  const cls = classifyArchiveFile(item.relPath);
+  if (item.kind === 'jsonl-record' || (item.kind === 'git-markers' && cls.isAppendOnlyJsonl)) {
+    const merged = mergeJsonlContent(currentText, otherText, { domain: item.domain });
+    recordConflicts = merged.recordConflicts;
+  }
+
+  const diff = computeLineDiff(currentText, otherText);
+  const rev = { current: currentRev, other: otherRev };
+
+  return {
+    ...makeConflictSummary(item),
+    rev,
+    current: {
+      by: currentBy,
+      relPath: item.relPath,
+      mtime: currentMtime,
+      rev: currentRev,
+      words: wordCount(currentText),
+      text: currentText,
+    },
+    other: {
+      by: otherBy,
+      relPath: item.otherRelPath,
+      mtime: otherMtime,
+      rev: otherRev,
+      words: wordCount(otherText),
+      text: otherText,
+    },
+    diff,
+    ...(recordConflicts ? { recordConflicts } : {}),
+    actions: ['keep-current', 'keep-other', 'keep-both', 'save-merged'],
+  };
+}
+
+async function allocateNonConflictSibling(dirAbs, baseName, requestedName = null, { domain = 'other' } = {}) {
+  const entries = await safeReadDir(dirAbs);
+  const existingKeys = new Set(entries.map((e) => canonicalPathKey(e.name)));
+  const siblingNames = entries.map((e) => e.name);
+
+  if (typeof requestedName === 'string' && requestedName.trim()) {
+    const clean = path.posix.basename(requestedName.trim().replace(/\\/g, '/')).normalize('NFC');
+    if (!clean || clean.startsWith('.') || checkPortableFilename(clean).length > 0) {
+      throw httpError(400, 'Invalid keepBothName.');
+    }
+    if (existingKeys.has(canonicalPathKey(clean))) {
+      throw httpError(409, `A file named "${clean}" already exists.`);
+    }
+    if (parseConflictFilename(clean, siblingNames) !== null) {
+      throw httpError(400, 'Chosen file name looks like a sync conflict copy; choose another name.');
+    }
+    return clean;
+  }
+
+  const ext = path.posix.extname(baseName);
+  let stem = (ext ? baseName.slice(0, -ext.length) : baseName).normalize('NFC');
+  // For manuscript chapters, strip leading chapter number (e.g. `01-opening` -> `opening`) so
+  // `discoverUnlistedChapters` treats the kept sibling as a new chapter rather than an interrupted-rename leftover.
+  if (domain === 'manuscript') {
+    const stripped = stem.replace(/^\d+[-_\s]*/, '').trim();
+    stem = stripped || 'chapter';
+  }
+  for (let n = 1; n <= 999; n++) {
+    const suffix = n === 1 ? '-other' : `-other-${n}`;
+    const candidate = `${stem}${suffix}${ext}`;
+    if (!existingKeys.has(canonicalPathKey(candidate)) && parseConflictFilename(candidate, siblingNames) === null) {
+      return candidate;
+    }
+  }
+  throw httpError(500, 'Could not allocate a sibling file name.');
+}
+
+async function snapshotManuscriptBeforeReplace(archiveDir, relPath) {
+  const parts = normalizeNfcPath(relPath).split('/');
+  if (parts[0] !== 'manuscripts' || parts.length < 3) return;
+  const msId = parts[1];
+  try {
+    await withManuscriptLock(archiveDir, msId, async () => {
+      const metaPath = manuscriptMetaPath(archiveDir, msId);
+      const raw = await fs.readFile(metaPath, 'utf8').catch(() => null);
+      if (!raw) return;
+      const meta = JSON.parse(raw);
+      await createVersionSnapshot(archiveDir, msId, {
+        meta,
+        name: 'Before conflict resolution',
+        auto: true,
+      });
+    });
+  } catch {
+    // Non-fatal: copyToTrash still preserves the file before replacement.
+  }
+}
+
+/**
+ * Safely resolve a conflict by id. Every replaced or retired file is moved or copied into
+ * `<archive>/.trash/` (never permanently deleted), and manuscript chapters capture a version first.
+ */
+export async function resolveSyncConflict(archiveDir, conflictId, body = {}) {
+  const base = path.resolve(archiveDir);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    throw httpError(400, 'Request body must be a JSON object.');
+  }
+  const choice = String(body.choice || '').trim();
+  if (!['keep-current', 'keep-other', 'keep-both', 'save-merged'].includes(choice)) {
+    throw httpError(400, 'choice must be keep-current, keep-other, keep-both, or save-merged.');
+  }
+  if (choice === 'save-merged' && typeof body.mergedText !== 'string') {
+    throw httpError(400, 'mergedText is required when choice is save-merged.');
+  }
+
+  const detail = await getSyncConflictDetail(base, conflictId);
+  if (!detail) {
+    throw httpError(404, 'Conflict not found.');
+  }
+
+  // Optimistic revision check: if either file changed since GET /api/sync/conflicts/:id,
+  // refuse with 409 and return the fresh conflict detail so nothing unseen is decided on.
+  if (body.rev !== undefined && body.rev !== null) {
+    const expected = body.rev;
+    let stale = false;
+    if (typeof expected === 'object' && !Array.isArray(expected)) {
+      if ('current' in expected && expected.current !== detail.rev.current) stale = true;
+      if ('other' in expected && expected.other !== detail.rev.other) stale = true;
+    } else {
+      stale = true;
+    }
+    if (stale) {
+      const err = httpError(409, 'One of the files changed since you opened this conflict.');
+      err.conflict = detail;
+      throw err;
+    }
+  }
+
+  const currentAbs = safeResolve(base, ...detail.relPath.split('/'));
+  const otherAbs = safeResolve(base, ...detail.otherRelPath.split('/'));
+  const trashedPaths = [];
+  let createdPath = null;
+
+  const trackTrash = (res) => {
+    const p = typeof res === 'string' ? res : res?.trashPath;
+    if (p) {
+      trashedPaths.push(path.relative(base, p).replace(/\\/g, '/'));
+    }
+  };
+
+  if (detail.domain === 'manuscript' && (choice === 'keep-other' || choice === 'save-merged')) {
+    await snapshotManuscriptBeforeReplace(base, detail.relPath);
+  }
+
+  const isJsonlGitConflict = detail.kind === 'git-markers' && classifyArchiveFile(detail.relPath).isAppendOnlyJsonl;
+
+  if (detail.kind === 'jsonl-record' || isJsonlGitConflict) {
+    const isFilePair = detail.kind === 'jsonl-record';
+    if (choice === 'save-merged') {
+      for (const line of body.mergedText.replace(/\r\n/g, '\n').split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          JSON.parse(line);
+        } catch {
+          throw httpError(400, 'mergedText for a .jsonl file must contain valid JSON on every line.');
+        }
+      }
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      await atomicWriteFile(currentAbs, body.mergedText.endsWith('\n') || !body.mergedText ? body.mergedText : `${body.mergedText}\n`, 'utf8');
+      if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
+    } else {
+      const merged = mergeJsonlContent(detail.current.text, detail.other.text, { domain: detail.domain });
+      let finalText = merged.mergedText;
+      if (choice === 'keep-other') {
+        const rev = mergeJsonlContent(detail.other.text, detail.current.text, { domain: detail.domain });
+        finalText = rev.mergedText;
+      } else if (choice === 'keep-both') {
+        // Keep current's records + all non-conflicting records from both sides, AND append each
+        // conflicting `other` record with a deterministic unique id inside the SAME .jsonl file!
+        const extraLines = [];
+        for (const rc of merged.recordConflicts) {
+          const suffix = crypto.createHash('sha256').update(JSON.stringify(rc.other)).digest('hex').slice(0, 6);
+          const cloned = { ...rc.other, id: `${rc.id}-${suffix}` };
+          extraLines.push(JSON.stringify(cloned));
+        }
+        finalText = finalText + (extraLines.length > 0 ? extraLines.join('\n') + '\n' : '');
+      }
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      await atomicWriteFile(currentAbs, finalText, 'utf8');
+      if (isFilePair) trackTrash(await moveToTrash(base, otherAbs));
+    }
+  } else if (detail.kind === 'git-markers') {
+    trackTrash(await copyToTrash(base, currentAbs));
+    if (choice === 'keep-current') {
+      await atomicWriteFile(currentAbs, detail.current.text, 'utf8');
+    } else if (choice === 'keep-other') {
+      await atomicWriteFile(currentAbs, detail.other.text, 'utf8');
+    } else if (choice === 'keep-both') {
+      await atomicWriteFile(currentAbs, detail.current.text, 'utf8');
+      const dirAbs = path.dirname(currentAbs);
+      const siblingName = await allocateNonConflictSibling(dirAbs, path.basename(currentAbs), body.keepBothName, { domain: detail.domain });
+      const siblingAbs = path.join(dirAbs, siblingName);
+      await atomicWriteFile(siblingAbs, detail.other.text, 'utf8');
+      createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
+    } else if (choice === 'save-merged') {
+      await atomicWriteFile(currentAbs, body.mergedText, 'utf8');
+    }
+  } else if (detail.kind === 'name-collision') {
+    const sameInode = await areSameFile(currentAbs, otherAbs);
+    const nfcAbs = safeResolve(base, ...normalizeNfcPath(detail.relPath).split('/'));
+    if (choice === 'keep-current') {
+      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
+    } else if (choice === 'keep-other') {
+      const otherFullBuf = await fs.readFile(otherAbs).catch(() => Buffer.from(detail.other.text, 'utf8'));
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
+      await atomicWriteFile(nfcAbs, otherFullBuf);
+    } else if (choice === 'keep-both') {
+      const dirAbs = path.dirname(currentAbs);
+      const siblingName = await allocateNonConflictSibling(dirAbs, path.basename(nfcAbs), body.keepBothName, { domain: detail.domain });
+      const siblingAbs = path.join(dirAbs, siblingName);
+      if (sameInode) {
+        const otherFullBuf = await fs.readFile(otherAbs).catch(() => Buffer.from(detail.other.text, 'utf8'));
+        await atomicWriteFile(siblingAbs, otherFullBuf);
+      } else {
+        await renameWithRetry(otherAbs, siblingAbs);
+      }
+      createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
+    } else if (choice === 'save-merged') {
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      if (!sameInode) trackTrash(await moveToTrash(base, otherAbs));
+      await atomicWriteFile(nfcAbs, body.mergedText, 'utf8');
+    }
+  } else {
+    // Standard `file-copy` conflict (Syncthing, Dropbox, OneDrive, iCloud, Git .orig, Alexandria .conflict-*)
+    if (choice === 'keep-current') {
+      trackTrash(await moveToTrash(base, otherAbs));
+    } else if (choice === 'keep-other') {
+      const otherFullBuf = await fs.readFile(otherAbs).catch(() => Buffer.from(detail.other.text, 'utf8'));
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      await atomicWriteFile(currentAbs, otherFullBuf);
+      trackTrash(await moveToTrash(base, otherAbs));
+    } else if (choice === 'keep-both') {
+      const dirAbs = path.dirname(currentAbs);
+      const siblingName = await allocateNonConflictSibling(dirAbs, path.basename(currentAbs), body.keepBothName, { domain: detail.domain });
+      const siblingAbs = path.join(dirAbs, siblingName);
+      await renameWithRetry(otherAbs, siblingAbs);
+      createdPath = path.relative(base, siblingAbs).replace(/\\/g, '/');
+    } else if (choice === 'save-merged') {
+      if (await safeStat(currentAbs)) trackTrash(await copyToTrash(base, currentAbs));
+      await atomicWriteFile(currentAbs, body.mergedText, 'utf8');
+      trackTrash(await moveToTrash(base, otherAbs));
+    }
+  }
+
+  invalidateSyncCache(base);
+  const after = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
+  return {
+    ok: true,
+    id: conflictId,
+    choice,
+    keptPath: detail.relPath,
+    trashedPaths,
+    ...(createdPath ? { createdPath } : {}),
+    remainingCount: after.conflicts.length,
+  };
+}
+
+/**
+ * Save an unsaved draft right beside `relPath` as an Alexandria side-by-side conflict copy
+ * (e.g. when a live save hits 409 because another computer edited the same page while it was open).
+ */
+export async function saveConflictCopy(archiveDir, { relPath, text, label = null } = {}) {
+  const base = path.resolve(archiveDir);
+  if (typeof relPath !== 'string' || !relPath.trim()) {
+    throw httpError(400, 'relPath is required.');
+  }
+  if (typeof text !== 'string') {
+    throw httpError(400, 'text must be a string.');
+  }
+  const cleanRel = path.posix.normalize(normalizeNfcPath(relPath)).replace(/^\/+/, '');
+  const segs = cleanRel.split('/').filter(Boolean);
+  if (
+    !cleanRel ||
+    cleanRel === '.' ||
+    cleanRel === '..' ||
+    cleanRel.startsWith('../') ||
+    segs.some((s) => s === '.' || s === '..' || s.startsWith('.')) ||
+    segs[0] === 'trash'
+  ) {
+    throw httpError(400, 'Invalid archive path.');
+  }
+
+  const targetAbs = safeResolve(base, ...segs);
+  const targetSt = await safeStat(targetAbs);
+  if (!targetSt) {
+    throw httpError(404, 'Archive file not found.');
+  }
+  if (!targetSt.isFile()) {
+    throw httpError(400, 'relPath must point to a file, not a folder.');
+  }
+  const dirAbs = path.dirname(targetAbs);
+  const baseName = path.basename(targetAbs);
+  const ext = path.posix.extname(baseName);
+  const stem = ext ? baseName.slice(0, -ext.length) : baseName;
+
+  const now = new Date();
+  const ymd = now.toISOString().slice(0, 10).replace(/-/g, '');
+  const hms = now.toISOString().slice(11, 19).replace(/:/g, '');
+  const tag = (typeof label === 'string' && label.trim()
+    ? label.trim().replace(/[^A-Za-z0-9_-]+/g, '-').slice(0, 24)
+    : PROCESS_MACHINE_ID
+  ).replace(/^-+|-+$/g, '') || 'copy';
+
+  let conflictName = `${stem}.conflict-${ymd}-${hms}-${tag}${ext}`;
+  let suffix = 2;
+  while (await safeStat(path.join(dirAbs, conflictName))) {
+    conflictName = `${stem}.conflict-${ymd}-${hms}-${tag}-${suffix++}${ext}`;
+  }
+
+  const conflictAbs = path.join(dirAbs, conflictName);
+  await atomicWriteFile(conflictAbs, text, 'utf8');
+  const otherRelPath = path.relative(base, conflictAbs).replace(/\\/g, '/');
+
+  invalidateSyncCache(base);
+  const { conflicts } = await reconcileSyncArchive(base, { autoMerge: false, cleanCache: false, force: true });
+  const created = conflicts.find(
+    (c) => canonicalPathKey(c.otherRelPath) === canonicalPathKey(otherRelPath)
+  );
+  return {
+    conflict: created ? makeConflictSummary(created) : null,
+    relPath: cleanRel,
+    otherRelPath,
+  };
+}
+
+/**
+ * Start background peer presence heartbeat + initial sync protection & reconciliation for a server.
+ */
+export function startSyncMonitor(
+  archiveDir,
+  { onAutoMerged = null, onRetryComplete = null, isBusy = null } = {}
+) {
+  const base = path.resolve(archiveDir);
+  const key = archiveKey(base);
+  const existing = syncMonitors.get(key);
+  if (existing && !existing.stopped) {
+    existing.refCount += 1;
+    return existing;
+  }
+
+  const startedAt = new Date().toISOString();
+  const instanceId = `${PROCESS_MACHINE_ID}-${process.pid}-${crypto.randomBytes(3).toString('hex')}`;
+  const state = {
+    archiveDir: base,
+    instanceId,
+    refCount: 1,
+    stopped: false,
+    startedAt,
+    heartbeatTimer: null,
+    initTimer: null,
+    retryTimer: null,
+    retryAttempt: 0,
+    lastStatus: null,
+    lastConflicts: [],
+    onAutoMerged,
+    onRetryComplete,
+  };
+  syncMonitors.set(key, state);
+
+  state.readyPromise = ensureCacheSyncProtection(base)
+    .then(() => writePeerHeartbeat(base, { instanceId, startedAt }))
+    .catch(() => {});
+
+  // Defer background reconciliation briefly so cold startup and indexing never share the event loop.
+  const runDeferredReconcile = () => {
+    state.initTimer = null;
+    if (state.stopped) return;
+    if (typeof isBusy === 'function' && isBusy()) {
+      state.initTimer = setTimeout(runDeferredReconcile, 1500);
+      if (typeof state.initTimer.unref === 'function') state.initTimer.unref();
+      return;
+    }
+    reconcileSyncArchive(base, { autoMerge: true, cleanCache: false, onAutoMerged }).catch(() => {});
+  };
+  state.initTimer = setTimeout(runDeferredReconcile, 2000);
+  if (typeof state.initTimer.unref === 'function') state.initTimer.unref();
+
+  const hb = setInterval(() => {
+    if (state.stopped) return;
+    writePeerHeartbeat(base, { instanceId, startedAt }).catch(() => {});
+  }, PEER_HEARTBEAT_MS);
+  if (typeof hb.unref === 'function') hb.unref();
+  state.heartbeatTimer = hb;
+
+  return state;
+}
+
+/**
+ * Stop peer presence heartbeat, cancel retry timers, and remove our presence file on server close.
+ */
+export async function stopSyncMonitor(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const key = archiveKey(base);
+  const state = syncMonitors.get(key);
+  if (!state) return;
+
+  state.refCount -= 1;
+  if (state.refCount > 0) return;
+
+  state.stopped = true;
+  if (state.heartbeatTimer) {
+    clearInterval(state.heartbeatTimer);
+    state.heartbeatTimer = null;
+  }
+  if (state.initTimer) {
+    clearTimeout(state.initTimer);
+    state.initTimer = null;
+  }
+  if (state.retryTimer) {
+    clearTimeout(state.retryTimer);
+    state.retryTimer = null;
+  }
+  syncMonitors.delete(key);
+  archiveFileCheckCaches.delete(key);
+  await removePeerHeartbeat(base, { instanceId: state.instanceId });
+}
+
+/**
+ * Return current live sync status (refreshing peers and conflicts).
+ */
+export async function getSyncStatus(archiveDir, { autoMerge = true } = {}) {
+  const res = await reconcileSyncArchive(archiveDir, { autoMerge, cleanCache: false });
+  return res.status;
+}
+
+/**
+ * Return the list of current conflicts (summary shape).
+ */
+export async function listSyncConflicts(archiveDir, { autoMerge = true } = {}) {
+  const res = await reconcileSyncArchive(archiveDir, { autoMerge, cleanCache: false });
+  return res.conflicts.map(makeConflictSummary);
+}

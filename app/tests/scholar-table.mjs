@@ -667,6 +667,49 @@ await check('Regression: real streamAgentReply path (useMcp=false), chapter & bl
       for (const id of createdIds) {
         assert.ok(afterConc.json.rows.some((r) => r.rowKey === id), `Concurrent pin "${id}" survived`);
       }
+
+      // 6. Follow-up #37 fixes:
+      // (a) Book author disclosed in preview willSend
+      assert.ok(
+        prev.json.cells[0].willSend.some((w) => w.kind === 'book' && w.text.includes('Phaedrus') && w.text.includes('Plato')),
+        'Book title and author disclosed in preview willSend'
+      );
+
+      // (b) Excluded chapters/blocks carry human-readable titles in preview & outbound log
+      assert.ok(blockPrev.json.excluded.some((e) => e.ref === 't-charts-1:1' && e.title.includes('Northern Sea Charts') && e.title.includes('Soundings')));
+      const outLogLines = (await fs.readFile(path.join(archiveDir, 'privacy', 'outbound.jsonl'), 'utf8')).trim().split('\n').map((l) => JSON.parse(l));
+      const chartsOut = outLogLines.find((r) => Array.isArray(r.excluded) && r.excluded.some((e) => e.ref === 't-charts-1:1'));
+      assert.ok(chartsOut && chartsOut.excluded.some((e) => e.title && e.title.includes('Northern Sea Charts')), 'Human title preserved in outbound excluded log');
+
+      // (c) Manual quote on a Library book without textId/blockId is verified against disk (invented rejected, verbatim auto-located)
+      const inventedLib = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, {
+        rowKey: 'w-charts',
+        questionId: q1.id,
+        quote: 'A sentence no book in the archive contains.',
+      });
+      assert.equal(inventedLib.status, 400, 'Invented quote on Library book without textId/blockId is rejected');
+
+      const autoLoc = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, {
+        rowKey: 'w-charts',
+        questionId: q1.id,
+        quote: 'Surveyors kept blank paper beside every coastline',
+      });
+      assert.equal(autoLoc.status, 201, 'Verbatim quote on Library book without textId/blockId is auto-located');
+      assert.equal(autoLoc.json.entry.textId, 't-charts-1');
+      assert.equal(autoLoc.json.entry.blockId, 't-charts-1:0');
+      assert.equal(autoLoc.json.entry.page, 'p. 42');
+
+      // (d) Kept agent-proposed entry preserves agent provenance & attributes agent's short note in Word and CSV exports
+      const keptNote = (await listResearchNotes(archiveDir, proj.id)).find((n) => n.proposedBy === 'claude');
+      assert.ok(keptNote, 'Agent-proposed note exists');
+      await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells/${keptNote.id}/keep`);
+      const keptDocx = await exportReadingTableDocx(archiveDir, proj.id, { includeProposed: false });
+      const keptXml = readZipEntries(keptDocx.buffer).get('word/document.xml').toString('utf8');
+      assert.ok(keptXml.includes('Proposed by Claude Code, kept'), 'Word export preserves agent provenance after Keep');
+      assert.ok(keptXml.includes('Claude Code: Via streamAgentReply'), 'Word export attributes agent short note');
+      const keptCsv = (await exportReadingTableCsv(archiveDir, proj.id, { includeProposed: false })).buffer.toString('utf8');
+      assert.ok(keptCsv.includes('Proposed by Claude Code, kept'), 'CSV export preserves agent provenance after Keep');
+      assert.ok(keptCsv.includes('Claude Code: Via streamAgentReply'), 'CSV export attributes agent short note');
     } finally {
       await srv.close();
     }
