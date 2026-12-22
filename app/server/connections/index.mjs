@@ -1,0 +1,587 @@
+// High-level connections orchestrator combining local candidates, privacy filtering,
+// verdict learning, daily usage ceiling enforcement, real-agent judgement, and storage.
+
+import path from 'node:path';
+import { loadArchive } from '../archive.mjs';
+import { todayIso } from '../fs-atomic.mjs';
+import { buildCandidateBetween, generateCandidates } from './candidates.mjs';
+import {
+  answerContestedDiscovery,
+  assertIsolatedJudgeAgent,
+  checkRefsPrivacy,
+  discoveryPrivacyCheckItems,
+  judgeCandidate,
+  normalizeAgentId,
+  verifyDiscoveryNodesInArchive,
+} from './judge.mjs';
+import { buildLearningProfile, extractFeedbackTerms } from './learning.mjs';
+import {
+  getDiscovery,
+  getDiscoverySettings,
+  listDiscoveries,
+  loadAllDiscoveries,
+  recordFeedback,
+  recordJudgedPair,
+  releaseUsageSlot,
+  reserveUsageSlot,
+  saveDiscovery,
+  updateDiscovery,
+  updateDiscoverySettings,
+  VALID_VERDICTS,
+} from './store.mjs';
+import { canonicalPairKey } from './text-utils.mjs';
+import { resolveArchiveRefText } from './units.mjs';
+
+const VERDICT_SET = new Set(VALID_VERDICTS);
+const ERROR_COOLDOWN_MS = 10 * 60 * 1000;
+const inFlightPairs = new Set();
+const recentPairErrors = new Map();
+
+function cooldownKey(archiveDir, pairKey) {
+  return `${path.resolve(archiveDir)}::${pairKey}`;
+}
+
+function isInErrorCooldown(archiveDir, pairKey) {
+  const k = cooldownKey(archiveDir, pairKey);
+  const ts = recentPairErrors.get(k);
+  if (!ts) return false;
+  if (Date.now() - ts > ERROR_COOLDOWN_MS) {
+    recentPairErrors.delete(k);
+    return false;
+  }
+  return true;
+}
+
+function markPairError(archiveDir, pairKey) {
+  if (!pairKey) return;
+  recentPairErrors.set(cooldownKey(archiveDir, pairKey), Date.now());
+  if (recentPairErrors.size > 500) {
+    const oldest = recentPairErrors.keys().next().value;
+    if (oldest) recentPairErrors.delete(oldest);
+  }
+}
+
+function httpError(statusCode, message) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
+
+/**
+ * Look for one real discovery across the archive (or `about` one ref, or `between` two refs).
+ * Enforces `settings.mode !== 'off'` (unless `allowWhenOff: true`), privacy exclusions,
+ * non-repetition of refused/contested/existing pairs (including concurrent in-flight pairs),
+ * and atomic daily agent-call ceiling. Emits `onLooking` as each real candidate is tried.
+ * "None" is an ordinary, honest outcome.
+ */
+export async function lookForDiscovery(
+  archiveDir,
+  {
+    between = null,
+    about = null,
+    agent = null,
+    maxAttempts = 4,
+    onLooking = null,
+    signal = null,
+    runner = null,
+    archive = null,
+    date = todayIso(),
+    allowWhenOff = false,
+  } = {}
+) {
+  const settings = await getDiscoverySettings(archiveDir, { date });
+  const chosenAgent = normalizeAgentId(agent || settings.agent || 'claude');
+  if (!chosenAgent) {
+    throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
+  }
+  if (typeof runner !== 'function') {
+    assertIsolatedJudgeAgent(chosenAgent);
+  }
+
+  if (settings.mode === 'off' && !allowWhenOff) {
+    return {
+      status: 'none',
+      modeOff: true,
+      reason: 'Discoveries are turned off. Switch mode to "ask" or "daily" in settings first.',
+      attempts: 0,
+    };
+  }
+
+  if (settings.usedToday >= settings.ceiling) {
+    return {
+      status: 'none',
+      reason: `Daily ceiling of ${settings.ceiling} agent calls reached (${settings.usedToday}/${settings.ceiling} used today).`,
+      attempts: 0,
+      ceilingReached: true,
+    };
+  }
+
+  const loadedArchive = archive || await loadArchive(archiveDir);
+  const profile = await buildLearningProfile(archiveDir, { archive: loadedArchive, includeTasteDigest: true });
+  const existingDiscoveries = await loadAllDiscoveries(archiveDir);
+  const existingByPairKey = new Map();
+  for (const d of existingDiscoveries) {
+    if (d?.pairKey) existingByPairKey.set(d.pairKey, d);
+  }
+
+  const localModelName = settings.localEmbeddings?.enabled && settings.localEmbeddings?.model
+    ? settings.localEmbeddings.model
+    : null;
+
+  let candidates = [];
+  if (Array.isArray(between) && between.length === 2) {
+    const [refA, refB] = between;
+    const direct = await buildCandidateBetween(loadedArchive, refA, refB, {
+      archiveDir,
+      localModelName,
+      useCache: true,
+    });
+    if (!direct) {
+      return { status: 'none', reason: 'Could not resolve both requested passages in the archive.', attempts: 0 };
+    }
+    const priv = await checkRefsPrivacy(archiveDir, [direct.left, direct.right], { archive: loadedArchive });
+    if (!priv.allowed) {
+      return {
+        status: 'none',
+        blocked: true,
+        reason: priv.excluded[0]?.reason || 'One of those passages is marked never to be sent to agents.',
+        attempts: 0,
+      };
+    }
+    const existing = existingByPairKey.get(direct.key);
+    if (existing) {
+      if (existing.status === 'contested') {
+        return {
+          status: 'none',
+          alreadyContested: true,
+          existingDiscoveryId: existing.id,
+          reason: 'You already contested this connection; contested discoveries are answered rather than repeated.',
+          attempts: 0,
+        };
+      }
+      if (existing.status === 'dismissed') {
+        return {
+          status: 'none',
+          alreadyDismissed: true,
+          existingDiscoveryId: existing.id,
+          reason: 'You already dismissed this connection. Undo the dismissal if you want to revisit it.',
+          attempts: 0,
+        };
+      }
+      return {
+        status: 'none',
+        duplicate: true,
+        existingDiscoveryId: existing.id,
+        reason: `A discovery for these exact passages already exists (${existing.id}).`,
+        attempts: 0,
+      };
+    }
+    candidates = [direct];
+  } else {
+    const candRes = await generateCandidates(loadedArchive, {
+      archiveDir,
+      about: about || null,
+      excludeKeys: profile.excludedKeys,
+      preferences: profile.preferences,
+      localModelName,
+      limit: Math.max(24, maxAttempts * 8),
+      useCache: true,
+    });
+    // Filter out already-discovered ref pairs, privacy-excluded passages, and pairs in error cooldown
+    for (const c of candRes.candidates) {
+      const refPair = canonicalPairKey(c.left.ref, c.right.ref);
+      if (profile.excludedRefPairs.has(refPair)) continue;
+      if (isInErrorCooldown(archiveDir, c.key)) continue;
+      const priv = await checkRefsPrivacy(archiveDir, [c.left, c.right], { archive: loadedArchive });
+      if (!priv.allowed) continue;
+      candidates.push(c);
+      if (candidates.length >= Math.max(1, maxAttempts * 2)) break;
+    }
+  }
+
+  if (candidates.length === 0) {
+    return {
+      status: 'none',
+      reason: 'No eligible unjudged passage pairs were found in the archive.',
+      attempts: 0,
+    };
+  }
+
+  const maxToTry = Math.max(1, Number(maxAttempts) || 4);
+  let attempts = 0;
+  let lastReason = 'None of the candidate pairs held up as a genuine connection.';
+
+  for (let i = 0; i < candidates.length && attempts < maxToTry; i++) {
+    if (signal?.aborted) {
+      return { status: 'none', aborted: true, reason: 'Search was cancelled.', attempts };
+    }
+
+    const cand = candidates[i];
+    const flightKey = cooldownKey(archiveDir, cand.key);
+    if (inFlightPairs.has(flightKey)) {
+      lastReason = 'That passage pair is already being checked.';
+      continue;
+    }
+    inFlightPairs.add(flightKey);
+
+    let slot = null;
+    try {
+      slot = await reserveUsageSlot(archiveDir, {
+        agent: chosenAgent,
+        purpose: 'judge',
+        pairKey: cand.key,
+        date,
+      });
+      if (!slot.allowed) {
+        return {
+          status: 'none',
+          reason: `Daily ceiling of ${slot.ceiling} agent calls reached.`,
+          attempts,
+          ceilingReached: true,
+        };
+      }
+
+      attempts += 1;
+      if (typeof onLooking === 'function') {
+        try {
+          await onLooking({
+            left: {
+              ref: cand.left.ref,
+              workTitle: cand.left.workTitle,
+              author: cand.left.author,
+              quote: cand.left.quote,
+              start: cand.left.start,
+              end: cand.left.end,
+            },
+            right: {
+              ref: cand.right.ref,
+              workTitle: cand.right.workTitle,
+              author: cand.right.author,
+              quote: cand.right.quote,
+              start: cand.right.start,
+              end: cand.right.end,
+            },
+            signal: cand.signal,
+            attempt: attempts,
+            total: Math.min(maxToTry, candidates.length),
+          });
+        } catch (err) {
+          await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+          throw err;
+        }
+      }
+
+      let res;
+      try {
+        res = await judgeCandidate(archiveDir, loadedArchive, cand, {
+          agent: chosenAgent,
+          tasteDigest: '',
+          tasteEntries: profile.tasteEntries,
+          runner,
+          signal,
+          date,
+        });
+      } catch (err) {
+        // Refund ONLY when the call never dispatched to an agent (pre-aborted / invalid / not installed).
+        if (err?.dispatched === false) {
+          await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+        } else {
+          markPairError(archiveDir, cand.key);
+        }
+        throw err;
+      }
+
+      if (res.blocked || (!res.ok && !res.outboundId)) {
+        await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+        lastReason = res.reason || 'Passage is marked never to be sent to agents.';
+        continue;
+      }
+
+      if (res.accepted && res.discovery) {
+        const saved = await saveDiscovery(archiveDir, res.discovery);
+        await recordJudgedPair(archiveDir, {
+          pairKey: cand.key,
+          refA: cand.left.ref,
+          refB: cand.right.ref,
+          signal: cand.signal,
+          accepted: true,
+          discoveryId: saved.id,
+          agent: chosenAgent,
+          date,
+        });
+        return { status: 'found', discovery: saved, attempts };
+      }
+
+      lastReason = res.reason || lastReason;
+      // Record ONLY genuine non-malformed refusals in judged.jsonl so transient garbled replies
+      // never permanently ban a pair; put malformed glitches into temporary cooldown instead.
+      if (!res.malformed) {
+        await recordJudgedPair(archiveDir, {
+          pairKey: cand.key,
+          refA: cand.left.ref,
+          refB: cand.right.ref,
+          signal: cand.signal,
+          accepted: false,
+          agent: chosenAgent,
+          reason: res.reason,
+          date,
+        });
+      } else {
+        markPairError(archiveDir, cand.key);
+      }
+    } finally {
+      inFlightPairs.delete(flightKey);
+    }
+  }
+
+  return { status: 'none', reason: lastReason, attempts };
+}
+
+/**
+ * Record a reader verdict on a discovery ('kept' | 'contested' | 'dismissed' | 'new' undo).
+ * Preserves the reader's verbatim reason without altering a single character.
+ * When `verdict === 'contested'` and `answer === true`, asks an agent to answer the objection
+ * and appends `{ agent, date, stance, text }` to `discovery.answers[]`.
+ */
+export async function applyDiscoveryVerdict(
+  archiveDir,
+  discoveryId,
+  {
+    verdict,
+    reason = '',
+    answer = false,
+    agent = null,
+    runner = null,
+    signal = null,
+    archive = null,
+    date = todayIso(),
+    allowWhenOff = false,
+  } = {}
+) {
+  const cleanVerdict = typeof verdict === 'string' ? verdict.trim().toLowerCase() : '';
+  if (!VERDICT_SET.has(cleanVerdict)) {
+    throw httpError(400, `Invalid verdict "${verdict}". Expected new, kept, contested, or dismissed.`);
+  }
+  if (reason !== undefined && reason !== null && typeof reason !== 'string') {
+    throw httpError(400, 'reason must be a string.');
+  }
+  const verbatimReason = typeof reason === 'string' ? reason : '';
+  if (cleanVerdict === 'contested' && answer) {
+    const pre = await getDiscovery(archiveDir, discoveryId);
+    if (!pre) throw httpError(404, `Discovery ${discoveryId} was not found.`);
+    const hasReason = Boolean(verbatimReason.trim() || pre.response?.text?.trim() || (typeof pre.response === 'string' && pre.response.trim()));
+    if (!hasReason) {
+      throw httpError(400, 'A contested discovery needs a reason before an agent can answer it.');
+    }
+    if (typeof runner !== 'function') {
+      const settings = await getDiscoverySettings(archiveDir, { date });
+      const chosen = normalizeAgentId(agent || pre.agent || settings.agent || 'claude');
+      if (!chosen) throw httpError(400, 'Invalid agent.');
+      assertIsolatedJudgeAgent(chosen);
+    }
+  }
+
+  const updated = await updateDiscovery(archiveDir, discoveryId, (d) => {
+    d.status = cleanVerdict;
+    if ((cleanVerdict === 'contested' || cleanVerdict === 'dismissed') && verbatimReason.trim()) {
+      d.response = { date, verdict: cleanVerdict, text: verbatimReason };
+    } else if (cleanVerdict === 'new') {
+      // Undo restores status to 'new' without deleting any earlier reader response history
+    }
+    return d;
+  });
+
+  // Avoid loading the entire archive on every verdict click when discovery already carries sourceWorks/provenances
+  let provenances = Array.isArray(updated.provenances) ? updated.provenances.slice(0, 2) : [];
+  let workIds = Array.isArray(updated.sourceWorks) ? updated.sourceWorks.slice() : [];
+  let loadedArchive = archive || null;
+  if (provenances.length < 2 || workIds.length === 0) {
+    loadedArchive = loadedArchive || await loadArchive(archiveDir).catch(() => null);
+    if (loadedArchive) {
+      const pList = [];
+      const wList = [];
+      for (const n of (updated.nodes || []).slice(0, 2)) {
+        const resolved = n?.ref ? resolveArchiveRefText(loadedArchive, n.ref) : null;
+        if (resolved?.provenance) pList.push(resolved.provenance);
+        const wid = resolved?.sourceWorkId || resolved?.workId;
+        if (wid) wList.push(wid);
+      }
+      if (pList.length >= 2) provenances = pList;
+      if (wList.length > 0) workIds = [...new Set([...workIds, ...wList])];
+    }
+  }
+
+  await recordFeedback(archiveDir, {
+    discoveryId: updated.id,
+    pairKey: updated.pairKey || null,
+    signal: updated.signal || null,
+    kind: updated.kind || null,
+    provenances,
+    workIds,
+    verdict: cleanVerdict,
+    reason: verbatimReason,
+    terms: extractFeedbackTerms(updated, verbatimReason),
+    date,
+  });
+
+  let finalDiscovery = updated;
+  let answerResult = null;
+  if (cleanVerdict === 'contested' && answer) {
+    const ansRes = await respondToContestedDiscovery(archiveDir, discoveryId, {
+      agent,
+      objection: verbatimReason || undefined,
+      runner,
+      signal,
+      archive: loadedArchive,
+      date,
+      allowWhenOff,
+    });
+    answerResult = ansRes;
+    if (ansRes.discovery) finalDiscovery = ansRes.discovery;
+  }
+
+  return { discovery: finalDiscovery, answerResult };
+}
+
+/**
+ * Ask an agent to answer an already-contested discovery and append the reply to `answers[]`.
+ * Enforces `settings.mode !== 'off'` (unless `allowWhenOff: true`), privacy exclusions
+ * (including persisted sourceWorks/sourceRefs and quote verification against reused note IDs),
+ * and the daily usage ceiling.
+ */
+export async function respondToContestedDiscovery(
+  archiveDir,
+  discoveryId,
+  {
+    agent = null,
+    objection = null,
+    runner = null,
+    signal = null,
+    archive = null,
+    date = todayIso(),
+    allowWhenOff = false,
+  } = {}
+) {
+  const existing = await getDiscovery(archiveDir, discoveryId);
+  if (!existing) throw httpError(404, `Discovery ${discoveryId} was not found.`);
+
+  const settings = await getDiscoverySettings(archiveDir, { date });
+  const chosenAgent = normalizeAgentId(agent || existing.agent || settings.agent || 'claude');
+  if (!chosenAgent) throw httpError(400, 'Invalid agent.');
+  if (typeof runner !== 'function') {
+    assertIsolatedJudgeAgent(chosenAgent);
+  }
+
+  if (settings.mode === 'off' && !allowWhenOff) {
+    return {
+      ok: true,
+      blocked: false,
+      modeOff: true,
+      discovery: existing,
+      answer: null,
+      reason: 'Discoveries are turned off. Switch mode to "ask" or "daily" in settings before asking an agent to answer.',
+    };
+  }
+
+  const loadedArchive = archive || await loadArchive(archiveDir);
+  const priv = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(existing), { archive: loadedArchive });
+  if (!priv.allowed) {
+    return {
+      ok: true,
+      blocked: true,
+      discovery: existing,
+      answer: null,
+      reason: priv.excluded[0]?.reason || 'Passage is marked never to be sent to agents.',
+    };
+  }
+
+  const verified = verifyDiscoveryNodesInArchive(loadedArchive, existing);
+  if (!verified.valid) {
+    return {
+      ok: false,
+      blocked: false,
+      discovery: existing,
+      answer: null,
+      reason: verified.reason,
+    };
+  }
+
+  const slot = await reserveUsageSlot(archiveDir, {
+    agent: chosenAgent,
+    purpose: 'contest-answer',
+    discoveryId: existing.id,
+    date,
+  });
+  if (!slot.allowed) {
+    return {
+      ok: false,
+      blocked: false,
+      ceilingReached: true,
+      discovery: existing,
+      answer: null,
+      reason: `Daily ceiling of ${slot.ceiling} agent calls reached.`,
+    };
+  }
+
+  let ansRes;
+  try {
+    ansRes = await answerContestedDiscovery(archiveDir, loadedArchive, existing, {
+      agent: chosenAgent,
+      objection,
+      runner,
+      signal,
+      date,
+    });
+  } catch (err) {
+    if (err?.dispatched === false) {
+      await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+    }
+    throw err;
+  }
+
+  if (ansRes.blocked || (!ansRes.ok && !ansRes.outboundId)) {
+    await releaseUsageSlot(archiveDir, slot.slotId).catch(() => {});
+  }
+  if (!ansRes.ok || ansRes.blocked || !ansRes.answer) {
+    return { ...ansRes, discovery: existing };
+  }
+
+  const saved = await updateDiscovery(archiveDir, discoveryId, (d) => {
+    d.answers = Array.isArray(d.answers) ? [...d.answers, ansRes.answer] : [ansRes.answer];
+    return d;
+  });
+
+  return { ok: true, blocked: false, discovery: saved, answer: ansRes.answer, outboundId: ansRes.outboundId };
+}
+
+/**
+ * Return graph links for all non-dismissed discoveries with discovery id and reason (`why`).
+ */
+export async function getDiscoveryGraphLinks(archiveDir) {
+  const discoveries = await loadAllDiscoveries(archiveDir);
+  const links = [];
+  for (const d of discoveries) {
+    if (!d || d.status === 'dismissed') continue;
+    const nodes = Array.isArray(d.nodes) ? d.nodes : [];
+    if (nodes.length < 2 || !nodes[0]?.ref || !nodes[1]?.ref) continue;
+    links.push({
+      discovery: d.id,
+      from: nodes[0].ref,
+      to: nodes[1].ref,
+      why: d.thesis || d.title || 'Discovery link',
+      agent: d.agent,
+      strength: d.strength,
+      status: d.status,
+      kind: d.kind,
+    });
+  }
+  return links;
+}
+
+export {
+  getDiscovery,
+  getDiscoverySettings,
+  listDiscoveries,
+  loadAllDiscoveries,
+  updateDiscoverySettings,
+};
