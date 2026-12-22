@@ -91,7 +91,6 @@ document.addEventListener('keydown', e => {
     if (closeGraphSelection()) return;
     if (askOpen()) return closeAsk();
     if (!document.getElementById('hand').hidden) return hand.toggle(false);
-    return;
   }
   if (/^[1-7]$/.test(k) || (e.altKey && /^Digit[1-7]$/.test(e.code))) { const n = +(k.match(/\d/) ? k : e.code.slice(5)); e.preventDefault(); go('#' + PLACES[n - 1].id); return; }
   if (k === '?') { toggleKeys(); return; }
