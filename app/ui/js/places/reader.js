@@ -5,7 +5,7 @@ import { askOpen, openAsk } from '../ask.js';
 import { h, lead } from '../dom.js';
 import { hand } from '../hand.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
-import { emptyState } from '../pieces.js';
+import { emptyState, toast } from '../pieces.js';
 import { go, lastText } from '../router.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
@@ -32,9 +32,26 @@ function glosses(P) {
 // Your marks change in memory at once.
 const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
 
+// A book that came as a PDF can show its pages as they were printed. pdf.js is only brought when they are asked for.
+let lib = null;
+const pdfjs = () => lib ||= import('/ui/vendor/pdfjs/pdf.min.mjs').then(m => { m.GlobalWorkerOptions.workerSrc = '/ui/vendor/pdfjs/pdf.worker.min.mjs'; return m; }).catch(e => { lib = null; throw e; });
+function original(work) {
+  if (work.sourceFormat !== 'pdf') return null;
+  const url = `/api/works/${encodeURIComponent(work.id)}/source`, assets = '/ui/vendor/pdfjs/';
+  return {
+    scan: !!work.scanned, count: work.pageCount,
+    bring: async () => (await pdfjs()).getDocument({ url, httpHeaders: { 'X-Alexandria-Token': localStorage.getItem('alexandria.token') || '' }, disableAutoFetch: true,
+      cMapUrl: assets + 'cmaps/', cMapPacked: true, standardFontDataUrl: assets + 'standard_fonts/', wasmUrl: assets + 'wasm/' }),
+    async save() {
+      try { const r = await fetch(url); if (!r.ok) throw new Error('The PDF could not be opened.'); const at = URL.createObjectURL(await r.blob()); window.open(at, '_blank', 'noopener'); setTimeout(() => URL.revokeObjectURL(at), 60_000); }
+      catch (e) { toast(e.message); }
+    },
+  };
+}
+
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, api, chapter: openChapter, stuck, remember, glosses, go, local: window.localStorage, session: window.sessionStorage,
+  A, store, api, chapter: openChapter, stuck, remember, glosses, go, original, local: window.localStorage, session: window.sessionStorage,
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',

@@ -37,7 +37,7 @@ kit.registerTheme({
     ornament(el, ctx) { if (!['graph', 'agent-memory', 'library'].includes(ctx.surface)) washes(el); },
     // Page furniture: one vine down the outside of your margin, a leaf at every note you wrote.
     furniture(el, ctx) {
-      const P = ctx.page; if (!P || !P.items) return;
+      const P = ctx.page; if (!P || !P.items || !P.right.offsetWidth) return; // no margin, no vine
       const pageR = P.page.getBoundingClientRect(), bodyR = P.body.getBoundingClientRect(), rightR = P.right.getBoundingClientRect();
       // the page may be drawn zoomed on a large monitor (--ax-scale): rects come back zoomed, offsets do not
       const z = parseFloat(getComputedStyle(P.body).zoom) || 1;
