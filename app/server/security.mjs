@@ -34,7 +34,7 @@ export const SCRIPT_SECURITY_HEADERS = Object.freeze({
 });
 
 export function buildHtmlSecurityHeaders({ allowBootHash = false } = {}) {
-  const scriptSrc = allowBootHash ? `'self' ${AX_BOOT_HASH}` : "'self'";
+  const scriptSrc = allowBootHash ? `'self' 'wasm-unsafe-eval' ${AX_BOOT_HASH}` : "'self' 'wasm-unsafe-eval'";
   return {
     ...STATIC_SECURITY_HEADERS,
     'Content-Security-Policy': [

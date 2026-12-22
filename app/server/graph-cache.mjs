@@ -622,6 +622,7 @@ export async function getCachedGraph(archiveDir, { seed = 1, group = null } = {}
         maxClusters: 36,
         maxNodes: 6000,
         maxEdges: 20000,
+        sampledPerWork: termSync.isLarge ? LARGE_SAMPLE_PER_WORK : null,
       });
 
       if (!idx.readOnly) {

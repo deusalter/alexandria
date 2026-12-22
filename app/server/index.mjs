@@ -32,6 +32,15 @@ const DEFAULT_ARCHIVE = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const DEFAULT_PORT = 4180;
 const BIND_HOST = '127.0.0.1';
 
+function isLongRunningAgentRoute(pathname) {
+  return (
+    pathname === '/api/summon' ||
+    pathname.startsWith('/api/summon/') ||
+    pathname === '/api/arrange' ||
+    pathname.startsWith('/api/arrange/')
+  );
+}
+
 function resolveServerToken(explicitToken) {
   if (explicitToken !== undefined && explicitToken !== null) {
     if (!isValidConfiguredToken(explicitToken)) {
@@ -43,7 +52,7 @@ function resolveServerToken(explicitToken) {
 }
 
 function mutationScopeForPath(pathname) {
-  if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return ['arrangements'];
+  if (pathname === '/api/arrange' || pathname.startsWith('/api/arrange/')) return [];
   if (pathname === '/api/annotations' || pathname.startsWith('/api/annotations/')) return ['notes'];
   if (pathname === '/api/manuscripts' || pathname.startsWith('/api/manuscripts/')) return ['manuscripts'];
   if (pathname === '/api/drafts' || pathname.startsWith('/api/drafts/')) return ['manuscripts'];
@@ -65,6 +74,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
   let loadedRoutes = routes || null;
   let routesPromise = null;
   const inFlightMutations = new Set();
+  const inFlightAgentMutations = new Set();
 
   async function getRoutes() {
     if (loadedRoutes) return loadedRoutes;
@@ -159,7 +169,10 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           const rawClientId = req.headers['x-alexandria-client'];
           const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
           const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
-          if (isMutation) {
+          const tracksIndexMutation = isMutation && !(Array.isArray(scope) && scope.length === 0);
+          const isAgentRoute = isMutation && isLongRunningAgentRoute(parsedUrl.pathname);
+          const mutationPool = isAgentRoute ? inFlightAgentMutations : inFlightMutations;
+          if (tracksIndexMutation) {
             await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
             beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
           }
@@ -167,18 +180,23 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           let mutationToken = null;
           if (isMutation) {
             mutationToken = new Promise((resolve) => { settleMutation = resolve; });
-            inFlightMutations.add(mutationToken);
+            mutationPool.add(mutationToken);
           }
           try {
             await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
           } finally {
-            if (isMutation) {
+            if (tracksIndexMutation) {
               try {
                 await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
               } finally {
-                inFlightMutations.delete(mutationToken);
-                settleMutation();
+                if (isMutation) {
+                  mutationPool.delete(mutationToken);
+                  settleMutation();
+                }
               }
+            } else if (isMutation) {
+              mutationPool.delete(mutationToken);
+              settleMutation();
             }
           }
         } finally {
@@ -218,6 +236,15 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
     while (inFlightMutations.size > 0) {
       await Promise.allSettled([...inFlightMutations]);
     }
+    if (inFlightAgentMutations.size > 0) {
+      await Promise.race([
+        Promise.allSettled([...inFlightAgentMutations]),
+        new Promise((resolve) => {
+          const t = setTimeout(resolve, 2000);
+          if (typeof t.unref === 'function') t.unref();
+        }),
+      ]);
+    }
   };
 
   return server;
@@ -237,9 +264,19 @@ export async function startServer({
   }
 
   const serverToken = resolveServerToken(token);
-  await ensureArchiveLayout(resolvedArchiveDir);
+  const routesPromise = loadRoutes(routesDir);
+  await ensureArchiveLayout(resolvedArchiveDir, { deferTempCleanup: true });
   const archiveIndex = retainArchiveIndex(resolvedArchiveDir, { watch: true });
-  await archiveIndex.warmStart({ watch: true });
+  let routes;
+  try {
+    [, routes] = await Promise.all([
+      archiveIndex.warmStart({ watch: true }),
+      routesPromise,
+    ]);
+  } catch (err) {
+    releaseArchiveIndex(resolvedArchiveDir);
+    throw err;
+  }
   attachArchiveEvents(resolvedArchiveDir);
   ensureBackupScheduler(resolvedArchiveDir);
   let releasedIndex = false;
@@ -250,14 +287,6 @@ export async function startServer({
     closeEventStreams(resolvedArchiveDir);
     releaseArchiveIndex(resolvedArchiveDir);
   };
-
-  let routes;
-  try {
-    routes = await loadRoutes(routesDir);
-  } catch (err) {
-    releaseIndexOnce();
-    throw err;
-  }
 
   const server = createAppServer({
     archiveDir: resolvedArchiveDir,
