@@ -515,6 +515,26 @@ html .mind.gathered .ga-table[data-agent] p { text-decoration: none; }
 .ga-row .leaf:focus-within { box-shadow: 0 0 0 1px var(--ink); }
 .ga-note { margin: 0 var(--s-5) var(--s-4); padding-top: var(--s-3); border-top: 1px solid var(--rule); font-size: var(--t-3); }
 
+/* a path: the thread along the foot, a bead for each page, and why you are on this one */
+.path { position: absolute; left: 0; right: 0; bottom: 0; z-index: 24; box-sizing: border-box; min-height: calc(104 * var(--u)); display: grid; grid-template: auto 1fr / minmax(0, 1fr) minmax(0, calc(640 * var(--u))) minmax(0, 1fr); align-items: center; gap: 0 var(--s-5); padding: calc(4 * var(--u)) var(--s-6) var(--s-3); background: var(--ground); color: var(--ground-ink); --soft: var(--ground-soft); }
+.pa-line { grid-column: 1 / -1; position: relative; display: flex; justify-content: space-between; align-items: center; height: calc(28 * var(--u)); margin: 0 calc(-1 * var(--s-6)); padding: 0 var(--s-6); }
+.pa-line::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px dotted currentColor; opacity: .5; }
+.pa-bead { --bead: color-mix(in oklab, var(--cloth, currentColor) 72%, currentColor); position: relative; width: calc(28 * var(--u)); height: 100%; padding: 0; background: none; border: 0; }
+.pa-bead::before { content: ""; position: absolute; left: 50%; top: 50%; box-sizing: border-box; width: calc(10 * var(--u)); aspect-ratio: 1; border-radius: 50%; transform: translate(-50%, -50%); background: var(--ground); border: 2px solid var(--bead); }
+.pa-bead.been::before { background: var(--bead); }
+.pa-bead.on::before { width: calc(17 * var(--u)); background: var(--bead); box-shadow: 0 0 0 3px var(--ground), 0 0 0 4px var(--bead); }
+.pa-bead:hover::before { width: calc(17 * var(--u)); }
+.pa-turn { display: flex; align-items: center; gap: var(--s-2); min-width: 0; min-height: var(--control-h); font: var(--t-3)/1.3 var(--f-label); color: var(--ground-ink); text-align: left; background: none; border: 0; padding: 0; }
+.pa-turn.on { justify-content: flex-end; text-align: right; }
+.pa-turn.on::after { content: "→"; }
+.pa-turn.back::before { content: "←"; }
+button.pa-turn:hover .pa-to { text-decoration: underline; text-underline-offset: 4px; }
+html .path .pa-why.mk-agent[data-agent] { margin: 0; text-align: center; text-wrap: balance; }
+.path .pa-why .mk-name { font-size: inherit; }
+/* The page ends where the path begins. */
+body.on-path #main > .reader-place { position: relative; height: calc(100% - var(--path-h, 0px)); }
+body.on-path #main > :not(.path, .reader-place) { padding-bottom: var(--path-h, 0px); box-sizing: border-box; }
+
 /* a rearrangement is watched: what stays travels, what is new comes in */
 ::view-transition-group(*) { animation-duration: var(--m-3); animation-timing-function: cubic-bezier(.3, .7, .2, 1); }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--m-2); }
