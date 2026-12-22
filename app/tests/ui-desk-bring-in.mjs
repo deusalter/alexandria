@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 import { cut, gapsOf, join } from '../ui/desk/bringin.js';
 
@@ -11,7 +11,7 @@ const dir = path.join(root, 'archive'), at = path.join(dir, 'manuscripts'); fs.m
 const metaOf = (id) => JSON.parse(fs.readFileSync(path.join(at, id, 'manuscript.json'), 'utf8')), kept = (title) => fs.existsSync(at) ? fs.readdirSync(at).filter((n) => n.startsWith('ms-') && metaOf(n).title === title) : [];
 const DRAFT = '# The Long Water\n\n## Rain\n\nIt rained all night.\n\nThe mill stood empty.\n\nWeir\n\nThe water went over.\n\n## Morning\n\nNobody came.\n';
 async function open() {
-  const p = await (await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' })).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message));
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, server); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message));
   await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#bring-in`, { timeout: 45000 }); await p.waitForSelector('.bring-none');
   const give = (name, body) => p.setInputFiles('.bringin input[type=file]', { name, mimeType: 'application/octet-stream', buffer: Buffer.from(body) });
   const names = () => p.locator('.bring-row').evaluateAll((all) => all.map((r) => { const i = r.querySelector('input'); return i.value || i.placeholder; }));
