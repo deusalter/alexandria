@@ -487,6 +487,7 @@ const PRESERVED_USER_SCALAR_FIELDS = [
   'acquired',
   'spineColor',
   'binding',
+  'coverCustom',
   'format',
   'rights',
   'quotable',
@@ -1221,6 +1222,39 @@ export function normalizeRanges(ranges, maxLen) {
   return merged;
 }
 
+function makeWriteAbortError() {
+  const err = new Error('Import was cancelled.');
+  err.name = 'AbortError';
+  return err;
+}
+
+async function renameDirWithRetry(src, dest) {
+  let lastErr;
+  for (let attempt = 0; attempt < 6; attempt++) {
+    try {
+      await fs.rename(src, dest);
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
+async function pathExists(p) {
+  try {
+    await fs.stat(p);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function writeImportedWork(archiveDir, {
   workMeta,
   sourceBuffer,
@@ -1229,78 +1263,185 @@ export async function writeImportedWork(archiveDir, {
   assets = [],  // [{ filename, buffer }]
   builtTexts = [], // [{ filename, data }]
   onBeforeWrite = null,
+  onCommit = null,
+  signal = null,
 }) {
+  const checkAbort = () => {
+    if (signal && signal.aborted) throw makeWriteAbortError();
+  };
+
+  checkAbort();
   if (typeof onBeforeWrite === 'function') {
     await onBeforeWrite(workMeta);
   }
+  checkAbort();
+
   const workId = workMeta.id;
   const bookDir = safeResolve(archiveDir, 'books', workId);
-  const textDir = safeResolve(bookDir, 'text');
-  await ensureDir(textDir);
-
-  if (sourceBuffer && sourceBuffer.length > 0) {
-    const cleanExt = sourceExt.startsWith('.') ? sourceExt.toLowerCase() : `.${sourceExt.toLowerCase()}`;
-    await atomicWriteFile(safeResolve(bookDir, `source${cleanExt}`), sourceBuffer);
-  }
-
-  if (cover && cover.buffer && cover.ext) {
-    const coverFile = `cover${cover.ext.startsWith('.') ? cover.ext : `.${cover.ext}`}`;
-    await atomicWriteFile(safeResolve(bookDir, coverFile), cover.buffer);
-    workMeta.cover = {
-      file: coverFile,
-      width: cover.width ?? null,
-      height: cover.height ?? null,
-    };
-  }
-
-  const writtenAssets = new Set();
-  if (assets.length > 0) {
-    const assetsDir = safeResolve(bookDir, 'assets');
-    await ensureDir(assetsDir);
-    for (const a of assets) {
-      writtenAssets.add(a.filename);
-      await atomicWriteFile(safeResolve(assetsDir, a.filename), a.buffer);
-    }
-    try {
-      const existingAssets = await fs.readdir(assetsDir);
-      for (const f of existingAssets) {
-        if (!writtenAssets.has(f)) {
-          await fs.unlink(safeResolve(assetsDir, f));
-        }
-      }
-    } catch {
-      // ignore cleanup errors
-    }
-  }
-
-  const writtenFiles = new Set();
-  for (const t of builtTexts) {
-    writtenFiles.add(t.filename);
-    await atomicWriteJson(safeResolve(textDir, t.filename), t.data);
-  }
-
-  try {
-    const existing = await fs.readdir(textDir);
-    for (const f of existing) {
-      if (f.endsWith('.json') && !writtenFiles.has(f)) {
-        await fs.unlink(safeResolve(textDir, f));
-      }
-    }
-  } catch {
-    // ignore cleanup errors
-  }
+  const existedBefore = await pathExists(bookDir);
 
   const metaPath = safeResolve(bookDir, 'meta.json');
   let existingMeta = null;
-  try {
-    existingMeta = await readJsonIfExists(metaPath, null);
-  } catch {
-    existingMeta = null;
+  if (existedBefore) {
+    try {
+      existingMeta = await readJsonIfExists(metaPath, null);
+    } catch {
+      existingMeta = null;
+    }
   }
-  const finalMeta = existingMeta ? mergePreservedUserMeta(existingMeta, workMeta) : workMeta;
 
-  await atomicWriteJson(metaPath, finalMeta);
-  return { work: finalMeta, texts: builtTexts.map((t) => t.data.id) };
+  const existingCoverFile =
+    existingMeta && existingMeta.cover
+      ? typeof existingMeta.cover === 'string'
+        ? existingMeta.cover
+        : typeof existingMeta.cover.file === 'string'
+          ? existingMeta.cover.file
+          : null
+      : null;
+  const existingCoverSafe =
+    existingCoverFile && !existingCoverFile.includes('/') && !existingCoverFile.includes('\\')
+      ? safeResolve(bookDir, existingCoverFile)
+      : null;
+  const existingCoverExists = existingCoverSafe ? await pathExists(existingCoverSafe) : false;
+
+  // Preserve the person's chosen cover across re-imports and Replace, and keep an existing
+  // cover when replacing with a format that has no cover of its own.
+  const preserveExistingCover = Boolean(
+    existingMeta &&
+      existingMeta.cover &&
+      existingCoverExists &&
+      (existingMeta.coverCustom === true || !(cover && cover.buffer && cover.ext))
+  );
+
+  // Stage all files in a temporary directory inside .alexandria/import-staging so cancellation
+  // during large writes never leaves partial or overwritten files in books/.
+  const stagingRoot = safeResolve(archiveDir, '.alexandria', 'import-staging');
+  await ensureDir(stagingRoot);
+  const stageDir = safeResolve(
+    stagingRoot,
+    `build-${workId.slice(0, 60)}-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`
+  );
+  const stageTextDir = safeResolve(stageDir, 'text');
+
+  try {
+    checkAbort();
+    await ensureDir(stageTextDir);
+
+    const cleanExt = sourceExt.startsWith('.') ? sourceExt.toLowerCase() : `.${sourceExt.toLowerCase()}`;
+    if (sourceBuffer && sourceBuffer.length > 0) {
+      checkAbort();
+      await atomicWriteFile(safeResolve(stageDir, `source${cleanExt}`), sourceBuffer);
+    }
+
+    if (preserveExistingCover && existingCoverSafe && existingCoverFile) {
+      checkAbort();
+      const existingCoverBuf = await fs.readFile(existingCoverSafe);
+      await atomicWriteFile(safeResolve(stageDir, existingCoverFile), existingCoverBuf);
+    } else if (cover && cover.buffer && cover.ext) {
+      checkAbort();
+      const coverFile = `cover${cover.ext.startsWith('.') ? cover.ext : `.${cover.ext}`}`;
+      await atomicWriteFile(safeResolve(stageDir, coverFile), cover.buffer);
+      workMeta.cover = {
+        file: coverFile,
+        width: cover.width ?? null,
+        height: cover.height ?? null,
+      };
+    }
+
+    if (assets.length > 0) {
+      const stageAssetsDir = safeResolve(stageDir, 'assets');
+      await ensureDir(stageAssetsDir);
+      for (let i = 0; i < assets.length; i++) {
+        checkAbort();
+        if (i > 0 && i % 20 === 0) await new Promise((r) => setImmediate(r));
+        const a = assets[i];
+        await atomicWriteFile(safeResolve(stageAssetsDir, a.filename), a.buffer);
+      }
+    }
+
+    for (let i = 0; i < builtTexts.length; i++) {
+      checkAbort();
+      if (i > 0 && i % 25 === 0) await new Promise((r) => setImmediate(r));
+      const t = builtTexts[i];
+      await atomicWriteJson(safeResolve(stageTextDir, t.filename), t.data);
+    }
+
+    const finalMeta = existingMeta ? mergePreservedUserMeta(existingMeta, workMeta) : workMeta;
+    if (preserveExistingCover && existingMeta && existingMeta.cover) {
+      finalMeta.cover = existingMeta.cover;
+      if (existingMeta.coverCustom === true) finalMeta.coverCustom = true;
+    }
+
+    checkAbort();
+    await atomicWriteJson(safeResolve(stageDir, 'meta.json'), finalMeta);
+
+    // Synchronous commit gate: once past this check, the book commits atomically and cancel cannot undo it.
+    checkAbort();
+    if (typeof onCommit === 'function') {
+      onCommit();
+    }
+
+    await ensureDir(safeResolve(archiveDir, 'books'));
+
+    if (!existedBefore) {
+      await renameDirWithRetry(stageDir, bookDir);
+    } else {
+      // Never delete a person's earlier source file or replaced cover: move differing files to trash/.
+      const stamp = `${workId.slice(0, 100)}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`;
+      try {
+        const entries = await fs.readdir(bookDir);
+        const incomingSourceName = `source${cleanExt}`;
+        for (const entry of entries) {
+          if (!/^source\.[a-z0-9]+$/i.test(entry)) continue;
+          const oldSrcPath = safeResolve(bookDir, entry);
+          let shouldTrash = entry.toLowerCase() !== incomingSourceName;
+          if (!shouldTrash && sourceBuffer && sourceBuffer.length > 0) {
+            try {
+              const oldBuf = await fs.readFile(oldSrcPath);
+              shouldTrash = !oldBuf.equals(sourceBuffer);
+            } catch {
+              shouldTrash = true;
+            }
+          }
+          if (shouldTrash) {
+            const trashReplacedDir = safeResolve(archiveDir, 'trash', 'replaced');
+            await ensureDir(trashReplacedDir);
+            await fs.copyFile(oldSrcPath, safeResolve(trashReplacedDir, `${stamp}-${entry}`));
+          }
+        }
+      } catch {
+        // ignore trash-copy failures on unreadable legacy directories
+      }
+
+      if (!preserveExistingCover && existingCoverExists && existingCoverSafe && existingCoverFile && cover && cover.buffer) {
+        try {
+          const oldCoverBuf = await fs.readFile(existingCoverSafe);
+          if (!oldCoverBuf.equals(cover.buffer)) {
+            const trashCoversDir = safeResolve(archiveDir, 'trash', 'covers');
+            await ensureDir(trashCoversDir);
+            await fs.copyFile(existingCoverSafe, safeResolve(trashCoversDir, `${stamp}-${path.basename(existingCoverFile)}`));
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      const backupDir = safeResolve(stagingRoot, `prev-${stamp}`);
+      await renameDirWithRetry(bookDir, backupDir);
+      try {
+        await renameDirWithRetry(stageDir, bookDir);
+      } catch (swapErr) {
+        await renameDirWithRetry(backupDir, bookDir).catch(() => {});
+        throw swapErr;
+      }
+      await fs.rm(backupDir, { recursive: true, force: true }).catch(() => {});
+    }
+
+    return { work: finalMeta, texts: builtTexts.map((t) => t.data.id) };
+  } catch (err) {
+    await fs.rm(stageDir, { recursive: true, force: true }).catch(() => {});
+    throw err;
+  }
 }
 
 // ---------- Shared Document Import Helpers (decoding, workId collisions, chapter labels, TOC & finalization) ----------
@@ -2125,6 +2266,8 @@ export async function finalizeDocumentWork(archiveDir, {
     assets,
     builtTexts: builtTexts.map(({ filename: fn, data }) => ({ filename: fn, data })),
     onBeforeWrite: options.onBeforeWrite,
+    onCommit: options.onCommit,
+    signal: options.signal,
   });
 }
 

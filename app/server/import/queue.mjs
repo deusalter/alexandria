@@ -172,6 +172,8 @@ export class ImportQueue extends EventEmitter {
     this.processing = false;
     this.activeAbort = null;
     this.activeItemId = null;
+    this.activeCommitted = false;
+    this.activeDonePromise = null;
     this.closed = false;
     this.saveChain = Promise.resolve();
     this.seq = 0;
@@ -183,6 +185,21 @@ export class ImportQueue extends EventEmitter {
       this.loadPromise = this._loadFromDisk();
     }
     await this.loadPromise;
+  }
+
+  _toStoredPath(p) {
+    if (!p || typeof p !== 'string') return null;
+    const abs = path.resolve(p);
+    const rel = path.relative(this.archiveDir, abs);
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+      return rel.split(path.sep).join('/');
+    }
+    return abs;
+  }
+
+  _fromStoredPath(p) {
+    if (!p || typeof p !== 'string') return null;
+    return path.isAbsolute(p) ? p : path.resolve(this.archiveDir, p);
   }
 
   async _loadFromDisk() {
@@ -202,9 +219,9 @@ export class ImportQueue extends EventEmitter {
         work: r.work || undefined,
         same: typeof r.same === 'string' ? r.same : undefined,
         error: typeof r.error === 'string' ? r.error : undefined,
-        stagedPath: typeof r.stagedPath === 'string' ? r.stagedPath : null,
-        sourcePath: typeof r.sourcePath === 'string' ? r.sourcePath : null,
-        sourceDir: typeof r.sourceDir === 'string' ? r.sourceDir : null,
+        stagedPath: this._fromStoredPath(r.stagedPath),
+        sourcePath: this._fromStoredPath(r.sourcePath),
+        sourceDir: this._fromStoredPath(r.sourceDir),
         collections: Array.isArray(r.collections) ? r.collections : [],
         mode: r.mode || 'normal',
         replaceWorkId: typeof r.replaceWorkId === 'string' ? r.replaceWorkId : null,
@@ -238,7 +255,12 @@ export class ImportQueue extends EventEmitter {
   _persist() {
     const snapshot = {
       version: 1,
-      items: this.records.map((r) => ({ ...r })),
+      items: this.records.map((r) => ({
+        ...r,
+        stagedPath: this._toStoredPath(r.stagedPath),
+        sourcePath: this._toStoredPath(r.sourcePath),
+        sourceDir: this._toStoredPath(r.sourceDir),
+      })),
     };
     const write = async () => {
       if (this.closed) return;
@@ -425,13 +447,19 @@ export class ImportQueue extends EventEmitter {
         await this._persist();
         this._emitItem(rec);
       } else if (rec.state === 'reading') {
-        rec.state = 'cancelled';
-        rec.error = undefined;
-        if (this.activeItemId === rec.id && this.activeAbort) {
-          this.activeAbort.abort();
+        if (this.activeItemId === rec.id) {
+          if (!this.activeCommitted && this.activeAbort) {
+            this.activeAbort.abort();
+          }
+          if (this.activeDonePromise) {
+            await this.activeDonePromise;
+          }
+        } else {
+          rec.state = 'cancelled';
+          rec.error = undefined;
+          await this._persist();
+          this._emitItem(rec);
         }
-        await this._persist();
-        this._emitItem(rec);
       }
       return { item: toPublicItem(rec) };
     }
@@ -492,11 +520,16 @@ export class ImportQueue extends EventEmitter {
     }
 
     if (cleanAction === 'dismiss') {
-      if (rec.state === 'reading' && this.activeItemId === rec.id && this.activeAbort) {
-        rec.state = 'cancelled';
-        this.activeAbort.abort();
+      if (rec.state === 'reading' && this.activeItemId === rec.id) {
+        if (!this.activeCommitted && this.activeAbort) {
+          this.activeAbort.abort();
+        }
+        if (this.activeDonePromise) {
+          await this.activeDonePromise;
+        }
       }
-      this.records.splice(idx, 1);
+      const curIdx = this.records.findIndex((r) => r.id === rec.id);
+      if (curIdx !== -1) this.records.splice(curIdx, 1);
       await safeUnlink(rec.stagedPath);
       await this._persist();
       this._emitRemoved(rec.id);
@@ -511,6 +544,7 @@ export class ImportQueue extends EventEmitter {
     let cancelled = 0;
     const touched = [];
 
+    let waitReading = null;
     for (const rec of this.records) {
       if (rec.state === 'waiting') {
         rec.state = 'cancelled';
@@ -518,21 +552,22 @@ export class ImportQueue extends EventEmitter {
         cancelled += 1;
         touched.push(rec);
       } else if (includeReading && rec.state === 'reading') {
-        rec.state = 'cancelled';
-        rec.error = undefined;
-        if (this.activeItemId === rec.id && this.activeAbort) {
+        if (this.activeItemId === rec.id && !this.activeCommitted && this.activeAbort) {
           this.activeAbort.abort();
+          waitReading = { rec, done: this.activeDonePromise };
         }
-        cancelled += 1;
-        touched.push(rec);
       }
     }
 
-    if (cancelled > 0) {
+    if (touched.length > 0) {
       await this._persist();
       for (const rec of touched) {
         this._emitItem(rec);
       }
+    }
+    if (waitReading && waitReading.done) {
+      await waitReading.done;
+      if (waitReading.rec.state === 'cancelled') cancelled += 1;
     }
 
     return { cancelled, items: this.records.map(toPublicItem) };
@@ -564,8 +599,12 @@ export class ImportQueue extends EventEmitter {
 
   async _processOne(rec) {
     const controller = new AbortController();
+    let resolveDone;
+    const donePromise = new Promise((resolve) => { resolveDone = resolve; });
     this.activeAbort = controller;
     this.activeItemId = rec.id;
+    this.activeCommitted = false;
+    this.activeDonePromise = donePromise;
 
     rec.state = 'reading';
     rec.error = undefined;
@@ -601,13 +640,10 @@ export class ImportQueue extends EventEmitter {
       }
 
       const fmt = detectImportFormat(rec.filename, buf);
-      if (!fmt) {
-        throw httpError(400, 'Unsupported file type. Try EPUB, PDF, Word, Markdown, HTML, or text.');
-      }
 
       // Fast exact-file duplicate check before expensive parsing (never blocks the queue!)
       const sourceHash = computeSourceHash(buf);
-      if (rec.mode === 'normal') {
+      if (fmt && rec.mode === 'normal') {
         const exactDup = await findDuplicateWork(this.archiveDir, { sourceHash });
         if (exactDup && exactDup.match) {
           throw new DuplicateWorkError(exactDup.match.id);
@@ -618,6 +654,7 @@ export class ImportQueue extends EventEmitter {
         signal: controller.signal,
         collections: rec.collections,
         sourceDir: rec.sourceDir || undefined,
+        _sourceDir: rec.sourceDir || undefined,
         ...(rec.mode === 'replace' && rec.replaceWorkId ? { replaceWorkId: rec.replaceWorkId } : {}),
         ...(rec.mode === 'keep-both' ? { forceNewId: true } : {}),
         onBeforeWrite: async (workMeta) => {
@@ -636,14 +673,14 @@ export class ImportQueue extends EventEmitter {
             }
           }
         },
+        onCommit: () => {
+          this.activeCommitted = true;
+        },
       };
 
       const res = await importBuffer(this.archiveDir, buf, rec.filename, importOptions);
 
-      if (controller.signal.aborted || rec.state === 'cancelled' || !this.records.includes(rec)) {
-        throw makeAbortError();
-      }
-
+      // Once committed, always finish as 'done' and notify the index — never report 'cancelled' for a written book.
       rec.state = 'done';
       rec.work = res.work;
       rec.same = undefined;
@@ -653,7 +690,9 @@ export class ImportQueue extends EventEmitter {
 
       await notifyArchiveChanged(this.archiveDir, ['books']).catch(() => {});
       await this._persist();
-      this._emitItem(rec);
+      if (this.records.includes(rec)) {
+        this._emitItem(rec);
+      }
     } catch (err) {
       const stillPresent = this.records.includes(rec);
       if (err instanceof DuplicateWorkError && stillPresent) {
@@ -683,7 +722,10 @@ export class ImportQueue extends EventEmitter {
       if (this.activeItemId === rec.id) {
         this.activeAbort = null;
         this.activeItemId = null;
+        this.activeCommitted = false;
+        this.activeDonePromise = null;
       }
+      resolveDone();
     }
   }
 

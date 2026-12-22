@@ -368,6 +368,7 @@ export async function setWorkCover(archiveDir, workId, buffer) {
         width: checked.width ?? null,
         height: checked.height ?? null,
       },
+      coverCustom: true,
       ...(dominant ? { spineColor: dominant } : {}),
     };
     await atomicWriteJson(metaPath, next);
@@ -396,6 +397,7 @@ export async function deleteWorkCover(archiveDir, workId) {
     await moveExistingCoverToTrash(archiveDir, bookDir, safeId, existing.cover);
     const next = { ...existing, id: existing.id || safeId };
     delete next.cover;
+    delete next.coverCustom;
     await atomicWriteJson(metaPath, next);
     return { work: next };
   });

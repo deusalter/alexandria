@@ -153,7 +153,11 @@ export async function importBuffer(archiveDir, buffer, filename = 'book.epub', o
     importer = await getOptionalPdfBufferImporter();
   }
   if (!importer) {
-    throw httpError(400, 'Unsupported file type. Try EPUB, PDF, Word, Markdown, HTML, or text.');
+    const hasPdf = Boolean(await getOptionalPdfBufferImporter());
+    const supportedList = hasPdf
+      ? 'EPUB, PDF, Word, Markdown, HTML, or text'
+      : 'EPUB, Word, Markdown, HTML, or text';
+    throw httpError(400, `Unsupported file type. Try ${supportedList}.`);
   }
 
   const origOnBeforeWrite = options.onBeforeWrite;
@@ -233,8 +237,10 @@ export async function importFile(archiveDir, filePath, options = {}) {
   }
 
   const buf = await fs.readFile(realTarget);
+  const srcDir = path.dirname(realTarget);
   return importBuffer(archiveDir, buf, path.basename(resolved), {
     ...options,
-    sourceDir: path.dirname(realTarget),
+    sourceDir: srcDir,
+    _sourceDir: srcDir,
   });
 }

@@ -516,6 +516,168 @@ async function run() {
       const getMissing = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(epubWorkId)}/cover`);
       assert.equal(getMissing.status, 404);
     });
+
+    // 6. Regressions: Replace trashes earlier source & keeps chosen cover, re-import keeps chosen cover,
+    //    folder/path imports preserve local pictures, and cancel during large write never lies.
+    await check('Replace trashes previous source, re-import keeps custom cover, folder/path keep local images, mid-write cancel is truthful', async () => {
+      const customPng = buildSolidPng(140, 210, 44, 92, 68);
+
+      // (a) Replace moves earlier source file to trash/replaced/ and preserves chosen PNG cover
+      const origMd = Buffer.from('---\ntitle: My Long Journey\nauthor: Ada Writer\n---\n\n# First\n\nORIGINAL FIRST EDITION text here.\n', 'utf8');
+      const revMd = Buffer.from('---\ntitle: My Long Journey\nauthor: Ada Writer\n---\n\n# Revised\n\nREVISED SECOND EDITION text here.\n', 'utf8');
+
+      const qA = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'a.md' },
+        body: origMd,
+      });
+      assert.equal(qA.status, 202);
+      const itemA = (await qA.json()).item;
+      const doneA = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === itemA.id);
+        return cur && cur.state === 'done' ? cur : null;
+      });
+      const journeyId = doneA.work.id;
+
+      const putJourneyCover = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(journeyId)}/cover`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/png' },
+        body: customPng,
+      });
+      assert.equal(putJourneyCover.status, 200);
+
+      const qB = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'b.md' },
+        body: revMd,
+      });
+      assert.equal(qB.status, 202);
+      const itemB = (await qB.json()).item;
+      await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === itemB.id);
+        return cur && cur.state === 'same' ? cur : null;
+      });
+
+      const repB = await apiJson(srv.baseUrl, 'POST', `/api/import/${encodeURIComponent(itemB.id)}`, { action: 'replace' });
+      assert.equal(repB.status, 200);
+      const doneB = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === itemB.id);
+        return cur && cur.state === 'done' ? cur : null;
+      });
+      assert.deepEqual(doneB.work.cover, { file: 'cover.png', width: 140, height: 210 });
+      const getJourneyCover = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(journeyId)}/cover`);
+      assert.equal(getJourneyCover.status, 200);
+      assert.deepEqual(Buffer.from(await getJourneyCover.arrayBuffer()), customPng);
+
+      const trashedReplaced = await fs.readdir(path.join(tmpArchive, 'trash', 'replaced'));
+      const origTrashName = trashedReplaced.find((f) => f.includes(journeyId) && f.endsWith('source.md'));
+      assert.ok(origTrashName, `Expected original source.md in trash/replaced/, found: ${trashedReplaced.join(', ')}`);
+      const trashedBytes = await fs.readFile(path.join(tmpArchive, 'trash', 'replaced', origTrashName), 'utf8');
+      assert.ok(trashedBytes.includes('ORIGINAL FIRST EDITION'));
+
+      // (b) Re-importing an EPUB with its own cover preserves a user-chosen cover
+      const epubWithCoverZip = new AdmZip(buildEpub({ title: 'Cover Keep Test', author: 'Sam Keeper', body: 'Book text.' }));
+      const builtInPng = buildSolidPng(80, 120, 180, 50, 50);
+      epubWithCoverZip.addFile('OEBPS/cover.png', builtInPng);
+      const origOpf = epubWithCoverZip.readAsText('OEBPS/content.opf');
+      const opfWithCover = origOpf
+        .replace('</metadata>', '<meta name="cover" content="cover-img"/></metadata>')
+        .replace('</manifest>', '<item id="cover-img" href="cover.png" media-type="image/png" properties="cover-image"/></manifest>');
+      epubWithCoverZip.updateFile('OEBPS/content.opf', Buffer.from(opfWithCover, 'utf8'));
+      const coverEpubBuf = epubWithCoverZip.toBuffer();
+
+      const imp1 = await fetch(`${srv.baseUrl}/api/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'cover-keep.epub' },
+        body: coverEpubBuf,
+      });
+      assert.equal(imp1.status, 200);
+      const keepId = (await imp1.json()).work.id;
+
+      const putKeep = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(keepId)}/cover`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'image/png' },
+        body: customPng,
+      });
+      assert.equal(putKeep.status, 200);
+
+      const imp2 = await fetch(`${srv.baseUrl}/api/import`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/epub+zip', 'x-filename': 'cover-keep.epub' },
+        body: coverEpubBuf,
+      });
+      assert.equal(imp2.status, 200);
+      const imp2Work = (await imp2.json()).work;
+      assert.deepEqual(imp2Work.cover, { file: 'cover.png', width: 140, height: 210 });
+      const getKeepCover = await fetch(`${srv.baseUrl}/api/works/${encodeURIComponent(keepId)}/cover`);
+      assert.equal(getKeepCover.status, 200);
+      assert.deepEqual(Buffer.from(await getKeepCover.arrayBuffer()), customPng);
+
+      // (c) Folder queue and local-path import preserve local images for both Markdown and HTML
+      const picDir = path.join(tmpArchive, 'inbox', 'Illustrated');
+      await fs.mkdir(picDir, { recursive: true });
+      await fs.writeFile(path.join(picDir, 'pic.png'), customPng);
+      await fs.writeFile(path.join(picDir, 'doc.md'), '---\ntitle: Illustrated MD\nauthor: Lena Art\n---\n\n# Plate\n\n![a picture](pic.png)\n\nCaption text.\n', 'utf8');
+      await fs.writeFile(path.join(picDir, 'page.html'), '<!doctype html><html><head><title>Illustrated HTML</title><meta name="author" content="Lena Art"></head><body><h1>Plate</h1><p><img src="pic.png" alt="a picture"></p></body></html>', 'utf8');
+
+      const qFolder = await apiJson(srv.baseUrl, 'POST', '/api/import/queue', { folder: 'inbox/Illustrated' });
+      assert.equal(qFolder.status, 202);
+      const folderDone = await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const found = qFolder.json.items.map((it) => res.json.items.find((x) => x.id === it.id));
+        return found.every((x) => x && x.state === 'done') ? found : null;
+      });
+      for (const it of folderDone) {
+        const assetsDir = path.join(tmpArchive, 'books', it.work.id, 'assets');
+        const assets = await fs.readdir(assetsDir);
+        assert.ok(assets.length >= 1, `Expected local image copied to assets/ for ${it.filename}`);
+      }
+
+      // Also verify sync POST /api/import { path } copies local image
+      const pathDir = path.join(tmpArchive, 'inbox', 'PathPics');
+      await fs.mkdir(pathDir, { recursive: true });
+      await fs.writeFile(path.join(pathDir, 'fig.png'), customPng);
+      await fs.writeFile(path.join(pathDir, 'single.md'), '---\ntitle: Single Path Pic\nauthor: Pat Local\n---\n\n# View\n\n![fig](fig.png)\n', 'utf8');
+      const syncPathRes = await apiJson(srv.baseUrl, 'POST', '/api/import', { path: 'inbox/PathPics/single.md' });
+      assert.equal(syncPathRes.status, 200);
+      const syncAssets = await fs.readdir(path.join(tmpArchive, 'books', syncPathRes.json.work.id, 'assets'));
+      assert.ok(syncAssets.length >= 1, 'Expected local image copied on sync path import');
+
+      // (d) Cancel during a large 500-chapter write never reports cancelled while leaving a book on disk
+      const hugeChapters = Array.from({ length: 500 }, (_, i) => `# Chapter ${i + 1}\n\nParagraph text for chapter ${i + 1} with enough words.\n`).join('\n');
+      const hugeMd = Buffer.from(`---\ntitle: Huge Cancelled Tome\nauthor: Slow Scribe\n---\n\n${hugeChapters}`, 'utf8');
+      const qHuge = await fetch(`${srv.baseUrl}/api/import/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream', 'x-filename': 'huge.md' },
+        body: hugeMd,
+      });
+      assert.equal(qHuge.status, 202);
+      const hugeItem = (await qHuge.json()).item;
+      await waitFor(async () => {
+        const res = await apiJson(srv.baseUrl, 'GET', '/api/import');
+        const cur = res.json.items.find((x) => x.id === hugeItem.id);
+        return cur && cur.state !== 'waiting' ? cur : null;
+      }, 5000);
+      const cancelHuge = await apiJson(srv.baseUrl, 'POST', `/api/import/${encodeURIComponent(hugeItem.id)}`, { action: 'cancel' });
+      assert.equal(cancelHuge.status, 200);
+      const finalHuge = cancelHuge.json.item;
+      let hugeExists = false;
+      try {
+        await fs.stat(path.join(tmpArchive, 'books', 'w-huge-cancelled-tome'));
+        hugeExists = true;
+      } catch {
+        hugeExists = false;
+      }
+      if (finalHuge.state === 'cancelled') {
+        assert.equal(hugeExists, false, 'Cancelled import must not leave books/w-huge-cancelled-tome on disk');
+      } else {
+        assert.equal(finalHuge.state, 'done', `Unexpected post-cancel state: ${finalHuge.state}`);
+        assert.equal(hugeExists, true);
+      }
+    });
   } finally {
     if (srv) { try { await srv.close(); } catch {} }
     closeImportQueue(tmpArchive);
