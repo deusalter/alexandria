@@ -345,7 +345,15 @@ function writeToday(P, has) {
   box.addEventListener('input', () => {
     fit();
     f.text = box.value;
-    if (f.id) return opened(f.id).then(() => write(f.id, f.text), () => ((f.id = null), begin()));
+    if (kept.has(f.id)) return write(f.id, f.text);
+    if (f.id)
+      return opened(f.id).then(
+        k => {
+          if (k.was.trim() && !unsaved(k)) k.was = ''; // the page was empty: what came into its file since then is not yours to replace
+          write(f.id, f.text);
+        },
+        () => ((f.id = null), begin()),
+      );
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, 700);
   });
