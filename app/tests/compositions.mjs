@@ -171,8 +171,16 @@ try {
     assert.equal((await look()).status, 409, 'a picture with every name on it is not sent');
     assert.equal(given, null);
     answer = JSON.stringify(MADE);
-    assert.equal((await events(await look({ nameless: true }))).at(-1)[0], 'done');
+    const [[kind, { composition }]] = (await events(await look({ nameless: true }))).slice(-1);
+    assert.equal(kind, 'done');
     assert.ok(!/Nobody May See/.test(given.prompt) && /Skerry/.test(given.prompt));
+    assert.match(JSON.stringify(composition.groups), /letters/, 'the app itself remembers its number');
+    for (const over of [{ composition }, { attempt: composition, refused: 'land.colour: no' }]) {
+      given = null;
+      await events(await look({ nameless: true, round: 1, rounds: 2, ...over }));
+      assert.match(given.prompt, /WHAT YOU HAVE MADE\n\{"graph":"planet"/);
+      assert.ok(!/letters/i.test(given.prompt.split('WHAT YOU HAVE MADE')[1]), 'looking at it again tells nothing more');
+    }
     const { records: items } = await (await call('GET', '/api/privacy/outbound')).json();
     assert.ok(!/Nobody May See/.test(JSON.stringify(items[0])));
   });
