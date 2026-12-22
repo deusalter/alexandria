@@ -15,6 +15,12 @@
 .cite-foot { display: flex; align-items: baseline; gap: var(--s-4); padding: var(--s-2) var(--s-3) var(--s-3); border-top: 1px solid var(--rule); font-size: var(--t-2); line-height: 1.45; min-height: calc(1.45em + var(--s-2) + var(--s-3)); } .cite-foot[hidden] { display: none; }
 .cite-print { flex: 1; min-width: 0; color: var(--ink-soft); font-variant-numeric: oldstyle-nums; text-wrap: pretty; } .cite-acts:empty { display: none; }
 
+/* A quotation hangs its mark at the edge: pressed, the book opens at the line. */
+.writing-page .ed-from { position: absolute; left: calc(var(--write) * -.95); width: calc(var(--write) * .9); height: var(--line); font-family: var(--f-display); font-style: normal; font-size: calc(var(--write) * 1.7); line-height: calc(var(--line) * 1.35); text-indent: 0; text-align: center; color: var(--ink-soft); cursor: pointer; user-select: none; }
+.writing-page .ed-from:hover, .writing-page .ed-from.changed { color: var(--accent); } .writing-page .ed-from.gone { opacity: .5; cursor: default; }
+.writing-page .ed-unlike { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
+.quote-offer { padding: var(--s-3) var(--s-4); } .quote-book { font-family: var(--f-text); font-size: var(--t-3); line-height: var(--l-prose); max-height: calc(var(--l-prose) * 7em); overflow: auto; } .quote-book mark { background: none; color: var(--accent); } .quote-offer .cite-acts { display: flex; gap: var(--s-4); margin-top: var(--s-2); }
+
 /* The works, set as they will be printed. */
 .writing-page .works { padding: calc(var(--line) * 3) 6px 0; font-family: var(--f-you); font-size: calc(var(--write) * .94); line-height: var(--line); color: var(--ink); white-space: normal; cursor: default; }
 .works-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--s-4); margin-bottom: calc(var(--line) * .5); }

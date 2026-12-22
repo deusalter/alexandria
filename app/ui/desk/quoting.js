@@ -1,0 +1,107 @@
+// A quotation remembers the line it was taken from. In the text it is followed by one short comment that says where
+// (<!-- ax-quote … -->); on the page that is a quotation mark hanging at the edge, and pressing it opens the book there.
+// Words that are no longer the book's are underlined; with the caret in them, the book's own stand below.
+import { Prec, StateEffect, StateField } from '../vendor/codemirror/state.js';
+import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendor/codemirror/view.js';
+import { h } from '../js/dom.js';
+import { bodyOf, indexAt, section, sections } from '../studio/text.js';
+
+const MARK = /<!--\s*ax-quote\s[^\r\n]*?-->/g, attr = (s, name) => new RegExp('\\s' + name + '="([^"]*)"').exec(s)?.[1] || '';
+export const marksIn = (text, at = 0) => [...text.matchAll(MARK)].map((m) => ({ from: at + m.index, to: at + m.index + m[0].length, raw: m[0], work: attr(m[0], 'work'), text: attr(m[0], 'text'), block: attr(m[0], 'block') }));
+const plain = (s) => s.normalize('NFC').replace(/[‘’‛]/g, "'").replace(/[“”„]/g, '"').replace(/[–—]/g, '-').replace(/[*_]/g, '').replace(/\s+/g, ' ').trim();
+// Leaving words out with an ellipsis, and putting your own in square brackets, are fair in a quotation.
+export function fair(yours, book) {
+  const all = plain(book).toLowerCase(); let at = 0, any = false;
+  for (const part of plain(yours).toLowerCase().split(/\s*(?:\[[^\]]*\]|…|\. ?\. ?\.)\s*/)) { const p = part.replace(/^[\s,;:.]+|[\s,;:.]+$/g, ''); if (!p) continue; const i = all.indexOf(p, at); if (i < 0) return false; any = true; at = i + p.length; }
+  return any;
+}
+// The words that differ, between what is the same at either end.
+export function between(yours, book) {
+  const a = yours.split(/\s+/), b = book.split(/\s+/), same = (x, y) => plain(x) === plain(y); let i = 0, j = 0; while (i < a.length && i < b.length && same(a[i], b[i])) i++; while (j < a.length - i && j < b.length - i && same(a.at(-1 - j), b.at(-1 - j))) j++;
+  return [b.slice(0, i).join(' '), b.slice(i, b.length - j).join(' '), b.slice(b.length - j).join(' ')];
+}
+// Where the quoted words before a mark stand: the lines of a block quotation, or what is between the last quotation marks.
+export function wordsBefore(state, m) {
+  const line = state.doc.lineAt(m.from), before = state.sliceDoc(line.from, m.from);
+  if (/^\s*>/.test(before) || !before.trim()) {
+    let last = before.trim() ? line.number : line.number - 1, first = last; if (last < 1 || !/^\s*>/.test(state.doc.line(last).text)) return null; while (first > 1 && /^\s*>/.test(state.doc.line(first - 1).text) && !state.doc.line(first - 1).text.includes('ax-quote')) first--;
+    const text = (n) => state.doc.line(n).text.replace(MARK, '').replace(/^\s*>\s?/, ''); if (last > first && /^\s*\[[^\]]*@[^\]]*\]\s*$/.test(text(last))) last--;
+    const end = state.doc.line(last), cite = /\s*(\[[^\]]*@[^\]]*\])?\s*(<!--.*)?$/.exec(end.text); return { from: state.doc.line(first).from, to: end.from + cite.index, block: true };
+  }
+  const own = before.lastIndexOf('-->') + 1, close = Math.max(before.lastIndexOf('”'), before.lastIndexOf('"')); if (close < own) return null; const open = before[close] === '”' ? before.lastIndexOf('“', close) : before.lastIndexOf('"', close - 1); return open < own ? null : { from: line.from + open + 1, to: line.from + close, block: false };
+}
+
+// room: { id, A, api, root, view(), say(text), readAt(work, textId, block) }
+export function makeQuoting(room) {
+  let dead = false, timer = 0, turn = 0; const known = new Map();
+  const told = StateEffect.define(), scan = (state) => sections(state).flatMap((s) => { if (s.kind !== 'chapter') return []; const t = bodyOf(state, s); return t.includes('ax-quote') ? marksIn(t, s.body) : []; });
+  const marks = StateField.define({
+    create: scan,
+    update(value, tr) {
+      for (const e of tr.effects) if (e.is(told)) return e.value; if (!tr.docChanged) return value;
+      let fresh = false; tr.changes.iterChanges((a, b, c, d, text) => { if (!fresh && text.length > 20 && text.toString().includes('ax-quote')) fresh = true; }); if (fresh) { const was = new Map(value.map((m) => [m.raw, m])); return scan(tr.state).map((m) => ({ ...m, state: was.get(m.raw)?.state, book: was.get(m.raw)?.book })); }
+      return value.flatMap((m) => { const from = tr.changes.mapPos(m.from, 1), to = tr.changes.mapPos(m.to, -1); return to - from !== m.raw.length ? [] : from === m.from ? [m] : [{ ...m, from, to }]; });
+    },
+  });
+  const title = (m) => room.A.get(m.work)?.title || '';
+  class Hung extends WidgetType {
+    constructor(m) { super(); this.m = m; } eq(o) { return o.m.raw === this.m.raw && o.m.state === this.m.state && o.m.from === this.m.from; } ignoreEvent() { return false; }
+    toDOM() { const name = title(this.m); return h('span', { class: 'ed-from' + (this.m.state === 'changed' ? ' changed' : '') + (this.m.state === 'gone' ? ' gone' : ''), 'data-at': this.m.from, role: 'button', 'aria-label': name ? 'Read it in ' + name : 'The book is not here', title: name }, '“'); }
+  }
+  const off = Decoration.mark({ class: 'ed-unlike' });
+  const drawn = (state) => { const list = state.field(marks), deco = [], whole = []; for (const m of list) { const d = Decoration.replace({ widget: m.state === 'alone' ? undefined : new Hung(m) }).range(m.from, m.to); deco.push(d); whole.push(d); if (m.state === 'changed') { const w = wordsBefore(state, m); if (w && w.to > w.from) deco.push(off.range(w.from, w.to)); } } return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) }; };
+  const shown = StateField.define({ create: drawn, update: (v, tr) => tr.docChanged || tr.effects.some((e) => e.is(told)) ? drawn(tr.state) : v, provide: (f) => [Prec.high(EditorView.decorations.from(f, (v) => v.deco)), EditorView.atomicRanges.of((v) => v.state.field(f).whole)] });
+
+  // ---- are they still the book's words? ----
+  function ask(wait = 500) { clearTimeout(timer); timer = setTimeout(check, wait); }
+  async function check() {
+    const view = room.view(); if (dead || !view) return; const state = view.state, list = state.field(marks), now = ++turn; if (!list.length) return;
+    const by = new Map(); for (const m of list) { const s = section(state, indexAt(state, m.from)); by.set(s.n, s); }
+    for (const [n, s] of by) { const text = bodyOf(state, s); if (known.get(n)?.text === text) continue; try { known.set(n, { text, results: (await room.api('POST', '/api/scholar/quotations/verify', { markdown: text, includeRecords: false })).results }); } catch { return; } if (dead || now !== turn) return; }
+    if (view.state.doc !== state.doc) return ask(200); let i = 0; const next = [];
+    for (const [n, s] of by) for (const r of known.get(n).results) { const m = list.find((x) => x.from === s.body + r.location.start); if (m) next[i++] = { ...m, book: r.expected, state: r.status === 'source_missing' ? 'gone' : !r.actual ? 'alone' : r.status === 'changed' && !fair(r.actual, r.expected || '') ? 'changed' : 'same' }; }
+    next.sort((a, b) => a.from - b.from); if (next.length === list.length && next.some((m, k) => m.state !== list[k].state || m.book !== list[k].book)) { view.dispatch({ effects: told.of(next) }); look(); }
+  }
+
+  // ---- the book's own words, below yours ----
+  const words = h('div', { class: 'quote-book' }), acts = h('div', { class: 'cite-acts' }), box = h('div', { class: 'cite-offer quote-offer even', hidden: true, role: 'group', 'aria-label': 'In the book', onpointerdown: (e) => { if (!e.target.closest('button')) e.preventDefault(); } }, words, acts); room.root.append(box); let on = null, shut = null;
+  const act = (word, fn) => h('button', { type: 'button', class: 'word', onclick: fn }, word);
+  function look() {
+    const view = room.view(); if (dead || !view) return; const r = view.state.selection.main, here = view.hasFocus || box.contains(document.activeElement); let m = null, w = null;
+    if (here && r.empty) for (const x of view.state.field(marks)) { if (x.state !== 'changed') continue; const y = wordsBefore(view.state, x); if (y && r.head >= y.from && r.head <= y.to) { m = x; w = y; break; } }
+    if (!m) { shut = null; on = null; box.hidden = true; return; } if (shut === m.raw) return; on = m; const mine = view.state.sliceDoc(w.from, w.to).replace(/^\s*>\s?/gm, ''), [a, b, c] = between(mine, m.book);
+    words.replaceChildren(a, a && b ? ' ' : '', b ? h('mark', null, b) : '', c && (a || b) ? ' ' : '', c); acts.replaceChildren(act('Read', () => read(m)), act('Put right', () => right(m))); box.hidden = false; place(view);
+  }
+  function place(view) { view.requestMeasure({ key: box, read: () => { const w = on && wordsBefore(view.state, on); return { c: w && view.coordsAtPos(w.to), t: w && view.coordsAtPos(w.from), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), H: box.offsetHeight }; }, write: ({ c, t, r, s, H }) => { if (box.hidden || !c || !t) return; const over = c.bottom + 6 + H > r.bottom - 60; box.style.visibility = c.bottom < r.top || t.top > r.bottom ? 'hidden' : ''; box.style.left = s.left - r.left + 'px'; box.style.top = (over ? t.top - H - 6 : c.bottom + 6) - r.top + 'px'; } }); }
+  function right(m) { const view = room.view(), now = view.state.field(marks).find((x) => x.raw === m.raw), w = now && wordsBefore(view.state, now); if (!w) return; const insert = w.block ? m.book.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') : m.book; view.dispatch({ changes: { from: w.from, to: w.to, insert }, selection: { anchor: w.from + insert.length }, userEvent: 'input.quote' }); view.focus(); ask(0); }
+  function read(m) { if (!title(m)) return room.say('The book is not in your Library.'); box.hidden = true; room.readAt(m.work, m.text, m.block); }
+
+  // ---- taking one in ----
+  // Within the line when it is short, on its own when it is long or verse. The book becomes a source by being quoted.
+  async function take({ text, work, textId, block }) {
+    let key, mark = ''; try {
+      key = (await room.api('POST', '/api/works/' + encodeURIComponent(work.id) + '/source')).source.id;
+      // Words from more than one paragraph have no single line to go back to: they are cited, and not followed.
+      try { mark = (await room.api('POST', '/api/scholar/quotations/copy', { workId: work.id, textId, blockId: block, quote: text, sourceId: key, manuscriptId: room.id })).marker; } catch (e) { if (e.status !== 400) throw e; }
+    } catch (e) { return room.say('It could not be quoted. ' + e.message); }
+    const view = room.view(); if (dead || !view) return; const state = view.state, long = /\n/.test(text) || text.split(/\s+/).length > 40, s = section(state, indexAt(state, state.selection.main.to)); if (s.kind !== 'chapter') return room.say('A part has no text of its own.');
+    let at = Math.max(state.selection.main.to, s.body), insert; const cite = `[@${key}]${mark}`;
+    if (long) { at = Math.max(s.body, state.doc.lineAt(at).to); const before = state.sliceDoc(Math.max(s.body, at - 2), at), after = state.sliceDoc(at, Math.min(s.end, at + 2)); insert = (at === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n') + text.split('\n').map((l) => (l.trim() ? '> ' + l : '>')).join('\n') + '\n> ' + cite + (after && !after.startsWith('\n') ? '\n\n' : ''); }
+    else insert = (/[\p{L}\p{N},;:.]/u.test(state.sliceDoc(Math.max(s.body, at - 1), at)) ? ' ' : '') + `“${text}” ${cite}`;
+    view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, userEvent: 'input.quote', scrollIntoView: true }); view.focus(); room.taken?.(); ask(0);
+  }
+  const press = EditorView.domEventHandlers({ mousedown(e, view) { const el = e.target.closest?.('.ed-from'); if (!el || e.button) return false; const m = view.state.field(marks).find((x) => x.from === Number(el.dataset.at)); if (!m) return false; e.preventDefault(); read(m); return true; } });
+  // The mark goes with the words: Backspace after it is meant for what is before it.
+  const keys = Prec.highest(keymap.of([
+    { key: 'Backspace', run: (v) => { const r = v.state.selection.main, m = r.empty && v.state.field(marks).find((x) => x.to === r.head); if (m) v.dispatch({ selection: { anchor: m.from } }); return false; } },
+    { key: 'Escape', run: () => { if (box.hidden) return false; shut = on.raw; box.hidden = true; return true; } },
+  ]));
+  box.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); shut = on?.raw; box.hidden = true; room.view().focus(); } });
+  const watch = ViewPlugin.fromClass(class { update(u) { if (u.docChanged) ask(); if (u.docChanged || u.selectionSet || u.focusChanged) queueMicrotask(look); else if (u.geometryChanged && !box.hidden) place(u.view); } });
+  return {
+    extensions: [marks, shown, keys, press, watch], start: () => ask(0), take, get open() { return !box.hidden; },
+    // The quotation a citation belongs to, which ends where its mark begins.
+    after: (pos) => { const m = room.view()?.state.field(marks).find((x) => x.from === pos); if (m && title(m)) { read(m); return true; } return false; },
+    destroy() { dead = true; clearTimeout(timer); box.remove(); },
+  };
+}

@@ -43,7 +43,7 @@ export function makeCiting(room) {
     const deco = [], whole = [];
     for (const c of state.field(all)) {
       if (open(state, c)) continue; if (!c.note) { const d = Decoration.replace({ widget: new Printed(c) }).range(c.from, c.to); deco.push(d); whole.push(d); continue; }
-      const no = footnotes(state, section(state, indexAt(state, c.from)), api.printed).cites.get(c.from) || c.no, gap = !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0, after = /^[.,;:!?”’)]+/.exec(state.sliceDoc(c.to, c.to + 4))?.[0].length || 0;
+      const no = footnotes(state, section(state, indexAt(state, c.from)), api.printed).cites.get(c.from) || c.no, gap = !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0, mark = /^<!-- ax-quote [^\n]*?-->/.exec(state.sliceDoc(c.to, c.to + 600))?.[0].length || 0, after = mark + (/^[.,;:!?”’)]+/.exec(state.sliceDoc(c.to + mark, c.to + mark + 4))?.[0].length || 0);
       const d = Decoration.replace(c.name ? { widget: new Named(c.name) } : {}).range(c.from - gap, c.to); deco.push(d, Decoration.widget({ widget: new Printed(c, no), side: 1 }).range(c.to + after)); whole.push(d);
     }
     return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) };
@@ -121,7 +121,7 @@ export function makeCiting(room) {
   }
   // How the one chosen will be printed, with its place.
   function preview() {
-    const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => room.openBook(r.workId, at.place) }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : []));
+    const r = list[on], mark = r?.key && citation(r.key, at.place), key = room.style() + mark; acts.replaceChildren(...(r?.workId && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => room.openBook(r.workId, at.end) }, 'Read')] : []), ...(r?.key && at.inside ? [h('button', { type: 'button', class: 'word', onclick: () => { const k = r.id; hide(); room.mend(k); } }, 'Change')] : []));
     if (!mark) { print1.replaceChildren(); foot.hidden = true; return; } foot.hidden = false; if (TRY.has(key)) { print1.innerHTML = TRY.get(key); return; }
     clearTimeout(sample); sample = setTimeout(async () => { try { const x = await room.api('POST', '/api/scholar/citations/render', { markdown: mark, style: room.style() }); TRY.set(key, x.citations[0].noteHtml || x.citations[0].html); if (!box.hidden && list[on] === r) { print1.innerHTML = TRY.get(key); place(room.view()); } } catch { /* the row says enough */ } }, 60);
   }

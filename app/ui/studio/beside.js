@@ -12,9 +12,9 @@ export function makeBeside(o) {
 
   // In the pane the book has type and a place of its own; its marks and bookmarks are the book's.
   const own = { type: 'type.beside', 'last.reader': 'last.beside' }, store = { get: (k, d) => k === 'type' ? { ...o.store.get('type', {}), size: 18, chars: 60, turned: false, ...o.store.get(own.type, {}) } : o.store.get(own[k] || k, d), set: (k, v) => o.store.set(own[k] || k, v) };
-  function read(id) {
+  function read(id, to) {
     leave(); const work = o.ctx.A.get(id); if (!work) return choose(); name.textContent = work.title;
-    const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: kept?.textId || work.id, query: new URLSearchParams(), state: null }, { ...o.ctx, store, ask: null, opened() {}, replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => o.quote({ ...q, work }) });
+    const kept = o.store.get('place.' + work.id, null); reader = openReader(place, { arg: to?.textId || kept?.textId || work.id, query: new URLSearchParams(to?.block ? { at: to.block } : {}), state: null }, { ...o.ctx, store, ask: null, opened() {}, replace() {}, quiet() {}, furniture() {}, glosses: () => [], tuned: () => ({}), notesUnder: () => true, quote: (q) => o.quote({ ...q, work }) });
   }
   function leave() { reader?.destroy(); reader = null; place.replaceChildren(); }
 
@@ -31,9 +31,11 @@ export function makeBeside(o) {
   // ---- the room it takes ----
   function resize() { const W = o.host.clientWidth, whole = W < 1000 * o.scale(), w = !open ? 0 : whole ? W : Math.round(W * .44); el.style.width = w + 'px'; el.classList.toggle('whole', whole); o.root.style.marginInlineEnd = whole ? '' : w + 'px'; }
   function show(by) { from = by || null; open = true; el.hidden = false; resize(); const it = o.get(); if (it?.work && o.ctx.A.get(it.work)) { read(it.work); focus(); } else choose(); }
+  // At one line of one book, whatever stood here before.
+  function at(id, textId, block) { open = true; el.hidden = false; resize(); if (o.get()?.work !== id) o.set({ work: id }); read(id, textId && { textId, block }); focus(); }
   function close() { if (!open) return; open = false; leave(); el.hidden = true; resize(); o.onClose(from); }
   function focus() { reader ? reader.ready.then(() => reader?.focus()) : place.querySelector('input')?.focus(); }
   // A key pressed in the pane is the book's first. Esc goes back to the writing.
   function key(e) { if (!open || !el.contains(e.target)) return false; if (reader?.key(e)) return true; if (e.key === 'Escape') { if (el.classList.contains('whole')) close(); else o.onClose(null); return true; } return false; }
-  return { el, show, close, resize, key, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
+  return { el, show, at, close, resize, key, get open() { return open; }, get reader() { return reader; }, again() { if (reader?.flow) reader.again(); }, destroy() { leave(); el.remove(); o.root.style.marginInlineEnd = ''; } };
 }
