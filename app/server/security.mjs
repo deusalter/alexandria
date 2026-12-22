@@ -7,6 +7,9 @@ const AX_BOOT_HASH = `'sha256-${crypto.createHash('sha256').update('AX.boot();',
 
 // Endpoints that browser tags (<script>, EventSource) can load with a short-lived ticket.
 const TICKET_GET_ENDPOINTS = new Set(['/api/start.js', '/api/corpus.js', '/api/events']);
+// The pages of an export are shown in a frame, which cannot send a header either: one ticket, one look.
+export const PREVIEW_ENDPOINT = '/api/export/preview';
+const ticketScope = (pathname) => pathname.startsWith(PREVIEW_ENDPOINT + '/') ? PREVIEW_ENDPOINT : TICKET_GET_ENDPOINTS.has(pathname) ? pathname : null;
 
 export const API_SECURITY_HEADERS = Object.freeze({
   'X-Content-Type-Options': 'nosniff',
@@ -31,7 +34,7 @@ export const SCRIPT_SECURITY_HEADERS = Object.freeze({
 });
 
 export function buildHtmlSecurityHeaders({ allowBootHash = false } = {}) {
-  const scriptSrc = allowBootHash ? `'self' ${AX_BOOT_HASH}` : "'self'";
+  const scriptSrc = allowBootHash ? `'self' 'wasm-unsafe-eval' ${AX_BOOT_HASH}` : "'self' 'wasm-unsafe-eval'";
   return {
     ...STATIC_SECURITY_HEADERS,
     'Content-Security-Policy': [
@@ -345,11 +348,11 @@ export function validateApiAuth(req, parsedUrl, token, ticketStore) {
   }
 
   const method = (req.method || 'GET').toUpperCase();
-  const pathname = parsedUrl.pathname;
-  if (method === 'GET' && TICKET_GET_ENDPOINTS.has(pathname) && ticketStore) {
+  const scope = ticketScope(parsedUrl.pathname);
+  if (method === 'GET' && scope && ticketStore) {
     const site = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
     const ticket = parsedUrl.searchParams.get('ticket');
-    if (site === 'same-origin' && ticket && ticketStore.consume(ticket, pathname)) {
+    if (site === 'same-origin' && ticket && ticketStore.consume(ticket, scope)) {
       return true;
     }
   }
