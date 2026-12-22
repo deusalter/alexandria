@@ -3,7 +3,7 @@
 // nothing an agent wrote reaches the shader as it was written.
 import assert from 'node:assert/strict';
 import { FormulaError } from '../ui/graphs/formula.js';
-import { compose, into, facts, lettering, numbered, PARTS } from '../ui/graphs/composed.js';
+import { compose, into, facts, lettering, numbered, spots, PARTS } from '../ui/graphs/composed.js';
 
 let failed = 0;
 const test = (name, fn) => {
@@ -224,5 +224,28 @@ test('how long since you read it is when its book was last opened', () => {
 test('names are light on a dark ground and dark on a light one', () => {
   assert.equal(lettering([[0.01, 0.01, 0.03]]).dark, true);
   assert.equal(lettering([[0.8, 0.75, 0.6]]).dark, false);
+});
+test('names get a firm halo where the ground alone would not let them be read, and only there', () => {
+  const light = v => {
+      const s = parseInt(v, 16) / 255;
+      return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    },
+    bright = h => 0.2126 * light(h.slice(1, 3)) + 0.7152 * light(h.slice(3, 5)) + 0.0722 * light(h.slice(5, 7)),
+    against = (a, b) => (Math.max(bright(a), bright(b)) + 0.05) / (Math.min(bright(a), bright(b)) + 0.05);
+  const over = colour => {
+    const made = compose({ graph: 'murmuration', sky: { colour } });
+    return lettering(spots(60).map(([x, y]) => made.parts.sky.value('colour', { x, y, time: 20 })));
+  };
+  assert.equal(over('mix(#101828, #26344c, y * 0.5 + 0.5)').firm, false);
+  for (const colour of [
+    'mix(#000000, #ffffff, step(0.5, fract(x * 14)))',
+    'mix(#000000, #ffffff, step(0.5, fract(y * 2)))',
+    '#777777',
+    'mix(#1a1030, #ffd9a0, y * 0.5 + 0.5)',
+  ]) {
+    const l = over(colour);
+    assert.equal(l.firm, true, colour);
+    assert.ok(against(l.ink, l.halo) > 7, `${colour}: ${against(l.ink, l.halo)}`);
+  }
 });
 process.exit(failed ? 1 : 0);

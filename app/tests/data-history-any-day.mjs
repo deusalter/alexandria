@@ -13,6 +13,7 @@ import { atomicWriteFile, atomicWriteJson, copyToTrash, ensureDir } from '../ser
 import { createVersionSnapshot } from '../server/manuscripts/versions.mjs';
 import {
   captureArchiveSnapshot,
+  forgetHistoryPaths,
   listHistoryDays,
   pruneHistory,
 } from '../server/history/engine.mjs';
@@ -401,7 +402,33 @@ try {
       }
     });
 
-    await check('backup includes history by default and allows opting out with includeHistory: false', async () => {
+    await check('forgetting erases the page even while one day cannot be read, and says so', async () => {
+    const dir = path.join(tmpRoot, 'archive-forget-damaged');
+    await seedFixtureArchive(dir);
+    const secret = path.join(dir, 'memory', 'notes', 'Gone.md');
+    const other = path.join(dir, 'memory', 'notes', 'OnlyThatDay.md');
+    const day = (n) => ({ name: `Day ${n}`, checkpoint: true, now: Date.parse(`2026-12-0${n}T10:00:00Z`), machineTag: 'win32-fg0001' });
+
+    await atomicWriteFile(other, 'HELD ONLY BY THE DAMAGED DAY\n', 'utf8');
+    const first = await captureArchiveSnapshot(dir, day(1));
+    await fs.unlink(other);
+    await atomicWriteFile(secret, 'FORGET_SENTINEL_GAMMA_771\n', 'utf8');
+    await captureArchiveSnapshot(dir, day(2));
+    await fs.writeFile(path.join(dir, 'history', 'days', `${first.id}.json`), '{"broken', 'utf8');
+    // Older than the grace period, so only the damaged day keeps the other page's object.
+    const old = new Date(Date.now() - 2 * 3600 * 1000);
+    for (const f of await listAllFiles(path.join(dir, 'history', 'objects'))) await fs.utimes(f.abs, old, old);
+
+    const res = await forgetHistoryPaths(dir, { relPath: 'memory/notes/Gone.md' });
+    assert.equal(res.unreadableDays, 1);
+    assert.equal(res.removedObjects, 1);
+    const left = [];
+    for (const f of await listAllFiles(path.join(dir, 'history', 'objects'))) left.push(await fs.readFile(f.abs, 'utf8'));
+    assert.ok(!left.some((t) => t.includes('FORGET_SENTINEL_GAMMA_771')), 'the forgotten text is gone');
+    assert.ok(left.some((t) => t.includes('HELD ONLY BY THE DAMAGED DAY')), 'what only the damaged day names is kept');
+  });
+
+  await check('backup includes history by default and allows opting out with includeHistory: false', async () => {
       const backupDir = path.join(tmpRoot, 'backups');
       await ensureDir(backupDir);
 

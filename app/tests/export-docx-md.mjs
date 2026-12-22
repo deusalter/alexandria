@@ -110,6 +110,144 @@ function validateDocxPackage(buffer) {
     assert.ok(fnIds.has(id), `document.xml references missing footnote id="${id}"`);
   }
 
+  // Strict ECMA-376 OOXML Part 1 check: Content_Types overrides, style/numbering/header/footer refs,
+  // duplicate footnote IDs, and xsd:sequence child element ordering across every XML part.
+  const ctParsed = parser.parse(xmlText.get('[Content_Types].xml'));
+  const overrides = Array.isArray(ctParsed?.Types?.Override) ? ctParsed.Types.Override : ctParsed?.Types?.Override ? [ctParsed.Types.Override] : [];
+  for (const ov of overrides) {
+    const partName = String(ov['@_PartName'] || '').replace(/^\//, '');
+    assert.ok(byName.has(partName), `[Content_Types].xml Override points to missing part ${partName}`);
+  }
+
+  const seenFnIds = new Set();
+  for (const m of fnXml.matchAll(/<w:footnote\b[^>]*w:id="([^"]+)"/g)) {
+    assert.ok(!seenFnIds.has(m[1]), `Duplicate footnote w:id="${m[1]}" in footnotes.xml`);
+    seenFnIds.add(m[1]);
+  }
+
+  const stylesXml = xmlText.get('word/styles.xml');
+  const styleIds = new Set([...stylesXml.matchAll(/<w:style\b[^>]*w:styleId="([^"]+)"/g)].map((m) => m[1]));
+  for (const xmlName of ['word/document.xml', 'word/footnotes.xml', 'word/header1.xml', 'word/footer1.xml']) {
+    const xml = xmlText.get(xmlName);
+    if (!xml) continue;
+    for (const m of xml.matchAll(/<w:(?:pStyle|rStyle)\b[^>]*w:val="([^"]+)"/g)) {
+      assert.ok(styleIds.has(m[1]), `${xmlName} references undefined style "${m[1]}"`);
+    }
+  }
+
+  const numXml = xmlText.get('word/numbering.xml');
+  const numIds = new Set([...numXml.matchAll(/<w:num\b[^>]*w:numId="([^"]+)"/g)].map((m) => m[1]));
+  for (const m of docXml.matchAll(/<w:numId\b[^>]*w:val="([^"]+)"/g)) {
+    assert.ok(numIds.has(m[1]), `document.xml references undefined w:numId="${m[1]}"`);
+  }
+
+  for (const m of docXml.matchAll(/<w:(?:headerReference|footerReference)\b[^>]*r:id="([^"]+)"/g)) {
+    assert.ok(docRelIds.has(m[1]), `document.xml references missing header/footer rel "${m[1]}"`);
+  }
+
+  // Exact ECMA-376 Part 1 xsd:sequence child order for key WordprocessingML complex types.
+  const OOXML_SEQUENCES = {
+    'w:sectPr': [
+      'w:headerReference', 'w:footerReference', 'w:footnotePr', 'w:endnotePr', 'w:type',
+      'w:pgSz', 'w:pgMar', 'w:paperSrc', 'w:pgBorders', 'w:lnNumType', 'w:pgNumType',
+      'w:cols', 'w:formProt', 'w:vAlign', 'w:noEndnote', 'w:titlePg', 'w:textDirection',
+      'w:bidi', 'w:rtlGutter', 'w:docGrid', 'w:printerSettings', 'w:sectPrChange',
+    ],
+    'w:pPr': [
+      'w:pStyle', 'w:keepNext', 'w:keepLines', 'w:pageBreakBefore', 'w:framePr', 'w:widowControl',
+      'w:numPr', 'w:suppressLineNumbers', 'w:pBdr', 'w:shd', 'w:tabs', 'w:suppressAutoHyphens',
+      'w:kinsoku', 'w:wordWrap', 'w:overflowPunct', 'w:topLinePunct', 'w:autoSpaceDE', 'w:autoSpaceDN',
+      'w:bidi', 'w:adjustRightInd', 'w:snapToGrid', 'w:spacing', 'w:ind', 'w:contextualSpacing',
+      'w:mirrorIndents', 'w:suppressOverlap', 'w:jc', 'w:textDirection', 'w:textAlignment',
+      'w:textboxTightWrap', 'w:outlineLvl', 'w:divId', 'w:cnfStyle', 'w:rPr', 'w:sectPr', 'w:pPrChange',
+    ],
+    'w:rPr': [
+      'w:rStyle', 'w:rFonts', 'w:b', 'w:bCs', 'w:i', 'w:iCs', 'w:caps', 'w:smallCaps',
+      'w:strike', 'w:dstrike', 'w:outline', 'w:shadow', 'w:emboss', 'w:imprint', 'w:noProof',
+      'w:snapToGrid', 'w:vanish', 'w:webHidden', 'w:color', 'w:spacing', 'w:w', 'w:kern',
+      'w:position', 'w:sz', 'w:szCs', 'w:highlight', 'w:u', 'w:effect', 'w:bdr', 'w:shd',
+      'w:fitText', 'w:vertAlign', 'w:rtl', 'w:cs', 'w:em', 'w:lang', 'w:eastAsianLayout',
+      'w:specVanish', 'w:oMath', 'w:rPrChange',
+    ],
+    'w:style': [
+      'w:name', 'w:aliases', 'w:basedOn', 'w:next', 'w:link', 'w:autoRedefine', 'w:hidden',
+      'w:uiPriority', 'w:semiHidden', 'w:unhideWhenUsed', 'w:qFormat', 'w:locked',
+      'w:personal', 'w:personalCompose', 'w:personalReply', 'w:rsid', 'w:pPr', 'w:rPr',
+      'w:tblPr', 'w:trPr', 'w:tcPr', 'w:tblStylePr',
+    ],
+    'w:lvl': [
+      'w:start', 'w:numFmt', 'w:lvlRestart', 'w:pStyle', 'w:isLgl', 'w:suff', 'w:lvlText',
+      'w:lvlPicBulletId', 'w:legacy', 'w:lvlJc', 'w:pPr', 'w:rPr',
+    ],
+    'w:footnotePr': ['w:pos', 'w:numFmt', 'w:numStart', 'w:numRestart', 'w:footnote'],
+    'w:font': [
+      'w:altName', 'w:panose1', 'w:charset', 'w:family', 'w:notTrueType', 'w:pitch', 'w:sig',
+      'w:embedRegular', 'w:embedBold', 'w:embedItalic', 'w:embedBoldItalic',
+    ],
+    'w:settings': [
+      'w:writeProtection', 'w:view', 'w:zoom', 'w:removePersonalInformation', 'w:removeDateAndTime',
+      'w:doNotDisplayPageBoundaries', 'w:displayBackgroundShape', 'w:printPostScriptOverText',
+      'w:printFractionalCharacterWidth', 'w:printFormsData', 'w:embedTrueTypeFonts',
+      'w:embedSystemFonts', 'w:saveSubsetFonts', 'w:saveFormsData', 'w:mirrorMargins',
+      'w:alignBordersAndEdges', 'w:bordersDoNotSurroundHeader', 'w:bordersDoNotSurroundFooter',
+      'w:gutterAtTop', 'w:hideSpellingErrors', 'w:hideGrammaticalErrors', 'w:activeWritingStyle',
+      'w:proofState', 'w:formsDesign', 'w:attachedTemplate', 'w:linkStyles', 'w:stylePaneFormatFilter',
+      'w:stylePaneSortMethod', 'w:documentType', 'w:mailMerge', 'w:revisionView', 'w:trackRevisions',
+      'w:doNotTrackMoves', 'w:doNotTrackFormatting', 'w:documentProtection', 'w:autoFormatOverride',
+      'w:styleLockTheme', 'w:styleLockQFSet', 'w:defaultTabStop', 'w:autoHyphenation',
+      'w:consecutiveHyphenLimit', 'w:hyphenationZone', 'w:doNotHyphenateCaps', 'w:showEnvelope',
+      'w:summaryLength', 'w:clickAndTypeStyle', 'w:defaultTableStyle', 'w:evenAndOddHeaders',
+      'w:bookFoldRevPrinting', 'w:bookFoldPrinting', 'w:bookFoldPrintingSheets', 'w:drawingGridHorizontalSpacing',
+      'w:drawingGridVerticalSpacing', 'w:displayHorizontalDrawingGridEvery', 'w:displayVerticalDrawingGridEvery',
+      'w:doNotUseMarginsForDrawingGridOrigin', 'w:drawingGridHorizontalOrigin', 'w:drawingGridVerticalOrigin',
+      'w:doNotShadeFormData', 'w:noPunctuationKerning', 'w:characterSpacingControl', 'w:printTwoOnOne',
+      'w:strictFirstAndLastChars', 'w:noLineBreaksAfter', 'w:noLineBreaksBefore', 'w:savePreviewPicture',
+      'w:doNotValidateAgainstSchema', 'w:saveInvalidXml', 'w:ignoreMixedContent', 'w:alwaysShowPlaceholderText',
+      'w:doNotDemarcateInvalidXml', 'w:saveXmlDataOnly', 'w:useXSLTWhenSaving', 'w:saveThroughXslt',
+      'w:showXMLTags', 'w:alwaysMergeEmptyNamespace', 'w:updateFields', 'w:hdrShapeDefaults',
+      'w:footnotePr', 'w:endnotePr', 'w:compat', 'w:docVars', 'w:rsids', 'm:mathPr', 'w:attachedSchema',
+      'w:themeFontLang', 'w:clrSchemeMapping', 'w:doNotIncludeSubdocsInStats', 'w:doNotAutoCompressPictures',
+      'w:forceUpgrade', 'w:captions', 'w:readModeInkLockDown', 'w:smartTagType', 'sl:schemaLibrary',
+      'w:shapeDefaults', 'w:doNotEmbedSmartTags', 'w:decimalSymbol', 'w:listSeparator',
+    ],
+  };
+
+  const orderedParser = new XMLParser({ preserveOrder: true, ignoreAttributes: false });
+  const checkNodeOrder = (nodes, partName) => {
+    if (!Array.isArray(nodes)) return;
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue;
+      for (const [tag, children] of Object.entries(node)) {
+        if (tag === ':@' || tag === '#text' || tag === '?xml' || tag === '#comment') continue;
+        if (Array.isArray(children)) {
+          const seq = OOXML_SEQUENCES[tag];
+          if (seq) {
+            let maxIdx = -1;
+            let prevTag = null;
+            for (const ch of children) {
+              const chTag = Object.keys(ch).find((k) => k !== ':@' && k !== '#text' && k !== '#comment');
+              if (!chTag) continue;
+              const idx = seq.indexOf(chTag);
+              assert.ok(idx !== -1, `Unexpected child <${chTag}> inside <${tag}> in ${partName}`);
+              assert.ok(
+                idx >= maxIdx,
+                `ECMA-376 sequence order violation in ${partName} <${tag}>: <${chTag}> cannot appear after <${prevTag}>`
+              );
+              maxIdx = idx;
+              prevTag = chTag;
+            }
+          }
+          checkNodeOrder(children, partName);
+        }
+      }
+    }
+  };
+
+  for (const [partName, text] of xmlText.entries()) {
+    if (!partName.startsWith('word/') || !partName.endsWith('.xml')) continue;
+    checkNodeOrder(orderedParser.parse(text), partName);
+  }
+
   return { zip, xmlText, docFnRefs, fnIds };
 }
 
@@ -339,22 +477,34 @@ try {
     assert.equal(onDisk, ch1Text);
   });
 
-  await check('Passage citation resolves book/chapter/block from archive in Chicago, MLA, APA, and Plain styles', async () => {
+  await check('Passage citation resolves book/chapter/block via Scholar CSL in Chicago, Author-Date, MLA, APA, Plain, and custom CSL', async () => {
     const chi = await formatPassageCitation(tmpDir, {
       workId: 'w-moby-dick',
       textId: 't-moby-dick-42',
       blockId: 't-moby-dick-42:1',
       style: 'chicago',
     });
+    assert.equal(chi.style, 'chicago-note-bibliography');
     assert.ok(chi.quote.startsWith('What the white whale was to Ahab'));
     assert.ok(chi.citation.includes('Herman Melville'));
     assert.ok(chi.citation.includes('Moby-Dick (1851)'));
-    assert.ok(chi.citation.includes('The Whiteness of the Whale'));
-    assert.ok(chi.citation.includes('\u00B61'));
+    assert.ok(chi.citation.includes('The Whiteness of the Whale'), `Expected chapter name when no printed page: ${chi.citation}`);
+    assert.ok(chi.citation.includes('para. 1'), `Expected CSL paragraph locator: ${chi.citation}`);
     assert.ok(chi.markdown.startsWith('> What the white whale'));
     assert.ok(chi.markdown.includes('*Moby-Dick*'));
     assert.ok(chi.html.includes('data-work="w-moby-dick"') && chi.html.includes('<em>Moby-Dick</em>'));
-    assert.equal(chi.citeTag, '[@moby-dick, \u00B61]');
+    assert.equal(chi.citeTag, '[@moby-dick, The Whiteness of the Whale, \u00B61]');
+
+    const authDate = await formatPassageCitation(tmpDir, {
+      workId: 'w-moby-dick',
+      textId: 't-moby-dick-42',
+      blockId: 't-moby-dick-42:1',
+      style: 'chicago-author-date',
+    });
+    assert.equal(authDate.style, 'chicago-author-date');
+    assert.ok(authDate.citation.includes('Melville 1851') && authDate.citation.includes('The Whiteness of the Whale') && authDate.citation.includes('para. 1'), `Unexpected author-date citation: ${authDate.citation}`);
+    assert.ok(authDate.markdown.includes(authDate.citation));
+    assert.ok(authDate.html.includes(`<figcaption>${authDate.citation}</figcaption>`));
 
     const mla = await formatPassageCitation(tmpDir, {
       workId: 'w-moby-dick',
@@ -362,7 +512,7 @@ try {
       blockId: 't-moby-dick-42:1',
       style: 'mla',
     });
-    assert.equal(mla.citation, '(Melville \u00B61)');
+    assert.ok(mla.citation.includes('Melville') && mla.citation.includes('The Whiteness of the Whale') && mla.citation.includes('para. 1'), `Unexpected MLA citation: ${mla.citation}`);
 
     const apa = await formatPassageCitation(tmpDir, {
       workId: 'w-moby-dick',
@@ -370,7 +520,132 @@ try {
       blockId: 't-moby-dick-42:1',
       style: 'apa',
     });
-    assert.equal(apa.citation, '(Melville, 1851, \u00B61)');
+    assert.ok(apa.citation.includes('Melville, 1851') && apa.citation.includes('The Whiteness of the Whale') && apa.citation.includes('para. 1'), `Unexpected APA citation: ${apa.citation}`);
+
+    // Two chapters without printed pages must produce distinct references in every style
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '001.json'), {
+      id: 't-moby-dick-1',
+      n: 4,
+      label: 'Chapter 1',
+      title: 'Loomings',
+      blocks: [{ id: 't-moby-dick-1:1', n: 1, kind: 'paragraph', text: 'Call me Ishmael.' }],
+    });
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '002.json'), {
+      id: 't-moby-dick-2',
+      n: 5,
+      label: 'Chapter 2',
+      title: 'The Carpet-Bag',
+      blocks: [{ id: 't-moby-dick-2:2', n: 2, kind: 'paragraph', text: 'I stuffed a shirt or two into my old carpet-bag.' }],
+    });
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '026.json'), {
+      id: 't-moby-dick-26',
+      n: 29,
+      label: 'Chapter 26',
+      title: 'Knights and Squires',
+      blocks: [{ id: 't-moby-dick-26:2', n: 2, kind: 'paragraph', text: 'The chief mate of the Pequod was Starbuck.' }],
+    });
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '027.json'), {
+      id: 't-moby-dick-27',
+      n: 30,
+      label: 'Chapter 27',
+      title: 'Knights and Squires',
+      blocks: [{ id: 't-moby-dick-27:2', n: 2, kind: 'paragraph', text: 'Stubb was the second mate.' }],
+    });
+    await atomicWriteJson(safeResolve(tmpDir, 'books', 'w-moby-dick', 'text', '099.json'), {
+      id: 't-moby-dick-recap',
+      n: 99,
+      label: '',
+      title: 'Recapitulation and Conclusion',
+      blocks: [{ id: 't-moby-dick-recap:1', n: 1, kind: 'paragraph', text: 'One long argument.' }],
+    });
+    for (const st of ['chicago-note-bibliography', 'chicago-author-date', 'mla', 'apa', 'plain']) {
+      const c1 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-1', blockId: 't-moby-dick-1:1', style: st });
+      const c42 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-42', blockId: 't-moby-dick-42:1', style: st });
+      assert.notEqual(c1.citation, c42.citation, `Two chapters produced identical ${st} citation: ${c1.citation}`);
+      assert.ok(c1.citation.includes('Loomings') && c42.citation.includes('The Whiteness of the Whale'), `Chapters missing in ${st}: ${c1.citation} vs ${c42.citation}`);
+
+      // Hyphenated chapter title with front-matter offset n=5 must cite real label Chapter 2, never ch. 5
+      const c2 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-2', blockId: 't-moby-dick-2:2', style: st });
+      assert.ok(c2.citation.includes('The Carpet-Bag'), `Missing title in ${st}: ${c2.citation}`);
+      assert.ok(!/\bch(?:s)?\.\s*5\b/i.test(c2.citation), `Used file index n=5 instead of Chapter 2 in ${st}: ${c2.citation}`);
+      assert.ok(/\b(?:ch\.|Chapter)\s*2\b/.test(c2.citation), `Expected real chapter 2 in ${st}: ${c2.citation}`);
+
+      // Two chapters sharing the title "Knights and Squires" must be separated by their real labels (26 vs 27) and never print plural `chs.`
+      const c26 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-26', blockId: 't-moby-dick-26:2', style: st });
+      const c27 = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-27', blockId: 't-moby-dick-27:2', style: st });
+      assert.notEqual(c26.citation, c27.citation, `Same-title chapters 26 and 27 produced identical ${st} citation: ${c26.citation}`);
+      assert.ok(!/\bchs\./i.test(c26.citation), `Unexpected plural chs. in ${st}: ${c26.citation}`);
+
+      // Unlabeled section with "and" in title must not invent ch. 99 or print plural `chs.`
+      const recap = await formatPassageCitation(tmpDir, { workId: 'w-moby-dick', textId: 't-moby-dick-recap', blockId: 't-moby-dick-recap:1', style: st });
+      assert.ok(recap.citation.includes('Recapitulation and Conclusion'), `Missing section title in ${st}: ${recap.citation}`);
+      assert.ok(!/\b99\b/.test(recap.citation), `Invented file index 99 in ${st}: ${recap.citation}`);
+      assert.ok(!/\bchs\./i.test(recap.citation), `Unexpected plural chs. for 'and' title in ${st}: ${recap.citation}`);
+    }
+
+    const plain = await formatPassageCitation(tmpDir, {
+      workId: 'w-moby-dick',
+      textId: 't-moby-dick-42',
+      blockId: 't-moby-dick-42:1',
+      style: 'plain',
+    });
+    assert.equal(plain.style, 'plain');
+    assert.ok(plain.citation.includes('Herman Melville') && plain.citation.includes('Moby-Dick') && plain.citation.includes('The Whiteness of the Whale'));
+
+    // Scholar sourceId resolution + custom user-added .csl style + printed page locator + semicolon & bracketed locators
+    await fs.mkdir(safeResolve(tmpDir, 'scholar', 'sources'), { recursive: true });
+    await fs.mkdir(safeResolve(tmpDir, 'scholar', 'styles'), { recursive: true });
+    await atomicWriteJson(safeResolve(tmpDir, 'scholar', 'sources', 'plato-phaedrus.json'), {
+      id: 'plato-phaedrus',
+      type: 'book',
+      title: 'Phaedrus',
+      author: [{ literal: 'Plato' }],
+      publisher: 'Clarendon Press',
+      'publisher-place': 'Oxford',
+      issued: { 'date-parts': [[1892]] },
+    });
+    const customCsl = [
+      '<?xml version="1.0" encoding="utf-8"?>',
+      '<style xmlns="http://purl.org/net/xbiblio/csl" class="in-text" version="1.0">',
+      '  <info><title>Bracket Test</title><id>bracket-test</id><updated>2024-01-01T00:00:00Z</updated></info>',
+      '  <citation><layout prefix="[" suffix="]">',
+      '    <text variable="title" font-style="italic"/>',
+      '    <text variable="locator" prefix=" @ "/>',
+      '  </layout></citation>',
+      '  <bibliography><layout><text variable="title"/></layout></bibliography>',
+      '</style>',
+    ].join('\n');
+    await fs.writeFile(safeResolve(tmpDir, 'scholar', 'styles', 'bracket-test.csl'), customCsl, 'utf8');
+
+    const fromSource = await formatPassageCitation(tmpDir, {
+      sourceId: 'plato-phaedrus',
+      quote: 'Writing is a pharmakon of memory.',
+      locator: 'p. 275',
+      style: 'bracket-test',
+    });
+    assert.equal(fromSource.style, 'bracket-test');
+    assert.equal(fromSource.citation, '[Phaedrus @ 275]');
+    assert.ok(fromSource.markdown.includes('*Phaedrus*'), `Expected italic title in custom CSL markdown: ${fromSource.markdown}`);
+    assert.ok(fromSource.html.includes('<em>Phaedrus</em>') && fromSource.html.includes('data-source="plato-phaedrus"'));
+
+    // Semicolon locator must survive intact instead of being dropped
+    const semiMla = await formatPassageCitation(tmpDir, {
+      sourceId: 'plato-phaedrus',
+      quote: 'Memory and reminder.',
+      locator: 'p. 12; 14',
+      style: 'mla',
+    });
+    assert.equal(semiMla.citation, '(Plato 12; 14)');
+
+    // Bracketed page label must not produce nested brackets in citeTag
+    const bracketPage = await formatPassageCitation(tmpDir, {
+      sourceId: 'plato-phaedrus',
+      quote: 'Bracketed leaf.',
+      locator: 'p. [6]',
+      style: 'mla',
+    });
+    assert.ok(!bracketPage.citeTag.includes(']]'), `citeTag has broken nested brackets: ${bracketPage.citeTag}`);
+    assert.equal(bracketPage.citeTag, '[@plato-phaedrus, p. 6]');
   });
 
   await check('ordinary prose with emails, unknown @ brackets, C# headings, parenthesized URLs, and complex footnotes stays intact', async () => {
@@ -461,8 +736,8 @@ try {
     const cited = await formatPassageCitation(tmpDir, { blockId: 't-inferno-1:1', style: 'chicago' });
     assert.ok(cited.quote.includes('Midway upon the journey'));
     assert.ok(cited.citation.includes('Dante Alighieri'));
-    assert.ok(cited.citation.includes('Inferno (1320)'));
-    assert.ok(cited.citation.includes('Canto I'));
+    assert.ok(cited.citation.includes('Inferno') && cited.citation.includes('Longfellow') && cited.citation.includes('(1320)'));
+    assert.ok(cited.citation.includes('Canto I') && cited.citation.includes('para. 1'), `Expected chapter and para: ${cited.citation}`);
     assert.ok(cited.html.includes('<br/>'), `Expected <br/> for verse line breaks in HTML: ${cited.html}`);
     assert.ok(cited.markdown.includes('Midway upon the journey of our life  \n> I found myself'), `Expected hard breaks in Markdown verse citation: ${cited.markdown}`);
 

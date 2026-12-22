@@ -12,7 +12,7 @@ import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
-import { compose, wardrobe, dress, facts, lettering, shade } from '../../composed.js';
+import { compose, wardrobe, dress, facts, lettering, shade, spots } from '../../composed.js';
 import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
@@ -448,16 +448,19 @@ async function wear(composition) {
 const skyAt = (x, y) => made.parts.sky.value('colour', { x, y, time: 20, high: clamp((y + 0.72) / 1.72, 0, 1), water: +(y < -0.72), hills: 0, near: Math.max(0, 1 - Math.hypot(x, y)), group: 0 });
 // the water mirrors the sky and is darker the more it is looked down into, as the shader has it
 const waterAt = (x, below) => made.parts.sky.value('colour', { x, y: -0.72 + below * 1.15, time: 20, high: clamp(below * 1.15 / 1.72, 0, 1), water: 1, hills: 0, near: 0, group: 0 }).map((v) => v * 0.6);
+/** What stands behind a name: soft, and firm where the sky alone would not let it be read. */
+const halo = ({ halo: h, firm }, ...soft) => [...(firm ? [1, 1, 1, 2, 2, 3] : []), ...soft].map((px) => `0 0 ${px}px ${h}`).join(', ');
 /** The names are written so that they can be read on this sky, and the years on this water. */
 function letter() {
   let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
   if (!made) { style.textContent = ''; return; }
-  const l = made.letters = lettering([-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.5, -0.1, 0.3, 0.7].map((y) => skyAt(x, y)))), glow = `0 0 2px ${l.halo}, 0 0 7px ${l.halo}, 0 0 16px ${l.halo}`;
-  const w = made.onWater = lettering([-1.4, -0.7, 0, 0.7, 1.4].flatMap((x) => [0.03, 0.08, 0.13].map((d) => waterAt(x, d)))), shine = `0 0 3px ${w.halo}, 0 0 9px ${w.halo}`;
+  const l = made.letters = lettering(spots(60).map(([x, y]) => skyAt(x, 0.15 + y * 0.8))), glow = halo(l, 2, 7, 16);
+  const w = made.onWater = lettering(spots(24).map(([x, y]) => waterAt(x, 0.08 + y * 0.05))), shine = halo(w, 3, 9);
   made.dusk = [0.24, 0.15].map((most) => shade(waterAt(0, 0.3), most));   // the water near you, where the lanterns lie
   const t = made.parts.ties, at = { strength: 0.6, agent: 0 };
   made.tie = t ? [...(t.value('colour', at) || [0.5, 0.5, 0.5]), t.value('seen', at) ?? 0.6] : l.dark ? [0.62, 0.62, 0.6, 0.5] : [0.05, 0.05, 0.06, 0.55];
   style.textContent = `body .cap i, body .cap.on-dark i { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}b0; text-shadow: ${glow}; } body .cap b, body .cap.on-dark b, body .bnum { color: ${l.soft}; text-shadow: ${glow}; -webkit-text-stroke-color: ${l.halo}b0; }
+    ${l.firm ? `body .cap i, body .cap.on-dark i, body .cap b, body .cap.on-dark b, body .lab { -webkit-text-stroke: 3px ${l.halo} !important; paint-order: stroke fill; }` : ''}
     body .lab { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}d8; text-shadow: ${glow}; } .lead { background: ${l.ink}; }
     body #years, body #years *, body #rulernote, body #rulernote * { color: ${w.ink} !important; text-shadow: ${shine} !important; } body #years > span::before { background: ${w.ink} !important; opacity: .7; }`;
 }
