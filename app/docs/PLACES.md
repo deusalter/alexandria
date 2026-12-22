@@ -19,7 +19,7 @@ export function mount(main, route, ctx) {
 }
 ```
 
-Every part of the answer is optional. To add a place or replace one, change its line in `places/index.js`; the head's list and number keys are `PLACES` in `router.js`.
+Every part of the answer is optional. To add a place or replace one, change its line in `places/index.js`; the bar's list and number keys are `PLACES` in `router.js`.
 
 | | |
 |---|---|
@@ -29,6 +29,8 @@ Every part of the answer is optional. To add a place or replace one, change its 
 | `ctx.back()` | One step back. |
 | `ctx.onKey(keys, fn)` | A key for this place, until another is drawn. Never fires while someone types. |
 | `ctx.furniture(page)` | Asks the theme to draw around a reading page again. |
+
+Something you can do from more than one place, or that Search or a desktop menu should offer, is a command: one line in `everywhere.js`, or `command({ id, name, keys, group, run, when })` from `commands.js`, whose answer takes it away again. Never listen for its key yourself. A key that belongs to one place is given with `ctx.onKey` and named in `PLACE_KEYS`, so that Settings lists it.
 
 A place is drawn again from nothing (`destroy`, then `mount`) when the address, the theme, the light or an agent's arrangement changes. Give books, notes, answers and passages a `data-id`, so a change can be followed from one drawing to the next.
 
@@ -56,15 +58,16 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `notes.js` | saving, changing and removing marks and notes, and the form they are written in |
 | `store.js` | what the interface remembers (`state.json` in the archive) |
 | `router.js` | addresses, Back and Forward, scroll positions, where a thing can be seen (`hrefFor`) |
-| `shell.js` | the head, drawing the open place, starting |
-| `keys.js` | every key, and Help |
-| `themes.js`, `theme-kit.js` | wearing a theme and its menu; what a theme may use ([THEMES.md](THEMES.md)) |
-| `ui/reader/` | the Reader’s book: its page, margins, marks, contents, search and type. `places/reader.js` gives it the archive and an address |
-| `page.js` | the Studio’s page (column, margins, tethers), an agent’s words, the theme’s drawing around a page. A page with `lay()` lays out its own margins |
+| `shell.js` | the bar, drawing the open place, starting |
+| `commands.js`, `everywhere.js` | what you can do, by name and key; the list for every place |
+| `keys.js` | the keyboard: runs commands, then the open place's keys; Esc closes one thing |
+| `places/settings.js` | Settings: `#settings/<part>`, one entry of `PARTS` for each |
+| `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
+| `page.js` | the reading page: column, margins, tethers, notes and glosses beside their words |
 | `ask.js`, `arrange.js` | asking an agent for an answer, or for an arrangement; `card.js` and `stream.js` are shared by both |
 | `hand.js` | carrying out what agents arrange, within limits, signed and undoable |
 | `goto.js` | Go to |
-| `pieces.js`, `dom.js` | small shared pieces: message, empty state, title, link; elements and escaping |
+| `pieces.js`, `dom.js` | small shared pieces: message, choice of a few, empty state, title, link; elements and escaping |
 | `places/graph.js` | the graph frames as well as the Graph place |
 
 A place never imports another place's inside, except the Reader, which borrows the Library's file chooser.

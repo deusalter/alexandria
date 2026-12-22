@@ -8,7 +8,7 @@ A theme is a folder, `ui/themes/<id>/`, with two files (more if it wants them: `
 - `theme.css` — every rule scoped to `html[data-theme=<id>]` (and `[data-light=night]` for its night condition). Tokens, marks, and the theme's own furniture classes.
 - `theme.js` — an ES module with one call, `kit.registerTheme({...})`: the manifest and any slot components.
 
-To add one: copy a folder, set the tokens, style the marks, draw a shelf. Add its stylesheet to `index.html` and its import to `js/main.js`; the menu shows themes in that order. Mordant, Zwischenraum and Progressive Proof are the clearest examples.
+To add one: copy a folder, set the tokens, style the marks, draw a shelf. Add its stylesheet to `index.html` and its import to `js/main.js`; Settings shows themes in that order. Mordant, Zwischenraum and Progressive Proof are the clearest examples.
 
 A theme uses the app only through `js/theme-kit.js`:
 
@@ -40,13 +40,13 @@ stands: its box on the open page with `pageLeft`, or `null` when it is on anothe
 
 ```js
 kit.registerTheme({
-  id: 'mordant', name: 'Mordant', short: 'Mordant',   // short: shown in the head if the name is long
+  id: 'mordant', name: 'Mordant',
   conditions: ['day', 'night'],                       // one or both; it opens in the first; D switches
   conditionNames: { day: 'the impression', night: 'the plate' },
-  epithets: { library: 'the bed', ... },              // optional, one or two words; shown in Help only
-  swatch: { ground, leaf, ink, accent, chips },       // hex; agents compare themes by it; chips: the menu's three colours
+  epithets: { library: 'the bed', ... },              // optional, one or two words; not shown at present
+  swatch: { ground, leaf, ink, accent, chips },       // hex; agents compare themes by it
   graph: 'cloisonne',                                 // the graph it opens: celestial, cloisonne, murmuration, pixelfield or planet
-  reading: 'How to read this theme’s marks.',         // shown only in Help (?)
+  reading: 'How to read this theme’s marks.',         // not shown at present
   manuscriptsOnShelf: true,                           // the shelf shows your manuscripts too, so the strip under it does not
   slots: { shelf, ornament, furniture },              // optional components
   decorate(main, ctx) {},                             // optional: a pass over each drawn place
@@ -66,7 +66,8 @@ Every theme sets all of these on `html[data-theme=<id>]`.
 | Agent grounds | `--g-claude`, `--g-codex`, `--g-antigravity`, `--on-agent` | For themes whose agents speak out of a block. |
 | Agent inks on the bare ground | `--v-claude`, `--v-codex`, `--v-antigravity` | `--p-<agent>` unless a theme sets them. At least 4.5:1 on `--ground`. |
 | Highlight | `--hl` | Your highlight. May be `transparent` if the theme underlines instead. |
-| Head | `--head-bg`, `--head-ink` | The navigation strip's ground and ink. |
+| Bar | `--head-bg`, `--head-ink`; if it must differ: `--bar-face`, `--bar-style`, `--bar-weight`, `--bar-case`, `--bar-track`, `--bar-mark` | The bar's ground and ink; its face (`--f-label`), how its words are set, and the line under the place you are in (`--accent`). |
+| Action | `--act`, `--on-act` | The one filled button of a screen, and the words on it. |
 | Type | `--f-text` (the book), `--f-you` (your writing and notes), `--f-display` (place and chapter titles), `--f-label` (furniture), `--f-mono`, `--f-claude`, `--f-codex`, `--f-antigravity`, `--label-size`, `--label-case`, `--label-track` | From `ui/fonts/` only. |
 | The page | `--f-sc`, `--rail-l`, `--rail-r`, `--page-fade` | All optional. `--f-sc`: a face with real small capitals for the opening words, when `--f-text` has none; without it they are made from `--f-text`. `--rail-l`, `--rail-r`: plain numbers, how much of the window's left and right edge the theme draws on, so that margins keep clear. `--page-fade`: how softly text ends at the foot (30px; `0px` for a sheet with an edge). |
 | Measure and rhythm | `--text-size`, `--leading`, `--measure`, `--margin-w`, `--gutter`, `--title-size`, `--title-style`, `--title-weight` | Within the limits in §5. |
@@ -90,7 +91,7 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 | `.gloss`, `.summon` (left margin) | An agent's gloss or answer | Its agent's mark. |
 | `.tether.you` / `.tether.agent` | The line from a margin item to its words | Yours solid; an agent's dotted. |
 | `.conf` | A confidence meter with its number, on places not yet rebuilt to `docs/design/mind.md`, which uses a word | Any form; the number stays while the meter does. |
-| `#stamp`, `[data-arranged-by]`, `#theme-name[data-chosen-by]` | An agent arranged this | Visible, naming the agent, in a still. |
+| `#stamp`, `[data-arranged-by]` | An agent arranged this | Visible, naming the agent, in a still. |
 
 ## 4. Slots: where a theme may bring a whole component
 
@@ -105,20 +106,20 @@ A slot that throws, or is missing, falls back to the skeleton's plain version.
 
 ### Things the skeleton does, so a theme must not
 
-- **The head fits itself.** It steps through `html[data-sub]` (`full`, `book`, `none`: the open texts beside Reader and Studio) and `html[data-head]` (`w s1 s2 s3 s4 c1 c2 c3 c4`: words, short words, tighter, then icons) until nothing overflows. Do not set `display` on `.tw`, `.tl`, `.ts`, `.ico`, `.sub`, `.sb`, `.sl`, `.bl-place`, `.bl-more` or `.wordmark`, and do not cut `#back-label`.
+- **The bar fits itself.** It steps through `html[data-bar]` (0 to 4: closer, smaller, without the wordmark) until nothing overflows. Do not set `display`, `height`, `padding` or `font-size` on anything in `#head`.
 - **The reading page fits the window.** Margins narrow first, then gutters, then the measure, through `--margin-w`, `--gutter` and `--measure`. Build the page from those three, never from fixed columns.
 - **The reading page is zoomed** by `--ax-scale`. Code that measures inside `.reading-body` divides by its computed `zoom`. On a shelf, multiply type, spines and gaps by `kit.scale`.
 - **The shelf is one Tab stop.** Arrows choose and Enter opens; everything inside it gets `tabIndex -1`. Keep `.shelf` a positioning parent, and leave `.shelf::after` alone: the key cue is drawn there. Always draw the selected book at full strength, even when Find does not match it.
 - **Lists rest on a whole row.** Headings `.yr` and `.dl-h` are sticky on `--list-ground`; do not set their `position` or give them a top margin.
 - **Focus.** `:focus-visible` belongs to the skeleton; a theme may set `--focus`, `--focus-head` and `--focus-halo`.
 - **Controls are at least 28 px tall.** Readable text is never dimmed with opacity, and nothing you wrote and no title is cut with an ellipsis.
-- **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style; the bar above it is (`.graph-bar`, `.graph-btn`, `.commission-switch`). While the Graph is open `#stamp` stands in that bar, so do not set its `position`.
+- **The graph frame** (`#graph-host`) lives outside the page and is not a theme's to style; the bar above it is (`.graph-bar`, `.graph-btn`, `.commission-switch`).
 - **Reading progress.** Set `ctx.page.onProgress = p => …` in the furniture slot instead of listening to the scroll.
 
 ## 5. What a theme may not change
 
-- **Where navigation sits.** The head is at the top, with the seven places named in plain English in this order, then Back, Ask an agent, Theme, the agents' hand, Help. A theme styles it; it does not move, hide, rename or reorder it. Epithets ("the bed", "Tafel B") are shown in Help only.
-- **The keys.** One table (`js/keys.js`), the same in every theme. A theme adds no keys.
+- **Where navigation sits.** The bar is at the top: the seven places by name, in this order, then Search, Ask and Settings at the right. A theme styles it; it does not move, hide, rename or reorder it.
+- **The keys.** One list (`js/everywhere.js`), the same in every theme. A theme adds no keys.
 - **Position is identity.** Your notes on the right of the text (or under their paragraph); agents on the left. No agent word on your side, no word of yours on theirs.
 - **Reading limits.** Body text 17–24 px; leading 1.45–1.8; measure 56–72 characters; body text against its page between 7:1 and 16:1. Nothing behind body text but flat leaf.
 - **The meaning of the marks** in §3: whose words, inference against record, and the agent's name in words wherever an agent speaks or arranged something.

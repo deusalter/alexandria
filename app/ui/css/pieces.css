@@ -1,0 +1,23 @@
+/* Pieces every place shares. They take the ink they stand in, and are used inside `even`. */
+/* The one thing to do here. A theme may set --act and --on-act. */
+.primary { display: inline-flex; align-items: center; height: var(--action-h); padding: 0 var(--s-4); white-space: nowrap; background: var(--act, var(--ground-ink)); color: var(--on-act, var(--ground)); font-family: var(--f-label); font-size: var(--t-4); font-style: var(--bar-style, normal); text-decoration: none; transition: filter var(--m-1); }
+.primary:hover { filter: brightness(1.12); } .primary:disabled { opacity: .5; cursor: default; filter: none; }
+/* Anything else you can do: a word. Its wash reaches past it, so that words line up with what is above them. */
+.word { display: inline-flex; align-items: center; height: var(--control-h); padding: 0 var(--s-2); margin: 0 calc(var(--s-2) * -1); white-space: nowrap; font-family: var(--f-label); font-style: var(--bar-style, normal); text-decoration: underline; text-decoration-thickness: 1px; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); text-underline-offset: .22em; transition: background-color var(--m-1); }
+.word:hover { background: var(--wash-1); text-decoration-color: currentColor; } .word:disabled { opacity: .5; cursor: default; background: none; }
+/* One of a few, side by side. */
+.choice { display: flex; gap: var(--s-1); margin-left: calc(var(--s-3) * -1); }
+.choice button { position: relative; height: var(--control-h); padding: 0 var(--s-3); font-style: var(--bar-style, normal); color: var(--ground-soft); transition: background-color var(--m-1); }
+.choice button:hover { background: var(--wash-1); } .choice button:disabled { opacity: .5; cursor: default; background: none; }
+.choice [aria-checked=true] { color: inherit; }
+.choice [aria-checked=true]::after { content: ""; position: absolute; left: var(--s-3); right: var(--s-3); bottom: calc(2 * var(--u)); height: calc(2 * var(--u)); background: var(--accent); }
+/* A word that opens a short list of others to put in its place. */
+.pick { position: relative; display: inline-block; }
+.pick > button { white-space: nowrap; border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); transition: background-color var(--m-1); }
+.pick > button:hover, .pick > button[aria-expanded=true] { background: var(--wash-1); border-color: var(--accent); }
+.pick svg { width: calc(9 * var(--u)); height: calc(9 * var(--u)); margin-left: var(--s-2); fill: none; stroke: currentColor; stroke-width: 1.1; vertical-align: .08em; }
+.pick-list { position: absolute; z-index: 20; top: calc(100% + var(--s-1)); left: calc(var(--s-3) * -1); min-width: calc(200 * var(--u)); max-height: 60vh; overflow: auto; padding: var(--s-2) 0; background: var(--ground) var(--paper, none); border: 1px solid color-mix(in srgb, currentColor 45%, transparent); font: normal 400 var(--t-3)/var(--l-3) var(--f-label); letter-spacing: 0; }
+.pick-list [role=option] { display: flex; align-items: center; min-height: var(--control-h); padding: 0 var(--s-5) 0 var(--s-3); cursor: pointer; white-space: nowrap; }
+.pick-list [role=option]:hover, .pick-list [role=option].at { background: var(--wash-1); }
+.pick-list [aria-selected=true] { background: var(--wash-2); box-shadow: inset calc(3 * var(--u)) 0 0 var(--accent); }
+.pick-list:focus-visible { outline: none !important; box-shadow: none !important; } /* the word it stands on is marked */
