@@ -52,7 +52,7 @@ async function level(folder, again) {
     trail: tree.trail || [],
     folders: tree.folders || [],
     files: (tree.files || []).filter(f => !isNote(f.path)),
-    notes: list.notes || [],
+    notes: (list.notes || []).filter(n => isNote(n.path)),
     allowAgents: tree.allowAgents,
   };
   levels.set(folder, it);
