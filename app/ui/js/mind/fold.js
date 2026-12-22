@@ -29,7 +29,7 @@ export function fold(P, lay) {
     last = laid || null;
   }
   const keep = laid?.text === P.id && laid.keep.some(id => P.blocks.has(id)) && new Set(laid.keep);
-  const asked = decodeURIComponent(location.hash.split('?at=')[1] || '');
+  const asked = new URLSearchParams(location.hash.split('?')[1]).get('at') || '';
   if (keep) opened.add(A.get(asked)?.target || asked); // what you came for is not shut
   for (const [id, { el }] of P.blocks) {
     const yes = !!keep && !keep.has(id) && !opened.has(id) && !el.matches('.break');

@@ -228,6 +228,8 @@ try {
     await shut.nth(3).click();
     await page.waitForFunction(n => document.querySelectorAll('.shut').length === n - 2, n);
     await signed();
+    await page.evaluate(to => (location.hash = to), `#reader/${text.id}?at=%`); // a broken address does no harm
+    await page.waitForFunction(n => document.querySelectorAll('.shut').length === n - 2, n);
     await stepBack('#reader/' + text.id);
     must((await shut.count()) === 0 && (await words()) === before, 'it is not as it was');
   });
