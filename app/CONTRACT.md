@@ -34,6 +34,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
+  templates/<kind>/<name>.md           user-authored Markdown templates for a note, a day, a book, or a chapter (`for`, `default` front matter)
   memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })
   imports/obsidian.json                Obsidian vault import state (content hashes for incremental sync) and saved import reports
   privacy/exclusions.json              refs, scopes, and note folders (`note-folder:<path>`, `note:<path>`) marked never to be sent to agents, plus explicit allow overrides
@@ -197,6 +198,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, alreadyLinked?, ceilingReached?, modeOff?, localOnly? }` (passages under `note:` / `note-folder:` exclusions are never sent to any agent, nor their title or folder) |
 | `GET /api/discoveries/:id`, `DELETE /api/discoveries/:id` | | Read one discovery (`{ discovery }`) or move it to `trash/discoveries/` (`{ ok, id, trashedTo }`) |
 | `POST /api/discoveries/:id/verdict`, `POST /api/discoveries/:id/answer` | `{ verdict: 'kept'\|'contested'\|'dismissed'\|'new', reason?, answer?, agent? }` / `{ agent?, reason?, stream? }` | Saves your verdict and verbatim reason, updates preference learning (undone cleanly by `'new'`), and lets the agent that made a contested discovery answer in place (`answers[]`), streaming `started` / `delta` / `done` / `error` SSE events when `Accept: text/event-stream` or `stream: true` (or returning JSON otherwise) |
+| `GET /api/templates`, `GET/PUT/DELETE /api/templates/file`, `POST /api/templates`, `POST /api/templates/render` | `?kind=note\|day\|book\|chapter` / `?id=` / `{ name, kind, content, isDefault? }` / `{ id?, kind?, vars }` | Plain-file user templates under `<archive>/templates/` (atomic writes, trash on delete, single-pass safe `{{token}}` expansion keeping unknown tokens verbatim) |
 
 ## Reading table (`/api/scholar/projects/:projectId/table`)
 
