@@ -1223,11 +1223,54 @@ export async function createMemoryEntry(archiveDir, body) {
   });
 }
 
+const MISSING_STATE = Symbol('missing-state');
+
+async function readStateOrSetAside(archiveDir, statePath, { allowFallbackOnTrashError = false } = {}) {
+  let parsed;
+  try {
+    parsed = await readJsonIfExists(statePath, MISSING_STATE);
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) {
+      throw err;
+    }
+    try {
+      await moveToTrash(archiveDir, statePath);
+    } catch (trashErr) {
+      if (allowFallbackOnTrashError) return {};
+      throw trashErr;
+    }
+    return {};
+  }
+  if (parsed === MISSING_STATE) return {};
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    try {
+      await moveToTrash(archiveDir, statePath);
+    } catch (trashErr) {
+      if (allowFallbackOnTrashError) return {};
+      throw trashErr;
+    }
+    return {};
+  }
+  return parsed;
+}
+
 export async function getState(archiveDir) {
   const statePath = safeResolve(archiveDir, 'state.json');
-  const data = await readJsonIfExists(statePath, {});
-  const state = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
-  return { state };
+  try {
+    const data = await readJsonIfExists(statePath, MISSING_STATE);
+    if (data === MISSING_STATE) return { state: {} };
+    if (data && typeof data === 'object' && !Array.isArray(data)) {
+      return { state: data };
+    }
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) {
+      throw err;
+    }
+  }
+  return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
+    const state = await readStateOrSetAside(archiveDir, statePath, { allowFallbackOnTrashError: true });
+    return { state };
+  });
 }
 
 export async function putState(archiveDir, body) {
@@ -1242,14 +1285,12 @@ export async function putState(archiveDir, body) {
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
     const statePath = safeResolve(archiveDir, 'state.json');
-    const existing = await readJsonIfExists(statePath, {});
+    const existing = await readStateOrSetAside(archiveDir, statePath, { allowFallbackOnTrashError: false });
     const nextState = Object.create(null);
 
-    if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
-      for (const [k, v] of Object.entries(existing)) {
-        if (!FORBIDDEN_STATE_KEYS.has(k)) {
-          nextState[k] = v;
-        }
+    for (const [k, v] of Object.entries(existing)) {
+      if (!FORBIDDEN_STATE_KEYS.has(k)) {
+        nextState[k] = v;
       }
     }
     nextState[body.key] = body.value;

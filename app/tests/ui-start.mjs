@@ -161,7 +161,25 @@ try {
     await page.close();
     await until('the last thing that page had to say', async () => (await stateOf(srv)).lastPlace === '#library');
     await ctx.close();
-    fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), '{"theme": "tac');
+    const broken = '{"theme": "tac';
+    fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), broken);
+    const startRes = await fetch(`${srv.baseUrl}/api/start.js`, { headers: srv.headers });
+    expect(startRes.status, 200, '/api/start.js on unreadable state.json');
+    const trashDir = path.join(srv.archiveDir, '.trash');
+    const trashed = fs.existsSync(trashDir) ? fs.readdirSync(trashDir).filter(f => f.endsWith('state.json')) : [];
+    if (!trashed.length) throw new Error('unreadable state.json was not moved to .trash');
+    const keptBroken = trashed.some(f => fs.readFileSync(path.join(trashDir, f), 'utf8') === broken);
+    if (!keptBroken) throw new Error('unreadable state.json bytes were not preserved in .trash');
+    const putRes = await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'theme', value: 'glossa' }) });
+    expect(putRes.status, 200, 'PUT /api/state after setting broken state aside');
+    expect((await stateOf(srv)).theme, 'glossa', 'new state remembered after recovery');
+    // Direct PUT /api/state against a corrupt state.json also moves the broken copy to .trash before writing fresh state.
+    const broken2 = 'not json at all';
+    fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), broken2);
+    const putRes2 = await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'theme', value: 'mordant' }) });
+    expect(putRes2.status, 200, 'PUT /api/state directly on corrupt state.json');
+    const keptBroken2 = fs.readdirSync(trashDir).some(f => f.endsWith('state.json') && fs.readFileSync(path.join(trashDir, f), 'utf8') === broken2);
+    if (!keptBroken2) throw new Error('second unreadable state.json bytes were not preserved in .trash');
     page = await visit();
     await page.waitForSelector('.page.library');
     expect((await worn(page)).theme, 'mordant', 'the theme');
