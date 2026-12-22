@@ -33,7 +33,8 @@ function marksIn(blockId, text) {
 }
 /** Text with your marks in it, and what the book does to its words: em, strong and sc (small capitals) are
     [start, end] pairs, refs are footnote signs { at, id, mark }, dropcap is { chars }. */
-function markup(text, marks, { em = [], strong = [], sc = [], refs = [], dropcap = null } = {}) {
+function markup(text, marks, { em, strong, sc, refs, dropcap } = {}) {
+  [em, strong, sc, refs] = [em, strong, sc, refs].map(x => x || []);
   const n = text.length;
   if (!n) return '';
   const big = dropcap && dropcap.chars > 0 && dropcap.chars <= n ? dropcap.chars : 0;

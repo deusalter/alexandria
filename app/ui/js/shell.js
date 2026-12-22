@@ -105,7 +105,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   const scroll = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
-  if (scroll != null) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) s.scrollTop = scroll; });
+  if (scroll != null) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) { s.scrollTop = scroll; s._placed = s.scrollTop; } });
   document.body.classList.remove('quiet');
 }
 
@@ -136,10 +136,12 @@ function wireHead() {
     if (!id('keys').hidden && !e.target.closest('#keys, #keys-btn')) toggleKeys(false);
   });
   // The head gets out of the way while you read on; it is back as soon as you scroll up, or reach for it.
+  // Being put back where you were is not reading on.
   document.addEventListener('scroll', e => {
     const s = e.target;
     if (!s.classList || !s.classList.contains('scroller') || !['reader', 'studio'].includes(state.route.surface)) return;
     const up = s.scrollTop < (s._axLast || 0) - 4; s._axLast = s.scrollTop;
+    if (s.scrollTop === s._placed) { s._placed = null; return; }
     document.body.classList.toggle('quiet', s.scrollTop > 140 && !up);
   }, true);
   document.addEventListener('mousemove', e => { if (e.clientY < 70) document.body.classList.remove('quiet'); });

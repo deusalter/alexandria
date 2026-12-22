@@ -73,6 +73,11 @@ try {
     expect(new URL(page.url()).search, '', 'the address');
     expect(new URL(page.url()).hash, text, 'the place');
     await page.waitForFunction(() => Math.abs(document.querySelector('#main .scroller').scrollTop - 900) < 3);
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const faded = () => page.evaluate(() => document.body.classList.contains('quiet'));
+    expect(await faded(), false, 'the bar out of the way before you read on');
+    await page.mouse.move(600, 500); await page.mouse.wheel(0, 200);
+    await page.waitForFunction(() => document.body.classList.contains('quiet'));
     await page.context().close();
   });
 
