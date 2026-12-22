@@ -1,4 +1,4 @@
-import { createAnnotation, updateAnnotation, deleteAnnotation } from '../writes.mjs';
+import { createAnnotation, updateAnnotation, deleteAnnotation, restoreAnnotation } from '../writes.mjs';
 import { MAX_JSON_BYTES, httpError, wrapSingle } from '../http.mjs';
 
 function sendConflict(res, sendJson, err) {
@@ -74,8 +74,12 @@ export const routes = [
         }
       }
       try {
-        await deleteAnnotation(archiveDir, params.id, opts);
-        sendJson(res, 200, { ok: true });
+        const result = await deleteAnnotation(archiveDir, params.id, opts);
+        sendJson(res, 200, {
+          ok: true,
+          ...(result?.trash ? { trash: result.trash } : {}),
+          ...(result?.workId ? { workId: result.workId } : {}),
+        });
       } catch (err) {
         if (err && err.statusCode === 409 && err.conflict) {
           sendConflict(res, sendJson, err);
@@ -83,6 +87,16 @@ export const routes = [
         }
         throw err;
       }
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/annotations/:id/restore',
+    paramLabels: { id: 'annotation id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await restoreAnnotation(archiveDir, params.id, body);
+      sendJson(res, 200, wrapSingle(result, 'annotation'));
     },
   },
 ];
