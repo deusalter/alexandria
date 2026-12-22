@@ -38,7 +38,7 @@ const tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-restore-safe
 const abs = (dir, rel) => path.join(dir, ...rel.split('/'));
 const read = (dir, rel) => fs.readFile(abs(dir, rel), 'utf8').catch(() => null);
 const write = (dir, rel, text) => atomicWriteFile(abs(dir, rel), text, 'utf8');
-const note = (name) => `memory/notes/${name}.md`;
+const note = (name) => `memory/notes/${/\.(markdown|txt)$/.test(name) ? name : `${name}.md`}`;
 const daysOf = { day: '2026-12-18', now: Date.parse('2026-12-18T10:00:00Z'), auto: true };
 const trashNames = (dir) => fs.readdir(path.join(dir, '.trash')).catch(() => []);
 
@@ -180,6 +180,10 @@ try {
       day: { Journal: `Bread and lemons.\n${LETTER}\n`, 'Private/Diary': 'x\n' },
       now: { 'Private/Diary': `x\n- ${LETTER}\n`, Journal: 'Bread and lemons.\n' },
     },
+    ...Object.fromEntries(['Diary.markdown', 'Diary.txt'].map((diary) => [`the line went into ${diary}, and another note was made private`, {
+      day: { Journal: `Bread and lemons.\n${LETTER}\n`, [`Private/${diary}`]: 'Rain all of Monday.\n' },
+      now: { [`Private/${diary}`]: `Rain all of Monday.\n${LETTER}\n`, Journal: 'Bread and lemons.\n', 'Private/New': 'Something else.\n' },
+    }])),
     'its words went into a private note and it was deleted': {
       day: { Journal: `${LETTER}\n`, 'Private/Diary': 'Rain all of Monday.\n' },
       now: { 'Private/Diary': `Rain all of Monday.\n${LETTER}\n` },

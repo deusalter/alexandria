@@ -106,9 +106,10 @@ export async function notesToKeepPrivate(base, record, comingBack) {
   }
   if (opened.length === 0) return [...keep].sort();
 
-  // The notes as they are now. The open ones are needed only to know the lines of a template.
+  // The private notes as they are now, whatever their kind. The open ones only tell the lines of a template.
   const comparePages = opened.some((x) => x.existedBefore) && (await anyMadePrivate());
-  const notes = comparePages ? tracked.filter((f) => isNote(f.path) && /\.md$/i.test(f.path)) : live;
+  const isOpenText = (f) => isNote(f.path) && !isPrivate(now, f.path) && /\.(md|markdown|txt)$/i.test(f.path);
+  const notes = comparePages ? [...live, ...tracked.filter(isOpenText)] : live;
   const standsIn = new Map(); // line -> the notes it stands in
   const privateNotes = new Map(); // path -> its lines
   await eachAtOnce(notes, async (f) => {
