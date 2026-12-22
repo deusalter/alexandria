@@ -152,7 +152,7 @@ const MONTH_MAP = new Map([
   ['janeiro', 1], ['fevereiro', 2], ['marco', 3], ['maio', 5], ['junho', 6],
   ['julho', 7], ['setembro', 9], ['outubro', 10], ['out', 10], ['novembro', 11], ['dezembro', 12],
   // Dutch
-  ['januari', 1], ['februari', 2], ['maart', 3], ['mrt', 3], ['augustus', 8],
+  ['januari', 1], ['februari', 2], ['maart', 3], ['mrt', 3], ['mei', 5], ['augustus', 8],
   // Russian (nominative & genitive)
   ['январь', 1], ['января', 1], ['янв', 1], ['февраль', 2], ['февраля', 2], ['фев', 2],
   ['март', 3], ['марта', 3], ['мар', 3], ['апрель', 4], ['апреля', 4], ['апр', 4],
@@ -163,14 +163,17 @@ const MONTH_MAP = new Map([
   ['ноябрь', 11], ['ноября', 11], ['ноя', 11],
   ['декабрь', 12], ['декабря', 12], ['дек', 12],
   // Polish (nominative & genitive)
-  ['styczen', 1], ['stycznia', 1], ['luty', 2], ['lutego', 2], ['marzec', 3], ['marca', 3],
-  ['kwiecien', 4], ['kwietnia', 4], ['maj', 5], ['maja', 5], ['czerwiec', 6], ['czerwca', 6],
-  ['lipiec', 7], ['lipca', 7], ['sierpien', 8], ['sierpnia', 8], ['wrzesien', 9], ['wrzesnia', 9],
-  ['pazdziernik', 10], ['pazdziernika', 10], ['listopad', 11], ['listopada', 11],
-  ['grudzien', 12], ['grudnia', 12],
+  ['styczen', 1], ['stycznia', 1], ['sty', 1], ['luty', 2], ['lutego', 2], ['lut', 2],
+  ['marzec', 3], ['marca', 3], ['kwiecien', 4], ['kwietnia', 4], ['kwi', 4],
+  ['maj', 5], ['maja', 5], ['czerwiec', 6], ['czerwca', 6], ['cze', 6],
+  ['lipiec', 7], ['lipca', 7], ['lip', 7], ['sierpien', 8], ['sierpnia', 8], ['sie', 8],
+  ['wrzesien', 9], ['wrzesnia', 9], ['wrz', 9], ['pazdziernik', 10], ['pazdziernika', 10], ['paz', 10],
+  ['listopad', 11], ['listopada', 11], ['lis', 11], ['grudzien', 12], ['grudnia', 12], ['gru', 12],
   // Turkish
-  ['ocak', 1], ['subat', 2], ['nisan', 4], ['mayis', 5], ['haziran', 6],
-  ['temmuz', 7], ['agustos', 8], ['eylul', 9], ['ekim', 10], ['kasim', 11], ['aralik', 12],
+  ['ocak', 1], ['oca', 1], ['subat', 2], ['sub', 2], ['mart', 3], ['nisan', 4], ['nis', 4],
+  ['mayis', 5], ['haziran', 6], ['haz', 6], ['temmuz', 7], ['tem', 7],
+  ['agustos', 8], ['agu', 8], ['eylul', 9], ['eyl', 9], ['ekim', 10], ['eki', 10],
+  ['kasim', 11], ['kas', 11], ['aralik', 12], ['ara', 12],
 ]);
 
 export function parseReaderDate(raw) {
@@ -294,7 +297,7 @@ export function detectHighlightFormat(filename = '', buffer = null) {
     if (ext === '.html' || ext === '.htm' || ext === '.xhtml' || /^\s*(?:<!doctype\s+html|<html\b)/i.test(sample)) {
       if (looksLikeKindleHtmlText(sample)) return 'kindle-html';
     }
-    if (ext === '.txt' || ext === '' || looksLikeKindleClippingsText(sample)) {
+    if (ext === '.txt' || ext === '') {
       if (looksLikeKindleClippingsText(sample)) return 'kindle-clippings';
     }
   } else if (ext === '.csv') {
@@ -378,7 +381,8 @@ function classifyKindleMeta(metaLine) {
       continue;
     }
     const locMatch =
-      /(?:location|loc\.?|position|pos\.?|emplacement|posici[óo]n|posizione|localiza[çc][ãa]o|locatie|位置|위치|место)\s*(?:no\.?\s*)?#?\s*(\d+)(?:\s*[-–—]\s*(\d+))?/i.exec(part) ||
+      /(?:location|loc\.?|position|pos\.?|emplacement|posici[óo]n|posizione|posi[çc][ãa]o|localiza[çc][ãa]o|locatie|po[łl]o[żz]enie|в\s*месте|месте|место|位置|위치)\s*(?:no\.?\s*)?#?\s*(\d+)(?:\s*[-–—]\s*(\d+))?/i.exec(part) ||
+      /(\d+)(?:\s*[-–—]\s*(\d+))?\s*konum\w*/i.exec(part) ||
       /#(\d+)(?:\s*[-–—]\s*(\d+))?/.exec(part);
     if (locMatch) {
       locStart = Number(locMatch[1]);
@@ -403,11 +407,30 @@ function classifyKindleMeta(metaLine) {
   return { entryKind, location, locStart, locEnd, pageNum, date };
 }
 
+function locationsContain(hl, note) {
+  if (hl.locStart != null && note.locStart != null) {
+    const hlEnd = hl.locEnd ?? hl.locStart;
+    const nEnd = note.locEnd ?? note.locStart;
+    return note.locStart >= hl.locStart && nEnd <= hlEnd;
+  }
+  return false;
+}
+
+function locationDistance(hl, note) {
+  if (hl.locStart != null && note.locStart != null) {
+    const hlEnd = hl.locEnd ?? hl.locStart;
+    const nEnd = note.locEnd ?? note.locStart;
+    if (note.locStart >= hl.locStart && nEnd <= hlEnd) return 0;
+    if (nEnd < hl.locStart) return hl.locStart - nEnd;
+    if (note.locStart > hlEnd) return note.locStart - hlEnd;
+    return 0;
+  }
+  return Infinity;
+}
+
 function locationsOverlapOrNear(a, b) {
   if (a.locStart != null && b.locStart != null) {
-    const aEnd = a.locEnd ?? a.locStart;
-    const bEnd = b.locEnd ?? b.locStart;
-    return b.locStart >= a.locStart - 5 && bEnd <= aEnd + 5;
+    return locationDistance(a, b) <= 5;
   }
   if (a.pageNum && b.pageNum && a.pageNum === b.pageNum) {
     return true;
@@ -464,31 +487,55 @@ export function parseKindleClippings(rawText) {
     const curBookKey = makeBookGroupKey(cur.bookTitle, cur.bookAuthor);
 
     if (cur.entryKind === 'note') {
-      // Look backward for an immediately matching highlight in the same book
-      let attached = false;
+      // Collect candidate highlights from the same book: up to 3 recent previous highlights and the immediate next highlight.
+      // An exact containing location match (in either direction) always wins over a near match.
+      const next = i + 1 < parsed.length ? parsed[i + 1] : null;
+      const nextSame =
+        next &&
+        next.entryKind === 'highlight' &&
+        makeBookGroupKey(next.bookTitle, next.bookAuthor) === curBookKey
+          ? next
+          : null;
+
+      let bestTarget = null; // { kind: 'prev' | 'next', item, rank, dist }
+      const consider = (kind, item) => {
+        if (!item) return;
+        const exact = locationsContain(item, cur);
+        const near = !exact && locationsOverlapOrNear(item, cur);
+        if (!exact && !near) return;
+        const dist = locationDistance(item, cur);
+        const rank = exact ? 0 : dist <= 5 ? 1 : 2; // exact > near location > page-only
+        if (
+          !bestTarget ||
+          rank < bestTarget.rank ||
+          (rank === bestTarget.rank && dist < bestTarget.dist)
+        ) {
+          bestTarget = { kind, item, rank, dist };
+        }
+      };
+
       for (let j = out.length - 1; j >= Math.max(0, out.length - 3); j--) {
         const prev = out[j];
-        if (prev._bookKey !== curBookKey) continue;
-        if (prev.quote && locationsOverlapOrNear(prev, cur)) {
-          prev.note = prev.note ? `${prev.note}\n\n${cur.text}` : cur.text;
-          prev.kind = 'note';
-          attached = true;
-          break;
+        if (prev._bookKey === curBookKey && prev.quote) {
+          consider('prev', prev);
         }
       }
-      // Also check if the very next entry is the highlight this note was written on
-      if (!attached && i + 1 < parsed.length) {
-        const next = parsed[i + 1];
-        if (
-          next.entryKind === 'highlight' &&
-          makeBookGroupKey(next.bookTitle, next.bookAuthor) === curBookKey &&
-          locationsOverlapOrNear(next, cur)
-        ) {
-          next._pendingNote = next._pendingNote ? `${next._pendingNote}\n\n${cur.text}` : cur.text;
-          attached = true;
-        }
+      if (nextSame) {
+        consider('next', nextSame);
       }
-      if (!attached) {
+
+      if (bestTarget) {
+        if (bestTarget.kind === 'prev') {
+          bestTarget.item.note = bestTarget.item.note
+            ? `${bestTarget.item.note}\n\n${cur.text}`
+            : cur.text;
+          bestTarget.item.kind = 'note';
+        } else {
+          bestTarget.item._pendingNote = bestTarget.item._pendingNote
+            ? `${bestTarget.item._pendingNote}\n\n${cur.text}`
+            : cur.text;
+        }
+      } else {
         out.push({
           source: 'kindle',
           kind: 'note',
@@ -952,7 +999,9 @@ export function parseReadwiseCsv(rawText) {
   const iNote = idx(['note', 'notes']);
   const iLocation = idx(['location']);
   const iDate = idx(['highlighted at', 'date', 'created at']);
-  const iTags = idx(['highlight tags', 'document tags', 'tags']);
+  const tagCols = ['highlight tags', 'tags', 'document tags']
+    .map((n) => headers.indexOf(n))
+    .filter((pos) => pos !== -1);
 
   if (iHighlight === -1 || iTitle === -1) {
     throw httpError(400, 'This CSV does not match Readwise highlight columns.');
@@ -969,10 +1018,16 @@ export function parseReadwiseCsv(rawText) {
     const bookAuthor = iAuthor >= 0 ? String(cols[iAuthor] || '').trim() : '';
     const location = iLocation >= 0 ? String(cols[iLocation] || '').trim() : '';
     const date = iDate >= 0 ? parseReaderDate(cols[iDate]) : null;
-    const rawTags = iTags >= 0 ? String(cols[iTags] || '').trim() : '';
-    const motifs = rawTags
-      ? rawTags.split(',').map((t) => t.trim()).filter(Boolean)
-      : [];
+    const motifSet = new Set();
+    for (const tc of tagCols) {
+      const rawTags = String(cols[tc] || '').trim();
+      if (!rawTags) continue;
+      for (const t of rawTags.split(',')) {
+        const cleanTag = t.trim();
+        if (cleanTag) motifSet.add(cleanTag);
+      }
+    }
+    const motifs = [...motifSet];
 
     out.push({
       source: 'readwise',
@@ -1069,14 +1124,25 @@ function findQuoteInBlock(blockText, quote) {
   if (!blockText || !quote) return null;
 
   // Pass 1: exact normalized string match (smart quotes, dashes, diacritics, whitespace folded)
+  // Respect word boundaries so short highlights like "war" do not land inside "toward".
+  const isWordChar = (ch) => Boolean(ch && /[\p{L}\p{N}]/u.test(ch));
   const bFold = buildFoldedIndex(blockText);
   const qFold = buildFoldedIndex(quote);
   if (qFold.norm.length >= 2) {
-    const idx = bFold.norm.indexOf(qFold.norm);
-    if (idx !== -1) {
+    const startsWord = isWordChar(qFold.norm[0]);
+    const endsWord = isWordChar(qFold.norm[qFold.norm.length - 1]);
+    let from = 0;
+    while (from <= bFold.norm.length - qFold.norm.length) {
+      const idx = bFold.norm.indexOf(qFold.norm, from);
+      if (idx === -1) break;
       const start = bFold.mapStart[idx];
       const end = bFold.mapEnd[idx + qFold.norm.length - 1];
-      return { start, end, score: 1.0, matchedQuote: blockText.slice(start, end) };
+      const leftOk = !startsWord || start === 0 || !isWordChar(blockText[start - 1]);
+      const rightOk = !endsWord || end >= blockText.length || !isWordChar(blockText[end]);
+      if (leftOk && rightOk) {
+        return { start, end, score: 1.0, matchedQuote: blockText.slice(start, end) };
+      }
+      from = idx + 1;
     }
   }
 
@@ -1441,6 +1507,35 @@ async function scanExistingImportState(archiveDir) {
     }
     if (typeof obj.importKey === 'string' && obj.importKey) {
       seenKeys.add(obj.importKey);
+    }
+  }
+
+  // Also scan trash/highlights/ so trashed waiting-highlight IDs are never reused or overwritten.
+  const trashDir = safeResolve(archiveDir, TRASH_HIGHLIGHTS_REL);
+  let trashFiles = [];
+  try {
+    trashFiles = (await fs.readdir(trashDir, { withFileTypes: true }))
+      .filter((e) => e.isFile() && e.name.endsWith('.json'))
+      .map((e) => e.name);
+  } catch (err) {
+    if (!err || err.code !== 'ENOENT') throw err;
+  }
+  for (const fn of trashFiles) {
+    const stem = path.basename(fn, '.json');
+    const fnMatch = /^wh-(\d+)/i.exec(stem);
+    if (fnMatch) {
+      seenWaitIds.add(`wh-${fnMatch[1]}`);
+      const n = Number(fnMatch[1]);
+      if (Number.isFinite(n) && n > maxWaitNum) maxWaitNum = n;
+    }
+    const obj = await readJsonIfExists(safeResolve(trashDir, fn), null).catch(() => null);
+    if (obj && typeof obj.id === 'string') {
+      seenWaitIds.add(obj.id);
+      const m = /^wh-(\d+)$/i.exec(obj.id);
+      if (m) {
+        const n = Number(m[1]);
+        if (Number.isFinite(n) && n > maxWaitNum) maxWaitNum = n;
+      }
     }
   }
 
@@ -1878,7 +1973,13 @@ export async function trashWaitingHighlight(archiveDir, id) {
 
     const trashDir = safeResolve(archiveDir, TRASH_HIGHLIGHTS_REL);
     await ensureDir(trashDir);
-    const trashPath = safeResolve(trashDir, `${slugify(id, 'wh')}.json`);
+    let trashPath = safeResolve(trashDir, `${slugify(id, 'wh')}.json`);
+    try {
+      await fs.access(trashPath);
+      trashPath = safeResolve(trashDir, `${slugify(id, 'wh')}-${Date.now()}-${crypto.randomBytes(2).toString('hex')}.json`);
+    } catch {
+      // filename is unused
+    }
     await atomicWriteFile(trashPath, JSON.stringify({ ...removed, trashedAt: new Date().toISOString() }, null, 2) + '\n', 'utf8');
     await atomicWriteFile(waitingPath, kept.length ? kept.join('\n') + '\n' : '', 'utf8');
 
@@ -1892,21 +1993,34 @@ export async function restoreWaitingHighlight(archiveDir, id) {
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
-    const trashPath = safeResolve(archiveDir, TRASH_HIGHLIGHTS_REL, `${slugify(id, 'wh')}.json`);
-    const trashed = await readJsonIfExists(trashPath, null);
+    const trashDir = safeResolve(archiveDir, TRASH_HIGHLIGHTS_REL);
+    let trashPath = safeResolve(trashDir, `${slugify(id, 'wh')}.json`);
+    let trashed = await readJsonIfExists(trashPath, null);
+    if (!trashed || typeof trashed !== 'object') {
+      // Fallback: look for a suffixed trash file whose stored id matches
+      try {
+        const files = (await fs.readdir(trashDir)).filter((f) => f.endsWith('.json')).sort().reverse();
+        for (const f of files) {
+          const cand = await readJsonIfExists(safeResolve(trashDir, f), null).catch(() => null);
+          if (cand && typeof cand === 'object' && cand.id === id) {
+            trashPath = safeResolve(trashDir, f);
+            trashed = cand;
+            break;
+          }
+        }
+      } catch {}
+    }
     if (!trashed || typeof trashed !== 'object') {
       throw httpError(404, 'Trashed highlight not found.');
     }
-    const { trashedAt, ...item } = trashed;
-    const waitingPath = safeResolve(archiveDir, WAITING_REL);
-    const rows = await readJsonlFile(waitingPath);
-    const exists = rows.some((r) => r.obj && r.obj.id === item.id);
-    if (!exists) {
-      await ensureDir(path.dirname(waitingPath));
-      const lines = rows.map((r) => r.raw);
-      lines.push(JSON.stringify(item));
-      await atomicWriteFile(waitingPath, lines.join('\n') + '\n', 'utf8');
-    }
+    const { trashedAt, ...rawItem } = trashed;
+    const state = await scanExistingImportState(archiveDir);
+    const exists = state.waitingRows.some((r) => r.obj && r.obj.id === rawItem.id);
+    const item = exists ? { ...rawItem, id: state.allocWaitingId() } : rawItem;
+    await ensureDir(path.dirname(state.waitingPath));
+    const lines = state.waitingRows.map((r) => r.raw);
+    lines.push(JSON.stringify(item));
+    await atomicWriteFile(state.waitingPath, lines.join('\n') + '\n', 'utf8');
     await fs.unlink(trashPath).catch(() => {});
     return { ok: true, item };
   });

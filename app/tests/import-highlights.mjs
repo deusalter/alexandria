@@ -176,7 +176,94 @@ async function main() {
       assert.equal(parseReaderDate('2024년 3월 15일 금요일 오전 9:14:22'), '2024-03-15');
       assert.equal(parseReaderDate('Добавлено: пятница, 15 марта 2024 г. 09:14:22'), '2024-03-15');
       assert.equal(parseReaderDate('2024-03-15T14:22:10+00:00'), '2024-03-15');
+      assert.equal(parseReaderDate('15 Mart 2024'), '2024-03-15');
+      assert.equal(parseReaderDate('15 mei 2024'), '2024-05-15');
+      // Verify all 12 months in Turkish and Dutch
+      const trMonths = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
+      const nlMonths = ['januari', 'februari', 'maart', 'april', 'mei', 'juni', 'juli', 'augustus', 'september', 'oktober', 'november', 'december'];
+      for (let m = 0; m < 12; m++) {
+        const expected = `2024-${String(m + 1).padStart(2, '0')}-15`;
+        assert.equal(parseReaderDate(`15 ${trMonths[m]} 2024`), expected, `Turkish month ${trMonths[m]}`);
+        assert.equal(parseReaderDate(`15 ${nlMonths[m]} 2024`), expected, `Dutch month ${nlMonths[m]}`);
+      }
       assert.equal(parseReaderDate('not a date at all'), null);
+    });
+
+    // 1b. Exact note pairing (note listed before its highlight) & Portuguese/Russian/Polish/Turkish location pairing
+    await test('pairs note listed before its highlight by exact containment and pairs pt/ru/pl/tr locations without page numbers', async () => {
+      const ordered = [
+        'Harbour Light (Clara Fenwick)',
+        '- Your Highlight on Location 100-101 | Added on Friday, March 15, 2024 9:00:00 AM',
+        '',
+        'Passage A about the harbour.',
+        '==========',
+        'Harbour Light (Clara Fenwick)',
+        '- Your Note on Location 104 | Added on Friday, March 15, 2024 9:01:00 AM',
+        '',
+        'My note about the gulls.',
+        '==========',
+        'Harbour Light (Clara Fenwick)',
+        '- Your Highlight on Location 103-104 | Added on Friday, March 15, 2024 9:01:05 AM',
+        '',
+        'Passage B about the gulls.',
+        '==========',
+      ].join('\n');
+      const items = parseKindleClippings(ordered);
+      assert.equal(items.length, 2);
+      assert.equal(items[0].quote, 'Passage A about the harbour.');
+      assert.equal(items[0].note, '');
+      assert.equal(items[1].quote, 'Passage B about the gulls.');
+      assert.equal(items[1].note, 'My note about the gulls.');
+
+      const multiLang = [
+        'Book PT (A)',
+        '- Seu destaque na posição 100-102 | Adicionado: sexta-feira, 15 de março de 2024 9:00:00',
+        '',
+        'Texto PT',
+        '==========',
+        'Book PT (A)',
+        '- Sua nota na posição 102 | Adicionado: sexta-feira, 15 de março de 2024 9:01:00',
+        '',
+        'Nota PT',
+        '==========',
+        'Book RU (B)',
+        '– Ваш выделенный отрывок в месте 100–102 | Добавлено: пятница, 15 марта 2024 г. 9:00:00',
+        '',
+        'Текст RU',
+        '==========',
+        'Book RU (B)',
+        '– Ваша заметка в месте 102 | Добавлено: пятница, 15 марта 2024 г. 9:01:00',
+        '',
+        'Заметка RU',
+        '==========',
+        'Book PL (C)',
+        '- Twoje zaznaczenie (położenie 100-102) | Dodano: piątek, 15 marca 2024 9:00:00',
+        '',
+        'Tekst PL',
+        '==========',
+        'Book PL (C)',
+        '- Twoja notatka (położenie 102) | Dodano: piątek, 15 marca 2024 9:01:00',
+        '',
+        'Notatka PL',
+        '==========',
+        'Book TR (D)',
+        '- 100-102 konumundaki vurgunuz | 15 Mart 2024 9:00:00',
+        '',
+        'Metin TR',
+        '==========',
+        'Book TR (D)',
+        '- 102 konumundaki notunuz | 15 Mart 2024 9:01:00',
+        '',
+        'Not TR',
+        '==========',
+      ].join('\n');
+      const ml = parseKindleClippings(multiLang);
+      assert.equal(ml.length, 4, 'every language pairs note onto its highlight without orphans');
+      assert.equal(ml[0].note, 'Nota PT');
+      assert.equal(ml[1].note, 'Заметка RU');
+      assert.equal(ml[2].note, 'Notatka PL');
+      assert.equal(ml[3].note, 'Not TR');
+      assert.equal(ml[3].date, '2024-03-15');
     });
 
     // 2. Kindle My Clippings.txt parser (multilingual, note pairing, re-highlight collapse, bookmarks/limit skipped)
@@ -353,6 +440,26 @@ async function main() {
       assert.equal(plainRes.kind, undefined, 'plain text with ========== divider imports as a book');
       assert.ok(plainRes.work && plainRes.work.id);
 
+      // Markdown with setext heading (`==========`) and list item containing `|` must import as Markdown, NEVER as Kindle clippings
+      const mdSetext = Buffer.from('Field Notes\n==========\n\n- Chapter one | monday\n\nToward the sea the war was quiet.\n', 'utf8');
+      const mdSetextRes = await importBuffer(archiveDir, mdSetext, 'field-notes.md');
+      assert.equal(mdSetextRes.kind, undefined, 'Markdown with setext heading imports as a book');
+      assert.ok(mdSetextRes.work && mdSetextRes.work.id);
+
+      // Short highlight "war" must match the whole word "war", not "war" inside "toward"
+      const shortClip = Buffer.from(
+        'Field Notes\n- Your Highlight on Location 10 | Added on Friday, March 15, 2024 9:00:00 AM\n\nwar\n==========\n',
+        'utf8'
+      );
+      const shortImp = await importHighlightsBuffer(archiveDir, shortClip, 'short.txt');
+      assert.equal(shortImp.placed, 1);
+      const shortNotes = await readNotesForWork(archiveDir, mdSetextRes.work.id);
+      assert.equal(shortNotes.length, 1);
+      const mdCh = JSON.parse(await fs.readFile(path.join(archiveDir, 'books', mdSetextRes.work.id, 'text', '001.json'), 'utf8'));
+      const matchedBlock = mdCh.blocks.find((b) => b.id === shortNotes[0].target);
+      assert.equal(matchedBlock.text.slice(shortNotes[0].start, shortNotes[0].end), 'war');
+      assert.ok(shortNotes[0].start > matchedBlock.text.indexOf('Toward') + 6, 'placed on whole word war, not inside Toward');
+
       const notes2 = await readNotesForWork(archiveDir, workId2);
       assert.equal(notes2.length, 1);
       assert.equal(notes2[0].quote, 'Frost settled first along the north stone wall before sunrise.');
@@ -502,14 +609,14 @@ async function main() {
 
       const csv = [
         '\uFEFFHighlight,Book Title,Book Author,Amazon Book ID,Note,Color,Tags,Location Type,Location,Highlighted at,Document tags',
-        '"Lanterns along the breakwater, ""small stars,"" answered the bell before dawn.",Harbour Light,Clara Fenwick,,"Line one\nLine two",yellow,,location,104,2024-08-10T12:00:00Z,"maritime, light"',
+        '"Lanterns along the breakwater, ""small stars,"" answered the bell before dawn.",Harbour Light,Clara Fenwick,,"Line one\nLine two",yellow,"favorite, opening",location,104,2024-08-10T12:00:00Z,"maritime, light"',
         '"Rivers remember every bend they abandon.",River Notes,T. Brook,,Waiting note,blue,,location,55,2024-08-11T15:30:00Z,',
       ].join('\r\n');
 
       const parsed = parseReadwiseCsv(csv);
       assert.equal(parsed.length, 2);
       assert.equal(parsed[0].note, 'Line one\nLine two');
-      assert.deepEqual(parsed[0].motifs, ['maritime', 'light']);
+      assert.deepEqual(parsed[0].motifs, ['favorite', 'opening', 'maritime', 'light']);
 
       const imp = await importHighlightsBuffer(archiveDir, Buffer.from(csv, 'utf8'), 'readwise-data.csv');
       assert.equal(imp.source, 'readwise');
@@ -519,19 +626,33 @@ async function main() {
       const notes = await readNotesForWork(archiveDir, work.id);
       assert.equal(notes.length, 1);
       assert.equal(notes[0].note, 'Line one\nLine two');
-      assert.deepEqual(notes[0].motifs, ['maritime', 'light']);
+      assert.deepEqual(notes[0].motifs, ['favorite', 'opening', 'maritime', 'light']);
 
-      // Trash and restore waiting highlight
+      // Trash and restore waiting highlight — and verify trashed IDs are NEVER reused or overwritten!
       const wait1 = await listWaitingHighlights(archiveDir);
       assert.equal(wait1.total, 1);
-      const wid = wait1.books[0].items[0].id;
-      await trashWaitingHighlight(archiveDir, wid);
+      const wid1 = wait1.books[0].items[0].id;
+      await trashWaitingHighlight(archiveDir, wid1);
       assert.equal((await listWaitingHighlights(archiveDir)).total, 0);
-      const trashFiles = await fs.readdir(path.join(archiveDir, 'trash', 'highlights'));
-      assert.ok(trashFiles.length >= 1, 'trashed highlight kept in trash/highlights');
 
-      await restoreWaitingHighlight(archiveDir, wid);
-      assert.equal((await listWaitingHighlights(archiveDir)).total, 1);
+      // Import a second waiting highlight; it must receive a distinct ID (not wid1!) and trashing it must keep BOTH in trash/highlights
+      const csv2 = [
+        'Highlight,Book Title,Book Author,Note',
+        '"Second waiting passage.",Another Absent Book,B. Author,Second note',
+      ].join('\n');
+      await importHighlightsBuffer(archiveDir, Buffer.from(csv2, 'utf8'), 'readwise-2.csv');
+      const wait2 = await listWaitingHighlights(archiveDir);
+      assert.equal(wait2.total, 1);
+      const wid2 = wait2.books[0].items[0].id;
+      assert.notEqual(wid2, wid1, 'new waiting highlight must never reuse a trashed waiting id');
+
+      await trashWaitingHighlight(archiveDir, wid2);
+      const trashFiles = await fs.readdir(path.join(archiveDir, 'trash', 'highlights'));
+      assert.equal(trashFiles.length, 2, 'both trashed waiting highlights remain intact in trash/highlights');
+
+      await restoreWaitingHighlight(archiveDir, wid1);
+      await restoreWaitingHighlight(archiveDir, wid2);
+      assert.equal((await listWaitingHighlights(archiveDir)).total, 2, 'both restored waiting highlights are back');
     });
 
     // 7. End-to-end HTTP queue + waiting endpoints + real browser Library & Reader check
