@@ -38,6 +38,10 @@ const checks = [
   () => check('a photograph lying on its side, put in the folder by hand, stands as it is seen', async () => {
     const { p } = await open('One.'); await p.route('**/pictures', (r) => r.fulfill({ json: { pictures: [{ name: 'lamp.png', width: 120, height: 300 }] } })); await p.evaluate((l) => { const v = AX.state.page.view; v.dispatch({ changes: { from: v.state.doc.length, insert: '\n\n' + l } }); }, L('Lamp')); await shown(p); await p.waitForTimeout(700); await p.reload(); await shown(p); await p.waitForFunction(() => { const r = document.querySelector('.ed-plate img').getBoundingClientRect(); return Math.abs(r.width / r.height - 2.5) < .05; });
   }),
+  () => check('it stands where you dropped it, also when you go on writing somewhere else while it is being kept', async () => {
+    const { p, file } = await open('One.\n\nTwo.', false); await put(p, 'One.'); let free; const held = new Promise((d) => { free = d; }); await p.route('**/pictures?name=*', async (r) => { await held; await r.continue(); });
+    await p.setInputFiles('.desk-host input[type=file]', { name: 'lamp.png', mimeType: 'image/png', buffer: LAMP }); await p.waitForTimeout(100); await put(p, 'Two.'); await p.keyboard.type(' Three'); free(); await shown(p); await p.keyboard.type(' and four.'); await within(() => file() === `One.\n\n${L()}\n\nTwo. Three and four.`, () => file());
+  }),
   () => check('what cannot be read is said, and nothing changes', async () => {
     const { p, file } = await open('One.', false); await put(p, 'One.'); await p.setInputFiles('.desk-host input[type=file]', { name: 'broken.png', mimeType: 'image/png', buffer: Buffer.from('no') }); await p.waitForSelector('.read-status:has-text("broken.png could not be brought in")'); equal(file(), 'One.', 'as it was');
   }),

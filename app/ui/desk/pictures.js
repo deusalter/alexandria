@@ -64,7 +64,7 @@ async function ready(file) {
 
 // room: { id, root, view(), say(text, act) }
 export function makePictures(room) {
-  const sizes = new Map(); let dead = false;
+  const sizes = new Map(), coming = new Set(); let dead = false;
   // How large they are is learned before the page is set, when there are any.
   async function learn(doc) { let any = false; for (const l of doc.iterLines()) if ((any = !!pictureIn(l))) break; if (!any) return; const r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures`).then((x) => x.json()).catch(() => null); for (const x of r?.pictures || []) sizes.set(x.name, [x.width, x.height]); }
   // The picture as it stands in the page. Its size is known before it is there, so the lines under it do not move.
@@ -74,25 +74,25 @@ export function makePictures(room) {
     img.addEventListener('error', () => { box.classList.add('gone'); box.replaceChildren(name + ' is missing'); if (!dead) view.requestMeasure(); }, { once: true });
     box.append(img); return box;
   }
-  // It stands after the paragraph the caret is in, or where that one is empty, and the caret goes to its caption.
-  function put(src) {
-    const view = room.view(), st = view.state, s = section(st, indexAt(st, st.selection.main.head)); let line = st.doc.lineAt(Math.max(s.body, st.selection.main.head)); const blank = !line.text.trim();
+  // It stands after the paragraph the caret was in when you brought it, or where that one is empty. The caret goes to its caption, unless you have gone on.
+  function put(src, place) {
+    const view = room.view(), st = view.state, s = section(st, indexAt(st, place.at)); if (s?.kind !== 'chapter') throw new Error('Its place is gone.'); const follow = st.selection.main.head === place.at; let line = st.doc.lineAt(Math.max(s.body, place.at)); const blank = !line.text.trim();
     while (!blank && line.to < s.end && line.number < st.doc.lines && st.doc.line(line.number + 1).text.trim()) line = st.doc.line(line.number + 1);
     const from = blank ? line.from : line.to, before = st.sliceDoc(Math.max(s.body, from - 2), from), after = st.sliceDoc(line.to, Math.min(s.end, line.to + 2)), lead = from === s.body || before === '\n\n' ? '' : before.endsWith('\n') ? '\n' : '\n\n', tail = !after || after === '\n\n' ? '' : after.startsWith('\n') ? '\n' : '\n\n';
-    view.dispatch({ changes: { from, to: blank ? line.to : from, insert: `${lead}![](${src})${tail}` }, selection: { anchor: from + lead.length + 2 }, userEvent: 'structure', effects: EditorView.scrollIntoView(from + lead.length + 2, { y: 'end', yMargin: 96 }) });
+    view.dispatch({ changes: { from, to: blank ? line.to : from, insert: `${lead}![](${src})${tail}` }, ...(follow ? { selection: { anchor: from + lead.length + 2 }, effects: EditorView.scrollIntoView(from + lead.length + 2, { y: 'end', yMargin: 96 }) } : {}), userEvent: 'structure' }); place.at = from + lead.length + 2;
   }
   async function bring(files) {
-    const view = room.view(), s = section(view.state, indexAt(view.state, view.state.selection.main.head)); if (s?.kind !== 'chapter') return room.say('A part has no text of its own.');
+    const view = room.view(), s = section(view.state, indexAt(view.state, view.state.selection.main.head)); if (s?.kind !== 'chapter') return room.say('A part has no text of its own.'); const place = { at: view.state.selection.main.head }; coming.add(place);
     for (const file of files) {
       try {
         const body = await ready(file), r = await fetch(`/api/manuscripts/${encodeURIComponent(room.id)}/pictures?name=${encodeURIComponent(file.name || '')}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body }), kept = await r.json(); if (!r.ok) throw new Error(kept.error); if (dead) return;
-        sizes.set(kept.name, [kept.width, kept.height]); put(kept.src);
+        sizes.set(kept.name, [kept.width, kept.height]); put(kept.src, place);
       } catch (e) { if (!dead) room.say(`${file.name || 'The picture'} could not be brought in.${/^(The source image|InvalidState|EncodingError)/.test(e.name + e.message) || !e.message ? '' : ' ' + e.message}`); }
     }
-    if (!dead) view.focus();
+    coming.delete(place); if (!dead) view.focus();
   }
   const field = h('input', { type: 'file', accept: TAKEN, multiple: true, hidden: true, 'aria-hidden': 'true', onchange: () => { const files = [...field.files]; field.value = ''; if (files.length) bring(files); } }); room.root.append(field);
-  const extensions = [whole, Prec.highest(keymap.of([{ key: 'Enter', run: enter }, { key: 'Shift-Enter', run: enter }, ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: beside(-1) })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: beside(1) }))])),
+  const extensions = [whole, EditorView.updateListener.of((u) => { if (u.docChanged) for (const p of coming) p.at = u.changes.mapPos(p.at, 1); }), Prec.highest(keymap.of([{ key: 'Enter', run: enter }, { key: 'Shift-Enter', run: enter }, ...['Backspace', 'Mod-Backspace', 'Alt-Backspace'].map((key) => ({ key, run: beside(-1) })), ...['Delete', 'Mod-Delete', 'Alt-Delete'].map((key) => ({ key, run: beside(1) }))])),
     Prec.high(EditorView.domEventHandlers({
       paste(e) { const files = [...e.clipboardData.files].filter(isPicture); if (!files.length || e.clipboardData.getData('text/plain')) return false; e.preventDefault(); bring(files); return true; },
       dragover(e) { if (![...e.dataTransfer.types].includes('Files')) return false; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; return true; },
