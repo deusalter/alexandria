@@ -42,7 +42,7 @@ function plate(work) {
 
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. */
 const DRAW = {
-  writing: (t, big, book, w = near(t.words, t.at, big ? 90 : 34)) => [
+  writing: (t, big, book, most = big ? 90 : 34, w = near(t.words, t.at, most)) => [
     t.before && w.whole && (big || t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
@@ -124,7 +124,10 @@ export function mount(main, route, ctx) {
     const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
     sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
-    keepSettled(sheet, () => { fit(lead); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
+    // A long unfinished sentence under the rule gives way before the page has to be scrolled.
+    const draft = rest.find(el => el.matches('.mn-writing')), its = made.things.find(t => t.kind === 'writing');
+    const settle = () => { for (const most of draft ? [34, 26, 18, 12] : [0]) { if (draft) draft.replaceChildren(...DRAW.writing(its, false, null, most).filter(Boolean)); fit(lead); if (sheet.scrollHeight <= sheet.clientHeight + 1) break; } };
+    keepSettled(sheet, () => { settle(); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');
   }).catch(e => { console.error(e); if (!gone) ctx.go('#library', { replace: true }); });
 

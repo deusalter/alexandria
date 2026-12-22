@@ -87,14 +87,19 @@ export function brokenAt(text, at) {
 }
 const CLAUSE = /[;:,—–、，；：،؛]\s*(?=\S)/g;
 const wordly = new Intl.Segmenter('en', { granularity: 'word' });
-/** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. */
-const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]));
-/** A very long sentence begins at a clause, or else at a word, with so many words at most before the caret. Nothing is put in the place of the rest. */
+const ASIDE = /\[[\^@][^\]\n]*\]/g; // a note or a source among the words: runs() leaves it out
+/** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. Never inside a note or a source. */
+const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]))
+  .map(cuts => s => { const asides = [...s.matchAll(ASIDE)].map(m => [m.index, m.index + m[0].length]); return cuts(s).filter(([a, b]) => !asides.some(([from, to]) => a < to && b > from)); });
+/** A very long sentence begins at a clause, or else at a word, and has so many words at most, a third of them after the caret if there are as many. Nothing is put in the place of the rest. */
 export function near(words, at, most) {
-  const to = at ?? words.length, over = s => count(s) > most;
+  for (const m of words.matchAll(ASIDE)) if (at > m.index && at < m.index + m[0].length) at = m.index + m[0].length;
+  const to = at ?? words.length, rest = words.slice(to), over = s => count(s) > most - Math.min(count(rest), Math.round(most / 3));
   let from = 0;
-  if (over(words.slice(0, to))) for (const cuts of CUTS) from ||= cuts(words.slice(0, to)).map(([, i]) => i).find(i => i < to && !over(words.slice(i, to))) || 0;
-  return { words: words.slice(from, to) + clause(words.slice(to), at == null ? most : Math.max(most / 3, most - count(words.slice(from, to)))), at: at == null ? null : at - from, whole: !from };
+  if (over(words.slice(0, to))) for (const cuts of CUTS) from ||= cuts(words).map(([, i]) => i).find(i => i < to && !over(words.slice(i, to))) || 0;
+  // Begun inside *italics*: they are opened again.
+  const em = (words.slice(0, from).replace(ASIDE, '').match(/\*{1,3}/g) || []).length % 2 ? '*' : '';
+  return { words: em + words.slice(from, to) + clause(rest, (most - count(words.slice(from, to))) / 1.3), at: at == null ? null : at - from + em.length, whole: !from };
 }
 const bodyOf = c => String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
 function writing() {
@@ -176,10 +181,10 @@ function shelf(id, day, shown) {
 }
 
 // ---------- what was found, and a question ----------
-const foundAs = d => {
+export const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
-    ends: nodes.map(n => { const t = A.get(String(n.ref).split(':')[0]), own = workOf(n.ref), name = own.short || own.title || (t && t.title) || ''; return { words: n.quote, name, part: t && t.title && t.title !== name ? t.title : '', yours: !/^[ta]-/.test(n.ref) }; }) };
+    ends: nodes.map(n => { const ref = String(n.ref), t = /^w-/.test(ref) ? null : A.get(ref.split(':')[0]), own = workOf(ref), name = own.short || own.title || (t && t.title) || (ref.startsWith('note:') ? n.title || ref.replace(/^note:(.*\/)?|\.\w+$/g, '') : ''); return { words: n.quote, name, part: t && t.title && t.title !== name ? t.title : '', yours: !/^[taw]-/.test(ref) }; }) };
 };
 function found(id, shown) {
   const all = (A.discoveries || []).filter(d => d.id === id || (d.status === 'new' && !shown.has(d.id)));
