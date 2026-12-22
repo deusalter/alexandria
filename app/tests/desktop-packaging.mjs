@@ -125,6 +125,20 @@ await runner.check('packaging: the third-party notices name every program, vendo
   assert.match(nsh, /resources\\THIRD-PARTY-LICENSES\.txt/);
 });
 
+await runner.check('packaging: the dictionaries are listed from their own licence file, once it ships', async () => {
+  const { dictionaries } = await import('../scripts/licences.mjs');
+  const list = dictionaries([
+    '# The built-in dictionary', '', 'Packed by a script.', '',
+    '## Open English WordNet 2025+', '', 'By the team, <https://en-word.net/>. [CC BY](https://creativecommons.org/licenses/by/4.0/), with the WordNet licence below.', '', '```', 'WordNet 3.1 Copyright 2011 by Princeton University.', '```', '',
+    '## Webster’s Unabridged Dictionary, 1913', '', 'Public domain.', '',
+  ].join('\n'));
+  assert.deepEqual(list.map((p) => `${p.name}, ${p.licence}`), ['Open English WordNet 2025+, CC BY 4.0 and the WordNet licence', 'Webster’s Unabridged Dictionary, 1913, public domain']);
+  assert.match(list[0].notice, /https:\/\/en-word\.net\/\./);
+  assert.match(list[0].notice, /CC BY \(https:\/\/creativecommons/);
+  assert.match(list[0].notice, /Princeton University/);
+  assert.ok(!list[0].notice.includes('`'));
+});
+
 await runner.check('packaging: About lists what the app is built with, a line each, opening by keyboard in the page', async () => {
   const { writeLicences, parts, LICENCES_FILE, LICENCES_DATA } = await import('../scripts/licences.mjs');
   const made = [LICENCES_FILE, LICENCES_DATA].filter((f) => !fs.existsSync(f));
@@ -142,7 +156,10 @@ await runner.check('packaging: About lists what the app is built with, a line ea
     await rows.first().waitFor({ timeout: patient(20000) });
     assert.equal(await rows.count(), parts().length);
     assert.match(await rows.first().innerText(), /^Electron \d+\.\d+\.\d+, MIT$/);
+    assert.match(await rows.nth(1).innerText(), /, OFL-1\.1$/, 'typefaces stand before the small parts');
     await rows.first().focus();
+    const room = await page.evaluate(() => document.querySelector('.set-built summary').getBoundingClientRect().left - document.querySelector('.page.settings > .scroller').getBoundingClientRect().left);
+    assert.ok(room >= 6, `the focus frame needs room on the left, has ${room}px`);
     await page.keyboard.press('Enter');
     const notice = page.locator('.set-built details[open] .set-notice');
     await notice.waitFor({ timeout: patient(10000) });

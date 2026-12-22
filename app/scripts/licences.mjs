@@ -189,7 +189,28 @@ const OF_ELECTRON = 'Alexandria runs on Electron, which contains Chromium, Node.
 const OF_BOOKS = 'Each is a Project Gutenberg edition, in the public domain in the USA, and carries Project Gutenberg’s licence inside the book.';
 const VENDOR_NAMES = { codemirror: 'CodeMirror', temml: 'Temml', mermaid: 'Mermaid' };
 
-/** Everything that ships, one entry a part, in the order it is listed. */
+/**
+ * The built-in dictionaries, from the licence file that stands beside them: one part to each
+ * second-level heading. Markdown's marks are taken off, since the notice is shown as text.
+ */
+export function dictionaries(markdown) {
+  return markdown.split(/^## /m).slice(1).map((section) => {
+    const [name, ...rest] = section.split('\n');
+    const notice = rest.join('\n')
+      .replace(/^\`{3}.*$/gm, '')
+      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1 ($2)')
+      .replace(/<(https?:[^>]+)>/g, '$1')
+      .replace(/\`/g, '')
+      .trim();
+    let licence = '';
+    if (/WordNet licen[cs]e/i.test(notice)) licence = 'CC BY 4.0 and the WordNet licence';
+    else if (/^Public domain\b/im.test(notice)) licence = 'public domain';
+    if (!licence) throw new Error(`dictionary ${name.trim()}: name its licence in scripts/licences.mjs`);
+    return { group: 'dictionary', name: name.trim(), licence, notice };
+  });
+}
+
+/** Everything that ships, one entry a part. What a person knows stands first; the small parts follow by name. */
 export function parts() {
   const electron = readJson(inApp('package-lock.json')).packages['node_modules/electron'].version;
   const out = [{ group: 'electron', name: 'Electron', version: electron, licence: 'MIT', notice: `${OF_ELECTRON}\n\n${read(inApp('node_modules', 'electron', 'LICENSE'))}` }];
@@ -205,10 +226,14 @@ export function parts() {
   const models = inApp('models', 'LICENSE');
   if (fs.existsSync(models)) out.push({ group: 'vectors', name: 'potion-base-8M word vectors', licence: 'MIT', notice: read(models) });
   else if (fs.existsSync(inApp('scripts', 'fetch-vector-model.mjs'))) throw new Error('the word-vector model has no licence: add app/models/LICENSE');
+  const words = inApp('server', 'dictionary', 'LICENSES.md');
+  if (fs.existsSync(words)) out.push(...dictionaries(read(words)));
+  else if (fs.existsSync(inApp('server', 'dictionary', 'english.bin'))) throw new Error('the dictionary has no licence: add app/server/dictionary/LICENSES.md');
   for (const f of fonts()) out.push({ group: 'font', name: f.family, licence: f.licence, notice: f.copyrights.join('\n'), terms: f.licence });
   const books = starterBooks();
   out.push({ group: 'books', name: `${books.length} books from Project Gutenberg`, licence: 'public domain in the USA', notice: `${OF_BOOKS}\n\n${books.join('\n')}` });
-  return out;
+  const rank = { electron: 0, font: 1, dictionary: 2, vectors: 2, books: 3, program: 4, copied: 4 };
+  return out.sort((a, b) => rank[a.group] - rank[b.group] || a.name.localeCompare(b.name, 'en') || byName(a.version || '', b.version || ''));
 }
 
 /** The licence texts that many fonts share, kept once. */
@@ -229,6 +254,7 @@ export function buildLicences(list = parts()) {
     ...of('program').map(set),
     heading('CODE COPIED INTO THE INTERFACE'),
     ...of('copied').map(set),
+    ...(of('dictionary').length ? [heading('DICTIONARIES'), ...of('dictionary').map(set)] : []),
     ...(of('vectors').length ? [heading('WORD VECTORS'), ...of('vectors').map(set)] : []),
     heading('FONTS'),
     of('font').map((p) => `${p.name} (${p.licence})\n${p.notice.split('\n').map((c) => `  ${c}`).join('\n')}`).join('\n\n'),
