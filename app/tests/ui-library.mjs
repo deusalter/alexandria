@@ -19,6 +19,7 @@ const open = async (n, size, state = {}, query = '') => {
   page.on('pageerror', (e) => pageErrors.push(`${n}: ${e.message}`));
   await page.route('**/api/corpus.js*', (r) => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: shelve(n) }));
   await page.route('**/api/state', (r) => r.fulfill({ json: { state } }));
+  await page.addInitScript((kept) => { for (const k in kept) if (localStorage.getItem('alexandria.' + k) == null) localStorage.setItem('alexandria.' + k, JSON.stringify(kept[k])); }, state); // the page waits two seconds for the server, then uses its copy
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}#library`, { waitUntil: 'load' });
   await page.waitForSelector('.shelf [role=option][aria-selected=true]');
   return page;
