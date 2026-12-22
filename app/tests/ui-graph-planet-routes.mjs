@@ -132,6 +132,35 @@ try {
     ok(settled.logDiff < 1e-4, `reduced-motion zoom did not snap: ${settled.logDiff}`);
     ok(settled.rTDiff < 1e-4, `reduced-motion ground height did not snap: ${settled.rTDiff}`);
     await rCtx.close();
+
+    // Non-reduced: after resting, the first frame of a zoom must glide smoothly rather than jumping by 0.5 s.
+    const gCtx = await browser.newContext({ viewport: { width: 640, height: 420 }, reducedMotion: 'no-preference' });
+    await authenticateContext(gCtx, srv);
+    const gPage = await gCtx.newPage();
+    gPage.on('pageerror', (e) => pageErrors.push(e.message));
+    await gPage.addInitScript(() => {
+      window.__graphReady = false;
+      window.addEventListener('message', (e) => {
+        if (e.data && e.data.type === 'graph.ready') window.__graphReady = true;
+      });
+    });
+    await gPage.goto(`${srv.baseUrl}/ui/graphs/planet/index.html?embed=1&hosted=1&calm=0.2`, { waitUntil: 'load' });
+    await gPage.waitForFunction(() => window.__graphReady === true, null, { timeout: 20000 });
+    await gPage.waitForFunction(() => Boolean(window.graph?.resting?.()), null, { timeout: 10000 });
+    await gPage.waitForTimeout(600);
+    const rem = await gPage.evaluate(
+      () =>
+        new Promise((resolve) => {
+          window.dispatchEvent(new KeyboardEvent('keydown', { key: '+', bubbles: true }));
+          // rest.js schedules tick() inside the keydown wake before this rAF, so one rAF reads
+          // right after the first post-rest frame (before any slow second frame runs).
+          requestAnimationFrame(() => {
+            resolve(Math.abs(window.__planet.S.tLogD - window.__planet.S.logD));
+          });
+        })
+    );
+    ok(rem > 0.35, `first frame after rest jumped instead of gliding (remaining logD: ${rem.toFixed(4)})`);
+    await gCtx.close();
   });
 
   await runner.check('zero uncaught page errors', () => ok(!pageErrors.length, pageErrors.join(' | ')));

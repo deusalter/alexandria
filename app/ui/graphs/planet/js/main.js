@@ -299,7 +299,7 @@ function updateCamera(dt, dtWall = dt) {
     S.logD += (S.tLogD - S.logD) * k; C.D = Math.exp(S.logD); dirty = true;
     if (S.anchor) { C.update(0); const d2 = C.toGround(S.anchor.sx, S.anchor.sy, true); if (d2) C.turnTo(d2, S.anchor.d); }
   } else { S.logD = S.tLogD; S.anchor = null; }
-  if (S.spin && !S.drag) { const s = S.spin; C.turn(s.axis, s.w * dt); s.w *= Math.exp(-dtWall / 0.45); dirty = true; if (Math.abs(s.w) < 1e-4) S.spin = null; }
+  if (S.spin && !S.drag) { const s = S.spin; C.turn(s.axis, s.w * dtWall); s.w *= Math.exp(-dtWall / 0.45); dirty = true; if (Math.abs(s.w) < 1e-4) S.spin = null; }
   let kx = 0, ky = 0; if (S.keys.has('ArrowLeft')) kx--; if (S.keys.has('ArrowRight')) kx++; if (S.keys.has('ArrowUp')) ky++; if (S.keys.has('ArrowDown')) ky--;
   if (kx || ky) { const v = C.D * 0.9 * dt; C.turn(C.N, kx * v); C.turn(cross(C.N, C.T), -ky * v); dirty = true; }
   // never rest on completely empty open sea at region/ground zoom: gently ease toward the nearest massif's shore
@@ -1737,11 +1737,12 @@ function applyViewParams() {
 const ft = new Float32Array(240); let fti = 0, hudT = 0, labelT = 0, briefT = 0;
 let easeBusy = false, labelSettled = false, lastTipTr = '', sched = null;
 const tipEl = $('#tip'), briefEl = $('#brief');
-function frame(now, dt, wind) {
+function frame(now, dt, wind, real = dt) {
   const dtRaw = lastT ? (now - lastT) / 1000 : dt; lastT = now; S.frameDt = dt;
-  // On fast GPUs dtWall === dt; on slow/software renderers timed flights and eases progress by real elapsed time
-  // (capped at 0.5 s/frame) so a 1 s transition does not stretch into dozens of multi-second frames.
-  const dtWall = Math.min(0.5, Math.max(dt, dtRaw));
+  // On fast GPUs (and on the first frame after rest/unhide, where rest.js resets real = 1/60) dtWall === dt;
+  // on slow/software renderers consecutive frames progress by real elapsed time (capped at 0.5 s/frame)
+  // so a 1 s transition does not stretch into dozens of multi-second frames.
+  const dtWall = Math.min(0.5, Math.max(dt, real));
   S.time += dtWall; S.decoTime += dt * wind; ft[fti++ % 240] = dtRaw * 1000;
   for (let k = timeline.length - 1; k >= 0; k--) if (timeline[k].at <= S.time) { const t = timeline.splice(k, 1)[0]; t.fn(); }
   if (S.introAt !== undefined && S.introAt !== null) { S.introAt += dtWall; const t = Math.min(1, S.introAt / 3.2); const e = 1 - (1 - t) ** 2.2; S.year = Y0 - 1 + e * (Y1 + 0.999 - (Y0 - 1)); C.turn(north(C.T), dt * 0.05 * (1 - t)); if (t >= 1) S.introAt = null; dirty = true; }
