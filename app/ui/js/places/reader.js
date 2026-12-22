@@ -85,8 +85,20 @@ function renderBlock(b, idx, workId) {
   const level = 'h' + Math.max(2, Math.min(6, Number(b.level) || 2));
   const draw = {
     break: () => h('div', { class: 'blk blk-break', 'data-block': b.id, role: 'separator' }, b.text || '· · ·'),
-    image: () => el('figure', 'blk-image',
-      b.src && workId ? h('img', { src: `/api/works/${encodeURIComponent(workId)}/${b.src}`, alt: b.alt || b.caption || '', loading: 'lazy', width: b.width || null, height: b.height || null }) : null, caption(b)),
+    image: () => {
+      const srcUrl = b.src && workId ? `/api/works/${encodeURIComponent(workId)}/${b.src}` : '';
+      let imgEl = null;
+      if (srcUrl) {
+        const attrs = { alt: b.alt || b.caption || '', loading: 'lazy', width: b.width || null, height: b.height || null };
+        if (typeof window.__alexandriaLoadImage === 'function') {
+          imgEl = h('img', attrs);
+          window.__alexandriaLoadImage(imgEl, srcUrl);
+        } else {
+          imgEl = h('img', { ...attrs, src: srcUrl });
+        }
+      }
+      return el('figure', 'blk-image', imgEl, caption(b));
+    },
     table: () => el('figure', 'blk-table', caption(b), h('div', { class: 'blk-table-wrap' }, h('table', null,
       b.headers && b.headers.length ? h('thead', null, rowsOf(b.headers, 'th')) : null, b.rows && b.rows.length ? h('tbody', null, rowsOf(b.rows, 'td')) : null))),
     h: () => set(level, 'blk-h blk-' + level),

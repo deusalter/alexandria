@@ -2,10 +2,10 @@
 // Starting: the app opens where you left it, in your theme from the first paint, with nothing in the address.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { authenticateContext, createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
 
 const runner = createRunner();
-const stateOf = async srv => (await (await fetch(`${srv.baseUrl}/api/state`)).json()).state;
+const stateOf = async srv => (await (await fetch(`${srv.baseUrl}/api/state`, { headers: srv.headers })).json()).state;
 async function until(what, fn) {
   for (const end = Date.now() + 5000; Date.now() < end; await new Promise(r => setTimeout(r, 40))) if (await fn()) return;
   throw new Error('Never happened: ' + what);
@@ -19,11 +19,12 @@ try {
   srv = await startRealServer();
   const lines = Array.from({ length: 60 }, (_, i) => `Line ${i + 1}. The lamp on the headland was lit at dusk, and the boats came in under it one behind another.`);
   const epub = createSampleEpub({ title: 'The Headland', author: 'Clara Fenwick', year: '1894', chapters: [{ title: 'One', body: lines }, { title: 'Two', body: lines }] });
-  await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { 'content-type': 'application/epub+zip' }, body: epub }).then(r => { if (!r.ok) throw new Error('import failed: ' + r.status); });
+  await fetch(`${srv.baseUrl}/api/import`, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/epub+zip' }, body: epub }).then(r => { if (!r.ok) throw new Error('import failed: ' + r.status); });
   browser = await launchBrowser();
   // Each visit is a new browser, as each start of the desktop app is: it brings nothing of its own.
   const visit = async (address = '/', before = null, colorScheme = 'light') => {
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme });
+    await authenticateContext(ctx, srv);
     const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(e.message));
     if (before) await before(page);
@@ -88,7 +89,7 @@ try {
     await until('the server has the new position', async () => (await stateOf(srv))['scroll.' + id] === 1200);
     const back = async how => { await page.waitForSelector('.page.reader'); await page.waitForTimeout(700); const got = await at(); if (Math.abs(got - 1200) > 8) throw new Error(how + ': expected 1200, got ' + got); }; // the faces may settle by a few pixels
     await page.reload(); await back('the position after a reload');
-    await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: away }) });
+    await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: away }) });
     await page.context().close();
     await until('the last place names the passage', async () => (await stateOf(srv)).lastPlace === away);
     page = await visit(); await back('the position at the next start');
@@ -149,7 +150,7 @@ try {
   });
 
   await runner.check('a book that is gone, or a state that cannot be read, opens the Library', async () => {
-    await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#reader/t-gone-1' }) });
+    await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#reader/t-gone-1' }) });
     let page = await visit();
     await page.waitForSelector('.page.library');
     await page.context().close();

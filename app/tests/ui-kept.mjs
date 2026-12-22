@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // What you chose or wrote is still there after a reload, and a book added from the empty Reader opens there.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner, waitForCondition } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, createRunner, authenticateContext, waitForCondition } from './ui-harness.mjs';
 
 const runner = createRunner(), errors = [];
 let srv = null, browser = null;
@@ -8,6 +8,7 @@ try {
   srv = await startRealServer();
   browser = await launchBrowser();
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  await authenticateContext(page.context(), srv);
   page.on('pageerror', e => errors.push(e.message));
   const at = rest => page.goto('about:blank').then(() => page.goto(srv.baseUrl + '/ui/index.html' + rest));
 
@@ -29,7 +30,7 @@ try {
     if (chosen === before) throw new Error('Nothing changed: ' + chosen);
     const [theme, light] = chosen.split(' ');
     for (const end = Date.now() + 5000; ; await new Promise(r => setTimeout(r, 50))) {
-      const kept = JSON.stringify(await (await fetch(srv.baseUrl + '/api/state')).json());
+      const kept = JSON.stringify(await (await fetch(srv.baseUrl + '/api/state', { headers: srv.headers })).json());
       if (kept.includes(`"theme":"${theme}"`) && kept.includes(`"light.${theme}":"${light}"`)) break;
       if (Date.now() > end) throw new Error('The server never kept ' + chosen + ': ' + kept);
     }
@@ -47,7 +48,7 @@ try {
   });
 
   await runner.check('words whose save failed outlast a new theme and a reload, and are sent again', async () => {
-    const made = await (await fetch(srv.baseUrl + '/api/manuscripts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'The Salt Bench' }) })).json();
+    const made = await (await fetch(srv.baseUrl + '/api/manuscripts', { method: 'POST', headers: { 'content-type': 'application/json', ...srv.headers }, body: JSON.stringify({ title: 'The Salt Bench' }) })).json();
     const id = (made.manuscript || made).id;
     await at('#studio/' + id);
     const ed = page.locator('textarea.live-editor');

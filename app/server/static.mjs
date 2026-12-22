@@ -2,9 +2,30 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { safeResolve } from './fs-atomic.mjs';
+import {
+  SHELL_HEADER,
+  STATIC_SECURITY_HEADERS,
+  SCRIPT_SECURITY_HEADERS,
+  BOOT_LOADER_SCRIPT,
+  SESSION_CLIENT_SCRIPT,
+  buildHtmlSecurityHeaders,
+  hasValidHeaderToken,
+  prepareShellHtml,
+  tokensEqual,
+} from './security.mjs';
 
 const DEFAULT_UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ui');
 const START_PATH = '/ui/index.html';
+const BOOT_SCRIPT_BUF = Buffer.from(BOOT_LOADER_SCRIPT, 'utf8');
+const SESSION_SCRIPT_BUF = Buffer.from(SESSION_CLIENT_SCRIPT, 'utf8');
+const LOADER_HTML_BUF = Buffer.from(
+  `<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Alexandria</title><script src="/ui/_boot.js"></script></head>
+<body><noscript>Alexandria requires JavaScript.</noscript></body>
+</html>`,
+  'utf8'
+);
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -31,8 +52,10 @@ const MIME_TYPES = {
 function sendJson(res, statusCode, payload, { head = false, headers = {} } = {}) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
   res.writeHead(statusCode, {
+    ...STATIC_SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': String(body.length),
+    'Cache-Control': 'no-store',
     ...headers,
   });
   res.end(head ? undefined : body);
@@ -47,14 +70,24 @@ function isStaticPrefix(p) {
   return p === '/' || p === '/ui' || p.startsWith('/ui/');
 }
 
+function buildTokenRedirectTarget(pathname, rawSearch, token) {
+  const params = new URLSearchParams(rawSearch || '');
+  params.delete('token');
+  const qs = params.toString();
+  const base = (pathname === '/' ? START_PATH : pathname) + (qs ? `?${qs}` : '');
+  return `${base}#alexandria-token=${encodeURIComponent(token)}`;
+}
+
 /**
  * Serve static routes for Alexandria:
- * - GET/HEAD / -> 302 redirect to the interface
+ * - GET/HEAD / -> 302 redirect to the interface (hands valid ?token= over via URL fragment, never cookies)
+ * - GET/HEAD /ui/_boot.js -> origin-scoped localStorage loader
+ * - GET/HEAD /ui/_session.js -> client fetch token bridge
  * - GET/HEAD /ui/** -> app/ui/**
  *
  * Returns true if the request was handled, false if not a static path.
  */
-export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT } = {}) {
+export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = null, ticketStore = null } = {}) {
   const method = (req.method || 'GET').toUpperCase();
   const isHead = method === 'HEAD';
   const rawUrl = req.url || '/';
@@ -65,6 +98,10 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT } = {}) {
   if (qIdx !== -1 && qIdx < endIdx) endIdx = qIdx;
   if (hashIdx !== -1 && hashIdx < endIdx) endIdx = hashIdx;
   const rawPath = rawUrl.slice(0, endIdx) || '/';
+  const rawSearch =
+    qIdx !== -1 && (hashIdx === -1 || qIdx < hashIdx)
+      ? rawUrl.slice(qIdx + 1, hashIdx === -1 ? rawUrl.length : hashIdx)
+      : '';
 
   if (rawPath.includes('\0')) {
     if (isStaticPrefix(rawPath)) {
@@ -99,12 +136,13 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT } = {}) {
     return true;
   }
 
-  if (decodedPath.includes('\0')) {
+  if (/[\x00-\x1f\x7f]/.test(decodedPath)) {
     sendJson(res, 400, { error: 'Invalid request path.' }, { head: isHead });
     return true;
   }
 
-  if (decodedPath.includes('\\')) {
+  // Reject backslashes and colons (blocks Windows NTFS Alternate Data Streams such as ::$DATA).
+  if (decodedPath.includes('\\') || decodedPath.includes(':')) {
     sendJson(res, 403, { error: 'Path escapes allowed directory.' }, { head: isHead });
     return true;
   }
@@ -115,23 +153,66 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT } = {}) {
     return true;
   }
 
-  // Root redirect. It names no theme: a theme in the address would stand above the one the person chose.
-  if (decodedPath === '/') {
+  const normalizedStaticPath = decodedPath === '/' ? '/' : path.posix.normalize(decodedPath);
+  if (normalizedStaticPath !== '/' && normalizedStaticPath !== '/ui' && !normalizedStaticPath.startsWith('/ui/')) {
+    sendJson(res, 403, { error: 'Path escapes allowed directory.' }, { head: isHead });
+    return true;
+  }
+
+  const queryParams = new URLSearchParams(rawSearch);
+  if (token && queryParams.has('token')) {
+    const provided = queryParams.get('token');
+    if (!tokensEqual(provided, token)) {
+      sendJson(res, 403, { error: 'Invalid access token.' }, { head: isHead });
+      return true;
+    }
+    const target = buildTokenRedirectTarget(normalizedStaticPath, rawSearch, token);
     res.writeHead(302, {
-      Location: START_PATH + new URL(req.url, 'http://127.0.0.1').search,
+      ...STATIC_SECURITY_HEADERS,
+      Location: target,
       'Cache-Control': 'no-store',
     });
     res.end();
     return true;
   }
 
-  const normalizedPath = path.posix.normalize(decodedPath);
-  if (normalizedPath !== '/ui' && !normalizedPath.startsWith('/ui/')) {
-    sendJson(res, 403, { error: 'Path escapes allowed directory.' }, { head: isHead });
+  // Root redirect. It names no theme: a theme in the address would stand above the one the person chose.
+  if (normalizedStaticPath === '/') {
+    res.writeHead(302, {
+      ...STATIC_SECURITY_HEADERS,
+      Location: START_PATH + (rawSearch ? `?${rawSearch}` : ''),
+      'Cache-Control': 'no-store',
+    });
+    res.end();
     return true;
   }
+
+  // Origin-scoped shell loader script (contains zero secrets)
+  if (normalizedStaticPath === '/ui/_boot.js') {
+    res.writeHead(200, {
+      ...SCRIPT_SECURITY_HEADERS,
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Content-Length': String(BOOT_SCRIPT_BUF.length),
+      'Cache-Control': 'no-store',
+    });
+    res.end(isHead ? undefined : BOOT_SCRIPT_BUF);
+    return true;
+  }
+
+  // Client fetch token bridge (reads token from origin-scoped localStorage; contains zero secrets)
+  if (normalizedStaticPath === '/ui/_session.js') {
+    res.writeHead(200, {
+      ...SCRIPT_SECURITY_HEADERS,
+      'Content-Type': 'application/javascript; charset=utf-8',
+      'Content-Length': String(SESSION_SCRIPT_BUF.length),
+      'Cache-Control': 'no-store',
+    });
+    res.end(isHead ? undefined : SESSION_SCRIPT_BUF);
+    return true;
+  }
+
   const baseDir = path.resolve(uiRoot);
-  const relPath = normalizedPath.slice('/ui/'.length);
+  const relPath = normalizedStaticPath.slice('/ui/'.length);
 
   if (!relPath || relPath.startsWith('/')) {
     sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
@@ -167,8 +248,61 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT } = {}) {
     return true;
   }
 
-  const contentType = getMimeType(filePath);
+  // Resolve real filename (handles Windows 8.3 short names like INDEX~1.HTM and symlinks)
+  // so extension checks and HTML session gates cannot be bypassed.
+  let realFilePath;
+  try {
+    realFilePath = await fs.realpath(filePath);
+    safeResolve(await fs.realpath(baseDir), path.relative(await fs.realpath(baseDir), realFilePath));
+  } catch {
+    sendJson(res, 403, { error: 'Path escapes allowed directory.' }, { head: isHead });
+    return true;
+  }
+
+  const ext = path.extname(realFilePath).toLowerCase();
+  const contentType = getMimeType(realFilePath);
+
+  if (ext === '.html') {
+    if (token && !hasValidHeaderToken(req, token)) {
+      const accept = String(req.headers.accept || '');
+      if (accept.includes('text/html')) {
+        res.writeHead(200, {
+          ...buildHtmlSecurityHeaders({ allowBootHash: true }),
+          'Content-Type': contentType,
+          'Content-Length': String(LOADER_HTML_BUF.length),
+          'Cache-Control': 'no-store',
+        });
+        res.end(isHead ? undefined : LOADER_HTML_BUF);
+        return true;
+      }
+      sendJson(res, 403, { error: 'Session required. Open Alexandria using the startup link.' }, { head: isHead });
+      return true;
+    }
+
+    const rawHtml = await fs.readFile(filePath, 'utf8');
+    const isShellFetch = req.headers[SHELL_HEADER] === '1';
+    let html = rawHtml;
+    if (token && isShellFetch) {
+      const corpusTicket = ticketStore ? ticketStore.issue({ pathname: '/api/corpus.js', uses: 4 }) : null;
+      const startTicket = ticketStore ? ticketStore.issue({ pathname: '/api/start.js', uses: 4 }) : null;
+      html = prepareShellHtml(rawHtml, corpusTicket, startTicket);
+    }
+    const body = Buffer.from(html, 'utf8');
+    const allowBootHash = rawHtml.includes('<script>AX.boot();</script>');
+    const headers = {
+      ...buildHtmlSecurityHeaders({ allowBootHash }),
+      'Content-Type': contentType,
+      'Content-Length': String(body.length),
+      'Cache-Control': 'no-store',
+    };
+    res.writeHead(200, headers);
+    res.end(isHead ? undefined : body);
+    return true;
+  }
+
+  const baseHeaders = ext === '.js' || ext === '.mjs' ? SCRIPT_SECURITY_HEADERS : STATIC_SECURITY_HEADERS;
   const headers = {
+    ...baseHeaders,
     'Content-Type': contentType,
     'Content-Length': String(stat.size),
     'Cache-Control': 'no-cache',
