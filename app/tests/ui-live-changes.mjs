@@ -2,6 +2,7 @@
 // What another window, an agent or your own editor writes appears by itself, and never takes anything from under your hands.
 import fs from 'node:fs';
 import path from 'node:path';
+import { saveDiscovery } from '../server/connections/store.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, selectSubstringInBlock, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
@@ -22,10 +23,17 @@ try {
   const listening = () => page.waitForFunction(() => performance.getEntriesByType('resource').length && window.__heard, null, { timeout: 10000 });
   await page.addInitScript(() => {
     const Plain = window.EventSource;
-    window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); } };
+    window.EventSource = class extends Plain { constructor(...a) { super(...a); this.addEventListener('ready', () => { window.__heard = (window.__heard || 0) + 1; }); this.addEventListener('change', () => { window.__told = (window.__told || 0) + 1; }); } };
   });
   const start = async hash => { await page.goto('about:blank'); await page.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint' + hash); await listening(); read = 0; };
   const onPage = text => page.waitForFunction(t => document.getElementById('main').innerText.toLowerCase().includes(t.toLowerCase()), text, { timeout: 10000 });
+  /** Does something in another window, waits until this one was told, and longer than it waits before it tries again. */
+  const elsewhere = async doing => {
+    const before = await page.evaluate(() => window.__told || 0), done = await doing();
+    await page.waitForFunction(n => (window.__told || 0) > n, before, { timeout: 10000 });
+    await page.waitForTimeout(1500);
+    return done;
+  };
   const known = id => page.waitForFunction(i => !!window.ALEXANDRIA.get(i), id, { timeout: 10000 });
   const marks = n => page.waitForFunction(k => new Set([...document.querySelectorAll('mark.hl[data-a]')].map(m => m.dataset.a)).size === k, n, { timeout: 10000 });
   const mark = (n, quote = 'twelve fathoms') => send('POST', '/api/annotations', { textId: one, block: n, start: `Paragraph ${n}: the lead found `.length, end: `Paragraph ${n}: the lead found ${quote}`.length, quote, kind: 'mark' });
@@ -39,10 +47,7 @@ try {
   await check('a menu you have open stays open, and the shelf is drawn again after it', async () => {
     const order = page.getByRole('button', { name: /^Order/ });
     await order.click();
-    const before = read;
-    await importEpubApi(srv.baseUrl, book('Low Water'), 'low.epub');
-    await waitForCondition(() => read > before, 'The change was never read');
-    await page.waitForTimeout(1300);
+    await elsewhere(() => importEpubApi(srv.baseUrl, book('Low Water'), 'low.epub'));
     equal(await order.getAttribute('aria-expanded'), 'true', 'The menu');
     await page.keyboard.press('Escape');
     await onPage('Low Water');
@@ -60,9 +65,7 @@ try {
     await start('#human-memory');
     await page.locator('button', { hasText: '+ New entry' }).first().click();
     await page.locator('.live-mem-form textarea').fill('Half a sentence');
-    const { entry } = await send('POST', '/api/memory', { title: 'From the other window', body: 'Words.' });
-    await known(entry.id);
-    await page.waitForTimeout(1300); // longer than it waits before it tries again
+    await elsewhere(() => send('POST', '/api/memory', { title: 'From the other window', body: 'Words.' }));
     equal(await page.locator('.live-mem-form textarea').inputValue(), 'Half a sentence', 'What was being written');
     await page.locator('.live-mem-form button', { hasText: 'Cancel' }).click();
     await onPage('From the other window');
@@ -79,13 +82,33 @@ try {
 
   await check('words you have selected stay selected until you let them go', async () => {
     await selectSubstringInBlock(page, `.page.reader [data-block^="${one}:"]`, 'clean shingle');
-    const before = read;
-    await mark(4);
-    await waitForCondition(() => read > before, 'The change was never read');
-    await page.waitForTimeout(1300);
+    await elsewhere(() => mark(4));
     equal(await page.evaluate(() => String(getSelection())), 'clean shingle', 'Selection');
     await page.evaluate(() => getSelection().removeAllRanges());
     await marks(2);
+  });
+
+  await check('an objection you are writing in Discoveries stays, and what became of the others is there after it', async () => {
+    const node = n => ({ ref: `${one}:${n}`, quote: 'twelve fathoms' });
+    for (const n of [1, 2]) await saveDiscovery(srv.archiveDir, { agent: 'claude', kind: 'resonance', title: 'Thought ' + n, thesis: 'What joins them.', explanation: 'Because.', wrongIf: 'If not.', strength: n / 10, nodes: [node(n), node(n + 5)] });
+    await start('#discovery/d-001');
+    await page.getByRole('button', { name: 'Contest', exact: true }).click();
+    await page.locator('.th-slip textarea').fill('Neither was written near the sea');
+    await elsewhere(() => send('POST', '/api/discoveries/d-002/verdict', { verdict: 'kept' }));
+    equal(await page.locator('.th-slip textarea').inputValue(), 'Neither was written near the sea', 'The objection');
+    await page.locator('.th-slip').getByRole('button', { name: 'Cancel' }).click();
+    await page.locator('.fd-kinds a', { hasText: 'Kept' }).waitFor();
+  });
+
+  await check('a question you are writing over Agents\u2019 memory stays, and what an agent wrote down is there after it', async () => {
+    await start('#agent-memory');
+    await page.waitForSelector('#main .page');
+    await page.keyboard.press('@');
+    await page.locator('.ask-input').first().fill('What do you make of me');
+    await elsewhere(() => send('POST', '/api/agent-memory', { agent: 'claude', kind: 'hypothesis', title: 'Low water', body: 'You read the tide tables first.', claim: 'You read the tide tables first.', confidence: 0.6 }));
+    equal((await page.locator('.ask-input').first().inputValue()).endsWith('What do you make of me'), true, 'The question is still there'); // after the agent's name
+    await page.keyboard.press('Escape');
+    await onPage('tide tables');
   });
 
   await check('what this window writes is not read again', async () => {

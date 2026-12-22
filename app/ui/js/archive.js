@@ -91,13 +91,14 @@ let writes = 0;                  // notes changed here
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
-    changes says what was written, when the caller knows. */
-export function refresh(changes = []) {
-  const next = reading.then(() => readAgain(changes));
+    changes says what was written, when the caller knows. unless: asked when all has been read; when it says
+    yes, nothing is taken in, nobody is told, and it gives back false instead of A. */
+export function refresh(changes = [], { unless = null } = {}) {
+  const next = reading.then(() => readAgain(changes, unless));
   reading = next.catch(() => {});
   return next;
 }
-async function readAgain(changes) {
+async function readAgain(changes, unless) {
   let fresh, at;
   do { // a note written meanwhile may not be in what came back
     at = writes;
@@ -126,6 +127,7 @@ async function readAgain(changes) {
     for (let id; (id = [...inUse].find(x => !brought.has(x)));) { brought.add(id); await openChapter(id, fresh).catch(() => {}); }
     inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
+  if (unless && unless()) return false;
   const descs = Object.getOwnPropertyDescriptors(fresh);
   for (const key of Object.keys(descs)) {
     const have = Object.getOwnPropertyDescriptor(A, key);
