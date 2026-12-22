@@ -250,6 +250,8 @@ try {
     await at('/n/Garden/dot.png');
     await page.waitForFunction(() => document.querySelector('.ns-file img')?.naturalWidth === 1);
     await at('/n/Garden/plan.pdf');
+    await page.waitForSelector('.nc-note.file');
+    must((await page.locator('.nt-col [data-id="Garden/plan.pdf"]').count()) === 1, 'it is listed twice');
     const [got] = await Promise.all([page.waitForEvent('download'), page.click('text=Save a copy')]);
     must(got.suggestedFilename() === 'plan.pdf', got.suggestedFilename());
   });
