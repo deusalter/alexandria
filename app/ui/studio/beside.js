@@ -4,11 +4,12 @@ import { h } from '../reader/set.js';
 import { mount as openReader } from '../reader/index.js';
 import { pattern } from '../reader/book.js';
 import { rangeOf } from '../reader/offsets.js';
+import { keyLabel } from '../js/commands.js';
 
 // o: { host, root, ctx (the Reader's), store, get() -> { work } or null, set(value), quote({ text, work, textId, block }), scale(), onClose(from) }
 export function makeBeside(o) {
   let open = false, reader = null, from = null, on = 0, rows = [], asked = 0;
-  const name = h('button', { type: 'button', class: 'beside-name', title: 'Another book', onclick: () => choose() }), shut = h('button', { type: 'button', class: 'beside-shut', 'aria-label': 'Close', title: 'Close (Alt B)', onclick: () => close() }, '×');
+  const name = h('button', { type: 'button', class: 'beside-name', title: 'Another book', onclick: () => choose() }), shut = h('button', { type: 'button', class: 'beside-shut', 'aria-label': 'Close', title: `Close (${keyLabel('Alt B')})`, onclick: () => close() }, '×');
   const place = h('div', { class: 'beside-place' }), el = h('aside', { class: 'desk-beside even', 'aria-label': 'Beside the manuscript', hidden: true }, h('div', { class: 'beside-head' }, name, shut), place); o.host.append(el);
 
   // In the pane the book has type and a place of its own; its marks and bookmarks are the book's.
