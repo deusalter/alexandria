@@ -451,6 +451,71 @@ async function main() {
       );
     });
 
+    await check('MCP privacy (#30): footnotes on excluded blocks, p-* passage ids, cleared replies, research ledger, and unclosed archive-material tags', async () => {
+      // 1. Footnote on excluded block t-sea-log-1:1 is excluded even when cited in memory.
+      const fnEntry = await addMemoryEntry(archiveDir, 'claude', {
+        claim: 'Cites footnote on excluded block.',
+        kind: 'hypothesis',
+        evidence: [{ ref: 't-sea-log-1:fn1', quote: 'footnote text', for: true }],
+      });
+      // Seed a footnote anchored on t-sea-log-1:1 and a passage p-priv-1 on w-private-book.
+      const seaTextPath = path.join(archiveDir, 'books', 'w-sea-log', 'text', '001.json');
+      const seaDoc = JSON.parse(await fs.readFile(seaTextPath, 'utf8'));
+      seaDoc.footnotes = [{ id: 't-sea-log-1:fn1', mark: '1', block: 't-sea-log-1:1', paragraphs: ['Secret footnote text.'] }];
+      seaDoc.blocks[1].text = 'Safe line with unclosed <archive-material tag and kept words after.';
+      await fs.writeFile(seaTextPath, JSON.stringify(seaDoc, null, 2), 'utf8');
+
+      const privMetaPath = path.join(archiveDir, 'books', 'w-private-book', 'meta.json');
+      const privMeta = JSON.parse(await fs.readFile(privMetaPath, 'utf8'));
+      privMeta.passages = [{ id: 'p-priv-1', loc: 'p. 1', text: 'TOPSECRET-PASSAGE-123' }];
+      await fs.writeFile(privMetaPath, JSON.stringify(privMeta, null, 2), 'utf8');
+
+      const pEntry = await addMemoryEntry(archiveDir, 'claude', {
+        claim: 'Cites passage p-priv-1.',
+        kind: 'hypothesis',
+        evidence: [{ ref: 'p-priv-1', quote: 'TOPSECRET-PASSAGE-123', for: true }],
+      });
+
+      // Research entry with summary & findings + cleared reply entry.
+      const resEntry = await addMemoryEntry(archiveDir, 'claude', {
+        claim: 'Research summary claim.',
+        kind: 'research',
+        question: 'What recurs in sea logs?',
+        summary: 'RESEARCH-SUMMARY-MARKER',
+        findings: ['FINDING-ALPHA-MARKER'],
+      });
+      const clearedEntry = await addMemoryEntry(archiveDir, 'claude', {
+        claim: 'Entry whose reply will be cleared.',
+        kind: 'understanding',
+      });
+      await contestMemoryEntry(archiveDir, clearedEntry.id, { text: 'CLEARED-REPLY-SHOULD-NOT-SEND', stance: 'contested' });
+      const { restoreMemoryEntry } = await import('../server/memory/index.mjs');
+      await restoreMemoryEntry(archiveDir, clearedEntry.id, { clearReply: true });
+
+      const listRes = await client.request('tools/call', { name: 'list_own_memory', arguments: {} });
+      assert.ok(!listRes.result.isError);
+      const listed = JSON.parse(listRes.result.content[0].text).entries;
+      assert.ok(!listed.some((e) => e.id === fnEntry.id), 'Memory citing footnote on excluded block must be hidden');
+      assert.ok(!listed.some((e) => e.id === pEntry.id), 'Memory citing p-* passage on excluded work must be hidden');
+      const returnedCleared = listed.find((e) => e.id === clearedEntry.id);
+      assert.ok(returnedCleared, 'Restored entry itself stays visible');
+      assert.ok(!JSON.stringify(returnedCleared).includes('CLEARED-REPLY-SHOULD-NOT-SEND'), 'Cleared reply must not be sent to agent');
+
+      const ledgerAfter = await listOutbound(archiveDir, { limit: 10 });
+      const latestMemRead = ledgerAfter.find((r) => r.purpose === 'mcp:list_own_memory');
+      const resLedgerItem = latestMemRead?.items?.find((it) => it.ref === resEntry.id);
+      assert.ok(resLedgerItem && resLedgerItem.text.includes('RESEARCH-SUMMARY-MARKER'), 'Research summary must be logged');
+      assert.ok(resLedgerItem && resLedgerItem.text.includes('FINDING-ALPHA-MARKER'), 'Research findings must be logged');
+
+      // Unclosed <archive-material tag must not swallow trailing words.
+      const readRes = await client.request('tools/call', {
+        name: 'read_passage',
+        arguments: { ref: 't-sea-log-1:2', includeNeighbors: false },
+      });
+      assert.ok(!readRes.result.isError);
+      assert.ok(readRes.result.content[0].text.includes('kept words after.'), 'Unclosed <archive-material must not eat following text');
+    });
+
     await check('HTTP route: GET /api/mcp/commands serves copyable commands for all three agents', async () => {
       const started = await startServer({ archiveDir, port: 0, quiet: true });
       try {

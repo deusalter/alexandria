@@ -362,6 +362,85 @@ async function main() {
       assert.equal(stillGood.turns[1].status, 'done');
       assert.match(stillGood.turns[1].text, /Ishmael/);
 
+      // #30: stream-splitter must preserve single-char whitespace chunks after a closed actions fence.
+      let postFenceOut = '';
+      const sp = createActionStreamSplitter((d) => { postFenceOut += d; });
+      for (const ch of 'Before.\n```alexandria-actions\n{"do":[]}\n```\nAfter words stay spaced.') {
+        sp.push(ch);
+      }
+      const spDone = sp.finish();
+      assert.ok(spDone.prose.includes('After words stay spaced.'), `Expected intact spaces, got: ${spDone.prose}`);
+      assert.ok(postFenceOut.includes('After words stay spaced.'));
+
+      // #30: retrying an older failed turn by retryTurnId re-sends ITS preceding question (not the latest)
+      // and preserves prior partial text if the retry fails before producing output.
+      let seenRetryPrompt = '';
+      const rMulti = await runConversationTurn(archiveDir, {
+        agent: 'claude',
+        prompt: 'First specific question ALPHA?',
+        place: 'reader',
+        runner: async ({ onDelta }) => {
+          onDelta('Partial saved answer.');
+          throw new Error('transient crash');
+        },
+      }).catch((e) => e);
+      const multiId = rMulti.thread.id;
+      const failedTurnId = rMulti.turn.id;
+      await runConversationTurn(archiveDir, {
+        threadId: multiId,
+        agent: 'claude',
+        prompt: 'Later unrelated question BETA?',
+        place: 'reader',
+        runner: async ({ onDelta }) => onDelta('Answer to beta.'),
+      });
+      // Retry that fails immediately must preserve 'Partial saved answer.' instead of wiping it.
+      await runConversationTurn(archiveDir, {
+        threadId: multiId,
+        agent: 'claude',
+        retry: true,
+        retryTurnId: failedTurnId,
+        runner: async ({ prompt }) => {
+          seenRetryPrompt = prompt;
+          throw new Error('still failing');
+        },
+      }).catch(() => {});
+      assert.ok(seenRetryPrompt.includes('First specific question ALPHA?'), 'retryTurnId must re-send its preceding question');
+      assert.ok(!seenRetryPrompt.includes('<reader-prompt>\nLater unrelated question BETA?'), 'retryTurnId must not send a later question as reader-prompt');
+      const afterFailedRetry = await getConversation(archiveDir, multiId);
+      const preserved = afterFailedRetry.turns.find((t) => t.id === failedTurnId);
+      assert.equal(preserved.text, 'Partial saved answer.', 'Failed retry must preserve prior partial text');
+
+      // #30: concurrent Read me for the same agent returns 409 instead of duplicating claims.
+      const { handleAgentMemoryRead } = await import('../server/agents/read-me.mjs');
+      let releaseReadMe;
+      const readGate = new Promise((resolve) => { releaseReadMe = resolve; });
+      const makeMockRes = () => ({
+        status: 200,
+        body: '',
+        writableEnded: false,
+        writeHead(s) { this.status = s; },
+        write(c) { this.body += String(c); },
+        end(c) { if (c) this.body += String(c); this.writableEnded = true; },
+        on() {},
+        off() {},
+      });
+      const res1 = makeMockRes();
+      const res2 = makeMockRes();
+      const firstRead = handleAgentMemoryRead({}, res1, archiveDir, { agent: 'claude' }, {
+        runner: async () => {
+          await readGate;
+          return JSON.stringify({ claims: [], reason: 'Nothing new.' });
+        },
+      });
+      // Give firstRead a tick to enter activeReadMeRuns.
+      await new Promise((r) => setTimeout(r, 40));
+      await handleAgentMemoryRead({}, res2, archiveDir, { agent: 'claude' }, {
+        runner: async () => JSON.stringify({ claims: [], reason: 'Should not run.' }),
+      });
+      assert.equal(res2.status, 409, 'Concurrent Read me for same agent must return 409');
+      releaseReadMe();
+      await firstRead;
+
       // Two simultaneous follow-ups on one thread must reject the second immediately with 409.
       let releaseConcurrent;
       const concurrentGate = new Promise((resolve) => { releaseConcurrent = resolve; });

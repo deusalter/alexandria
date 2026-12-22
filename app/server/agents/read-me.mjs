@@ -20,6 +20,8 @@ import {
   streamAgentReply,
 } from './cli.mjs';
 
+const activeReadMeRuns = new Set(); // `${resolvedArchiveDir}::${agent}`
+
 function escapeMaterial(str) {
   return String(str || '')
     .replace(/<\/\s*archive-material\b[^>]*>/gi, '<\\/archive-material>')
@@ -198,6 +200,15 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
     sendJson(res, err?.statusCode || 403, { error: err?.message || 'This agent is not allowed on this archive.' });
     return;
   }
+
+  const runKey = `${resolvedArchiveDir}::${agent}`;
+  if (activeReadMeRuns.has(runKey)) {
+    sendJson(res, 409, { error: `${AGENT_DISPLAY_NAME[agent] || agent} is already reading your archive. Wait for it to finish.` });
+    return;
+  }
+  activeReadMeRuns.add(runKey);
+
+  try {
   const [archive, exclusions] = await Promise.all([
     loadArchive(resolvedArchiveDir),
     getExclusions(resolvedArchiveDir),
@@ -468,5 +479,8 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
     ended = true;
     res.off('close', onClose);
     if (!res.writableEnded) res.end();
+  }
+  } finally {
+    activeReadMeRuns.delete(runKey);
   }
 }

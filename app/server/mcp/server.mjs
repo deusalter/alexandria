@@ -54,7 +54,7 @@ function blockPlainText(block) {
 function escapeMaterialTag(str) {
   return String(str || '')
     .replace(/<\/\s*archive-material\b[^>]*>/gi, '<\\/archive-material>')
-    .replace(/<\s*archive-material\b[^>]*>/gi, '&lt;archive-material&gt;');
+    .replace(/<\s*archive-material\b/gi, '&lt;archive-material');
 }
 
 function escapeAttr(str) {
@@ -918,8 +918,27 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
     return toolResult({ proposed: proposal });
   }
 
+  function sanitizeMemoryForAgent(entry) {
+    if (!entry || typeof entry !== 'object') return entry;
+    // Never send replies the reader explicitly cleared back to the agent.
+    if (entry.reply === null && Array.isArray(entry.replies) && entry.replies.length > 0) {
+      const { replies: _cleared, ...rest } = entry;
+      return rest;
+    }
+    return entry;
+  }
+
   function serializeMemoryForLedger(entry) {
-    const bits = [entry.claim];
+    const bits = [entry.claim, entry.question, entry.summary, entry.text];
+    if (Array.isArray(entry.findings)) {
+      for (const f of entry.findings) {
+        if (typeof f === 'string' && f.trim()) bits.push(f.trim());
+        else if (f && typeof f === 'object') {
+          const line = [f.title, f.text, f.summary, f.note, f.quote].filter(Boolean).join(' — ');
+          if (line) bits.push(line);
+        }
+      }
+    }
     for (const ev of Array.isArray(entry.evidence) ? entry.evidence : []) {
       if (ev?.quote) bits.push(`Quote (${ev.ref || ''}): ${ev.quote}`);
       if (ev?.note) bits.push(ev.note);
@@ -954,7 +973,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
           reason: (typeof ex === 'object' && ex.reason) || 'Memory entry or its cited source is marked private.',
         });
       } else {
-        visible.push(e);
+        visible.push(sanitizeMemoryForAgent(e));
       }
     }
     if (visible.length > 0 || excluded.length > 0) {
@@ -1007,7 +1026,9 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
       }
     }
     if (args?.action === 'withdraw') {
-      const withdrawn = await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '');
+      const withdrawn = sanitizeMemoryForAgent(
+        await retractMemoryEntry(resolvedArchiveDir, canonicalAgent, id, args?.reason || args?.note || '')
+      );
       await recordOutbound(resolvedArchiveDir, {
         agent: canonicalAgent,
         purpose: 'mcp:revise_own_memory',
@@ -1017,7 +1038,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
       return toolResult({ withdrawn });
     }
     const { id: _id, action: _action, ...patch } = args || {};
-    const revised = await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch);
+    const revised = sanitizeMemoryForAgent(await reviseMemoryEntry(resolvedArchiveDir, canonicalAgent, id, patch));
     await recordOutbound(resolvedArchiveDir, {
       agent: canonicalAgent,
       purpose: 'mcp:revise_own_memory',
