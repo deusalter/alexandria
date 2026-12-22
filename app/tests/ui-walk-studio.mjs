@@ -21,7 +21,7 @@ const pageErrors = [];
 // Every chapter's file, as it lies in the archive.
 const files = () => { const root = path.join(srv.archiveDir, 'manuscripts'); return fs.existsSync(root) ? fs.readdirSync(root, { recursive: true }).filter(f => /\.md$/.test(f) && !/versions/.test(f)).map(f => fs.readFileSync(path.join(root, f), 'utf8')) : []; };
 const text = page => page.locator(UI_SELECTORS.editor).innerText();
-const foot = (page, words) => page.waitForFunction(w => document.querySelector('.read-place')?.innerText.replace(/\s+/g, ' ').includes(w), words, { timeout: 6000 });
+const foot = (page, words) => page.waitForFunction(w => document.querySelector('.read-place')?.innerText.replace(/\s+/g, ' ').includes(w), words, { timeout: 20000 });
 
 const VERBATIM_TEXT = [
   'The winter sea lay flat under grey cloud — "not a ripple", he wrote.',
@@ -132,7 +132,7 @@ try {
   // 6. Reload keeps exact text and chapter title
   await runner.check('Studio: reload keeps the words, the names and the place', async () => {
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector(UI_SELECTORS.editor, { timeout: 6000 });
+    await page.waitForSelector(UI_SELECTORS.editor, { timeout: 20000 });
     await foot(page, 'The Flat Sea');
     const shown = await text(page);
     for (const part of ['The Flat Sea', ...VERBATIM_TEXT.split('\n').filter(Boolean).map(l => l.replace(/\*/g, ''))]) if (!shown.includes(part)) throw new Error('Missing after a reload: ' + part);

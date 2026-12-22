@@ -18,7 +18,7 @@ const put = (p, text) => p.evaluate((text) => { const v = AX.state.page.view, at
 // Four at a time: each opens the whole app.
 const checks = [
   () => check('nothing written yet: a title begins a manuscript, and what you type is a file', async () => {
-    const a = await t.archive(null), p = await open(a); await p.fill('.begin-title', 'The Salt Bench'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
+    const a = await t.archive(null), p = await open(a); equal(await p.getAttribute('.begin-bring', 'href'), '#bring-in', 'the way in for a draft'); await p.fill('.begin-title', 'The Salt Bench'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
     await p.keyboard.type('Low Water'); await p.keyboard.press('Enter'); await p.keyboard.type('The "tide" went out.'); await p.keyboard.press('Enter'); await p.keyboard.type('Nobody saw it.');
     await p.waitForFunction(() => document.querySelector('.read-n')?.textContent === '7 words'); const dir = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0], file = () => fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(dir + '/' + f, 'utf8'))[0];
     await within(() => file()?.trim() === 'The “tide” went out.\n\nNobody saw it.', 'the words in the file'); await within(() => JSON.parse(fs.readFileSync(dir + '/manuscript.json')).chapters[0]?.title === 'Low Water', 'its name');
@@ -34,7 +34,7 @@ const checks = [
     await p.evaluate(() => { location.hash = '#library'; }); await p.waitForSelector('.page.library'); await p.keyboard.press('Alt+ArrowLeft'); await here(p); await p.waitForTimeout(200); equal(await caret(p), 'ine 7.12', 'after the Library'); ok(await p.evaluate(() => { const v = AX.state.page.view, r = v.coordsAtPos(v.state.selection.main.head); return r && r.top > 60 && r.top < 700; }), 'and in sight');
   }),
   () => check('contents: chapters are added, named, moved, joined and taken away by keyboard', async () => {
-    const a = await t.archive(), p = await open(a, `/${t.MS}/01`), order = () => a.meta().chapters.map((c) => c.title); await here(p); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here');
+    const a = await t.archive(), p = await open(a, `/${t.MS}/01`), order = () => a.meta().chapters.map((c) => c.title); await here(p); await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); equal(await p.getAttribute('.pp-out', 'href'), '#export/' + t.MS, 'the way out');
     await p.keyboard.press('Insert'); await p.keyboard.type('Bridge'); await p.keyboard.press('Enter'); await p.keyboard.type('On the bridge.'); await within(() => order().join() === 'The Weighbridge,Bridge,Toll,Sea', 'added'); await within(() => a.files()['04'] === 'On the bridge.', 'its words');
     await p.keyboard.press('Alt+c'); await p.waitForSelector('.desk-panel .pp-row.here'); await p.keyboard.press('Alt+ArrowDown'); await within(() => order().join() === 'The Weighbridge,Toll,Bridge,Sea', 'moved');
     await p.click('.pp-acts button:has-text("Join")'); await within(() => order().join() === 'The Weighbridge,Toll,Sea', 'joined'); await p.keyboard.press('Escape'); ok((await words(p)).some((w) => /Third\.\n\nOn the bridge\.\s*$/.test(w)), 'its words with them');
