@@ -4,6 +4,9 @@
 import { emit } from './bus.js';
 
 export const A = window.ALEXANDRIA;
+/** A file that names no author has none: nobody is called Unknown. */
+export const nameless = w => { if (w.author === 'Unknown') w.author = w.authorSort = ''; return w; };
+if (A) A.works.forEach(nameless);
 
 export const AGENTS = ['claude', 'codex', 'antigravity'];
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
@@ -12,10 +15,13 @@ export const agentName = id => AGENT_NAMES[id] || id;
 export const provLabel = p => ({ book: 'book', human: 'yours', correspondent: 'received' }[p] || agentName(p));
 export const date = iso => (iso ? A.formatDate(iso) : '');
 
+/** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
+export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[w.coverSeen || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
+
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
   const headers = Object.assign({}, opts.headers || {});
-  const init = { method, headers, signal: opts.signal, cache: 'no-store' };
+  const init = { method, headers, signal: opts.signal, keepalive: opts.keepalive, cache: 'no-store' };
   if (body !== undefined && body !== null) {
     if (opts.raw) init.body = body;
     else {
@@ -123,6 +129,7 @@ async function readAgain(changes) {
     for (let id; (id = [...inUse].find(x => !brought.has(x)));) { brought.add(id); await openChapter(id, fresh).catch(() => {}); }
     inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
+  fresh.works.forEach(nameless);
   const descs = Object.getOwnPropertyDescriptors(fresh);
   for (const key of Object.keys(descs)) {
     const have = Object.getOwnPropertyDescriptor(A, key);

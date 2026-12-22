@@ -10,6 +10,7 @@ import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
 import { mountClassics } from './classics.js';
+import { mountDetails } from './details.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
 const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
@@ -109,7 +110,8 @@ function plainShelf(el, ctx) {
 }
 
 // ---------- the book in hand ----------
-function inHand(w, open) {
+/** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */
+export function inHand(w, open, more = null) {
   const mine = isManuscript(w), said = mine ? w.premise || w.synopsis : w.note, title = w.title || w.id;
   const by = mine ? joined(['Your manuscript', w.kind]) : (w.author || '') + (w.translator ? ', translated by ' + w.translator : '');
   const of = mine ? joined([w.words ? count(w.words, 'word') : '', w.chapters.length ? count(w.chapters.length, 'chapter') : ''])
@@ -117,7 +119,7 @@ function inHand(w, open) {
   return [
     h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, by), h('h2', { class: 'lib-title' }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
-    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(w.id) }, openLabel(w))),
+    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(w.id) }, openLabel(w)), more),
   ];
 }
 
@@ -126,11 +128,13 @@ export function mount(main, r, app) {
   main.append(page);
   takeDrops(page);
   if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, chooseBook);
+  const [about, part] = (r.arg || '').split('/');
+  if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) return mountDetails(page, app, A.get(about));
 
   // ----- what stands on the shelf -----
   const { libraryOrder, libraryPull } = hand.layout; // how an agent set the shelf, if one did
   const sort = [libraryOrder, store.get('libSort', null)].find(k => ORDERS[k]) || 'acquired', [, compare, groupOf] = ORDERS[sort];
-  const shows = narrowings(), named = A.get(r.arg) && r.arg;
+  const shows = narrowings(), named = A.get(about) && about;
   let show = shows.find(s => s[0] === store.get('libShow', 'all')) || shows[0];
   if (named && !show[2](A.get(named))) { show = shows[0]; store.set('libShow', 'all'); } // you asked for this book: it is not kept from you
   const pulled = libraryPull && libraryPull.ids && libraryPull.ids.length ? new Set(libraryPull.ids) : null;
@@ -184,7 +188,7 @@ export function mount(main, r, app) {
 
   const hold = () => {
     if (!index.hidden) markIndex();
-    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open).filter(Boolean));
+    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean));
     // The title on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut.
     const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight);
     for (const size of ['', 'long', 'longer']) {
@@ -222,6 +226,7 @@ export function mount(main, r, app) {
   app.onKey(['Home'], () => ctx.select(order[0]));
   app.onKey(['End'], () => ctx.select(order.at(-1)));
   app.onKey(['Enter'], () => ctx.open(ctx.selected));
+  app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
     destroy: () => { watch.disconnect(); unhear(); },
     focus: () => strip.querySelector('.primary'),

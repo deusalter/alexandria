@@ -1,13 +1,14 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
-import { A, AGENTS, agentName, api, hasWords, isChapter, openChapter } from '../archive.js';
+import { A, AGENTS, agentName, api, date, hasWords, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
-import { choice, markChoice, roam } from '../pieces.js';
+import { choice, markChoice, roam, toast } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { state } from '../state.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
+import { putBack } from './details.js';
 
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
 const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what));
@@ -85,6 +86,13 @@ function archive(host) {
     where.textContent = x.archive;
     holds.textContent = [n(x.counts.works, 'book'), n(x.counts.manuscripts, 'manuscript'), n(x.counts.annotations, 'mark'), n(x.counts.memory, 'note'), n(x.counts.summons, 'answer')].filter(Boolean).join(', ') || 'Nothing yet';
   }).catch(e => { where.textContent = e.message; });
+  // What you removed can be put back.
+  const removed = h('div', { class: 'set-removed' }), kept = line('Removed', removed); kept.hidden = true; host.lastChild.append(kept);
+  api('GET', '/api/trash').then(({ items }) => {
+    kept.hidden = !items.length;
+    removed.append(...items.map(x => { const at = h('div', null, h('span', null, x.title, h('span', { class: 'set-soft' }, [x.author, date(x.trashedAt)].filter(Boolean).map(s => '  ' + s))),
+      h('button', { type: 'button', class: 'word', onclick: async e => { e.target.disabled = true; if (await putBack(x.id)) { at.remove(); kept.hidden = !removed.children.length; toast(`“${x.title}” is back in your Library.`); } else e.target.disabled = false; } }, 'Put back')); return at; }));
+  }).catch(() => {});
 }
 
 // ---------- keys ----------

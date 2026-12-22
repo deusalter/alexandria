@@ -13,6 +13,7 @@
        title(w, h)    the room a title has in a cell, in units: { wide, high, sizes, leading, lines }; look.size(book) is then its size, the same for nearly all of a page
        draw(w, b, look)  what is in a cell b.w by b.h
    Books are .st-book, .face when they face you; .st-title, .st-author and .st-spine hold their words. */
+import { coverOf } from './archive.js';
 import { h, picture } from './dom.js';
 import { beside, layGrid, plan } from './shelf-plan.js';
 
@@ -94,7 +95,7 @@ export function stand(el, ctx, { spine = { font: '400 "Alegreya"' }, cover, dres
     const { u } = look, it = h('div', { class: 'st-book' + (b.face ? ' face' : '') + (w.offered ? ' offered' : '') + (w.id.startsWith('ms-') ? ' yours' : ''), id: 'book-' + w.id, role: 'option', 'aria-label': [w.title, w.author].filter(Boolean).join(', '),
       style: { width: b.w + 'px', height: b.h + 'px' }, onclick: () => now.select(w.id), ondblclick: () => now.open(w.id) });
     if (inside) it.append(...[inside(w, b, look)].flat());
-    else if (b.face && hasPicture(w)) it.append(picture(`/api/works/${encodeURIComponent(w.workId || w.id)}/cover`, { draggable: 'false' }));
+    else if (b.face && hasPicture(w)) it.append(picture(coverOf(w), { draggable: 'false' }));
     else if (b.face) it.append(h('span', { class: 'st-title', style: { fontSize: fitTitle(titleOf(w), b.w - 48 * u, b.h - 110 * u, u, onCover) + 'px' } }, titleOf(w).replace(/-/g, '\u2011')), h('span', { class: 'st-author' }, w.author || ''));
     else it.append(h('span', { class: 'st-spine', style: { fontSize: b.px + 'px' } }, h('span', {}, titleOf(w))));
     dress(it, w, b, look);

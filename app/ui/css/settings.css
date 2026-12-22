@@ -30,3 +30,5 @@
 .set-sheet dl { margin: 0; } .set-sheet dl > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: calc(34 * var(--u)); } .set-sheet dl > div + div { border-top: 1px solid var(--rule); }
 .set-sheet dd { margin: 0; color: var(--ground-soft); font-size: var(--t-2); white-space: pre; }
 @media (max-width: 1099px) { .page.settings { grid-template-columns: calc(148 * var(--u)) minmax(0, 1fr); gap: var(--s-5); } .set-line { grid-template-columns: calc(120 * var(--u)) minmax(0, 1fr); } }
+.set-line[hidden] { display: none; } .set-removed { flex: 1; } .set-removed > div { display: flex; justify-content: space-between; align-items: center; gap: var(--s-4); min-height: var(--row-h); }
+.set-removed .set-soft { font-size: var(--t-2); white-space: pre-wrap; }
