@@ -1,16 +1,32 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadArchive } from './archive.mjs';
+import { loadArchive, withArchiveIndex } from './archive.mjs';
 import { loadAllDiscoveries } from './connections/store.mjs';
 import { todayIso, wordCount } from './fs-atomic.mjs';
 import { buildClientGraphSource } from './graph-real.mjs';
-import { getCachedGraph, loadGraphNodeTexts } from './graph-cache.mjs';
+import { getCachedGraph, loadGraphLinkedNotes, loadGraphNodeTexts } from './graph-cache.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const RUNTIME_PATH = path.resolve(HERE, 'client-runtime.js');
 
 let cachedRuntimeSource = null;
+const GRAPH_SCRIPT_TTL_MS = 30000;
+let graphScriptCache = null; // { dir, sig, script, timer }
+
+function setGraphScriptCache(dir, sig, script) {
+  if (graphScriptCache && graphScriptCache.timer) {
+    clearTimeout(graphScriptCache.timer);
+  }
+  const timer = setTimeout(() => {
+    if (graphScriptCache && graphScriptCache.dir === dir && graphScriptCache.sig === sig) {
+      graphScriptCache = null;
+    }
+  }, GRAPH_SCRIPT_TTL_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  graphScriptCache = { dir, sig, script, timer };
+}
 
 function getRuntimeSource() {
   if (cachedRuntimeSource === null) {
@@ -234,6 +250,7 @@ export async function buildCorpusData(archiveDir, opts = {}) {
       textOnDemand: !includeBlocks,
       chaptersOnDemand: !includeTexts,
       graphOnDemand: !includeBlocks,
+      ...(archive.indexing && archive.indexing.active ? { indexing: archive.indexing } : {}),
       today,
       earliest,
       alexandriaSince: earliest,
@@ -263,6 +280,7 @@ export async function buildCorpusData(archiveDir, opts = {}) {
     motifs,
     works,
     texts,
+    linkedNotes: [],
     manuscripts,
     annotations,
     memories,
@@ -293,21 +311,58 @@ export async function buildCorpusScript(archiveDir, opts = {}) {
     ? true
     : (opts.includeGraph !== undefined ? Boolean(opts.includeGraph) : includeBlocks);
 
-  const data = await buildCorpusData(archiveDir, { includeBlocks, includeTexts });
-  const runtime = getRuntimeSource();
-  let graphSource;
   if (isGraphMode) {
+    const resolvedDir = path.resolve(archiveDir);
+    const [currentRev, rawDiscoveries] = await Promise.all([
+      withArchiveIndex(archiveDir, async (idx) => {
+        await idx.sync();
+        return idx.getRevision();
+      }),
+      loadAllDiscoveries(archiveDir),
+    ]);
+    const discPayload = rawDiscoveries && rawDiscoveries.length ? JSON.stringify(rawDiscoveries) : '';
+    const discHash = discPayload
+      ? crypto.createHash('sha1').update(discPayload).digest('hex').slice(0, 12)
+      : '';
+    const cacheSig = `${currentRev}:${discHash}`;
+    if (graphScriptCache && graphScriptCache.dir === resolvedDir && graphScriptCache.sig === cacheSig) {
+      return graphScriptCache.script;
+    }
+    const data = await buildCorpusData(archiveDir, { includeBlocks: false, includeTexts: false });
+    const runtime = getRuntimeSource();
     const precomputed = await getCachedGraph(archiveDir, { seed: 1 });
-    const graphTexts = await loadGraphNodeTexts(archiveDir, precomputed);
+    const [graphTexts, graphLinkedNotes] = await Promise.all([
+      loadGraphNodeTexts(archiveDir, precomputed),
+      loadGraphLinkedNotes(archiveDir, precomputed),
+    ]);
     // Merge graph node texts (with openings & full marked blocks/footnotes) into lean data.texts
     const existingById = new Map(data.texts.map((t) => [t.id, t]));
     for (const gt of graphTexts) {
       existingById.set(gt.id, gt);
     }
     data.texts = [...existingById.values()];
+    data.linkedNotes = graphLinkedNotes;
     data.meta.graphOnDemand = false;
-    graphSource = buildClientGraphSource(data, { precomputed });
-  } else if (includeGraph) {
+    const graphSource = buildClientGraphSource(data, { precomputed });
+    const json = serializeSafeJson(data);
+    const script = `(function (root) {
+  'use strict';
+  var A = ${json};
+
+${runtime}
+${graphSource}
+  root.ALEXANDRIA = A;
+  if (typeof module !== 'undefined' && module.exports) module.exports = A;
+})(typeof window !== 'undefined' ? window : globalThis);
+`;
+    setGraphScriptCache(resolvedDir, cacheSig, script);
+    return script;
+  }
+
+  const data = await buildCorpusData(archiveDir, { includeBlocks, includeTexts });
+  const runtime = getRuntimeSource();
+  let graphSource;
+  if (includeGraph) {
     graphSource = buildClientGraphSource(data, { precomputed: await getCachedGraph(archiveDir, { seed: 1 }) });
   } else {
     graphSource = buildClientGraphSource(data, { lazy: true });

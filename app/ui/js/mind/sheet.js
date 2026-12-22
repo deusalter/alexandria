@@ -16,7 +16,15 @@ export function sheet({ text, ctx, onChange, complete }) {
   const before = [],
     after = [];
   const el = h('div', { class: 'sheet' });
-  const change = () => onChange(crlf ? src.replaceAll('\n', '\r\n') : src);
+  let told = src; // what onChange last heard
+  const words = () => {
+    const s = bare() ? open.was : src;
+    return crlf ? s.replaceAll('\n', '\r\n') : s;
+  };
+  const change = () => {
+    told = src;
+    onChange(words());
+  };
   const remember = () => {
     if (before.at(-1) !== src) before.push(src);
     if (before.length > 200) before.shift();
@@ -88,10 +96,12 @@ export function sheet({ text, ctx, onChange, complete }) {
     box.setSelectionRange(from, to);
     if (text || from !== to) document.execCommand(text ? 'insertText' : 'delete', false, text);
   }
+  const bare = () => open && open.was != null && open.start === open.end; // the room at the end, with nothing in it
   const shut = () => {
-    if (open.was != null && open.start === open.end) {
+    if (bare()) {
       if (before.at(-1) === src) before.pop();
       src = open.was;
+      if (told !== src) change(); // written there and taken out again
     }
     open = null;
     hide();
@@ -104,6 +114,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       rows: 1,
       spellcheck: 'true',
       'aria-label': 'Your words',
+      'data-kept': 'yes',
     });
     box.value = src.slice(b.start, b.end);
     open = { box, start: b.start, end: b.end, first: box.value };
@@ -272,6 +283,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     const at = (caret = box.selectionStart),
       m = /\[\[([^\][\n|]{0,60})$/.exec(box.value.slice(0, at));
     if (!m || !complete) return hide();
+    if (choosing && choosing.from !== at - m[1].length) hide(); // names for another place
     const turn = ++asked,
       found = await complete(m[1]);
     if (turn !== asked || !open || open.box !== box) return;
@@ -349,7 +361,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.preventDefault();
       const { box, from, words, i } = choosing,
         now = box.value.slice(from, box.selectionStart);
-      if (now === words || i) take(i);
+      if (now === words || (i && choosing.found[i].label.toLowerCase().includes(now.toLowerCase()))) take(i);
       else takeFirst(box, from, now);
       return true;
     }
@@ -367,7 +379,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     el,
     close,
     isOpen: () => !!open,
-    text: () => (crlf ? src.replaceAll('\n', '\r\n') : src),
+    text: words,
     start() {
       const i = blocks.findIndex(b => b.kind !== 'front');
       if (i < 0) atEnd();
@@ -376,6 +388,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     set(t) {
       src = plain(t);
       crlf = ends(t);
+      told = src;
       before.length = after.length = 0;
       open = null;
       hide();

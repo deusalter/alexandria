@@ -82,7 +82,7 @@ function boot() {
   // What the layout reads of the graph, so that the archive is not read a second time.
   const g = A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), dates = {};
   for (const { ref } of g.nodes) if (ref) dates[ref] = A.dateOf(ref);
-  const graph = { nodes: g.nodes.map(({ ref }) => ({ ref })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif }) => ({ x, y, motif })) };
+  const graph = { nodes: g.nodes.map(({ ref }) => ({ ref })), edges: { length: g.edges.length }, clusters: g.clusters.map(({ x, y, motif, kind }) => ({ x, y, motif, kind })) };
   worker.postMessage({ cmd: 'build', n: PARAM.n, seed: PARAM.seed, graph, typed: A.graphToTyped(g), dates });
 }
 async function finish(world, tb) {
@@ -686,7 +686,7 @@ function deselect() { state.selected = -1; if (rest.open) rest.lockedTarget = re
 const SEAM_BASE = { bloom: 0, lot: 600, focus: 1300, lay: 1400 };
 function kindStyle(kind) {
   if (kind === KIND.contains || kind === KIND.wrote) return [0, 3.6];
-  if (kind === KIND.annotates || kind === KIND.cites) return [1, 2.2];
+  if (kind === KIND.annotates || kind === KIND.cites || kind === KIND.links) return [1, 2.2];
   if (kind === KIND.echoes || kind === KIND.recalls || kind === KIND.drafts) return [2, 3.0];
   if (kind === KIND.bridges) return [3, 4.0];
   return [1, 2.4]; // inferred
@@ -914,6 +914,7 @@ function splitTwoLines(s) {
   return best;
 }
 function vpScale() { return state.W < 1100 ? 0.88 : Math.max(1, Math.min(2.0, state.W / 1600)); }
+const nameClass = (c) => (W.g.clusters[c].kind === 'folder' ? 'bname yours' : 'bname');
 function ensureNameRefs() {
   if (nameRef.length === W.C) return;
   nameRef.length = 0;
@@ -924,7 +925,7 @@ function ensureNameRefs() {
   document.body.appendChild(probe);
   for (let c = 0; c < W.C; c++) {
     const one = W.g.clusters[c].name;
-    probe.textContent = one;
+    probe.className = nameClass(c); probe.textContent = one;
     const r1 = probe.getBoundingClientRect();
     const two = splitTwoLines(one);
     let w2 = null, h2 = null;
@@ -937,7 +938,7 @@ function placeNames(occupied, alpha, panels = []) {
   const host = $('#names');
   if (!nameEls.length) {
     for (let c = 0; c < W.C; c++) {
-      const el = document.createElement('div'); el.className = 'bname';
+      const el = document.createElement('div'); el.className = nameClass(c);
       el.innerHTML = `<span class="n">${esc(W.g.clusters[c].name)}</span>`;
       host.appendChild(el); nameEls.push(el); nameA.push(0); nameGoal.push(0); nameBox.push(null); nameWrap.push(false);
     }
@@ -1242,7 +1243,7 @@ function openDetail(i) {
   const drawn = fs ? fs.list : [];
   const groups = new Map();
   for (const s of drawn) { const k = s.kind; (groups.get(k) || groups.set(k, []).get(k)).push(s); }
-  const KORDER = [8, 7, 0, 1, 2, 4, 3, 5, 6];
+  const KORDER = [8, 9, 7, 0, 1, 2, 4, 3, 5, 6];
   let rel = '';
   let letter = 0;
   for (const k of KORDER) {

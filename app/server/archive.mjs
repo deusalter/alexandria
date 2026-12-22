@@ -67,6 +67,17 @@ async function moveOldMemoryFolder(base) {
   await fs.rmdir(from).catch(() => {});
 }
 
+const deferredCleanupTimers = new Map();
+
+export function cancelDeferredTempCleanup(archiveDir) {
+  const base = path.resolve(archiveDir);
+  const t = deferredCleanupTimers.get(base);
+  if (t) {
+    clearTimeout(t);
+    deferredCleanupTimers.delete(base);
+  }
+}
+
 /**
  * Create the expected on-disk archive directory layout.
  */
@@ -76,11 +87,15 @@ export async function ensureArchiveLayout(archiveDir, { deferTempCleanup = false
   await moveOldMemoryFolder(base);
   await Promise.all(ARCHIVE_DIRS.map((rel) => ensureDir(path.join(base, rel))));
   if (deferTempCleanup) {
+    cancelDeferredTempCleanup(base);
     const t = setTimeout(() => {
+      deferredCleanupTimers.delete(base);
       cleanupStaleTempFiles(base).catch(() => {});
     }, 2500);
     if (typeof t.unref === 'function') t.unref();
+    deferredCleanupTimers.set(base, t);
   } else {
+    cancelDeferredTempCleanup(base);
     await cleanupStaleTempFiles(base).catch(() => {});
   }
   return base;
@@ -108,7 +123,8 @@ export async function loadArchive(archiveDir, { includeBlocks = true, includeTex
     if (sync) {
       await idx.sync({ force: forceSync });
     }
-    return attachChapterRevisions(idx.loadArchiveData({ includeBlocks, includeTexts }));
+    const data = await idx.loadArchiveDataAsync({ includeBlocks, includeTexts });
+    return attachChapterRevisions(data);
   });
 }
 
@@ -118,7 +134,10 @@ export async function loadArchive(archiveDir, { includeBlocks = true, includeTex
 export async function getArchiveHealth(archiveDir) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getHealth();
+    const health = idx.getHealth();
+    const indexing = idx.getIndexingState();
+    if (indexing.active) health.indexing = indexing;
+    return health;
   });
 }
 
@@ -128,7 +147,12 @@ export async function getArchiveHealth(archiveDir) {
 export async function getTextById(archiveDir, textId) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getTextById(textId);
+    const hit = idx.getTextById(textId);
+    if (hit) return hit;
+    if (idx.isColdIndexing()) {
+      return idx.readTextFromDiskAsync(textId);
+    }
+    return null;
   });
 }
 
@@ -138,7 +162,17 @@ export async function getTextById(archiveDir, textId) {
 export async function getTextsByIds(archiveDir, ids) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getTextsByIds(ids);
+    const hits = idx.getTextsByIds(ids);
+    if (idx.isColdIndexing() && Array.isArray(ids) && hits.length < ids.length) {
+      const found = new Set(hits.map((t) => t.id));
+      for (const id of ids) {
+        if (!found.has(id)) {
+          const fallback = await idx.readTextFromDiskAsync(id);
+          if (fallback) hits.push(fallback);
+        }
+      }
+    }
+    return hits;
   });
 }
 
@@ -158,7 +192,14 @@ export async function searchTextsByName(archiveDir, q, opts = {}) {
 export async function getWorkTexts(archiveDir, workId, { includeBlocks = false } = {}) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getWorkTexts(workId, { includeBlocks });
+    if (idx.isColdIndexing() && !idx.isWorkFullyIndexed(workId)) {
+      return idx.readWorkTextsFromDiskAsync(workId, { includeBlocks });
+    }
+    const texts = idx.getWorkTexts(workId, { includeBlocks });
+    if (texts.length === 0 && idx.isColdIndexing()) {
+      return idx.readWorkTextsFromDiskAsync(workId, { includeBlocks });
+    }
+    return texts;
   });
 }
 
@@ -168,7 +209,11 @@ export async function getWorkTexts(archiveDir, workId, { includeBlocks = false }
 export async function getWorkById(archiveDir, workId) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    return idx.getWorkById(workId);
+    const work = idx.getWorkById(workId);
+    if (!work && idx.isColdIndexing()) {
+      return idx.readWorkFromDiskAsync(workId);
+    }
+    return work;
   });
 }
 

@@ -4,9 +4,11 @@ import { gl, programs } from './early.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest } from '../../rest.js';
-import { HOSTED, hosted } from '../../hosted.js';
+import { HOSTED } from '../../hosted.js';
+import { yours } from '../../yours.js';
+import { milkyWay } from './yours.js';
 
-const A = window.ALEXANDRIA;
+const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the constellations; your notes are the Milky Way (yours.js)
 const fmtYear = (y) => (y < 0 ? `${Math.abs(y)} BC` : String(y));
 const Q = new URLSearchParams(location.search);
 const clampN = (v, d, lo, hi) => { const x = parseInt(v, 10); return Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : d; };
@@ -768,7 +770,7 @@ function designation(i) {
 }
 const SPECTRAL = ['A', 'G', 'K', 'B', 'M'];
 // the engraved line of each relation kind, as an SVG sample (the same language as EDGE_FS)
-const KIND_GLOSS = { contains: 'contains: a heavy rule', wrote: 'wrote: a beaded rule', annotates: 'annotates: ticked, like a ruled margin', echoes: 'echoes: a double hairline', cites: 'cites: chevrons towards what is cited', recalls: 'recalls: long dashes', drafts: 'drafts: dash and dot', inferred: 'inferred: dotted by confidence', bridges: 'bridges: a meteor, thin at the source' };
+const KIND_GLOSS = { contains: 'contains: a heavy rule', wrote: 'wrote: a beaded rule', annotates: 'annotates: ticked, like a ruled margin', echoes: 'echoes: a double hairline', cites: 'cites: chevrons towards what is cited', recalls: 'recalls: long dashes', drafts: 'drafts: dash and dot', inferred: 'inferred: dotted by confidence', bridges: 'bridges: a meteor, thin at the source', links: 'links: a direct tie between notes' };
 function kindSVG(kind, conf = 1, w = 44, col = 'var(--ink2)', h = 10) {
   const y = h / 2; let s = '';
   const L = (sw, extra = '') => `<line x1="1" y1="${y}" x2="${w - 1}" y2="${y}" stroke="${col}" stroke-width="${sw}" ${extra}/>`;
@@ -782,10 +784,11 @@ function kindSVG(kind, conf = 1, w = 44, col = 'var(--ink2)', h = 10) {
   else if (kind === 'drafts') s = L(1.05, 'stroke-dasharray="6.9 3 1.5 3.6"');
   else if (kind === 'inferred') { const per = 9 - 4.5 * conf, duty = Math.max(0.6, (0.16 + 0.46 * conf * conf) * per); s = `<line x1="2" y1="${y}" x2="${w - 1}" y2="${y}" stroke="var(--p-claude)" stroke-width="1.7" stroke-linecap="round" stroke-dasharray="${duty.toFixed(1)} ${(per - duty).toFixed(1)}"/>`; }
   else if (kind === 'bridges') s = `<path d="M1 ${y} L${w - 3} ${y - 1.3} L${w - 3} ${y + 1.3} Z" fill="var(--bridge)"/><circle cx="${w - 3}" cy="${y}" r="1.8" fill="var(--bridge)"/>`;
+  else if (kind === 'links') s = L(1.1, 'stroke-dasharray="6 2"');
   return `<svg class="ks" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}">${s}</svg>`;
 }
 const PROV_NAME = ['the book’s', 'yours', 'Claude’s', 'Codex’s', 'Antigravity’s'];
-const KIND_VERB = { contains: 'contains', wrote: 'wrote', annotates: 'annotates', echoes: 'echoes', cites: 'cites', recalls: 'recalls', drafts: 'drafts', inferred: 'inferred', bridges: 'bridges' };
+const KIND_VERB = { contains: 'contains', wrote: 'wrote', annotates: 'annotates', echoes: 'echoes', cites: 'cites', recalls: 'recalls', drafts: 'drafts', inferred: 'inferred', bridges: 'bridges', links: 'links' };
 function realKindLabel(i) {
   const nd = g.nodes[i];
   if (nd.ref && A.typeOf) {
@@ -1069,7 +1072,7 @@ $('honesty').textContent = HONESTY;
   if (cmTgt) cmTgt.textContent = (sky.pole >= 0 && clusterName[sky.pole]) ? clusterName[sky.pole] : '—';
 }
 {
-  const KS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges'];
+  const KS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
   $('lg-kinds').innerHTML = KS.map((k) => `<div class="lg-row">${kindSVG(k, k === 'inferred' ? 0.7 : 1, 120, 'var(--ink)', 14)}<span>${KIND_GLOSS[k]}${k === 'inferred' ? '; the fainter and sparser, the less sure the agent was' : ''}</span></div>`).join('');
 }
 const legendBtn = $('legend-btn');
@@ -1184,9 +1187,9 @@ canvas.addEventListener('pointerup', (e) => {
   cam.dragging = false; canvas.classList.remove('dragging');
   if (down && !down.moved) {
     cam.omega = null;
-    const i = pick(e.clientX, e.clientY);
-    if (i >= 0) { if (app) app.pressed(i, e.clientX, e.clientY); else selectNode(i); }
-    else if (app && (st.sel >= 0 || st.link >= 0 || pickLink(e.clientX, e.clientY) >= 0)) app.pressed(-1, e.clientX, e.clientY);
+    const own = mine.pressed(e.clientX, e.clientY), i = own ? -1 : pick(e.clientX, e.clientY);
+    if (own) { /* a note of yours */ } else if (i >= 0) { if (app) app.pressed(i, e.clientX, e.clientY); else selectNode(i); }
+    else if (app && (mine.held || st.sel >= 0 || st.link >= 0 || pickLink(e.clientX, e.clientY) >= 0)) app.pressed(-1, e.clientX, e.clientY);
     else {
       const c = clusterAt(e.clientX, e.clientY);
       if (c >= 0 && zl < 2.2) goCluster(c);
@@ -1195,7 +1198,7 @@ canvas.addEventListener('pointerup', (e) => {
   } else if (cam.omega && performance.now() - down.lt > 80) cam.omega = null;
   down = null;
 });
-canvas.addEventListener('dblclick', (e) => { if (!app) return; const i = pick(e.clientX, e.clientY); if (i >= 0) app.opened(i); });
+canvas.addEventListener('dblclick', (e) => { if (!app || mine.opened(e.clientX, e.clientY)) return; const i = pick(e.clientX, e.clientY); if (i >= 0) app.opened(i); });
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault(); noteInput(); clearHover();
   cam.fly = null; basis();
@@ -3144,7 +3147,7 @@ function drawSeal(agent, x, y, r, al = 1) {
   else { ctx.fillStyle = agentCss(agent, 1); ctx.font = `${Math.round(r * 1.2)}px "IM Fell English SC"`; const s = AGENTS[agent].short[0]; ctx.fillText(s, x - measure(ctx.font, s) / 2, y + r * 0.42); }
   ctx.restore();
 }
-const KIND_DASH = { contains: [], wrote: [1.2, 3.2], annotates: [2.5, 2.5], echoes: [7, 2, 1, 2], cites: [9, 3.5], recalls: [14, 6], drafts: [9, 3, 2, 3], inferred: [1, 4.5], bridges: [3, 3] };
+const KIND_DASH = { contains: [], wrote: [1.2, 3.2], annotates: [2.5, 2.5], echoes: [7, 2, 1, 2], cites: [9, 3.5], recalls: [14, 6], drafts: [9, 3, 2, 3], inferred: [1, 4.5], bridges: [3, 3], links: [6, 2] };
 function closedSmooth(P) {
   const out = []; const m = P.length;
   for (let i = 0; i < m; i++) {
@@ -4081,6 +4084,7 @@ function frame(now, dt, wind) {
   projectAll();
   render();
   drawOverlay();
+  mine.frame(dt, wind);
   // Cross-dissolve paper swaps: snapshot the outgoing frame right before switching night ↔ chart
   if (pendingTheme !== null && dctx && dissolveEl) {
     dctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -4115,7 +4119,7 @@ function isBusy() {
   if (hand && (hand.busy() || hand.proposal)) return true;
   if (arrEasing || errataDirty || toastT > 0) return true;
   if (!HOSTED && errataMode === 'auto' && !hand.busy() && !errataHover && !st.ambient) return true;
-  if (pendingTheme !== null || dissolveA > 0 || leafShot) return true;
+  if (pendingTheme !== null || dissolveA > 0 || leafShot || mine.busy()) return true;
   return false;
 }
 
@@ -4175,27 +4179,28 @@ function pickLink(x, y) {
   }
   return best;
 }
-const joinApp = () => hosted({
+function bringPoints(pts, free, around = 0.25) {
+  hostFree = free; st.dome = false;
+  const sum = pts.reduce((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]);
+  const c = Math.hypot(...sum) > 1e-5 ? norm3(sum) : norm3(cross3(pts[0], Math.abs(pts[0][2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
+  const q1 = lookQ(c), R1 = qRot(q1, [1, 0, 0]), U1 = qRot(q1, [0, 1, 0]);
+  const pad = Math.min(pts.length > 1 ? 82 : 60, 0.12 * Math.min(free.w, free.h)), hw = Math.max(10, free.w / 2 - pad), hh = Math.max(10, free.h / 2 - pad);
+  let s1;
+  if (pts.length === 1) s1 = Math.max(scaleFar() * 3.0, Math.min(scaleFar() * 6.5, Math.min(hw, hh) * 2 / ((around || 0.25) * 2.4)));
+  else {
+    let mx = 0, my = 0;
+    for (const p of pts) { const vx = dot3(p, R1), vy = dot3(p, U1), th = Math.acos(Math.max(-1, Math.min(1, dot3(p, c)))), q = Math.hypot(vx, vy); if (q > 1e-9) { mx = Math.max(mx, Math.abs(vx / q * th)); my = Math.max(my, Math.abs(vy / q * th)); } }
+    s1 = Math.max(scaleFar() * 0.45, Math.min(scaleFar() * 12, Math.min(mx > 1e-4 ? hw / mx : 1e9, my > 1e-4 ? hh / my : 1e9)));
+  }
+  st.hostOff = [free.x + free.w / 2 - W / 2, H / 2 - (free.y + free.h / 2)];
+  turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
+}
+const joinApp = () => mine.join({
   graph: g, sched, pickLink,
   choose: (i) => { st.sel = i; st.focusCluster = i >= 0 ? comm[i] : -1; setFocus(i); },
   chooseLink: (e) => { st.link = e; st.focusCluster = -1; setFocus(-1); },
   light: (set) => { st.lit = set; setFocus(-1); },
-  bring(list, free) {
-    hostFree = free; st.dome = false;
-    const pts = list.map((i) => [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]), sum = pts.reduce((s, p) => [s[0] + p[0], s[1] + p[1], s[2] + p[2]], [0, 0, 0]);
-    const c = Math.hypot(...sum) > 1e-5 ? norm3(sum) : norm3(cross3(pts[0], Math.abs(pts[0][2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]));
-    const q1 = lookQ(c), R1 = qRot(q1, [1, 0, 0]), U1 = qRot(q1, [0, 1, 0]);
-    const pad = Math.min(list.length > 1 ? 82 : 60, 0.12 * Math.min(free.w, free.h)), hw = Math.max(10, free.w / 2 - pad), hh = Math.max(10, free.h / 2 - pad);
-    let s1;
-    if (list.length === 1) s1 = Math.max(scaleFar() * 3.0, Math.min(scaleFar() * 6.5, Math.min(hw, hh) * 2 / ((sky.rho[comm[list[0]]] || 0.25) * 2.4)));
-    else {
-      let mx = 0, my = 0;
-      for (const p of pts) { const vx = dot3(p, R1), vy = dot3(p, U1), th = Math.acos(Math.max(-1, Math.min(1, dot3(p, c)))), q = Math.hypot(vx, vy); if (q > 1e-9) { mx = Math.max(mx, Math.abs(vx / q * th)); my = Math.max(my, Math.abs(vy / q * th)); } }
-      s1 = Math.max(scaleFar() * 0.45, Math.min(scaleFar() * 12, Math.min(mx > 1e-4 ? hw / mx : 1e9, my > 1e-4 ? hh / my : 1e9)));
-    }
-    st.hostOff = [free.x + free.w / 2 - W / 2, H / 2 - (free.y + free.h / 2)];
-    turnTo(q1, s1, 1.0, 0, st.hostOff.slice());
-  },
+  bring: (list, free) => bringPoints(list.map((i) => [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]]), free, sky.rho[comm[list[0]]]),
   at(i) { if (i < 0 || i >= n || !epochVis(i)) return null; basis(); const p = project(pos[3 * i], pos[3 * i + 1], pos[3 * i + 2], {}); return p.th < thetaMax() - 0.05 && p.x >= 0 && p.x <= W && p.y >= 0 && p.y <= H ? [p.x, p.y] : null; },
   view: () => { if (cam.fly && cam.fly.turn) { const q = cam.fly.q1; return { F: qRot(q, [0, 0, 1]), U: qRot(q, [0, 1, 0]), s: Math.exp(cam.fly.l1), k: cam.fly.k1 ?? cam.k, off: (cam.fly.off1 || cam.off).slice() }; } basis(); return { F: B.F.slice(), U: B.U.slice(), s: scale(), k: cam.k, off: cam.off.slice() }; },
   giveBack: (v) => { hostFree = null; st.dome = v.k > 0.5; st.hostOff = v.off ? v.off.slice() : [0, 0]; turnTo(lookUpQ(v.F, v.U), v.s, 1.0, v.k, st.hostOff.slice()); },
@@ -4204,6 +4209,10 @@ const joinApp = () => hosted({
   whole: () => { hostFree = null; st.focusCluster = -1; st.dome = false; st.hostOff = [0, 0]; turnTo(lookQ([0, 0, 1]), scaleFar(), 1.0, 0, [0, 0]); },
 });
 basis(); projectAll();
+mine.place(milkyWay({
+  sky, project, edge: thetaMax, bring: bringPoints,
+  view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, ''].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
+}), { after: canvas, sched });
 if (HOSTED) app = joinApp();
 sched.loop(frame);
 

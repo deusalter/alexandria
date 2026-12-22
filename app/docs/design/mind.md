@@ -25,7 +25,7 @@ One drawing carries everything that connects two things: **two open leaves, and 
 - The agent's thought stands in the gutter between the leaves. A dotted thread in the agent's ink runs from the words, to the thought, to the other words.
 - Both phrases stand level, at 42 percent of the leaf.
 - The head of a leaf names book and chapter. Pressing it opens that page in the Reader, at those words. Coming back finds the join as it was.
-- Not every leaf is a book's. A note or a chapter you wrote is in your face, without cloth, and opens in Notes or the Studio. An agent's answer is in that agent's face. A link between whole chapters opens each at its beginning with nothing lifted out. Words that are no longer in the archive stand alone on an empty leaf.
+- Not every leaf is a book's. A note or a chapter you wrote is in your face and opens in Notes or the Studio; a note has your own colour at its edge where a book has its cloth. An agent's answer is in that agent's face. A link between whole chapters opens each at its beginning with nothing lifted out. Words that are no longer in the archive stand alone on an empty leaf.
 - The thread says how things stand: dotted while it is only a thought, whole once you keep it, broken when you contest it, gone when you dismiss it.
 
 It is used for a discovery, for the reason behind a link in the Graph, and, opened out, for two agents who disagree (their answers are the leaves, and what divides them stands between). The code is one module, `ui/js/mind/join.js`. Nobody draws a second one.
@@ -50,14 +50,16 @@ Something handed to you, one at a time. Not a feed.
 
 Your own words. It holds your days and your folders. In the bar it takes the place of *Your memory*, as agreed with the frame; its address stays `#human-memory`.
 
-- The column on the left is a table of contents, one folder deep. Opening a folder makes its name the heading, with the folders above it as single lines. Six deep takes no more width than one.
+- The column on the left is a table of contents, one folder deep. Opening a folder puts its name over what is in it, with the folders above it as single lines. Six deep takes no more width than one. The page beside it shows every note in the folder and in those under it, the last one written on first. The first page ends with the eight you wrote on last.
 - *Daybook* is always the first line. It opens with today, ready to be written on. Notes you made in books stand among the days, under the passage they were made on.
 - The **fore-edge** stands to the right of the daybook: one line for each day you wrote, as long as what you wrote. Pressing it goes there. It is the only picture of the whole.
 - A note is edited where it is read. There is no second mode and no toolbar.
-- To the right of a note stand the notes that link to it, each with the whole sentence that holds the link. Not a list of titles.
-- *Find* takes the place of the column as you type, titles first, then the words in their sentence.
+- To the right of a note stands each note it leads to, by name and with how it begins, level with the line that names it. A thread runs to it from the edge of the page, never over your words. Under them, in the first room that holds all of them, stand the sentences that lead here: four, and the rest behind *12 more*. Pointing at a note lights its link.
+- The headings of a long note unfold under its name in the column.
+- *Find*, `F`, takes the place of the column as you type, titles first, then the words in their sentence, as they are read and not as they are typed.
+- A PDF among your notes is shown under its name, page below page, each drawn when you come to it. One that cannot be read is named, and can be saved as a copy.
 - `N` starts a note in the open folder with the cursor in it. A note has no name until it has a first line.
-- **Moving in** from another program is one table: every folder, what it holds, and where it goes (*Notes*, *Daybook*, *Studio*, *Leave out*). A folder follows the one above it until you say otherwise. Beside that stand two more words, *Private* and *Agents may read*, with *Private* chosen for every folder. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report stays afterwards.
+- **Moving in** from another program is one page: every folder, what it holds and where it goes (*Notes*, *Your days*, *Studio*, *Library*, *Leave out*), and beside it what stays behind, by the reason it does. A folder follows the one above it until you say otherwise. A box beside each folder says whether agents may read it, and one above them says it for all. They are empty. Each folder can be told otherwise later, from its own menu. Nothing is written before *Copy them in*, and the folder you came from is never touched. The report opens when it is done.
 
 ## Agents' memory
 
@@ -107,6 +109,7 @@ An agent that cannot do what was asked says so in one sentence and changes nothi
 
 - It fills everything under the bar. Nothing is laid over it at rest but one line at the foot: *Find* and the drawing in use. *Ask* is in the bar, as everywhere. `F` hides the bar as well, except an agent's signature.
 - Five drawings, one behaviour: Uranographia, Cloisonné, Murmuration, Pixelfield, Planet. Finding, choosing, opening, following a link and going back are the same keys and the same card in all five.
+- Your own notes are never drawn as one more book. The books are laid out as if the notes were not there, and the notes have a place of their own, in your hand, with the names of your folders: the ring round the Planet, the Milky Way in Uranographia, lanterns on the water under Murmuration's flocks, the written page in the middle of Pixelfield, and in Cloisonné panes of opal glass. They are found, chosen, followed and opened like everything else.
 - Pressing a thing shows its name, whose it is, and what it is tied to. *Enter* opens it.
 - Pressing a link brings both ends into view and opens the join over the graph: the two passages, and why. `Esc` gives you back exactly the view you had.
 - It moves when you move it, or when an agent does. Twenty seconds after the last touch it is still, and then it draws nothing and uses nothing.

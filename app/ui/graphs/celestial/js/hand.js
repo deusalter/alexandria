@@ -101,7 +101,7 @@ export function createHand(K) {
   };
   const CODEX_NOUN = {
     contains: 'Folio', wrote: 'Script', annotates: 'Gloss', echoes: 'Resonance',
-    cites: 'Witness', recalls: 'Recall', drafts: 'Draft', inferred: 'Surmise', bridges: 'Span',
+    cites: 'Witness', recalls: 'Recall', drafts: 'Draft', inferred: 'Surmise', bridges: 'Span', links: 'Link',
   };
   const codexName = (c) => {
     const kc = domKind(c);

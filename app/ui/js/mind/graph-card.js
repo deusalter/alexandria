@@ -25,6 +25,7 @@ const TIE = {
   cites: 'cites',
   recalls: 'recalls',
   drafts: 'drafts',
+  links: 'links',
   inferred: 'inferred',
   bridges: 'bridges',
 };
@@ -34,12 +35,14 @@ const GUESSED = ['inferred', 'bridges', 'echoes'];
 /** Where a thing in the graph opens, if there is anything behind its name. */
 export function addressOf(id) {
   const type = id && A.typeOf(id);
+  if (id && id.startsWith('note:')) return hrefFor(id);
   if (isChapter(id) || chapterOf(id) || type === 'passage') return hrefFor(id); // its words may not be here yet
   if (!type || !A.get(id)) return null;
   return ['work', 'character'].includes(type) ? openTarget(id) : hrefFor(id);
 }
 /* The colour of the binding it is in. A chapter not read yet goes by an id made from its book's. */
 const cloth = id => {
+  if (id.startsWith('note:')) return 'var(--p-you)';
   const book = () => A.works.find(w => id.startsWith('t-' + w.id.slice(2) + '-'));
   for (let x = A.get(id) || book(), hops = 0; x && hops < 4; hops++) {
     if (x.spineColor) return x.spineColor;

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1638,6 +1639,326 @@ async function run() {
 
       closeNoteIndex(stArchive);
       closeArchiveIndex(stArchive);
+
+      // 5. Stopping mid-chapter-read, post-read/pre-write, or mid-manuscript leaves NO empty folder
+      // and NO notUnderstood for unwritten chapters; queued imports honor stop even during validation
+      // without clobbering lastReport or saved folderConfigs; validation and runtime failures clear lastReport.
+      const msStopArchive = path.join(tmpRoot, 'ms-stop-archive');
+      const msStopVault = path.join(tmpRoot, 'ms-stop-vault');
+      await fsp.mkdir(msStopArchive, { recursive: true });
+      await fsp.mkdir(msStopVault, { recursive: true });
+      await writeFixture(msStopVault, 'Novel/01 First.md', '# First\n\n```dataview\nLIST\n```\nBody.\n');
+      await writeFixture(msStopVault, 'Novel/02 Second.md', '# Second\n\n```dataview\nTABLE\n```\nBody.\n');
+
+      // 5a. Deterministic mid-chapter-read stop + queued import still in validateObsidianVaultPath
+      const origReadFile = fsp.readFile;
+      let stoppedMidRead = false;
+      fsp.readFile = async function patchedReadFile(target, ...rest) {
+        const res = await origReadFile.call(this, target, ...rest);
+        if (!stoppedMidRead && typeof target === 'string' && target.endsWith('01 First.md')) {
+          stoppedMidRead = true;
+          stopObsidianImport(msStopArchive);
+        }
+        return res;
+      };
+      let repFirst;
+      let repQueued;
+      try {
+        const pFirst = importObsidianVault(msStopArchive, {
+          vaultPath: msStopVault,
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        });
+        // Queue a second import with DIFFERENT folder choice while pFirst is running (still validating!)
+        const pQueued = importObsidianVault(msStopArchive, {
+          vaultPath: msStopVault,
+          folders: [{ path: 'Novel', action: 'notes' }],
+        });
+        [repFirst, repQueued] = await Promise.all([pFirst, pQueued]);
+      } finally {
+        fsp.readFile = origReadFile;
+      }
+      assert.equal(stoppedMidRead, true, 'Stop must have fired mid-chapter-read');
+      assert.equal(repFirst.stopped, true);
+      assert.equal(repFirst.notUnderstood.length, 0, 'Mid-read stop must not list notUnderstood from skipped chapters');
+      assert.equal(repQueued.stopped, true, 'Queued import must also honor stopObsidianImport');
+      assert.equal(
+        await fsp.stat(path.join(msStopArchive, 'manuscripts', 'ms-novel')).catch(() => null),
+        null,
+        'Mid-read stop must not create an empty manuscripts/ms-novel folder'
+      );
+      // Cancelled queued import must NOT overwrite pFirst's lastReport or saved folderConfigs
+      const progAfterQueuedStop = getObsidianImportProgress(msStopArchive);
+      assert.equal(progAfterQueuedStop.running, false);
+      assert.equal(progAfterQueuedStop.lastReport?.id, repFirst.id, 'Cancelled queued import must not replace lastReport');
+      const manifestAfterStop = JSON.parse(
+        await fsp.readFile(path.join(msStopArchive, 'imports', 'obsidian.json'), 'utf8')
+      );
+      const savedEntry = Object.values(manifestAfterStop.vaults)[0];
+      assert.equal(
+        savedEntry?.folderConfigs?.[0]?.action,
+        'manuscript',
+        'Cancelled queued import must not overwrite saved folderConfigs'
+      );
+
+      // 5b. Stop AFTER all chapters are read, during manuscript privacy exclusion (before chapter 1 writes)
+      let stoppedAfterRead = false;
+      let readSecond = false;
+      fsp.readFile = async function patchedPostRead(target, ...rest) {
+        if (readSecond && !stoppedAfterRead && typeof target === 'string' && target.includes('exclusions.json')) {
+          stoppedAfterRead = true;
+          stopObsidianImport(msStopArchive);
+        }
+        const res = await origReadFile.call(this, target, ...rest);
+        if (typeof target === 'string' && target.endsWith('02 Second.md')) {
+          readSecond = true;
+        }
+        return res;
+      };
+      let repPostRead;
+      try {
+        repPostRead = await importObsidianVault(msStopArchive, {
+          vaultPath: msStopVault,
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        });
+      } finally {
+        fsp.readFile = origReadFile;
+      }
+      assert.equal(stoppedAfterRead, true, 'Stop must have fired between chapter reads and chapter writes');
+      assert.equal(repPostRead.stopped, true);
+      assert.equal(repPostRead.notUnderstood.length, 0, 'Post-read/pre-write stop must not report unwritten chapters');
+      assert.equal(
+        await fsp.stat(path.join(msStopArchive, 'manuscripts', 'ms-novel')).catch(() => null),
+        null,
+        'Post-read/pre-write stop must not leave an empty manuscripts/ms-novel folder'
+      );
+
+      // 5c. Stop after chapter 1 writes -> only chapter 1's dataview is in notUnderstood (not chapter 2's)
+      let stoppedAfterCh1 = false;
+      const repAfterCh1 = await importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+        onProgress: (p) => {
+          if (!stoppedAfterCh1 && p.done >= 1) {
+            stoppedAfterCh1 = true;
+            stopObsidianImport(msStopArchive);
+          }
+        },
+      });
+      assert.equal(repAfterCh1.stopped, true);
+      assert.equal(repAfterCh1.copied, 1);
+      assert.equal(repAfterCh1.remaining, 1);
+      assert.equal(repAfterCh1.manuscripts.length, 1);
+      assert.equal(repAfterCh1.manuscripts[0].id, 'ms-novel', 'Must allocate ms-novel (not ms-novel-2) after stopped runs');
+      assert.equal(repAfterCh1.notUnderstood.length, 1, 'Only copied chapter 1 dataview reported');
+      assert.equal(repAfterCh1.notUnderstood[0].path, 'Novel/01 First.md');
+
+      // 5d. Resume finishes chapter 2 into the same ms-novel manuscript
+      const repClean = await importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.equal(repClean.stopped, false);
+      assert.equal(repClean.manuscripts.length, 1);
+      assert.equal(repClean.manuscripts[0].id, 'ms-novel');
+      assert.equal(repClean.copied, 1);
+      assert.equal(repClean.unchanged, 1);
+
+      // 5e. A validation failure (missing vault folder) must also clear stale lastReport and expose lastError
+      await assert.rejects(() =>
+        importObsidianVault(msStopArchive, {
+          vaultPath: path.join(tmpRoot, 'does-not-exist-vault'),
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        })
+      );
+      const valErrProg = getObsidianImportProgress(msStopArchive);
+      assert.equal(valErrProg.running, false);
+      assert.equal(valErrProg.lastReport, undefined, 'Validation failure must clear stale lastReport');
+      assert.ok(typeof valErrProg.lastError === 'string' && valErrProg.lastError.length > 0, 'Validation failure must record lastError');
+
+      // 5f. A runtime failure (damaged manifest) after a success also clears stale lastReport and exposes lastError
+      await importObsidianVault(msStopArchive, {
+        vaultPath: msStopVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      assert.ok(getObsidianImportProgress(msStopArchive).lastReport, 'Successful run restores lastReport');
+      await fsp.writeFile(path.join(msStopArchive, 'imports', 'obsidian.json'), '{broken json', 'utf8');
+      await assert.rejects(() =>
+        importObsidianVault(msStopArchive, {
+          vaultPath: msStopVault,
+          folders: [{ path: 'Novel', action: 'manuscript' }],
+        })
+      );
+      const errProg = getObsidianImportProgress(msStopArchive);
+      assert.equal(errProg.running, false);
+      assert.equal(errProg.lastReport, undefined, 'Failed run must clear stale lastReport');
+      assert.ok(typeof errProg.lastError === 'string' && errProg.lastError.length > 0, 'Failed run must record lastError');
+
+      closeNoteIndex(msStopArchive);
+      closeArchiveIndex(msStopArchive);
+    });
+
+    await check('chunked privacy batching keeps multi-chunk daybook/sources excluded and avoids redundant exclusions.json rewrites on unchanged re-import', async () => {
+      const bArchive = path.join(tmpRoot, 'batch-priv-archive');
+      const bVault = path.join(tmpRoot, 'batch-priv-vault');
+      await fsp.mkdir(bArchive, { recursive: true });
+      await fsp.mkdir(bVault, { recursive: true });
+
+      // 40 daybook entries + 40 source documents (spans multiple 32-item batches)
+      for (let i = 1; i <= 40; i++) {
+        const day = String(((i - 1) % 28) + 1).padStart(2, '0');
+        const month = i <= 28 ? '01' : '02';
+        await writeFixture(bVault, `Journal/2025-${month}-${day}.md`, `# Entry ${i}\n\nJournal paragraph ${i}.\n`);
+        await writeFixture(bVault, `Sources/doc-${String(i).padStart(2, '0')}.md`, `# Source Doc ${i}\n\nSource text ${i}.\n`);
+      }
+
+      const choices = [
+        { path: 'Journal', action: 'daybook', allowAgents: false },
+        { path: 'Sources', action: 'sources', allowAgents: false },
+      ];
+      const r1 = await importObsidianVault(bArchive, { vaultPath: bVault, folders: choices });
+      assertAccounting(r1, 'chunked first import');
+      assert.equal(r1.copied, 80);
+      assert.equal(r1.daybookEntries, 40);
+      assert.equal(r1.sources.length, 40);
+
+      const privPath = path.join(bArchive, 'privacy', 'exclusions.json');
+      const priv1 = await readPrivacyDoc(bArchive);
+      assert.equal(priv1.items.length, 80, 'All 40 daybook entries and 40 sources must be excluded');
+      const rawBeforeReimport = await fsp.readFile(privPath, 'utf8');
+
+      // Re-import unchanged -> zero redundant rewrite of privacy/exclusions.json (same updated timestamp)
+      const r2 = await importObsidianVault(bArchive, { vaultPath: bVault, folders: choices });
+      assertAccounting(r2, 'chunked unchanged re-import');
+      assert.equal(r2.unchanged, 80);
+      assert.equal(r2.copied, 0);
+      const rawAfterReimport = await fsp.readFile(privPath, 'utf8');
+      assert.equal(rawAfterReimport, rawBeforeReimport, 'Unchanged re-import must not rewrite privacy/exclusions.json');
+
+      // Removing one source exclusion manually and re-importing with allowAgents: false restores it
+      const firstWorkId = r1.sources[0].id;
+      const pruned = JSON.parse(rawAfterReimport);
+      pruned.items = pruned.items.filter((x) => x.ref !== firstWorkId);
+      await fsp.writeFile(privPath, JSON.stringify(pruned, null, 2), 'utf8');
+      assert.equal((await readPrivacyDoc(bArchive)).items.length, 79);
+
+      const r3 = await importObsidianVault(bArchive, { vaultPath: bVault, folders: choices });
+      assert.equal(r3.unchanged, 80);
+      const priv3 = await readPrivacyDoc(bArchive);
+      assert.ok(priv3.items.some((x) => x.ref === firstWorkId), 'Removed exclusion must be restored on re-import');
+
+      // 1. Blocking regression: editing a daybook entry in Alexandria mid-reimport (after chunk
+      // classification started) must NEVER be overwritten — must produce a conflict copy instead.
+      const dbArchive = path.join(tmpRoot, 'mid-edit-daybook-archive');
+      const dbVault = path.join(tmpRoot, 'mid-edit-daybook-vault');
+      await fsp.mkdir(dbArchive, { recursive: true });
+      await fsp.mkdir(dbVault, { recursive: true });
+      for (let i = 1; i <= 40; i++) {
+        const day = String(((i - 1) % 28) + 1).padStart(2, '0');
+        const month = i <= 28 ? '01' : '02';
+        await writeFixture(dbVault, `Journal/2025-${month}-${day}.md`, `# Entry ${i}\n\nInitial text ${i}.\n`);
+      }
+      const dbChoices = [{ path: 'Journal', action: 'daybook', allowAgents: false }];
+      const dbR1 = await importObsidianVault(dbArchive, { vaultPath: dbVault, folders: dbChoices });
+      assert.equal(dbR1.copied, 40);
+
+      // Modify all 40 vault files; find the 30th daybook file in Alexandria
+      for (let i = 1; i <= 40; i++) {
+        const day = String(((i - 1) % 28) + 1).padStart(2, '0');
+        const month = i <= 28 ? '01' : '02';
+        await writeFixture(dbVault, `Journal/2025-${month}-${day}.md`, `# Entry ${i}\n\nVault v2 text ${i}.\n`);
+      }
+      const yourDir = path.join(dbArchive, 'memory', 'yours');
+      const yourFiles = (await fsp.readdir(yourDir)).sort();
+      const targetDayFile = yourFiles.find((f) => f.startsWith('2025-02-02'));
+      assert.ok(targetDayFile, 'Expected 30th daybook file 2025-02-02* in memory/yours');
+      const targetDayAbs = path.join(yourDir, targetDayFile);
+
+      // Edit the 30th daybook file as soon as entry 1 finishes (while chunk 1 is mid-write!)
+      let midEdited = false;
+      const dbR2 = await importObsidianVault(dbArchive, {
+        vaultPath: dbVault,
+        folders: dbChoices,
+        onProgress: (p) => {
+          if (!midEdited && p.done >= 1) {
+            midEdited = true;
+            const cur = fs.readFileSync(targetDayAbs, 'utf8');
+            fs.writeFileSync(targetDayAbs, cur + '\nMY OWN WORDS\n', 'utf8');
+          }
+        },
+      });
+      assert.equal(midEdited, true, 'Mid-reimport edit must have run');
+      assertAccounting(dbR2, 'mid-reimport daybook edit');
+      assert.equal(dbR2.conflicts.length, 1, 'Mid-reimport daybook edit must produce 1 conflict');
+      assert.equal(dbR2.updated, 39);
+      const survivedText = await fsp.readFile(targetDayAbs, 'utf8');
+      assert.ok(survivedText.includes('MY OWN WORDS'), 'User edit saved during re-import must never be overwritten');
+
+      // 2. Stopping mid-chunk rolls back unused chunk exclusions so a follow-up import with
+      // allowAgents: true does not hide books that were never written before Stop.
+      const stSrcArchive = path.join(tmpRoot, 'stop-sources-archive');
+      const stSrcVault = path.join(tmpRoot, 'stop-sources-vault');
+      await fsp.mkdir(stSrcArchive, { recursive: true });
+      await fsp.mkdir(stSrcVault, { recursive: true });
+      for (let i = 10; i < 50; i++) {
+        await writeFixture(stSrcVault, `Sources/d${i}.md`, `# Doc ${i}\n\nSource paragraph ${i}.\n`);
+      }
+      let issuedStop = false;
+      const stSrcR1 = await importObsidianVault(stSrcArchive, {
+        vaultPath: stSrcVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: false }],
+        onProgress: (p) => {
+          if (!issuedStop && p.done >= 1) {
+            issuedStop = true;
+            stopObsidianImport(stSrcArchive);
+          }
+        },
+      });
+      assert.equal(stSrcR1.stopped, true);
+      assert.ok(stSrcR1.copied > 0 && stSrcR1.copied < 40);
+      const privAfterSrcStop = await readPrivacyDoc(stSrcArchive);
+      assert.equal(
+        privAfterSrcStop.items.length,
+        stSrcR1.copied,
+        'Unwritten chunk exclusions must be rolled back on Stop'
+      );
+      const stSrcR2 = await importObsidianVault(stSrcArchive, {
+        vaultPath: stSrcVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: true }],
+      });
+      assert.equal(stSrcR2.copied + stSrcR2.unchanged, 40);
+      const privAfterAllow = await readPrivacyDoc(stSrcArchive);
+      assert.equal(
+        privAfterAllow.items.length,
+        stSrcR1.copied,
+        'Only books written during the private run stay excluded after opting in on resume'
+      );
+
+      // 3. A privacy write failure records per-file errors and finishes with a report instead of aborting
+      const failPrivArchive = path.join(tmpRoot, 'fail-priv-archive');
+      await fsp.mkdir(failPrivArchive, { recursive: true });
+      let brokePriv = false;
+      const failPrivRep = await importObsidianVault(failPrivArchive, {
+        vaultPath: stSrcVault,
+        folders: [{ path: 'Sources', action: 'sources', allowAgents: false }],
+        onProgress: (p) => {
+          if (!brokePriv && p.done >= 1) {
+            brokePriv = true;
+            const pPath = path.join(failPrivArchive, 'privacy', 'exclusions.json');
+            fs.rmSync(pPath, { force: true });
+            fs.mkdirSync(pPath, { recursive: true });
+          }
+        },
+      });
+      assert.equal(brokePriv, true);
+      assertAccounting(failPrivRep, 'privacy write failure report');
+      assert.ok(failPrivRep.errors.length > 0, 'Second chunk failure must be reported in errors');
+      assert.equal(failPrivRep.copied, 32, 'First chunk succeeded while second chunk failed closed without writing');
+      assert.equal(failPrivRep.errors.length, 8, 'Remaining 8 files recorded as per-file errors');
+
+      for (const d of [bArchive, dbArchive, stSrcArchive, failPrivArchive]) {
+        closeNoteIndex(d);
+        closeArchiveIndex(d);
+      }
     });
   } finally {
     if (srv) await srv.close().catch(() => {});

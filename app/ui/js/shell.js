@@ -1,9 +1,10 @@
 /* The frame around every place: the head, drawing the open place, and starting the app.
    What a place must provide, and what it is given, is in docs/PLACES.md. */
+import { goOnAdding } from './adding.js';
 import { askOnRedraw } from './ask.js';
 import { on } from './bus.js';
 import { commands, keyLabel, run } from './commands.js';
-import { h } from './dom.js';
+import { h, twin } from './dom.js';
 import { addEverywhere } from './everywhere.js';
 import { hand } from './hand.js';
 import { clearPlaceKeys, onKey } from './keys.js';
@@ -23,12 +24,13 @@ function fitHead() {
   for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1) return; }
 }
 
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');
   const here = (el, on) => { el.classList.toggle('here', on); if (on) el.setAttribute('aria-current', 'page'); else el.removeAttribute('aria-current'); return el; };
   document.getElementById('places').replaceChildren(...PLACES.map(p =>
-    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === surface)));
+    here(h('a', { href: '#' + p.id, class: 'place' + (APART.includes(p.id) ? ' apart' : ''), title: p.name + ' (' + p.key + ')' }, p.name), p.id === (WITHIN[surface] || surface))));
   here(document.getElementById('to-settings'), surface === 'settings');
   b.disabled = !prev;
   const label = prev ? 'Back to ' + placeName(parse(prev.hash)) : 'Back';
@@ -57,6 +59,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   askOnRedraw();
   if (state.place && state.place.destroy) try { state.place.destroy(); } catch (e) { console.error(e); }
   state.place = null;
+  state.about = null;
   clearPlaceKeys();
   main.innerHTML = '';
   try { state.place = (places[r.surface] || places.library).mount(main, r, ctx) || {}; }
@@ -138,6 +141,7 @@ export function start() {
   on('route', rememberPlace);
   on('archive:named', drawHead);
   on('address', () => { drawHead(); rememberPlace(); });
-  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); } else render({ keepScroll: true }); }); // Settings shows a theme by wearing it
+  on('theme', () => { if (state.route.surface === 'settings') { drawOrnament(); fitHead(); return; } const was = document.activeElement; render({ keepScroll: true }); if (!was?.isConnected) twin(was)?.focus({ preventScroll: true }); }); // Settings shows a theme by wearing it
   startRouter({ fresh });
+  goOnAdding();
 }

@@ -2,8 +2,8 @@
 // Hierarchy (bloom > lot > cell), importance-sized circle layout, exact power diagram (weighted Voronoi),
 // the lead network as a graph, and routing of gold seams along it. Pure JS, deterministic.
 
-export const KIND = { contains: 0, wrote: 1, annotates: 2, echoes: 3, cites: 4, recalls: 5, drafts: 6, inferred: 7, bridges: 8 };
-export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges'];
+export const KIND = { contains: 0, wrote: 1, annotates: 2, echoes: 3, cites: 4, recalls: 5, drafts: 6, inferred: 7, bridges: 8, links: 9 };
+export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
 export const TYPE_NAMES = ['work', 'author', 'passage', 'note', 'memory', 'scene', 'character', 'motif', 'hypothesis', 'discovery'];
 export const PROV_NAMES = ['book', 'human', 'claude', 'codex', 'antigravity'];
 // lead classes
@@ -471,7 +471,8 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
   // ---------------------------------------------------------------- colour
   const col = new Float32Array(S * 3);
   const clBase = [];
-  for (let c = 0; c < C; c++) clBase.push(hexToRgb(LIVE_GLASS[c % LIVE_GLASS.length]));
+  const opal = g.clusters.map((c) => c.kind === 'folder');   // your own notes are the white glass, each folder with a breath of its own colour
+  for (let c = 0, book = 0; c < C; c++) clBase.push(hexToRgb(LIVE_GLASS[(opal[c] ? c : book++) % LIVE_GLASS.length]));
   for (let i = 0; i < N; i++) {
     const c = cl[i]; const hsl = rgbToHsl(clBase[c]);
     const lh = hash(lot[i] * 31 + 7), ch = hash(i * 13 + 5);
@@ -482,6 +483,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     hsl[2] = Math.max(0.16, Math.min(0.54, hsl[2] + (lh - 0.5) * 0.12 + (ch - 0.5) * 0.1 + (rad - 0.5) * 0.12 + (isHead[i] ? -0.09 : 0) + (type[i] === 2 ? 0.03 : 0)));
     // yellows darken towards amber, as honey glass does, never towards olive
     if (hsl[0] > 0.085 && hsl[0] < 0.2) { hsl[0] -= Math.max(0, 0.5 - hsl[2]) * 0.16; hsl[2] = Math.max(hsl[2], 0.36); hsl[1] = Math.max(hsl[1], 0.75); }
+    if (opal[c]) { hsl[1] = 0.62; hsl[2] = 0.82 + (ch - 0.5) * 0.08; }
     const rgb = toLin(hslToRgb(hsl));
     col[i * 3] = rgb[0]; col[i * 3 + 1] = rgb[1]; col[i * 3 + 2] = rgb[2];
   }
@@ -492,7 +494,7 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     const m = new Map();
     for (let e = 0; e < E; e++) {
       const k = keyOf(src[e], dst[e]); if (k === null) continue;
-      let r = m.get(k); if (!r) { r = { a: k[0], b: k[1], n: 0, agent: 0, bridges: 0, kinds: new Uint16Array(9) }; m.set(k, r); }
+      let r = m.get(k); if (!r) { r = { a: k[0], b: k[1], n: 0, agent: 0, bridges: 0, kinds: new Uint16Array(KIND_NAMES.length) }; m.set(k, r); }
       r.n++; if (ep[e] >= 2) r.agent++; if (ek[e] === KIND.bridges) r.bridges++; r.kinds[ek[e]]++;
     }
     return [...m.values()].filter((r) => r.n >= minCount).sort((p, q) => q.n - p.n);
@@ -520,7 +522,6 @@ export function buildWorld(A, { n = 5000, seed = 1, progress = null, local = nul
     const ref = g.nodes[i].ref; if (ref) { const d = A.dateOf(ref); if (d && +d.slice(0, 4) === year[i]) { const m = +d.slice(5, 7), dd = +d.slice(8, 10); f = ((m - 1) * 30.5 + dd) / 366; } }
     yearF[i] = year[i] + f;
   }
-  const opal = g.clusters.map(() => false);
   const world = {
     yearF, opal,
     g, t, N, E, C, L, V, S, src, dst, ek, ep, econf, type, cl, prov, deg, year, real, off, adj, adjE,

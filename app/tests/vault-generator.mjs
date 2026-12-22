@@ -5,10 +5,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { generateSyntheticVault } from '../scripts/generate-vault.mjs';
+import { generateSyntheticVault, DEFAULTS } from '../scripts/generate-vault.mjs';
+import { createTempSyntheticVault } from './fixtures/generate-vault.mjs';
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCRIPT_PATH = path.join(APP_DIR, 'scripts', 'generate-vault.mjs');
+const FIXTURE_SCRIPT_PATH = path.join(APP_DIR, 'tests', 'fixtures', 'generate-vault.mjs');
 
 const SKIPPABLE_NOISE = [
   '.obsidian/app.json',
@@ -307,6 +309,70 @@ async function run() {
         { cwd: APP_DIR, encoding: 'utf8' }
       );
       assert.equal(forceRes.status, 0, `CLI with --force should succeed: ${forceRes.stderr}`);
+    });
+
+    await check('DEFAULTS thresholds, all 5 broken targets, duplicate basename + non-ASCII filenames, fixture CLI, and error cleanup', async () => {
+      // 1. Default scale targets meet required thresholds
+      assert.ok(DEFAULTS.notes >= 1700, `Expected DEFAULTS.notes >= 1700, got ${DEFAULTS.notes}`);
+      assert.ok(DEFAULTS.longNotes >= 130, `Expected DEFAULTS.longNotes >= 130, got ${DEFAULTS.longNotes}`);
+      assert.ok(DEFAULTS.longNoteMinWords >= 10000);
+      assert.ok(DEFAULTS.txtFiles >= 600);
+      assert.ok(DEFAULTS.targetWords >= 8_000_000);
+
+      // 2. All 5 broken-link targets are rotated across generated notes (not stuck on target 0)
+      const noiseSet = new Set(SKIPPABLE_NOISE);
+      const mdFiles = allFilesA.filter((f) => f.rel.endsWith('.md') && !noiseSet.has(f.rel));
+      const allMdText = (await Promise.all(mdFiles.map((f) => fsp.readFile(f.full, 'utf8')))).join('\n');
+      for (const broken of [
+        'Unresolved Target',
+        'Unresolved Target/Missing Appendix',
+        'Missing Ledger 1849',
+        'Unfiled Sounding Sheet',
+        'Lost Observatory Dispatch',
+      ]) {
+        assert.ok(allMdText.includes(`[[${broken}]]`), `Expected rotated broken link [[${broken}]]`);
+      }
+
+      // 3. Duplicate-basename-across-folders and non-ASCII filename exist in generated vault
+      const dupMatches = mdFiles.filter((f) => path.posix.basename(f.rel) === 'Shared-Bearing-Log.md');
+      assert.equal(dupMatches.length, 2, 'Expected 2 notes sharing basename Shared-Bearing-Log.md across distinct folders');
+      assert.notEqual(path.posix.dirname(dupMatches[0].rel), path.posix.dirname(dupMatches[1].rel));
+      assert.ok(
+        mdFiles.some((f) => path.posix.basename(f.rel) === 'Éphémérides-Boréales.md'),
+        'Expected non-ASCII filename Éphémérides-Boréales.md'
+      );
+
+      // 4. Fixture CLI supports --key=val, --long-note-min-words, --txt-files, and rejects unknown flags
+      const tmpFixCli = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-vault-fix-cli-'));
+      try {
+        const okRes = spawnSync(
+          process.execPath,
+          [FIXTURE_SCRIPT_PATH, `--out=${tmpFixCli}`, '--notes=18', '--long-notes=1', '--long-note-min-words=400', '--txt-files=4', '--target-words=4000'],
+          { cwd: APP_DIR, encoding: 'utf8' }
+        );
+        assert.equal(okRes.status, 0, `Fixture CLI failed: ${okRes.stderr}`);
+        const fixSummary = JSON.parse(okRes.stdout);
+        assert.equal(fixSummary.notes, 18);
+        assert.equal(fixSummary.txtFiles, 4);
+
+        const badRes = spawnSync(
+          process.execPath,
+          [FIXTURE_SCRIPT_PATH, '--bogus-flag', '123'],
+          { cwd: APP_DIR, encoding: 'utf8' }
+        );
+        assert.notEqual(badRes.status, 0, 'Fixture CLI must reject unknown flags');
+      } finally {
+        await fsp.rm(tmpFixCli, { recursive: true, force: true });
+      }
+
+      // 5. createTempSyntheticVault cleans up temp directory on generation error
+      const beforeDirs = new Set(
+        (await fsp.readdir(os.tmpdir())).filter((n) => n.startsWith('alexandria-synthetic-vault-'))
+      );
+      await assert.rejects(() => createTempSyntheticVault({ notes: -5 }));
+      const afterDirs = (await fsp.readdir(os.tmpdir())).filter((n) => n.startsWith('alexandria-synthetic-vault-'));
+      const leaked = afterDirs.filter((n) => !beforeDirs.has(n));
+      assert.equal(leaked.length, 0, `createTempSyntheticVault leaked temp dir on error: ${leaked.join(', ')}`);
     });
   } finally {
     await fsp.rm(tmpA, { recursive: true, force: true });

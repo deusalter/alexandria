@@ -3,14 +3,18 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 
 import {
+  checkPortableFolderAccess,
   defaultArchiveDir,
+  formatStartupError,
   formatWindowTitle,
   inspectArchiveFolder,
+  isPathWritable,
   recordActiveArchive,
   resolveStarterLibraryDir,
   seedStarterBooks,
@@ -114,6 +118,77 @@ try {
     // Window title formatting.
     assert.equal(formatWindowTitle(path.join(docsDir, 'Alexandria'), path.join(docsDir, 'Alexandria')), 'Alexandria');
     assert.equal(formatWindowTitle(existingDir, path.join(docsDir, 'Alexandria')), 'Alexandria — ExistingArchive');
+  });
+
+  await runner.check('archives: real writability check and portable read-only folder notice', async () => {
+    const writableDir = path.join(tempRoot, 'WritableCheck');
+    await fsp.mkdir(writableDir, { recursive: true });
+    assert.equal(await isPathWritable(writableDir), true);
+    const leftover = await fsp.readdir(writableDir);
+    assert.deepEqual(leftover, [], 'Write probe must leave no stray files behind');
+
+    const nonPortable = await checkPortableFolderAccess({});
+    assert.equal(nonPortable.isPortable, false);
+    assert.equal(nonPortable.writable, true);
+
+    const portableOk = await checkPortableFolderAccess({ PORTABLE_EXECUTABLE_DIR: writableDir });
+    assert.equal(portableOk.isPortable, true);
+    assert.equal(portableOk.writable, true);
+    assert.equal(portableOk.message, null);
+
+    // Pure check with injected non-writable predicate (works everywhere, including root containers).
+    const fakeRo = path.join(tempRoot, 'LockedPortable');
+    const portableBlocked = await checkPortableFolderAccess(
+      { PORTABLE_EXECUTABLE_DIR: fakeRo },
+      { checkWritable: async () => false }
+    );
+    assert.equal(portableBlocked.isPortable, true);
+    assert.equal(portableBlocked.writable, false);
+    assert.equal(portableBlocked.title, 'Read-only folder');
+    assert.match(portableBlocked.message, /without write permission/i);
+    assert.ok(portableBlocked.detail.includes(path.resolve(fakeRo)));
+
+    const errText = formatStartupError({ code: 'EACCES', path: fakeRo, message: 'EACCES: permission denied' });
+    assert.match(errText, /permission to write/i);
+    assert.ok(errText.includes(fakeRo));
+
+    // Real OS read-only directory test (Windows NTFS Deny ACE or POSIX chmod 0555 for non-root).
+    const isRootPosix = process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() === 0;
+    if (!isRootPosix) {
+      const roDir = path.join(tempRoot, 'RealReadOnly');
+      await fsp.mkdir(roDir, { recursive: true });
+      try {
+        if (process.platform === 'win32') {
+          execFileSync('icacls', [roDir, '/deny', '*S-1-1-0:(OI)(CI)(W)'], { stdio: 'ignore' });
+        } else {
+          await fsp.chmod(roDir, 0o555);
+        }
+        assert.equal(await isPathWritable(roDir), false, 'Read-only directory must report not writable');
+        assert.equal(
+          await isPathWritable(path.join(roDir, 'NewArchive')),
+          false,
+          'Child inside read-only directory must report not writable'
+        );
+        const roInspect = await inspectArchiveFolder(roDir);
+        assert.equal(roInspect.valid, false);
+        assert.match(roInspect.error, /cannot write/i);
+
+        const roPortable = await checkPortableFolderAccess({ PORTABLE_EXECUTABLE_DIR: roDir });
+        assert.equal(roPortable.isPortable, true);
+        assert.equal(roPortable.writable, false);
+        assert.match(roPortable.message, /without write permission/i);
+      } finally {
+        if (process.platform === 'win32') {
+          try {
+            execFileSync('icacls', [roDir, '/remove:d', '*S-1-1-0'], { stdio: 'ignore' });
+          } catch {
+            // Best-effort ACL restore before temp cleanup.
+          }
+        } else {
+          await fsp.chmod(roDir, 0o755).catch(() => {});
+        }
+      }
+    }
   });
 
   await runner.check('archives: starter book seeding imports all 10 books and preserves existing inbox files', async () => {
@@ -226,7 +301,7 @@ try {
         await mainPage.reload({ waitUntil: 'load', timeout: 30000 });
         await mainPage.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX), null, { timeout: 30000 });
         await mainPage.evaluate((id) => { window.location.hash = `#studio/${id}/01`; }, manuscript.id);
-        const editor = mainPage.locator('textarea.live-editor');
+        const editor = mainPage.locator('.writing-page .cm-content');
         await editor.waitFor({ state: 'visible', timeout: 25000 });
 
         // 2. Open Switch Archive -> create a second archive WITH starter books, AND type in the old Studio editor during seeding!
@@ -247,8 +322,8 @@ try {
         const loadPromise = mainPage.waitForEvent('load', { timeout: 90000 });
         await switchPage.click('#open-btn');
         // Type into the old Studio editor WHILE starter books are seeding for the new archive.
-        await editor.click();
-        await mainPage.keyboard.press('End');
+        await editor.focus();
+        await mainPage.keyboard.press('Control+End');
         await mainPage.keyboard.type(' TYPED_DURING_SEED');
         await loadPromise;
 
@@ -263,13 +338,11 @@ try {
           `Words typed during archive switch seeding must be saved to disk, got: ${savedOldChapter}`
         );
 
-        // 3. Open an unsaved Memory entry composer and try switching -> Stay cancels switch and preserves text!
+        // 3. Write on today while it cannot be saved and try switching -> Stay cancels switch and preserves text!
         await mainPage.evaluate(() => { window.location.hash = '#human-memory'; });
-        const newEntryBtn = mainPage.locator('.live-inline-cmd, .live-empty .live-action').first();
-        await newEntryBtn.waitFor({ state: 'visible', timeout: 25000 });
-        await newEntryBtn.click();
-        const memBody = mainPage.locator('form.live-mem-form textarea');
+        const memBody = mainPage.locator('.today .db-write');
         await memBody.waitFor({ state: 'visible', timeout: 20000 });
+        await mainPage.route('**/api/memory', (r) => r.abort());
         await memBody.fill('Half-written note that must not vanish on archive switch.');
 
         await run1.electronApp.evaluate(({ dialog }) => {
@@ -297,8 +370,30 @@ try {
         assert.equal(await memBody.inputValue(), 'Half-written note that must not vanish on archive switch.');
         assert.equal(await memBody.evaluate((el) => el.readOnly), false, 'Choosing Stay must keep composer editable');
 
-        // Clear the composer and switch back to archiveEmpty via Recent Archives menu.
-        await memBody.fill('');
+        // Reload Anyway is asked once: the page does not ask again, or promise a copy that is not there.
+        await run1.electronApp.evaluate(({ dialog }) => {
+          dialog.showMessageBoxSync = (_win, opts) => {
+            globalThis.__composerDialogs.push(opts);
+            return 0;
+          };
+        });
+        await Promise.all([
+          mainPage.waitForEvent('load', { timeout: 30000 }),
+          run1.electronApp.evaluate(({ Menu }) => {
+            const find = (items) => items.flatMap((i) => [i, ...(i.submenu ? find(i.submenu.items) : [])]);
+            find(Menu.getApplicationMenu().items).find((i) => i.label === 'Reload').click();
+          }),
+        ]);
+        assert.deepEqual(
+          await run1.electronApp.evaluate(() => globalThis.__composerDialogs.splice(1).map((d) => d.buttons[0])),
+          ['Reload Anyway'],
+          'Reload must be asked about once'
+        );
+        await memBody.waitFor({ state: 'visible', timeout: 20000 });
+
+        // Once it can be saved, nobody is asked: the last words are in their file before the archive is switched.
+        await mainPage.unroute('**/api/memory');
+        await memBody.fill('Written just before the switch.');
         await Promise.all([
           mainPage.waitForEvent('load', { timeout: 30000 }),
           run1.electronApp.evaluate(({ Menu }, targetName) => {
@@ -313,6 +408,11 @@ try {
           null,
           { timeout: 30000 }
         );
+
+        assert.equal(await run1.electronApp.evaluate(() => globalThis.__composerDialogs.length), 1, 'Saved words must not be asked about');
+        const days = path.join(archiveSeeded, 'memory', 'yours');
+        const written = await Promise.all((await fsp.readdir(days)).map((n) => fsp.readFile(path.join(days, n), 'utf8')));
+        assert.equal(written.filter((t) => t.includes('Written just before the switch.')).length, 1, 'The last words must be in their file');
 
         // 4. Open switcher and quit while switcher is open -> app must exit cleanly.
         const switchWin2Promise = run1.electronApp.waitForEvent('window', { timeout: 30000 });

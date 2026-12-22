@@ -131,12 +131,11 @@ try {
     // Still 3: Studio with typed text and quiet Saved mark
     await runner.check('capture studio-saved.png (Studio with typed text and Saved mark)', async () => {
       await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#studio/${msId}/01`, { waitUntil: 'load' });
-      await page.waitForSelector('textarea.live-editor', { timeout: 8000 });
-      const ed = page.locator('textarea.live-editor');
-      await ed.click();
-      await page.keyboard.press('End');
+      await page.waitForSelector('.writing-page .cm-content', { timeout: 8000 });
+      await page.locator('.writing-page .cm-content').focus();
+      await page.keyboard.press('Control+End');
       await page.keyboard.type('\n\nHe checked the ledger twice before closing the shutter.', { delay: 10 });
-      await page.waitForFunction(() => /Saved/i.test(document.querySelector('.studio-foot .live-save-mark')?.textContent || ''), { timeout: 6000 });
+      await page.waitForFunction(() => !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved.')), null, { timeout: 6000 });
       await page.waitForTimeout(400);
       await page.screenshot({ path: path.join(STILLS_DIR, 'studio-saved.png') });
       if (errs.length) throw new Error(errs.join(' | '));
@@ -150,10 +149,10 @@ try {
       await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint#reader/${targetTextId}`, { waitUntil: 'load' });
       await page.waitForSelector('.page.reader p.blk', { timeout: 8000 });
       await page.locator('#ask').click();
-      await page.waitForSelector('.summon.composer .ask-agents button:not([disabled])', { timeout: 8000 });
-      await page.locator(`.summon.composer .ask-agents button[data-agent="${installed.id}"]`).click();
-      await page.locator('.summon.composer .ask-input').fill(`@${installed.id} In two brief sentences, what is this opening passage doing?`);
-      await page.locator('.summon.composer .ask-input').press('Enter');
+      await page.waitForSelector('.dl-who button', { timeout: 8000 });
+      await page.locator(`.dl-who button[data-agent="${installed.id}"]`).click();
+      await page.locator('.dl-line').fill(`@${installed.id} In two brief sentences, what is this opening passage doing?`);
+      await page.locator('.dl-line').press('Enter');
       await page.waitForSelector('.margin.left .summon.answer', { timeout: 8000 });
       await page.waitForFunction(() => {
         const who = document.querySelector('.margin.left .summon.answer .who')?.textContent || '';
@@ -198,7 +197,7 @@ try {
             }
             // Studio
             await page.goto(`${realSrv.baseUrl}/ui/index.html?theme=${theme}&light=${light}&nohint#studio/${msId}/01`, { waitUntil: 'load' });
-            await page.waitForSelector('textarea.live-editor', { timeout: 8000 });
+            await page.waitForSelector('.writing-page .cm-content', { timeout: 8000 });
             await page.waitForTimeout(300);
             if ((theme === 'zwischenraum' && light === 'night' && w === 1280) || (theme === 'proof' && light === 'night' && w === 1024)) {
               await page.screenshot({ path: path.join(STILLS_DIR, `matrix-${theme}-${light}-${w}x${h}-studio.png`) });

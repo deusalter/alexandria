@@ -53,6 +53,8 @@ contextBridge.exposeInMainWorld('alexandriaDesktop', desktopApi);
 
 // ---------- 1. Crash recovery hydration (runs before page scripts) ----------
 const hydratedChIds = new Set();
+const UNSAVED = 'alexandria.unsaved'; // where the page keeps words that are not in the archive yet: '.<manuscript>' and '-notes'
+const keptUnsaved = new Set();
 
 function hydrateRecoveredDrafts() {
   try {
@@ -60,7 +62,11 @@ function hydrateRecoveredDrafts() {
     if (!drafts || typeof drafts !== 'object') return;
     for (const [key, draft] of Object.entries(drafts)) {
       if (!draft || typeof draft.text !== 'string') continue;
-      if (key.startsWith('studio:')) {
+      if (key.startsWith('unsaved:')) {
+        const storageKey = UNSAVED + key.slice('unsaved:'.length);
+        if (window.localStorage.getItem(storageKey) === null) window.localStorage.setItem(storageKey, draft.text);
+        keptUnsaved.add(key);
+      } else if (key.startsWith('studio:')) {
         const chId = key.slice('studio:'.length);
         if (!chId) continue;
         hydratedChIds.add(chId);
@@ -351,6 +357,7 @@ function findOpenUnsavedComposers() {
   const candidates = document.querySelectorAll(COMPOSER_SELECTOR);
   for (const el of candidates) {
     if (el.matches('textarea.live-editor, textarea.manuscript, textarea.live-ch-title')) continue;
+    if (el.dataset.kept) continue; // it saves itself: see keepPageWords
     if (el.disabled || el.hidden) continue;
     if (el.offsetParent === null) continue;
     const val = String(el.value || '');
@@ -371,11 +378,94 @@ function findOpenUnsavedComposers() {
   return fields;
 }
 
+// The page's unsaved words are copied here too: its own storage belongs to the port, which is another one each time.
+// 'now': the copy is written before this returns. 'last': the window is closing; it resolves when the copy is as the page is.
+async function copyUnsaved(how = 'soon') {
+  clearTimeout(copying);
+  copying = null;
+  const now = new Set(), last = [];
+  for (let i = 0; i < window.localStorage.length; i++) {
+    const name = window.localStorage.key(i);
+    if (!name || !name.startsWith(UNSAVED)) continue;
+    const key = 'unsaved:' + name.slice(UNSAVED.length), text = window.localStorage.getItem(name);
+    let it = null;
+    try { it = JSON.parse(text); } catch { /* not ours */ }
+    if (!it || !(name === UNSAVED + '-notes' ? Object.keys(it).length : it.order && !it.clean)) continue; // words, names or their order
+    now.add(key);
+    const payload = { key, title: '', text, route: window.location.hash || '', capturedAt: Date.now() };
+    if (how === 'now') ipcRenderer.sendSync('desktop:save-draft-sync', payload);
+    else if (how === 'last') last.push(ipcRenderer.invoke('desktop:keep-draft', payload));
+    else ipcRenderer.send('desktop:save-draft', payload);
+  }
+  for (const key of keptUnsaved) if (!now.has(key)) {
+    if (how === 'last') last.push(ipcRenderer.invoke('desktop:keep-draft', { key }));
+    else ipcRenderer.send('desktop:clear-draft', { key });
+  }
+  keptUnsaved.clear();
+  now.forEach((key) => keptUnsaved.add(key));
+  await Promise.all(last).catch(() => {});
+}
+let copying = null;
+window.addEventListener('ax:unsaved', () => {
+  if (!copying) copying = setTimeout(copyUnsaved, DRAFT_DEBOUNCE_MS, 'soon');
+});
+
+/** Asks the Studio to save its last words, and tells whether the archive has them. Null if it has none. */
+function studioSaved() {
+  const root = document.documentElement, until = Date.now() + 2000;
+  root.removeAttribute('data-saved');
+  window.dispatchEvent(new Event('ax:save'));
+  if (root.dataset.saved !== 'no') return null;
+  return new Promise((resolve) => {
+    const look = () => {
+      if (root.dataset.saved === 'no' && Date.now() < until) setTimeout(look, 25);
+      else resolve(root.dataset.saved === 'yes');
+    };
+    look();
+  });
+}
+
+// A note is out of the page's storage as soon as the archive has it. One the archive refuses stays there, and in the copy.
+function notesSettled() {
+  const until = Date.now() + 1000, name = UNSAVED + '-notes';
+  return new Promise((resolve) => {
+    const look = () => {
+      if (window.localStorage.getItem(name) === null || document.querySelector('.nt[data-unsaved]') || Date.now() > until) resolve();
+      else setTimeout(look, 20);
+    };
+    look();
+  });
+}
+
+// Notes and days save themselves. Asks the page for the last of them, and says whether they are in their files.
+async function keepPageWords(freeze) {
+  if (freeze) for (const field of document.querySelectorAll('[data-kept]')) field.readOnly = true;
+  window.dispatchEvent(new CustomEvent('alexandria:keep'));
+  const page = document.documentElement.dataset;
+  const deadline = Date.now() + 2000;
+  while (page.keeping === 'yes' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
+  return !page.keeping;
+}
+
 // Flush pending saves cleanly before window closes or switches archive.
-ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
-  // A note in a margin is saved when it is left.
-  if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
+ipcRenderer.on('desktop:prepare-close', async (_event, opts) => {
   const freeze = Boolean(opts && opts.freeze);
+  const pageWords = keepPageWords(freeze);
+  const ready = async (result) => {
+    const kept = await pageWords;
+    ipcRenderer.send(
+      'desktop:close-ready',
+      kept || result.dirty ? result : { saved: false, dirty: true, reason: 'open-composer' }
+    );
+  };
+  // A note in a margin is saved when it is left. One that was refused before is tried once more.
+  document.querySelectorAll('.nt[data-unsaved]').forEach((el) => el.removeAttribute('data-unsaved'));
+  if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
+  copyUnsaved('now');
+  const studio = studioSaved(), notes = keptUnsaved.has('unsaved:-notes') && notesSettled(), saved = await studio;
+  await notes;
+  await copyUnsaved('last');
+  if (studio) { ready({ saved, dirty: !saved }); return; }
   const info = syncTrackedEditor();
   if (freeze && info) {
     info.editor.readOnly = true;
@@ -392,10 +482,10 @@ ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
 
   if (!studioDirty) {
     if (openComposers.length > 0) {
-      ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'open-composer' });
+      ready({ saved: false, dirty: true, reason: 'open-composer' });
       return;
     }
-    ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+    ready({ saved: true, dirty: false });
     return;
   }
 
@@ -418,20 +508,20 @@ ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
       if (st === 'saved' && (!currentInfo || !isEditorDirty(currentInfo))) {
         ipcRenderer.send('desktop:clear-draft', { key: info.key });
         if (openComposers.length > 0) {
-          ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'open-composer' });
+          ready({ saved: false, dirty: true, reason: 'open-composer' });
         } else {
-          ipcRenderer.send('desktop:close-ready', { saved: true, dirty: false });
+          ready({ saved: true, dirty: false });
         }
         return;
       }
       if (st === 'error' || Date.now() >= deadline) {
         // Keep recovery draft safely on disk; let main/will-prevent-unload notify the user.
-        ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'save-failed' });
+        ready({ saved: false, dirty: true, reason: 'save-failed' });
         return;
       }
       if (st !== 'saving' && !document.querySelector('.live-recovery')) {
         const stillDirty = isEditorDirty(currentInfo);
-        ipcRenderer.send('desktop:close-ready', {
+        ready({
           saved: !stillDirty && openComposers.length === 0,
           dirty: stillDirty || openComposers.length > 0,
           reason: stillDirty ? 'save-failed' : (openComposers.length > 0 ? 'open-composer' : undefined),
@@ -442,7 +532,7 @@ ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
     };
     setTimeout(waitFinish, 80);
   } catch {
-    ipcRenderer.send('desktop:close-ready', { saved: false, dirty: true, reason: 'save-failed' });
+    ready({ saved: false, dirty: true, reason: 'save-failed' });
   }
 });
 
@@ -582,11 +672,7 @@ ipcRenderer.on(MENU_ACTION_CHANNEL, (_event, payload) => {
       break;
     }
     case 'new-manuscript': {
-      window.location.hash = '#studio';
-      setTimeout(() => {
-        const btn = document.querySelector('.live-desk-new, .live-studio-empty .live-action');
-        if (btn) btn.click();
-      }, 120);
+      window.location.hash = '#studio/new';
       break;
     }
     case 'focus-mode-changed': {

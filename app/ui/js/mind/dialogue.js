@@ -1,0 +1,216 @@
+/* A dialogue set as in print: what you asked in your hand, each answer in its agent's, one under the other, and a
+   line to write on at the end. All but the last exchange fold to a line. docs/design/mind.md says why. */
+import { AGENTS, agentName } from '../archive.js';
+import { h, md } from '../dom.js';
+import { hand } from '../hand.js';
+
+const plain = by => agentName(by).replace(/ Code$/, '');
+/** The turns of a conversation as questions, each with its answers. */
+export const exchanges = turns =>
+  turns.reduce((all, t) => {
+    if (t.by === 'you' || !all.length) all.push({ asked: null, answers: [] });
+    if (t.by === 'you') all.at(-1).asked = t;
+    else all.at(-1).answers.push(t);
+    return all;
+  }, []);
+export const paragraphs = text =>
+  String(text || '')
+    .split(/\n{2,}/)
+    .map(p => p.trim())
+    .filter(Boolean)
+    .map(p => h('p', { html: md(p).replace(/\n/g, '<br>') }));
+
+/* act: { send(words, agent), stop(), again(turn), too(agent), lay(turn), out(), close() }. What it shows is given to draw():
+   { turns, crux, agents, agent, title, notice, out, opens }. opens: whether there is something to open it out beside; agents: the ones on this computer, or null while that is being found out. */
+export function dialogue(act) {
+  const unfolded = new Set(),
+    bodies = new WeakMap(); // turn → where its words stand
+  let now = { turns: [], agents: null };
+  const title = h('p', { class: 'dl-title', hidden: true }),
+    said = h('div', { class: 'dl-said' });
+  const line = h('textarea', { class: 'dl-line mk-you', rows: 1, placeholder: 'Ask', 'aria-label': 'Your question' });
+  const send = h('button', { type: 'submit', class: 'mbt dl-send' }, 'Ask');
+  const who = h('div', { class: 'dl-who', role: 'group', 'aria-label': 'Who answers' }),
+    foot = h('div', { class: 'dl-foot' }),
+    notice = h('p', { class: 'dl-notice', role: 'status', 'aria-live': 'polite', hidden: true });
+  const form = h('form', { class: 'dl-form' }, line, send);
+  const close = h(
+    'button',
+    { type: 'button', class: 'dl-close', 'aria-label': 'Close', title: 'Close (Esc)', onclick: () => act.close() },
+    '×',
+  );
+  const el = h(
+    'section',
+    { class: 'dlg even', role: 'dialog', 'aria-label': 'Ask', tabindex: -1 },
+    close,
+    title,
+    said,
+    form,
+    who,
+    foot,
+    notice,
+  );
+
+  const running = () => now.turns.some(t => t.status === 'streaming');
+  const grow = () => {
+    line.style.height = 'auto';
+    line.style.height = line.scrollHeight + 'px';
+    if (act.grown) act.grown();
+  };
+  const submit = e => {
+    if (e) e.preventDefault();
+    const words = line.value.trim();
+    if (!words) line.focus();
+    else if (!running() && act.send(words)) {
+      line.value = '';
+      grow();
+    }
+  };
+  form.addEventListener('submit', submit);
+  line.addEventListener('input', () => {
+    grow();
+    rows();
+    if (act.typed) act.typed(line.value);
+  });
+  el.addEventListener('keydown', e => {
+    if (e.isComposing) return;
+    if (e.target === line && e.key === 'Enter' && !e.shiftKey) submit(e);
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (running()) act.stop();
+      else act.close();
+    }
+    e.stopPropagation(); // the keys of the page are not for somebody writing
+  });
+
+  // One row under the line: while you write, who will answer; otherwise what else can be done.
+  function rows() {
+    const writing = !!line.value.trim() || !now.turns.length;
+    who.hidden = running() || who.childElementCount < 2 || !writing;
+    foot.hidden = !foot.childElementCount || (!who.hidden && !!now.turns.length);
+  }
+  const button = (label, onclick, attrs) => h('button', { type: 'button', class: 'mbt', onclick, ...attrs }, label);
+  function answer(t) {
+    const body = h('div', { class: 'ans-body' }, paragraphs(t.text));
+    bodies.set(t, body);
+    if (t.status === 'streaming' && !t.text) body.append(h('span', { class: 'ans-pulse', role: 'img', 'aria-label': 'Thinking' }));
+    if (t.status === 'failed') body.append(h('p', { class: 'dl-failed' }, t.error || 'No answer came.'));
+    return h(
+      'div',
+      { class: 'dl-a summon answer mk-agent', 'data-agent': t.by, 'data-turn': t.id },
+      h('div', { class: 'who label' }, h('b', { class: 'mk-name' }, agentName(t.by))),
+      body,
+      t.status === 'done' && (t.directives || []).length ? h('div', { class: 'dl-lay' }, button(hand.brief(t.directives[0]), () => act.lay(t))) : null,
+      ['failed', 'stopped'].includes(t.status)
+        ? h(
+            'div',
+            { class: 'dl-again' },
+            button('Try again', () => act.again(t)),
+          )
+        : null,
+    );
+  }
+  function exchange(x, i, all) {
+    const key = x.asked ? x.asked.id : 'first';
+    if (i < all.length - 1 && !unfolded.has(key))
+      return button(
+        x.asked ? x.asked.text : agentName(x.answers[0].by),
+        () => {
+          unfolded.add(key);
+          draw();
+        },
+        { class: 'dl-fold mk-you', 'aria-expanded': 'false' },
+      );
+    const crux = i === all.length - 1 && x.answers.length > 1 && now.crux;
+    return [
+      x.asked ? h('p', { class: 'dl-q mk-you' }, x.asked.text) : null,
+      x.answers.map(answer),
+      crux ? h('p', { class: 'dl-crux', 'data-agent': crux.by }, crux.text) : null,
+    ];
+  }
+
+  function draw(next) {
+    Object.assign(now, next);
+    const all = exchanges(now.turns),
+      last = all.at(-1),
+      busy = running(),
+      have = now.agents || [];
+    title.hidden = !now.title;
+    title.textContent = now.title || '';
+    said.replaceChildren(...all.map(exchange).flat(3).filter(Boolean));
+    const talking = [...new Set(now.turns.map(t => t.by).filter(by => by !== 'you'))];
+    // Who answers: any of them for the first question, those already talking after that.
+    const choice = now.turns.length ? have.filter(id => talking.includes(id)) : AGENTS.filter(id => have.includes(id));
+    who.replaceChildren(
+      ...choice.map(id =>
+        h(
+          'button',
+          {
+            type: 'button',
+            class: 'mk-name',
+            'data-agent': id,
+            'aria-pressed': String(id === now.agent),
+            onmousedown: e => e.preventDefault(), // the question keeps the focus
+            onclick: () => {
+              draw({ agent: id });
+              line.focus();
+            },
+          },
+          agentName(id),
+        ),
+      ),
+    );
+    form.hidden = busy;
+    line.disabled = !!now.agents && !have.length;
+    send.disabled = line.disabled;
+    line.placeholder = now.turns.length ? 'Reply' : 'Ask';
+    send.textContent = now.turns.length ? 'Send' : 'Ask';
+    const answered = last ? last.answers.filter(t => t.status === 'done') : [];
+    const others = answered.length ? have.filter(id => !last.answers.some(t => t.by === id)) : [];
+    foot.replaceChildren(
+      ...(busy
+        ? [button('Stop', act.stop)]
+        : [
+            ...others.map(id => button(plain(id) + ' too', () => act.too(id), { class: 'mbt mk-name', 'data-agent': id })),
+            answered.length && now.opens && !now.out ? button('Open out', act.out, { class: 'mbt dl-open' }) : null,
+          ]
+      ).filter(Boolean),
+    );
+    rows();
+    notice.hidden = !now.notice;
+    notice.textContent = now.notice || '';
+    if (act.grown) act.grown();
+  }
+  return {
+    el,
+    draw,
+    submit,
+    /** More of an answer has arrived. */
+    more(t) {
+      const body = bodies.get(t);
+      if (body) body.replaceChildren(...paragraphs(t.text));
+      if (act.grown) act.grown();
+    },
+    get agent() {
+      return now.agent;
+    },
+    get words() {
+      return line.value;
+    },
+    /** Whether you are here, or nowhere else (the button you pressed is gone). */
+    get attended() {
+      return el.contains(document.activeElement) || document.activeElement === document.body;
+    },
+    /** While an answer comes there is no line to write on, but Esc still stops it. */
+    wait() {
+      el.focus({ preventScroll: true });
+    },
+    focus(words) {
+      if (words != null) line.value = words;
+      grow();
+      rows();
+      line.focus({ preventScroll: true });
+      line.setSelectionRange(line.value.length, line.value.length);
+    },
+  };
+}

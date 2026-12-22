@@ -16,21 +16,22 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { atomicWriteJson, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
+import { atomicWriteFile, ensureDir, readJsonIfExists, safeResolve } from '../fs-atomic.mjs';
 import { parseFrontMatter } from '../notes/markdown.mjs';
 import { noteIndexDbPath, notesRootDir } from '../notes/index-db.mjs';
 import { normalizeNotePath } from '../notes/privacy.mjs';
 import {
   canonicalPairKey,
   countWords,
+  createYieldBudget,
   extractContentTokens,
   isBoilerplateBlock,
 } from './text-utils.mjs';
 
-const CACHE_VERSION = 2;
+const CACHE_VERSION = 3;
 const CACHE_REL = ['.alexandria', 'connections-notes-cache.json'];
-const WALK_CONCURRENCY = 48;
-const READ_CONCURRENCY = 48;
+const WALK_CONCURRENCY = 16;
+const READ_CONCURRENCY = 16;
 const MAX_SCAN_READ_BYTES = 192 * 1024; // Covers up to ~28,000 words per note while guarding multi-MB files
 const MAX_FULL_READ_BYTES = 8 * 1024 * 1024;
 const MAX_CACHED_PARAS_PER_NOTE = 8;
@@ -308,20 +309,92 @@ function extractRawLinksFromLine(line, outSet) {
   }
 }
 
+function isEscapedAt(line, idx) {
+  let bs = 0;
+  for (let k = idx - 1; k >= 0 && line.charCodeAt(k) === 92 /* \ */; k--) bs++;
+  return (bs & 1) === 1;
+}
+
+/**
+ * Strip optional blockquote (`>`) and list-item (`- `, `* `, `+ `, `1. `, `1) `) markers
+ * so fences inside list items, blockquotes, or indented blocks are matched accurately.
+ */
+function stripBlockContainerPrefix(rawLine) {
+  let s = String(rawLine || '');
+  // Strip repeated leading blockquote markers + spaces
+  while (true) {
+    const m = /^[ \t]*>[ \t]?/.exec(s);
+    if (!m) break;
+    s = s.slice(m[0].length);
+  }
+  // Strip a single list-item marker (`1. `, `1) `, `- `, `* `, `+ `) if present
+  const lm = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]+/.exec(s);
+  if (lm) s = s.slice(lm[0].length);
+  return s.trim();
+}
+
+/**
+ * Match a CommonMark fenced code opener (` ```info ` or ` ~~~info `), rejecting inline
+ * triple-backtick code spans like ```` ```ls -la``` lists files ```` (CommonMark forbids
+ * backticks inside a backtick fence's info string).
+ */
+function matchFenceOpen(rawLine) {
+  const s = stripBlockContainerPrefix(rawLine);
+  const m = /^(`{3,}|~{3,})(.*)$/.exec(s);
+  if (!m) return null;
+  const ch = m[1][0];
+  const rest = m[2];
+  if (ch === '`' && rest.includes('`')) return null;
+  return { char: ch, len: m[1].length };
+}
+
+/**
+ * Match a closing code fence line (only `fenceChar` repeated >= `fenceLen`, optional trailing whitespace).
+ */
+function matchFenceClose(rawLine, fenceChar, fenceLen) {
+  let s = String(rawLine || '');
+  while (true) {
+    const m = /^[ \t]*>[ \t]?/.exec(s);
+    if (!m) break;
+    s = s.slice(m[0].length);
+  }
+  s = s.trim();
+  if (s.length < fenceLen || s[0] !== fenceChar) return false;
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] !== fenceChar) return false;
+  }
+  return true;
+}
+
 /**
  * Strip HTML (`<!-- ... -->`) and Obsidian (`%% ... %%`) comments from one line in strict O(N),
  * tracking multi-line comment state so links or text after a closed comment on the same line
  * are preserved while links inside comments are ignored.
+ *
+ * - Ignores `<!--` and `%%` that appear inside unescaped closed inline code spans (`` `<!--` ``, `` `%%` ``).
+ * - Escaped backticks (`` \` ``) do not open inline code spans.
+ * - When `ignoreUnclosed` is true (used for link discovery), does not open a comment unless a
+ *   matching closing delimiter exists later in the document (`lastHtmlClose` / `lastObsClose`),
+ *   so an unclosed marker never hides subsequent links.
+ * - When `ignoreUnclosed` is false (used for agent prompt stripping and heading/paragraph prose),
+ *   strips unclosed comments through end-of-file so hidden notes never leak.
  */
-function stripCommentsFromLine(line, state) {
+function stripCommentsFromLine(line, state, {
+  lineStartOffset = 0,
+  ignoreUnclosed = false,
+  lastHtmlClose = -1,
+  lastObsClose = -1,
+} = {}) {
   if (!state.inHtmlComment && !state.inObsComment && !line.includes('<!--') && !line.includes('%%')) {
     return line;
   }
   const len = line.length;
+  const unclosedTicks = new Set();
   let out = '';
   let i = 0;
   let nextHtml = -2;
   let nextObs = -2;
+  let nextTick = -2;
   while (i < len) {
     if (state.inHtmlComment) {
       const end = line.indexOf('-->', i);
@@ -341,12 +414,19 @@ function stripCommentsFromLine(line, state) {
     }
     if (nextHtml !== -1 && nextHtml < i) nextHtml = line.indexOf('<!--', i);
     if (nextObs !== -1 && nextObs < i) nextObs = line.indexOf('%%', i);
+    if (nextTick !== -1 && nextTick < i) nextTick = line.indexOf('`', i);
+
     let nextPos = -1;
     let kind = null;
-    if (nextHtml !== -1 && (nextObs === -1 || nextHtml < nextObs)) {
+    if (nextTick !== -1) {
+      nextPos = nextTick;
+      kind = 'tick';
+    }
+    if (nextHtml !== -1 && (nextPos === -1 || nextHtml < nextPos)) {
       nextPos = nextHtml;
       kind = 'html';
-    } else if (nextObs !== -1) {
+    }
+    if (nextObs !== -1 && (nextPos === -1 || nextObs < nextPos)) {
       nextPos = nextObs;
       kind = 'obs';
     }
@@ -354,11 +434,64 @@ function stripCommentsFromLine(line, state) {
       out += line.slice(i);
       break;
     }
-    out += line.slice(i, nextPos);
+
+    if (kind === 'tick') {
+      // Escaped backtick (`\``) is literal punctuation, NOT an inline code opener
+      if (isEscapedAt(line, nextPos)) {
+        out += line.slice(i, nextPos + 1);
+        i = nextPos + 1;
+        continue;
+      }
+      out += line.slice(i, nextPos);
+      let tickEnd = nextPos;
+      while (tickEnd < len && line.charCodeAt(tickEnd) === 96) tickEnd++;
+      const tickCount = tickEnd - nextPos;
+      const fence = line.slice(nextPos, tickEnd);
+      if (!unclosedTicks.has(tickCount)) {
+        let search = tickEnd;
+        let found = -1;
+        while (search < len) {
+          const idx = line.indexOf(fence, search);
+          if (idx === -1) break;
+          const beforeOk = idx === 0 || line.charCodeAt(idx - 1) !== 96;
+          const afterOk = idx + tickCount >= len || line.charCodeAt(idx + tickCount) !== 96;
+          if (beforeOk && afterOk) {
+            found = idx;
+            break;
+          }
+          search = idx + 1;
+        }
+        if (found !== -1) {
+          // Copy inline code span verbatim so `<!--` or `%%` inside backticks never opens a comment
+          out += line.slice(nextPos, found + tickCount);
+          i = found + tickCount;
+          continue;
+        }
+        unclosedTicks.add(tickCount);
+      }
+      out += fence;
+      i = tickEnd;
+      continue;
+    }
+
     if (kind === 'html') {
+      const absAfterOpen = lineStartOffset + nextPos + 4;
+      if (ignoreUnclosed && lastHtmlClose < absAfterOpen) {
+        out += line.slice(i, nextPos + 4);
+        i = nextPos + 4;
+        continue;
+      }
+      out += line.slice(i, nextPos);
       state.inHtmlComment = true;
       i = nextPos + 4;
     } else {
+      const absAfterOpen = lineStartOffset + nextPos + 2;
+      if (ignoreUnclosed && lastObsClose < absAfterOpen) {
+        out += line.slice(i, nextPos + 2);
+        i = nextPos + 2;
+        continue;
+      }
+      out += line.slice(i, nextPos);
       state.inObsComment = true;
       i = nextPos + 2;
     }
@@ -483,11 +616,17 @@ export function parseLinkedNoteContent(raw, relPath, {
     if (lastBreak > fm.bodyOffset) scanLimit = lastBreak;
   }
 
-  let pos = fm.bodyOffset;
+  let pos = Math.max(fm.bodyOffset, getLinkedNoteBodyOffset(text, relPath));
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
-  const commentState = { inHtmlComment: false, inObsComment: false };
+  // Two independent comment states:
+  // - `proseCommentState` (fail-closed: unclosed comments hide headings & paragraphs to EOF)
+  // - `linkCommentState` (ignoreUnclosed: unclosed markers never hide later links)
+  const proseCommentState = { inHtmlComment: false, inObsComment: false };
+  const linkCommentState = { inHtmlComment: false, inObsComment: false };
+  const lastHtmlClose = isMarkdown && scanLimit > pos ? text.lastIndexOf('-->', scanLimit - 1) : -1;
+  const lastObsClose = isMarkdown && scanLimit > pos ? text.lastIndexOf('%%', scanLimit - 1) : -1;
 
   let paraStart = -1;
   let paraEnd = -1;
@@ -549,48 +688,60 @@ export function parseLinkedNoteContent(raw, relPath, {
     const nextPos = nl === -1 || nl >= scanLimit ? scanLimit : nl + 1;
 
     if (isMarkdown) {
-      // Handle fenced code blocks (ignore both paragraphs and fake links inside code)
-      if (inFence) {
-        if (
-          trimmed.length >= fenceLen &&
-          trimmed[0] === fenceChar &&
-          new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`).test(trimmed)
-        ) {
+      // Handle fenced code blocks (only when not currently inside an active prose comment)
+      const wasInProseComment = proseCommentState.inHtmlComment || proseCommentState.inObsComment;
+      if (!wasInProseComment && inFence) {
+        if (matchFenceClose(line, fenceChar, fenceLen)) {
           inFence = false;
         }
         pos = nextPos;
         continue;
       }
-      const fenceOpen = /^(`{3,}|~{3,})/.exec(trimmed);
-      if (fenceOpen) {
-        flushParagraph();
-        inFence = true;
-        fenceChar = fenceOpen[1][0];
-        fenceLen = fenceOpen[1].length;
-        pos = nextPos;
-        continue;
-      }
-
-      // Strip HTML and Obsidian comments cleanly in O(N), keeping links/text after closed comments on the same line
-      const wasInComment = commentState.inHtmlComment || commentState.inObsComment;
-      const visibleLine = stripCommentsFromLine(line, commentState);
-      const visibleTrimmed = visibleLine.trim();
-      if (wasInComment || visibleLine !== line) {
-        if (!visibleTrimmed) {
+      if (!wasInProseComment) {
+        const fenceOpen = matchFenceOpen(line);
+        if (fenceOpen) {
           flushParagraph();
+          inFence = true;
+          fenceChar = fenceOpen.char;
+          fenceLen = fenceOpen.len;
           pos = nextPos;
           continue;
         }
-        // Extract links from non-comment remainder (e.g., `<!-- x --> See [[two]]` or `%%draft%% See [[two]]`)
-        extractRawLinksFromLine(visibleLine, rawLinksSet);
-        // Do not include lines containing hidden comment syntax as raw verbatim prose paragraphs
+      }
+
+      // 1. Extract links using `linkCommentState` (ignoreUnclosed: true so unclosed markers never hide links)
+      const visibleForLinks = stripCommentsFromLine(line, linkCommentState, {
+        lineStartOffset: pos,
+        ignoreUnclosed: true,
+        lastHtmlClose,
+        lastObsClose,
+      });
+      if (visibleForLinks.trim()) {
+        extractRawLinksFromLine(visibleForLinks, rawLinksSet);
+      }
+
+      // 2. Strip comments strictly for prose & headings (`ignoreUnclosed: false` so hidden headings/text never leak)
+      const visibleForProse = stripCommentsFromLine(line, proseCommentState, {
+        lineStartOffset: pos,
+        ignoreUnclosed: false,
+      });
+      const proseTrimmed = visibleForProse.trim();
+      if (wasInProseComment || visibleForProse !== line) {
         flushParagraph();
+        // If a heading had an inline/trailing comment (`# Shoals <!-- hidden`), still record the clean visible title
+        if (!firstHeading && proseTrimmed) {
+          const atxClean = /^#{1,6}[ \t]+/.exec(proseTrimmed);
+          if (atxClean) {
+            const rest = proseTrimmed.slice(atxClean[0].length);
+            let hEnd = rest.length;
+            while (hEnd > 0 && rest[hEnd - 1] === '#') hEnd--;
+            const cleanTitle = rest.slice(0, hEnd).trim();
+            if (cleanTitle) firstHeading = cleanTitle;
+          }
+        }
         pos = nextPos;
         continue;
       }
-
-      // Extract wikilinks, inline Markdown links, and reference-link definitions from non-code lines
-      extractRawLinksFromLine(line, rawLinksSet);
 
       if (!trimmed) {
         flushParagraph();
@@ -830,7 +981,14 @@ export function getLinkedNoteBodyOffset(raw, relPath = '') {
   const text = String(raw || '');
   const ext = path.posix.extname(String(relPath || '')).toLowerCase();
   if (MARKDOWN_EXTS.has(ext) || (!ext && text.startsWith('---'))) {
-    return parseFrontMatter(text).bodyOffset;
+    const fm = parseFrontMatter(text);
+    if (fm.hasFrontMatter) return fm.bodyOffset;
+    // Also strip YAML front matter terminated with `...` (standard YAML document-end marker)
+    const bomOffset = text.startsWith('\uFEFF') ? 1 : 0;
+    const sub = bomOffset ? text.slice(1) : text;
+    const dotEnd = /^---[ \t]*\r?\n[\s\S]*?\r?\n\.\.\.[ \t]*(?:\r?\n|$)/.exec(sub);
+    if (dotEnd) return bomOffset + dotEnd[0].length;
+    return bomOffset;
   }
   return text.startsWith('\uFEFF') ? 1 : 0;
 }
@@ -854,9 +1012,34 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
     return { text: body, start: adjStart, end: adjEnd };
   }
 
-  // Strip HTML and Obsidian comments while preserving approximate anchor position
+  // Strip HTML and Obsidian comments while preserving approximate anchor position.
+  // Recognize fences inside lists, blockquotes, and indented blocks, ignore inline triple-backtick
+  // lines (` ```cmd``` text `), and only enter a fence if a matching closing fence exists later so
+  // an unclosed fence can never disable comment stripping for the rest of the note.
   const state = { inHtmlComment: false, inObsComment: false };
   const lines = body.split('\n');
+  // Single O(L) pass collecting candidate closing fence lines so checking for a matching close is O(1)
+  const closeLines = [];
+  for (let j = 0; j < lines.length; j++) {
+    let s = lines[j];
+    while (/^[ \t]*>[ \t]?/.test(s)) s = s.replace(/^[ \t]*>[ \t]?/, '');
+    s = s.trim();
+    if (s.length >= 3 && (s[0] === '`' || s[0] === '~')) {
+      let allSame = true;
+      for (let k = 1; k < s.length; k++) {
+        if (s[k] !== s[0]) { allSame = false; break; }
+      }
+      if (allSame) closeLines.push({ idx: j, char: s[0], len: s.length });
+    }
+  }
+  const hasClosingFenceAfter = (startIdx, ch, len) => {
+    for (let k = closeLines.length - 1; k >= 0; k--) {
+      const c = closeLines[k];
+      if (c.idx <= startIdx) return false;
+      if (c.char === ch && c.len >= len) return true;
+    }
+    return false;
+  };
   const cleanedLines = [];
   let inFence = false;
   let fenceChar = '';
@@ -870,20 +1053,23 @@ export function prepareLinkedNotePromptText(raw, relPath = '', start = 0, end = 
 
   for (let i = 0; i < lines.length; i++) {
     const rawLine = lines[i];
-    const trimmed = rawLine.trim();
     let outLine = rawLine;
-    if (inFence) {
-      if (trimmed.length >= fenceLen && trimmed[0] === fenceChar && new RegExp(`^${fenceChar}{${fenceLen},}[ \\t]*$`).test(trimmed)) {
+    // Check active comment state BEFORE fenced code so a comment wrapping a fenced code block
+    // never leaks the block's contents into an agent prompt.
+    if (state.inHtmlComment || state.inObsComment) {
+      outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
+    } else if (inFence) {
+      if (matchFenceClose(rawLine, fenceChar, fenceLen)) {
         inFence = false;
       }
     } else {
-      const fOpen = /^(`{3,}|~{3,})/.exec(trimmed);
-      if (fOpen) {
+      const fOpen = matchFenceOpen(rawLine);
+      if (fOpen && hasClosingFenceAfter(i, fOpen.char, fOpen.len)) {
         inFence = true;
-        fenceChar = fOpen[1][0];
-        fenceLen = fOpen[1].length;
+        fenceChar = fOpen.char;
+        fenceLen = fOpen.len;
       } else {
-        outLine = stripCommentsFromLine(rawLine, state);
+        outLine = stripCommentsFromLine(rawLine, state, { ignoreUnclosed: false });
       }
     }
     const origLineEnd = origCursor + rawLine.length;
@@ -1088,7 +1274,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     maxLinkedNoteUnits = DEFAULT_MAX_LINKED_NOTE_UNITS,
     mustIncludeRefs = null,
     useCache = true,
+    isPathExcluded = null,
   } = opts;
+  const maybeYield = createYieldBudget(12);
 
   const { paths: mustNotePaths, folderPrefixes: mustFolders } = normalizeMustIncludeNotePaths(mustIncludeRefs);
   const linkedNotePairs = new Set();
@@ -1139,7 +1327,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     const toRead = [];
     const diskRecMap = new Map();
 
-    for (const f of diskFiles) {
+    for (let fi = 0; fi < diskFiles.length; fi++) {
+      if ((fi & 255) === 255) await maybeYield();
+      const f = diskFiles[fi];
       const cached = prevFiles[f.relPath];
       if (
         useCache &&
@@ -1162,6 +1352,7 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     await runConcurrent(toRead, READ_CONCURRENCY, async (f) => {
       try {
         const { text, truncated } = await readPrefixUtf8(f.absPath, f.size, MAX_SCAN_READ_BYTES);
+        await maybeYield();
         const parsed = parseLinkedNoteContent(text, f.relPath, {
           mtimeMs: f.mtimeMs,
           maxParas: MAX_CACHED_PARAS_PER_NOTE,
@@ -1209,7 +1400,8 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     if (useCache && cacheDirty && (diskFiles.length > 0 || existingCache)) {
       try {
         await ensureDir(path.dirname(cachePath));
-        await atomicWriteJson(cachePath, { version: CACHE_VERSION, files: nextCacheFiles });
+        await maybeYield();
+        await atomicWriteFile(cachePath, JSON.stringify({ version: CACHE_VERSION, files: nextCacheFiles }), 'utf8');
       } catch {
         // Disposable cache write failure is non-fatal
       }
@@ -1242,7 +1434,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     }
   }
   const lookup = buildLinkLookup(records);
-  for (const rec of records) {
+  for (let ri = 0; ri < records.length; ri++) {
+    if ((ri & 255) === 255) await maybeYield();
+    const rec = records[ri];
     const links = rec.rawLinks;
     if (!links || links.length === 0) continue;
     const srcRef = `note:${rec.relPath}`;
@@ -1254,7 +1448,8 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
     }
   }
 
-  // 4. Stratified paragraph selection across folders (always keeping explicitly requested notes)
+  // 4. Stratified paragraph selection across folders (always keeping explicitly requested notes,
+  //    and prioritizing allowed notes ahead of excluded notes when privacy rules exist)
   const cap = Number.isFinite(maxLinkedNoteUnits) && maxLinkedNoteUnits > 0
     ? Math.floor(maxLinkedNoteUnits)
     : Infinity;
@@ -1268,7 +1463,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
   const matchesMustFolder = (folder) => mustFolders.some(
     (pref) => pref === '' || folder === pref || folder.startsWith(`${pref}/`)
   );
-  for (const rec of records) {
+  for (let ri = 0; ri < records.length; ri++) {
+    if ((ri & 255) === 255) await maybeYield();
+    const rec = records[ri];
     if (!rec.explicit && !mustNotePaths.has(rec.relPath) && !matchesMustFolder(rec.folder)) continue;
     includedNotePaths.add(rec.relPath);
     const minStems = (rec.explicit || mustNotePaths.has(rec.relPath)) ? 1 : 2;
@@ -1280,7 +1477,9 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
 
   // 4B. Fast path when everything fits inside the unit cap
   if (totalAvailableParas <= cap) {
-    for (const rec of records) {
+    for (let ri = 0; ri < records.length; ri++) {
+      if ((ri & 63) === 63) await maybeYield();
+      const rec = records[ri];
       if (includedNotePaths.has(rec.relPath)) continue;
       for (let pi = 0; pi < (rec.paras || []).length; pi++) {
         const u = buildUnitFromNotePara(rec, rec.paras[pi], pi);
@@ -1288,67 +1487,95 @@ export async function loadLinkedNoteUnits(archiveDir, archive, opts = {}) {
       }
     }
   } else {
-    // 4C. Large vault (2,000–10,000+ notes): round-robin across folders, picking top-salience
-    //     paragraphs from distinct notes first so every folder is evenly represented!
-    const byFolder = new Map();
-    for (const rec of records) {
-      if (includedNotePaths.has(rec.relPath)) continue;
-      if (!rec.paras || rec.paras.length === 0) continue;
-      const rankedParas = rec.paras
-        .map((p, idx) => ({ p, idx }))
-        .sort((a, b) => b.p.salience - a.p.salience || a.idx - b.idx);
-      let list = byFolder.get(rec.folder);
-      if (!list) {
-        list = [];
-        byFolder.set(rec.folder, list);
+    // 4C. Large vault (2,000–10,000+ notes): round-robin across folders, picking allowed notes
+    //     FIRST so thousands of excluded notes can never crowd out allowed folders, then filling
+    //     remaining budget with excluded notes for local-only matches.
+    const checkExcludedPath = typeof isPathExcluded === 'function' ? isPathExcluded : null;
+    const fillFromRecs = async (subset, subsetCap) => {
+      if (!subset.length || units.length >= subsetCap) return;
+      const byFolder = new Map();
+      for (let si = 0; si < subset.length; si++) {
+        if ((si & 255) === 255) await maybeYield();
+        const rec = subset[si];
+        if (includedNotePaths.has(rec.relPath)) continue;
+        if (!rec.paras || rec.paras.length === 0) continue;
+        const rankedParas = rec.paras
+          .map((p, idx) => ({ p, idx }))
+          .sort((a, b) => b.p.salience - a.p.salience || a.idx - b.idx);
+        let list = byFolder.get(rec.folder);
+        if (!list) {
+          list = [];
+          byFolder.set(rec.folder, list);
+        }
+        list.push({ rec, rankedParas, bestSalience: rankedParas[0].p.salience });
       }
-      list.push({ rec, rankedParas, bestSalience: rankedParas[0].p.salience });
-    }
 
-    const folderBuckets = [];
-    for (const [folder, items] of byFolder) {
-      items.sort((a, b) => b.bestSalience - a.bestSalience || (a.rec.relPath < b.rec.relPath ? -1 : 1));
-      folderBuckets.push({ folder, items, cursor: 0 });
-    }
-    folderBuckets.sort((a, b) => (a.folder < b.folder ? -1 : 1));
-
-    // Pass 1: pick 1 top paragraph per note, round-robin across folders
-    let progress = true;
-    while (units.length < cap && progress) {
-      progress = false;
-      for (const bucket of folderBuckets) {
-        if (units.length >= cap) break;
-        if (bucket.cursor >= bucket.items.length) continue;
-        const item = bucket.items[bucket.cursor++];
-        progress = true;
-        const first = item.rankedParas[0];
-        const u = buildUnitFromNotePara(item.rec, first.p, first.idx);
-        if (u) units.push(u);
+      const folderBuckets = [];
+      for (const [folder, items] of byFolder) {
+        items.sort((a, b) => b.bestSalience - a.bestSalience || (a.rec.relPath < b.rec.relPath ? -1 : 1));
+        folderBuckets.push({ folder, items, cursor: 0 });
       }
-    }
+      folderBuckets.sort((a, b) => (a.folder < b.folder ? -1 : 1));
 
-    // Pass 2: if budget remains, pick second-best paragraphs round-robin across folders
-    if (units.length < cap) {
-      for (const bucket of folderBuckets) bucket.cursor = 0;
-      let passIdx = 1;
-      while (units.length < cap && passIdx < MAX_CACHED_PARAS_PER_NOTE) {
-        let addedAny = false;
+      // Pass 1: pick 1 top paragraph per note, round-robin across folders
+      let progress = true;
+      let built = 0;
+      while (units.length < subsetCap && progress) {
+        progress = false;
         for (const bucket of folderBuckets) {
-          if (units.length >= cap) break;
-          for (const item of bucket.items) {
-            if (units.length >= cap) break;
-            if (passIdx >= item.rankedParas.length) continue;
-            const entry = item.rankedParas[passIdx];
-            const u = buildUnitFromNotePara(item.rec, entry.p, entry.idx);
-            if (u) {
-              units.push(u);
-              addedAny = true;
+          if (units.length >= subsetCap) break;
+          if (bucket.cursor >= bucket.items.length) continue;
+          const item = bucket.items[bucket.cursor++];
+          progress = true;
+          const first = item.rankedParas[0];
+          const u = buildUnitFromNotePara(item.rec, first.p, first.idx);
+          if (u) units.push(u);
+          if ((++built & 63) === 63) await maybeYield();
+        }
+      }
+
+      // Pass 2: if budget remains, pick second-best paragraphs round-robin across folders
+      if (units.length < subsetCap) {
+        let passIdx = 1;
+        while (units.length < subsetCap && passIdx < MAX_CACHED_PARAS_PER_NOTE) {
+          let addedAny = false;
+          for (const bucket of folderBuckets) {
+            if (units.length >= subsetCap) break;
+            for (const item of bucket.items) {
+              if (units.length >= subsetCap) break;
+              if (passIdx >= item.rankedParas.length) continue;
+              const entry = item.rankedParas[passIdx];
+              const u = buildUnitFromNotePara(item.rec, entry.p, entry.idx);
+              if (u) {
+                units.push(u);
+                addedAny = true;
+              }
+              if ((++built & 63) === 63) await maybeYield();
             }
           }
+          if (!addedAny) break;
+          passIdx += 1;
         }
-        if (!addedAny) break;
-        passIdx += 1;
       }
+    };
+
+    if (checkExcludedPath) {
+      const allowedRecs = [];
+      const excludedRecs = [];
+      for (let ri = 0; ri < records.length; ri++) {
+        if ((ri & 255) === 255) await maybeYield();
+        const rec = records[ri];
+        if (includedNotePaths.has(rec.relPath)) continue;
+        if (checkExcludedPath(rec.relPath)) excludedRecs.push(rec);
+        else allowedRecs.push(rec);
+      }
+      const allowedCap = excludedRecs.length > 0 && Number.isFinite(cap)
+        ? Math.max(1, cap - Math.min(200, Math.floor(cap * 0.08)))
+        : cap;
+      await fillFromRecs(allowedRecs, allowedCap);
+      await fillFromRecs(excludedRecs, cap);
+    } else {
+      await fillFromRecs(records, cap);
     }
   }
 

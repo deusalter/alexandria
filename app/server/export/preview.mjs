@@ -152,24 +152,27 @@ async function word(archiveDir, msId, options, night) {
     const is = look(paraCss({ ...s.p, ...paraOf(pPr) }) + ';' + runCss(s.r));
     return `<p class="${cls} ${is}${tabs ? ' tabbed' : ''}" data-look="${is}">${mark}${inside(p) || '&#8203;'}</p>`;
   };
-  const doc = kid(read('document.xml'), 'w:body'), sections = [{ paras: [], sect: null }], title = [];
+  const doc = kid(read('document.xml'), 'w:body'), last = kid(doc, 'w:sectPr'), sections = [{ paras: [], sect: null }], title = [];
+  const restartEachSect = val(kid(last, 'w:footnotePr'), 'w:numRestart') === 'eachSect' || (zip.getEntry('word/settings.xml') && val(kid(read('settings.xml'), 'w:footnotePr'), 'w:numRestart') === 'eachSect');
   const fresh = () => { const s = { paras: [], sect: null }; sections.push(s); return s; };
   for (const p of kids(doc, 'w:p')) {
-    const pPr = kid(p, 'w:pPr'), sect = kid(pPr, 'w:sectPr'); if (sect) { sections.at(-1).sect = sect; fresh(); continue; }
+    const pPr = kid(p, 'w:pPr'), sect = kid(pPr, 'w:sectPr'); if (sect) { sections.at(-1).sect = sect; if (restartEachSect) count = 0; fresh(); continue; }
     if (p.kids.some((r) => r.name === 'w:r' && kid(r, 'w:br')?.at['w:type'] === 'page')) { fresh(); continue; }
     const id = val(pPr, 'w:pStyle') || 'Normal'; if ({ ...style(id).p, ...paraOf(pPr) }.breaks && sections.at(-1).paras.length) fresh();
     const s = sections.at(-1), words = kids(p, 'w:r').flatMap((r) => kids(r, 'w:t')).map((t) => esc(t.kids.join(''))).join(''); if (/^Heading1$|^Title$/.test(id)) { s.title ||= words; title.push(words); } s.paras.push(para(p, 'flow-block body-para' + (/^Heading/.test(id) ? ' flow-heading' : '')));
   }
-  const last = kid(doc, 'w:sectPr'), size = kid(last, 'w:pgSz').at, mar = kid(last, 'w:pgMar').at, inch = (v) => +v / 1440 + 'in', plain = sections.filter((s) => s.sect && s !== sections.at(-1)).length;
+  const size = kid(last, 'w:pgSz').at, mar = kid(last, 'w:pgMar').at, inch = (v) => +v / 1440 + 'in';
+  const plain = sections.filter((s) => s.sect && !kid(s.sect, 'w:headerReference') && !kid(s.sect, 'w:footerReference')).length;
+  const firstBodySect = sections.find((s) => s.sect && (kid(s.sect, 'w:headerReference') || kid(s.sect, 'w:footerReference')))?.sect || last;
   const notes = new Map(kids(read('footnotes.xml'), 'w:footnote').filter((f) => !f.at['w:type']).map((f) => [f.at['w:id'], f]));
   const furniture = (file) => { if (!zip.getEntry('word/' + file)) return ''; return kids(read(file), 'w:p').map((p) => { let field = false, html = ''; for (const r of kids(p, 'w:r')) { if (kid(r, 'w:fldChar')?.at['w:fldCharType'] === 'begin') { field = true; html += '<span class="page-no"></span>'; } if (!field) html += run(r, true); if (kid(r, 'w:fldChar')?.at['w:fldCharType'] === 'end') field = false; } const s = style(val(kid(p, 'w:pPr'), 'w:pStyle') || 'Normal'); return html && `<p class="${look(paraCss({ ...s.p, ...paraOf(kid(p, 'w:pPr')) }) + ';' + runCss(s.r))}">${html}</p>`; }).join(''); };
-  const head = furniture('header1.xml'), foot = furniture('footer1.xml'), titled = !!kid(last, 'w:titlePg');
+  const head = furniture('header1.xml'), foot = furniture('footer1.xml'), titled = !!kid(firstBodySect, 'w:titlePg');
   const all = sections.filter((s) => s.paras.length).map((s) => { const html = s.paras.join(''), refs = [...html.matchAll(/data-fn-id="(\d+)">(\d+)/g)];
     return `<section data-kind="chapter" data-running-head="${s.title || ''}"><div class="flow-content">${html}</div>${refs.map(([, id, no]) => `<template class="fn-def-template" data-fn-id="${id}">${notes.has(id) ? kids(notes.get(id), 'w:p').map((p) => para(p)).join('').replace('<span class="no"></span>', no) : ''}</template>`).join('')}</section>`; });
   const css = `* { box-sizing: border-box; } #book-source { position: absolute; visibility: hidden; width: ${(size['w:w'] - mar['w:left'] - mar['w:right']) / 1440}in; }
 .book-sheet { position: relative; width: ${inch(size['w:w'])}; height: ${inch(size['w:h'])}; padding: ${inch(mar['w:top'])} ${inch(mar['w:right'])} ${inch(mar['w:bottom'])} ${inch(mar['w:left'])}; overflow: hidden; color: #111; ${runCss(base.r)}; font-kerning: normal; }
-.page-body { display: flow-root; } .page-footnotes, .word-head, .word-foot { position: absolute; left: ${inch(mar['w:left'])}; right: ${inch(mar['w:right'])}; } .page-footnotes { bottom: ${inch(mar['w:bottom'])}; } .word-head { top: ${inch(mar['w:header'])}; } .word-foot { bottom: ${inch(mar['w:footer'])}; }
-.fn-rule { width: 2in; border-top: .5pt solid #333; margin: 6pt 0 4pt; } p { orphans: 2; widows: 2; overflow-wrap: break-word; } .running-head-bar, .folio-foot-bar { display: none; } .tab { display: inline-block; width: .5in; } .tabbed { display: flex; } .tabbed .tab { flex: 1; } .mark { display: inline-block; width: .25in; margin-left: -.25in; text-indent: 0; }
+.page-body { display: flow-root; } .page-footnotes, .word-head, .word-foot { position: absolute; left: ${inch(mar['w:left'])}; right: ${inch(mar['w:right'])}; } .page-footnotes { bottom: ${inch(mar['w:bottom'])}; } .page-footnotes.fn-top-only { bottom: auto; top: ${inch(mar['w:top'])}; } .word-head { top: ${inch(mar['w:header'])}; } .word-foot { bottom: ${inch(mar['w:footer'])}; }
+.fn-rule { width: 2in; border-top: .5pt solid #333; margin: 6pt 0 4pt; } .fn-rule.fn-rule-cont { width: 100%; } p { orphans: 2; widows: 2; overflow-wrap: break-word; } .running-head-bar, .folio-foot-bar { display: none; } .tab { display: inline-block; width: .5in; } .tabbed { display: flex; } .tabbed .tab { flex: 1; } .mark { display: inline-block; width: .25in; margin-left: -.25in; text-indent: 0; }
 ${[...looks].map(([c, n]) => `.${n}{${c}}`).join('\n')}
 p.cont-para { text-indent: 0; margin-top: 0; } p.split-para { margin-bottom: 0; }`;
   const said = (s) => JSON.stringify(s).replace(/</g, '\\u003c');

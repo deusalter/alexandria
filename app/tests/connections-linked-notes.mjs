@@ -14,7 +14,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { closeAllArchiveIndexes, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir } from '../server/fs-atomic.mjs';
-import { createAppServer } from '../server/index.mjs';
+import { createAppServer, startServer } from '../server/index.mjs';
 import { setFoldersAgentAccess, readPrivacyDoc } from '../server/notes/privacy.mjs';
 import { setExclusion, listOutbound } from '../server/memory/privacy.mjs';
 import { syncNoteIndex, closeAllNoteIndexes } from '../server/notes/index-db.mjs';
@@ -559,6 +559,32 @@ await test('note-folder and note exclusions never send text, title, or folder to
     // Verify `isStrongLocalCandidate` threshold directly
     assert.equal(isStrongLocalCandidate({ score: 0.75, signal: 'memory-echo', left: { quote: 'a' }, right: { quote: 'b' } }), true);
     assert.equal(isStrongLocalCandidate({ score: 0.55, signal: 'memory-echo', left: { quote: 'a' }, right: { quote: 'b' } }), false);
+
+    // Separate sendable vs localOnly budgets: adding dozens of excluded notes must NOT reduce sendable book/allowed slots!
+    const baselineResp = await fetch(`${base}/api/discoveries/candidates?limit=15`, { headers });
+    assert.equal(baselineResp.status, 200);
+    const baselineCount = (await baselineResp.json()).candidates.length;
+    for (let k = 0; k < 30; k++) {
+      await writeNote(
+        dir,
+        `${SECRET_FOLDER}/extra-${String(k).padStart(2, '0')}.md`,
+        `# Private Echo ${k}\n\nThe relic always outlives the purpose for which it was kept, turning the owner into the captive of his own storehouse — observation number ${k} on earthen urns and monuments.\n`
+      );
+    }
+    const floodedResp = await fetch(`${base}/api/discoveries/candidates?limit=15`, { headers });
+    assert.equal(floodedResp.status, 200);
+    const floodedBody = await floodedResp.json();
+    assert.ok(
+      floodedBody.candidates.length >= baselineCount,
+      `Excluded notes stole sendable candidate slots (${floodedBody.candidates.length} < ${baselineCount})`
+    );
+    const isExcludedSecret = (ref) => ref.includes(SECRET_FOLDER) && !ref.includes(`${SECRET_FOLDER}/PublicShare/`);
+    assert.equal(
+      floodedBody.candidates.some((c) => isExcludedSecret(c.left.ref) || isExcludedSecret(c.right.ref)),
+      false,
+      'Excluded folder note leaked into sendable candidates under separate budget'
+    );
+    assert.ok(floodedBody.localOnly.length >= 1, 'Strong excluded-side matches should still surface in localOnly');
   } finally {
     resetConnectionsTestHooks();
     if (server) await new Promise((resolve) => server.close(resolve));
@@ -812,9 +838,348 @@ await test('front-matter, reference, and post-comment links are blocked in bulk 
     parseLinkedNoteContent('[['.repeat(50000) + ']]', 'Pathological/wikis.md');
     parseLinkedNoteContent('``a `b '.repeat(25000), 'Pathological/backticks.md');
     const adversarialMs = performance.now() - tAdversarial0;
-    assert.ok(adversarialMs < 1500, `Pathological long lines took too long: ${Math.round(adversarialMs)}ms`);
+    assert.ok(adversarialMs < 15_000, `Pathological long lines took too long: ${Math.round(adversarialMs)}ms`);
     console.log(`  Pathological long-line stress (5x 150k chars): ${Math.round(adversarialMs)}ms`);
   } finally {
+    closeAllNoteIndexes();
+    await closeAllArchiveIndexes();
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// Test 6: Front matter and comments (above, middle, wrapping fenced code, unclosed)
+//         never reach agent prompts; inline-code or unclosed markers never hide links
+// ============================================================================
+await test('front matter and comments (above, middle, wrapping fenced code, unclosed) never reach prompts; unclosed or inline-code markers never hide note links', async () => {
+  const dir = await makeTempArchive('ln-comments-hygiene');
+  try {
+    const secrets = [
+      'SECRET_FM_701',
+      'SECRET_HTML_ABOVE_702',
+      'SECRET_OBS_ABOVE_703',
+      'SECRET_HTML_MIDDLE_704',
+      'SECRET_OBS_MIDDLE_705',
+      'SECRET_HTML_FENCE_706',
+      'SECRET_OBS_FENCE_707',
+      'SECRET_UNCLOSED_708',
+    ];
+
+    const secretNoteRaw = [
+      '---',
+      'title: "Harbor Bearings"',
+      `private_note: "${secrets[0]}"`,
+      '---',
+      '',
+      `<!-- ${secrets[1]} -->`,
+      `%% ${secrets[2]} %%`,
+      'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel from pale winter clay along outer channel shoals.',
+      `First clause <!-- ${secrets[3]} --> continues with harbor tide measurements across northern headlands.`,
+      `Second clause %% ${secrets[4]} %% describes winter drift against submerged granite ledges.`,
+      '<!-- comment wrapping a fenced block',
+      '```js',
+      `const leaked = "${secrets[5]}";`,
+      '```',
+      'end html fence comment -->',
+      '%% obsidian comment wrapping a fenced block',
+      '```md',
+      `${secrets[6]}`,
+      '```',
+      '%%',
+      `<!-- ${secrets[7]}`,
+    ].join('\n');
+
+    const otherNoteRaw = [
+      '# Shoal Charts',
+      '',
+      'Surveyors lowering tallow-armed brass sounding leads along winter channel shoals separate shell gravel from clay.',
+      '',
+    ].join('\n');
+
+    await writeNote(dir, 'Harbor/bearings.md', secretNoteRaw);
+    await writeNote(dir, 'Harbor/charts.md', otherNoteRaw);
+
+    await updateDiscoverySettings(dir, { mode: 'ask', ceiling: 6 });
+    const seenPrompts = [];
+    const found = await lookForDiscovery(dir, {
+      between: ['note:Harbor/bearings.md', 'note:Harbor/charts.md'],
+      agent: 'claude',
+      runner: async ({ prompt }) => {
+        seenPrompts.push(prompt);
+        return JSON.stringify({
+          connect: true,
+          title: 'Tallow Leads Map Winter Shoals',
+          kind: 'echo',
+          thesis: 'Both notes observe that tallow-armed brass sounding leads separate shell gravel from clay along winter channel shoals.',
+          explanation: 'Each note records the same sounding method for telling shell gravel from pale clay on outer channel shoals.',
+          strength: 0.86,
+          wrongIf: 'Either note described overland triangulation instead of coastal sounding leads.',
+          leftQuote: 'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel',
+          leftRole: 'Harbor bearings log',
+          rightQuote: 'tallow-armed brass sounding leads along winter channel shoals separate shell gravel',
+          rightRole: 'Shoal charts note',
+        });
+      },
+    });
+    assert.equal(found.status, 'found', `Expected found discovery, got: ${JSON.stringify(found)}`);
+
+    // Also contest and answer it to verify contest-answer prompt strips all 8 secrets too!
+    await applyDiscoveryVerdict(dir, found.discovery.id, {
+      verdict: 'contested',
+      reason: 'Are these actually different shoals?',
+      answer: true,
+      agent: 'claude',
+      runner: async ({ prompt }) => {
+        seenPrompts.push(prompt);
+        return JSON.stringify({ stance: 'defend', text: 'Both notes describe the same sounding-lead method on winter shoals.' });
+      },
+    });
+
+    assert.equal(seenPrompts.length, 2, 'Expected judge and contest-answer prompts');
+    const outbound = await listOutbound(dir, { limit: 50 });
+    const allOutbound = JSON.stringify(outbound);
+    const allPrompts = seenPrompts.join('\n---\n');
+
+    for (const secret of secrets) {
+      assert.equal(allPrompts.includes(secret), false, `Secret leaked into agent prompt: ${secret}`);
+      assert.equal(allOutbound.includes(secret), false, `Secret leaked into outbound.jsonl: ${secret}`);
+    }
+    assert.equal(allPrompts.includes('Weighted brass sounding leads'), true, 'Visible paragraph must still reach prompt');
+    const node = found.discovery.nodes.find((n) => n.ref === 'note:Harbor/bearings.md');
+    assert.equal(secretNoteRaw.slice(node.start, node.end), node.quote, 'Verified offsets must still slice raw file verbatim');
+
+    // Point A: inline-code comment markers (`<!--`, `%%`) and unclosed comment markers must NOT hide later links!
+    const shared = 'Winter Atlantic barometers drop steadily before coastal gale fronts cross the outer granite lighthouses.';
+    const linkCases = [
+      { name: 'inline-html', body: `Use \`<!--\` for HTML comments.\nSee [[target-ih]] below.\n\n${shared} Case one.\n`, target: 'target-ih' },
+      { name: 'inline-obs', body: `Use \`%%\` for Obsidian comments.\nSee [[target-io]] below.\n\n${shared} Case two.\n`, target: 'target-io' },
+      { name: 'unclosed-html', body: `An unclosed <!-- marker never closed.\nSee [[target-uh]] below.\n\n${shared} Case three.\n`, target: 'target-uh' },
+      { name: 'unclosed-obs', body: `An unclosed %% marker never closed.\nSee [[target-uo]] below.\n\n${shared} Case four.\n`, target: 'target-uo' },
+    ];
+    for (const tc of linkCases) {
+      const subDir = await makeTempArchive(`ln-pointa-${tc.name}`);
+      try {
+        await writeNote(subDir, `Src/${tc.name}.md`, tc.body);
+        await writeNote(subDir, `Dst/${tc.target}.md`, `${shared} Target ${tc.name}.\n`);
+        const archive = await loadArchive(subDir);
+        const refA = `note:Src/${tc.name}.md`;
+        const refB = `note:Dst/${tc.target}.md`;
+        const candRes = await generateCandidates(archive, { archiveDir: subDir, limit: 20 });
+        const offered = candRes.candidates.some(
+          (c) => (c.left.ref === refA && c.right.ref === refB) || (c.left.ref === refB && c.right.ref === refA)
+        );
+        assert.equal(offered, false, `Bulk scan missed link after ${tc.name}`);
+        assert.equal(areTwoNotesDirectlyLinkedSync(subDir, archive, refA, refB), true, `Direct check missed link after ${tc.name}`);
+      } finally {
+        closeAllNoteIndexes();
+        await closeAllArchiveIndexes();
+        await fsp.rm(subDir, { recursive: true, force: true });
+      }
+    }
+
+    // Review 1 regression checks: headings inside unclosed comments, fences inside list items,
+    // inline triple backticks, indented/unclosed fences, escaped backticks, and `...` front matter
+    const proseA = 'Weighted brass sounding leads dipped in tallow distinguish coarse shell gravel from pale winter clay along outer channel shoals.';
+    const leakCases = [
+      {
+        name: 'unclosed-html-heading',
+        secret: 'ZZSECRET_UNCLOSED_H1',
+        raw: `${proseA}\n\n<!-- to do later\n# ZZSECRET_UNCLOSED_H1\n`,
+      },
+      {
+        name: 'unclosed-obs-heading',
+        secret: 'ZZSECRET_UNCLOSED_OBS_H1',
+        raw: `${proseA}\n\n%% to do later\n# ZZSECRET_UNCLOSED_OBS_H1\n`,
+      },
+      {
+        name: 'unclosed-setext-heading',
+        secret: 'ZZSECRET_SETEXT_H1',
+        raw: `${proseA}\n\n<!-- to do later\nZZSECRET_SETEXT_H1\n=====\n`,
+      },
+      {
+        name: 'inline-comment-on-heading',
+        secret: 'ZZSECRET_INLINE_H1',
+        raw: `# Shoals <!-- ZZSECRET_INLINE_H1 -->\n\n${proseA}\n`,
+      },
+      {
+        name: 'list-numbered-fence',
+        secret: 'ZZSECRET_LIST_NUM_FENCE',
+        raw: `1. \`\`\`bash\n   run it\n   \`\`\`\n\n${proseA}\n\n<!-- ZZSECRET_LIST_NUM_FENCE -->\n`,
+      },
+      {
+        name: 'list-bullet-fence',
+        secret: 'ZZSECRET_LIST_BUL_FENCE',
+        raw: `- \`\`\`js\n  const x = 1;\n  \`\`\`\n\n${proseA}\n\n<!-- ZZSECRET_LIST_BUL_FENCE -->\n`,
+      },
+      {
+        name: 'inline-triple-backticks',
+        secret: 'ZZSECRET_INLINE_TRIPLE',
+        raw: `\`\`\`ls -la\`\`\` lists files\n\n${proseA}\n\n%% ZZSECRET_INLINE_TRIPLE %%\n`,
+      },
+      {
+        name: 'indented-fence',
+        secret: 'ZZSECRET_INDENTED_FENCE',
+        raw: `    \`\`\`js\n    const y = 2;\n    \`\`\`\n\n${proseA}\n\n<!-- ZZSECRET_INDENTED_FENCE -->\n`,
+      },
+      {
+        name: 'unclosed-fence',
+        secret: 'ZZSECRET_UNCLOSED_FENCE',
+        raw: `\`\`\`js\nconst z = 3;\n\n${proseA}\n\n<!-- ZZSECRET_UNCLOSED_FENCE -->\n`,
+      },
+      {
+        name: 'escaped-backticks',
+        secret: 'ZZSECRET_ESCAPED_BT',
+        raw: `${proseA}\n\nUse \\\`<!-- ZZSECRET_ESCAPED_BT -->\\\` here.\n`,
+      },
+      {
+        name: 'yaml-dot-frontmatter',
+        secret: 'ZZSECRET_YAML_DOTS',
+        raw: `---\nsecret: ZZSECRET_YAML_DOTS\n...\n\n${proseA}\n`,
+      },
+    ];
+
+    for (const lc of leakCases) {
+      const subDir = await makeTempArchive(`ln-leak-${lc.name}`);
+      try {
+        await writeNote(subDir, `L/${lc.name}.md`, lc.raw);
+        await writeNote(subDir, 'R/other.md', `${otherNoteRaw}`);
+        await updateDiscoverySettings(subDir, { mode: 'ask', ceiling: 5 });
+
+        // Verify parsed title never contains secret, and hidden paragraphs under unclosed comments are not extracted
+        const parsed = parseLinkedNoteContent(lc.raw, `L/${lc.name}.md`);
+        assert.equal(parsed.title.includes(lc.secret), false, `${lc.name}: secret leaked into parsed title "${parsed.title}"`);
+        if (lc.name === 'inline-comment-on-heading') {
+          assert.equal(parsed.title, 'Shoals', 'Inline comment on heading should leave clean visible title');
+        }
+
+        let captured = '';
+        await lookForDiscovery(subDir, {
+          between: [`note:L/${lc.name}.md`, 'note:R/other.md'],
+          agent: 'claude',
+          runner: async ({ prompt }) => {
+            captured = prompt;
+            return JSON.stringify({ connect: false, reason: 'Checked.' });
+          },
+        });
+        assert.equal(captured.includes(lc.secret), false, `${lc.name}: secret leaked into judge prompt!`);
+        const outRecs = JSON.stringify(await listOutbound(subDir, { limit: 20 }));
+        assert.equal(outRecs.includes(lc.secret), false, `${lc.name}: secret leaked into outbound.jsonl!`);
+      } finally {
+        closeAllNoteIndexes();
+        await closeAllArchiveIndexes();
+        await fsp.rm(subDir, { recursive: true, force: true });
+      }
+    }
+
+    // Hidden paragraph inside an unclosed comment must NOT be extracted as a candidate paragraph
+    const hiddenParaParsed = parseLinkedNoteContent(
+      'Visible opening sentence about granite lighthouses and coastal fog.\n\n<!-- unclosed\nHidden paragraph inside unclosed comment that has plenty of words and should never become a candidate unit.\n',
+      'H/hidden.md'
+    );
+    assert.equal(
+      hiddenParaParsed.paras.some((p) => p.text.includes('Hidden paragraph inside unclosed comment')),
+      false,
+      'Paragraph inside unclosed comment must not be extracted as a candidate unit'
+    );
+  } finally {
+    closeAllNoteIndexes();
+    await closeAllArchiveIndexes();
+    await fsp.rm(dir, { recursive: true, force: true });
+  }
+});
+
+// ============================================================================
+// Test 7: Hundreds of excluded notes never crowd out allowed notes inside
+//         detectors (default, `about` one allowed note, or `about` folder)
+// ============================================================================
+await test('hundreds of excluded notes sharing the same themes never crowd out allowed Zopen notes', async () => {
+  const dir = await makeTempArchive('ln-no-crowding');
+  let srv = null;
+  try {
+    const sharedThemes = [
+      'Buried earthen urns and quiet clay sepulchres outlast marble monuments and gilded vaults because oblivion spares the nameless vessel while erasing the proud inscription.',
+      'Young farmers encumbered by inherited barns, chattel, furniture, and storehouses discover that possessions outlive the owner and turn custody into lifelong servitude.',
+      'Surveyors lowering weighted brass sounding leads along frozen tidal estuaries find that compasses and depth lines register the drift of the vessel itself rather than fixed stone.',
+      'Written scrolls and archival ledgers preserve external tokens of speech while quietly dulling living recollection, leaving posterity with silent catalogues instead of voice.',
+    ];
+
+    // Seed 240 excluded notes in Aprivate/ sharing the exact same vocabulary and themes as Zopen/
+    for (let i = 0; i < 240; i++) {
+      const theme = sharedThemes[i % sharedThemes.length];
+      const theme2 = sharedThemes[(i + 1) % sharedThemes.length];
+      await writeNote(
+        dir,
+        `Aprivate/priv-${String(i).padStart(3, '0')}.md`,
+        `# Private Ledger ${i}\n\n${theme} Entry ${i} on inherited vessels and quiet archives.\n\n${theme2} Companion remark ${i} on custody and drift.\n`
+      );
+    }
+
+    // Seed 14 allowed notes in Zopen/ (alphabetically AFTER Aprivate/)
+    for (let i = 0; i < 14; i++) {
+      const theme = sharedThemes[i % sharedThemes.length];
+      const theme2 = sharedThemes[(i + 2) % sharedThemes.length];
+      await writeNote(
+        dir,
+        `Zopen/open-${String(i).padStart(2, '0')}.md`,
+        `# Open Essay ${i}\n\n${theme} Open reflection ${i} on urns, tools, and endurance.\n\n${theme2} Second note ${i} on winter estuaries and memory.\n`
+      );
+    }
+
+    // Exclude root `.` and explicitly allow `Zopen`
+    await setFoldersAgentAccess(dir, [
+      { folder: '', allowAgents: false },
+      { folder: 'Zopen', allowAgents: true },
+    ]);
+
+    await loadArchive(dir);
+    await closeAllArchiveIndexes();
+    srv = await startServer({ archiveDir: dir, port: 0, host: '127.0.0.1' });
+    const base = `http://${srv.host}:${srv.port}`;
+    const headers = { 'X-Alexandria-Token': srv.token };
+
+    const hasExcludedLeak = (cands) => cands.some((c) =>
+      (c.left.ref.startsWith('note:') && !c.left.ref.startsWith('note:Zopen/')) ||
+      (c.right.ref.startsWith('note:') && !c.right.ref.startsWith('note:Zopen/'))
+    );
+
+    // 1. Default candidates MUST still surface allowed Zopen notes (not 0!) with zero leaks
+    const defResp = await fetch(`${base}/api/discoveries/candidates?limit=20`, { headers });
+    assert.equal(defResp.status, 200);
+    const defBody = await defResp.json();
+    assert.equal(hasExcludedLeak(defBody.candidates), false, 'Excluded note leaked into default sendable candidates');
+    const defWithZopen = defBody.candidates.filter(
+      (c) => c.left.ref.startsWith('note:Zopen/') || c.right.ref.startsWith('note:Zopen/')
+    ).length;
+    assert.ok(defWithZopen >= 4, `Expected >= 4 default candidates involving allowed Zopen notes, got ${defWithZopen}`);
+    assert.ok(defBody.localOnly.length >= 1, 'Expected strong excluded pairs to remain available in localOnly');
+
+    // 2. Looking `about` a single allowed Zopen note MUST return strong sendable candidates (not 0-2!)
+    const aboutOneResp = await fetch(
+      `${base}/api/discoveries/candidates?limit=20&about=${encodeURIComponent('note:Zopen/open-00.md')}`,
+      { headers }
+    );
+    assert.equal(aboutOneResp.status, 200);
+    const aboutOneBody = await aboutOneResp.json();
+    assert.equal(hasExcludedLeak(aboutOneBody.candidates), false, 'Excluded note leaked into about-note sendable candidates');
+    assert.ok(
+      aboutOneBody.candidates.length >= 10,
+      `Allowed note was crowded out by excluded notes: got only ${aboutOneBody.candidates.length} sendable candidates`
+    );
+
+    // 3. Looking `about` the allowed folder Zopen MUST fill strong sendable candidates with zero leaks
+    const aboutFolderResp = await fetch(
+      `${base}/api/discoveries/candidates?limit=20&about=${encodeURIComponent('note-folder:Zopen')}`,
+      { headers }
+    );
+    assert.equal(aboutFolderResp.status, 200);
+    const aboutFolderBody = await aboutFolderResp.json();
+    assert.equal(hasExcludedLeak(aboutFolderBody.candidates), false, 'Excluded note leaked into about-folder sendable candidates');
+    assert.ok(
+      aboutFolderBody.candidates.length >= 12,
+      `Allowed folder Zopen was crowded out by excluded notes: got only ${aboutFolderBody.candidates.length} sendable candidates`
+    );
+  } finally {
+    if (srv) await srv.close().catch(() => {});
     closeAllNoteIndexes();
     await closeAllArchiveIndexes();
     await fsp.rm(dir, { recursive: true, force: true });

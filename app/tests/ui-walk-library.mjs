@@ -55,10 +55,10 @@ try {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
     await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
     const text = await page.locator('#main').innerText();
-    if (!/No books yet/i.test(text)) {
-      throw new Error('Expected empty shelf message, got: ' + text.slice(0, 140));
+    if (!/Add your own/.test(text)) {
+      throw new Error('Expected a way to add your own, got: ' + text.slice(0, 140));
     }
-    if (/Moby-Dick|Ines Varley/i.test(text)) {
+    if (/Ines Varley/i.test(text) || await page.evaluate(() => ALEXANDRIA.works.length)) {
       throw new Error('Sample content leaked into empty archive');
     }
   });
@@ -110,7 +110,7 @@ try {
       ['by author', 'Almanac of Tides | The Northern Soundings | Harbour Lights'],
       ['by title', 'Almanac of Tides | Harbour Lights | The Northern Soundings'],
       ['by year', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // an EPUB's own date is not the book's year: none is known
-      ['as they came', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // all three came today: by title then
+      ['by date added', 'Almanac of Tides | Harbour Lights | The Northern Soundings'], // all three came today: by title then
     ]) { await choose(name); const got = await order(); if (got !== want) throw new Error(`${name}: ${got}`); }
   });
 

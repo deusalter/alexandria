@@ -32,7 +32,7 @@ import {
 import { createActionStreamSplitter } from './stream-splitter.mjs';
 import { buildConversationPrompt, buildCruxPrompt } from './prompt.mjs';
 
-const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph']);
+const VALID_SURFACES = new Set(['reader', 'studio', 'note', 'memory', 'discovery', 'library', 'graph', 'questions', 'sources']);
 const ARCHIVE_REF_VERBS = new Set(['passages.gather', 'thread.follow', 'page.fold', 'library.group', 'desk.set']);
 const SHELL_VERBS = new Set([
   'theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull',
@@ -476,6 +476,7 @@ export async function computeCrux(archiveDir, threadId, { agent = null, runner =
     threadId: thread.id,
     place: thread.place || 'reader',
     items: [
+      ...(question ? [{ ref: `${thread.id}:question`, kind: 'conversation-question', title: 'Reader question', text: question }] : []),
       { ref: `${thread.id}:${first.id}`, kind: 'conversation-turn', title: `${first.by} (${first.id})`, text: first.text },
       { ref: `${thread.id}:${second.id}`, kind: 'conversation-turn', title: `${second.by} (${second.id})`, text: second.text },
     ],
@@ -700,13 +701,37 @@ export async function runConversationTurn(
       }
     }
     if (!effectivePrompt) {
-      const lastHumanTurn = [...existingThread.turns].reverse().find((t) => t.by === 'you');
-      if (retry && lastHumanTurn) {
-        effectivePrompt = lastHumanTurn.text;
-      } else if (replyToTurn) {
-        effectivePrompt = `Respond to ${replyToTurn.by}'s turn above on this question.`;
-      } else if (lastHumanTurn) {
-        effectivePrompt = lastHumanTurn.text;
+      if (retry) {
+        const isRetryableStatus = (st) => st === 'failed' || st === 'stopped' || st === 'streaming';
+        let retryIdx = -1;
+        if (retryTurnId) {
+          retryIdx = existingThread.turns.findIndex((t) => t.id === retryTurnId && t.by !== 'you');
+        } else {
+          for (let i = existingThread.turns.length - 1; i >= 0; i--) {
+            if (existingThread.turns[i].by !== 'you' && isRetryableStatus(existingThread.turns[i].status)) {
+              retryIdx = i;
+              break;
+            }
+          }
+        }
+        if (retryIdx > 0) {
+          for (let i = retryIdx - 1; i >= 0; i--) {
+            if (existingThread.turns[i]?.by === 'you' && existingThread.turns[i].text) {
+              effectivePrompt = existingThread.turns[i].text;
+              break;
+            }
+          }
+        }
+      }
+      if (!effectivePrompt) {
+        const lastHumanTurn = [...existingThread.turns].reverse().find((t) => t.by === 'you');
+        if (retry && lastHumanTurn) {
+          effectivePrompt = lastHumanTurn.text;
+        } else if (replyToTurn) {
+          effectivePrompt = `Respond to ${replyToTurn.by}'s turn above on this question.`;
+        } else if (lastHumanTurn) {
+          effectivePrompt = lastHumanTurn.text;
+        }
       }
     }
   }
@@ -752,15 +777,42 @@ export async function runConversationTurn(
   const safeContextBlocks = ctx.blocks.filter((b) => allowedRefs.has(b.ref));
   const safeMemory = relevantMemory.filter((m) => allowedRefs.has(m.id));
 
-  // Build compact archive context if client advertises the five archive-ref rearranging verbs.
+  // Sanitize state against privacy exclusions so excluded openText/lastOpen never leak.
+  let safeState = state;
+  if (state && typeof state === 'object') {
+    const exclusionsForState = await getExclusions(resolvedArchiveDir);
+    if (exclusionsForState.items.length > 0) {
+      const exclMap = await loadArchiveExclusionMap(resolvedArchiveDir);
+      const nextState = { ...state };
+      if (nextState.openText?.id && matchExclusion(exclusionsForState, nextState.openText.id, { textId: nextState.openText.id, workId: nextState.openText.workId, kind: 'text' }, exclMap)) {
+        delete nextState.openText;
+      }
+      if (nextState.lastOpen && typeof nextState.lastOpen === 'object') {
+        const lo = { ...nextState.lastOpen };
+        if (lo.book && (matchExclusion(exclusionsForState, lo.book.id, { workId: lo.book.workId || lo.book.id, textId: lo.book.textId }, exclMap) ||
+            (lo.book.textId && matchExclusion(exclusionsForState, lo.book.textId, { textId: lo.book.textId, workId: lo.book.workId }, exclMap)))) {
+          delete lo.book;
+        }
+        if (lo.manuscript && matchExclusion(exclusionsForState, lo.manuscript.id, { manuscriptId: lo.manuscript.id, kind: 'manuscript' }, exclMap)) {
+          delete lo.manuscript;
+        }
+        if (Object.keys(lo).length > 0) nextState.lastOpen = lo;
+        else delete nextState.lastOpen;
+      }
+      safeState = nextState;
+    }
+  }
+
+  // Build compact archive context if client advertises archive-ref rearranging verbs or needs lastOpen context on graph.
   let archiveContext = '';
   const clientAdvertisesArchiveVerbs = allowRearrange &&
-    Array.isArray(state?.supportedVerbs) &&
-    state.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
-  if (clientAdvertisesArchiveVerbs) {
+    Array.isArray(safeState?.supportedVerbs) &&
+    safeState.supportedVerbs.some((v) => ARCHIVE_REF_VERBS.has(v));
+  const needsGraphLastOpenContext = allowRearrange && resolvedPlace === 'graph' && Boolean(safeState?.lastOpen);
+  if (clientAdvertisesArchiveVerbs || needsGraphLastOpenContext) {
     archiveContext = await buildArchivePromptContext(resolvedArchiveDir, {
       place: resolvedPlace,
-      state,
+      state: safeState,
     });
   }
 
@@ -769,6 +821,7 @@ export async function runConversationTurn(
   let thread;
   let agentTurn;
   let priorTurnsForPrompt;
+  let priorRetryText = '';
   let askForCrux = false;
 
   await withArchiveLock(resolvedArchiveDir, 'summons', async () => {
@@ -828,6 +881,10 @@ export async function runConversationTurn(
         throw httpError(400, 'No failed, stopped, or interrupted turn to retry.');
       }
       priorTurnsForPrompt = turns.slice(0, targetIdx);
+      // Only preserve prior partial text when retrying with the same agent (never attribute A's words to B).
+      priorRetryText = turns[targetIdx].by === agent && typeof turns[targetIdx].text === 'string'
+        ? turns[targetIdx].text
+        : '';
       agentTurn = {
         ...turns[targetIdx],
         by: agent,
@@ -947,7 +1004,7 @@ export async function runConversationTurn(
     replyToTurn,
     askForCrux,
     allowRearrange,
-    state,
+    state: safeState,
     archiveContext,
     useMcp,
   });
@@ -1012,14 +1069,16 @@ export async function runConversationTurn(
         allowedCandidates.push(d);
       }
 
-      const needsArchive = allowedCandidates.some((d) => d && typeof d.verb === 'string' && ARCHIVE_REF_VERBS.has(d.verb));
+      const needsArchive = allowedCandidates.some(
+        (d) => d && typeof d.verb === 'string' && (ARCHIVE_REF_VERBS.has(d.verb) || (d.verb === 'library.pull' && Array.isArray(d.params?.ids)))
+      );
       const archiveIndex = needsArchive ? await loadArchiveRefIndex(resolvedArchiveDir) : null;
       const val = allowedCandidates.length > 0
         ? validateDirectives(allowedCandidates, {
             scope,
             graph: scope === 'graph' ? resolvedGraph : null,
             agent,
-            state,
+            state: safeState,
             archiveIndex,
           })
         : { valid: [], refused: [] };
@@ -1151,7 +1210,7 @@ export async function runConversationTurn(
       const idx = latest.turns.findIndex((t) => t.id === agentTurn.id);
       const failedTurn = {
         ...agentTurn,
-        text: partial.prose || '',
+        text: partial.prose || priorRetryText || '',
         at: errAt,
         status: isStopped ? 'stopped' : 'failed',
         error: errorMessage,

@@ -4,15 +4,18 @@ import { showLastAnswer } from './ask.js';
 import { A, agentName, api, date, hasWords } from './archive.js';
 import { on } from './bus.js';
 import { commands, keyLabel } from './commands.js';
-import { h } from './dom.js';
+import { h, twin } from './dom.js';
 import { fold, holds, marked, seek, termsOf } from './match.js';
+import { longDate } from './mind/daybook.js';
+import { asRead, isNote, stem, toNote } from './mind/folders.js';
+import { blocksOf, draw } from './mind/markdown.js';
 import { choice } from './pieces.js';
 import { PLACES, go, openLabel, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
 
 const host = document.getElementById('finder');
-const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
+const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Chapters', 4], ['yours', 'Yours', 4], ['notes', 'Notes', 4], ['agents', 'Agents', 3], ['words', 'In books', Infinity]]; // and how many of each at first
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).join(', ');
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
 
@@ -27,42 +30,82 @@ function gather() {
   }
   for (const w of A.works) add({ group: 'books', name: w.title, short: w.short, under: joined([w.author, w.yearLabel || w.year]), hash: openTarget(w.id), work: w, act: openLabel(w), text: paras(w.note), quiet: true, shelf: '#library/' + w.id });
   for (const a of A.annotations) if (a.note) { const w = A.get(a.workId); add({ group: 'yours', name: '', under: joined(['Your note', w && (w.short || w.title)]), hash: a.textId ? `#reader/${a.textId}?at=${a.id}` : '#library/' + a.workId, work: w, you: true, quote: a.quote, text: paras(a.note) }); }
-  for (const m of A.memories) add({ group: 'yours', name: m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text) });
+  for (const m of A.memories) add({ group: 'notes', name: m.title === longDate(m.date) ? '' : m.title, under: date(m.date), hash: '#human-memory/' + m.id, you: true, text: paras(m.text).map(asRead) });
   for (const ag of A.agents) for (const list of Object.values(ag.memory || {})) for (const x of list || []) add({ group: 'agents', name: x.title || x.claim || x.question, under: joined([ag.name, 'memory']), hash: `#agent-memory/${ag.id}/${x.id}`, agent: ag.id, text: [...paras(x.text || x.summary), ...(x.findings || []).map(String)] });
   for (const d of A.discoveries) add({ group: 'agents', name: d.title, under: joined([agentName(d.agent), 'discovery']), hash: '#discovery/' + d.id, agent: d.agent, text: [...paras(d.thesis), ...paras(d.explanation)] });
   for (const s of A.summons) add({ group: 'agents', name: s.prompt, under: joined([agentName(s.agent), date(s.date)]), hash: s.anchor && /^t-/.test(s.anchor.ref || '') ? `#reader/${s.anchor.ref.split(':')[0]}?at=${s.anchor.ref}` : null, agent: s.agent, text: paras(s.response) });
-  for (const x of out) { x.folded = fold([x.name, x.short, x.group === 'yours' ? '' : x.under].filter(Boolean).join(' ')); x.inside = x.text.map(fold); }
+  for (const x of out) { x.folded = fold([x.name, x.short, x.group === 'yours' || x.group === 'notes' ? '' : x.under].filter(Boolean).join(' ')); x.inside = x.text.map(fold); }
   return out.filter(x => x.hash);
 }
 /** What you can do: the places, and the commands. */
 const doable = () => [...PLACES.map(p => ({ name: p.name, key: p.key, run: () => go('#' + p.id) })), ...commands().filter(c => !c.id.startsWith('go.') && c.id !== 'search').map(c => ({ name: c.name, key: c.keys && c.keys.at(-1), run: () => c.run() }))]
   .map(x => ({ ...x, group: 'do', under: '', text: [], folded: fold(x.name) }));
 
-/* Chapters, and the words in books, are too many for the page to hold: the server finds them, the best passage of
+/* Chapters, notes, and the words in books, are too many for the page to hold: the server finds them, the best passage of
    each chapter. They come a moment after the rest, and are kept while the archive stays as it is. */
-const PART = 200, asked = new Map(); let wanted = false, asking = 0; // wanted: Enter was pressed before they came
+const FIRST_PART = 60, PART = 200, asked = new Map(); let wanted = false, asking = 0, inflight = null, inflightMore = null; // wanted: Enter was pressed before they came
 const hitOf = x => { const w = A.get(x.workId) || {}; return { group: 'words', line: x.snippet.map(s => s[0]).join('').replace(/…$/, ''), under: joined([w.short || w.title, x.subtitle !== w.title && x.subtitle]), hash: x.open, work: w, chapter: { id: x.textId, title: x.subtitle || w.title }, block: x.block }; };
 /** As the server wants it: finished words and phrases in quotes, the word that may still grow without. */
 const asQuery = words => termsOf(words).flatMap(({ s, whole }) => { const last = whole ? '' : s.split(' ').at(-1), said = s.slice(0, s.length - last.length).trim(); return [said && `"${said}"`, /^[\p{L}\p{N}]*$/u.test(last) ? last : `"${last}"`]; }).filter(Boolean).join(' ');
-const passages = (words, from) => api('GET', `/api/search?kind=passage&limit=${PART}&offset=${from}&q=${encodeURIComponent(asQuery(words))}`);
-async function chapters(words) {
-  const terms = termsOf(words).map(t => ({ ...t, whole: false })), { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')));
+const passages = (words, from, limit = PART, signal) => api('GET', `/api/search?kind=passage&limit=${limit}&offset=${from}&q=${encodeURIComponent(asQuery(words))}`, null, signal ? { signal } : {});
+async function chapters(words, signal) {
+  const terms = termsOf(words).map(t => ({ ...t, whole: false })), { texts } = await api('GET', '/api/texts?limit=100&q=' + encodeURIComponent(terms.map(t => t.s).join(' ')), null, signal ? { signal } : {});
   const all = texts.map(t => { const w = A.get(t.workId) || {}, book = w.short || w.title, label = String(t.short || '').split(' · ').at(-1); return { t, w, book, name: label && label !== t.title && label !== book ? label + '. ' + t.title : t.title }; })
     .filter(({ w, name }) => w.chapterCount > 1 && terms.some(x => seek(fold(name), x) >= 0)) // not every chapter of a book that is called so
     .map(({ t, w, book, name }) => ({ group: 'chapters', name, under: book, hash: '#reader/' + t.id, work: w, chapter: { id: t.id, title: t.title }, text: [], rank: 0 }));
   all.count = all.length.toLocaleString() + (all.length === 100 ? '+' : ''); return all; // it names a hundred at most
 }
+/** Your notes, those called so before those that say so, and files that are no notes after them. */
+async function notes(words, signal) {
+  const { notes: some, total } = await api('GET', '/api/notes/list?limit=100&q=' + encodeURIComponent(words.includes('"') ? asQuery(words) : words.trim()), null, signal ? { signal } : {});
+  const loose = termsOf(words).map(t => ({ ...t, whole: false }));
+  const all = some.map(n => {
+    const name = n.title || stem(n.path), mine = isNote(n.path), called = !n.match || holds(fold(name), loose), said = asRead(n.match ? n.match.text : n.opening || '');
+    return { group: 'notes', name, under: n.folder, hash: toNote(n.path), note: mine ? n.path : null, you: true, text: mine ? paras(said) : [], line: called || !mine ? '' : said, rank: mine ? (called ? 1 : 2) : 3 };
+  });
+  all.more = total > all.length; return all;
+}
+/** A note as it is on its page, from the first part that says it. Its links are words here. */
+async function readNote(x) {
+  const by = terms, src = (await api('GET', '/api/notes/file?path=' + encodeURIComponent(x.note))).note.content || '', all = blocksOf(src).filter(b => b.kind !== 'front');
+  if (by !== terms) return; // you ask for something else by now
+  if (all[0]?.kind === 'head' && fold(asRead(src.slice(all[0].start, all[0].end))).trim() === fold(x.name).trim()) all.shift(); // its name stands above it
+  const at = Math.max(0, all.findIndex(b => holds(fold(asRead(src.slice(b.start, b.end))), terms)));
+  const words = { link: (to, shown) => h('span', null, shown), address: (to, shown) => h('span', null, shown), embed: (to, alt) => h('span', null, alt || to.split('/').pop()), tag: name => '#' + name, tick() {} }, el = h('div', { class: 'sheet mk-you' }, all.slice(at, at + 30).map(b => draw(b, src, words)));
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), said = []; while (walk.nextNode()) said.push(walk.currentNode);
+  for (const n of said) n.replaceWith(...text(n.data));
+  for (const n of el.querySelectorAll('button')) n.replaceWith(h('span', { class: n.className }, ...n.childNodes));
+  x.drawn = h('div', { class: 'mind fi-note' }, el);
+}
+function cancelAsking() {
+  clearTimeout(asking); asking = 0;
+  wanted = false;
+  if (inflight) { inflight.abort(); inflight = null; }
+  if (inflightMore) { inflightMore.abort(); inflightMore = null; }
+  for (const [k, v] of asked) if (!v) asked.delete(k);
+}
 function askFor(words) {
-  if (asked.has(words)) return asked.get(words) || { chapters: [], words: [], total: 0 };
-  asked.set(words, null); clearTimeout(asking);
-  for (const [k, v] of asked) if (!v && k !== words) asked.delete(k); // typed over before it was asked
+  if (asked.has(words)) return asked.get(words) || { chapters: [], notes: [], words: [], total: 0 };
+  cancelAsking();
+  asked.set(words, null);
+  const delay = words.trim().length < 2 ? 40 : 12;
   asking = setTimeout(async () => {
+    const ctrl = new AbortController();
+    inflight = ctrl;
     let got;
-    try { const [names, found] = await Promise.all([chapters(words), passages(words, 0)]); got = { chapters: names, words: found.hits.map(hitOf), total: found.total }; } catch (e) { got = { chapters: [], words: [], total: 0, why: e.message }; }
-    if (!asked.has(words)) return;
+    try {
+      const [names, yours, found] = await Promise.all([chapters(words, ctrl.signal), notes(words, ctrl.signal).catch(() => []), passages(words, 0, FIRST_PART, ctrl.signal)]);
+      got = { chapters: names, notes: yours, words: found.hits.map(hitOf), total: found.total };
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      got = { chapters: [], notes: [], words: [], total: 0, why: e.message };
+    } finally {
+      if (inflight === ctrl) inflight = null;
+    }
+    if (ctrl.signal.aborted || !asked.has(words)) return;
     asked.set(words, got); if (searching() && field.value === words) { look(false); if (wanted) open(rows[chosen]); } wanted = false;
     if (got.why) asked.delete(words); // the next time it is asked again
-  }, 60);
+  }, delay);
   return askFor(words);
 }
 /** The next passages, when you are near the end of those that came. */
@@ -70,14 +113,27 @@ async function further() {
   const got = asked.get(typed), words = typed;
   if (!got || got.words.length >= got.total || got.on) return;
   got.on = true;
-  try { const { hits } = await passages(words, got.words.length); got.words.push(...hits.map(hitOf)); if (!hits.length) got.total = got.words.length; } catch { got.total = got.words.length; }
-  got.on = false; if (searching() && typed === words) { const upTo = shown; look(false); more(upTo); }
+  const ctrl = new AbortController();
+  inflightMore = ctrl;
+  try {
+    const { hits } = await passages(words, got.words.length, PART, ctrl.signal);
+    if (!ctrl.signal.aborted) {
+      got.words.push(...hits.map(hitOf));
+      if (!hits.length) got.total = got.words.length;
+    }
+  } catch {
+    if (!ctrl.signal.aborted) got.total = got.words.length;
+  } finally {
+    if (inflightMore === ctrl) inflightMore = null;
+    got.on = false;
+  }
+  if (!ctrl.signal.aborted && searching() && typed === words) { look(false); more(shown + 60, false); }
 }
 
 /** Every hit, group by group: { books: […], do: […], … }. */
 function find(typed) {
   const terms = termsOf(typed), loose = terms.map(t => ({ ...t, whole: false })), hits = Object.fromEntries(GROUPS.map(([id]) => [id, []]));
-  if (!terms.length) return { terms, hits, count: () => 0 };
+  if (!terms.length) { cancelAsking(); return { terms, hits, count: () => 0 }; }
   if (!things) things = gather();
   for (const x of [...things, ...doable()]) {
     if (holds(x.folded, loose)) { const at = seek(x.folded, loose[0]); hits[x.group].push({ ...x, rank: at === 0 ? 0 : 1 }); continue; }
@@ -85,13 +141,13 @@ function find(typed) {
     if (i >= 0) hits[x.group].push({ ...x, line: x.text[i], from: i, rank: 2 });
   }
   for (const id in hits) hits[id].sort((a, b) => a.rank - b.rank);
-  const { chapters, words, total, why } = askFor(typed); hits.chapters = chapters; hits.words = words;
+  const { chapters, notes, words, total, why } = askFor(typed); hits.chapters = chapters; hits.notes = [...hits.notes, ...notes].sort((a, b) => (a.rank ?? 2) - (b.rank ?? 2)); if (notes.more) hits.notes.count = '100+'; hits.words = words;
   return { terms, hits, why, count: id => (id === 'words' ? total.toLocaleString() : hits[id].count || hits[id].length.toLocaleString()) };
 }
 /** Before anything is typed: where you have been, and what you can do. */
 function lately() {
   const last = store.get('lastAnswer', null), here = state.route && placeName(state.route), seen = new Set([here]), out = [];
-  if (last) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, run: showLastAnswer });
+  if (last && last.id && A.get(last.id)) out.push({ group: 'Lately', name: last.gloss || last.prompt, under: joined(['Last answer', agentName(last.agent)]), agent: last.agent, run: showLastAnswer });
   for (let i = trail.at - 1; i >= 0 && out.length < 7; i--) {
     const e = trail.entries[i], name = e && placeName(parse(e.hash)); if (!e || seen.has(name)) continue;
     seen.add(name); out.push({ group: 'Lately', name, back: trail.at - i });
@@ -113,13 +169,14 @@ function look(afresh = true) {
   chips.replaceChildren(...(some.length > 1 ? [choice('Where', [['all', 'Everything'], ...some.map(([id, name]) => [id, `${name} ${found.count(id)}`])], only, id => { only = id; chosen = 0; look(); chips.querySelector('[aria-checked=true]').focus(); })] : []));
   rows = !terms.length ? lately() : only !== 'all' ? found.hits[only] : some.flatMap(([id, name, few]) => { const all = found.hits[id]; return all.length <= few ? all : [...all.slice(0, few), { group: id, more: id, name: `All ${found.count(id)} ${name === 'Yours' ? 'of yours' : name.toLowerCase()}` }]; });
   if (was) { const i = rows.findIndex(x => x.group === was.group && x.hash === was.hash && x.name === was.name); if (i >= 0) chosen = i; } // the one you had moved to, though more came before it
+  const drawn = afresh ? 60 : Math.max(60, shown); // as many as you had come past, so that the list stays where it is
   chosen = Math.max(0, Math.min(chosen, rows.length - 1)); shown = 0; clear.hidden = !field.value;
-  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(); list.scrollTop = at;
+  list.replaceChildren(); list.setAttribute('aria-busy', String(asked.get(typed) === null)); more(drawn, false); list.scrollTop = at;
   if (!rows.length && asked.get(typed) !== null) list.append(h('p', { class: 'fi-none' }, found.why || 'Nothing found'));
   mark(afresh);
 }
 /** Draws the next rows, as far as they are wanted. */
-function more(upTo = shown + 60) {
+function more(upTo = shown + 60, loadMore = true) {
   for (; shown < Math.min(rows.length, upTo); shown++) {
     const x = rows[shown], i = shown, before = rows[i - 1];
     if (!terms.length ? !before || before.group !== x.group : only === 'all' && (!before || before.group !== x.group)) list.append(h('p', { class: 'fi-group', role: 'presentation' }, (GROUPS.find(g => g[0] === x.group) || [0, x.group])[1]));
@@ -129,10 +186,11 @@ function more(upTo = shown + 60) {
       h('span', { class: 'fi-what' }, title, x.under || x.line && x.name ? h('span', { class: 'fi-under' }, x.line && x.name ? joined([x.name, x.under]) : text(x.under)) : null),
       x.key ? h('kbd', null, keyLabel(x.key)) : null));
   }
-  if (rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
+  if (loadMore && rows.length && shown > rows.length - 40 && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
 }
 function mark(into = true) {
-  if (chosen >= shown) more(chosen + 30);
+  if (chosen >= shown) more(chosen + 30, true);
+  else if (chosen >= Math.max(0, rows.length - 40) && rows.length && rows.at(-1).group === 'words' && !rows.at(-1).more) further();
   const was = list.querySelector('[aria-selected=true]'), now = list.querySelector(`[data-i="${chosen}"]`);
   if (was) was.setAttribute('aria-selected', 'false');
   if (now) { now.setAttribute('aria-selected', 'true'); field.setAttribute('aria-activedescendant', now.id); if (into) (chosen ? now : list.firstChild).scrollIntoView({ block: 'nearest' }); } else field.removeAttribute('aria-activedescendant');
@@ -156,6 +214,7 @@ function show(x) {
   const book = x.work, begins = book && !x.chapter && x.group === 'books', chapter = x.chapter ? A.get(x.chapter.id) : begins ? firstChapter(book) : null;
   const read = chapter && hasWords(chapter.id) ? chapter.blocks : null; // its words, once they are here
   if (!read && (x.chapter || begins)) bring(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
+  if (x.note && !x.drawn) readNote(x).then(() => { if (searching() && rows[chosen] === x) show(x); }).catch(() => {});
   const around = x.chapter ? read && read.slice(x.block ? Math.max(0, read.findIndex(b => b.id === x.block)) : 0).slice(0, 8) : null;
   const first = begins && read && (read.find(b => b.text.length > 160) || read[0]); // its first long paragraph
   const words = around ? around.map(b => b.text) : x.chapter ? [x.line].filter(Boolean) : x.text.slice(x.from || 0, (x.from || 0) + 8);
@@ -163,14 +222,16 @@ function show(x) {
     h('div', null, h('p', { class: 'fi-over' }, x.chapter ? joined([book.author, book.short || book.title]) : x.under), h('h2', { class: 'fi-title' + (x.agent ? ' voice' : ''), 'data-agent': x.agent || null }, x.chapter ? x.chapter.title : x.name || (book && (book.short || book.title)) || '')),
     h('div', { class: 'fi-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(x) }, x.act || 'Open'), x.shelf ? h('button', { type: 'button', class: 'word', onclick: () => open({ hash: x.shelf }) }, 'On the shelf') : null)),
     x.quote ? h('blockquote', { class: 'fi-text' }, x.quote) : null,
-    ...words.map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
+    x.drawn, ...(x.drawn ? [] : words).map(p => h('p', { class: 'fi-text' + (x.you || (x.group === 'books' && !x.chapter) ? ' mk-you' : ''), 'data-agent': x.agent || null }, text(p))),
     first ? h('p', { class: 'fi-text' }, first.text) : null].filter(Boolean));
 }
 function open(x) {
   if (!x) return;
-  if (x.more) { only = x.more; chosen = 0; look(); return; }
+  if (x.more) { only = x.more; chosen = 0; look(); field.focus(); return; }
+  const was = from, at = location.hash;
   searchFor(false, true);
-  if (x.run) x.run(); else if (x.back) history.go(-x.back); else go(x.hash);
+  if (x.run) { x.run(); if (location.hash === at && document.activeElement === document.body) twin(was)?.focus({ preventScroll: true }); } // done where you are: so you are still there
+  else if (x.back) history.go(-x.back); else go(x.hash);
 }
 
 /** Opens or closes it. keepFocus: leave the focus where what was chosen puts it. */
@@ -178,17 +239,21 @@ export function searchFor(show = host.hidden, keepFocus = false) {
   if (show === !host.hidden) { if (show) field.select(); return; }
   for (const id of ['head', 'main']) document.getElementById(id).inert = show;
   host.hidden = !show;
-  if (!show) { host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
+  if (!show) { cancelAsking(); host.replaceChildren(); if (!keepFocus && from && from.isConnected) from.focus({ preventScroll: true }); return; }
   from = document.activeElement;
   field = h('input', { type: 'text', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'hits', 'aria-label': 'Search', placeholder: 'Search', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'go' });
   field.value = typed;
-  clear = h('button', { type: 'button', class: 'fi-clear', 'aria-label': 'Clear', title: 'Clear', html: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9m0-9l-9 9"/></svg>', onclick: () => { field.value = ''; field.focus(); field.dispatchEvent(new Event('input')); } });
+  clear = h('button', { type: 'button', class: 'word', onclick: () => { field.value = ''; field.focus(); field.dispatchEvent(new Event('input')); } }, 'Clear');
   chips = h('div', { class: 'fi-chips' }); list = h('div', { class: 'fi-list', id: 'hits', role: 'listbox', 'aria-label': 'Found' }); see = h('div', { class: 'fi-see', tabindex: -1 });
   host.append(h('div', { class: 'fi-field' }, field, clear, h('button', { type: 'button', class: 'word', onclick: () => searchFor(false) }, 'Close')), chips, h('div', { class: 'fi-body' }, list, see));
   look(); field.focus(); field.select();
 
-  field.addEventListener('input', () => { typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = setTimeout(upToDate, typed.length < 3 ? 90 : 30); });
-  list.addEventListener('scroll', () => { if (shown < rows.length && list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
+  field.addEventListener('input', () => {
+    typed = field.value; chosen = 0; wanted = false; clearTimeout(soon); soon = 0;
+    if (typed.trim().length === 1) soon = setTimeout(upToDate, 25);
+    else look();
+  });
+  list.addEventListener('scroll', () => { if (list.scrollTop + 2 * list.clientHeight > list.scrollHeight) more(); });
   // The pointer chooses where it rests, not what it crosses on its way to Open.
   let rest = 0;
   list.addEventListener('pointermove', e => { clearTimeout(rest); const hit = e.target.closest('.fi-hit'); if (hit && Number(hit.dataset.i) !== chosen) rest = setTimeout(() => { if (hit.isConnected) { chosen = Number(hit.dataset.i); mark(false); } }, 80); });
@@ -210,4 +275,6 @@ host.addEventListener('keydown', e => {
   e.preventDefault(); e.stopPropagation();
 });
 // What is in the archive changed: it is gathered again when it is next asked.
-on('archive:changed', () => { things = null; asked.clear(); if (searching()) look(); });
+on('archive:changed', () => { cancelAsking(); things = null; asked.clear(); if (searching()) look(); });
+// So did your notes, maybe by the last words you wrote before you came here: an Enter already pressed still counts.
+on('notes:changed', () => { const enter = wanted; cancelAsking(); things = null; asked.clear(); if (searching()) { look(false); wanted = enter; } });

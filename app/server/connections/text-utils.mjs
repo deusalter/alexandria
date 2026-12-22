@@ -63,6 +63,9 @@ export const BOILERPLATE_BLOCK_RE = new RegExp(
     'pglaf',
     'distributed proofreading',
     'transcriber[’\']s note',
+    'combination of etexts',
+    'contained both footnotes and endnotes',
+    'renumbered in continuous series',
     'produced by .+ online distributed',
     'end of (?:the )?project gutenberg',
     'start of (?:this|the) project gutenberg',
@@ -218,6 +221,22 @@ export function extractContentTokens(text, { includeDialogueFiller = false } = {
   return { words, tokens, stems };
 }
 
+function buildAuthorSurnameRe(workAuthor, global = false) {
+  if (!workAuthor) return null;
+  const rawParts = String(workAuthor)
+    .trim()
+    .replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\-\s]/g, ' ')
+    .split(/\s+/)
+    .filter((p) => p.length >= 4);
+  const last = rawParts.pop();
+  if (!last) return null;
+  const titled = last[0].toUpperCase() + last.slice(1).toLowerCase();
+  const upper = last.toUpperCase();
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = titled === upper ? `\\b${esc(titled)}\\b` : `\\b(?:${esc(titled)}|${esc(upper)})\\b`;
+  return new RegExp(pattern, global ? 'g' : '');
+}
+
 /**
  * Detect whether a chapter looks like edition frontmatter/backmatter/TOC/editorial commentary
  * rather than the work's own text.
@@ -227,38 +246,59 @@ export function isBoilerplateChapter(textObj, workAuthor = '') {
   const title = String(textObj.title || '').trim();
   const blocks = Array.isArray(textObj.blocks) ? textObj.blocks : [];
   if (blocks.length === 0) return true;
+
+  const blockText = (b) => (b && b.lines ? b.lines.map((l) => (typeof l === 'string' ? l : (l?.text || ''))).join(' ') : String(b?.text || ''));
+  const authorReSingle = buildAuthorSurnameRe(workAuthor, false);
+  const authorReGlobal = buildAuthorSurnameRe(workAuthor, true);
+
   if (title && BOILERPLATE_CHAPTER_TITLE_RE.test(title)) {
-    if (/^introduction$/i.test(title)) {
-      const sample = blocks.slice(0, 3).map((b) => b.text || '').join(' ');
-      if (/\b(?:treatise|published|edition|author|born in|was written|biography|readers of)\b/i.test(sample)) {
+    if (/^introduction\.?$/i.test(title)) {
+      const sample = blocks.slice(0, 5).map(blockText).join(' ');
+      const firstLine = blockText(blocks[0]).trim();
+      const explicitEditor =
+        /^(?:translated|edited|introduction|prefatory\s+note|biographical\s+(?:note|sketch))\s+by\b/i.test(firstLine) ||
+        /^(?:editor['’]s\s+note|translator['’]s\s+(?:note|preface))\b/i.test(firstLine) ||
+        /\b(?:this\s+(?:book|work|volume|edition|translation)\s+(?:is|was)\s+(?:translated|edited)\s+by|introduction\s+by\s+[A-Z]|in\s+this\s+edition|the\s+present\s+edition|our\s+notes\s+(?:explain|trace|give|provide)|biography\s+of\s+the|who\s+was\s+born\s+in\s+\d{3,4})\b/i.test(sample);
+      if (explicitEditor) return true;
+
+      const authorThirdPerson = authorReSingle ? authorReSingle.test(sample) : false;
+      const firstPersonVoice = (sample.match(/\b(?:I|we|We|our|Our)\b/g) || []).length;
+      // Preserve an author's own first-person (singular or plural) Introduction even if it mentions
+      // "works of", "criticism", "published", or another work "translated by" someone else.
+      if (firstPersonVoice >= 2 && !authorThirdPerson) {
+        return false;
+      }
+
+      const hasEditorialCue = /\b(?:treatise|published|edition|author|born in|was written|biography|readers of|dialogues?|symposium|translator|writings? of|works? of|seventeenth century|eighteenth century|nineteenth century|literary history|criticism|commentary)\b/i.test(sample);
+      if ((hasEditorialCue && firstPersonVoice === 0) || (authorThirdPerson && firstPersonVoice <= 1)) {
         return true;
       }
-      return false;
+      // Fall through to general third-person commentary check
+    } else {
+      return true;
     }
-    return true;
   }
 
   // Detect unlabeled editorial introductions/critical commentary written in third person about the work's author
   // (e.g., Jowett's introduction to Plato's Phaedrus or critics' opinions of Emerson).
-  if (workAuthor && blocks.length >= 4) {
-    const surname = normalizeText(workAuthor).split(/\s+/).filter((p) => p.length >= 4).pop();
-    if (surname) {
-      const opening = blocks.slice(0, 4).map((b) => (b.lines ? b.lines.map((l) => l.text).join(' ') : (b.text || ''))).join(' ');
-      const authorRe = new RegExp(`\\b${surname}\\b`, 'gi');
-      const authorHits = (opening.match(authorRe) || []).length;
-      const commentaryRe = /\b(?:dialogues?|treatise|writings? of|works? of|philosophy of|poetical works|later writings|critic|criticism|biograph|edition|translated)\b/gi;
-      const commentaryHits = (opening.match(commentaryRe) || []).length;
-      if (authorHits >= 2 && commentaryHits >= 2) {
-        return true;
-      }
+  if (authorReGlobal && blocks.length >= 4) {
+    const opening = blocks.slice(0, 5).map(blockText).join(' ');
+    const firstPersonI = (opening.match(/\bI\b/g) || []).length;
+    const authorHits = (opening.match(authorReGlobal) || []).length;
+    const commentaryRe = /\b(?:dialogues?|treatise|writings? of|works? of|philosophy of|poetical works|later writings|critic|criticism|biograph|edition|translated|literary history)\b/gi;
+    const commentaryHits = (opening.match(commentaryRe) || []).length;
+    if (authorHits >= 2 && commentaryHits >= 2 && firstPersonI <= 1) {
+      return true;
     }
   }
 
-  // Very short frontmatter chapters like "Section 1" containing only title/author lines
-  const words = typeof textObj.words === 'number' ? textObj.words : 0;
-  if (blocks.length <= 5 && words < 55) {
-    const joined = blocks.map((b) => (b.lines ? b.lines.map((l) => l.text).join(' ') : (b.text || ''))).join(' ');
-    if (BOILERPLATE_BLOCK_RE.test(joined) || /^section\s+\d+$/i.test(title)) {
+  // Short frontmatter/endmatter chapters where every block is boilerplate or tiny edition notes
+  if (blocks.length <= 6) {
+    const nonBoilerplate = blocks.filter((b) => !isBoilerplateBlock(blockText(b), { kind: b?.kind || 'p', isHuman: false }));
+    if (nonBoilerplate.length === 0) return true;
+    const joined = blocks.map(blockText).join(' ');
+    const words = typeof textObj.words === 'number' ? textObj.words : countWords(joined);
+    if (blocks.length <= 5 && words < 55 && (BOILERPLATE_BLOCK_RE.test(joined) || /^section\s+\d+$/i.test(title))) {
       return true;
     }
   }
@@ -494,7 +534,7 @@ function trimSpanToMaxWords(sourceText, spanStart, spanEnd, focusSet, maxWords) 
   return { quote: sourceText.slice(start, end), start, end };
 }
 
-const WORD_CHAR_RE = /[\p{L}\p{N}]/u;
+const WORD_CHAR_RE = /[\p{L}\p{N}\p{M}]/u;
 
 function isWordBoundaryMatch(src, start, end) {
   if (start > 0 && WORD_CHAR_RE.test(src[start - 1]) && WORD_CHAR_RE.test(src[start])) {
@@ -577,8 +617,8 @@ export function locateVerbatimQuote(sourceText, rawQuote, { wholeWords = false }
     const start = origOffsets[hit];
     const lastNormIdx = hit + normQ.length - 1;
     let end = origOffsets[lastNormIdx] + 1;
-    // Consume any trailing combining diacritic attached to the final char
-    while (end < src.length && /[\u0300-\u036f]/.test(src[end])) end++;
+    // Consume any trailing Unicode combining mark attached to the final char
+    while (end < src.length && /\p{M}/u.test(src[end])) end++;
 
     if (!wholeWords || isWordBoundaryMatch(src, start, end)) {
       return { start, end, quote: src.slice(start, end) };
@@ -596,4 +636,18 @@ export function canonicalPairKey(refA, refB) {
   const a = String(refA || '').trim();
   const b = String(refB || '').trim();
   return a <= b ? `${a}\0${b}` : `${b}\0${a}`;
+}
+
+/**
+ * Create a lightweight cooperative yielding helper for long-running archive passes
+ * so the Node.js event loop stays responsive to HTTP requests, timers, and aborts.
+ */
+export function createYieldBudget(sliceMs = 12) {
+  let last = performance.now();
+  return async () => {
+    if (performance.now() - last >= sliceMs) {
+      await new Promise((resolve) => setImmediate(resolve));
+      last = performance.now();
+    }
+  };
 }

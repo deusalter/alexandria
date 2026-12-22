@@ -61,6 +61,7 @@ try {
         embed: t => h('span', null, t),
       };
       const complete = async q =>
+        (await window.held) ||
         (await new Promise(r => setTimeout(r, window.slow || 0))) ||
         ['Harbour', 'Harvest'].filter(n => n.toLowerCase().startsWith(q.toLowerCase())).map(n => ({ label: n, insert: n }));
       window.laid = sheet({ text, ctx, complete, onChange: t => (window.said = t) });
@@ -137,6 +138,11 @@ try {
     await page.keyboard.press('Escape');
     must((await now()) === 'Only this.', JSON.stringify(await now()));
     await page.click('.sheet-end');
+    await page.keyboard.type('a');
+    await page.keyboard.press('Backspace');
+    await page.keyboard.press('Escape');
+    must((await said()) === 'Only this.', JSON.stringify(await said()));
+    await page.click('.sheet-end');
     await page.keyboard.type('And this.');
     must((await said()) === 'Only this.\n\nAnd this.', JSON.stringify(await said()));
   });
@@ -145,8 +151,8 @@ try {
     await lay('See ');
     await page.click('.sheet-end');
     await page.keyboard.type('[[har');
-    await page.waitForSelector('.sheet-links');
-    const looks = await page.$eval('.sheet-links', l => { const c = getComputedStyle(l); return [c.position, c.zIndex, c.backgroundColor === 'rgba(0, 0, 0, 0)' ? 'clear' : 'filled'].join(' '); });
+    await page.waitForFunction(() => /Harvest/.test(document.querySelector('.sheet-links')?.textContent)); // the list is drawn again when the names come
+    const looks = await page.evaluate(() => { const c = getComputedStyle(document.querySelector('.sheet-links')); return [c.position, c.zIndex, c.backgroundColor === 'rgba(0, 0, 0, 0)' ? 'clear' : 'filled'].join(' '); });
     must(looks === 'fixed 60 filled', 'the names do not lie on top of the page: ' + looks);
     await page.keyboard.press('ArrowDown');
     await page.keyboard.press('Enter');
@@ -158,16 +164,18 @@ try {
     await page.click('.sheet-end');
     await page.keyboard.type('[[h');
     await page.waitForSelector('.sheet-links');
-    await page.evaluate(() => (window.slow = 300));
+    await page.evaluate(() => {
+      window.held = new Promise(r => (window.letGo = r));
+    });
     await page.keyboard.type('ar');
     await page.keyboard.press('ArrowDown');
     const before = await page.$('.sheet-links');
     must((await page.textContent('.sheet-links .on')).includes('Harvest'), 'it was not chosen');
+    await page.evaluate(() => (window.letGo(), (window.held = null)));
     await page.waitForFunction(was => !was.isConnected && document.querySelector('.sheet-links'), before);
     must((await page.textContent('.sheet-links .on')).includes('Harvest'), 'another one is chosen now');
     await page.keyboard.press('Enter');
     must((await said()).endsWith('[[Harvest]]'), JSON.stringify(await said()));
-    await page.evaluate(() => (window.slow = 0));
   });
 
   await runner.check('names that come late are never those of something else', async () => {
@@ -181,6 +189,14 @@ try {
     await page.keyboard.type(' today');
     await page.waitForFunction(() => /Harvest\]\] today$/.test(window.said), null, { timeout: 5000 }).catch(() => {});
     must((await said()) === 'See [[Harvest]] today', JSON.stringify(await said()));
+    await lay('');
+    await page.click('.sheet-end');
+    await page.keyboard.type('[[');
+    await page.waitForSelector('.sheet-links');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.type('harb');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => window.said === '[[Harbour]]');
     await page.evaluate(() => (window.slow = 0));
   });
 
