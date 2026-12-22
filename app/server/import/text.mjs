@@ -349,7 +349,7 @@ const NON_NAME_WORDS = new Set([
   'morning', 'afternoon', 'evening', 'night', 'noon', 'midnight', 'today', 'tomorrow', 'yesterday',
   'the', 'a', 'an', 'my', 'our', 'his', 'her', 'their', 'this', 'that', 'these', 'those',
   'then', 'now', 'all', 'which', 'whom', 'what', 'how', 'one', 'two', 'some', 'each', 'every',
-  'no', 'not', 'any', 'both', 'many', 'most', 'such', 'other', 'another', 'me', 'us', 'you', 'them',
+  'no', 'not', 'any', 'both', 'many', 'most', 'such', 'other', 'another', 'me', 'us', 'you', 'them', 'your', 'new',
 ]);
 
 function parseBylineAuthor(line) {
@@ -416,17 +416,16 @@ function extractLeadingTextHeader(bodyText) {
   if (start >= 0) blocks.push({ start, end: lines.length, lines: lines.slice(start) });
   if (blocks.length < 2) return { meta: {}, body: bodyText };
 
-  // Pattern 1: Leading key: value metadata block ("Title: ...", "Author: ...")
+  // Pattern 1: Leading key: value metadata block ("Title: ...", "Author: ...") — keep body text intact
   const firstLines = blocks[0].lines.map((l) => collapseProseWhitespace(l));
   if (firstLines.every((l) => /^(?:title|author|translator|language):\s*.+$/i.test(l))) {
     const meta = {};
     for (const l of firstLines) {
       const m = /^(title|author|translator|language):\s*(.+)$/i.exec(l);
-      if (m) meta[m[1].toLowerCase()] = m[2].trim();
+      if (m && !meta[m[1].toLowerCase()]) meta[m[1].toLowerCase()] = m[2].trim();
     }
     if (meta.title || meta.author) {
-      const rest = lines.slice(blocks[1].start).join('\n').trim();
-      if (rest) return { meta, body: rest };
+      return { meta, body: bodyText };
     }
   }
 

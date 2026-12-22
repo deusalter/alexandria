@@ -894,6 +894,12 @@ End of the Project Gutenberg License. This ebook is for the use of anyone anywhe
       assert.equal(rMonday.work.author, 'Unknown', '"By Monday morning" must not be treated as an author');
       assert.equal(rMonday.work.title, '2024-03-01', 'Date filename must keep its hyphens');
 
+      const txtReadingList = 'Title: The Road\nAuthor: Cormac McCarthy\n\nTitle: Beloved\nAuthor: Toni Morrison\n';
+      const rList = await importTextBuffer(tmpArchive, Buffer.from(txtReadingList, 'utf8'), 'reading-list.txt');
+      const listCh = JSON.parse(await fs.readFile(path.join(tmpArchive, 'books', rList.work.id, 'text', '001.json'), 'utf8'));
+      const listText = listCh.blocks.map((b) => b.text).join('\n');
+      assert.ok(listText.includes('The Road') && listText.includes('Cormac McCarthy') && listText.includes('Beloved'), 'Leading Title:/Author: lines must never be dropped from plain text body');
+
       const txtSlugOnly = 'We sailed north before sunrise and charted the outer shoal.\n';
       const rSlug = await importTextBuffer(tmpArchive, Buffer.from(txtSlugOnly, 'utf8'), 'notes-on-tidal-clocks.txt');
       assert.equal(rSlug.work.title, 'Notes on Tidal Clocks');
