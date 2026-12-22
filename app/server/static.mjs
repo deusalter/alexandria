@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { safeResolve } from './fs-atomic.mjs';
 import {
@@ -13,6 +14,20 @@ import {
   prepareShellHtml,
   tokensEqual,
 } from './security.mjs';
+
+const require = createRequire(import.meta.url);
+const PDFJS_ROOT = path.dirname(require.resolve('pdfjs-dist/package.json'));
+const PDFJS_BUILD_ALLOWLIST = new Set(['pdf.min.mjs', 'pdf.worker.min.mjs']);
+const PDFJS_SUBDIR_EXTS = {
+  cmaps: new Set(['.bcmap']),
+  standard_fonts: new Set(['.pfb', '.ttf', '.otf']),
+  wasm: new Set(['.wasm', '.js']),
+};
+const PDFJS_SCRIPT_HEADERS = Object.freeze({
+  ...SCRIPT_SECURITY_HEADERS,
+  'Content-Security-Policy':
+    "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; object-src 'none'; base-uri 'none'",
+});
 
 const DEFAULT_UI_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../ui');
 const START_PATH = '/ui/index.html';
@@ -214,6 +229,45 @@ export async function serveStatic(req, res, { uiRoot = DEFAULT_UI_ROOT, token = 
       'Cache-Control': 'no-store',
     });
     res.end(isHead ? undefined : SESSION_SCRIPT_BUF);
+    return true;
+  }
+
+  // Bundled pdf.js viewer runtime, CMaps, standard fonts, and WASM scan decoders (read-only allowlist)
+  if (normalizedStaticPath.startsWith('/ui/vendor/pdfjs/')) {
+    const sub = normalizedStaticPath.slice('/ui/vendor/pdfjs/'.length);
+    const parts = sub.split('/');
+    let vendorPath = null;
+    if (parts.length === 1 && PDFJS_BUILD_ALLOWLIST.has(parts[0])) {
+      vendorPath = safeResolve(PDFJS_ROOT, 'build', parts[0]);
+    } else if (parts.length === 2 && PDFJS_SUBDIR_EXTS[parts[0]]) {
+      const ext = path.extname(parts[1]).toLowerCase();
+      if (PDFJS_SUBDIR_EXTS[parts[0]].has(ext)) {
+        vendorPath = safeResolve(PDFJS_ROOT, parts[0], parts[1]);
+      }
+    }
+    if (!vendorPath) {
+      sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
+      return true;
+    }
+    let data;
+    try {
+      data = await fs.readFile(vendorPath);
+    } catch (err) {
+      if (err && (err.code === 'ENOENT' || err.code === 'EISDIR')) {
+        sendJson(res, 404, { error: 'Not found.' }, { head: isHead });
+        return true;
+      }
+      throw err;
+    }
+    const ext = path.extname(vendorPath).toLowerCase();
+    const isJs = ext === '.js' || ext === '.mjs';
+    res.writeHead(200, {
+      ...(isJs ? PDFJS_SCRIPT_HEADERS : STATIC_SECURITY_HEADERS),
+      'Content-Type': getMimeType(vendorPath),
+      'Content-Length': String(data.length),
+      'Cache-Control': 'public, max-age=86400',
+    });
+    res.end(isHead ? undefined : data);
     return true;
   }
 
