@@ -49,8 +49,11 @@ function original(work) {
   };
 }
 
-// A line of a folded chapter was opened: the page is laid again, on the same words.
-const lay = P => { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow() : flow.settle(P); };
+// A line of a folded chapter was opened: the page is laid again, on the same words. Where pages turn, the keyboard turns them too.
+const lay = {
+  opened(P, block) { const flow = now?.reader?.flow; if (flow) flow.type.turned ? flow.reflow({ textId: P.id, block, at: 0 }) : flow.settle(P); },
+  at(P, el) { const flow = now?.reader?.flow; if (flow?.type.turned && flow.active === P) flow.reveal(P, el); },
+};
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
   A, store, api, chapter: openChapter, stuck, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, session: window.sessionStorage,

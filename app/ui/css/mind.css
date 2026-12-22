@@ -539,10 +539,11 @@ body.on-path #main > :not(.path, .reader-place) { padding-bottom: var(--path-h, 
 html .book .shut[data-block] { height: calc(3 * var(--u)); width: calc(100% * var(--long)); margin: calc(5 * var(--u)) 0; padding: 0; text-indent: 0; font-size: 0; line-height: 0; overflow: hidden; background: currentColor content-box; border: solid transparent; border-width: calc(2 * var(--u)) 0; color: var(--ink-soft); opacity: .42; cursor: pointer; box-sizing: content-box; }
 html .book :not(.shut, .text-head) + .shut[data-block] { margin-top: calc(.7 * var(--line)); }
 html .book .shut + [data-block]:not(.shut) { margin-top: calc(.55 * var(--line)); }
-html .book .shut[data-block] *, html .book .shut[data-block]::first-letter, html .book .shut[data-block]::first-line { font-size: 0 !important; line-height: 0 !important; padding: 0 !important; margin: 0 !important; background: none !important; border: 0 !important; max-height: 0; }
-html .book .shut[data-block]::before, html .book .shut[data-block]::after, .book .shut > .pn { display: none !important; }
+html .book .shut[data-block]::first-letter, html .book .shut[data-block]::first-line { font-size: 0 !important; line-height: 0 !important; padding: 0 !important; margin: 0 !important; }
+html .book .shut[data-block] *, html .book .shut[data-block]::before, html .book .shut[data-block]::after { display: none !important; } /* nothing in it is seen, reached by the keyboard, or has a note standing beside it */
+html .book.verse .stanza.shut[data-block] { margin-inline-start: var(--verse, 0px); max-width: calc(100% - var(--verse, 0px)); }
 html .book .shut[data-block]:is(:hover, :focus-visible) { opacity: 1; color: var(--accent); }
-html .book .shut:has(mark) { color: var(--p-you); opacity: .9; }
+html .book .shut[data-block]:has(mark):not(:hover, :focus-visible) { color: var(--p-you); opacity: .9; }
 
 /* a rearrangement is watched: what stays travels, what is new comes in */
 ::view-transition-group(*) { animation-duration: var(--m-3); animation-timing-function: cubic-bezier(.3, .7, .2, 1); }

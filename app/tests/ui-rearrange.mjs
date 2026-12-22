@@ -232,6 +232,85 @@ try {
     must((await shut.count()) === 0 && (await words()) === before, 'it is not as it was');
   });
 
+  await runner.check('a folded chapter by keyboard: line after line, page after page, and a line you marked is yours', async () => {
+    const text = book('Letters to a Tide').texts[0],
+      marked = text.blocks[5];
+    await post('/api/annotations', {
+      textId: text.id,
+      block: marked.id,
+      start: 0,
+      end: 5,
+      quote: marked.text.slice(0, 5),
+      kind: 'note',
+      note: 'Mine',
+    });
+    await at('reader/' + text.id);
+    await page.waitForSelector('mark');
+    await page.keyboard.press('y');
+    await page
+      .getByRole('radio', { name: 'Turn' })
+      .or(page.getByRole('button', { name: 'Turn' }))
+      .first()
+      .click();
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.reading-host.turning');
+    const keep = text.blocks.filter((_, i) => i % 3 === 1).map(b => b.id);
+    const [r] = await direct('page.fold', { text: text.id, keep });
+    must(r.status === 'applied', r.why);
+    await page.locator('.shut').first().waitFor();
+    const line = await page.evaluate(id => {
+      const mine = document.querySelector(`[data-block="${id}"]`),
+        other = [...document.querySelectorAll('.shut')].find(el => !el.querySelector('mark'));
+      return {
+        shut: mine.classList.contains('shut'),
+        mine: getComputedStyle(mine).color,
+        other: getComputedStyle(other).color,
+        note: [...document.querySelectorAll('.margin.right > *')].some(n => !n.hidden),
+      };
+    }, marked.id);
+    must(line.shut && line.mine !== line.other && !line.note, JSON.stringify(line));
+    // Tab goes from line to line, and the page with it.
+    const lines = await page.evaluate(() => [...document.querySelectorAll('.shut')].map(el => el.dataset.block));
+    await page.locator('.shut').first().focus();
+    let turned = 0;
+    for (let i = 1; i < lines.length; i++) {
+      await page.keyboard.press('Tab');
+      const now = await page.evaluate(() => {
+        const el = document.activeElement,
+          col = el.closest('.column'),
+          c = col?.getBoundingClientRect(),
+          r = el.getBoundingClientRect();
+        return {
+          id: el.dataset.block,
+          x: col?.scrollLeft,
+          seen: !!c && r.left >= c.left - 2 && r.left < c.right && r.top >= c.top - 2 && r.bottom <= c.bottom + 2,
+        };
+      });
+      must(now.id === lines[i] && now.seen, `line ${i}: ${JSON.stringify(now)}`);
+      turned = now.x;
+    }
+    must(turned > 0, 'the chapter is on one page only');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(id => !document.querySelector(`[data-block="${id}"]`).classList.contains('shut'), lines.at(-1));
+    must(
+      await page.evaluate(id => {
+        const el = document.querySelector(`[data-block="${id}"]`),
+          c = el.closest('.column').getBoundingClientRect(),
+          r = el.getBoundingClientRect();
+        return r.left >= c.left - 2 && r.left < c.right;
+      }, lines.at(-1)),
+      'what you opened is on another page',
+    );
+    // Another change by an agent leaves open what you opened.
+    await direct('tokens.tune', { leading: 1.6 });
+    must(
+      !(await page.evaluate(id => document.querySelector(`[data-block="${id}"]`).classList.contains('shut'), lines.at(-1))),
+      'it is shut again',
+    );
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForFunction(() => !document.querySelector('.shut'));
+  });
+
   await runner.check('shelves of its own in the Library, until you choose another order', async () => {
     const groups = [
       { name: 'Kept accounts', ids: [book('A Winter Ledger').id] },

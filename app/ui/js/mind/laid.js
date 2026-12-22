@@ -42,8 +42,8 @@ export const LAID = {
         ? `“${p.text}” is not in your archive.`
         : oneOf(p.keep, 1, 4000, 'paragraphs') ||
           (p.keep.every(id => chapterOf(id) === p.text) ? null : 'Those paragraphs are not all in that chapter.'),
-    said: p => `folded ${bookName(p.text)} to ${n(p.keep.length, 'paragraph')}`,
-    short: p => `folded to ${n(p.keep.length, 'paragraph')}`,
+    said: p => `folded ${bookName(p.text)} to ${n(new Set(p.keep).size, 'paragraph')}`,
+    short: p => `folded to ${n(new Set(p.keep).size, 'paragraph')}`,
     goes: p => (here(p.text) ? null : hrefFor(p.text)),
     in: p => here(p.text),
   },

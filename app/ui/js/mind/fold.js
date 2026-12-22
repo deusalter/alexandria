@@ -1,46 +1,55 @@
 /* A chapter folded to its argument by an agent (page.fold): the paragraphs that carry it stand as they are, and each of
    the others is a thin line as long as it is. Every word stays where it was, and pressing a line opens it. */
+import { A } from '../archive.js';
 import { hand } from '../hand.js';
 
 const SAY = ['role', 'tabindex', 'aria-expanded', 'aria-label'];
-const opened = new Set(); // paragraphs you opened yourself
+const opened = new Set(); // paragraphs you opened yourself, or came for
 let last = null; // the fold in force
+const same = (a, b) => a?.text === b?.text && String(a?.keep) === String(b?.keep);
 
-const again = (el, yes) => {
-  el.classList.toggle('shut', yes);
-  if (!yes) return SAY.forEach(a => el.removeAttribute(a));
-  const words = el.textContent.trim();
+function shut(el) {
+  const words = (el._text || el.textContent).trim();
   el.style.setProperty('--long', Math.min(1, 0.08 + words.length / 900));
+  el._was = SAY.map(a => el.getAttribute(a));
   const say = ['button', '0', 'false', words.split(/\s+/).slice(0, 8).join(' ') || 'A picture'];
   SAY.forEach((a, i) => el.setAttribute(a, say[i]));
-};
+  el.classList.add('shut');
+}
+function open(el) {
+  el.classList.remove('shut');
+  SAY.forEach((a, i) => (el._was[i] == null ? el.removeAttribute(a) : el.setAttribute(a, el._was[i])));
+}
 
-/** Folds a chapter that has been set, or opens it again. lay is called when a line was pressed. */
+/** Folds a chapter that has been set, or opens it again. lay is told when a line was opened, and when the keyboard is at one. */
 export function fold(P, lay) {
   const laid = hand.layout.laid.fold;
-  if (laid !== last) opened.clear();
-  last = laid;
+  if (!hand.holding) {
+    if (!same(laid, last)) opened.clear();
+    last = laid || null;
+  }
   const keep = laid?.text === P.id && laid.keep.some(id => P.blocks.has(id)) && new Set(laid.keep);
-  const asked = decodeURIComponent(location.hash.split('?at=')[1] || ''); // a paragraph you came for is not shut
+  const asked = decodeURIComponent(location.hash.split('?at=')[1] || '');
+  if (keep) opened.add(A.get(asked)?.target || asked); // what you came for is not shut
   for (const [id, { el }] of P.blocks) {
-    const shut = !!keep && !keep.has(id) && !opened.has(id) && id !== asked;
-    if (shut !== el.classList.contains('shut')) again(el, shut);
-    if (!shut || el._opens) continue;
+    const yes = !!keep && !keep.has(id) && !opened.has(id) && !el.matches('.break');
+    if (yes !== el.classList.contains('shut')) (yes ? shut : open)(el);
+    if (!yes || el._opens) continue;
     el._opens = true;
-    const open = e => {
+    const press = e => {
       if (!el.classList.contains('shut') || (e.key && !['Enter', ' '].includes(e.key))) return;
       e.preventDefault();
       e.stopPropagation();
       opened.add(id);
-      again(el, false);
-      lay(P);
-      if (e.key) {
-        el.tabIndex = -1;
-        el.focus({ preventScroll: true });
-      }
+      open(el);
+      lay.opened(P, id);
+      if (!e.key) return;
+      if (el.tabIndex < 0) el.tabIndex = -1;
+      el.focus({ preventScroll: true });
     };
-    el.addEventListener('click', open, true);
-    el.addEventListener('keydown', open);
+    el.addEventListener('click', press, true);
+    el.addEventListener('keydown', press);
+    el.addEventListener('focus', () => el.classList.contains('shut') && lay.at(P, el));
   }
 }
 
