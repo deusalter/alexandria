@@ -32,8 +32,8 @@ const GRAPHS = [
   },
 ];
 
-// Small, and patient: a machine without a graphics card draws a full window about once a second.
-const SMALL = { width: 360, height: 240 }, SHOWN = { width: 420, height: 260 };
+// Very small, and patient: a machine without a graphics card pays for every point it draws.
+const SMALL = { width: 180, height: 120 }, SHOWN = { width: 210, height: 130 };
 const PATIENCE = process.env.CI ? 90000 : 40000;
 
 const runner = createRunner();
@@ -137,8 +137,8 @@ async function testGraph(browser, baseUrl, spec) {
     if (atRest.pending !== 0) throw new Error(`expected 0 pending rAFs at rest, got ${atRest.pending}`);
 
     // 2. Pointer move wakes it, then it settles again
-    await page.mouse.move(170, 110);
-    await page.mouse.move(190, 125);
+    await page.mouse.move(85, 55);
+    await page.mouse.move(95, 62);
     await page.waitForFunction(
       (prev) => document.getElementById('g').contentWindow.__rafTrack.count > prev,
       atRest.count,
@@ -172,8 +172,8 @@ async function testGraph(browser, baseUrl, spec) {
     );
 
     // 4. Hiding stops it at once; resize while hidden + show draws immediately at new size
-    await page.mouse.move(175, 115);
-    await page.mouse.move(195, 130);
+    await page.mouse.move(88, 57);
+    await page.mouse.move(98, 65);
     await page.evaluate(() => { document.getElementById('g').hidden = true; });
     await waitQuiet(page, 180, 5000);
     const hiddenSnap = await page.evaluate(() => {
