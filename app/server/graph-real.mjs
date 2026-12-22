@@ -216,6 +216,14 @@ function workYear(w, todayYear) {
   return yearFrom(w && w.acquired, todayYear);
 }
 
+export function formatSharedWordsWhy(words) {
+  const list = Array.isArray(words) ? words.filter(Boolean) : [];
+  if (list.length === 0) return 'Both use similar words.';
+  if (list.length === 1) return `Both use ${list[0]}.`;
+  if (list.length === 2) return `Both use ${list[0]} and ${list[1]}.`;
+  return `Both use ${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}.`;
+}
+
 /**
  * Compute distinctive cross-work textual relations and per-work keywords.
  * Explains every cross-work edge in one sentence naming the shared distinctive words.
@@ -382,12 +390,11 @@ function computeTextualRelations(works, texts) {
     byChap.set(c.hi, cbCount + 1);
 
     const shownWords = c.words.slice(0, 5).map((x) => x[0]);
-    const totalWords = c.words.length;
     const kind = wpCount === 0 ? 'bridges' : 'echoes';
     const weight = wpCount === 0
       ? Math.min(0.95, Math.max(0.55, 0.48 + c.dot * 2.2))
       : Math.min(0.75, Math.max(0.38, 0.32 + c.dot * 2.0));
-    const why = `Shared distinctive vocabulary (${totalWords} terms): ${shownWords.join(', ')}`;
+    const why = formatSharedWordsWhy(shownWords);
     links.push({
       fromId: texts[c.lo].id,
       toId: texts[c.hi].id,
