@@ -170,7 +170,16 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
     last = x.date;
     const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
-    if (yoursId) row.firstChild.append(h('a', { class: 'db-then', href: daysHref(yoursId), 'aria-label': 'Earlier days' }, 'Earlier'));
+    if (yoursId) (row.querySelector('.db-date > span') || row.firstChild).append(h('a', { class: 'db-then', href: daysHref(yoursId), 'aria-label': 'Earlier days',
+      onclick: async e => { // what you have just written goes first
+        const k = kept.get(yoursId);
+        if (!k || !(unsaved(k) || k.busy) || e.ctrlKey || e.metaKey || e.shiftKey) return;
+        e.preventDefault();
+        await send(k);
+        for (let i = 0; k.busy && i < 40; i++) await new Promise(r => setTimeout(r, 50));
+        if (unsaved(k)) await send(k);
+        go(daysHref(k.id));
+      } }, 'Earlier'));
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
@@ -264,7 +273,7 @@ function grouped(days, order) {
   }
   return x => monthOf(x.date);
 }
-const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
+export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
 const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date ? h('h3', null, m.title) : null);
 /** Opens the note a day links to. */
 async function follow(target) {

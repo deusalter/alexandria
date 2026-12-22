@@ -15,7 +15,7 @@ export const when = t => { if (!t) return ''; const day = iso(new Date(t)); retu
     Only what stands near a fork is shown; the rest opens where you press it. whole: all of it is shown. */
 export function same(text, { title, path, first, last, whole = false }) {
   const head = first && /^\s*# +(.+?)\s*(\n|$)/.exec(text), said = head && head[1] === title ? text.slice(head[0].length) : text;
-  const all = /\.(md|txt)$/i.test(path) ? blocksOf(said).map(b => () => draw(b, said, plain)) : said.split('\n').filter(p => p.trim()).map(p => () => h('p', null, p));
+  const all = /\.(md|markdown|txt)$/i.test(path) ? blocksOf(said).map(b => () => draw(b, said, plain)) : said.split('\n').filter(p => p.trim()).map(p => () => h('p', null, p));
   const el = h('div', { class: 'tw-same sheet' }), paras = list => list.map(f => f());
   const before = first ? 0 : FEW, after = last ? 0 : FEW;
   if (whole || all.length <= before + after + 1) el.append(...paras(all));

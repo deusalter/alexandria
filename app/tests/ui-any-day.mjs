@@ -113,15 +113,39 @@ try {
     await page.waitForFunction(() => /Seven boats/.test(document.querySelector('.db-day[data-id="h-2026-12-10"]')?.textContent || ''));
     must(fs.readFileSync(yours, 'utf8') === fog('Seven boats went out.'), 'the file');
   });
+  await runner.check('one passage of an earlier day goes into a day of the daybook, and the top of its file stays', async () => {
+    fs.writeFileSync(yours, fog('Nine boats went out.\n\nNone came back.'));
+    await goTo('#library'); await goTo('#days/memory/yours/2026-12-10-fog.md'); await page.waitForFunction(() => /None came back/.test(document.querySelector('.tw-text')?.textContent));
+    await page.keyboard.press('Home'); await page.locator('.ed-row').last().click(); await shows('Five boats');
+    await side(1).press('Enter'); await button('Put together').press('Enter');
+    must((await page.inputValue('.tw-hand')) === 'Five boats went out.\n', 'made: ' + JSON.stringify(await page.inputValue('.tw-hand')));
+    await page.keyboard.press('Control+End'); await page.keyboard.type('Fog.');
+    // another day and back: what was pressed and written is still there
+    await page.locator('.ed-row').first().click(); await page.waitForSelector('.tw-fork');
+    await page.locator('.ed-row').last().click(); await shows('Five boats');
+    await button('Put together').press('Enter');
+    must((await page.inputValue('.tw-hand')).endsWith('Fog.'), 'what you wrote is gone');
+    await button('Keep this').press('Enter');
+    await page.waitForFunction(() => /Fog\./.test(document.querySelector('.db-day[data-id="h-2026-12-10"]')?.textContent || ''));
+    must(fs.readFileSync(yours, 'utf8') === fog('Five boats went out.') + 'Fog.', fs.readFileSync(yours, 'utf8'));
+  });
+  await runner.check('a note kept beside, or brought back from nothing, is in its folder at once', async () => {
+    fs.unlinkSync(file('Gone'));
+    await goTo('#human-memory/f/Bar'); await page.waitForFunction(() => /Late/.test(document.querySelector('#main').textContent));
+    await goTo('#days/memory/notes/Bar/Gone.md'); await button('Bring it back').press('Enter'); await at('Gone');
+    await goTo('#human-memory/f/Bar'); await page.waitForFunction(() => /Gone/.test(document.querySelector('#main').textContent));
+  });
   await runner.check('forgetting asks once, begins on the answer that keeps them, and leaves the page itself', async () => {
-    const now = read('Forget'), kept = () => fs.readdirSync(path.join(srv.archiveDir, 'history', 'days')).filter(d => fs.readFileSync(path.join(srv.archiveDir, 'history', 'days', d), 'utf8').includes('Bar/Forget.md')).length;
-    await open('Forget'); await button('Forget these days').press('Enter');
+    await open('Forget'); await button('Bring it back').press('Enter'); await at('Forget'); // which leaves a copy in the trash
+    const now = read('Forget'), copies = () => fs.readdirSync(path.join(srv.archiveDir, '.trash')).filter(f => f.endsWith('Bar__Forget.md')).length, kept = () => fs.readdirSync(path.join(srv.archiveDir, 'history', 'days')).filter(d => fs.readFileSync(path.join(srv.archiveDir, 'history', 'days', d), 'utf8').includes('Bar/Forget.md')).length;
+    must(copies() === 1, 'copies in the trash: ' + copies());
+    await goTo('#library'); await goTo('#days/memory/notes/Bar/Forget.md'); await button('Forget these days').press('Enter');
     must((await page.evaluate(() => document.activeElement.textContent)) === 'Keep them', 'the focus');
     await page.keyboard.press('Escape');
     must((await button('Forget these days').count()) === 1 && kept() > 0, 'Escape did not keep them');
     await button('Forget these days').press('Enter'); await button('Forget them').press('Enter');
     await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent));
-    must(read('Forget') === now && kept() === 0, 'days left: ' + kept());
+    must(read('Forget') === now && kept() === 0 && copies() === 0, 'left: ' + kept() + ', ' + copies());
   });
   await runner.check('a page with no earlier days says so, and leads back', async () => {
     await goTo('#days/memory/notes/Bar/New.md'); await page.waitForFunction(() => /No earlier days yet/.test(document.querySelector('#main').textContent) && location.hash.includes('New'));

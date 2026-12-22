@@ -5,7 +5,7 @@ import { A, api, refresh } from '../archive.js';
 import { clock, inside, none, same, when } from '../beside.js';
 import { h } from '../dom.js';
 import { edge } from '../edge.js';
-import { iso, longDate } from '../mind/daybook.js';
+import { iso, isYours, longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { changes, forks, together, words } from '../two.js';
@@ -16,13 +16,13 @@ const written = new Map(); // what you made by hand and have not kept yet, by th
 
 export function mount(main, route, ctx) {
   const asked = (route.arg || '').split('/').map(decodeURIComponent).join('/');
-  let path = asked.includes('/') ? asked : null, isNote = false; // a day of the daybook is asked for by its id
+  let path = asked.includes('/') ? asked : null, yours = null; // a day of the daybook is asked for by its id
   const head = h('header', { class: 'tw-head' }), tops = h('div', { class: 'tw-tops' }), text = h('div', { class: 'tw-text' });
   const scroll = h('div', { class: 'tw scroller', tabindex: '0', role: 'group', 'aria-label': 'Now, and the day you chose' }, text);
   const side = h('aside', { class: 'dy-side' }), page = h('div', { class: 'page two days' }, head, tops, scroll, side);
   main.append(page);
   let all = null, list = [], strip = null, open = null, parts = [], picks = [], back = null, gone = false, busy = false, turn = 0;
-  const kept = new Map(); // version → what the archive said of it
+  const kept = new Map(), taken = new Map(); // version → what the archive said of it, and what you pressed in it
 
   const press = (label, act, cls = '') => h('button', { type: 'button', class: 'mbt ' + cls, onclick: act }, label);
   const home = () => (all?.currentExists && all.openRoute) || '#human-memory';
@@ -38,7 +38,7 @@ export function mount(main, route, ctx) {
     busy = true;
     try { await what(); }
     catch (e) {
-      if (e.status === 409) { kept.clear(); await read(open?.version.id, back && page.querySelector('.tw-hand')?.value); toast('It has just changed. Look again.', 6000); }
+      if (e.status === 409) { kept.clear(); taken.clear(); await read(open?.version.id, back && page.querySelector('.tw-hand')?.value); toast('It has just changed. Look again.', 6000); }
       else toast('Not saved. Try again.');
     }
     busy = false;
@@ -61,7 +61,7 @@ export function mount(main, route, ctx) {
   });
 
   function fork(x, i) {
-    const one = (which, a, b) => h('button', { type: 'button', class: 'tw-side', 'aria-pressed': String(picks[i] === which), 'aria-label': none(a) ? 'Nothing here' : null,
+    const one = (which, a, b) => !yours ? h('div', { class: 'tw-side', 'aria-label': none(a) ? 'Nothing here' : null }, inside(a, b)) : h('button', { type: 'button', class: 'tw-side', 'aria-pressed': String(picks[i] === which), 'aria-label': none(a) ? 'Nothing here' : null,
       onclick: e => {
         picks[i] = picks[i] === which ? undefined : which;
         [...row.children].forEach((s, k) => s.setAttribute('aria-pressed', String(picks[i] === ['mine', 'theirs'][k])));
@@ -76,7 +76,7 @@ export function mount(main, route, ctx) {
     const v = open.version, d = new Date(v.at), day = dayOf(v), here = open.currentExists, apart = parts.some(x => !('same' in x));
     let n = 0;
     page.classList.toggle('alone', !here); page.classList.toggle('taking', picks.some(p => p === 'theirs'));
-    head.replaceChildren(h('h1', null, name()), ...(here && apart ? [press('Keep beside', beside), isNote ? press('Put together', byHand, 'tw-go') : null].filter(Boolean) : []));
+    head.replaceChildren(h('h1', null, name()), ...(here && apart ? [press('Keep beside', beside), yours ? press('Put together', byHand, 'tw-go') : null].filter(Boolean) : []));
     const then = h('div', null, h('div', { class: 'tw-who' }, h('b', null, longDate(day)), h('span', null, WEEK[new Date(day + 'T12:00').getDay()] + ', ' + clock(d))), here && !apart ? null : press('Bring it back', bringBack, 'tw-keep'));
     tops.replaceChildren(...(here ? [h('div', null, h('div', { class: 'tw-who' }, h('b', null, 'Now'), h('span', null, when(open.current.mtime))))] : []), then);
     text.replaceChildren(...parts.map((x, i) => ('same' in x ? same(x.same, { title: name(), path, first: i === 0, last: i === parts.length - 1, whole: !here || !apart }) : fork(x, n++))));
@@ -85,7 +85,8 @@ export function mount(main, route, ctx) {
   }
   /** Today's page with the passages you want again, yours to finish by hand before it is kept. */
   function byHand(given) {
-    const made = together(parts, parts.filter(x => !('same' in x)).map((_, i) => (picks[i] === 'theirs' ? { theirs: true } : { mine: true })));
+    const all = together(parts, parts.filter(x => !('same' in x)).map((_, i) => (picks[i] === 'theirs' ? { theirs: true } : { mine: true })));
+    const made = open.domain === 'memory' && /^\uFEFF?---/.test(open.currentText) ? all.replace(/^[ \t]*\n/, '') : all; // the line under the top of its file is not one of yours
     const from = path + '\n' + made, box = h('textarea', { class: 'tw-hand', 'aria-label': name(), spellcheck: 'true' });
     box.value = typeof given === 'string' ? given : written.get(from) ?? made;
     if (typeof given === 'string') written.set(from, given);
@@ -95,8 +96,9 @@ export function mount(main, route, ctx) {
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); } });
     const save = () => act(async () => {
       const content = /\r\n/.test(open.currentText) ? box.value.replace(/\n/g, '\r\n') : box.value;
+      const was = await yours.was();
       await api('POST', '/api/history/snapshot', { name: 'Before an earlier day was put together' }); // the page as it stands is one of its days
-      await api('PUT', '/api/notes/file', { path: path.slice('memory/notes/'.length), content, expectedRev: open.currentRev });
+      await yours.put(content, was);
       written.delete(from); await fresh();
       if (!gone) go(home(), { replace: true });
       toast('Kept.');
@@ -107,6 +109,19 @@ export function mount(main, route, ctx) {
     fit(); box.focus({ preventScroll: true }); box.setSelectionRange(0, 0); scroll.scrollTop = 0;
   }
 
+  /** How a page of yours is written: a note, or a day of the daybook. Before anything else, that it is still the one you see. */
+  const unchanged = async () => { if ((await api('GET', '/api/history/page?path=' + encodeURIComponent(path))).currentRev !== open.currentRev) throw Object.assign(new Error('changed'), { status: 409 }); };
+  function writer() {
+    if (/^memory\/notes\/.+\.(md|markdown|txt)$/i.test(path))
+      return { was: unchanged, put: content => api('PUT', '/api/notes/file', { path: path.slice('memory/notes/'.length), content, expectedRev: open.currentRev }) };
+    const id = all.domain === 'memory' && decodeURIComponent((all.openRoute || '').split('/')[1] || ''), m = id && A.get(id);
+    if (!m || !isYours(m)) return null;
+    const at = '/api/memory/' + encodeURIComponent(id);
+    return {
+      was: async () => { const { body } = await api('GET', at); await unchanged(); if (!open.currentText.endsWith(body)) throw Object.assign(new Error('changed'), { status: 409 }); return body; },
+      put: (body, was) => api('PUT', at, { body, was }),
+    };
+  }
   const get = id => { if (!kept.has(id)) kept.set(id, api('GET', '/api/history/page/version?path=' + encodeURIComponent(path) + '&versionId=' + encodeURIComponent(id))); return kept.get(id); };
   async function choose(id, given) {
     const mine = ++turn;
@@ -116,7 +131,9 @@ export function mount(main, route, ctx) {
     let got;
     try { got = await get(id); } catch (e) { kept.delete(id); if (mine === turn && !gone) toast('It could not be read.'); return; }
     if (mine !== turn || gone) return;
-    open = got; picks = [];
+    open = got;
+    if (!taken.has(id)) taken.set(id, []);
+    picks = taken.get(id);
     const lines = got.diff.length || got.currentText === got.text ? got.diff : [{ type: 'removed', text: got.currentText }, { type: 'added', text: got.text }]; // too long to go through line by line
     const cut = got.domain === 'memory' ? words(got.currentExists ? lines : got.text.split(/\r?\n/).map(t => ({ type: 'same', text: t }))) : lines;
     parts = got.currentExists ? forks(cut.length ? cut : [{ type: 'same', text: got.text }]) : [{ same: got.domain === 'memory' ? cut.map(x => x.text).join('\n') : got.text }];
@@ -130,7 +147,7 @@ export function mount(main, route, ctx) {
       const box = h('div', { class: 'dy-ask', role: 'group', 'aria-label': 'Forget these days' }, h('p', null, 'Every earlier day of this page goes, for good.' + (all.currentExists ? ' The page itself stays.' : '') + ' This cannot be undone.'),
         press('Forget them', () => act(async () => {
           await api('POST', '/api/history/forget', { path });
-          toast('Forgotten.'); kept.clear(); open = null; await read();
+          toast('Forgotten.'); kept.clear(); taken.clear(); open = null; await read();
         })), no);
       ask.replaceWith(box); no.focus();
       box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); no.click(); } });
@@ -142,13 +159,13 @@ export function mount(main, route, ctx) {
     try { all = await api('GET', '/api/history/page?' + (path ? 'path=' : 'ref=') + encodeURIComponent(path || asked)); }
     catch (e) { if (!gone) empty('It could not be read', press('Try again', () => { page.replaceChildren(head, tops, scroll, side); read(); }, 'main big')); return; }
     if (gone) return;
-    path = all.path; isNote = path.startsWith('memory/notes/') && path.endsWith('.md');
+    path = all.path; yours = writer();
     list = changes(all);
     if (!list.length) return empty('No earlier days yet', h('a', { class: 'mbt main big', href: home() }, all.currentExists ? 'Back to the page' : 'Notes'));
     const first = list.find(v => v.id === want) || list[0];
     strip?.destroy();
     strip = edge(list.map(v => ({ key: v.id, at: v.source === 'snapshot' ? v.day + 'T' + (new Date(v.at).toTimeString().slice(0, 8)) : v.at, words: v.words })), { chosen: first.id, choose, now: all.currentExists ? all.currentWords : null });
-    side.replaceChildren(strip.el, forget());
+    side.replaceChildren(strip.el, ...(all.versions.some(v => v.source === 'manuscript-version') ? [] : [forget()])); // the versions you keep in the Studio are not days
     await choose(first.id, given);
     if (!gone && !page.contains(document.activeElement)) side.querySelector('.ed-list').focus({ preventScroll: true });
   }
