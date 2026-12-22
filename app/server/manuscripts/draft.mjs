@@ -40,6 +40,8 @@ import {
   listTrashedChapterNs,
   trashChapterFile,
 } from './trash.mjs';
+import { isDay, noteWriting, readCame } from './days.mjs';
+import { wordsIn } from '../../ui/studio/count.js';
 import {
   createVersionSnapshot,
   deriveOrderFromMeta,
@@ -55,6 +57,7 @@ const ALLOWED_PATCH_KEYS = new Set([
   'byline',
   'targetWords',
   'dayTarget',
+  'targetDate',
   'style',
   'beside',
 ]);
@@ -482,6 +485,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
   validateOrder(body.order);
   const baseByN = parseChapterMap(body.base, 'base', { allowNull: true });
   const textsByN = parseChapterMap(body.texts, 'texts', { requireString: true });
+  const came = readCame(body.came);
 
   const now = options.now ?? Date.now();
   const sittingGapMs = options.sittingGapMs ?? SITTING_GAP_MS;
@@ -639,6 +643,19 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
     const hasStructureChange = prevOrderJson !== nextOrderJson;
     const hasAnyChange = hasTextChange || hasStructureChange;
 
+    // For the record of writing days: each text that changes here, and words that changed since the last save by another hand.
+    const written = [];
+    let elsewhere = 0;
+    const foundElsewhere = (ch, rev, words) => {
+      if (ch && typeof ch.rev === 'string' && ch.rev !== rev && Number.isFinite(Number(ch.words))) elsewhere += Math.max(0, words - Number(ch.words));
+    };
+    for (const [n, read] of diskReadsByN) {
+      const gone = !textsByN.has(n);
+      written.push({ n, before: read.text ?? '', after: gone ? '' : textsByN.get(n) });
+      foundElsewhere(existingByN.get(n), read.rev, wordCount(read.text));
+    }
+    for (const [n, text] of textsByN) if (!diskReadsByN.has(n)) written.push({ n, before: '', after: text });
+
     // 2. Phase 1: Automatic version snapshot (Rule 6) BEFORE mutating any manuscript files.
     const lastSaveAt = getLastSaveTime(archiveDir, msId);
     const isNewSitting = lastSaveAt === undefined || now - lastSaveAt >= sittingGapMs;
@@ -691,6 +708,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       );
       for (const [n, info] of freshList) {
         untouchedFreshByN.set(n, info);
+        foundElsewhere(existingByN.get(n), info.rev, info.words);
       }
     }
 
@@ -813,6 +831,10 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
           await trashUnaccountedFileAtTarget(archiveDir, msDir, targetFile, null);
           await atomicWriteFile(targetPath, buf);
           await cacheChapterStat(targetPath, chRev, chWords);
+          if (trashed) {
+            written.push({ n, before: '', after: buf.toString('utf8') });
+            came.push({ how: 'restored', words: wordsIn(buf.toString('utf8')) });
+          }
           editedNow = true;
         }
       }
@@ -898,6 +920,13 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
       recordSaveTime(archiveDir, msId, now);
     }
 
+    const standing = async () => {
+      let n = written.reduce((sum, w) => sum + wordsIn(w.before), 0);
+      for (const ch of nextChapters) if (!written.some((w) => w.n === ch.n)) n += wordsIn((await readChapterBytes(msDir, ch)).text);
+      return n;
+    };
+    noteWriting(archiveDir, msId, { changes: written, came, fresh: isNewSitting, elsewhere, stood: standing, now });
+
     return {
       manuscript: updatedMeta,
       revs,
@@ -909,7 +938,7 @@ export async function saveDraft(archiveDir, msId, body, options = {}) {
 
 /**
  * PATCH /api/manuscripts/:id
- * Body: `{ title?, byline?, targetWords?, dayTarget?, style?, beside? }`
+ * Body: `{ title?, byline?, targetWords?, dayTarget?, targetDate?, style?, beside? }`
  */
 export async function patchManuscript(archiveDir, msId, body) {
   assertManuscriptId(msId);
@@ -964,6 +993,13 @@ export async function patchManuscript(archiveDir, msId, body) {
       }
     }
     patch.dayTarget = body.dayTarget;
+  }
+
+  if ('targetDate' in body) {
+    if (body.targetDate !== null && !isDay(body.targetDate)) {
+      throw httpError(400, 'targetDate must be a day like 2027-03-01, or null.');
+    }
+    patch.targetDate = body.targetDate;
   }
 
   if ('style' in body) {
@@ -1099,6 +1135,8 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
 
     const filesToTrashAfterMeta = [];
     const activeFilesLower = new Set();
+    const written = [];
+    const standing = async (ch) => (ch ? (await readChapterBytes(msDir, ch)).text : '');
 
     if (targetN !== null) {
       // Single-chapter restore
@@ -1110,6 +1148,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
       const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
       const targetFile = chapterFileName(targetN, vEntry.title);
       const targetPath = safeResolve(msDir, targetFile);
+      written.push({ n: targetN, before: await standing(existing), after: buf.toString('utf8') });
 
       if (oldFile && oldFile !== targetFile && isSameFileName(oldFile, targetFile)) {
         await renameCaseOnly(msDir, oldFile, targetFile);
@@ -1201,6 +1240,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         const n = Number(ch.n);
         if (versionNs.has(n)) continue;
         const read = await readChapterBytes(msDir, ch);
+        written.push({ n, before: read.text, after: '' });
         if (read.exists && read.file) {
           filesToTrashAfterMeta.push(read.file);
         }
@@ -1218,6 +1258,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
         totalWords += words;
 
         const existing = existingByN.get(n) || null;
+        written.push({ n, before: await standing(existing), after: buf.toString('utf8') });
         const oldFile = existing && typeof existing.file === 'string' ? existing.file : null;
         const targetFile = chapterFileName(n, vEntry.title);
         const targetPath = safeResolve(msDir, targetFile);
@@ -1292,6 +1333,7 @@ export async function restoreVersion(archiveDir, msId, versionId, body = {}, opt
     }
 
     recordSaveTime(archiveDir, msId, now);
+    noteWriting(archiveDir, msId, { changes: written, restored: true, now });
     return buildDraftResponse(archiveDir, msId);
   });
 }

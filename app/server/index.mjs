@@ -36,6 +36,7 @@ import {
   startHistoryScheduler,
   stopHistoryScheduler,
 } from './history/engine.mjs';
+import { noted } from './manuscripts/days.mjs';
 import {
   ensureDiscoveryScheduler,
   recordArchiveActivity,
@@ -375,6 +376,7 @@ export async function startServer({
           if (typeof server._waitForMutations === 'function') {
             await server._waitForMutations();
           }
+          await noted();
           await stopSyncMonitor(resolvedArchiveDir).catch(() => {});
           await archiveIndex.stopColdWorker().catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});

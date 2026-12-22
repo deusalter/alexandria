@@ -177,7 +177,7 @@ export function replace(state, order, texts) {
 export const entries = (order) => order.map((e) => e.n == null ? { kind: 'part', n: e.part, title: e.title || '' } : { kind: 'chapter', n: e.n, title: e.title || '' });
 
 // Words as a person counts them: not the notes to self, not the marks.
-export const wordsIn = (text) => (text.replace(/<!--[\s\S]*?-->|\[\^[^\]\s]+\]:?|\uE000[\uE002\uE003][\uE010-\uE019]+\uE001/g, ' ').match(/[\p{L}\p{N}]+(?:['’.,\-‑][\p{L}\p{N}]+)*/gu) || []).length;
+export { wordsIn } from './count.js';
 
 // ---- scenes: what stands between two breaks inside a chapter ----
 const BREAK = /^\s*(\*\s?\*\s?\*|#)\s*$/;
