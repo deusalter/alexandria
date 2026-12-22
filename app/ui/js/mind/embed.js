@@ -4,7 +4,6 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { ask, isNote, stem, toNote } from './folders.js';
 import { blocksOf, draw } from './markdown.js';
-import { pages } from './pdf.js';
 
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const PDF = /\.pdf$/i;
@@ -296,7 +295,7 @@ export function renderEmbed(rawTarget, explicitAlt, { P, currentPath, embedsList
       h('a', { class: 'md-embed-from wl', href: toNote(resolvedPath) }, title),
       body,
     );
-    pages(P, rawUrl(resolvedPath), body, { onlyPage: parsed.pdfPage }).then(
+    import('./pdf.js').then(m => m.pages(P, rawUrl(resolvedPath), body, { onlyPage: parsed.pdfPage })).then(
       el => el && wrap.isConnected && body.replaceChildren(el),
       () => {},
     );
