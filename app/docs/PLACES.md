@@ -46,6 +46,8 @@ What an agent arranged is in `hand.layout`; a place reads it when it is drawn.
 | `address` | the address changed and nothing needs drawing | |
 | `theme` | the theme or the light changed | `{ id, light, chosen }`; `chosen` when the person chose it |
 | `archive:changed` | something was written to the archive, or it was read again | `{ changes: [{ kind, action, id, workId, textId }] }`; an empty list means anything may have changed |
+| `errands`, `errands:changed` | the list of errands was read (`errands.list` in `errands.js`); one of them changed on the server | |
+| `taken` | what you took from an errand has changed: the Reader puts it into the margin | |
 | `selection` | words were selected on a page, or let go | `{ page, quote }`; an empty quote when let go |
 
 The shell does not draw on `archive:changed`. Whoever wrote something decides what to draw.

@@ -481,7 +481,7 @@ async function readParts(archiveDir, id, controller) {
         ref: textId,
         workId: part.workId,
         kind: 'text',
-        title: [now.work.title, list[0].chapter].filter(Boolean).join(' · '),
+        title: [now.work.title, list[0].chapter].filter(Boolean).join(', '),
         text: list.map((p) => p.words).join('\n\n'),
       })),
       excluded: now.excluded,

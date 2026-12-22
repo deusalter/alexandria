@@ -154,7 +154,7 @@ export function sent(host) {
   }).catch(e => { list.replaceChildren(h('p', { class: 'see-none' }, e.message), word('Try again', load)); });
 
   function entry(r) {
-    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.map(titled).filter(Boolean))];
+    const id = agentOf(r.agent), items = r.items || [], names = [...new Set(items.filter(x => !/^errand-/.test(x.kind || '')).map(titled).filter(Boolean))];
     const body = h('div', { class: 'see-sent', hidden: true });
     const say = h('button', { type: 'button', class: 'see-row see-open', 'aria-expanded': 'false', onclick: () => show(body.hidden) },
       h('span', { class: 'see-agent voice', 'data-agent': id }, agentName(id)),
