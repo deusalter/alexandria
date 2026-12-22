@@ -39,7 +39,7 @@ export function addEverywhere() {
 export const HELD = { key: 'U', name: 'Without the agents' };
 
 export const PLACE_KEYS = {
-  library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it']],
+  library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it'], ['E', 'Details']],
   reader: [['C', 'Contents'], ['F', 'Search'], ['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note'], ['A', 'Ask about the words'], ['B', 'Bookmark'], ['O', 'The printed page of a PDF'], ['Y', 'Type']],
   studio: [['Alt C', 'Contents'], ['Alt Page ↑ ↓', 'Chapter'], ['Ctrl Enter', 'New chapter here'], ['Ctrl F', 'Find'], ['Ctrl H', 'Replace'], ['Ctrl Alt M', 'Note to yourself'], ['Ctrl Alt F', 'Footnote'], ['Alt V', 'Versions'], ['Alt B', 'A book beside it'], ['Alt Y', 'Type']],
   'human-memory': [['F', 'Find'], ['N', 'New note'], ['[ ]', 'Note']],
