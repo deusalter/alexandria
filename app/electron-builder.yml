@@ -41,12 +41,13 @@ files:
   - node_modules/hyphen/patterns/it.js
   - node_modules/hyphen/patterns/la.js
   - "!node_modules/pdfjs-dist/build/**"
+  - node_modules/pdfjs-dist/build/pdf.min.mjs
+  - node_modules/pdfjs-dist/build/pdf.worker.min.mjs
   - "!node_modules/pdfjs-dist/web/**"
   - "!node_modules/pdfjs-dist/legacy/web/**"
   - "!node_modules/pdfjs-dist/types/**"
   - "!node_modules/pdfjs-dist/image_decoders/**"
   - "!node_modules/pdfjs-dist/legacy/image_decoders/**"
-  - "!node_modules/pdfjs-dist/wasm/**"
   - "!node_modules/pdfjs-dist/legacy/build/*.min.mjs"
   - "!node_modules/pdfjs-dist/legacy/build/pdf.sandbox.*"
   - "!node_modules/pdfjs-dist/legacy/build/pdf.renderer.*"

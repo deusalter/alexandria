@@ -51,9 +51,9 @@ To switch it on once releases are published:
 
 Measured on Windows x64 with a temporary per-user install (`/S /NOASSOC`), a 10-book copy of the starter archive (760 files), and a clean uninstall:
 
-- **NSIS per-user installer (`Alexandria-Setup-0.1.0-x64.exe`):** 138.44 MB
-- **Portable build (`Alexandria-Portable-0.1.0-x64.exe`):** 124.25 MB
-- **`resources/app.asar`:** 39.17 MB (25.2 MB is bundled offline theme fonts; trimmed 47.7 MB of unused Chromium locale packs, 34.2 MB of dev/starter/macOS icon files, 30.2 MB of unused `pdfjs-dist` browser/viewer/map files, and 8.3 MB of unused hyphenation languages)
+- **NSIS per-user installer (`Alexandria-Setup-0.1.0-x64.exe`):** 139.42 MB
+- **Portable build (`Alexandria-Portable-0.1.0-x64.exe`):** ~125 MB
+- **`resources/app.asar`:** 42.42 MB (25.2 MB is bundled offline theme fonts; includes `pdfjs-dist` extraction + PDF page viewer runtime/WASM; trimmed 47.7 MB of unused Chromium locale packs, 34.2 MB of dev/starter/macOS icon files, ~27 MB of unused `pdfjs-dist` web viewer/unminified/source-map files, and 8.3 MB of unused hyphenation languages)
 - **Start time (installed `Alexandria.exe`):** cold 1.06 s to window / 1.21 s live / 2.41 s Library rendered; warm 0.79 s to window / 0.84 s live / 1.05 s Library rendered (overlapped config, window bounds, recovery store, and local server startup with Electron initialization)
 - **Memory (all 5 Electron processes combined):** 429–441 MB working set / 329–354 MB private bytes (main ~145 MB WS, renderer ~109 MB WS / ~51 MB private, GPU ~114 MB WS, utility ~59 MB WS)
 - **Uninstall & archive safety:** all 760 archive files kept identical SHA-256 hashes after uninstall; zero leftover shortcuts, processes, or Uninstall registry entries.

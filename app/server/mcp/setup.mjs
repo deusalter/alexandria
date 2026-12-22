@@ -63,11 +63,11 @@ export function buildMcpCommands(archiveDir, { platform = process.platform, node
 
   const makeEntry = (agent, cliPrefix) => {
     const args = [entrypoint, '--archive', resolvedArchive, '--agent', agent];
-    const envFlags = electronNode ? ['-e', 'ELECTRON_RUN_AS_NODE=1'] : [];
+    const envFlags = electronNode ? ['--env', 'ELECTRON_RUN_AS_NODE=1'] : [];
     const cmdTokens = [
       ...cliPrefix,
-      ...envFlags,
       safeName,
+      ...envFlags,
       '--',
       quoteShellArg(effectiveNodeBin, platform),
       ...args.map((a) => quoteShellArg(a, platform)),

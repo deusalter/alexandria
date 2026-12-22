@@ -42,6 +42,9 @@ await runner.check('packaging: electron-builder.yml configures per-user Windows 
   assert.match(yml, /desktop\/icons\/book\.ico/);
   assert.match(yml, /desktop\/icons\/book\.icns/);
   assert.match(yml, /from:\s*starter-library/);
+  assert.match(yml, /node_modules\/pdfjs-dist\/build\/pdf\.min\.mjs/);
+  assert.match(yml, /node_modules\/pdfjs-dist\/build\/pdf\.worker\.min\.mjs/);
+  assert.ok(!/!node_modules\/pdfjs-dist\/wasm\//.test(yml), 'Must keep pdfjs-dist/wasm for the PDF page viewer');
   assert.match(yml, /!tests\/\*\*/);
   assert.match(yml, /!dev-archive\/\*\*/);
 });
@@ -57,7 +60,29 @@ await runner.check('packaging: NSIS installer.nsh protects user files, refuses a
   assert.ok(!/RMDir\s+\/r\s+"?\$INSTDIR"?\s*$/im.test(nsh), 'Must never run recursive RMDir /r on $INSTDIR');
   assert.match(nsh, /CheckSafeInstallDir/);
   assert.match(nsh, /\.onVerifyInstDir/);
+  assert.match(nsh, /electron_wer\.dll/);
   assert.match(nsh, /book\.ico/);
+
+  // When Electron's dist directory is present (e.g. Windows CI / local dev), verify customRemoveFiles
+  // covers every top-level runtime file so uninstalling never leaves a file behind that blocks reinstall.
+  const electronDist = path.join(APP_DIR, 'node_modules', 'electron', 'dist');
+  if (process.platform === 'win32' && fs.existsSync(electronDist)) {
+    const entries = await fsp.readdir(electronDist, { withFileTypes: true });
+    for (const entry of entries) {
+      if (entry.isDirectory()) {
+        assert.ok(
+          nsh.includes(`$INSTDIR\\${entry.name}`),
+          `customRemoveFiles in installer.nsh must handle Electron directory "${entry.name}"`
+        );
+      } else {
+        const expectedName = entry.name.toLowerCase() === 'electron.exe' ? 'Alexandria.exe' : entry.name;
+        assert.ok(
+          nsh.includes(`$INSTDIR\\${expectedName}`),
+          `customRemoveFiles in installer.nsh must delete Electron runtime file "${expectedName}"`
+        );
+      }
+    }
+  }
 });
 
 await runner.check('packaging: after-pack.cjs strips unused Chromium locale packs while keeping en-US and en-GB', async () => {
