@@ -107,6 +107,18 @@ try {
     assert.equal(at.quote, 'He said:\u00a0“It’s  the\nlamp”—the café');
     assert.equal(text.slice(at.start, at.end), at.quote);
     for (const no of ['he said: "It\'s the lamp"', 'the cafe lamp', 'the lamp"-the café', 'café lamp - and', 'lamp and went', 'é lamp – and wen', 'aid: "It\'s the']) assert.equal(locateQuote(text, no), null, no);
+    // A word or a number is never cut: what is left could say the opposite.
+    for (const [whole, no] of [
+      ['She said that I can’t stay here.', 'She said that I can'], ['She said that I can’t stay here.', "said that I can'"], ['She said that I can’t stay here.', "'t stay here"],
+      ['I owe him 1,000 pounds.', 'I owe him 1'], ['I owe him 1,000 pounds.', 'I owe him 1,'], ['I owe him 1,000 pounds.', '000 pounds'],
+      ['He is the well-known keeper.', 'He is the well'], ['He is the well-known keeper.', 'known keeper'], ['We drank in the cafe\u0301 there.', 'We drank in the cafe'],
+      ['It was -5 degrees at night.', '5 degrees at night'], ['They came at 10:30 sharp.', 'They came at 10'],
+    ]) assert.equal(locateQuote(whole, no), null, no);
+    for (const [whole, yes] of [
+      ['The lamp--the only one--went out.', 'The lamp'], ['The lamp--the only one--went out.', 'the only one'], ["'Tis the lamp, he said.", 'Tis the lamp'], ['In 1900, 12 lamps burned.', 'In 1900'],
+      ['She said that I can’t stay here.', "that I can't stay"], ['He left. Nobody saw it.', 'He left'],
+    ]) assert.equal(locateQuote(whole, yes)?.quote.length, yes.length, yes);
+    for (const no of ['* * *', '. . .', '— — — —', '"the" - lamp']) assert.equal(isLongEnoughToQuote(no), false, no);
     assert.equal(isLongEnoughToQuote('of the'), false);
     assert.equal(isLongEnoughToQuote('put the lamp'), true);
   });
@@ -133,6 +145,7 @@ try {
       assert.equal(c.evidence[0].quote, 'On night 1 the lamp was “put out” by the\nkeeper’s own hand');
       assert.equal(c.evidence[0].ref, 't-harbour-1:1');
       assert.equal(c.evidence[0].title, 'Harbour, Night 1');
+      assert.equal(c.evidence[0].chapter, 1);
       assert.equal(e.isNew, true);
       assert.equal((await a.call('POST', `/api/errands/${id}/seen`)).errand.isNew, false);
       const sent = await listOutbound(a.dir);
@@ -195,6 +208,7 @@ try {
       assert.equal(errand.state, 'stopped');
       assert.equal(errand.found, 2);
       assert.deepEqual(errand.unread.map((u) => [u.from, u.to, u.why]), [[3, 5, 'stopped']]);
+      assert.equal(errand.calls.leftToMake, 4);
 
       await a.srv.close();
       a.srv = await startServer({ archiveDir: a.dir, port: 0 });
@@ -306,6 +320,114 @@ try {
       assert.equal(sent.filter((p) => p.includes('On night 2 the lamp')).length, 1, 'Nothing is read twice');
       assert.deepEqual(e.unread, []);
       assert.equal(e.calls.made, e.calls.planned);
+    } finally {
+      await a.srv.close();
+    }
+  });
+
+  await check('an edited chapter that is read in several calls loses nothing, and what was read is not read again', async () => {
+    const a = await open('edited', { harbour: ['x'] });
+    const file = path.join(a.dir, 'books', 'w-harbour', 'text', '001.json');
+    const text = JSON.parse(await fs.readFile(file, 'utf8'));
+    const lines = [1, 2, 3, 4, 5, 6].map((n) => `Paragraph ${n} begins. ${filler(n).slice(0, 420)}`);
+    const write = (all) => atomicWriteJson(file, { ...text, blocks: all.map((t, i) => ({ id: `t-harbour-1:${i}`, n: i, kind: 'p', text: t })) });
+    await write(lines);
+    const sent = [];
+    setConversationRunner(async ({ prompt }) => {
+      if (!prompt.includes('"findings":[{"text"')) return '{"claims":[]}';
+      sent.push([...prompt.matchAll(/Paragraph (\w+) begins/g)].map((m) => m[1]));
+      if (sent.length === 1) await write([...lines.slice(1), 'Paragraph new begins.']);
+      return '{"findings":[]}';
+    });
+    try {
+      const e = await a.until(await a.send(), 'done');
+      assert.deepEqual(sent.flat().sort(), ['1', '2', '3', '4', '5', '6', 'new']);
+      assert.ok(sent.length > 2 && sent.every((x) => x.length <= 3), JSON.stringify(sent));
+      assert.deepEqual(e.unread, []);
+      assert.equal(e.calls.leftToMake, 0);
+    } finally {
+      await a.srv.close();
+    }
+  });
+
+  await check('a call holds what it may with everything that stands around the words, on a command line too', async () => {
+    const a = await open('dialogue', { harbour: ['x'] });
+    const id = 't-the-keeper-of-the-light-and-other-conversations-by-night-1';
+    const file = path.join(a.dir, 'books', 'w-harbour', 'text', '001.json');
+    const text = JSON.parse(await fs.readFile(file, 'utf8'));
+    await atomicWriteJson(file, { ...text, blocks: Array.from({ length: 1_200 }, (_, i) => ({ id: `${id}:${i}`, n: i, ...(i === 0 ? { type: 'speech', speaker: 'KEEPER' } : { kind: 'p' }), text: `"Yes," said number ${i}.` })) });
+    const prompts = [];
+    setConversationRunner(async ({ prompt }) => (prompts.push(prompt), prompt.includes('"findings":[{"text"') ? '{"findings":[]}' : '{"claims":[]}'));
+    setErrandPartChars(null);
+    try {
+      const e = await a.until(await a.send({ agent: 'antigravity', question: '"?" '.repeat(500) }), 'done');
+      assert.ok(prompts.length > 2);
+      const longest = Math.max(...prompts.map((p) => p.length + p.match(/["\\]/g).length));
+      assert.ok(longest < 32_000, `${longest} characters on a command line`);
+      assert.equal(prompts.join('').match(/said number/g).length, 1_200);
+      assert.ok(prompts[0].includes(`[${id}:0] KEEPER: "Yes,"`), 'Who speaks has to go with the words');
+      assert.equal(e.calls.made, e.calls.planned - 1, 'With nothing found there is no answer to ask for');
+    } finally {
+      setErrandPartChars(PART);
+      await a.srv.close();
+    }
+  });
+
+  await check('too many findings for one answer are taken from the whole book, and it says how many stayed out', async () => {
+    const a = await open('many', { harbour: Array.from({ length: 12 }, (_, i) => `On night ${i + 1} the lamp was “put out” by the\nkeeper’s own hand, and nobody was told.`) });
+    setConversationRunner(goodAgent());
+    try {
+      const e = await a.until(await a.send(), 'done');
+      const from = e.answer.claims.map((c) => c.evidence[0].chapter);
+      assert.equal(e.answer.findingsLeftOut, 12 - from.length);
+      assert.ok(from.length > 2 && from.length < 12, String(from));
+      assert.equal(from[0], 1);
+      assert.equal(from.at(-1), 12, 'The end of the book was left out');
+    } finally {
+      await a.srv.close();
+    }
+  });
+
+  await check('a private chapter is named as not read, before and after, and a broken file breaks nothing else', async () => {
+    const a = await open('chapter');
+    for (const n of [0, 1]) await setExclusion(a.dir, `t-harbour-2:${n}`, true, {});
+    const seen = [];
+    setConversationRunner(goodAgent(seen));
+    try {
+      const plan = await a.call('POST', '/api/errands/plan', { agent: 'claude', works: ['w-harbour'] });
+      assert.deepEqual([plan.calls.planned, plan.unread], [5, [{ workId: 'w-harbour', title: 'Harbour', from: 2, to: 2, why: 'private' }]]);
+      const id = await a.send();
+      const e = await a.until(id, 'done');
+      assert.ok(!seen.some((s) => s.prompt.includes('t-harbour-2')));
+      assert.deepEqual(e.unread, plan.unread);
+      assert.deepEqual(e.chapters[0].chapters, ['read', 'private', 'read', 'read', 'read']);
+      // What was sent can be read back: the question, and what it had noted.
+      const last = (await listOutbound(a.dir))[0];
+      assert.equal(last.items[0].text, 'Who put the lamp out?');
+      assert.ok(last.items.some((i) => i.kind === 'errand-finding' && i.text === 'The keeper put the lamp out on night 1.'));
+      await fs.writeFile(path.join(a.dir, 'errands', 'e-900.json'), '{"id":"e-900","parts":[]}');
+      await fs.writeFile(path.join(a.dir, 'errands', 'e-901.json'), '{"id":"e-9');
+      const list = await a.call('GET', '/api/errands');
+      assert.deepEqual([list.status, list.errands?.map((x) => x.id)], [200, [id]]);
+    } finally {
+      await a.srv.close();
+    }
+  });
+
+  await check('an errand that is being sent while the app closes calls nobody', async () => {
+    const a = await open('closing', { harbour: Array.from({ length: 40 }, () => NIGHTS[0]) });
+    let calls = 0;
+    setConversationRunner(async () => { calls += 1; return '{"findings":[]}'; });
+    const sending = a.call('POST', '/api/errands', { agent: 'claude', question: 'Who?', works: ['w-harbour'] }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 5));
+    await a.srv.close();
+    await sending;
+    const before = calls;
+    await new Promise((r) => setTimeout(r, 400));
+    assert.equal(calls, before);
+    a.srv = await startServer({ archiveDir: a.dir, port: 0 });
+    try {
+      assert.ok((await a.call('GET', '/api/errands')).errands.every((e) => e.state === 'stopped'));
     } finally {
       await a.srv.close();
     }

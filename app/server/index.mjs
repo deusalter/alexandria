@@ -31,7 +31,7 @@ import {
   validateApiAuth,
 } from './security.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
-import { closeErrands } from './agents/errands.mjs';
+import { closeErrands, forgetErrands } from './agents/errands.mjs';
 import {
   recordHistoryActivity,
   startHistoryScheduler,
@@ -383,6 +383,7 @@ export async function startServer({
           await archiveIndex.stopColdWorker().catch(() => {});
           await archiveIndex.flushPendingSync().catch(() => {});
         } finally {
+          forgetErrands(resolvedArchiveDir);
           releaseIndexOnce();
         }
         if (err) reject(err);
