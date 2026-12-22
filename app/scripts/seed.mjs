@@ -8,12 +8,10 @@
 //                         [--memories <N>] [--force]
 
 import { realpathSync } from 'node:fs';
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ensureArchiveLayout } from '../server/archive.mjs';
-import { importEpubFile } from '../server/epub.mjs';
-import { atomicWriteJson } from '../server/fs-atomic.mjs';
+import { addStarter, listStarters } from '../server/starters.mjs';
 import {
   generateSyntheticArchive,
   inspectExistingArchive,
@@ -171,34 +169,15 @@ async function seedStarterLibrary(archive, force) {
 
   await ensureArchiveLayout(archive);
 
-  const shelf = path.join(APP, 'starter-library');
-  // Dates and short titles the files themselves get wrong or leave out.
-  const corrections = JSON.parse(await fs.readFile(path.join(shelf, 'library.json'), 'utf8'));
-  const inbox = path.join(archive, 'inbox');
-  await fs.mkdir(inbox, { recursive: true });
-  const epubs = (await fs.readdir(shelf)).filter((n) => n.endsWith('.epub')).sort();
-  // Schedule largest EPUBs first with bounded concurrency so heavy books overlap cleanly,
-  // while still printing results in alphabetical order.
-  const sized = await Promise.all(
-    epubs.map(async (f, idx) => ({ f, idx, size: (await fs.stat(path.join(shelf, f))).size }))
-  );
-  const queue = sized.sort((a, b) => b.size - a.size);
-  const lines = new Array(epubs.length);
-  let cursor = 0;
-  const workerCount = Math.min(3, queue.length);
-  await Promise.all(
-    Array.from({ length: workerCount }, async () => {
-      while (cursor < queue.length) {
-        const { f, idx } = queue[cursor++];
-        await fs.copyFile(path.join(shelf, f), path.join(inbox, f));
-        const { work, texts } = await importEpubFile(archive, path.join('inbox', f));
-        const metaPath = path.join(archive, 'books', work.id, 'meta.json');
-        const meta = { ...JSON.parse(await fs.readFile(metaPath, 'utf8')), ...corrections[f] };
-        await atomicWriteJson(metaPath, meta);
-        lines[idx] = `${meta.short || meta.title}: ${texts.length} chapters`;
-      }
-    })
-  );
+  // Three at a time, printed in the order they stand.
+  const queue = (await listStarters(archive)).map(({ name }, idx) => ({ name, idx }));
+  const lines = new Array(queue.length);
+  await Promise.all(Array.from({ length: 3 }, async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const { work, texts } = await addStarter(archive, next.name);
+      lines[next.idx] = `${work.short || work.title}: ${texts.length} chapters`;
+    }
+  }));
   for (const line of lines) {
     console.log(line);
   }
