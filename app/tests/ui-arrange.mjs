@@ -389,6 +389,7 @@ try {
     await page.route('**/api/arrange', route => route.abort('internetdisconnected'));
 
     try {
+      await page.goto('about:blank'); // the graph goes with its page: drawn in software, it would hold up everything after it
       await page.goto(readerUrl, { waitUntil: 'load' });
       await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
 

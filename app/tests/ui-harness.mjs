@@ -275,8 +275,25 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   throw new Error(`Timed out waiting for server at ${baseUrl}. stderr: ${stderr}`);
 }
 
+// GitHub's machines draw without a graphics card and run several suites at once, so a page can take many times longer
+// there. A wait ends as soon as what it waits for is there, so a longer limit costs a passing check nothing.
+const PATIENCE = 20000;
+async function bePatient(browser) {
+  const page = await browser.newPage();
+  for (const thing of [page, page.mainFrame(), page.locator('html')]) {
+    const kind = Object.getPrototypeOf(thing); if (kind.patient) continue; kind.patient = true;
+    for (const name of Object.getOwnPropertyNames(kind)) {
+      if (!/^(waitFor|click|dblclick|fill|press|hover|focus|check|type|goto|reload|selectOption|setInputFiles|innerText|textContent|inputValue|getAttribute)/.test(name) || typeof kind[name] !== 'function') continue;
+      const plain = kind[name];
+      kind[name] = function (...args) { return plain.apply(this, args.map((a) => (a && Object.getPrototypeOf(a) === Object.prototype && a.timeout > 0 ? { ...a, timeout: Math.max(a.timeout, PATIENCE) } : a))); };
+    }
+  }
+  await page.close();
+  return browser;
+}
+
 export async function launchBrowser() {
-  return chromium.launch({
+  const browser = await chromium.launch({
     channel: 'msedge',
     headless: true,
     args: [
@@ -285,6 +302,7 @@ export async function launchBrowser() {
       '--disable-backgrounding-occluded-windows', '--hide-scrollbars',
     ],
   });
+  return process.env.CI ? bePatient(browser) : browser;
 }
 
 export function createRunner() {
