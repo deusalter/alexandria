@@ -6,13 +6,14 @@
 import { A, agentName } from './archive.js';
 import { on } from './bus.js';
 import { command } from './commands.js';
-import { h } from './dom.js';
+import { h, twin } from './dom.js';
 import { graphLooks } from './graph-looks.js';
 import { computeLibraryPull } from './library-pull.js';
+import { lay } from './mind/desk.js';
 import { LAID } from './mind/laid.js';
 import { walk } from './mind/path.js';
 import { travel } from './mind/travel.js';
-import { toast } from './pieces.js';
+import { announce, toast } from './pieces.js';
 import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
 import { backTo, go, redraw } from './router.js';
 import { state } from './state.js';
@@ -376,6 +377,7 @@ hand.applyLayout = function () {
   const pageAgent = by.page || by.notes || by.glosses || by.chapters;
   if (col && pageAgent && !hand.holding) col.dataset.arrangedBy = agentName(pageAgent); else if (col) delete col.dataset.arrangedBy;
   walk(hand.layout.laid.path);
+  lay(hand.layout.laid.desk);
   drawStamp();
 };
 
@@ -497,16 +499,28 @@ hand.direct = function (list) {
   const laid = hand.log.filter(x => x.batch === batchId && x.status === 'applied' && LAID[x.d.verb]).pop();
   const to = laid && LAID[laid.d.verb].goes(laid.d.params);
   if (to) laid.from = state.route.hash;
+  if (laid && LAID[laid.d.verb].way?.(laid.d.params, false)) laid.gave = true;
   const from = !to && whence(was.filter(x => x.status === 'stepped-back')); // an agent may take back what was laid out, too
   apply(derive(), { noRender: !!(to || from) });
   saveState();
   if (to) go(to);
   else if (from) backTo(from);
+  const applied = hand.log.filter(x => x.batch === batchId && (x.status === 'applied' || x.status === 'sent'));
+  if (applied.length) {
+    const last = applied[applied.length - 1];
+    announce(agentName(AGENT_ALIAS[last.d.agent] || last.d.agent) + ' arranged the page: ' + brief(last.d) + '.');
+  } else {
+    const refused = hand.log.filter(x => x.batch === batchId && x.status === 'refused');
+    if (refused.length) announce('Refused: ' + (refused[0].why || sentence(refused[0].d)));
+  }
   return results;
 };
 
-/** Where you were before the first of these took you to the page you are on, or nothing. */
-const whence = entries => entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
+/** What gave way to these comes back. Then where you were before the first of them took you to the page you are on, or nothing. */
+const whence = entries => {
+  entries.filter(e => e.gave).forEach(e => LAID[e.d.verb].way(e.d.params, true));
+  return entries.filter(e => e.from && LAID[e.d.verb].in(e.d.params)).map(e => e.from).find(from => from !== state.route.hash);
+};
 function stepBackEntries(entries) {
   entries.slice().reverse().forEach(e => {
     e.status = 'stepped-back';
@@ -664,6 +678,7 @@ hand.untouched = function (on) {
   if (on && graphActive().length) { graphControl({ op: 'untouched', on: true }); graphHeld = true; }
   else if (!on && graphHeld) { graphControl({ op: 'untouched', on: false }); graphHeld = false; }
   apply(on ? untouchedState(hand.base.theme, hand.base.light) : derive(), { keepHand: true });
+  announce(on ? 'As it was.' : 'Agent changes back.');
 };
 const release = () => { if (hand.holding) hand.untouched(false); };
 addEventListener('blur', release);
@@ -765,7 +780,7 @@ function draw() {
   const el = document.getElementById('hand'); el.innerHTML = '';
   const slim = document.body.classList.contains('hand-slim');
   el.append(h('div', { class: 'hand-head' }, h('h2', null, slim ? 'Agents’ hand' : 'The agents’ hand'),
-    h('span', { class: 'hb' }, h('button', { class: 'slim-btn', onclick: () => hand.slim(!slim) }, slim ? 'Full' : 'Slim'), h('button', { class: 'x', onclick: () => hand.toggle(false) }, 'Esc ×'))));
+    h('span', { class: 'hb' }, h('button', { type: 'button', class: 'slim-btn', onclick: () => hand.slim(!slim) }, slim ? 'Full' : 'Slim'), h('button', { type: 'button', class: 'x', 'aria-label': 'Close agents’ changes', onclick: () => hand.toggle(false) }, 'Esc ×'))));
   const log = h('ol', { class: 'hlog' });
   hand.log.forEach(e => {
     const a = AGENT_ALIAS[e.d.agent] || 'claude';
@@ -785,18 +800,28 @@ function draw() {
       h('button', { type: 'button', disabled: idle, onclick: () => travel(hand.stepBack) }, 'Step back one'),
       h('button', { type: 'button', disabled: idle, onclick: () => travel(hand.revertAll) }, 'Revert all'),
       holdBtn('Hold: as it was (U)', null, idle)));
-  if (hand.views.length) el.append(h('div', { class: 'label lh vh' }, 'Kept views'), h('div', { class: 'views' }, hand.views.map(v => h('button', { class: 'view', 'data-agent': v.by, onclick: () => hand.applyView(v.name) }, v.name, h('span', { class: 'label' }, ` · ${v.directives.length} changes`)))));
+  if (hand.views.length) el.append(h('div', { class: 'label lh vh' }, 'Kept views'), h('div', { class: 'views' }, hand.views.map(v => h('button', { type: 'button', class: 'view', 'data-agent': v.by, onclick: () => hand.applyView(v.name) }, v.name, h('span', { class: 'label' }, ` · ${v.directives.length} changes`)))));
   el.append(h('details', { class: 'given' }, h('summary', { class: 'label', title: 'What an agent is given, and the log as JSON' }, 'Data'),
     h('pre', null, hand.describe()), h('pre', null, JSON.stringify(hand.log.map(e => Object.assign({ status: e.status }, e.d, e.why ? { refused: e.why } : {})), null, 1))));
 }
 hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (state.route && ['reader', 'studio'].includes(state.route.surface)) redraw(); else if (graphHost.shown) dispatchEvent(new Event('resize')); };
+let handFrom = null;
 hand.toggle = function (show) {
   const el = document.getElementById('hand');
   show = show == null ? el.hidden : show;
-  if (show) draw();
+  if (show) {
+    if (el.hidden) handFrom = document.activeElement;
+    draw();
+  }
   el.hidden = !show; document.body.classList.toggle('hand-open', show);
   if (document.body.classList.contains('hand-slim') && state.route && ['reader', 'studio'].includes(state.route.surface)) redraw();
   if (graphHost.shown) dispatchEvent(new Event('resize'));
+  if (show) (el.querySelector('button:not([disabled])') || el).focus({ preventScroll: true });
+  else if (el.contains(document.activeElement) || document.activeElement === document.body) {
+    const back = (handFrom && handFrom.isConnected && !handFrom.closest('[hidden]') && handFrom) || twin(handFrom) || document.getElementById('main');
+    handFrom = null;
+    back?.focus({ preventScroll: true });
+  }
 };
 /** Once, when the app starts: the views and active arrangements you kept, and the way in from outside. */
 hand.start = function () {
