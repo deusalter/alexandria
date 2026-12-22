@@ -49,6 +49,7 @@ export async function note(P, at) {
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   let mtime = n.mtimeMs,
+    rev = n.rev || null,
     saved = n.content,
     busy = null,
     timer = null,
@@ -188,8 +189,14 @@ export async function note(P, at) {
     if (!P.path) return make(text);
     if (text === saved) return;
     try {
-      const s = await api('PUT', '/api/notes/file', { path: P.path, content: text, expectedMtimeMs: mtime });
+      const s = await api('PUT', '/api/notes/file', {
+        path: P.path,
+        content: text,
+        expectedMtimeMs: mtime,
+        ...(rev ? { expectedRev: rev } : {}),
+      });
       mtime = s.note.mtimeMs;
+      rev = s.note.rev || null;
       saved = text;
       learn(s.note);
       aside.say(s.note);
@@ -257,6 +264,7 @@ export async function note(P, at) {
     }
     P.path = made.note.path;
     mtime = made.note.mtimeMs;
+    rev = made.note.rev || null;
     saved = text;
     untitled = !title.value.trim();
     learn(made.note);
@@ -306,6 +314,7 @@ export async function note(P, at) {
       linksFollowed(done);
       const { note: now } = await ask('/api/notes/file', { path: to });
       mtime = now.mtimeMs;
+      rev = now.rev || null;
       // A link to itself is renamed too: take that over, unless you have written more since.
       if (now.content !== saved && body.text() === saved) body.set(now.content);
       saved = now.content;
@@ -387,7 +396,12 @@ export async function note(P, at) {
     const older = under; // what is on its way holds fewer words than this, so these cannot follow it blindly
     save();
     if (older || text.length > 15000 || !P.path) return e.preventDefault();
-    const last = JSON.stringify({ path: P.path, content: text, expectedMtimeMs: mtime });
+    const last = JSON.stringify({
+      path: P.path,
+      content: text,
+      expectedMtimeMs: mtime,
+      ...(rev ? { expectedRev: rev } : {}),
+    });
     fetch('/api/notes/file', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: last, keepalive: true }).catch(
       () => {},
     );
@@ -413,13 +427,14 @@ function file(P, n) {
     }
   };
   const only = () => h('div', { class: 'mind-empty' }, h('p', null, name), b('Save a copy', save, 'main big'));
+  let turns = P.leaf; // what the margin moves with
   if (/\.pdf$/i.test(name)) {
-    const leaf = h('div', { class: 'ns scroller', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
+    const leaf = turns = h('div', { class: 'ns scroller is-pdf', tabindex: '0', 'aria-label': name }, h('div', { class: 'ns-head' }, h('h1', { class: 'ns-title' }, stem(name).replace(/\.pdf$/i, '')), b('Save a copy', save)));
     P.leaf.append(leaf);
-    pages(P, raw(P.path)).then(
+    pages(P, raw(P.path), leaf).then(
       el => el && leaf.append(el),
       () => P.page.isConnected && leaf.replaceWith(only()),
     );
   } else P.leaf.append(PICTURE.test(name) ? h('div', { class: 'ns-file' }, picture(P.path, { alt: name })) : only());
-  margin(P, n, P.leaf, null);
+  margin(P, n, turns, null);
 }

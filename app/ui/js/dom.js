@@ -13,6 +13,12 @@ export function h(tag, attrs, ...kids) {
   for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
   return el;
 }
+/** What had the focus, or once its place has been drawn again what stands there now: the same kind of thing, saying the same. */
+export function twin(el) {
+  if (!el || el.isConnected) return el || null;
+  const says = x => x.tagName + (x.getAttribute('aria-label') || x.id || x.textContent).trim();
+  return [...document.querySelectorAll('#main ' + el.tagName)].find(x => says(x) === says(el)) || null;
+}
 /** A picture out of the archive. Its address wants the secret of this run, which an <img> cannot send, so it is fetched. */
 export function picture(src, attrs) {
   const img = h('img', { alt: '', ...attrs }), load = window.__alexandriaLoadImage;

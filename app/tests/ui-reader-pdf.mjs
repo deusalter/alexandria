@@ -159,7 +159,7 @@ try {
   await runner.check('a PDF with its words: each printed page is numbered at the line where it begins, and O brings that page beside them', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html#reader/${textImp.texts[0]}`); await page.waitForSelector(words + ' .leaf-no');
     equal(await page.locator('.leaf-no').allTextContents(), ['p. 1', 'p. 2'], 'pages named');
-    ok(await page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="2"]'), b = p.closest('.blk'); return b.textContent.includes('Tidal Observations') && b.dataset.block && !b._text.includes('p. 2'); }), 'the number stands where the page begins, and is not one of the words');
+    ok(await page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="2"]'), b = p.closest('.blk'); return b.textContent.replaceAll('\u00ad', '').includes('Tidal Observations') && b.dataset.block && !b._text.includes('p. 2'); }), 'the number stands where the page begins, and is not one of the words');
     ok(await page.isHidden('.original'), 'closed at first');
     const seen = () => page.evaluate(() => { const p = document.querySelector('.leaf-no[data-leaf="1"]').getBoundingClientRect(), c = document.querySelector('.book .column').getBoundingClientRect(); return p.width > 0 && p.left >= c.left - 1 && p.right <= c.right + 1; });
     await page.evaluate(() => AX.state.page.flow.setType({ turned: true })); await page.waitForSelector('.book.turned .leaf-no'); ok(await seen(), 'cut off on a turned page'); await page.evaluate(() => AX.state.page.flow.setType({ turned: false })); await page.waitForSelector('.book:not(.turned) .leaf-no');

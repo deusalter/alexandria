@@ -6,7 +6,7 @@ import { saveDiscovery } from '../server/connections/store.mjs';
 import { authenticateContext, createSampleEpub, importEpubApi, launchBrowser, createRunner, selectSubstringInBlock, startRealServer, waitForCondition } from './ui-harness.mjs';
 
 const { check, finish } = createRunner(), errors = [];
-const equal = (got, want, what) => { if (got !== want) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
+const equal = (got, want, what) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`); };
 const book = title => createSampleEpub({ title, chapters: [{ title: 'Benchmarks', body: Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: the lead found twelve fathoms of cold water over clean shingle.`) }] });
 let srv = null, browser = null;
 try {
@@ -142,6 +142,43 @@ try {
     equal(await page.locator('.page.reader mark[data-a*="draft-"]').count(), 0, 'Marks that came back');
     equal(await page.evaluate(() => JSON.stringify(localStorage).includes('Emptied later') || JSON.stringify(localStorage).includes('Written again')), false, 'Kept to be written again');
     equal(await page.locator('.selbar:not([hidden])').count(), 0, 'What stood over the mark');
+  });
+
+  await check('a note you are writing keeps your words and your caret when it is changed elsewhere, and both are shown', async () => {
+    const { annotation: { id } } = await send('POST', '/api/annotations', { textId: one, block: 8, start: 0, end: 9, quote: 'Paragraph', kind: 'note', note: 'Low water' });
+    const at = `.note[data-a="${id}"]`, words = page.locator(at + ' .nt'), theirs = page.locator(at + ' .nc-body'), elsewhereSays = note => send('PATCH', '/api/annotations/' + id, { note, kind: 'note' });
+    const kept = async () => (await (await fetch(srv.baseUrl + '/api/corpus.json', { headers: srv.headers })).json()).annotations.filter(a => a.target === one + ':8').map(a => a.note).sort().join(' | ');
+    const keeps = async (text, what) => { try { await waitForCondition(async () => (await kept()) === text, ''); } catch { throw new Error(`${what}: "${await kept()}" instead of "${text}"`); } };
+    const hand = () => page.evaluate(at => { const el = document.querySelector(at + ' .nt'), s = getSelection(), r = document.createRange(); r.selectNodeContents(el); r.setEnd(s.focusNode, s.focusOffset); return [document.activeElement === el, r.toString(), el.innerText]; }, at);
+    await words.waitFor();
+    await elsewhereSays('Low water, at six'); await words.getByText('Low water, at six').waitFor();
+    await words.click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' or so');
+    await keeps('Low water, at six or so', 'After a change from elsewhere your own is saved');
+    for (let i = 0; i < 6; i++) await page.keyboard.press('ArrowLeft'); // the caret stands inside your words
+    const was = await hand(); equal(was, [true, 'Low water, at six', 'Low water, at six or so'], 'Where you are');
+    await elsewhere(() => elsewhereSays('High water'));
+    equal(await hand(), was, 'Your words and your caret, when it was changed elsewhere');
+    await page.keyboard.type(' today'); await theirs.waitFor();
+    equal(await hand(), [true, 'Low water, at six today', 'Low water, at six today or so'], 'Your words and your caret, beside the other ones');
+    equal([await theirs.innerText(), await kept()], ['High water', 'High water'], 'The other words');
+    await page.keyboard.press('Escape');
+    await elsewhereSays('Slack water'); await theirs.getByText('Slack water').waitFor();
+    equal(await words.innerText(), 'Low water, at six today or so', 'Your words, when it was changed there again');
+    await page.locator(at + ' .nc-acts button', { hasText: 'Use newer' }).click();
+    equal(await words.innerText(), 'Slack water', 'The newest, when you choose it');
+    await words.click(); await page.keyboard.press('Control+End'); await page.keyboard.type(' now'); await page.keyboard.press('Escape');
+    await keeps('Slack water now', 'Written on after choosing');
+    // Changed there while you write, and then removed there: your words are a new note of yours.
+    await words.click(); await page.keyboard.press('Control+End');
+    await elsewhere(() => elsewhereSays('Ebb')); await page.keyboard.type(', mine'); await theirs.waitFor(); await page.keyboard.press('Escape');
+    await send('DELETE', '/api/annotations/' + id);
+    await page.waitForSelector(at, { state: 'detached' });
+    const mine = page.locator('.note', { hasText: 'Slack water now, mine' });
+    equal([await mine.count(), await mine.locator('.note-conflict').count()], [1, 0], 'Your note, with nothing left to choose');
+    await mine.locator('.nt').click(); await page.keyboard.press('Control+End'); await page.keyboard.type('!'); await page.keyboard.press('Escape');
+    await keeps('Slack water now, mine!', 'Your note');
+    equal(await page.evaluate(() => localStorage.getItem('alexandria.unsaved-notes')), null, 'Words still to be saved');
+    await send('DELETE', '/api/annotations/' + await mine.getAttribute('data-a')); await mine.waitFor({ state: 'detached' });
   });
 
   await check('words you have selected stay selected until you let them go', async () => {

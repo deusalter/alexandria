@@ -6,6 +6,7 @@ import * as yourMemory from './your-memory.js';
 import * as agentsMemory from './agents-memory.js';
 import * as discoveries from './discoveries.js';
 import * as graph from './graph.js';
+import * as gathered from './gathered.js';
 import * as settings from './settings.js';
 import * as exporting from './export.js';
 import * as bringIn from './bring-in.js';
@@ -20,6 +21,7 @@ export const places = {
   'agent-memory': agentsMemory,
   discovery: discoveries,
   graph,
+  gathered, // what an agent laid side by side: no place of its own in the bar
   settings,
   export: exporting,
   'bring-in': bringIn,
