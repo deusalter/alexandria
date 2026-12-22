@@ -39,7 +39,7 @@ import {
   buildMcpCommands,
   getExternalMcpStatus,
   setExternalMcpConfig,
-  ensureStableMcpLauncher,
+  reconnectExternalAgents,
   connectExternalAgent,
   disconnectExternalAgent,
   disableExternalMcp,
@@ -116,9 +116,7 @@ export const routes = [
           ...(body.scope !== undefined ? { scope: body.scope } : {}),
           ...(body.projects !== undefined ? { projects: body.projects } : {}),
         }, { validateProjects: body.projects !== undefined });
-        if (body.enabled === true) {
-          await ensureStableMcpLauncher();
-        }
+        warnings = (await reconnectExternalAgents(archiveDir)).warnings;
       }
       const status = await getExternalMcpStatus(archiveDir);
       sendJson(res, 200, { ...status, disconnected, warnings });

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import fsSync from 'node:fs';
 import os from 'node:os';
@@ -272,9 +273,11 @@ export async function ensureStableMcpLauncher({
 
   let content;
   if (platform === 'win32') {
+    // The code page belongs to the whole terminal, so it is only changed for a path that needs it.
+    const needsUtf8 = /[^\x20-\x7e]/.test(resolvedBin + resolvedEntry);
     content = [
       '@echo off',
-      'chcp 65001 >nul',
+      ...(needsUtf8 ? ['chcp 65001 >nul'] : []),
       'setlocal',
       'set ELECTRON_RUN_AS_NODE=1',
       `"${escapeCmdDoubleQuoted(resolvedBin)}" "${escapeCmdDoubleQuoted(resolvedEntry)}" %*`,
@@ -299,6 +302,46 @@ export async function ensureStableMcpLauncher({
     runtime: resolvedBin,
     entrypoint: resolvedEntry,
   };
+}
+
+/**
+ * The installed app calls this when it starts, so what the CLIs were told to run points at the
+ * version that is installed now. It never creates a launcher nobody asked for, and a run from the
+ * source, a test or the portable app never takes over the one the installed app wrote.
+ */
+export async function refreshStableMcpLauncher({ launcherDir = null, packaged = false, env = process.env, ...rest } = {}) {
+  if (!packaged || isPortableRun(env)) return null;
+  try {
+    await fs.access(getStableLauncherPath({ launcherDir }));
+  } catch {
+    return null;
+  }
+  return ensureStableMcpLauncher({ launcherDir, ...rest });
+}
+
+/** The portable app unpacks itself into a temporary folder that is gone when it closes. */
+export function isPortableRun(env = process.env) {
+  return Boolean(env?.PORTABLE_EXECUTABLE_DIR || env?.PORTABLE_EXECUTABLE_FILE);
+}
+
+// One small file beside the launcher for each archive that uses it, so the last one to be switched
+// off can take the launcher away, and an archive that is still connected keeps it.
+function launcherUsePath(archiveDir, launcherDir) {
+  const real = realOrResolve(archiveDir);
+  const key = process.platform === 'win32' ? real.toLowerCase() : real;
+  const id = crypto.createHash('sha256').update(key).digest('hex').slice(0, 16);
+  return path.join(path.dirname(getStableLauncherPath({ launcherDir })), `used-by-${id}.json`);
+}
+
+async function releaseLauncher(archiveDir, launcherDir = null) {
+  const launcherPath = getStableLauncherPath({ launcherDir });
+  const dir = path.dirname(launcherPath);
+  await fs.rm(launcherUsePath(archiveDir, launcherDir), { force: true }).catch(() => {});
+  const left = await fs.readdir(dir).catch(() => []);
+  if (left.some((name) => /^used-by-.*\.json$/.test(name))) return;
+  await fs.rm(launcherPath, { force: true }).catch(() => {});
+  // Only folders that are empty now go: rmdir refuses the others.
+  await fs.rmdir(dir).catch(() => {});
 }
 
 // ---------- One-line readable archive summary ----------
@@ -617,30 +660,43 @@ export async function connectExternalAgent(
     await assertValidProjects(nextProjects);
   }
 
+  if (isPortableRun()) {
+    throw httpError(409, 'The portable app cannot be reached when it is closed. Install Alexandria to use your archive in other agents.');
+  }
+
   const launcher = await ensureStableMcpLauncher({ launcherDir });
+  await atomicWriteJson(launcherUsePath(archiveDir, launcherDir), { archive: path.resolve(archiveDir) });
 
   // If previously connected under a different scope or project list for Claude, clean up stale entries first.
   const prev = current.agents[agent];
   if (prev?.connected) {
-    await disconnectExternalAgent(archiveDir, agent, { keepEnabled: true }).catch(() => {});
+    const { warnings } = await disconnectExternalAgent(archiveDir, agent, { keepLauncher: true });
+    if (warnings.length > 0) throw httpError(502, warnings[0]);
   }
+  const failed = async (res, undo = []) => {
+    for (const proj of undo) {
+      const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: launcher.path, archiveDir, scope: 'projects' });
+      await execAgentMcpCli(agent, 'remove', args, proj).catch(() => {});
+    }
+    const now = await getExternalMcpConfig(archiveDir);
+    if (!VALID_AGENTS.some((id) => now.agents[id]?.connected)) await releaseLauncher(archiveDir, launcherDir);
+    if (res instanceof Error) throw res;
+    throw httpError(502, (res.stderr || res.stdout || '').trim() || `Could not register alexandria in ${agent}.`);
+  };
+  const add = (args, cwd) => execAgentMcpCli(agent, 'add', args, cwd).catch((err) => err);
 
   if (agent === 'claude' && nextScope === 'projects') {
+    const done = [];
     for (const proj of nextProjects) {
       const args = buildExternalCliArgs({ agent, action: 'add', launcherPath: launcher.path, archiveDir, scope: 'projects' });
-      const res = await execAgentMcpCli(agent, 'add', args, proj);
-      if (res.code !== 0) {
-        const msg = (res.stderr || res.stdout || '').trim() || `Could not register alexandria in ${agent}.`;
-        throw httpError(502, msg);
-      }
+      const res = await add(args, proj);
+      if (res.code !== 0) await failed(res, done);
+      done.push(proj);
     }
   } else {
     const args = buildExternalCliArgs({ agent, action: 'add', launcherPath: launcher.path, archiveDir, scope: nextScope });
-    const res = await execAgentMcpCli(agent, 'add', args, os.tmpdir());
-    if (res.code !== 0) {
-      const msg = (res.stderr || res.stdout || '').trim() || `Could not register alexandria in ${agent}.`;
-      throw httpError(502, msg);
-    }
+    const res = await add(args, os.tmpdir());
+    if (res.code !== 0) await failed(res);
   }
 
   const updated = await setExternalMcpConfig(archiveDir, {
@@ -662,8 +718,9 @@ export async function connectExternalAgent(
 
 /**
  * Remove Alexandria from one CLI using its own `mcp remove` command, leaving nothing behind.
+ * A CLI that refuses stays listed as connected, with its reason, so it can be tried again.
  */
-export async function disconnectExternalAgent(archiveDir, rawAgent, { keepEnabled = true } = {}) {
+export async function disconnectExternalAgent(archiveDir, rawAgent, { keepEnabled = true, keepLauncher = false, launcherDir = null } = {}) {
   const agent = normalizeAgent(rawAgent);
   if (!agent) throw httpError(400, 'Invalid agent. Expected claude, codex, or antigravity.');
 
@@ -675,6 +732,8 @@ export async function disconnectExternalAgent(archiveDir, rawAgent, { keepEnable
   const warnings = [];
   if (agent === 'claude' && prevScope === 'projects' && prevProjects.length > 0) {
     for (const proj of prevProjects) {
+      // Claude Code keeps this by folder and only removes it from inside that folder.
+      if (!fsSync.existsSync(proj)) continue;
       const args = buildExternalCliArgs({ agent, action: 'remove', launcherPath: getStableLauncherPath(), archiveDir, scope: 'projects' });
       try {
         const res = await execAgentMcpCli(agent, 'remove', args, proj);
@@ -699,8 +758,11 @@ export async function disconnectExternalAgent(archiveDir, rawAgent, { keepEnable
 
   const updated = await setExternalMcpConfig(archiveDir, {
     ...(keepEnabled ? {} : { enabled: false }),
-    agents: { [agent]: null },
+    ...(warnings.length > 0 ? {} : { agents: { [agent]: null } }),
   });
+  if (!keepLauncher && !VALID_AGENTS.some((id) => updated.agents[id]?.connected)) {
+    await releaseLauncher(archiveDir, launcherDir);
+  }
   return { config: updated, warnings };
 }
 
@@ -717,12 +779,39 @@ export async function disableExternalMcp(archiveDir) {
   for (const id of VALID_AGENTS) {
     if (current.agents[id]?.connected) {
       const res = await disconnectExternalAgent(archiveDir, id, { keepEnabled: false });
-      disconnected.push(id);
       if (res.warnings.length) warnings.push(...res.warnings);
+      else disconnected.push(id);
     }
   }
   const config = await getExternalMcpConfig(archiveDir);
   return { config, disconnected, warnings };
+}
+
+/**
+ * After the person changes the projects or the scope, the CLIs that are connected are told again,
+ * so a project that was taken off the list has nothing left in it.
+ */
+export async function reconnectExternalAgents(archiveDir) {
+  const config = await getExternalMcpConfig(archiveDir);
+  const warnings = [];
+  if (!config.enabled) return { warnings };
+  for (const id of VALID_AGENTS) {
+    const reg = config.agents[id];
+    if (!reg?.connected) continue;
+    const same = reg.scope === config.scope &&
+      (config.scope === 'all' || JSON.stringify(reg.projects) === JSON.stringify(config.projects));
+    if (same) continue;
+    try {
+      if (config.scope === 'projects' && config.projects.length === 0) {
+        warnings.push(...(await disconnectExternalAgent(archiveDir, id)).warnings);
+      } else {
+        await connectExternalAgent(archiveDir, id);
+      }
+    } catch (err) {
+      warnings.push(err?.message || String(err));
+    }
+  }
+  return { warnings };
 }
 
 /**
@@ -758,6 +847,7 @@ export async function getExternalMcpStatus(archiveDir, { launcherDir = null } = 
       installed: Boolean(info.installed),
       version: info.version || null,
       connected: Boolean(reg?.connected && config.enabled),
+      leftBehind: Boolean(reg?.connected && !config.enabled),
       scope: reg?.scope || config.scope,
       projects: reg?.projects || [],
       connectedAt: reg?.connectedAt || null,
@@ -772,6 +862,7 @@ export async function getExternalMcpStatus(archiveDir, { launcherDir = null } = 
     projects: config.projects,
     updatedAt: config.updatedAt,
     readable,
+    available: !isPortableRun(),
     launcher: {
       path: launcherPath,
       runtime: path.resolve(process.execPath),

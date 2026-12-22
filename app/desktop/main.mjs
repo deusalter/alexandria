@@ -41,7 +41,7 @@ import { getSecureWebPreferences, hardenSession, hardenWebContents } from './sec
 import { applySpellcheckSettings } from './spelling.mjs';
 import { checkForUpdates, downloadAndVerifyUpdate } from './updates.mjs';
 import { startWelcomeServer } from './welcome-server.mjs';
-import { ensureStableMcpLauncher } from '../server/mcp/external.mjs';
+import { refreshStableMcpLauncher } from '../server/mcp/external.mjs';
 import { loadWindowState, MIN_WINDOW_HEIGHT, MIN_WINDOW_WIDTH, resolveWindowBounds, trackWindowState } from './window-state.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2398,8 +2398,8 @@ function registerInProcessPdfPrinter() {
         rebuildMenu();
       }
 
-      // Refresh the stable external MCP launcher so registered CLIs survive app updates.
-      void ensureStableMcpLauncher().catch(() => {});
+      // The person's own agents start Alexandria through a small file; after an update it points here.
+      if (!smokeTest) void refreshStableMcpLauncher({ packaged: app.isPackaged }).catch(() => {});
 
       if (!smokeTest) {
         applyQuickNoteShortcutConfig(desktopConfig ? desktopConfig.quickNote : null);

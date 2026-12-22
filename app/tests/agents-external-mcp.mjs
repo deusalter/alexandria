@@ -25,8 +25,11 @@ import {
   setExclusion,
 } from '../server/memory/index.mjs';
 import {
+  connectExternalAgent,
+  disableExternalMcp,
   ensureStableMcpLauncher,
   getMcpServerEntrypoint,
+  refreshStableMcpLauncher,
   resetExternalMcpExecHook,
   setExternalMcpConfig,
   setExternalMcpExecHook,
@@ -480,6 +483,92 @@ async function run() {
         }
       } finally {
         resetExternalMcpExecHook();
+      }
+    });
+
+    await check('a CLI that refuses to let go stays listed and is tried again, and the last one takes the launcher with it', async () => {
+      const calls = [];
+      let refuse = false;
+      setExternalMcpExecHook(async (call) => {
+        calls.push(call);
+        return refuse && call.action === 'remove' ? { code: 1, stdout: '', stderr: 'config.toml is locked' } : { code: 0, stdout: '', stderr: '' };
+      });
+      try {
+        const launcher = path.join(launcherDir, process.platform === 'win32' ? 'alexandria-mcp.cmd' : 'alexandria-mcp');
+        await connectExternalAgent(archiveDir, 'codex', { scope: 'projects', projects: [allowedProject] });
+        await fs.access(launcher);
+        refuse = true;
+        const off = await disableExternalMcp(archiveDir);
+        assert.deepEqual(off.disconnected, []);
+        assert.match(off.warnings[0], /locked/);
+        assert.equal(off.config.enabled, false);
+        assert.equal(off.config.agents.codex.connected, true, 'What was left behind must not be forgotten');
+        refuse = false;
+        const again = await disableExternalMcp(archiveDir);
+        assert.deepEqual(again.disconnected, ['codex']);
+        assert.deepEqual(again.config.agents, {});
+        await assert.rejects(fs.access(launcherDir), 'Nothing of ours may stay when the last agent is off');
+
+        // A second archive that is still connected keeps the launcher.
+        const other = path.join(rootTmp, 'other-archive');
+        await ensureArchiveLayout(other);
+        await connectExternalAgent(archiveDir, 'codex', { scope: 'all' });
+        await connectExternalAgent(other, 'antigravity', { scope: 'all' });
+        await disableExternalMcp(archiveDir);
+        await fs.access(launcher);
+        await disableExternalMcp(other);
+        await assert.rejects(fs.access(launcher));
+      } finally {
+        resetExternalMcpExecHook();
+      }
+    });
+
+    await check('taking a project off the list removes it from Claude Code, and a failed add leaves no half', async () => {
+      const second = path.join(rootTmp, 'second-project');
+      await fs.mkdir(second, { recursive: true });
+      const calls = [];
+      let failIn = null;
+      setExternalMcpExecHook(async (call) => {
+        calls.push([call.action, call.cwd]);
+        return failIn && call.action === 'add' && call.cwd === failIn ? { code: 1, stdout: '', stderr: 'no' } : { code: 0, stdout: '', stderr: '' };
+      });
+      try {
+        await connectExternalAgent(archiveDir, 'claude', { scope: 'projects', projects: [allowedProject, second] });
+        calls.length = 0;
+        const res = await authedFetch(srv, `http://${srv.host}:${srv.port}/api/mcp/external`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ projects: [allowedProject] }),
+        });
+        assert.equal(res.status, 200);
+        assert.ok(calls.some(([action, cwd]) => action === 'remove' && cwd === second), 'The project taken off keeps its entry');
+        assert.ok(!calls.some(([action, cwd]) => action === 'add' && cwd === second));
+        await disableExternalMcp(archiveDir);
+        calls.length = 0;
+        failIn = second;
+        await assert.rejects(connectExternalAgent(archiveDir, 'claude', { scope: 'projects', projects: [allowedProject, second] }), /no/);
+        assert.deepEqual(calls.at(-1), ['remove', allowedProject]);
+        await assert.rejects(fs.access(launcherDir));
+      } finally {
+        resetExternalMcpExecHook();
+      }
+    });
+
+    await check('only the installed app refreshes the launcher, and only one that is there; the portable app offers nothing', async () => {
+      assert.equal(await refreshStableMcpLauncher({ launcherDir, packaged: true }), null);
+      const { path: at } = await ensureStableMcpLauncher({ launcherDir });
+      const before = await fs.readFile(at, 'utf8');
+      const next = { launcherDir, nodeBin: path.join(rootTmp, 'v2', 'Alexandria.exe') };
+      assert.equal(await refreshStableMcpLauncher({ ...next, packaged: false }), null);
+      assert.equal(await refreshStableMcpLauncher({ ...next, packaged: true, env: { PORTABLE_EXECUTABLE_DIR: rootTmp } }), null);
+      assert.equal(await fs.readFile(at, 'utf8'), before);
+      await refreshStableMcpLauncher({ ...next, packaged: true });
+      assert.ok((await fs.readFile(at, 'utf8')).includes('v2'));
+      process.env.PORTABLE_EXECUTABLE_DIR = rootTmp;
+      try {
+        await assert.rejects(connectExternalAgent(archiveDir, 'codex', { scope: 'all' }), /Install Alexandria/);
+      } finally {
+        delete process.env.PORTABLE_EXECUTABLE_DIR;
       }
     });
 

@@ -11,6 +11,8 @@ export {
   setExternalMcpConfig,
   evaluateExternalAccess,
   ensureStableMcpLauncher,
+  refreshStableMcpLauncher,
+  reconnectExternalAgents,
   getStableLauncherPath,
   resolveStableLauncherDir,
   summarizeReadableArchive,
