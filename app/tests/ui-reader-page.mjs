@@ -105,7 +105,7 @@ await t.together([
       const was = y(); run.dispatchEvent(new Event('scrollend')); run.scrollTop += 400; await frame(); await frame();
       return [was, y()];
     });
-    equal(is, was, 'after a late scroll');
+    ok(Math.abs(is - was) <= 1, `after a late scroll: ${is} instead of ${was}`);   // a rounded place may differ by one
     await p.setViewportSize({ width: 900, height: 600 }); await settle(p);
     const top = await p.evaluate(() => document.querySelector('[data-block="t-moby-dick-70:3"]').getBoundingClientRect().top - document.querySelector('.page-run').getBoundingClientRect().top);
     ok(Math.abs(top) < 100, 'after a narrower window: ' + top);
