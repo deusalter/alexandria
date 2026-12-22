@@ -72,6 +72,11 @@ const lookers = () => {
   const can = known.settings?.supportedAgents;
   return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
 };
+/** The agents that can answer when you contest their thought. */
+const answerers = () => {
+  const can = known.settings?.answerAgents || known.settings?.supportedAgents;
+  return can ? AGENTS.filter(a => can.includes(a)) : AGENTS;
+};
 const here = () => state.route && state.route.surface === 'discovery';
 /* Your notes say nothing when you change them or what agents may read: coming back here, they are looked at again. */
 let away = false;
@@ -102,20 +107,61 @@ async function answer(d, verdict, reason) {
   if (here()) redraw();
 }
 /** An agent answers what you said against its thought. Only when you ask it to. */
-let answering = null;
+let answering = null; // { id, agent, text, ctrl }
 async function hear(d) {
-  answering = d.id;
+  if (answering) {
+    if (answering.id !== d.id) toast(agentName(answering.agent) + ' is still answering another discovery.');
+    return;
+  }
+  const ctrl = new AbortController();
+  const run = (answering = { id: d.id, agent: d.agent, text: '', ctrl });
   redraw();
   try {
     await lookWhenAsked();
-    const said = await api('POST', `/api/discoveries/${encodeURIComponent(d.id)}/answer`, { agent: d.agent });
-    if (said.answer && said.discovery) Object.assign(d, said.discovery);
-    else toast(whyNot(said));
+    if (answering !== run || ctrl.signal.aborted) return;
+    await askServer(
+      `/api/discoveries/${encodeURIComponent(d.id)}/answer`,
+      { agent: d.agent },
+      {
+        ctrl,
+        otherwise: 'delta',
+        onEvent(kind, data) {
+          if (answering !== run) return true;
+          if (kind === 'delta') {
+            const chunk = typeof data === 'string' ? data : data?.text || '';
+            if (chunk) {
+              run.text += chunk;
+              const live = document.querySelector('.th-answer-live');
+              if (live) live.textContent = run.text;
+              else if (here()) redraw();
+            }
+            return false;
+          }
+          if (kind === 'done') {
+            if (data?.answer && data?.discovery) {
+              Object.assign(d, data.discovery);
+              const cur = known.items?.find(x => x.id === d.id);
+              if (cur && cur !== d) Object.assign(cur, data.discovery);
+            } else if (!data?.aborted) toast(whyNot(data || {}));
+            return true;
+          }
+          return false;
+        },
+        onFail(msg) {
+          if (answering === run) toast(msg || agentName(d.agent) + ' could not answer. Try again.');
+        },
+        unfinished() {
+          if (answering === run && !ctrl.signal.aborted) toast(agentName(d.agent) + ' stopped before finishing.');
+        },
+      },
+    );
   } catch (e) {
-    toast(e.data?.reason || e.data?.ceilingReached ? whyNot(e.data) : agentName(d.agent) + ' could not answer. Try again.');
+    if (!ctrl.signal.aborted) toast(agentName(d.agent) + ' could not answer. Try again.');
   }
-  answering = null;
-  if (here()) redraw();
+  if (answering === run) {
+    answering = null;
+    if (here()) redraw();
+  }
 }
 const whyNot = said =>
   said.ceilingReached
@@ -320,8 +366,16 @@ function one(page, d) {
     acts = h(
       'div',
       { class: 'th-acts' },
-      answering === d.id
-        ? h('span', { class: 'th-verdict', role: 'status' }, agentName(d.agent) + ' is answering')
+      answering?.id === d.id
+        ? [
+            h('span', { class: 'th-verdict', role: 'status' }, agentName(d.agent) + ' is answering'),
+            b('Stop', () => {
+              const cur = answering;
+              answering = null;
+              cur?.ctrl.abort();
+              redraw();
+            }),
+          ]
         : [h('span', { class: 'th-verdict', role: 'status' }, KINDS[d.status]), b('Undo', () => answer(d, 'new'))],
       fresh.length ? b('Next', () => go('#discovery/' + fresh[0].id), 'main') : null,
     );
@@ -330,7 +384,7 @@ function one(page, d) {
     d.response && d.response.text
       ? [
           h('p', { class: 'th-reply mk-you' }, d.response.text),
-          d.status === 'contested' && !(d.answers || []).length && lookers().includes(d.agent) && answering !== d.id
+          d.status === 'contested' && !(d.answers || []).length && answerers().includes(d.agent) && answering?.id !== d.id
             ? h(
                 'div',
                 { class: 'th-acts' },
@@ -344,6 +398,13 @@ function one(page, d) {
               h('p', null, h('b', { class: 'mk-name' }, agentName(a.agent)), ' ', a.text),
             ),
           ),
+          answering?.id === d.id
+            ? h(
+                'div',
+                { class: 'th-answer mk-agent', 'data-agent': d.agent, 'aria-live': 'polite' },
+                h('p', null, h('b', { class: 'mk-name' }, agentName(d.agent)), ' ', h('span', { class: 'th-answer-live' }, answering.text)),
+              )
+            : null,
         ]
       : null;
   const el = join(d, { below: [said, acts].flat(), arriving });
