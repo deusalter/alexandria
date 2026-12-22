@@ -97,6 +97,7 @@ async function begin() {
     const { entry } = await api('POST', '/api/memory', { date: f.date, title: longDate(f.date), body: text });
     kept.set(entry.id, { id: entry.id, was: text, text });
     f.id = entry.id;
+    f.has?.(entry.id);
     if (f.text !== text) write(f.id, f.text);
     refresh([{ kind: 'memory', action: 'added', id: entry.id }]).catch(() => {});
   } catch (e) {
@@ -446,6 +447,10 @@ function writeToday(P, has) {
     back: () => box.focus(),
   });
   takesBack(box, () => f.given);
+  f.has = id => { // today has its file: what can be done with a day of yours can be done with it
+    const row = box.closest('.db-day');
+    if (row && !row.querySelector('.db-then')) dayMenu(row, id, DAYS[new Date().getDay()]);
+  };
   box.addEventListener('keydown', e => {
     if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault();
   });

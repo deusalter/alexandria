@@ -175,7 +175,7 @@ export async function note(P, at) {
     vars: () => ({ title: title.value.trim(), folder: P.folder, date: iso() }),
     give: (text, at, own) => {
       if (!P.path) given = text;
-      body.fill(text, own && title.value ? null : at); // a name being typed is left alone
+      body.fill(text, own ? null : at); // one that writes itself in leaves you at the name
       names.sync();
     },
     back: () => body.start(),

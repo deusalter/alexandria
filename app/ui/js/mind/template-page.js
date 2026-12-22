@@ -3,7 +3,7 @@ import { api } from '../archive.js';
 import { h } from '../dom.js';
 import { openMenu } from '../menu.js';
 import { toast } from '../pieces.js';
-import { go, replace } from '../router.js';
+import { go, redraw, replace } from '../router.js';
 import { plain } from './daybook.js';
 import { keeps } from './keeping.js';
 import { nowOpen } from './folders.js';
@@ -57,6 +57,7 @@ async function one(P, path, naming) {
   const every = KINDS.find(k => k[0] === t.kind)[2];
   let saved = t.page,
     timer = null,
+    left = false, // you went to another page
     turn = Promise.resolve();
   const title = h('textarea', { class: 'ns-title', rows: 1, 'aria-label': 'Name of the template', placeholder: t.name, 'data-kept': 'yes' });
   title.value = t.name;
@@ -74,13 +75,14 @@ async function one(P, path, naming) {
     try {
       await put({ page });
       saved = page;
+      if (left && safe()) finish();
     } catch (e) {
-      if (e.status !== 409 && e.status !== 404) {
+      if (e.status !== 409 && e.status !== 404 && e.status !== 422) {
         toast('Not saved yet. Trying again.');
         timer = setTimeout(save, 4000);
         return;
       }
-      // Changed or gone somewhere else: what you wrote becomes a template of its own beside it.
+      // Changed or gone somewhere else, or not a file that can be written over: what you wrote becomes a template beside it.
       for (let k = 1; ; k++)
         try {
           await api('POST', '/api/templates', { name: `${t.name} (yours${k > 1 ? ' ' + k : ''})`, kind: t.kind, content: page });
@@ -89,8 +91,9 @@ async function one(P, path, naming) {
           if (x.status !== 409 || k > 20) throw x;
         }
       saved = page;
-      toast('This template changed somewhere else. What you wrote is beside it.', 8000);
+      toast(`${e.status === 422 ? e.message : 'This template changed somewhere else.'} What you wrote is beside it.`, 8000);
       if (nowOpen() === P) go(TEMPLATES, { replace: true });
+      if (left && safe()) finish();
     }
   }
   const rename = () =>
@@ -101,6 +104,11 @@ async function one(P, path, naming) {
       try {
         await put({ name });
       } catch (e) {
+        if (e.data?.conflict) {
+          toast('This template changed somewhere else. Name it again.', 8000);
+          if (nowOpen() === P) redraw(); // to what it says now
+          return;
+        }
         toast(e.status === 409 ? `There is already a template called ${name}.` : e.message);
       }
       title.value = t.name;
@@ -162,7 +170,9 @@ async function one(P, path, naming) {
     title.focus({ preventScroll: true });
     title.select();
   }
-  const safe = () => body.text() === saved;
+  function safe() {
+    return body.text() === saved;
+  }
   const done = keeps(() => save().then(safe));
   const leaving = e => {
     if (safe()) return;
@@ -170,11 +180,15 @@ async function one(P, path, naming) {
     e.preventDefault();
   };
   addEventListener('beforeunload', leaving);
+  function finish() {
+    done();
+    removeEventListener('beforeunload', leaving);
+  }
   P.stop.push(async () => {
     body.close();
     body.destroy();
     await save();
-    done();
-    removeEventListener('beforeunload', leaving);
+    left = true;
+    if (safe()) finish(); // or it goes on trying, and the window waits for it
   });
 }

@@ -67,6 +67,28 @@ try {
     await until(() => read(notes, made).includes('the tide') && read(notes, made).includes('## Heard'), 'the words are not in the file');
   });
 
+  await runner.check('an empty page works without the names: Tab reaches the writing first, and they go with the first letter', async () => {
+    const stops = async () => {
+      const seen = [];
+      for (let i = 0; i < 6; i++) {
+        await page.keyboard.press('Tab');
+        seen.push(await page.evaluate(() => (document.activeElement.closest('.tp-names') ? 'name' : document.activeElement.matches('.sheet-end, .md-edit, .db-write') ? 'writing' : 'other')));
+        if (seen.at(-1) === 'name') break;
+      }
+      return seen.join();
+    };
+    await at('/new');
+    await name('Field walk').waitFor();
+    await page.locator('.ns-title').focus();
+    const order = await stops();
+    must(/writing.*name/.test(order), 'Tab does not reach the writing before the names: ' + order);
+    await page.locator('.ns-title').press('Enter');
+    await page.keyboard.type('a');
+    await name('Field walk').waitFor({ state: 'hidden' });
+    await page.keyboard.press('Backspace');
+    await name('Field walk').waitFor();
+  });
+
   await runner.check('today takes a day template, and is kept only once you write on it', async () => {
     fs.mkdirSync(path.join(tpl, 'day'), { recursive: true });
     fs.writeFileSync(path.join(tpl, 'day', 'Morning.md'), 'Weather: {{cursor}}\nRead:\n');
@@ -187,6 +209,29 @@ try {
     const note = () => JSON.parse(read(srv.archiveDir, 'books', work.id, 'meta.json')).note || '';
     await page.locator('#det-title').focus(); // leaving the note keeps it
     await until(() => note().endsWith(': slow'), 'the note was not kept');
+  });
+
+  await runner.check('words on a template that cannot be saved keep the window waiting, and today has its menu once it has a file', async () => {
+    fs.writeFileSync(path.join(tpl, 'note', 'Held.md'), 'Start\n');
+    await at('/templates/note/Held.md');
+    await page.locator('textarea.ns-title').waitFor();
+    let refuse = true;
+    await page.route('**/api/templates/file', r => (refuse && r.request().method() === 'PUT' ? r.fulfill({ status: 507, json: { error: 'full' } }) : r.continue()));
+    await page.locator('.ns-body .md-block').first().click();
+    await page.keyboard.type(' kept');
+    await page.locator('#toast', { hasText: 'Not saved yet' }).waitFor();
+    await page.locator('.nc-foot a', { hasText: 'Trash' }).click(); // you go elsewhere
+    await page.waitForSelector('.nc-foot a[href$="trash"][aria-current=page]');
+    await page.evaluate(() => dispatchEvent(new Event('alexandria:keep')));
+    await page.waitForFunction(() => document.documentElement.dataset.keeping === 'failed');
+    refuse = false;
+    await until(() => read(tpl, 'note', 'Held.md').includes('kept'), 'the words never reached the file');
+    await page.unroute('**/api/templates/file');
+    for (const f of list(days)) fs.rmSync(path.join(days, f));
+    fs.rmSync(path.join(tpl, 'day'), { recursive: true, force: true });
+    await at('');
+    await page.locator('.db-write').pressSequentially('A first line');
+    await page.locator('.db-day.today button.db-then').waitFor({ state: 'attached' });
   });
 
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
