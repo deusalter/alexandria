@@ -16,3 +16,4 @@
 
 .ask-side .ask-ways { margin: 0 var(--s-4) 0 var(--edge); }
 .ask-undecided { margin-top: var(--s-4); } .ask-undecided ul { list-style: none; margin: 0; padding: 0; }
+.ask-one { --hand: var(--v-claude, var(--p-claude)); } .ask-one[data-agent=codex] { --hand: var(--v-codex, var(--p-codex)); } .ask-one[data-agent=antigravity] { --hand: var(--v-antigravity, var(--p-antigravity)); } .ask-one.waits :is(blockquote, .ask-body) { color: var(--hand); border-left-style: dotted; border-left-color: currentColor; } .ask-foot > b { font-weight: 400; color: var(--hand); } .ask-take { display: flex; gap: var(--s-4); margin-left: auto; } .ask-one > blockquote:first-child { font-size: var(--t-3); }
