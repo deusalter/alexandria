@@ -70,7 +70,6 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const evidence = createEvidencePicker({ A, api, store, go });
 const context = shell => ({
   A, store, api, chapter: id => openChapter(id).catch(e => missing(id, e)), stuck, announce, remember, glosses: P => { fold(P, lay); return glosses(P); }, go, original, local: window.localStorage, unsaved,
-  selectionActions: (info) => [evidence.action(info)],
   scale: () => scale * textZoom(),
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
