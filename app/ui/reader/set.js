@@ -87,8 +87,8 @@ export function setBlock(b, o = {}) {
     // Its date, its greeting and its signature are among its lines, or beside them.
     const said = text.split('\n'), known = ['dateline', 'salutation', 'signature'].map((k) => [k, String(b[k] || '').trim()]).filter(([, v]) => v), among = (v) => said.some((l) => l.trim() === v), beside = (k) => { const v = known.find((x) => x[0] === k)?.[1]; if (v && !among(v)) side(k, v); };
     beside('dateline'); beside('salutation');
-    let from = 0;
-    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0]; el.append(put(h('span', { class: 'line ' + (k || 'para') }), from, from + p.length)); from += p.length + 1; }
+    let from = 0, begun = false;
+    for (const p of said) { const k = known.find(([, v]) => v === p.trim())?.[0], cls = k || (!p.trim() ? 'gap' : begun ? 'para' : 'para begins'); begun ||= cls === 'para begins'; el.append(put(h('span', { class: 'line ' + cls }), from, from + p.length)); from += p.length + 1; }
     beside('signature');
   } else if (kind === 'image' || kind === 'pdf-page') {
     const pic = h('img', { src: o.asset ? o.asset(b.src) : b.src, alt: b.alt || '', width: b.width, height: b.height, loading: 'lazy', decoding: 'async' });

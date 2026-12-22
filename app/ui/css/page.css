@@ -35,7 +35,7 @@ html[data-theme] .book .text-title.longer { font-size: var(--t-6); line-height: 
 .book .attribution { text-align: end; font-style: normal; color: var(--ink-soft); }
 .book .speech { text-indent: -1.35em; padding-inline-start: 1.35em; margin-bottom: calc(var(--line) * .25); }
 .book .letter { margin: var(--line) 1.35em; text-indent: 0; }
-.book .letter .para { display: block; text-indent: 1.35em; } .book .letter .para:first-of-type { text-indent: 0; }
+.book .letter .line { display: block; } .book .letter .para:not(.begins) { text-indent: 1.35em; }
 .book .dateline, .book .signature { text-align: end; font-family: var(--f-sc, var(--f-text)); font-variant-caps: small-caps; letter-spacing: .03em; }
 .book .salutation { text-align: start; }
 .book .break { height: calc(var(--line) * 2); display: grid; place-items: center; text-indent: 0; color: var(--ink-soft); }
@@ -128,7 +128,8 @@ html .book.narrow .reading-body { grid-template-columns: minmax(0, var(--open-w)
 /* Your notes: written where they stand. */
 .book .margin.right { cursor: text; } .book .margin.left { cursor: pointer; } .book .margin > * { cursor: auto; }
 .book .note .nt { outline: none; white-space: pre-wrap; min-height: 1.4em; min-width: 1ch; cursor: text; } .book .note:focus-within { z-index: 5; }
-html .book .note .nt:focus-visible { outline: none; box-shadow: 0 2px 0 var(--accent); } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
+/* Where you write, the caret and a line show the focus. The text of the page takes it only so that keys work there. */
+.book .note .nt:focus-visible { outline: none !important; box-shadow: 0 2px 0 var(--accent) !important; } .book .column:focus-visible { outline: none !important; box-shadow: none !important; } .book .note .nt[data-unsaved] { box-shadow: 0 1px 0 var(--accent); }
 .book .note-acts { position: absolute; top: 100%; left: 0; opacity: 0; pointer-events: none; font-style: normal; background: var(--note-ground, transparent); }
 .book .note-acts button { font-family: var(--f-label); font-size: var(--t-1); line-height: 1.5; padding: 2px 0; color: var(--ink-soft); text-decoration: underline; text-underline-offset: 3px; } .book .note-acts button:hover { color: var(--ink); }
 .book .note:focus-within .note-acts, .book .note:hover .note-acts { opacity: 1; pointer-events: auto; }
@@ -146,10 +147,10 @@ html[data-theme] .reading-host .selbar button { min-height: calc(32 * var(--u, 1
 .page-panel { position: absolute; z-index: 24; top: 0; left: 0; bottom: calc(48 * var(--u, 1px)); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border-right: var(--rule-w, 1px) var(--rule-style, solid) var(--rule); --soft: var(--ink-soft); }
 .page-panel[hidden], .type-line[hidden] { display: none; }
 .pp-top { position: relative; margin: var(--s-4) var(--s-4) var(--s-2) var(--edge, 52px); }
-.pp-find { width: 100%; height: var(--control-h, 36px); border: 0; border-bottom: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-3); padding: 0; outline: none; } html .pp-find:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 1px 0 var(--accent); } .pp-find::placeholder { color: var(--ink-soft); opacity: 1; }
+.pp-find { width: 100%; height: var(--control-h, 36px); border: 0; border-bottom: 1px solid var(--rule); background: none; color: var(--ink); font-family: var(--f-text); font-size: var(--t-3); padding: 0 var(--s-1); margin-inline-start: calc(-1 * var(--s-1)); } .pp-find:focus-visible { border-color: transparent; } .pp-find::placeholder { color: var(--ink-soft); opacity: 1; }
 .pp-count { position: absolute; right: 0; top: 0; line-height: var(--control-h, 36px); font-size: var(--t-1); font-family: var(--f-label); color: var(--ink-soft); font-variant-numeric: lining-nums; background: var(--leaf); padding-inline-start: var(--s-2); }
 .pp-tabs { display: flex; gap: var(--s-3); margin: 0 var(--s-4) var(--s-1) var(--edge, 52px); } .pp-tabs[hidden] { display: none; } .pp-tabs button { font-family: var(--f-label); font-size: var(--t-2); line-height: var(--control-h, 36px); color: var(--ink-soft); } .pp-tabs button[aria-selected=true] { color: var(--ink); box-shadow: inset 0 -2px 0 var(--accent); }
-.pp-list { flex: 1; min-height: 0; overflow: hidden auto; padding: var(--s-1) 0 var(--s-5); outline: none; scrollbar-width: thin; }
+.pp-list { flex: 1; min-height: 0; overflow: hidden auto; padding: var(--s-2) 0 var(--s-5); outline: none; scrollbar-width: thin; -webkit-mask-image: linear-gradient(transparent, #000 var(--s-2)); mask-image: linear-gradient(transparent, #000 var(--s-2)); }
 .pp-row { padding: var(--s-2) var(--s-4) var(--s-2) var(--edge, 52px); cursor: pointer; font-family: var(--f-text); position: relative; } .pp-row:hover { background: var(--wash-1); } .pp-row[aria-selected=true] { background: var(--wash-2); }
 .pp-row.here::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); }
 .pp-row.chapter { font-size: var(--t-3); line-height: 1.3; display: flex; } .pp-n { position: absolute; left: 0; width: calc(var(--edge, 52px) - var(--s-2)); text-align: end; color: var(--ink-soft); font-size: var(--t-2); line-height: calc(17 * var(--u, 1px) * 1.3); font-variant-numeric: oldstyle-nums tabular-nums; }

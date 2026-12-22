@@ -38,6 +38,7 @@ await check('a speech keeps its speaker whatever else the block is called, a not
   const { setBlock } = await import('/ui/reader/set.js'), { offsetAt, rangeOf } = await import('/ui/reader/offsets.js'), speech = setBlock({ type: 'speech', kind: 'p', speaker: 'Socrates', text: 'Where from?' });
   const v = setBlock({ kind: 'verse', lines: ['First line', 'Second line'], refs: [{ at: 11, id: 'f', mark: '1' }] }), e = setBlock({ kind: 'verse', text: 'abc\n\ndef' }), r = rangeOf(e, 4, 5);
   const letter = setBlock({ kind: 'letter', dateline: 'London', salutation: 'Dear Sir,', signature: 'J.', text: 'London\nDear Sir,\nWords.\nJ.' }), table = setBlock({ kind: 'table', text: 'a b', rows: [['a', 'b']] });
+  const book = document.createElement('div'); book.className = 'book'; book.append(letter); document.body.append(book); const lines = [...letter.children].map((x) => x.getBoundingClientRect()), date = getComputedStyle(letter.children[0]).textAlign; book.remove(); if (date !== 'end' || !lines.every((x, i) => !i || x.top >= lines[i - 1].bottom - 1)) return 'lines of a letter run together';
   if (letter.textContent !== 'LondonDear Sir,Words.J.' || letter.children[0].className !== 'line dateline' || table._text !== '') return [letter.outerHTML, table._text];
   return [speech.className, speech.querySelector('.speaker').textContent, v.children[1].firstElementChild.className, offsetAt(v, v.children[1], 0), offsetAt(v, v.children[0], v.children[0].childNodes.length), r.collapsed, offsetAt(e, r.startContainer, r.startOffset)];
 }, ['blk speech', 'Socrates ', 'fnref', 11, 10, true, 5]);
@@ -100,6 +101,7 @@ await Promise.all([
     const far = { id: 'x-9', title: 'שיר', lang: 'he', dir: 'rtl', blocks: Array.from({ length: 30 }, (_, i) => ({ id: 'x-9:' + i, kind: 'p', text: 'שלום עולם '.repeat(60) })) }, p = await run({ chapters: [far] }, { turned: true }, 0);
     await p.evaluate(async () => { await flow.turn(1); await flow.turn(1); }); await rest(p); const r = await p.evaluate(() => [flow.place().sheet, flow.active.col.scrollLeft < -100, flow.place().block !== null]); equal(r, [3, true, true], 'third page');
     equal(await p.evaluate(async () => { await flow.turn(1); document.fonts.dispatchEvent(new Event('loadingdone')); return flow.place().sheet; }), 4, 'a letter that comes as the page rests'); await p.evaluate(() => flow.turn(-1)); await rest(p);
+    equal(await p.evaluate(() => { const l = [...flow.active.blocks.values()].at(-1).el; flow.reveal(flow.active, l); const s = flow.place().sheet; document.fonts.dispatchEvent(new Event('loadingdone')); return [s > 3, flow.place().sheet === s]; }), [true, true], 'and as something is shown'); await p.evaluate(() => { flow.turn(-1); }); await rest(p);
     const b = await block(p); await p.evaluate(async (b) => { await flow.go('x-9'); await flow.go('x-9', { block: b, at: flow.place().at }); }, b); ok(await p.evaluate(() => flow.place().sheet >= 2), 'gone back to');
   }),
   t.runner.check('margins: beside the line, never over each other; many fold and keep their first words; under the line when narrow', async () => {

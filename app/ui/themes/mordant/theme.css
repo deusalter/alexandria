@@ -46,7 +46,7 @@ html[data-theme=mordant] .pn { opacity: 1; left: -2em; width: 1.6em; }
 /* Stalled / unwritten chapters keep >= 4.5:1 contrast while staying distinct by italic style. */
 html[data-theme=mordant] .chl.st-stalled, html[data-theme=mordant] .chl.st-unwritten { opacity: 1; font-style: italic; }
 html[data-theme=mordant] .reading-body::after { /* the plate-mark: a bitten edge pressed into the sheet around the text */
-  content: ""; position: absolute; z-index: -1; top: 0; bottom: -60px; left: calc(50% - var(--measure) / 2 - var(--gutter) - var(--margin-w) - 22px); right: calc(50% - var(--measure) / 2 - var(--gutter) - var(--margin-w) - 22px);
+  content: ""; position: absolute; z-index: -1; top: 0; bottom: -60px; left: calc(50% - var(--open-w, var(--measure)) / 2 - var(--gutter) - var(--margin-w) - 22px); right: calc(50% - var(--open-w, var(--measure)) / 2 - var(--gutter) - var(--margin-w) - 22px);
   border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent); box-shadow: inset 1px 1px 0 color-mix(in srgb, #fff 50%, transparent), 1px 1px 0 color-mix(in srgb, var(--ink) 8%, transparent); background: color-mix(in srgb, var(--ground-2) 55%, transparent); }
 /* Night is the plate itself: a copper plate inked and wiped, lying on the dark bench. The text column
    is the plate's face, brushed and faintly lit from the left; the bench around it falls away. */
@@ -359,3 +359,6 @@ html[data-theme=mordant] .furniture { z-index: 2; pointer-events: none; }
 html[data-theme=mordant] #graph-menu small, html[data-theme=mordant] #theme-menu small { opacity: .85; }
 /* by day the madder of your note dates is bitten a shade deeper, so the small capitals read at 4.5:1 */
 html[data-theme=mordant]:not([data-light=night]) .note .nd, html[data-theme=mordant]:not([data-light=night]) #keys th { color: #A93E19; }
+
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=mordant] { --f-sc: "Libertinus Serif", serif; --rail-r: 14; }

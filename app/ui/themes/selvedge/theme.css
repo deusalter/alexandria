@@ -1748,3 +1748,6 @@ html[data-theme=selvedge] .graph-btn {
 html[data-theme=selvedge] .graph-stage {
   border-top: 1.5px dashed color-mix(in srgb, var(--ink) 40%, transparent);
 }
+
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=selvedge] { --f-sc: "EB Garamond", serif; --rail-l: 14; }

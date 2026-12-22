@@ -1,0 +1,38 @@
+// A small archive with one or two real books from the seed, and the Reader open in it.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { startRealServer, launchBrowser, createRunner } from '../ui-harness.mjs';
+export { equal, ok } from './bare.mjs';
+
+const SEED = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dev-archive', 'books');
+
+// `beside` is another of these whose browser and count of failures are shared; only the first is finished.
+export async function openReader(books = ['w-moby-dick'], beside = null) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-reader-'));
+  for (const b of books) fs.cpSync(path.join(SEED, b), path.join(dir, 'books', b), { recursive: true });
+  let srv = await startRealServer({ archiveDir: dir, keepArchive: true });
+  const browser = beside?.browser || await launchBrowser(), runner = beside?.runner || createRunner(), errors = beside?.errors || [], also = []; beside?.also.push({ stop: () => srv.stop(false), dir });
+  const t = {
+    dir, browser, runner, errors, also, get base() { return srv.baseUrl; },
+    async page(hash, { w = 1280, h = 800, query = '', reduced = true, ready = '.book .blk' } = {}) {
+      const c = await browser.newContext({ viewport: { width: w, height: h }, reducedMotion: reduced ? 'reduce' : 'no-preference', permissions: ['clipboard-read', 'clipboard-write'] });
+      const p = await c.newPage(); p.setDefaultTimeout(5000); p.on('pageerror', (e) => errors.push(e.message));
+      await p.goto(`${srv.baseUrl}/ui/index.html${query}${hash}`, { timeout: 30000 }); await p.waitForSelector(ready); await p.evaluate(() => document.fonts.ready.then(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))));
+      return p;
+    },
+    // Several checks at once, but only a few copies of the app open at a time.
+    async together(checks, most = 4) { const left = checks.slice(); await Promise.all(Array.from({ length: most }, async () => { while (left.length) await left.shift()(); })); for (const c of browser.contexts()) await c.close(); },
+    async restart() { srv = await srv.restart(); },
+    async finish() { if (errors.length) { console.log('FAIL the page raised errors: ' + [...new Set(errors)].slice(0, 3).join(' | ')); } await browser.close(); for (const x of [{ stop: () => srv.stop(false), dir }, ...also]) { await x.stop(); fs.rmSync(x.dir, { recursive: true, force: true }); } process.exit(runner.finish() || errors.length ? 1 : 0); },
+  };
+  return t;
+}
+// The paragraph and offset at the top of the page, as the Reader itself reports it.
+export const at = (p) => p.evaluate(() => { const f = window.AX.state.page.flow, x = f.place(); return { textId: x.textId, block: x.block, at: x.at, sheet: x.sheet, sheets: x.sheets, book: x.book }; });
+// Selects words of a paragraph (counted in the book's own text).
+export const select = (p, block, words) => p.evaluate(async ([id, w]) => {
+  const { rangeOf } = await import('/ui/reader/offsets.js'); const el = document.querySelector(`[data-block="${id}"]`), s = el._text.indexOf(w); if (s < 0) throw new Error('not in the paragraph: ' + w);
+  const sel = getSelection(); sel.removeAllRanges(); sel.addRange(rangeOf(el, s, s + w.length)); return s;
+}, [block, words]);

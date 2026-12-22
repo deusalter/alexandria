@@ -31,6 +31,11 @@ They come from `ui/css/scale.css`, by the rules in `design/frame.md`. As each pl
 steps; from then on a theme sets no size, space or time in that place. `--label-size`, `--title-size` and `--dur` stay for the
 places not yet rebuilt.
 
+**The page of a book is set by the Reader** (`ui/css/page.css`, `design/page.md`): its size, leading, measure and margins are the person's
+choice and the window's, not the theme's. A theme gives it faces, inks and marks, and may set the four tokens under "The page" in §2.
+Pages may be turned, and two may stand side by side. What a theme draws beside the text asks `ctx.page.seen(el)` where a paragraph
+stands: its box on the open page with `pageLeft`, or `null` when it is on another page. Draw nothing for `null`.
+
 ## 1. The manifest
 
 ```js
@@ -63,6 +68,7 @@ Every theme sets all of these on `html[data-theme=<id>]`.
 | Highlight | `--hl` | Your highlight. May be `transparent` if the theme underlines instead. |
 | Head | `--head-bg`, `--head-ink` | The navigation strip's ground and ink. |
 | Type | `--f-text` (the book), `--f-you` (your writing and notes), `--f-display` (place and chapter titles), `--f-label` (furniture), `--f-mono`, `--f-claude`, `--f-codex`, `--f-antigravity`, `--label-size`, `--label-case`, `--label-track` | From `ui/fonts/` only. |
+| The page | `--f-sc`, `--rail-l`, `--rail-r`, `--page-fade` | All optional. `--f-sc`: a face with real small capitals for the opening words, when `--f-text` has none; without it they are made from `--f-text`. `--rail-l`, `--rail-r`: plain numbers, how much of the window's left and right edge the theme draws on, so that margins keep clear. `--page-fade`: how softly text ends at the foot (30px; `0px` for a sheet with an edge). |
 | Measure and rhythm | `--text-size`, `--leading`, `--measure`, `--margin-w`, `--gutter`, `--title-size`, `--title-style`, `--title-weight` | Within the limits in §5. |
 | Line | `--rule-w`, `--rule-style` | Square by default; a theme may round what it draws. |
 | Texture | `body` background (theme CSS) | Texture may lie on the ground, never on the leaf behind body text. |
@@ -92,7 +98,7 @@ The skeleton puts these classes on the page. The theme decides how they look; th
 |---|---|---|
 | `shelf(el, ctx)` — the library's picture | `ctx.works` (sorted), `ctx.sort`, `ctx.selected`, `ctx.matches` (a Set or null), `ctx.select(id)`, `ctx.open(id)`; set `el._update(ctx)` to refresh on selection and find | Show every work, and every manuscript if `manuscriptsOnShelf`; select on click, open on double-click; mark the selected one unmistakably; dim what Find does not match; show titles legibly (at least the selected and hovered). The skeleton always shows Find, the sort and the selected book with its Open action, whatever the picture. |
 | `ornament(el, ctx)` — a fixed layer behind everything | `ctx.surface`, `ctx.light` | `pointer-events: none`; never behind the reading column. |
-| `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. |
+| `furniture(el, ctx)` — around the reading page | `ctx.page` (column, margins, placed items with their heights, `seen(el)`), `ctx.progress`, `ctx.title`; set `ctx.page.onProgress` to follow reading | Stay outside the column and margins, or behind them as a plain leaf; never animate on its own. |
 | `decorate(main, ctx)` | the drawn place | Change presentation only (Proof letters its place titles through a screen; the text stays in the DOM for reading aids). |
 
 A slot that throws, or is missing, falls back to the skeleton's plain version.

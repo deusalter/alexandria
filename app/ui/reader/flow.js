@@ -193,7 +193,7 @@ export function makeFlow(scroller, o) {
     arrive(); const el = range || P.col, r = el.getBoundingClientRect(), first = el.getClientRects?.()[0] || r;
     if (type.turned) { const c = P.col.getBoundingClientRect(); const from = rtl(P) ? c.right - first.right - P.col.scrollLeft : first.left - c.left + P.col.scrollLeft; sheet = clamp(Math.floor((from + 2) / stride()), 0, P.sheets - 1); P.col.scrollLeft = to(P, sheet); settle(P); }
     else scroller.scrollTop += first.top - scroller.getBoundingClientRect().top - geo.H * top;
-    tell();
+    if (P === active) know(); tell();
   }
   async function go(id, { block, at = 0, end = at, start = !block, top } = {}) {
     const move = ++moving; held = null; arrive(); const P = await open(id); if (dead || move !== moving) return null;

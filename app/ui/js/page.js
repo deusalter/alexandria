@@ -71,6 +71,7 @@ function fitReading(P) {
   b.style.setProperty('--margin-w', Math.floor(m) + 'px'); b.style.setProperty('--measure', Math.floor(c) + 'px'); b.style.setProperty('--gutter', Math.floor(g) + 'px');
 }
 export function layoutMargins(P) {
+  if (P.lay) return P.lay(); // a page that lays out its own margins
   fitReading(P);
   // On a large monitor the page is drawn at --ax-scale (CSS zoom on .reading-body); rects come back scaled,
   // so every measure here is divided by it to work in the page's own units.
@@ -223,8 +224,8 @@ export function answersFor(find) {
     const short = (s.residue && s.residue.gloss) || lead(reply, 36).lead;
     const asked = String(s.prompt || '').replace(/^@\w+\s*/, '').trim();
     return { agent: s.agent, id: s.id, target, el: agentGloss(s.agent, {
-      kind: 'kept gloss' + (s.date ? ', ' + date(s.date) : ''), text: short, fullText: reply && reply !== short.trim() ? reply : null,
-      foot: asked ? h('span', null, 'asked: ', h('i', null, asked)) : null,
+      kind: s.date ? date(s.date) : 'answer', text: short, fullText: reply && reply !== short.trim() ? reply : null,
+      foot: asked ? h('i', null, asked) : null,
     }) };
   });
 }
