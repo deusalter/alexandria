@@ -30,7 +30,7 @@ const ALLOWED_ANNOTATION_KINDS = new Set([
 ]);
 
 const ALLOWED_MANUSCRIPT_KINDS = new Set(['novel', 'essay', 'essays']);
-const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const FORBIDDEN_STATE_KEYS = new Set(['__proto__', 'constructor', 'prototype', '_rev']);
 
 const writeQueues = new Map();
 
@@ -1242,10 +1242,87 @@ export async function createMemoryEntry(archiveDir, body) {
   });
 }
 
-export async function getState(archiveDir) {
+function archiveStateId(archiveDir) {
+  const resolved = path.resolve(archiveDir);
+  const norm = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  return crypto.createHash('sha256').update(norm).digest('hex').slice(0, 16);
+}
+
+function splitStateAndRev(raw) {
+  const state = Object.create(null);
+  const rev = Object.create(null);
+  let maxSeq = 0;
+
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw)) {
+      if (!FORBIDDEN_STATE_KEYS.has(k)) {
+        state[k] = v;
+      }
+    }
+    if (raw._rev && typeof raw._rev === 'object' && !Array.isArray(raw._rev)) {
+      for (const [k, entry] of Object.entries(raw._rev)) {
+        if (FORBIDDEN_STATE_KEYS.has(k) || !entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+        const seq = Number.isSafeInteger(entry.seq) && entry.seq >= 0 ? entry.seq : 0;
+        const at = typeof entry.at === 'number' && Number.isFinite(entry.at) && entry.at >= 0 ? Math.trunc(entry.at) : 0;
+        const clean = { seq, at };
+        if (entry.deleted === true) clean.deleted = true;
+        rev[k] = clean;
+        if (seq > maxSeq) maxSeq = seq;
+      }
+    }
+  }
+
+  return { state, rev, maxSeq };
+}
+
+function jsonValueEqual(a, b) {
+  if (a === b) return true;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
+  }
+}
+
+async function waitForPendingStateWrite(archiveDir) {
+  const pending = writeQueues.get(archiveQueueKey(archiveDir, 'state').toLowerCase());
+  if (pending) await pending;
+}
+
+async function readStateJson(statePath) {
+  try {
+    const data = await readJsonIfExists(statePath, {});
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { data: {}, corrupt: true };
+    }
+    return { data, corrupt: false };
+  } catch (err) {
+    if (err instanceof SyntaxError) return { data: {}, corrupt: true };
+    throw err;
+  }
+}
+
+export async function getStateWithMeta(archiveDir) {
+  await waitForPendingStateWrite(archiveDir);
   const statePath = safeResolve(archiveDir, 'state.json');
-  const data = await readJsonIfExists(statePath, {});
-  const state = data && typeof data === 'object' && !Array.isArray(data) ? data : {};
+  const { data } = await readStateJson(statePath);
+  const { state, rev, maxSeq } = splitStateAndRev(data);
+  const keys = Object.create(null);
+  for (const [k, entry] of Object.entries(rev)) {
+    if (entry.seq > 0) keys[k] = entry.seq;
+  }
+  return {
+    state: Object.fromEntries(Object.entries(state)),
+    meta: {
+      archive: archiveStateId(archiveDir),
+      seq: maxSeq,
+      keys: Object.fromEntries(Object.entries(keys)),
+    },
+  };
+}
+
+export async function getState(archiveDir) {
+  const { state } = await getStateWithMeta(archiveDir);
   return { state };
 }
 
@@ -1259,22 +1336,65 @@ export async function putState(archiveDir, body) {
     throw httpError(400, 'Invalid state key.');
   }
 
+  let clientSeq = null;
+  if (body.seq !== undefined && body.seq !== null) {
+    if (!Number.isSafeInteger(body.seq) || body.seq <= 0) {
+      throw httpError(400, 'State seq must be a positive integer.');
+    }
+    clientSeq = body.seq;
+  }
+
   return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
     const statePath = safeResolve(archiveDir, 'state.json');
-    const existing = await readJsonIfExists(statePath, {});
-    const nextState = Object.create(null);
+    const { data: existing, corrupt } = await readStateJson(statePath);
+    const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
 
-    if (existing && typeof existing === 'object' && !Array.isArray(existing)) {
-      for (const [k, v] of Object.entries(existing)) {
-        if (!FORBIDDEN_STATE_KEYS.has(k)) {
-          nextState[k] = v;
-        }
+    const prevEntry = rev[body.key] || null;
+    const prevSeq = prevEntry ? prevEntry.seq : 0;
+    const prevAt = prevEntry ? prevEntry.at : 0;
+
+    if (clientSeq !== null) {
+      if (clientSeq < prevSeq) {
+        return { state: Object.fromEntries(Object.entries(nextState)) };
+      }
+      const sameVal =
+        body.value === undefined
+          ? !(body.key in nextState)
+          : body.key in nextState && jsonValueEqual(nextState[body.key], body.value);
+      if (clientSeq === prevSeq && sameVal) {
+        return { state: Object.fromEntries(Object.entries(nextState)) };
       }
     }
-    nextState[body.key] = body.value;
+
+    const nowMs = Date.now();
+    const nextSeq = clientSeq !== null ? clientSeq : Math.max(nowMs * 1000, maxSeq + 1);
+    const nextAt = Math.max(nowMs, prevAt);
+
+    if (body.value === undefined) {
+      delete nextState[body.key];
+      rev[body.key] = { seq: nextSeq, at: nextAt, deleted: true };
+    } else {
+      nextState[body.key] = body.value;
+      rev[body.key] = { seq: nextSeq, at: nextAt };
+    }
 
     const plainState = Object.fromEntries(Object.entries(nextState));
-    await atomicWriteJson(statePath, plainState);
+    const diskState = {
+      ...plainState,
+      _rev: Object.fromEntries(Object.entries(rev)),
+    };
+
+    // Preserve an unreadable state.json verbatim in .trash/ before replacing it.
+    let corruptBackupPath = null;
+    if (corrupt) {
+      corruptBackupPath = await copyToTrash(archiveDir, statePath);
+    }
+    try {
+      await atomicWriteJson(statePath, diskState);
+    } catch (writeErr) {
+      await safeUnlink(corruptBackupPath);
+      throw writeErr;
+    }
 
     return { state: plainState };
   });

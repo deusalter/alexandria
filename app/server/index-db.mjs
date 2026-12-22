@@ -2456,7 +2456,8 @@ export class ArchiveIndex extends EventEmitter {
     const syncChanges = [];
 
     // When external files arrive via a sync program (no clientId), check if any touched file
-    // could be a sync conflict copy, git conflict, or cloud placeholder, and run reconciliation first.
+    // is a sync conflict copy, cloud placeholder, or contains git conflict markers, and run
+    // reconciliation only when needed so ordinary external edits index immediately.
     if (!clientId) {
       invalidateSyncCache(this.archiveDir);
       let maybeSyncArtifact = false;
@@ -2466,13 +2467,23 @@ export class ArchiveIndex extends EventEmitter {
         const lower = base.toLowerCase();
         if (
           /sync-conflict-|conflicted copy|\.conflict-|\.icloud$|\.orig$|_(?:LOCAL|REMOTE|BASE|BACKUP)_/i.test(base) ||
-          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)-/i.test(base) ||
-          lower.endsWith('.md') ||
-          lower.endsWith('.jsonl') ||
-          lower === 'state.json'
+          / - Copy(?: \(\d+\))?\.| \(\d{1,2}\)\.| [2-9]\d?\.|-(?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC)-/i.test(base)
         ) {
           maybeSyncArtifact = true;
           break;
+        }
+        if (lower.endsWith('.md') || lower.endsWith('.jsonl') || lower === 'state.json') {
+          try {
+            const abs = path.join(this.archiveDir, ...rel.split('/'));
+            const st = await safeStat(abs);
+            if (st && st.isFile() && st.size > 0 && st.size <= 4 * 1024 * 1024) {
+              const raw = await fsp.readFile(abs, 'utf8');
+              if (raw.includes('<<<<<<<')) {
+                maybeSyncArtifact = true;
+                break;
+              }
+            }
+          } catch {}
         }
       }
       if (maybeSyncArtifact) {
