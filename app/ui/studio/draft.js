@@ -4,7 +4,7 @@ import { Transaction } from '../vendor/codemirror/state.js';
 import { add, bodyOf, endings, entries, indexAt, join, nn, orderOf, places, replace, rewrite, sectionOf, sections, structure } from './text.js';
 import { packUndo } from './editor.js';
 
-const elsewhere = new Set();   // chapters as they were changed elsewhere, that are in a version already
+const versioned = new Set();   // chapters as they were changed elsewhere, that are in a version already
 const PAUSE = 800, LONGEST = 5000, KEEP = 300, UNDO = 20000, AGAIN = [2000, 5000, 15000, 30000];
 // Words as they are written here. The empty lines a file ends with are not shown, and go back as they were.
 const plain = (t) => t.replace(/\r\n?/g, '\n').replace(/\n+$/, ''), tailOf = (t) => /\n*$/.exec(t.replace(/\r\n?/g, '\n'))[0];
@@ -18,7 +18,7 @@ function hold(id) {
   return new Promise((go) => { const ready = () => go(() => free()); locks.request(nameOfLock(id), { mode: 'shared' }, () => new Promise((r) => { free = r; ready(); })).catch(ready); setTimeout(ready, 3000); });
 }
 
-// o: { api(method, url, body), local, alone, onTrouble(text or null), onOutside(), onMeta(manuscript), onKept() }
+// o: { api(method, url, body), local, alone, onTrouble(text or null), onOutside({ chapters }), onMeta(manuscript), onKept() }
 export async function openDraft(id, o) {
   const free = o.alone ? () => {} : await hold(id); try { return await load(id, o, free); } catch (e) { free(); throw e; }
 }
@@ -118,8 +118,8 @@ async function load(id, o, free) {
   }
   async function keepOther(chapters, revOf) {
     const them = chapters.map((key) => [id, key, revOf(key)].join(' '));
-    if (!them.every((x) => elsewhere.has(x))) { await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); for (const x of them) elsewhere.add(x); }
-    o.onOutside?.();
+    if (!them.every((x) => versioned.has(x))) { await o.api('POST', url + '/versions', { name: 'Changed elsewhere' }); for (const x of them) versioned.add(x); }
+    o.onOutside?.({ chapters: chapters.map(Number) });
   }
   let looked = 0; const patching = new Set();   // the title and the numbers, on their way
   async function check(now) {
