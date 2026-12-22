@@ -1172,6 +1172,7 @@ export class ArchiveIndex extends EventEmitter {
     this._watchDirtyPaths = new Set();
     this._watchNeedsFullScan = false;
     this._watchTimer = null;
+    this._watchRestartTimer = null;
     this._syncQueue = Promise.resolve();
     this._hasSyncedOnce = false;
     this._warmReconciling = false;
@@ -2325,9 +2326,9 @@ export class ArchiveIndex extends EventEmitter {
 
     let result;
     if (normalizedPaths) {
-      // Sync ONLY this mutation's own scope with clientId so unrelated hand edits in _watchDirtyPaths
-      // are never merged into or tagged with this client's id.
-      result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
+      // Remove already-queued watch notices covered by this mutation's scope BEFORE running sync,
+      // so any external file notice arriving during sync is preserved and flushed afterwards.
+      const clearedPaths = [];
       for (const wp of [...this._watchDirtyPaths]) {
         const covered = normalizedPaths.some(
           (sp) =>
@@ -2335,12 +2336,31 @@ export class ArchiveIndex extends EventEmitter {
             wp.startsWith(`${sp}/`) ||
             (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
         );
-        if (covered) this._watchDirtyPaths.delete(wp);
+        if (covered) {
+          this._watchDirtyPaths.delete(wp);
+          clearedPaths.push(wp);
+        }
+      }
+      // Sync ONLY this mutation's own scope with clientId so unrelated hand edits in _watchDirtyPaths
+      // are never merged into or tagged with this client's id.
+      try {
+        result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
+      } catch (err) {
+        for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
+        throw err;
       }
     } else {
-      result = await this.sync({ force: true, clientId: clientId || null });
+      const clearedPaths = [...this._watchDirtyPaths];
+      const hadFullScan = this._watchNeedsFullScan;
       this._watchDirtyPaths.clear();
       this._watchNeedsFullScan = false;
+      try {
+        result = await this.sync({ force: true, clientId: clientId || null });
+      } catch (err) {
+        for (const wp of clearedPaths) this._watchDirtyPaths.add(wp);
+        if (hadFullScan) this._watchNeedsFullScan = true;
+        throw err;
+      }
     }
 
     if (!this.closed && !this._hasPendingMutations() && (this._watchDirtyPaths.size > 0 || this._watchNeedsFullScan)) {
@@ -5408,11 +5428,35 @@ export class ArchiveIndex extends EventEmitter {
       this._scheduleWatchSync();
     };
 
+    const onWatchError = (w) => {
+      if (this.closed) return;
+      try { w.close(); } catch {}
+      this._watchers = this._watchers.filter((x) => x !== w);
+      this.watching = this._watchers.length > 0;
+      if (this._coldIndexing.active) {
+        for (const scope of ['notes', 'manuscripts', 'memory/yours', 'memory/agents', 'summons', 'state.json']) {
+          this._watchDirtyPaths.add(scope);
+        }
+      } else {
+        this._watchNeedsFullScan = true;
+      }
+      this._scheduleWatchSync();
+      if (!this._watchRestartTimer && !this.closed) {
+        this._watchRestartTimer = setTimeout(() => {
+          this._watchRestartTimer = null;
+          if (this.closed) return;
+          this.stopWatching();
+          this.startWatching();
+        }, 500);
+        if (typeof this._watchRestartTimer.unref === 'function') {
+          this._watchRestartTimer.unref();
+        }
+      }
+    };
+
     try {
       const w = fs.watch(this.archiveDir, { recursive: true, persistent: false }, onFsEvent);
-      w.on('error', () => {
-        this._watchNeedsFullScan = true;
-      });
+      w.on('error', () => onWatchError(w));
       this._watchers.push(w);
       this.watching = true;
     } catch {
@@ -5450,9 +5494,7 @@ export class ArchiveIndex extends EventEmitter {
             }
             this._scheduleWatchSync();
           });
-          w.on('error', () => {
-            this._watchNeedsFullScan = true;
-          });
+          w.on('error', () => onWatchError(w));
           this._watchers.push(w);
         } catch {}
       }
@@ -5517,6 +5559,10 @@ export class ArchiveIndex extends EventEmitter {
     if (this._watchTimer) {
       clearTimeout(this._watchTimer);
       this._watchTimer = null;
+    }
+    if (this._watchRestartTimer) {
+      clearTimeout(this._watchRestartTimer);
+      this._watchRestartTimer = null;
     }
     for (const w of this._watchers) {
       try { w.close(); } catch {}
