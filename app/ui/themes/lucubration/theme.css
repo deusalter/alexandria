@@ -34,6 +34,7 @@ html[data-theme=lucubration][data-light=night] {
   --on-agent: #D3CAB7;
 
   --hl: rgba(233, 169, 91, .22);
+  --luc-glow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' preserveAspectRatio='none'%3E%3ClinearGradient id='g' x2='0' y1='1' y2='0'%3E%3Cstop offset='.52' stop-color='%23E9A95B' stop-opacity='.26'/%3E%3Cstop offset='1' stop-color='%23E9A95B' stop-opacity='0'/%3E%3C/linearGradient%3E%3Crect width='20' height='20' fill='url(%23g)'/%3E%3C/svg%3E");
   --head-bg: #10132E;
   --head-ink: #D3CAB7;
 
@@ -110,6 +111,7 @@ html[data-theme=lucubration][data-light=day] {
   --on-agent: #1F1D1A;
 
   --hl: rgba(162, 85, 28, .16);
+  --luc-glow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 20 20' preserveAspectRatio='none'%3E%3ClinearGradient id='g' x2='0' y1='1' y2='0'%3E%3Cstop offset='.52' stop-color='%23A2551C' stop-opacity='.2'/%3E%3Cstop offset='1' stop-color='%23A2551C' stop-opacity='0'/%3E%3C/linearGradient%3E%3Crect width='20' height='20' fill='url(%23g)'/%3E%3C/svg%3E");
   --head-bg: #E8E3D8;
   --head-ink: #1F1D1A;
 
@@ -385,7 +387,7 @@ html[data-theme=lucubration] .desk a.on {
 /* Signature Lucubration opening line in true small caps */
 html[data-theme=lucubration] .page.reader .text-head + .blk::first-line {
   font-variant-caps: all-small-caps;
-  letter-spacing: .05em;
+  letter-spacing: calc(.05em + var(--open-by, 0em));
 }
 html[data-theme=lucubration] .pn {
   font-family: var(--f-label);
@@ -402,7 +404,7 @@ html[data-theme=lucubration] .blk.footnote { color: color-mix(in srgb, var(--ink
 /* Your highlights: underlit from below the baseline, never neon bars */
 html[data-theme=lucubration] mark.hl {
   background-color: transparent;
-  background-image: linear-gradient(to top, var(--hl) 0, var(--hl) .48em, transparent .92em);
+  background: var(--luc-glow) 0 100% / 100% .92em no-repeat;   /* drawn, not a gradient: Chromium paints no gradient on the first line of a paragraph */
   color: inherit;
   padding: 0 1px;
   -webkit-box-decoration-break: clone;

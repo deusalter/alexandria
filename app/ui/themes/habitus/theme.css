@@ -216,7 +216,7 @@ html[data-theme=habitus] .column {
 html[data-theme=habitus] .reader .text-head + .blk::first-line {
   text-transform: uppercase;
   font-size: 0.84em;
-  letter-spacing: 0.07em;
+  letter-spacing: calc(.07em + var(--open-by, 0em));
 }
 html[data-theme=habitus] .text-head {
   padding-bottom: 16px;
