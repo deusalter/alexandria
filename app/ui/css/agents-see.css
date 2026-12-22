@@ -1,0 +1,36 @@
+/* Settings, Agents: what they may read, what was sent, and the command that connects them (js/places/agents-see.js). */
+.set-agents .set-line { align-items: start; }
+.set-agents .set-line > .set-name { line-height: calc(52 * var(--u)); }
+.set-agents .set-agent > .set-name { line-height: calc(60 * var(--u)); }
+.set-agents .set-what { min-height: calc(52 * var(--u)); min-width: 0; }
+.set-agents .set-agent { min-height: 0; } .set-agents .set-agent .set-what { min-height: calc(60 * var(--u)); }
+.set-agents .set-wide .set-what { display: block; padding-bottom: var(--s-4); }
+.set-agents .set-wide:has(.see-entry) > .set-name { line-height: var(--row-h); }
+
+.see-connect { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--s-4); justify-content: flex-end; }
+.see-command { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--t-1)/var(--l-1, 1.5) var(--f-mono); color: var(--ground-soft); }
+
+.see-find { display: block; width: 100%; height: calc(52 * var(--u)); padding: 0; border: 0; background: none; color: inherit; font: inherit; }
+.set-agents .see-find:focus-visible { outline: none !important; box-shadow: inset 0 calc(-2 * var(--u)) 0 0 var(--accent) !important; }
+.see-find::placeholder { color: var(--ground-soft); opacity: 1; } .see-find::-webkit-search-cancel-button { display: none; }
+.see-list > * + *, .see-find + .see-list > :first-child { border-top: 1px solid var(--rule); }
+.see-list > .word { border-top: 0; margin-top: var(--s-2); }
+.see-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: var(--row-h); width: 100%; }
+.see-what { min-width: 0; display: flex; align-items: baseline; gap: var(--s-3); }
+.see-name { font-size: var(--t-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.see-under { font-size: var(--t-2); color: var(--ground-soft); }
+.see-what { flex: 1; } .see-what .see-name { flex-shrink: 1; } .see-what .see-under { min-width: 0; flex-shrink: 4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.see-row .choice { flex-shrink: 0; margin: 0 calc(var(--s-3) * -1) 0 0; }
+.see-none { margin: 0; line-height: calc(52 * var(--u)); color: var(--ground-soft); }
+
+.see-open { text-align: left; font: inherit; color: inherit; background: none; border: 0; padding: 0; }
+.see-open:hover { background: var(--wash-1); } .see-open[aria-expanded=true] { background: var(--wash-1); }
+.see-open .see-agent { width: calc(132 * var(--u)); flex-shrink: 0; font-size: var(--t-3); }
+.see-open .see-name { flex: 1; } .see-when { flex-shrink: 0; font-size: var(--t-1); color: var(--ground-soft); font-variant-numeric: tabular-nums; white-space: pre; }
+.see-sent { padding: var(--s-3) 0 var(--s-5) calc(152 * var(--u)); }
+.see-sent[hidden] { display: none; }
+.see-passage + .see-passage, .see-passage + .see-under { margin-top: var(--s-4); }
+.see-sent > .see-under { margin-bottom: 0; }
+.see-of { font-size: var(--t-2); color: var(--ground-soft); } a.see-of { text-underline-offset: 3px; }
+.see-passage p { margin: var(--s-1) 0 0; max-width: 68ch; font: 400 var(--t-3)/var(--l-prose) var(--f-text); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 1099px) { .see-what { flex-direction: column; gap: 0; } .see-sent { padding-left: 0; } }
