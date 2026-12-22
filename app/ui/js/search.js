@@ -19,7 +19,8 @@ const GROUPS = [['books', 'Books', 5], ['do', 'Go and do', 5], ['chapters', 'Cha
 const joined = parts => parts.map(x => String(x == null || x === false ? '' : x).trim()).filter(Boolean).join(', ');
 const paras = x => (Array.isArray(x) ? x : String(x || '').split(/\n\n+/)).filter(Boolean).map(String);
 const msParas = x => (Array.isArray(x) ? x.join('\n\n') : String(x || ''))
-  .replace(/([ \t]*)<!--[\s\S]*?-->([ \t]*)/g, (_, a, b) => (a && b ? ' ' : ''))
+  .replace(/([ \t]*)(?:<!--[\s\S]*?-->[ \t]*)+/g, (m, a) => (a || /[ \t]$/.test(m) ? ' ' : ''))
+  .replace(/[ \t]+\n|\n[ \t]+/g, '\n')
   .split(/\n\n+/).map(s => s.trim()).filter(Boolean);
 
 // ---------- what there is ----------

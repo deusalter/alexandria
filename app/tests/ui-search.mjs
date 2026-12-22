@@ -185,18 +185,22 @@ try {
     await page.evaluate((id) => { location.hash = '#studio/' + id; }, msId);
     await page.waitForSelector('.cm-content');
     await page.click('.cm-content');
-    await page.keyboard.type('The glacier creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table -->');
+    await page.keyboard.type('The glacier<!-- inline note --> creaked under starlight. <!-- ax-quote id="q-ice" work="w-soundings" --> <!-- check tide table -->');
     // Open Search immediately without leaving Studio (and without waiting for a reload).
-    const hitRows = await type('starlight');
-    ok(hitRows.some((r) => /glacier creaked under starlight/.test(r)), `new Studio words missing: ${hitRows.join(' / ')}`);
+    const hitRows = await type('glacier creaked');
+    ok(hitRows.some((r) => /The glacier creaked under starlight\./.test(r)), `new Studio words missing or glued: ${hitRows.join(' / ')}`);
     const preview = await seen();
-    ok(/glacier creaked under starlight/.test(preview), `preview missing new words: ${preview}`);
+    ok(/The glacier creaked under starlight\./.test(preview), `preview missing new words or glued: ${preview}`);
+    ok(!hitRows.join(' ').includes('glaciercreaked') && !preview.includes('glaciercreaked'), `words glued across note: ${hitRows[0]} | ${preview}`);
     ok(!hitRows.join(' ').includes('<!--') && !hitRows.join(' ').includes('ax-quote') && !preview.includes('<!--') && !preview.includes('ax-quote'), `raw comment leaked: ${hitRows[0]} | ${preview}`);
     // Internal quote markers and HTML comments must not match as prose.
     const qHits = await type('ax-quote');
     ok(!qHits.some((r) => /Field Notes on Ice/.test(r)), `ax-quote matched manuscript: ${qHits.join(' / ')}`);
     const cHits = await type('tide table');
     ok(!cHits.some((r) => /Field Notes on Ice/.test(r)), `comment matched manuscript: ${cHits.join(' / ')}`);
+    // Searching a phrase immediately after an inline note finds it cleanly.
+    const afterNote = await type('creaked under');
+    ok(afterNote.some((r) => /The glacier creaked under starlight\./.test(r)), `phrase after inline note missing: ${afterNote.join(' / ')}`);
     // Pressing Enter on the already-open chapter restores focus to the editor.
     await type('starlight');
     await page.locator('#finder input').focus();
