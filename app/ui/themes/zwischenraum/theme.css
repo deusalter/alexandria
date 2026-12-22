@@ -33,6 +33,9 @@ html[data-theme=zwischenraum] .modes a, html[data-theme=zwischenraum] .agent-swi
 html[data-theme=zwischenraum] .modes a.on, html[data-theme=zwischenraum] .agent-switch a.on,
 html[data-theme=zwischenraum] .modes a:hover, html[data-theme=zwischenraum] .agent-switch a:hover { opacity: 1; }
 
+/* Search lies on the dark ground by day too: your words are light on it. */
+html[data-theme=zwischenraum] #finder { --ink-you: #d6cdbb; }
+
 /* panels, menus, Help, Hand, Go to, Stamp — warm buff card by day, darkroom plate by night */
 html[data-theme=zwischenraum] .menu,
 html[data-theme=zwischenraum] #hand {

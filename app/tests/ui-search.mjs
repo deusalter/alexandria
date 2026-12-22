@@ -34,6 +34,22 @@ try {
     ok(/A datum for the whole coast\. Your note, The Northern Soundings/.test((await type('datum'))[0]), (await rows())[0]); ok((await seen()).includes('mark cut into stone'), 'the words it is about are missing');
     ok(/harbourmaster spoke.*Morning on the pier/.test((await type('harbourmaster'))[0]), (await rows())[0]);
   });
+  await runner.check('a note in your folders is found by its name and its words, is read beside, and Enter opens it', async () => {
+    await post('/api/notes/file', { path: 'Coast/Spring tides.md', content: 'See [[Neaps]].\n\nThe perigee pulls the water up the slip.\n' });
+    ok(/^Spring tides Coast/.test((await type('spring tid')).find((r) => /Spring/.test(r)) || ''), (await rows()).join(' / '));
+    ok(/perigee pulls.*Spring tides, Coast/.test((await type('perigee'))[0]), (await rows())[0]); await waitForCondition(async () => /up the slip/.test(await seen()), 'it is not shown');
+    const { hits } = await (await fetch(srv.baseUrl + '/api/search?q=perigee', { headers: srv.headers })).json();
+    await page.locator('#finder input').focus(); await page.keyboard.press('Enter'); await page.waitForSelector('.ns'); ok(await page.evaluate(() => location.hash) === '#human-memory/n/Coast/Spring%20tides.md' && hits[0].open === '#human-memory/n/Coast/Spring%20tides.md', hits[0].open);
+  });
+  await runner.check('a note is found as it is now: by its new name, by words just written, and not once it is gone', async () => {
+    const open = async (q) => { await page.keyboard.press('Control+k'); return type(q); }, back = async () => { await page.keyboard.press('Escape'); await page.waitForSelector('#finder', { state: 'hidden' }); };
+    await page.click('.ns-title'); await page.keyboard.press('Control+a'); await page.keyboard.type('King tides'); await page.keyboard.press('Enter'); await page.waitForFunction(() => /King%20tides/.test(location.hash));
+    let r = await open('perigee'); ok(/King tides, Coast/.test(r[0]) && !/Spring/.test(r[0]), 'its old name: ' + r[0]); ok((await type('"water the pulls"')).length === 0, 'a phrase is any words'); await back();
+    await page.locator('.sheet .md-block').last().click(); await page.waitForSelector('.md-edit:focus'); await page.keyboard.press('End'); await page.keyboard.type(' Isobaric.'); await page.waitForTimeout(740); await page.keyboard.press('Escape');
+    await open('isobaric'); await waitForCondition(async () => /King tides/.test((await rows())[0] || ''), 'words just written are not found'); await back();
+    await page.click('.ns-head .nc-more'); await page.click('.mind-menu >> text=Move to the trash'); await page.waitForSelector('#toast >> text=Undo');
+    await open('perigee'); await waitForCondition(async () => !(await rows()).some((x) => /tides/.test(x)), 'it is still found'); await back();
+  });
   await runner.check('"quoted words" are a phrase; a finished word is whole; the last may still be growing', async () => {
     ok((await type('"where tide"')).length === 0 && (await type('"tide where"')).length === 1 && /^tide, where$/.test(await page.locator('.fi-hit mark').first().innerText()), 'the phrase'); ok((await type('"the tide, whe')).length === (await type('"the tide where"')).length, 'a phrase that is still growing'); ok((await type('lanter')).length > 10, 'growing'); ok((await type('lanter ')).length === 0, 'finished');
   });
@@ -53,7 +69,7 @@ try {
     await page.waitForSelector('.page.reader'); ok(/cafe/.test(await page.evaluate(() => location.hash)), await page.evaluate(() => location.hash));
   });
   await runner.check('narrowing to one kind shows all of that kind', async () => {
-    await type('lantern'); const chip = page.locator('.fi-chips [role=radio]', { hasText: 'Yours' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
+    await type('lantern'); const chip = page.locator('.fi-chips [role=radio]', { hasText: 'Notes' }); await chip.click(); const r = await rows(); ok(r.length === 1 && /pier/.test(r[0]), r.join(' / '));
     await page.locator('.fi-chips [role=radio]', { hasText: 'Everything' }).click();
   });
   await runner.check('Enter opens the very paragraph', async () => {
