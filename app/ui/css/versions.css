@@ -20,8 +20,10 @@ p#two { color: var(--ground-soft); border-top-color: var(--tw-line); }
 .tw-who span { font: var(--t-2)/1.3 var(--f-label); color: var(--ground-soft); }
 .tw-text { padding: var(--s-5) 0 var(--s-7); font: var(--t-4)/1.55 var(--f-you); overflow-wrap: anywhere; }
 /* where they agree it is one text, down the middle, and quiet */
-.tw-same { width: min(100%, 34em); margin: 0 auto; color: var(--ground-soft); white-space: pre-wrap; }
-.tw-same p { margin: 0 0 .7em; outline: none; }
+.tw-same { width: min(100%, 34em); margin: 0 auto; color: var(--ground-soft); }
+.tw-same > * { margin: 0 0 .7em; outline: none; }
+.tw-same :is(h1, h2, h3, h4, h5, h6) { color: var(--ground-ink); } .tw-same :is(h1, h2) { font: var(--title-weight, 400) var(--t-5)/1.2 var(--f-display); font-style: var(--title-style); } .tw-same :is(h3, h4, h5, h6) { font: 600 1em/1.4 var(--f-you); }
+.tw-same .md-box { pointer-events: none; }
 .tw-more { display: block; margin: 0 auto .7em; padding: 0 var(--s-5); min-height: var(--control-h); color: var(--ground-soft); font: inherit; }
 .tw-more:hover { color: var(--ground-ink); background: var(--wash-1); }
 /* where they part */

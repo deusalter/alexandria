@@ -30,7 +30,7 @@ check('the words that differ are marked, and all of them are there', () => {
   const [a, b] = ['had seven. Nobody could say when the other two had gone.', 'had seven and a half. Nobody could say in which gale.'];
   for (const [x, y] of [[a, b], [b, a]]) assert.equal(apartIn(x, y).map(p => p[0]).join(''), x);
   assert.deepEqual(apartIn('had seven.', 'had seven and a half.'), [['had seven.', false]]);
-  assert.deepEqual(apartIn('had seven and a half.', 'had seven.'), [['had seven', false], [' and a half', true], ['.', false]]);
+  assert.deepEqual(apartIn('had seven and a half.', 'had seven.'), [['had seven ', false], ['and a half', true], ['.', false]]);
   assert.deepEqual(apartIn('潮が満ちる', null), [['潮が満ちる', true]]);
   const long = 'word '.repeat(5000); assert.deepEqual(apartIn(long, 'x'), [[long, true]]);
 });

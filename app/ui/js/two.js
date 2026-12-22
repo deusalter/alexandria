@@ -34,6 +34,11 @@ export function together(parts, picks = []) {
   }).join('\n');
 }
 
+/** Spaces at either end of what is marked are not marked, unless they are all that differs. */
+const trimmed = parts => parts.flatMap(([t, is]) => {
+  const m = is && /^(\s*)([\s\S]*?)(\s*)$/.exec(t);
+  return m && m[2] ? [[m[1], false], [m[2], true], [m[3], false]].filter(x => x[0]) : [[t, is]];
+}).reduce((all, [t, is]) => { const last = all[all.length - 1]; if (last && last[1] === is) last[0] += t; else all.push([t, is]); return all; }, []);
 const pieces = s => s.match(/\s+|[\p{L}\p{N}’']+|[^\s\p{L}\p{N}]/gu) || [];
 const MOST = 1200; // words a side: above that the whole passage counts as different
 /** The words of a, with those b has not marked: [[text, differs], …]. */
@@ -54,9 +59,9 @@ export function apartIn(a, b) {
     else { put(x[i], true); i++; }
   }
   // A single space between two marked words is marked too: one stroke, not a row of dashes.
-  return out.reduce((all, part, i) => {
+  return trimmed(out.reduce((all, part, i) => {
     const gap = !part[1] && /^\s+$/.test(part[0]) && out[i - 1]?.[1] && out[i + 1]?.[1], last = all[all.length - 1], is = part[1] || !!gap;
     if (last && last[1] === is) last[0] += part[0]; else all.push([part[0], is]);
     return all;
-  }, []);
+  }, []));
 }

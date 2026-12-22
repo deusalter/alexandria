@@ -236,7 +236,7 @@ async function follow(target) {
   if (at && at.resolvedPath) go('#human-memory/n/' + at.resolvedPath.split('/').map(encodeURIComponent).join('/'));
   else toast(`There is no note called ${target.split('#')[0]}.`);
 }
-const plain = {
+export const plain = {
   link: (t, s) => h('a', { class: 'wl', href: '#human-memory', onclick: e => (e.preventDefault(), follow(t)) }, s),
   tag: t => '#' + t,
   address: (u, kids) =>

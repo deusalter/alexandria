@@ -3,7 +3,8 @@
    goes to the archive's trash. */
 import { A, agentName, api, known, refresh } from '../archive.js';
 import { h } from '../dom.js';
-import { iso, longDate } from '../mind/daybook.js';
+import { iso, longDate, plain } from '../mind/daybook.js';
+import { blocksOf, draw } from '../mind/markdown.js';
 import { toast } from '../pieces.js';
 import { go } from '../router.js';
 import { apartIn, forks, together } from '../two.js';
@@ -59,8 +60,10 @@ export function mount(main, route, ctx) {
 
   /** What both have. Only what stands near a fork is shown; the rest opens where you press it. */
   function same(text, first, last) {
-    const all = text.split(/\n(?=\s*\n|\S)/).filter(p => p.trim()), el = h('div', { class: 'tw-same' });
-    const paras = list => list.map(p => h('p', null, p.trim()));
+    // As the page itself is drawn, without the title that stands above it already.
+    const title = first && /^\s*# +(.+?)\s*(\n|$)/.exec(text), said = title && title[1] === name(c) ? text.slice(title[0].length) : text;
+    const all = /\.(md|txt)$/i.test(c.relPath) ? blocksOf(said).map(b => () => draw(b, said, plain)) : said.split('\n').filter(p => p.trim()).map(p => () => h('p', null, p));
+    const el = h('div', { class: 'tw-same sheet' }), paras = list => list.map(f => f());
     const head = first ? 0 : FEW, tail = last ? 0 : FEW;
     if (all.length <= head + tail + 1) el.append(...paras(all));
     else {
