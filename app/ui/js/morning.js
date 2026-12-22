@@ -18,6 +18,7 @@ export function dayOf(now = new Date()) {
     go where you stopped, or it could only be yesterday's page again. Asked once, at the start. */
 export function opensHere(now = new Date()) {
   const day = dayOf(now), again = store.get('opened', null) === day;
+  if (location.hash.length > 1) return false; // asked for a place: the day is not begun with that
   if (!again) store.set('opened', day);
   const begun = (store.get('last.reader', null) && A.works.length) || (store.get('last.studio', null) && A.manuscripts.length);
   if (again || !begun || store.get('opens', 'morning') !== 'morning') return false;
@@ -69,9 +70,10 @@ export function brokenAt(text, at) {
   at = Math.min(Math.max(0, at), text.length);
   // The paragraph the caret is in. From an empty one, or from a rule, it is the last one with words before it.
   const says = p => /[\p{L}\p{N}]/u.test(p);
-  let to = text.indexOf('\n', at), from = text.lastIndexOf('\n', at - 1) + 1;
+  const lineAt = i => (i > 0 ? text.lastIndexOf('\n', i - 1) + 1 : 0); // lastIndexOf takes a place before the text for its first letter
+  let to = text.indexOf('\n', at), from = lineAt(at);
   if (to < 0) to = text.length;
-  while (!says(text.slice(from, to)) && from > 0) { to = at = from - 1; from = text.lastIndexOf('\n', to - 1) + 1; }
+  while (!says(text.slice(from, to)) && from > 0) { to = at = from - 1; from = lineAt(to); }
   const mark = /^\s*(#{1,6}\s+|>\s?|[-*+]\s+)?/.exec(text.slice(from, to))[0].length, para = text.slice(from + mark, to).trimEnd();
   if (!says(para)) return null;
   const here = Math.min(Math.max(0, at - from - mark), para.length), all = sentences(para);
@@ -82,12 +84,15 @@ export function brokenAt(text, at) {
   return { before: i > 0 ? para.slice(...all[i - 1]).trim() : '', words, at: ENDED.test(words) ? null : Math.min(here - a, words.length) };
 }
 const CLAUSE = /[;:,—–、，；：،؛]\s*(?=\S)/g;
+const wordly = new Intl.Segmenter('en', { granularity: 'word' });
+/** Where a sentence may be cut, best first: after a clause, between words, and in a script without spaces wherever a word ends. */
+const CUTS = [CLAUSE, /\s+/g].map(by => s => [...s.matchAll(by)].map(m => [m.index, m.index + m[0].length])).concat(s => [...wordly.segment(s)].map(w => [w.index, w.index]));
 /** A very long sentence begins at a clause, or else at a word, with so many words at most before the caret. Nothing is put in the place of the rest. */
 export function near(words, at, most) {
   const to = at ?? words.length, over = s => count(s) > most;
   let from = 0;
-  if (over(words.slice(0, to))) for (const by of [CLAUSE, /\s+/g]) from ||= [...words.slice(0, to).matchAll(by)].map(m => m.index + m[0].length).find(i => i < to && !over(words.slice(i, to))) || 0;
-  return { words: words.slice(from, to) + clause(words.slice(to), most), at: at == null ? null : at - from, whole: !from };
+  if (over(words.slice(0, to))) for (const cuts of CUTS) from ||= cuts(words.slice(0, to)).map(([, i]) => i).find(i => i < to && !over(words.slice(i, to))) || 0;
+  return { words: words.slice(from, to) + clause(words.slice(to), at == null ? most : Math.max(most / 3, most - count(words.slice(from, to)))), at: at == null ? null : at - from, whole: !from };
 }
 const bodyOf = c => String(c.rawText ?? (c.text || []).join('\n\n')).replace(/\r\n?/g, '\n').trimEnd();
 function writing() {
@@ -98,9 +103,9 @@ function writing() {
   const c = (kept && kept.kind !== 'part' && ms.chapters.find(isIt(kept.n))) || ms.chapters.find(isIt(Number(nn))) || ms.chapters.findLast(x => bodyOf(x)) || firstChapterOf(ms);
   const body = bodyOf(c);
   // The Studio counts from the head of the chapter: its mark, its name and the line they stand on (ui/studio/text.js).
-  let at = kept && kept.n === c.n ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length;
+  let at = kept && kept.kind !== 'part' && kept.n === c.n ? kept.at - String(c.n).length - 4 - (c.title || '').length : body.length;
   if (at <= 0) at = body.length; // opened, and nothing written: where the words end
-  const found = brokenAt(body, at);
+  const found = brokenAt(body, at) || brokenAt(body, body.length); // above the first words: where they end
   return found && { kind: 'writing', href: `#studio/${c.id}`, name: ms.title, part: c.title && c.title !== ms.title ? c.title : '', mark: `${c.id} ${hash(found.words)}`, ...found };
 }
 const edited = m => (m.chapters || []).reduce((d, c) => (c.lastEdited > d ? c.lastEdited : d), '');
@@ -133,8 +138,8 @@ export function readOn(blocks, blockId, at, { least = 24, most = 58 } = {}) {
 /** One very long sentence ends at a clause, or else at a word, and nothing is put in the place of the rest. */
 export function clause(s, most) {
   if (count(s) <= most * 1.3) return s;
-  const last = (by, room, more) => [...s.matchAll(by)].map(m => m.index + more).findLast(i => i && count(s.slice(0, i)) <= room);
-  return s.slice(0, last(CLAUSE, most * 1.3, 1) || last(/\s+/g, most, 0) || s.length);
+  const [clauses, words, letters] = CUTS, last = (cuts, room, more) => cuts(s).map(([i]) => i + more).findLast(i => i && count(s.slice(0, i)) <= room);
+  return s.slice(0, last(clauses, most * 1.3, 1) || last(words, most, 0) || last(letters, most, 0) || s.length);
 }
 /** A book, open at a chapter: its words come when they are asked for (load). */
 function open(kind, w, id, at = {}) {
@@ -172,7 +177,7 @@ function shelf(id, day, shown) {
 const foundAs = d => {
   const nodes = (d.nodes || []).filter(n => n.quote).slice(0, 2);
   return nodes.length < 2 ? null : { kind: 'found', id: d.id, href: '#discovery/' + d.id, agent: d.agent, thought: d.thesis || d.title,
-    ends: nodes.map(n => { const t = A.get(String(n.ref).split(':')[0]), own = workOf(n.ref), name = own.short || own.title || (t && t.title) || ''; return { words: n.quote, name, part: t && t.title && t.title !== name ? t.title : '', yours: !/^t-/.test(n.ref) }; }) };
+    ends: nodes.map(n => { const t = A.get(String(n.ref).split(':')[0]), own = workOf(n.ref), name = own.short || own.title || (t && t.title) || ''; return { words: n.quote, name, part: t && t.title && t.title !== name ? t.title : '', yours: !/^[ta]-/.test(n.ref) }; }) };
 };
 function found(id, shown) {
   const all = (A.discoveries || []).filter(d => d.id === id || (d.status === 'new' && !shown.has(d.id)));
