@@ -12,7 +12,7 @@ import { createRest } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
 import { yours } from '../../yours.js';
 import { lanterns } from './yours.js';
-import { compose, into, facts, factsTexture, lettering } from '../../composed.js';
+import { compose, into, facts, factsTexture, lettering, shade } from '../../composed.js';
 import * as SH from './shaders.js';
 
 const mine = yours(window.ALEXANDRIA), A = mine.archive;   // the books are the flocks; your notes are the lights on the water (yours.js)
@@ -447,15 +447,20 @@ async function wear(composition) {
   made = c; pBird = bird; pEdge = edge; pBun = bundle; pComp = comp; letter(); return true;
 }
 const skyAt = (x, y) => made.parts.sky.value('colour', { x, y, time: 20, high: clamp((y + 0.72) / 1.72, 0, 1), water: +(y < -0.72), hills: 0, near: Math.max(0, 1 - Math.hypot(x, y)), group: 0 });
-/** The names are written so that they can be read on this sky. */
+// the water mirrors the sky and is darker the more it is looked down into, as the shader has it
+const waterAt = (x, below) => made.parts.sky.value('colour', { x, y: -0.72 + below * 1.15, time: 20, high: clamp(below * 1.15 / 1.72, 0, 1), water: 1, hills: 0, near: 0, group: 0 }).map((v) => v * 0.6);
+/** The names are written so that they can be read on this sky, and the years on this water. */
 function letter() {
   let style = document.getElementById('made'); if (!style) { style = document.createElement('style'); style.id = 'made'; document.head.append(style); }
   if (!made) { style.textContent = ''; return; }
   const l = made.letters = lettering([-1.4, -0.9, -0.45, 0, 0.45, 0.9, 1.4].flatMap((x) => [-0.5, -0.1, 0.3, 0.7].map((y) => skyAt(x, y)))), glow = `0 0 2px ${l.halo}, 0 0 7px ${l.halo}, 0 0 16px ${l.halo}`;
+  const w = made.onWater = lettering([-1.4, -0.7, 0, 0.7, 1.4].flatMap((x) => [0.03, 0.08, 0.13].map((d) => waterAt(x, d)))), shine = `0 0 3px ${w.halo}, 0 0 9px ${w.halo}`;
+  made.dusk = [0.24, 0.15].map((most) => shade(waterAt(0, 0.3), most));   // the water near you, where the lanterns lie
   const t = made.parts.ties, at = { strength: 0.6, agent: 0 };
   made.tie = t ? [...(t.value('colour', at) || [0.5, 0.5, 0.5]), t.value('seen', at) ?? 0.6] : l.dark ? [0.62, 0.62, 0.6, 0.5] : [0.05, 0.05, 0.06, 0.55];
   style.textContent = `body .cap i, body .cap.on-dark i { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}b0; text-shadow: ${glow}; } body .cap b, body .cap.on-dark b, body .bnum { color: ${l.soft}; text-shadow: ${glow}; -webkit-text-stroke-color: ${l.halo}b0; }
-    body .lab { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}d8; text-shadow: ${glow}; } .lead { background: ${l.ink}; }`;
+    body .lab { color: ${l.ink}; -webkit-text-stroke-color: ${l.halo}d8; text-shadow: ${glow}; } .lead { background: ${l.ink}; }
+    body #years, body #years *, body #rulernote, body #rulernote * { color: ${w.ink} !important; text-shadow: ${shine} !important; } body #years > span::before { background: ${w.ink} !important; opacity: .7; }`;
 }
 
 const triVAO = gl.createVertexArray();
@@ -2631,7 +2636,7 @@ sched = createRest({
   onResize: resize,
   onShow: () => { skyDirty = true; chromeDirty = true; },
 });
-mine.place(lanterns({ sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
+mine.place(lanterns({ dusk: () => made?.dusk || ['46, 30, 66', '22, 16, 44'], sky: () => ({ horizon: 1e9, ...skyCam }), home: () => lookUp(FIT_X, FIT_Y, 1), reduced: REDUCED, corner: HOSTEDQ ? [250, 72] : [0, 0] }), { after: canvas, sched });
 sched.loop(frame);
 
 // for the capture tool / tour

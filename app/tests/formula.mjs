@@ -78,6 +78,11 @@ test('how fast it beats is found before it is drawn', () => {
   assert.ok(beat('fract(time * time)') > 3, 'faster and faster');
   assert.ok(beat('time % 0.1 > 0.05 ? 1 : 0') > 3, 'a remainder');
   assert.ok(beat('noise(time * 5, 0)') > 3);
+  near(beat('wave(time * 2) * wave(time * 2 + 0.25)'), 4);
+  near(beat('hump(wave(time * 2), 0.5, 0.1)'), 4);
+  near(beat('ramp(wave(time), #000000, #ffffff, #000000, #ffffff)'), 3);
+  near(beat('ember * (0.8 + 0.2 * wave(time * 0.1 + one))'), 0.1);
+  near(beat('time > 5 ? 1 : 0'), 0);
 });
 
 const made = over => ({ graph: 'murmuration', title: 'Embers', colours: { ash: '#3b3f46', ember: '#ff7a2f' }, names: { heat: '(1 - age)^2' }, bird: { colour: 'mix(ash, ember, heat)', light: 'heat' }, ...over });
@@ -99,7 +104,7 @@ test('a composition is refused with the place that is wrong', () => {
   no({ names: { age: '1' } }, /^names\.age: that name has a meaning already/);
   no({ names: { heat: '1 +' } }, /^names\.heat: It ends too early/);
   no({ bird: { light: 'wave(time * 9)' } }, /beats 9\.0 times a second; at most 3/);
-  no({ names: { heat: 'wave(time * 9)' } }, /beats 9\.0 times a second/);
+  no({ names: { heat: 'wave(time * 9)' } }, /^bird\.colour: it beats 9\.0 times a second/);
   no({ bird: { light: '1; discard' } }, /is not expected here|character/);
 });
 test('nothing an agent wrote reaches the shader as it was written', () => {

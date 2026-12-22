@@ -228,7 +228,6 @@ export function compose(made) {
       if (known.knows[k] || made.colours?.[k]) problem(`names.${k}`, 'that name has a meaning already');
       try {
         const is = check(tree, kinds);
-        if (is.beat > FASTEST) problem(`names.${k}`, `it beats ${is.beat.toFixed(1)} times a second; at most ${FASTEST}`);
         own.push({ k, tree, kind: is.kind, cost: is.cost, code: glsl(tree, places, kinds), uses: usesOf(tree) });
         kinds[k] = { ...is };
         places[k] = 'n_' + k;
@@ -376,15 +375,25 @@ export function factsTexture(gl, f) {
   return t;
 }
 
+const written = c => toLight(c).map(v => Math.round(255 * Math.min(1, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)));
+/** A light no lighter than most (0 to 1), as 'r, g, b'. */
+export const shade = (light, most) => {
+  const [l, a, b] = fromLight(light),
+    k = Math.min(1, most / Math.max(l, 1e-3));
+  return written([l * k, a * k, b * k]).join(', ');
+};
 /** How names are written over a picture whose light there is one of these: ink, halo, and whether the ground is dark. */
 export function lettering(grounds) {
   const bright = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b,
-    hex = c => '#' + toLight(c).map(v => Math.round(255 * Math.min(1, v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055)).toString(16).padStart(2, '0')).join('');
+    hex = c => '#' + written(c).map(v => v.toString(16).padStart(2, '0')).join('');
   const all = grounds.map(bright).sort((a, b) => a - b),
-    middle = all[all.length >> 1],
-    dark = middle < 0.2;
-  const mean = fromLight([0, 1, 2].map(i => grounds.reduce((n, g) => n + g[i], 0) / grounds.length));
-  const halo = [dark ? Math.min(mean[0], 0.32) : Math.max(mean[0], 0.86), mean[1] * 0.7, mean[2] * 0.7];
-  return { dark, ink: hex([dark ? 0.965 : 0.2, mean[1] * 0.12 + (dark ? 0.004 : 0), mean[2] * 0.12 + (dark ? 0.018 : 0)]), soft: hex([dark ? 0.86 : 0.33, mean[1] * 0.15, mean[2] * 0.15 + (dark ? 0.02 : 0)]), halo: hex(halo) };
+    dark = all[all.length >> 1] < 0.2,
+    [l, a, b] = fromLight([0, 1, 2].map(i => grounds.reduce((n, g) => n + g[i], 0) / grounds.length));
+  return {
+    dark,
+    ink: hex([dark ? 0.965 : 0.2, a * 0.12 + (dark ? 0.004 : 0), b * 0.12 + (dark ? 0.018 : 0)]),
+    soft: hex([dark ? 0.86 : 0.33, a * 0.15, b * 0.15 + (dark ? 0.02 : 0)]),
+    halo: hex([dark ? Math.min(l, 0.32) : Math.max(l, 0.86), a * 0.7, b * 0.7]),
+  };
 }
 export { fromLight, toLight, FormulaError };

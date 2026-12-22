@@ -238,6 +238,13 @@ export function createLabels(host, S) {
           halo = cDirect < 5.5;
           best = halo ? (0.775 + 0.05) / (0.00655 + 0.05) : cDirect;
         }
+        if (S.oneInk) {
+          // on a picture an agent composed all names are light or all are dark, whichever most of them can be read in; the others get a halo
+          rec.leans = light;
+          let most = 0; for (const q of shown.values()) if (q.leans !== undefined) most += q.leans ? 1 : -1;
+          light = most === 0 ? light : most > 0;
+          best = light ? (L_LIGHT + 0.05) / (ok[5][1] + 0.05) : (ok[5][0] + 0.05) / (L_INK + 0.05); halo = best < 4.5;
+        }
         if (rec.light !== light || rec.halo !== halo) { e.classList.toggle('light', light); e.classList.toggle('ink', !light); e.classList.toggle('halo', halo); rec.light = light; rec.halo = halo; }
         rec.g = ok[5]; rec.ratio = best;
         stats.n++; if (halo) stats.haloed++; else stats.minRatio = Math.min(stats.minRatio, best);

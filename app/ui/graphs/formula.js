@@ -151,12 +151,26 @@ const hash = (x, y, z) => {
   c += d;
   return fract((a + b) * c);
 };
+const slope = (x, y, z) => {
+  // the same as f_slope below
+  let a = fract(x * 0.1031),
+    b = fract(y * 0.103),
+    c = fract(z * 0.0973);
+  const d = a * (b + 33.33) + b * (a + 33.33) + c * (c + 33.33);
+  a += d;
+  b += d;
+  c += d;
+  return [fract((a + b) * c) * 2 - 1, fract((a + a) * b) * 2 - 1, fract((b + a) * a) * 2 - 1];
+};
 const noise = (x, y, z = 0) => {
-  const [i, j, k] = [x, y, z].map(Math.floor),
-    [u, v, w] = [x - i, y - j, z - k].map(t => t * t * (3 - 2 * t));
-  const at = (a, b, c) => hash(i + a, j + b, k + c),
-    plane = c => mixed(mixed(at(0, 0, c), at(1, 0, c), u), mixed(at(0, 1, c), at(1, 1, c), u), v);
-  return mixed(plane(0), plane(1), w);
+  // slopes at the corners of a grid, not heights: heights would show the grid
+  const at = [x, y, z + 0.37],
+    cell = at.map(Math.floor),
+    f = at.map((v, i) => v - cell[i]),
+    [u, v, w] = f.map(t => t * t * t * (t * (t * 6 - 15) + 10));
+  const corner = (a, b, c) => slope(cell[0] + a, cell[1] + b, cell[2] + c).reduce((n, g, i) => n + g * (f[i] - [a, b, c][i]), 0),
+    plane = c => mixed(mixed(corner(0, 0, c), corner(1, 0, c), u), mixed(corner(0, 1, c), corner(1, 1, c), u), v);
+  return clamp(0.5 + mixed(plane(0), plane(1), w));
 };
 const smooth = (a, b, x) => {
   const t = clamp((x - a) / (Math.abs(b - a) < 1e-6 ? 1e-6 : b - a));
@@ -245,9 +259,12 @@ const OPERATORS = {
 /** What the functions need. The place it is written into says whether F_LINE can measure a pixel (F_PIXELS). */
 export const GLSL = `
 float f_hash(vec3 p){ p = fract(p * vec3(0.1031, 0.103, 0.0973)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
-float f_noise(vec3 p){ vec3 i = floor(p), f = p - i; f = f * f * (3.0 - 2.0 * f);
-  return mix(mix(mix(f_hash(i), f_hash(i + vec3(1,0,0)), f.x), mix(f_hash(i + vec3(0,1,0)), f_hash(i + vec3(1,1,0)), f.x), f.y),
-             mix(mix(f_hash(i + vec3(0,0,1)), f_hash(i + vec3(1,0,1)), f.x), mix(f_hash(i + vec3(0,1,1)), f_hash(i + vec3(1,1,1)), f.x), f.y), f.z); }
+vec3 f_slope(vec3 p){ p = fract(p * vec3(0.1031, 0.103, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx) * 2.0 - 1.0; }
+float f_noise(vec3 p){ p.z += 0.37; vec3 i = floor(p), f = p - i, u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+#define F_AT(a, b, c) dot(f_slope(i + vec3(a, b, c)), f - vec3(a, b, c))
+  float n = mix(mix(mix(F_AT(0,0,0), F_AT(1,0,0), u.x), mix(F_AT(0,1,0), F_AT(1,1,0), u.x), u.y),
+                mix(mix(F_AT(0,0,1), F_AT(1,0,1), u.x), mix(F_AT(0,1,1), F_AT(1,1,1), u.x), u.y), u.z);
+  return clamp(0.5 + n, 0.0, 1.0); }
 float f_clouds(vec3 p){ return 0.53 * f_noise(p) + 0.27 * f_noise(p * vec3(2.03, 2.03, 1.4) + vec3(17.0, 5.0, 0.0)) + 0.2 * f_noise(p * vec3(4.1, 4.1, 1.9) + vec3(3.0, 31.0, 0.0)); }
 float f_wave(float x){ return 0.5 + 0.5 * sin(x * 6.2831853); }
 float f_mod(float a, float b){ return b == 0.0 ? 0.0 : a - b * floor(a / b); }
@@ -285,47 +302,55 @@ function shape(name, takes, given) {
   want.forEach((w, i) => w !== 's' && LETTERS[w] !== given[i] && wrong(`Part ${i + 1} of ${name} is a ${given[i]}, and should be a ${LETTERS[w]}`));
   return same[0];
 }
-/* How fast a number can change with time, in the worst case, is followed through the tree: rate, in units a second.
-   What repeats (a sine, a remainder, noise) beats `turns` times for each unit, and beat is the fastest of them. */
+/* Nothing may flash, so how often a formula can beat is found before it is drawn, for the worst case. Each part of the
+   tree carries its rate, the most it can change in a second, and its beat, how often in a second it can go up and down.
+   What repeats (a sine, a remainder, noise) turns the one into the other; what is multiplied beats as often as both
+   together; what folds (a hump, a colour ramp with several colours) beats several times for once. */
+const FOLDS = { hump: () => 2, abs: () => 2, dist: () => 2, '==': () => 2, '!=': () => 2, ramp: n => n - 2, pick: () => 1 };
+const BOUNDED = new Set(['step', 'smoothstep', 'hump', 'angle', 'not', 'and', 'or', '<', '>', '<=', '>=', '==', '!=', 'lightness']);
+const STEEP = { exp: 8, pow: 4, smoothstep: 20, hump: 20 };
 export function check(tree, names) {
-  let cost = 0,
-    beat = 0;
+  let cost = 0;
+  const still = kind => ({ kind, rate: 0, beat: 0, most: 1 });
+  const number = t => (t[0] === 'number' ? Math.max(1e-5, Math.abs(t[1])) : 0.05); // what something is divided by
   const walk = t => {
     const [f, ...parts] = t;
-    if (f === 'number') return { kind: 'number', rate: 0, still: true, most: Math.abs(t[1]) };
-    if (f === 'colour') return { kind: 'colour', rate: 0, still: true, most: 1 };
+    if (f === 'number') return { ...still('number'), most: Math.abs(t[1]) };
+    if (f === 'colour') return still('colour');
     if (f === 'name') {
       const known = Object.hasOwn(names, t[1]) && names[t[1]];
       if (!known) wrong(`There is no “${t[1]}” here. There is: ${Object.keys(names).join(', ')}`);
-      return typeof known === 'string' ? { kind: known, rate: 0, still: true, most: 1 } : known;
+      return typeof known === 'string' ? still(known) : { ...still(known.kind), ...known };
     }
     const got = parts.map(walk),
       kinds = got.map(g => g.kind),
-      rates = got.map(g => g.rate),
+      fastest = Math.max(0, ...got.map(g => g.rate)),
+      often = Math.max(0, ...got.map(g => g.beat)),
       most = got.map(g => g.most);
     if (Object.hasOwn(OPERATORS, f)) {
-      const how = OPERATORS[f][kinds.join(' ')];
+      const how = OPERATORS[f][kinds.join(' ')],
+        [a, b] = got;
       if (!how) wrong(`A ${kinds[0]} ${f} a ${kinds[1]} means nothing`);
       cost += how[3];
-      if (f === '*') return { kind: how[0], rate: rates[0] * most[1] + rates[1] * most[0], most: most[0] * most[1] };
-      if (f === '/') return { kind: how[0], rate: got[1].rate ? Infinity : rates[0] / (parts[1][0] === 'number' ? Math.max(1e-5, most[1]) : 0.05), most: most[0] / (parts[1][0] === 'number' ? Math.max(1e-5, most[1]) : 0.05) };
-      return { kind: how[0], rate: rates[0] + rates[1], most: most[0] + most[1] };
+      if (f === '*') return { kind: how[0], rate: a.rate * b.most + b.rate * a.most, beat: a.beat + b.beat, most: a.most * b.most };
+      if (f === '/') return { kind: how[0], rate: b.rate ? Infinity : a.rate / number(parts[1]), beat: a.beat + b.beat, most: a.most / number(parts[1]) };
+      return { kind: how[0], rate: a.rate + b.rate, beat: often, most: a.most + b.most };
     }
     if (!Object.hasOwn(FUNCTIONS, f)) wrong(`There is no function “${f}”. There is: ${Object.keys(FUNCTIONS).filter(k => /^[a-z]/.test(k)).join(', ')}`);
     const how = FUNCTIONS[f],
       same = shape(f, how.takes, kinds);
     cost += how.cost * (f === 'ramp' || f === 'pick' ? parts.length / 2 : 1);
-    const rate = Math.max(0, ...rates);
-    if (how.turns && rate) beat = Math.max(beat, (f === '%' ? rate / (parts[1][0] === 'number' ? Math.max(1e-5, most[1]) : 0.05) : rate) * how.turns);
-    const bounded = how.turns || ['step', 'smoothstep', 'hump', 'angle', 'not', 'and', 'or', '<', '>', '<=', '>=', '==', '!='].includes(f);
+    const turns = how.turns && fastest ? (f === '%' ? fastest / number(parts[1]) : fastest) * how.turns : 0;
+    const beat = f === 'mix' ? Math.max(got[0].beat, got[1].beat) + got[2].beat : f === 'if' ? Math.max(got[1].beat, got[2].beat) + got[0].beat : often * (FOLDS[f]?.(parts.length) || 1);
     return {
       kind: how.gives === 's' ? same : how.gives,
-      rate: rate * (f === 'exp' ? 8 : f === 'pow' ? 4 : f === 'smoothstep' || f === 'hump' ? 20 : how.turns ? 6.3 * how.turns : 1),
-      most: bounded ? 1 : f === 'pow' ? most[0] ** (parts[1][0] === 'number' ? parts[1][1] : 1) || 1 : f === 'exp' ? Math.exp(Math.min(20, most[0])) : Math.max(...most),
+      rate: fastest * (STEEP[f] || (how.turns ? 6.3 * how.turns : 1)),
+      beat: Math.max(beat, turns),
+      most: how.turns || BOUNDED.has(f) ? 1 : f === 'pow' ? Math.max(1, most[0] ** (parts[1][0] === 'number' ? parts[1][1] : 1)) : f === 'exp' ? Math.exp(Math.min(20, most[0])) : Math.max(...most),
     };
   };
   const all = walk(tree);
-  return { ...all, cost: Math.round(cost), beat };
+  return { ...all, cost: Math.round(cost) };
 }
 
 /* ---- the two ways it is written ---- */

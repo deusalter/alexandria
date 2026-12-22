@@ -113,7 +113,7 @@ async function wear(composition) {
   if (R.made) { R.made.n = ++wears; W.top = Math.max(W.seaLevel + 0.05, ...W.heads.filter((h) => h.top).map((h) => eFast(W, h.top))); }
   const ties = c?.parts.ties, most = Math.max(1, ...W.routes.map((r) => r.count)), at = (n) => ({ strength: Math.sqrt(n / most), agent: 0 }), code = (v) => v.map((x) => { const y = Math.min(1, x); return y <= 0.0031308 ? 12.92 * y : 1.055 * y ** (1 / 2.4) - 0.055; });
   tieMade = c && { of: (n) => code(ties?.value('colour', at(n)) || [0.75, 0.72, 0.66]), seen: (n) => ties?.value('seen', at(n)) ?? 0.8, halo: code((c.parts.sea.value('colour', { x: 0, y: 0, time: 20, gx: 0.3, gy: 0.3, gz: 0.6, rim: 0.2, sun: 0.6, day: 1, border: 0, depth: 0.7, coast: 0 }) || [0, 0, 0]).map((v) => v * 0.6)) };
-  dirty = true; sched.wake(); return true;
+  S.oneInk = !!c; dirty = true; sched.wake(); return true;
 }
 
 // ------------------------------------------------------------------ boot
