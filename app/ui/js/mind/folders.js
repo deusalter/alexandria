@@ -9,6 +9,7 @@ import { iso, longDate } from './daybook.js';
 import { toast } from '../pieces.js';
 import { openMenu } from '../menu.js';
 import { failed, sayUndo } from './undo.js';
+import { awaited } from '../versions.js';
 
 export const HOME = '#human-memory';
 export const enc = p => p.split('/').map(encodeURIComponent).join('/');
@@ -484,13 +485,19 @@ export async function contents(P) {
         : null,
     ].filter(Boolean);
   };
-  const some = rows(deep);
+  const some = rows(deep), here = new Set(deep.notes.map(n => n.path));
+  // What the other computer has and this one has not got yet.
+  const missing = () => awaited('memory/notes/' + P.folder).map(x => x.slice('memory/notes/'.length)).filter(x => isNote(x) && !here.has(x))
+    .map(x => h('p', { class: 'fp-row fp-late' }, h('span', { class: 'fp-when' }), h('span', null, h('b', null, stem(x)), h('span', { class: 'fp-opening' }, 'Not downloaded yet'))));
+  const late = h('div', { class: 'fp-lates' }, missing());
+  const stop = on('versions:changed', () => (P.page.isConnected ? late.replaceChildren(...missing()) : stop()));
   P.leaf.append(
     h(
       'div',
       { class: 'fp scroller' },
       h('h1', { class: 'ns-title' }, P.folder.split('/').pop()),
       some,
+      late,
       some.length ? null : b('New note', () => newNote(P), 'main big'),
     ),
   );
