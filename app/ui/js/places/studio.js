@@ -503,6 +503,7 @@ export function mount(main, r, ctx) {
   let editVersion = hasRecovered ? 1 : 0;
   let inFlightVersion = -1;
   let saveTimer = null;
+  let nextTry = 2000; // after a failed save: 2 s, then twice as long each time, at most 30 s
   let quietTimer = null;
   let tornDown = false;
 
@@ -554,7 +555,7 @@ export function mount(main, r, ctx) {
     saving = true;
     saveQueued = false;
     inFlightVersion = snapVersion;
-    setSaveStatus('saving');
+    if (reason !== 'again') setSaveStatus('saving');
 
     try {
       const res = await api('PUT', chapterUrl(ms, chN), { title: snapTitle, text: snapText });
@@ -587,6 +588,7 @@ export function mount(main, r, ctx) {
           if (P.body.isConnected) layoutMargins(P);
         }
         setSaveStatus('saved');
+        nextTry = 2000;
       } else {
         // More edits arrived while in flight: keep backup and run follow-up save if still mounted
         dirty = true;
@@ -603,7 +605,13 @@ export function mount(main, r, ctx) {
       saveQueued = false;
       // Keep all text in editor AND keep sessionStorage backup
       writeDraft(ch.id, { title: titleInput.value, text: ed.value, savedAt: Date.now() });
-      setSaveStatus('error', err && err.message);
+      // A try nobody asked for leaves the notice as it is, so its button keeps the focus.
+      if (reason !== 'again' || !saveMark.classList.contains('is-error')) setSaveStatus('error', err && err.message);
+      // The server answered that it will not take them: asking again would not help.
+      if (err && err.status >= 400 && err.status < 500) return;
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(() => saveNow('again'), nextTry);
+      nextTry = Math.min(nextTry * 2, 30000);
     }
   }
 
