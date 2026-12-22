@@ -12,7 +12,7 @@ import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteFile, atomicWriteJson, ensureDir } from '../server/fs-atomic.mjs';
 import { captureArchiveSnapshot, forgetHistoryPaths } from '../server/history/engine.mjs';
-import { restoreArchiveToDaySafe } from '../server/history/restore.mjs';
+import { getHistoryRestoreStatus, historyRestoreJournalPath, restoreArchiveToDaySafe } from '../server/history/restore.mjs';
 import { closeAllNoteIndexes } from '../server/notes/index-db.mjs';
 
 let failed = 0;
@@ -270,7 +270,7 @@ try {
     await ensureDir(path.join(dir, 'memory', 'notes', 'Note2.md', 'in-the-way')); // a folder where the file must go
     await assert.rejects(restoreArchiveToDaySafe(dir, day1.id));
     assert.equal(await read(dir, 'manuscripts/ms-sea/01-harbour.md'), 'DAY2 CHAPTER\n');
-    assert.equal(await read(dir, '.trash/.history-restore-in-progress.json'), null);
+    assert.equal(await (await getHistoryRestoreStatus(dir)).pendingRecovery, false);
     await fs.rm(path.join(dir, 'memory', 'notes', 'Note2.md'), { recursive: true });
     assert.equal((await restoreArchiveToDaySafe(dir, day1.id)).restoredFiles, 2, 'And it can be tried again');
   });
@@ -319,7 +319,7 @@ try {
     assert.equal(crashed, true, 'simulated mid-swap crash must throw');
 
     // Confirm recovery journal exists on disk before restart
-    const journalAbs = path.join(dir, '.trash', '.history-restore-in-progress.json');
+    const journalAbs = await historyRestoreJournalPath(dir);
     const journal = JSON.parse(await fs.readFile(journalAbs, 'utf8'));
     assert.equal(journal.phase, 'swapping');
 
