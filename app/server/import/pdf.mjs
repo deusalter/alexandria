@@ -401,7 +401,10 @@ function detectColumnGuttersInSubset(bodyBands, pageW) {
     let rightCount = 0;
     let leftChars = 0;
     let rightChars = 0;
+    let leftProseBands = 0;
+    let rightProseBands = 0;
     let crossing = 0;
+    let crossingBands = 0;
     let leftWidthMax = 0;
     let rightWidthMax = 0;
     let leftMinY = Infinity, leftMaxY = -Infinity;
@@ -409,23 +412,39 @@ function detectColumnGuttersInSubset(bodyBands, pageW) {
     let maxLeftX1 = -Infinity;
     let minRightX0 = Infinity;
 
-    for (const seg of bodySegs) {
-      if (seg.x0 < gx - 2 && seg.x1 > gx + 2) {
-        crossing++;
-      } else if (seg.x1 <= gx + 2) {
-        leftCount++;
-        leftChars += segmentTextLength(seg);
-        leftWidthMax = Math.max(leftWidthMax, seg.x1 - seg.x0);
-        if (seg.y < leftMinY) leftMinY = seg.y;
-        if (seg.y > leftMaxY) leftMaxY = seg.y;
-        if (seg.x1 > maxLeftX1) maxLeftX1 = seg.x1;
-      } else if (seg.x0 >= gx - 2) {
-        rightCount++;
-        rightChars += segmentTextLength(seg);
-        rightWidthMax = Math.max(rightWidthMax, seg.x1 - seg.x0);
-        if (seg.y < rightMinY) rightMinY = seg.y;
-        if (seg.y > rightMaxY) rightMaxY = seg.y;
-        if (seg.x0 < minRightX0) minRightX0 = seg.x0;
+    for (const b of bodyBands) {
+      let bandCrosses = false;
+      let bandLeftChars = 0;
+      let bandRightChars = 0;
+      for (const seg of b.segments) {
+        if (seg.x1 <= seg.x0 + 1) continue;
+        if (seg.x0 < gx - 2 && seg.x1 > gx + 2) {
+          crossing++;
+          bandCrosses = true;
+        } else if (seg.x1 <= gx + 2) {
+          leftCount++;
+          const c = segmentTextLength(seg);
+          leftChars += c;
+          bandLeftChars += c;
+          leftWidthMax = Math.max(leftWidthMax, seg.x1 - seg.x0);
+          if (seg.y < leftMinY) leftMinY = seg.y;
+          if (seg.y > leftMaxY) leftMaxY = seg.y;
+          if (seg.x1 > maxLeftX1) maxLeftX1 = seg.x1;
+        } else if (seg.x0 >= gx - 2) {
+          rightCount++;
+          const c = segmentTextLength(seg);
+          rightChars += c;
+          bandRightChars += c;
+          rightWidthMax = Math.max(rightWidthMax, seg.x1 - seg.x0);
+          if (seg.y < rightMinY) rightMinY = seg.y;
+          if (seg.y > rightMaxY) rightMaxY = seg.y;
+          if (seg.x0 < minRightX0) minRightX0 = seg.x0;
+        }
+      }
+      if (bandCrosses) crossingBands++;
+      else {
+        if (bandLeftChars >= 16) leftProseBands++;
+        if (bandRightChars >= 16) rightProseBands++;
       }
     }
 
@@ -434,7 +453,7 @@ function detectColumnGuttersInSubset(bodyBands, pageW) {
     const overlapRatio = leftCount > 0 && rightCount > 0 ? overlapY / spanY : 0;
     const gapWidth = maxLeftX1 > -Infinity && minRightX0 < Infinity ? minRightX0 - maxLeftX1 : 0;
 
-    return { leftCount, rightCount, leftChars, rightChars, crossing, leftWidthMax, rightWidthMax, overlapRatio, gapWidth };
+    return { leftCount, rightCount, leftChars, rightChars, leftProseBands, rightProseBands, crossing, crossingBands, leftWidthMax, rightWidthMax, overlapRatio, gapWidth };
   };
 
   const findBestGutter = (minX, maxX) => {
@@ -473,56 +492,67 @@ function detectColumnGuttersInSubset(bodyBands, pageW) {
   if (g3a && g3b && g3b.gx - g3a.gx >= pageW * 0.20) {
     let c0 = 0, c1 = 0, c2 = 0, crossingAny = 0;
     let c0Chars = 0, c1Chars = 0, c2Chars = 0;
+    let c0ProseBands = 0, c1ProseBands = 0, c2ProseBands = 0, crossingBands3 = 0;
     let c0MinY = Infinity, c0MaxY = -Infinity;
     let c1MinY = Infinity, c1MaxY = -Infinity;
     let c2MinY = Infinity, c2MaxY = -Infinity;
     let c0MaxX = -Infinity, c1MinX = Infinity, c1MaxX = -Infinity, c2MinX = Infinity;
 
-    for (const seg of bodySegs) {
-      const crossA = seg.x0 < g3a.gx - 2 && seg.x1 > g3a.gx + 2;
-      const crossB = seg.x0 < g3b.gx - 2 && seg.x1 > g3b.gx + 2;
-      const chars = segmentTextLength(seg);
-      if (crossA || crossB) {
-        crossingAny++;
-      } else if (seg.x1 <= g3a.gx + 2) {
-        c0++;
-        c0Chars += chars;
-        if (seg.y < c0MinY) c0MinY = seg.y;
-        if (seg.y > c0MaxY) c0MaxY = seg.y;
-        if (seg.x1 > c0MaxX) c0MaxX = seg.x1;
-      } else if (seg.x0 >= g3a.gx - 2 && seg.x1 <= g3b.gx + 2) {
-        c1++;
-        c1Chars += chars;
-        if (seg.y < c1MinY) c1MinY = seg.y;
-        if (seg.y > c1MaxY) c1MaxY = seg.y;
-        if (seg.x0 < c1MinX) c1MinX = seg.x0;
-        if (seg.x1 > c1MaxX) c1MaxX = seg.x1;
-      } else if (seg.x0 >= g3b.gx - 2) {
-        c2++;
-        c2Chars += chars;
-        if (seg.y < c2MinY) c2MinY = seg.y;
-        if (seg.y > c2MaxY) c2MaxY = seg.y;
-        if (seg.x0 < c2MinX) c2MinX = seg.x0;
+    for (const b of bodyBands) {
+      let bCross = false;
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (const seg of b.segments) {
+        if (seg.x1 <= seg.x0 + 1) continue;
+        const crossA = seg.x0 < g3a.gx - 2 && seg.x1 > g3a.gx + 2;
+        const crossB = seg.x0 < g3b.gx - 2 && seg.x1 > g3b.gx + 2;
+        const chars = segmentTextLength(seg);
+        if (crossA || crossB) {
+          crossingAny++;
+          bCross = true;
+        } else if (seg.x1 <= g3a.gx + 2) {
+          c0++; c0Chars += chars; b0 += chars;
+          if (seg.y < c0MinY) c0MinY = seg.y;
+          if (seg.y > c0MaxY) c0MaxY = seg.y;
+          if (seg.x1 > c0MaxX) c0MaxX = seg.x1;
+        } else if (seg.x0 >= g3a.gx - 2 && seg.x1 <= g3b.gx + 2) {
+          c1++; c1Chars += chars; b1 += chars;
+          if (seg.y < c1MinY) c1MinY = seg.y;
+          if (seg.y > c1MaxY) c1MaxY = seg.y;
+          if (seg.x0 < c1MinX) c1MinX = seg.x0;
+          if (seg.x1 > c1MaxX) c1MaxX = seg.x1;
+        } else if (seg.x0 >= g3b.gx - 2) {
+          c2++; c2Chars += chars; b2 += chars;
+          if (seg.y < c2MinY) c2MinY = seg.y;
+          if (seg.y > c2MaxY) c2MaxY = seg.y;
+          if (seg.x0 < c2MinX) c2MinX = seg.x0;
+        }
+      }
+      if (bCross) crossingBands3++;
+      else {
+        if (b0 >= 14) c0ProseBands++;
+        if (b1 >= 14) c1ProseBands++;
+        if (b2 >= 14) c2ProseBands++;
       }
     }
 
     const totalNonCross = c0 + c1 + c2;
     const crossRatio = crossingAny / Math.max(1, bodySegs.length);
+    const crossBandRatio = crossingBands3 / Math.max(1, bodyBands.length);
     const gapA = c0MaxX > -Infinity && c1MinX < Infinity ? c1MinX - c0MaxX : 0;
     const gapB = c1MaxX > -Infinity && c2MinX < Infinity ? c2MinX - c1MaxX : 0;
     const yOv01 = Math.max(0, Math.min(c0MaxY, c1MaxY) - Math.max(c0MinY, c1MinY));
     const yOv12 = Math.max(0, Math.min(c1MaxY, c2MaxY) - Math.max(c1MinY, c2MinY));
     const ySpan = Math.max(1, Math.max(c0MaxY, c1MaxY, c2MaxY) - Math.min(c0MinY, c1MinY, c2MinY));
-    // Require real prose content in all three columns (never split short chart/table numbers or author blocks)
+    // Require real prose lines in all three columns (never split short chart/table numbers or author blocks)
     const minColChars = Math.min(c0Chars, c1Chars, c2Chars);
-    const minAvgChars = Math.min(c0Chars / Math.max(1, c0), c1Chars / Math.max(1, c1), c2Chars / Math.max(1, c2));
 
     if (
       c0 >= 4 && c1 >= 4 && c2 >= 4 &&
+      c0ProseBands >= 4 && c1ProseBands >= 4 && c2ProseBands >= 4 &&
       totalNonCross >= 14 &&
-      minColChars >= 60 &&
-      minAvgChars >= 12 &&
+      minColChars >= 65 &&
       crossRatio <= 0.40 &&
+      crossBandRatio <= 0.45 &&
       (gapA >= 5 || g3a.corridorW >= 6) &&
       (gapB >= 5 || g3b.corridorW >= 6) &&
       yOv01 / ySpan >= 0.25 &&
@@ -538,11 +568,12 @@ function detectColumnGuttersInSubset(bodyBands, pageW) {
     g2 &&
     g2.leftCount >= 4 &&
     g2.rightCount >= 4 &&
+    g2.leftProseBands >= 4 &&
+    g2.rightProseBands >= 4 &&
     g2.leftChars >= 80 &&
     g2.rightChars >= 80 &&
-    g2.leftChars / g2.leftCount >= 14 &&
-    g2.rightChars / g2.rightCount >= 14 &&
     g2.crossing / Math.max(1, bodySegs.length) <= 0.30 &&
+    g2.crossingBands / Math.max(1, bodyBands.length) <= 0.45 &&
     g2.leftWidthMax >= pageW * 0.16 &&
     g2.rightWidthMax >= pageW * 0.16 &&
     g2.overlapRatio >= 0.25
@@ -580,20 +611,20 @@ function detectColumnGutters(bands, pageW, pageH) {
   const whole = detectColumnGuttersInSubset(bodyBands, pageW);
   if (whole.length === 2) return whole;
 
-  // Check ONLY contiguous vertical blocks of narrow prose bands (>= 8 consecutive bands)
+  // Check ONLY contiguous vertical blocks of narrow prose bands
   // so tables, author blocks, or figure labels on single-column / 2-column pages never trigger false splits.
-  const findContiguousNarrowRegion = (maxSegWidthRatio, wantCols) => {
+  const findContiguousNarrowRegion = (maxSegWidthRatio, wantCols, minBands) => {
     const isWide = (b) => b.segments.some((s) => s.x1 - s.x0 > pageW * maxSegWidthRatio);
     let bestG = [];
-    let bestLen = 0;
+    let bestBands = [];
     let cur = [];
 
     const flush = () => {
-      if (cur.length >= 8) {
+      if (cur.length >= minBands) {
         const g = detectColumnGuttersInSubset(cur, pageW);
-        if (g.length === wantCols - 1 && cur.length > bestLen) {
+        if (g.length === wantCols - 1 && cur.length > bestBands.length) {
           bestG = g;
-          bestLen = cur.length;
+          bestBands = cur.slice();
         }
       }
       cur = [];
@@ -604,31 +635,39 @@ function detectColumnGutters(bands, pageW, pageH) {
       else cur.push(b);
     }
     flush();
-    return { gutters: bestG, bandCount: bestLen };
+    return { gutters: bestG, bandCount: bestBands.length, bands: bestBands };
   };
 
-  // If a contiguous block of >= 8 narrow bands clearly has 3 prose columns (like IRS p501 p.5 & p.12 below a table),
-  // prefer those 3 columns unless whole-page already detected a dominant symmetric 2-column paper (e.g. BERT p.16).
-  const isDominantCenteredTwoCol =
-    whole.length === 1 &&
-    whole[0] >= pageW * 0.44 &&
-    whole[0] <= pageW * 0.56;
-
-  if (!isDominantCenteredTwoCol) {
-    const r3 = findContiguousNarrowRegion(0.36, 3);
-    if (r3.gutters.length === 2) return r3.gutters;
+  // Prefer 3-column prose if a substantial contiguous region (>= 7 bands) clearly has 3 dense prose columns
+  // (handles IRS p501 p.5 & p.12 where a 2-column table sits above 3-column prose, without overriding BERT p.16 charts).
+  const r3 = findContiguousNarrowRegion(0.36, 3, 7);
+  if (r3.gutters.length === 2) {
+    // Verify it isn't just a short chart/figure on a dominant 2-column paper (like BERT p.16)
+    const isDominantCenteredTwoCol =
+      whole.length === 1 &&
+      whole[0] >= pageW * 0.44 &&
+      whole[0] <= pageW * 0.56 &&
+      r3.bandCount < 10;
+    if (!isDominantCenteredTwoCol) return r3.gutters;
   }
 
   if (whole.length) return whole;
 
-  // Only fall back to a contiguous 2-column sub-region when it represents a substantial prose block (>= 12 bands)
-  // and the page is not predominantly wide single-column prose.
-  const wideProseBands = bodyBands.filter((b) =>
-    b.segments.some((s) => s.x1 - s.x0 > pageW * 0.56 && segmentTextLength(s) >= 35)
-  ).length;
-  if (wideProseBands / bodyBands.length < 0.45) {
-    const r2 = findContiguousNarrowRegion(0.50, 2);
-    if (r2.gutters.length === 1 && r2.bandCount >= 10) return r2.gutters;
+  // Fall back to a contiguous 2-column prose sub-region (e.g. BERT p.15 with Figure 4 in top 60% + 2-col prose below)
+  // requiring dense prose in both columns so tables/author blocks on single-column papers never trigger false splits.
+  const r2 = findContiguousNarrowRegion(0.50, 2, 6);
+  if (r2.gutters.length === 1) {
+    const gx = r2.gutters[0];
+    let lc = 0, rc = 0, lch = 0, rch = 0;
+    for (const b of r2.bands) {
+      for (const s of b.segments) {
+        if (s.x1 <= gx + 2) { lc++; lch += segmentTextLength(s); }
+        else if (s.x0 >= gx - 2) { rc++; rch += segmentTextLength(s); }
+      }
+    }
+    if (lc >= 5 && rc >= 5 && lch >= 150 && rch >= 150 && lch / lc >= 20 && rch / rc >= 20) {
+      return r2.gutters;
+    }
   }
 
   return [];
@@ -841,9 +880,21 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
 
   const rawKinds = bands.map(classifyBand);
 
-  // Smooth isolated non-crossing short lines inside a spanning table/box (multi2R/multi2L):
-  // if a band between two multi2R bands doesn't cross g1, keep it in multi2R so table sub-lines stay with the table.
+  // Smooth isolated non-crossing short lines inside or at the tail of a spanning table/box (multi2R/multi2L):
+  // 1) A band between two multi2R bands stays in multi2R.
+  // 2) Trailing short wrap-up lines immediately after multi2R that have NO segment in the middle column (col 1)
+  //    stay in multi2R so the right column never cuts in before the table's final sentence ends!
   if (gutters.length === 2) {
+    const hasMiddleColSeg = (band) =>
+      band.segments.some((seg) => {
+        const cx = (seg.x0 + seg.x1) / 2;
+        return cx > gutters[0] && cx < gutters[1];
+      });
+    const hasLeftColSeg = (band) =>
+      band.segments.some((seg) => (seg.x0 + seg.x1) / 2 <= gutters[0]);
+    const hasRightColSeg = (band) =>
+      band.segments.some((seg) => (seg.x0 + seg.x1) / 2 >= gutters[1]);
+
     for (let i = 0; i < rawKinds.length; i++) {
       if (rawKinds[i] !== 'multi') continue;
       let prevSpan = null;
@@ -859,6 +910,11 @@ function extractOrderedPageLines(rawItems, fontStyles, pageNum, pageW, pageH) {
       }
       if (nextSpan === prevSpan) {
         rawKinds[i] = prevSpan;
+      } else if (prevSpan === 'multi2R' && !hasMiddleColSeg(bands[i]) && (hasLeftColSeg(bands[i]) || hasRightColSeg(bands[i]))) {
+        // Keep trailing left-table wrap lines (and parallel col-3 lines) inside multi2R until real col-1 text resumes
+        rawKinds[i] = 'multi2R';
+      } else if (prevSpan === 'multi2L' && !hasMiddleColSeg(bands[i]) && (hasLeftColSeg(bands[i]) || hasRightColSeg(bands[i]))) {
+        rawKinds[i] = 'multi2L';
       }
     }
   }
