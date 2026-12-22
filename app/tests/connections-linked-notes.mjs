@@ -559,6 +559,32 @@ await test('note-folder and note exclusions never send text, title, or folder to
     // Verify `isStrongLocalCandidate` threshold directly
     assert.equal(isStrongLocalCandidate({ score: 0.75, signal: 'memory-echo', left: { quote: 'a' }, right: { quote: 'b' } }), true);
     assert.equal(isStrongLocalCandidate({ score: 0.55, signal: 'memory-echo', left: { quote: 'a' }, right: { quote: 'b' } }), false);
+
+    // Separate sendable vs localOnly budgets: adding dozens of excluded notes must NOT reduce sendable book/allowed slots!
+    const baselineResp = await fetch(`${base}/api/discoveries/candidates?limit=15`, { headers });
+    assert.equal(baselineResp.status, 200);
+    const baselineCount = (await baselineResp.json()).candidates.length;
+    for (let k = 0; k < 30; k++) {
+      await writeNote(
+        dir,
+        `${SECRET_FOLDER}/extra-${String(k).padStart(2, '0')}.md`,
+        `# Private Echo ${k}\n\nThe relic always outlives the purpose for which it was kept, turning the owner into the captive of his own storehouse — observation number ${k} on earthen urns and monuments.\n`
+      );
+    }
+    const floodedResp = await fetch(`${base}/api/discoveries/candidates?limit=15`, { headers });
+    assert.equal(floodedResp.status, 200);
+    const floodedBody = await floodedResp.json();
+    assert.ok(
+      floodedBody.candidates.length >= baselineCount,
+      `Excluded notes stole sendable candidate slots (${floodedBody.candidates.length} < ${baselineCount})`
+    );
+    const isExcludedSecret = (ref) => ref.includes(SECRET_FOLDER) && !ref.includes(`${SECRET_FOLDER}/PublicShare/`);
+    assert.equal(
+      floodedBody.candidates.some((c) => isExcludedSecret(c.left.ref) || isExcludedSecret(c.right.ref)),
+      false,
+      'Excluded folder note leaked into sendable candidates under separate budget'
+    );
+    assert.ok(floodedBody.localOnly.length >= 1, 'Strong excluded-side matches should still surface in localOnly');
   } finally {
     resetConnectionsTestHooks();
     if (server) await new Promise((resolve) => server.close(resolve));

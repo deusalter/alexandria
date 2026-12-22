@@ -7,9 +7,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { startServer } from '../server/index.mjs';
-import { ensureArchiveLayout } from '../server/archive.mjs';
+import { closeArchiveIndex, ensureArchiveLayout, loadArchive } from '../server/archive.mjs';
 import { buildCorpusData } from '../server/corpus.mjs';
 import { buildRealGraph } from '../server/graph-real.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
@@ -702,6 +703,51 @@ async function run() {
         resetConnectionsTestHooks();
         if (regSrv) await regSrv.close().catch(() => {});
         await fs.rm(regDir, { recursive: true, force: true }).catch(() => {});
+      }
+    });
+
+    // 5. Event-loop responsiveness: HTTP /api/health answers while candidate generation runs on the 10 starter books
+    await check('server answers /api/health while candidate generation runs on the ten starter books', async () => {
+      const devDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'dev-archive');
+      const copyDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-yield-resp-'));
+      let yieldSrv = null;
+      try {
+        await fs.cp(devDir, copyDir, {
+          recursive: true,
+          filter: (src) => !src.includes(`${path.sep}.alexandria`),
+        });
+        await ensureArchiveLayout(copyDir);
+        // Pre-sync the archive's SQLite index before starting the server so cold candidate embeddings
+        // run immediately against all 10 starter books without waiting on background cold indexing.
+        await loadArchive(copyDir);
+        await closeArchiveIndex(copyDir);
+        yieldSrv = await startServer({ archiveDir: copyDir, port: 0 });
+        const base = `http://${yieldSrv.host}:${yieldSrv.port}`;
+
+        let candDone = false;
+        const candPromise = authedFetch(yieldSrv, `${base}/api/discoveries/candidates?limit=20`).then(async (r) => {
+          const body = await r.json();
+          candDone = true;
+          return { status: r.status, count: body.candidates?.length || 0 };
+        });
+
+        // Wait briefly so the server enters candidate generation, then fire /api/health
+        await new Promise((r) => setTimeout(r, 80));
+        let healthRespondedWhileRunning = false;
+        const healthRes = await authedFetch(yieldSrv, `${base}/api/health`);
+        if (healthRes.status === 200 && !candDone) healthRespondedWhileRunning = true;
+
+        const candRes = await candPromise;
+        assert.equal(candRes.status, 200);
+        assert.ok(candRes.count >= 10, `Expected >= 10 candidates on starter books, got ${candRes.count}`);
+        assert.equal(
+          healthRespondedWhileRunning,
+          true,
+          'Expected /api/health to respond while cold candidate generation was still running'
+        );
+      } finally {
+        if (yieldSrv) await yieldSrv.close().catch(() => {});
+        await fs.rm(copyDir, { recursive: true, force: true }).catch(() => {});
       }
     });
   } finally {

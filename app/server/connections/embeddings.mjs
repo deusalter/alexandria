@@ -408,11 +408,22 @@ function termBasis(stem) {
   };
 }
 
+function createYieldBudget(sliceMs = 15) {
+  let last = performance.now();
+  return async () => {
+    if (performance.now() - last >= sliceMs) {
+      await new Promise((resolve) => setImmediate(resolve));
+      last = performance.now();
+    }
+  };
+}
+
 /**
  * Train local distributional word vectors on the archive's own passages using
- * sliding-window Random Indexing (zero dependencies, deterministic, linear time).
+ * sliding-window Random Indexing (zero dependencies, deterministic, linear time,
+ * cooperatively yields to the event loop on large archives).
  */
-function trainArchiveDistributionalVectors(units, stemDf, totalUnits) {
+async function trainArchiveDistributionalVectors(units, stemDf, totalUnits, maybeYield = null) {
   const maxDf = Math.max(4, Math.floor(totalUnits * 0.4));
   const vocab = [];
   for (const [st, df] of stemDf) {
@@ -430,6 +441,7 @@ function trainArchiveDistributionalVectors(units, stemDf, totalUnits) {
 
   const WINDOW = 3;
   for (let ui = 0; ui < units.length; ui++) {
+    if (maybeYield && (ui & 255) === 255) await maybeYield();
     const stems = units[ui].contextStems || units[ui].stems;
     const len = Math.min(stems.length, 100);
     for (let i = 0; i < len; i++) {
@@ -552,10 +564,12 @@ export async function buildUnitEmbeddings(units, opts = {}) {
   } = opts;
 
   const N = units.length;
+  const maybeYield = createYieldBudget(15);
   const stemDf = new Map();
   const workSetsByStem = new Map();
 
   for (let i = 0; i < N; i++) {
+    if ((i & 511) === 511) await maybeYield();
     const u = units[i];
     const seen = new Set(u.contextStems || u.stems);
     for (const st of seen) {
@@ -643,7 +657,7 @@ export async function buildUnitEmbeddings(units, opts = {}) {
     externalVectors = await embedProvider(units.map((u) => u.contextText || u.text));
   }
 
-  const distWordVecs = N > 0 ? trainArchiveDistributionalVectors(units, stemDf, N) : new Map();
+  const distWordVecs = N > 0 ? await trainArchiveDistributionalVectors(units, stemDf, N, maybeYield) : new Map();
 
   const extraDim = externalVectors && externalVectors[0]
     ? externalVectors[0].length
@@ -656,6 +670,7 @@ export async function buildUnitEmbeddings(units, opts = {}) {
   const conceptProfiles = new Array(N);
 
   for (let i = 0; i < N; i++) {
+    if ((i & 255) === 255) await maybeYield();
     const u = units[i];
     const embStems = u.contextStems || u.stems;
     const cp = computeConceptProfile(embStems, idfMap, u.words);

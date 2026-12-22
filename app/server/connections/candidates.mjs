@@ -2054,11 +2054,25 @@ export async function buildCandidateBetween(archive, refA, refB, opts = {}) {
   return list[0] || null;
 }
 
+function createYieldBudget(sliceMs = 15) {
+  let last = performance.now();
+  return async () => {
+    if (performance.now() - last >= sliceMs) {
+      await new Promise((resolve) => setImmediate(resolve));
+      last = performance.now();
+    }
+  };
+}
+
 /**
  * Generate ranked, diverse local candidates across an archive.
+ * Cooperatively yields to the Node.js event loop so HTTP requests stay responsive on large archives.
+ * When `isCandidateExcluded` is provided, excluded pairs are routed into a separate `localOnlyCandidates`
+ * budget instead of consuming slots from sendable `candidates`.
  */
 export async function generateCandidates(archive, opts = {}) {
   const t0 = performance.now();
+  const maybeYield = createYieldBudget(15);
   const {
     limit = 40,
     about = null,
@@ -2067,6 +2081,8 @@ export async function generateCandidates(archive, opts = {}) {
     maxPerWorkPair = 4,
     maxPerUnit: maxPerUnitOpt = null,
     signals = null,
+    isCandidateExcluded = null,
+    localOnlyLimit = 0,
   } = opts;
 
   const excludeSet = excludeKeys ? new Set(excludeKeys) : null;
@@ -2093,6 +2109,7 @@ export async function generateCandidates(archive, opts = {}) {
   if (units.length < 2) {
     return {
       candidates: [],
+      localOnlyCandidates: [],
       stats: {
         units: units.length,
         skippedBlocks,
@@ -2111,6 +2128,7 @@ export async function generateCandidates(archive, opts = {}) {
   if (about && (!aboutIndices || aboutIndices.size === 0)) {
     return {
       candidates: [],
+      localOnlyCandidates: [],
       stats: {
         units: units.length,
         skippedBlocks,
@@ -2131,6 +2149,7 @@ export async function generateCandidates(archive, opts = {}) {
   const argScores = new Float32Array(units.length);
   const unitEmbeddingsMap = new Map();
   for (let i = 0; i < units.length; i++) {
+    if ((i & 511) === 511) await maybeYield();
     stemSets[i] = new Set(units[i].stems);
     argScores[i] = argumentDensity(units[i].text, units[i].words);
     unitEmbeddingsMap.set(units[i].unitId, embData.embeddings[i]);
@@ -2145,13 +2164,27 @@ export async function generateCandidates(archive, opts = {}) {
 
   const enabled = signals ? new Set(signals) : new Set(SIGNAL_KINDS);
   const pools = [];
-  if (enabled.has('argument-parallel')) pools.push(...detectArgumentParallels(ctx, { aboutIndices }));
-  if (enabled.has('semantic')) pools.push(...detectSemanticNeighbors(ctx, { aboutIndices }));
-  if (enabled.has('rare-phrase')) pools.push(...detectRarePhrases(ctx, { aboutIndices }));
-  if (enabled.has('quotation-allusion')) pools.push(...detectQuotationAndAllusion(ctx, { aboutIndices }));
-  if (enabled.has('question-answer')) pools.push(...detectQuestionAnswer(ctx, { aboutIndices }));
-  if (enabled.has('character-drift')) pools.push(...detectCharacterDrift(ctx, { aboutIndices }));
-  if (enabled.has('memory-echo')) pools.push(...detectMemoryAndDraftEchoes(ctx, { aboutIndices }));
+  const detectorCalls = [
+    ['argument-parallel', detectArgumentParallels],
+    ['semantic', detectSemanticNeighbors],
+    ['rare-phrase', detectRarePhrases],
+    ['quotation-allusion', detectQuotationAndAllusion],
+    ['question-answer', detectQuestionAnswer],
+    ['character-drift', detectCharacterDrift],
+    ['memory-echo', detectMemoryAndDraftEchoes],
+  ];
+  for (const [sigName, fn] of detectorCalls) {
+    if (!enabled.has(sigName)) continue;
+    await maybeYield();
+    pools.push(...fn(ctx, { aboutIndices }));
+  }
+  await maybeYield();
+
+  const isAboutQuestion = Boolean(
+    aboutIndices &&
+    aboutIndices.size > 0 &&
+    [...aboutIndices].every((idx) => units[idx].type === 'annotation' && units[idx].annotationKind === 'question')
+  );
 
   const SIGNAL_SPECIFICITY = {
     'quotation-allusion': 6,
@@ -2170,12 +2203,18 @@ export async function generateCandidates(archive, opts = {}) {
       mergedByKey.set(cand.key, { ...cand, signals: [cand.signal] });
     } else if (!prev.signals.includes(cand.signal)) {
       prev.signals.push(cand.signal);
-      // Do not double-boost when built-in `semantic` merely echoes the same concept axes as `argument-parallel`
+      // Do not double-boost when built-in `semantic` merely echoes the same concept axes as `argument-parallel`,
+      // or when `memory-echo` overlaps `question-answer` on an explicit reader question (keep question-answer's own ranking).
       const redundantSemantic = embData.modelTag === 'builtin-v2' && (
         (cand.signal === 'semantic' && prev.signals.includes('argument-parallel')) ||
         (cand.signal === 'argument-parallel' && prev.signals.includes('semantic'))
       );
-      if (!redundantSemantic) {
+      const redundantQuestionEcho = isAboutQuestion && (
+        (cand.signal === 'question-answer' || prev.signal === 'question-answer')
+      );
+      if (redundantQuestionEcho) {
+        prev.score = cand.signal === 'question-answer' ? cand.score : prev.score;
+      } else if (!redundantSemantic) {
         prev.score = Math.min(0.95, Math.max(prev.score, cand.score) + 0.04);
       } else {
         prev.score = Math.max(prev.score, cand.score);
@@ -2195,7 +2234,13 @@ export async function generateCandidates(archive, opts = {}) {
 
   const deduped = [];
   for (const cand of mergedByKey.values()) {
-    cand.score = Math.round(applyPreferenceAdjustments(cand, preferences, unitEmbeddingsMap) * 10000) / 10000;
+    let sc = applyPreferenceAdjustments(cand, preferences, unitEmbeddingsMap);
+    // When the reader explicitly looks `about` one of their own questions, keep direct `question-answer`
+    // passages ahead of looser lexical/memory echoes without saturating scores at a shared ceiling.
+    if (isAboutQuestion && cand.signal !== 'question-answer') {
+      sc *= 0.82;
+    }
+    cand.score = Math.round(sc * 10000) / 10000;
     deduped.push(cand);
   }
 
@@ -2213,10 +2258,37 @@ export async function generateCandidates(archive, opts = {}) {
   const selectedKeys = new Set();
   const workPairCounts = new Map();
   const unitCounts = new Map();
+  const localOnlySelected = [];
+  const localOnlyKeys = new Set();
+  const localWorkPairCounts = new Map();
+  const localUnitCounts = new Map();
   const maxPerUnit = maxPerUnitOpt != null ? maxPerUnitOpt : (units.length >= 80 ? 1 : 2);
+  const checkExcluded = typeof isCandidateExcluded === 'function' ? isCandidateExcluded : null;
+  const maxLocalOnly = Math.max(0, Number(localOnlyLimit) || 0);
+
+  const tryAcceptLocalOnly = (cand) => {
+    if (maxLocalOnly <= 0 || localOnlySelected.length >= maxLocalOnly) return false;
+    if (localOnlyKeys.has(cand.key) || !isStrongLocalCandidate(cand)) return false;
+    const wp = canonicalPairKey(cand.left.workId, cand.right.workId);
+    const wpc = localWorkPairCounts.get(wp) || 0;
+    if (!about && wpc >= maxPerWorkPair) return false;
+    const lc = localUnitCounts.get(cand.left.unitId) || 0;
+    const rc = localUnitCounts.get(cand.right.unitId) || 0;
+    if (!about && (lc >= maxPerUnit || rc >= maxPerUnit)) return false;
+    localOnlySelected.push(cand);
+    localOnlyKeys.add(cand.key);
+    localWorkPairCounts.set(wp, wpc + 1);
+    localUnitCounts.set(cand.left.unitId, lc + 1);
+    localUnitCounts.set(cand.right.unitId, rc + 1);
+    return true;
+  };
 
   const tryAccept = (cand) => {
     if (selectedKeys.has(cand.key)) return false;
+    if (checkExcluded && checkExcluded(cand)) {
+      tryAcceptLocalOnly(cand);
+      return false;
+    }
     const wp = canonicalPairKey(cand.left.workId, cand.right.workId);
     const wpc = workPairCounts.get(wp) || 0;
     if (!about && wpc >= maxPerWorkPair) return false;
@@ -2233,7 +2305,9 @@ export async function generateCandidates(archive, opts = {}) {
     return true;
   };
 
-  const baseSignalOrder = ['memory-echo', 'rare-phrase', 'quotation-allusion', 'character-drift', 'question-answer', 'argument-parallel', 'semantic'];
+  const baseSignalOrder = isAboutQuestion
+    ? ['question-answer', 'memory-echo', 'rare-phrase', 'quotation-allusion', 'character-drift', 'argument-parallel', 'semantic']
+    : ['memory-echo', 'rare-phrase', 'quotation-allusion', 'character-drift', 'question-answer', 'argument-parallel', 'semantic'];
   const sigWeights = preferences && typeof preferences.signalWeights === 'object' ? preferences.signalWeights : null;
   const signalOrder = baseSignalOrder.slice().sort((a, b) => {
     const wa = sigWeights && typeof sigWeights[a] === 'number' ? sigWeights[a] : 1;
@@ -2256,17 +2330,23 @@ export async function generateCandidates(archive, opts = {}) {
 
   deduped.sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : 1));
   for (const cand of deduped) {
-    if (selected.length >= limit) break;
-    tryAccept(cand);
+    if (selected.length >= limit && (!checkExcluded || localOnlySelected.length >= maxLocalOnly)) break;
+    if (selected.length < limit) {
+      tryAccept(cand);
+    } else if (checkExcluded && checkExcluded(cand)) {
+      tryAcceptLocalOnly(cand);
+    }
   }
 
   selected.sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : 1));
+  localOnlySelected.sort((a, b) => b.score - a.score || (a.key < b.key ? -1 : 1));
 
   const bySignal = {};
   for (const c of selected) bySignal[c.signal] = (bySignal[c.signal] || 0) + 1;
 
   return {
     candidates: selected,
+    localOnlyCandidates: localOnlySelected,
     stats: {
       units: units.length,
       skippedBlocks,

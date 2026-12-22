@@ -145,6 +145,55 @@ export function verifyDiscoveryNodesInArchive(archive, discovery, archiveDir = n
 }
 
 /**
+ * Build a reusable synchronous privacy checker for bulk candidate filtering so thousands of
+ * excluded notes do not re-read `privacy/exclusions.json` or starve sendable candidate slots.
+ * Uses the exact same `evaluateAgentAccess` and `matchExclusion` rules as `checkRefsPrivacy`.
+ */
+export async function buildPrivacyChecker(archiveDir, archive = null) {
+  if (!archiveDir) {
+    return { hasExclusions: false, isExcluded: () => false };
+  }
+  const exclusions = await getExclusions(archiveDir);
+  if (!exclusions.items.length) {
+    return { hasExclusions: false, isExcluded: () => false };
+  }
+  const archiveMap = await loadArchiveExclusionMap(archiveDir);
+  const memo = new Map();
+
+  const isExcluded = (entry) => {
+    if (!entry || !entry.ref) return false;
+    const rawRef = String(entry.ref).trim();
+    if (memo.has(rawRef)) return memo.get(rawRef);
+
+    let blocked = false;
+    if (isLinkedNoteRef(rawRef) || isLinkedNoteFolderRef(rawRef)) {
+      const isFolder = isLinkedNoteFolderRef(rawRef);
+      const rel = isFolder ? rawRef.slice('note-folder:'.length) : rawRef.slice('note:'.length);
+      try {
+        blocked = !evaluateAgentAccess(exclusions, rel, { isFolder }).allowed;
+      } catch {
+        blocked = true;
+      }
+    } else {
+      const resolved = archive ? resolveArchiveRefText(archive, rawRef, archiveDir) : null;
+      const meta = exclusionMetaFor(entry, resolved);
+      let hit = matchExclusion(exclusions, rawRef, meta, archiveMap);
+      if (!hit) {
+        const targetRef = entry.targetRef || resolved?.targetRef || null;
+        if (targetRef) {
+          hit = matchExclusion(exclusions, targetRef, { workId: meta.workId, textId: meta.textId }, archiveMap);
+        }
+      }
+      blocked = Boolean(hit);
+    }
+    memo.set(rawRef, blocked);
+    return blocked;
+  };
+
+  return { hasExclusions: true, isExcluded };
+}
+
+/**
  * Check whether any of the given candidate/discovery sides are marked never to be sent
  * in `<archive>/privacy/exclusions.json`. Checks:
  *   - `note:` and `note-folder:` refs via `evaluateAgentAccess` (case-insensitive exclusions,
