@@ -39,7 +39,7 @@ function nextSeq() {
     const stored = Number(localStorage.getItem(SEQ_KEY));
     if (Number.isSafeInteger(stored) && stored > cur) cur = stored;
   } catch {}
-  const next = cur + 1;
+  const next = Math.max(Date.now() * 1000, cur + 1);
   seqFloor = next;
   try { localStorage.setItem(SEQ_KEY, String(next)); } catch {}
   return next;

@@ -1171,9 +1171,13 @@ async function waitForPendingStateWrite(archiveDir) {
 
 async function readStateJson(statePath) {
   try {
-    return await readJsonIfExists(statePath, {});
+    const data = await readJsonIfExists(statePath, {});
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      return { data: {}, corrupt: true };
+    }
+    return { data, corrupt: false };
   } catch (err) {
-    if (err instanceof SyntaxError) return {};
+    if (err instanceof SyntaxError) return { data: {}, corrupt: true };
     throw err;
   }
 }
@@ -1181,7 +1185,7 @@ async function readStateJson(statePath) {
 export async function getStateWithMeta(archiveDir) {
   await waitForPendingStateWrite(archiveDir);
   const statePath = safeResolve(archiveDir, 'state.json');
-  const data = await readStateJson(statePath);
+  const { data } = await readStateJson(statePath);
   const { state, rev, maxSeq } = splitStateAndRev(data);
   const keys = Object.create(null);
   for (const [k, entry] of Object.entries(rev)) {
@@ -1222,7 +1226,7 @@ export async function putState(archiveDir, body) {
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'state'), async () => {
     const statePath = safeResolve(archiveDir, 'state.json');
-    const existing = await readStateJson(statePath);
+    const { data: existing, corrupt } = await readStateJson(statePath);
     const { state: nextState, rev, maxSeq } = splitStateAndRev(existing);
 
     const prevEntry = rev[body.key] || null;
@@ -1242,8 +1246,9 @@ export async function putState(archiveDir, body) {
       }
     }
 
-    const nextSeq = clientSeq !== null ? clientSeq : maxSeq + 1;
-    const nextAt = Math.max(Date.now(), prevAt);
+    const nowMs = Date.now();
+    const nextSeq = clientSeq !== null ? clientSeq : Math.max(nowMs * 1000, maxSeq + 1);
+    const nextAt = Math.max(nowMs, prevAt);
 
     if (body.value === undefined) {
       delete nextState[body.key];
@@ -1258,7 +1263,18 @@ export async function putState(archiveDir, body) {
       ...plainState,
       _rev: Object.fromEntries(Object.entries(rev)),
     };
-    await atomicWriteJson(statePath, diskState);
+
+    // Preserve an unreadable state.json verbatim in .trash/ before replacing it.
+    let corruptBackupPath = null;
+    if (corrupt) {
+      corruptBackupPath = await copyToTrash(archiveDir, statePath);
+    }
+    try {
+      await atomicWriteJson(statePath, diskState);
+    } catch (writeErr) {
+      await safeUnlink(corruptBackupPath);
+      throw writeErr;
+    }
 
     return { state: plainState };
   });

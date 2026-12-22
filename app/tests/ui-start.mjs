@@ -261,6 +261,51 @@ try {
     }
   });
 
+  await runner.check('a newer change in a second window without shared storage lands after several writes in the first', async () => {
+    const ctxA = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+    const ctxB = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'light' });
+    await authenticateContext(ctxA, srv);
+    await authenticateContext(ctxB, srv);
+    try {
+      const pageA = await ctxA.newPage();
+      const pageB = await ctxB.newPage();
+      pageA.on('pageerror', e => errors.push(e.message));
+      pageB.on('pageerror', e => errors.push(e.message));
+      await pageA.goto(srv.baseUrl + '/ui/index.html#library', { waitUntil: 'load' });
+      await pageB.goto(srv.baseUrl + '/ui/index.html#library', { waitUntil: 'load' });
+      await pageA.waitForSelector('.page.library');
+      await pageB.waitForSelector('.page.library');
+
+      // Window A makes five theme and five views writes while Window B stays open with its own storage.
+      await pageA.evaluate(() => {
+        for (const t of ['tacet', 'proof', 'habitus', 'mordant', 'tacet']) AX.userSetTheme(t, { quiet: true });
+        for (let i = 0; i < 5; i++) AX.store.set('views', [{ name: 'A' + i }], { immediate: true });
+      });
+      await until('server has Window A writes', async () => {
+        const s = await stateOf(srv);
+        return s.theme === 'tacet' && s.views?.[0]?.name === 'A4';
+      });
+
+      // Window B now makes the newest change to both theme and views.
+      await pageB.evaluate(() => {
+        AX.userSetTheme('proof', { quiet: true });
+        AX.store.set('views', [{ name: 'B-new' }], { immediate: true });
+      });
+      await until('server has Window B newer writes', async () => {
+        const s = await stateOf(srv);
+        return s.theme === 'proof' && s.views?.[0]?.name === 'B-new';
+      });
+
+      await pageB.reload({ waitUntil: 'load' });
+      await pageB.waitForSelector('.page.library');
+      expect((await worn(pageB)).theme, 'proof', 'Window B theme after reload');
+      expect(await pageB.evaluate(() => AX.store.get('views', [])[0]?.name), 'B-new', 'Window B kept view after reload');
+    } finally {
+      await ctxA.close();
+      await ctxB.close();
+    }
+  });
+
   await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 } finally {
   if (browser) await browser.close();
