@@ -2,7 +2,7 @@
 
 Honest verification of all 83 steps in `app/docs/steps.json` against the running app on `origin/master` at `ead00e0d`.
 
-Summary at `ead00e0d` (updated for `agents 2` at `6386776c`, `proof 4` at `5377258d`, and `proof 3` at `094fe96b`): **64 finished**, **4 finished except one item**, **15 not finished**.
+Summary at `ead00e0d` (updated for `agents 2` at `6386776c`, `proof 4` at `5377258d`, `proof 2` at `70bce12`, and `proof 3` at `094fe96b`): **65 finished**, **4 finished except one item**, **14 not finished**.
 
 | area | step | state | what is missing | checked by | commit |
 | --- | --- | --- | --- | --- | --- |
@@ -84,7 +84,7 @@ Summary at `ead00e0d` (updated for `agents 2` at `6386776c`, `proof 4` at `53772
 | speed | 4. Graph holds 60 frames | finished | — | import thread | `ead00e0d` |
 | speed | 5. Small download | not finished | Windows installer is 139.4 MB with 25.2 MB of un-subsetted offline fonts inside `app.asar`. | import thread | `ead00e0d` |
 | proof | 1. Every theme looked at | not finished | Waiting on `page 7` and `mind 8` before full eleven-theme visual sign-off. | import thread | `ead00e0d` |
-| proof | 2. Used as a novelist | not finished | Waiting on the new Studio (open PRs #155, #172). | import thread | `ead00e0d` |
+| proof | 2. Used as a novelist | finished | — | proof 5 thread | `70bce12` |
 | proof | 3. Used as a scholar | finished | — | connections thread | `094fe96b` |
 | proof | 4. Used by a newcomer | finished | — | newcomer thread | `5377258d` |
 | proof | 5. Long days and big archives | not finished | In progress; filed issues #166–#170 (open PR #164). | import thread | `ead00e0d` |
