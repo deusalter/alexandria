@@ -1,7 +1,7 @@
 /* A page with two versions: #versions/<id>. It is one text where they agree and parts into two where they do not. Take one
    version, keep both as two pages, or press the passages you want and make one page of them. Whatever you do not take
    goes to the archive's trash. */
-import { api, known } from '../archive.js';
+import { A, agentName, api, known, refresh } from '../archive.js';
 import { h } from '../dom.js';
 import { iso, longDate } from '../mind/daybook.js';
 import { toast } from '../pieces.js';
@@ -9,11 +9,19 @@ import { go } from '../router.js';
 import { apartIn, forks, together } from '../two.js';
 import { look } from '../versions.js';
 
-const name = c => (c.domain === 'annotations' && known(c.openRoute.split('/')[1])?.title) || c.title.split('/').pop();
+/** What the page is called where you know it from. */
+function name(c) {
+  const [, id] = c.openRoute.split('/').map(decodeURIComponent), it = () => (c.domain === 'annotations' ? known(id) : A.get(id));
+  if (c.domain === 'agent-memory' && id) return agentName(id) || id;
+  if (c.domain === 'memory') { const m = it(), day = m?.date || /\d{4}-\d\d-\d\d/.exec(c.relPath)?.[0]; return (m?.title !== day && m?.title) || (day ? longDate(day) : c.title.split('/').pop()); }
+  return (/^(annotations|manuscript)/.test(c.domain) && it()?.title) || c.title.split('/').pop();
+}
 const written = new Map(); // what you made by hand and have not kept yet, by the passages it began with: it outlives the page
+const left = new Map(); // id → { rev, picks, hand }: what you had taken, when the page is drawn anew
 const FEW = 3; // paragraphs of what both have that stay in sight on each side of a fork
 /** The words in a record of a list, such as a note beside a book. */
-const wordsOf = r => (r && ['note', 'text', 'body', 'claim', 'title'].map(k => r[k]).find(x => typeof x === 'string' && x.trim())) || '';
+const wordsOf = r => (r && ['note', 'text', 'body', 'claim', 'title', 'quote'].map(k => r[k]).find(x => typeof x === 'string' && x.trim())) || '';
+const none = s => s === null || !s.trim();
 const bare = s => s && s.replace(/^(\s*\n)+|(\n\s*)+$/g, ''); // empty lines at either end are kept, but not shown
 const when = t => {
   if (!t) return '';
@@ -24,6 +32,7 @@ const when = t => {
 export function mount(main, route, ctx) {
   const page = h('div', { class: 'page two' }), id = decodeURIComponent(route.arg || '');
   main.append(page);
+  let back = null; // from your hand to both
   let c = null, parts = [], picks = [], gone = false, busy = false;
 
   const says = v => h('div', { class: 'tw-who' }, h('b', null, v.by || (v === c.current ? 'This page' : 'The other')), h('span', null, when(v.mtime)));
@@ -35,12 +44,13 @@ export function mount(main, route, ctx) {
     busy = true;
     try {
       const done = await api('POST', `/api/sync/conflicts/${encodeURIComponent(id)}/resolve`, { ...body, rev: c.rev });
-      await look();
+      await Promise.all([look(), refresh([{ kind: 'notes' }]).catch(e => console.error(e))]); // what every page knows of it
+      left.delete(id);
       if (!gone) go(home(), { replace: true });
       toast(said(done));
     } catch (e) {
       if (e.status === 404) { toast('There is one version now.'); await look(); if (!gone) go(home(), { replace: true }); }
-      else if (e.status === 409) { const mine = page.querySelector('.tw-hand')?.value; await read(); if (mine !== undefined) byHand(mine); toast('It has just changed. Look again.', 6000); }
+      else if (e.status === 409) { const mine = page.querySelector('.tw-hand')?.value; if (await read() && mine !== undefined) byHand(mine); toast('It has just changed. Look again.', 6000); }
       else toast('Not saved. Try again.');
     }
     busy = false;
@@ -63,18 +73,20 @@ export function mount(main, route, ctx) {
     return el;
   }
   function fork(x, i) {
-    if (c.recordConflicts) return h('div', { class: 'tw-fork' }, [[x.mine, x.theirs], [x.theirs, x.mine]].map(([a, b]) => h('div', { class: 'tw-side' }, h('span', null, apartIn(a, b).map(([t, is]) => (is ? h('mark', null, t) : t))))));
+    if (c.recordConflicts) return h('div', { class: 'tw-fork' }, [[x.mine, x.theirs], [x.theirs, x.mine]].map(([a, b]) => h('div', { class: 'tw-side', 'aria-label': none(a) ? 'Nothing here' : null, role: none(a) ? 'group' : null }, h('span', null, none(a) ? h('i', { class: 'tw-none' }) : apartIn(a, b).map(([t, is]) => (is ? h('mark', null, t) : t))))));
     const side = (name, a, b) => h('button', {
       type: 'button', class: 'tw-side', 'aria-pressed': String(!!picks[i]?.[name]),
-      'aria-label': a === null ? 'Nothing here' : null,
+      'aria-label': none(a) ? 'Nothing here' : null,
       onclick: e => { const p = (picks[i] ||= {}); p[name] = !p[name]; const took = picks[i][name]; e.currentTarget.setAttribute('aria-pressed', String(took)); row.classList.toggle('chosen', !!(picks[i].mine || picks[i].theirs)); page.classList.toggle('taking', picks.some(p => p && (p.mine || p.theirs))); },
-    }, h('span', null, a === null ? h('i', { class: 'tw-none' }) : apartIn(bare(a), bare(b)).map(([t, is]) => (is ? h('mark', null, t) : t))));
+    }, h('span', null, none(a) ? h('i', { class: 'tw-none' }) : apartIn(bare(a), none(b) ? null : bare(b)).map(([t, is]) => (is ? h('mark', null, t) : t))));
     const row = h('div', { class: 'tw-fork' + (picks[i]?.mine || picks[i]?.theirs ? ' chosen' : ''), role: 'group', 'aria-label': 'Where they differ' }, side('mine', x.mine, x.theirs), side('theirs', x.theirs, x.mine));
     return row;
   }
 
   function both() {
     let n = 0;
+    left.set(id, { rev: JSON.stringify(c.rev), picks, hand: false });
+    back = null;
     const kids = parts.map((x, i) => ('same' in x ? same(x.same, i === 0, i === parts.length - 1) : fork(x, n++)));
     page.classList.toggle('taking', picks.some(p => p && (p.mine || p.theirs)));
     page.replaceChildren(
@@ -92,7 +104,8 @@ export function mount(main, route, ctx) {
     const fit = () => { box.style.height = 'auto'; box.style.height = box.scrollHeight + 'px'; };
     box.addEventListener('input', () => { fit(); written.set(from, box.value); });
     if (typeof words === 'string') written.set(from, words);
-    const back = () => { both(); page.querySelector('.tw-go').focus(); };
+    left.set(id, { rev: JSON.stringify(c.rev), picks, hand: true });
+    back = () => { both(); page.querySelector('.tw-go').focus(); };
     box.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); back(); } });
     const save = () => settle({ choice: 'save-merged', mergedText: /\r\n/.test(c.current.text) ? box.value.replace(/\n/g, '\r\n') : box.value }, () => 'Kept. Both versions are in the trash.');
     page.classList.remove('taking');
@@ -105,15 +118,19 @@ export function mount(main, route, ctx) {
     try { c = (await api('GET', '/api/sync/conflicts/' + encodeURIComponent(id))).conflict; }
     catch (e) {
       if (gone) return;
+      back = null;
       page.replaceChildren(h('div', { class: 'mind-empty' }, h('h1', null, e.status === 404 ? 'There is one version now' : 'It could not be read'),
         e.status === 404 ? h('a', { class: 'mbt main big', href: '#human-memory' }, 'Notes') : press('Try again', read, 'main big')));
-      return;
+      return false;
     }
-    if (gone) return;
+    if (gone) return false;
     parts = c.recordConflicts ? c.recordConflicts.map(r => ({ mine: wordsOf(r.current), theirs: wordsOf(r.other) })) : forks(c.diff); picks = [];
-    both();
+    const was = left.get(id);
+    if (was && was.rev === JSON.stringify(c.rev)) picks = was.picks;
+    if (was?.hand && was.rev === JSON.stringify(c.rev)) byHand(); else both();
+    return true;
   }
   read();
-  ctx.onKey(['Escape'], () => (page.querySelector('.tw-hand') ? both() : ctx.back()));
+  ctx.onKey(['Escape'], () => (back ? back() : ctx.back()));
   return { focus: () => page.querySelector('button, a')?.focus(), destroy: () => { gone = true; } };
 }

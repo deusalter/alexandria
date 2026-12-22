@@ -21,6 +21,11 @@ try {
   fs.writeFileSync(file('One.md'), 'Nobody else wrote here.\n');
 
   fs.writeFileSync(file('.Away.md.icloud'), 'bplist00');
+  fs.writeFileSync(file('Half.md'), Buffer.concat([Buffer.from('Half of it has come'), Buffer.from([0xc3])]));
+  const days = path.join(srv.archiveDir, 'memory', 'yours'), day = words => `---\nid: h-2026-12-20\ndate: 2026-12-20\ntitle: 20 December 2026\nkind: journal\nvoice: human\n---\n\n${words}\n`;
+  fs.mkdirSync(days, { recursive: true });
+  fs.writeFileSync(path.join(days, '2026-12-20-20-december-2026.md'), day('Fog until noon.'));
+  fs.writeFileSync(path.join(days, `2026-12-20-20-december-2026.${COPY}.md`), day('Fog until three.'));
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -49,6 +54,19 @@ try {
     await page.reload(); await page.waitForSelector('.fp-late'); // opened on it, before it is known what is missing
     must((await page.textContent('.fp-late')) === 'AwayNot downloaded yet', await page.textContent('.fp-late'));
   });
+  await runner.check('a note that has not come whole says so', async () => {
+    await goTo(note('Half')); await page.waitForSelector('p#two');
+    must((await page.textContent('#two')) === 'Still arriving', await page.textContent('#two'));
+  });
+  await runner.check('in the daybook the day itself leads to both, and shows at once what you kept', async () => {
+    await goTo('#human-memory');
+    const link = page.locator('.db-day[data-id="h-2026-12-20"] .db-two');
+    await link.press('Enter'); await page.waitForSelector('.tw-fork');
+    must((await page.textContent('.tw-head h1')) === '20 December 2026', await page.textContent('.tw-head h1'));
+    await page.locator('.tw-keep').nth(1).press('Enter');
+    await page.waitForFunction(() => /Fog until three/.test(document.querySelector('.db-day[data-id="h-2026-12-20"]')?.textContent || ''));
+    must((await page.locator('.db-two').count()) === 0, 'the day still says two');
+  });
   await runner.check('it is one text, and parts where they differ; only that is marked', async () => {
     await open('This');
     must((await page.locator('.tw-fork').count()) === 2, 'the places they part');
@@ -73,6 +91,7 @@ try {
     await at('Both');
     const kept = fs.readdirSync(root).filter(x => x.startsWith('Both')).map(read);
     must(kept.length === 2 && kept.includes(mine) && kept.includes(theirs), 'the files: ' + kept.length);
+    await page.waitForFunction(() => [...document.querySelectorAll('.nc-note')].filter(x => x.textContent.startsWith('Both')).length === 2); // the column, without reading the page anew
   });
   await runner.check('one page out of both, by hand; Escape goes back and forgets neither what you took nor what you wrote', async () => {
     await open('Hand');
@@ -83,6 +102,7 @@ try {
     await page.keyboard.press('Control+End'); await page.keyboard.type('Ask the clerk.');
     await page.keyboard.press('Escape');
     await page.waitForSelector('.tw-fork');
+    await page.evaluate(async () => (await import('/ui/js/router.js')).redraw()); await page.waitForSelector('.tw-fork'); // as when the theme changes
     must((await side(1).getAttribute('aria-pressed')) === 'true' && (await side(0).getAttribute('aria-pressed')) === 'false', 'what you took is forgotten');
     await button('Put together').press('Enter');
     must((await page.inputValue('.tw-hand')).endsWith('Ask the clerk.'), 'what you wrote is forgotten');
@@ -114,9 +134,13 @@ try {
     await page.waitForSelector('.tw-fork');
     must((await page.textContent('.tw-head h1')) === 'The Northern Soundings', await page.textContent('.tw-head h1'));
     must((await page.locator('.tw-side').allTextContents()).join('|') === 'He counts the masts.|He counts the men.', 'the words');
+    await goTo('#library'); await page.waitForFunction(() => !document.getElementById('two'));
+    await goTo('#reader'); await page.waitForSelector('a#two'); // the Reader opens the book you had, and writes its address by itself
+    await page.focus('a#two'); await page.keyboard.press('Enter'); await page.waitForSelector('.tw-fork');
     must((await button('Put together').count()) === 0, 'a list of records is not put together by hand');
     await button('Keep both').press('Enter');
     await page.waitForFunction(() => location.hash.startsWith('#reader/'));
+    must(await page.evaluate(() => ['He counts the masts.', 'He counts the men.'].every(n => window.ALEXANDRIA.annotations.some(a => a.note === n))), 'the page knows only one of them');
     const kept = fs.readFileSync(path.join(notes, work + '.jsonl'), 'utf8');
     must(kept.includes('the masts') && kept.includes('the men'), kept);
   });

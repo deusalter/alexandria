@@ -1,4 +1,5 @@
 import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
+import { syncNoteIndex } from '../notes/index-db.mjs';
 import {
   getSyncConflictDetail,
   reconcileSyncArchive,
@@ -88,6 +89,8 @@ export const routes = [
       if (idx && !idx.closed) {
         await idx.sync({ force: true }).catch(() => {});
       }
+      // The list of a folder shows at once what was kept, and what was made of the other version.
+      if (String(result.keptPath).startsWith('memory/notes/')) await syncNoteIndex(archiveDir).catch(() => {});
       notifyArchiveChanged(archiveDir, {
         changes: [
           {

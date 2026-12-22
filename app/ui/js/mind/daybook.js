@@ -1,7 +1,7 @@
 /* The daybook: your days, newest first, with what you wrote beside a book standing on the day you wrote it.
    Today is always open. An older day opens for writing where you press it, on the words exactly as its file has them. */
 import { A, AGENTS, agentName, api, refresh } from '../archive.js';
-import { emit } from '../bus.js';
+import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
 import { noteActions } from '../notes.js';
 import { toast } from '../pieces.js';
@@ -9,6 +9,7 @@ import { go, hrefFor, redraw } from '../router.js';
 import { keeps } from './keeping.js';
 import { blocksOf, draw, inline } from './markdown.js';
 import { sheet } from './sheet.js';
+import { twoOfDay, versionHref } from '../versions.js';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -187,6 +188,15 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
         h('a', { class: 'mbt main big', href: '#library' }, 'Go to the Library'),
       ),
     );
+  // A day two computers wrote on leads to both.
+  const marks = () => at.forEach(({ row }) => {
+    const c = twoOfDay(row.dataset.id === 'today' ? own && own.id : row.dataset.id), link = row.querySelector('.db-two');
+    if (c && link) link.href = versionHref(c);
+    else if (c) row.querySelector('.db-date, div').append(h('a', { class: 'db-two', href: versionHref(c) }, 'Two versions'));
+    else link?.remove();
+  });
+  marks();
+  P.stop.push(on('versions:changed', marks));
   P.leaf.append(scroll);
   if (!order || order === 'reverse' || order === 'chronological') foreEdge(P, scroll, at);
   if (entry) {
