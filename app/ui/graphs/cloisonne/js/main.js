@@ -1711,7 +1711,7 @@ function initRestoration() {
     recEl.addEventListener('pointerleave', () => { rest.recordHover = false; });
   }
   window.graph = {
-    wear: async (composition) => { const worn = await R.wear(composition && compose({ pane: { colour: 'lch(0.55, 0.12, one)' }, ...composition }), facts(W.g, A.works)); sched.wake(); return worn; },
+    wear: async (composition) => { const c = composition && compose({ pane: { colour: 'lch(0.55, 0.12, one)' }, ...composition }), worn = await R.wear(c, c && facts(W.g, A.works, { kept: c.groups })); sched.wake(); return worn; },
     direct: (list, opts) => { sched.wake(); return direct(list, opts); },
     context, requests: (agent) => requestsFor(reqTarget()).map((r) => ({ id: r.id, label: r.label, directives: r.plan(agentOf(agent) || 1) })),
     ask: (id, agent) => { sched.wake(); return ask(id, agentOf(agent) || 1); },

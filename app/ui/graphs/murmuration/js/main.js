@@ -442,7 +442,7 @@ const plain = { pBird, pEdge, pBun, pComp };
 const change = wardrobe(gl, programs, { bird: [SH.BIRD_VS, SH.BIRD_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], bundle: [SH.BUNDLE_VS, SH.BUNDLE_FS], composite: [SH.TRI_VS, SH.COMPOSITE_FS] });
 async function wear(composition) {
   const c = composition && compose({ sky: { colour: '#20242e' }, bird: { colour: '#d8d2c4' }, ...composition });
-  const next = await change(c, c && facts(G, A.works)); if (next === undefined) return false;
+  const next = await change(c, c && facts(G, A.works, { kept: c.groups })); if (next === undefined) return false;
   made = c || null; worn = next; ({ pBird, pEdge, pBun, pComp } = worn ? { pBird: worn.bird, pEdge: worn.edge, pBun: worn.bundle, pComp: worn.composite } : plain); letter(); return true;
 }
 const skyAt = (x, y) => made.parts.sky.value('colour', { x, y, time: 20, high: clamp((y + 0.72) / 1.72, 0, 1), water: +(y < -0.72), hills: 0, near: Math.max(0, 1 - Math.hypot(x, y)), group: 0 });

@@ -102,10 +102,10 @@ window.addEventListener('message', async (ev) => {
 });
 
 /* What an agent composed (../../composed.js), worn instead of the atlas. */
-let truths = null, wears = 0, tieMade = null;
+let wears = 0, tieMade = null;
 async function wear(composition) {
   const c = composition && compose({ land: { colour: 'ramp(height, #6f6a5c, #d9d2c0)' }, sea: { colour: '#2a3342' }, sky: { colour: '#0c0f16' }, ...composition });
-  truths ??= facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), A.works);
+  const truths = c && facts(A.makeGraph({ nodes: PARAM.n, seed: PARAM.seed }), A.works, { kept: c.groups });
   if (!await R.wear(c, truths)) return false;
   W.nwPlain ??= W.nw.slice();
   const rise = c?.parts.thing; const nw = W.nwPlain.map((v, i) => v * (rise ? Math.min(4, Math.max(0.02, rise.value('rise', truths.of(i)) || 0)) : 1));

@@ -839,6 +839,9 @@ void main(){
 #if defined(USES_NEAR) || defined(USES_GROUP)
   { vec2 w = uCam.xy + vec2(here.x, water ? here.y : here.y) * uCam.z; float best = 1e9;
     for (int c = 0; c < uFlocks; c++) { vec4 k0 = texelFetch(uClu, ivec2(0, c), 0); vec2 d = (w - k0.xy) / max(k0.z * 1.5, 1.0); float q = dot(d, d); madeNear.x += exp(-q); if (q < best) { best = q; madeNear.y = float(c); } }
+#ifdef USES_GROUP
+    madeNear.y = groupNumber(int(madeNear.y));
+#endif
     madeNear.x = min(madeNear.x, 1.0); }
 #endif
   vec3 madeColour = vec3(0.2, 0.0, 0.0);

@@ -192,6 +192,7 @@ export const PARTS = {
 const TOOLS = `
 uniform highp sampler2D uFacts; uniform float uClock;
 vec4 fact(int i, int k){ int j = i * 2 + k; return texelFetch(uFacts, ivec2(j & 1023, j >> 10), 0); }
+float groupNumber(int g){ return texelFetch(uFacts, ivec2(g * 2 + 1, textureSize(uFacts, 0).y - 1), 0).x; } // the last row is about the groups
 ${GLSL}
 // A lamp may be brighter than a screen can be. It keeps the hue it was given, and only its heart goes white.
 vec3 f_knee(vec3 c, float soft, float white, float from){ float m = max(c.r, max(c.g, c.b)); if (m <= 0.7) return c;
@@ -206,7 +207,7 @@ const kindsOf = knows =>
 const NAME = /^[A-Za-z_]\w{0,23}$/;
 
 /* What a composition holds besides its parts. */
-const BESIDES = ['graph', 'title', 'reason', 'colours', 'names', 'agent', 'made', 'id'];
+const BESIDES = ['graph', 'title', 'reason', 'colours', 'names', 'groups', 'agent', 'made', 'id'];
 const object = (v, where) =>
   v === undefined ? {} : v && typeof v === 'object' && !Array.isArray(v) ? v : problem(where, 'write it as { "name": … }');
 const line = (v, most) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, most) : '');
@@ -241,7 +242,10 @@ export function compose(made) {
     out[part] = partOf(part, object(said, part), parts[part], colours, trees);
   }
   if (!Object.keys(out).length) problem('composition', `it says nothing about ${Object.keys(parts).join(', ')}`);
-  return { graph: made.graph, title: line(made.title, 80), reason: line(made.reason, 240), parts: out };
+  const groups = Object.fromEntries(
+    Object.entries(object(made.groups, 'groups')).filter(([, n]) => Number.isInteger(n) && n >= 0 && n < 48),
+  );
+  return { graph: made.graph, title: line(made.title, 80), reason: line(made.reason, 240), parts: out, groups };
 }
 
 function partOf(part, said, known, colours, trees) {
@@ -355,10 +359,21 @@ export function into(source, composed, pixels = false) {
   return out;
 }
 
-/** What is true of each thing, two texels for each: age ties read crowd | group whose one whole. works: the archive's,
-    which say when each was last opened. */
-export function facts(graph, works = [], now = Date.now()) {
+/** The number each group goes by, { its id: number }. A composition remembers them (groups), so that its colours stay with
+    the books they were given to when others come and go: a new group gets a number nobody has. */
+export function numbered(graph, kept = {}) {
+  const groups = graph.clusters || [],
+    taken = new Set(Object.values(kept)),
+    free = Array.from({ length: 48 }, (_, n) => n).filter(n => !taken.has(n));
+  return Object.fromEntries(groups.map((g, i) => [g.id ?? i, Object.hasOwn(kept, g.id ?? i) ? kept[g.id ?? i] : (free.shift() ?? i % 48)]));
+}
+
+/** What is true of each thing, two texels for each: age ties read crowd | group whose one whole. In the last row the same
+    of each group. works: the archive's, which say when each was last opened. kept: the numbers its groups go by. */
+export function facts(graph, works = [], { now = Date.now(), kept = {} } = {}) {
   const { nodes, edges } = graph,
+    numbers = numbered(graph, kept),
+    numberOf = g => numbers[graph.clusters?.[g]?.id ?? g] ?? g,
     opened = new Map(works.filter(w => w.lastOpened).map(w => [w.id, Date.parse(w.lastOpened)])),
     since = new Map(); // for each group, from the work it is the group of
   for (const n of nodes) {
@@ -387,7 +402,7 @@ export function facts(graph, works = [], now = Date.now()) {
   for (const n of nodes) count.set(n.cluster || 0, (count.get(n.cluster || 0) || 0) + 1);
   const fewest = Math.log(Math.min(...count.values())),
     most = Math.log(Math.max(...count.values()));
-  const rows = Math.max(1, Math.ceil((nodes.length * 2) / 1024)),
+  const rows = 1 + Math.max(1, Math.ceil((nodes.length * 2) / 1024)),
     data = new Float32Array(1024 * rows * 4);
   nodes.forEach((n, i) => {
     const s = Math.sin((i + 1) * 78.233) * 43758.5453;
@@ -396,7 +411,7 @@ export function facts(graph, works = [], now = Date.now()) {
       ties: byTies(ties[i]),
       read: since.get(n.cluster || 0) ?? 1,
       crowd: most > fewest ? (Math.log(count.get(n.cluster || 0)) - fewest) / (most - fewest) : 0.5,
-      group: n.cluster || 0,
+      group: numberOf(n.cluster || 0),
       whose: Math.max(0, hands.indexOf(n.provenance)),
       one: s - Math.floor(s),
       whole: +(n.type === 'work'),
@@ -417,9 +432,10 @@ export function facts(graph, works = [], now = Date.now()) {
   for (let g = 0; g < groups; g++) {
     for (const k of [0, 1, 2, 3, 5]) ofGroups[g * 8 + k] /= many[g] || 1;
     ofGroups[g * 8 + 1] = byShare(share[g]);
-    ofGroups[g * 8 + 4] = g;
+    ofGroups[g * 8 + 4] = numberOf(g);
     ofGroups[g * 8 + 6] = (g * 0.618034 + 0.31) % 1;
   }
+  data.set(ofGroups, 1024 * 4 * (rows - 1));
   const told = all => i => {
     const [age, ties, read, crowd, group, whose, one, whole] = all.subarray(i * 8, i * 8 + 8);
     return { age, ties, read, crowd, group, yours: +(Math.abs(whose - 1) < 0.5), book: +(whose < 0.5), agent: +(whose > 1.5), one, whole };

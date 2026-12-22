@@ -3,7 +3,7 @@
 // nothing an agent wrote reaches the shader as it was written, and what an agent is told (ui/graphs/telling.js).
 import assert from 'node:assert/strict';
 import { FUNCTIONS, FormulaError } from '../ui/graphs/formula.js';
-import { compose, into, facts, lettering, PARTS } from '../ui/graphs/composed.js';
+import { compose, into, facts, lettering, numbered, PARTS } from '../ui/graphs/composed.js';
 import { ask, again, vocabulary } from '../ui/graphs/telling.js';
 
 let failed = 0;
@@ -209,6 +209,23 @@ test('what is true of a thing is true', () => {
   assert.equal(f.groups.of(0).age, 1);
   assert.equal(f.groups.of(2).yours, 1);
 });
+test('a group keeps the number it was given, whatever comes and goes', () => {
+  const group = id => ({ id: `c-${id}` }),
+    then = { clusters: ['dante', 'melville', 'plato'].map(group), nodes: [0, 1, 2].map(cluster => ({ cluster })), edges: [] },
+    kept = numbered(then);
+  assert.deepEqual(kept, { 'c-dante': 0, 'c-melville': 1, 'c-plato': 2 });
+  const now = { clusters: ['austen', 'dante', 'plato', 'woolf'].map(group), nodes: [0, 1, 2, 3].map(cluster => ({ cluster })), edges: [] },
+    f = facts(now, [], { kept });
+  assert.deepEqual(
+    [0, 1, 2, 3].map(i => f.of(i).group),
+    [3, 0, 2, 4],
+  );
+  assert.deepEqual(
+    [0, 1, 2, 3].map(g => [f.groups.of(g).group, f.data[1024 * 4 * (f.rows - 1) + g * 8 + 4]]),
+    [3, 0, 2, 4].map(n => [n, n]),
+  );
+  assert.deepEqual(compose(made({ groups: { 'c-plato': 2, 'c-x': 99, 'c-y': 'no' } })).groups, { 'c-plato': 2 });
+});
 test('how long since you read it is when its book was last opened', () => {
   const nodes = [
     { type: 'work', cluster: 0, ref: 'w-1', provenance: 'book' },
@@ -223,7 +240,7 @@ test('how long since you read it is when its book was last opened', () => {
       { id: 'w-2', lastOpened: '2026-06-09' },
       { id: 'w-3', lastOpened: null },
     ];
-  const f = facts({ nodes, edges: [] }, works, now);
+  const f = facts({ nodes, edges: [] }, works, { now });
   near(f.of(0).read, 0, 0.01);
   near(f.of(1).read, 0, 0.01);
   near(f.of(2).read, 0.52, 0.02);

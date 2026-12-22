@@ -965,7 +965,7 @@ export async function createRenderer() {
   /* What an agent composed (../../composed.js), worn instead of the atlas; null: as it was. */
   R.made = null;
   const change = wardrobe(gl, programs, { land: [VS_LAND, withConstants(FS_LAND, NO_MOOD)], space: [VS_FULL, FS_SPACE] });
-  R.wear = async (composed, truths) => { const next = await change(composed, truths.groups); if (next === undefined) return false; R.made = next; return true; };
+  R.wear = async (composed, truths) => { const next = await change(composed, truths?.groups); if (next === undefined) return false; R.made = next; return true; };
   R.weigh = (nw) => {   // how much ground each record raises
     const { N, dirs, year } = R.world, inst = new Float32Array(Math.max(1, N) * 5);
     for (let i = 0; i < N; i++) inst.set([dirs[3 * i], dirs[3 * i + 1], dirs[3 * i + 2], nw[i], year[i]], 5 * i);
