@@ -364,7 +364,7 @@ try {
       assert.ok(imported.work && imported.work.id);
       assert.equal(imported.work.title, 'Northern Soundings');
 
-      const importedPdf = await importDocumentViaServer({ filePath: pdfPath, serverOrigin: origin });
+      const importedPdf = await importDocumentViaServer({ filePath: pdfPath, serverOrigin: origin, authToken: server.token });
       assert.ok(importedPdf.work && importedPdf.work.id);
       assert.equal(importedPdf.work.sourceFormat, 'pdf');
       assert.equal(importedPdf.work.title, 'Harbour Study');
