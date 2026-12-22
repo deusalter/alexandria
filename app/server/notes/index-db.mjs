@@ -194,6 +194,13 @@ export async function openNoteIndex(archiveDir) {
   }
 
   await ensureDir(path.dirname(dbPath));
+
+  // Re-check after awaiting ensureDir so concurrent callers never leak an orphan DatabaseSync handle.
+  const raced = dbCache.get(key);
+  if (raced && fs.existsSync(dbPath)) {
+    return raced.db;
+  }
+
   let db;
   try {
     db = new DatabaseSync(dbPath);
@@ -234,6 +241,19 @@ export function closeNoteIndex(archiveDir) {
     cached.db.close();
   } catch {}
   dbCache.delete(key);
+}
+
+export async function flushAndCloseNoteIndex(archiveDir) {
+  const key = path.resolve(archiveDir);
+  for (let round = 0; round < 3; round++) {
+    const cached = dbCache.get(key);
+    const pendingBg = cached?.bgSync;
+    const pendingQueue = archiveQueues.get(key);
+    if (!pendingBg && !pendingQueue) break;
+    if (pendingBg) await pendingBg.catch(() => {});
+    if (pendingQueue) await pendingQueue.catch(() => {});
+  }
+  closeNoteIndex(archiveDir);
 }
 
 export function closeAllNoteIndexes() {

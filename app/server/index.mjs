@@ -12,6 +12,7 @@ import {
   endArchiveMutation,
 } from './archive.mjs';
 import { attachArchiveEvents, closeEventStreams } from './events.mjs';
+import { enterArchiveRequest } from './archive-gate.mjs';
 import { httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
 import { ensureBackupScheduler, stopBackupScheduler } from './routes/export.mjs';
@@ -83,31 +84,40 @@ export function createAppServer({ archiveDir, routesDir, routes } = {}) {
         }
         const activeRoutes = await getRoutes();
         const method = (req.method || 'GET').toUpperCase();
-        const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
-        const rawClientId = req.headers['x-alexandria-client'];
-        const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
-        const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
-        if (isMutation) {
-          await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
-          beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
-        }
-        let settleMutation = null;
-        let mutationToken = null;
-        if (isMutation) {
-          mutationToken = new Promise((resolve) => { settleMutation = resolve; });
-          inFlightMutations.add(mutationToken);
-        }
+        const bypassGate =
+          parsedUrl.pathname === '/api/events' ||
+          parsedUrl.pathname === '/api/backup/restore' ||
+          parsedUrl.pathname === '/api/backup/recover';
+        const releaseGate = bypassGate ? null : await enterArchiveRequest(resolvedArchiveDir);
         try {
-          await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
-        } finally {
+          const isMutation = method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE';
+          const rawClientId = req.headers['x-alexandria-client'];
+          const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
+          const scope = isMutation ? mutationScopeForPath(parsedUrl.pathname) : null;
           if (isMutation) {
-            try {
-              await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
-            } finally {
-              inFlightMutations.delete(mutationToken);
-              settleMutation();
+            await flushArchiveWatchChanges(resolvedArchiveDir).catch(() => {});
+            beginArchiveMutation(resolvedArchiveDir, scope, { clientId });
+          }
+          let settleMutation = null;
+          let mutationToken = null;
+          if (isMutation) {
+            mutationToken = new Promise((resolve) => { settleMutation = resolve; });
+            inFlightMutations.add(mutationToken);
+          }
+          try {
+            await dispatchApi(activeRoutes, req, res, parsedUrl, resolvedArchiveDir);
+          } finally {
+            if (isMutation) {
+              try {
+                await endArchiveMutation(resolvedArchiveDir, scope, { clientId }).catch(() => {});
+              } finally {
+                inFlightMutations.delete(mutationToken);
+                settleMutation();
+              }
             }
           }
+        } finally {
+          if (releaseGate) releaseGate();
         }
         return;
       }
