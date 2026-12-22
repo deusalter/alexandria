@@ -3,6 +3,7 @@
    anything outside may call window.alexandria.direct. What each is for is in docs/design/mind.md. */
 import { A, chapterOf, isChapter } from '../archive.js';
 import { bookName, workOf } from './things.js';
+import { known } from './compositions.js';
 import { hrefFor } from '../router.js';
 import { state } from '../state.js';
 
@@ -70,6 +71,20 @@ export const LAID = {
     short: p => `${p.groups.length} shelves`,
     goes: () => (state.route.surface === 'library' ? null : '#library'),
     in: () => state.route.surface === 'library',
+  },
+  // A picture of the graph (mind/pictures.js): { id }, or 'none'. graph, title and its maker are filled in here.
+  'graph.wear': {
+    as: 'worn',
+    check: p => {
+      if (p.id === 'none') p.id = null;
+      const c = p.id && known().find(x => x.id === p.id);
+      if (c) Object.assign(p, { graph: c.graph, title: c.title, maker: c.agent });
+      return p.id === null || p.title ? null : 'There is no such picture of your graph.';
+    },
+    said: p => (p.id ? `put “${p.title}” on your graph` : 'took the picture off your graph'),
+    short: p => (p.id ? `“${p.title}”` : 'your graph as it is'),
+    goes: () => '#graph',
+    in: () => state.route.surface === 'graph' && !state.route.arg,
   },
 };
 /** The verbs this interface can carry out that name things in the archive: told to the server with every question. */

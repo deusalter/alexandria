@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { PARTS } from '../ui/graphs/composed.js';
 import {
   safeResolve,
   ensureDir,
@@ -47,6 +48,8 @@ const SHELL_VERBS = new Set([
   'page.fold',
   'desk.set',
   'graph.direct',
+  'graph.compose',
+  'graph.wear',
   'view.keep',
   'view.revert',
 ]);
@@ -298,6 +301,8 @@ const ARCHIVE_REF_VERBS = new Set([
   'library.group',
   'desk.set',
 ]);
+/** Verbs that are only offered to an agent when the page that asks says it can carry them out. */
+const WHEN_SUPPORTED = new Set([...ARCHIVE_REF_VERBS, 'graph.compose', 'graph.wear']);
 
 const ARCHIVE_VERB_CLAUSES = {
   'passages.gather': 'gather passages side by side',
@@ -305,6 +310,7 @@ const ARCHIVE_VERB_CLAUSES = {
   'page.fold': 'fold a chapter to key paragraphs',
   'library.group': 'group Library works by an idea',
   'desk.set': 'set reference material beside a chapter',
+  'graph.compose': 'paint the graph as they see fit',
 };
 
 function filterShellVocabForClient(vocab, state) {
@@ -315,7 +321,7 @@ function filterShellVocabForClient(vocab, state) {
   const filteredVerbs = {};
   const enabledArchiveClauses = [];
   for (const [vn, vs] of Object.entries(vocab.verbs || {})) {
-    if (ARCHIVE_REF_VERBS.has(vn)) {
+    if (WHEN_SUPPORTED.has(vn)) {
       if (!(supported && supported.has(vn))) continue;
       if (ARCHIVE_VERB_CLAUSES[vn]) enabledArchiveClauses.push(ARCHIVE_VERB_CLAUSES[vn]);
     }
@@ -323,7 +329,7 @@ function filterShellVocabForClient(vocab, state) {
   }
   const filteredExamples = Array.isArray(vocab.examples)
     ? vocab.examples.filter((ex) =>
-        Array.isArray(ex?.do) && ex.do.every((d) => !ARCHIVE_REF_VERBS.has(d?.verb) || (supported && supported.has(d.verb)))
+        Array.isArray(ex?.do) && ex.do.every((d) => !WHEN_SUPPORTED.has(d?.verb) || (supported && supported.has(d.verb)))
       )
     : undefined;
   const archivePart = enabledArchiveClauses.length > 0 ? ', ' + enabledArchiveClauses.join(', ') : '';
@@ -424,13 +430,24 @@ function safeJsonStringify(value) {
   }
 }
 
-function summarizeShellSwitchNote(shellVocab) {
+function summarizeShellSwitchNote(shellVocab, state = null) {
   const lines = [
     'If the reader is asking to switch to another graph, change the shell theme/light, or revert the view instead of directing the current graph, emit ONLY shell verbs (do NOT mix graph verbs and shell verbs in the same "do" array):',
     '- `layout.arrange` with target `{ "region": "graph" }` and params `{ "graph": "<id>" }`. Arrangeable graphs: ' + GRAPH_IDS.join(', ') + '.',
     '- `theme.switch` with target `{}` and params `{ "theme": "<id>", "light": "day"|"night" }`.',
     '- `view.revert` with target `{}` and params `{ "to": "last"|"all" }`.',
   ];
+  const can = new Set(Array.isArray(state?.supportedVerbs) ? state.supportedVerbs : []);
+  if (can.has('graph.compose')) {
+    lines.push(
+      '- `graph.compose` with target `{}` and params `{ "graph": "' + Object.keys(PARTS).join('"|"') + '", "wish": "<what the reader asked for, in their own words>" }`: you paint the whole graph with colours, light, form and movement of your own. Send it alone. You are shown the graph next, and everything you may use.'
+    );
+  }
+  if (can.has('graph.wear') && Array.isArray(state?.pictures) && state.pictures.length) {
+    lines.push(
+      '- `graph.wear` with target `{}` and params `{ "id": "<id>" }`: puts on one of the paintings that are kept (State, pictures), or `{ "id": "none" }` takes it off.'
+    );
+  }
 
   if (shellVocab && typeof shellVocab === 'object') {
     if (shellVocab.themes && typeof shellVocab.themes === 'object') {
@@ -527,7 +544,10 @@ export function buildArrangePrompt({
   shellHints.push('look/mood/readability -> theme.switch / tokens.tune / layout.arrange');
 
   const verbGuide = isGraphPlace
-    ? '- To show only what touches a book or essay, foreground the relevant motif(s)/record(s) with promote/gather/frame/mask and fold/dim unrelated ones (never hide labels or real relations). For weather/sky/mood looks, tune light, atmosphere, weather, ink, or plate.'
+    ? '- To show only what touches a book or essay, foreground the relevant motif(s)/record(s) with promote/gather/frame/mask and fold/dim unrelated ones (never hide labels or real relations). ' +
+      (hasVerb('graph.compose') && PARTS[resolvedGraph]
+        ? 'When they want the graph as a whole to look some way (a mood, a place, a season, a picture, more beautiful, as you see fit), answer with graph.compose alone (Shell Verbs below); the light, weather, ink and plate of this graph are for when they ask for exactly those.'
+        : 'For weather/sky/mood looks, tune light, atmosphere, weather, ink, or plate.')
     : '- Match intent to the few unified verbs: ' + shellHints.join('; ') + '.';
 
   sections.push(
@@ -571,7 +591,7 @@ export function buildArrangePrompt({
       graphVocabBlock.push(safeJsonStringify(compactVocabForPrompt(vocab, state)));
     }
     sections.push(graphVocabBlock.join('\n'));
-    sections.push(`--- Shell Verbs (Optional Switch / Theme / Revert) ---\n${summarizeShellSwitchNote(shellVocab)}`);
+    sections.push(`--- Shell Verbs (Optional Switch / Theme / Revert) ---\n${summarizeShellSwitchNote(shellVocab, state)}`);
   } else {
     const activeShellVocab = shellVocab || vocab;
     const shellBlock = ['--- Shell Vocabulary ---'];

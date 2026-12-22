@@ -9,14 +9,35 @@ import { choice, toast } from '../pieces.js';
 import { go } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
-import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throwAway, toHandOn, wear, worn } from './compositions.js';
+import { PAINTED, all, forgive, make, making, onChange, pictureOf, takeIn, throwAway, toHandOn } from './compositions.js';
 import { pictures } from './easel.js';
 
 const BLANK = 'blank';
-let last = null, // the sheet you had before you
+let place = null, // while it is open: { show(c) }
+  last = null, // the sheet you had before you
   wish = ''; // written, and not yet given to an agent
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const here = () => state.route.surface === 'graph' && state.route.arg === 'pictures';
+
+/** An agent paints one: { agent, graph, wish }. It is shown where you look, or you are told, if you have gone elsewhere. */
+async function paint(what, then = () => {}) {
+  store.set('lastAgent', what.agent);
+  const c = await make(what);
+  if (!c) return;
+  last = c.id;
+  if (place) then(c, await place.show(c));
+  else
+    toast(`${agentName(c.agent)} has painted “${c.title}” of your graph.`, 9000, {
+      label: 'See it',
+      run: () => (go('#graph/pictures'), then(c)),
+    });
+}
+/** The same, asked for in words: you see it come about, and then your graph wears it. wear(id, from) puts it on. */
+export function paintFor(what, wear) {
+  const from = state.route.hash;
+  forgive();
+  if (!place) go('#graph/pictures');
+  paint(what, (c, img) => setTimeout(() => place && last === c.id && (place.fly(c, img), wear(c.id, from)), 1600)); // long enough to have seen it
+}
 
 // ---------- your graph in pencil ----------
 const pencils = {}; // graph → address of its picture as it is, drawn when it is wanted
@@ -43,8 +64,8 @@ const WATER = `<svg class="unseen" aria-hidden="true"><filter id="sh-water" x="0
 <feTurbulence type="fractalNoise" baseFrequency=".05" numOctaves="3" seed="3" result="fine"/><feDisplacementMap in="run" in2="fine" scale="16" xChannelSelector="G" yChannelSelector="R"/><feGaussianBlur stdDeviation=".8"/>
 </filter></svg>`;
 
-/** The place. flown(c, img) is called with the picture you wear, before the graph opens. */
-export function picturesPlace(main, flown) {
+/** The place. graph: { dressed() the picture your graph has on, puts(c, img) your choice of one, takesOff(), fly(c, img) }. */
+export function picturesPlace(main, graph) {
   const strip = h('ol', { class: 'sheets', tabindex: '-1', 'aria-label': 'Pictures of your graph' }),
     said = h('p', { class: 'unseen', 'aria-live': 'polite' }),
     root = h('div', { class: 'page mind pictures' }, h('h1', { class: 'unseen' }, 'Pictures of your graph'), strip, said);
@@ -120,7 +141,7 @@ export function picturesPlace(main, flown) {
   }
   function fill(s) {
     const { c } = s,
-      on = worn()?.id === c.id;
+      on = graph.dressed()?.id === c.id;
     s.foot.replaceChildren(
       h('h2', { class: 'sh-title' }, c.title),
       h(
@@ -135,14 +156,13 @@ export function picturesPlace(main, flown) {
         h('button', { type: 'button', class: 'mbt', onclick: () => discard(s) }, 'Throw away'),
         h('button', { type: 'button', class: 'mbt', onclick: () => handOn(c) }, 'Hand on'),
         on
-          ? h('button', { type: 'button', class: 'mbt', onclick: () => wear(null) }, 'Take off')
+          ? h('button', { type: 'button', class: 'mbt', onclick: () => graph.takesOff() }, 'Take off')
           : h('button', { type: 'button', class: 'mbt main', onclick: () => put(c) }, 'Wear'),
       ),
     );
   }
   function put(c) {
-    wear(c);
-    flown(c, sheets.get(c.id)?.img);
+    graph.puts(c, sheets.get(c.id)?.img);
     go('#graph');
   }
   async function handOn(c) {
@@ -165,7 +185,7 @@ export function picturesPlace(main, flown) {
         label: 'Undo',
         run: () =>
           undo().then(
-            c => (last = c.id) && here() && draw().then(() => bring(c.id)),
+            c => (last = c.id) && !gone && draw().then(() => bring(c.id)),
             e => toast(e.message),
           ),
       });
@@ -227,21 +247,9 @@ export function picturesPlace(main, flown) {
         ),
       ),
     ];
-    async function start(agent) {
-      store.set('lastAgent', agent);
+    function start(agent) {
       forgive();
-      const kept = await make({ agent, graph, wish: wish.trim() });
-      if (!kept) return;
-      wish = line.value = '';
-      last = kept.id;
-      if (here())
-        gone ||
-          draw().then(() => {
-            bring(kept.id, { slow: false }); // it is the sheet you were looking at
-            said.textContent = `${kept.title} is done.`;
-          });
-      else
-        toast(`${agentName(agent)} has made “${kept.title}” of your graph.`, 9000, { label: 'See it', run: () => go('#graph/pictures') });
+      paint({ agent, graph, wish: wish.trim() }, () => (wish = ''));
     }
     function draw_() {
       const m = making && !making.failed ? making : null;
@@ -328,7 +336,7 @@ export function picturesPlace(main, flown) {
   draw().then(
     () => {
       if (gone) return;
-      const first = making && !making.failed ? BLANK : [last, worn()?.id, order()[1], BLANK].find(id => sheets.has(id));
+      const first = making && !making.failed ? BLANK : [last, graph.dressed()?.id, order()[1], BLANK].find(id => sheets.has(id));
       at = null;
       bring(first, { slow: false });
       root.dataset.ready = '';
@@ -337,6 +345,15 @@ export function picturesPlace(main, flown) {
     e => toast(e.message),
   );
 
+  place = {
+    fly: graph.fly,
+    async show(c) {
+      await draw();
+      bring(c.id, { slow: false }); // it is the sheet you were looking at
+      said.textContent = `${c.title} is done.`;
+      return sheets.get(c.id)?.img;
+    },
+  };
   onKey(['ArrowRight', 'PageDown'], () => step(1));
   onKey(['ArrowLeft', 'PageUp'], () => step(-1));
   onKey(['Home'], () => step(-1e4));
@@ -351,6 +368,7 @@ export function picturesPlace(main, flown) {
   return {
     destroy() {
       gone = true;
+      place = null;
       clearTimeout(resting);
       off();
       removeEventListener('resize', stay);

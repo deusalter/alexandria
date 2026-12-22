@@ -7,7 +7,7 @@
    A graph's frame is made the first time it is shown and kept after that, hidden, so coming back is instant. */
 import { askOpen, closeAsk, openAsk } from '../ask.js';
 import { A, agentName } from '../archive.js';
-import { on } from '../bus.js';
+import { on as hear } from '../bus.js';
 import { h, picture } from '../dom.js';
 import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
@@ -36,9 +36,12 @@ export const GRAPHS = {
 // Pixelfield draws its dark plate only when it is opened with it.
 GRAPHS.pixelfield.url = () => 'graphs/pixelfield/index.html?embed=1&hosted=1' + (isNight() ? '&theme=night' : '');
 
-/** The graph of the picture you wear (mind/compositions.js), the one you chose with this theme, or the theme's own. */
+/** The picture the graph has on: the one an agent put there, or yours; or null. */
+const on = () => hand.layout.laid.worn || worn();
+export const dressed = () => (on()?.id ? on() : null);
+/** The graph of that picture (mind/compositions.js), the one you chose with this theme, or the theme's own. */
 export function currentGraph() {
-  if (worn()) return worn().graph;
+  if (on()?.graph) return on().graph;
   const t = currentTheme(), chosen = store.get('graph.' + t.id, null);
   return GRAPHS[chosen] ? chosen : GRAPHS[t.graph] ? t.graph : 'celestial';
 }
@@ -148,7 +151,7 @@ window.addEventListener('message', ev => {
 });
 // ---------- the picture it wears ----------
 /** Puts what you wear on a graph, or takes it off, before you see it. */
-const due = gid => (worn()?.graph === gid ? worn().id : null);
+const due = gid => (dressed()?.graph === gid ? dressed().id : null);
 async function dress(gid) {
   const rec = G.frames[gid], id = due(gid);
   if ((rec.wears || null) === id) return;
@@ -156,10 +159,10 @@ async function dress(gid) {
   try {
     const made = id && (await all()).find(c => c.id === id);
     await rec.frame.contentWindow.graph.wear(made || null);
-    if (id && !made) wear(null); // its file has gone
+    if (id && !made) takesOff(); // its file has gone
   } catch (e) {
     toast(e.message, 6000);
-    wear(null);
+    takesOff();
   }
 }
 /** Until the graph stands there, its picture does. */
@@ -173,9 +176,15 @@ function shows(id, src) {
   if (pic) veil.append(pic);
   return pic;
 }
-/** You put a picture on: that comes before what agents did to its graph, and before the graph one of them chose. */
+const mine = () => ['graph.wear', 'layout.arrange'].forEach(verb => hand.userSuperseded(verb, verb === 'graph.wear' ? null : 'graph', { noRender: true }));
+function takesOff() {
+  mine();
+  wear(null);
+}
+/** You put a picture on: that comes before what agents did to its graph, and before what one of them put there. */
 function puts(c, img) {
-  hand.userSuperseded('layout.arrange', 'graph', { noRender: true });
+  mine();
+  wear(c);
   if (hand.graphHeld(c.graph)) {
     hand.userSuperseded('graph.direct', null, { graph: c.graph, noRender: true });
     forget(c.graph);
@@ -285,8 +294,8 @@ const drawings = () => {
     on: g.id === cur,
     act: () => {
       store.set('graph.' + state.theme, g.id);
+      mine(); // your choice comes before an agent's
       if (worn()) wear(null);
-      hand.userSuperseded('layout.arrange', 'graph', { noRender: true }); // your choice comes before an agent's
       redraw({ keepScroll: false });
     },
   }));
@@ -304,7 +313,7 @@ function forget(id) {
   if (G.frames[id]) { G.frames[id].frame.remove(); delete G.frames[id]; }
   if (G.gid === id) { G.frame = null; G.gid = null; G.ready = false; }
 }
-on('archive:changed', () => {
+hear('archive:changed', () => {
   const open = G.shown && G.gid;
   if (open && (state.about || askOpen())) { old = true; return; }
   drop();
@@ -324,20 +333,21 @@ export function mount(main) {
   }
   if (state.route.arg === 'pictures') {
     G.hide();
-    return picturesPlace(main, puts);
+    return picturesPlace(main, { dressed, puts, takesOff, fly });
   }
   const arranged = hand.layout.graph;
-  const gid = GRAPHS[arranged] ? arranged : currentGraph(), made = worn()?.graph === gid ? worn() : null;
+  const gid = GRAPHS[arranged] ? arranged : currentGraph(), made = due(gid) ? dressed() : null;
   const which = h(
     'button',
     { type: 'button', class: 'mbt gfoot-which', onclick: e => openMenu(e.currentTarget, drawings()) },
     h('span', { class: 'gn' }, made ? made.title : GRAPHS[gid].name),
-    made && h('span', { class: 'gn-by mk-name', 'data-agent': made.agent }, agentName(made.agent)),
+    made && h('span', { class: 'gn-by mk-name', 'data-agent': made.maker || made.agent }, agentName(made.maker || made.agent)),
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );
   const foot = h('div', { class: 'gfoot even' }, which, h('a', { class: 'mbt', href: PICTURES }, 'Pictures')),
     stage = h('div', { class: 'graph-stage' }, foot);
   main.append(h('div', { class: 'page mind graph' }, stage));
+  all().catch(() => {}); // an agent may be asked to put one of them on
   card = graphCard(stage, tell);
   find = graphFind(foot, tell);
   onKey(['f', 'F'], () => wide());

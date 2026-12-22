@@ -1,0 +1,132 @@
+#!/usr/bin/env node
+// UI test: agents and the pictures of your graph, asked for in words (graph.compose and graph.wear, ui/js/hand.js). You see it
+// painted, your graph wears it, signed; Step back gives back what you had, and what you choose yourself comes first.
+// The agent is a stand-in; the graphs, the server and the files are real.
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner, importEpubApi } from './ui-harness.mjs';
+
+const runner = createRunner(),
+  errors = [];
+let srv = null,
+  browser = null;
+const must = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+const MADE = { graph: 'cloisonne', title: 'Embers Under Glass', colours: { ember: '#e01404' }, pane: { colour: 'ember' } };
+
+try {
+  srv = await startRealServer();
+  await importEpubApi(
+    srv.baseUrl,
+    createSampleEpub({ title: 'The Northern Soundings', author: 'Clara Fenwick', year: '1894' }),
+    'one.epub',
+  );
+  browser = await launchBrowser();
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 560 }, reducedMotion: 'reduce' });
+  await authenticateContext(ctx, srv);
+  const page = await ctx.newPage();
+  page.setDefaultTimeout(60000);
+  page.on('pageerror', e => errors.push(e.message));
+  // The agent's words: what it is asked is kept here, and says() answers the last question.
+  await page.addInitScript(() => {
+    const real = window.fetch;
+    window.asked = [];
+    window.fetch = (url, o) => {
+      const to = String(url).split('/api/')[1];
+      if (to !== 'compositions/ask' && to !== 'arrange') return real(url, o);
+      let line;
+      const stream = new ReadableStream({ start: c => (line = c) });
+      window.asked.push({ to, ...JSON.parse(o.body) });
+      window.says = data => line.enqueue(new TextEncoder().encode(`event: done\ndata: ${JSON.stringify(data)}\n\n`));
+      return Promise.resolve(new Response(stream, { headers: { 'Content-Type': 'text/event-stream' } }));
+    };
+  });
+  await page.route('**/api/agents', r => r.fulfill({ json: { agents: [{ id: 'claude', installed: true, version: '1' }] } }));
+  const asked = n => page.waitForFunction(n => window.asked.length === n, n).then(() => page.evaluate(() => window.asked.at(-1)));
+  const says = data => page.evaluate(d => window.says(d), data);
+  const shows = async (title, graph) => {
+    await page.waitForFunction(
+      ([t, g]) =>
+        location.hash === '#graph' &&
+        document.querySelector('.gfoot-which .gn')?.textContent === t &&
+        document.querySelector(`#graph-host[data-state=ready][data-graph=${g}]`),
+      [title, graph],
+    );
+    return page.locator('#stamp').innerText();
+  };
+  const direct = list => page.evaluate(l => window.alexandria.direct(l), list);
+
+  await page.goto(`${srv.baseUrl}/ui/index.html?fresh&nohint&theme=mordant#graph`).then(() => page.reload());
+  await page.click('.gfoot-which');
+  await page.click('.mind-menu >> text=Murmuration');
+  await shows('Murmuration', 'murmuration');
+
+  await runner.check('asked in words, an agent paints the graph while you look, and the graph wears it, signed', async () => {
+    await page.click('.gfoot-which'); // the menu takes the focus out of the graph
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(760);
+    await page.keyboard.press('@');
+    await page.fill('.dl-line', 'like the end of a fire');
+    await page.keyboard.press('Enter');
+    const first = await asked(1);
+    must(first.to === 'arrange' && first.state.supportedVerbs.includes('graph.compose'), 'it is not told that it can paint');
+    await says({
+      say: 'I will paint it.',
+      scope: 'shell',
+      do: [{ verb: 'graph.compose', target: {}, params: { graph: 'cloisonne', wish: 'like the end of a fire' } }],
+    });
+    const second = await asked(2);
+    must(
+      second.to === 'compositions/ask' && second.wish === 'like the end of a fire' && second.graph === 'cloisonne',
+      JSON.stringify(second).slice(0, 200),
+    );
+    must(
+      (await page.evaluate(() => location.hash)) === '#graph/pictures' && (await page.locator('[data-making]').count()),
+      'you do not see it painted',
+    );
+    await says({ composition: MADE });
+    await asked(3);
+    await says({ done: true });
+    must(/Claude Code[\s\S]*Step back/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed');
+  });
+
+  await runner.check('Step back gives you the graph you had, where you asked', async () => {
+    await page.evaluate(() => window.alexandria.stepBack());
+    must(!/Step back/.test(await shows('Murmuration', 'murmuration')), 'it is still signed');
+  });
+
+  await runner.check('an agent puts one on that is kept, not one that is not there; what you choose comes before it', async () => {
+    const [no] = await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'nothing-of-the-kind' } }]);
+    must(no.status === 'refused' && /no such picture/.test(no.why), JSON.stringify(no));
+    const [yes] = await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
+    must(yes.status === 'applied', JSON.stringify(yes));
+    must(/Codex/.test(await shows(MADE.title, 'cloisonne')), 'it is not signed by who put it on');
+    await page.click('.gfoot-which');
+    await page.click('.mind-menu >> text=Cloisonné');
+    must(!/Step back/.test(await shows('Cloisonné', 'cloisonne')), 'your choice is still signed');
+  });
+
+  await runner.check('a look out of the graph’s own list takes the picture off, and Step back puts it on again', async () => {
+    await direct([{ agent: 'codex', verb: 'graph.wear', params: { id: 'embers-under-glass' } }]);
+    await shows(MADE.title, 'cloisonne');
+    const light = target =>
+      direct([{ agent: 'claude-code', verb: 'graph.direct', params: { list: [{ verb: 'light', target, params: { weather: 'rain' } }] } }]);
+    await light({ motif: 'nobody' }); // the graph refuses it, and it stays on
+    await page.waitForFunction(() => window.alexandria.log.at(-1).status === 'refused');
+    await shows(MADE.title, 'cloisonne');
+    await light({ all: true });
+    await shows('Cloisonné', 'cloisonne');
+    await page.waitForFunction(() => window.alexandria.log.at(-1).status !== 'sent');
+    await page.evaluate(() => window.alexandria.stepBack());
+    await shows(MADE.title, 'cloisonne');
+  });
+
+  await runner.check('a graph that cannot be painted yet is refused in words', async () => {
+    const [r] = await direct([{ agent: 'codex', verb: 'graph.compose', params: { graph: 'pixelfield', wish: '' } }]);
+    must(r.status === 'refused' && /Pixelfield cannot be painted/.test(r.why), JSON.stringify(r));
+  });
+  must(!errors.length, errors.join(' | '));
+} finally {
+  if (browser) await browser.close();
+  if (srv) await srv.stop();
+}
+process.exit(runner.finish() ? 1 : 0);

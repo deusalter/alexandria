@@ -496,6 +496,26 @@
         }
       }
     },
+    "graph.compose": {
+      "description": "Paint a whole graph as you see fit, with colours, light, form and movement of your own. You are shown the graph next, see what you made and mend it; the painting is kept and put on.",
+      "targets": { "allowNull": true, "allowEmptyObject": true, "description": "Empty object or null." },
+      "params": {
+        "graph": {
+          "type": "enum",
+          "required": false,
+          "values": ["planet", "cloisonne", "murmuration"],
+          "description": "Which graph; the open one if left out."
+        },
+        "wish": { "type": "string", "required": false, "description": "What the person asked for, in their own words." }
+      }
+    },
+    "graph.wear": {
+      "description": "Put one of the kept paintings on the graph, or take it off.",
+      "targets": { "allowNull": true, "allowEmptyObject": true, "description": "Empty object or null." },
+      "params": {
+        "id": { "type": "string", "required": true, "nonEmpty": true, "description": "The id of a kept painting, or 'none' to take it off." }
+      }
+    },
     "view.keep": {
       "description": "Save the currently active shell arrangement as a named view.",
       "targets": {

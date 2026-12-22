@@ -22,6 +22,8 @@ export async function all() {
   return (kept ??= (await api('GET', '/api/compositions')).compositions);
 }
 on('archive:changed', () => (kept = null));
+/** Those that have been read so far, at once. */
+export const known = () => kept || [];
 export const pictureOf = c => `/api/compositions/${encodeURIComponent(c.id)}/picture`;
 
 async function keep(composition, agent, wish, picture) {

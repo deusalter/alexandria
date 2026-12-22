@@ -10,6 +10,8 @@ import { buildAgentInvocation, setConversationRunner } from '../server/agents/cl
 import { startServer } from '../server/index.mjs';
 import { prepareIsolatedMcpInvocation } from '../server/mcp/setup.mjs';
 import { setExclusion } from '../server/memory/index.mjs';
+import { buildArrangePrompt } from '../server/arrange.mjs';
+import { loadVocab, validateDirectives } from '../server/vocab/validate.mjs';
 import { compose, PARTS } from '../ui/graphs/composed.js';
 import { FUNCTIONS } from '../ui/graphs/formula.js';
 import { again, ask, vocabulary } from '../ui/graphs/telling.js';
@@ -240,6 +242,30 @@ try {
       await session.cleanup();
       await fs.rm(work, { recursive: true, force: true });
     }
+  });
+  await test('asked in words in the Graph, an agent is told that it can paint, if the page that asks can carry it out', async () => {
+    const shellVocab = loadVocab('shell'),
+      vocab = loadVocab('planet'),
+      told = state =>
+        buildArrangePrompt({
+          agent: 'claude',
+          request: 'like the sea at night',
+          place: 'graph',
+          graph: 'planet',
+          state,
+          vocab,
+          shellVocab,
+        });
+    const pictures = [{ id: 'harbour-in-fog', title: 'Harbour in Fog', graph: 'planet' }];
+    const able = told({ supportedVerbs: ['graph.compose', 'graph.wear'], pictures });
+    assert.ok(/graph\.compose/.test(able) && /graph\.wear/.test(able) && able.includes('harbour-in-fog'));
+    assert.ok(!/graph\.(compose|wear)/.test(told({ supportedVerbs: ['theme.switch'] })), 'offered to a page that cannot');
+    assert.ok(!/puts on one of/.test(told({ supportedVerbs: ['graph.compose', 'graph.wear'], pictures: [] })), 'nothing to put on');
+    const read = (verb, params) => validateDirectives([{ verb, target: {}, params }], { scope: 'shell', agent: 'claude' }).valid;
+    assert.equal(read('graph.compose', { graph: 'planet', wish: 'the sea at night' }).length, 1);
+    assert.equal(read('graph.compose', { graph: 'pixelfield' })[0]?.params.graph, undefined);
+    assert.equal(read('graph.wear', { id: 'harbour-in-fog' })[0].params.id, 'harbour-in-fog');
+    assert.equal(read('graph.wear', {}).length, 0);
   });
 } finally {
   setConversationRunner(null);

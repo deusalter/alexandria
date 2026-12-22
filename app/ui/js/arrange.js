@@ -5,9 +5,10 @@ import { blockIn, buildCard, cardButton, marginPage, settleCard, standCard, take
 import { h, md } from './dom.js';
 import { AGENT_KEY } from './graph-looks.js';
 import { hand } from './hand.js';
+import { known } from './mind/compositions.js';
 import { LAID_VERBS } from './mind/laid.js';
 import { travel } from './mind/travel.js';
-import { GRAPHS, currentGraph, graphHost } from './places/graph.js';
+import { GRAPHS, currentGraph, dressed, graphHost } from './places/graph.js';
 import { lastText } from './router.js';
 import { state } from './state.js';
 import { store } from './store.js';
@@ -17,7 +18,7 @@ import { themeOrder, themes } from './themes.js';
 let active = null;       // the arrangement being asked for or shown
 let applying = false;    // its changes are being carried out: the redraw they cause must not close its card
 
-const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull', 'list.arrange', 'graph.direct', 'view.keep', 'view.revert', ...LAID_VERBS]);
+const HAND_VERBS = new Set(['theme.switch', 'tokens.tune', 'layout.arrange', 'library.order', 'library.pull', 'list.arrange', 'graph.direct', 'graph.compose', 'view.keep', 'view.revert', ...LAID_VERBS]);
 export const handName = agent => (agent === 'claude' ? 'claude-code' : agent);
 
 // ---------- is it about how things are shown, or a question about the words? ----------
@@ -191,6 +192,7 @@ export function arrangeState(place) {
   if (recent) now.lastOpen = recent;
   if (graph) {
     Object.assign(now, { graphName: GRAPHS[graph].name, arrangeable: !!GRAPHS[graph].embed, graphReady: graphHost.ready, motifs: graphMotifs() });
+    now.pictures = known().slice(0, 40).map(({ id, title, graph: of }) => ({ id, title, graph: of, ...(dressed()?.id === id ? { on: true } : {}) }));
     const said = graphDescription();
     if (said) now.graphDescription = said;
   }
@@ -287,6 +289,11 @@ async function carryOut(S, done) {
     orders = list.map(d => ({ agent, verb: d.verb, target: d.target || {}, params: d.params || {}, reason: d.reason || say || S.request }));
   }
 
+  if (orders.some(d => d.verb === 'graph.compose')) { // you see it being painted: the card has done its work
+    const why = direct(orders).find(r => r.status === 'refused')?.why;
+    if (!why) { closeArrange(); return null; }
+    return { ...out, refused: 1, say: why };
+  }
   const reply = S.graph && orders.some(d => d.verb === 'graph.direct') ? graphReply(S.graph, S) : null;
   const results = await travel(() => direct(orders));
   let sent = 0;
