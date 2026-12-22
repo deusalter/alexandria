@@ -14,6 +14,7 @@ import {
   todayIso,
   wordCount,
 } from './fs-atomic.mjs';
+import { getActiveArchiveIndex } from './archive.mjs';
 
 const ALLOWED_ANNOTATION_KINDS = new Set([
   'mark',
@@ -185,14 +186,23 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
     throw httpError(400, 'Invalid textId.');
   }
 
-  const booksDir = safeResolve(archiveDir, 'books');
-  const entries = await listDirEntries(booksDir);
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue;
-    const workDirName = entry.name;
-    if (!isSafeIdSegment(workDirName)) continue;
-    const workDir = safeResolve(booksDir, workDirName);
+  // Fast path 1: check active SQLite index (O(1) lookup)
+  try {
+    const idx = getActiveArchiveIndex(archiveDir);
+    if (idx && !idx.closed && idx.db) {
+      const row = idx.db.prepare('SELECT work_id FROM texts WHERE id = ? LIMIT 1').get(textId);
+      if (row && typeof row.work_id === 'string' && isSafeIdSegment(row.work_id)) {
+        return row.work_id;
+      }
+    }
+  } catch {
+    // Fall through to disk lookup if index is unavailable
+  }
 
+  const booksDir = safeResolve(archiveDir, 'books');
+  const checkBookDir = async (workDirName) => {
+    if (!isSafeIdSegment(workDirName)) return null;
+    const workDir = safeResolve(booksDir, workDirName);
     const meta = await readJsonIfExists(safeResolve(workDir, 'meta.json'), null);
     if (meta) {
       const textLists = [meta.textIds, meta.anchorTexts];
@@ -202,8 +212,15 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
         }
       }
     }
-
     const textDir = safeResolve(workDir, 'text');
+    const numMatch = /-(\d+)$/.exec(textId);
+    if (numMatch) {
+      const guessFile = `${String(Number(numMatch[1])).padStart(3, '0')}.json`;
+      const guessJson = await readJsonIfExists(safeResolve(textDir, guessFile), null);
+      if (guessJson && guessJson.id === textId) {
+        return meta && isSafeIdSegment(meta.id) ? meta.id : workDirName;
+      }
+    }
     const textFiles = await listDirEntries(textDir);
     for (const tf of textFiles) {
       if (!tf.isFile() || !tf.name.endsWith('.json')) continue;
@@ -212,6 +229,30 @@ async function resolveWorkIdForAnnotation(archiveDir, textId, explicitWorkId) {
         return meta && isSafeIdSegment(meta.id) ? meta.id : workDirName;
       }
     }
+    return null;
+  };
+
+  // Fast path 2: check direct candidate book folder from `t-<slug>-<n>` before scanning every book
+  const checkedDirs = new Set();
+  if (textId.startsWith('t-')) {
+    const noT = textId.slice(2);
+    const lastDash = noT.lastIndexOf('-');
+    const stem = lastDash > 0 ? noT.slice(0, lastDash) : noT;
+    for (const cand of [`w-${stem}`, stem]) {
+      if (!isSafeIdSegment(cand) || checkedDirs.has(cand)) continue;
+      checkedDirs.add(cand);
+      const found = await checkBookDir(cand);
+      if (found) return found;
+    }
+  }
+
+  const entries = await listDirEntries(booksDir);
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const workDirName = entry.name;
+    if (checkedDirs.has(workDirName)) continue;
+    const found = await checkBookDir(workDirName);
+    if (found) return found;
   }
 
   throw httpError(404, 'Text not found.');
@@ -279,8 +320,15 @@ async function findAnnotationFile(archiveDir, id) {
   return null;
 }
 
+// Notes that named themselves when they were sent, so that one whose answer was lost is not made twice.
+const madeNotes = new Map();
+const MADE_NOTES_KEPT = 1000;
+
 export async function createAnnotation(archiveDir, body) {
   assertObject(body);
+  const madeKey = typeof body.key === 'string' && body.key && body.key.length <= 128
+    ? `${path.resolve(archiveDir)}\n${body.key}`
+    : null;
 
   const textId = body.textId !== undefined && body.textId !== null && body.textId !== ''
     ? String(body.textId).trim()
@@ -297,6 +345,9 @@ export async function createAnnotation(archiveDir, body) {
   }
 
   return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const already = madeKey && madeNotes.get(madeKey) ? await findAnnotationFile(archiveDir, madeNotes.get(madeKey)) : null;
+    if (already) return { annotation: already.items[already.index].obj };
+
     const workId = await resolveWorkIdForAnnotation(archiveDir, textId, body.workId);
 
     let target;
@@ -348,6 +399,10 @@ export async function createAnnotation(archiveDir, body) {
 
     existingLines.push(JSON.stringify(annotation));
     await atomicWriteFile(notesPath, existingLines.join('\n') + '\n', 'utf8');
+    if (madeKey) {
+      madeNotes.set(madeKey, id);
+      if (madeNotes.size > MADE_NOTES_KEPT) madeNotes.delete(madeNotes.keys().next().value);
+    }
 
     return { annotation };
   });
@@ -401,6 +456,9 @@ export async function deleteAnnotation(archiveDir, id) {
 
     const { filePath, items, index } = found;
     items.splice(index, 1);
+    // The next note may be given this id.
+    const here = `${path.resolve(archiveDir)}\n`;
+    for (const [key, made] of madeNotes) if (made === id && key.startsWith(here)) madeNotes.delete(key);
 
     if (items.length === 0) {
       await moveToTrash(archiveDir, filePath);

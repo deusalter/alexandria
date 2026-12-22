@@ -4,6 +4,9 @@
 import { emit } from './bus.js';
 
 export const A = window.ALEXANDRIA;
+/** A file that names no author has none: nobody is called Unknown. */
+export const nameless = w => { if (w.author === 'Unknown') w.author = w.authorSort = ''; return w; };
+if (A) A.works.forEach(nameless);
 
 export const AGENTS = ['claude', 'codex', 'antigravity'];
 const AGENT_NAMES = { claude: 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
@@ -11,6 +14,9 @@ export const agentName = id => AGENT_NAMES[id] || id;
 /** Whose something is, in a word. */
 export const provLabel = p => ({ book: 'book', human: 'yours', correspondent: 'received' }[p] || agentName(p));
 export const date = iso => (iso ? A.formatDate(iso) : '');
+
+/** Where the picture on a book's cover is. Another picture has another address, so that it is seen at once. */
+export const coverOf = w => `/api/works/${encodeURIComponent(w.workId || w.id)}/cover?${[w.coverSeen || '', w.cover.width, w.cover.height, String(w.spineColor || '').slice(1)].join('-')}`;
 
 /** Asks the server. Fails with a plain sentence that can be shown as it is. */
 export async function api(method, url, body, opts = {}) {
@@ -123,6 +129,7 @@ async function readAgain(changes) {
     for (let id; (id = [...inUse].find(x => !brought.has(x)));) { brought.add(id); await openChapter(id, fresh).catch(() => {}); }
     inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
+  fresh.works.forEach(nameless);
   const descs = Object.getOwnPropertyDescriptors(fresh);
   for (const key of Object.keys(descs)) {
     const have = Object.getOwnPropertyDescriptor(A, key);
@@ -171,4 +178,51 @@ export function defaultChapter() {
   if (suggested('chapter')) return suggested('chapter');
   const ch = firstChapterOf(A.get(suggested('manuscript')) || A.manuscripts[0]);
   return ch ? ch.id : null;
+}
+
+// While a cold archive is still indexing in the background, listen to /api/events so the
+// Library fills as books are read, and close the stream as soon as indexing finishes.
+if (typeof EventSource === 'function' && A && A.meta && A.meta.indexing && A.meta.indexing.active) {
+  let es = null;
+  let timer = null;
+  let pendingChanges = [];
+  const stopWatchingIndex = () => {
+    if (timer) { clearTimeout(timer); timer = null; }
+    if (es) { try { es.close(); } catch {} es = null; }
+  };
+  const scheduleRefresh = (changes) => {
+    if (Array.isArray(changes) && changes.length) pendingChanges.push(...changes);
+    if (timer) return;
+    timer = setTimeout(async () => {
+      timer = null;
+      const batch = pendingChanges;
+      pendingChanges = [];
+      try {
+        await refresh(batch);
+      } catch {
+        // ignore transient refresh failure during indexing
+      }
+      if (!(A && A.meta && A.meta.indexing && A.meta.indexing.active)) {
+        stopWatchingIndex();
+      }
+    }, 200);
+  };
+  api('POST', '/api/session/ticket?target=events')
+    .then(({ ticket }) => {
+      if (!(A && A.meta && A.meta.indexing && A.meta.indexing.active)) return;
+      es = new EventSource('/api/events?ticket=' + encodeURIComponent(ticket));
+      es.addEventListener('change', (ev) => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          scheduleRefresh(data.changes || []);
+        } catch {
+          scheduleRefresh([]);
+        }
+      });
+      es.addEventListener('reset', () => scheduleRefresh([]));
+    })
+    .catch(() => {});
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('beforeunload', stopWatchingIndex);
+  }
 }

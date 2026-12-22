@@ -12,7 +12,7 @@ const DEG = Math.PI / 180;
 const GA = Math.PI * (3 - Math.sqrt(5));
 export const GREEK = 'αβγδεζηθικλμνξοπρστυφχψω';
 export const TYPES = ['work', 'author', 'passage', 'note', 'memory', 'scene', 'character', 'motif', 'hypothesis', 'discovery'];
-export const KINDS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges'];
+export const KINDS = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
 export const PROVS = ['book', 'human', 'claude', 'codex', 'antigravity'];
 
 export function mulberry32(a) {

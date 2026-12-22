@@ -9,7 +9,7 @@ import { Transform } from 'node:stream';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 import { notifyArchiveChanged } from '../index-db.mjs';
 import { safeResolve } from '../fs-atomic.mjs';
-import { getExportOptions } from '../export/options.mjs';
+import { getExportOptionsForArchive } from '../export/options.mjs';
 import { exportManuscriptDocx } from '../export/docx.mjs';
 import { exportManuscriptEpub } from '../export/epub.mjs';
 import { exportManuscriptPdf } from '../export/pdf.mjs';
@@ -261,9 +261,12 @@ function cleanExportOptions(body) {
   delete opts.onBeforePdf;
   delete opts.signal;
   delete opts.timeoutMs;
-  // Empty string language means "use the manuscript's own language" rather than overriding it.
+  // Empty string language/citationStyle means "use the manuscript's own setting" rather than overriding it.
   if (typeof opts.language === 'string' && !opts.language.trim()) {
     delete opts.language;
+  }
+  if (typeof opts.citationStyle === 'string' && !opts.citationStyle.trim()) {
+    delete opts.citationStyle;
   }
   return opts;
 }
@@ -272,9 +275,9 @@ export const routes = [
   {
     method: 'GET',
     path: '/api/export/options',
-    async handler(req, res, { httpError, sendJson }) {
+    async handler(req, res, { archiveDir, httpError, sendJson }) {
       assertLocalOrigin(req, httpError);
-      sendJson(res, 200, getExportOptions());
+      sendJson(res, 200, await getExportOptionsForArchive(archiveDir));
     },
   },
   {

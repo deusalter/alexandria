@@ -9,6 +9,8 @@ import { chapterCount, openLabel, openTarget, redraw, replace } from '../router.
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { slot } from '../themes.js';
+import { mountClassics } from './classics.js';
+import { mountDetails } from './details.js';
 
 const isManuscript = w => w.id.startsWith('ms-');
 const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
@@ -58,23 +60,29 @@ function setImporting(on) {
 }
 const importButton = (label, cls) => h('button', { type: 'button', class: 'lib-import ' + cls, 'data-label': label, disabled: importing, onclick: chooseBook }, importing ? 'Adding…' : label);
 
-const picker = h('input', { type: 'file', accept: '.epub,application/epub+zip', class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', onchange: () => { if (picker.files[0]) importBook(picker.files[0]); picker.value = ''; } });
+const picker = h('input', { type: 'file', multiple: true, accept: '.epub,application/epub+zip', class: 'lib-picker', tabindex: '-1', 'aria-hidden': 'true', onchange: () => { importBooks([...picker.files]); picker.value = ''; } });
 document.body.append(picker);
-/** Asks for a file, then adds it to the shelf. */
+/** Asks for books, then adds them to the shelf. */
 export const chooseBook = () => { if (!importing) picker.click(); };
-async function importBook(file) {
-  if (importing) return;
+async function importBooks(files) {
+  if (importing || !files.length) return;
   setImporting(true);
-  try {
-    const { work } = await api('POST', '/api/import', await file.arrayBuffer(), {
+  const added = [], failed = [];
+  for (const file of files) try {
+    added.push((await api('POST', '/api/import', await file.arrayBuffer(), {
       raw: true, headers: { 'Content-Type': 'application/epub+zip', 'x-filename': file.name.replace(/[^\x20-\x7e]/g, '_') },
-    });
-    await refresh();
-    store.set('libSel', work.id); store.set('libShow', 'all');
-    if (state.route.surface === 'library' && state.route.arg) replace('#library/' + work.id);
-    if (['library', 'reader'].includes(state.route.surface)) redraw(); // a Reader with no book opens it
-    if (state.route.surface !== 'library') toast('Added “' + (work.title || file.name) + '”.');
+    })).work);
+  } catch (e) { failed.push([file.name, e.message]); }
+  try {
+    if (added.length) {
+      await refresh();
+      store.set('libSel', added[0].id); store.set('libShow', 'all');
+      if (state.route.surface === 'library' && state.route.arg) replace('#library/' + added[0].id);
+      if (['library', 'reader'].includes(state.route.surface)) redraw(); // a Reader with no book opens it
+      if (state.route.surface !== 'library') toast(added.length > 1 ? `${added.length} added to your books.` : `Added “${added[0].title}”.`);
+    }
   } catch (e) { toast(e.message); } finally { setImporting(false); }
+  if (failed.length) toast(files.length === 1 ? failed[0][1] : `${failed.length} not added. ${failed[0][0]}: ${failed[0][1]}`, 8000);
 }
 /** Dropping a book anywhere on the place adds it. */
 function takeDrops(page) {
@@ -86,8 +94,8 @@ function takeDrops(page) {
   page.addEventListener('dragleave', files(() => { depth = Math.max(0, depth - 1); if (!depth) over(false); }));
   page.addEventListener('drop', files(e => {
     depth = 0; over(false);
-    const all = [...e.dataTransfer.files], file = all.find(f => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip') || all[0];
-    if (file) importBook(file);
+    const all = [...e.dataTransfer.files], books = all.filter(f => /\.epub$/i.test(f.name) || f.type === 'application/epub+zip');
+    importBooks(books.length ? books : all);
   }));
 }
 
@@ -102,7 +110,8 @@ function plainShelf(el, ctx) {
 }
 
 // ---------- the book in hand ----------
-function inHand(w, open) {
+/** The strip below the shelf: what the book is, and the way in, with one more thing to do under it. */
+export function inHand(w, open, more = null) {
   const mine = isManuscript(w), said = mine ? w.premise || w.synopsis : w.note, title = w.title || w.id;
   const by = mine ? joined(['Your manuscript', w.kind]) : (w.author || '') + (w.translator ? ', translated by ' + w.translator : '');
   const of = mine ? joined([w.words ? count(w.words, 'word') : '', w.chapters.length ? count(w.chapters.length, 'chapter') : ''])
@@ -110,24 +119,31 @@ function inHand(w, open) {
   return [
     h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, by), h('h2', { class: 'lib-title' }, title), of ? h('p', { class: 'lib-of' }, of) : null),
     said ? h('p', { class: 'lib-said mk-you', html: md(said) }) : null,
-    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(w.id) }, openLabel(w))),
+    h('div', { class: 'lib-go' }, h('button', { type: 'button', class: 'primary', onclick: () => open(w.id) }, openLabel(w)), more),
   ];
+}
+
+/** The title in the strip on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut. */
+export function fitTitle(strip) {
+  const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight), inCase = strip.closest('.page').dataset.shelf === 'case';
+  for (const size of ['', 'long', 'longer']) {
+    title.className = 'lib-title ' + size;
+    if (inCase ? book.scrollWidth <= book.clientWidth : Math.round(lines()) <= (size ? 2 : 1)) break;
+  }
 }
 
 export function mount(main, r, app) {
   const page = h('div', { class: 'page library even' });
   main.append(page);
   takeDrops(page);
-  if (!everything().length) {
-    page.append(h('div', { class: 'lib-first', 'data-empty': '' }, h('h1', null, 'No books yet'), h('div', null, importButton('Choose a book', 'primary'), h('a', { class: 'word', href: '#studio' }, 'Start writing'))));
-    app.onKey(['Enter'], chooseBook);
-    return { focus: () => page.querySelector('.primary') };
-  }
+  if (r.arg === 'classics' || !everything().length) return mountClassics(page, app, chooseBook, fitTitle);
+  const [about, part] = (r.arg || '').split('/');
+  if (part === 'details' && A.get(about) && !isManuscript(A.get(about))) return mountDetails(page, app, A.get(about));
 
   // ----- what stands on the shelf -----
   const { libraryOrder, libraryPull } = hand.layout; // how an agent set the shelf, if one did
   const sort = [libraryOrder, store.get('libSort', null)].find(k => ORDERS[k]) || 'acquired', [, compare, groupOf] = ORDERS[sort];
-  const shows = narrowings(), named = A.get(r.arg) && r.arg;
+  const shows = narrowings(), named = A.get(about) && about;
   let show = shows.find(s => s[0] === store.get('libShow', 'all')) || shows[0];
   if (named && !show[2](A.get(named))) { show = shows[0]; store.set('libShow', 'all'); } // you asked for this book: it is not kept from you
   const pulled = libraryPull && libraryPull.ids && libraryPull.ids.length ? new Set(libraryPull.ids) : null;
@@ -144,7 +160,7 @@ export function mount(main, r, app) {
   const choose = (key, was) => id => { unname(); store.set(key, id); if (was) hand.userSuperseded(was); redraw({ keepScroll: false }); };
   const lead = h('div', { class: 'lib-lead' },
     h('h1', null, pick('Which books', shows, show[0], choose('libShow')), ' ', pick('Order', Object.entries(ORDERS).map(([id, [name]]) => [id, name]), sort, choose('libSort', 'library.order'))),
-    h('div', { class: 'lib-do' }, importButton('Add a book', 'word')));
+    h('div', { class: 'lib-do' }, importButton('Add books', 'word')));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand', 'aria-live': 'polite' });
   page.append(lead, shelf, strip);
 
@@ -181,13 +197,7 @@ export function mount(main, r, app) {
 
   const hold = () => {
     if (!index.hidden) markIndex();
-    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open).filter(Boolean));
-    // The title on one line if it will go on one, else on two smaller ones, else smaller still. It is never cut.
-    const title = strip.querySelector('.lib-title'), book = title.parentElement, lines = () => title.offsetHeight / parseFloat(getComputedStyle(title).lineHeight);
-    for (const size of ['', 'long', 'longer']) {
-      title.className = 'lib-title ' + size;
-      if (page.dataset.shelf === 'case' ? book.scrollWidth <= book.clientWidth : Math.round(lines()) <= (size ? 2 : 1)) break;
-    }
+    strip.replaceChildren(...inHand(A.get(ctx.selected), ctx.open, isManuscript(A.get(ctx.selected)) ? null : h('a', { class: 'word', href: `#library/${ctx.selected}/details` }, 'Details')).filter(Boolean)); fitTitle(strip);
   };
   const draw = () => { hold(); if (shelf._update) shelf._update(ctx); };
   slot('shelf', shelf, ctx, plainShelf);
@@ -219,6 +229,7 @@ export function mount(main, r, app) {
   app.onKey(['Home'], () => ctx.select(order[0]));
   app.onKey(['End'], () => ctx.select(order.at(-1)));
   app.onKey(['Enter'], () => ctx.open(ctx.selected));
+  app.onKey(['e', 'E'], () => { if (!isManuscript(A.get(ctx.selected))) app.go(`#library/${ctx.selected}/details`); });
   return {
     destroy: () => { watch.disconnect(); unhear(); },
     focus: () => strip.querySelector('.primary'),
