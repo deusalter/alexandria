@@ -28,23 +28,23 @@ export function makeCiting(room) {
     },
   });
   class Printed extends WidgetType {
-    constructor(c, no) { super(); this.c = c; this.no = no; this.print = [c.html, no, c.missing, c.from].join(); }
+    constructor(c, no, and = '') { super(); this.c = c; this.no = no; this.and = and; this.print = [c.html, no, and, c.missing, c.from].join(); }
     eq(o) { return o.print === this.print; }
     toDOM() {
-      const { c, no } = this, s = h('span', { 'data-at': c.from, class: 'ed-cite' + (c.note ? ' as-note' : '') + (c.missing ? ' missing' : ''), role: 'button', 'aria-label': 'Citation: ' + c.plain });
+      const { c, no, and } = this, s = h('span', { 'data-at': c.from, class: 'ed-cite' + (c.note ? ' as-note' : '') + (c.missing ? ' missing' : '') + and, role: 'button', 'aria-label': 'Citation: ' + c.plain });
       if (c.note) s.append(h('span', { class: 'cite-no' }, String(no))); else s.innerHTML = c.html; return s;
     }
     ignoreEvent() { return false; }
   }
   const open = (state, c) => state.selection.ranges.some((r) => r.from < c.to && r.to > c.from) && state.selection.main.empty;
   // A citation in the line stands where it was written. A note's number stands after the point or comma that follows, with
-  // no space before it, as a printer sets it; the text keeps both.
+  // no space before it, as a printer sets it; the text keeps both. Two numbers in a row have a comma between them.
   function drawn(state) {
-    const deco = [], whole = [];
+    const deco = [], whole = []; let number = -1;
     for (const c of state.field(all)) {
       if (open(state, c)) continue; if (!c.note) { const d = Decoration.replace({ widget: new Printed(c) }).range(c.from, c.to); deco.push(d); whole.push(d); continue; }
       const no = footnotes(state, section(state, indexAt(state, c.from)), api.printed).cites.get(c.from) || c.no, gap = !c.name && state.sliceDoc(c.from - 1, c.from) === ' ' ? 1 : 0, mark = /^<!-- ax-quote [^\n]*?-->/.exec(state.sliceDoc(c.to, c.to + 600))?.[0].length || 0, after = mark + (/^[.,;:!?”’)]+/.exec(state.sliceDoc(c.to + mark, c.to + mark + 4))?.[0].length || 0);
-      const d = Decoration.replace(c.name ? { widget: new Named(c.name) } : {}).range(c.from - gap, c.to); deco.push(d, Decoration.widget({ widget: new Printed(c, no), side: 1 }).range(c.to + after)); whole.push(d);
+      const d = Decoration.replace(c.name ? { widget: new Named(c.name) } : {}).range(c.from - gap, c.to); deco.push(d, Decoration.widget({ widget: new Printed(c, no, (!c.name && (c.from - gap === number || /\[\^[^\]\s]+\]$/.test(state.sliceDoc(Math.max(0, c.from - gap - 40), c.from - gap))) ? ' and' : '') + (/^\[\^[^\]\s]+\](?!:)/.test(state.sliceDoc(c.to + after, c.to + after + 40)) ? ' then' : '')), side: 1 }).range(c.to + after)); whole.push(d); number = c.to + after;
     }
     return { deco: Decoration.set(deco, true), whole: Decoration.set(whole, true) };
   }

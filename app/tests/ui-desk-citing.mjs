@@ -29,6 +29,10 @@ const checks = [
     const { p, file } = await open('Write to me.', [PLATO, MELVILLE]); await put(p, 'to me'); await p.keyboard.type('@home and @pla', { delay: 10 }); await p.waitForSelector('.cite-offer:not([hidden])'); await p.keyboard.press('Escape'); await p.waitForSelector('.cite-offer', { state: 'hidden' });
     await p.keyboard.press('Enter'); await within(() => /^Write to me@home and @pla\n+\.$/.test(file()), 'exactly what was typed');
   }),
+  () => check('two numbers in a row have a comma between them, whichever kind they are', async () => {
+    const { p } = await open('One [@plato-phaedrus] [@melville-moby-dick]. Two[^1][^2]. Three [@plato-phaedrus][^3]. Four[^4] [@melville-moby-dick]. Five [@plato-phaedrus].\n\n[^1]: a\n[^2]: b\n[^3]: c\n[^4]: d', [PLATO, MELVILLE]); const marks = () => p.evaluate(() => [...document.querySelectorAll('.writing-page .cm-content :is(.cite-no, .ed-ref)')].map((x) => ['::before', '::after'].map((s) => getComputedStyle(x, s).content.replace(/"|none|normal/g, '')).join(x.textContent)).join(' '));
+    await within(async () => await marks() === '1 ,2 3 ,4 5, 6 7 ,8 9', 'commas').catch(async (e) => { throw new Error(e.message + ': ' + await marks()); });
+  }),
   () => check('notes and footnotes are numbered in one run, and the works are listed after the words', async () => {
     const { p } = await open(); await within(async () => (await beside(p)).length === 3, 'three notes'); const n = await beside(p); equal(n.map((x) => x[0]), ['1', '2', '3'], 'numbers'); ok(/Plato/.test(n[0]) && /As I do/.test(n[1]) && /Yates/.test(n[2]), 'in the order they are read: ' + n.join(' | '));
     await within(async () => (await works(p)).length === 2, 'two works');

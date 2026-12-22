@@ -2,6 +2,7 @@
 .writing-page .ed-cite { cursor: pointer; font-variant-numeric: oldstyle-nums; }
 .writing-page .ed-cite:hover { background: var(--wash-1); }
 .writing-page .cite-no { font-family: var(--f-label); font-size: .68em; line-height: 0; vertical-align: .5em; padding-inline: .1em; color: var(--accent); font-variant-numeric: lining-nums; }
+.writing-page :is(.ed-cite.and .cite-no, .ed-and)::before, .writing-page .ed-cite.then .cite-no::after { content: ','; }
 .writing-page .ed-cite.missing { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
 .desk-host .fnote.cited { cursor: pointer; } .desk-host .fnote.cited .nt { min-width: 0; overflow-wrap: anywhere; } .desk-host .fnote.missing .nt { text-decoration: underline wavy 1px var(--accent); text-underline-offset: .2em; }
 
