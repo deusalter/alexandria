@@ -1,29 +1,4 @@
-// gl.js — small WebGL2 helpers (programs, targets, textures).
-
-export function compile(gl, vsSrc, fsSrc, name) {
-  const mk = (type, src) => {
-    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-      const log = gl.getShaderInfoLog(s);
-      const lines = src.split('\n').map((l, i) => `${i + 1}: ${l}`).join('\n');
-      console.error(`[${name}] shader compile failed:\n${log}\n${lines}`);
-      throw new Error(`${name}: ${log}`);
-    }
-    return s;
-  };
-  const p = gl.createProgram();
-  gl.attachShader(p, mk(gl.VERTEX_SHADER, vsSrc)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fsSrc));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${name}: link ${gl.getProgramInfoLog(p)}`);
-  const u = {};
-  const nU = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < nU; i++) {
-    const info = gl.getActiveUniform(p, i);
-    const key = info.name.replace(/\[0\]$/, '');
-    u[key] = gl.getUniformLocation(p, info.name);
-  }
-  return { p, u, name };
-}
+// gl.js — small WebGL2 helpers (targets, textures).
 
 export function target(gl, w, h, { filter = gl.LINEAR } = {}) {
   const tex = gl.createTexture();
