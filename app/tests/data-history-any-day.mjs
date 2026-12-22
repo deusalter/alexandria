@@ -540,6 +540,141 @@ try {
     assert.ok(capRes.objectBytes <= 8 * 1024, `expected objectBytes <= 8192, got ${capRes.objectBytes}`);
     assert.ok(capRes.kept >= 1 && capRes.kept <= 8, `expected 1..8 snapshots under 8 KB cap, got ${capRes.kept}`);
   });
+
+  // 8. Regression checks for blind-review findings:
+  //    (a) live archive > maxBytes keeps named checkpoints & delta history
+  //    (b) filenames containing `..` (e.g. `Wait... what.md`) work everywhere while `../` traversal fails
+  //    (c) keep-both on a daybook entry assigns a fresh unique frontmatter id
+  //    (d) retitled manuscript chapter preserves full history and restores in place
+  //    (e) truncated manifest does not 500, fresh synced objects are spared, wrong-page trash restore is 400
+  await check('review regressions: large live cap, ellipsis filenames, daybook keep-both id, retitled chapter, damaged manifest', async () => {
+    const regDir = path.join(tmpRoot, 'archive-regressions');
+    await seedFixtureArchive(regDir);
+
+    // (b) Ellipsis filename
+    const ellipRel = 'memory/notes/Wait... what.md';
+    const ellipAbs = path.join(regDir, ...ellipRel.split('/'));
+    await atomicWriteFile(ellipAbs, '# Wait... what\n\nVersion one with ellipsis.\n', 'utf8');
+
+    // Named checkpoint on Day 1
+    const cp1 = await captureArchiveSnapshot(regDir, {
+      name: 'Named checkpoint',
+      checkpoint: true,
+      now: Date.parse('2026-12-18T10:00:00Z'),
+      machineTag: 'win32-reg001',
+    });
+
+    // (a) Add a 12 KB attachment exceeding tight 8 KB cap + edit diary
+    await atomicWriteFile(path.join(regDir, 'memory', 'notes', 'big-attachment.bin'), Buffer.alloc(12 * 1024, 0x7a));
+    await atomicWriteFile(ellipAbs, '# Wait... what\n\nVersion two with ellipsis.\n', 'utf8');
+    await captureArchiveSnapshot(regDir, {
+      auto: true,
+      day: '2026-12-19',
+      now: Date.parse('2026-12-19T10:00:00Z'),
+      machineTag: 'win32-reg001',
+      pruneOpts: { maxBytes: 8 * 1024 },
+    });
+    const daysAfterOverCap = await listHistoryDays(regDir);
+    assert.ok(
+      daysAfterOverCap.days.some((d) => d.id === cp1.id),
+      'named checkpoint must survive when current snapshot alone exceeds maxBytes'
+    );
+
+    // (e1) Truncated manifest in history/days/ must not cause 500
+    await fs.writeFile(path.join(regDir, 'history', 'days', '2026-12-17-broken.json'), '{"format":"alexandria', 'utf8');
+
+    // (e2) Fresh unreferenced object (simulating sync from Computer B before manifest arrives) is spared by pruneHistory
+    const freshObjAbs = path.join(regDir, 'history', 'objects', 'aa', `${'a'.repeat(64)}.md`);
+    await ensureDir(path.dirname(freshObjAbs));
+    await fs.writeFile(freshObjAbs, 'Synced from Computer B before manifest arrived\n', 'utf8');
+    await pruneHistory(regDir);
+    assert.ok(await fs.stat(freshObjAbs).then(() => true).catch(() => false), 'fresh synced object must be spared');
+
+    const regSrv = await startServer({ archiveDir: regDir, port: 0 });
+    try {
+      // Truncated manifest does not break GET /api/history/days
+      const daysRes = await apiJson(regSrv, 'GET', '/api/history/days');
+      assert.equal(daysRes.status, 200);
+
+      // (b) Ellipsis filename works on file, page, and forget; real `../` traversal still fails with 400
+      const ellipFile = await apiJson(
+        regSrv,
+        'GET',
+        `/api/history/days/${encodeURIComponent(cp1.id)}/file?path=${encodeURIComponent(ellipRel)}`
+      );
+      assert.equal(ellipFile.status, 200);
+      assert.match(ellipFile.json.other.text, /Version one/);
+
+      const ellipPage = await apiJson(regSrv, 'GET', `/api/history/page?path=${encodeURIComponent(ellipRel)}`);
+      assert.equal(ellipPage.status, 200);
+      assert.ok(ellipPage.json.versions.length >= 2);
+
+      const travRes = await apiJson(
+        regSrv,
+        'GET',
+        `/api/history/page?path=${encodeURIComponent('memory/notes/../state.json')}`
+      );
+      assert.equal(travRes.status, 400);
+
+      const forgetEllip = await apiJson(regSrv, 'POST', '/api/history/forget', { path: ellipRel });
+      assert.equal(forgetEllip.status, 200);
+      assert.ok(forgetEllip.json.removedEntries >= 2);
+
+      // (c) keep-both on a daybook entry assigns a fresh id so GET /api/memory/h-2026-12-18 still returns current text
+      const memAbs = path.join(regDir, 'memory', 'yours', '2026-12-18-morning.md');
+      await atomicWriteFile(
+        memAbs,
+        '---\nid: h-2026-12-18\ntitle: Morning walk\ndate: 2026-12-18\n---\n\nCurrent afternoon revision.\n',
+        'utf8'
+      );
+      const kbMem = await apiJson(regSrv, 'POST', '/api/history/page/restore', {
+        ref: 'h-2026-12-18',
+        versionId: `snap:${cp1.id}`,
+        mode: 'keep-both',
+      });
+      assert.equal(kbMem.status, 200);
+      const kbText = await fs.readFile(path.join(regDir, kbMem.json.createdPath), 'utf8');
+      assert.ok(!/^id:\s*h-2026-12-18\s*$/m.test(kbText), 'keep-both daybook copy must get a distinct frontmatter id');
+      assert.match(kbText, /Cold mist over the quay/);
+      const liveMem = await apiJson(regSrv, 'GET', '/api/memory/h-2026-12-18');
+      assert.equal(liveMem.status, 200);
+      assert.match(JSON.stringify(liveMem.json), /Current afternoon revision/);
+
+      // (d) Retitle chapter 1 via API -> history timeline still finds Day 1 and restores into current chapter file
+      const retitle = await apiJson(regSrv, 'PUT', '/api/manuscripts/ms-voyage/chapters/1', {
+        title: 'The Lighthouse',
+        text: '# The Lighthouse\n\nRenamed chapter text.\n',
+      });
+      assert.equal(retitle.status, 200);
+      const chHist = await apiJson(regSrv, 'GET', '/api/history/page?ref=ms-voyage/1');
+      assert.equal(chHist.status, 200);
+      assert.ok(
+        chHist.json.versions.some((v) => v.id === `snap:${cp1.id}`),
+        'retitled chapter must keep earlier snapshots in its timeline'
+      );
+      const restoreRetitled = await apiJson(regSrv, 'POST', '/api/history/page/restore', {
+        path: 'manuscripts/ms-voyage/01-harbour.md',
+        versionId: `snap:${cp1.id}`,
+        mode: 'replace',
+      });
+      assert.equal(restoreRetitled.status, 200);
+      const msEntries = (await fs.readdir(path.join(regDir, 'manuscripts', 'ms-voyage'))).filter((n) =>
+        /^0*1-.*\.md$/i.test(n)
+      );
+      assert.equal(msEntries.length, 1, 'restoring retitled chapter must not create a duplicate 01-*.md file');
+
+      // (e3) Wrong-page trash restore must be rejected with 400
+      const otherTrash = await copyToTrash(regDir, path.join(regDir, 'memory', 'notes', 'Research', 'Tides.md'));
+      const wrongRestore = await apiJson(regSrv, 'POST', '/api/history/page/restore', {
+        ref: 'ms-voyage/1',
+        versionId: `trash:${path.basename(otherTrash)}`,
+        mode: 'replace',
+      });
+      assert.equal(wrongRestore.status, 400);
+    } finally {
+      await regSrv.close();
+    }
+  });
 } finally {
   await fs.rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
 }

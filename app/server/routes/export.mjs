@@ -611,10 +611,15 @@ export const routes = [
       const found = folder && (await listBackups(folder, { archiveDir })).find((b) => b.filename === file);
       if (!found) throw httpError(404, 'That backup is not in the folder any more.');
       const { manifest } = await inspectBackup(found.path);
+      const includeHistory =
+        typeof manifest.includeHistory === 'boolean'
+          ? manifest.includeHistory
+          : Array.isArray(manifest.files) &&
+            manifest.files.some((f) => f && typeof f.path === 'string' && f.path.startsWith('history/'));
       sendJson(res, 200, {
         counts: manifest.counts,
         createdAt: manifest.createdAt,
-        includeHistory: manifest.includeHistory !== false,
+        includeHistory,
       });
     },
   },
