@@ -138,6 +138,37 @@ try {
     await until(async id => !(await (await fetch('/api/agent-memory/' + id)).json()).item.reply, guess);
   });
 
+  await runner.check('a list read before you answered does not take your answer back', async () => {
+    let old;
+    const held = new Promise(done => (old = done)),
+      list = /\/api\/agent-memory$/;
+    let lists = 0;
+    await page.route(list, async r => {
+      const answer = await r.fetch();
+      if (++lists === 1) await held;
+      return r.fulfill({ response: answer });
+    });
+    await page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
+    for (let i = 0; i < 100 && !lists; i++) await page.waitForTimeout(50);
+    await page.click('text=That is right');
+    await page.waitForSelector('.th-acts .on >> text=That is right');
+    await until(async id => (await (await fetch('/api/agent-memory/' + id)).json()).item.reply?.stance === 'right', guess);
+    await page.evaluate(() => {
+      window.takenBack = false;
+      const look = () => (window.takenBack ||= !!document.querySelector('.claim .th-acts') && !document.querySelector('.claim .th-acts .on'));
+      new MutationObserver(look).observe(document.getElementById('main'), { childList: true, subtree: true });
+    });
+    old();
+    for (let i = 0; i < 100 && lists < 2; i++) await page.waitForTimeout(50);
+    await page.waitForTimeout(200);
+    must(lists >= 2, 'the list was not read again');
+    must(!(await page.evaluate(() => window.takenBack)), 'your answer was taken back');
+    await page.unroute(list);
+    await page.click('text=That is right');
+    await page.waitForSelector('.th-acts .on', { state: 'detached' });
+    await until(async id => !(await (await fetch('/api/agent-memory/' + id)).json()).item.reply, guess);
+  });
+
   await runner.check('forgetting goes to the next one, and Undo brings it back', async () => {
     await page.click('text=Forget it');
     await until(id => document.querySelector('.claim')?.dataset.id === id, sure);
@@ -150,6 +181,18 @@ try {
   await runner.check('what it wrote besides the claim is there to read', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?nohint#agent-memory/codex/cx-r-01`);
     must(/above mean high water/.test(await page.textContent('.cm-more')), 'its summary is missing');
+  });
+
+  await runner.check('a claim with no passages stands in the middle', async () => {
+    const id = await add('codex', 'You read at night.', 0.5, { kind: 'research', evidence: [] });
+    await at('agent-memory/codex/' + id);
+    await page.waitForSelector('.cm-mid');
+    const off = await page.evaluate(() => {
+      const r = document.querySelector('.cm-mid').getBoundingClientRect();
+      return Math.abs((r.left + r.right) / 2 - innerWidth / 2);
+    });
+    must(off < 40, 'it stands ' + Math.round(off) + ' off the middle');
+    await sent('DELETE', '/api/agent-memory/' + id);
   });
 
   await runner.check('a long claim can be read and answered to its end', async () => {
@@ -203,6 +246,15 @@ try {
     );
     await page.waitForSelector('.voices[data-front="2"]');
     await shown(1); // only the research
+    // It holds when the memory changes under it.
+    const changed = () => page.evaluate(async () => (await import('/ui/js/bus.js')).emit('archive:changed', { changes: [] }));
+    const id = await add('codex', 'You read at night.', 0.5, { kind: 'research' });
+    await changed();
+    await shown(2);
+    must(await page.isVisible('.voices[data-front="2"]'), 'the arrangement went when the memory changed');
+    await sent('DELETE', '/api/agent-memory/' + id);
+    await changed();
+    await shown(1);
     await page.click('.vc[data-agent=claude] h2 button');
     await page.waitForSelector('.voices[data-front="1"]');
     await shown(4); // the arrangement has ended

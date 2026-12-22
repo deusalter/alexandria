@@ -48,7 +48,7 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
   }),
   () => check('notes stand in Your memory, and outlive the server', async () => {
     await t.restart(); const p = await open(6); equal(await p.locator('.book[data-text="t-moby-dick-6"] .note').count(), 1, 'after a restart');
-    await p.evaluate(() => AX.go('#human-memory')); await p.waitForSelector('.page.memory'); ok((await p.evaluate(() => JSON.stringify(ALEXANDRIA.annotations))).includes('First line'), 'in memory');
+    await p.evaluate(() => AX.go('#human-memory')); await p.waitForSelector('.page.nts'); ok((await p.evaluate(() => JSON.stringify(ALEXANDRIA.annotations))).includes('First line'), 'in memory');
   }),
 ]), lane(second, ({ check, open, kept }) => [
   () => check('M marks the selected words; pressing the mark offers to remove it; undo brings it back', async () => {
@@ -64,7 +64,7 @@ await Promise.all([lane(first, ({ t, check, open, kept }) => [
   }),
   () => check('emptying a note keeps the mark; Remove takes both', async () => {
     const p = await open(8); await words(p, 8); await p.keyboard.press('n'); await p.keyboard.type('Soon gone'); await until(() => kept(8)[0]?.note === 'Soon gone', 'kept');
-    await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); await until(() => kept(8)[0]?.note === '', 'emptied'); await until(async () => (await p.locator('.book[data-text="t-moby-dick-8"] .note').count()) === 0, 'the empty note leaves the page'); ok(await p.locator(`[data-block="${B(8)}"] mark`).count() > 0, 'mark stays');
+    await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); await until(() => kept(8)[0]?.note === '', 'emptied'); await until(async () => await p.locator('.book[data-text="t-moby-dick-8"] .note').count() === 0, 'the row goes'); equal([await p.locator('.book[data-text="t-moby-dick-8"] .note').count(), await p.locator(`[data-block="${B(8)}"] mark`).count() > 0], [0, true], 'mark stays');
     await words(p, 8, 24, 3); await p.keyboard.press('n'); await p.keyboard.type('Second'); await until(() => kept(8).length === 2, 'second'); await p.click('.book[data-text="t-moby-dick-8"] .note-acts >> text=Remove'); await until(() => kept(8).length === 1, 'removed');
   }),
 ])]);

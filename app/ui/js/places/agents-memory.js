@@ -25,14 +25,35 @@ const opened = new Set(); // agents whose further claims are showing
 const reading = new Map(); // agent → { ctrl, titles }, while it reads you
 let about = null; // the agent that will read you once you say so
 
+/* What you say goes to the archive one thing after another. A list read while something of yours was on its way may
+   not hold it yet: it is read again, so that nothing you just said goes back to what it was. */
+let line = Promise.resolve(),
+  waiting = 0, // what is on its way
+  said = 0; // what you have said so far
+function send(...what) {
+  said++;
+  waiting++;
+  const sent = line.then(() => api(...what)).finally(() => waiting--);
+  line = sent.catch(() => {});
+  return sent;
+}
+async function readAll() {
+  for (;;) {
+    while (waiting) await line;
+    const at = said,
+      got = await api('GET', '/api/agent-memory');
+    if (at === said) return got;
+  }
+}
 function load() {
-  known.loading ||= api('GET', '/api/agent-memory')
+  known.loading ||= readAll()
     .then(
       got => {
-        const was = known.items && JSON.stringify(known.items);
-        known.items = got.items;
+        const first = !known.items,
+          changed = first || JSON.stringify(known.items) !== JSON.stringify(got.items);
+        if (changed) known.items = got.items; // else what is on the page stays the thing you answer
         known.failed = false;
-        return was !== null && was !== JSON.stringify(got.items);
+        return changed && !first;
       },
       () => {
         known.failed = true;
@@ -85,7 +106,8 @@ const put = c => {
 const stanceOf = c => c.reply && ({ confirmed: 'right', contested: 'not-so', rejected: 'not-so' }[c.reply.stance] || c.reply.stance);
 /** What you say to a claim: 'right', 'not-so', or null to take it back. */
 async function reply(c, stance, text = '') {
-  const was = { ...c };
+  const was = { ...c },
+    mine = said + 1; // said again meanwhile, only the last counts
   Object.assign(c, {
     status: stance === 'not-so' ? 'contested' : 'held',
     reply: stance ? { stance, text } : null,
@@ -93,15 +115,12 @@ async function reply(c, stance, text = '') {
   redraw();
   try {
     const id = encodeURIComponent(c.id);
-    put(
-      (
-        await (stance
-          ? api('POST', `/api/agent-memory/${id}/reply`, { stance, text })
-          : api('POST', '/api/agent-memory/restore', { id: c.id, clearReply: true }))
-      ).item,
-    );
+    const { item } = await (stance
+      ? send('POST', `/api/agent-memory/${id}/reply`, { stance, text })
+      : send('POST', '/api/agent-memory/restore', { id: c.id, clearReply: true }));
+    if (mine === said) put(item);
   } catch (e) {
-    put(was);
+    if (mine === said) put(was);
     failed(e);
   }
   if (here() && !typing()) redraw();
@@ -110,11 +129,11 @@ async function forget(c) {
   const all = claimsOf(c.agent),
     next = all[all.indexOf(c) + 1] || all[all.indexOf(c) - 1];
   try {
-    const { trashed } = await api('DELETE', '/api/agent-memory/' + encodeURIComponent(c.id));
+    const { trashed } = await send('DELETE', '/api/agent-memory/' + encodeURIComponent(c.id));
     known.items = known.items.filter(x => x.id !== c.id);
     if (here()) go(next ? at(next) : HOME, { replace: true });
     sayUndo('Forgotten.', async () => {
-      put((await api('POST', '/api/agent-memory/restore', { id: trashed.id })).item);
+      put((await send('POST', '/api/agent-memory/restore', { id: trashed.id })).item);
       if (here()) go(at(c));
     });
   } catch (e) {
@@ -162,10 +181,12 @@ export function mount(main, r, ctx) {
   main.append(page);
   if (!known.installed) findAgents();
   if (!known.items) {
+    const slow = setTimeout(() => page.append(h('div', { class: 'mind-empty', role: 'status' }, h('p', null, 'Reading the agents’ memory'))), 600);
     load().then(() => {
+      clearTimeout(slow);
       if (!page.isConnected) return;
       if (!known.failed) return redraw();
-      page.append(
+      page.replaceChildren(
         h(
           'div',
           { class: 'mind-empty', 'data-empty': '' },
@@ -283,6 +304,12 @@ function foot(agent, count, none) {
   );
 }
 
+/** Only passages for it: it stands right of the middle, beside them. */
+function leans(c) {
+  const all = (c.evidence || []).filter(e => e.quote || e.note);
+  return all.length > 0 && all.every(e => e.for);
+}
+
 /** One claim. What speaks for it stands on the left, what speaks against it on the right. */
 function one(page, c, ctx) {
   const { onKey } = ctx;
@@ -315,7 +342,7 @@ function one(page, c, ctx) {
   }
   const why = h('p', { class: 'cm-why voice', 'data-agent': c.agent, hidden: true }),
     whyOf = (s, e) => {
-      const open = why.hidden || why.textContent !== s.notes.join('\n');
+      const open = e.currentTarget.getAttribute('aria-expanded') !== 'true';
       why.textContent = open ? s.notes.join('\n') : '';
       why.hidden = !open;
       for (const x of e.currentTarget.closest('ol').querySelectorAll('button')) x.setAttribute('aria-expanded', String(open && x === e.currentTarget));
@@ -420,7 +447,7 @@ function one(page, c, ctx) {
   );
   const canvas = threads(),
     el = h('div', {
-      class: 'claim' + ((c.evidence || []).some(e => !e.for && (e.quote || e.note)) ? '' : ' unopposed'),
+      class: 'claim' + (leans(c) ? ' unopposed' : ''),
       'data-agent': c.agent,
       'data-id': c.id,
       'data-status': c.status === 'contested' ? 'contested' : c.reply ? 'kept' : 'new',
