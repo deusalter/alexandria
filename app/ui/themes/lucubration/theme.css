@@ -267,76 +267,6 @@ html[data-theme=lucubration][data-light=day] .luc-burr {
 }
 
 /* ---------- Head: quiet floating night furniture, exact shell order ---------- */
-html[data-theme=lucubration] #head {
-  background: linear-gradient(180deg, var(--head-bg) 0%, color-mix(in srgb, var(--head-bg) 94%, transparent) 100%);
-  border-bottom: 0;
-}
-html[data-theme=lucubration] #head::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: radial-gradient(ellipse 46% 240% at 94% 110%, rgba(226, 164, 102, .26) 0%, rgba(174, 114, 62, .12) 42%, transparent 74%);
-}
-html[data-theme=lucubration][data-light=day] #head::before {
-  background: linear-gradient(90deg, rgba(255, 252, 244, .36) 0%, transparent 65%);
-}
-html[data-theme=lucubration] #head::after {
-  content: "";
-  position: absolute;
-  left: 28px;
-  right: 28px;
-  bottom: 0;
-  height: 1px;
-  pointer-events: none;
-  background: linear-gradient(90deg, transparent, var(--rule) 16%, color-mix(in srgb, var(--accent) 42%, transparent) 55%, var(--rule) 86%, transparent);
-}
-html[data-theme=lucubration] .head-row { position: relative; z-index: 2; padding: 0 16px 0 20px; gap: 12px; }
-html[data-theme=lucubration] .wordmark {
-  gap: 6px;
-  font-family: var(--f-display);
-  font-weight: 500;
-  font-size: 21px;
-  letter-spacing: .01em;
-  color: var(--head-ink);
-}
-html[data-theme=lucubration] .wordmark::before {
-  content: "";
-  width: 10px;
-  height: 10px;
-  flex: none;
-  background: var(--luc-seal-flame) center / contain no-repeat;
-}
-html[data-theme=lucubration] .place {
-  font-family: var(--f-label);
-  font-variant-caps: all-small-caps;
-  font-size: 13px;
-  letter-spacing: .03em;
-  padding: 0 7px;
-  color: var(--ground-soft);
-  opacity: 1;
-  transition: color var(--dur) var(--ease);
-}
-html[data-theme=lucubration] .place:hover { color: var(--head-ink); }
-html[data-theme=lucubration] .place.here { color: var(--ink-you); opacity: 1; }
-html[data-theme=lucubration] .place.here::after {
-  height: 2px;
-  bottom: 0;
-  background: linear-gradient(90deg, transparent, var(--accent) 20%, var(--accent) 80%, transparent);
-}
-html[data-theme=lucubration] .tool {
-  font-family: var(--f-label);
-  font-variant-caps: all-small-caps;
-  font-size: 12.5px;
-  letter-spacing: .02em;
-  padding: 6px 6px;
-  color: var(--head-ink);
-  opacity: 1;
-}
-html[data-theme=lucubration] .tool:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
-html[data-theme=lucubration] .tool .lbl { opacity: 1; color: var(--ground-soft); }
-html[data-theme=lucubration] #head #back:disabled { opacity: 1; color: var(--ground-soft); }
-html[data-theme=lucubration] #head #back:disabled .k { color: var(--ground-soft); }
 
 /* Place titles & epithets */
 html[data-theme=lucubration] .place-title {
@@ -1489,7 +1419,6 @@ html[data-theme=lucubration] .verdicts .vb {
 /* ---------- Menus, Help, Hand, Stamp, Toast ---------- */
 html[data-theme=lucubration] .menu,
 html[data-theme=lucubration] .find-results,
-html[data-theme=lucubration] #keys,
 html[data-theme=lucubration] #hand {
   background: var(--leaf);
   color: var(--ink);
@@ -1498,16 +1427,8 @@ html[data-theme=lucubration] #hand {
 }
 html[data-theme=lucubration][data-light=day] .menu,
 html[data-theme=lucubration][data-light=day] .find-results,
-html[data-theme=lucubration][data-light=day] #keys,
 html[data-theme=lucubration][data-light=day] #hand {
   box-shadow: 0 12px 36px rgba(31, 29, 26, .14);
-}
-html[data-theme=lucubration] .theme-opt.on {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-}
-html[data-theme=lucubration] #theme-menu .light-opt:disabled {
-  opacity: 1;
-  color: var(--ink-soft);
 }
 html[data-theme=lucubration] #hand .he.st-stepped-back,
 html[data-theme=lucubration] #hand .he.st-superseded,
@@ -1515,13 +1436,6 @@ html[data-theme=lucubration] #hand .he.st-silent,
 html[data-theme=lucubration] #hand .he.st-left {
   opacity: 1;
   color: var(--ink-soft);
-}
-html[data-theme=lucubration] #stamp {
-  background: var(--leaf);
-  color: var(--ink);
-  font-family: var(--f-label);
-  border-style: dashed;
-  box-shadow: 0 10px 30px rgba(4, 5, 12, .65);
 }
 html[data-theme=lucubration] .reading-body[data-arranged-by]::before {
   font-family: var(--f-label);
@@ -1547,9 +1461,6 @@ html[data-theme=lucubration] #toast {
     --gutter: 34px;
     --title-size: 46px;
   }
-  html[data-theme=lucubration] .head-row { padding: 0 14px 0 16px; gap: 10px; }
-  html[data-theme=lucubration] .place { padding: 0 6px; font-size: 12.5px; }
-  html[data-theme=lucubration] .tool { padding: 6px 6px; font-size: 12px; }
   html[data-theme=lucubration] .where { padding: 20px 36px 0; }
   html[data-theme=lucubration] .page.library .lib-top { padding-right: 36px; }
   html[data-theme=lucubration] .lib-detail { height: 210px; padding: 16px 36px 18px; gap: 28px; }
@@ -1684,5 +1595,3 @@ html[data-theme=lucubration] #toast {
 }
 
 /* the menus' small words (a graph's theme, "default", the condition names) stay at 4.5:1 or better */
-html[data-theme=lucubration] #theme-menu small,
-html[data-theme=lucubration] #theme-menu .light-opt small { opacity: 1; color: var(--ink-soft); }

@@ -145,112 +145,7 @@ html[data-theme=selvedge] .k {
 }
 
 /* ── Top navigation: woven selvedge header band (never moved or reordered) ─ */
-html[data-theme=selvedge] #head {
-  background: var(--head-bg);
-  border-bottom: 1px dashed color-mix(in srgb, var(--ink) 38%, transparent);
-}
-html[data-theme=selvedge] #head::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 4px;
-  pointer-events: none;
-  background: repeating-linear-gradient(
-    90deg,
-    #1023a9 0 10px, #2d4fe6 10px 18px,
-    #ae064b 18px 28px, #ea1c62 28px 34px,
-    #e88800 34px 44px, #ffbe0a 44px 50px,
-    #00664e 50px 60px, #00a46c 60px 66px,
-    #5f1893 66px 76px, #9a4dea 76px 82px,
-    #d92116 82px 92px, #0066c2 92px 102px
-  );
-  opacity: .88;
-}
-html[data-theme=selvedge][data-light=night] #head::before {
-  opacity: .72;
-}
-html[data-theme=selvedge] .head-row {
-  padding: 4px 20px 0 22px;
-  gap: 18px;
-}
-html[data-theme=selvedge] .wordmark {
-  font-family: var(--f-display);
-  font-size: 24px;
-  line-height: 1;
-  letter-spacing: .01em;
-  color: var(--ink);
-  background: var(--sv-paper);
-  padding: 4px 10px 3px;
-  border: 1px solid var(--sv-paper-edge);
-}
-html[data-theme=selvedge] .places {
-  gap: 2px;
-}
-html[data-theme=selvedge] .place {
-  font-family: var(--f-label);
-  font-weight: 600;
-  font-size: 12.5px;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-  padding: 0 10px;
-  opacity: .74;
-}
-html[data-theme=selvedge] .place .n {
-  font-family: var(--f-label);
-  font-weight: 700;
-  font-size: 11px;
-  color: var(--accent-ink);
-  opacity: .85;
-}
-html[data-theme=selvedge] .place:hover,
-html[data-theme=selvedge] .place.here {
-  opacity: 1;
-  color: var(--head-ink);
-}
-html[data-theme=selvedge] .place.here::after {
-  height: 3px;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
-  background: linear-gradient(90deg, var(--p-you) 0 18%, var(--accent) 18% 100%);
-}
-html[data-theme=selvedge] .head-tools {
-  gap: 2px;
-}
-html[data-theme=selvedge] .tool {
-  font-family: var(--f-label);
-  font-weight: 600;
-  font-size: 12px;
-  letter-spacing: .06em;
-  text-transform: uppercase;
-  padding: 6px 8px;
-}
-@media (max-width: 1400px) {
-  html[data-theme=selvedge] .head-row { gap: 10px; padding: 4px 14px 0 16px; }
-  html[data-theme=selvedge] .place { padding: 0 7px; font-size: 11.5px; letter-spacing: .05em; }
-  html[data-theme=selvedge] .tool { padding: 6px 6px; font-size: 11.5px; }
-  html[data-theme=selvedge] .wordmark { font-size: 21px; padding: 3px 8px; }
-}
 /* Head & panel contrast: keep disabled Back, labels, menu subtext, and accent text >= 4.5:1 day & night */
-html[data-theme=selvedge] #head #back:disabled {
-  opacity: 1;
-  color: var(--ink-soft);
-}
-html[data-theme=selvedge] #head #back:disabled .k {
-  color: var(--ink-soft);
-  border-bottom-color: var(--rule);
-}
-html[data-theme=selvedge] .tool .lbl {
-  opacity: 1;
-  color: var(--ink-soft);
-}
-html[data-theme=selvedge] .theme-opt .tn small,
-html[data-theme=selvedge] #theme-menu .light-opt small {
-  opacity: 1;
-  color: var(--ink-soft);
-}
 html[data-theme=selvedge] .fnref,
 html[data-theme=selvedge] .fnmark,
 html[data-theme=selvedge] .he .hw,
@@ -298,39 +193,21 @@ html[data-theme=selvedge] .place-title .ep {
 /* ── Menus, Help, Hand, Stamp, Toast ─────────────────────────────────────── */
 html[data-theme=selvedge] .menu,
 html[data-theme=selvedge] .find-results,
-html[data-theme=selvedge] #keys,
 html[data-theme=selvedge] #hand {
   background: var(--leaf);
   border-color: var(--ink);
   box-shadow: inset 0 3px 0 0 var(--accent);
 }
-html[data-theme=selvedge] .menu-foot,
-html[data-theme=selvedge] #keys td {
+html[data-theme=selvedge] .menu-foot {
   border-color: var(--rule);
   border-style: dashed;
 }
-html[data-theme=selvedge] #keys h2,
 html[data-theme=selvedge] .hand-head h2 {
   font-family: var(--f-display);
   font-size: 28px;
   text-transform: none;
   letter-spacing: 0;
 }
-html[data-theme=selvedge] #keys th {
-  font-family: var(--f-label);
-  font-weight: 700;
-  color: var(--accent-ink);
-}
-html[data-theme=selvedge] #stamp {
-  background: var(--sv-paper);
-  color: var(--ink);
-  font-family: var(--f-label);
-  font-size: 13px;
-  border: 1.5px dashed var(--p-claude);
-  padding: 8px 14px;
-}
-html[data-theme=selvedge] #stamp[data-agent=codex] { border-color: var(--p-codex); }
-html[data-theme=selvedge] #stamp[data-agent=antigravity] { border-color: var(--p-antigravity); }
 html[data-theme=selvedge] .reading-body[data-arranged-by]::before {
   font-family: var(--f-label);
   font-weight: 600;
@@ -1217,7 +1094,7 @@ html[data-theme=selvedge] .sv-bay-btn.has-hit .sv-bay-dot {
 .sv-orn-selvedge {
   position: fixed;
   right: 0;
-  top: 52px;
+  top: var(--bar-h);
   bottom: 0;
   width: calc(10px * var(--ax-scale, 1));
   pointer-events: none;
@@ -1239,7 +1116,7 @@ html[data-theme=selvedge][data-light=night] .sv-orn-selvedge {
 .sv-orn-warp {
   position: fixed;
   left: 0;
-  top: 52px;
+  top: var(--bar-h);
   bottom: 0;
   width: var(--sv-warp-w);
   pointer-events: none;
@@ -1308,7 +1185,7 @@ html[data-theme=selvedge][data-light=night] .sv-orn-warp {
 .sv-loom-rail {
   position: fixed;
   left: 0;
-  top: 52px;
+  top: var(--bar-h);
   bottom: 0;
   width: var(--sv-warp-w);
   pointer-events: none;

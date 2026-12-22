@@ -71,7 +71,6 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .finds { display: grid; grid-template: minmax(0, 1fr) calc(56 * var(--u)) / minmax(0, 1fr); }
 .fd-foot { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 var(--edge); }
 /* What an agent just did is said above the row of kinds, not over it. */
-html[data-surface=discovery] #stamp { bottom: calc(56 * var(--u) + var(--s-2)); max-width: calc(50vw - 170 * var(--u) - 32px); }
 .fd-kinds { display: flex; gap: var(--s-4); font: var(--t-2)/1.35 var(--f-label); }
 .fd-kinds a { text-decoration: none; color: var(--ground-soft); }
 .fd-kinds a.on, .fd-kinds a:hover { color: var(--ground-ink); }
@@ -125,8 +124,11 @@ html[data-surface=discovery] #stamp { bottom: calc(56 * var(--u) + var(--s-2)); 
 /* ---------- the Graph ---------- */
 .mind.graph { overflow: visible; }
 .mind .graph-stage { height: 100%; border: 0; }
-html[data-surface=graph] #main :is(.gfoot, .gc, .gc-over, .mind-empty, #stamp) { pointer-events: auto; }
-body.graph-wide #head { display: none; }
+html[data-surface=graph] #main :is(.gfoot, .gc, .gc-over, .mind-empty) { pointer-events: auto; }
+body.graph-wide #head { pointer-events: none; background: none; }
+body.graph-wide #head::after, body.graph-wide #head > :not(#stamp) { display: none; }
+body.graph-wide #stamp { pointer-events: auto; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
+body.graph-wide #main { top: 0; }
 /* One line at the foot, on a slip of the theme's own paper, so it can be read over any drawing. */
 .gfoot { position: absolute; left: var(--s-5); bottom: var(--s-4); z-index: 3; display: flex; align-items: center; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); }
 .gfoot .mbt, .gfoot-find { height: calc(40 * var(--u)); }
@@ -144,7 +146,6 @@ body.graph-wide #head { display: none; }
 .gfoot-hits button:focus-visible, .gc-ties button:focus-visible, .gc-end:focus-visible { outline-offset: -2px; }
 .gc-kind { font: var(--t-1)/1.35 var(--f-label); color: var(--ink-soft); }
 .gc-to { font: var(--t-3)/1.35 var(--f-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.graph-stage #stamp { position: absolute; left: auto; right: var(--s-5); bottom: var(--s-4); top: auto; margin: 0; z-index: 3; }
 /* The card is a leaf of the book the thing is in: its cloth shows behind the outer edge. */
 .gc { position: absolute; right: var(--s-5); top: var(--s-5); bottom: calc(72 * var(--u)); height: fit-content; max-height: calc(100% - 96 * var(--u)); width: calc(344 * var(--u)); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); z-index: 2; box-shadow: inset calc(-8 * var(--u)) 0 0 var(--cloth, transparent); overflow: auto; }
 .gc[hidden] { display: none; }

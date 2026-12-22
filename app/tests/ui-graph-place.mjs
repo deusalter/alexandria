@@ -105,9 +105,9 @@ try {
     await page.waitForFunction(() => document.activeElement?.className === 'gfoot-find');
     await page.keyboard.press('Escape');
     await key('f');
-    await page.waitForFunction(() => !document.getElementById('head').getClientRects().length);
+    await page.waitForFunction(() => !document.getElementById('places').getClientRects().length);
     await key('f');
-    await page.waitForFunction(() => document.getElementById('head').getClientRects().length);
+    await page.waitForFunction(() => document.getElementById('places').getClientRects().length);
   });
 
   await runner.check('Ask is a question to a real agent, and nothing is offered in an agent’s name', async () => {
@@ -123,7 +123,7 @@ try {
       const list = [{ agent: 'codex', verb: 'ink', target: null, params: { condition: 'chart' }, reason: 'A paper plate.' }];
       hand.direct([{ agent: 'codex', verb: 'graph.direct', target: { graph: 'celestial' }, params: { list }, reason: 'A paper plate.' }]);
     });
-    const stamp = page.locator('.graph-stage #stamp');
+    const stamp = page.locator('#stamp');
     await stamp.waitFor();
     must(/Codex/.test(await stamp.textContent()), 'nobody signed it');
     await stamp.locator('text=Step back').click();

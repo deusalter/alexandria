@@ -2,6 +2,7 @@
 import { showLastAnswer } from './ask.js';
 import { A, agentName, date } from './archive.js';
 import { on } from './bus.js';
+import { commands } from './commands.js';
 import { h, lead } from './dom.js';
 import { PLACES, go, openTarget, parse, placeName, trail } from './router.js';
 import { state } from './state.js';
@@ -27,7 +28,7 @@ function build() {
     const w = A.get(a.workId);
     out.push({ kind: 'Your note', label: a.note, sub: w ? (w.short || w.title) : '', hash: a.textId ? '#reader/' + a.textId + '?at=' + a.id : '#library/' + a.workId, you: true });
   });
-  (A.memories || []).forEach(m => out.push({ kind: 'Your memory', label: m.title || lead((m.text || [])[0], 24).lead, sub: date(m.date), hash: '#human-memory/' + m.id, you: true }));
+  (A.memories || []).forEach(m => out.push({ kind: 'Notes', label: m.title || lead((m.text || [])[0], 24).lead, sub: date(m.date), hash: '#human-memory/' + m.id, you: true }));
   (A.agents || []).forEach(ag => ['understanding', 'interpretations', 'hypotheses', 'research'].forEach(k => ((ag.memory && ag.memory[k]) || []).forEach(x =>
     out.push({ kind: ag.name, label: x.title || x.claim || x.text || x.statement || x.question || '', hash: '#agent-memory/' + ag.id + '/' + x.id, agent: ag.id }))));
   (A.discoveries || []).forEach(d => out.push({ kind: 'Discovery', label: d.title, sub: agentName(d.agent), hash: '#discovery/' + d.id, agent: d.agent }));
@@ -58,7 +59,8 @@ function draw() {
   } else {
     const words = norm(q).split(/\s+/).filter(Boolean);
     const hits = [];
-    for (const x of index) {
+    const can = commands().filter(c => c.group !== 'Go').map(c => ({ kind: 'Do', label: c.name, key: norm(c.name), run: c.run }));
+    for (const x of index.concat(can)) {
       if (!words.every(w => x.key.includes(w))) continue;
       const l = norm(x.label);
       hits.push({ x, score: (l.startsWith(words[0]) ? 0 : l.includes(words[0]) ? 1 : 2) + (x.kind === 'Place' ? -1 : 0) + (x.kind === 'Book' || x.kind === 'Manuscript' ? 0 : 0.5) });
@@ -76,6 +78,7 @@ function draw() {
 function choose() {
   const x = items[chosen]; if (!x) return;
   goTo(false, true);
+  if (x.run) { x.run(); return; }
   if (x.answer) { showLastAnswer(); return; }
   if (x.back) { history.go(-x.back); return; }
   go(x.hash);
@@ -110,5 +113,4 @@ export const goToOpen = () => !document.getElementById('goto').hidden;
 
 // What is in the archive changed: the list is made again when it is next opened.
 on('archive:changed', () => { index = null; });
-document.addEventListener('mousedown', e => { if (goToOpen() && !e.target.closest('#goto, #goto-btn')) goTo(false); });
-document.getElementById('goto-btn').addEventListener('click', e => { e.stopPropagation(); goTo(); });
+document.addEventListener('mousedown', e => { if (goToOpen() && !e.target.closest('#goto, #to-search')) goTo(false); });

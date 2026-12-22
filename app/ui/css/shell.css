@@ -32,51 +32,27 @@ a { color: inherit; }
 button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
 .label { font-family: var(--f-label); font-size: var(--label-size); text-transform: var(--label-case); letter-spacing: var(--label-track); color: var(--soft); }
 /* Things that sit on the leaf (the page) take the leaf's inks; things on the ground take the ground's. */
-.column, .lib-detail, .menu, #hand, #keys, .summon.composer, .entry, .find-results, .margin.right, .disc, #stamp { color: var(--ink); --soft: var(--ink-soft); }
+.column,
+.lib-detail,
+.menu,
+#hand,
+.summon.composer,
+.entry,
+.find-results,
+.margin.right,
+.disc { color: var(--ink); --soft: var(--ink-soft); }
 .k { font-family: var(--f-mono); font-size: .86em; color: var(--accent); }
 
 #ornament { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; }
 
 /* ---------- the head: places, back, ask, theme, the hand, help. Same place in every theme. ---------- */
-#head { position: fixed; top: 0; left: 0; right: 0; height: 52px; z-index: 30; background: var(--head-bg); color: var(--head-ink);
-  border-bottom: var(--rule-w) var(--rule-style) var(--rule); transition: opacity var(--dur) var(--ease); }
-.head-row { display: flex; align-items: center; height: 100%; padding: 0 22px 0 28px; gap: 26px; }
-.wordmark { font-family: var(--f-display); font-size: 21px; text-decoration: none; white-space: nowrap; }
-.places { display: flex; gap: 4px; height: 100%; align-items: stretch; flex: 1; }
-.place { display: flex; align-items: center; gap: 6px; padding: 0 12px; text-decoration: none; font-family: var(--f-label); font-size: 13.5px; white-space: nowrap; position: relative; color: var(--head-ink); }
-.place .n { font-family: var(--f-mono); font-size: 10.5px; color: var(--ground-soft); }
-.place:hover { color: var(--head-ink); }
-.place.here { color: var(--head-ink); }
-.place.here::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 3px; background: var(--accent); }
-.head-tools { display: flex; align-items: center; gap: 4px; }
-.tool { font-family: var(--f-label); font-size: 13px; padding: 7px 10px; white-space: nowrap; color: var(--head-ink); }
-.tool:hover { background: color-mix(in srgb, var(--head-ink) 8%, transparent); }
-.tool:disabled { opacity: .35; cursor: default; background: none; }
-.tool .lbl { color: var(--ground-soft); margin-right: 2px; }
-#back-label { display: inline-block; vertical-align: bottom; }
-#theme-name[data-chosen-by]:not([data-chosen-by=""]) { text-decoration: underline dashed var(--accent); text-underline-offset: 4px; }
-#theme-name[data-chosen-by]:not([data-chosen-by=""])::after { content: "*"; color: var(--accent); }
-.switch { position: relative; }
 .menu { position: absolute; right: 0; top: 44px; width: 420px; background: var(--leaf); color: var(--ink); border: var(--rule-w) solid var(--ink); z-index: 40; padding: 6px 0; }
-.theme-opt { display: grid; grid-template-columns: 58px 1fr; grid-template-rows: auto auto; column-gap: 14px; width: 100%; text-align: left; padding: 10px 16px; }
-.theme-opt:hover, .theme-opt.on { background: color-mix(in srgb, var(--ink) 7%, transparent); }
-.theme-opt:focus-visible { outline: 1px solid var(--ink); outline-offset: -3px; }
-.theme-opt .tn { font-family: var(--f-label); font-size: 15px; font-weight: 600; }
-.theme-opt .tn small { font-weight: 400; color: var(--ink-soft); margin-left: .5em; font-size: .8em; }
 /* The theme menu: name and swatch, two columns, every theme in view at 1280 x 800. */
-#theme-menu { width: 452px; padding: 6px; display: grid; grid-template-columns: 1fr 1fr; gap: 2px; }
-#theme-menu[hidden] { display: none; }
-#theme-menu .theme-opt { grid-template-columns: 30px 1fr; grid-template-rows: auto; align-items: center; column-gap: 11px; padding: 8px 10px; }
-#theme-menu .swatch { display: flex; height: 20px; border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); }
-#theme-menu .swatch i { flex: 1; }
-#theme-menu .tn { font-size: 14px; line-height: 1.25; }
 
 /* Navigation gets out of the way while reading or writing; the pointer near the top brings it back. */
-body.quiet #head, body.chrome-quiet #head { opacity: .16; }
-body.quiet #head:hover, body.chrome-quiet #head:hover, body.quiet #head:focus-within { opacity: 1; }
 
 /* ---------- main ---------- */
-#main { position: fixed; top: 52px; left: 0; right: 0; bottom: 0; z-index: 1; outline: none; }
+#main { position: fixed; top: var(--bar-h); left: 0; right: 0; bottom: 0; z-index: 1; outline: none; }
 .page { position: relative; height: 100%; }
 .scroller { height: 100%; overflow-y: auto; overflow-x: hidden; }
 .scroller-y { overflow-y: auto; min-height: 0; }
@@ -309,7 +285,6 @@ html[data-theme] .page.memory .mi:not(:has(.md)) .mk,
 /* With the hand open, the graph gives it room instead of lying under it. */
 html[data-surface=graph] body.hand-open .graph-stage { margin-right: 380px; }
 html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 272px; }
-.legend-btn { text-decoration: underline; text-underline-offset: 3px; }
 .graph-veil { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; transition: opacity .5s ease; }
 #graph-host[data-state=ready] .graph-veil { opacity: 0; }
 .gv-name { font: 400 calc(var(--title-size) * .9) var(--f-display); color: var(--ground-soft, var(--ink-soft)); opacity: .35; animation: gv-breathe 3.2s ease-in-out infinite; }
@@ -317,7 +292,7 @@ html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 2
 @media (prefers-reduced-motion: reduce) { .gv-name { animation: none; } #graph-host .graph-frame, .graph-veil { transition: none; } }
 
 /* ---------- the hand, the stamp, help, toast ---------- */
-#hand { position: fixed; top: 52px; right: 0; bottom: 0; width: 380px; z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: 18px 22px 40px; font-family: var(--f-label); }
+#hand { position: fixed; top: var(--bar-h); right: 0; bottom: 0; width: 380px; z-index: 28; overflow-y: auto; background: var(--leaf); color: var(--ink); border-left: 1px solid var(--ink); padding: 18px 22px 40px; font-family: var(--f-label); }
 .hand-head { display: flex; justify-content: space-between; align-items: baseline; }
 .hand-head h2 { font: 400 26px var(--f-display); margin: 0; }
 .hand-head .x { font-size: 12px; color: var(--ink-soft); }
@@ -338,24 +313,10 @@ html[data-surface=graph] body.hand-open.hand-slim .graph-stage { margin-right: 2
 .views { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .given { margin-top: 22px; }
 .given pre { font: 11px/1.45 var(--f-mono); white-space: pre-wrap; background: color-mix(in srgb, var(--ink) 5%, transparent); padding: 10px; max-height: 300px; overflow: auto; }
-#stamp { position: fixed; left: 24px; bottom: 20px; z-index: 27; font: 13px var(--f-label); background: var(--leaf); color: var(--ink); border: 1.5px dashed var(--p-claude); padding: 8px 12px; }
-#stamp[data-agent=codex] { border-color: var(--p-codex); } #stamp[data-agent=antigravity] { border-color: var(--p-antigravity); }
-#stamp b { font-weight: 600; }
-#stamp button { text-decoration: underline; font-size: 12.5px; }
-body.holding #stamp { border-style: solid; border-color: var(--ink); }
-#keys { position: fixed; top: 60px; right: 24px; width: min(560px, calc(100vw - 48px)); max-height: calc(100vh - 76px); overflow: auto; z-index: 45; background: var(--leaf); color: var(--ink); border: 1px solid var(--ink); padding: 12px 18px; font-family: var(--f-label); }
-#keys .keys-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-#keys .keys-close { min-height: 28px; padding: 2px 6px; font-size: 12px; color: var(--ink-soft); }
-#keys .keys-close:hover { color: var(--ink); }
-#keys h2 { font: 400 22px var(--f-display); margin: 3px 0 5px; }
-#keys .kp { font-size: 13px; line-height: 1.38; margin: 3px 0; }
-#keys table { border-collapse: collapse; width: 100%; font-size: 13px; }
-#keys th { text-align: left; font: 12.5px var(--f-mono); color: var(--accent); padding: 2px 14px 2px 0; white-space: nowrap; vertical-align: top; }
-#keys td { padding: 2px 0; border-bottom: 1px solid var(--rule); }
 #toast { position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 50; background: var(--ink); color: var(--leaf); font: 14px var(--f-label); padding: 10px 16px; max-width: 760px; }
 .err { padding: 40px; color: var(--accent); }
 
-@media (max-width: 1500px) { :root { --margin-w: 250px; --gutter: 40px; } .place .n { display: none; } }
+@media (max-width: 1500px) { :root { --margin-w: 250px; --gutter: 40px; } }
 .mk-agent .xref, .mk-agent a { color: inherit; border-bottom-color: color-mix(in srgb, currentColor 40%, transparent); }
 .summon.answer .asked-q { color: inherit; }
 button { text-transform: inherit; letter-spacing: inherit; }
@@ -400,70 +361,38 @@ html[data-surface=graph] #main { pointer-events: none; }
 
 /* the head at narrower windows: the same controls in the same order, tighter. Plain weight, so a theme's own
    head sizes win; the head is then fitted by core.js (AX.fitHead), which condenses step by step. */
-@media (max-width: 1500px) {
-  .tool .lbl { display: none; }
-  .place { padding: 0 7px; letter-spacing: .02em; }
-  .tool { padding: 7px 6px; letter-spacing: .02em; }
-  .wordmark { letter-spacing: .08em; }
-}
-@media (max-width: 1340px) { .place, .tool { font-size: 12.5px; } .place { padding: 0 5px; } }
 
 /* head icons and the theme chip: shown only when the head is condensed */
-#head .ico { display: none; vertical-align: -3px; }
-#goto-btn .ico { display: inline-block; margin-right: 1px; }
-#theme-chip { display: none; width: 18px; height: 12px; border: 1px solid color-mix(in srgb, var(--head-ink) 40%, transparent); vertical-align: -1px; margin-right: 4px; }
-#theme-chip i { display: inline-block; width: 33.33%; height: 100%; }
 /* condensed steps (set on <html> as data-head by AX.fitHead); hiding wins over any theme.
    Tools: w (words) > s1 (short tool words) > s2 (tighter spacing) > c1 (tool icons) > c2 (theme swatch)
    > c3 (Back arrow only) > c4 (no wordmark). The open texts have their own dial, data-sub (full > book > none). */
-#head .ts { display: none; }
-html[data-head=s1] #head .tl, html[data-head=s2] #head .tl, html[data-head=s3] #head .tl, html[data-head=s4] #head .tl, html[data-head=c1] #head .tl, html[data-head=c2] #head .tl, html[data-head=c3] #head .tl, html[data-head=c4] #head .tl { display: none !important; }
-html[data-head=s1] #head .ts, html[data-head=s2] #head .ts, html[data-head=s3] #head .ts, html[data-head=s4] #head .ts, html[data-head=c1] #head .ts, html[data-head=c2] #head .ts, html[data-head=c3] #head .ts, html[data-head=c4] #head .ts { display: inline !important; }
-html[data-head=s2] .head-row, html[data-head=s3] .head-row, html[data-head=s4] .head-row, html[data-head=c1] .head-row, html[data-head=c2] .head-row, html[data-head=c3] .head-row, html[data-head=c4] .head-row { gap: 12px !important; padding-left: 16px !important; padding-right: 10px !important; }
-html[data-head=s2] #head .place, html[data-head=s3] #head .place, html[data-head=s4] #head .place, html[data-head=c1] #head .place, html[data-head=c2] #head .place, html[data-head=c3] #head .place, html[data-head=c4] #head .place { padding: 0 4px !important; letter-spacing: 0 !important; }
-html[data-head=s2] #head .tool, html[data-head=s3] #head .tool, html[data-head=s4] #head .tool, html[data-head=c1] #head .tool, html[data-head=c2] #head .tool, html[data-head=c3] #head .tool, html[data-head=c4] #head .tool { padding: 6px 5px !important; letter-spacing: 0 !important; }
-html[data-head=c1] #head .tool .tw, html[data-head=c2] #head .tool .tw, html[data-head=c3] #head .tool .tw, html[data-head=c4] #head .tool .tw { display: none !important; }
-html[data-head=c1] #head .ico, html[data-head=c2] #head .ico, html[data-head=c3] #head .ico, html[data-head=c4] #head .ico { display: inline-block !important; }
-html[data-head=s1] #head .tool .lbl, html[data-head=s2] #head .tool .lbl, html[data-head=s3] #head .tool .lbl, html[data-head=s4] #head .tool .lbl, html[data-head=c1] #head .tool .lbl, html[data-head=c2] #head .tool .lbl, html[data-head=c3] #head .tool .lbl, html[data-head=c4] #head .tool .lbl { display: none !important; }
-html[data-head=c1] #head .place .n, html[data-head=c2] #head .place .n, html[data-head=c3] #head .place .n, html[data-head=c4] #head .place .n { display: none !important; }
-html[data-head=c2] #theme-name, html[data-head=c3] #theme-name, html[data-head=c4] #theme-name { display: none !important; }
-html[data-head=c2] #theme-chip, html[data-head=c3] #theme-chip, html[data-head=c4] #theme-chip { display: inline-block !important; }
-html[data-head=c3] #back-label, html[data-head=c4] #back-label { display: none !important; }
-html[data-head=s4] #head .wordmark, html[data-head=c4] #head .wordmark { display: none !important; }
-html[data-head=s3] #back-label .bl-more, html[data-head=s4] #back-label .bl-more, html[data-head=c1] #back-label .bl-more, html[data-head=c2] #back-label .bl-more { display: none !important; }
-html[data-head=c4] #head .place { font-size: 12px !important; }
 /* Back names its destination whole, or (at c3, c4) not at all: never cut */
-#head #back-label { max-width: none !important; overflow: visible !important; text-overflow: clip !important; display: inline-block; vertical-align: bottom; white-space: nowrap; }
 /* the disabled Back stays legible */
-#head #back:disabled { opacity: .6; }
 
 /* the open text beside its place in the head: whole words, legible (at least 11.5 px, the place word's own ink, no fading) */
-#head .place .sub { display: none; font-size: 11.5px !important; line-height: 1; letter-spacing: 0 !important; text-transform: none !important; font-style: normal; font-weight: 400; white-space: nowrap; max-width: none !important; overflow: visible !important; color: inherit !important; opacity: 1 !important; margin-left: 4px; vertical-align: baseline; }
-html[data-sub=full] #head .place .sub, html[data-sub=book] #head .place .sub { display: inline-block !important; }
-html[data-sub=book] #head .place .sub .sl { display: none !important; }
 
 /* the Theme menu's light row */
-#theme-menu .light-row { grid-column: 1 / -1; display: flex; gap: 2px; border-top: 1px solid var(--rule); margin-top: 4px; padding-top: 6px; }
-#theme-menu .light-opt { flex: 1; min-height: 32px; font: 13.5px var(--f-label); text-align: left; padding: 6px 10px; }
-#theme-menu .light-opt small { color: var(--ink-soft); margin-left: .5em; }
-#theme-menu .light-opt.on { background: color-mix(in srgb, var(--ink) 9%, transparent); }
-#theme-menu .light-opt:disabled { opacity: .35; cursor: default; }
 
 /* one focus ring, the skeleton's: every theme, every condition; never the selected look */
 :focus-visible { outline: 2px solid var(--focus, var(--accent)) !important; outline-offset: 2px !important; box-shadow: 0 0 0 4px var(--focus-halo, color-mix(in srgb, var(--leaf) 85%, transparent)) !important; }
 #main:focus-visible, .manuscript:focus-visible, .graph-frame:focus-visible { outline: none !important; box-shadow: none !important; }
-#head :focus-visible { outline-color: var(--focus-head, var(--focus, var(--accent))) !important; box-shadow: 0 0 0 4px var(--head-bg) !important; }
 
 /* targets: every control at least 28 px tall */
-#head .tool, .sort, #hand button, .ask-a, .selbar button, .open-btn, .ms-link, .theme-opt, .disc-list button, .am-index button { min-height: 28px; }
-:where(#head) .wordmark { display: inline-flex; align-items: center; min-height: 28px; }
+.sort,
+#hand button,
+.ask-a,
+.selbar button,
+.open-btn,
+.ms-link,
+.disc-list button,
+.am-index button { min-height: 28px; }
 .sort { padding: 5px 0; }
 
 /* the selection bar hides when hidden */
 .selbar[hidden] { display: none !important; }
 
 /* Go to (G): one field over everything. Styled by tokens only. */
-#goto { position: fixed; z-index: 45; top: 64px; left: 50%; transform: translateX(-50%); width: min(640px, 94vw); max-height: min(560px, calc(100vh - 96px)); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border: var(--rule-w) solid var(--ink); box-shadow: 0 14px 40px rgba(0, 0, 0, .22); }
+#goto { position: fixed; z-index: 45; top: calc(var(--bar-h) + 12px); left: 50%; transform: translateX(-50%); width: min(640px, 94vw); max-height: min(560px, calc(100vh - 96px)); display: flex; flex-direction: column; background: var(--leaf); color: var(--ink); border: var(--rule-w) solid var(--ink); box-shadow: 0 14px 40px rgba(0, 0, 0, .22); }
 #goto[hidden] { display: none; }
 #goto .go-input { font: 18px var(--f-label); padding: 14px 16px; border: 0; border-bottom: 1px solid var(--rule); background: transparent; color: var(--ink); }
 #goto .go-list { list-style: none; margin: 0; padding: 4px 0; overflow-y: auto; }
@@ -484,13 +413,9 @@ html[data-sub=book] #head .place .sub .sl { display: none !important; }
 .shelf:focus-visible { outline-offset: -4px !important; }
 /* the graph chooser: two groups */
 /* Prevent older per-theme opacity workarounds from stacking on top of --ink-soft / --ground-soft. */
-html[data-theme] #head .tool .lbl,
-html[data-theme] #theme-menu .theme-opt .tn small,
-html[data-theme] #theme-menu .light-opt small,
 html[data-theme] .page.memory .modes a,
 html[data-theme] .page.memory .agent-switch a { opacity: 1; }
 /* the key numbers live in Help and in each place's tooltip, not before every name */
-.place .n { display: none; }
 
 /* the shelf is one Tab stop: on keyboard focus only, a small key cue inside the focus frame */
 .shelf:focus-visible::after { content: "\2190 \2192  choose  \00b7  Enter  open"; white-space: pre; position: absolute; z-index: 6; top: 6px; right: 8px; pointer-events: none;
@@ -510,9 +435,6 @@ html[data-theme] .page.memory .agent-switch a { opacity: 1; }
 body.holding iframe, body.holding .graph-frame { pointer-events: none !important; }
 
 /* the stamp's two controls: real buttons, 28 px, spaced */
-#stamp .st-btn { min-height: 28px; padding: 4px 10px; margin-left: 10px; font: inherit; font-size: 12.5px; text-decoration: none; border: 1px solid color-mix(in srgb, var(--ink) 35%, transparent); background: transparent; color: var(--ink); vertical-align: middle; }
-#stamp .st-btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
-#stamp .hold-btn:active, body.holding #stamp .hold-btn { background: color-mix(in srgb, var(--ink) 14%, transparent); }
 
 /* Large monitors: the reading page grows with --ax-scale (1 up to 1600 px wide, 1.5 at 2560). Type, measure and
    margins grow together, so a line keeps its 60-75 characters. Margin layout divides by the zoom (reader.js). */
@@ -546,7 +468,7 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
 
 /* Ask an agent: works on every place, with up to three short suggestions and one-line change results */
 .summon.composer.summon-bar,
-.summon.changed.summon-bar { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); z-index: 44; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); border: var(--rule-w) solid var(--ink); padding: 14px 16px; box-shadow: 0 14px 40px rgba(0, 0, 0, .22); font-family: var(--f-label); }
+.summon.changed.summon-bar { position: fixed; top: calc(var(--bar-h) + 12px); left: 50%; transform: translateX(-50%); width: min(560px, calc(100vw - 32px)); z-index: 44; background: var(--leaf); color: var(--ink); --soft: var(--ink-soft); border: var(--rule-w) solid var(--ink); padding: 14px 16px; box-shadow: 0 14px 40px rgba(0, 0, 0, .22); font-family: var(--f-label); }
 .summon.composer .ask-top,
 .summon.changed .ask-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
 .summon.composer .ask-top .label,
@@ -570,10 +492,3 @@ body.holding iframe, body.holding .graph-frame { pointer-events: none !important
   .lib-pull { margin: 8px 24px 0; }
 }
 
-/* Large monitors (>= 2200 px): scale the head bar so navigation keeps pace with --ax-scale without affecting 1280-1920. */
-@media (min-width: 2200px) {
-  #head { zoom: 1.25; }
-  #main, #hand { top: 65px; }
-  #keys { top: 74px; max-height: calc(100vh - 90px); }
-  #goto, .summon.composer.summon-bar, .summon.changed.summon-bar { top: 78px; }
-}

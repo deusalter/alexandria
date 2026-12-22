@@ -4,7 +4,7 @@ You are an independent reviewer on the Alexandria design exploration. You did no
 
 Work alone; do not spawn subagents. **Do not modify any prototype, study or shared file.** You write only inside `design/reviews/` (your review file plus an evidence folder `design/reviews/evidence/<your-review-id>/` for screenshots you take).
 
-First action (model selection is being verified): from the repo root `C:\Users\abhin\.t3\projects\alexandria`, run
+First action (model selection is being verified): from the repo root `~\.t3\projects\alexandria`, run
 `mkdir -p design/docs/agents && echo "<your exact model id>" > design/docs/agents/review-<your-review-id>.txt`
 
 ## Context to read first

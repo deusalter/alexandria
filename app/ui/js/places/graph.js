@@ -11,7 +11,8 @@ import { on } from '../bus.js';
 import { h } from '../dom.js';
 import { goTo, goToOpen } from '../goto.js';
 import { hand } from '../hand.js';
-import { onKey, toggleKeys } from '../keys.js';
+import { commandFor, keyName, run } from '../commands.js';
+import { onKey } from '../keys.js';
 import { openMenu } from '../mind/menu.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { PLACES, back, go, redraw } from '../router.js';
@@ -163,15 +164,15 @@ function forwardKeys(win) {
   win.addEventListener('keydown', e => {
     if (forwardingD) return;
     if (typing(e.target) && !e.altKey) return;
-    if (e.ctrlKey || e.metaKey) return;
+    if (e.ctrlKey || e.metaKey) { const c = commandFor(keyName(e)); if (c) { stop(e); if (G.frame) G.frame.blur(); window.focus(); c.run(); } return; }
     if (e.altKey && e.key === 'ArrowLeft') { stop(e); back(); return; }
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
-    if (e.key === '?') { stop(e); toggleKeys(); return; }
+    if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'Escape') {
       if (closeGraphSelection()) { stop(e); return; }
       if (askOpen()) { stop(e); closeAsk(); return; }
       if (goToOpen()) { stop(e); goTo(false); return; }
-      if (!document.getElementById('keys').hidden || !document.getElementById('hand').hidden) { stop(e); if (!document.getElementById('keys').hidden) toggleKeys(false); else hand.toggle(false); return; }
+      if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
     }
     if ((e.key === 'u' || e.key === 'U') && hand.anyActive()) { stop(e); if (!e.repeat) hand.untouched(true); return; }
     if ((e.key === 'h' || e.key === 'H') && !e.altKey) { stop(e); hand.toggle(); return; }
@@ -197,13 +198,8 @@ G.hide = function () {
   if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame.blur(); window.focus(); document.body.focus(); }
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
-// In Help, on the Graph place: the graph's own legend, if it has one to show.
-export function graphLegend() {
-  const g = G.spec(); if (!g || !g.embed || !G.shown) return null;
-  return h('p', { class: 'kp' }, h('button', { class: 'legend-btn', onclick: () => { toggleKeys(false); G.post({ type: 'graph.control', op: 'legend' }); } }, g.name + ': its legend'));
-}
 // ---------- the place ----------
-/** The bar of the app goes, and the graph has all of the window. */
+/** The bar goes, but for an agent's signature, and the graph has all of the window. */
 function wide(on) {
   document.body.classList.toggle('graph-wide', on);
   place();
@@ -248,10 +244,8 @@ export function mount(main) {
     h('span', { class: 'mb-more', 'aria-hidden': 'true' }, ' ▾'),
   );
   const ask = h('button', { type: 'button', class: 'mbt', onclick: () => openAsk() }, 'Ask');
-  // The hand's stamp stands at the foot while the Graph is open.
-  const stamp = document.getElementById('stamp');
   const foot = h('div', { class: 'gfoot even' }, which, ask),
-    stage = h('div', { class: 'graph-stage' }, foot, stamp);
+    stage = h('div', { class: 'graph-stage' }, foot);
   main.append(h('div', { class: 'page mind graph' }, stage));
   card = graphCard(stage, tell);
   find = graphFind(foot, tell);
@@ -264,7 +258,6 @@ export function mount(main) {
       tell({ op: 'clear' });
       card = find = null;
       wide(false);
-      document.body.append(stamp);
       if (state.route.surface !== 'graph') G.hide(); // drawn again in place, the graph goes on
     },
   };
