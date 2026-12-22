@@ -14,6 +14,7 @@ import { hand } from '../hand.js';
 import { commandFor, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
 import { openMenu } from '../mind/menu.js';
+import { slashTo } from '../mind/find-key.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { PLACES, back, go, redraw } from '../router.js';
 import { state } from '../state.js';
@@ -248,11 +249,11 @@ export function mount(main) {
   main.append(h('div', { class: 'page mind graph' }, stage));
   card = graphCard(stage, tell);
   find = graphFind(foot, tell);
-  onKey(['/'], () => find.focus());
   onKey(['f', 'F'], () => wide());
   G.show(gid);
   if (G.ready) room();
   return {
+    key: slashTo(() => find),
     destroy() {
       tell({ op: 'clear' });
       card = find = null;
