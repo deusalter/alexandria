@@ -12,6 +12,9 @@
 .writing-page .ed-q { padding-inline: calc(6px + 1.5em); font-size: .94em; }
 .writing-page .ed-break { text-align: center; letter-spacing: .5em; text-indent: .5em; color: var(--ink-soft); padding-block: calc(var(--line) * .5); }
 
+/* What is only shown runs the way of its first letter; in a panel each line keeps its place at the left. */
+.desk-then :is(.cm-line, .ed-opening) { unicode-bidi: plaintext; } .desk-panel :is(.pp-t, .pp-line, .pp-what) { unicode-bidi: plaintext; text-align: left; } .desk-panel input, .pp-find { text-align: left; }
+
 /* Openings: the name is written where it will stand. */
 .writing-page .ed-opening, .writing-page .ed-part { font-family: var(--f-display); font-weight: var(--title-weight, 400); font-style: var(--title-style, normal); font-size: calc(var(--write) * 2.1); line-height: 1.18; text-wrap: balance; padding-top: calc(var(--line) * 4); padding-bottom: calc(var(--line) * 1.6); text-indent: 0; caret-color: var(--accent); }
 .writing-page .ed-part { font-size: calc(var(--write) * 2.6); text-align: center; padding-block: calc(var(--line) * 6) calc(var(--line) * 2); }

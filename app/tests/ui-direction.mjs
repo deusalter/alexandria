@@ -16,7 +16,7 @@ const at = (p) => p.evaluate(() => { const v = AX.state.page.view, m = v.state.s
 const checks = [
   () => check('the way of a paragraph is that of its first letter, past everything that is not its own words', async () => {
     for (const [text, way] of [[AR, 'rtl'], [HE, 'rtl'], [EN, 'ltr'], ['陸羽《茶經》', 'ltr'], ['— «' + HE + '»', 'rtl'], ['12. ', null], ['', null], ['<!-- see --> ' + AR, 'rtl'], ['[^1]: ' + AR, 'rtl'], ['[see @smith2001, p. 4] ' + AR, 'rtl'],
-      ['[!note] ' + HE, 'rtl'], ['[' + AR + '](http://a.example/b)', 'rtl'], ['`code` ' + AR, 'rtl'], ['https://a.example ' + AR, 'rtl'], ['3 < 4 ' + AR, 'rtl'], ['\u200Fabc', 'rtl'], ['𞤀𞤣𞤤𞤢𞤥', 'rtl']]) equal(directionOf(text), way, JSON.stringify(text));
+      ['[!note] ' + HE, 'rtl'], ['[' + AR + '](http://a.example/b)', 'rtl'], ['`code` ' + AR, 'rtl'], ['- [x] ' + AR, 'rtl'], ['![[map.png]] ' + AR, 'rtl'], ['[[Folder/Page|' + AR + ']]', 'rtl'], ['[[' + EN + ']] ' + AR, 'ltr'], ['&nbsp;' + AR, 'rtl'], ['https://a.example ' + AR, 'rtl'], ['3 < 4 ' + AR, 'rtl'], ['\u200Fabc', 'rtl'], ['𞤀𞤣𞤤𞤢𞤥', 'rtl']]) equal(directionOf(text), way, JSON.stringify(text));
   }),
   () => check('in the Studio every paragraph runs its own way, one without letters as the one before, and its notes with their words', async () => {
     const a = await t.archive({ title: 'Between', chapters: [{ n: 1, title: 'المترجم', text: TEXT }] }), p = await open(a, '#studio', '.writing-page .cm-line');
