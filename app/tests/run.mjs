@@ -12,8 +12,17 @@ const APP = path.resolve(DIR, '..');
 // Helpers, a capture tool, and the one suite that spends real agent calls.
 const NOT_TESTS = new Set(['run.mjs', 'ui-harness.mjs', 'ui-capture.mjs', 'ui-summon-live.mjs']);
 const want = process.argv.slice(2);
-const suites = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.has(f))
-  .filter((f) => !want.length || want.some((w) => f.includes(w)));
+const all = fs.readdirSync(DIR).filter((f) => f.endsWith('.mjs') && !NOT_TESTS.has(f))
+  .filter((f) => !want.length || want.some((w) => f.includes(w))).sort();
+// ALEX_TEST_PART=2/4 runs the second of four parts, for GitHub, where each part has a machine of its own. The longest
+// suites go first, each to the part with least to do. Seconds as measured there; the rest are guessed from the name.
+const SECONDS = { 'ui-walk-graph': 110, 'ui-arrange': 75, 'ui-walk-shell': 55, 'ui-walk-reader': 54, 'ui-walk-ask-arrange': 52, 'ui-reader-notes': 44, 'graph-real': 40 };
+const cost = (f) => SECONDS[f.slice(0, -4)] || (f.startsWith('ui-') ? 35 : 10);
+const [part, parts] = (process.env.ALEX_TEST_PART || '1/1').split('/').map(Number);
+if (!(part >= 1 && part <= parts)) { console.log('ALEX_TEST_PART looks like 2/4'); process.exit(2); }
+const deal = Array.from({ length: parts }, () => ({ sum: 0, suites: [] }));
+for (const f of all.sort((a, b) => cost(b) - cost(a) || (a < b ? -1 : 1))) { const least = deal.reduce((x, y) => (y.sum < x.sum ? y : x)); least.sum += cost(f); least.suites.push(f); }
+const { suites } = deal[part - 1];
 
 // A turn is a file naming the process that holds it. One left behind by a process that has gone, or older than
 // 15 minutes, is free. After three minutes a waiting run goes ahead without a turn, so nothing can block it for good.
