@@ -763,6 +763,8 @@ export async function runConversationTurn(
         residue: { gloss: '', crossrefs: [], memory: [] },
       };
       priorTurnsForPrompt = [];
+      reservedThreadId = id;
+      activeRuns.set(id, { runId: `${id}:${agentTurn.id}:${Date.now()}`, controller, turnId: agentTurn.id, agent });
       await saveThreadRecord(resolvedArchiveDir, thread);
       return;
     }

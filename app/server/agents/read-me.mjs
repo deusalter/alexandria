@@ -54,16 +54,32 @@ function parseClaimsJson(raw) {
   return { claims, noneReason };
 }
 
-function isYourOwnRef(ref) {
-  if (typeof ref !== 'string') return false;
-  const r = ref.trim();
-  return (
-    r.startsWith('a-') ||
-    r.startsWith('note:') ||
-    r.startsWith('note-folder:') ||
-    r.startsWith('h-') ||
-    r.startsWith('ms-')
-  );
+function computeEvidenceYours(ev, { annotationById, memoryById } = {}) {
+  if (!ev || typeof ev !== 'object') return false;
+  const ref = typeof ev.ref === 'string' ? ev.ref.trim() : '';
+  if (!ref) return false;
+  if (ref.startsWith('ms-') || ref.startsWith('note:') || ref.startsWith('note-folder:')) {
+    return true;
+  }
+  if (ref.startsWith('h-')) {
+    const mem = memoryById?.get(ref);
+    if (!mem) return false;
+    const voice = typeof mem.voice === 'string' ? mem.voice.trim().toLowerCase() : '';
+    return !voice || voice === 'human' || voice === 'you';
+  }
+  if (ref.startsWith('a-')) {
+    const ann = annotationById?.get(ref);
+    if (!ann) return false;
+    const noteText = typeof ann.note === 'string' ? ann.note.trim() : '';
+    if (!noteText) return false; // Plain highlight or mark: only book words exist here.
+    const evQuote = typeof ev.quote === 'string' ? ev.quote.trim() : '';
+    if (!evQuote) return true;
+    if (noteText.includes(evQuote)) return true;
+    const bookQuote = typeof ann.quote === 'string' ? ann.quote.trim() : '';
+    if (bookQuote && bookQuote.includes(evQuote)) return false;
+    return false;
+  }
+  return false;
 }
 
 /**
@@ -73,12 +89,21 @@ function isYourOwnRef(ref) {
  */
 export async function enrichMemoryEvidenceTitles(archiveDir, items) {
   if (!Array.isArray(items) || items.length === 0) return items;
-  const needsTitleLookup = items.some(
-    (it) => Array.isArray(it.evidence) && it.evidence.some((ev) => ev && ev.ref && !ev.title)
+  const needsArchiveLookup = items.some(
+    (it) =>
+      Array.isArray(it.evidence) &&
+      it.evidence.some((ev) => {
+        if (!ev || !ev.ref) return false;
+        if (!ev.title) return true;
+        if (typeof ev.yours !== 'boolean' && (ev.ref.startsWith('a-') || ev.ref.startsWith('h-'))) return true;
+        return false;
+      })
   );
 
   const titleByRef = new Map();
-  if (needsTitleLookup) {
+  const annotationById = new Map();
+  const memoryById = new Map();
+  if (needsArchiveLookup) {
     const archive = await loadArchive(archiveDir);
     const workById = new Map(archive.works.map((w) => [w.id, w]));
     for (const w of archive.works) {
@@ -105,10 +130,12 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
       }
     }
     for (const a of archive.annotations) {
+      annotationById.set(a.id, a);
       const targetTitle = titleByRef.get(a.target) || titleByRef.get(a.textId) || titleByRef.get(a.workId);
       titleByRef.set(a.id, a.date ? `${a.date}${targetTitle ? ` · ${targetTitle}` : ''}` : (targetTitle || a.id));
     }
     for (const m of archive.memories) {
+      memoryById.set(m.id, m);
       titleByRef.set(m.id, m.date ? `${m.date} · ${m.title || ''}`.trim() : (m.title || m.id));
     }
   }
@@ -118,9 +145,11 @@ export async function enrichMemoryEvidenceTitles(archiveDir, items) {
     return {
       ...item,
       evidence: item.evidence.map((ev) => {
-        if (!ev || !ev.ref) return ev;
-        const found = ev.title || titleByRef.get(ev.ref) || titleByRef.get(ev.ref.split(/[:#]/)[0]);
-        const yours = typeof ev.yours === 'boolean' ? ev.yours : isYourOwnRef(ev.ref);
+        if (!ev) return ev;
+        const found = ev.ref ? (ev.title || titleByRef.get(ev.ref) || titleByRef.get(ev.ref.split(/[:#]/)[0])) : null;
+        const yours = typeof ev.yours === 'boolean'
+          ? ev.yours
+          : computeEvidenceYours(ev, { annotationById, memoryById });
         return {
           ...ev,
           ...(found ? { title: found } : {}),
@@ -377,9 +406,10 @@ export async function handleAgentMemoryRead(req, res, archiveDir, body, extraOpt
         evidence: validEvidence,
         note: 'Observed during Read me.',
       });
+      const [enriched] = await enrichMemoryEvidenceTitles(resolvedArchiveDir, [saved]);
       existingLower.add(claim.toLowerCase());
-      added.push(saved);
-      sendSse('claim', { item: saved });
+      added.push(enriched);
+      sendSse('claim', { item: enriched });
     }
 
     if (added.length === 0) {

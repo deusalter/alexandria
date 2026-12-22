@@ -165,7 +165,16 @@ async function main() {
       assert.equal(created.evidence[0].title, 'Sea Log · Chapter 1');
       assert.equal(created.evidence[0].yours, false, 'Book passage evidence must have yours: false');
 
-      // Evidence referencing a person's own note/draft/memory must have yours: true
+      // Evidence referencing a person's own note text must have yours: true,
+      // while quoting a book highlight or the book quote inside an annotation must have yours: false!
+      const hlAnn = await createAnnotation(archiveDir, {
+        workId: 'w-sea-log',
+        textId: 't-sea-log-1',
+        block: '2',
+        quote: 'Soundings along the outer reef held steady.',
+        kind: 'highlight',
+        note: '',
+      });
       const ownAdd = await fetch(`${base}/api/agent-memory`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -174,12 +183,18 @@ async function main() {
           claim: 'You draft short openings.',
           about: 'you',
           sure: 0.7,
-          evidence: [{ ref: 'a-001', quote: 'dawn water scenes', for: true }],
+          evidence: [
+            { ref: 'a-001', quote: 'dawn water scenes whenever drafting', for: true },
+            { ref: 'a-001', quote: 'harbor mist rose at dawn', for: true },
+            { ref: hlAnn.id, quote: 'Soundings along the outer reef held steady.', for: true },
+          ],
         }),
       });
       assert.equal(ownAdd.status, 201);
       const ownItem = (await ownAdd.json()).item;
-      assert.equal(ownItem.evidence[0].yours, true, 'Note evidence must have yours: true');
+      assert.equal(ownItem.evidence[0].yours, true, 'Quoting the person\'s own note text must have yours: true');
+      assert.equal(ownItem.evidence[1].yours, false, 'Quoting the book passage inside an annotation must have yours: false');
+      assert.equal(ownItem.evidence[2].yours, false, 'A plain highlight with no reader note must have yours: false');
       await fetch(`${base}/api/agent-memory/${ownItem.id}`, { method: 'DELETE' });
 
       // List via GET /api/agent-memory
@@ -344,6 +359,7 @@ async function main() {
         const claimEvents = events.filter((e) => e.event === 'claim');
         assert.equal(claimEvents.length, 1, 'Only grounded claim with real ref and real quote should be kept');
         assert.equal(claimEvents[0].data.item.agent, 'codex');
+        assert.equal(claimEvents[0].data.item.evidence[0].yours, true, 'Streamed Read me claim must carry yours flag');
         assert.ok(events.some((e) => e.event === 'done' && e.data.added === 1));
         assert.ok(!capturedPrompt.includes('SECRET-ROUTE-CANARY-8822'));
         assert.ok(!capturedPrompt.includes('SECRET-CLAIM-9944'), 'Excluded prior memory claim must not enter Read me prompt');
