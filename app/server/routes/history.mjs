@@ -1,0 +1,142 @@
+import { getActiveArchiveIndex, notifyArchiveChanged } from '../archive.mjs';
+import {
+  captureArchiveSnapshot,
+  forgetHistoryPaths,
+  getHistoryDay,
+  getHistoryDayFile,
+  getPageVersionDetail,
+  listHistoryDays,
+  listPageHistory,
+  restorePageVersion,
+} from '../history/engine.mjs';
+
+export const routes = [
+  {
+    method: 'GET',
+    path: '/api/history/days',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await listHistoryDays(archiveDir);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/history/snapshot',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const snapshot = await captureArchiveSnapshot(archiveDir, {
+        name: body && typeof body.name === 'string' ? body.name : null,
+        auto: Boolean(body && body.auto),
+        checkpoint: !(body && body.auto),
+        day: body && typeof body.day === 'string' ? body.day : null,
+      });
+      sendJson(res, 201, { snapshot });
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/history/days/:id',
+    paramLabels: { id: 'day snapshot id' },
+    async handler(_req, res, { archiveDir, params, query, sendJson }) {
+      const result = await getHistoryDay(archiveDir, params.id, {
+        q: query.get('q'),
+        domain: query.get('domain'),
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/history/days/:id/file',
+    paramLabels: { id: 'day snapshot id' },
+    async handler(_req, res, { archiveDir, params, query, sendJson }) {
+      const result = await getHistoryDayFile(archiveDir, params.id, query.get('path'));
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/history/page',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const result = await listPageHistory(archiveDir, {
+        relPath: query.get('path'),
+        ref: query.get('ref'),
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/history/page/version',
+    async handler(_req, res, { archiveDir, query, sendJson }) {
+      const result = await getPageVersionDetail(archiveDir, {
+        relPath: query.get('path'),
+        ref: query.get('ref'),
+        versionId: query.get('versionId'),
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/history/page/restore',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      let result;
+      try {
+        result = await restorePageVersion(archiveDir, {
+          relPath: body?.path,
+          ref: body?.ref,
+          versionId: body?.versionId,
+          mode: body?.mode || 'replace',
+          expectedCurrentRev: body?.expectedCurrentRev,
+          keepBothName: body?.keepBothName,
+        });
+      } catch (err) {
+        if (err && err.statusCode === 409 && 'currentRev' in err) {
+          sendJson(res, 409, { error: err.message, currentRev: err.currentRev });
+          return;
+        }
+        throw err;
+      }
+      const idx = getActiveArchiveIndex(archiveDir);
+      if (idx && !idx.closed) {
+        await idx.sync({ force: true }).catch(() => {});
+      }
+      notifyArchiveChanged(archiveDir, {
+        changes: [
+          {
+            kind: 'history',
+            action: 'restored-page',
+            relPath: result.path,
+            mode: result.mode,
+          },
+        ],
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/history/forget',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await forgetHistoryPaths(archiveDir, {
+        relPath: body?.path,
+        ref: body?.ref,
+        paths: body?.paths,
+      });
+      notifyArchiveChanged(archiveDir, {
+        changes: [
+          {
+            kind: 'history',
+            action: 'forgotten',
+            paths: result.paths,
+            removedObjects: result.removedObjects,
+          },
+        ],
+      });
+      sendJson(res, 200, result);
+    },
+  },
+];
