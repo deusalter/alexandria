@@ -38,7 +38,7 @@ export async function evaluateWhileWriting({ setFile, notesFile = null, local = 
         await fs.writeFile(path.join(tmp, 'memory', 'notes', `${n.ref}.md`), `---\ntitle: "${title}"\n---\n\n${n.text}\n`);
       }
     }
-    await updateDiscoverySettings(tmp, { mode: 'ask', ceiling: 100 });
+    await updateDiscoverySettings(tmp, { whileWriting: { allowed: !local } });
     const idx = retainArchiveIndex(tmp, { watch: false });
     await idx.sync({ force: true });
     await idx.waitForColdIndex();
@@ -51,8 +51,8 @@ export async function evaluateWhileWriting({ setFile, notesFile = null, local = 
         const said = [];
         const res = await findWhileWriting(tmp, {
           paragraph: item.paragraph,
-          judge: !local,
-          asked: true,
+          manuscriptId: 'ms-measured',
+          measuring: true,
           // The daily ceiling is the person's; here every paragraph is its own day.
           date: `2000-01-01#${lane}-${i}`,
           runner: async (call) => {
@@ -61,6 +61,7 @@ export async function evaluateWhileWriting({ setFile, notesFile = null, local = 
             return raw;
           },
         }).catch((err) => ({ items: [], silent: true, error: err.message }));
+        if (res.agentSkippedReason === 'off') delete res.agentSkippedReason;
         const top = res.items[0] || null;
         const target = notesFile ? `note:${item.targetBlockId}.md` : item.targetBlockId;
         const rightPassage = Boolean(top) && top.ref === target;
