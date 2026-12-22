@@ -53,6 +53,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
   .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
+  .alexandria/connections-notes-cache.json  rebuildable linked-notes paragraph & link cache (safe to delete anytime)
   .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
 ```
@@ -161,9 +162,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
 | `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
 | `POST /api/discoveries/activity` | `{}` | Records typing/reading activity to defer unasked daily background checks (`{ ok, lastActivityAt }`) |
-| `GET /api/discoveries/candidates` | `?about=&limit=` | Local privacy-filtered candidate pairs (`{ candidates, stats }`) without calling an agent |
+| `GET /api/discoveries/candidates` | `?about=&limit=` | Local privacy-filtered candidate pairs (`{ candidates, localOnly, stats }`) across books, manuscripts, memories, and linked notes (`note:<path>`, skipping already-linked note pairs) without calling an agent; `localOnly` holds strong unjudged local leads whose side(s) are excluded from agents (weak excluded-side pairs are dropped) |
 | `GET /api/discoveries/graph-links` | | Non-dismissed discovery links (`{ links: [{ discovery, from, to, why, agent, strength, status, kind }] }`) |
-| `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, ceilingReached?, modeOff? }` |
+| `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, alreadyLinked?, ceilingReached?, modeOff?, localOnly? }` (passages under `note:` / `note-folder:` exclusions are never sent to any agent, nor their title or folder) |
 | `GET /api/discoveries/:id`, `DELETE /api/discoveries/:id` | | Read one discovery (`{ discovery }`) or move it to `trash/discoveries/` (`{ ok, id, trashedTo }`) |
 | `POST /api/discoveries/:id/verdict`, `POST /api/discoveries/:id/answer` | `{ verdict: 'kept'\|'contested'\|'dismissed'\|'new', reason?, answer?, agent? }` / `{ agent?, reason? }` | Saves your verdict and verbatim reason, updates preference learning (undone cleanly by `'new'`), and optionally asks the agent to answer a contested discovery (`answers[]`) |
 

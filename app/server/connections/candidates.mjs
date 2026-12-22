@@ -20,6 +20,33 @@ import {
 } from './text-utils.mjs';
 import { extractArchiveUnitsWithStats, resolveArchiveRefText } from './units.mjs';
 import { buildUnitEmbeddings, computeConceptProfile, CONCEPT_AXES, dotProduct } from './embeddings.mjs';
+import {
+  areTwoNotesDirectlyLinkedSync,
+  getLinkedNoteBodyOffset,
+  isLinkedNoteFolderRef,
+  isLinkedNoteRef,
+  isNotesAlreadyLinked,
+  loadLinkedNoteUnits,
+  loadSpecificLinkedNoteUnits,
+  normalizeLinkedNoteRef,
+} from './linked-notes.mjs';
+
+export const UNJUDGED_LOCAL_MIN_SCORE = 0.72;
+
+/**
+ * Decide whether a candidate whose side(s) are excluded from agents is strong enough
+ * to show locally as an unjudged lead on this computer (otherwise dropped, never sent).
+ */
+export function isStrongLocalCandidate(cand) {
+  if (!cand || typeof cand !== 'object') return false;
+  if (!cand.left?.quote || !cand.right?.quote) return false;
+  const score = Number(cand.score);
+  if (!Number.isFinite(score)) return false;
+  if (score >= UNJUDGED_LOCAL_MIN_SCORE) return true;
+  if (cand.signal === 'quotation-allusion' && cand.features?.kind === 'echo' && score >= 0.70) return true;
+  if (Array.isArray(cand.signals) && cand.signals.length >= 2 && score >= 0.68) return true;
+  return false;
+}
 
 export const SIGNAL_KINDS = [
   'argument-parallel',
@@ -335,6 +362,8 @@ function makeEndpoint(unit, focusTerms = [], preferredSpan = null) {
     author: unit.author,
     year: unit.year ?? null,
     chapterTitle: unit.chapterTitle,
+    ...(unit.folder !== undefined ? { folder: unit.folder } : {}),
+    ...(unit.notePath ? { notePath: unit.notePath } : {}),
     text: unit.text,
     quote: span.quote,
     start: (unit.charOffset || 0) + span.start,
@@ -342,11 +371,20 @@ function makeEndpoint(unit, focusTerms = [], preferredSpan = null) {
   };
 }
 
-function canPairAcrossWorks(uA, uB) {
+function canPairAcrossWorks(uA, uB, linkedNotePairs = null) {
   if (uA.unitId === uB.unitId || uA.ref === uB.ref) return false;
   if (uA.workId === uB.workId) return false;
   if (uA.type === 'annotation' && (uA.targetRef === uB.ref || uA.sourceWorkId === uB.workId)) return false;
   if (uB.type === 'annotation' && (uB.targetRef === uA.ref || uB.sourceWorkId === uA.workId)) return false;
+  if (
+    linkedNotePairs &&
+    linkedNotePairs.size > 0 &&
+    uA.type === 'linked-note' &&
+    uB.type === 'linked-note' &&
+    isNotesAlreadyLinked(linkedNotePairs, uA.ref, uB.ref)
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -354,7 +392,7 @@ function canPairAcrossWorks(uA, uB) {
 // Detector 1: Argumentative / Conceptual Parallels (low surface word overlap!)
 // ============================================================================
 function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { conceptProfiles, embeddings, idfMap } = embData;
   const N = units.length;
 
@@ -400,7 +438,8 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
         const b = list[q].i;
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
         const uB = units[b];
-        if (!canPairAcrossWorks(uA, uB)) continue;
+        if (!canPairAcrossWorks(uA, uB, linkedNotePairs)) continue;
+        if (uA.type === 'linked-note' && uB.type === 'linked-note' && uA.contentHash === uB.contentHash) continue;
         if (hasEmpiricalScienceMetaphorMismatch(uA, cpA, uB, conceptProfiles[b])) continue;
 
         const key = unitPairKey(uA, uB);
@@ -480,7 +519,7 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
 // Detector 2: Dense Semantic Embedding Neighbors (bucketed top-dim index)
 // ============================================================================
 function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles, idfMap, dim } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -493,7 +532,8 @@ function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
       const embA = embeddings[a];
       const top = [];
       for (let b = 0; b < N; b++) {
-        if (!canPairAcrossWorks(units[a], units[b])) continue;
+        if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+        if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
         if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
         const sim = dotProduct(embA, embeddings[b]);
         if (sim < 0.4) continue;
@@ -559,7 +599,8 @@ function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
         const a = capped[p].i;
         for (let q = p + 1; q < capped.length; q++) {
           const b = capped[q].i;
-          if (!canPairAcrossWorks(units[a], units[b])) continue;
+          if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+          if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
           if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
           const key = unitPairKey(units[a], units[b]);
           if (seen.has(key)) continue;
@@ -633,7 +674,7 @@ function extractMidSentenceCaps(text) {
 }
 
 function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles, idfMap } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -694,7 +735,8 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
       for (let q = p + 1; q < list.length; q++) {
         const b = list[q];
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
-        if (!canPairAcrossWorks(units[a], units[b])) continue;
+        if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+        if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
 
         const key = unitPairKey(units[a], units[b]);
         let acc = pairAcc.get(key);
@@ -753,7 +795,7 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
 // Detector 4: Quotation, Full-Passage Verbatim Echo & Substantive Allusion
 // ============================================================================
 function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -796,7 +838,8 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
       for (let q = p + 1; q < list.length; q++) {
         const b = list[q];
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
-        if (!canPairAcrossWorks(units[a], units[b])) continue;
+        if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+        if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
         const key = unitPairKey(units[a], units[b]);
         if (seen.has(key)) continue;
         seen.add(key);
@@ -867,13 +910,16 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
       wl.sort((x, y) => y.arg - x.arg);
       pool.push(...wl.slice(0, 6));
     }
+    pool.sort((x, y) => y.arg - x.arg);
+    const cappedPool = pool.slice(0, 80);
 
-    for (let p = 0; p < pool.length; p++) {
-      const a = pool[p].i;
-      for (let q = p + 1; q < pool.length; q++) {
-        const b = pool[q].i;
+    for (let p = 0; p < cappedPool.length; p++) {
+      const a = cappedPool[p].i;
+      for (let q = p + 1; q < cappedPool.length; q++) {
+        const b = cappedPool[q].i;
         if (aboutIndices && !aboutIndices.has(a) && !aboutIndices.has(b)) continue;
-        if (!canPairAcrossWorks(units[a], units[b])) continue;
+        if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+        if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
         if (hasEmpiricalScienceMetaphorMismatch(units[a], conceptProfiles[a], units[b], conceptProfiles[b])) continue;
         const key = unitPairKey(units[a], units[b]);
         if (seen.has(key)) continue;
@@ -893,7 +939,7 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
         }
 
         seen.add(key);
-        const avgArg = (pool[p].arg + pool[q].arg) * 0.5;
+        const avgArg = (cappedPool[p].arg + cappedPool[q].arg) * 0.5;
         const score = clamp(0.3 + sem * 0.22 + cSim * 0.18 + Math.max(0, distSim) * 0.16 + avgArg * 0.14, 0, 0.86);
         if (score < 0.5) continue;
         hits.push({ key, a, b, sem, score, kind: 'allusion', label: fig, focus: [fig] });
@@ -948,7 +994,7 @@ function extractSubstantiveQuestions(unit) {
 }
 
 function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles, idfMap } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -1033,7 +1079,7 @@ function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
     const bestForQ = [];
     for (const [aiIdx, ad] of candidateAns) {
       if (aboutIndices && !aboutIndices.has(qi) && !aboutIndices.has(aiIdx)) continue;
-      if (!canPairAcrossWorks(qUnit, units[aiIdx])) continue;
+      if (!canPairAcrossWorks(qUnit, units[aiIdx], linkedNotePairs)) continue;
       if (hasEmpiricalScienceMetaphorMismatch(qUnit, conceptProfiles[qi], units[aiIdx], conceptProfiles[aiIdx])) continue;
 
       // Score strictly against the QUESTION SENTENCE'S own concepts and distinctive stems
@@ -1460,7 +1506,7 @@ function detectCharacterDrift(ctx, { aboutIndices = null } = {}) {
 // Detector 7: Your Memory / Notes / Draft / Correspondent Letter Close to a Passage
 // ============================================================================
 function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, argScores, embData } = ctx;
+  const { units, stemSets, argScores, embData, linkedNotePairs } = ctx;
   const { embeddings, conceptProfiles, idfMap } = embData;
   const N = units.length;
 
@@ -1477,6 +1523,8 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
   }
   if (personalIndices.length === 0) return [];
 
+  const minStemIdf = Math.min(2.4, Math.max(1.05, Math.log(1 + (N + 1) / 4) * 0.65));
+
   const bookByAxis = Array.from({ length: CONCEPT_AXES.length }, () => []);
   const bookByStem = new Map();
   for (const bi of bookIndices) {
@@ -1485,7 +1533,7 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
       if (cp.conceptUnit[ai] >= 0.34) bookByAxis[ai].push({ i: bi, val: cp.conceptUnit[ai] });
     }
     for (const st of stemSets[bi]) {
-      if ((idfMap.get(st) || 0) < 2.6) continue;
+      if ((idfMap.get(st) || 0) < minStemIdf) continue;
       let list = bookByStem.get(st);
       if (!list) {
         list = [];
@@ -1499,10 +1547,97 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
     bookByAxis[ai] = bookByAxis[ai].slice(0, 120);
   }
 
+  // Inverted indices over personal units (memories, drafts, annotations, linked notes)
+  // so 2,000–10,000 notes never hit an O(P^2) all-pairs bottleneck.
+  const personalByAxis = Array.from({ length: CONCEPT_AXES.length }, () => []);
+  const personalByStem = new Map();
+  for (const pi of personalIndices) {
+    const cp = conceptProfiles[pi];
+    for (let ai = 0; ai < CONCEPT_AXES.length; ai++) {
+      if (cp.conceptUnit[ai] >= 0.3) personalByAxis[ai].push({ i: pi, val: cp.conceptUnit[ai] });
+    }
+    for (const st of stemSets[pi]) {
+      if ((idfMap.get(st) || 0) < minStemIdf) continue;
+      let list = personalByStem.get(st);
+      if (!list) {
+        list = [];
+        personalByStem.set(st, list);
+      }
+      if (list.length < 36) list.push(pi);
+    }
+  }
+  for (let ai = 0; ai < personalByAxis.length; ai++) {
+    personalByAxis[ai].sort((a, b) => b.val - a.val);
+    personalByAxis[ai] = personalByAxis[ai].slice(0, 140);
+  }
+
+  // Select bounded personal query set (always keeping all non-linked-note personal units,
+  // all aboutIndices matches, and up to 600 folder-stratified linked-note units).
+  let queryPersonal = personalIndices;
+  if (aboutIndices && aboutIndices.size > 0) {
+    const qSet = new Set();
+    for (const pi of personalIndices) {
+      if (aboutIndices.has(pi)) qSet.add(pi);
+    }
+    for (const aiIdx of aboutIndices) {
+      if (qSet.has(aiIdx)) continue;
+      if (personalIndices.length <= 400) {
+        for (const pi of personalIndices) qSet.add(pi);
+        break;
+      }
+      const cp = conceptProfiles[aiIdx];
+      for (let ai = 0; ai < CONCEPT_AXES.length; ai++) {
+        if (cp.conceptUnit[ai] < 0.22) continue;
+        for (const item of personalByAxis[ai]) qSet.add(item.i);
+      }
+      for (const st of stemSets[aiIdx]) {
+        const list = personalByStem.get(st);
+        if (list) for (const pi of list) qSet.add(pi);
+      }
+    }
+    queryPersonal = [...qSet];
+  } else if (personalIndices.length > 650) {
+    const nonLinked = [];
+    const byFolder = new Map();
+    for (const pi of personalIndices) {
+      const u = units[pi];
+      if (u.type !== 'linked-note') {
+        nonLinked.push(pi);
+      } else {
+        const folder = u.folder || '';
+        let list = byFolder.get(folder);
+        if (!list) {
+          list = [];
+          byFolder.set(folder, list);
+        }
+        list.push(pi);
+      }
+    }
+    const buckets = [];
+    for (const list of byFolder.values()) {
+      list.sort((a, b) => (units[b].salience || 0) - (units[a].salience || 0) || argScores[b] - argScores[a]);
+      buckets.push({ list, cursor: 0 });
+    }
+    const chosenLinked = [];
+    const LINKED_QUERY_CAP = 600;
+    let progressed = true;
+    while (chosenLinked.length < LINKED_QUERY_CAP && progressed) {
+      progressed = false;
+      for (const b of buckets) {
+        if (chosenLinked.length >= LINKED_QUERY_CAP) break;
+        if (b.cursor < b.list.length) {
+          chosenLinked.push(b.list[b.cursor++]);
+          progressed = true;
+        }
+      }
+    }
+    queryPersonal = [...nonLinked, ...chosenLinked];
+  }
+
   const hits = [];
   const seen = new Set();
 
-  for (const hi of personalIndices) {
+  for (const hi of queryPersonal) {
     const hUnit = units[hi];
     const hEmb = embeddings[hi];
     const hCp = conceptProfiles[hi];
@@ -1511,19 +1646,37 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
     for (let ai = 0; ai < CONCEPT_AXES.length; ai++) {
       if (hCp.conceptUnit[ai] < 0.22) continue;
       for (const item of bookByAxis[ai]) targetPool.add(item.i);
+      for (const item of personalByAxis[ai]) {
+        if (item.i !== hi && units[item.i].workId !== hUnit.workId) targetPool.add(item.i);
+      }
     }
     for (const st of stemSets[hi]) {
-      const list = bookByStem.get(st);
-      if (list) for (const bi of list) targetPool.add(bi);
+      const bList = bookByStem.get(st);
+      if (bList) for (const bi of bList) targetPool.add(bi);
+      const pList = personalByStem.get(st);
+      if (pList) {
+        for (const pi of pList) {
+          if (pi !== hi && units[pi].workId !== hUnit.workId) targetPool.add(pi);
+        }
+      }
     }
-    for (const otherHi of personalIndices) {
-      if (otherHi !== hi && units[otherHi].workId !== hUnit.workId) targetPool.add(otherHi);
+    if (aboutIndices && aboutIndices.size <= 40) {
+      for (const aiIdx of aboutIndices) {
+        if (aiIdx !== hi && units[aiIdx].workId !== hUnit.workId) targetPool.add(aiIdx);
+      }
+    } else if (personalIndices.length <= 80) {
+      for (const otherHi of personalIndices) {
+        if (otherHi !== hi && units[otherHi].workId !== hUnit.workId) targetPool.add(otherHi);
+      }
     }
 
     const scored = [];
     for (const ti of targetPool) {
       if (aboutIndices && !aboutIndices.has(hi) && !aboutIndices.has(ti)) continue;
-      if (!canPairAcrossWorks(hUnit, units[ti])) continue;
+      const tUnit = units[ti];
+      if (!canPairAcrossWorks(hUnit, tUnit, linkedNotePairs)) continue;
+      if (hUnit.type === 'linked-note' && tUnit.type === 'linked-note' && hUnit.contentHash === tUnit.contentHash) continue;
+
       const sem = dotProduct(hEmb, embeddings[ti]);
       const cSim = dotProduct(hCp.conceptUnit, conceptProfiles[ti].conceptUnit);
       if (sem < 0.35 && cSim < 0.42) continue;
@@ -1531,7 +1684,15 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
       const shared = sharedRareStems(stemSets[hi], stemSets[ti], idfMap);
       const rareBonus = Math.min(0.14, shared.slice(0, 3).reduce((s, x) => s + x[1], 0) / 30);
       const argBonus = argScores[ti] * 0.08;
-      const score = clamp(sem * 0.44 + cSim * 0.26 + rareBonus + argBonus + 0.06, 0, 0.9);
+      let distanceAdj = 0;
+      if (hUnit.type === 'linked-note' || tUnit.type === 'linked-note') {
+        if (hUnit.type === 'linked-note' && tUnit.type === 'linked-note') {
+          distanceAdj = (hUnit.folder || '') !== (tUnit.folder || '') ? 0.025 : -0.025;
+        } else if (tUnit.provenance === 'book' || hUnit.provenance === 'book' || tUnit.type === 'chapter' || hUnit.type === 'chapter') {
+          distanceAdj = 0.03;
+        }
+      }
+      const score = clamp(sem * 0.44 + cSim * 0.26 + rareBonus + argBonus + 0.06 + distanceAdj, 0, 0.9);
       if (score < 0.46) continue;
       scored.push({ ti, sem, score, shared });
     }
@@ -1563,6 +1724,10 @@ function detectMemoryAndDraftEchoes(ctx, { aboutIndices = null } = {}) {
       sourceLabel = hUnit.author && hUnit.author !== 'Correspondent'
         ? `Letter from ${hUnit.author}`
         : 'Correspondent entry';
+    } else if (hUnit.type === 'linked-note') {
+      sourceLabel = hUnit.folder
+        ? `Your note "${hUnit.workTitle}" (${hUnit.folder})`
+        : `Your note "${hUnit.workTitle}"`;
     } else if (hUnit.type === 'memory') {
       sourceLabel = 'Your memory';
     } else if (hUnit.type === 'chapter') {
@@ -1660,16 +1825,35 @@ function applyPreferenceAdjustments(candidate, preferences, unitEmbeddingsMap) {
 
 function resolveAboutIndices(units, aboutRef) {
   if (!aboutRef) return null;
-  const target = String(aboutRef).trim();
+  const raw = String(aboutRef).trim();
+  const normNote = isLinkedNoteRef(raw) ? normalizeLinkedNoteRef(raw) : null;
+  const isFolder = isLinkedNoteFolderRef(raw);
+  const folderPrefix = isFolder
+    ? raw.slice('note-folder:'.length).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+    : null;
+  const target = normNote || raw;
+  const targetLower = target.toLowerCase();
+  const folderLower = folderPrefix === '.' ? '' : (folderPrefix ? folderPrefix.toLowerCase() : null);
+
   const matched = new Set();
   for (let i = 0; i < units.length; i++) {
     const u = units[i];
+    if (isFolder) {
+      if (u.type === 'linked-note') {
+        const uf = String(u.folder || '').toLowerCase();
+        if (folderLower === '' || uf === folderLower || uf.startsWith(`${folderLower}/`)) {
+          matched.add(i);
+        }
+      }
+      continue;
+    }
     if (
       u.ref === target ||
       u.unitId === target ||
       u.workId === target ||
       u.textId === target ||
-      u.manuscriptId === target
+      u.manuscriptId === target ||
+      (normNote && u.type === 'linked-note' && u.ref.toLowerCase() === targetLower)
     ) {
       matched.add(i);
     }
@@ -1679,17 +1863,39 @@ function resolveAboutIndices(units, aboutRef) {
 
 /**
  * Build ranked candidates for user-requested `between: [refA, refB]`.
- * When either side has multiple extracted paragraphs (e.g., a manuscript chapter, memory, or whole work),
- * scores paragraph pairs across both sides, skips excluded keys, and returns up to `limit` distinct pairs.
+ * When either side has multiple extracted paragraphs (e.g., a linked note, manuscript chapter,
+ * memory, or whole work), scores paragraph pairs across both sides, skips already-linked notes
+ * and excluded keys, and returns up to `limit` distinct pairs.
  */
 export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
-  const aRef = String(refA || '').trim();
-  const bRef = String(refB || '').trim();
+  const aRef = isLinkedNoteRef(refA) ? (normalizeLinkedNoteRef(refA) || String(refA || '').trim()) : String(refA || '').trim();
+  const bRef = isLinkedNoteRef(refB) ? (normalizeLinkedNoteRef(refB) || String(refB || '').trim()) : String(refB || '').trim();
   if (!aRef || !bRef || aRef === bRef) return [];
+
+  if (isLinkedNoteRef(aRef) && isLinkedNoteRef(bRef) && areTwoNotesDirectlyLinkedSync(opts.archiveDir, archive, aRef, bRef)) {
+    return [];
+  }
+
+  let extraUnits = [];
+  let linkedNotePairs = new Set();
+  const needsFolderScan = isLinkedNoteFolderRef(aRef) || isLinkedNoteFolderRef(bRef);
+  const needsSpecificNotes = !needsFolderScan && (isLinkedNoteRef(aRef) || isLinkedNoteRef(bRef));
+  if (needsFolderScan && (opts.archiveDir || Array.isArray(archive?.linkedNotes))) {
+    const ln = await loadLinkedNoteUnits(opts.archiveDir, archive, {
+      maxLinkedNoteUnits: opts.maxLinkedNoteUnits,
+      mustIncludeRefs: [aRef, bRef],
+      useCache: opts.useCache !== false,
+    });
+    extraUnits = ln.units;
+    linkedNotePairs = ln.linkedNotePairs;
+  } else if (needsSpecificNotes) {
+    extraUnits = await loadSpecificLinkedNoteUnits(opts.archiveDir, archive, [aRef, bRef]);
+  }
 
   const { units } = extractArchiveUnitsWithStats(archive, {
     ...opts,
     mustIncludeRefs: [aRef, bRef],
+    extraUnits,
   });
   const idxA = resolveAboutIndices(units, aRef);
   const idxB = resolveAboutIndices(units, bRef);
@@ -1699,6 +1905,7 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
   if (idxA && idxA.size === 1 && idxB && idxB.size === 1) {
     const uA = units[[...idxA][0]];
     const uB = units[[...idxB][0]];
+    if (!canPairAcrossWorks(uA, uB, linkedNotePairs)) return [];
     const leftEp = makeEndpoint(uA);
     const rightEp = makeEndpoint(uB);
     const cand = {
@@ -1716,13 +1923,19 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
     return isExcludedPair(excludeSet, cand) ? [] : [cand];
   }
 
-  // Fallback for direct single-block refs or short memories/turns that did not meet length thresholds for unit extraction
+  // Fallback for direct single-block refs or short memories/notes that did not meet length thresholds for unit extraction
   if ((!idxA || idxA.size === 0) || (!idxB || idxB.size === 0)) {
-    const directA = resolveArchiveRefText(archive, aRef);
-    const directB = resolveArchiveRefText(archive, bRef);
+    const directA = resolveArchiveRefText(archive, aRef, opts.archiveDir || null);
+    const directB = resolveArchiveRefText(archive, bRef, opts.archiveDir || null);
     if (directA && directB && directA.type !== 'text' && directB.type !== 'text') {
-      const spanA = extractVerbatimSpan(directA.text, [], { minWords: 1, maxWords: 40 });
-      const spanB = extractVerbatimSpan(directB.text, [], { minWords: 1, maxWords: 40 });
+      const spanForDirect = (d) => {
+        const off = d.type === 'linked-note' ? getLinkedNoteBodyOffset(d.text, d.notePath || '') : 0;
+        const body = off > 0 ? d.text.slice(off) : d.text;
+        const sp = extractVerbatimSpan(body, [], { minWords: 1, maxWords: 40 });
+        return { quote: sp.quote, start: off + sp.start, end: off + sp.end };
+      };
+      const spanA = spanForDirect(directA);
+      const spanB = spanForDirect(directB);
       const cand = {
         key: canonicalPairKey(directA.ref, directB.ref),
         signal: 'direct',
@@ -1743,6 +1956,8 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
           author: directA.author || 'Unknown',
           year: directA.year ?? null,
           chapterTitle: directA.chapterTitle || directA.ref,
+          ...(directA.folder !== undefined ? { folder: directA.folder } : {}),
+          ...(directA.notePath ? { notePath: directA.notePath } : {}),
           text: directA.text,
           ...spanA,
         },
@@ -1757,6 +1972,8 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
           author: directB.author || 'Unknown',
           year: directB.year ?? null,
           chapterTitle: directB.chapterTitle || directB.ref,
+          ...(directB.folder !== undefined ? { folder: directB.folder } : {}),
+          ...(directB.notePath ? { notePath: directB.notePath } : {}),
           text: directB.text,
           ...spanB,
         },
@@ -1766,10 +1983,10 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
     return [];
   }
 
-  // Multi-paragraph chapter, memory, or work-level between: return up to `limit` top distinct
+  // Multi-paragraph chapter, memory, linked note, or work-level between: return up to `limit` top distinct
   // unexcluded passage pairs between the two requested sources!
   const limit = Math.max(1, Number(opts.limit) || 1);
-  const embData = await buildUnitEmbeddings(units, opts);
+  const embData = await buildUnitEmbeddings(units, { ...opts, useCache: false });
   const listA = [...idxA]
     .sort((i, j) => argumentDensity(units[j].text, units[j].words) - argumentDensity(units[i].text, units[i].words))
     .slice(0, 80);
@@ -1780,7 +1997,8 @@ export async function buildCandidatesBetween(archive, refA, refB, opts = {}) {
   const scored = [];
   for (const a of listA) {
     for (const b of listB) {
-      if (units[a].unitId === units[b].unitId) continue;
+      if (!canPairAcrossWorks(units[a], units[b], linkedNotePairs)) continue;
+      if (units[a].type === 'linked-note' && units[b].type === 'linked-note' && units[a].contentHash === units[b].contentHash) continue;
       const sem = dotProduct(embData.embeddings[a], embData.embeddings[b]);
       const cSim = dotProduct(embData.conceptProfiles[a].conceptUnit, embData.conceptProfiles[b].conceptUnit);
       const sc = sem * 0.55 + cSim * 0.35 + (argumentDensity(units[a].text, units[a].words) + argumentDensity(units[b].text, units[b].words)) * 0.1;
@@ -1853,9 +2071,23 @@ export async function generateCandidates(archive, opts = {}) {
 
   const excludeSet = excludeKeys ? new Set(excludeKeys) : null;
 
+  let linkedNoteData = {
+    units: [],
+    linkedNotePairs: new Set(),
+    stats: { notesScanned: 0, cacheHits: 0, selectedUnits: 0, skippedUnits: 0 },
+  };
+  if (opts.includeLinkedNotes !== false && (opts.archiveDir || Array.isArray(archive?.linkedNotes))) {
+    linkedNoteData = await loadLinkedNoteUnits(opts.archiveDir || null, archive, {
+      maxLinkedNoteUnits: opts.maxLinkedNoteUnits,
+      mustIncludeRefs: about ? [about] : null,
+      useCache: opts.useCache !== false,
+    });
+  }
+
   const { units, skippedBlocks } = extractArchiveUnitsWithStats(archive, {
     ...opts,
     mustIncludeRefs: about ? [about] : null,
+    extraUnits: linkedNoteData.units,
   });
 
   if (units.length < 2) {
@@ -1864,6 +2096,7 @@ export async function generateCandidates(archive, opts = {}) {
       stats: {
         units: units.length,
         skippedBlocks,
+        linkedNotes: linkedNoteData.stats,
         rawCandidates: 0,
         returned: 0,
         bySignal: {},
@@ -1881,6 +2114,7 @@ export async function generateCandidates(archive, opts = {}) {
       stats: {
         units: units.length,
         skippedBlocks,
+        linkedNotes: linkedNoteData.stats,
         rawCandidates: 0,
         returned: 0,
         bySignal: {},
@@ -1901,7 +2135,13 @@ export async function generateCandidates(archive, opts = {}) {
     argScores[i] = argumentDensity(units[i].text, units[i].words);
     unitEmbeddingsMap.set(units[i].unitId, embData.embeddings[i]);
   }
-  const ctx = { units, stemSets, argScores, embData };
+  const ctx = {
+    units,
+    stemSets,
+    argScores,
+    embData,
+    linkedNotePairs: linkedNoteData.linkedNotePairs,
+  };
 
   const enabled = signals ? new Set(signals) : new Set(SIGNAL_KINDS);
   const pools = [];
@@ -2030,6 +2270,7 @@ export async function generateCandidates(archive, opts = {}) {
     stats: {
       units: units.length,
       skippedBlocks,
+      linkedNotes: linkedNoteData.stats,
       rawCandidates: deduped.length,
       returned: selected.length,
       bySignal,

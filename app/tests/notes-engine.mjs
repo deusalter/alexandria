@@ -1220,6 +1220,84 @@ async function run() {
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
       }
     });
+
+    await check('folder move preserves empty subfolders in the tree, and existing folders keep on-disk casing', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-folders-'));
+      try {
+        // 1. Folder move with empty nested subfolders (and zero-file empty folder move)
+        await createNote(sub, { path: 'Proj/a.md', content: '# A\n' });
+        await createFolder(sub, 'Proj/Drafts');
+        await createFolder(sub, 'Proj/Later/Deep');
+
+        await moveNoteOrFolder(sub, 'Proj', 'Project');
+
+        const projTree = await getNotesTree(sub, { folder: 'Project' });
+        assert.deepEqual(
+          projTree.folders.map((f) => f.path),
+          ['Project/Drafts', 'Project/Later'],
+          'Empty subfolders must stay in the tree immediately after folder rename'
+        );
+        const laterTree = await getNotesTree(sub, { folder: 'Project/Later' });
+        assert.deepEqual(
+          laterTree.folders.map((f) => f.path),
+          ['Project/Later/Deep'],
+          'Nested empty subfolder must stay in the tree immediately after folder rename'
+        );
+        const oldTree = await getNotesTree(sub, { folder: 'Proj' });
+        assert.equal(oldTree.folders.length, 0, 'Old folder prefix must be cleared');
+
+        // Moving an entirely empty folder tree (0 files) also preserves its empty children
+        await createFolder(sub, 'Blank/One/Two');
+        await moveNoteOrFolder(sub, 'Blank', 'RenamedBlank');
+        const rbTree = await getNotesTree(sub, { folder: 'RenamedBlank' });
+        assert.deepEqual(rbTree.folders.map((f) => f.path), ['RenamedBlank/One']);
+        const rbChild = await getNotesTree(sub, { folder: 'RenamedBlank/One' });
+        assert.deepEqual(rbChild.folders.map((f) => f.path), ['RenamedBlank/One/Two']);
+
+        // 2. Folder keeps the casing it has on disk on case-insensitive filesystems
+        await createFolder(sub, 'f/H');
+        const notesRoot = path.join(sub, 'memory', 'notes');
+        let isCaseInsensitiveFs = false;
+        try {
+          const st = await fsp.stat(path.join(notesRoot, 'F', 'h'));
+          isCaseInsensitiveFs = st.isDirectory();
+        } catch {
+          isCaseInsensitiveFs = false;
+        }
+
+        const created = await createNote(sub, { path: 'F/H/x.md', content: '# X\n' });
+        const attached = await saveAttachment(sub, 'F/h/pic.png', Buffer.from([0x89, 0x50, 0x4e, 0x47]));
+        const subCreated = await createFolder(sub, 'F/h/Sub');
+
+        if (isCaseInsensitiveFs) {
+          assert.equal(created.path, 'f/H/x.md', 'Note created under case-variant folder keeps on-disk casing');
+          assert.equal(created.folder, 'f/H');
+          assert.equal(attached.path, 'f/H/pic.png', 'Attachment saved under case-variant folder keeps on-disk casing');
+          assert.equal(subCreated.folder, 'f/H/Sub', 'Subfolder created under case-variant folder keeps on-disk casing');
+
+          const treeBeforeRebuild = await getNotesTree(sub, { folder: '' });
+          await syncNoteIndex(sub);
+          const treeAfterRebuild = await getNotesTree(sub, { folder: '' });
+          assert.deepEqual(
+            treeBeforeRebuild.folders.map((f) => f.path),
+            treeAfterRebuild.folders.map((f) => f.path),
+            'Folder casing in tree must match a full rebuild identically'
+          );
+          const fhTree = await getNotesTree(sub, { folder: 'f/H' });
+          assert.deepEqual(fhTree.folders.map((f) => f.path), ['f/H/Sub']);
+          assert.ok(fhTree.files.some((f) => f.path === 'f/H/x.md'));
+          assert.ok(fhTree.files.some((f) => f.path === 'f/H/pic.png'));
+        } else {
+          // On case-sensitive filesystems (Linux), F/H is a distinct folder and keeps its own casing
+          assert.equal(created.path, 'F/H/x.md');
+          assert.equal(attached.path, 'F/h/pic.png');
+          assert.equal(subCreated.folder, 'F/h/Sub');
+        }
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});

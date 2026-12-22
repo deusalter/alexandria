@@ -5,6 +5,10 @@
 
 import crypto from 'node:crypto';
 import {
+  isLinkedNoteRef,
+  resolveLinkedNoteRefSync,
+} from './linked-notes.mjs';
+import {
   countWords,
   extractContentTokens,
   isBoilerplateBlock,
@@ -86,6 +90,7 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
     maxBookBlocksPerWork = Infinity,
     includeFootnotes = true,
     mustIncludeRefs = null,
+    extraUnits = null,
   } = opts;
 
   const mustInclude = mustIncludeRefs
@@ -433,6 +438,12 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
     }
   }
 
+  if (Array.isArray(extraUnits) && extraUnits.length > 0) {
+    for (const u of extraUnits) {
+      if (u && typeof u === 'object' && u.ref && u.text) units.push(u);
+    }
+  }
+
   return { units, skippedBlocks };
 }
 
@@ -442,10 +453,15 @@ export function extractArchiveUnits(archive, opts = {}) {
 
 /**
  * Resolve the exact canonical textOf(ref) AND accurate attribution metadata
- * for any archive entity, matching app/server/client-runtime.js `textOf(id)` verbatim.
+ * for any archive entity, matching app/server/client-runtime.js `textOf(id)` verbatim,
+ * plus linked notes (`note:<relPath>`) stored under `<archive>/memory/notes/**`.
  */
-export function resolveArchiveRefText(archive, ref) {
-  if (!archive || !ref) return null;
+export function resolveArchiveRefText(archive, ref, archiveDir = null) {
+  if (!ref) return null;
+  if (isLinkedNoteRef(ref)) {
+    return resolveLinkedNoteRefSync(archiveDir, archive, ref);
+  }
+  if (!archive) return null;
 
   const workById = new Map();
   for (const w of archive.works || []) workById.set(w.id, w);
