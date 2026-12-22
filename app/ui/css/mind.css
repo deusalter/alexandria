@@ -877,5 +877,6 @@ html .dk-pile .leaf p { text-decoration: none; }
   .path > .pa-turn.on { grid-column: 2; }
 }
 .pp-card .tp-names { margin-top: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
-.det-row > .tp-names { grid-column: 2; margin: 0; padding: var(--s-2); font-size: var(--t-3); line-height: 1.55; }
-.det-row:not(:focus-within) > .tp-names { display: none; }
+.det-names { grid-column: 2; }
+.det-row:not(.in) > .det-names { display: none; }
+.det-names > .tp-names { margin: 0; padding: var(--s-2); font-size: var(--t-3); line-height: 1.55; }

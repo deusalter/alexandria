@@ -112,9 +112,23 @@ export function mountDetails(page, app, w) {
       back: () => box.focus(),
     });
     takesBack(box, () => given);
-    box.addEventListener('input', () => names.sync());
+    const held = h('div', { class: 'det-names' }, names);
+    box.addEventListener('input', () => {
+      if (!names.hidden) held.style.minHeight = held.offsetHeight + 'px'; // what is below stays where it is while you write
+      names.sync();
+    });
     box.addEventListener('keydown', e => { if (e.key === 'ArrowDown' && !box.value.trim() && names.first()) e.preventDefault(); });
-    return names;
+    /* The column stands on its foot, so more in it would push your note up from under the pointer: from here on it keeps
+       its top and grows downwards. The names then stay, so nothing moves under a press on something else. */
+    box.addEventListener('focus', () => {
+      if (held.parentElement.classList.contains('in')) return;
+      const top = fields.offsetTop, left = fields.firstElementChild; // the rows beside keep their height too
+      Object.assign(left.style, { height: left.offsetHeight + 'px', alignSelf: 'start' });
+      Object.assign(fields.style, { top: top + 'px', bottom: 'auto', maxHeight: `calc(100% - ${top}px)` });
+      held.parentElement.classList.add('in');
+      addEventListener('resize', () => [fields, left].forEach(e => e.removeAttribute('style')), { once: true });
+    });
+    return held;
   }
   const row = (label, what) => h('div', { class: 'det-row' }, h('span', null, label), what);
   const set = async (patch, mark) => { mark(); try { await write(patch); } catch (e) { toast(e.message, 6000); draw(); } };

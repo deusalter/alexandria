@@ -170,7 +170,11 @@ try {
     await box.waitFor();
     await page.waitForSelector('.det-row .tp-names button', { state: 'attached' });
     must(!(await name('Verdict').isVisible()), 'the names show before you are in the note');
+    const places = () => page.evaluate(() => ['#det-title', '#det-note', '#det-language'].map(s => Math.round(document.querySelector(s).getBoundingClientRect().top)).join());
+    const at = await places();
     await box.focus();
+    await name('Verdict').waitFor();
+    must((await places()) === at, 'going into the note moved what you see: ' + at + ' then ' + await places());
     await page.keyboard.press('ArrowDown');
     must((await focused()) === 'Verdict', 'Down did not reach the names: ' + await focused());
     await page.keyboard.press('Enter');
