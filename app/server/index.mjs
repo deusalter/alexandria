@@ -22,6 +22,7 @@ import {
   API_SECURITY_HEADERS,
   PREVIEW_ENDPOINT,
   createTicketStore,
+  extractHeaderToken,
   generateToken,
   isValidConfiguredToken,
   isAllowedHost,
@@ -156,7 +157,13 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
           return;
         }
         if (!validateApiAuth(req, parsedUrl, serverToken, ticketStore)) {
-          sendJson(res, 403, { error: 'Missing or invalid access token.' });
+          const hadToken = Boolean(extractHeaderToken(req));
+          sendJson(res, 403, {
+            error: hadToken
+              ? 'Alexandria restarted. Open the new link printed when the server started, or reopen the desktop app.'
+              : 'Open this archive using the link printed when the server started, or through the desktop app.',
+            code: 'invalid_token',
+          });
           return;
         }
         for (const [k, v] of Object.entries(API_SECURITY_HEADERS)) {
