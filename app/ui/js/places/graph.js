@@ -110,6 +110,7 @@ const tell = message => G.post({ type: 'graph.control', ...message });
 export const closeGraphSelection = () => {
   if (find && find.close()) return true;
   if (!card || !card.close()) return false;
+  state.about = null;
   tell({ op: 'clear', back: true });
   return true;
 };
@@ -126,8 +127,13 @@ window.addEventListener('message', ev => {
   if (m.type === 'graph.select') {
     if (m.node) card.node(m.node);
     else card.close();
-  } else if (m.type === 'graph.link') card.link(m.link);
-  else if (m.type === 'graph.found') find.found(m);
+    state.about = m.node ? { ref: m.node.id, title: m.node.title } : null; // Ask is about it
+  } else if (m.type === 'graph.link') {
+    const { source, target } = m.link;
+    card.link(m.link);
+    state.about = { refs: [source.id, target.id], title: `${source.title}, ${target.title}` };
+  }
+  if (m.type === 'graph.found') find.found(m);
   else if (m.type === 'graph.open') {
     const hash = addressOf(m.id);
     if (hash) go(hash);
@@ -171,8 +177,8 @@ function forwardKeys(win) {
     if (!e.altKey && /^[1-7]$/.test(e.key)) { stop(e); go('#' + PLACES[+e.key - 1].id); return; }
     if (e.key === '?') { stop(e); run('keys'); return; }
     if (e.key === 'Escape') {
-      if (closeGraphSelection()) { stop(e); return; }
       if (askOpen()) { stop(e); closeAsk(); return; }
+      if (closeGraphSelection()) { stop(e); return; }
       if (searching()) { stop(e); searchFor(false); return; }
       if (!document.getElementById('hand').hidden) { stop(e); hand.toggle(false); return; }
     }
@@ -198,6 +204,7 @@ G.hide = function () {
   G.shown = false; host.classList.remove('on'); host.setAttribute('aria-hidden', 'true');
   // Focus must not stay in a hidden frame, or the next keys would go nowhere visible.
   if (document.activeElement && document.activeElement.tagName === 'IFRAME') { G.frame.blur(); window.focus(); document.body.focus(); }
+  if (old) drop();
 };
 G.post = function (msg, gid) { const w = G.win(gid); if (!w) return false; w.postMessage(msg, '*'); return true; };
 // ---------- the place ----------
@@ -220,11 +227,18 @@ const drawings = () => {
 };
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
+// While you have chosen something in it or are asking, it stays as it is until you leave: an answer is a change too.
 // Active graph arrangements stay in hand.log and replay automatically when the fresh frame reports ready.
-on('archive:changed', () => {
-  const open = G.shown && G.gid;
+let old = false;
+function drop() {
+  old = false;
   for (const id of Object.keys(G.frames)) { G.frames[id].frame.remove(); delete G.frames[id]; }
   G.frame = null; G.gid = null; G.ready = false;
+}
+on('archive:changed', () => {
+  const open = G.shown && G.gid;
+  if (open && (state.about || askOpen())) { old = true; return; }
+  drop();
   if (open) G.show(open);
 });
 

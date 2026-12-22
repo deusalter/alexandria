@@ -120,6 +120,50 @@ export function stopObsidianImport(archiveDir) {
 }
 
 /**
+ * Register a pending import token before async pre-flight validation so a concurrent
+ * `stopObsidianImport()` cancels the import even while its vault path is being checked.
+ */
+export function registerPendingObsidianImport(archiveDir) {
+  const key = path.resolve(archiveDir);
+  const token = { stopping: false };
+  if (!pendingImportTokens.has(key)) pendingImportTokens.set(key, new Set());
+  pendingImportTokens.get(key).add(token);
+  return token;
+}
+
+export function releasePendingObsidianImport(archiveDir, token) {
+  if (!token) return;
+  const key = path.resolve(archiveDir);
+  const set = pendingImportTokens.get(key);
+  if (set) {
+    set.delete(token);
+    if (set.size === 0) pendingImportTokens.delete(key);
+  }
+}
+
+/**
+ * Record an error for an idle archive (e.g. a failed pre-flight validation on `/run`)
+ * so `/progress` clears any stale `lastReport` and exposes `lastError`.
+ * Never clobbers an import that is currently running.
+ */
+export function recordObsidianImportFailure(archiveDir, err, vaultPath = '') {
+  const key = path.resolve(archiveDir);
+  const existing = activeImports.get(key);
+  if (existing && existing.running) return;
+  activeImports.set(key, {
+    running: false,
+    stopping: false,
+    done: 0,
+    total: 0,
+    folder: '',
+    vaultPath: typeof vaultPath === 'string' ? vaultPath : '',
+    startedAt: null,
+    lastReport: null,
+    lastError: err?.message || String(err),
+  });
+}
+
+/**
  * Inspect whether an Obsidian import is currently running for `archiveDir`,
  * returning live progress (or `{ running: false, lastReport?, lastError? }` when idle).
  */
@@ -661,6 +705,40 @@ function collectNotUnderstood(file, buf, decoded, parsed, notUnderstood) {
 
 // ---------- Main Importer ----------
 
+function buildCancelledReport(vaultPath, today) {
+  return {
+    id: `imp-${today}-${crypto.randomBytes(4).toString('hex')}`,
+    at: new Date().toISOString(),
+    vaultPath: typeof vaultPath === 'string' ? vaultPath : '',
+    ms: 0,
+    stopped: true,
+    remaining: 0,
+    totalDiscovered: 0,
+    copied: 0,
+    updated: 0,
+    unchanged: 0,
+    excluded: 0,
+    attachments: 0,
+    notesImported: 0,
+    manuscripts: [],
+    daybookEntries: 0,
+    sources: [],
+    words: 0,
+    linksKept: 0,
+    unresolved: [],
+    notUnderstood: [],
+    conflicts: [],
+    skipped: [],
+    errors: [],
+    privacy: {
+      defaultAllowAgents: false,
+      excludedFolders: [],
+      allowedFolders: [],
+      excludedRefs: [],
+    },
+  };
+}
+
 /**
  * Import an Obsidian vault into the Alexandria archive.
  * Strictly READ-ONLY on `vaultPath`. Atomic writes on archive.
@@ -668,20 +746,46 @@ function collectNotUnderstood(file, buf, decoded, parsed, notUnderstood) {
  */
 export async function importObsidianVault(
   archiveDir,
-  { vaultPath, folders = undefined, onProgress = null } = {}
+  { vaultPath, folders = undefined, onProgress = null, _runToken = null } = {}
 ) {
-  const { vaultPath: resolvedVault, vaultKey } = await validateObsidianVaultPath(archiveDir, vaultPath);
-  const callerProvidedFolders = Array.isArray(folders) && folders.length > 0;
-  const validatedChoices = validateFolderChoices(folders ?? []);
-
   const runKey = path.resolve(archiveDir);
-  const runToken = { stopping: false };
-  if (!pendingImportTokens.has(runKey)) pendingImportTokens.set(runKey, new Set());
-  pendingImportTokens.get(runKey).add(runToken);
+  const runToken = _runToken || registerPendingObsidianImport(archiveDir);
 
+  const cleanupToken = () => releasePendingObsidianImport(archiveDir, runToken);
+
+  // Enqueue synchronously BEFORE any await so concurrent calls execute in strict FIFO
+  // call order and stopObsidianImport() sees every queued import immediately.
   return enqueueImport(archiveDir, async () => {
     const t0 = performance.now();
     const today = todayIso();
+
+    // If stopped while waiting in the queue (before this run started), exit immediately
+    // without overwriting the previous run's lastReport, manifest history, or saved folder choices.
+    if (runToken.stopping) {
+      cleanupToken();
+      return buildCancelledReport(vaultPath, today);
+    }
+
+    let resolvedVault;
+    let vaultKey;
+    let callerProvidedFolders;
+    let validatedChoices;
+    try {
+      ({ vaultPath: resolvedVault, vaultKey } = await validateObsidianVaultPath(archiveDir, vaultPath));
+      callerProvidedFolders = Array.isArray(folders) && folders.length > 0;
+      validatedChoices = validateFolderChoices(folders ?? []);
+    } catch (err) {
+      cleanupToken();
+      recordObsidianImportFailure(archiveDir, err, vaultPath);
+      throw err;
+    }
+
+    // Re-check after async path validation in case Stop arrived during validation.
+    if (runToken.stopping) {
+      cleanupToken();
+      return buildCancelledReport(resolvedVault, today);
+    }
+
     const runState = {
       running: true,
       stopping: runToken.stopping,
@@ -1236,8 +1340,9 @@ export async function importObsidianVault(
       const metaPath = safeResolve(msDir, 'manuscript.json');
       // Only recover/read existing manuscript dir if it already exists — never create an empty
       // folder before reading chapters so stopping mid-read cannot leave an empty dir behind.
+      const msDirExistedBefore = Boolean(await statIfExists(msDir));
       let existingMeta = null;
-      if (await statIfExists(msDir)) {
+      if (msDirExistedBefore) {
         await recoverPendingChapterRenames(msDir, metaPath, {
           msId,
           vaultFiles: vaultEntry.files,
@@ -1248,7 +1353,6 @@ export async function importObsidianVault(
 
       // Read all chapters read-only to compute ordering, titles, hashes, and word counts
       const readChapters = [];
-      const msNotUnderstood = [];
       for (const file of grp.chapters) {
         if (isStopping()) break;
         try {
@@ -1258,7 +1362,8 @@ export async function importObsidianVault(
           const parsed = decoded.ok && file.isMarkdown
             ? parseMarkdown(decoded.text, { fallbackTitle: file.stem || file.name })
             : null;
-          collectNotUnderstood(file, buf, decoded, parsed, msNotUnderstood);
+          const chNotUnderstood = [];
+          collectNotUnderstood(file, buf, decoded, parsed, chNotUnderstood);
           const order = extractChapterOrder(file, parsed?.frontMatter?.data);
           const chTitle = cleanChapterTitle(file.stem, parsed?.title);
           const chWords = parsed ? parsed.words : (decoded.ok ? wordCount(decoded.text) : 0);
@@ -1272,6 +1377,7 @@ export async function importObsidianVault(
             relPath: file.relPath,
             name: file.name,
             stem: file.stem,
+            notUnderstood: chNotUnderstood,
           });
         } catch (err) {
           errors.push({ path: file.relPath, error: err?.message || String(err) });
@@ -1281,7 +1387,6 @@ export async function importObsidianVault(
       }
 
       if (isStopping() || readChapters.length === 0) continue;
-      if (msNotUnderstood.length > 0) notUnderstood.push(...msNotUnderstood);
 
       const ordered = orderManuscriptChapters(readChapters, grp.config?.chapterOrder || null);
 
@@ -1291,26 +1396,20 @@ export async function importObsidianVault(
         await setEntityAgentAccess(archiveDir, [msPriv]);
         entityPrivacyEntries.push(msPriv);
       }
-
-      await ensureDir(msDir);
-      vaultEntry.manuscriptsByFolder[ownerFolder] = msId;
-      await appendManifestJournal(archiveDir, {
-        type: 'manuscript',
-        vaultKey,
-        folder: ownerFolder,
-        msId,
-      });
+      if (isStopping()) continue;
 
       // B1 + B2 + B3: pre-populate usedFilenames and usedChapterIds from disk, existingMeta, and manifest
       // so new chapters can NEVER overwrite existing/edited chapters or steal another chapter's metadata.
       const existingChapters = Array.isArray(existingMeta?.chapters) ? existingMeta.chapters : [];
       const usedFilenames = new Set();
       const usedChapterIds = new Set();
-      try {
-        for (const name of await fsp.readdir(msDir)) {
-          if (name.toLowerCase().endsWith('.md')) usedFilenames.add(name.toLowerCase());
-        }
-      } catch {}
+      if (msDirExistedBefore) {
+        try {
+          for (const name of await fsp.readdir(msDir)) {
+            if (name.toLowerCase().endsWith('.md')) usedFilenames.add(name.toLowerCase());
+          }
+        } catch {}
+      }
       for (const c of existingChapters) {
         if (c && typeof c.file === 'string' && c.file) usedFilenames.add(c.file.toLowerCase());
         if (c && typeof c.id === 'string' && c.id) usedChapterIds.add(c.id);
@@ -1344,6 +1443,22 @@ export async function importObsidianVault(
       const chapterMetaEntries = [];
       const vaultChapterRelByEntry = new Map(); // chapterEntry -> { relPath, manifestRecord }
       let msWords = 0;
+      let msDirEnsured = msDirExistedBefore;
+      const ensureManuscriptReady = async () => {
+        if (!msDirEnsured) {
+          await ensureDir(msDir);
+          msDirEnsured = true;
+        }
+        if (vaultEntry.manuscriptsByFolder[ownerFolder] !== msId) {
+          vaultEntry.manuscriptsByFolder[ownerFolder] = msId;
+          await appendManifestJournal(archiveDir, {
+            type: 'manuscript',
+            vaultKey,
+            folder: ownerFolder,
+            msId,
+          });
+        }
+      };
 
       for (let i = 0; i < ordered.length; i++) {
         if (isStopping()) break;
@@ -1353,6 +1468,8 @@ export async function importObsidianVault(
         let chapterWritten = false;
 
         try {
+          await ensureManuscriptReady();
+          if (ch.notUnderstood.length > 0) notUnderstood.push(...ch.notUnderstood);
           const cls = await classifyFileAgainstArchive(archiveDir, vaultEntry.files, ch.file, ch.srcHash, 'manuscript');
           const trackedDestRel = cls.effectiveDestRel || cls.prev?.destRelPath || null;
 
@@ -1498,6 +1615,12 @@ export async function importObsidianVault(
       }
 
       if (chapterMetaEntries.length === 0 && existingChapters.length === 0) {
+        if (!msDirExistedBefore && msDirEnsured) {
+          await fsp.rmdir(msDir).catch(() => {});
+          if (vaultEntry.manuscriptsByFolder[ownerFolder] === msId) {
+            delete vaultEntry.manuscriptsByFolder[ownerFolder];
+          }
+        }
         continue;
       }
 
@@ -2265,11 +2388,7 @@ export async function importObsidianVault(
     } finally {
       runState.running = false;
       runState.stopping = false;
-      const set = pendingImportTokens.get(runKey);
-      if (set) {
-        set.delete(runToken);
-        if (set.size === 0) pendingImportTokens.delete(runKey);
-      }
+      cleanupToken();
     }
   });
 }
