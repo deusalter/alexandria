@@ -228,7 +228,46 @@ try {
     assert.deepEqual(days, { 'm-two-1': '2025-03-01', 'm-two-2': '2025-03-01', 'm-two-3': '2025-06-01' });
   });
 
-  await check('chapters are followed when their numbers move, and a new one never takes another one\'s day', () => {
+  await check('a chapter without a title keeps its day when it gets one, and a new one gets its own', async () => {
+    const words = (id, chapters) => Promise.all([
+      put(`manuscripts/${id}/manuscript.json`, {
+        id, title: id, chapters: chapters.map(([file]) => ({ id: `${id}-${Number(file.slice(0, 2))}`, n: Number(file.slice(0, 2)), file: `${file}.md`, title: file })),
+      }),
+      ...chapters.map(([file, text]) => put(`manuscripts/${id}/${file}.md`, text)),
+    ]);
+    const inCopy = (id, chapters) => chapters.map(([file, text]) => [`manuscripts/${id}/${file}.md`, text]);
+    // Named, and a sentence added, on the day an empty one was begun.
+    const first = [['01-arrival', 'Words. And more.\n'], ['02-chapter', '']];
+    // The old title is given to a new chapter.
+    const second = [['01-before', 'It began. Long ago.\n'], ['02-one', 'One.\n'], ['03-prologue', 'Another.\n']];
+    await words('ms-three', first);
+    await words('ms-four', second);
+    // From Obsidian: a chapter put in the middle there moves the last one to another number.
+    const third = [['01-one', 'One.\n'], ['02-middle', 'Middle.\n'], ['03-last', 'Last.\n']];
+    await words('ms-five', third);
+    await put('imports/obsidian.json', { version: 1, vaults: { v: { vaultPath: '', files: {}, manuscriptsByFolder: { Novel: 'ms-five' } } } });
+    await copy('2025-02-01-bb', '2025-02-01', []);
+    await copy('2025-02-20-aa', '2025-02-20', [
+      ...inCopy('ms-three', [['01-chapter', 'Words.\n']]),
+      ...inCopy('ms-four', [['01-prologue', 'It began.\n'], ['02-one', 'One.\n']]),
+      ...inCopy('ms-five', [['01-one', 'One.\n'], ['02-last', 'Last.\n']]),
+    ]);
+    await copy('2025-06-02-aa', '2025-06-02', [...inCopy('ms-three', first), ...inCopy('ms-four', second), ...inCopy('ms-five', third)]);
+    const until = Date.now() + 8000;
+    let days = {};
+    do {
+      const next = await (await get('/api/graph/timeline')).json();
+      days = Object.fromEntries(next.nodes.filter((n) => /^ms-(three|four|five)-/.test(n.id)).map((n) => [n.id, n.day]));
+      if (Object.keys(days).length < 8) await new Promise((r) => setTimeout(r, 50));
+    } while (Object.keys(days).length < 8 && Date.now() < until);
+    assert.deepEqual(days, {
+      'ms-three-1': '2025-02-20', 'ms-three-2': '2025-06-02',
+      'ms-four-1': '2025-02-20', 'ms-four-2': '2025-02-20', 'ms-four-3': '2025-06-02',
+      'ms-five-1': '2025-02-20', 'ms-five-2': '2025-06-02', 'ms-five-3': '2025-02-20',
+    });
+  });
+
+  await check('chapters from Obsidian are followed when their numbers move, and a new one never takes another one\'s day', () => {
     const m = (o) => new Map(Object.entries(o).map(([k, v]) => [`manuscripts/ms/${k}.md`, v]));
     const follow = (before, now) => {
       const origin = new Map([...m(before).keys()].map((k) => [k, 'old']));
@@ -239,7 +278,12 @@ try {
     assert.deepEqual(follow(novel, { '01-arrival': 'a', '02-a-new-middle': 'm', '03-departure': 'd' }),
       { '01-arrival': 'old', '02-a-new-middle': 'new', '03-departure': 'old' });
     assert.deepEqual(follow(novel, { '01-arrival': 'a2', '02-a-new-middle': 'm', '03-departure': 'd2' }),
-      { '01-arrival': 'old', '02-a-new-middle': 'new', '03-departure': 'old' }, 'Also when the words changed');
+      { '01-arrival': 'old', '02-a-new-middle': null, '03-departure': null }, 'Moved with other words: not known');
+    assert.deepEqual(follow({ '01-prologue': 'p', '02-one': 'o' }, { '01-before': 'p2', '02-one': 'o', '03-prologue': 'n' }),
+      { '01-before': null, '02-one': 'old', '03-prologue': null }, 'A title used again is not the same chapter');
+    assert.deepEqual(follow({ '01-chapter': 'a' }, { '01-arrival': 'a2', '02-chapter': null }), { '01-arrival': null, '02-chapter': null });
+    assert.deepEqual(follow({ '01-notes': 'a' }, { '01-notes': 'n', '02-notes': 'a2' }), { '01-notes': null, '02-notes': null });
+    assert.deepEqual(follow({ '01-notes': 'a', '02-notes': 'b' }, { '01-notes': 'a2', '02-notes': 'b2' }), { '01-notes': 'old', '02-notes': 'old' });
     assert.deepEqual(follow(novel, { '01-arrival': 'a', '02-leaving': 'd' }), { '01-arrival': 'old', '02-leaving': 'old' });
     assert.deepEqual(follow(novel, { '01-arrival': 'a', '02-leaving': 'x' }), { '01-arrival': 'old', '02-leaving': null },
       'A new title and new words at once, or another chapter: not known');
@@ -251,7 +295,7 @@ try {
       { '01-opening': 'old', '02-second': 'old', '03-third': 'new' }, 'So are those that begin with the same words');
     for (const same of [null, 'todo']) {
       assert.deepEqual(follow({ '01-opening': 'o', '02-second': same }, { '01-opening': 'o', '03-third': same }),
-        { '01-opening': 'old', '03-third': 'new' }, 'One is gone, and another one came');
+        { '01-opening': 'old', '03-third': null }, 'One is gone, and another one came: not known');
     }
   });
 
