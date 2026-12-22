@@ -442,6 +442,51 @@ async function run() {
       assert.equal(leg2.status, 200);
       assert.ok(leg2.body.citations[0].text.includes('Beta'));
       assert.ok(leg2.body.bibliography[0].text.includes('Edited Legacy Title'), `Stale legacy bib: ${leg2.body.bibliography[0].text}`);
+
+      // 4. Overlapping cold reads + concurrent createSource never drops the new source from cache
+      for (let round = 0; round < 5; round++) {
+        closeSourceCache(archiveDir);
+        const newId = `overlap-cold-write-${round}`;
+        const reads = [listSources(archiveDir), listSources(archiveDir), listSources(archiveDir)];
+        await new Promise((r) => setTimeout(r, 30));
+        await createSource(archiveDir, {
+          id: newId,
+          type: 'book',
+          title: `Overlapping Cold Load Book ${round}`,
+          author: [{ family: 'Kepler', given: 'Johannes' }],
+          issued: { 'date-parts': [[1619]] },
+        });
+        await Promise.all(reads);
+        const foundAfter = await apiJson(`/api/sources?q=${encodeURIComponent(newId)}`);
+        assert.equal(foundAfter.status, 200);
+        assert.equal(foundAfter.body.length, 1, `Round ${round}: newly added source "${newId}" missing after overlapping cold reads`);
+      }
+
+      // 5. Unreadable JSON file fixed in place is picked up by the background stat sweep
+      const brokenFile = path.join(sourcesDir, 'broken-then-fixed.json');
+      await fs.writeFile(brokenFile, '{ broken json', 'utf8');
+      await listSources(archiveDir, { q: 'broken-then-fixed' }); // loads and records unreadable file
+      await fs.writeFile(
+        brokenFile,
+        JSON.stringify({
+          id: 'broken-then-fixed',
+          type: 'book',
+          title: 'Repaired Astronomical Almanac',
+          author: [{ family: 'Brahe', given: 'Tycho' }],
+          issued: { 'date-parts': [[1598]] },
+        }),
+        'utf8'
+      );
+      let sawRepaired = false;
+      for (let attempt = 0; attempt < 50; attempt++) {
+        const res = await apiJson('/api/sources?q=repaired+astronomical+almanac');
+        if (res.status === 200 && res.body.some((r) => r.id === 'broken-then-fixed')) {
+          sawRepaired = true;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      assert.equal(sawRepaired, true, 'Expected fixed-in-place unreadable JSON file to reappear in search');
     });
   } finally {
     if (srv) await srv.close().catch(() => {});

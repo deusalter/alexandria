@@ -577,27 +577,29 @@ export function closeSourceCache(archiveDir = null) {
   }
 }
 
-async function readSourceEntryFile(dir, fileName) {
+async function readSourceEntryFileWithStatus(dir, fileName) {
   const filePath = safeResolve(dir, fileName);
+  const diskId = path.basename(fileName, path.extname(fileName));
   let st;
   let raw;
   try {
     st = await fs.stat(filePath);
-    if (!st.isFile()) return null;
+    if (!st.isFile()) return { status: 'missing', diskId, lowerDiskId: diskId.toLowerCase() };
     raw = await fs.readFile(filePath, 'utf8');
   } catch {
-    return null;
+    return { status: 'missing', diskId, lowerDiskId: diskId.toLowerCase() };
   }
   let data;
   try {
     data = JSON.parse(raw.replace(/^\uFEFF/, ''));
   } catch {
-    return null;
+    return { status: 'unreadable', diskId, lowerDiskId: diskId.toLowerCase(), mtimeMs: st.mtimeMs, size: st.size };
   }
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const diskId = path.basename(fileName, path.extname(fileName));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) {
+    return { status: 'unreadable', diskId, lowerDiskId: diskId.toLowerCase(), mtimeMs: st.mtimeMs, size: st.size };
+  }
   if (!data.id) data.id = diskId;
-  return buildIndexedEntry(data, diskId, st);
+  return { status: 'ok', entry: buildIndexedEntry(data, diskId, st) };
 }
 
 function rebuildDerivedMaps(cache) {
@@ -697,6 +699,7 @@ function getOrCreateCache(archiveDir) {
     lastSweepAt: 0,
     entries: [],
     byDiskId: new Map(),
+    unreadableFiles: new Map(),
     byWorkId: new Map(),
     sourceMap: new Map(),
     version: 0,
@@ -710,6 +713,7 @@ function applyDeltaToCache(cache, lowerDiskId, nextEntry) {
   const prevEntry = cache.byDiskId.get(lowerDiskId) || null;
   if (nextEntry) {
     cache.byDiskId.set(lowerDiskId, nextEntry);
+    cache.unreadableFiles.delete(lowerDiskId);
   } else {
     cache.byDiskId.delete(lowerDiskId);
   }
@@ -728,6 +732,7 @@ async function fullReloadCache(cache) {
     setDirStat(cache, null);
     cache.entries = [];
     cache.byDiskId.clear();
+    cache.unreadableFiles.clear();
     cache.byWorkId.clear();
     cache.sourceMap = new Map();
     cache.pendingDeltas = [];
@@ -756,7 +761,7 @@ async function fullReloadCache(cache) {
       Array.from({ length: workers }, async () => {
         while (cursor < fileNames.length) {
           const i = cursor++;
-          loaded[i] = await readSourceEntryFile(cache.dir, fileNames[i]);
+          loaded[i] = await readSourceEntryFileWithStatus(cache.dir, fileNames[i]);
         }
       })
     );
@@ -764,16 +769,28 @@ async function fullReloadCache(cache) {
     const postSt = await safeStatPath(cache.dir);
     const endGen = getArchiveGeneration(cache.archiveDir);
     const byDiskId = new Map();
-    for (const entry of loaded) {
-      if (!entry) continue;
-      byDiskId.set(entry.lowerDiskId, entry);
+    const unreadableFiles = new Map();
+    for (const res of loaded) {
+      if (!res || res.status === 'missing') continue;
+      if (res.status === 'unreadable') {
+        unreadableFiles.set(res.lowerDiskId, {
+          lowerDiskId: res.lowerDiskId,
+          diskId: res.diskId,
+          mtimeMs: res.mtimeMs,
+          size: res.size,
+        });
+      } else {
+        byDiskId.set(res.entry.lowerDiskId, res.entry);
+      }
     }
     for (const [lowerDiskId, overlaid] of overlay.entries()) {
+      unreadableFiles.delete(lowerDiskId);
       if (overlaid) byDiskId.set(lowerDiskId, overlaid);
       else byDiskId.delete(lowerDiskId);
     }
 
     cache.byDiskId = byDiskId;
+    cache.unreadableFiles = unreadableFiles;
     cache.pendingDeltas = null;
     cache.entriesDirty = true;
     materializeCache(cache);
@@ -791,10 +808,16 @@ async function fullReloadCache(cache) {
 
 /**
  * Non-blocking chunked stat sweep that detects external in-place edits to existing source files
- * without holding any OS directory watch handles (so Windows folder renames/restores never fail with EPERM).
+ * (including previously unreadable files fixed in place) without holding any OS directory watch handles.
  */
 function scheduleBackgroundStatSweep(cache) {
-  if (cache.closed || cache.sweepRunning || cache.fullDirty || !cache.dirExists || !cache.entries.length) {
+  if (
+    cache.closed ||
+    cache.sweepRunning ||
+    cache.fullDirty ||
+    !cache.dirExists ||
+    (!cache.entries.length && !cache.unreadableFiles.size)
+  ) {
     return;
   }
   const now = Date.now();
@@ -803,12 +826,22 @@ function scheduleBackgroundStatSweep(cache) {
   cache.sweepRunning = true;
   cache.lastSweepAt = now;
   const startIno = cache.dirIno;
-  const snapshot = cache.entries.map((e) => ({
-    lowerDiskId: e.lowerDiskId,
-    diskId: e.diskId,
-    mtimeMs: e.mtimeMs,
-    size: e.size,
-  }));
+  const snapshot = [
+    ...cache.entries.map((e) => ({
+      lowerDiskId: e.lowerDiskId,
+      diskId: e.diskId,
+      mtimeMs: e.mtimeMs,
+      size: e.size,
+      wasUnreadable: false,
+    })),
+    ...[...cache.unreadableFiles.values()].map((u) => ({
+      lowerDiskId: u.lowerDiskId,
+      diskId: u.diskId,
+      mtimeMs: u.mtimeMs,
+      size: u.size,
+      wasUnreadable: true,
+    })),
+  ];
 
   (async () => {
     try {
@@ -818,23 +851,45 @@ function scheduleBackgroundStatSweep(cache) {
         await Promise.all(
           chunk.map(async (item) => {
             if (cache.closed || cache.fullDirty) return;
-            const current = cache.byDiskId.get(item.lowerDiskId);
+            const current = item.wasUnreadable
+              ? cache.unreadableFiles.get(item.lowerDiskId)
+              : cache.byDiskId.get(item.lowerDiskId);
             if (!current || current.mtimeMs !== item.mtimeMs || current.size !== item.size) return;
             const fileName = `${item.diskId}.json`;
             const filePath = safeResolve(cache.dir, fileName);
             const st = await safeStatPath(filePath).catch(() => null);
             if (cache.closed || cache.fullDirty) return;
-            const latest = cache.byDiskId.get(item.lowerDiskId);
+            const latest = item.wasUnreadable
+              ? cache.unreadableFiles.get(item.lowerDiskId)
+              : cache.byDiskId.get(item.lowerDiskId);
             if (latest !== current) return;
             if (!st || !st.isFile()) {
-              applyDeltaToCache(cache, item.lowerDiskId, null);
+              cache.unreadableFiles.delete(item.lowerDiskId);
+              if (!item.wasUnreadable) applyDeltaToCache(cache, item.lowerDiskId, null);
               return;
             }
             if (st.mtimeMs !== item.mtimeMs || st.size !== item.size) {
-              const refreshed = await readSourceEntryFile(cache.dir, fileName);
+              const refreshed = await readSourceEntryFileWithStatus(cache.dir, fileName);
               if (cache.closed || cache.fullDirty) return;
-              if (cache.byDiskId.get(item.lowerDiskId) !== current) return;
-              applyDeltaToCache(cache, item.lowerDiskId, refreshed);
+              const checkLatest = item.wasUnreadable
+                ? cache.unreadableFiles.get(item.lowerDiskId)
+                : cache.byDiskId.get(item.lowerDiskId);
+              if (checkLatest !== current) return;
+              if (refreshed.status === 'ok') {
+                cache.unreadableFiles.delete(item.lowerDiskId);
+                applyDeltaToCache(cache, item.lowerDiskId, refreshed.entry);
+              } else if (refreshed.status === 'unreadable') {
+                cache.unreadableFiles.set(item.lowerDiskId, {
+                  lowerDiskId: item.lowerDiskId,
+                  diskId: item.diskId,
+                  mtimeMs: refreshed.mtimeMs,
+                  size: refreshed.size,
+                });
+                if (!item.wasUnreadable) applyDeltaToCache(cache, item.lowerDiskId, null);
+              } else {
+                cache.unreadableFiles.delete(item.lowerDiskId);
+                if (!item.wasUnreadable) applyDeltaToCache(cache, item.lowerDiskId, null);
+              }
             }
           })
         );
@@ -863,11 +918,16 @@ async function ensureSourceCache(archiveDir) {
   }
 
   const st = await safeStatPath(cache.dir);
+  if (cache.loadPromise) {
+    await cache.loadPromise;
+    return ensureSourceCache(archiveDir);
+  }
   if (!st) {
     if (cache.dirExists || cache.fullDirty) {
       setDirStat(cache, null);
       cache.entries = [];
       cache.byDiskId.clear();
+      cache.unreadableFiles.clear();
       cache.byWorkId.clear();
       cache.sourceMap = new Map();
       cache.pendingDeltas = [];
@@ -884,6 +944,10 @@ async function ensureSourceCache(archiveDir) {
   }
 
   if (cache.fullDirty) {
+    if (cache.loadPromise) {
+      await cache.loadPromise;
+      return ensureSourceCache(archiveDir);
+    }
     const p = fullReloadCache(cache).finally(() => {
       if (cache.loadPromise === p) cache.loadPromise = null;
     });
@@ -908,17 +972,20 @@ async function syncCacheAfterWrite(
   const cache = SOURCE_CACHE.get(key);
   if (!cache) return;
 
-  let savedEntry = null;
-  if (saved) {
-    const fileStat = await safeStatPath(sourceFilePath(archiveDir, saved.id)).catch(() => null);
-    savedEntry = buildIndexedEntry(saved, saved.id, fileStat);
-  }
-
-  // If a full reload scan is currently in flight, record this write in its overlay so the scan
-  // merges our write on top instead of overwriting it with older disk state.
+  // Build entry synchronously BEFORE any await so an in-flight fullReloadCache overlay
+  // always receives the write even if fullReloadCache finishes on the next microtask.
+  const savedEntry = saved ? buildIndexedEntry(saved, saved.id, null) : null;
   if (cache.activeReload) {
     if (removedDiskId) cache.activeReload.set(removedDiskId.toLowerCase(), null);
     if (savedEntry) cache.activeReload.set(savedEntry.lowerDiskId, savedEntry);
+  }
+
+  if (savedEntry) {
+    const fileStat = await safeStatPath(sourceFilePath(archiveDir, saved.id)).catch(() => null);
+    if (fileStat) {
+      savedEntry.mtimeMs = fileStat.mtimeMs;
+      savedEntry.size = fileStat.size;
+    }
   }
 
   if (cache.fullDirty) return;
