@@ -92,35 +92,35 @@ export const TRIM_SIZES = {
 
 const FONT_CATALOG = {
   'EB Garamond': [
-    { file: 'eb-garamond/EBGaramond-VF.ttf', format: 'truetype', style: 'normal', weight: '400 800' },
-    { file: 'eb-garamond/EBGaramond-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '400 800' },
+    { file: 'eb-garamond/EBGaramond-VF.woff2', format: 'woff2', style: 'normal', weight: '400 800' },
+    { file: 'eb-garamond/EBGaramond-Italic-VF.woff2', format: 'woff2', style: 'italic', weight: '400 800' },
   ],
   'Libertinus Serif': [
-    { file: 'libertinus-serif/LibertinusSerif-Regular.otf', format: 'opentype', style: 'normal', weight: '400' },
-    { file: 'libertinus-serif/LibertinusSerif-Semibold.otf', format: 'opentype', style: 'normal', weight: '600' },
-    { file: 'libertinus-serif/LibertinusSerif-Bold.otf', format: 'opentype', style: 'normal', weight: '700' },
-    { file: 'libertinus-serif/LibertinusSerif-Italic.otf', format: 'opentype', style: 'italic', weight: '400' },
-    { file: 'libertinus-serif/LibertinusSerif-BoldItalic.otf', format: 'opentype', style: 'italic', weight: '700' },
+    { file: 'libertinus-serif/LibertinusSerif-Regular.woff2', format: 'woff2', style: 'normal', weight: '400' },
+    { file: 'libertinus-serif/LibertinusSerif-Semibold.woff2', format: 'woff2', style: 'normal', weight: '600' },
+    { file: 'libertinus-serif/LibertinusSerif-Bold.woff2', format: 'woff2', style: 'normal', weight: '700' },
+    { file: 'libertinus-serif/LibertinusSerif-Italic.woff2', format: 'woff2', style: 'italic', weight: '400' },
+    { file: 'libertinus-serif/LibertinusSerif-BoldItalic.woff2', format: 'woff2', style: 'italic', weight: '700' },
   ],
   'Libre Caslon Text': [
-    { file: 'libre-caslon-text/LibreCaslonText-VF.ttf', format: 'truetype', style: 'normal', weight: '400 700' },
-    { file: 'libre-caslon-text/LibreCaslonText-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '400 700' },
+    { file: 'libre-caslon-text/LibreCaslonText-VF.woff2', format: 'woff2', style: 'normal', weight: '400 700' },
+    { file: 'libre-caslon-text/LibreCaslonText-Italic-VF.woff2', format: 'woff2', style: 'italic', weight: '400 700' },
   ],
   'Source Serif 4': [
-    { file: 'source-serif-4/SourceSerif4-VF.ttf', format: 'truetype', style: 'normal', weight: '200 900' },
-    { file: 'source-serif-4/SourceSerif4-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '200 900' },
+    { file: 'source-serif-4/SourceSerif4-VF.woff2', format: 'woff2', style: 'normal', weight: '200 900' },
+    { file: 'source-serif-4/SourceSerif4-Italic-VF.woff2', format: 'woff2', style: 'italic', weight: '200 900' },
   ],
   Literata: [
-    { file: 'literata/Literata-VF.ttf', format: 'truetype', style: 'normal', weight: '200 900' },
-    { file: 'literata/Literata-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '200 900' },
+    { file: 'literata/Literata-VF.woff2', format: 'woff2', style: 'normal', weight: '200 900' },
+    { file: 'literata/Literata-Italic-VF.woff2', format: 'woff2', style: 'italic', weight: '200 900' },
   ],
   Newsreader: [
-    { file: 'newsreader/Newsreader-VF.ttf', format: 'truetype', style: 'normal', weight: '200 800' },
-    { file: 'newsreader/Newsreader-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '200 800' },
+    { file: 'newsreader/Newsreader-VF.woff2', format: 'woff2', style: 'normal', weight: '200 800' },
+    { file: 'newsreader/Newsreader-Italic-VF.woff2', format: 'woff2', style: 'italic', weight: '200 800' },
   ],
   'Crimson Pro': [
-    { file: 'crimson-pro/CrimsonPro-VF.ttf', format: 'truetype', style: 'normal', weight: '200 900' },
-    { file: 'crimson-pro/CrimsonPro-Italic-VF.ttf', format: 'truetype', style: 'italic', weight: '200 900' },
+    { file: 'crimson-pro/CrimsonPro-VF.woff2', format: 'woff2', style: 'normal', weight: '200 900' },
+    { file: 'crimson-pro/CrimsonPro-Italic-VF.woff2', format: 'woff2', style: 'italic', weight: '200 900' },
   ],
 };
 
