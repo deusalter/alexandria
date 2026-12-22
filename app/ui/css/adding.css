@@ -6,3 +6,5 @@
 .adding-row.same .adding-said, .adding-row.failed .adding-said { grid-column: 1 / -1; } .adding-row.failed .adding-said { color: var(--ground-ink); }
 .adding-row > div { grid-column: 1 / -1; display: flex; gap: var(--s-5); } .adding-row.reading .adding-said { color: var(--ground-ink); }
 .adding-foot { padding: var(--s-2) var(--s-4); border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+/* Over the books, however high a theme lifts the one you chose. */
+.lib-lead:has(.adding-list:not([hidden])) { z-index: 30; }
