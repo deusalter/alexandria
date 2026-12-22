@@ -1,0 +1,104 @@
+// The built-in English dictionary (english.bin, packed by scripts/build-dictionary.mjs). It is read from disk at the
+// first word looked up, not before, and let go again after ten quiet minutes.
+import fs from 'node:fs';
+import { unpack } from './packed.mjs';
+import { fold } from './fold.mjs';
+import { guesses } from './endings.mjs';
+
+const FILE = new URL('./english.bin', import.meta.url);
+const IDLE = 10 * 60 * 1000;
+const POS = { n: 'noun', v: 'verb', a: 'adjective', r: 'adverb' };
+let held = null;
+let timer = null;
+
+function book() {
+  held ||= unpack(fs.readFileSync(FILE));
+  clearTimeout(timer);
+  timer = setTimeout(() => { held = null; }, IDLE);
+  timer.unref();
+  return held;
+}
+
+/** Forgets what was read, as the idle timer does. */
+export function release() {
+  clearTimeout(timer);
+  held = null;
+}
+
+export const sources = () => book().meta.sources;
+export const sizes = () => book().meta.entries;
+
+const has = (dict, key) => dict.find('words', key) !== undefined || dict.find('webster', key) !== undefined;
+
+/**
+ * Whether the word under this key can be a noun, verb, adjective or adverb, as `kinds` lists them. With `today`
+ * only WordNet is asked, or "evening" would be a form of Webster's long dead verb "to evene".
+ */
+function isA(dict, key, kinds, today = false) {
+  if (!kinds) return has(dict, key);
+  const inWordNet = (dict.find('words', key) || []).some(([, groups]) => groups.some(([pos]) => kinds.includes(pos[0])));
+  return inWordNet || !today && (dict.find('webster', key) || []).some(([, , pos]) => [...pos].some((p) => kinds.includes(p)));
+}
+
+/** The keys to answer for a word: the word itself where it is kept, then the words it is a form of. */
+function keysFor(dict, asked) {
+  const tries = [asked];
+  // A word cut at the end of a line, or written open where the dictionary closes it up ("to-day").
+  if (/[- ]/.test(asked)) tries.push(asked.replace(/[- ]/g, ''), asked.replace(/-/g, ' '), asked.replace(/ /g, '-'));
+  tries.push(asked.replace(/\.$/, ''), asked.replace(/^'+|'+$/g, ''));
+  const own = tries.find((t) => has(dict, t));
+  const word = own ?? asked;
+  const lemmas = new Set(dict.find('forms', word) || []);
+  for (const { base, kinds, unless } of guesses(word, own !== undefined)) {
+    if (base === word || (unless && isA(dict, unless, kinds))) continue;
+    if (isA(dict, base, kinds, own !== undefined)) lemmas.add(base);
+    else if (own === undefined) for (const further of dict.find('forms', base) || []) lemmas.add(further);
+  }
+  lemmas.delete(own);
+  return { own, lemmas: [...lemmas].filter((key) => has(dict, key)).slice(0, 4) };
+}
+
+/** Everything kept under one key, each entry signed with where it comes from. */
+function entriesAt(dict, key, spelled) {
+  const { wordnet, webster } = dict.meta.sources;
+  const nearest = ([a], [b]) => Number(b === spelled) - Number(a === spelled);
+  const first = (dict.find('words', key) || []).slice().sort(nearest).map(([word, groups]) => ({
+    word,
+    source: wordnet.name,
+    groups: groups.map(([pos, senses, ipa]) => ({
+      pos: POS[pos],
+      ipa: ipa.map(([value, variety]) => (variety ? { value, variety } : { value })),
+      senses: senses.map((number) => {
+        const [definitions, examples, members] = dict.at('synsets', number);
+        return {
+          definition: definitions.split('\n').join('; '),
+          examples: examples ? examples.split('\n') : [],
+          synonyms: members.split('\n').filter((m) => m && m !== word),
+        };
+      }),
+    })),
+  }));
+  const kept = dict.find('webster', key) || [];
+  // Webster gives a word an entry for each part of speech: they are read as one, in the book's order.
+  const old = [];
+  for (const [word, text] of kept) {
+    const same = old.find((e) => e.word.toLowerCase() === word.toLowerCase());
+    if (same) same.texts.push(text);
+    else old.push({ word, source: webster.name, texts: [text] });
+  }
+  // "may" and "will" are verbs that hold a sentence up before they are a month or a testament.
+  return kept.some(([, , pos]) => pos.includes('f')) ? [...old, ...first] : [...first, ...old];
+}
+
+/**
+ * One word or short phrase. `entries` is empty when nothing is kept; nothing is ever guessed at.
+ * `form` on an entry is the word you asked about, where the entry is for the word it is a form of.
+ */
+export function lookup(spelled) {
+  const dict = book();
+  const { own, lemmas } = keysFor(dict, fold(spelled));
+  return [
+    ...(own === undefined ? [] : entriesAt(dict, own, spelled)),
+    ...lemmas.flatMap((key) => entriesAt(dict, key, key).map((entry) => ({ ...entry, form: spelled }))),
+  ];
+}

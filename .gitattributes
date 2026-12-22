@@ -3,3 +3,4 @@
 *.ttf binary
 *.woff2 binary
 *.png binary
+app/server/dictionary/english.bin binary
