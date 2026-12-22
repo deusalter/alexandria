@@ -1,0 +1,10 @@
+/* What is being added: a line where books are added, and the list it opens to. */
+.adding { position: relative; display: flex; gap: var(--s-5); font-variant-numeric: tabular-nums; } .adding[hidden], .adding-list[hidden] { display: none; }
+.adding-list { position: absolute; z-index: 20; top: calc(100% + var(--s-2)); right: calc(var(--s-2) * -1); width: calc(560 * var(--u)); max-height: calc(100vh - 220 * var(--u)); overflow-y: auto; background: var(--ground) var(--paper, none); border: 1px solid color-mix(in srgb, currentColor 55%, transparent); }
+.adding-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--s-4); align-items: baseline; padding: var(--s-2) var(--s-4); } .adding-row + .adding-row { border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.adding-row p { margin: 0; } .adding-file { overflow-wrap: anywhere; } .adding-said { font-size: var(--t-2); line-height: var(--l-2); color: var(--ground-soft); font-style: var(--bar-style, normal); }
+.adding-row.same .adding-said, .adding-row.failed .adding-said { grid-column: 1 / -1; } .adding-row.failed .adding-said { color: var(--ground-ink); }
+.adding-row > div { grid-column: 1 / -1; display: flex; gap: var(--s-5); } .adding-row.reading .adding-said { color: var(--ground-ink); }
+.adding-foot { padding: var(--s-2) var(--s-4); border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+/* Over the books, however high a theme lifts the one you chose. */
+.lib-lead:has(.adding-list:not([hidden])) { z-index: 30; }
