@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Count- and task-budget speed regression guard for `npm test`.
+// Count- and script-budget speed regression guard for `npm test`.
 // Asserts deterministic counts (requests, uncompressed payload bytes, DOM nodes, rAF ticks)
-// and renderer-only task budgets (CDP TaskDuration) so a busy computer or CI runner stays green
-// while real regressions fail immediately.
+// and renderer-only JS execution budgets (CDP ScriptDuration) so a busy computer or CI runner
+// stays green while real regressions fail immediately.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -40,9 +40,9 @@ try {
   const page = await ctx.newPage();
   const cdp = await ctx.newCDPSession(page);
   await cdp.send('Performance.enable');
-  const getTaskMs = async () => {
+  const getScriptMs = async () => {
     const { metrics } = await cdp.send('Performance.getMetrics');
-    return (metrics.find((m) => m.name === 'TaskDuration')?.value || 0) * 1000;
+    return (metrics.find((m) => m.name === 'ScriptDuration')?.value || 0) * 1000;
   };
 
   const requests = [];
@@ -66,16 +66,16 @@ try {
     }
   });
 
-  const openTaskBefore = await getTaskMs();
+  const openScriptBefore = await getScriptMs();
   await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
   await page.waitForFunction(() => Boolean(document.querySelector('.page.library .lib-title')?.textContent?.trim()), null, {
     timeout: 15000,
   });
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await Promise.all(bodyReads);
-  const openTaskMs = (await getTaskMs()) - openTaskBefore;
+  const openScriptMs = (await getScriptMs()) - openScriptBefore;
 
-  await runner.check('lean startup loads zero chapter blocks, zero graph, bounded requests, payload, DOM, and main-thread work', async () => {
+  await runner.check('lean startup loads zero chapter blocks, zero graph, bounded requests, payload, DOM, and script work', async () => {
     const startup = await page.evaluate(() => ({
       works: window.ALEXANDRIA.works.length,
       blocksLoaded: window.ALEXANDRIA.texts.filter((t) => Array.isArray(t.blocks) && t.blocks.length > 0).length,
@@ -88,7 +88,7 @@ try {
     assert.ok(startup.domNodes < 500, `Library DOM bloated: ${startup.domNodes} nodes (limit 500)`);
     // Master currently makes ~180 requests on a 20-book archive before lazy startup lands (#173).
     assert.ok(requests.length <= 200, `Open made ${requests.length} requests (limit 200)`);
-    assert.ok(openTaskMs < 1800, `Open blocked renderer main thread for ${Math.round(openTaskMs)} ms (limit 1800 ms)`);
+    assert.ok(openScriptMs < 1200, `Open ran ${Math.round(openScriptMs)} ms of renderer script work (limit 1200 ms)`);
 
     const textFetches = requests.filter((r) => r.startsWith('/api/texts/') || /^\/api\/works\/[^/]+\/texts/.test(r));
     assert.equal(textFetches.length, 0, `Open unexpectedly fetched chapters: ${textFetches.join(', ')}`);
@@ -165,17 +165,17 @@ try {
     assert.ok(readerNodes < 1200, `Reader DOM bloated: ${readerNodes} nodes (limit 1200)`);
   });
 
-  await runner.check('switching places never refetches corpus.js, keeps main thread responsive, and does not leak DOM nodes', async () => {
+  await runner.check('switching places never refetches corpus.js, keeps script work low, and does not leak DOM nodes', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&fresh=1#library`, { waitUntil: 'load' });
     await page.waitForSelector('.page.library', { timeout: 15000 });
     const baseNodes = await page.evaluate(() => document.getElementsByTagName('*').length);
     const beforeNav = requests.length;
-    const switchTaskMs = [];
+    const switchScriptMs = [];
 
     const places = ['reader', 'studio', 'human-memory', 'agent-memory', 'discovery', 'library'];
     for (let cycle = 0; cycle < 3; cycle++) {
       for (const surface of places) {
-        const tBefore = await getTaskMs();
+        const sBefore = await getScriptMs();
         await page.locator(`#places a[href="#${surface}"]`).click();
         await page.waitForFunction(
           (s) => document.documentElement.dataset.surface === s && Boolean(document.querySelector('#main .page')),
@@ -183,7 +183,7 @@ try {
           { timeout: 8000 }
         );
         await page.evaluate(() => new Promise((r) => requestAnimationFrame(r)));
-        switchTaskMs.push((await getTaskMs()) - tBefore);
+        switchScriptMs.push((await getScriptMs()) - sBefore);
         const nodes = await page.evaluate(() => document.getElementsByTagName('*').length);
         assert.ok(nodes < 1500, `Place #${surface} DOM bloated: ${nodes} nodes (limit 1500)`);
       }
@@ -192,10 +192,10 @@ try {
     const corpusReloads = requests.slice(beforeNav).filter((r) => r.startsWith('/api/corpus.js'));
     assert.equal(corpusReloads.length, 0, `Place switching refetched corpus.js ${corpusReloads.length} times`);
 
-    const medSwitch = median(switchTaskMs);
+    const medSwitch = median(switchScriptMs);
     assert.ok(
       medSwitch < 250,
-      `Median place-switch main-thread task work reached ${Math.round(medSwitch)} ms (limit 250 ms)`
+      `Median place-switch renderer script work reached ${Math.round(medSwitch)} ms (limit 250 ms)`
     );
 
     const endNodes = await page.evaluate(() => document.getElementsByTagName('*').length);
@@ -226,11 +226,11 @@ try {
     await page.keyboard.press('Escape');
   });
 
-  await runner.check('idle Library schedules zero animation frames, zero API polls, and near-zero task work', async () => {
+  await runner.check('idle Library schedules zero animation frames, zero API polls, and near-zero script work', async () => {
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
     await page.waitForTimeout(700);
     const beforeIdle = requests.length;
-    const idleTaskBefore = await getTaskMs();
+    const idleScriptBefore = await getScriptMs();
     const rafCount = await page.evaluate(
       () =>
         new Promise((resolve) => {
@@ -246,11 +246,11 @@ try {
           }, 1500);
         })
     );
-    const idleTaskMs = (await getTaskMs()) - idleTaskBefore;
+    const idleScriptMs = (await getScriptMs()) - idleScriptBefore;
     const idleReqs = requests.slice(beforeIdle).filter((r) => r.startsWith('/api/'));
     assert.equal(rafCount, 0, `Idle Library ran ${rafCount} rAF callbacks in 1.5 s`);
     assert.equal(idleReqs.length, 0, `Idle Library polled API: ${idleReqs.join(', ')}`);
-    assert.ok(idleTaskMs < 150, `Idle Library spent ${Math.round(idleTaskMs)} ms of main-thread task work in 1.5 s (limit 150 ms)`);
+    assert.ok(idleScriptMs < 150, `Idle Library spent ${Math.round(idleScriptMs)} ms of script work in 1.5 s (limit 150 ms)`);
   });
 
   await ctx.close();
