@@ -16,7 +16,11 @@ export function sheet({ text, ctx, onChange, complete }) {
   const before = [],
     after = [];
   const el = h('div', { class: 'sheet' });
-  const change = () => onChange(crlf ? src.replaceAll('\n', '\r\n') : src);
+  let told = src; // what onChange last heard
+  const change = () => {
+    told = src;
+    onChange(crlf ? src.replaceAll('\n', '\r\n') : src);
+  };
   const remember = () => {
     if (before.at(-1) !== src) before.push(src);
     if (before.length > 200) before.shift();
@@ -92,6 +96,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     if (open.was != null && open.start === open.end) {
       if (before.at(-1) === src) before.pop();
       src = open.was;
+      if (told !== src) change(); // written there and taken out again
     }
     open = null;
     hide();
@@ -272,6 +277,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     const at = (caret = box.selectionStart),
       m = /\[\[([^\][\n|]{0,60})$/.exec(box.value.slice(0, at));
     if (!m || !complete) return hide();
+    if (choosing && choosing.from !== at - m[1].length) hide(); // names for another place
     const turn = ++asked,
       found = await complete(m[1]);
     if (turn !== asked || !open || open.box !== box) return;
@@ -346,7 +352,7 @@ export function sheet({ text, ctx, onChange, complete }) {
       e.preventDefault();
       const { box, from, words, i } = choosing,
         now = box.value.slice(from, box.selectionStart);
-      if (now === words || i) take(i);
+      if (now === words || (i && choosing.found[i].label.toLowerCase().includes(now.toLowerCase()))) take(i);
       else takeFirst(box, from, now);
       return true;
     }
@@ -373,6 +379,7 @@ export function sheet({ text, ctx, onChange, complete }) {
     set(t) {
       src = plain(t);
       crlf = ends(t);
+      told = src;
       before.length = after.length = 0;
       open = null;
       hide();
