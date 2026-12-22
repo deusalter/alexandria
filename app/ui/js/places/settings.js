@@ -5,6 +5,7 @@ import { on } from '../bus.js';
 import { every, keyLabel, run } from '../commands.js';
 import { h } from '../dom.js';
 import { HELD, PLACE_KEYS } from '../everywhere.js';
+import { choice, markChoice, roam } from '../pieces.js';
 import { PLACES, lastText } from '../router.js';
 import { state } from '../state.js';
 import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSetTheme } from '../themes.js';
@@ -12,23 +13,6 @@ import { chooseLight, currentTheme, followsComputer, themeOrder, themes, userSet
 const lines = (...kids) => h('div', { class: 'set-lines' }, kids);
 const line = (name, ...what) => h('div', { class: 'set-line' }, h('span', { class: 'set-name' }, name), h('div', { class: 'set-what' }, what));
 const word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
-
-/** One of a few: a row of words, the chosen one marked. Arrows move among them. */
-function choice(name, options, chosen, choose) {
-  const row = h('div', { class: 'choice', role: 'radiogroup', 'aria-label': name }, options.map(([id, label]) =>
-    h('button', { type: 'button', role: 'radio', 'data-id': id, 'aria-checked': String(id === chosen), tabindex: id === chosen ? 0 : -1, onclick: () => choose(id) }, label)));
-  roam(row, choose);
-  return row;
-}
-function roam(row, choose) {
-  row.addEventListener('keydown', e => {
-    const by = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]; if (!by) return;
-    e.preventDefault();
-    const all = [...row.querySelectorAll('[role=radio]')], next = all[(all.indexOf(document.activeElement) + by + all.length) % all.length];
-    next.focus({ preventScroll: true }); choose(next.dataset.id);
-  });
-}
-function mark(row, id) { row.querySelectorAll('[role=radio]').forEach(b => { const is = b.dataset.id === id; b.setAttribute('aria-checked', String(is)); b.tabIndex = is ? 0 : -1; }); }
 
 // ---------- look ----------
 /** A theme's own inks and faces, read from its own style sheet, so that nothing is written twice. */
@@ -69,7 +53,7 @@ function look(host) {
   const light = choice('Light', [['day', 'Day'], ['night', 'Night'], ['computer', 'As the computer']], '', chooseLight);
   const draw = () => {
     row.querySelectorAll('.look').forEach(b => { const s = skin(b.dataset.id, state.light); for (const k in SKIN) b.style.setProperty(k, s[k] || SKIN[k]); });
-    mark(row, state.theme); mark(light, followsComputer() ? 'computer' : state.light);
+    markChoice(row, state.theme); markChoice(light, followsComputer() ? 'computer' : state.light);
     light.querySelectorAll('[data-id=day], [data-id=night]').forEach(b => { b.disabled = !currentTheme().conditions.includes(b.dataset.id); });
   };
   roam(row, id => userSetTheme(id, { quiet: true }));

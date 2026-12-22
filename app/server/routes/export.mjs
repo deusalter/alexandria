@@ -14,6 +14,7 @@ import { exportManuscriptDocx } from '../export/docx.mjs';
 import { exportManuscriptEpub } from '../export/epub.mjs';
 import { exportManuscriptPdf } from '../export/pdf.mjs';
 import { exportManuscriptMarkdown, formatPassageCitation } from '../export/markdown.mjs';
+import { canPreview, previewExport } from '../export/preview.mjs';
 import {
   previewDraftBuffer,
   previewDraftPath,
@@ -302,6 +303,23 @@ export const routes = [
         filename: result.filename,
         extraHeaders,
       });
+    },
+  },
+  {
+    // The pages of an export, for a frame. The choices are in the address: ?format=pdf&trimSize=5x8
+    method: 'GET',
+    path: '/api/export/preview/:msId',
+    paramLabels: { msId: 'manuscript id' },
+    async handler(req, res, { archiveDir, params, query, httpError }) {
+      assertLocalOrigin(req, httpError);
+      const { format = '', night, ticket: _ticket, ...given } = Object.fromEntries(query);
+      if (!canPreview(format)) throw httpError(400, 'Choose what to look at: docx, epub, pdf, or markdown.');
+      const said = { true: true, false: false };
+      const options = Object.fromEntries(Object.entries(given).map(([k, v]) => [k, Object.hasOwn(said, v) ? said[v] : v]));
+      const { html, policy } = await previewExport(archiveDir, params.msId, format, cleanExportOptions(options), { night: night === '1' });
+      const body = Buffer.from(html, 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Content-Length': String(body.length), 'Cache-Control': 'no-store', 'Content-Security-Policy': policy, 'X-Frame-Options': 'SAMEORIGIN', 'X-Content-Type-Options': 'nosniff' });
+      res.end(body);
     },
   },
   {

@@ -17,6 +17,7 @@ import { MAX_URL_LENGTH, httpError, sendJson } from './http.mjs';
 import { loadRoutes, dispatchApi } from './router.mjs';
 import {
   API_SECURITY_HEADERS,
+  PREVIEW_ENDPOINT,
   createTicketStore,
   generateToken,
   isValidConfiguredToken,
@@ -141,8 +142,8 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: 'POST' });
             return;
           }
-          const target = parsedUrl.searchParams.get('target') === 'events' ? '/api/events' : '/api/corpus.js';
-          const ticket = ticketStore.issue({ pathname: target, uses: target === '/api/events' ? 1 : 4 });
+          const target = { events: '/api/events', preview: PREVIEW_ENDPOINT }[parsedUrl.searchParams.get('target')] || '/api/corpus.js';
+          const ticket = ticketStore.issue({ pathname: target, uses: target === '/api/corpus.js' ? 4 : 1 });
           sendJson(res, 200, { ticket });
           return;
         }
