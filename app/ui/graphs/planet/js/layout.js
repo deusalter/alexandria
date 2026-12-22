@@ -1,7 +1,7 @@
 // layout.js — copied from relief: the corpus as massifs, summits and records in each massif's own plane (planet.js lays those planes on the sphere).
 // Pure CPU, deterministic. World units: 1 unit ≈ one chain on the survey; y grows downward (like the screen).
 
-export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges'];
+export const KIND_NAMES = ['contains', 'wrote', 'annotates', 'echoes', 'cites', 'recalls', 'drafts', 'inferred', 'bridges', 'links'];
 export const PROV_NAMES = ['book', 'human', 'claude', 'codex', 'antigravity'];
 export const TYPE_NAMES = ['work', 'author', 'passage', 'note', 'memory', 'scene', 'character', 'motif', 'hypothesis', 'discovery'];
 export const KIND = Object.fromEntries(KIND_NAMES.map((k, i) => [k, i]));
@@ -425,7 +425,7 @@ export function buildRoutes(world) {
   for (let e = 0; e < E; e++) {
     let a = cl[src[e]], b = cl[dst[e]]; if (a === b) continue; if (a > b) { const tmp = a; a = b; b = tmp; }
     const key = a * C + b; let p = pairs.get(key);
-    if (!p) { p = { a, b, count: 0, kinds: new Uint16Array(9), provs: new Uint16Array(5), edges: [] }; pairs.set(key, p); }
+    if (!p) { p = { a, b, count: 0, kinds: new Uint16Array(KIND_NAMES.length), provs: new Uint16Array(5), edges: [] }; pairs.set(key, p); }
     p.count++; p.kinds[ek[e]]++; p.provs[ep[e]]++; p.edges.push(e);
   }
   const list = [...pairs.values()].sort((p, q) => q.count - p.count);
