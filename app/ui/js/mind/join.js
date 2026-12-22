@@ -3,7 +3,7 @@
 import { A, agentName } from '../archive.js';
 import { h } from '../dom.js';
 import { hrefFor } from '../router.js';
-import { isNote, noteAsPage, readNotes } from './note-leaf.js';
+import { isNote, noteAsPage, noteWords, readNotes } from './note-leaf.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 export const svg = (tag, attrs) => {
@@ -24,9 +24,16 @@ export async function readFor(nodes) {
   const notes = readNotes(nodes.map(n => n.ref));
   if (typeof A.loadText !== 'function') return notes;
   const read = id => (A.get(id)?.blocks || []).length > 0;
-  const missing = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(id => id.startsWith('t-') && !read(id));
-  await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
-  return (await notes) || missing.some(read);
+  const chapters = [...new Set(nodes.map(n => String(n.ref || '').split(':')[0]))].filter(id => id.startsWith('t-'));
+  // The archive may be read again meanwhile, as it is after every answer. Then what was here and what came is gone, and is asked for once more.
+  let came = false;
+  for (let from = null; from !== A.loadText;) {
+    from = A.loadText;
+    const missing = chapters.filter(id => !read(id));
+    await Promise.all(missing.map(id => A.loadText(id).catch(() => null)));
+    came = came || missing.some(read);
+  }
+  return (await notes) || came;
 }
 
 /** The book or the draft some words are in. A chapter that was not read yet goes by an id made from its book's. */
@@ -72,13 +79,14 @@ function pageOf(n) {
     blocks: found ? blocks : [],
     at,
     yours: !!(n.yours || (chapter && chapter.manuscriptId)),
+    draws: chapter && chapter.manuscriptId ? noteWords : null, // its marks are drawn, not shown
   };
 }
 
 /** A leaf of a book with n's words lifted out of it. side: 'l' or 'r'. */
 export function leaf(n, side) {
   const p = pageOf(n),
-    say = p.say || (text => text),
+    say = p.say || p.draws || (text => text),
     before = [],
     after = [];
   let count = 0,
@@ -94,6 +102,22 @@ export function leaf(n, side) {
     count += textOf(p.blocks[k]).length;
   }
 
+  const normHead = s => String(s || '').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const chapterNorm = normHead(p.chapter);
+  if (
+    opensChapter &&
+    !p.say &&
+    before.length > 0 &&
+    (before[0].duplicateTitle || (chapterNorm && before[0].kind === 'h' && normHead(textOf(before[0])) === chapterNorm))
+  ) {
+    before.shift();
+  }
+  const showChapterTitle =
+    opensChapter &&
+    p.chapter &&
+    !p.say &&
+    !(p.at === 0 && (p.blocks[0]?.duplicateTitle || (p.blocks[0]?.kind === 'h' && chapterNorm && normHead(p.text) === chapterNorm)));
+
   // A stop or a closing quotation mark belongs to the line it ends, not to the next one.
   let { start, end } = p;
   while (/[.,;:!?”’)\]]/.test(p.text[end] || '')) end++;
@@ -105,7 +129,7 @@ export function leaf(n, side) {
   const text = h(
     'div',
     { class: 'lf-text ' + (p.yours ? 'mk-you' : 'mk-book') },
-    opensChapter && p.chapter && !p.say ? h('p', { class: 'lf-title' }, p.chapter) : null,
+    showChapterTitle ? h('p', { class: 'lf-title' }, p.chapter) : null,
     before.map(para),
     h(
       'p',
@@ -144,9 +168,16 @@ export function keepSettled(el, settle) {
   room.observe(el);
 }
 
-/** Sets the leaf so its words stand at the given height, and shows whole lines only. */
-export function settleLeaf(el, height = HEIGHT) {
+/** Sets the leaf so its words stand at the given height, and shows whole lines only. On a small leaf many words may be
+    set smaller, lines and all, down to a part of their size, so that every one is there to read. */
+export function settleLeaf(el, height = HEIGHT, least = 1) {
   const { view, text, words } = el;
+  const box = words.parentElement;
+  box.style.fontSize = '';
+  if (least < 1) {
+    const whole = parseFloat(getComputedStyle(box).fontSize);
+    for (let size = whole; words.offsetHeight > view.clientHeight && size > whole * least;) box.style.fontSize = `${(size *= 0.94)}px`;
+  }
   text.style.transform = 'none';
   view.style.clipPath = 'none';
   const v = rect(view),

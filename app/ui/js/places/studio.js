@@ -8,7 +8,7 @@ import { searching } from '../search.js';
 import { hand } from '../hand.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
-import { scale } from '../scale.js';
+import { scale, textZoom } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { askServer } from '../stream.js';
@@ -53,8 +53,8 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const context = shell => ({
   A, store, local: window.localStorage, api, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, store, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale, selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
-  scale: () => scale,
+  reader: { A, store, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), selectionActions: () => [readerCopyCitationAction({ api, store, A, style: () => deskNow?.style?.() })], empty() {} },
+  scale: () => scale * textZoom(),
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
@@ -87,6 +87,7 @@ export function mount(main, route, shell) {
   const it = now;
   return {
     get page() { return it.page; },
+    get desk() { return it.studio.view ? it.studio.beside : null; }, // for the leaves an agent laid beside it (mind/desk.js)
     // An answer that came from elsewhere stands beside its words. The words themselves are never touched from here.
     follow() {
       const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));

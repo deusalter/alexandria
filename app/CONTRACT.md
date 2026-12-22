@@ -21,9 +21,9 @@ Plain files a person or a coding agent can read without the app. Every write is 
   books/<work-id>/source.epub        the file as imported
   books/<work-id>/cover.<ext>        extracted cover image, when present
   books/<work-id>/assets/<name>      extracted book illustrations (SVG sanitized), when present
-  books/<work-id>/meta.json          title, author, year, language, acquired (date imported), spine colour and size, state, tags, collections, note
+  books/<work-id>/meta.json          title, author, year, language, acquired (the day it was added to this archive), spine colour and size, state, tags, collections, note
   books/<work-id>/text/<nnn>.json    one per chapter: { id, title, blocks: [{ id, kind, text, ... }], footnotes }
-  notes/<work-id>.jsonl              your marks and notes, one JSON object per line
+  notes/<work-id>.jsonl              your marks and notes, one JSON object per line; `uids` says which note it is across removals and syncs
   manuscripts/<ms-id>/manuscript.json     title, kind, targets, parts (`[{ n, title }]`), and chapters in reading order
   manuscripts/<ms-id>/<nn>-<slug>.md      the words of one chapter, exactly as typed
   manuscripts/<ms-id>/versions/<time>.json        a version (`<time>` like `2026-12-21T14-05-09Z`, no colons): its name if it has one, and the chapters as they stood
@@ -50,6 +50,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   discoveries/judged.jsonl             append-only log of judged candidate pairs so refused pairs are not repeated
   discoveries/usage.jsonl              append-only log of agent calls enforcing the daily ceiling
   summons/<id>.json                    each time an agent was asked: anchor, your prompt, the reply, the residue
+  errands/e-<nnn>.json                 an agent sent off with a question: the books and the parts they are cut into, the calls made, what it found with the exact words, and its answer
   trash/                               deleted books (`trash/books/<trash-id>/`, with `notes/<work-id>.jsonl` kept intact), deleted agent memory, archived reader replies, deleted proposals, trashed free notes (`trash/notes/manifest.jsonl`), and deleted scholar records (`trash/scholar/<category>/`)
   history/days/<id>.json               plain-file day snapshots (`<YYYY-MM-DD>-<machine>.json`) and named checkpoints (`<YYYY-MM-DD>T<HH-MM-SS>Z-<machine>.json`); bounded by GFS retention and byte cap. Book source files (`books/*/source.*`) are recorded by path and hash only (never copied). Emptying the trash does not purge history; use `POST /api/history/forget` to remove a page from every earlier day for good.
   history/objects/<hh>/<sha256><ext>   content-addressed plain files shared across days and synced computers (each version stored once)
@@ -60,6 +61,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/connections-notes-cache.json  rebuildable linked-notes paragraph & link cache (safe to delete anytime)
   .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
+  .alexandria/starters-left.json       starter books still to be added, kept while they are copied in; if a copy is cut short they are offered again (safe to delete)
 ```
 
 Ids follow `app/docs/CORPUS.md`: works `w-<slug>`, texts `t-<slug>-<n>`, annotations `a-<n>`, manuscripts `ms-<slug>` and chapters `ms-<slug>/<nn>`, your memory `h-<yyyy-mm-dd>`, summons `s-<n>`.
@@ -93,6 +95,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/texts?ids=a,b` | | Batch fetch of up to 20 chapters (`{ texts: [...] }`) for neighbour prefetching, OR `?q=<words>&limit=40` for accent-insensitive chapter lookup by book/chapter title (`{ texts: [{ id, workId, title, short }] }`). |
 | `GET /api/works/:id/texts` | | Ordered chapter list for a work (`{ workId, texts: [...] }`), without chapter text unless `?include=blocks`. |
 | `GET /api/graph` | | Cached real-archive graph (<= 36 groups, <= 6,000 nodes, <= 20,000 edges, `rule`, `left: { chapters, notes }`). Includes linked notes (`note:<relPath>`) in pure `kind: 'folder'` clusters (at most 12, laid out first around the center, never mixed with books), `kind: 'links'` edges for `[[wikilinks]]`, and rare-term `echoes` ties to chapters and manuscripts. Pass `?group=<id>` for full unthinned contents of one group (book or folder), `?notesOffset=<n>&notesLimit=<m>` to page additional linked notes (ranked most-linked then most-recent), or `?seed=<n>` for a deterministic rotation. |
+| `GET /api/graph/timeline` | | The graph of `GET /api/graph` (same `?seed=` and `?group=`) with `day: "YYYY-MM-DD" \| null` on every node and edge, and `timeline: { days, firstDay, lastDay, datedNodes, unknownNodes, datedEdges, unknownEdges }` (`days` sorted, only days on which something came). `null` means the day is not known: show it from the start. A node's day is its own record's date (a book's `acquired`; a linked note's `created` or `date`, else a file name that begins with a day), else the first daily copy in `history/days/` that holds its file (a chapter of a draft always goes by the copies). What the oldest copy already holds was there before, so it stays `null`, and so does a date still to come. A date the app only filled in because none was written is never given, nor the day something was last changed. A tie made by a mark, an entry, an agent or a discovery has that record's day, any other the later day of its two ends; it is never earlier than an end with a known day. |
 | `GET /api/links?ref=<id>` | | Up to 50 non-`"chapter of"` links touching `ref` (chapters, blocks, notes, manuscripts, or linked notes `note:<relPath>`), best first: `[{ id, kind, why, provenance, discovery?, here: { ref, start, end, quote }, there: { ref, start, end, quote } }]`. |
 | `GET /api/starters` | — | `{ books: [{ name, title, short, author, year, yearLabel, heightMm, spineMm, spineColor, workId }] }`: the ten classics that ship with the app; `workId` is null until one is added |
 | `POST /api/starters/:name` | — | `{ work, texts }`, with the corrections in `starter-library/library.json`; one that is there already is not added again |
@@ -145,6 +148,13 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/privacy/agents` | `{ agent, allow: true\|false }` | `{ exclusions, agents }`: explicitly allow or disallow an unisolated agent (one that can read other files on this computer) on archives with exclusions or Obsidian imports. Off by default. |
 | `POST /api/privacy/preview` | `{ agent, prompt?, anchor?, threadId?, place? }` | `{ allowed, blockedReason?, willSend, excluded, summary }` before any agent call. |
 | `GET /api/privacy/outbound` | `?agent=&limit=` | `{ records }` from `privacy/outbound.jsonl` (exact passages sent + sha256). |
+| `GET /api/errands` | | `{ errands }`, newest first: `{ id, agent, question, asked, at, endedAt, state: 'waiting'\|'running'\|'stopped'\|'done', elsewhere?, problem, books: [{ id, title, author, chapters }], calls: { planned, made, ceiling }, reading: { workId, title, chapter, chapters } \| null, writing, found, claims, isNew }` |
+| `POST /api/errands/plan` | `{ agent, works: [id], ceiling? }` | What sending it would mean; no agent is called: `{ agent, books, calls: { planned, ceiling, willMake }, keptBack, unread, blockedReason }` |
+| `POST /api/errands` | `{ agent, question, works: [id], ceiling? }` | `202 { errand }`. One runs at a time, the others wait their turn. `ceiling` is the most calls it may make (40 if you do not say, at least 2) |
+| `GET /api/errands/:id` | | `{ errand }`: the above with `findings`, `answer: { at, claims: [{ id, text, evidence: [{ ref, workId, textId, title, quote, start, end }], supported, state: 'open'\|'taken'\|'left' }], findingsLeftOut? }`, `earlier` answers, and `unread: [{ workId, title, from, to, why: 'ceiling'\|'stopped'\|'private'\|'gone'\|'failed' }]` in chapters |
+| `POST /api/errands/:id/stop`, `POST /api/errands/:id/go-on` | / `{ ceiling? }` | `{ errand }`. Stop ends the agent's process; what was found stays. Going on reads only the parts that have not been read, and then answers |
+| `PUT /api/errands/:id/claims/:claim` | `{ state: 'taken'\|'left'\|'open' }` | `{ errand }`. A claim that is taken is kept in `proposals/notes.jsonl` in the agent's name; opening it again takes that back |
+| `POST /api/errands/:id/seen`, `DELETE /api/errands/:id`, `POST /api/errands/restore` | / / `{ id }` | You have looked at what it brought; move it to `trash/errands/`; bring it back |
 | `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value, seq? }` | `{ state }` (`state.json` keeps per-key `_rev: { [key]: { seq, at, deleted? } }` on disk, omitted from `{ state }`; a `PUT` with a `seq` lower than `_rev[key].seq` is ignored so a late write never overwrites a newer one) |
 | `GET /api/start.js` | | a script for the page's head: sets `window.ALEXANDRIA_STATE` (merging any newer unconfirmed keys kept in `localStorage`) and `window.ALEXANDRIA_STATE_META`, and puts your theme on before the first paint |
@@ -190,6 +200,8 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/scholar/projects/:projectId/table/propose/preview`, `POST .../propose`, `POST .../propose/:runId/stop` | `{ agent, cells: [{ rowKey, questionId }], confirm? }` | Previews exact outbound disclosure (`{ allowed, cells, excluded, totalChars, estimatedTokens }`) / streams verified proposals (`text/event-stream` or JSON with `?stream=0`, saving each cell atomically and signing honest empty checks) / stops an active run while keeping what arrived |
 | `GET /api/scholar/projects/:projectId/table/export` | `?format=docx\|csv&style=&includeProposed=0\|1` | Downloads a landscape Word table (repeating heading row, short citations with pages, bibliography beneath) or formula-guarded RFC 4180 CSV |
 | `GET /api/scholar/lookup/info`, `POST /api/scholar/lookup` | `?doi=` or `?isbn=` / `{ doi?, isbn?, confirm: true, save? }` | Offline service disclosure (`Crossref` / `Open Library`) / opt-in CSL-JSON lookup (400 unless `confirm: true`) |
+| `GET /api/scholar/returns`, `GET /api/scholar/returns/let-go` | `?for=today\|chapter&limit=&textId=&manuscriptId=&chapter=&recordShown=0\|1` | Marks and notes returning at good moments for today (morning page) or for an open chapter (Reader margin), in their place in the book; append-only `scholar/returns.jsonl`, never overdue, never modifying `notes/*.jsonl` (see Returning Marks below) |
+| `POST /api/scholar/returns/shown`, `POST /api/scholar/returns/:annotationId/action` | `{ surface, contextRef?, items }` / `{ action: 'keep'\|'let-go'\|'answer'\|'restore', text?, title?, projectId?, questionId?, relation? }` | Records shown returns (cooling them down and rotating the lead) or acts on a mark (`keep` rests it, `let-go` stops it returning without deleting it, `answer` writes a verbatim reflection to Your memory or an open question, `restore` brings a let-go mark back) |
 | `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
 | `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `answerAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
 | `POST /api/discoveries/activity` | `{}` | Records typing/reading activity to defer unasked daily background checks (`{ ok, lastActivityAt }`) |
@@ -198,6 +210,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, alreadyLinked?, ceilingReached?, modeOff?, localOnly? }` (passages under `note:` / `note-folder:` exclusions are never sent to any agent, nor their title or folder) |
 | `GET /api/discoveries/:id`, `DELETE /api/discoveries/:id` | | Read one discovery (`{ discovery }`) or move it to `trash/discoveries/` (`{ ok, id, trashedTo }`) |
 | `POST /api/discoveries/:id/verdict`, `POST /api/discoveries/:id/answer` | `{ verdict: 'kept'\|'contested'\|'dismissed'\|'new', reason?, answer?, agent? }` / `{ agent?, reason?, stream? }` | Saves your verdict and verbatim reason, updates preference learning (undone cleanly by `'new'`), and lets the agent that made a contested discovery answer in place (`answers[]`), streaming `started` / `delta` / `done` / `error` SSE events when `Accept: text/event-stream` or `stream: true` (or returning JSON otherwise) |
+| `POST /api/connections/while-writing` | `{ paragraph, manuscriptId?, chapterId?, dismissedRefs?, judge?, asked?, agent? }` | One passage from your books, notes, memories or linked notes that bears on the paragraph where the caret has rested, or silence, which is the normal state: `{ items, silent, judged, tookMs, agentSkippedReason? }` with zero or one item. An item has the verbatim archive `quote` with its `start` and `end`, `relation`, `open`, and `sentence: { start, end }`: the sentence it bears on, in UTF-16 offsets inside the exact `paragraph` sent. Without `judge` nothing leaves this computer, it answers in under 100 ms with 500 books, and only a passage in nearly the same words is shown (`relation` `'earlier'` or `null`). With `judge: true` your agent is called up to twice and the answer takes 10 to 20 seconds: first with the paragraph alone, to put its idea into plain search lines (a paragraph with no idea ends here); then with the paragraph and up to 40 passages found with those lines on this computer, to pick one (`relation` `'agrees'` or `'contradicts'`, `fit` 85 to 100) or none. Both calls count toward the daily ceiling and are in `privacy/outbound.jsonl`. Unasked checks need `discoveries/settings.json` `mode: 'daily'` and, when `respectBattery` is true, mains power; `asked: true` also works in `mode: 'ask'`. Books, notes and drafts in `privacy/exclusions.json` are never sent. How well it does: `docs/quality-eval/while-writing.md`. |
 | `GET /api/templates`, `GET/PUT/DELETE /api/templates/file`, `POST /api/templates`, `POST /api/templates/render` | `?kind=note\|day\|book\|chapter` / `?id=` / `{ name, kind, content, isDefault? }` / `{ id?, kind?, vars }` | Plain-file user templates under `<archive>/templates/` (atomic writes, trash on delete, single-pass safe `{{token}}` expansion keeping unknown tokens verbatim) |
 
 ## Reading table (`/api/scholar/projects/:projectId/table`)
@@ -243,6 +256,65 @@ Sources stand against your project's questions in one table projected directly f
 - **`GET /api/scholar/projects/:projectId/table/export?format=docx|csv&style=&includeProposed=0|1`** — Example response:
   Binary attachment (`application/vnd.openxmlformats-officedocument.wordprocessingml.document` landscape `.docx` with repeating heading row, short citations + pages, and bibliography beneath; or `text/csv; charset=utf-8` with UTF-8 BOM and `'`-prefixed formula guard on cells starting with `=`, `+`, `-`, `@`, tab, or CR).
 
+## What you marked comes back (`/api/scholar/returns`)
+
+Returns a small handful (default 3, max 5) of your marks and notes from `notes/*.jsonl` at good moments—for today (morning page) or for the chapter open in the Reader margin—without scores, streaks, or an overdue queue. State lives in one append-only event log (`scholar/returns.jsonl`, unique non-sequential `id` per line for clean two-computer union merge) and never edits or deletes `notes/*.jsonl`. The same book does not lead twice in a row while another one qualifies. A mark you let go is never returned or used as a reason for anything again; only `restore` brings it back, not a later `keep` or `answer` from a computer that had not heard of it.
+
+Each event names the note it is about by the note's `uids`, and applies to every note that has all of them. A note made in the app gets one `uid` that never changes, while its id can be given again after a removal and can change in a sync. A sync that joins two notes joins their `uids`; "Keep both" gives each version one more, so they share the history from before and nothing after. A note without `uids` is known by its id and passage. After a sync two books can hold the same id: send the item's `work.id` as `workId` with `shown` and `action` (without it such an id answers 409).
+
+- **`GET /api/scholar/returns?for=today&limit=3`** (morning page; also supports `?for=chapter&textId=<id>` for the Reader margin, optional `manuscriptId`, `chapter`, `recordShown=1`) — Example answer:
+  ```json
+  {
+    "surface": "today",
+    "generatedAt": "2026-12-22T21:10:00.000Z",
+    "context": {
+      "reading": { "workId": "w-phaedrus", "textId": "t-phaedrus-2", "title": "Speech of Socrates" },
+      "writing": { "manuscriptId": "ms-essay", "chapterId": "ms-essay/01", "title": "External Memory" }
+    },
+    "items": [
+      {
+        "annotationId": "a-001",
+        "kind": "note",
+        "date": "2026-10-12",
+        "quote": "this discovery of yours will create forgetfulness",
+        "note": "Thamus warns against mistaking reminders for wisdom",
+        "motifs": [],
+        "work": { "id": "w-phaedrus", "title": "Phaedrus", "author": "Plato", "year": -370 },
+        "chapter": { "id": "t-phaedrus-2", "title": "The Myth of Theuth", "n": 2, "page": "275a" },
+        "place": {
+          "workId": "w-phaedrus",
+          "textId": "t-phaedrus-2",
+          "blockId": "t-phaedrus-2:358",
+          "start": 102,
+          "end": 152,
+          "page": "275a",
+          "route": "#reader/t-phaedrus-2?at=t-phaedrus-2:358",
+          "context": {
+            "before": "Theuth praised letters as an elixir of memory.",
+            "block": "For this discovery of yours will create forgetfulness in the learners' souls.",
+            "after": "They will trust to the external written characters."
+          }
+        },
+        "reason": {
+          "kind": "writing",
+          "label": "Echoes your draft “External Memory”",
+          "ref": "ms-essay/01",
+          "title": "External Memory",
+          "route": "#studio/ms-essay/01",
+          "sharedWords": ["forgetfulness", "thamus"]
+        },
+        "history": { "lastShownAt": null, "lastActedAt": null, "lastAction": null, "answersCount": 0 }
+      }
+    ]
+  }
+  ```
+- **`POST /api/scholar/returns/shown`** (`{ surface: 'today'|'chapter', contextRef?, items: [{ annotationId, workId?, lead?, reasonKind? }] }`) — Example answer:
+  `{ "ok": true, "recorded": 1, "events": [{ "id": "ret-1766437800000-a1b2c3d4", "at": "2026-12-22T21:10:00.000Z", "type": "shown", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "surface": "today", "lead": true, "reasonKind": "writing", "contextRef": "ms-essay/01", "restUntil": "2026-12-29T21:10:00.000Z" }] }`
+- **`POST /api/scholar/returns/:annotationId/action`** (`{ action: 'keep'|'let-go'|'answer'|'restore', workId?, text?, title?, projectId?, questionId?, relation? }`) — Example answer (`action: 'answer'` to Your memory):
+  `{ "ok": true, "action": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "answer": { "kind": "memory", "entry": { "id": "h-2026-12-22", "title": "On Phaedrus", "kind": "reflection" } }, "event": { "id": "ret-1766437805000-d4e5f6a7", "at": "2026-12-22T21:10:05.000Z", "type": "answer", "annotationId": "a-001", "workId": "w-phaedrus", "uids": ["5b0c7a1e-3f64-4d0e-9a51-7c2f8e6d1b90"], "answerKind": "memory", "answerRef": "h-2026-12-22", "restUntil": "2027-02-05T21:10:05.000Z" }, "state": { "annotationId": "a-001", "workId": "w-phaedrus", "letGo": false, "lastAction": "answer" } }`
+- **`GET /api/scholar/returns/let-go`** — Example answer:
+  `{ "items": [{ "annotationId": "a-002", "kind": "mark", "date": "2026-09-01", "quote": "...", "note": "", "work": { "id": "w-walden", "title": "Walden", "author": "Henry David Thoreau" }, "place": { "workId": "w-walden", "textId": "t-walden-1", "blockId": "t-walden-1:10", "route": "#reader/t-walden-1?at=t-walden-1:10" }, "letGoAt": "2026-12-22T21:12:00.000Z" }] }`
+
 ## Rules both sides keep
 
 - Your words are never changed by the server or by an agent. An agent run by `/api/summon` gets read-only access to the archive folder.
@@ -271,6 +343,13 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - The five graph pages in `app/ui/graphs/` load `/api/corpus.js?mode=graph`.
 - The Graph place (`app/ui/js/places/graph.js`) offers the five graphs, opens the one its theme names until you choose another, draws it again when the archive changes, and routes `{ type: 'graph.open', id }` from hosted graphs to Reader, Studio, or Your memory.
 
+## Errands (`app/server/agents/errands.mjs`)
+
+- An errand starts only because you send it or let it go on. What was running or waiting when the app closed is `stopped` until you do.
+- The agent has no tools and no path. It gets the passages of one part, marked as data, and is asked for findings; each call is counted before it is made and recorded in `privacy/outbound.jsonl` with `purpose: 'errand'`. After every part the findings are saved. The last call writes the answer from the findings and nothing else, and one call is always kept for it.
+- Each part is taken from the books as they are when its turn comes: what was changed is read as it is now, what was made private or removed is not read. Before the answer is asked for, findings whose words no longer stand in a book, or are private now, are left out.
+- A quotation counts as word for word after folding three things (`app/server/agents/quotes.mjs`): a run of spaces of any kind or line breaks is one space, ‘ ’ ‚ ‛ are ', and “ ” „ ‟ are ". Nothing else is folded: case, dashes, ellipses, hyphens and accents have to be the same. It has at least three words, or sixteen characters, and begins and ends at the edge of a word. The words that are saved are the book's own. A quotation that is not there is thrown away; a claim with none left has `supported: false`.
+
 ## Archive MCP server (`app/server/mcp/server.mjs`)
 
 - Speaks MCP JSON-RPC 2.0 over stdio (`node app/server/mcp/server.mjs --archive <dir> --agent <claude|codex|antigravity>`, or `--token <hex>` for isolated single-use handoff without passing the archive path in CLI arguments).
@@ -284,3 +363,28 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 - `POST /api/import/calibre/dry-run` (`{ folder }`) copies `metadata.db` to a temporary folder (never opening or modifying the Calibre library), inspects all books, selects the best readable format (`EPUB > KEPUB > PDF > DOCX > HTML > MD > TXT`), and returns `{ folder, libraryName, totalBooks, readyCount, alreadyInArchiveCount, unsupportedCount, missingFileCount, series, tags, formats, books }`, where each book has `{ id, title, author, series, seriesIndex, tags, format, cover, state: 'ready' | 'here' | 'unsupported' | 'missing', workId }`.
 - `GET /api/import/calibre/cover?folder=...&id=...` serves a book's cover image read-only from strictly inside the validated Calibre folder for dry-run previews.
 - `POST /api/import/calibre/run` (`{ folder, bookIds?, collection?, skipAlreadyHere? }`) enqueues selected books into the archive's import queue with Calibre details (`series`, `seriesIndex`, `tags`, `publisher`, `isbn`, `year`, `language`, `description`) and covers (`cover.jpg`), returning `202 { folder, libraryName, enqueued, skipped, items }`.
+
+### Imported highlights from other readers
+
+- `POST /api/import/queue` and `POST /api/import` accept Kindle `My Clippings.txt`, Kindle HTML notebook exports, Kobo `KoboReader.sqlite` (always read from a temporary copy, never the device's file), and Readwise CSV exports. Example completed queue item:
+  `{ "id": "imp-1", "filename": "My Clippings.txt", "state": "done", "highlights": { "format": "kindle-clippings", "source": "kindle", "total": 12, "placed": 9, "waiting": 3, "duplicates": 0, "works": ["w-moby-dick"] } }`
+- Highlights are placed into `notes/<workId>.jsonl` by matching their words (never by location numbers) and deduplicated by `importKey`. Highlights whose book or passage cannot yet be placed wait in `highlights/waiting.jsonl` and are placed automatically when a matching book is imported.
+- **`GET /api/import/highlights/waiting`** — Example answer:
+  `{ "total": 1, "books": [{ "key": "hb-4a9c2e10b7d1", "title": "Middlemarch", "author": "George Eliot", "source": "kindle", "matchedWorkId": null, "items": [{ "id": "wh-001", "quote": "Miss Brooke had that kind of beauty...", "note": "", "date": "2024-06-03", "location": "40-42", "reason": "book-not-in-library", "source": "kindle" }] }], "items": [{ "id": "wh-001", "key": "hb-4a9c2e10b7d1", "bookTitle": "Middlemarch", "bookAuthor": "George Eliot", "source": "kindle", "quote": "Miss Brooke had that kind of beauty...", "note": "", "date": "2024-06-03", "location": "40-42", "reason": "book-not-in-library", "matchedWorkId": null }] }`
+- **`POST /api/import/highlights/reconcile`** (`{}` or `{ key, workId }`) — Example answer:
+  `{ "placed": 1, "remaining": 0, "works": ["w-middlemarch"] }`
+- **`DELETE /api/import/highlights/waiting/:id`** — Moves a waiting highlight to `trash/highlights/`. Example answer:
+  `{ "ok": true, "id": "wh-001" }`
+- **`POST /api/import/highlights/waiting/:id/restore`** — Brings a trashed waiting highlight back. Example answer:
+  `{ "ok": true, "item": { "id": "wh-001", "bookTitle": "Middlemarch", "bookAuthor": "George Eliot", "quote": "Miss Brooke had that kind of beauty..." } }`
+
+### Scanned PDF optical recognition (offline OS OCR)
+
+- **`GET /api/ocr/capabilities`** — Reports built-in OS OCR availability (`windows-ocr` via WinRT on Windows, `apple-vision` via Vision + PDFKit on macOS, optional `tesseract` on Linux) and installed language packs. Example answer:
+  `{ "available": true, "engine": "windows-ocr", "platform": "win32", "languages": [{ "tag": "en-US", "name": "English (United States)" }], "unavailableReason": null }`
+- **`GET /api/works/:id/ocr`** — Current machine-reading status and per-page progress for a book. Example answer:
+  `{ "workId": "w-parish-register", "scanned": true, "hasTextLayer": false, "machineReading": true, "ocr": { "workId": "w-parish-register", "status": "paused", "engine": "windows-ocr", "language": "en-US", "done": 12, "total": 300, "completedPages": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], "error": null }, "active": false }`
+- **`POST /api/works/:id/ocr/start`** (`{ language?, force? }`) — Starts or resumes low-priority, one-page-at-a-time offline recognition for a scanned PDF. Refuses PDFs that already have a text layer (`400`) and refuses languages whose OS pack is not installed (`400`, naming the missing pack, never recognising another language with English). Every recognised block is marked `machineReading: true` with honest `ocr.uncertain` / `ocr.uncertainSpans` flags; `source.pdf` stays untouched so the Reader can show original pages beside the text; early pages become readable while remaining pages run; existing marks and notes stay anchored across re-recognition. Example `202` answer:
+  `{ "workId": "w-parish-register", "status": "running", "engine": "windows-ocr", "language": "en-US", "done": 0, "total": 12, "completedPages": [], "error": null }`
+- **`POST /api/works/:id/ocr/stop`** — Stops an active recognition run cleanly, terminates its OS helper process, and saves progress so a later `start` resumes where it stopped. Example answer:
+  `{ "workId": "w-parish-register", "status": "paused", "engine": "windows-ocr", "language": "en-US", "done": 4, "total": 12, "completedPages": [1, 2, 3, 4], "error": null }`

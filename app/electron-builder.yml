@@ -6,6 +6,9 @@ directories:
   buildResources: desktop/icons
 
 asar: true
+asarUnpack:
+  - server/import/ocr-win.ps1
+  - server/import/ocr-macos.js
 compression: maximum
 npmRebuild: false
 buildDependenciesFromSource: false
@@ -74,6 +77,7 @@ extraResources:
     to: models
     filter:
       - "*.alxvec"
+      - "LICENSE"
 
 win:
   icon: desktop/icons/app.ico
