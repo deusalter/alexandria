@@ -13,6 +13,13 @@ import {
   todayIso,
   wordCount,
 } from '../fs-atomic.mjs';
+import {
+  IMPORT_LIMITS,
+  decodeXmlBuffer,
+  looksLikeSvgBuffer,
+  assertSafeXml,
+  assertSafeDomDepth,
+} from '../import-guard.mjs';
 
 // 24 distinct bookcloth hues for title-hashed spines when no cover image is available.
 export const BOOKCLOTH_PALETTE = [
@@ -553,7 +560,7 @@ function escapeXmlText(str) {
     .replace(/>/g, '&gt;');
 }
 
-function isSafeSvgHref(rawVal) {
+function isSafeSvgHref(rawVal, lowerTag = '') {
   // Decode numeric/named entities & strip control chars/whitespace before checking scheme
   const decoded = String(rawVal || '')
     .replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16) || 0))
@@ -561,8 +568,9 @@ function isSafeSvgHref(rawVal) {
     .replace(/[\u0000-\u0020]+/g, '')
     .trim();
   if (!decoded) return false;
-  // Allow only internal fragment references (#id) or safe raster data URIs
+  // Allow only internal fragment references (#id) or (for non-<use> elements) safe raster data URIs
   if (decoded.startsWith('#')) return /^#[a-zA-Z0-9_.:-]+$/.test(decoded);
+  if (lowerTag === 'use') return false;
   if (/^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-zA-Z0-9+/=]+$/i.test(decoded)) return true;
   return false;
 }
@@ -587,8 +595,13 @@ function isSafeSvgStyle(rawVal) {
 
 // Strict DOM allowlist SVG sanitizer: strips namespace-prefixed scripts (<svg:script>),
 // event handlers (<svg/onload=...>), unquoted or entity-encoded javascript: URIs, and foreignObject.
-export function sanitizeSvg(svgText) {
-  const doc = parseDocument(String(svgText || ''), { xmlMode: true, decodeEntities: true });
+export function sanitizeSvg(svgInput) {
+  const svgText =
+    Buffer.isBuffer(svgInput) || svgInput instanceof Uint8Array
+      ? decodeXmlBuffer(svgInput)
+      : String(svgInput || '');
+  const doc = parseDocument(svgText, { xmlMode: true, decodeEntities: true });
+  assertSafeDomDepth(doc, IMPORT_LIMITS.maxDomDepth, 'SVG');
 
   function serialize(node) {
     if (!node) return '';
@@ -609,7 +622,7 @@ export function sanitizeSvg(svgText) {
       if (!kl || kl.startsWith('on')) continue;
       if (!SVG_ALLOWED_ATTRS.has(kl)) continue;
       if (kl === 'href' || kl === 'xlink:href') {
-        if (!isSafeSvgHref(rawV)) continue;
+        if (!isSafeSvgHref(rawV, lowerName)) continue;
       } else if (kl === 'style') {
         if (!isSafeSvgStyle(rawV)) continue;
       }
@@ -1156,14 +1169,16 @@ export function inspectAndSanitizeImage(buffer, hintMime = '', hintHref = '') {
       ext = '.webp';
       mime = 'image/webp';
     } else {
-      const lowerMime = String(hintMime || '').toLowerCase();
-      const lowerHref = String(hintHref || '').toLowerCase();
-      if (lowerMime.includes('svg') || lowerHref.endsWith('.svg')) {
-        const raw = buffer.toString('utf8');
-        if (/<svg\b/i.test(raw)) {
-          ext = '.svg';
-          mime = 'image/svg+xml';
-          outBuf = Buffer.from(sanitizeSvg(raw), 'utf8');
+      if (looksLikeSvgBuffer(buffer, hintHref, hintMime)) {
+        const raw = decodeXmlBuffer(buffer);
+        if (/<(?:[a-zA-Z_][\w.-]*:)?svg\b/i.test(raw)) {
+          assertSafeXml(raw, hintHref || 'SVG');
+          const sanitized = sanitizeSvg(raw);
+          if (sanitized && /<svg\b/i.test(sanitized)) {
+            ext = '.svg';
+            mime = 'image/svg+xml';
+            outBuf = Buffer.from(sanitized, 'utf8');
+          }
         }
       }
     }
