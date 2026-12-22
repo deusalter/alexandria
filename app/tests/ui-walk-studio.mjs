@@ -9,7 +9,6 @@ import {
   UI_SELECTORS,
   MOCK_AGENTS,
   makeSse,
-  pressShortcut,
   waitForCondition,
   authenticateContext,
 } from './ui-harness.mjs';
@@ -18,6 +17,14 @@ const runner = createRunner();
 let srv = null;
 let browser = null;
 const pageErrors = [];
+
+// Every chapter's file, as it lies in the archive.
+const files = () => { const root = path.join(srv.archiveDir, 'manuscripts'); return fs.existsSync(root) ? fs.readdirSync(root, { recursive: true }).filter(f => /\.md$/.test(f) && !/versions/.test(f)).map(f => fs.readFileSync(path.join(root, f), 'utf8')) : []; };
+const text = page => page.locator(UI_SELECTORS.editor).innerText();
+const foot = (page, words) => page.waitForFunction(w => document.querySelector('.read-place')?.innerText.replace(/\s+/g, ' ').includes(w), words, { timeout: 20000 })
+  .catch(async () => { throw new Error(`The foot does not say “${words}”: ` + await page.evaluate(() => JSON.stringify({ address: location.hash, foot: document.querySelector('.read-foot')?.outerHTML, on: document.activeElement?.className }))); });
+// The tools step back while you write, and come when the pointer moves.
+const move = async page => { await page.mouse.move(400, 300); await page.mouse.move(500, 420, { steps: 4 }); await page.waitForSelector('.desk-host:not(.away)'); };
 
 const VERBATIM_TEXT = [
   'The winter sea lay flat under grey cloud — "not a ripple", he wrote.',
@@ -28,7 +35,7 @@ const VERBATIM_TEXT = [
 try {
   srv = await startRealServer();
   browser = await launchBrowser();
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
@@ -42,116 +49,47 @@ try {
   // 1. New manuscript
   await runner.check('Studio: create a new manuscript from empty state', async () => {
     await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#studio`, { waitUntil: 'load' });
-    await page.waitForSelector(UI_SELECTORS.emptyState, { timeout: 6000 });
-    await page.getByRole('button', { name: /Start a manuscript/i }).click();
-    const titleInput = page.getByRole('textbox', { name: /Manuscript title/i });
-    await titleInput.fill('The Sounding Ledger');
-    await page.getByRole('button', { name: /^Create$/i }).click();
+    await page.getByRole('textbox', { name: 'Title' }).fill('The Sounding Ledger');
+    await page.getByRole('button', { name: 'Begin' }).click();
     await page.waitForSelector(UI_SELECTORS.editor, { timeout: 6000 });
     if (!page.url().includes('#studio/')) throw new Error('Expected #studio/ hash after creating manuscript');
   });
 
-  // 2. Write, live word count, autosave to disk, and verbatim storage
-  await runner.check('Studio: write updates word count, autosaves to disk verbatim', async () => {
-    const ed = page.locator(UI_SELECTORS.editor);
-    await ed.fill(VERBATIM_TEXT);
-
-    await page.waitForFunction(
-      () => {
-        const wc = document.querySelector('.wc')?.textContent || '';
-        return /\b2[45]\s+words\b/i.test(wc);
-      },
-      undefined,
-      { timeout: 4000 }
-    );
-
-    // Wait for autosave indicator ("Saved")
-    await page.waitForFunction(
-      (sel) => {
-        const el = document.querySelector(sel);
-        return el && /Saved/i.test(el.textContent || '');
-      },
-      UI_SELECTORS.saveMark,
-      { timeout: 6000 }
-    );
-
-    // Check file on disk preserves exact text
-    const msRoot = path.join(srv.archiveDir, 'manuscripts');
-    const mdContent = await waitForCondition(() => {
-      if (!fs.existsSync(msRoot)) return null;
-      const dirs = fs.readdirSync(msRoot);
-      for (const d of dirs) {
-        const p = path.join(msRoot, d);
-        if (!fs.statSync(p).isDirectory()) continue;
-        const mds = fs.readdirSync(p).filter(f => f.endsWith('.md'));
-        if (mds.length) {
-          const raw = fs.readFileSync(path.join(p, mds[0]), 'utf8');
-          if (raw.includes('winter sea lay flat')) return raw;
-        }
-      }
-      return null;
-    }, 'Manuscript chapter .md file was not written to disk');
-
-    if (mdContent !== VERBATIM_TEXT) {
-      throw new Error(`Disk text differed from typed text.\nExpected: ${JSON.stringify(VERBATIM_TEXT)}\nActual:   ${JSON.stringify(mdContent)}`);
-    }
+  // 2. Name the chapter, write, live word count, saved verbatim
+  await runner.check('Studio: name the chapter, write, and the file holds exactly what you wrote', async () => {
+    await page.waitForFunction(() => document.activeElement?.closest('.cm-content'));
+    await page.keyboard.type('The Flat Sea');
+    await page.keyboard.press('Enter');
+    await page.evaluate(t => navigator.clipboard.writeText(t), VERBATIM_TEXT);
+    await page.keyboard.press('Control+v');
+    await foot(page, 'The Flat Sea');
+    await page.waitForFunction(() => document.querySelector('.read-n')?.textContent === '24 words', undefined, { timeout: 6000 });
+    await waitForCondition(() => files().includes(VERBATIM_TEXT), 'The file does not hold what was written: ' + JSON.stringify(files()));
   });
 
-  // 3. Rename chapter
-  await runner.check('Studio: rename chapter updates chapter list and persists', async () => {
-    const chTitle = page.locator(UI_SELECTORS.chapterTitle);
-    await chTitle.fill('The Flat Sea');
-    await chTitle.blur();
-    await page.waitForFunction(
-      () => {
-        const active = document.querySelector('.chapters .chl.on');
-        return active && active.textContent.includes('The Flat Sea');
-      },
-      undefined,
-      { timeout: 6000 }
-    );
-  });
-
-  // 4. New chapter & switch chapters
-  await runner.check('Studio: new chapter and switch chapters by click and [ ] keys', async () => {
-    await page.getByRole('button', { name: /\+ New chapter/i }).click();
-    await page.waitForFunction(
-      () => document.querySelectorAll('.chapters .chl').length === 2,
-      undefined,
-      { timeout: 6000 }
-    );
-    const ed = page.locator(UI_SELECTORS.editor);
-    await ed.fill('Chapter two opens at low water.');
-    await ed.blur();
-    await page.waitForFunction(
-      (sel) => /Saved/i.test(document.querySelector(sel)?.textContent || ''),
-      UI_SELECTORS.saveMark,
-      { timeout: 6000 }
-    );
-
-    // Switch back to Chapter 1 by clicking its link
-    await page.locator('.chapters .chl', { hasText: 'The Flat Sea' }).click();
-    await page.waitForFunction(
-      (sel) => (document.querySelector(sel)?.value || '').includes('winter sea lay flat'),
-      UI_SELECTORS.editor,
-      { timeout: 6000 }
-    );
-
-    // Blur editor and switch with ] and [
-    await page.locator(UI_SELECTORS.editor).blur();
-    await pressShortcut(page, ']', { waitGuard: true });
-    await page.waitForFunction(
-      (sel) => (document.querySelector(sel)?.value || '').includes('Chapter two opens at low water'),
-      UI_SELECTORS.editor,
-      { timeout: 6000 }
-    );
-    await page.locator(UI_SELECTORS.editor).blur();
-    await pressShortcut(page, '[', { waitGuard: true });
-    await page.waitForFunction(
-      (sel) => (document.querySelector(sel)?.value || '').includes('winter sea lay flat'),
-      UI_SELECTORS.editor,
-      { timeout: 6000 }
-    );
+  // 3. New chapter & switch chapters
+  await runner.check('Studio: a new chapter, and from one to the other by click and by keys', async () => {
+    await page.keyboard.press('Alt+c');
+    await page.getByRole('button', { name: 'New chapter' }).click();
+    await page.waitForFunction(() => document.querySelectorAll('.desk-panel .pp-row.chapter').length === 2, undefined, { timeout: 6000 });
+    await page.keyboard.press('Alt+c');
+    await page.waitForSelector('.desk-panel', { state: 'hidden' });
+    await page.locator(UI_SELECTORS.editor).focus();
+    await page.keyboard.press('Alt+PageUp');
+    await foot(page, 'The Flat Sea');
+    await page.keyboard.press('Alt+PageDown');
+    await foot(page, 'Chapter 2');
+    await page.keyboard.type('Chapter two opens at low water.');
+    await waitForCondition(() => files().includes('Chapter two opens at low water.'), 'The second chapter never reached the disk: ' + JSON.stringify(files()));
+    await move(page);
+    await page.getByRole('button', { name: 'Contents' }).click();
+    await page.locator('.desk-panel .pp-row', { hasText: 'The Flat Sea' }).click();
+    await foot(page, 'The Flat Sea');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.desk-panel', { state: 'hidden' });
+    await page.waitForTimeout(400); // the foot and the address follow the caret a moment later
+    await foot(page, 'The Flat Sea');
+    if (!page.url().endsWith('/01')) throw new Error('A click in the contents was taken back: ' + page.url());
   });
 
   // 5. Ask in the Studio margin
@@ -199,27 +137,23 @@ try {
   });
 
   // 6. Reload keeps exact text and chapter title
-  await runner.check('Studio: reload keeps exact typed text and renamed chapter', async () => {
+  await runner.check('Studio: reload keeps the words, the names and the place', async () => {
     await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector(UI_SELECTORS.editor, { timeout: 6000 });
-    const val = await page.locator(UI_SELECTORS.editor).inputValue();
-    if (val !== VERBATIM_TEXT) {
-      throw new Error(`Reloaded text differed.\nExpected: ${JSON.stringify(VERBATIM_TEXT)}\nActual:   ${JSON.stringify(val)}`);
-    }
-    const titleVal = await page.locator(UI_SELECTORS.chapterTitle).inputValue();
-    if (titleVal !== 'The Flat Sea') throw new Error(`Expected chapter title "The Flat Sea", got "${titleVal}"`);
+    await page.waitForSelector(UI_SELECTORS.editor, { timeout: 20000 });
+    await foot(page, 'The Flat Sea');
+    const shown = await text(page);
+    for (const part of ['The Flat Sea', ...VERBATIM_TEXT.split('\n').filter(Boolean).map(l => l.replace(/\*/g, ''))]) if (!shown.includes(part)) throw new Error('Missing after a reload: ' + part);
+    if (!files().includes(VERBATIM_TEXT)) throw new Error('The file changed by being opened: ' + JSON.stringify(files()));
   });
 
   await runner.check('Studio: words typed just before leaving by keyboard are on disk', async () => {
     const last = 'Typed at the very last moment.';
-    await page.locator(UI_SELECTORS.editor).click();
+    await page.locator(UI_SELECTORS.editor).focus();
     await page.keyboard.press('Control+End');
     await page.keyboard.type(' ' + last);
     await page.keyboard.press('Alt+1');
     await page.waitForSelector('.page.library', { timeout: 6000 });
-    const root = path.join(srv.archiveDir, 'manuscripts');
-    await waitForCondition(() => fs.readdirSync(root, { recursive: true })
-      .some(f => /\.md$/.test(f) && fs.readFileSync(path.join(root, f), 'utf8').includes(last)), 'The last words typed never reached the disk', 6000);
+    await waitForCondition(() => files().some(f => f.includes(last)), 'The last words typed never reached the disk', 6000);
   });
 
   await runner.check('Studio: zero uncaught page errors', async () => {

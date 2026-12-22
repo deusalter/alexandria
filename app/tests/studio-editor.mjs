@@ -67,6 +67,11 @@ await Promise.all([
     const p = await open(one); await p.evaluate(() => at('One[^1].', 8)); await press(p, 'Delete'); equal(await ch(p, 'c1'), one.texts['01'], 'Delete takes no footnote'); await p.evaluate(() => at('Two here.', 9)); await press(p, 'Delete', 'Control+i'); await p.keyboard.type('x'); equal(await ch(p, 'c1'), one.texts['01'] + '*x*', 'italics at the end');
     await p.evaluate(() => { v.dispatch({ changes: { from: M.section(v.state, 0).body, to: M.section(v.state, 0).end, insert: 'One[^1].\n\n[^1]: Note.' } }); v.dispatch(M.joinUp(v.state, 1)); v.focus(); }); await press(p, 'Enter'); await p.keyboard.type('Z'); equal(await all(p), [['c1', 'A', 'One[^1].\n\n[^1]: Note.\n\n\n\nZThree.']], 'after a chapter ran on');
   }),
+  t.runner.check('footnotes go with their numbers when a chapter is split, and keep apart when two are joined', async () => {
+    const p = await open({ manuscript: { chapters: [{ n: 1, title: 'A' }, { n: 2, title: 'B' }] }, texts: { '01': 'One[^1]. Two[^2].\n\n[^1]: First.\n[^2]: Second.', '02': 'Three[^1].\n\n[^1]: Third.' } }), was = await all(p);
+    await p.evaluate(() => { at('One[^1].', 8); v.dispatch(M.split(v.state, 9)); }); equal((await all(p)).slice(0, 2).map((x) => x[2].trim()), ['One[^1].\n\n[^1]: First.', 'Two[^2].\n\n[^2]: Second.'], 'split'); await p.evaluate(() => K.undo(v)); equal(await all(p), was, 'one undo');
+    await p.evaluate(() => v.dispatch(M.joinUp(v.state, 1))); equal((await all(p))[0][2], 'One[^1]. Two[^2].\n\n[^1]: First.\n[^2]: Second.\n\nThree[^3].\n\n[^3]: Third.', 'joined'); await p.evaluate(() => K.undo(v)); equal(await all(p), was, 'one undo');
+  }),
   t.runner.check('what a program puts before a name goes into it on one line, and the clipboard and an empty manuscript keep words whole', async () => {
     const p = await open(), odd = '\uE000\uE003\uE011\uE001like a mark'; await p.evaluate(() => v.dispatch({ changes: { from: 0, insert: 'Foo\nBar ' }, userEvent: 'input.paste' })); equal((await all(p))[0], ['c4', 'Foo Bar Before', 'One line.'], 'on one line');
     await p.evaluate(() => { v.dispatch({ changes: { from: M.section(v.state, 0).body, insert: 'a' }, selection: { anchor: 0 } }); v.focus(); }); await p.keyboard.type('Z'); equal((await all(p))[0].slice(1), ['ZFoo Bar Before', 'aOne line.'], 'the caret stands after the mark');
