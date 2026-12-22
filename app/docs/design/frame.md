@@ -104,3 +104,101 @@ Separate things by space first, then by a thin line in `--rule`. Boxes, shadows 
 - Opening something moves focus into it. Closing it returns focus. Focus is never lost to the top of the page.
 - A theme adds no keys. A place lists its keys under `?`.
 - What can be dragged can also be moved with the arrows, holding Alt.
+
+
+# The screens
+
+What the frame itself draws, and what holds for anyone who adds to it.
+
+## The bar
+
+Alexandria, the seven places, and at the right Search, Ask and Settings. The same ten words in the same order, in every theme, on every screen, from 900 wide up.
+
+- The names never change and never carry what is open. Where you left off is kept by the place itself: Reader opens the page you were on.
+- It is one line, 64 high. When there is less room it closes up in steps (`fitHead`, `bar.css`); nobody else sets a size in it.
+- An agent's change is said here and nowhere else: the agent's name in its ink, how many changes, *Step back*. The name opens the list. The latest agent stands first.
+- While you read down a page or write, the bar goes. It is back when you scroll up or reach for it.
+- A place does not add to the bar. What belongs to a place stands in the place, on the line under the bar: at the left what you are looking at, at the right what you can add.
+
+## Commands and keys
+
+Everything that can be done from anywhere is one entry in `commands.js`: an id, a name of at most three words, its keys. The keyboard, the bar, Search, Settings and the desktop's menus all read that list. To add one, add an entry and nothing else.
+
+- Taken everywhere: `1`–`7`, `/` `G` `Ctrl K` (Search), `@` (Ask), `T`, `D`, `H`, `U` held, `?`, `Ctrl ,`, `Alt ←`, `Esc`, and `Ctrl E` in the Studio.
+- A place adds its own with `ctx.onKey`, and lists them in `PLACE_KEYS`. It does not take one that is taken.
+
+## Search
+
+One field over the whole window. It finds things by name and by the words in them, goes to places and runs commands. The hits stand at the left in groups, the chosen one at the right in its place, and Enter opens exactly that.
+
+- A new kind of thing is one line in `gather()`: its group, name, where it leads, its text. Whose words they are is always said.
+- Names come before words. A hit is one line and says where it is from. Every hit can be reached, however many.
+- No place builds a search of its own. A field that narrows the list beside it is called *Find*, and only where the list is long.
+
+## The Library
+
+The shelf fills the window with however many books there are, and stands above one strip that holds the chosen book: whose it is, its title in full, its length, your note, and one action.
+
+- **3** books face you. **10** stand in a row, some facing. **80** stand in a case that fits. **500** scroll, with letters or years beside them. Between those the shelf decides by what fits (`shelf-plan.js`), never by a fixed number.
+- The line above says what is on the shelf and in what order, and is how both are changed. A choice that would show nothing is not offered.
+- Choosing never moves the page. The strip keeps its height, so the action is always in the same spot.
+- A book asked for by name is always shown, whatever the shelf was narrowed to.
+
+**A theme draws the shelf** in its own way, from one of two arrangements in `theme-kit.js`: `kit.stand`, books on a shelf at their own thickness and height, or `kit.grid`, equal cells as large as the room allows. Both measure, scroll, answer the keys and stay sharp at every size, so a theme only says how one book looks. In every one of them:
+
+- every title can be read without choosing the book, at 13 or larger; one too long even for that ends after the words that fit, and the strip has it whole;
+- the chosen book is unmistakable, by more than its colour;
+- what is drawn means something, and it is one of these: thickness is length, height is height, growth or shade is how much you marked, a fill is how far you have read. Nothing is drawn that is not known;
+- a book you do not have yet (`offered`) is an outline of itself, with at most a breath of its colour;
+- titles on one screen are one size, but for the longest; nothing is drawn behind them.
+
+## The first time
+
+An empty archive opens on the Library with ten classics in outline. *Add your own* is the main act; *Add* fills a classic in where it stands; *Start writing* is there too. From the first book on, everything stands where it does in the Library. There is no tour, no welcome and no step to finish. The other empty places say their name and one act, and Reader sends you here.
+
+## Adding books
+
+*Add books*, or drop them anywhere on the Library. Several at once, or a folder.
+
+- You can go on reading while they are added. A book stands on the shelf as soon as it is ready.
+- What is being added is one line above the shelf: how many are left, and *Stop*. It opens to a list, a row for each: its file, and *Waiting*, *Reading*, or one sentence saying why it could not be added, with what can be done.
+- A book you have already is not added twice. Its row says so, with *Replace* and *Keep both*.
+- Nothing is asked before it is added. What the file got wrong is put right in Details, afterwards, or never.
+
+## A book's details
+
+The book at the left, bound as you say; its fields at the right. No Save: a field keeps itself when you leave it or pause, says *Saved* with *Undo*, and if it could not, keeps your words and offers to try again. *Remove* is at the foot, asks nothing, and can be undone there and from Settings. Your notes stay in any case.
+
+**The cloths.** A book without a picture is bound in one of these, picked by its title and changed in Details. A theme may darken them at night. Lettering on them is light or dark by the cloth, never by the theme.
+
+| | | | |
+| --- | --- | --- | --- |
+| Oxblood `#7E1F22` | Madder `#A3262F` | Vermilion `#B8431F` | Rust `#A8552D` |
+| Ochre `#C9952F` | Straw `#D0AE45` | Olive `#7C7C38` | Moss `#55643A` |
+| Forest `#2F4F3A` | Bottle green `#1F3B33` | Teal `#2A6A6F` | Verdigris `#4F827C` |
+| Slate `#5C7C90` | Navy `#1F3F5F` | Ultramarine `#27408B` | Midnight `#232A4D` |
+| Plum `#4B2A45` | Wine `#7A2340` | Lilac `#9C8BA6` | Sand `#C9B79A` |
+| Linen `#E0D6C0` | Ivory `#EDE6D6` | Tobacco `#5A3A26` | Black `#1A1817` |
+
+## Settings
+
+Look, Agents, Archive, Backup, Keys, About. A setting is a word and its choices as words beside it, or a line you can press. It works at once; there is nothing to confirm. A theme is chosen by wearing it. A new setting needs a reason why the app cannot decide by itself, and goes into one of the six.
+
+## The pieces
+
+In `pieces.js`; use them before making another.
+
+| | |
+| --- | --- |
+| `.primary` | The one main act on a screen. Never two |
+| `.word` | Any other act: a word with a thin line under it |
+| `pick` | A word that opens a short list, for choosing one of many. It has a caret |
+| `choice` | One of a few, as words in a row, the chosen one marked |
+| `toast` | What just happened elsewhere, with *Undo* when it can be |
+| `emptyState` | The name of what is missing, and one act |
+
+Colour or texture that is only there to be looked at (Mordant's washes, Zwischenraum's photographs) never lies under words.
+
+## The icon
+
+Two books leaning together into an A, one in the ink and one in madder. `scripts/icon/` draws every size of it. Nothing is written on it, nothing is put behind it.
