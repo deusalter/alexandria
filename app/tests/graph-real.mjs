@@ -299,12 +299,13 @@ async function run() {
         page.on('pageerror', (e) => errs.push(e.message));
 
         await page.goto(`http://127.0.0.1:${srvOne.port}/ui/index.html?theme=mordant&nohint&fresh#graph`, { waitUntil: 'load' });
-        await page.waitForSelector('.graph-btn', { timeout: 8000 });
-        await page.locator('.graph-btn').click();
-        await page.waitForSelector('#graph-menu:not([hidden])', { timeout: 4000 });
+        await page.waitForSelector('.gfoot-which', { timeout: 8000 });
+        await page.locator('.gfoot-which').click();
+        await page.waitForSelector('.mind-menu', { timeout: 4000 });
 
         const menuInfo = await page.evaluate(async () => {
-          const opts = [...document.querySelectorAll('#graph-menu .graph-opt')].map((b) => b.dataset.id);
+          const { GRAPHS } = await import('/ui/js/places/graph.js');
+          const opts = [...document.querySelectorAll('.mind-menu button')].map((b) => Object.values(GRAPHS).find((g) => g.name === b.textContent)?.id);
           const { themes } = await import('/ui/js/themes.js');
           const themeDefaults = Object.fromEntries(Object.values(themes).map((t) => [t.id, t.graph]));
           return { opts, themeDefaults };
@@ -340,7 +341,7 @@ async function run() {
 
         assert.ok(routes.work.startsWith('#reader/'), `Expected work to open Reader, got ${routes.work}`);
         assert.ok(routes.text.startsWith('#reader/'), `Expected chapter to open Reader, got ${routes.text}`);
-        assert.ok(routes.annotation.startsWith('#human-memory/'), `Expected note to open Your memory, got ${routes.annotation}`);
+        assert.ok(/^#reader\/.*at=/.test(routes.annotation), `Expected a note to open the passage it was written beside, got ${routes.annotation}`);
         assert.ok(routes.manuscript.startsWith('#studio/'), `Expected manuscript to open Studio, got ${routes.manuscript}`);
         assert.ok(routes.memory.startsWith('#human-memory/'), `Expected memory to open Your memory, got ${routes.memory}`);
         assert.equal(errs.length, 0, `Page errors on shell graph place: ${errs.join(' | ')}`);
