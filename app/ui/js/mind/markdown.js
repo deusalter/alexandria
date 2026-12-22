@@ -40,6 +40,22 @@ const CALLOUT_ALIASES = {
   cite: 'quote',
 };
 
+const CALLOUT_TONES = {
+  note: 'note',
+  info: 'note',
+  abstract: 'note',
+  todo: 'note',
+  tip: 'note',
+  question: 'note',
+  example: 'note',
+  success: 'good',
+  warning: 'care',
+  failure: 'bad',
+  danger: 'bad',
+  bug: 'bad',
+  quote: 'quote',
+};
+
 const TASK_MARK = /^\[([ xX/\-><?!*"lbiSIpcfkwud])\](\s+|$)/;
 const TASK_LABELS = {
   ' ': 'Not done',
@@ -214,17 +230,15 @@ export function inline(text, ctx) {
       out.push(...(opensPage(to) ? [ctx.address(to, inline(g.text, ctx))] : inline(g.text, ctx)));
     } else if (g.foot) {
       const id = g.foot;
-      const slug = footSlug(id);
       out.push(
         h(
-          'a',
+          'button',
           {
+            type: 'button',
             class: 'md-fn-ref',
-            href: '#fn-' + slug,
             'data-footnote-id': id,
             'aria-label': 'Footnote ' + id,
             onclick: e => {
-              e.preventDefault();
               e.stopPropagation();
               const root = e.currentTarget.closest('.sheet') || document;
               const target = [...root.querySelectorAll('.md-foot')].find(x => x.dataset.footnoteId === id);
@@ -497,10 +511,8 @@ function front(src, ctx) {
     cur.value = (blockMode === '>' ? cur.blockLines.join(' ') : cur.blockLines.join('\n')).trim();
   }
 
-  return h(
-    'div',
-    { class: 'md-front md-props' },
-    props.map(item => {
+  const rows = props
+    .map(item => {
       const type = propTypeOf(item.key, item);
       if (type === 'tags') {
         const tagList = item.list.length
@@ -512,7 +524,12 @@ function front(src, ctx) {
         return h(
           'span',
           { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': 'tags' },
-          tagList.flatMap(t => [ctx.tag(t.replace(/^#/, '')), ' ']),
+          h('i', { class: 'md-prop-key' }, item.key),
+          h(
+            'span',
+            { class: 'md-prop-val' },
+            tagList.flatMap((t, idx) => [idx > 0 ? ' ' : null, ctx.tag(t.replace(/^#/, ''))]),
+          ),
         );
       }
       if (item.nested.length) {
@@ -520,7 +537,6 @@ function front(src, ctx) {
           'span',
           { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': 'object' },
           h('i', { class: 'md-prop-key' }, item.key),
-          ' ',
           h(
             'span',
             { class: 'md-prop-val' },
@@ -537,11 +553,12 @@ function front(src, ctx) {
         'span',
         { class: 'md-prop', 'data-prop-key': item.key, 'data-prop-type': type },
         h('i', { class: 'md-prop-key' }, item.key),
-        ' ',
         h('span', { class: 'md-prop-val' }, inline(text, ctx)),
       );
-    }),
-  );
+    })
+    .filter(Boolean);
+
+  return h('div', { class: 'md-front md-props', hidden: rows.length === 0 ? true : null }, rows);
 }
 
 /** Draws one block. */
@@ -647,6 +664,7 @@ export function draw(b, src, ctx) {
       }
       const rawKind = call[1].toLowerCase();
       const kind = CALLOUT_ALIASES[rawKind] || rawKind;
+      const tone = CALLOUT_TONES[kind] || 'note';
       const fold = call[2] || '';
       const labelNodes = call[3] ? inline(call[3], ctx) : [call[1][0].toUpperCase() + call[1].slice(1)];
       const bodyEl = kids.length ? h('div', { class: 'md-call-body' }, kids) : null;
@@ -654,10 +672,11 @@ export function draw(b, src, ctx) {
         class: 'md-call' + (fold === '-' ? ' is-folded' : ''),
         'data-callout': kind,
         'data-callout-raw': rawKind,
+        'data-tone': tone,
         'data-fold': fold || null,
       });
       if (fold) {
-        const chev = h('span', { class: 'md-call-chev', 'aria-hidden': 'true' }, fold === '-' ? '▸' : '▾');
+        const chev = h('span', { class: 'md-call-chev', 'aria-hidden': 'true' });
         const toggle = h(
           'button',
           {
@@ -668,7 +687,6 @@ export function draw(b, src, ctx) {
               e.stopPropagation();
               const folded = quoteEl.classList.toggle('is-folded');
               toggle.setAttribute('aria-expanded', String(!folded));
-              chev.textContent = folded ? '▸' : '▾';
             },
           },
           h('span', { class: 'md-call-name' }, labelNodes),

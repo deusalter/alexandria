@@ -97,11 +97,11 @@ try {
 
   await runner.check('callouts normalize canonical kinds, respect folded/expanded defaults, and toggle without rewriting the file', async () => {
     const before = fs.readFileSync(noteFile, 'utf8');
-    const summary = page.locator('.md-call[data-callout="abstract"][data-callout-raw="tldr"]');
-    must((await summary.count()) === 1, 'tldr alias did not normalize to abstract');
+    const summary = page.locator('.md-call[data-callout="abstract"][data-callout-raw="tldr"][data-tone="note"]');
+    must((await summary.count()) === 1, 'tldr alias did not normalize to abstract / tone note');
 
-    const folded = page.locator('.md-call[data-callout="warning"][data-callout-raw="caution"]');
-    must((await folded.count()) === 1, 'caution alias did not normalize to warning');
+    const folded = page.locator('.md-call[data-callout="warning"][data-callout-raw="caution"][data-tone="care"]');
+    must((await folded.count()) === 1, 'caution alias did not normalize to warning / tone care');
     must(await folded.evaluate(el => el.classList.contains('is-folded')), 'folded callout should start collapsed');
     must(!(await folded.locator('.md-call-body').isVisible()), 'folded callout body should be hidden');
     const foldBtn = folded.locator('.md-call-toggle');
@@ -123,7 +123,7 @@ try {
 
   await runner.check('nested callouts render inside outer callout and ticking a nested task changes only that character', async () => {
     const outer = page.locator('.md-call[data-callout="info"]');
-    const inner = outer.locator('.md-call[data-callout="danger"][data-callout-raw="error"]');
+    const inner = outer.locator('.md-call[data-callout="danger"][data-callout-raw="error"][data-tone="bad"]');
     must((await inner.count()) === 1, 'nested danger callout missing');
     must(!(await inner.locator('.md-call-body').isVisible()), 'nested folded callout should start hidden');
     await inner.locator('.md-call-toggle').click();
@@ -185,12 +185,16 @@ try {
     must((await metaProp.locator('.md-prop-sub').count()) === 2, 'nested object sub-entries missing');
     const keys = await page.locator('.md-prop-key').allTextContents();
     must(keys.every(k => k === k.trim()), 'property key has raw leading/trailing spaces: ' + JSON.stringify(keys));
+    const twoCellOk = await page.locator('.md-prop').evaluateAll(els =>
+      els.every(el => el.childNodes.length === 2 && el.children.length === 2),
+    );
+    must(twoCellOk, 'each .md-prop must contain only its two cells (key, val) with nothing between them');
   });
 
   await runner.check('footnotes jump to multi-paragraph definitions, jump back, and inline footnotes toggle without changing the file', async () => {
     const before = fs.readFileSync(noteFile, 'utf8');
-    const fnRef = page.locator('.md-fn-ref[data-footnote-id="fn1"]');
-    must((await fnRef.count()) === 1, 'footnote ref link missing');
+    const fnRef = page.locator('button.md-fn-ref[data-footnote-id="fn1"]');
+    must((await fnRef.count()) === 1, 'footnote ref button missing');
     const fnDef = page.locator('.md-foot[data-footnote-id="fn1"]');
     must((await fnDef.count()) === 1, 'footnote definition missing');
     must((await fnDef.textContent()).includes('Second indented paragraph of footnote.'), 'multi-paragraph footnote split across blocks');
