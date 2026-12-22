@@ -277,6 +277,32 @@ try {
     must(asked.at(-1).anchor.ref === book.work, `anchor ${JSON.stringify(asked.at(-1).anchor)}`);
   });
 
+  await runner.check('opened out in the Library and put back, it leaves nothing behind; a third answer that fails says so', async () => {
+    here = ['claude', 'codex', 'antigravity'];
+    await at('library');
+    await page.waitForSelector('.lib-title');
+    next = { text: 'It is about charts.' };
+    await page.keyboard.press('@');
+    await page.waitForSelector('.dl-who button');
+    await ask('What is this book about?');
+    await page.click('.dl-foot >> text=Codex too');
+    await page.click('.dl-foot >> text=Open out');
+    await page.waitForSelector('.dl-apart');
+    next = { fail: 'Antigravity is signed out.' };
+    await page.click('.dl-foot >> text=Antigravity too');
+    await page.waitForSelector('.dl-failed');
+    must((await page.locator('.dl-dock').count()) === 1, 'the slip is not where it was');
+    next = { text: 'It is about marks.' };
+    await page.click('.dl-again button');
+    await rests();
+    await page.click('.dl-foot >> text=Open out');
+    await page.waitForSelector('.dl-apart');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.dl-out', { state: 'detached' });
+    await page.keyboard.press('Escape');
+    must((await page.locator('.dl-dock, .dlg').count()) === 0, 'something of it is still there');
+  });
+
   await runner.check('nothing failed on the page', async () => must(!errors.length, errors.join(' | ')));
 } finally {
   if (browser) await browser.close();

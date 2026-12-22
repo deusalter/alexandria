@@ -115,6 +115,7 @@ function unmark(mark) {
 /** In the left margin beside its words, or at the right edge of a place that has no margin. */
 function stand(o) {
   const { P, block } = o.about;
+  if (o.at && o.at.dock) o.at.dock.remove(); // it is made new each time
   if (P) {
     // The conversation may already stand there as a gloss: it opens where it is.
     const item = (o.at && o.at.P === P && o.at.item) || P.items.left.find(i => o.id && i.summons === o.id) || {};
@@ -330,6 +331,7 @@ function openOut(o, show = true) {
   o.out = null;
   if (!show) { stand(o); draw(o); o.view.focus(); return; }
   o.out = twoOf(o) ? apart(o) : beside(o);
+  if (o.at.dock) o.at.dock.remove();
   document.getElementById('main').append(o.out);
   draw(o);
   o.view.focus();

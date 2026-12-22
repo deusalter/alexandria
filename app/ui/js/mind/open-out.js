@@ -9,8 +9,8 @@ const settled = o =>
   exchanges(o.turns)
     .at(-1)
     .answers.filter(t => t.status === 'done');
-/** Two answers to the last question are there to be compared. */
-export const twoOf = o => o.turns.length > 0 && settled(o).length > 1;
+/** Two answers to the last question are there to be compared, and no other is coming or has failed. */
+export const twoOf = o => o.turns.length > 0 && settled(o).length > 1 && settled(o).length === exchanges(o.turns).at(-1).answers.length;
 
 const back = o =>
   h('button', { type: 'button', class: 'dl-close', 'aria-label': 'Back to the page', title: 'Back (Esc)', onclick: () => o.back() }, '×');

@@ -41,7 +41,7 @@ html[data-theme=zwischenraum] #hand {
   color: var(--ink);
 }
 html[data-theme=zwischenraum] #hand .label { font-size: 11.5px; }
-html[data-theme=zwischenraum] :is(#hand, .gc, .gc-over .thought) .mk-name[data-agent] { color: #1e1c19; }
+html[data-theme=zwischenraum] :is(#hand, .gc, .gc-over .thought, .dl-dock :is(.dl-who, .dl-foot)) .mk-name[data-agent] { color: #1e1c19; }
 html[data-theme=zwischenraum] #hand .he .hr { border: 0 !important; box-shadow: none !important; }
 html[data-theme=zwischenraum] #hand .he .hw { color: var(--red-light); }
 html[data-theme=zwischenraum] #toast { background: #ebe5d6; color: #1e1c19; font-family: "Special Elite"; }
@@ -52,9 +52,9 @@ html[data-theme=zwischenraum][data-light=night] #hand {
   --ink: #d4cdc0; --ink-soft: #a39e92; --soft: #a39e92; --ink-you: #dfd7c6; --p-book: #d4cdc0; --rule: #34322e;
   color: var(--ink);
 }
-html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought) .mk-name[data-agent=claude] { color: var(--p-claude); }
-html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought) .mk-name[data-agent=codex] { color: var(--p-codex); }
-html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought) .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
+html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought, .dl-dock :is(.dl-who, .dl-foot)) .mk-name[data-agent=claude] { color: var(--p-claude); }
+html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought, .dl-dock :is(.dl-who, .dl-foot)) .mk-name[data-agent=codex] { color: var(--p-codex); }
+html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought, .dl-dock :is(.dl-who, .dl-foot)) .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
 html[data-theme=zwischenraum][data-light=night] #hand .he .hw { color: var(--red-dark); }
 html[data-theme=zwischenraum][data-light=night] #toast { background: #262420; color: #e2dcd0; border: 1px solid #46433d; }
 
