@@ -48,6 +48,8 @@ The newer a thing, the more ember it has, and each breathes slowly in its own ti
 
 - **Nothing flashes.** Whatever is drawn may go up and down three times a second at most. This is found from the formula for the worst case, not by watching, so it can refuse a little too much and never too little. `tests/formula.mjs` counts how often many formulas truly go up and down, and compares.
 - **Nothing breaks the drawing.** Dividing by nothing, a root of less than nothing and the like come to a plain number.
+- **Names can be read.** The app works the formulas out where names stand, writes the names light or dark after what it finds, and puts a firm halo behind them where the ground alone would leave less than 4.5 to 1.
+- **Whose it is stays plain.** What you wrote stands in your hand, and what an agent supposed is dotted. A composition can give them colours. It cannot change their form.
 - **A small text stays a small shader.** At most 1,200 characters, 60 levels, 16 colours in a row, and numbers up to a million.
 
 ## A composition

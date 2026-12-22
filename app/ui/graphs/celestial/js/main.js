@@ -6,7 +6,7 @@ import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
-import { compose, wardrobe, dress, facts, lettering } from '../../composed.js';
+import { compose, wardrobe, dress, facts, lettering, spots } from '../../composed.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
 
@@ -100,8 +100,9 @@ async function wear(composition) {
 }
 /** The names are written so that they can be read on this sky, and the other lines keep to its light. */
 function letter() {
-  const sky = made.parts.sky, grounds = [-1.5, -1, -0.5, 0, 0.5, 1, 1.5].flatMap((x) => [-0.75, -0.4, 0, 0.4, 0.75].map((y) => { const edge = Math.hypot(x, y) / 0.88, th = Math.min(edge * THETA_CHART, Math.PI), s = Math.sin(th) / (edge * 0.88 || 1);
-    return sky.value('colour', { x, y, time: 20, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: 0 }); }));
+  const sky = made.parts.sky, grounds = spots(80, 1).filter(([x, y]) => Math.hypot(x, y) < 0.88).map(([x, y]) => {   // where names stand
+     const edge = Math.hypot(x, y) / 0.88, th = Math.min(edge * THETA_CHART, Math.PI), s = Math.sin(th) / (edge * 0.88 || 1);
+    return sky.value('colour', { x, y, time: 20, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: 0 }); });
   const l = made.letters = lettering(grounds), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
   made.col = { name: rgb(l.ink), star: own.star, greek: rgb(l.soft), grid: rgb(l.soft), ecl: rgb(l.soft), halo: rgb(l.halo) };
   const line = (part, truths, seen) => [...(part?.value('colour', truths) || (l.dark ? [0.55, 0.52, 0.45] : [0.06, 0.05, 0.05])), part?.value('seen', truths) ?? seen];
@@ -1586,7 +1587,7 @@ function measure(font, s) { const key = font + '|' + s; let w = widthCache.get(k
 const charSpriteCache = new Map();
 const labelSpriteCache = new Map();
 function getCharSprite(ch, canonFont, canonFs, fgFull, haloFull, haloW) {
-  const key = `${canonFont}|${fgFull}|${haloFull || ''}|${ch}`;
+  const key = `${canonFont}|${fgFull}|${haloFull || ''}|${haloW}|${ch}`;
   let sp = charSpriteCache.get(key);
   if (sp) return sp;
   if (charSpriteCache.size > 900) charSpriteCache.clear();
@@ -1617,7 +1618,8 @@ function getCharSprite(ch, canonFont, canonFs, fgFull, haloFull, haloW) {
 }
 function drawLabelSprite(txt, x, y, font, fs, fgFull, haloFull, alpha, haloW = 3.2) {
   if (alpha < 0.015) return;
-  const key = `${font}|${fgFull}|${haloFull || ''}|${txt}`;
+  if (haloFull && made?.letters.firm) { haloW += 2.5; haloFull = made.col.halo + '1)'; }
+  const key = `${font}|${fgFull}|${haloFull || ''}|${haloW}|${txt}`;
   let sp = labelSpriteCache.get(key);
   if (!sp) {
     if (labelSpriteCache.size > 600) {
@@ -1707,15 +1709,18 @@ function arcGlyphBoxes(L, fs, pad = 3, bridge = true) {
   return boxes;
 }
 // Draw an arc of text using pre-rendered canonical-size glyph sprites (zero per-frame DirectWrite rasterization)
-function arcDraw(L, haloFull = null, fgFull = null, alpha = 1) {
-  if (alpha < 0.015) return;
+const CLEAR = 'rgba(0,0,0,0)';
+/** On a composed sky that would not let a name be read: a firm halo behind all of its letters first, then the letters. */
+function firmly(draw, L, halo, ink, alpha) { if (!halo || !made?.letters.firm) return false; draw(L, made.col.halo + '1)', CLEAR, alpha, 6); draw(L, null, ink, alpha); return true; }
+function arcDraw(L, haloFull = null, fgFull = null, alpha = 1, wide = 0) {
+  if (alpha < 0.015 || (!wide && firmly(arcDraw, L, haloFull, fgFull || ctx.fillStyle, alpha))) return;
   const isItalic = L.font.startsWith('italic');
   const canonFs = isItalic ? 18 : 28;
   const family = L.font.slice(L.font.indexOf('px ') + 3);
   const canonFont = `${isItalic ? 'italic ' : ''}${canonFs}px ${family}`;
   const sc = L.fs / canonFs;
   const fg = fgFull || ctx.fillStyle;
-  const haloW = isItalic ? 3.2 : 4.2;
+  const haloW = wide ? Math.round(wide / sc) : isItalic ? 3.2 : 4.2;
   ctx.globalAlpha = Math.min(1, alpha);
   for (const [ch, x, y, rot, w] of L.out) {
     if (ch === ' ') continue;
@@ -1751,8 +1756,8 @@ function pathTextLayout(text, pts, at, font, track) {
   }
   return { out, font, fs };
 }
-function pathTextDraw(L, fgFull = null, haloFull = null, alpha = 1) {
-  if (!L || alpha < 0.015) return;
+function pathTextDraw(L, fgFull = null, haloFull = null, alpha = 1, wide = 0) {
+  if (!L || alpha < 0.015 || (!wide && firmly((l, h, f, a, w) => pathTextDraw(l, f, h, a, w), L, haloFull, fgFull || ctx.fillStyle, alpha))) return;
   const canonFs = 16;
   const family = L.font.slice(L.font.indexOf('px ') + 3);
   const canonFont = `${canonFs}px ${family}`;
@@ -1761,7 +1766,7 @@ function pathTextDraw(L, fgFull = null, haloFull = null, alpha = 1) {
   ctx.globalAlpha = Math.min(1, alpha);
   for (const [ch, x, y, ang] of L.out) {
     if (ch === ' ') continue;
-    const sp = getCharSprite(ch, canonFont, canonFs, fg, haloFull, haloFull ? 3.2 : 0);
+    const sp = getCharSprite(ch, canonFont, canonFs, fg, haloFull, wide ? Math.round(wide / sc) : haloFull ? 3.2 : 0);
     ctx.save(); ctx.translate(x, y); ctx.rotate(ang);
     ctx.drawImage(sp.cv, (-sp.w * 0.5 - sp.pad) * sc, -sp.asc * sc, sp.cw * sc, sp.chH * sc);
     ctx.restore();
