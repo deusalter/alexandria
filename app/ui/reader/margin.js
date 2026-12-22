@@ -61,7 +61,7 @@ export function layoutMargins(P, { view = null, tethers = true } = {}) {
 }
 
 function drawTethers(P, body, col, view, z) {
-  const svg = P.tethers; svg.replaceChildren();
+  const svg = P.tethers; svg.replaceChildren(); for (const e of P.col.querySelectorAll('.blk.told')) e.classList.remove('told');
   svg.setAttribute('width', body.width); svg.setAttribute('height', body.height);
   const line = (x1, y1, x2, y2, cls) => { const p = document.createElementNS(NS, 'path'), mx = (x1 + x2) / 2; p.setAttribute('d', `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`); p.setAttribute('class', 'tether ' + cls); svg.append(p); };
   const page = view ? { left: view.left, right: view.right } : col;
@@ -75,7 +75,7 @@ function drawTethers(P, body, col, view, z) {
   const row = parseFloat(getComputedStyle(P.col).lineHeight) || 30;
   let no = 0; for (const it of P.items.left.filter((x) => x._shown).sort((a, b) => a._y - b._y)) {
     const who = it.el.querySelector('.who'), far = view?.spread && it._ar.left >= view.middle; let mark = who?.querySelector('.who-no'); if (who) { if (far) { if (!mark) who.append(mark = Object.assign(document.createElement('span'), { className: 'who-no' })); mark.textContent = ++no; } else mark?.remove(); }
-    if (far) { const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
+    if (far) { it.anchor?.closest?.('.blk')?.classList.add('told'); const t = document.createElementNS(NS, 'text'); t.setAttribute('class', 'no a-' + (it.agent || '')); t.setAttribute('x', it._ar.left - body.left - 10); t.setAttribute('y', it._ar.top - body.top + Math.min(it._ar.height, row) * .62); t.textContent = [...svg.querySelectorAll('text')].filter((x) => x._b === it.block).map((x) => (x.textContent && x.remove(), x.textContent)).concat(no).join(' '); t._b = it.block; svg.append(t); continue; }
     line(it.el.getBoundingClientRect().right - body.left + 6, it._top + 12 * z, page.left - body.left - 8, it._ar.top - body.top + 12, 'agent a-' + (it.agent || ''));
   }
 }

@@ -68,6 +68,24 @@ await t.together([
     }
     equal([...met].sort(), [1, 2, 3], 'they stand on three sheets'); equal(wrong, [], 'where they were put');
   }),
+  () => check('across two pages an agent’s words and their paragraph show the same number, in every theme, with paragraph numbers or without', async () => {
+    const dir = path.join(t.dir, 'memory', 'agents', 'antigravity'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'ag-i-33', agent: 'antigravity', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-33:3', title: 'A title', text: 'Words of an agent beside the page.' }) + '\n');
+    const p = await t.page(M + '33', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); const wrong = {};
+    for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) for (const numbers of [false, true]) {
+      await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await p.evaluate((n) => AX.state.page.flow.setType({ numbers: n }), numbers); await settle(p);
+      const bad = await p.evaluate(() => { const P = AX.state.page, far = P.items.left.find((x) => x._shown && x.block.endsWith(':3')), mark = far?.el.querySelector('.who-no'), no = P.tethers.querySelector('.no'); if (!far) return 'no words'; const b = P.col.querySelector(`[data-block="${far.block}"]`);
+        if (b.getClientRects()[0].left < innerWidth / 2) return 'on the near page'; if (!mark || !no || mark.textContent !== no.textContent) return 'numbers ' + [mark?.textContent, no?.textContent]; const m = mark.getBoundingClientRect(), g = far.el.getBoundingClientRect(), n = no.getBoundingClientRect(); if (!m.width || m.right > g.right + 1 || m.bottom > g.bottom) return 'cut in the margin';
+        if (!(+getComputedStyle(P.tethers).zIndex > 0)) return 'under the sheet'; const hits = (r) => r.width && r.left < n.right && r.right > n.left && r.top < n.bottom && r.bottom > n.top; for (const e of [...P.page.querySelectorAll('.pn, .t-barnum')]) if (+getComputedStyle(e).opacity > .1 && hits(e.getBoundingClientRect())) return 'over the number of the paragraph'; return ''; });
+      if (bad) wrong[theme + (numbers ? ' numbered' : '')] = bad;
+    }
+    equal(wrong, {}, 'themes');
+  }),
+  () => check('in Legenda a note is in the hand from its first letter, and in italic once it is long', async () => {
+    const p = await t.page(M + '35'); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && AX.state.page?.page.isConnected); await settle(p);
+    const first = await p.evaluate(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-35"] .blk')].find((b) => b._text?.length > 80)._text.slice(0, 20).trim()), block = await p.evaluate(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-35"] .blk')].find((b) => b._text?.length > 80).dataset.block);
+    await select(p, block, first); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); const hand = () => p.evaluate(() => document.querySelector('.note .nt').classList.contains('lg-hand'));
+    await p.keyboard.type('A short'); ok(await hand(), 'short'); await p.keyboard.insertText(' note that goes on and on'.repeat(8)); ok(!await hand(), 'long'); await press(p, 'Escape'); ok(!await hand(), 'and stays so');
+  }),
   () => check('a chapter is measured once and then drawn, however many paragraphs it has, in every theme', async () => {
     const p = await t.page(M + '42'), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const count = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value;
     const many = {}; ok(await p.evaluate(() => AX.state.page.col.querySelectorAll('[data-block]').length) > 20, 'paragraphs');

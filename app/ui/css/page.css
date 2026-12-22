@@ -90,7 +90,8 @@ html[data-theme] .book .margin.right .note[data-no]::before { position: absolute
 .book.spread .tethers { z-index: 2; }   /* its numbers stand in the fold, over the sheet */
 .book .note[data-no].folded { max-height: none; overflow: visible; -webkit-mask-image: none; mask-image: none; }   /* the words fold, the number beside them stays */
 .book .note[data-no].folded .nt { max-height: 3.05em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 45%, transparent 98%); mask-image: linear-gradient(#000 45%, transparent 98%); }
-.book .tethers .no { font: calc(11px * var(--u, 1)) var(--f-label); fill: currentColor; text-anchor: end; }
+.book .tethers .no { font: calc(13px * var(--ax-scale, 1)) var(--f-label); font-variant-numeric: lining-nums; fill: currentColor; text-anchor: end; }
+html[data-theme] .book:not(.numbered) .blk.told:hover > .pn { opacity: 0; } .book.numbered .tethers .no { transform: translateX(calc(-28px * var(--ax-scale, 1))); }   /* one number in one place */
 .book .tethers .no.a-claude { fill: var(--p-claude); } .book .tethers .no.a-codex { fill: var(--p-codex); } .book .tethers .no.a-antigravity { fill: var(--p-antigravity); }
 
 /* Pages that turn: the column becomes a row of pages and is moved one page (or two) at a time. */
