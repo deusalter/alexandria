@@ -158,7 +158,7 @@ export function createAppServer({ archiveDir, routesDir, routes, token } = {}) {
             sendJson(res, 405, { error: 'Method not allowed.' }, { Allow: 'POST' });
             return;
           }
-          const target = { events: '/api/events', preview: PREVIEW_ENDPOINT }[parsedUrl.searchParams.get('target')] || '/api/corpus.js';
+          const target = new Map([['events', '/api/events'], ['preview', PREVIEW_ENDPOINT]]).get(parsedUrl.searchParams.get('target')) || '/api/corpus.js';
           const ticket = ticketStore.issue({ pathname: target, uses: target === '/api/corpus.js' ? 4 : 1 });
           sendJson(res, 200, { ticket });
           return;
