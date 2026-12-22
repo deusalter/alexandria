@@ -61,7 +61,14 @@ html.desktop-focus-mode[data-surface="graph"] .graph-bar { display: none !import
 const MAC_CHROME_CSS = `
 html.desktop-mac #head {
   -webkit-app-region: drag;
-  padding-left: max(var(--edge), 96px);
+  padding-left: max(var(--edge), 112px);
+}
+html.desktop-mac #back {
+  left: calc(max(var(--edge), 112px) - 36px);
+  width: 32px;
+}
+html.desktop-mac #skip {
+  left: max(var(--edge), 112px);
 }
 html.desktop-mac #head a,
 html.desktop-mac #head button,
@@ -73,6 +80,13 @@ html.desktop-mac #head [tabindex] {
 html.desktop-mac.desktop-fullscreen #head {
   -webkit-app-region: no-drag;
   padding-left: var(--edge);
+}
+html.desktop-mac.desktop-fullscreen #back {
+  left: 0;
+  width: var(--edge);
+}
+html.desktop-mac.desktop-fullscreen #skip {
+  left: var(--edge);
 }
 `;
 

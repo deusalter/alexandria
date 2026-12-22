@@ -189,7 +189,7 @@ try {
     // Screen recording permission may be unavailable on headless/locked macOS CI; Playwright screenshots always succeed.
   }
 
-  // 6. Reader (day) screenshot.
+  // 6. Reader (day) screenshot + verify #back clears macOS traffic lights.
   await page.evaluate((id) => { window.location.hash = `#reader/${id}`; }, work.id);
   await page.waitForFunction(
     () => document.documentElement.getAttribute('data-surface') === 'reader' && (document.getElementById('main')?.innerText.trim().length || 0) > 60,
@@ -197,7 +197,26 @@ try {
     { timeout: 30000, polling: 50 }
   );
   await page.waitForTimeout(500);
+  const backMetrics = await page.evaluate(() => {
+    const back = document.getElementById('back');
+    const mark = document.querySelector('#head .wordmark');
+    return {
+      disabled: back ? back.disabled : true,
+      left: back ? back.getBoundingClientRect().left : 0,
+      right: back ? back.getBoundingClientRect().right : 0,
+      wordmarkLeft: mark ? mark.getBoundingClientRect().left : 0,
+    };
+  });
+  console.log('macOS back button metrics:', backMetrics);
+  assert.equal(backMetrics.disabled, false, '#back must be enabled after navigating to Reader');
+  assert.ok(backMetrics.left >= 74, `Expected #back to clear macOS traffic lights (left >= 74), got ${backMetrics.left}`);
+  assert.ok(backMetrics.right <= backMetrics.wordmarkLeft, `Expected #back (${backMetrics.right}) not to overlap wordmark (${backMetrics.wordmarkLeft})`);
   await page.screenshot({ path: path.join(outDir, '02-reader-day.png') });
+  try {
+    execFileSync('screencapture', ['-x', path.join(outDir, '02-reader-day-screen.png')], { stdio: 'ignore' });
+  } catch {
+    // Optional full-screen capture including native traffic lights.
+  }
 
   // 7. Studio (day) screenshot.
   await page.evaluate((msId) => { window.location.hash = `#studio/${msId}/01`; }, manuscript.id);

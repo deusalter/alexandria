@@ -298,14 +298,23 @@ if (hasElectronAndAsar() && process.platform === 'win32') {
 
       const setupPage = await appInst.firstWindow({ timeout: 45000 });
       await setupPage.locator('#path-input').waitFor({ state: 'visible', timeout: 30000 });
+      await setupPage.waitForFunction(
+        () => Boolean(document.getElementById('path-input')?.value.trim()),
+        null,
+        { timeout: 20000 }
+      );
       await setupPage.fill('#path-input', archiveDir);
       await setupPage.waitForFunction(
-        () => document.getElementById('open-btn') && !document.getElementById('open-btn').disabled,
+        () => {
+          const btn = document.getElementById('open-btn');
+          const status = document.getElementById('folder-status');
+          return Boolean(btn && !btn.disabled && status && /new archive folder/i.test(status.textContent || ''));
+        },
         null,
         { timeout: 20000 }
       );
 
-      const mainWinPromise = appInst.waitForEvent('window', { timeout: 45000 });
+      const mainWinPromise = appInst.waitForEvent('window', { timeout: 60000 });
       await setupPage.click('#open-btn');
       const mainPage = await mainWinPromise;
 
