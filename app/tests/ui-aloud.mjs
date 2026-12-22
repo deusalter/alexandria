@@ -2,6 +2,7 @@
 // a voice that goes on while you are somewhere else.
 import { openReader, equal, ok, select } from './helpers/reader.mjs';
 import { voices } from './helpers/voices.mjs';
+import { LANG_MAP } from '../server/import/common.mjs';
 import { makeVoice } from '../ui/aloud/voice.js';
 import { base, calledBy, languageOf, plain, sentenceFrom, sentences, voicesFor } from '../ui/aloud/words.js';
 
@@ -35,6 +36,9 @@ const checks = [
     await p.keyboard.press('l'); equal([(await now(p)).on, (await foot(p))[0][0]], [false, 'Go on'], 'paused'); const at = await now(p), many = (await said(p)).length; await p.waitForTimeout(150); equal((await said(p)).length, many, 'silent'); await p.keyboard.press('l'); await count(p, many + 1); ok(el.slice(at.word.start).startsWith((await said(p)).at(-1).text.slice(0, 12)), 'goes on with the same word'); await p.keyboard.press('l'); const end = await now(p), told = (await said(p)).length;
     await tap(p, 'Stop'); equal(await now(p), null, 'stopped'); equal([await marked(p), await marked(p, 'aloud'), (await foot(p))[0]], ['', '', ['Contents', 'Search', 'Listen']], 'as it was'); equal(await p.evaluate(() => document.activeElement.textContent), 'Listen', 'the keyboard is where it was');
     await p.keyboard.press('l'); await count(p, told + 1); ok(el.slice((end.word || end.sentence).start).startsWith((await said(p)).at(-1).text.slice(0, 12)), 'and goes on where you stopped');
+  }),
+  () => check('every language an imported book can have is known by its name, in the page too', async () => {
+    const p = await open(), codes = Object.keys(LANG_MAP), other = await p.evaluate(async (map) => { const { base, languageOf } = await import('/ui/aloud/words.js'); return Object.entries(map).filter(([code, name]) => base(name) !== base(code) || languageOf(name) !== name).map(([code, name]) => [code, name, base(name), base(code), languageOf(name)]); }, LANG_MAP); ok(codes.length > 40, 'all of them'); equal(other, [], 'known');
   }),
   () => check('chosen words begin it; Back and Forward go by sentences, also into the paragraph before', async () => {
     const p = await open(), text = await p.evaluate((id) => document.querySelector(`[data-block="${id}"]`)._text, b(2)), l = sentences(text); await select(p, b(2), text.slice(l[0].start, l[0].start + 20)); await p.evaluate(() => { window.__hold = true; }); await p.keyboard.press('l'); await count(p, 1); equal((await said(p))[0].text, text.slice(l[0].start, l[0].end), 'from there');

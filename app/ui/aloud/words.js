@@ -35,11 +35,13 @@ export const sentenceFrom = (list, at) => list.findIndex((s) => s.end > at);
 export const calledBy = (name) => name.replace(/^(?:Microsoft|Google|Apple)\s+/i, '').replace(/\s+-\s+.*$/, '').replace(/\s+(?:Desktop|Online)\b.*$/i, '').replace(/\s*\((?!Enhanced|Premium).*\)$/, '').trim() || name;
 
 // Languages as they are written in the archive: by their code (“ja”, “jpn”, “pt-BR”) or by their English name (“Japanese”).
+// First the names the importers write (LANG_MAP in server/import/common.mjs): a browser may call the same language otherwise.
+const WRITTEN = 'en English,fr French,de German,it Italian,es Spanish,pt Portuguese,la Latin,el Greek,grc Ancient Greek,ru Russian,nl Dutch,ar Arabic,he Hebrew,fa Persian,ur Urdu,yi Yiddish,ps Pashto,sd Sindhi,ug Uyghur,syr Syriac,ja Japanese,zh Chinese,ko Korean,hi Hindi,sa Sanskrit,bn Bengali,ta Tamil,tr Turkish,pl Polish,cs Czech,sv Swedish,da Danish,no Norwegian,fi Finnish,hu Hungarian,ro Romanian,uk Ukrainian,bg Bulgarian,sr Serbian,hr Croatian,vi Vietnamese,th Thai,id Indonesian,ms Malay,sw Swahili,ga Irish,cy Welsh,gd Scottish Gaelic'.split(',').map((x) => [x.slice(0, x.indexOf(' ')), x.slice(x.indexOf(' ') + 1)]), NAMES = new Map(WRITTEN);
 const ALIKE = { iw: 'he', nb: 'no', nn: 'no' }; let byName = null;
 const nameIn = (code) => { try { return new Intl.DisplayNames(['en'], { type: 'language', fallback: 'none' }).of(code) || null; } catch { return null; } };
 function codes() {
-  if (byName) return byName; byName = new Map(); const AZ = 'abcdefghijklmnopqrstuvwxyz';
-  for (const code of ['grc', 'syr', 'ang', 'enm', 'fro', 'non', ...[...AZ].flatMap((a) => [...AZ].map((b) => a + b))]) { const name = nameIn(code)?.toLowerCase(); if (name && !byName.has(name)) byName.set(name, new Intl.Locale(code).language); }
+  if (byName) return byName; byName = new Map(WRITTEN.map(([code, name]) => [name.toLowerCase(), code])); const AZ = 'abcdefghijklmnopqrstuvwxyz';
+  for (const code of ['ang', 'enm', 'fro', 'non', ...[...AZ].flatMap((a) => [...AZ].map((b) => a + b))]) { const name = nameIn(code)?.toLowerCase(); if (name && !byName.has(name)) byName.set(name, new Intl.Locale(code).language); }
   return byName;
 }
 /** The language alone, as a short code: “en”. */
@@ -47,7 +49,7 @@ export function base(lang) {
   const x = String(lang || '').trim().toLowerCase(); if (!x) return ''; let b = codes().get(x) || x.split(/[-_]/)[0]; try { b = new Intl.Locale(b).language || b; } catch { /* a name nobody has a code for */ } return ALIKE[b] || b;
 }
 /** What a language is called in English: “French”. Or null. */
-export function languageOf(lang) { const b = base(lang); if (['und', 'mul', 'mis', 'zxx'].includes(b)) return null; return nameIn(b) || (b.length > 3 ? String(lang).trim() : null); }
+export function languageOf(lang) { const b = base(lang); if (['und', 'mul', 'mis', 'zxx'].includes(b)) return null; return NAMES.get(b) || nameIn(b) || (b.length > 3 ? String(lang).trim() : null); }
 
 /** Only voices that are on this computer: one that is not would send the words to somebody. Those that speak the language of the text, when there are any. */
 export function voicesFor(all, lang) {

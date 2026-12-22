@@ -26,6 +26,8 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   // Another language than the voice has: it is read, but not without a word about it.
   let told = new Set(); function mind(voice) { const l = tongue(), name = l !== 'any' && l !== base(voice.lang) && languageOf(l); if (!name || told.has(l)) return; told.add(l); say(`There is no ${name} voice on this computer: ${calledBy(voice.name)} reads it.`); }
 
+  // The sentences that have something to say.
+  const parts = (x, lang) => sentences(x.text, x.lang || lang).filter((s) => /[\p{L}\p{N}]/u.test(plain(x.text, s.start, s.end, x.skip, x.verse).say));
   const keep = () => { if (place && list.length) text?.kept?.(place, from, shown !== text.key); };
 
   // ---- speaking ----
@@ -57,7 +59,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   // The paragraph at a place, from an offset on. False when there is nothing more to say.
   async function enter(where, at = 0, d = 1) {
     const mine = ++turn, its = text; for (let p = where; p; p = await its.next(p, d)) {
-      const x = await its.get(p); if (mine !== turn || its !== text) return null; const l = x?.text ? sentences(x.text, x.lang || its.lang) : []; if (!l.length) { at = 0; continue; }
+      const x = await its.get(p); if (mine !== turn || its !== text) return null; const l = x?.text ? parts(x, its.lang) : []; if (!l.length) { at = 0; continue; }
       place = p; para = x; list = l; const i = d < 0 ? l.length - 1 : sentenceFrom(l, at); if (i < 0) { at = 0; continue; } n = i; from = d < 0 ? l[i].start : Math.max(l[i].start, at); word = null; return true;
     }
     return mine === turn ? false : null;
@@ -81,7 +83,7 @@ export function makeVoice({ synth = window.speechSynthesis, Say = window.SpeechS
   /** The paragraph being read was changed. map(offset, side): where an offset is now. What is being said is said to its end. */
   function again(x, map) {
     if (!text || !place) return; moves.push(map); from = Math.max(0, map(from, 1)); if (word) word = { ...word, start: map(word.start, 1), end: map(word.end, -1) };
-    para = x || { text: '' }; list = sentences(para.text, para.lang || text.lang); const i = sentenceFrom(list, from); n = i < 0 ? Math.max(0, list.length - 1) : i;
+    para = x || { text: '' }; list = parts(para, text.lang); const i = sentenceFrom(list, from); n = i < 0 ? Math.max(0, list.length - 1) : i;
   }
   function pause() { if (!on) return; on = false; silence(); keep(); tell('state'); }
   function resume() { if (on || !text) return; on = true; way = 1; tell('state'); if (list.length) speak(); else read(text, place, from); }
