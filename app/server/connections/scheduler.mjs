@@ -34,6 +34,9 @@ export function createDiscoveryScheduler({
 
   function recordActivity(ts = null) {
     lastActivityAt = typeof ts === 'number' && Number.isFinite(ts) ? ts : nowFn();
+    if (busy && activeAbort) {
+      try { activeAbort.abort(); } catch {}
+    }
     return lastActivityAt;
   }
 
@@ -123,6 +126,10 @@ export function createDiscoveryScheduler({
         signal: ac.signal,
         runner: runnerOverride || runner,
         date: gate.date,
+        shouldContinue: async () => {
+          const g = await evaluateGate({ forcePowerRefresh: true });
+          return g.eligible ? { ok: true } : { ok: false, reason: g.pausedReason };
+        },
       });
       lastOutcome = {
         at: nowFn(),

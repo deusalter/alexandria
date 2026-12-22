@@ -81,25 +81,25 @@ async function detectLinuxPower() {
 
 async function detectMacPower() {
   const out = await runProbeCmd('pmset', ['-g', 'batt']);
-  if (!out) return { onBattery: false, source: 'unknown' };
+  if (!out) return { onBattery: true, source: 'unknown' };
   if (/Battery Power/i.test(out)) return { onBattery: true, source: 'battery' };
   if (/AC Power/i.test(out)) return { onBattery: false, source: 'ac' };
-  return { onBattery: false, source: 'unknown' };
+  return { onBattery: true, source: 'unknown' };
 }
 
 async function detectWindowsPower() {
   const script = [
     '$b = Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue;',
     'if (-not $b) { "AC" }',
-    'elseif (@($b | Where-Object { $_.BatteryStatus -eq 1 }).Count -gt 0) { "BATTERY" }',
+    'elseif (@($b | Where-Object { $_.BatteryStatus -in @(1, 4, 5) }).Count -gt 0) { "BATTERY" }',
     'else { "AC" }',
   ].join(' ');
   const out = await runProbeCmd('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script]);
-  if (!out) return { onBattery: false, source: 'unknown' };
+  if (!out) return { onBattery: true, source: 'unknown' };
   const trimmed = out.trim().toUpperCase();
   if (trimmed.includes('BATTERY')) return { onBattery: true, source: 'battery' };
   if (trimmed.includes('AC')) return { onBattery: false, source: 'ac' };
-  return { onBattery: false, source: 'unknown' };
+  return { onBattery: true, source: 'unknown' };
 }
 
 /**

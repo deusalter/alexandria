@@ -15,6 +15,7 @@ import { buildRealGraph } from '../server/graph-real.mjs';
 import { atomicWriteJson } from '../server/fs-atomic.mjs';
 import { setExclusion } from '../server/memory/privacy.mjs';
 import { createDiscoveryScheduler } from '../server/connections/scheduler.mjs';
+import { lookForDiscovery } from '../server/connections/index.mjs';
 import { updateDiscoverySettings } from '../server/connections/store.mjs';
 import {
   resetConnectionsTestHooks,
@@ -461,6 +462,233 @@ async function run() {
 
       await srv.close();
       srv = null;
+    });
+
+    // 4. Regression tests for PR #109 review findings:
+    //    - Mid-run typing or battery unplug stops remaining attempts immediately (1 call, not 3)
+    //    - Switching mode to Off mid-look stops remaining attempts immediately (both direct & over HTTP SSE)
+    //    - Background discovery save broadcasts on /api/events SSE so open tabs refresh without reload
+    await check('mid-run typing, battery unplug, and switching Off stop remaining calls immediately and background finds notify /api/events', async () => {
+      const regDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-routes-reg109-'));
+      let regSrv = null;
+      try {
+        await ensureArchiveLayout(regDir);
+        await writeBook(regDir, {
+          id: 'w-a',
+          title: 'Book Alpha',
+          author: 'Author A',
+          year: 1850,
+          blocks: [
+            'In vain we hope to be known by open conservatories when clay urns buried in quiet obscurity outlast every marble mausoleum and outlive the names they guard.',
+            'Whoever invokes Prometheus forgets that stolen fire exposes the vanity of the craftsman who mistook heat for permanence and built engines he could not master.',
+            'The salt lantern flickered over the unmarked frozen estuary channel while winter fog drifted slowly past the harbour pilings before dawn.',
+          ],
+        });
+        await writeBook(regDir, {
+          id: 'w-b',
+          title: 'Book Beta',
+          author: 'Author B',
+          year: 1855,
+          blocks: [
+            'I see young men encumbered by inherited farms, houses, barns, cattle, and farming tools; for these are more easily acquired than got rid of.',
+            'Like Prometheus chained for his own contrivance, the proud artisan builds clever machinery only to discover the machine governs every waking hour of his life.',
+            'We watched the salt lantern trembling across the frozen estuary channel in the winter fog where the unmarked pilings vanished beneath the tide.',
+          ],
+        });
+        await writeBook(regDir, {
+          id: 'w-c',
+          title: 'Book Gamma',
+          author: 'Author C',
+          year: 1890,
+          blocks: [
+            'Another coastal chronicle describing stone sea walls, quiet marsh reeds, and winter tides rising along the eastern headland.',
+            'Travelers in northern valleys carried brass compasses and dry biscuits along the winding granite ridge above the timberline.',
+          ],
+        });
+
+        const noReply = JSON.stringify({ connect: false, reason: 'No.' });
+
+        // 4a. Battery unplug mid-tick stops after call 1 (never runs calls 2 and 3)
+        await updateDiscoverySettings(regDir, { mode: 'daily', perDay: 5, ceiling: 50, idleSeconds: 60 }, { date: '2026-12-28' });
+        let battery = false;
+        let battCalls = 0;
+        let fakeNow = 1_700_000_000_000;
+        const schedBatt = createDiscoveryScheduler({
+          archiveDir: regDir,
+          nowFn: () => fakeNow,
+          dateFn: () => '2026-12-28',
+          powerProbe: () => battery,
+          runner: async () => {
+            if (++battCalls === 1) battery = true;
+            return noReply;
+          },
+        });
+        schedBatt.recordActivity(fakeNow - 200_000);
+        await schedBatt.tick();
+        assert.equal(battCalls, 1, `Expected battery unplug mid-run to stop after 1 call, got ${battCalls}`);
+
+        // 4b. Typing activity mid-tick aborts & stops after call 1
+        battery = false;
+        let typeCalls = 0;
+        const schedType = createDiscoveryScheduler({
+          archiveDir: regDir,
+          nowFn: () => fakeNow,
+          dateFn: () => '2026-12-28',
+          powerProbe: () => false,
+          runner: async () => {
+            if (++typeCalls === 1) schedType.recordActivity(fakeNow);
+            return noReply;
+          },
+        });
+        schedType.recordActivity(fakeNow - 200_000);
+        await schedType.tick();
+        assert.equal(typeCalls, 1, `Expected typing mid-run to stop after 1 call, got ${typeCalls}`);
+
+        // 4c. Switching mode to Off mid-look stops after call 1 (direct lookForDiscovery)
+        await updateDiscoverySettings(regDir, { mode: 'ask', ceiling: 50 }, { date: '2026-12-29' });
+        let offCalls = 0;
+        const offMidRes = await lookForDiscovery(regDir, {
+          date: '2026-12-29',
+          maxAttempts: 4,
+          runner: async () => {
+            if (++offCalls === 1) {
+              await updateDiscoverySettings(regDir, { mode: 'off' }, { date: '2026-12-29' });
+            }
+            return noReply;
+          },
+        });
+        assert.equal(offCalls, 1, `Expected switching mode Off mid-look to stop after 1 call, got ${offCalls}`);
+        assert.equal(offMidRes.modeOff, true);
+
+        // 4d. Switching mode Off via HTTP PUT /api/discoveries/settings stops an active SSE look immediately
+        //     AND saving a background discovery emits a live SSE `change` event on /api/events!
+        let releaseFirstCall = null;
+        let httpCalls = 0;
+        let acceptNext = false;
+        setConnectionsTestHooks({
+          powerProbe: async () => ({ onBattery: false, source: 'ac' }),
+          runner: async ({ candidate }) => {
+            httpCalls += 1;
+            if (acceptNext) {
+              const aOnLeft = candidate.left.ref.startsWith('t-a-');
+              return JSON.stringify({
+                connect: true,
+                title: 'Salt Lantern Over Frozen Estuary',
+                kind: 'echo',
+                thesis: 'Both passages place a trembling salt lantern over the same frozen estuary channel.',
+                explanation: 'Both describe the salt lantern flickering over the unmarked frozen estuary channel in winter fog.',
+                strength: 0.85,
+                wrongIf: 'This fails if neither passage describes a lantern by an estuary.',
+                leftQuote: aOnLeft
+                  ? 'salt lantern flickered over the unmarked estuary channel'
+                  : 'salt lantern trembling across the frozen estuary channel',
+                rightQuote: aOnLeft
+                  ? 'salt lantern trembling across the frozen estuary channel'
+                  : 'salt lantern flickered over the unmarked estuary channel',
+              });
+            }
+            if (httpCalls === 1) {
+              await new Promise((resolve) => { releaseFirstCall = resolve; });
+            }
+            return noReply;
+          },
+        });
+
+        regSrv = await startServer({ archiveDir: regDir, port: 0 });
+        const base = `http://${regSrv.host}:${regSrv.port}`;
+        await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'ask', ceiling: 50 }),
+        });
+
+        const lookPromise = authedFetch(regSrv, `${base}/api/discoveries/look`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ between: ['w-a', 'w-b'], agent: 'claude', maxAttempts: 4 }),
+        }).then((r) => r.text());
+
+        // Wait until call 1 is in flight, then choose Off via HTTP PUT /settings
+        for (let w = 0; w < 80 && !releaseFirstCall; w++) {
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        assert.ok(releaseFirstCall, 'Expected first SSE look call to enter runner');
+        const putOff = await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'off' }),
+        });
+        assert.equal(putOff.status, 200);
+        releaseFirstCall();
+        const sseRaw = await lookPromise;
+        const sseEv = parseSseEvents(sseRaw);
+        assert.equal(httpCalls, 1, `Expected HTTP PUT Off to stop active SSE look after 1 call, got ${httpCalls}`);
+        assert.equal(sseEv.at(-1).event, 'none');
+        assert.equal(sseEv.at(-1).data.modeOff, true);
+
+        // Subscribe to /api/events and verify a background discovery save broadcasts a discovery change event!
+        const evAc = new AbortController();
+        const evRes = await authedFetch(regSrv, `${base}/api/events`, { signal: evAc.signal });
+        assert.equal(evRes.status, 200);
+        const reader = evRes.body.getReader();
+        const dec = new TextDecoder();
+        let evBuf = '';
+        const readUntil = async (needle, ms = 4000) => {
+          const deadline = Date.now() + ms;
+          while (!evBuf.includes(needle) && Date.now() < deadline) {
+            const { value, done } = await Promise.race([
+              reader.read(),
+              new Promise((resolve) => setTimeout(() => resolve({ value: null, done: true }), Math.max(50, deadline - Date.now()))),
+            ]);
+            if (value) evBuf += dec.decode(value, { stream: true });
+            if (done) break;
+          }
+          return evBuf.includes(needle);
+        };
+        assert.equal(await readUntil('event: ready'), true, 'Expected ready event from /api/events');
+
+        await authedFetch(regSrv, `${base}/api/discoveries/settings`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'ask', ceiling: 50 }),
+        });
+        acceptNext = true;
+        const bgRes = await lookForDiscovery(regDir, {
+          between: ['t-a-1:3', 't-b-1:3'],
+          runner: async ({ candidate }) => {
+            const aOnLeft = candidate.left.ref.startsWith('t-a-');
+            return JSON.stringify({
+              connect: true,
+              title: 'Salt Lantern Over Frozen Estuary',
+              kind: 'echo',
+              thesis: 'Both passages place a trembling salt lantern over the same frozen estuary channel.',
+              explanation: 'Both describe the salt lantern flickering over the unmarked frozen estuary channel in winter fog.',
+              strength: 0.85,
+              wrongIf: 'This fails if neither passage describes a lantern by an estuary.',
+              leftQuote: aOnLeft
+                ? 'salt lantern flickered over the unmarked frozen estuary channel'
+                : 'salt lantern trembling across the frozen estuary channel',
+              rightQuote: aOnLeft
+                ? 'salt lantern trembling across the frozen estuary channel'
+                : 'salt lantern flickered over the unmarked frozen estuary channel',
+            });
+          },
+        });
+        assert.equal(bgRes.status, 'found');
+        assert.equal(
+          await readUntil('"kind":"discovery"'),
+          true,
+          `Expected /api/events to broadcast discovery change, got: ${evBuf.slice(0, 300)}`
+        );
+        evAc.abort();
+        await reader.cancel().catch(() => {});
+        await regSrv.close();
+        regSrv = null;
+      } finally {
+        resetConnectionsTestHooks();
+        if (regSrv) await regSrv.close().catch(() => {});
+        await fs.rm(regDir, { recursive: true, force: true }).catch(() => {});
+      }
     });
   } finally {
     resetConnectionsTestHooks();

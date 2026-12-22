@@ -13,6 +13,7 @@
 //   DELETE /api/discoveries/:id                 (moves to trash/discoveries/, never deletes)
 
 import { loadArchive } from '../archive.mjs';
+import { broadcastArchiveChange } from '../events.mjs';
 import { API_SECURITY_HEADERS } from '../security.mjs';
 import { generateCandidates } from '../connections/candidates.mjs';
 import {
@@ -36,6 +37,7 @@ import {
 } from '../connections/store.mjs';
 import { canonicalPairKey } from '../connections/text-utils.mjs';
 import {
+  abortActiveLooks,
   applyDiscoveryVerdict,
   getDiscoveryGraphLinks,
   lookForDiscovery,
@@ -138,6 +140,9 @@ export const routes = [
     async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
       const body = await readJsonBody(req);
       const updated = await updateDiscoverySettings(archiveDir, body);
+      if (updated.mode === 'off') {
+        abortActiveLooks(archiveDir, 'Discoveries were turned off.');
+      }
       if (updated.mode !== 'daily') {
         const sched = getDiscoveryScheduler(archiveDir);
         if (sched && typeof sched.abortActive === 'function') sched.abortActive();
@@ -316,6 +321,7 @@ export const routes = [
             ...(result.blocked ? { blocked: true } : {}),
             ...(result.ceilingReached ? { ceilingReached: true } : {}),
             ...(result.modeOff ? { modeOff: true } : {}),
+            ...(result.aborted ? { aborted: true } : {}),
             ...(result.duplicate ? { duplicate: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
             ...(result.alreadyContested ? { alreadyContested: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
             ...(result.alreadyDismissed ? { alreadyDismissed: true, existingDiscoveryId: result.existingDiscoveryId } : {}),
@@ -355,6 +361,9 @@ export const routes = [
         agent: body.agent || null,
         runner: testRunner,
       });
+      const rawClientId = req.headers['x-alexandria-client'];
+      const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
+      broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'change', id: params.id }], { clientId });
       sendJson(res, 200, result);
     },
   },
@@ -377,8 +386,11 @@ export const routes = [
     method: 'DELETE',
     path: '/api/discoveries/:id',
     paramLabels: { id: 'discovery id' },
-    async handler(_req, res, { archiveDir, params, sendJson }) {
+    async handler(req, res, { archiveDir, params, sendJson }) {
       const result = await trashDiscovery(archiveDir, params.id);
+      const rawClientId = req.headers['x-alexandria-client'];
+      const clientId = typeof rawClientId === 'string' && rawClientId.trim() ? rawClientId.trim().slice(0, 128) : null;
+      broadcastArchiveChange(archiveDir, [{ kind: 'discovery', action: 'remove', id: params.id }], { clientId });
       sendJson(res, 200, result);
     },
   },

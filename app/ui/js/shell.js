@@ -68,7 +68,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
-  if (scroll != null) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) s.scrollTop = scroll; });
+  if (scroll != null && !state.place.arriving) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) s.scrollTop = scroll; });
   document.body.classList.remove('quiet');
 }
 
@@ -106,6 +106,20 @@ function wireHead() {
   // A theme's faces may come after it is put on, and are wider or narrower than what stood in for them.
   document.fonts.addEventListener('loadingdone', fitHead);
   new MutationObserver(fitHead).observe(id('stamp'), { childList: true }); // an agent's name came, or went
+  // Tell the local discovery scheduler while you type so unasked checks stay paused until you pause.
+  let lastTypingPing = 0;
+  const noteTyping = () => {
+    if (!location.protocol.startsWith('http')) return;
+    const now = Date.now();
+    if (now - lastTypingPing < 5000) return;
+    lastTypingPing = now;
+    fetch('/api/discoveries/activity', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).catch(() => {});
+  };
+  document.addEventListener('input', noteTyping, true);
+  document.addEventListener('keydown', e => {
+    const t = e.target;
+    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable)) noteTyping();
+  }, true);
 }
 
 /** Starts the app: what it remembers, the theme, then the place you left. */

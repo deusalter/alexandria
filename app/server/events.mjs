@@ -244,6 +244,17 @@ export function subscribeArchiveEvents(archiveDir, req, res, opts = {}) {
 }
 
 /**
+ * Broadcast a change event (such as a background discovery save) directly to any connected
+ * `/api/events` SSE clients for this archive.
+ */
+export function broadcastArchiveChange(archiveDir, changes, { clientId = null } = {}) {
+  const key = path.resolve(archiveDir);
+  const hub = hubs.get(key);
+  if (!hub || !Array.isArray(changes) || changes.length === 0) return;
+  hub._handleArchiveChange({ changes, clientId });
+}
+
+/**
  * Close all open SSE streams and detach listeners for an archive (called on server shutdown).
  */
 export function closeEventStreams(archiveDir) {
