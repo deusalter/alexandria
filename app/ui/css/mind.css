@@ -199,6 +199,18 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet > blockquote { margin-top: var(--s-4); }
 .mind .sheet blockquote > * + * { margin-top: .6em; }
 .mind .md-call-name { font: 600 var(--t-2)/1.4 var(--f-label); }
+/* What a callout is for: its rule at the left and its name. The colours are mixed into the ink of the theme, so they hold by day and by night; each rule has its own shape too. */
+.md-call { --tone: var(--ink-soft); }
+.md-call[data-tone="good"] { --tone: color-mix(in oklab, var(--ink) 38%, #2f9d58); }
+.md-call[data-tone="care"] { --tone: color-mix(in oklab, var(--ink) 44%, #d08a12); }
+.md-call[data-tone="bad"] { --tone: color-mix(in oklab, var(--ink) 26%, #d3362d); }
+.sheet blockquote.md-call { border-left-color: var(--tone); }
+.sheet blockquote.md-call:is([data-tone="good"], [data-tone="care"], [data-tone="bad"]) { border-left-width: 3px; padding-left: calc(var(--s-4) - 2px); }
+.sheet blockquote.md-call[data-tone="care"] { border-left-style: dashed; }
+.sheet blockquote.md-call[data-tone="bad"] { border-left-width: 6px; padding-left: calc(var(--s-4) - 5px); }
+.sheet blockquote.md-call[data-tone="quote"] { border-left-color: transparent; }
+.md-call[data-tone="quote"] > .md-call-body { font-style: italic; }
+.md-call:is([data-tone="good"], [data-tone="care"], [data-tone="bad"]) > :is(.md-call-name, .md-call-head) { color: var(--tone); }
 .md-call-head { display: flex; align-items: center; }
 .md-call-toggle { display: inline-flex; align-items: center; gap: var(--s-2); padding: 0; border: 0; background: none; color: inherit; cursor: pointer; text-align: left; }
 .md-call-chev { font-size: .85em; color: var(--ink-soft); }
@@ -212,9 +224,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .sheet hr { border: 0; border-top: 1px solid var(--rule); padding: 4px 0; }
 .sheet mark { background: color-mix(in srgb, var(--p-you) 18%, transparent); color: inherit; }
 .sheet img { max-width: 100%; height: auto; display: block; }
-.md-embed[data-kind="note"], .md-embed[data-kind="heading"], .md-embed[data-kind="block"], .md-embed[data-kind="pdf"] { display: block; margin: var(--s-3) 0; padding-left: var(--s-4); border-left: 1px solid var(--rule); }
-.md-embed-from { display: inline-block; font: 600 var(--t-2)/1.4 var(--f-label); color: var(--ink-soft); text-decoration: none; margin-bottom: var(--s-2); }
-.md-embed-from:hover { color: inherit; text-decoration: underline; }
+.md-embed[data-kind="note"], .md-embed[data-kind="heading"], .md-embed[data-kind="block"], .md-embed[data-kind="pdf"] { display: block; margin: var(--s-3) 0; padding: var(--s-3) 0; border-block: 1px solid color-mix(in srgb, var(--ink) 24%, transparent); }
+.sheet .md-embed-from { display: inline-block; font: var(--title-weight, 400) var(--t-4)/1.3 var(--f-display); font-style: var(--title-style); color: inherit; text-decoration: none; border: 0; margin-bottom: var(--s-2); }
+.md-embed-from:hover { text-decoration: underline; text-decoration-color: var(--accent); text-underline-offset: .2em; }
 .md-embed-body > * + * { margin-top: .5em; }
 .md-embed[data-kind="pdf"] > .md-embed-body { max-height: 520px; overflow-y: auto; }
 .md-embed[data-kind="image"] { display: inline-block; max-width: 100%; }
@@ -222,7 +234,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .md-table table { border-collapse: collapse; font-size: var(--t-3); }
 .md-table :is(th, td) { text-align: left; padding: var(--s-1) var(--s-4) var(--s-1) 0; border-bottom: 1px solid var(--rule); font-weight: 400; vertical-align: top; }
 .md-table th { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); }
-.md-front { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: 0 var(--s-4); }
+.md-front { font: var(--t-2)/1.5 var(--f-label); color: var(--ink-soft); display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin-bottom: var(--s-4); }
 .md-front[hidden], .md-props:empty { display: none; }
 .md-prop { display: inline-flex; gap: var(--s-2); align-items: baseline; }
 .md-front i { font-style: normal; }
