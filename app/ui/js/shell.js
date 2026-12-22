@@ -23,7 +23,7 @@ function fitHead() {
   for (let step = 0; step <= 5; step++) { html.dataset.bar = step; if (last.getBoundingClientRect().right - room(last) <= head.clientWidth - room(head) + 1) return; }
 }
 
-const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio' }; // screens of a place, marked in the bar as that place
+const WITHIN = { export: 'studio', 'bring-in': 'studio', questions: 'studio', sources: 'studio' }; // screens of a place, marked in the bar as that place
 const APART = ['human-memory', 'discovery']; // a space before these: what you read and write, what is remembered, what is found
 function drawHead() {
   const surface = state.route.surface, prev = behind(), b = document.getElementById('back');

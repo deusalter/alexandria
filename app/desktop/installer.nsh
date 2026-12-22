@@ -1,29 +1,29 @@
 !include "FileFunc.nsh"
 
 !ifndef BUILD_UNINSTALLER
-  ; Reject installing into an Alexandria archive folder (e.g. Documents\Alexandria)
-  ; or any existing non-empty folder that is not an earlier Alexandria installation.
+  ; Check whether the folder in $R8 is safe to install into:
+  ; refuses Alexandria archive folders and any existing non-empty folder that is not an earlier install.
   ; Sets $R9 to "1" if unsafe, "0" if safe.
-  Function CheckSafeInstallDir
+  Function CheckSafeTargetDir
     Push $R0
     Push $R1
     StrCpy $R9 "0"
 
     ; Never install into a folder containing an Alexandria archive.
-    IfFileExists "$INSTDIR\state.json" unsafe
-    IfFileExists "$INSTDIR\manuscripts\*.*" unsafe
-    IfFileExists "$INSTDIR\books\*.*" unsafe
-    IfFileExists "$INSTDIR\notes\*.*" unsafe
+    IfFileExists "$R8\state.json" unsafe
+    IfFileExists "$R8\manuscripts\*.*" unsafe
+    IfFileExists "$R8\books\*.*" unsafe
+    IfFileExists "$R8\notes\*.*" unsafe
 
     ; If the folder does not exist yet, it is safe.
-    IfFileExists "$INSTDIR\*.*" 0 safe
+    IfFileExists "$R8\*.*" 0 safe
 
     ; If it is already an Alexandria install (and has no archive files above), upgrading it is safe.
-    IfFileExists "$INSTDIR\Alexandria.exe" safe
-    IfFileExists "$INSTDIR\Uninstall Alexandria.exe" safe
+    IfFileExists "$R8\Alexandria.exe" safe
+    IfFileExists "$R8\Uninstall Alexandria.exe" safe
 
-    ; Otherwise check whether any non-dot entry exists in $INSTDIR; refuse non-empty folders.
-    FindFirst $R0 $R1 "$INSTDIR\*.*"
+    ; Otherwise check whether any non-dot entry exists in $R8; refuse non-empty folders.
+    FindFirst $R0 $R1 "$R8\*.*"
     loop_check:
       StrCmp $R1 "" done_empty
       StrCmp $R1 "." next_entry
@@ -44,17 +44,70 @@
       Pop $R0
   FunctionEnd
 
+  ; Interactive wizard directory verification:
+  ; First refuse if the chosen folder itself is an archive (never nest the app inside an archive).
+  ; Then, matching assistedInstaller.nsh's instFilesPre, if ${APP_FILENAME} is not in $INSTDIR,
+  ; validate the effective child folder "$INSTDIR\${APP_FILENAME}" so a non-empty parent like D:\Apps is allowed.
   Function .onVerifyInstDir
-    Call CheckSafeInstallDir
-    StrCmp $R9 "1" 0 verify_ok
+    Push $0
+    Push $R8
+
+    ; Never allow picking an archive folder as the parent or target.
+    IfFileExists "$INSTDIR\state.json" verify_reject
+    IfFileExists "$INSTDIR\manuscripts\*.*" verify_reject
+    IfFileExists "$INSTDIR\books\*.*" verify_reject
+    IfFileExists "$INSTDIR\notes\*.*" verify_reject
+
+    StrCpy $R8 "$INSTDIR"
+    !ifdef allowToChangeInstallationDirectory
+      ; Mirror assistedInstaller.nsh's instFilesPre: if ${APP_FILENAME} does not appear anywhere in $INSTDIR,
+      ; instFilesPre will append \${APP_FILENAME}, so validate that effective child folder instead.
+      Push $R2
+      Push $R3
+      Push $R4
+      Push $R5
+      StrLen $R2 "${APP_FILENAME}"
+      StrLen $R3 "$INSTDIR"
+      StrCpy $R4 0
+      StrCpy $0 ""
+      find_app_name:
+        IntCmp $R4 $R3 done_find_app_name 0 done_find_app_name
+        StrCpy $R5 "$INSTDIR" $R2 $R4
+        StrCmp "$R5" "${APP_FILENAME}" found_app_name
+        IntOp $R4 $R4 + 1
+        Goto find_app_name
+      found_app_name:
+        StrCpy $0 "${APP_FILENAME}"
+      done_find_app_name:
+      Pop $R5
+      Pop $R4
+      Pop $R3
+      Pop $R2
+      StrCmp "$0" "" 0 check_target_now
+      StrCpy $R8 "$INSTDIR\${APP_FILENAME}"
+    check_target_now:
+    !endif
+
+    Call CheckSafeTargetDir
+    StrCmp $R9 "1" verify_reject verify_ok
+
+    verify_reject:
+      Pop $R8
+      Pop $0
       Abort
+
     verify_ok:
+      Pop $R8
+      Pop $0
   FunctionEnd
 !endif
 
 !macro customInit
   ${If} ${Silent}
-    Call CheckSafeInstallDir
+    Push $R8
+    StrCpy $R8 "$INSTDIR"
+    Call CheckSafeTargetDir
+    Pop $R8
     StrCmp $R9 "1" 0 silent_dir_ok
       SetErrorLevel 1
       Abort
@@ -78,7 +131,7 @@
 !macroend
 
 !macro customUnInstall
-  ; Remove only Alexandria's own HKCU ProgID and OpenWith entries; never touch user archives or other apps.
+  ; Remove only Alexandria's own HKCU ProgID and OpenWith values; never DeleteRegKey on shared .epub/.pdf keys.
   DeleteRegValue HKCU "Software\Classes\.epub\OpenWithProgids" "Alexandria.Book"
   DeleteRegValue HKCU "Software\Classes\.pdf\OpenWithProgids" "Alexandria.Book"
   DeleteRegKey HKCU "Software\Classes\Alexandria.Book"
@@ -127,4 +180,7 @@
   ; Non-recursive RMDir only removes these folders when completely empty.
   RMDir "$INSTDIR\resources"
   RMDir "$INSTDIR"
+
+  ; Remove the cached installer copy left by electron-builder without touching user data or archives.
+  RMDir /r "$LOCALAPPDATA\alexandria-updater"
 !macroend
