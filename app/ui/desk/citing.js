@@ -6,6 +6,7 @@ import { Decoration, EditorView, ViewPlugin, WidgetType, keymap } from '../vendo
 import { h } from '../js/dom.js';
 import { pick } from '../js/pieces.js';
 import { bodyOf, indexAt, section, sections } from '../studio/text.js';
+import { lay, mark } from '../studio/rows.js';
 import { footnotes } from '../studio/sides.js';
 import { citation, headingFor, match, rowsFrom, typed } from './find-source.js';
 import { along } from './quoting.js';
@@ -13,7 +14,7 @@ import { along } from './quoting.js';
 const nn = (n) => String(n).padStart(2, '0'), url = (id) => '/api/manuscripts/' + encodeURIComponent(id) + '/citations';
 const HAS = /@[\p{L}\p{N}_{]/u, MOST = 60;
 
-// room: { id, A, api, root, view(), style(), setStyle(id), say(text), openBook(workId), onPrinted() }
+// room: { id, A, api, root, view(), style(), setStyle(id), say(text), announce(words), openBook(workId), onPrinted() }
 export function makeCiting(room) {
   const api = {}; let rows = [], known = null, styles = [], printed = { works: [], missing: [] }, dead = false, last = new Set();
   const sources = () => known ||= room.api('GET', '/api/sources').then((list) => { rows = rowsFrom(list, room.A.works || []); return rows; }).catch((e) => { known = null; throw e; });
@@ -112,14 +113,18 @@ export function makeCiting(room) {
     if (!list.length) return hide(true); if (!same) on = 0; if (box.hidden) side(view); draw(view);
   }
   function draw(view) {
-    options.replaceChildren(...list.map((r, i) => h('div', { class: 'cite-row' + (r.key ? '' : ' shelf'), role: 'option', id: 'cite-' + i, 'aria-selected': String(i === on), onclick: () => { on = i; take(room.view()); } }, h('span', { class: 'cite-who' }, surname(r.author)), h('span', { class: 'cite-what' }, r.title), h('span', { class: 'cite-when' }, r.year))));
+    lay(options, list.map((r) => h('div', { class: 'cite-row' + (r.key ? '' : ' shelf'), role: 'option', id: 'cite-' + (r.key || r.workId), 'aria-label': [surname(r.author), r.title, r.year].filter(Boolean).join(', '), 'aria-selected': 'false', onclick: (e) => { on = [...options.children].indexOf(e.currentTarget); take(room.view()); } }, h('span', { class: 'cite-who' }, surname(r.author)), h('span', { class: 'cite-what' }, r.title), h('span', { class: 'cite-when' }, r.year))));
     // Inside a citation there is nothing to choose: only how it prints.
     options.hidden = at.inside && list.length === 1 && list[0].key === at.query; if (box.hidden) box.style.visibility = 'hidden'; box.hidden = false; choose(on); place(view);   // seen once it is in its place
   }
   const surname = (a) => { const l = a.split(', ').filter(Boolean).map((x) => x.trim().split(/\s+/).at(-1)); return l.length > 2 ? l[0] + ' et al.' : l.join(' and '); };
   function choose(i) {
-    options.children[on]?.setAttribute('aria-selected', 'false'); on = (i + list.length) % list.length; const el = options.children[on]; el.setAttribute('aria-selected', 'true'); el.scrollIntoView({ block: 'nearest' });
-    room.view().contentDOM.setAttribute('aria-activedescendant', el.id); room.view().contentDOM.setAttribute('aria-controls', 'cite-rows'); preview();
+    on = (i + list.length) % list.length; mark([...options.children].map((el) => ({ el })), on); options.children[on].scrollIntoView({ block: 'nearest' }); point(); preview();
+  }
+  // The writing keeps the focus and points at the row: only at one that is on the screen, or it would have no name yet.
+  function point() {
+    const d = room.view()?.contentDOM, el = !box.hidden && box.style.visibility !== 'hidden' && !options.hidden && options.children[on]; if (!d) return;
+    if (!el) { d.removeAttribute('aria-activedescendant'); d.removeAttribute('aria-controls'); } else if (d.getAttribute('aria-activedescendant') !== el.id) { d.setAttribute('aria-controls', 'cite-rows'); d.setAttribute('aria-activedescendant', el.id); }
   }
   // How the one chosen will be printed, with its place.
   function preview() {
@@ -134,16 +139,16 @@ export function makeCiting(room) {
   function place(view) {
     view.requestMeasure({ key: box, read: () => ({ c: view.coordsAtPos(at?.from ?? 0), e: view.coordsAtPos(at?.end ?? at?.to ?? 0), r: room.root.getBoundingClientRect(), s: view.contentDOM.getBoundingClientRect(), w: box.offsetWidth }), write: ({ c, e, r, s, w }) => {
       if (box.hidden) return; box.style.visibility = c && c.top > r.top - 4 && c.bottom < r.bottom - 40 ? '' : 'hidden'; if (!c) return; box.style.left = Math.max(12, Math.min(Math.max(s.right, s.left + w) - w, c.left - 13) - r.left) + 'px';
-      box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto';
+      box.style.top = above ? 'auto' : Math.max(c.bottom, e?.bottom || 0) - r.top + 6 + 'px'; box.style.bottom = above ? r.bottom - c.top + 6 + 'px' : 'auto'; point();
     } });
   }
-  function hide(keep) { if (!keep) at = null; if (box.hidden) return; box.hidden = true; const d = room.view()?.contentDOM; d?.removeAttribute('aria-activedescendant'); d?.removeAttribute('aria-controls'); }
+  function hide(keep) { if (!keep) at = null; if (box.hidden) return; box.hidden = true; point(); }
   // Puts the one chosen in. A book from the Library becomes a source by being cited.
   async function take(view) {
     const r = list[on], now = at; if (!r || !now) return; hide(); if (!inBody(view.state, now.from)) return; let key = r.key;
     if (!key) { try { const { source } = await room.api('POST', '/api/works/' + encodeURIComponent(r.workId) + '/source'); key = source.id; known = null; sources().catch(() => {}); } catch (e) { return room.say('It could not be cited. ' + e.message); } if (dead || !inBody(room.view().state, now.from) || room.view().state.sliceDoc(now.from, now.from + 1) !== '@') return; }
     const insert = now.inside ? `@${key}${now.place ? ', ' + now.place : ''}` : citation(key, now.place), end = now.inside ? now.end - now.to : 0;
-    view.dispatch({ changes: { from: now.from, to: now.to, insert }, selection: { anchor: now.from + insert.length + end }, userEvent: 'input.cite', scrollIntoView: true }); view.focus(); ask(0);
+    view.dispatch({ changes: { from: now.from, to: now.to, insert }, selection: { anchor: now.from + insert.length + end }, userEvent: 'input.cite', scrollIntoView: true }); view.focus(); room.announce?.('Cited.'); ask(0);
   }
   const offering = () => !box.hidden && list.length;
   const inside = (state) => { const r = state.selection.main; return r.empty ? state.field(all).find((c) => c.from < r.head && r.head < c.to) : null; };

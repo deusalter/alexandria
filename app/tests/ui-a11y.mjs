@@ -22,12 +22,11 @@ const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
 // The gaps of #256 that are not mended yet.
 const PENDING = {
-  NO_H1: new Set(['studio', 'graph']),
+  NO_H1: new Set(['graph']),
   MULTI_H1: new Set(),
   TRAPS: new Set(['graph']),
   SAID: new Set(),
   INVISIBLE_FOCUS: {
-    studio: ['.cm-content'],
     graph: ['.graph-frame'],
   },
 };
@@ -73,7 +72,9 @@ async function tabAudit(page, placeKey, maxTabs = 20) {
       const r = el.getBoundingClientRect();
       const cs = getComputedStyle(el);
       const line = el.matches('input') && getComputedStyle(el.parentElement).boxShadow; // a field may show it on the line it stands on
-      const hasRing = (cs.outlineStyle !== 'none' && (parseFloat(cs.outlineWidth) || 0) >= 1) || (cs.boxShadow && cs.boxShadow !== 'none') || (line && line !== 'none');
+      const caret = el.isContentEditable && getSelection().rangeCount && getSelection().focusNode; // a page of text shows the caret, and nothing round itself
+      const written = caret && (caret.nodeType === 1 ? caret : caret.parentElement).getBoundingClientRect();
+      const hasRing = (written && written.bottom > 0 && written.top < window.innerHeight && written.height > 0) || (cs.outlineStyle !== 'none' && (parseFloat(cs.outlineWidth) || 0) >= 1) || (cs.boxShadow && cs.boxShadow !== 'none') || (line && line !== 'none');
       const inView = r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < window.innerHeight && r.right > 0 && r.left < window.innerWidth;
       const allowed = allow.some(sel => el.matches(sel));
       const sig = `${el.tagName}#${el.id}.${String(el.className || '').split(/\s+/).slice(0, 2).join('.')}[${(el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 24)}]`;

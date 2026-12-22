@@ -4,6 +4,7 @@ import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { emit, on } from '../bus.js';
 import { h } from '../dom.js';
+import { announce } from '../pieces.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
 import { agentGloss, answersFor, drawFurniture } from '../page.js';
@@ -49,9 +50,9 @@ const remarks = id => answersFor(to => {
 
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, local: window.localStorage, api, remarks, go,
+  A, store, local: window.localStorage, api, remarks, go, announce,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, api, chapter: openChapter, stuck, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), empty() {} },
+  reader: { A, api, chapter: openChapter, stuck, announce, go, asset, remember, unsaved, local: window.localStorage, scale: () => scale * textZoom(), empty() {} },
   scale: () => scale * textZoom(),
   bring: '#bring-in',
   ways: id => [['Sources', '#sources'], ['Questions', '#questions/' + id], ['Export', '#export/' + id]],

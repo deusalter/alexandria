@@ -36,10 +36,11 @@ const inPage = () => {
     if (aria('current') && aria('current') !== 'false') state.push('current');
     if (el.disabled || aria('disabled') === 'true') state.push('unavailable');
     const value = 'value' in el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) && !/^(button|checkbox|radio|submit)$/.test(el.type) ? tidy(el.value) : '';
+    const dial = aria('valuetext') || aria('valuenow') || '';
     const by = aria('describedby');
     const place = aria('posinset') ? `${aria('posinset')} of ${aria('setsize')}` : '';
     const more = aria('description') ? tidy(aria('description')) : by ? by.split(/\s+/).map(id => tidy(document.getElementById(id)?.textContent)).join(' ') : '';
-    return [tidy(el.computedName) || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, more, place].filter(Boolean).join(', ');
+    return [tidy(el.computedName) || (el.id === 'main' ? '' : '(no name)'), el.computedRole, ...state, value, dial, more, place].filter(Boolean).join(', ');
   };
   const focused = el => {
     if (!el || el === document.body) return;

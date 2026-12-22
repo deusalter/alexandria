@@ -3,12 +3,13 @@
 // it away again; the words you leave behind are kept as a version first.
 import { h } from '../reader/set.js';
 import { compare, same } from './diff.js';
+import { lay, mark } from './rows.js';
 import { bodyOf, entries, indexAt, nn, putBack, replace, section, sections, wordsIn } from './text.js';
 
 const day = (d) => { const a = new Date(d), b = new Date(), k = (x) => x.toDateString(), y = new Date(b); y.setDate(b.getDate() - 1); return k(a) === k(b) ? 'Today' : k(a) === k(y) ? 'Yesterday' : a.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(a.getFullYear() !== b.getFullYear() && { year: 'numeric' }) }); };
 const time = (d) => new Date(d).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
-// o: { host, page, view, draft, width(), go(pos), nameOf(section), num(n), say(text, act), undo(), onClose(from) }
+// o: { host, page, view, draft, width(), go(pos), nameOf(section), num(n), say(text, act), announce(words), undo(), onClose(from) }
 export function makeVersions(o) {
   const { view, draft } = o, st = () => view.state; let open = false, list = [], rows = [], on = -1, from = null, wait = 0, asked = 0, plain = false; const got = new Map();
   const name = h('input', { type: 'text', class: 'pp-find', 'aria-label': 'Name for a version of the words as they are now', placeholder: 'Name', autocomplete: 'off' }), keep = h('button', { type: 'button', class: 'pp-keep', onclick: () => make() }, 'Keep');
@@ -25,21 +26,23 @@ export function makeVersions(o) {
     for (const s of now) put(s.n, s, was.find((w) => w.n === s.n)); for (const w of was) if (!now.some((s) => s.n === w.n)) put(w.n, null, w); return out;
   }
   const sign = (d) => d > 0 ? '+' + o.num(d) : d < 0 ? '−' + o.num(-d) : '±0';
-  async function load() { const mine = ++asked; await draft.save(); let l; try { l = await draft.versions(); } catch { if (open) box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); return; } if (mine !== asked || !open) return; list = l; draw(rows[on]?.key); }
+  const since = (c) => c.order ? 'changed' : !c.w ? 'new since' : !c.s ? 'removed since' : !c.d ? 'changed' : `${o.num(Math.abs(c.d))} ${Math.abs(c.d) === 1 ? 'word' : 'words'} ${c.d > 0 ? 'more' : 'fewer'} now`;
+  async function load() { const mine = ++asked; await draft.save(); let l; try { l = await draft.versions(); } catch { if (open) box.replaceChildren(h('p', { class: 'pp-none' }, 'The versions could not be read.')); return; } if (mine !== asked || !open) return; list = l; draw(then.hidden ? null : rows[on]?.key); if (!list.length) o.announce?.('No versions yet.'); }
   function draw(key) {
-    const out = []; rows = []; let head = ''; const put = (r, cls, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'th-' + rows.length, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
+    const out = []; rows = []; let head = ''; const put = (r, cls, said, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'th-' + r.key, 'aria-label': said, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const v of list) {
       const d = day(v.at); if (d !== head) out.push(h('div', { class: 'pp-head', role: 'presentation' }, head = d)); const full = got.get(v.id);
-      put({ key: v.id, v }, 'then', h('span', { class: 'pp-at' }, time(v.at)), h('span', { class: 'pp-t' }, v.name || ''), h('span', { class: 'pp-w' }, o.num(v.words)));
-      if (full?.open) for (const c of full.diff) put({ key: v.id + '/' + c.key, v, c }, 'scene', h('span', { class: 'pp-t' }, c.name), h('span', { class: 'pp-w' }, !c.w && !c.order ? 'new' : !c.s && !c.order ? 'removed' : c.d == null ? '' : sign(c.d)));
+      put({ key: v.id, v }, 'then', [v.name, `${d} ${time(v.at)}`, `${o.num(v.words)} ${v.words === 1 ? 'word' : 'words'}`].filter(Boolean).join(', '), h('span', { class: 'pp-at' }, time(v.at)), h('span', { class: 'pp-t' }, v.name || ''), h('span', { class: 'pp-w' }, o.num(v.words)));
+      if (full?.open) for (const c of full.diff) put({ key: v.id + '/' + c.key, v, c }, 'scene', c.name + ', ' + since(c), h('span', { class: 'pp-t' }, c.name), h('span', { class: 'pp-w' }, !c.w && !c.order ? 'new' : !c.s && !c.order ? 'removed' : c.d == null ? '' : sign(c.d)));
     }
-    box.replaceChildren(...(out.length ? out : [h('p', { class: 'pp-none' }, 'No versions yet.')])); const i = rows.findIndex((r) => r.key === key); on = -1; if (i >= 0) choose(i, null); else { then.hidden = true; foot.hidden = true; }
+    lay(box, out.length ? out : [h('p', { class: 'pp-none' }, 'No versions yet.')]); const i = rows.findIndex((r) => r.key === key); on = -1; if (i < 0) { then.hidden = true; foot.hidden = true; } choose(i, null);
   }
-  function choose(i, into = 'nearest') { if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); rows[on]?.el.setAttribute('aria-selected', 'false'); on = i; const r = rows[on]; r.el.setAttribute('aria-selected', 'true'); box.setAttribute('aria-activedescendant', r.el.id); if (into) r.el.scrollIntoView({ block: into }); }
+  function choose(i, into = 'nearest') { if (!rows.length) return; i = Math.max(0, Math.min(rows.length - 1, i)); on = i; mark(rows, on); const r = rows[on]; box.setAttribute('aria-activedescendant', r.el.id); if (into) r.el.scrollIntoView({ block: into }); }
   // A version opens on the chapter you are in, or on the first that differs.
   async function see() {
     const r = rows[on]; if (!r) return; let full = got.get(r.v.id); if (!full) { const mine = ++asked; try { full = await draft.version(r.v.id); } catch { o.say('This version could not be read.'); return; } got.set(r.v.id, full); if (mine !== asked || !open) return; }
-    for (const [id, x] of got) x.open = id === r.v.id; full.diff = differ(full); const key = rows[on].key; draw(key); if (!full.diff.length) { page(null); foot.hidden = false; one.hidden = all.hidden = marks.hidden = true; return; }
+    for (const [id, x] of got) x.open = id === r.v.id; full.diff = differ(full); const key = rows[on].key; draw(key); if (!full.diff.length) { page(null); foot.hidden = false; one.hidden = all.hidden = marks.hidden = true; o.announce?.('Nothing has changed since.'); return; }
+    if (!r.c) o.announce?.('Changed since: ' + full.diff.map((x) => x.name).join(', ') + '.');
     const here = section(st(), indexAt(st(), st().selection.main.head)), c = r.c ? full.diff.find((x) => x.key === r.c.key) : full.diff.find((x) => x.n === here?.n) || full.diff.find((x) => !x.order) || full.diff[0]; page(c); foot.hidden = false; all.hidden = marks.hidden = false; one.hidden = !c || c.order || !c.w; shown = { full, c };
   }
   let shown = null;
@@ -70,7 +73,7 @@ export function makeVersions(o) {
   const step = (i) => { choose(i); clearTimeout(wait); wait = setTimeout(() => open && see(), 90); };
   const keys = (e) => {
     const k = e.key, d = { ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8 }[k], done = () => { e.preventDefault(); e.stopPropagation(); }; if (k === 'Escape') { done(); if (e.currentTarget === then) box.focus({ preventScroll: true }); else close(); return; }
-    if (e.target !== box) return; if (d) { done(); step(on < 0 ? 0 : on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); } else if (k === 'Enter') { done(); if (on < 0) step(0); else then.focus({ preventScroll: true }); }
+    if (e.target !== box) return; if (d) { done(); step(then.hidden ? Math.max(0, on) : on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); } else if (k === 'Enter') { done(); if (then.hidden) step(Math.max(0, on)); else then.focus({ preventScroll: true }); }
   };
   el.addEventListener('keydown', keys); then.addEventListener('keydown', keys);
   function resize() { if (open) el.style.width = o.width() + 'px'; }
