@@ -57,10 +57,11 @@ try {
         return drawElements.apply(this, args);
       };
       const origSetTimeout = window.setTimeout.bind(window);
+      let nextHeldId = 100000;
       window.setTimeout = function (fn, ms, ...args) {
         if (programs.holdBackground && ms === 600 && typeof fn === 'function') {
           programs.deferred.push(() => origSetTimeout(fn, 0, ...args));
-          return 0;
+          return ++nextHeldId;
         }
         return origSetTimeout(fn, ms, ...args);
       };

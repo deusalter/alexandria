@@ -217,10 +217,10 @@ export function makeFlow(scroller, o) {
     settle(P);
     if (block && P.blocks.has(block)) { const el = P.blocks.get(block).el; reveal(P, el._text ? rangeOf(el, at, Math.max(at + 1, end)) || el : el, { top }); }
     hold({ textId: id, block: block && P.blocks.has(block) ? block : null, at });
-    if (switched && wheeling && performance.now() - lastWheelAt < 800) {
+    if (switched && wheeling) {
       carrying = true;
       clearTimeout(carryTimer);
-      carryTimer = setTimeout(() => { carrying = false; wheeling = false; }, 600);
+      carryTimer = setTimeout(() => { carrying = false; wheeling = false; clearTimeout(wheelTimer); }, 800);
     }
     tell(); return P;
   }
@@ -265,10 +265,10 @@ export function makeFlow(scroller, o) {
   function setType(next, given) { arrive(); const p = given || (active && place()); type = { ...type, ...next }; reflow(p); }
 
   // Wheel momentum started on a chapter you are leaving must not drag the chapter you jumped to off its passage.
-  let wheeling = false, lastWheelAt = 0, carrying = false, carryTimer = 0;
+  let wheeling = false, wheelTimer = 0, carrying = false, carryTimer = 0;
   const endCarry = () => { carrying = false; clearTimeout(carryTimer); };
-  const onWheel = () => { if (carrying) endCarry(); wheeling = true; lastWheelAt = performance.now(); };
-  const onScrollEnd = () => { wheeling = false; if (carrying && !strayed()) endCarry(); };
+  const onWheel = () => { if (carrying) endCarry(); wheeling = true; clearTimeout(wheelTimer); wheelTimer = setTimeout(() => { wheeling = false; }, 3000); };
+  const onScrollEnd = () => { wheeling = false; clearTimeout(wheelTimer); if (carrying && !strayed()) endCarry(); };
   scroller.addEventListener('wheel', onWheel, { passive: true });
   scroller.addEventListener('scrollend', onScrollEnd, { passive: true });
   for (const ev of ['pointerdown', 'touchstart']) scroller.addEventListener(ev, endCarry, { passive: true });
@@ -291,10 +291,17 @@ export function makeFlow(scroller, o) {
   };
   scroller.addEventListener('scroll', onScroll, { passive: true });
   // A face that arrives late changes every line: set the page again on the same words.
-  const faces = (e) => { if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return; if (!dead && geo && active) reflow(strayed() ? null : held || (sliding || known?.textId !== active.id ? null : known)); }; document.fonts.addEventListener('loadingdone', faces);
+  const faces = (e) => {
+    if (e?.fontfaces?.length && e.fontfaces.every((f) => /^g_d\d+_/.test(f.family))) return;
+    if (!dead && geo && active) {
+      const k = scroller.clientWidth * 1e5 + scroller.clientHeight;
+      if (k !== size) { size = k; reflow(heldForActive()); return; }
+      reflow(carrying ? heldForActive() : (strayed() ? null : held || (sliding || known?.textId !== active.id ? null : known)));
+    }
+  }; document.fonts.addEventListener('loadingdone', faces);
   let size = 0; const ro = new ResizeObserver(() => { const k = scroller.clientWidth * 1e5 + scroller.clientHeight; if (k !== size && geo) { size = k; reflow(heldForActive()); } });
   geo = geometry(); size = scroller.clientWidth * 1e5 + scroller.clientHeight; scroller.parentElement.classList.toggle('turning', type.turned); ro.observe(scroller);
 
   return { go, turn, edge, place, rejoin, settle, setType, reflow, reveal, add, drop, replaceBlock, get active() { return active; }, get type() { return type; }, get geo() { return geo; }, get rtl() { return !!active && rtl(active); }, near, order, pageOf: (id) => { const P = pages.get(id); return P?.page ? P : null; },
-    destroy() { dead = true; endCarry(); ro.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
+    destroy() { dead = true; endCarry(); clearTimeout(wheelTimer); ro.disconnect(); document.fonts.removeEventListener('loadingdone', faces); scroller.removeEventListener('scroll', onScroll); scroller.removeEventListener('wheel', onWheel); scroller.removeEventListener('scrollend', onScrollEnd); for (const ev of ['pointerdown', 'touchstart']) scroller.removeEventListener(ev, endCarry); window.removeEventListener('keydown', endCarry); cancelAnimationFrame(told); if (sliding) cancelAnimationFrame(sliding.frame); pages.clear(); } };
 }
