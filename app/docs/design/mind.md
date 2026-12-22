@@ -102,6 +102,7 @@ Five things people will ask for more than once:
 | "Just show me the argument" | `page.fold` | The chapter with all but the paragraphs that carry it folded to thin lines. Pressing a line opens it |
 | "Shelve these by what they are about" | `library.group` | The Library in named groups |
 | "Lay out what I need for chapter three" | `desk.set` | The draft, and beside it the notes and passages it needs |
+| "Lead this morning with the lake" | `morning.compose` | Today's morning page, led by what was asked for |
 
 An agent that cannot do what was asked says so in one sentence and changes nothing.
 

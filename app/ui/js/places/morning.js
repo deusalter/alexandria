@@ -42,13 +42,13 @@ function plate(work) {
 
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. */
 const DRAW = {
-  writing: (t, big, w = near(t.words, t.at, big ? 90 : 34)) => [
+  writing: (t, big, book, w = near(t.words, t.at, big ? 90 : 34)) => [
     t.before && w.whole && (big || t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
     h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
-  reading: (t, big, on = t.said(big ? {} : { least: 14, most: 32 })) => [
-    big ? null : plate(t.work),
+  reading: (t, big, book, on = t.said(big ? {} : { least: 14, most: 32 })) => [
+    book ? null : plate(t.work), // one book is drawn on a page: beside the one that leads, the other is its words
     h('span', { class: 'mn-text' },
       h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
         on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
@@ -117,7 +117,7 @@ export function mount(main, route, ctx) {
   lay().then(() => (gone ? null : today(now, hand.layout.laid.morning))).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
-    const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i)));
+    const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i, formOf(made.things[0]) === 'reading')));
     const [lead, ...rest] = things, book = made.things[0];
     Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
     if (formOf(book) === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }

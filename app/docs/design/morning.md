@@ -28,7 +28,7 @@ The first two are both right, on different days. So neither is *the* morning pag
 One thing leads and has the upper part of the page to itself; the others stand under a rule. Each has its own form, and none is a smaller copy of another.
 
 - **Your sentence** runs across the whole page, as large as its length allows, and ends at the caret.
-- **The book** stands at one side as tall as the page. The passage is beside it, and the rest under the passage.
+- **The book** stands at one side as tall as the page. The passage is beside it, and the rest under the passage. One book is drawn on a page: if the one you are reading stands under another, it is only its words.
 - **What was found**: the two passages stand apart, one high and one low, and the thread runs from one to the thought to the other, across the page.
 - **The question** stands alone, large, in the voice of whoever asks it, in from the edge.
 
