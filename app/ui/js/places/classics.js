@@ -9,15 +9,16 @@ import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 
 const adding = new Set(); // their names; what is being added goes on when you leave
+const added = new Map();  // name → the book it became, for a page drawn while they were being added
 let changed = null;       // draws the ten, while they are shown
 
 async function add(books) {
-  const wanted = books.filter(b => b.offered && !adding.has(b.name));
+  const wanted = books.filter(b => !b.workId && !adding.has(b.name));
   wanted.forEach(b => adding.add(b.name));
   if (changed) changed();
   let failed = 0, why = '';
   for (const b of wanted) {
-    try { b.workId = (await api('POST', '/api/starters/' + b.name)).work.id; b.offered = false; } catch (e) { failed++; why = e.message; adding.delete(b.name); }
+    try { added.set(b.name, (await api('POST', '/api/starters/' + b.name)).work.id); } catch (e) { failed++; why = e.message; adding.delete(b.name); }
     if (changed) changed();
   }
   if (failed < wanted.length) try { await refresh(); } catch (e) { toast(e.message); }
@@ -31,14 +32,14 @@ async function add(books) {
 /** For a theme that cannot draw a book in outline: ten covers standing on a line. */
 function plain(el, ctx) {
   const row = h('div', { class: 'ten' });
-  el._update = () => row.replaceChildren(...ctx.all.map(b => h('button', { type: 'button', role: 'option', class: b.offered ? '' : 'here', 'aria-selected': String(b.id === ctx.selected), style: { '--tall': b.heightMm / 236 },
-    onclick: () => ctx.select(b.id), ondblclick: () => ctx.open(b.id) }, h('b', null, b.short), h('span', null, b.authorSort.split(',')[0]))));
-  el._update(); el.append(row);
+  el._update = c => { ctx = c; const held = row.contains(document.activeElement); row.replaceChildren(...ctx.all.map(b => h('button', { type: 'button', role: 'option', tabindex: '-1', class: b.offered ? '' : 'here', 'aria-selected': String(b.id === ctx.selected), style: { '--tall': b.heightMm / 236 },
+    onclick: () => ctx.select(b.id), ondblclick: () => ctx.open(b.id) }, h('b', null, b.short), h('span', null, b.authorSort.split(',')[0])))); if (held) el.focus({ preventScroll: true }); };
+  el._update(ctx); el.append(row);
 }
 
-/** choose: asks for books of your own. */
-export function mountClassics(page, app, choose) {
-  let books = [], ctx = null, gone = false;
+/** choose: asks for books of your own. fitTitle(strip): sets the title there as large as it can be. */
+export function mountClassics(page, app, choose, fitTitle) {
+  let books = [], ctx = null, gone = false, drawn = '';
   const all = h('button', { type: 'button', class: 'word', onclick: () => add(books) });
   const shelf = h('div', { class: 'shelf', role: 'listbox', 'aria-label': 'Ten classics', tabindex: '0' });
   const strip = h('section', { class: 'lib-hand lib-start', 'aria-live': 'polite' });
@@ -51,10 +52,11 @@ export function mountClassics(page, app, choose) {
   const act = id => { const b = books.find(x => x.id === id); if (here(b)) { store.set('libSel', b.workId); app.go(openTarget(b.workId)); } else add([b]); };
   function draw() {
     if (gone || !ctx) return;
+    for (const b of books) { b.workId = b.workId || added.get(b.name) || null; b.offered = !b.workId; }
     for (const b of books) if (here(b)) Object.assign(b, A.get(b.workId), { id: b.id, workId: b.workId, offered: false }); // drawn as it is in your library
     // The books you add stand here beside the others for as long as you stay.
     if (A.works.length && state.route.hash === '#library') replace('#library/classics');
-    const b = chosen(), left = books.filter(x => x.offered), mine = A.works.length > 0, busy = adding.has(b.name), held = document.activeElement && strip.contains(document.activeElement) && document.activeElement.className;
+    const b = chosen(), left = books.filter(x => x.offered), mine = A.works.length > 0, busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
     all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.disabled = left.every(x => adding.has(x.name));
     // At first your own books are the main act. Once there is a book, everything stands where it does in the Library.
     strip.classList.toggle('lib-start', !mine); if (mine && !lead.firstChild) lead.append(...own('Add books', 'word').reverse());
@@ -62,13 +64,16 @@ export function mountClassics(page, app, choose) {
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
       h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (here(b) || mine ? 'primary' : 'word') + ' lib-act', disabled: busy, onclick: () => act(b.id) }, here(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
       ...(mine ? [] : [h('div', { class: 'lib-own' }, own('Add your own', 'primary'))]));
-    if (held) page.querySelector(held.includes('lib-act') ? '.lib-act' : '.lib-import').focus();
+    fitTitle(strip);
+    if (held) (held === 'act' ? page.querySelector('.lib-act') : [...page.querySelectorAll('.lib-do > *, .lib-own > *')].find(x => x.textContent === held) || page.querySelector('.lib-import')).focus();
+    const now = books.map(b => (b.offered ? 0 : here(b) ? 2 : 1)).join(''); if (now !== drawn) { drawn = now; ctx = { ...ctx, all: [...books], works: [...books] }; } // another list, so that a shelf draws its books again
     shelf._update(ctx);
   }
   changed = draw;
 
   api('GET', '/api/starters').then(got => {
     if (gone) return;
+    for (const b of got.books) if (!b.workId && !adding.has(b.name)) added.delete(b.name); // removed since
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
     ctx = { all: books, works: books, groups: [{ name: '', ids: books.map(b => b.id) }], selected: books[0].id, still: true, bare: true, matches: null,
       select(id) { ctx.selected = id; draw(); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
@@ -79,6 +84,11 @@ export function mountClassics(page, app, choose) {
   const step = by => { if (ctx) ctx.select(books[(books.findIndex(b => b.id === ctx.selected) + by + books.length) % books.length].id); };
   app.onKey(['ArrowRight', ']'], () => step(1));
   app.onKey(['ArrowLeft', '['], () => step(-1));
+  const across = by => { const id = ctx && shelf._beside && shelf._beside(ctx.selected, by); if (id) ctx.select(id); };
+  app.onKey(['ArrowDown'], () => across(1));
+  app.onKey(['ArrowUp'], () => across(-1));
+  app.onKey(['Home'], () => { if (ctx) ctx.select(books[0].id); });
+  app.onKey(['End'], () => { if (ctx) ctx.select(books.at(-1).id); });
   app.onKey(['Enter'], () => { if (ctx) act(ctx.selected); });
   return { destroy: () => { gone = true; if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };
 }
