@@ -65,12 +65,14 @@ try {
 
   // Words that really are in the two books.
   const words = await page.evaluate(async () => {
-    const said = await Promise.all(ALEXANDRIA.works.map(async w => {
-      const t = await ALEXANDRIA.loadText(w.anchorTexts[0]),
-        b = t.blocks.find(b => b.kind !== 'head' && b.text && b.text.length > 40);
-      const quote = b.text.split(/(?<=\.)\s/)[0];
-      return { ref: b.id, start: b.text.indexOf(quote), end: b.text.indexOf(quote) + quote.length, quote };
-    }));
+    const said = await Promise.all(
+      ALEXANDRIA.works.map(async w => {
+        const t = await ALEXANDRIA.loadText(w.anchorTexts[0]),
+          b = t.blocks.find(b => b.kind !== 'head' && b.text && b.text.length > 40);
+        const quote = b.text.split(/(?<=\.)\s/)[0];
+        return { ref: b.id, start: b.text.indexOf(quote), end: b.text.indexOf(quote) + quote.length, quote };
+      }),
+    );
     return said;
   });
   must(words.length === 2, 'two books are needed');
@@ -133,6 +135,17 @@ try {
     );
     must(Math.abs(level[0] - level[1]) < 40, `the two passages should stand level: ${level}`);
     must((await page.locator('.threads path').count()) >= 2, 'no thread joins them');
+    await page.setViewportSize({ width: 620, height: 900 }); // a narrow window: one under the other, and no word cut off
+    await page.waitForFunction(() => {
+      const [above, say, below] = ['.leaf.l', '.th-say', '.leaf.r'].map(s => document.querySelector(s).getBoundingClientRect());
+      const whole = [...document.querySelectorAll('.lf-view')].every(v => v.scrollWidth <= v.clientWidth + 1);
+      return above.bottom <= say.top && say.bottom <= below.top && whole && document.querySelectorAll('.threads path').length === 2;
+    });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.waitForFunction(
+      () =>
+        document.querySelector('.leaf.l').getBoundingClientRect().right <= document.querySelector('.th-say').getBoundingClientRect().left,
+    );
   });
 
   await runner.check('keep, undo, contest with a reason, dismiss', async () => {
@@ -159,6 +172,34 @@ try {
       ['d-2', 'dismissed', ''],
     ];
     must(JSON.stringify(told) === JSON.stringify(want), `sent: ${JSON.stringify(told)}`);
+  });
+
+  await runner.check('a long exchange scrolls in its place: the thought and the buttons stay in sight', async () => {
+    const long = 'It is measured twice, and then a third time in the margin. '.repeat(30).trim() + ' The end.';
+    items = [
+      make(1, { status: 'contested', response: { text: 'Not so. '.repeat(20).trim() }, answers: [{ agent: 'claude', text: long }] }),
+    ];
+    await at('discovery/d-1');
+    await page.waitForSelector('.th-talk[data-below]');
+    const seen = () =>
+      page.evaluate(() => {
+        const r = s => document.querySelector(s).getBoundingClientRect(),
+          talk = r('.th-talk'),
+          answer = r('.th-answer');
+        const foot = [...document.querySelectorAll('.thought > .th-acts')].at(-1).getBoundingClientRect();
+        return {
+          first: answer.top >= talk.top && answer.top < talk.top + 40,
+          last: answer.bottom <= talk.bottom + 1,
+          fits: r('.th-say').top >= 0 && talk.height > 90 && foot.top >= talk.bottom && foot.bottom <= r('.join').bottom,
+        };
+      });
+    const before = await seen();
+    must(before.fits && before.first && !before.last, 'it does not open at the answer: ' + JSON.stringify(before));
+    await page.focus('.th-talk');
+    await page.keyboard.press('End');
+    await page.waitForSelector('.th-talk[data-above]:not([data-below])');
+    const after = await seen();
+    must(after.fits && after.last, 'the end cannot be read: ' + JSON.stringify(after));
   });
 
   await runner.check('all of a kind, found and opened by keyboard', async () => {
@@ -202,6 +243,12 @@ try {
     await page.click('text=Look between them');
     must(/two different books/.test(await page.textContent('body')), 'one book was looked at against itself');
     await page.locator('.pick').nth(1).getByRole('radio').nth(2).click();
+    await page.waitForFunction(() => document.querySelectorAll('.choosing .threads path').length === 2);
+    const names = await page.locator('.pick').nth(1).getByRole('radio').allInnerTexts();
+    await page.keyboard.type(names[1].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[1], 'the letters did not go to the book');
+    await page.keyboard.press('ArrowDown');
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[2], 'the arrow did not go on from it');
     await page.click('text=Look between them');
     await page.waitForSelector('.join .th-title');
     await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 4');

@@ -666,8 +666,8 @@ export async function fillTableCell(archiveDir, projectId, input) {
     throw httpError(400, `workId "${explicitWorkId}" does not match row "${row.rowKey}" (${row.workId}).`);
   }
   const workId = explicitWorkId || row.workId;
-  const textId = input.textId ? assertSafeId(String(input.textId).trim(), 'textId') : null;
-  const blockId = input.blockId ? String(input.blockId).trim() : null;
+  let textId = input.textId ? assertSafeId(String(input.textId).trim(), 'textId') : null;
+  let blockId = input.blockId ? String(input.blockId).trim() : null;
   let quote = typeof input.quote === 'string' ? input.quote.trim() : '';
   let start = Number.isInteger(input.start) ? input.start : null;
   let end = Number.isInteger(input.end) ? input.end : null;
@@ -688,6 +688,17 @@ export async function fillTableCell(archiveDir, projectId, input) {
     if (!page) page = pageLabelOfBlock(loaded.block, start);
   } else if (!quote) {
     throw httpError(400, 'Provide a verbatim quote (or textId, blockId, start, and end).');
+  } else if (workId && row.readable) {
+    const found = await locateQuoteInBook(archiveDir, workId, quote);
+    if (!found) {
+      throw httpError(400, 'The quoted passage does not appear verbatim in this book.');
+    }
+    textId = found.textId;
+    blockId = found.blockId;
+    quote = found.quote;
+    start = found.start;
+    end = found.end;
+    if (!page) page = found.page;
   }
 
   const relation = input.relation ? String(input.relation).trim().toLowerCase() : 'answers';
@@ -805,7 +816,47 @@ async function loadBookBlock(archiveDir, { workId, textId, blockId }) {
   return { ...base, block };
 }
 
-async function selectRelevantExcerptsForBook(archiveDir, workId, queryText, { exclusions = null, archiveMap = null } = {}) {
+async function locateQuoteInBook(archiveDir, workId, candidateQuote) {
+  const textDir = safeResolve(archiveDir, 'books', workId, 'text');
+  let entries = [];
+  try {
+    entries = (await fs.readdir(textDir, { withFileTypes: true }))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name)
+      .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  } catch {
+    return null;
+  }
+  const slugPart = workId.replace(/^w-/, '');
+  for (let fi = 0; fi < entries.length; fi++) {
+    const ch = await readJsonIfExists(safeResolve(textDir, entries[fi]), null);
+    if (!ch || !Array.isArray(ch.blocks)) continue;
+    const chNum = ch.n != null ? ch.n : fi + 1;
+    const textId = ch.id || `t-${slugPart}-${chNum}`;
+    for (let bi = 0; bi < ch.blocks.length; bi++) {
+      const b = ch.blocks[bi];
+      if (!b) continue;
+      const bText = Array.isArray(b.lines)
+        ? b.lines.map((l) => (typeof l === 'string' ? l : String(l.text || ''))).join('\n')
+        : (typeof b.text === 'string' ? b.text : '');
+      const located = locateVerbatimQuote(bText, candidateQuote);
+      if (located) {
+        const bNum = b.n != null ? b.n : bi + 1;
+        return {
+          textId,
+          blockId: b.id || `${textId}:${bNum}`,
+          quote: located.quote,
+          start: located.start,
+          end: located.end,
+          page: pageLabelOfBlock(b, located.start),
+        };
+      }
+    }
+  }
+  return null;
+}
+
+async function selectRelevantExcerptsForBook(archiveDir, workId, queryText, { bookTitle = '', exclusions = null, archiveMap = null } = {}) {
   const workDir = safeResolve(archiveDir, 'books', workId);
   const textDir = safeResolve(workDir, 'text');
   let entries = [];
@@ -831,13 +882,16 @@ async function selectRelevantExcerptsForBook(archiveDir, workId, queryText, { ex
     const textId = ch.id || `t-${slugPart}-${chNum}`;
     const chTitle = ch.title || textId;
 
-    if (exclusions && matchExclusion(exclusions, textId, { workId, textId }, archiveMap)) {
+    const chapHit = exclusions ? matchExclusion(exclusions, textId, { workId, textId }, archiveMap) : null;
+    if (chapHit) {
+      const label = bookTitle ? `${bookTitle} — ${chTitle}` : chTitle;
       skippedExclusions.push({
         ref: textId,
+        matchedExclusion: chapHit.ref || textId,
         kind: 'chapter',
         id: textId,
-        title: chTitle,
-        reason: `"${chTitle}" is marked never to be sent to agents.`,
+        title: label,
+        reason: `"${label}" is marked never to be sent to agents.`,
       });
       continue;
     }
@@ -848,13 +902,18 @@ async function selectRelevantExcerptsForBook(archiveDir, workId, queryText, { ex
       const bNum = b.n != null ? b.n : i + 1;
       const blockId = b.id || `${textId}:${bNum}`;
 
-      if (exclusions && matchExclusion(exclusions, blockId, { workId, textId, blockId }, archiveMap)) {
+      const blockHit = exclusions ? matchExclusion(exclusions, blockId, { workId, textId, blockId }, archiveMap) : null;
+      if (blockHit) {
+        const page = pageLabelOfBlock(b, 0);
+        const place = page || `paragraph ${bNum}`;
+        const label = bookTitle ? `${bookTitle} — ${chTitle} (${place})` : `${chTitle} (${place})`;
         skippedExclusions.push({
           ref: blockId,
+          matchedExclusion: blockHit.ref || blockId,
           kind: 'passage',
           id: blockId,
-          title: `${chTitle} (${blockId})`,
-          reason: `Passage "${blockId}" is marked never to be sent to agents.`,
+          title: label,
+          reason: `"${label}" is marked never to be sent to agents.`,
         });
         continue;
       }
@@ -1049,6 +1108,7 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
     const claimTitles = col.claims.map((c) => c.title);
     const queryText = [col.title, ...claimTitles].join(' ');
     const { excerpts, skippedExclusions } = await selectRelevantExcerptsForBook(archiveDir, row.workId, queryText, {
+      bookTitle: row.title,
       exclusions,
       archiveMap,
     });
@@ -1087,7 +1147,17 @@ async function prepareProposalPlan(archiveDir, projectId, { agent: rawAgent, cel
     });
     totalChars += prompt.length;
 
+    const bookHeader = row.author ? `${row.title} by ${row.author}` : row.title;
     const willSend = [
+      {
+        ref: row.workId,
+        workId: row.workId,
+        kind: 'book',
+        id: row.workId,
+        title: bookHeader,
+        text: bookHeader,
+        chars: bookHeader.length,
+      },
       ...excerpts.map((ex) => ({
         ref: ex.blockId,
         workId: row.workId,
@@ -1493,6 +1563,20 @@ function relationTag(rel) {
   return '';
 }
 
+function provenanceTag(entry) {
+  if (!entry?.proposedBy) return '';
+  const who = AGENT_DISPLAY_NAME[entry.proposedBy] || entry.proposedBy;
+  return entry.status === 'proposed' ? `Proposed by ${who}` : `Proposed by ${who}, kept`;
+}
+
+function entryNoteLabel(entry) {
+  if (!entry?.title || entry.title.trim() === String(entry.quote || '').trim()) return '';
+  const noteText = entry.title.trim();
+  if (!entry.proposedBy) return noteText;
+  const who = AGENT_DISPLAY_NAME[entry.proposedBy] || entry.proposedBy;
+  return `${who}: ${noteText}`;
+}
+
 export async function exportReadingTableCsv(
   archiveDir,
   projectId,
@@ -1517,13 +1601,13 @@ export async function exportReadingTableCsv(
       const formatted = entries.map((e) => {
         const parts = [];
         if (e.quote) parts.push(`\u201C${e.quote}\u201D`);
-        if (e.title && e.title.trim() !== e.quote.trim()) parts.push(e.title.trim());
+        const noteText = entryNoteLabel(e);
+        if (noteText) parts.push(noteText);
         const citeBits = [e.shortCitation || row.shortCitation].filter(Boolean);
         const rel = relationTag(e.relation);
         if (rel) citeBits.push(rel);
-        if (e.status === 'proposed' && e.proposedBy) {
-          citeBits.push(`Proposed by ${AGENT_DISPLAY_NAME[e.proposedBy] || e.proposedBy}`);
-        }
+        const prov = provenanceTag(e);
+        if (prov) citeBits.push(prov);
         if (citeBits.length) parts.push(`(${citeBits.join('; ')})`);
         return parts.join(' ');
       });
@@ -1745,10 +1829,11 @@ export async function exportReadingTableDocx(
             )
           );
         }
-        if (e.title && e.title.trim() !== e.quote.trim()) {
+        const noteText = entryNoteLabel(e);
+        if (noteText) {
           paras.push(
             wPara(
-              wRun(smartenText(e.title.trim()), { sz: citeSz, color: '3D3732' }),
+              wRun(smartenText(noteText), { sz: citeSz, color: '3D3732' }),
               { spacing: { before: e.quote ? 0 : gapBefore, after: 40, line: 236 } }
             )
           );
@@ -1759,9 +1844,8 @@ export async function exportReadingTableDocx(
         const tags = [];
         const rel = relationTag(e.relation);
         if (rel) tags.push(rel);
-        if (e.status === 'proposed' && e.proposedBy) {
-          tags.push(`Proposed by ${AGENT_DISPLAY_NAME[e.proposedBy] || e.proposedBy}`);
-        }
+        const prov = provenanceTag(e);
+        if (prov) tags.push(prov);
         const tagXml = tags.length ? wRun(`  [${tags.join(' \u00B7 ')}]`, { sz: citeSz, color: '7A5C3E' }) : '';
         paras.push(
           wPara(citeRuns + tagXml, { spacing: { before: 0, after: 40, line: 230 } })
