@@ -955,9 +955,12 @@ export function validateDirectives(list, options = {}) {
       continue;
     }
 
-    // 4. Check verb exists in vocab.verbs.
-    const verbSpec = vocab.verbs && vocab.verbs[verb];
-    if (!verbSpec) {
+    // 4. Check verb exists as an own property on vocab.verbs (never inherited names like constructor).
+    const verbSpec =
+      vocab.verbs && Object.prototype.hasOwnProperty.call(vocab.verbs, verb)
+        ? vocab.verbs[verb]
+        : null;
+    if (!verbSpec || typeof verbSpec !== 'object') {
       refused.push({ index, verb, reason: `Unknown verb "${verb}".` });
       continue;
     }
@@ -1095,7 +1098,11 @@ export function validateDirectives(list, options = {}) {
     let requiresAnyParam = Boolean(verbSpec.requiresAnyParam);
     if (verbSpec.byTargetField && isPlainObject(cleanTarget)) {
       const fieldVal = cleanTarget[verbSpec.byTargetField.field];
-      const caseSpec = verbSpec.byTargetField.cases && verbSpec.byTargetField.cases[fieldVal];
+      const cases = verbSpec.byTargetField.cases;
+      const caseSpec =
+        cases && typeof fieldVal === 'string' && Object.prototype.hasOwnProperty.call(cases, fieldVal)
+          ? cases[fieldVal]
+          : null;
       if (caseSpec) {
         Object.assign(activeParams, caseSpec.params || {});
         if (caseSpec.requiresAnyParam) requiresAnyParam = true;
