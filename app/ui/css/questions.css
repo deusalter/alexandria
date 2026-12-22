@@ -13,3 +13,6 @@
 .ask-claims { max-width: calc(980 * var(--u)); margin-top: var(--s-4); } .ask-claims .ask-c { padding: var(--s-3) 0; border-top: 1px solid var(--rule); font: 400 var(--t-4)/1.4 var(--f-text); } .ask-claims .ask-words { margin: var(--s-3) calc(var(--s-2) * -1) 0; font-size: var(--t-4); }
 .ask-none { padding: 12vh var(--s-4) 0 0; max-width: calc(900 * var(--u)); } .asking.empty .ask-main { padding-left: var(--edge); } .ask-none h1 { margin: 0 0 var(--s-3); font: 400 var(--t-3)/var(--l-3) var(--f-label); color: var(--ground-soft); } .ask-none .ask-words { margin: 0 calc(var(--s-2) * -1); } .ask-none .ask-say { margin-left: 0; }
 @media (max-width: 1099px) { .page.asking { grid-template-columns: calc(280 * var(--u)) minmax(0, 1fr); } .ask-main { padding-left: var(--s-5); } }
+
+.ask-side .ask-ways { margin: 0 var(--s-4) 0 var(--edge); }
+.ask-undecided { margin-top: var(--s-4); } .ask-undecided ul { list-style: none; margin: 0; padding: 0; }
