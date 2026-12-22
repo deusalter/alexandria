@@ -172,7 +172,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
     last = x.date;
     const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
-    if (yoursId) (row.querySelector('.db-date > span') || row.firstChild).append(dayMenu(yoursId));
+    if (yoursId) dayMenu(row, yoursId, DAYS[d.getDay()]);
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
@@ -389,8 +389,9 @@ function inBook(a, alone) {
   return row;
 }
 
-/** What can be done with a day of yours, where its weekday stands. */
-function dayMenu(id) {
+/** What can be done with a day of yours: its weekday is the button. A second entry of a day has one that shows
+    when you are on it. */
+function dayMenu(row, id, weekday) {
   const copy = () =>
     opened(id).then(
       k => useAsTemplate('day', { name: '', content: k.text }), // its title is its date, which names no template
@@ -408,7 +409,10 @@ function dayMenu(id) {
     { label: 'Earlier days', act: earlier },
     { label: 'Use as a template', act: copy },
   ];
-  return h('button', { type: 'button', class: 'db-then', 'aria-label': 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, '▾');
+  const said = row.querySelector('.db-date > span'),
+    button = h('button', { type: 'button', class: 'db-then' + (said ? ' is-day' : ''), 'aria-label': weekday + ', this day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, weekday);
+  if (said) said.replaceChildren(button);
+  else row.firstChild.append(button);
 }
 
 /** Today is always open to be written on. Its file is made with the first words. */
@@ -432,6 +436,7 @@ function writeToday(P, has) {
     empty: () => !box.value.trim(),
     vars: () => ({ date: today }),
     give: (text, at, own) => {
+      hold();
       f.given = box.value = text;
       fit();
       names.sync();
@@ -448,7 +453,10 @@ function writeToday(P, has) {
       box.dispatchEvent(new Event('input'));
     }
   });
+  /* The days below do not move up when the names go. */
+  const hold = () => !names.hidden && (box.parentElement.style.minHeight = box.parentElement.offsetHeight + 'px');
   box.addEventListener('input', () => {
+    hold();
     fit();
     names.sync();
     if (!box.value) (f.cleared = true), (f.given = null);

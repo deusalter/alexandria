@@ -163,7 +163,7 @@ export function column(P) {
         moving
           ? null
           : h('a', {
-              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new)/.test(day) ? ' on' : ''),
+              class: 'nc-day' + (!P.path && !P.folder && !/^(trash|notes|new|templates)/.test(day) ? ' on' : ''),
               href: HOME,
               onclick: () => { if (hand.layout.lists['human-memory']) hand.userSuperseded('list.arrange', 'human-memory'); },
             }, 'Daybook'),

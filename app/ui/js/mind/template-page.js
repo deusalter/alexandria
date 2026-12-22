@@ -6,13 +6,12 @@ import { toast } from '../pieces.js';
 import { go, replace } from '../router.js';
 import { plain } from './daybook.js';
 import { keeps } from './keeping.js';
-import { opening, nowOpen } from './folders.js';
+import { nowOpen } from './folders.js';
 import { sheet } from './sheet.js';
 import { KINDS, TEMPLATES, toTemplate } from './templates.js';
 import { failed, sayUndo } from './undo.js';
 
 const file = id => '/api/templates/file?id=' + encodeURIComponent(id);
-const beginning = t => opening(t.page.replace(/^---[\s\S]*?\n(---|\.\.\.)\s*/, '').replace(/\{\{[^}]*\}\}|^\s*[-*+] \[[ xX]\]/gm, '').replace(/\s+/g, ' ').trim().slice(0, 140));
 
 export async function templates(P, path, naming) {
   if (path) return one(P, path, naming);
@@ -28,12 +27,7 @@ export async function templates(P, path, naming) {
       'a',
       { class: 'fp-row', href: toTemplate(t.id) },
       h('span', { class: 'fp-when' }),
-      h(
-        'span',
-        null,
-        h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null),
-        h('span', { class: 'fp-opening' }, beginning(t)),
-      ),
+      h('span', null, h('b', null, t.name, t.isDefault && every ? h('span', { class: 'tp-every', role: 'img', 'aria-label': every }, '✓') : null)),
     );
   P.leaf.append(
     h(
