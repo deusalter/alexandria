@@ -130,18 +130,18 @@ try {
   const select = async ref => {
     for (const f of page.frames()) {
       if (f === page.mainFrame() || !await f.evaluate(() => !!window.graph).catch(() => false)) continue;
-      await f.evaluate(ref => parent.postMessage({ type: 'graph.select', node: { id: ref, ref, kind: 'passage', title: 'A passage', held: true, degree: 1 } }, '*'), ref);
+      await f.evaluate(ref => parent.postMessage({ type: 'graph.select', node: { id: ref, kind: 'passage', title: 'A passage', by: 'book', year: null, ties: [] } }, '*'), ref);
       break;
     }
-    await page.waitForSelector('.graph-sel .gs-open', { timeout: 5000 });
+    await page.waitForSelector('.gc .mbt.main', { timeout: 5000 });
   };
   await check('a marked passage chosen in the Graph opens in the Reader before its chapter was ever read', async () => {
     await graph();
     const block = await inPage(() => window.ALEXANDRIA.annotations[0].target);
     equal(await inPage(ref => window.ALEXANDRIA.get(ref), block), null, 'The passage, before');
     await select(block);
-    if (/null/.test(await page.locator('.graph-sel').innerText())) throw new Error('It says null');
-    await page.locator('.graph-sel .gs-open').click();
+    if (/null/.test(await page.locator('.gc').innerText())) throw new Error('It says null');
+    await page.locator('.gc .mbt.main').click();
     await words(two);
     await page.waitForSelector(`[data-block="${block}"].flash, [data-block="${block}"] .flash`);
   });
@@ -150,7 +150,7 @@ try {
     await graph();
     await inPage(() => { const A = window.ALEXANDRIA; A.meta.chaptersOnDemand = true; A.texts.length = 0; A.reindex(); }); // as an archive with very many chapters arrives
     await select(two + ':2');
-    await page.locator('.graph-sel .gs-open').click();
+    await page.locator('.gc .mbt.main').click();
     await words(two);
     equal(await inPage(() => location.hash), `#reader/${two}?at=${two}:2`, 'Address');
   });

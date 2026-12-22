@@ -919,6 +919,16 @@ function registerIpcHandlers() {
     return { ok: true };
   });
 
+  ipcMain.handle('desktop:choose-folder', async (event, from) => {
+    if (!isMainSender(event)) return null;
+    const res = await dialog.showOpenDialog(mainWindow, {
+      title: 'Choose a Folder',
+      ...(typeof from === 'string' && path.isAbsolute(from) ? { defaultPath: from } : {}),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    return res.canceled || !res.filePaths.length ? null : res.filePaths[0];
+  });
+
   ipcMain.handle('desktop:open-archive-switcher', async (event) => {
     if (!isMainSender(event)) return { ok: false };
     await openSetupWindow({ canCancel: true });
