@@ -116,8 +116,8 @@ export function makeSuggesting(room) {
       if (k) (rest.querySelector(`[data-k="${k}"]`) || field).focus({ preventScroll: true });
     }
     async function who() { try { const r = await room.api('GET', '/api/agents'), all = Array.isArray(r) ? r : r.agents; agents = room.agents.filter((id) => all.find((a) => a.id === id)?.installed); } catch { agents = []; } const last = room.store.get('lastAgent', null); agent = agents.includes(agent) ? agent : agents.includes(last) ? last : agents[0] || null; if (!agents.length) trouble = 'No agent is installed on this computer.'; draw(); }
-    function show(from) { by = from || document.activeElement; isOpen = true; drew = ''; trouble = ''; if (!room.view().state.selection.main.empty) scope = 'words'; else if (scope === 'words') scope = 'chapter'; el.hidden = false; draw(); who(); field.focus({ preventScroll: true }); field.select(); }
-    function close(quiet) { if (!isOpen) return; isOpen = false; el.hidden = true; room.closed(quiet === true ? null : by, 'suggest'); }
+    function show(from) { by = from || document.activeElement; isOpen = true; drew = ''; trouble = ''; if (!room.view().state.selection.main.empty) scope = 'words'; else if (scope === 'words') scope = 'chapter'; const sel = getSelection(); if (scope === 'words' && sel.rangeCount && room.view().contentDOM.contains(sel.anchorNode)) CSS.highlights?.set('edited', new Highlight(sel.getRangeAt(0).cloneRange())); /* still seen while you write in the field */ el.hidden = false; draw(); who(); field.focus({ preventScroll: true }); field.select(); }
+    function close(quiet) { if (!isOpen) return; isOpen = false; el.hidden = true; CSS.highlights?.delete('edited'); room.closed(quiet === true ? null : by, 'suggest'); }
     return { el, field, draw, show, close, get open() { return isOpen; }, focus: () => field.focus() };
   })();
   // The words chosen, chapter by chapter, as they can be found again.
@@ -146,5 +146,5 @@ export function makeSuggesting(room) {
     // Taken, but the window closed before that was written down: the new words stand where the old ones were.
     const done = open(view.state).filter((x) => { const s = !x.ok && x.instead && sectionOf(view.state, 'chapter', x.chapter); return s && locate(view.state.doc.sliceString(s.body, s.end), { ...x, words: x.instead }) >= 0; }); if (done.length) view.dispatch({ effects: put.of({ items: [], gone: done.map((x) => x.id) }) }), tell(done.map((x) => [x.id, 'taken']));
   }
-  return { extensions: [field, decided, shown, press, watch], start, strip, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; run?.end?.(); clearTimeout(retry); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
+  return { extensions: [field, decided, shown, press, watch], start, strip, get count() { return Math.max(0, count); }, again: soon, destroy() { dead = true; run?.end?.(); clearTimeout(retry); CSS.highlights?.delete('edited'); if (owed.size) { telling = null; send(); } room.root.removeEventListener('keydown', onKey); strip.el.remove(); } };
 }
