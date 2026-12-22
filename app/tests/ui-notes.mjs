@@ -51,16 +51,43 @@ try {
     must((await page.textContent('.sheet .wl')) === 'South wall', 'the link does not read as a link');
   });
 
-  await runner.check('a link leads to its note', async () => {
+  await runner.check('a link leads to its note, which says who links to it', async () => {
     await page.click('.sheet .wl');
+    await open('Garden/South wall.md');
+    await page.waitForSelector('.mg-from');
+    must((await page.textContent('.mg-from .mg-say')).trim() === 'Beans went in by the South wall today.', await page.textContent('.mg-from .mg-say'));
+    await page.click('.mg-from');
+    await open('Garden/Diary.md');
+  });
+
+  await runner.check('a note it leads to stands beside the line that names it, and goes with it', async () => {
+    const level = () =>
+      page.evaluate(() => {
+        const a = document.querySelector('.sheet .wl').getBoundingClientRect(),
+          b = document.querySelector('.mg-to .mg-title').getBoundingClientRect();
+        return Math.abs(a.top + a.height / 2 - b.top - b.height / 2) < 8;
+      });
+    await page.waitForSelector('.mg-to');
+    must((await page.textContent('.mg-to .mg-title')) === 'South wall', await page.textContent('.mg-to'));
+    must((await page.textContent('.mg-to .mg-say')) === 'Warm by noon.', 'it does not say how that note begins');
+    await page.waitForFunction(() => document.querySelector('.mg path'));
+    must(await level(), 'it is not level with its line');
+    await page.click('.sheet .md-block', { position: { x: 4, y: 8 } });
+    await page.waitForSelector('.md-edit:focus');
+    await page.keyboard.press('Escape');
+    await page.click('.mg-to');
     await open('Garden/South wall.md');
     await page.goBack();
     await open('Garden/Diary.md');
   });
 
-  await runner.check('what was written last is on the first page', async () => {
-    put('Garden/Long.md', 'Late.\n');
+  await runner.check('the headings of a long note unfold in the column, and what was written last is on the first page', async () => {
+    put('Garden/Long.md', '# Long\n\n## One\n\nA.\n\n## Two\n\nB.\n\n## Three\n\nC.\n');
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
+    await at('/n/Garden/Long.md');
+    await page.waitForSelector('.nc-heads');
+    must((await page.locator('.nc-heads button').allTextContents()).join() === 'One,Two,Three', 'the headings are not those');
+    must((await page.locator('.is-name').count()) === 1 && !(await page.isVisible('.is-name')), 'it says its name twice');
     await at('');
     await page.waitForSelector('.nc-recent a');
     must((await page.locator('.nc-recent a').first().textContent()).startsWith('Long'), await page.textContent('.nc-recent'));
