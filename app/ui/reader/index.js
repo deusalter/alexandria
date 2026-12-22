@@ -20,7 +20,7 @@ export function mount(host, route, ctx) {
   const book = openBook(ctx, route.arg) || openBook(ctx, last) || openBook(ctx, ctx.A.works?.[0]?.id);
   if (!book) { ctx.empty(host); return { destroy() { host.replaceChildren(); }, focus() { host.querySelector('a, button')?.focus(); }, show: () => false }; }
   const KEY = { place: 'place.' + book.work.id, last: 'last.' + book.work.id, marks: 'bookmarks.' + book.work.id, leaf: 'leaf.' + book.work.id, original: 'original.' + book.work.id };
-  let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0;
+  let type = fit(store.get('type', {})), at = null, trail = [], dead = false, sheetKept = 0, named = null;
 
   // ---- the parts ----
   const scroller = h('div', { class: 'page-run', tabindex: '-1' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' });
@@ -62,7 +62,8 @@ export function mount(host, route, ctx) {
     if (trail.length) place.replaceChildren(h('button', { type: 'button', class: 'way-back', title: 'Alt with the left arrow', onclick: back }, 'Back to ' + (trail.at(-1).textId === trail.at(-1).to ? 'where you were' : book.chapter(trail.at(-1).textId).label || book.chapter(trail.at(-1).textId).title)));
     else place.replaceChildren(...(name ? [h('span', { class: 'read-name' }, name)] : []), h('span', { class: 'read-n' }, where));
     const m = here(); buttons.mark.textContent = m ? 'Bookmarked' : 'Bookmark'; buttons.mark.setAttribute('aria-pressed', String(!!m)); ribbon.hidden = !m;
-    keep(); clearTimeout(sheetKept); sheetKept = setTimeout(() => { if (dead) return; ctx.replace?.('#reader/' + at.textId, { state: { block: at.block, at: at.at } }); }, 250);
+    keep(); clearTimeout(sheetKept); const address = () => { if (!dead) ctx.replace?.('#reader/' + (named = at.textId), { state: { block: at.block, at: at.at } }); };
+    if (named !== at.textId) address(); else sheetKept = setTimeout(address, 250);   // the chapter at once, the words when you rest
   }
   const keep = () => store.set(KEY.place, { textId: at.textId, block: at.block, at: at.at, book: Math.round(at.book * 1e4) / 1e4 });   // at once: the window may close
   let sayTimer = 0;
