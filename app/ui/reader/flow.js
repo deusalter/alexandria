@@ -244,7 +244,7 @@ export function makeFlow(scroller, o) {
     arrive(); const at = given || (active && place()), off = into; geo = geometry();
     scroller.parentElement.classList.toggle('turning', type.turned);
     for (const [, P] of pages) if (P.page) dress(P);
-    if (!at) return;
+    o.onSet?.(); if (!at) return;
     const P = active; active = null;
     if (!type.turned && !P.page.isConnected) scroller.append(P.page);
     setActive(P, true); for (const [, Q] of pages) if (Q.page) settle(Q);

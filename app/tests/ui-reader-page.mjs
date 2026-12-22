@@ -42,7 +42,7 @@ await t.together([
     for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
       for (const q of [p, wide]) { await q.evaluate((x) => AX.userSetTheme(x), theme); await q.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); await q.evaluate(() => document.fonts.ready); await settle(q); }
       if (!await p.evaluate(() => { const f = AX.state.page.flow; f.setType({ turned: true }); return f.geo.spread; })) one.push(theme);
-      if (!await wide.evaluate(() => { const a = document.querySelector('.page-panel').getBoundingClientRect(), c = AX.state.page.col.getBoundingClientRect(), r = document.querySelector('.pp-row.here').getBoundingClientRect(), l = document.querySelector('.pp-list').getBoundingClientRect(); return a.right <= c.left && r.top >= l.top && r.bottom <= l.bottom; })) wrong.push(theme);
+      if (!await wide.waitForFunction(() => { const a = document.querySelector('.page-panel').getBoundingClientRect(), c = AX.state.page.col.getBoundingClientRect(), r = document.querySelector('.pp-row.here').getBoundingClientRect(), l = document.querySelector('.pp-list').getBoundingClientRect(); return a.right <= c.left && r.top >= l.top && r.bottom <= l.bottom; }, null, { timeout: 3000 }).catch(() => null)) wrong.push(theme);
     }
     equal([one, wrong], [[], []], 'one page only, contents in the way');
   }),
