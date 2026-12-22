@@ -152,10 +152,15 @@ try {
 
   await runner.check('a book that is gone, or a state that cannot be read, opens the Library', async () => {
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: '#reader/t-gone-1' }) });
-    let page = await visit();
+    let page = await visit('/', p => p.route('**/api/state', async r => {
+      if (r.request().method() === 'PUT') await new Promise(done => setTimeout(done, 400));
+      await r.continue().catch(() => {});
+    }));
     await page.waitForSelector('.page.library');
-    await until('where you are is kept', async () => (await stateOf(srv)).lastPlace === '#library');
-    await page.context().close();
+    const ctx = page.context();
+    await page.close();
+    await until('the last thing that page had to say', async () => (await stateOf(srv)).lastPlace === '#library');
+    await ctx.close();
     fs.writeFileSync(path.join(srv.archiveDir, 'state.json'), '{"theme": "tac');
     page = await visit();
     await page.waitForSelector('.page.library');
