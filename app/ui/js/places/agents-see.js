@@ -1,10 +1,11 @@
-/* Settings, Agents: what they may read, what was sent to them, and the command that lets each read the archive. */
+/* Settings, Agents: what one may be asked while you write, what they may read, what was sent to them, and the command that lets each read the archive. */
 import { A, agentName, api, date } from '../archive.js';
 import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
-import { choice, markChoice, toast } from '../pieces.js';
+import { choice, markChoice, pick, toast } from '../pieces.js';
 import { hrefFor } from '../router.js';
 import { keyLabel } from '../commands.js';
+import { ASKS, setWhileWriting, whileWriting } from '../while-writing.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
@@ -137,6 +138,22 @@ export function mayRead(host) {
   Promise.all([take(), api('GET', '/api/notes/import/obsidian/reports').then(({ reports }) => {
     for (const r of reports) for (const f of [...(r.privacy?.excludedFolders || []), ...(r.privacy?.allowedFolders || [])]) vaults.add(f.toLowerCase());
   }).catch(() => {})]).then(draw).catch(e => list.replaceChildren(h('p', { class: 'see-none' }, e.message)));
+}
+
+// ---------- while you write ----------
+const A_DAY = [20, 40, 60, 100, 200];
+export function writing(host) {
+  const draw = (now, held) => {
+    const answer = choice('While you write', [['no', 'No'], ['yes', 'Yes']], now.allowed === null ? '' : now.allowed ? 'yes' : 'no', id => { if (now.allowed !== (id === 'yes')) set({ allowed: id === 'yes' }); });
+    if (now.allowed === null) answer.firstChild.tabIndex = 0;
+    const days = [...new Set([...A_DAY, now.ceiling])].sort((a, b) => a - b).map(n => [n, `${n} a day`]);
+    host.replaceChildren(h('div', { class: 'see-writing' }, h('p', null, ASKS), answer),
+      ...(now.allowed ? [h('div', { class: 'see-day' }, pick('While you write', days, now.ceiling, n => set({ ceiling: n })), h('span', { class: 'set-soft' }, `${now.usedToday} today`), now.trouble ? h('span', { class: 'set-soft' }, now.trouble) : null)] : []));
+    if (held) host.querySelector(held)?.focus({ preventScroll: true });
+  };
+  let last = null;
+  const set = change => { const held = 'ceiling' in change ? '.see-day button' : `[data-id=${change.allowed ? 'yes' : 'no'}]`; return setWhileWriting(change).then(now => draw(last = now, held)).catch(e => { toast(e.message, 6000); draw(last, held); }); };
+  whileWriting().then(now => draw(last = now)).catch(e => host.replaceChildren(h('p', { class: 'see-none' }, e.message)));
 }
 
 // ---------- what was sent ----------
