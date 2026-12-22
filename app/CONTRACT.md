@@ -29,7 +29,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   manuscripts/<ms-id>/versions/text/<nn>-<hash>.md    their words, each text kept once
   .alexandria/undo/<ms-id>.json           undo cache (not backed up); deleting it loses only the undo history
   .trash/<timestamp>-<unique>-<relative-path>   removed or superseded archive files moved here instead of deleted
-  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files append in natural order)
+  manuscripts/<ms-id>/manuscript.json, <nn>-<slug>.md  chapters follow the order of the `chapters` array in `manuscript.json` (undeclared `.md` files, whatever their name except `README.md`, append in natural order)
   memory/yours/<yyyy-mm-dd>-<slug>.md  front matter + body
   memory/notes/<folder>/<name>.md      free linked notes, plain text files, and attachments in nested folders
   memory/agents/<agent>/*.jsonl        what each agent keeps ({ id, agent, kind, claim, about, sure, confidence, evidence, history, status, reply, replies })

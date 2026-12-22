@@ -341,12 +341,25 @@ export async function listDiskChapterNs(msDir, dirEntries = null) {
   return ns;
 }
 
+/** What the name of a file added by hand says: its number, if it begins with one, and the title in the rest. */
+function readChapterName(fileName) {
+  const whole = fileName.replace(/\.md$/i, '');
+  const m = /^(\d{1,3})(?:[\s._-]+(.*))?$/.exec(whole);   // more digits are a date or a year
+  const n = m && Number(m[1]) >= 1 ? Number(m[1]) : null;
+  const said = (n === null ? whole : m[2] || '').trim(), rest = said.replace(/_+/g, ' ');
+  const typed = /[\s\p{Lu}]/u.test(said);   // typed as a title, not as a file's name
+  const title = typed || /^[\d\s.-]+$/.test(rest) ? rest : rest.replace(/-+/g, ' ').replace(/(^|\s)(\p{Ll})/gu, (_, a, b) => a + b.toUpperCase());
+  return { n, title: title.trim() };
+}
+
 /**
  * Discover `.md` files in `msDir` that are not listed in `manuscript.json` and
  * distinguish hand-added writing from leftovers of an interrupted save:
- * - A file whose `n` is already listed under another filename is a leftover.
+ * - A file named as the app names them, whose `n` is already listed under another filename, is a leftover.
  * - A file whose exact bytes already stand in `<archive>/.trash/` for this manuscript is a leftover.
- * - Anything else is somebody's writing and is returned in natural order.
+ * - `README.md` is about the folder and is left alone.
+ * - Anything else is somebody's writing and is returned in natural order, whatever its name. A file with no number,
+ *   or with one that is taken, gets the next free number.
  */
 export async function discoverUnlistedChapters(
   archiveDir,
@@ -369,30 +382,30 @@ export async function discoverUnlistedChapters(
   const candidates = [];
   for (const fileName of mdFiles) {
     if (usedMdFiles.has(fileName) || usedFileNamesNfc.has(fileName.normalize('NFC'))) continue;
-    const numMatch = /^(\d+)(?:-(.*))?\.md$/i.exec(fileName);
-    if (!numMatch) {
-      // Not a chapter filename (e.g. README.md): leave it alone.
-      continue;
-    }
-    const parsedN = parseInt(numMatch[1], 10);
-    if (!Number.isInteger(parsedN) || parsedN < 1 || parsedN > MAX_CHAPTER_N) {
-      // Not a valid chapter number (e.g. date-named 20261221.md): leave it alone.
-      continue;
-    }
-    if (declaredNs.has(parsedN)) {
+    if (/^readme\.md$/i.test(fileName)) continue;
+    const ours = /^(\d+)(?:-.*)?\.md$/i.exec(fileName);
+    if (ours && declaredNs.has(parseInt(ours[1], 10))) {
       // Leftover from an interrupted rename: this chapter number is already listed under another file.
       continue;
     }
-    candidates.push({ fileName, numMatch, parsedN });
+    candidates.push({ fileName, ...readChapterName(fileName) });
   }
 
   if (candidates.length === 0) return [];
 
   const trashedRevs = await listTrashedChapterRevs(archiveDir, msId);
+  // Files that say their number come first, so that one without a number never takes it from them.
   const usedNums = new Set(declaredNs);
+  const nOf = new Map();
+  for (const c of candidates) {
+    if (c.n === null || usedNums.has(c.n)) continue;
+    usedNums.add(c.n);
+    nOf.set(c.fileName, c.n);
+  }
+  let nextFree = Math.max(nextNHint, 1, ...[...usedNums].map((n) => n + 1));
   const discovered = [];
 
-  for (const { fileName, numMatch, parsedN } of candidates) {
+  for (const { fileName, title: named } of candidates) {
     const fullPath = safeResolve(msDir, fileName);
     let buf;
     try {
@@ -407,15 +420,9 @@ export async function discoverUnlistedChapters(
       continue;
     }
 
-    let n = parsedN;
-    while (usedNums.has(n)) n++;
+    const n = nOf.get(fileName) ?? nextFree++;
     if (n > MAX_CHAPTER_N) continue;
-    usedNums.add(n);
-
-    const rawSlug = numMatch && numMatch[2] ? numMatch[2] : path.basename(fileName, '.md');
-    const title =
-      rawSlug.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()).trim() ||
-      `Chapter ${n}`;
+    const title = named || `Chapter ${n}`;
     const text = buf.toString('utf8');
 
     discovered.push({
