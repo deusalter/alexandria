@@ -11,6 +11,7 @@ import { ensureArchiveLayout } from '../server/archive.mjs';
 import { atomicWriteJson, safeResolve } from '../server/fs-atomic.mjs';
 import { languageOf } from '../server/dictionary/lookup.mjs';
 import { unmarked } from '../server/dictionary/stardict.mjs';
+import { headwords } from '../server/dictionary/latin.mjs';
 import { keyOf, listYours, lookupYours, releaseYours } from '../server/dictionary/yours.mjs';
 
 let failed = 0;
@@ -124,7 +125,36 @@ try {
   await check('an inflected word is found through the dictionary’s own list of forms, and not otherwise', async () => {
     const { entries } = await look('cecini', 'la');
     assert.deepEqual(entries.map((e) => [e.word, e.form]), [['cano', 'cecini']]);
-    assert.deepEqual((await look('canimus', 'la')).entries, []);
+    // λόγοις is a form of λόγος too, but Greek has no table: only what the dictionary lists is found.
+    assert.deepEqual((await look('λόγοις', 'grc')).entries, []);
+  });
+
+  await check('the table of Latin forms knows what a form may be of, and is small', async () => {
+    for (const [form, head] of [['amauit', 'amo'], ['uirum', 'uir'], ['fato', 'fatum'], ['fuerunt', 'sum'], ['cecini', 'cano'], ['regibus', 'rex'], ['armis', 'arma'],
+      ['hortatur', 'hortor'], ['eius', 'is'], ['cuius', 'qui'], ['tulit', 'fero'], ['potest', 'possum'], ['duobus', 'duo'], ['tribus', 'tres'], ['eunt', 'eo']]) {
+      assert.ok(headwords(form).includes(head), `${form}: ${headwords(form)}`);
+    }
+    for (const nothing of ['xyzzy', '', 'a0', 'zzzzzzzz', '__proto__']) assert.deepEqual(headwords(nothing), [], nothing);
+    const { size } = await fs.stat(new URL('../server/dictionary/latin-forms.bin', import.meta.url));
+    assert.ok(size < 3_000_000, `${size} bytes`);
+  });
+
+  await check('an inflected Latin word reaches your dictionary though it lists no forms, and only in Latin', async () => {
+    const dir = path.join(dictionaries, 'la', 'bare');
+    await stardict(dir, 'bare', [['amo', 'to love'], ['uir', 'a man'], ['uirus', 'slime'], ['fatum', 'fate'], ['canis', 'a dog'], ['cano', 'to sing'], ['quoque', 'also']]);
+    const bare = async (word) => (await look(word, 'la')).entries.filter((e) => e.source === 'bare dictionary').map((e) => [e.word, e.form]);
+    assert.deepEqual(await bare('amavit'), [['amo', 'amavit']]);
+    assert.deepEqual(await bare('virum'), [['uir', 'virum'], ['uirus', 'virum']]);
+    assert.deepEqual(await bare('fato'), [['fatum', 'fato']]);
+    assert.deepEqual(await bare('canis'), [['canis', undefined], ['cano', 'canis']], 'the word itself comes first');
+    assert.deepEqual(await bare('virumque'), [['uir', 'virumque'], ['uirus', 'virumque']]);
+    assert.deepEqual(await bare('quoque'), [['quoque', undefined]]);
+    assert.deepEqual(await bare('xyzzyque'), []);
+    // The same letters in a French dictionary are a French word.
+    await fs.writeFile(path.join(dictionaries, 'fr', 'latin.tsv'), 'amo\tnot French\n');
+    assert.equal((await look('amavit', 'fr')).entries.length, 0);
+    await fs.rm(path.join(dictionaries, 'fr', 'latin.tsv'));
+    await fs.rm(dir, { recursive: true });
   });
 
   await check('Latin is found however i, j, u and v are written, and homographs are all given', async () => {
@@ -198,7 +228,7 @@ try {
     assert.deepEqual([body.language.code, body.dictionary, body.found], ['la', true, true]);
     assert.deepEqual(body.entries.map((e) => e.source), ['lewis dictionary']);
     assert.ok(body.skipped.length);
-    const none = await get('lookup?word=amor&workId=w-aeneid&places=0');
+    const none = await get('lookup?word=rosa&workId=w-aeneid&places=0');
     assert.deepEqual([none.dictionary, none.found, none.entries], [true, false, []]);
   });
 

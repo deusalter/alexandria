@@ -1,6 +1,6 @@
-# The built-in dictionary (`english.bin`)
+# The built-in dictionary (`english.bin`) and the Latin forms (`latin-forms.bin`)
 
-Packed by `app/scripts/build-dictionary.mjs` from two published dictionaries. No definition in it is written by this project or by a model.
+Packed by `app/scripts/build-dictionary.mjs` from two published dictionaries. No definition in it is written by this project or by a model. The Latin table holds no definitions at all.
 
 ## Open English WordNet 2025+
 
@@ -46,3 +46,27 @@ Princeton University and LICENSEE agrees to preserve same.
 Public domain.
 
 Kept: the entries for words WordNet does not have, for the small words that hold a sentence together, and for words it marks obsolete, archaic or poetic, with their senses, notes, etymologies and quotations. Changed here: the pronunciation respelling that opens each entry is left out, lines are rejoined, and a few letters the transcription left as character codes are restored (`□` where the code is not known).
+
+## Whitaker’s Words
+
+The Latin word list and endings of William A. Whitaker’s WORDS, <https://github.com/mk270/whitakers-words>.
+
+Changed here: every stem has been given its endings once, and only the forms and their headwords are kept. No meanings.
+
+```
+WORDS, a Latin dictionary, by Colonel William Whitaker (USAF, Retired)
+
+Copyright William A. Whitaker (1936-2010)
+
+This is a free program, which means it is proper to copy it and pass
+it on to your friends. Consider it a developmental item for which
+there is no charge. However, just for form, it is Copyrighted
+(c). Permission is hereby freely given for any and all use of program
+and data. You can sell it as your own, but at least tell me.
+
+This version is distributed without obligation, but the developer
+would appreciate comments and suggestions.
+
+All parts of the WORDS system, source code and data files, are made freely
+available to anyone who wishes to use them, for whatever purpose.
+```
