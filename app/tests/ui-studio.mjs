@@ -19,7 +19,7 @@ const checks = [
   () => check('nothing written yet: a title begins a manuscript, and what you type is a file', async () => {
     const a = await t.archive(null), p = await open(a); await p.fill('.begin-title', 'The Salt Bench'); await p.keyboard.press('Enter'); await here(p); await p.waitForFunction(() => document.activeElement.closest('.cm-content'));
     await p.keyboard.type('Low Water'); await p.keyboard.press('Enter'); await p.keyboard.type('The "tide" went out.'); await p.keyboard.press('Enter'); await p.keyboard.type('Nobody saw it.');
-    await p.waitForFunction(() => document.querySelector('.read-n').textContent === '7 words'); const dir = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0], file = () => fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(dir + '/' + f, 'utf8'))[0];
+    await p.waitForFunction(() => document.querySelector('.read-n')?.textContent === '7 words'); const dir = a.dir + '/manuscripts/' + fs.readdirSync(a.dir + '/manuscripts')[0], file = () => fs.readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => fs.readFileSync(dir + '/' + f, 'utf8'))[0];
     await within(() => file()?.trim() === 'The “tide” went out.\n\nNobody saw it.', 'the words in the file'); await within(() => JSON.parse(fs.readFileSync(dir + '/manuscript.json')).chapters[0].title === 'Low Water', 'its name');
     await p.reload(); await here(p); equal(await caret(p), 'saw it.'.padStart(8), 'the caret where it was'); equal(await p.evaluate(() => location.hash.endsWith('/01')), true, 'the address');
   }),

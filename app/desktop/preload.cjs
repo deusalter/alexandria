@@ -50,7 +50,7 @@ contextBridge.exposeInMainWorld('alexandriaDesktop', desktopApi);
 
 // ---------- 1. Crash recovery hydration (runs before page scripts) ----------
 const hydratedChIds = new Set();
-const UNSAVED = 'alexandria.unsaved.'; // where the Studio keeps the words of a manuscript that are not in the archive yet
+const UNSAVED = 'alexandria.unsaved'; // where the page keeps words that are not in the archive yet: '.<manuscript>' and '-notes'
 const keptUnsaved = new Set();
 
 function hydrateRecoveredDrafts() {
@@ -330,7 +330,7 @@ function findOpenUnsavedComposers() {
   return fields;
 }
 
-// The Studio's unsaved words are copied here too: its own storage belongs to the port, which is another one each time.
+// The page's unsaved words are copied here too: its own storage belongs to the port, which is another one each time.
 function copyUnsaved(sync = false) {
   const now = new Set();
   for (let i = 0; i < window.localStorage.length; i++) {
@@ -338,7 +338,7 @@ function copyUnsaved(sync = false) {
     if (!name || !name.startsWith(UNSAVED)) continue;
     const key = 'unsaved:' + name.slice(UNSAVED.length), text = window.localStorage.getItem(name);
     let words = {};
-    try { words = JSON.parse(text).texts || {}; } catch { /* not the Studio's */ }
+    try { words = JSON.parse(text); if (name !== UNSAVED + '-notes') words = words.texts || {}; } catch { /* not ours */ }
     if (!Object.keys(words).length) continue;
     now.add(key);
     const payload = { key, title: '', text, route: window.location.hash || '', capturedAt: Date.now() };
@@ -375,6 +375,7 @@ function closeStudio() {
 ipcRenderer.on('desktop:prepare-close', (_event, opts) => {
   // A note in a margin is saved when it is left.
   if (document.activeElement && document.activeElement.matches('.nt')) document.activeElement.blur();
+  copyUnsaved(true);
   if (closeStudio()) return;
   const freeze = Boolean(opts && opts.freeze);
   const info = syncTrackedEditor();

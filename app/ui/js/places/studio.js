@@ -11,7 +11,7 @@ import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { mount as openStudio } from '../../studio/index.js';
-import { asset, remember } from './reader.js';
+import { asset, remember, unsaved } from './reader.js';
 
 // Kept when the place is drawn again (another theme, an agent's arrangement), so the caret stays where it was.
 let now = null; // { host, arg, studio, page, leaving }
@@ -27,7 +27,7 @@ const isShown = id => { const el = document.getElementById(id); return el && !el
 const context = shell => ({
   A, store, local: window.localStorage, api, remarks, go,
   // The Reader beside the manuscript: the same book, the same marks.
-  reader: { A, api, go, asset, scale: () => scale, remember: (...a) => { wrote = true; remember(...a); }, empty() {} },
+  reader: { A, api, go, asset, local: window.localStorage, session: window.sessionStorage, unsaved, scale: () => scale, remember: (...a) => { wrote = true; remember(...a); }, empty() {} },
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
@@ -38,7 +38,7 @@ const context = shell => ({
   quiet: yes => document.body.classList.toggle('writing', yes),
   over: () => goToOpen() || askOpen() || ['keys', 'theme-menu', 'hand'].some(isShown),
   made: () => refresh(),
-  unsaved: () => dispatchEvent(new Event('ax:unsaved')),
+  unsaved,
   kept(m) { wrote = true; const x = A.manuscripts.find(y => y.id === m.id); if (x) Object.assign(x, { title: m.title, words: m.words, targetWords: m.targetWords }); },
 });
 
@@ -68,7 +68,7 @@ function close() {
 
 /* The desktop app asks for the last words before its window closes, with 'ax:save'. The answer stands on the page:
    data-saved is "no" while they are on their way, then "yes" or "error". Words that are not in the archive are kept in
-   localStorage under alexandria.unsaved.<manuscript>; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
+   localStorage under alexandria.unsaved.<manuscript>, notes under alexandria.unsaved-notes; 'ax:unsaved' says that they changed, and the desktop app keeps a copy. */
 let parting = null; // the last words of a manuscript you have just left
 addEventListener('ax:save', async () => {
   const words = [parting, now?.studio.save?.()].filter(Boolean), root = document.documentElement;

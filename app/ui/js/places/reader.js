@@ -40,10 +40,12 @@ export function remember(action, a) {
   emit('archive:changed', { changes: [{ kind: 'annotation', action, id: a.id, workId: at.workId, textId: at.textId }] });
 }
 
+// Words that are not in the archive yet have changed: the desktop app keeps a copy of them.
+export const unsaved = () => dispatchEvent(new Event('ax:unsaved'));
 export const asset = (work, src) => (src && src.startsWith('/') ? src : `/api/works/${encodeURIComponent(work)}/assets/${src}`);
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, api, remember, glosses, go, local: window.localStorage, session: window.sessionStorage,
+  A, store, api, remember, glosses, go, local: window.localStorage, session: window.sessionStorage, unsaved,
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',

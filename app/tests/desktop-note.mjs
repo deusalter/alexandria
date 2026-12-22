@@ -22,8 +22,8 @@ else {
     await page.evaluate((id) => { location.hash = `#reader/${id}`; }, dir); await page.waitForSelector('.book .blk', { timeout: 15000 });
     return { app, page, gone: new Promise((r) => app.process().once('exit', r)) };
   };
-  const note = async (page, words) => {
-    await page.evaluate(() => { const el = [...document.querySelectorAll('.book .blk')].find((b) => b.textContent.length > 60), s = getSelection(), r = document.createRange(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); });
+  const note = async (page, words, nth = 0) => {
+    await page.evaluate((n) => { const el = [...document.querySelectorAll('.book .blk')].filter((b) => b.textContent.length > 60)[n], s = getSelection(), r = document.createRange(); r.selectNodeContents(el); s.removeAllRanges(); s.addRange(r); }, nth);
     await page.keyboard.press('n'); await page.waitForFunction(() => document.activeElement?.classList.contains('nt')); await page.keyboard.type(words);
   };
   const close = async (t) => { await t.app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows()[0]; setTimeout(() => w.close(), 0); }); let timer; const left = await Promise.race([t.gone.then(() => true), new Promise((r) => { timer = setTimeout(() => r(false), 15000); })]); clearTimeout(timer); ok(left, 'the app has closed'); };
@@ -37,6 +37,10 @@ else {
     await runner.check('and stands on its page when the app opens again', async () => {
       t = await start(); await t.page.waitForSelector('.book .nt >> text=Written as the window closed', { timeout: 10000 }); await close(t); t = null;
       equal(saved().length, 1, 'still one');
+    });
+    await runner.check('a note the archive would not take is there when the app opens again', async () => {
+      t = await start(); await t.page.route('**/api/annotations*', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"Disk full"}' })); await note(t.page, 'Refused at first', 1); await close(t); t = null; equal(saved().length, 1, 'not in the archive');
+      t = await start(); await t.page.waitForSelector('.book .nt >> text=Refused at first', { timeout: 15000 }); await close(t); t = null; equal(saved().filter((n) => n === 'Refused at first').length, 1, 'kept, once');
     });
   } finally { if (t) await t.app.close().catch(() => {}); fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
