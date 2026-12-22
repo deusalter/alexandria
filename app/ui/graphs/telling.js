@@ -107,7 +107,7 @@ One JSON object:
 { "graph": "${name}", "title": "two to six words, as a painter would name it", "colours": { "yourname": "#rrggbb", … up to 16 }, "names": { "yourname": "formula", … up to 24 },
   ${Object.keys(PARTS[name])
     .map(p => `"${p}": { … }`)
-    .join(', ')}, "reason": "one short sentence to the person: what they see and what it shows about their things" }
+    .join(', ')}, "reason": "one or two short sentences to the person, 200 characters at most: what they see, and what it shows about their things" }
 Each part holds formulas, one for each thing it gives. Leave out a part, or a thing it gives, and the app draws it as it does now.
 
 ${WRITING}

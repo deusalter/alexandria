@@ -9,7 +9,8 @@ import { pictures } from './easel.js';
 
 /** The graphs an agent can make look another way so far. */
 export const PAINTED = { planet: 'Planet', cloisonne: 'Cloisonné', murmuration: 'Murmuration' };
-const LOOKS = 2; // how often it sees what it made
+const LOOKS = 2, // how often it sees what it made
+  MENDS = 3; // and how often what cannot be drawn goes back to it
 const heard = new Set();
 /** Calls fn when one is kept, thrown away or worn, and at every step of the one being made. Returns how to stop. */
 export const onChange = fn => (heard.add(fn), () => heard.delete(fn));
@@ -71,7 +72,7 @@ export function wear(c) {
 
 // ---------- the one being made ----------
 /** { agent, graph, wish, title, colours: [[name, hex]], look, draft, failed, stop() } or null. draft: an address of the
-    picture it is looking at. */
+    picture it is looking at; look: how often it has seen what it made. */
 export let making = null;
 
 const inBase64 = blob =>
@@ -134,9 +135,14 @@ export async function make({ agent, graph, wish = '' }) {
       best = null,
       picture = plain,
       said = {};
-    for (let round = 0; round <= LOOKS; round++) {
-      m.look = round;
-      if (round) m.colours = [];
+    const refuse = (why, attempt) => {
+      said = { refused: why, attempt };
+      picture = plain;
+      refusals++;
+    };
+    let refusals = 0;
+    while (m.look <= LOOKS && refusals < MENDS) {
+      m.colours = [];
       changed('making');
       const answer = await look(m, {
         agent,
@@ -145,12 +151,11 @@ export async function make({ agent, graph, wish = '' }) {
         nameless: !names,
         picture: await inBase64(picture),
         ...said,
-        ...(round ? { round, rounds: LOOKS } : {}),
+        ...(m.look ? { round: m.look, rounds: LOOKS } : {}),
       });
       if (answer.done) break;
       if (answer.refused) {
-        said = { refused: answer.refused, attempt: answer.attempt };
-        picture = plain;
+        refuse(answer.refused, answer.attempt);
         continue;
       }
       try {
@@ -160,9 +165,9 @@ export async function make({ agent, graph, wish = '' }) {
         if (m.draft) URL.revokeObjectURL(m.draft);
         m.draft = URL.createObjectURL(large);
         m.title = good.title;
+        m.look++;
       } catch (e) {
-        said = { refused: e.message, attempt: answer.composition };
-        picture = plain;
+        refuse(e.message, answer.composition);
       }
       if (m.ctrl.signal.aborted) return null;
     }

@@ -3,7 +3,7 @@
    and press an agent's name. While it works its colours come into the drawing, and the picture comes out of the blur. */
 import { agentName } from '../archive.js';
 import { agentsHere } from '../ask.js';
-import { h, lead, picture } from '../dom.js';
+import { h, picture } from '../dom.js';
 import { onKey } from '../keys.js';
 import { choice, toast } from '../pieces.js';
 import { go } from '../router.js';
@@ -127,7 +127,7 @@ export function picturesPlace(main, flown) {
         'div',
         { class: 'sh-say mk-agent even', 'data-agent': c.agent },
         h('span', { class: 'mk-name', 'data-agent': c.agent }, agentName(c.agent)),
-        c.reason ? h('p', null, lead(c.reason, 26).lead) : null,
+        c.reason ? h('p', null, c.reason) : null,
       ),
       h(
         'div',
@@ -260,7 +260,7 @@ export function picturesPlace(main, flown) {
         draft.hidden = !m.draft;
         if (m.draft && draft.src !== m.draft) draft.src = m.draft;
         draft.dataset.look = m.look;
-        const doing = m.look ? 'looks at it' : 'is painting';
+        const doing = m.draft ? 'looks at it' : 'is painting';
         if (who.dataset.doing !== doing + m.agent)
           who.replaceChildren(
             h('p', { role: 'status' }, h('span', { class: 'mk-name', 'data-agent': m.agent }, agentName(m.agent)), ` ${doing}`),
