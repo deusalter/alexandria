@@ -2,7 +2,7 @@
 
 An agent can make the graph beautiful in a way nobody drew beforehand. It does not choose from a list, and it does not hand over a program: it writes a few **formulas** over what is true of the things in your archive, and the app draws them.
 
-This file says what a formula is. How a composition is put together, kept and handed on is added here as it is built.
+A **composition** is a look for one graph: a few colours and a few formulas, with a title, signed by the agent that made it. You leaf through those you have as pictures of your own graph, and wear one.
 
 ## A formula
 
@@ -49,3 +49,40 @@ The newer a thing, the more ember it has, and each breathes slowly in its own ti
 - **Nothing flashes.** Whatever is drawn may go up and down three times a second at most. This is found from the formula for the worst case, not by watching, so it can refuse a little too much and never too little. `tests/formula.mjs` counts how often many formulas truly go up and down, and compares.
 - **Nothing breaks the drawing.** Dividing by nothing, a root of less than nothing and the like come to a plain number.
 - **A small text stays a small shader.** At most 1,200 characters, 60 levels, 16 colours in a row, and numbers up to a million.
+
+## A composition
+
+```json
+{
+  "graph": "murmuration",
+  "title": "Embers over a cold estuary",
+  "colours": { "ash": "#3b3f46", "ember": "#ff7a2f" },
+  "names": { "heat": "(1 - read)^2" },
+  "bird": { "colour": "mix(ash, ember, heat)", "light": "heat" },
+  "reason": "What you read last still glows."
+}
+```
+
+- `colours` are at most 16, and `names` at most 24: a name is a formula that others may use.
+- Each graph has **parts**: the land, the sea, the sky and the ties of the Planet, the panes and the ground of Cloisonné, the birds and the sky of Murmuration. What can be said about a part, and what is true there, is in `PARTS` in `app/ui/graphs/composed.js`. A part that is not named stays as it is.
+- Text is never a formula's business. The names of your books keep the graph's own ink and halo.
+
+## How one is made
+
+You open *Pictures* in the Graph (`#graph/pictures`, or `P`), write what you have in mind or nothing, and press an agent's name.
+
+1. The app draws your graph out of sight and takes a picture of it (`window.graph.picture()`, `app/ui/graphs/picture.js`).
+2. The agent gets the vocabulary, your groups in numbers with their names, your wish and the picture (`app/ui/graphs/telling.js`). What you marked never to be sent is left out, and then the picture carries no names at all. What was sent is listed in Settings, *Sent*.
+3. What comes back is read and checked by the server before anything is drawn. If it is refused, the agent is told why, with what it wrote.
+4. The app draws it, takes the picture, and the agent looks at what it made. It mends it or says it is done: twice at most.
+5. Only then is it shown sharp, and kept.
+
+An agent that looks and thinks takes from one minute to several. You can do something else meanwhile, or stop it: then nothing is kept.
+
+## How they are kept
+
+Two files a person can open, in the archive's `compositions/`: `<title>.json`, and `<title>.jpg`, the picture of it on your graph. The endpoints are in `app/CONTRACT.md`.
+
+- *Wear* puts it on your graph, in every theme, until you wear another, take it off or choose a graph by its name.
+- *Hand on* gives you the `.json` without what is yours: no groups, no wish, no reason. *From a file* on the blank sheet takes one in and draws it on your own graph.
+- *Throw away* moves both files to the archive's trash.

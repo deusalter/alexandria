@@ -351,6 +351,7 @@ export function picturesPlace(main, flown) {
   return {
     destroy() {
       gone = true;
+      clearTimeout(resting);
       off();
       removeEventListener('resize', stay);
     },

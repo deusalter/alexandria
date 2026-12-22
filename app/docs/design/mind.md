@@ -117,6 +117,16 @@ An agent that cannot do what was asked says so in one sentence and changes nothi
 - While it moves it holds 60 frames a second on an ordinary laptop, at every size below.
 - **No books:** the name of the place, and *Import*. **One:** a drawing of that book, its chapters and what you marked. **Ten:** every book is named. **Five hundred:** names appear for groups first, then books, then passages, as you come closer. Names never overlap.
 
+## The pictures of the Graph
+
+An agent can make a graph look like nothing that was drawn beforehand ([COMPOSITIONS.md](../COMPOSITIONS.md)). What it made is looked at, not read about.
+
+- They are large pictures of **your** graph, one after another, as wide as the window lets them be, with the edges of the next and the last to be seen. No list of names and no grid.
+- Under a picture stand its title, whose hand it is with a sentence of what it was after, and three words: *Throw away*, *Hand on*, *Wear*.
+- The first sheet is blank: your graph in pencil on the theme's paper. What you have in mind is written where the title of a picture stands, and pressing an agent's name signs it.
+- While the agent works, each colour it mixes runs into the pencil drawing as a wash. Its first draft is seen only out of focus, the second more clearly, and sharp only what it was content with.
+- When you wear one, the sheet grows into the graph.
+
 ## Every screen, before it is done
 
 1. At none, one, and more than you can count.

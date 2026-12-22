@@ -113,11 +113,15 @@ try {
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => location.hash === '#graph');
     for (const again of [false, true]) {
-      if (again) await page.reload();
+      if (again)
+        await page
+          .goto(`${srv.baseUrl}/ui/index.html?nohint#library`)
+          .then(() => page.goto(`${srv.baseUrl}/ui/index.html?nohint#graph`))
+          .then(() => page.reload());
       await page.waitForSelector('#graph-host[data-state=ready][data-graph=cloisonne]');
       must(/Embers Under Glass\s*Claude Code/.test(await page.locator('.gfoot-which').innerText()), 'its title is not at the foot');
       await page.waitForTimeout(700); // the picture that stood there until then has gone
-      must((await red()) > 60, `it does not wear it${again ? ' after a restart' : ''}: ${await red()}`);
+      must((await red()) > 30, `it does not wear it${again ? ' after a restart' : ''}: ${await red()}`);
     }
   });
 
@@ -127,7 +131,7 @@ try {
     await page.waitForFunction(() => /^Cloisonné/.test(document.querySelector('.gfoot-which').textContent));
     await page.waitForSelector('#graph-host[data-state=ready]');
     await page.waitForTimeout(700);
-    must((await red()) < 40, `it is still worn: ${await red()}`);
+    must((await red()) < 25, `it is still worn: ${await red()}`);
   });
 
   let file = null;

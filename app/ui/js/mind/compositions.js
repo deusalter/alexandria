@@ -40,6 +40,7 @@ export async function throwAway(c) {
   return async () => {
     const back = await keep(c, c.agent, c.wish, picture);
     if (was) wear(back);
+    return back;
   };
 }
 /** The file to hand to somebody else, and one that somebody handed to you: it is drawn on your graph, and kept. */
