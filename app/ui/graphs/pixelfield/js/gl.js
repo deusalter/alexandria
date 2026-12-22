@@ -4,6 +4,8 @@
 // GL_LINES in a non-multisampled target (Bresenham-clean), particles are integer-sized point sprites
 // snapped to pixel centres, tone is ordered 8x8 Bayer dither anchored to the world grid.
 
+import { beginPrograms } from '../../programs.js';
+
 export const IDX = { PAPER: 0, FIELD: 1, INK: 2, AGENT: 3, RED: 4, DUST: 5 };
 
 const BAYER = /* glsl */`
@@ -458,43 +460,35 @@ void main(){
 };
 
 // ---------------------------------------------------------------- helpers
-function compile(gl, type, src, name) {
-  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(`${name}: ${gl.getShaderInfoLog(s)}`);
-  return s;
-}
-function program(gl, vs, fs, name) {
-  const p = gl.createProgram();
-  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs, name + '.v'));
-  gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs, name + '.f'));
-  gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(`${name}: ${gl.getProgramInfoLog(p)}`);
-  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-  for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); const nm = info.name.replace(/\[0\]$/, ''); u[nm] = gl.getUniformLocation(p, info.name); }
-  return { p, u };
-}
 const hex = (h) => [1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16) / 255);
 
+// The programs are begun as soon as the canvas is there, while the archive is still on its way (index.html).
+const canvas = document.getElementById('gl');
+const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+const able = !!gl && !!gl.getExtension('EXT_color_buffer_float');
+const programs = able && beginPrograms(gl, {
+  splat: [SRC.splatV, SRC.splatF],
+  field: [SRC.fsTri, SRC.fieldF],
+  dust: [SRC.dustV, SRC.dustF],
+  edge: [SRC.edgeV, SRC.edgeF],
+  node: [SRC.nodeV, SRC.nodeF],
+  mark: [SRC.markV, SRC.markF],
+  flow: [SRC.flowV, SRC.flowF],
+  route: [SRC.routeV, SRC.routeF],
+  pt: [SRC.ptV, SRC.ptF],
+  comp: [SRC.fsTri, SRC.compF],
+});
+
 export class Renderer {
-  constructor(canvas) {
-    const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, preserveDrawingBuffer: false, powerPreference: 'high-performance' });
+  static async open() {
     if (!gl) throw new Error('WebGL2 is not available in this browser.');
-    if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('EXT_color_buffer_float is not available.');
-    this.gl = gl; this.canvas = canvas;
+    if (!able) throw new Error('EXT_color_buffer_float is not available.');
+    return new Renderer(await programs.ready());
+  }
+  constructor(P) {
+    this.gl = gl; this.canvas = canvas; this.P = P;
     this.timer = gl.getExtension('EXT_disjoint_timer_query_webgl2');
     this.queries = []; this.gpuMs = 0;
-    this.P = {
-      splat: program(gl, SRC.splatV, SRC.splatF, 'splat'),
-      field: program(gl, SRC.fsTri, SRC.fieldF, 'field'),
-      dust: program(gl, SRC.dustV, SRC.dustF, 'dust'),
-      edge: program(gl, SRC.edgeV, SRC.edgeF, 'edge'),
-      node: program(gl, SRC.nodeV, SRC.nodeF, 'node'),
-      mark: program(gl, SRC.markV, SRC.markF, 'mark'),
-      flow: program(gl, SRC.flowV, SRC.flowF, 'flow'),
-      route: program(gl, SRC.routeV, SRC.routeF, 'route'),
-      pt: program(gl, SRC.ptV, SRC.ptF, 'pt'),
-      comp: program(gl, SRC.fsTri, SRC.compF, 'comp'),
-    };
     this.vao = gl.createVertexArray();
     this.levels = new Map();
     this.pal = new Float32Array(18); this.palOld = new Float32Array(18);
