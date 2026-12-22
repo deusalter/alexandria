@@ -158,7 +158,7 @@ try {
   });
 
   await runner.check('currency stays plain text while inline math renders as .md-math and code blocks expose data-lang', async () => {
-    const mathTexts = await page.locator('.md-math').allTextContents();
+    const mathTexts = await page.locator('.md-math').evaluateAll(els => els.map(el => el.dataset.math || el.textContent));
     must(mathTexts.includes('E = mc^2'), 'inline math missing: ' + JSON.stringify(mathTexts));
     must(mathTexts.includes('a + b = \\$5'), 'escaped dollar inline math missing: ' + JSON.stringify(mathTexts));
     must(!mathTexts.some(t => t.includes('5 to')), 'currency was misparsed as math: ' + JSON.stringify(mathTexts));
