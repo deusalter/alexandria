@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { ensureDir } from './fs-atomic.mjs';
+import { cleanupStaleTempFiles, contentRevision, ensureDir } from './fs-atomic.mjs';
 import {
   ArchiveIndex,
   retainArchiveIndex,
@@ -75,7 +75,20 @@ export async function ensureArchiveLayout(archiveDir) {
   await ensureDir(base);
   await moveOldMemoryFolder(base);
   await Promise.all(ARCHIVE_DIRS.map((rel) => ensureDir(path.join(base, rel))));
+  await cleanupStaleTempFiles(base).catch(() => {});
   return base;
+}
+
+function attachChapterRevisions(data) {
+  if (!data || !Array.isArray(data.manuscripts)) return data;
+  for (const ms of data.manuscripts) {
+    if (!ms || !Array.isArray(ms.chapters)) continue;
+    for (const ch of ms.chapters) {
+      if (!ch || typeof ch !== 'object' || 'revision' in ch) continue;
+      ch.revision = ch.file ? contentRevision(typeof ch.rawText === 'string' ? ch.rawText : '') : null;
+    }
+  }
+  return data;
 }
 
 /**
@@ -88,7 +101,7 @@ export async function loadArchive(archiveDir, { includeBlocks = true, sync = tru
     if (sync) {
       await idx.sync({ force: forceSync });
     }
-    return idx.loadArchiveData({ includeBlocks });
+    return attachChapterRevisions(idx.loadArchiveData({ includeBlocks }));
   });
 }
 
