@@ -11,15 +11,18 @@ const start = async (day, hash = '#morning', theme = 'mordant') => {
   const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', timezoneId: 'Europe/London' }); await authenticateContext(c, srv); await c.clock.install({ time: new Date(day) });
   const p = await c.newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=${theme}&light=day&nohint${hash}`, { waitUntil: 'load' }); return p;
 };
+const quote = 'to keep a chair that nobody sat in', BOOK = [
+  { title: 'Chapter I. On Benchmarks', body: ['Every coast begins with a mark cut into stone above the highest tide, where salt cannot blur the line.', 'The first of them came in a wet spring. It was the custom of that house to keep a chair that nobody sat in, and to set a cup before it. He asked once whose it was, and was given the salt.', 'When fog settled over the outer skerries, the chart held nothing but white paper and a date in pencil.'] },
+  { title: 'Chapter II. White Paper', body: ['Nothing on a nautical chart speaks louder than an empty bay where soundings stop.', 'They went out again in the grey before the others were up, and measured the channel from the one side to the other, and wrote nothing down that they had not both seen. '.repeat(7).trim()] }];
 const stands = (p) => p.waitForSelector('.morning.is-set'), text = (p, sel) => p.locator(sel).first().evaluate((el) => el.textContent.replace(/\s+/g, ' ').trim()), act = (p, name, i = 0) => p.locator('.mn-acts').nth(i).getByRole('button', { name });
 const state = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), kept = (test, msg) => waitForCondition(() => { try { return test(state()); } catch { return false; } }, msg);
 const log = () => { try { return fs.readFileSync(path.join(dir, 'scholar/returns.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)); } catch { return []; } };
 const onKeys = (p, sel) => p.evaluate((sel) => !!document.activeElement?.matches(sel), sel);
 
 try {
-  const { work } = await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub'), tid = (n) => `t-${work.id.slice(2)}-${n}`;
+  const { work } = await importEpubApi(srv.baseUrl, createSampleEpub({ chapters: BOOK }), 'soundings.epub'), tid = (n) => `t-${work.id.slice(2)}-${n}`;
   const blocks = async (n) => { const r = await (await fetch(`${srv.baseUrl}/api/texts/${tid(n)}`, { headers: srv.headers })).json(); return (r.text || r).blocks.filter((b) => b.kind !== 'h' && b.text); };
-  const all = [...(await blocks(1)), ...(await blocks(2))], one = all.find((b) => b.text.split(' ').length > 25), from = one.text.indexOf(' ', 20) + 1, quote = one.text.slice(from, one.text.indexOf(' ', from + 40)), other = all.find((b) => b !== one && b.text.length > 40);
+  const all = [...(await blocks(1)), ...(await blocks(2))], one = all.find((b) => b.text.includes(quote)), from = one.text.indexOf(quote), other = all.find((b) => b.text.startsWith('Nothing on a nautical'));
   const mark = (id, b, start, end, date, note = '') => JSON.stringify({ id, uids: ['u-' + id], workId: work.id, textId: b.id.split(':')[0], target: b.id, block: b.id, start, end, quote: b.text.slice(start, end), kind: note ? 'note' : 'mark', note, date, created: date }) + '\n';
   const note = 'The keeper would say *this*. He never kept a lamp.', file = path.join(dir, 'notes', work.id + '.jsonl'); fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, mark('a-900', one, from, from + quote.length, '2026-10-04', note) + mark('a-901', other, 0, other.text.length, '2026-10-05'));

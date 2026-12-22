@@ -49,7 +49,7 @@ try {
     const p = await start(null, '#library'), pages = await p.evaluate(async () => { const { compose } = await import('/ui/js/morning.js'), out = [], two = [];
       for (const [list, have] of [[out, ['writing', 'reading', 'found', 'question']], [two, ['writing', 'reading']]]) for (let i = 1; i < 29; i++) list.push(compose({ day: `2027-02-${String(i).padStart(2, '0')}`, have, past: [...list], last: 'reading' }));
       return { out, two, one: compose({ day: '2027-02-02', have: ['reading'], past: [{ lead: 'reading', side: 'l' }] }) }; });
-    for (const list of [pages.out, pages.two]) { list.forEach((x, i) => { if (i) assert.notEqual(x.lead, list[i - 1].lead, 'the same thing leads twice running'); const was = list.slice(0, i).findLast((q) => q.lead === x.lead); if (was) assert.notEqual(x.side, was.side, 'the same side'); assert.equal(new Set([x.lead, ...x.order]).size, 4); }); assert.equal(list[0].lead, 'reading', 'where you were last does not lead'); }
+    for (const list of [pages.out, pages.two]) { list.forEach((x, i) => { if (i) assert.notEqual(x.lead, list[i - 1].lead, 'the same thing leads twice running'); const was = list.slice(0, i).findLast((q) => q.lead === x.lead); if (was) assert.notEqual(x.side, was.side, 'the same side'); assert.equal(new Set([x.lead, ...x.order]).size, 5); }); assert.equal(list[0].lead, 'reading', 'where you were last does not lead'); }
     assert.equal(new Set(pages.out.map((x) => x.lead)).size, 4, 'something never leads'); assert.deepEqual([pages.one.lead, pages.one.side], ['reading', 'r']); await p.context().close();
   });
 
