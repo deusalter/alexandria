@@ -447,8 +447,10 @@ function attachNotesWatcher(archiveDir, entry) {
         entry.watchRestartTimer = setTimeout(() => {
           entry.watchRestartTimer = null;
           const cur = dbCache.get(key);
-          if (!cur || cur !== entry || cur.watcher) return;
+          if (!cur || cur !== entry) return;
           attachNotesWatcher(archiveDir, entry);
+          // Nobody was watching since the error: scan once more for files written in that gap.
+          triggerWatcherSync(archiveDir, key, entry);
         }, 500);
         if (typeof entry.watchRestartTimer.unref === 'function') {
           entry.watchRestartTimer.unref();

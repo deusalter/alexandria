@@ -5428,11 +5428,7 @@ export class ArchiveIndex extends EventEmitter {
       this._scheduleWatchSync();
     };
 
-    const onWatchError = (w) => {
-      if (this.closed) return;
-      try { w.close(); } catch {}
-      this._watchers = this._watchers.filter((x) => x !== w);
-      this.watching = this._watchers.length > 0;
+    const rescanAll = () => {
       if (this._coldIndexing.active) {
         for (const scope of ['notes', 'manuscripts', 'memory/yours', 'memory/agents', 'summons', 'state.json']) {
           this._watchDirtyPaths.add(scope);
@@ -5441,12 +5437,22 @@ export class ArchiveIndex extends EventEmitter {
         this._watchNeedsFullScan = true;
       }
       this._scheduleWatchSync();
+    };
+
+    const onWatchError = (w) => {
+      if (this.closed) return;
+      try { w.close(); } catch {}
+      this._watchers = this._watchers.filter((x) => x !== w);
+      this.watching = this._watchers.length > 0;
+      rescanAll();
       if (!this._watchRestartTimer && !this.closed) {
         this._watchRestartTimer = setTimeout(() => {
           this._watchRestartTimer = null;
           if (this.closed) return;
           this.stopWatching();
           this.startWatching();
+          // Nobody was watching since the error: scan once more for files written in that gap.
+          rescanAll();
         }, 500);
         if (typeof this._watchRestartTimer.unref === 'function') {
           this._watchRestartTimer.unref();

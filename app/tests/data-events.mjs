@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Server-Sent Events (GET /api/events) live archive change stream test suite.
 import assert from 'node:assert/strict';
+import nodeFs from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
 import { startServer } from '../server/index.mjs';
 import { ensureArchiveLayout, getActiveArchiveIndex, beginArchiveMutation, endArchiveMutation } from '../server/archive.mjs';
+import { flushAndCloseNoteIndex, syncNoteIndex } from '../server/notes/index-db.mjs';
 import { atomicWriteFile, atomicWriteJson } from '../server/fs-atomic.mjs';
 import { createManuscript } from '../server/writes.mjs';
 
@@ -515,6 +517,76 @@ async function run() {
         if (!foundAfterErr) await new Promise((r) => setTimeout(r, 120));
       }
       assert.equal(foundAfterErr, true, 'Files written after a watcher error must still be indexed');
+
+      // The gap itself: a file written once the error's own scan is done, before the watcher is back.
+      let writtenInGap = false;
+      activeIdx._doSync = async (opts) => {
+        const isErrorScan = activeIdx._watchNeedsFullScan;
+        const res = await origDoSync(opts);
+        if (isErrorScan && !writtenInGap) {
+          activeIdx._doSync = origDoSync;
+          nodeFs.writeFileSync(
+            path.join(yoursDir, '2025-06-02-in-the-gap.md'),
+            '---\nid: h-in-watch-gap\ndate: 2025-06-02\ntitle: In The Gap\n---\n\nWritten while nothing watched.\n'
+          );
+          writtenInGap = true;
+        }
+        return res;
+      };
+      activeIdx._watchers[0].emit('error', new Error('simulated watch error'));
+      // Ask nothing until the watcher is back: without one, every request scans by itself and hides the gap.
+      const gapFound = Date.now() + 8000;
+      while (Date.now() < gapFound && !(writtenInGap && activeIdx.watching)) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      let foundInGap = false;
+      while (Date.now() < gapFound && !foundInGap) {
+        const corp = await (await fetch(`${base}/api/corpus.json`, { headers: authHeaders })).json();
+        foundInGap = (corp.memories || []).some((m) => m.id === 'h-in-watch-gap');
+        if (!foundInGap) await new Promise((r) => setTimeout(r, 120));
+      }
+      assert.equal(writtenInGap, true, 'Expected a scan after the watcher error');
+      assert.equal(foundInGap, true, 'A file written between a watcher error and its restart must still be indexed');
+    });
+
+    // 4c. The notes index has its own watcher, with the same gap between its error scan and its restart
+    await check('a note written while the notes watcher is down is still indexed', async () => {
+      const gapArchive = await fs.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-gap-'));
+      const gapNotes = path.join(gapArchive, 'memory', 'notes');
+      await fs.mkdir(gapNotes, { recursive: true });
+      await fs.writeFile(path.join(gapNotes, 'Before.md'), '# Before\n');
+      const origWatch = nodeFs.watch;
+      const watchers = [];
+      let writeBeforeNextWatch = false;
+      let writtenInGap = false;
+      nodeFs.watch = (...args) => {
+        if (writeBeforeNextWatch && path.resolve(String(args[0])) === path.resolve(gapNotes)) {
+          writeBeforeNextWatch = false;
+          nodeFs.writeFileSync(path.join(gapNotes, 'InTheGap.md'), '# In the gap\n');
+          writtenInGap = true;
+        }
+        const w = origWatch.apply(nodeFs, args);
+        if (path.resolve(String(args[0])) === path.resolve(gapNotes)) watchers.push(w);
+        return w;
+      };
+      try {
+        const { db } = await syncNoteIndex(gapArchive);
+        assert.equal(watchers.length, 1, 'Expected one notes watcher');
+        writeBeforeNextWatch = true;
+        watchers[0].emit('error', new Error('simulated watch error'));
+        const deadline = Date.now() + 8000;
+        let found = false;
+        while (Date.now() < deadline && !found) {
+          found = Boolean(db.prepare('SELECT path FROM files WHERE path = ?').get('InTheGap.md'));
+          if (!found) await new Promise((r) => setTimeout(r, 50));
+        }
+        assert.equal(writtenInGap, true, 'Expected the notes watcher to restart after its error');
+        assert.equal(found, true, 'A note written before the notes watcher is back must still be indexed');
+      } finally {
+        nodeFs.watch = origWatch;
+        await flushAndCloseNoteIndex(gapArchive);
+        await fs.rm(gapArchive, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      }
     });
 
     // 5. Server close terminates active SSE connections cleanly without hanging
