@@ -3,6 +3,7 @@
 // The slip you are at is whole, and what can be done with it stands on it. A real table underneath: arrows go from cell to cell.
 import { h } from '../js/dom.js';
 import { match, rowsFrom } from './find-source.js';
+import { makeAsking } from './table-ask.js';
 
 const SIDE = { supports: 'for', contradicts: 'against' }, SPOKEN = { for: 'For', against: 'Against' };
 export const sideOf = (e) => SIDE[e.relation] || 'on';
@@ -23,7 +24,7 @@ export function cut(els) {
   }); for (const [el, text] of over) el.textContent = text;
 }
 
-// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), ways: [[word, fn]] }
+// o: { host, api, url, title, works, at: { r, q }, called(workId) -> short name, chapter(textId) -> its words, agentName, go(hash), keep(at), say(text, undo), list(questionId), ways: [[word, fn]], hear, store, agents }
 export async function makeTable(o) {
   let data = null, at = { ...o.at }, dead = false, table = null, gone = null, line = Promise.resolve(), known = null; const root = h('div', { class: 'page tabled scroller even' }); o.host.append(root);
   const load = async () => { data = await o.api('GET', o.url + '/table'); }, cellOf = (r, q) => data.cells[`${r}::${q}`] || { entries: [], notFound: null }, rowOf = (k) => data.rows.find((r) => r.rowKey === k);
@@ -38,10 +39,10 @@ export async function makeTable(o) {
     if (!columns.some((q) => q.questionId === at.q) && at.q !== '') at.q = columns[0]?.questionId ?? ''; if (!rowOf(at.r) && at.r !== '') at.r = rows[0]?.rowKey ?? '';
     const stop = (r, q) => ({ 'data-r': r, 'data-q': q, tabindex: r === at.r && q === at.q ? '0' : '-1' });
     table = h('table', { class: 'rt', role: 'grid', 'aria-label': 'Reading table', style: { '--n': columns.length } },
-      h('thead', null, h('tr', null, h('td', { class: 'rt-corner' }, h('h1', null, o.title), h('div', { class: 'rt-ways' }, o.ways.map(([word, fn]) => h('button', { type: 'button', class: 'word', onclick: fn }, word)))), columns.map((q) => { const [a, b] = tally(q); return h('th', { scope: 'col', ...stop('', q.questionId) }, h('span', { class: 'rt-q' }, q.title), h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${a} for, ${b} against` }, h('i', { style: { width: a / most * 50 + '%' } }), h('b', { style: { width: b / most * 50 + '%' } })), h('span', { class: 'rt-ends', 'aria-hidden': 'true' }, h('span', null, 'For'), h('span', null, 'Against'))); }))),
+      h('thead', null, h('tr', null, h('td', { class: 'rt-corner' }, h('h1', null, o.title), h('div', { class: 'rt-ways' }, [...(rows.some((r) => r.readable) ? [['Ask', () => (asking.on ? asking.stop() : asking.start())]] : []), ...o.ways].map(([word, fn]) => h('button', { type: 'button', class: 'word', onclick: fn }, word)))), columns.map((q) => { const [a, b] = tally(q); return h('th', { scope: 'col', ...stop('', q.questionId) }, h('span', { class: 'rt-q' }, q.title), h('span', { class: 'ask-scale', role: 'img', 'aria-label': `${a} for, ${b} against` }, h('i', { style: { width: a / most * 50 + '%' } }), h('b', { style: { width: b / most * 50 + '%' } })), h('span', { class: 'rt-ends', 'aria-hidden': 'true' }, h('span', null, 'For'), h('span', null, 'Against'))); }))),
       h('tbody', null, rows.map((r) => { const free = r.pinned && !columns.some((q) => cellOf(r.rowKey, q.questionId).entries.length); return h('tr', null, h('th', { scope: 'row', ...stop(r.rowKey, ''), class: r.readable ? 'reads' : null }, h('span', { class: 'rt-book', title: r.title }, name(r)), h('span', { class: 'rt-by' }, h('span', null, r.author), free ? h('button', { type: 'button', class: 'rt-off', tabindex: '-1', onclick: () => off(r) }, 'Remove') : null)), columns.map((q) => h('td', stop(r.rowKey, q.questionId), drawn(cellOf(r.rowKey, q.questionId))))); })),
       h('tfoot', null, h('tr', null, h('th', { scope: 'row' }, adding()), columns.map(() => h('td')))));
-    root.replaceChildren(table); cut([...table.querySelectorAll('.rt-words, .rt-book')]); root.scrollTop = top; root.scrollLeft = left; shade(); mark(); if (held) focus();
+    root.replaceChildren(table); cut([...table.querySelectorAll('.rt-words, .rt-book')]); root.scrollTop = top; root.scrollLeft = left; shade(); mark(); asking.paint(); if (held) focus();
   }
   const spot = (r = at.r, q = at.q) => table?.querySelector(`[data-r="${CSS.escape(r)}"][data-q="${CSS.escape(q)}"]`);
   function mark() { for (const el of table.querySelectorAll('.here')) el.classList.remove('here'); if (at.q) spot('', at.q)?.classList.add('here'); if (at.r) spot(at.r, '')?.classList.add('here'); }
@@ -51,6 +52,7 @@ export async function makeTable(o) {
   const recut = () => { if (!dead && table) cut([...table.querySelectorAll('.rt-words, .rt-book')]); }; document.fonts.addEventListener('loadingdone', recut);
 
   // ---- the slip you are at ----
+  const asking = makeAsking({ url: o.url, api: o.api, hear: o.hear, store: o.store, agents: o.agents, agentName: o.agentName, say: o.say, table: () => table, rows: () => data.rows, columns: () => data.columns, filled: (r, q) => cellOf(r, q).entries.length || cellOf(r, q).notFound, changed: () => { line = line.then(load).then(() => { if (!dead && !root.querySelector('.rt-finder input:focus, .rt-add:focus')) draw(); }, () => {}); }, closed: () => { if (!dead) focus(); } });
   const act = (word, fn, more) => h('button', { type: 'button', class: 'word', ...more, onclick: fn }, word);
   function one(e, i, all) {
     const s = sideOf(e), mine = !waits(e), said = e.title && e.title !== e.quote ? e.title : '';
@@ -59,7 +61,7 @@ export async function makeTable(o) {
       h('div', { class: 'rt-acts' }, mine ? h('span', { class: 'rt-side' }, ['supports', 'contradicts'].map((rel) => act(SPOKEN[SIDE[rel]], () => turn(e, e.relation === rel ? 'answers' : rel), { 'aria-pressed': String(e.relation === rel) }))) : SPOKEN[s] ? h('span', null, SPOKEN[s]) : null, h('span', { class: 'rt-gap' }), i === all.length - 1 ? act('Add', (v) => { const w = v.target.closest('.rt-whole'), f = finder(rowOf(at.r), at.q); v.target.remove(); w.append(f); fit(w); f.querySelector('input').focus(); }) : null, e.textId ? act('Open', () => open(e)) : null, mine ? act('Remove', () => remove(e)) : [act('Take', () => take(e), { title: 'Alt T' }), act('Leave', () => remove(e), { title: 'Alt L' })]));
   }
   function unfold(td) {
-    table.querySelector('.rt-whole')?.remove(); const r = rowOf(td.dataset.r), q = td.dataset.q; if (!r || !q) return; const c = cellOf(r.rowKey, q), n = data.columns.findIndex((x) => x.questionId === q), all = c.entries, side = all.length ? sideOf(all.find((e) => !waits(e)) || all[0]) : 'on';
+    table.querySelector('.rt-whole')?.remove(); if (asking.on) return; const r = rowOf(td.dataset.r), q = td.dataset.q; if (!r || !q) return; const c = cellOf(r.rowKey, q), n = data.columns.findIndex((x) => x.questionId === q), all = c.entries, side = all.length ? sideOf(all.find((e) => !waits(e)) || all[0]) : 'on';
     const el = h('div', { class: `rt-whole ${side}${n > 0 && n >= data.columns.length - 2 ? ' back' : ''}` }, all.map(one), !all.length && c.notFound ? h('div', { class: 'rt-one waits', 'data-agent': c.notFound.agent }, h('p', { class: 'rt-said' }, c.notFound.reason), h('div', { class: 'rt-from' }, h('b', null, o.agentName(c.notFound.agent)))) : null, all.length ? null : finder(r, q)); td.append(el); fit(el);
   }
   // As far up as it needs to stand in the window.
@@ -120,20 +122,23 @@ export async function makeTable(o) {
   function next(by) { const all = data.rows.flatMap((r, y) => data.columns.flatMap((q, x) => (cellOf(r.rowKey, q.questionId).entries.some(waits) ? [[y + 1, x + 1]] : []))); if (!all.length) return; const el = spot(), here = [el?.parentNode.rowIndex ?? 0, el?.cellIndex ?? 0], far = ([y, x]) => (y - here[0]) * 1000 + x - here[1]; go(...(by > 0 ? all.find((p) => far(p) > 0) || all[0] : all.findLast((p) => far(p) < 0) || all.at(-1))); }
   root.addEventListener('focusin', (e) => { const el = e.target.closest('[data-r]'); if (!el || el.dataset.r === undefined) return; const same = el.dataset.r === at.r && el.dataset.q === at.q; if (!same) { spot()?.setAttribute('tabindex', '-1'); at = { r: el.dataset.r, q: el.dataset.q }; el.setAttribute('tabindex', '0'); o.keep(at); mark(); } if (!el.querySelector('.rt-whole')) { if (el.matches('td')) unfold(el); else table.querySelector('.rt-whole')?.remove(); } });
   root.addEventListener('focusout', (e) => { if (!e.relatedTarget || !root.contains(e.relatedTarget) || e.relatedTarget.closest('.rt-ways, tfoot')) setTimeout(() => { if (!dead && document.hasFocus() && !root.querySelector('[data-r]:focus-within')) table.querySelector('.rt-whole')?.remove(); }); });
-  root.addEventListener('click', (e) => { const th = e.target.closest('th[data-r]'); if (!th || e.target.closest('button')) return; if (th.dataset.q) o.list(th.dataset.q); else into(rowOf(th.dataset.r)); });
+  root.addEventListener('click', (e) => { if (asking.on) { const x = e.target.closest('[data-r]'); if (x && !e.target.closest('button')) asking.press(x.dataset.r, x.dataset.q); return; } const th = e.target.closest('th[data-r]'); if (!th || e.target.closest('button')) return; if (th.dataset.q) o.list(th.dataset.q); else into(rowOf(th.dataset.r)); });
   const into = (r) => { if (r?.readable) { o.keep(at); o.go('#reader/' + r.workId); } };
   root.addEventListener('keydown', (e) => {
     const el = e.target.closest('[data-r]'), own = e.target === el, c = el && at.r && at.q ? cellOf(at.r, at.q) : null, waiting = c?.entries.find(waits), done = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.getModifierState?.('AltGraph')) { const k = e.key.toLowerCase(); if (k === 'n') { done(); next(e.shiftKey ? -1 : 1); } else if (waiting && (k === 't' || k === 'l')) { done(); (k === 't' ? take : remove)(waiting); } return; }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !e.target.matches('input')) { done(); undo(); return; }
-    if (!own) { if (e.key === 'Escape' && el) { done(); el.focus({ preventScroll: true }); } return; }
+    if (e.key === 'Escape' && asking.stop()) return done(); if (!own) { if (e.key === 'Escape' && el) { done(); el.focus({ preventScroll: true }); } return; }
     const y = el.parentNode.rowIndex, x = el.cellIndex, step = { ArrowDown: [1, 0], ArrowUp: [-1, 0], ArrowRight: [0, 1], ArrowLeft: [0, -1] }[e.key];
     if (step && !e.ctrlKey && !e.metaKey) { done(); if (step[0] > 0 && y === data.rows.length) table.querySelector('.rt-add').focus(); else go(y + step[0], x + step[1]); }
     else if (e.key === 'Home' || e.key === 'End') { done(); const end = e.key === 'End'; go(e.ctrlKey ? (end ? data.rows.length : 1) : y, end ? data.columns.length : 1); }
+    else if (asking.on && (e.key === 'Enter' || e.key === ' ')) { done(); asking.press(at.r, at.q); }
+    else if (e.key === 'a' && !e.ctrlKey && !e.metaKey && !asking.busy) { done(); asking.start(at.r, at.q); }
     else if (e.key === 'Enter') { done(); if (!el.matches('td')) { if (at.q) o.list(at.q); else into(rowOf(at.r)); } else if (c.entries.length) open(c.entries.find((v) => v.textId)); else el.querySelector('.rt-find')?.focus(); }
     else if (e.key === 'Delete') { done(); if (at.r && !at.q) el.querySelector('.rt-off')?.click(); else if (c?.entries.length === 1) remove(c.entries[0]); }
   });
 
+  const leave = (e) => { if (e.key === 'Escape' && !e.defaultPrevented && asking.stop()) { e.preventDefault(); e.stopPropagation(); } }; asking.el.addEventListener('keydown', leave);
   await load(); if (!dead) draw();
-  return { root, focus, say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy() { dead = true; watch.disconnect(); cancelAnimationFrame(soon); document.fonts.removeEventListener('loadingdone', recut); root.remove(); } };
+  return { root, focus, say: () => many(data.rows.length, 'book'), arrive() { focus()?.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }, settled: () => line, destroy() { dead = true; asking.destroy(); watch.disconnect(); cancelAnimationFrame(soon); document.fonts.removeEventListener('loadingdone', recut); root.remove(); } };
 }

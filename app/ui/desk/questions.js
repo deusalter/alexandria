@@ -77,7 +77,7 @@ export async function makeQuestions(o) {
   async function over() {
     if (turning || table || dead) return; turning = true; document.activeElement?.blur?.();
     try {
-      await queues.get(o.ms.id); if (dead) return; const t = await makeTable({ host: o.host, api: o.api, url: `${base}/${encodeURIComponent(project.id)}`, title: o.ms.title, works: o.works, at: tables.get(o.ms.id) || { r: null, q: open.q || null }, called: o.bookOf, chapter: o.chapter, agentName: o.agentName, go: o.go, keep: (at) => tables.set(o.ms.id, { ...at }), say: o.toast, list: (q) => back(q), ways: [['List', () => back()], ['Export', () => o.go(`#export/${o.ms.id}?as=table`)]] });
+      await queues.get(o.ms.id); if (dead) return; const t = await makeTable({ host: o.host, api: o.api, url: `${base}/${encodeURIComponent(project.id)}`, title: o.ms.title, works: o.works, at: tables.get(o.ms.id) || { r: null, q: open.q || null }, called: o.bookOf, chapter: o.chapter, agentName: o.agentName, go: o.go, keep: (at) => tables.set(o.ms.id, { ...at }), say: o.toast, hear: o.hear, store: o.store, agents: o.agents, list: (q) => back(q), ways: [['List', () => back()], ['Export', () => o.go(`#export/${o.ms.id}?as=table`)]] });
       if (dead) return t.destroy(); table = t; root.remove(); o.store.set('table.' + o.ms.id, true); t.arrive();
     } catch (e) { if (!dead) { if (!root.isConnected) o.host.append(root); tell('The table could not be drawn. ' + e.message); } } finally { turning = false; }
   }
