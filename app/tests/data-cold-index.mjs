@@ -135,32 +135,36 @@ async function run() {
 
       const h = monitorEventLoopDelay({ resolution: 5 });
       h.enable();
+      try {
+        const rootRes = await fetch(`${base}/`, { headers: auth });
+        assert.equal(rootRes.status, 200, `GET / expected 200, got ${rootRes.status}`);
+        await rootRes.text();
 
-      const rootRes = await fetch(`${base}/`);
-      assert.equal(rootRes.status, 200, `GET / expected 200, got ${rootRes.status}`);
-      await rootRes.text();
+        const leanRes = await fetch(`${base}/api/corpus.js?mode=lean`, { headers: auth });
+        assert.equal(leanRes.status, 200, `GET /api/corpus.js?mode=lean expected 200, got ${leanRes.status}`);
+        const leanText = await leanRes.text();
+        assert.ok(leanText.includes('ALEXANDRIA'), 'Expected lean corpus script');
 
-      const leanRes = await fetch(`${base}/api/corpus.js?mode=lean`, { headers: auth });
-      assert.equal(leanRes.status, 200, `GET /api/corpus.js?mode=lean expected 200, got ${leanRes.status}`);
-      const leanText = await leanRes.text();
-      assert.ok(leanText.includes('ALEXANDRIA'), 'Expected lean corpus script');
+        // On-demand chapter lookup works even while cold indexing may still be running
+        const chRes = await fetch(`${base}/api/texts/t-moby-dick-1`, { headers: auth });
+        assert.equal(chRes.status, 200, `GET /api/texts/t-moby-dick-1 expected 200, got ${chRes.status}`);
+        const chJson = await chRes.json();
+        assert.equal(chJson.id, 't-moby-dick-1');
+        assert.ok(Array.isArray(chJson.blocks) && chJson.blocks.length > 0);
 
-      // On-demand chapter lookup works even while cold indexing may still be running
-      const chRes = await fetch(`${base}/api/texts/t-moby-dick-1`, { headers: auth });
-      assert.equal(chRes.status, 200, `GET /api/texts/t-moby-dick-1 expected 200, got ${chRes.status}`);
-      const chJson = await chRes.json();
-      assert.equal(chJson.id, 't-moby-dick-1');
-      assert.ok(Array.isArray(chJson.blocks) && chJson.blocks.length > 0);
-
-      sse = openSse(`${base}/api/events`, auth);
-      await sse.ready;
-      const idx = getActiveArchiveIndex(tmp10);
-      if (idx && idx.isColdIndexing()) {
-        await idx.waitForColdIndex();
+        sse = openSse(`${base}/api/events`, auth);
+        await sse.ready;
+        const idx = getActiveArchiveIndex(tmp10);
+        if (idx && idx.isColdIndexing()) {
+          await idx.waitForColdIndex();
+        }
+      } finally {
+        h.disable();
+        if (sse) {
+          sse.close();
+          sse = null;
+        }
       }
-      h.disable();
-      sse.close();
-      sse = null;
 
       const finalJson = await (await fetch(`${base}/api/corpus.json`, { headers: auth })).json();
       assert.equal(finalJson.works.length, 10, `Expected all 10 works after cold index, got ${finalJson.works.length}`);
@@ -171,9 +175,9 @@ async function run() {
       assert.ok(bootMs < 5000, `Cold 10-book startServer took too long: ${Math.round(bootMs)} ms`);
       assert.ok(maxLagMs < 250, `Event loop stalled too long during cold index: ${maxLagMs} ms`);
 
-      // Also touch /api/notes so .alexandria/notes.db is opened, then verify server.close() releases BOTH dbs cleanly
-      const notesRes = await fetch(`${base}/api/notes`, { headers: auth });
-      assert.equal(notesRes.status, 200, `GET /api/notes expected 200, got ${notesRes.status}`);
+      // Also touch /api/notes/list so .alexandria/notes.db is opened, then verify server.close() releases BOTH dbs cleanly
+      const notesRes = await fetch(`${base}/api/notes/list`, { headers: auth });
+      assert.equal(notesRes.status, 200, `GET /api/notes/list expected 200, got ${notesRes.status}`);
       await notesRes.json();
 
       await srv.close();

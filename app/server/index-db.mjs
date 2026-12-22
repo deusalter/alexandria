@@ -1427,13 +1427,15 @@ export class ArchiveIndex extends EventEmitter {
     this._coldWorker = null;
     this._coldIndexing.active = false;
     try { w.postMessage({ type: 'stop' }); } catch {}
-    await Promise.race([
-      new Promise((resolve) => w.once('exit', resolve)),
-      new Promise((resolve) => {
-        const t = setTimeout(resolve, 400);
-        if (typeof t.unref === 'function') t.unref();
-      }),
-    ]);
+    let timer = null;
+    try {
+      await Promise.race([
+        new Promise((resolve) => w.once('exit', resolve)),
+        new Promise((resolve) => { timer = setTimeout(resolve, 400); }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
     try { await w.terminate(); } catch {}
   }
 
@@ -1467,6 +1469,7 @@ export class ArchiveIndex extends EventEmitter {
         let worker;
         try {
           worker = new Worker(new URL('./index-worker.mjs', import.meta.url), {
+            execArgv: [],
             workerData: {
               archiveDir: this.archiveDir,
               dbPath: this.dbPath,
@@ -1653,57 +1656,167 @@ export class ArchiveIndex extends EventEmitter {
     return run;
   }
 
-  async ensureBookIndexedForId(workOrTextId) {
-    if (!workOrTextId || this.closed || !this.db) return false;
+  async _findBookDirOnDisk(workOrTextId) {
+    if (!workOrTextId) return null;
     const raw = String(workOrTextId).trim();
-    if (!raw) return false;
+    if (!raw) return null;
 
     const booksBase = path.join(this.archiveDir, 'books');
     const dirs = (await safeReadDir(booksBase))
       .filter((d) => d.isDirectory())
       .map((d) => d.name)
       .sort(naturalSort);
-    if (dirs.length === 0) return false;
+    if (dirs.length === 0) return null;
 
-    // Candidate directory match: direct workId dir, or chapter id `t-<slug>-<n>` matching `w-<slug>`
-    let targetDir = null;
-    if (dirs.includes(raw)) {
-      targetDir = raw;
-    } else if (raw.startsWith('t-')) {
+    if (dirs.includes(raw)) return raw;
+    if (raw.startsWith('t-')) {
       const noT = raw.slice(2);
       const lastDash = noT.lastIndexOf('-');
       const stem = lastDash > 0 ? noT.slice(0, lastDash) : noT;
-      if (dirs.includes(`w-${stem}`)) targetDir = `w-${stem}`;
-      else if (dirs.includes(stem)) targetDir = stem;
+      if (dirs.includes(`w-${stem}`)) return `w-${stem}`;
+      if (dirs.includes(stem)) return stem;
     }
 
-    if (!targetDir) {
-      // Check unindexed dirs' meta.json id
-      const indexedMeta = new Set(
-        this.db.prepare("SELECT rel_path FROM files WHERE kind = 'book_meta'").all().map((r) => r.rel_path)
-      );
-      for (const dirName of dirs) {
-        if (indexedMeta.has(`books/${dirName}/meta.json`)) continue;
-        const meta = await safeReadJson(path.join(booksBase, dirName, 'meta.json'));
-        const wid = meta && typeof meta.id === 'string' && meta.id ? meta.id : dirName;
-        if (wid === raw || (raw.startsWith('t-') && raw.startsWith(`t-${wid.replace(/^w-/, '')}-`))) {
-          targetDir = dirName;
-          break;
-        }
+    for (const dirName of dirs) {
+      const meta = await safeReadJson(path.join(booksBase, dirName, 'meta.json'));
+      if (!meta || typeof meta !== 'object') continue;
+      const wid = typeof meta.id === 'string' && meta.id ? meta.id : dirName;
+      if (wid === raw || (raw.startsWith('t-') && raw.startsWith(`t-${wid.replace(/^w-/, '')}-`))) {
+        return dirName;
       }
     }
+    return null;
+  }
 
-    if (!targetDir || this.closed || !this.db) return false;
-    const existingFiles = new Map();
-    for (const row of this._stmts.allFiles.all()) {
-      existingFiles.set(row.rel_path, row);
+  /**
+   * Read-only async disk fallback while the cold-index worker is still running,
+   * so opening any book or chapter never takes a SQLite write lock against the worker.
+   */
+  async readWorkFromDiskAsync(workId) {
+    const dirName = await this._findBookDirOnDisk(workId);
+    if (!dirName) return null;
+    const bookDir = path.join(this.archiveDir, 'books', dirName);
+    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
+    if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
+    const work = normalizeWorkRecord(dirName, rawMeta, 0);
+    const textFiles = (await safeReadDir(path.join(bookDir, 'text')))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+    work.chapterCount = textFiles.length;
+    work.anchorTexts = [];
+    work.annotationsInCorpus = 0;
+    work.annotationCount = 0;
+    return work;
+  }
+
+  async readWorkTextsFromDiskAsync(workId, { includeBlocks = false } = {}) {
+    const dirName = await this._findBookDirOnDisk(workId);
+    if (!dirName) return [];
+    const bookDir = path.join(this.archiveDir, 'books', dirName);
+    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
+    if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return [];
+    const textDir = path.join(bookDir, 'text');
+    const textFiles = (await safeReadDir(textDir))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+    const out = [];
+    for (let i = 0; i < textFiles.length; i += ASYNC_BLOCK_READ_BATCH) {
+      const slice = textFiles.slice(i, i + ASYNC_BLOCK_READ_BATCH);
+      const batch = await Promise.all(
+        slice.map(async (fileName, offset) => {
+          const ch = await safeReadJson(path.join(textDir, fileName));
+          if (!ch || typeof ch !== 'object' || Array.isArray(ch)) return null;
+          const rec = normalizeTextRecord(rawMeta, dirName, fileName, i + offset, ch);
+          return {
+            ...(rec.extra || {}),
+            id: rec.id,
+            workId: rec.workId,
+            title: rec.title,
+            label: rec.label,
+            short: rec.short,
+            form: rec.form,
+            author: rec.author,
+            translator: rec.translator,
+            source: rec.source,
+            words: rec.words,
+            chars: rec.chars,
+            blockCount: rec.blockCount,
+            paragraphs: rec.paragraphs,
+            speeches: rec.speeches,
+            stanzas: rec.stanzas,
+            lines: rec.lines,
+            blocks: includeBlocks ? rec.blocks : [],
+            footnotes: includeBlocks ? rec.footnotes : [],
+            ...(includeBlocks ? {} : { _blocksLoaded: false }),
+          };
+        })
+      );
+      for (const item of batch) if (item) out.push(item);
+      await yieldEventLoop();
     }
-    const st = await this._syncSingleBook(targetDir, existingFiles);
-    if (st && (st.updated > 0 || st.removed > 0) && !this.closed && this.db) {
-      this._bumpRevision();
-      return true;
+    return out;
+  }
+
+  async readTextFromDiskAsync(textId) {
+    const dirName = await this._findBookDirOnDisk(textId);
+    if (!dirName) return null;
+    const bookDir = path.join(this.archiveDir, 'books', dirName);
+    const rawMeta = await safeReadJson(path.join(bookDir, 'meta.json'));
+    if (!rawMeta || typeof rawMeta !== 'object' || Array.isArray(rawMeta)) return null;
+    const textDir = path.join(bookDir, 'text');
+    const textFiles = (await safeReadDir(textDir))
+      .filter((d) => d.isFile() && d.name.toLowerCase().endsWith('.json'))
+      .map((d) => d.name)
+      .sort(naturalSort);
+    if (textFiles.length === 0) return null;
+
+    // Fast guess from trailing chapter number (e.g. t-moby-dick-1 -> 001.json) before scanning
+    const numMatch = /-(\d+)$/.exec(String(textId));
+    const guessFile = numMatch ? `${String(Number(numMatch[1])).padStart(3, '0')}.json` : null;
+    const tryOrder = [];
+    if (guessFile && textFiles.includes(guessFile)) tryOrder.push(guessFile);
+    for (const f of textFiles) if (f !== guessFile) tryOrder.push(f);
+
+    for (const fileName of tryOrder) {
+      const ch = await safeReadJson(path.join(textDir, fileName));
+      if (!ch || typeof ch !== 'object' || Array.isArray(ch)) continue;
+      const seq = textFiles.indexOf(fileName);
+      const rec = normalizeTextRecord(rawMeta, dirName, fileName, seq, ch);
+      if (rec.id !== textId) continue;
+      const prevId = seq > 0
+        ? (await safeReadJson(path.join(textDir, textFiles[seq - 1])))?.id || null
+        : null;
+      const nextId = seq + 1 < textFiles.length
+        ? (await safeReadJson(path.join(textDir, textFiles[seq + 1])))?.id || null
+        : null;
+      return {
+        ...(rec.extra || {}),
+        id: rec.id,
+        workId: rec.workId,
+        title: rec.title,
+        label: rec.label,
+        short: rec.short,
+        form: rec.form,
+        author: rec.author,
+        translator: rec.translator,
+        source: rec.source,
+        words: rec.words,
+        chars: rec.chars,
+        blockCount: rec.blockCount,
+        paragraphs: rec.paragraphs,
+        speeches: rec.speeches,
+        stanzas: rec.stanzas,
+        lines: rec.lines,
+        blocks: rec.blocks,
+        footnotes: rec.footnotes,
+        prevId,
+        nextId,
+        annotations: [],
+      };
     }
-    return Boolean(this._stmts.getWorkByDir.get(targetDir));
+    return null;
   }
 
   /**

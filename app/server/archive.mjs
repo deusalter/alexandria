@@ -132,12 +132,12 @@ export async function getArchiveHealth(archiveDir) {
 export async function getTextById(archiveDir, textId) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    let hit = idx.getTextById(textId);
-    if (!hit && idx.isColdIndexing()) {
-      await idx.ensureBookIndexedForId(textId);
-      hit = idx.getTextById(textId);
+    const hit = idx.getTextById(textId);
+    if (hit) return hit;
+    if (idx.isColdIndexing()) {
+      return idx.readTextFromDiskAsync(textId);
     }
-    return hit;
+    return null;
   });
 }
 
@@ -147,13 +147,15 @@ export async function getTextById(archiveDir, textId) {
 export async function getTextsByIds(archiveDir, ids) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    let hits = idx.getTextsByIds(ids);
+    const hits = idx.getTextsByIds(ids);
     if (idx.isColdIndexing() && Array.isArray(ids) && hits.length < ids.length) {
       const found = new Set(hits.map((t) => t.id));
       for (const id of ids) {
-        if (!found.has(id)) await idx.ensureBookIndexedForId(id);
+        if (!found.has(id)) {
+          const fallback = await idx.readTextFromDiskAsync(id);
+          if (fallback) hits.push(fallback);
+        }
       }
-      hits = idx.getTextsByIds(ids);
     }
     return hits;
   });
@@ -175,10 +177,9 @@ export async function searchTextsByName(archiveDir, q, opts = {}) {
 export async function getWorkTexts(archiveDir, workId, { includeBlocks = false } = {}) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    let texts = idx.getWorkTexts(workId, { includeBlocks });
+    const texts = idx.getWorkTexts(workId, { includeBlocks });
     if (texts.length === 0 && idx.isColdIndexing()) {
-      await idx.ensureBookIndexedForId(workId);
-      texts = idx.getWorkTexts(workId, { includeBlocks });
+      return idx.readWorkTextsFromDiskAsync(workId, { includeBlocks });
     }
     return texts;
   });
@@ -190,10 +191,9 @@ export async function getWorkTexts(archiveDir, workId, { includeBlocks = false }
 export async function getWorkById(archiveDir, workId) {
   return withArchiveIndex(archiveDir, async (idx) => {
     await idx.sync();
-    let work = idx.getWorkById(workId);
+    const work = idx.getWorkById(workId);
     if (!work && idx.isColdIndexing()) {
-      await idx.ensureBookIndexedForId(workId);
-      work = idx.getWorkById(workId);
+      return idx.readWorkFromDiskAsync(workId);
     }
     return work;
   });

@@ -12,10 +12,12 @@ if (parentPort) {
     if (msg && msg.type === 'stop') {
       stopping = true;
       if (idx) {
-        try { idx.close(); } catch {}
+        try { idx.close({ skipCheckpoint: true }); } catch {}
       }
+      try { parentPort.close(); } catch {}
     }
   });
+  if (typeof parentPort.unref === 'function') parentPort.unref();
 }
 
 async function run() {
@@ -131,6 +133,7 @@ async function run() {
   } finally {
     try { idx.close({ skipCheckpoint: true }); } catch {}
     idx = null;
+    try { parentPort?.close(); } catch {}
   }
 }
 
@@ -139,4 +142,5 @@ run().catch((err) => {
     parentPort?.postMessage({ type: 'error', message: err && err.message ? err.message : String(err) });
   } catch {}
   try { idx?.close({ skipCheckpoint: true }); } catch {}
+  try { parentPort?.close(); } catch {}
 });
