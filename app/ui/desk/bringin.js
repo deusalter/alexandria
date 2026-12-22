@@ -48,7 +48,7 @@ export function makeBringIn(o) {
   function draw() {
     if (!d) { root.className = 'page bringin even empty'; root.replaceChildren(h('div', { class: 'bring-none' }, h('h1', null, 'Your draft'), h('button', { type: 'button', class: 'primary', onclick: choose }, 'Choose a file'), said), file); return; }
     root.className = 'page bringin even'; title.value = d.title; by.value = d.byline || ''; kind();
-    root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', onclick: choose }, 'Another file'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces();
+    root.replaceChildren(h('aside', { class: 'bring-side', 'aria-label': 'Chapters' }, h('div', { class: 'bring-head' }, title, by, h('div', { class: 'bring-kind' }, kinds, h('button', { type: 'button', class: 'word', onclick: choose }, 'Another file'))), list, h('div', { class: 'bring-foot' }, d.warnings.length ? h('div', { class: 'bring-warn' }, d.warnings.map((w) => h('p', null, w))) : null, h('div', { class: 'bring-do' }, go, undo), said)), h('div', { class: 'bring-view' }, text, mark), file); pieces(); if (at) show(at);
   }
   function pieces(focus) {
     const all = d.pieces, most = Math.max(1, ...all.map(words)), top = text.scrollTop; at = Math.max(0, Math.min(all.length - 1, at)); let n = 0; const parts = d.parts.length > 1 ? new Map(d.parts.map((p) => [p.n, p.title])) : new Map(); let part = null; const out = [];
@@ -86,13 +86,13 @@ export function makeBringIn(o) {
     if (by && !e.altKey) { e.preventDefault(); const next = list.querySelector(`[data-i="${i + by}"] input`); next?.focus({ preventScroll: true }); next?.select(); } else if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); list.querySelector(`[data-i="${i + 1}"] input`)?.focus(); } else if (e.key === 'Escape' && e.target.tagName === 'INPUT') { e.preventDefault(); e.stopPropagation(); text.focus({ preventScroll: true }); }
   });
   // Undo goes back through the cuts, unless you have just typed in a name: then it is the typing that is undone.
-  function key(e) { const own = e.target.tagName === 'INPUT' && (typing || !list.contains(e.target)); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !e.altKey && back.length && !own) { step(); return true; } return false; }
+  function key(e) { const own = e.target.tagName === 'INPUT' && (typing || !list.contains(e.target)); if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey && !e.altKey && d && !busy && back.length && !own) { step(); return true; } return false; }
   root.addEventListener('keydown', (e) => { if (key(e)) { e.preventDefault(); e.stopPropagation(); } });
   root.addEventListener('dragover', (e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); root.classList.add('over'); } }); root.addEventListener('dragleave', (e) => { if (!root.contains(e.relatedTarget)) root.classList.remove('over'); }); root.addEventListener('drop', (e) => { root.classList.remove('over'); if (e.dataTransfer.files[0]) { e.preventDefault(); read(e.dataTransfer.files[0]); } });
 
   async function bring() {
     if (busy) return; busy = true; go.disabled = true; said.textContent = ''; root.classList.add('reading'); const chapters = d.pieces.filter((p) => !p.out).map(({ title, text, part, summary }) => ({ title, text, part, summary }));
-    try { const { manuscript } = await o.api('POST', '/api/drafts/import', { title: d.title.trim() || 'Untitled', subtitle: d.subtitle, byline: d.byline, kind: d.kind, parts: d.parts, chapters }); kept = null; await o.done(manuscript); }
+    try { const { manuscript } = await o.api('POST', '/api/drafts/import', { title: d.title.trim() || 'Untitled', subtitle: d.subtitle, byline: d.byline, kind: d.kind, parts: d.parts, chapters }); kept = null; back = []; at = 0; await o.done(manuscript); }
     catch (e) { said.textContent = 'It could not be brought in. ' + e.message; go.disabled = false; } finally { busy = false; root.classList.remove('reading'); }
   }
   draw(); return { key, read, focus: () => d ? list.querySelector('.on input') : root.querySelector('.primary'), get draft() { return d; }, destroy() { dead = true; root.remove(); } };
