@@ -30,9 +30,7 @@ document.addEventListener(
 
 const same = (a, b) => !!a && !!b && JSON.stringify([a.title, a.stops]) === JSON.stringify([b.title, b.stops]);
 // The page above ends where the path begins, however many lines the reason takes.
-const tall = new ResizeObserver(([line]) =>
-  document.getElementById('main').style.setProperty('--path-h', line.target.offsetHeight + 'px'),
-);
+const tall = new ResizeObserver(([line]) => document.getElementById('main').style.setProperty('--path-h', line.target.offsetHeight + 'px'));
 
 /** Draws the path you are on, or takes it away. */
 export function walk(laid) {
