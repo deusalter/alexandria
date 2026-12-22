@@ -163,7 +163,7 @@ try {
 
   await runner.check('Ask is a question to a real agent, and nothing is offered in an agent’s name', async () => {
     await page.click('#ask');
-    await page.waitForSelector('.summon');
+    await page.waitForSelector('.dlg');
     await key('Escape');
     must(!/take turns|improvise/i.test(await page.locator('body').innerText()), 'a look nobody made is still offered');
   });

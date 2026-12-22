@@ -260,9 +260,10 @@ function send(o, words) {
 
 // ---------- the answer ----------
 const answerOf = s => [s.response, s.reply, s.text].map(x => (Array.isArray(x) ? x.join('\n\n') : x)).find(x => typeof x === 'string') || '';
-/** The turns of a conversation in the archive. One written before there were conversations has a question and an answer. */
+/** The turns of a conversation. The archive's list has the first question and answer, and what followed them; whole() has the rest. */
 const turnsOf = s => (Array.isArray(s.turns) && s.turns.length ? s.turns
-  : [{ id: 'turn-1', by: 'you', text: withoutHandle(String(s.prompt || '')), status: 'done' }, { id: 'turn-2', by: s.agent, text: answerOf(s), status: 'done' }]);
+  : [{ by: 'you', text: withoutHandle(String(s.prompt || '')) }, { by: s.agent, text: answerOf(s) }, ...(s.followups || []).map(f => ({ by: f.who, text: f.text }))]
+    .map((t, i) => ({ ...t, id: 'turn-' + (i + 1), status: 'done' })));
 
 const lastQuestion = o => ([...o.turns].reverse().find(t => t.by === 'you') || { text: '' }).text;
 /** Asks: a question of yours, the same one of a second agent (blind: it does not see the first answer), or once more. */
@@ -351,7 +352,17 @@ function openThread(s, el) {
     ref: a.ref, refs: a.refs, title: block ? '' : A.label(a.ref) || '' }, { id: s.id, turns: turnsOf(saved).map(t => ({ ...t })), crux: saved.crux || null });
   findWho(o);
   o.view.focus(draft);
+  if (!saved.turns) whole(o);
   return o;
+}
+/** The conversation as it is kept: which answer was broken off, and what divides two of them. */
+async function whole(o) {
+  try {
+    const { conversation: c } = await api('GET', '/api/conversations/' + encodeURIComponent(o.id));
+    if (o.run || o.id !== c.id) return;
+    o.turns = c.turns; o.crux = c.crux;
+    if (open === o) draw(o);
+  } catch (e) { console.error(e); } // what the list had of it is there
 }
 
 function remember(o) {

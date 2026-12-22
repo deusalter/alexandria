@@ -17,7 +17,7 @@ const must = (ok, what) => {
   if (!ok) throw new Error(what);
 };
 
-/* The server's own conversations, with recorded words in place of the agents': `next` says what comes.
+/* The server's own conversations, on a second port (hence bypassCSP), with recorded words in place of the agents': `next` says what comes.
    next.hold keeps an answer open, next.fail ends it. */
 const asked = [];
 let next = {};
@@ -55,7 +55,7 @@ try {
   });
   if (!res.ok) throw new Error(`import failed: ${await res.text()}`);
   browser = await launchBrowser();
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', bypassCSP: true });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.setDefaultTimeout(process.env.CI ? 20000 : 9000);
@@ -192,6 +192,16 @@ try {
     const before = await page.locator('.dl-said').innerText();
     await page.evaluate(async () => (await import('/ui/js/themes.js')).toggleLight());
     await page.waitForFunction(said => document.querySelector('.margin.left .dl-said')?.innerText === said, before);
+    await page.keyboard.press('Escape');
+  });
+
+  await runner.check('opened another day, the whole conversation is there', async () => {
+    await page.reload();
+    const gloss = page.locator('.margin.left .gloss');
+    must(/It goes on/.test(await gloss.innerText()), 'the last answer is not in the margin');
+    await gloss.locator('button').click();
+    await page.waitForFunction(() => document.querySelectorAll('.dl-said .dl-fold').length === 2);
+    must((await page.locator('.dl-fold').first().innerText()) === 'What is this about?', 'the first question');
     await page.keyboard.press('Escape');
   });
 

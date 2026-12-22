@@ -240,6 +240,7 @@ body.graph-wide:has(#stamp:not([hidden])) .gc { top: calc(72 * var(--u)); max-he
 .dlg p { margin: 0; }
 .dl-close { position: absolute; right: 0; top: 0; z-index: 1; width: var(--control-h); height: calc(var(--t-3) * 1.4); font: var(--t-3)/1 var(--f-label); color: var(--ink-soft); opacity: 0; }
 .dlg:is(:hover, :focus-within) > .dl-close { opacity: 1; }
+.dlg:has(> .dl-said:empty):has(> .dl-title[hidden]) > .dl-close { top: auto; bottom: 0; height: var(--control-h); }
 .dl-close:hover { color: var(--ink); background: var(--wash-1); }
 .dl-title { font: var(--t-2)/1.35 var(--f-label); color: var(--ink-soft); padding-right: var(--control-h); }
 .dl-said { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); }
