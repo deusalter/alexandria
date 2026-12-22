@@ -1,0 +1,72 @@
+// What may be done with a file without reading it wrongly: whether it is only in the cloud, whether it is one of our
+// own unfinished saves, and what becomes of such a save. Nothing here deletes anything.
+import fs from 'node:fs/promises';
+import path from 'node:path';
+
+/** Only the name our atomic write makes: `.<file>.<process>.<12 hex>.tmp`. Anything else ending in .tmp is yours. */
+export const UNFINISHED_RE = /^\.(.+)\.(\d+)\.[0-9a-f]{12}\.tmp$/i;
+
+/** A dead process number says nothing on a synced folder, so an unfinished save must also be this old. */
+export const UNFINISHED_AGE_MS = 24 * 60 * 60 * 1000;
+
+const SYNCED_RE = /(^|[\\/])(OneDrive[^\\/]*|Dropbox[^\\/]*|iCloudDrive|iCloud Drive|Mobile Documents|Google Drive|My Drive)([\\/]|$)/i;
+
+export function isSyncedFolder(dir) {
+  const full = path.resolve(dir);
+  const one = process.env.OneDrive;
+  return SYNCED_RE.test(full) || Boolean(one && full.toLowerCase().startsWith(one.toLowerCase() + path.sep));
+}
+
+/**
+ * A file the cloud has not brought down has a size and no blocks. Reading it would fetch it.
+ * Windows also gives no blocks to a small ordinary file (it is kept inside the file table), so there a small one counts
+ * only inside a synced folder.
+ */
+export function isOnlineOnly(stat, synced, platform = process.platform) {
+  if (!stat || !(stat.size > 0) || stat.blocks !== 0) return false;
+  return platform !== 'win32' || synced || stat.size > 4096;
+}
+
+export function processIsGone(pid) {
+  if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (err) {
+    return err?.code === 'ESRCH';
+  }
+}
+
+export async function statOrNull(file) {
+  try {
+    return await fs.lstat(file);
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null;
+    throw err;
+  }
+}
+
+/**
+ * What an unfinished save is, compared with the file it was meant to replace:
+ * 'young' (leave it), 'away' (not here to be read), 'spare' (empty or the same: it may go to the trash),
+ * 'alone' (there is no file), 'differs' (it may hold words the file does not).
+ */
+export async function weighUnfinished(file, { synced = false, ageMs = UNFINISHED_AGE_MS, now = Date.now() } = {}) {
+  const name = path.basename(file);
+  const match = UNFINISHED_RE.exec(name);
+  const stat = match && (await statOrNull(file));
+  if (!stat || !stat.isFile()) return null;
+  const target = path.join(path.dirname(file), match[1]);
+  const out = { file, target, stat, pid: Number(match[2]) };
+  if (ageMs > 0 && now - stat.mtimeMs < ageMs) return { ...out, kind: 'young' };
+  if (isOnlineOnly(stat, synced)) return { ...out, kind: 'away' };
+  const there = await statOrNull(target);
+  if (stat.size === 0) return { ...out, kind: 'spare' };
+  if (!there) return { ...out, kind: 'alone' };
+  if (!there.isFile() || isOnlineOnly(there, synced)) return { ...out, kind: 'away' };
+  if (there.size === stat.size) {
+    const [a, b] = await Promise.all([fs.readFile(file), fs.readFile(target)]);
+    if (a.equals(b)) return { ...out, kind: 'spare' };
+  }
+  return { ...out, kind: 'differs', targetStat: there };
+}

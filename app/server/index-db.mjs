@@ -1194,6 +1194,14 @@ export class ArchiveIndex extends EventEmitter {
     return !fs.existsSync(targetPath);
   }
 
+  // A broken index is set aside, not deleted; the archive check removes the copy once the new index is whole.
+  _setDbAside(targetPath = this.dbPath) {
+    for (const suffix of ['', '-wal', '-shm']) {
+      try { fs.renameSync(targetPath + suffix, `${targetPath}${suffix}.aside`); } catch {}
+    }
+    return !fs.existsSync(targetPath);
+  }
+
   _cleanupStaleIndexFiles(activePath) {
     try {
       const activeBase = path.basename(activePath || '');
@@ -1219,8 +1227,8 @@ export class ArchiveIndex extends EventEmitter {
       this._stmts = null;
     }
     this._hasSyncedOnce = false;
-    const removed = this._removeDbFiles(this.dbPath);
-    if (!removed && !this.inMemory) {
+    const aside = this._setDbAside(this.dbPath);
+    if (!aside && !this.inMemory) {
       this.dbPath = this._uniqueSiblingDbPath();
     }
     this.open();
@@ -1305,7 +1313,7 @@ export class ArchiveIndex extends EventEmitter {
         return null;
       } catch (err) {
         if (isCorruptDbError(err)) {
-          if (this._removeDbFiles(candidatePath)) {
+          if (this._setDbAside(candidatePath)) {
             try {
               const res = initDb(candidatePath);
               if (res.db) return { db: res.db, path: candidatePath };

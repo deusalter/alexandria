@@ -58,6 +58,8 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
   .alexandria/connections-notes-cache.json  rebuildable linked-notes paragraph & link cache (safe to delete anytime)
   .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
+  .alexandria/check.json               what the archive check last saw (size and time of each file) and its list; safe to delete
+  .alexandria/*.aside                  a broken cache set aside; removed once its successor is whole
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
 ```
 
@@ -84,6 +86,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/sync/conflicts/:id` | | Full side-by-side detail for one conflict (`{ conflict }` with `rev: { current, other }`, `current`/`other` carrying `{ by, relPath, mtime, rev, words, text }` where `by` is only set when genuinely known and `mtime` is `null` for git markers, line `diff`, optional `recordConflicts`, and `actions`). |
 | `POST /api/sync/conflicts/:id/resolve` | `{ choice: 'keep-current'\|'keep-other'\|'keep-both'\|'save-merged', rev?: { current, other }, mergedText?, keepBothName? }` | Safely resolves one conflict, moving every replaced or retired copy to `.trash/` (and capturing a manuscript version first). Returns `409` `{ error, conflict }` if either file changed since `rev`, else `{ ok, id, choice, keptPath, trashedPaths, createdPath?, remainingCount }`. |
 | `POST /api/sync/keep-copy` | `{ relPath, text, label? }` | Saves an unsaved draft beside `relPath` as an Alexandria `.conflict-*` copy without overwriting the primary file (`201 { conflict, relPath, otherRelPath }`). |
+| `GET /api/archive/check` | | What needs you: `{ items, checkedAt, checking }`. Each item is `{ id, code, file, name, href, problem, detail?, since, fix: { kind, label, href? } }`, what may be lost first. `code` is `restore`, `alone` (only an unfinished save is left), `unreadable`, `part`, `empty`, `blank` or `differs` (an unfinished save that is not the same as its file). `problem` is plain English; `detail` is for a tooltip at most. |
+| `POST /api/archive/check` | `{ full? }` | Reads now (`full`: every file, and asks the caches whether they are whole) and answers like `GET`. |
+| `POST /api/archive/check/resolve` | `{ id }` or `{ undo }` | Does the one thing of an item whose `fix.kind` is `bring` (give the unfinished save its name) or `keep` (put it beside the file as `<name> (unfinished)`), writing over nothing: `{ items, done, undo }`. `{ undo }` takes it back. `409` `{ error, items }` if anything changed since it was listed, `404` if there is nothing to do. |
 | `GET /api/events` | | Server-Sent Events stream (`text/event-stream`). Emits `ready { seq, revision, watching }` on connect and `change { seq, revision, timestamp, clientId?, changes: [{ kind, action, id, workId?, textId?, relPath? }] }` whenever archive files change (via HTTP writes or direct edits on disk). Echoes `X-Alexandria-Client` as `clientId` and replays missed events on `Last-Event-ID`. |
 | `GET /api/search` | | Full-text ranked search (`?q=&limit=60&offset=0&kind=&workId=&work=&manuscript=&author=&order=relevance\|reading`) across books (`passage`), notes (`note`), manuscripts (`manuscript`), memories and linked notes (`memory`), agent memory (`agent`), and agent replies (`answer`). Returns `{ query, total, tookMs, counts, hits }` with `snippet: [[text, isMatch], ...]`, exact `block`/`blockId`, and UTF-16 `start`/`end`. |
 | `GET /api/corpus.js` | | JavaScript that defines `window.ALEXANDRIA` from the archive: every collection and helper in CORPUS.md present (collections may be empty), plus `A.meta.live = true`, `A.meta.defaults = { work, text, manuscript, chapter }` (the last opened, else the first), and `A.meta.indexing = { active, indexedWorks, totalWorks }` while a cold archive is still indexing in the background. Pass `?mode=lean` for ultra-lean startup (works with `chapterCount` and `annotationCount`, essential chapter records for first/default/referenced chapters in `A.texts`, no embedded graph; load chapters per book via `A.loadWorkTexts(workId)`, text via `A.loadText(id)`, graph via `A.loadGraph()`, and call `A.reindex()` after local mutations). Pass `?mode=graph` for the five graph pages (lean archive + cached thinned graph + ~400-char chapter openings and full marked blocks for every graph node). Full mode (without `mode=lean` or `mode=graph`) returns `413` above 2,000 chapters unless `?force=1`. Supports `gzip` when requested. Never cached. |
@@ -248,6 +253,15 @@ Sources stand against your project's questions in one table projected directly f
 - Paths from requests are checked so nothing outside the archive is read or written.
 - Nothing invented is shown as yours: a collection with nothing in it is empty, not filled with sample content.
 - In manuscripts, `n` in `ms-<slug>/<nn>` is a chapter's permanent name, never reused even after the chapter moves to trash; the place is the order of `chapters` in `manuscript.json`. A chapter missing from `order` moves to `.trash/` with its words; putting it back in `order` brings it back under the same name. An automatic version is kept before the first change of a sitting (30 minutes idle or since server start) and before any single save that removes more than 200 words from a chapter.
+
+## The archive checks itself
+
+At start the server reads, in a worker, the files that changed since the last reading; once a week, after five idle minutes, it reads them all and runs SQLite's `quick_check` on its databases. It reports over `/api/events` as `{ kind: 'check', action: 'issues', count }`, only when there is something to report.
+
+- An unfinished save (`.<file>.<process>.<12 hex>.tmp`) is never deleted. After 24 hours one that is empty or the same as its file goes to `.trash/`; any other stays where it is and is listed. Other `.tmp` files are yours and are left alone.
+- A file that is only in the cloud (a size and no blocks; on Windows only above 4 KB, or inside a synced folder) is not opened, and nothing still arriving is listed.
+- A file that fails to read is read again a few seconds later before it is listed.
+- A broken cache under `.alexandria/` is set aside and built again. `undo/`, `models/`, `peers/`, `locks/`, `import-queue.json` and `import-staging/` are not caches and are never rebuilt or removed by the check.
 
 ## Live arrangement (`POST /api/arrange`)
 
