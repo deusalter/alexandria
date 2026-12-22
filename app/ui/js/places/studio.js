@@ -85,6 +85,11 @@ export function mount(main, route, shell) {
   const it = now;
   return {
     get page() { return it.page; },
+    // An answer that came from elsewhere stands beside its words. The words themselves are never touched from here.
+    follow() {
+      const said = it.studio.sides && JSON.stringify(remarks(it.studio.id).map(r => [r.id, r.n, r.quote, r.el.textContent]));
+      if (said && said !== it.said) { it.said = said; it.studio.sides.remarks(); }
+    },
     get arriving() { return it.studio.view ? null : it.studio.ready; },
     focus: () => it.studio.view?.contentDOM || it.host.querySelector('input, a, button'),
     destroy() { it.leaving = setTimeout(() => { if (now === it) close(); }); },
