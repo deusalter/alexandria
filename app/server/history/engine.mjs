@@ -994,9 +994,12 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     // If a target is a declared manuscript chapter, also forget earlier declared filenames of
     // that chapter from snapshots (never touching undeclared sibling files like sync copies).
     const declaredTargets = [];
+    const trashed = [];
     for (const t of targetList) {
       const chInfo = await getDeclaredChapterInfo(base, t);
       if (chInfo) declaredTargets.push(chInfo);
+      const alternates = await collectHistoricalChapterPaths(base, manifests, chInfo);
+      trashed.push(...(await listForgettableTrashCopies(base, t, alternates, manifests)));
     }
 
     let updatedSnapshots = 0;
@@ -1033,6 +1036,21 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
     const { objects } = await measureHistoryObjects(base);
     let removedObjects = 0;
     let freedBytes = 0;
+    let removedCopies = 0;
+    // Copies of the page in `.trash/` are listed among its earlier days, so they go with them.
+    for (const name of new Set(trashed)) {
+      const abs = safeResolve(base, '.trash', name);
+      const st = await safeStat(abs);
+      await fs.unlink(abs).then(
+        () => {
+          removedCopies += 1;
+          freedBytes += st?.size || 0;
+        },
+        (err) => {
+          if (err.code !== 'ENOENT') throw err;
+        }
+      );
+    }
     if (!(manifests._unreadableCount > 0)) {
       for (const [objRel, info] of objects) {
         if (stillReferenced.has(objRel)) continue;
@@ -1055,6 +1073,7 @@ export async function forgetHistoryPaths(archiveDir, { relPath = null, ref = nul
       updatedSnapshots,
       removedEntries,
       removedObjects,
+      removedCopies,
       freedBytes,
     };
   });
@@ -1421,6 +1440,24 @@ async function listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths =
     });
   }
   return items;
+}
+
+/**
+ * Names in `.trash/` that are certainly copies of this page. A copy's name writes `/` as `__`, so
+ * `a/b.md` and `a__b.md` are kept under one name: where both pages were ever here, neither is touched.
+ */
+async function listForgettableTrashCopies(archiveDir, relPath, alternateRelPaths, manifests) {
+  const flat = (p) => p.replace(/\//g, '__').toLowerCase();
+  const own = new Set([relPath, ...alternateRelPaths].map((p) => p.toLowerCase()));
+  const ownFlat = new Set([...own].map(flat));
+  const known = [
+    ...manifests.flatMap((m) => m.files.map((f) => f.path)),
+    ...(await collectTrackedArchiveFiles(archiveDir)).map((f) => f.path),
+  ];
+  if (known.some((p) => !own.has(p.toLowerCase()) && ownFlat.has(flat(p)))) return [];
+  return (await listTrashVersionsForPath(archiveDir, relPath, alternateRelPaths)).map((v) =>
+    v.id.slice('trash:'.length)
+  );
 }
 
 async function listManuscriptChapterVersions(archiveDir, relPath, declaredChapter = null) {

@@ -172,7 +172,7 @@ export function daybook(P, { entry = null, book = null, only = null, order = nul
     );
     last = x.date;
     const yoursId = x.id === 'today' ? own?.id : x.m && isYours(x.m) && x.id;
-    if (yoursId) row.firstChild.append(dayMenu(yoursId));
+    if (yoursId) (row.querySelector('.db-date > span') || row.firstChild).append(dayMenu(yoursId));
     scroll.append(row);
     at.push({ date: x.date, row, size });
   };
@@ -266,7 +266,7 @@ function grouped(days, order) {
   }
   return x => monthOf(x.date);
 }
-const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
+export const isYours = m => !m.turns && (!m.voice || ['human', 'you', 'owner'].includes(m.voice));
 const titleOf = m => (m.title && m.title !== longDate(m.date || iso()) && m.title !== m.date ? h('h3', null, m.title) : null);
 /** Opens the note a day links to. */
 async function follow(target) {
@@ -396,8 +396,16 @@ function dayMenu(id) {
       k => useAsTemplate('day', { name: '', content: k.text }), // its title is its date, which names no template
       e => toast(e.message),
     );
+  const earlier = async () => { // what you have just written goes first
+    const k = kept.get(id);
+    if (!k || !(unsaved(k) || k.busy)) return go(daysHref(id));
+    await send(k);
+    for (let i = 0; k.busy && i < 40; i++) await new Promise(r => setTimeout(r, 50));
+    if (unsaved(k)) await send(k);
+    go(daysHref(k.id));
+  };
   const items = [
-    { label: 'Earlier days', act: () => go(daysHref(id)) },
+    { label: 'Earlier days', act: earlier },
     { label: 'Use as a template', act: copy },
   ];
   return h('button', { type: 'button', class: 'db-then', 'aria-label': 'This day', onclick: e => openMenu(e.currentTarget, items, { label: 'This day' }) }, '▾');
