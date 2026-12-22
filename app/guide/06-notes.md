@@ -1,0 +1,9 @@
+# Notes
+
+Notes are yours alone and in no particular order until you give them one. The daybook is always first in the column, open at today and ready to be written on. The notes you made in books stand there too, on the day you made them, under the passage they belong to.
+
+`N` starts a note. Its first line is its name. Two square brackets and a few letters lead to another note, and beside the page you see where each of those leads and which notes lead here.
+
+A folder is a real folder, and a note is a text file in it. If you keep your notes in Obsidian, *Settings*, *Archive* moves them in as they are: links, callouts, canvases and pictures. The folder they came from is not touched.
+
+In the Windows and Mac app a key of your choosing opens a slip of paper over whatever you are doing. Write on it and close it. It is in the daybook.

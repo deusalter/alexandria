@@ -1,5 +1,6 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
 import { backup } from '../../desk/backup.js';
+import { openGuide } from '../guide.js';
 import { A, AGENTS, agentName, api, date, hasWords, isChapter, nameless, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run } from '../commands.js';
@@ -204,7 +205,7 @@ function keys(host) {
 // ---------- about ----------
 function about(host) {
   const desktop = window.alexandriaDesktop;
-  const rows = A.meta && A.meta.version ? [line('Version', A.meta.version)] : [];
+  const rows = [line('The guide', word('Read', openGuide)), ...(A.meta && A.meta.version ? [line('Version', A.meta.version)] : [])];
   let stopProgress = null;
 
   if (desktop && typeof desktop.checkForUpdates === 'function') {

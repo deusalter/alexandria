@@ -1,14 +1,16 @@
-/* The ten classics that come with Alexandria, in outline until you add them. An empty Library opens on them;
+/* The ten classics that come with Alexandria, in outline until you add them, after the one book that is there already: the guide. An empty Library opens on them;
    after that they are at #library/classics, which Search finds. */
 import { addingLine, chooseFiles } from '../adding.js';
 import { A, api, refresh } from '../archive.js';
 import { h } from '../dom.js';
+import { openGuide } from '../guide.js';
 import { toast } from '../pieces.js';
 import { openTarget, redraw, replace } from '../router.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
 import { currentTheme, slot } from '../themes.js';
 
+const yours = () => A.works.some(w => !w.guide); // the guide is not one you brought
 const adding = new Set(); // their names; what is being added goes on when you leave
 const added = new Map();  // name → the book it became, for a page drawn while they were being added
 let last = null;          // the one you chose last: still chosen when the page is drawn again
@@ -41,7 +43,7 @@ function plain(el, ctx) {
 
 /** fitTitle(strip): sets the title there as large as it can be. */
 export function mountClassics(page, app, fitTitle) {
-  let books = [], ctx = null, gone = false, drawn = '';
+  let books = [], guide = [], ctx = null, gone = false, drawn = ''; // guide: that one book, or none
   const all = h('button', { type: 'button', class: 'word', onclick: () => add(books) });
   const shelf = h('div', { class: 'shelf', role: 'listbox', 'aria-label': 'Ten classics', tabindex: '0' });
   const strip = h('section', { class: 'lib-hand lib-start', 'aria-live': 'polite' });
@@ -50,25 +52,25 @@ export function mountClassics(page, app, fitTitle) {
   page.append(h('div', { class: 'lib-lead' }, h('h1', null, 'Ten classics'), all, lead), shelf, strip);
   page.dataset.empty = '';
 
-  const chosen = () => books.find(b => b.id === ctx.selected), here = b => b.workId && A.get(b.workId);
-  const act = id => { const b = books.find(x => x.id === id); if (here(b)) { store.set('libSel', b.workId); app.go(openTarget(b.workId)); } else add([b]); };
+  const shown = () => [...guide, ...books], chosen = () => shown().find(b => b.id === ctx.selected), here = b => b.workId && A.get(b.workId);
+  const act = id => { const b = shown().find(x => x.id === id); if (guide.includes(b)) openGuide(); else if (here(b)) { store.set('libSel', b.workId); app.go(openTarget(b.workId)); } else add([b]); };
   function draw() {
     if (gone || !ctx) return;
     for (const b of books) { b.workId = b.workId || added.get(b.name) || null; b.offered = !b.workId; }
     for (const b of books) if (here(b)) Object.assign(b, A.get(b.workId), { id: b.id, workId: b.workId, offered: false }); // drawn as it is in your library
     // The books you add stand here beside the others for as long as you stay.
-    if (A.works.length && state.route.hash === '#library') replace('#library/classics');
-    const b = chosen(), left = books.filter(x => x.offered), mine = A.works.length > 0, busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
+    if (yours() && state.route.hash === '#library') replace('#library/classics');
+    const b = chosen(), left = books.filter(x => x.offered), mine = yours(), busy = adding.has(b.name), at = document.activeElement, held = strip.contains(at) && (at.classList.contains('lib-act') ? 'act' : at.textContent);
     all.hidden = !left.length; all.textContent = left.length < 10 ? 'Add the rest' : 'Add all'; all.disabled = left.every(x => adding.has(x.name));
     // At first your own books are the main act. Once there is a book, everything stands where it does in the Library.
     strip.classList.toggle('lib-start', !mine); if (mine && !lead.children[1]) lead.append(...own('Add books', 'word').reverse());
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author + (b.translator ? ', translated by ' + b.translator : '')), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.yearLabel)),
-      h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (here(b) || mine ? 'primary' : 'word') + ' lib-act', 'aria-disabled': busy ? 'true' : null, onclick: () => act(b.id) }, here(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
+      h('div', { class: 'lib-go' }, h('button', { type: 'button', class: (here(b) || mine ? 'primary' : 'word') + ' lib-act', 'aria-disabled': busy ? 'true' : null, onclick: () => act(b.id) }, here(b) || guide.includes(b) ? 'Read' : busy ? 'Adding…' : 'Add')),
       ...(mine ? [] : [h('div', { class: 'lib-own' }, own('Add your own', 'primary'))]));
     fitTitle(strip);
     if (held) (held === 'act' ? page.querySelector('.lib-act') : [...page.querySelectorAll('.lib-do > *, .lib-own > *')].find(x => x.textContent === held) || page.querySelector('.lib-import')).focus();
-    const now = books.map(b => (b.offered ? 0 : here(b) ? 2 : 1)).join(''); if (now !== drawn) { drawn = now; ctx = { ...ctx, all: [...books], works: [...books] }; } // another list, so that a shelf draws its books again
+    const now = books.map(b => (b.offered ? 0 : here(b) ? 2 : 1)).join(''); if (now !== drawn) { drawn = now; ctx = { ...ctx, all: shown(), works: shown() }; } // another list, so that a shelf draws its books again
     shelf._update(ctx);
   }
   changed = draw;
@@ -77,19 +79,21 @@ export function mountClassics(page, app, fitTitle) {
     if (gone) return;
     for (const b of got.books) if (!b.workId && !adding.has(b.name)) added.delete(b.name); // removed since
     books = got.books.map(b => ({ ...b, id: 'classic-' + b.name, offered: !b.workId }));
-    ctx = { all: books, works: books, groups: [{ name: '', ids: books.map(b => b.id) }], selected: (books.find(b => b.id === last) || books[0]).id, still: true, bare: true, matches: null,
+    guide = got.guide ? [{ ...got.guide, id: 'classic-guide', offered: false }] : [];
+    const list = shown();
+    ctx = { all: list, works: list, groups: [{ name: '', ids: list.map(b => b.id) }], selected: (list.find(b => b.id === last) || list[0]).id, still: true, bare: true, matches: null,
       select(id) { ctx.selected = last = id; draw(); }, open: act, room: () => { const row = page.clientHeight - shelf.offsetTop - strip.offsetHeight; return { row, case: row }; } };
     if (currentTheme().outlines) slot('shelf', shelf, ctx, plain); else plain(shelf, ctx);
     draw();
   }).catch(e => { if (!gone) toast(e.message); });
 
-  const step = by => { if (ctx) ctx.select(books[(books.findIndex(b => b.id === ctx.selected) + by + books.length) % books.length].id); };
+  const step = by => { if (!ctx) return; const list = shown(); ctx.select(list[(list.findIndex(b => b.id === ctx.selected) + by + list.length) % list.length].id); };
   app.onKey(['ArrowRight', ']'], () => step(1));
   app.onKey(['ArrowLeft', '['], () => step(-1));
   const across = by => { const id = ctx && shelf._beside && shelf._beside(ctx.selected, by); if (id) ctx.select(id); };
   app.onKey(['ArrowDown'], () => across(1));
   app.onKey(['ArrowUp'], () => across(-1));
-  app.onKey(['Home'], () => { if (ctx) ctx.select(books[0].id); });
+  app.onKey(['Home'], () => { if (ctx) ctx.select(shown()[0].id); });
   app.onKey(['End'], () => { if (ctx) ctx.select(books.at(-1).id); });
   app.onKey(['Enter'], () => { if (ctx) act(ctx.selected); });
   return { destroy: () => { gone = true; line.leave(); if (changed === draw) changed = null; }, focus: () => strip.querySelector('.primary') };

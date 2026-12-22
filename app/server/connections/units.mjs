@@ -17,6 +17,12 @@ import {
   normalizeText,
 } from './text-utils.mjs';
 
+/** The chapters of the books in an archive. The guide is about the app: nothing is looked for between it and your books. */
+function chaptersOf(archive) {
+  const guide = new Set((archive?.works || []).filter((w) => w.guide).map((w) => w.id));
+  return (archive?.texts || []).filter((t) => !guide.has(t.workId));
+}
+
 function isEditorialFootnote(text, author) {
   const s = String(text || '').trim();
   if (!s) return true;
@@ -350,7 +356,7 @@ export function extractArchiveUnitsWithStats(archive, opts = {}) {
     : null;
 
   const works = Array.isArray(archive?.works) ? archive.works : [];
-  const texts = Array.isArray(archive?.texts) ? archive.texts : [];
+  const texts = chaptersOf(archive);
   const annotations = Array.isArray(archive?.annotations) ? archive.annotations : [];
   const manuscripts = Array.isArray(archive?.manuscripts) ? archive.manuscripts : [];
   const memories = Array.isArray(archive?.memories) ? archive.memories : [];
@@ -517,7 +523,7 @@ export async function extractArchiveUnitsAsync(archive, opts = {}) {
     : null;
 
   const works = Array.isArray(archive?.works) ? archive.works : [];
-  const texts = Array.isArray(archive?.texts) ? archive.texts : [];
+  const texts = chaptersOf(archive);
   const annotations = Array.isArray(archive?.annotations) ? archive.annotations : [];
   const manuscripts = Array.isArray(archive?.manuscripts) ? archive.manuscripts : [];
   const memories = Array.isArray(archive?.memories) ? archive.memories : [];

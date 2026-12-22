@@ -1,0 +1,13 @@
+# The margin
+
+Choose a sentence on this page with the pointer. Four words come up beside it: *Mark*, *Note*, *Ask* and *Copy*.
+
+*Mark* draws a line under it. *Note* puts you in the right margin, level with the sentence, and you write. There is nothing to save. Your note is kept as you type it.
+
+![A page of Moby-Dick with a sentence marked, and a note beside it in the margin.](pictures/margin.webp)
+
+The book stands in the middle, your words on the right and an agent’s on the left. That never changes, in any of the eleven themes, and each of the three has its own hand. You will know who wrote a thing before you have read who wrote it.
+
+*Copy* takes the words together with their source, so a passage you paste into a chapter of your own arrives already cited.
+
+Pressing a mark opens what you wrote on it, or takes it away.
