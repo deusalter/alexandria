@@ -65,14 +65,16 @@ export function makeNear(room) {
       if (about && !by(u.state, wrote)) drop();
       if (!same) { clearTimeout(timer); const done = wrote && was?.mine && !quiet && r.head > was.to; quiet = false; here = p; if (done) ask({ ...was, text: u.state.sliceDoc(was.from, was.to) }, true); }
       else if (u.docChanged && p.text !== here.text) { clearTimeout(timer); here = { ...p, mine: here.mine }; if (it?.asks && !samePlace(about.text, p.text)) take(); }
-      if (p && wrote && !quiet) { here.mine = true; if (!it) timer = setTimeout(() => ask(here), REST); }
+      if (p && wrote && !quiet) { here.mine = true; if (!it && !/[\p{L}\p{N}]/u.test(u.state.sliceDoc(r.head, p.to))) timer = setTimeout(() => ask(here), REST);   // at its end, not in the middle of a thought
+      }
     }
     if (el && (u.docChanged || u.geometryChanged)) settle();
   }
   // One at a time. An agent takes a while: meanwhile you go on, and the answer comes beside the paragraph it is about.
   async function ask(p, done) {
     const view = room.view(); if (dead || !p || it || flight || !view?.hasFocus || room.narrow() || asked.includes(p.text) || wordsOf(p.text).size < 8) return; const mine = flight = new AbortController(), sent = p.text.slice(0, 6000), current = () => !dead && flight === mine && about; about = fresh(p); wentOn = !!done; asked = [...asked, p.text].slice(-40);
-    let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text), limit: 1 }, { signal: mine.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.signal.aborted) asked = asked.filter((x) => x !== p.text); if (current()) flight = about = null; return; }
+    let answer; try { answer = await room.api('POST', '/api/connections/while-writing', { paragraph: sent, manuscriptId: room.id, chapterId: `${room.id}/${String(p.n).padStart(2, '0')}`, dismissedRefs: not(p.text) }, { signal: mine.signal }); } catch (e) { if (e.status === 404) none = true; if (mine.signal.aborted) asked = asked.filter((x) => x !== p.text); if (current()) flight = about = null; return; }
+    if (answer.agentSkippedReason === 'busy') asked = asked.filter((x) => x !== p.text);   // the next pause asks again
     const found = answer.items?.[0], question = !found && answer.asks && sitting.asked < 3 && !sitting.later; if (!current()) return; if (!found && !question) { flight = about = null; return; }
     let rest = ['', '']; if (found?.textId && found.blockId && found.kind === 'book') try { const t = await room.A.loadText(found.textId, { prefetch: false }), b = t.blocks.find((x) => x.id === found.blockId), text = b && textOf(b); if (text?.slice(found.start, found.end) === found.quote) rest = around(text, found.start, found.end); } catch { /* the words alone are enough */ }
     while (current() && performance.now() - typed < REST / 2) await new Promise((d) => setTimeout(d, 100));   // never while you type
@@ -82,7 +84,7 @@ export function makeNear(room) {
   }
 
   // ---- how it stands ----
-  const from = () => [it.author, it.title].filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
+  const from = () => (it.provenance === 'human' && !it.judged ? ['You have written this already', it.title] : [it.author, it.title]).filter(Boolean).join(', '), word = (name, fn) => h('button', { type: 'button', class: 'word', onclick: (e) => { e.stopPropagation(); fn(); } }, name);
   // After the update that is going on, never inside it.
   function line(yes) { const x = yes && it?.said; queueMicrotask(() => { const view = room.view(); if (dead || !view || (x && (!whole || it?.said !== x)) || (!x && !view.state.field(said, false)?.size)) return; view.dispatch({ effects: setSaid.of(x && x.to <= view.state.doc.length ? x : null) }); }); }
   // How it bears on the paragraph is said only by an agent that has read both, and signs it.
