@@ -1,15 +1,16 @@
 /* Studio: a manuscript open where you left it, saved as you write. The writing itself is ui/studio; this gives it the
    archive, what agents said about it, and an address. */
-import { A, api, openChapter, refresh } from '../archive.js';
+import { A, AGENTS, agentName, api, openChapter, refresh } from '../archive.js';
 import { askOpen, openAsk } from '../ask.js';
 import { h } from '../dom.js';
 import { searching } from '../search.js';
 import { hand } from '../hand.js';
-import { answersFor, drawFurniture } from '../page.js';
+import { agentGloss, answersFor, drawFurniture } from '../page.js';
 import { go } from '../router.js';
 import { scale } from '../scale.js';
 import { state } from '../state.js';
 import { store } from '../store.js';
+import { askServer } from '../stream.js';
 import { mount as openStudio } from '../../studio/index.js';
 import { makeDesk } from '../../desk/index.js';
 import { asset, remember, stuck, unsaved } from './reader.js';
@@ -35,7 +36,7 @@ const context = shell => ({
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
-  desk: room => makeDesk({ ...room, A, api, go }),
+  desk: room => makeDesk({ ...room, A, api, go, store, hear: askServer, gloss: agentGloss, agentName, agents: AGENTS }),
   ask: () => openAsk(),
   opened(P) { if (!now) return; now.page = P; P.lay = () => now?.studio.sides?.place(); },
   replace: address => { if (state.route.surface !== 'studio') return; shell.replace(address); if (now) now.arg = state.route.arg; },

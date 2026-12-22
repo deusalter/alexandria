@@ -1,8 +1,19 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
 const DEFAULT_RELEASE_PAGE = 'https://github.com/deusalter/alexandria/releases';
 const CHECK_TIMEOUT_MS = 10000;
+const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
+const MAX_CHECKSUM_BYTES = 1024 * 1024;
+const MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024;
+
+const ALLOWED_GITHUB_HOSTS = new Set([
+  'github.com',
+  'api.github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
 
 export function parseSemver(raw) {
   const cleaned = String(raw || '').trim().replace(/^v/i, '');
@@ -62,6 +73,110 @@ export function isAllowedUpdateFeedUrl(rawUrl) {
   }
 }
 
+export function isAllowedDownloadUrl(rawUrl, feedUrl = null) {
+  if (!isAllowedUpdateFeedUrl(rawUrl)) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol === 'http:' && (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost')) {
+      // Only allow local HTTP download hosts when the configured feed itself is on that same loopback origin.
+      if (!feedUrl) return false;
+      const feedOrigin = new URL(feedUrl).origin;
+      return parsed.origin === feedOrigin;
+    }
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (ALLOWED_GITHUB_HOSTS.has(host)) return true;
+    if (feedUrl) {
+      const feedOrigin = new URL(feedUrl).origin;
+      if (parsed.origin === feedOrigin) return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeAssetFilename(name) {
+  if (typeof name !== 'string') return null;
+  const trimmed = name.trim();
+  if (!trimmed || trimmed.includes('/') || trimmed.includes('\\') || trimmed.includes('..')) return null;
+  if (!/^[A-Za-z0-9._-]+$/.test(trimmed)) return null;
+  if (trimmed === '.' || trimmed === '..') return null;
+  return trimmed;
+}
+
+export function parseSha256Sums(text) {
+  const map = new Map();
+  const lines = String(text || '').split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = /^([0-9a-fA-F]{64})\s+\*?(.+)$/.exec(line);
+    if (!m) continue;
+    const hash = m[1].toLowerCase();
+    const rawName = m[2].trim().replace(/^\.\//, '');
+    const base = path.posix.basename(rawName.replace(/\\/g, '/'));
+    const safe = sanitizeAssetFilename(base);
+    if (safe) map.set(safe, hash);
+  }
+  return map;
+}
+
+export function selectReleaseAsset(
+  assets,
+  {
+    platform = process.platform,
+    arch = process.arch,
+    isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR),
+  } = {}
+) {
+  if (!Array.isArray(assets) || !assets.length) {
+    return { asset: null, checksumsUrl: null };
+  }
+
+  const normalized = assets
+    .filter((a) => a && typeof a === 'object')
+    .map((a) => ({
+      name: sanitizeAssetFilename(a.name),
+      url: typeof a.browser_download_url === 'string' ? a.browser_download_url : (typeof a.url === 'string' ? a.url : null),
+      size: typeof a.size === 'number' && Number.isFinite(a.size) ? a.size : null,
+    }))
+    .filter((a) => a.name && a.url);
+
+  const checksumsAsset = normalized.find((a) => a.name.toLowerCase() === 'sha256sums.txt');
+  const checksumsUrl = checksumsAsset ? checksumsAsset.url : null;
+
+  let asset = null;
+  if (platform === 'win32') {
+    const wantKind = isPortable ? 'portable' : 'setup';
+    const wantArch = arch === 'arm64' ? 'arm64' : 'x64';
+    asset =
+      normalized.find((a) => {
+        const lower = a.name.toLowerCase();
+        return lower.endsWith('.exe') && lower.includes(wantKind) && lower.includes(wantArch);
+      }) ||
+      normalized.find((a) => {
+        const lower = a.name.toLowerCase();
+        return lower.endsWith('.exe') && lower.includes(wantKind);
+      }) ||
+      null;
+  } else if (platform === 'darwin') {
+    const wantArch = arch === 'arm64' ? 'arm64' : 'x64';
+    asset =
+      normalized.find((a) => {
+        const lower = a.name.toLowerCase();
+        return lower.endsWith('.dmg') && lower.includes(wantArch);
+      }) ||
+      normalized.find((a) => {
+        const lower = a.name.toLowerCase();
+        return lower.endsWith('.dmg') && lower.includes('universal');
+      }) ||
+      null;
+  }
+
+  return { asset, checksumsUrl };
+}
+
 export async function loadUpdateConfig({ appDir, desktopConfig = null, env = process.env } = {}) {
   let fileCfg = {};
   if (appDir) {
@@ -94,10 +209,11 @@ export async function loadUpdateConfig({ appDir, desktopConfig = null, env = pro
       : DEFAULT_RELEASE_PAGE;
 
   const explicitUrl = envUrl || userUrl || fileUrl;
-  const enabled = Boolean(fileCfg.enabled === true || explicitUrl);
+  const disabledByEnv = env && (env.ALEXANDRIA_UPDATES_DISABLED === '1' || env.ALEXANDRIA_UPDATES_DISABLED === 'true');
+  const enabled = !disabledByEnv && Boolean(fileCfg.enabled === true || explicitUrl);
   const feedUrl =
     explicitUrl ||
-    (fileCfg.enabled === true ? `https://api.github.com/repos/${owner}/${repo}/releases/latest` : null);
+    (enabled ? `https://api.github.com/repos/${owner}/${repo}/releases/latest` : null);
 
   return {
     enabled,
@@ -109,7 +225,7 @@ export async function loadUpdateConfig({ appDir, desktopConfig = null, env = pro
   };
 }
 
-export function parseReleasePayload(text, contentType = '', fallbackUrl = DEFAULT_RELEASE_PAGE) {
+export function parseReleasePayload(text, contentType = '', fallbackUrl = DEFAULT_RELEASE_PAGE, selectOpts = {}) {
   const body = String(text || '').trim();
   if (!body) throw new Error('Update server returned an empty response.');
 
@@ -127,7 +243,23 @@ export function parseReleasePayload(text, contentType = '', fallbackUrl = DEFAUL
     const rawUrl = data.url || data.html_url || fallbackUrl;
     const releaseUrl = isAllowedUpdateFeedUrl(rawUrl) ? rawUrl : fallbackUrl;
     const notes = typeof data.notes === 'string' ? data.notes : (typeof data.body === 'string' ? data.body : '');
-    return { version: parsed.raw, releaseUrl, notes };
+    const selected = selectReleaseAsset(data.assets, selectOpts);
+    const directSha =
+      typeof data.sha256 === 'string' && /^[0-9a-fA-F]{64}$/.test(data.sha256.trim())
+        ? data.sha256.trim().toLowerCase()
+        : null;
+    const checksumsUrl =
+      selected.checksumsUrl ||
+      (typeof data.checksumsUrl === 'string' && data.checksumsUrl.trim() ? data.checksumsUrl.trim() : null);
+
+    return {
+      version: parsed.raw,
+      releaseUrl,
+      notes,
+      asset: selected.asset,
+      checksumsUrl,
+      expectedSha256: directSha,
+    };
   }
 
   // electron-builder latest.yml / latest-mac.yml format: `version: 0.2.0`
@@ -135,7 +267,14 @@ export function parseReleasePayload(text, contentType = '', fallbackUrl = DEFAUL
   if (versionMatch) {
     const parsed = parseSemver(versionMatch[1]);
     if (!parsed) throw new Error('Update manifest contained an invalid version number.');
-    return { version: parsed.raw, releaseUrl: fallbackUrl, notes: '' };
+    return {
+      version: parsed.raw,
+      releaseUrl: fallbackUrl,
+      notes: '',
+      asset: null,
+      checksumsUrl: null,
+      expectedSha256: null,
+    };
   }
 
   throw new Error('Unrecognised update feed format.');
@@ -143,7 +282,7 @@ export function parseReleasePayload(text, contentType = '', fallbackUrl = DEFAUL
 
 /**
  * Check for a newer Alexandria release strictly on explicit user request.
- * Never makes any network call when updates are disabled (private repository default).
+ * Never makes any network call on startup or in the background.
  */
 export async function checkForUpdates({
   currentVersion = '0.0.0',
@@ -151,6 +290,9 @@ export async function checkForUpdates({
   desktopConfig = null,
   env = process.env,
   fetchImpl = fetch,
+  platform = process.platform,
+  arch = process.arch,
+  isPortable = Boolean(env && env.PORTABLE_EXECUTABLE_DIR),
 } = {}) {
   const cfg = await loadUpdateConfig({ appDir, desktopConfig, env });
 
@@ -158,8 +300,8 @@ export async function checkForUpdates({
     return {
       status: 'disabled',
       currentVersion,
-      message: 'Automatic updates are turned off while this repository is private.',
-      detail: 'When a public release feed is ready, set "enabled": true in desktop/update-config.json or configure updates.feedUrl.',
+      message: 'Checking for updates is turned off.',
+      detail: 'Enable updates in update-config.json or set updates.feedUrl to check GitHub Releases.',
     };
   }
 
@@ -175,11 +317,22 @@ export async function checkForUpdates({
     const res = await fetchImpl(cfg.feedUrl, {
       method: 'GET',
       headers: {
-        Accept: 'application/json, text/yaml, text/plain;q=0.9',
+        Accept: 'application/vnd.github+json, application/json, text/yaml, text/plain;q=0.9',
         'User-Agent': `Alexandria/${currentVersion}`,
       },
       signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
     });
+
+    if (res.status === 404) {
+      return {
+        status: 'up-to-date',
+        currentVersion,
+        latestVersion: currentVersion,
+        noReleaseYet: true,
+        message: 'No releases have been published yet.',
+        releaseUrl: cfg.releasePageUrl,
+      };
+    }
 
     if (!res.ok) {
       return {
@@ -191,7 +344,7 @@ export async function checkForUpdates({
 
     const ct = res.headers.get('content-type') || '';
     const text = await res.text();
-    const latest = parseReleasePayload(text, ct, cfg.releasePageUrl);
+    const latest = parseReleasePayload(text, ct, cfg.releasePageUrl, { platform, arch, isPortable });
     const cmp = compareSemver(latest.version, currentVersion);
 
     if (cmp > 0) {
@@ -201,6 +354,11 @@ export async function checkForUpdates({
         latestVersion: latest.version,
         releaseUrl: latest.releaseUrl,
         notes: latest.notes,
+        feedUrl: cfg.feedUrl,
+        asset: latest.asset,
+        checksumsUrl: latest.checksumsUrl,
+        expectedSha256: latest.expectedSha256,
+        isPortable,
       };
     }
 
@@ -208,6 +366,7 @@ export async function checkForUpdates({
       status: 'up-to-date',
       currentVersion,
       latestVersion: latest.version,
+      releaseUrl: latest.releaseUrl,
     };
   } catch (err) {
     const msg = err && err.name === 'TimeoutError'
@@ -218,5 +377,164 @@ export async function checkForUpdates({
       currentVersion,
       message: msg,
     };
+  }
+}
+
+/**
+ * Download a release asset to destDir and verify its SHA-256 digest against the release's SHA256SUMS.txt.
+ * Refuses to proceed if no valid checksum exists for the file or if the digest does not match.
+ */
+export async function downloadAndVerifyUpdate({
+  assetUrl,
+  assetName,
+  checksumsUrl = null,
+  expectedSha256 = null,
+  feedUrl = null,
+  destDir,
+  currentVersion = '0.1.0',
+  fetchImpl = fetch,
+  onProgress = null,
+  maxBytes = MAX_DOWNLOAD_BYTES,
+} = {}) {
+  const safeName = sanitizeAssetFilename(assetName);
+  if (!safeName) {
+    throw new Error('The release file name is not valid.');
+  }
+  if (!destDir || typeof destDir !== 'string') {
+    throw new Error('No destination folder was given for the download.');
+  }
+  if (!isAllowedDownloadUrl(assetUrl, feedUrl)) {
+    throw new Error('Alexandria only downloads updates over HTTPS from the release host.');
+  }
+
+  let expectedHash =
+    typeof expectedSha256 === 'string' && /^[0-9a-fA-F]{64}$/.test(expectedSha256.trim())
+      ? expectedSha256.trim().toLowerCase()
+      : null;
+
+  if (!expectedHash) {
+    if (!checksumsUrl || !isAllowedDownloadUrl(checksumsUrl, feedUrl)) {
+      throw new Error('This release has no SHA-256 checksum file, so Alexandria will not download it.');
+    }
+    if (typeof onProgress === 'function') {
+      onProgress({ phase: 'checksum', percent: 0, receivedBytes: 0, totalBytes: 0 });
+    }
+    const sumRes = await fetchImpl(checksumsUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { 'User-Agent': `Alexandria/${currentVersion}` },
+      signal: AbortSignal.timeout(CHECK_TIMEOUT_MS),
+    });
+    if (!sumRes.ok) {
+      throw new Error(`Could not fetch the release checksum file (server returned ${sumRes.status}).`);
+    }
+    if (sumRes.url && !isAllowedDownloadUrl(sumRes.url, feedUrl)) {
+      throw new Error('The checksum download redirected to an untrusted host.');
+    }
+    const sumBuf = Buffer.from(await sumRes.arrayBuffer());
+    if (sumBuf.length > MAX_CHECKSUM_BYTES) {
+      throw new Error('The release checksum file is unexpectedly large.');
+    }
+    const sums = parseSha256Sums(sumBuf.toString('utf8'));
+    expectedHash = sums.get(safeName) || null;
+    if (!expectedHash) {
+      throw new Error(`The release checksum file does not list ${safeName}, so Alexandria will not download it.`);
+    }
+  }
+
+  const resolvedDest = path.resolve(destDir);
+  await fs.mkdir(resolvedDest, { recursive: true });
+  const partPath = path.join(resolvedDest, `.${safeName}.${process.pid}.${Date.now()}.part`);
+  const finalPath = path.join(resolvedDest, safeName);
+
+  const hash = crypto.createHash('sha256');
+  let fh = null;
+  let receivedBytes = 0;
+
+  try {
+    const res = await fetchImpl(assetUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { 'User-Agent': `Alexandria/${currentVersion}` },
+      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      throw new Error(`Download failed (server returned ${res.status}).`);
+    }
+    if (res.url && !isAllowedDownloadUrl(res.url, feedUrl)) {
+      throw new Error('The update download redirected to an untrusted host.');
+    }
+
+    const totalHeader = Number(res.headers.get('content-length') || 0);
+    const totalBytes = Number.isFinite(totalHeader) && totalHeader > 0 ? totalHeader : 0;
+    if (totalBytes > maxBytes) {
+      throw new Error('The update file exceeds the maximum allowed size.');
+    }
+
+    fh = await fs.open(partPath, 'wx');
+    if (res.body && typeof res.body.getReader === 'function') {
+      const reader = res.body.getReader();
+      let lastReport = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+        receivedBytes += chunk.length;
+        if (receivedBytes > maxBytes) {
+          throw new Error('The update file exceeded the maximum allowed size.');
+        }
+        hash.update(chunk);
+        await fh.write(chunk);
+        const now = Date.now();
+        if (typeof onProgress === 'function' && (now - lastReport >= 120 || (totalBytes && receivedBytes >= totalBytes))) {
+          lastReport = now;
+          const percent = totalBytes ? Math.min(100, Math.round((receivedBytes / totalBytes) * 100)) : null;
+          onProgress({ phase: 'downloading', percent, receivedBytes, totalBytes });
+        }
+      }
+    } else {
+      const buf = Buffer.from(await res.arrayBuffer());
+      receivedBytes = buf.length;
+      if (receivedBytes > maxBytes) {
+        throw new Error('The update file exceeded the maximum allowed size.');
+      }
+      hash.update(buf);
+      await fh.write(buf);
+      if (typeof onProgress === 'function') {
+        onProgress({ phase: 'downloading', percent: 100, receivedBytes, totalBytes: receivedBytes });
+      }
+    }
+
+    await fh.close();
+    fh = null;
+
+    if (typeof onProgress === 'function') {
+      onProgress({ phase: 'verifying', percent: 100, receivedBytes, totalBytes: totalBytes || receivedBytes });
+    }
+
+    const actualHash = hash.digest('hex').toLowerCase();
+    const match = crypto.timingSafeEqual(Buffer.from(actualHash, 'hex'), Buffer.from(expectedHash, 'hex'));
+    if (!match) {
+      await fs.unlink(partPath).catch(() => {});
+      throw new Error('The downloaded file did not match the release checksum and was removed.');
+    }
+
+    await fs.rm(finalPath, { force: true }).catch(() => {});
+    await fs.rename(partPath, finalPath);
+
+    return {
+      ok: true,
+      filePath: finalPath,
+      fileName: safeName,
+      sha256: actualHash,
+      bytes: receivedBytes,
+    };
+  } catch (err) {
+    if (fh) {
+      await fh.close().catch(() => {});
+      fh = null;
+    }
+    await fs.unlink(partPath).catch(() => {});
+    throw err;
   }
 }

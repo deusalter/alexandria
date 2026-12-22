@@ -1,0 +1,122 @@
+name: sweep
+# Manual 50-run flake sweep across every test suite. Starts only by hand so it never competes with pull-request CI.
+on:
+  workflow_dispatch:
+    inputs:
+      runs:
+        description: 'Runs per suite (default 50)'
+        required: false
+        default: '50'
+        type: string
+permissions:
+  contents: read
+jobs:
+  sweep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+        batch: [1, 2, 3, 4, 5]
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - name: Compute batch runs
+        id: plan
+        working-directory: .
+        env:
+          SWEEP_RUNS: ${{ inputs.runs || '50' }}
+          SWEEP_BATCH: ${{ matrix.batch }}
+        run: |
+          node -e "
+            const total = Number(process.env.SWEEP_RUNS);
+            const batch = Number(process.env.SWEEP_BATCH);
+            const batches = 5;
+            if (!Number.isInteger(total) || total < 1) {
+              console.error('runs must be a positive integer, got: ' + process.env.SWEEP_RUNS);
+              process.exit(2);
+            }
+            const count = Math.floor(total / batches) + (batch <= (total % batches) ? 1 : 0);
+            console.log('count=' + count);
+          " >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.plan.outputs.count != '0'
+        with:
+          sparse-checkout: |
+            app
+            .githooks
+      - uses: actions/setup-node@v4
+        if: steps.plan.outputs.count != '0'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - if: steps.plan.outputs.count != '0'
+        run: npm ci --no-audit --no-fund
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: 1
+      - if: steps.plan.outputs.count != '0'
+        run: npx playwright-core install chromium-headless-shell
+      - name: Write empty report for unused batch
+        if: steps.plan.outputs.count == '0'
+        working-directory: .
+        env:
+          PART: ${{ matrix.part }}
+          BATCH: ${{ matrix.batch }}
+        run: |
+          mkdir -p app/sweep-reports
+          node -e "
+            const fs = require('node:fs');
+            fs.writeFileSync(
+              'app/sweep-reports/p' + process.env.PART + '-b' + process.env.BATCH + '.json',
+              JSON.stringify({ part: process.env.PART + '/6', repeat: 0, suites: [] }, null, 2) + '\n'
+            );
+          "
+      - name: Run suites
+        if: steps.plan.outputs.count != '0'
+        run: node tests/run.mjs --repeat "$BATCH_RUNS" --report "sweep-reports/p${PART}-b${BATCH}.json"
+        env:
+          BATCH_RUNS: ${{ steps.plan.outputs.count }}
+          PART: ${{ matrix.part }}
+          BATCH: ${{ matrix.batch }}
+          ALEX_TEST_PART: ${{ matrix.part }}/6
+          ALEX_TEST_JOBS: 2
+      - name: Upload shard report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sweep-p${{ matrix.part }}-b${{ matrix.batch }}
+          path: app/sweep-reports/p${{ matrix.part }}-b${{ matrix.batch }}.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  summary:
+    needs: sweep
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Download shard reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: sweep-*
+          merge-multiple: true
+          path: sweep-reports
+      - name: Build summary table
+        env:
+          SWEEP_RUNS: ${{ inputs.runs || '50' }}
+        run: |
+          node app/scripts/sweep-report.mjs sweep-reports \
+            --expected-shards 30 \
+            --expected-runs "$SWEEP_RUNS" \
+            --summary "$GITHUB_STEP_SUMMARY"
