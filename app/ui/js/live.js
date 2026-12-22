@@ -21,17 +21,20 @@ function busy() {
   if (askOpen() || searching()) return true;
   const { surface } = state.route;
   if (surface === 'studio') return false; // it is never drawn again from here, and its words are safe from a reading (putChapter)
+  if (surface === 'human-memory' && !days()) return false; // nor is a note, or a folder
   if (surface === 'graph') return true;   // it would begin again from nothing: it is drawn afresh when you come back
   const sel = getSelection();
   return !!(sel && !sel.isCollapsed)
     || !!document.querySelector('#main input:focus, #main select:focus, #main [contenteditable]:focus, #main .ix-find:not(:placeholder-shown), [role=menu]:not([hidden]), #main .menu-list')
-    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility());
+    || [...document.querySelectorAll('#main textarea')].some(t => t.checkVisibility() && (t === document.activeElement || !t.matches('.days .db-write, .days .md-edit'))); // those two keep your words when the page is drawn again (mind/daybook.js)
 }
+/** Notes is open at your days, and not at a note or a folder. */
+const days = () => document.querySelector('#main .page.days');
 /** Shows what came. Discoveries and Agents' memory have seen to themselves when the archive was read, and the Reader
     changes only the marks that differ; the others are drawn again, with the keyboard where it was. */
 function show() {
   if (state.place?.follow) { state.place.follow(); return; }
-  if (!['library', 'human-memory'].includes(state.route.surface)) return;
+  if (state.route.surface !== 'library' && !(state.route.surface === 'human-memory' && days())) return;
   const main = document.getElementById('main'), at = main.contains(document.activeElement) ? document.activeElement : null;
   const name = x => [x.tagName, x.getAttribute('href') || x.getAttribute('aria-label') || x.textContent, x.getAttribute('role')].join();
   const was = at && name(at);

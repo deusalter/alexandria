@@ -65,7 +65,7 @@ try {
     equal(await page.evaluate(() => document.activeElement === document.querySelector('.shelf')), true, 'The keyboard is on the shelf');
   });
 
-  await check('an entry written with another editor appears among your memory', async () => {
+  await check('an entry written with another editor appears among your days', async () => {
     await start('#human-memory');
     const dir = path.join(srv.archiveDir, 'memory', 'yours');
     fs.mkdirSync(dir, { recursive: true });
@@ -73,14 +73,27 @@ try {
     await onPage('The harbour at low water');
   });
 
-  await check('an entry you are writing is left alone, and what came meanwhile is there after it', async () => {
+  await check('what you write today is left alone, and what came meanwhile is there after it, with your words', async () => {
     await start('#human-memory');
-    await page.locator('button', { hasText: '+ New entry' }).first().click();
-    await page.locator('.live-mem-form textarea').fill('Half a sentence');
-    await elsewhere(() => send('POST', '/api/memory', { title: 'From the other window', body: 'Words.' }));
-    equal(await page.locator('.live-mem-form textarea').inputValue(), 'Half a sentence', 'What was being written');
-    await page.locator('.live-mem-form button', { hasText: 'Cancel' }).click();
-    await onPage('From the other window');
+    const today = page.locator('.today .db-write');
+    await today.click(); await page.keyboard.type('Half a thou');
+    await page.evaluate(() => { window.__box = document.activeElement; });
+    await elsewhere(async () => fs.writeFileSync(path.join(srv.archiveDir, 'memory', 'yours', '2026-03-05-the-buoy.md'), '---\ntitle: The buoy came back\ndate: 2026-03-05\n---\n\nGreen side up.\n'));
+    equal(await page.evaluate(() => window.__box.isConnected && document.activeElement === window.__box), true, 'The field you write in');
+    await page.keyboard.type('ght'); await page.evaluate(() => document.activeElement.blur());
+    await onPage('The buoy came back');
+    await waitForCondition(() => page.evaluate(() => { const t = document.querySelector('.today'); return (t.querySelector('textarea')?.value || t.innerText).includes('Half a thought'); }), 'Your words are there');
+  });
+
+  await check('a note you have open is not drawn again, and your days have what came when you go back to them', async () => {
+    await start('#human-memory/new/');
+    const title = page.locator('.nt-leaf textarea').first();
+    await title.click(); await page.keyboard.type('Tide tables');
+    await page.evaluate(() => { window.__title = document.activeElement; });
+    await elsewhere(async () => fs.writeFileSync(path.join(srv.archiveDir, 'memory', 'yours', '2026-03-06-the-lamp.md'), '---\ntitle: The lamp was mended\ndate: 2026-03-06\n---\n\nIt burns.\n'));
+    equal(await page.evaluate(() => window.__title.isConnected && document.activeElement === window.__title && window.__title.value), 'Tide tables', 'The note');
+    await page.evaluate(() => { location.hash = '#human-memory'; });
+    await onPage('The lamp was mended');
   });
 
   await check('a mark made elsewhere appears in the open chapter, where you are in it', async () => {
