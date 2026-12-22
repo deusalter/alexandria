@@ -79,6 +79,63 @@ function exclusionMetaFor(item, resolved = null) {
 }
 
 /**
+ * Collect every ref, sourceWork, and sourceRef tied to a stored discovery so privacy
+ * checks still catch excluded books, chapters, or passages even if a note ID is deleted
+ * and later reused on a public book.
+ */
+export function discoveryPrivacyCheckItems(discovery) {
+  const items = [];
+  const seen = new Set();
+  const pushRef = (ref) => {
+    if (typeof ref !== 'string' || !ref.trim()) return;
+    const clean = ref.trim();
+    if (seen.has(clean)) return;
+    seen.add(clean);
+    items.push({ ref: clean });
+  };
+  for (const n of Array.isArray(discovery?.nodes) ? discovery.nodes : []) {
+    if (n && typeof n === 'object') pushRef(n.ref);
+  }
+  for (const w of Array.isArray(discovery?.sourceWorks) ? discovery.sourceWorks : []) {
+    pushRef(w);
+  }
+  for (const r of Array.isArray(discovery?.sourceRefs) ? discovery.sourceRefs : []) {
+    pushRef(r);
+  }
+  return items;
+}
+
+/**
+ * Verify that both primary passages of a stored discovery still exist in the archive
+ * AND still contain their stored verbatim quotes. Fails closed if a note or passage
+ * was deleted, rewritten, or had its ID reused by an unrelated note.
+ */
+export function verifyDiscoveryNodesInArchive(archive, discovery) {
+  if (!archive || !discovery || !Array.isArray(discovery.nodes) || discovery.nodes.length < 2) {
+    return { valid: false, resolved: [], reason: 'Discovery passages could not be verified in the archive.' };
+  }
+  const resolved = [];
+  for (const n of discovery.nodes.slice(0, 2)) {
+    if (!n || typeof n !== 'object' || typeof n.ref !== 'string' || !n.ref.trim()) {
+      return { valid: false, resolved: [], reason: 'Discovery passage reference is missing.' };
+    }
+    const src = resolveArchiveRefText(archive, n.ref);
+    if (!src || typeof src.text !== 'string') {
+      return { valid: false, resolved: [], reason: 'One of the discovery passages no longer exists in the archive.' };
+    }
+    if (typeof n.quote !== 'string' || !n.quote.trim() || !src.text.includes(n.quote)) {
+      return {
+        valid: false,
+        resolved: [],
+        reason: 'One of the discovery passages was deleted or changed since this discovery was made.',
+      };
+    }
+    resolved.push(src);
+  }
+  return { valid: true, resolved, reason: null };
+}
+
+/**
  * Check whether any of the given candidate/discovery sides are marked never to be sent
  * in `<archive>/privacy/exclusions.json`. Checks both each side's ref/work/text AND,
  * for annotations, the target passage they annotate.
@@ -558,6 +615,18 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
     ? parsed.motifs.map((m) => cleanText(m)).filter(Boolean).slice(0, 4)
     : [];
 
+  const sourceWorks = [...new Set([
+    leftSrc.sourceWorkId || leftSrc.workId,
+    rightSrc.sourceWorkId || rightSrc.workId,
+  ].filter((w) => w && !String(w).startsWith('notes:') && !String(w).startsWith('memory:')))];
+
+  const sourceRefs = [...new Set([
+    leftSrc.targetRef,
+    leftSrc.textId,
+    rightSrc.targetRef,
+    rightSrc.textId,
+  ].filter((r) => typeof r === 'string' && r.trim()))];
+
   const discovery = {
     id: null,
     date: date || todayIso(),
@@ -576,6 +645,9 @@ export function validateJudgementOutput(parsed, candidate, archive, { agent, dat
     motifs,
     signal: candidate.signal || null,
     pairKey: candidate.key || null,
+    provenances: [leftSrc.provenance || 'book', rightSrc.provenance || 'book'],
+    sourceWorks,
+    sourceRefs,
     answers: [],
   };
 
@@ -596,16 +668,23 @@ async function invokeAgentWithAudit({
   if (signal?.aborted) {
     const err = new Error('Discovery check cancelled.');
     err.aborted = true;
+    err.dispatched = false;
     throw err;
   }
 
   let preResolvedBin = null;
   if (typeof runner !== 'function') {
-    assertIsolatedJudgeAgent(agentId);
+    try {
+      assertIsolatedJudgeAgent(agentId);
+    } catch (err) {
+      if (err && typeof err === 'object') err.dispatched = false;
+      throw err;
+    }
     preResolvedBin = await resolveInstalledJudgeBin(agentId);
     if (!preResolvedBin) {
       const err = new Error(`Agent ${agentId} is not installed.`);
       err.statusCode = 503;
+      err.dispatched = false;
       throw err;
     }
   }
@@ -623,9 +702,15 @@ async function invokeAgentWithAudit({
     outboundId = rec.id;
   }
 
-  const raw = typeof runner === 'function'
-    ? await runner({ agent: agentId, prompt, signal, timeoutMs, purpose: runnerMeta.purpose, ...runnerMeta.extra })
-    : await runIsolatedAgentPrompt({ agent: agentId, prompt, archiveDir, signal, timeoutMs, bin: preResolvedBin });
+  let raw;
+  try {
+    raw = typeof runner === 'function'
+      ? await runner({ agent: agentId, prompt, signal, timeoutMs, purpose: runnerMeta.purpose, ...runnerMeta.extra })
+      : await runIsolatedAgentPrompt({ agent: agentId, prompt, archiveDir, signal, timeoutMs, bin: preResolvedBin });
+  } catch (err) {
+    if (err && typeof err === 'object') err.dispatched = true;
+    throw err;
+  }
 
   return { raw, outboundId };
 }
@@ -693,14 +778,28 @@ export async function judgeCandidate(
     };
   }
 
-  // Filter any structured tasteEntries against privacy/exclusions.json before building the prompt.
+  // Filter structured tasteEntries strictly against privacy/exclusions.json AND archive reachability.
+  // Fail closed: if a referenced item was deleted, changed, or had its ID reused by an unrelated note,
+  // omit the entry so deleting a note on a private book or chapter can never make its summary sendable.
   let effectiveTaste = String(tasteDigest || '');
   if (Array.isArray(tasteEntries) && tasteEntries.length > 0) {
     const safeLines = [];
     for (const entry of tasteEntries) {
       if (!entry || typeof entry.line !== 'string' || !entry.line.trim()) continue;
-      const refs = Array.isArray(entry.refs) ? entry.refs.map((ref) => ({ ref })) : [];
-      const tp = refs.length > 0 ? await checkRefsPrivacy(archiveDir, refs, { archive }) : { allowed: true };
+      const refs = Array.isArray(entry.refs) ? entry.refs.filter((r) => typeof r === 'string' && r.trim()) : [];
+      if (refs.length === 0) continue;
+      if (!archive) continue;
+      if (Array.isArray(entry.nodes) && entry.nodes.length >= 2) {
+        if (!verifyDiscoveryNodesInArchive(archive, { nodes: entry.nodes }).valid) continue;
+      } else if (refs.some((ref) => !resolveArchiveRefText(archive, ref))) {
+        continue;
+      }
+      const checkItems = [
+        ...refs.map((ref) => ({ ref })),
+        ...(Array.isArray(entry.workIds) ? entry.workIds.filter(Boolean).map((ref) => ({ ref })) : []),
+        ...(Array.isArray(entry.sourceRefs) ? entry.sourceRefs.filter(Boolean).map((ref) => ({ ref })) : []),
+      ];
+      const tp = await checkRefsPrivacy(archiveDir, checkItems, { archive });
       if (tp.allowed) safeLines.push(entry.line.trim());
     }
     effectiveTaste = safeLines.join('\n');
@@ -827,7 +926,7 @@ export async function answerContestedDiscovery(
     throw err;
   }
 
-  const privacy = await checkRefsPrivacy(archiveDir, discovery.nodes, { archive });
+  const privacy = await checkRefsPrivacy(archiveDir, discoveryPrivacyCheckItems(discovery), { archive });
   if (!privacy.allowed) {
     return {
       ok: true,
@@ -839,18 +938,18 @@ export async function answerContestedDiscovery(
     };
   }
 
-  const leftResolved = resolveArchiveRefText(archive, discovery.nodes[0].ref);
-  const rightResolved = resolveArchiveRefText(archive, discovery.nodes[1].ref);
-  if (!leftResolved || !rightResolved) {
+  const verified = verifyDiscoveryNodesInArchive(archive, discovery);
+  if (!verified.valid) {
     return {
       ok: false,
       blocked: false,
       excluded: [],
       answer: null,
-      reason: 'One of the discovery passages no longer exists in the archive.',
+      reason: verified.reason,
       outboundId: null,
     };
   }
+  const [leftResolved, rightResolved] = verified.resolved;
 
   const built = buildContestAnswerPrompt(discovery, {
     leftText: leftResolved.text,
