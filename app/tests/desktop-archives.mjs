@@ -226,7 +226,7 @@ try {
         await mainPage.reload({ waitUntil: 'load', timeout: 30000 });
         await mainPage.waitForFunction(() => Boolean(window.ALEXANDRIA && window.AX), null, { timeout: 30000 });
         await mainPage.evaluate((id) => { window.location.hash = `#studio/${id}/01`; }, manuscript.id);
-        const editor = mainPage.locator('textarea.live-editor');
+        const editor = mainPage.locator('.writing-page .cm-content');
         await editor.waitFor({ state: 'visible', timeout: 25000 });
 
         // 2. Open Switch Archive -> create a second archive WITH starter books, AND type in the old Studio editor during seeding!
@@ -247,8 +247,8 @@ try {
         const loadPromise = mainPage.waitForEvent('load', { timeout: 90000 });
         await switchPage.click('#open-btn');
         // Type into the old Studio editor WHILE starter books are seeding for the new archive.
-        await editor.click();
-        await mainPage.keyboard.press('End');
+        await editor.focus();
+        await mainPage.keyboard.press('Control+End');
         await mainPage.keyboard.type(' TYPED_DURING_SEED');
         await loadPromise;
 

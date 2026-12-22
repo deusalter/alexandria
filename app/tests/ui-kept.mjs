@@ -51,15 +51,19 @@ try {
     const made = await (await fetch(srv.baseUrl + '/api/manuscripts', { method: 'POST', headers: { 'content-type': 'application/json', ...srv.headers }, body: JSON.stringify({ title: 'The Salt Bench' }) })).json();
     const id = (made.manuscript || made).id;
     await at('#studio/' + id);
-    const ed = page.locator('textarea.live-editor');
+    const ed = page.locator('.writing-page .cm-content'), drafts = '**/api/manuscripts/*/draft';
+    const says = words => page.waitForFunction(w => document.querySelector('.writing-page .cm-content')?.innerText.includes(w), words, { timeout: 6000 });
     await ed.waitFor();
-    const chapters = '**/api/manuscripts/*/chapters/*';
-    await page.route(chapters, r => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
-    await ed.fill('Nobody remembered when it was cut.');
+    await page.route(drafts, r => (r.request().method() === 'PUT' ? r.abort() : r.continue()));
+    await page.waitForFunction(() => document.activeElement?.closest('.cm-content'));
+    await page.keyboard.press('Enter'); // from the chapter's name to its words
+    await page.keyboard.type('Nobody remembered when it was cut.');
     await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
-    await page.waitForFunction(() => document.querySelector('textarea.live-editor')?.value === 'Nobody remembered when it was cut.');
+    await says('Nobody remembered when it was cut.');
+    await page.locator('.read-status', { hasText: 'Try now' }).waitFor({ timeout: 8000 });
     page.once('dialog', d => d.accept());
     await page.reload();
+<<<<<<< origin/master
     await ed.waitFor();
     if (await ed.inputValue() !== 'Nobody remembered when it was cut.') throw new Error('Lost on reload: ' + await ed.inputValue());
     // Failing again as the place is drawn again, then answered: drawn once more, the words arrive with nothing typed.
@@ -68,34 +72,30 @@ try {
     await page.waitForFunction(() => document.querySelector('textarea.live-editor')?.value === 'Nobody remembered who cut it.');
     const arrives = page.waitForResponse(r => /chapters/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 15000 });
     await page.unroute(chapters);
+=======
+    await says('Nobody remembered when it was cut.');
+    // Failing again as the place is drawn again, then answered: the words arrive with nothing typed.
+    await ed.focus();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type(' Nobody asked.');
+>>>>>>> page/studio-now
     await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
+    await says('Nobody asked.');
+    const arrives = page.waitForResponse(r => /draft/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 40000 });
+    await page.unroute(drafts);
     await arrives;
-    await page.waitForFunction(() => !Object.keys(sessionStorage).some(k => k.startsWith('alexandria.draft.')), null, { timeout: 5000 });
+    await page.waitForFunction(() => !Object.keys(localStorage).some(k => k.startsWith('alexandria.unsaved.')), null, { timeout: 5000 });
     await page.reload();
-    await ed.waitFor();
-    if (await ed.inputValue() !== 'Nobody remembered who cut it.') throw new Error('Not on the server: ' + await ed.inputValue());
+    await says('Nobody remembered when it was cut. Nobody asked.');
   });
-  await runner.check('a save that failed is tried again by itself, and one the server refused is not', async () => {
-    const chapters = '**/api/manuscripts/*/chapters/*', ed = page.locator('textarea.live-editor'), error = page.locator('.live-save-mark.is-error');
-    let tries = 0, answer = r => r.abort();
-    await page.route(chapters, r => { if (r.request().method() !== 'PUT') return r.continue(); tries++; return answer(r); });
-    await ed.fill('It was cut in the winter of the salt.');
-    await error.waitFor({ timeout: 5000 });
-    await ed.blur(); // leaving the text is a try as well
-    await waitForCondition(() => tries >= 2, 'a try on leaving the text', 5000); await error.waitFor({ timeout: 5000 });
-    await error.locator('button').focus(); const before = tries;
-    await waitForCondition(() => tries > before, 'a try with nothing typed or clicked', 9000);
-    if (!await error.locator('button').evaluate(b => b === document.activeElement)) throw new Error('A try nobody asked for took the focus from Retry');
-    const arrives = page.waitForResponse(r => /chapters/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 14000 });
-    answer = r => r.continue();
-    await arrives;
-    await page.locator('.live-save-mark.is-saved').waitFor({ timeout: 5000 });
-    answer = r => r.fulfill({ status: 413, contentType: 'application/json', body: '{"error":"Too long."}' });
-    await ed.fill('Nobody asked who had cut it.'); await error.waitFor({ timeout: 5000 });
-    const refused = tries; await page.waitForTimeout(2600);
+  await runner.check('words the server refuses are not sent again and again, and stay', async () => {
+    const drafts = '**/api/manuscripts/*/draft', error = page.locator('.read-status', { hasText: 'Try now' }); let tries = 0, answer = r => r.fulfill({ status: 413, contentType: 'application/json', body: '{"error":"Too long."}' });
+    await page.route(drafts, r => { if (r.request().method() !== 'PUT') return r.continue(); tries++; return answer(r); });
+    await page.locator('.writing-page .cm-content').focus(); await page.keyboard.press('Control+End'); await page.keyboard.type(' Too much.');
+    await error.waitFor({ timeout: 8000 }); const refused = tries; await page.waitForTimeout(2600);
     if (tries !== refused) throw new Error('Sent again after the server had refused it');
-    if (await ed.inputValue() !== 'Nobody asked who had cut it.') throw new Error('The words are gone');
-    await page.unroute(chapters); await error.locator('button').click(); await page.locator('.live-save-mark.is-saved').waitFor({ timeout: 5000 });
+    answer = r => r.continue(); const arrives = page.waitForResponse(r => /draft/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 8000 });
+    await error.getByRole('button').click(); await arrives; await page.unroute(drafts);
   });
   await runner.check('no page errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 } finally {

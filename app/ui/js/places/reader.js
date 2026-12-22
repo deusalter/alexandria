@@ -30,7 +30,7 @@ function glosses(P) {
 }
 
 // Your marks change in memory at once.
-const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
+export const remember = (action, a) => putNote(a.id, action === 'remove' ? null : a);
 
 // A book that came as a PDF can show its pages as they were printed. pdf.js is only brought when they are asked for.
 let lib = null;
@@ -49,14 +49,17 @@ function original(work) {
   };
 }
 
+// Words that are not in the archive yet have changed: the desktop app keeps a copy of them.
+export const unsaved = () => dispatchEvent(new Event('ax:unsaved'));
+export const asset = (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`; // a picture is written down as assets/<name>
 const isShown = id => { const el = document.getElementById(id); return el && !el.hidden; };
 const context = shell => ({
-  A, store, api, chapter: openChapter, stuck, remember, glosses, go, original, local: window.localStorage, session: window.sessionStorage,
+  A, store, api, chapter: openChapter, stuck, remember, glosses, go, original, local: window.localStorage, session: window.sessionStorage, unsaved,
   scale: () => scale,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   notesUnder: () => hand.layout.notes === 'inline',
   foldLeft: () => hand.layout.glosses === 'folded',
-  asset: (work, src) => `/api/works/${encodeURIComponent(work)}/${src}`, // a picture is written down as assets/<name>
+  asset,
   furniture: P => { if (state.route.surface === 'reader') drawFurniture(P); },
   ask: sel => { const s = getSelection(); s.removeAllRanges(); s.addRange(sel.range); openAsk(); },
   opened(P) { if (now) { now.page = P; now.here?.(); if (now.kept?.id !== P.id) { now.kept?.letGo(); now.kept = { id: P.id, letGo: keepChapter(P.id) }; } } P.lay = () => P.flow.settle(P); },
@@ -89,7 +92,7 @@ function open(it, route, shell) {
     const said = stuck(e.message, () => { said.remove(); open(it, route, shell); }); it.host.append(said); said.querySelector('button').focus({ preventScroll: true });
   });
 }
-const stuck = (message, again) => h('div', { class: 'page reading reader' }, emptyState(message, { label: 'Try again', onclick: again }));
+export const stuck = (message, again) => h('div', { class: 'page reading reader' }, emptyState(message, { label: 'Try again', onclick: again }));
 // The keyboard is at the page when nothing else has it.
 const focusHere = it => { if (document.activeElement === document.body) it.reader?.ready?.then(() => { if (now === it && document.activeElement === document.body) it.reader.focus(); }); };
 
