@@ -67,7 +67,7 @@ export function makePassage(o) {
       }
     }
     for (const { P, top, bottom, left, right } of by.values()) {
-      const b = P.body.getBoundingClientRect(), x = flow().rtl ? right - b.left + 8 * g.scale : left - b.left - 10 * g.scale;
+      const b = P.body.getBoundingClientRect(), x = getComputedStyle(P.col).direction === 'rtl' ? right - b.left + 8 * g.scale : left - b.left - 10 * g.scale;
       const el = h('i', { class: 'passage-line', 'aria-hidden': 'true', style: `left:${x.toFixed(1)}px;top:${(top - b.top).toFixed(1)}px;height:${(bottom - top).toFixed(1)}px;border-left-width:${(2 * g.scale).toFixed(1)}px` }); P.body.append(el); drawn.push(el);
     }
   }

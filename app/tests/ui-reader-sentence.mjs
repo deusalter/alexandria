@@ -74,5 +74,12 @@ await t.together([
     const sheet = () => p.evaluate(() => AX.state.page.flow.place().sheet), was = await sheet(), all = await every(p, 't-moby-dick-7'); let c; for (let i = 0; i < 30 && await sheet() === was; i++) { c = await press(p, 'j'); ok(c.seen, 'out of view: ' + c.text.slice(0, 40)); }
     ok(await sheet() > was, 'turned'); ok(all.includes(c.text)); for (let i = 0; i < 3; i++) ok((await press(p, 'k')).seen, 'and back');
   }),
+  () => check('in a book written from right to left the line stands on the right, scrolled and turned', async () => {
+    const odd = await openReader([], t), d = path.join(odd.dir, 'books', 'w-nights'); fs.mkdirSync(path.join(d, 'text'), { recursive: true }); fs.writeFileSync(path.join(d, 'meta.json'), JSON.stringify({ id: 'w-nights', title: 'ألف ليلة وليلة', author: 'Nobody', language: 'ar' }));
+    const words = 'كان فيما مضى من قديم الزمان وسالف العصر والأوان ملك من الملوك صاحب جند وأعوان وخدم وحشم، له ولدان أحدهما كبير والآخر صغير. '; fs.writeFileSync(path.join(d, 'text', '001.json'), JSON.stringify({ id: 't-nights-1', workId: 'w-nights', n: 1, title: 'الليلة الأولى', blocks: Array.from({ length: 12 }, (_, i) => ({ id: 't-nights-1:' + (i + 1), n: i + 1, kind: 'p', text: words.repeat(5).trim() })) })); await odd.restart();
+    const p = await odd.page('#reader/t-nights-1'), right = () => p.evaluate(() => { const l = [...document.querySelectorAll('.passage-line')].map((e) => e.getBoundingClientRect()), c = document.querySelector('.book .column').getBoundingClientRect(); return l.length >= 1 && l.every((r) => r.left - c.right >= 7 && r.left - c.right <= 9); });
+    for (let i = 0; i < 4; i++) ok((await press(p, 'j')).seen, 'in view'); ok(await right(), 'scrolled');
+    await p.keyboard.press('Escape'); await p.keyboard.press('y'); await p.click('.type-line >> text=Turn'); await p.keyboard.press('Escape'); await p.waitForSelector('.book.turned'); for (let i = 0; i < 25; i++) ok((await press(p, 'j')).seen, 'in view, turned ' + i); ok(await right(), 'turned');
+  }),
 ], 3);
 process.exit(await t.finish());
