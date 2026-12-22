@@ -22,8 +22,10 @@ const DROPBOX_CONFLICT_RE = /^(.+?) \(([^()]+?)['\u2019]s conflicted copy (\d{4}
 const ALEXANDRIA_CONFLICT_RE = /^(.+)\.conflict-(\d{8})-(\d{6})(?:-([A-Za-z0-9_-]+))?(\.[^.]+)?$/;
 const GIT_TOOL_CONFLICT_RE = /^(.+?)(?:_(BACKUP|BASE|LOCAL|REMOTE)_(\d+)|\.(BASE|LOCAL|REMOTE)\.(\d+))(\.[^.]+)?$/;
 const GIT_ORIG_RE = /^(.+)\.orig$/;
+// Unambiguous OneDrive hostname suffix (case-SENSITIVE so ordinary titles like Shakespeare-Macbeth,
+// Essay-winter, or Intro-Machine-Learning never match!).
 const ONEDRIVE_HOST_CONFLICT_RE =
-  /^(.+?)-((?:DESKTOP|LAPTOP|WIN|MACBOOK|IMAC|MAC|PC|WORKSTATION|SURFACE|THINKPAD|DELL|HP|LENOVO)[-_A-Za-z0-9]{1,36})(\.[^.]+)?$/i;
+  /^(.+?)-((?:DESKTOP|LAPTOP|WIN)-[A-Z0-9]{4,16}|(?:MacBook(?:-?(?:Pro|Air))?|iMac(?:-?Pro)?|Mac-?(?:Mini|Studio|Pro))(?:\d{0,2})?)(\.[^.]+)?$/;
 const ONEDRIVE_COPY_CONFLICT_RE = /^(.+?) - Copy(?: \((\d+)\))?(\.[^.]+)?$/i;
 const ONEDRIVE_PAREN_CONFLICT_RE = /^(.+?) \((\d{1,2})\)(\.[^.]+)?$/;
 const ICLOUD_CONFLICT_RE = /^(.+?) ([2-9]|[1-9]\d)(\.[^.]+)?$/;
@@ -120,13 +122,40 @@ function formatCompactTimestamp(ymd, hms) {
 }
 
 /**
+ * Return true when `relPrefix` is a structured machine-named archive directory where numbered
+ * duplicates like `01-opening 2.md`, `w-moby 2.jsonl`, `state 2.json`, or `meta (1).json` are
+ * genuine iCloud/OneDrive conflict copies rather than user-chosen page titles (unlike `memory/notes/**`).
+ */
+export function isStructuredArchiveDir(relPrefix) {
+  const norm = normalizeNfcPath(relPrefix);
+  if (norm === '') return true; // archive root (`state.json`)
+  const top = norm.split('/')[0];
+  return (
+    top === 'notes' ||
+    top === 'books' ||
+    top === 'manuscripts' ||
+    norm === 'memory/yours' ||
+    norm.startsWith('memory/agents') ||
+    top === 'discoveries' ||
+    top === 'proposals' ||
+    top === 'privacy' ||
+    top === 'summons'
+  );
+}
+
+/**
  * Inspect `fileName` (with optional sibling filenames in the same directory) to see if it is
  * a conflict copy created by Syncthing, Dropbox, OneDrive, iCloud, git, or Alexandria itself.
  *
+ * By default (`allowAmbiguous = false`), only UNAMBIGUOUS conflict names match (Syncthing, Dropbox,
+ * Alexandria, git, strict OneDrive hostnames) so ordinary user-named notes like `Meditations 2.md`,
+ * `Standup 2.md`, `Trip (2).md`, or `Plan - Copy.md` are never hidden or touched.
+ * Pass `{ allowAmbiguous: true }` only for structured archive directories (`isStructuredArchiveDir`).
+ *
  * Returns `null` for ordinary files, or:
- * `{ provider, originalName, matchedSibling, device, timestamp, detail }`
+ * `{ provider, originalName, matchedSibling, device, timestamp, detail, unambiguous }`
  */
-export function parseConflictFilename(fileName, siblingNames = null) {
+export function parseConflictFilename(fileName, siblingNames = null, { allowAmbiguous = false } = {}) {
   const base = path.posix.basename(String(fileName || '').replace(/\\/g, '/'));
   if (!base || base.startsWith('.')) return null;
 
@@ -145,6 +174,7 @@ export function parseConflictFilename(fileName, siblingNames = null) {
       matchedSibling: findSibling(originalName),
       device,
       timestamp,
+      unambiguous: true,
       detail: device ? `Syncthing conflict copy from ${device}` : 'Syncthing conflict copy',
     };
   }
@@ -161,6 +191,7 @@ export function parseConflictFilename(fileName, siblingNames = null) {
       matchedSibling: findSibling(originalName),
       device,
       timestamp,
+      unambiguous: true,
       detail: device ? `Dropbox conflict copy (${device}, ${timestamp})` : `Dropbox conflict copy (${timestamp})`,
     };
   }
@@ -177,6 +208,7 @@ export function parseConflictFilename(fileName, siblingNames = null) {
       matchedSibling: findSibling(originalName),
       device,
       timestamp,
+      unambiguous: true,
       detail: device ? `Saved conflict copy (${device})` : 'Saved conflict copy',
     };
   }
@@ -194,6 +226,7 @@ export function parseConflictFilename(fileName, siblingNames = null) {
         matchedSibling: sib,
         device: role,
         timestamp: null,
+        unambiguous: true,
         detail: `Git ${role.toLowerCase()} conflict copy`,
       };
     }
@@ -208,6 +241,7 @@ export function parseConflictFilename(fileName, siblingNames = null) {
         matchedSibling: sib,
         device: 'orig',
         timestamp: null,
+        unambiguous: true,
         detail: 'Git merge backup (.orig)',
       };
     }
@@ -217,7 +251,7 @@ export function parseConflictFilename(fileName, siblingNames = null) {
   // are never mistaken for conflict copies.
   if (sibMap.size === 0) return null;
 
-  // 5a. OneDrive hostname suffix: `<stem>-DESKTOP-XXXX<ext>`, `<stem>-MacBook-Pro<ext>`
+  // 5a. Strict OneDrive hostname suffix: `<stem>-DESKTOP-XXXX<ext>`, `<stem>-MacBook-Pro<ext>`
   m = ONEDRIVE_HOST_CONFLICT_RE.exec(base);
   if (m) {
     const candidate = `${m[1]}${m[3] || ''}`;
@@ -229,12 +263,15 @@ export function parseConflictFilename(fileName, siblingNames = null) {
         matchedSibling: sib,
         device: m[2],
         timestamp: null,
+        unambiguous: true,
         detail: `OneDrive conflict copy from ${m[2]}`,
       };
     }
   }
 
-  // 5b. OneDrive / Windows ` - Copy` suffix
+  if (!allowAmbiguous) return null;
+
+  // 5b. OneDrive / Windows ` - Copy` suffix (structured archive directories only)
   m = ONEDRIVE_COPY_CONFLICT_RE.exec(base);
   if (m) {
     const candidate = `${m[1]}${m[3] || ''}`;
@@ -246,12 +283,13 @@ export function parseConflictFilename(fileName, siblingNames = null) {
         matchedSibling: sib,
         device: null,
         timestamp: null,
+        unambiguous: false,
         detail: 'OneDrive conflict copy',
       };
     }
   }
 
-  // 5c. OneDrive parenthesized copy `<stem> (1)<ext>`
+  // 5c. OneDrive parenthesized copy `<stem> (1)<ext>` (structured archive directories only)
   m = ONEDRIVE_PAREN_CONFLICT_RE.exec(base);
   if (m) {
     const stem = m[1];
@@ -264,12 +302,13 @@ export function parseConflictFilename(fileName, siblingNames = null) {
         matchedSibling: sib,
         device: null,
         timestamp: null,
+        unambiguous: false,
         detail: `OneDrive duplicate copy (${m[2]})`,
       };
     }
   }
 
-  // 6. iCloud Drive `<stem> 2<ext>`
+  // 6. iCloud Drive `<stem> 2<ext>` (structured archive directories only)
   m = ICLOUD_CONFLICT_RE.exec(base);
   if (m) {
     const stem = m[1];
@@ -282,6 +321,7 @@ export function parseConflictFilename(fileName, siblingNames = null) {
         matchedSibling: sib,
         device: null,
         timestamp: null,
+        unambiguous: false,
         detail: `iCloud conflict copy (${m[2]})`,
       };
     }
@@ -291,7 +331,8 @@ export function parseConflictFilename(fileName, siblingNames = null) {
 }
 
 /**
- * Detect standard Git in-file conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`, plus optional diff3 `|||||||`).
+ * Detect standard Git in-file conflict markers (`<<<<<<<`, `=======`, `>>>>>>>`, plus optional diff3 `|||||||`),
+ * ignoring markers quoted inside Markdown fenced code blocks (``` or ~~~).
  * Returns `null` when none are present, or `{ oursLabel, theirsLabel, oursText, theirsText, hunkCount }`.
  */
 export function detectGitConflictMarkers(text) {
@@ -303,6 +344,8 @@ export function detectGitConflictMarkers(text) {
   const oursOut = [];
   const theirsOut = [];
   let state = 'normal'; // 'normal' | 'ours' | 'base' | 'theirs'
+  let fenceChar = null;
+  let fenceLen = 0;
   let oursLabel = null;
   let theirsLabel = null;
   let hunkCount = 0;
@@ -310,7 +353,22 @@ export function detectGitConflictMarkers(text) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (state === 'normal') {
-      if (/^<{7}(?: .*)?$/.test(line)) {
+      const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+      if (fm) {
+        const ch = fm[1][0];
+        const len = fm[1].length;
+        if (!fenceChar) {
+          fenceChar = ch;
+          fenceLen = len;
+        } else if (fenceChar === ch && len >= fenceLen && /^\s*(`{3,}|~{3,})\s*$/.test(line)) {
+          fenceChar = null;
+          fenceLen = 0;
+        }
+        oursOut.push(line);
+        theirsOut.push(line);
+        continue;
+      }
+      if (!fenceChar && /^<{7}(?: .*)?$/.test(line)) {
         state = 'ours';
         if (oursLabel === null) oursLabel = line.slice(7).trim() || 'HEAD';
       } else {
