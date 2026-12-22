@@ -13,6 +13,8 @@ import {
   safeResolve,
 } from '../fs-atomic.mjs';
 import { ensureArchiveLayout } from '../archive.mjs';
+import { getActiveArchiveIndex, closeArchiveIndex, retainArchiveIndex } from '../index-db.mjs';
+import { closeNoteIndex } from '../notes/index-db.mjs';
 
 export const BACKUP_FORMAT = 'alexandria-archive-backup';
 export const BACKUP_VERSION = 1;
@@ -1567,66 +1569,93 @@ export async function createArchiveBackup(archiveDir, options = {}) {
       forbiddenDestReal = await resolveRealIfPossible(resolvedDir);
     }
 
-    const files = await collectArchiveFileEntries(base, {
-      includeTrash,
-      maxEntries,
-      maxBytes,
-      forbiddenDestReal,
-    });
-    const counts = await computeManifestCounts(files);
-
-    const manifest = {
-      format: BACKUP_FORMAT,
-      version: BACKUP_VERSION,
-      createdAt: now.toISOString(),
-      counts,
-      files: files.map((f) => ({
-        path: f.path,
-        size: f.size,
-        sha256: f.sha256,
-      })),
-    };
-
-    const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
-    const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
-
-    // Enforce the exact same uncompressed byte budget (manifest + archive files) that inspectBackup checks.
-    if (manifestBuf.length + totalBytes > maxBytes) {
-      throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
-    }
-
+    let files = null;
+    let counts = null;
+    let manifest = null;
+    let manifestBuf = null;
+    let totalBytes = 0;
     let writtenPath = null;
     let archiveId = null;
     let buffer = null;
     let zipSize = 0;
 
-    if (options.destPath || options.destDir) {
-      if (options.destPath) {
-        writtenPath = path.resolve(options.destPath);
-      } else {
-        const resolvedDir = path.resolve(options.destDir);
-        await ensureDir(resolvedDir);
-        archiveId = await resolveBackupTag(base, options.archiveId);
-        const dateStr = formatUtcDate(now);
-        const timeStr = formatUtcTimeCompact(now);
-        const prefix = archiveId
-          ? `alexandria-backup-${archiveId}-${dateStr}`
-          : `alexandria-backup-${dateStr}`;
-
-        writtenPath = await pickUniqueBackupPath(resolvedDir, prefix, timeStr, {
-          timestamped: Boolean(options.timestamped),
-          overwrite: options.overwrite === true,
+    // Retry briefly if a live file (such as state.json) is rewritten mid-backup.
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        files = await collectArchiveFileEntries(base, {
+          includeTrash,
+          maxEntries,
+          maxBytes,
+          forbiddenDestReal,
         });
-      }
+        counts = await computeManifestCounts(files);
 
-      const streamed = await streamZipToDisk(writtenPath, manifestBuf, files, now);
-      zipSize = streamed.size;
-      if (zipSize <= RETURN_BUFFER_THRESHOLD && options.returnBuffer !== false) {
-        buffer = await fs.readFile(writtenPath);
+        manifest = {
+          format: BACKUP_FORMAT,
+          version: BACKUP_VERSION,
+          createdAt: now.toISOString(),
+          counts,
+          files: files.map((f) => ({
+            path: f.path,
+            size: f.size,
+            sha256: f.sha256,
+          })),
+        };
+
+        manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2) + '\n', 'utf8');
+        totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+
+        // Enforce the exact same uncompressed byte budget (manifest + archive files) that inspectBackup checks.
+        if (manifestBuf.length + totalBytes > maxBytes) {
+          throw httpError(400, `Archive exceeds maximum backup size (${maxBytes} bytes).`);
+        }
+
+        writtenPath = null;
+        archiveId = null;
+        buffer = null;
+        zipSize = 0;
+
+        if (options.destPath || options.destDir) {
+          if (options.destPath) {
+            writtenPath = path.resolve(options.destPath);
+          } else {
+            const resolvedDir = path.resolve(options.destDir);
+            await ensureDir(resolvedDir);
+            archiveId = await resolveBackupTag(base, options.archiveId);
+            const dateStr = formatUtcDate(now);
+            const timeStr = formatUtcTimeCompact(now);
+            const prefix = archiveId
+              ? `alexandria-backup-${archiveId}-${dateStr}`
+              : `alexandria-backup-${dateStr}`;
+
+            writtenPath = await pickUniqueBackupPath(resolvedDir, prefix, timeStr, {
+              timestamped: Boolean(options.timestamped),
+              overwrite: options.overwrite === true,
+            });
+          }
+
+          const streamed = await streamZipToDisk(writtenPath, manifestBuf, files, now);
+          zipSize = streamed.size;
+          if (zipSize <= RETURN_BUFFER_THRESHOLD && options.returnBuffer !== false) {
+            buffer = await fs.readFile(writtenPath);
+          }
+        } else {
+          buffer = await buildZipBufferFromFiles(manifestBuf, files, now);
+          zipSize = buffer.length;
+        }
+        break;
+      } catch (err) {
+        const msg = String(err?.message || '');
+        const isConcurrentChange =
+          err?.code === 'ENOENT' ||
+          err?.code === 'EBUSY' ||
+          /changed (?:size )?while reading|file changed during backup/i.test(msg);
+        if (!isConcurrentChange || attempt >= maxAttempts) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, attempt * 60));
       }
-    } else {
-      buffer = await buildZipBufferFromFiles(manifestBuf, files, now);
-      zipSize = buffer.length;
     }
 
     return {
@@ -1934,8 +1963,17 @@ async function moveStagedEntryWithoutClobber(src, dest, base, entryName, interru
           }
           continue;
         }
-        if (err && (err.code === 'EXDEV' || err.code === 'ENOTSUP' || err.code === 'EPERM')) {
-          // Filesystem without hardlink support: check once more before rename.
+        if (
+          err &&
+          (err.code === 'EXDEV' ||
+            err.code === 'ENOTSUP' ||
+            err.code === 'EPERM' ||
+            err.code === 'EINVAL' ||
+            err.code === 'ENOSYS' ||
+            err.code === 'EACCES' ||
+            err.code === 'UNKNOWN')
+        ) {
+          // Filesystem without hardlink support (e.g. exFAT/FAT32 on Windows): check once more before rename.
           if (await pathExists(dest)) {
             if (await moveLiveEntryToInterrupted(base, entryName, interruptedDir)) {
               preservedConcurrent = true;
@@ -1960,11 +1998,31 @@ async function moveStagedEntryWithoutClobber(src, dest, base, entryName, interru
  *   out of `phase === 'applying'`, then immediately records `phase: 'recovering'`.
  * - Retrying recovery in `phase === 'recovering'` never moves already-recovered files back out.
  */
+async function withClosedArchiveIndexes(base, fn) {
+  const active = getActiveArchiveIndex(base);
+  const hadActive = Boolean(active);
+  const wasWatching = Boolean(active?.watching);
+  closeArchiveIndex(base);
+  closeNoteIndex(base);
+  try {
+    return await fn();
+  } finally {
+    if (hadActive) {
+      try {
+        const reopened = retainArchiveIndex(base, { watch: wasWatching });
+        await reopened.warmStart({ watch: wasWatching });
+      } catch {
+        // Index rebuild will retry lazily on next request if warmStart fails
+      }
+    }
+  }
+}
+
 export async function recoverInterruptedRestore(archiveDir, options = {}) {
   const base = path.resolve(archiveDir);
   const now = normalizeNow(options.now);
 
-  return withArchiveLock(base, async () => {
+  return withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
     const trashRoot = safeResolve(base, '.trash');
     const markerPath = safeResolve(trashRoot, RESTORE_MARKER_FILE);
     const marker = await readJsonIfExists(markerPath, null);
@@ -2061,7 +2119,7 @@ export async function recoverInterruptedRestore(archiveDir, options = {}) {
       movedInterruptedTo: movedInterrupted ? interruptedDir : null,
       restoredEntries,
     };
-  });
+  }));
 }
 
 /**
@@ -2081,7 +2139,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
   try {
     const inspected = await inspectBackupSource(source, { maxEntries, maxBytes });
 
-    return await withArchiveLock(base, async () => {
+    return await withArchiveLock(base, async () => withClosedArchiveIndexes(base, async () => {
       await ensureDir(base);
 
       const trashRoot = safeResolve(base, '.trash');
@@ -2316,7 +2374,7 @@ export async function restoreArchiveBackup(archiveDir, backupInput, options = {}
         result.interruptedFilesAt = interruptedDir;
       }
       return result;
-    });
+    }));
   } finally {
     await source.close();
   }
