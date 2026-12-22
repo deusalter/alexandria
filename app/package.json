@@ -14,7 +14,7 @@
     "dist:mac": "electron-builder --config electron-builder.yml --mac dmg --arm64 --x64",
     "seed": "node scripts/seed.mjs",
     "test": "node tests/run.mjs",
-    "check": "node scripts/check.mjs"
+    "check": "node --experimental-vm-modules --no-warnings scripts/check.mjs"
   },
   "dependencies": {
     "adm-zip": "^0.6.1",

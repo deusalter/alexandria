@@ -473,7 +473,7 @@ function buildOpenRoute(hit) {
     case 'manuscript':
       return `#studio/${hit.textId || hit.id}`;
     case 'memory':
-      if (hit.subkind === 'note-doc') return `#human-memory/notes-vault/${encodeURIComponent(hit.relPath || '')}`;
+      if (hit.subkind === 'note-doc') return `#human-memory/n/${String(hit.relPath || '').split('/').map(encodeURIComponent).join('/')}`;
       return `#human-memory/${hit.id}`;
     case 'agent':
       return `#agent-memory/${hit.agent || 'claude'}/${hit.id}`;
