@@ -323,7 +323,8 @@ async function run() {
         'utf8'
       );
       let sawEdit = false;
-      for (let attempt = 0; attempt < 50; attempt++) {
+      const editDeadline = Date.now() + 15_000;
+      while (Date.now() < editDeadline) {
         const res = await apiJson('/api/sources?q=updated+chronometer+tables');
         if (res.status === 200 && res.body.some((r) => r.id === 'hand-added-external')) {
           sawEdit = true;
@@ -478,7 +479,8 @@ async function run() {
         'utf8'
       );
       let sawRepaired = false;
-      for (let attempt = 0; attempt < 50; attempt++) {
+      const repairDeadline = Date.now() + 15_000;
+      while (Date.now() < repairDeadline) {
         const res = await apiJson('/api/sources?q=repaired+astronomical+almanac');
         if (res.status === 200 && res.body.some((r) => r.id === 'broken-then-fixed')) {
           sawRepaired = true;

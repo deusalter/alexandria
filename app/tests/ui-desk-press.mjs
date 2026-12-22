@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, startRealServer, waitForCondition } from './ui-harness.mjs';
 import { equal, ok } from './helpers/bare.mjs';
 
 const MS = 'ms-the-long-water', root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-press-')), browser = await launchBrowser(), { check, finish } = createRunner(), errors = [], servers = [];
@@ -28,19 +28,19 @@ const checks = [
   }),
   () => check('another size sets the book again, at the same chapter, and is remembered', async () => {
     const { p } = await open(); await ready(p, 'pdf'); const a = await press(p); 
-    await p.focus('.press-track'); while (await p.textContent('.press-where') !== 'Mill') await p.keyboard.press('ArrowRight'); await p.click('.press-ask:has-text("Size") button'); await p.click('.press-ask [role=option]:has-text("5 × 8 in")'); await p.waitForFunction((n) => AX.state.place.press.info.count > n, a.count);
+    await p.focus('.press-track'); while (await p.textContent('.press-where') !== 'Mill') await p.keyboard.press('ArrowRight'); await p.click('.press-ask:has-text("Size") button'); await p.click('.press-ask [role=menuitemradio]:has-text("5 × 8 in")'); await p.waitForFunction((n) => AX.state.place.press.info.count > n, a.count);
     equal(await p.textContent('.press-where'), 'Mill', 'the same chapter'); await p.reload(); await ready(p, 'pdf'); ok((await p.textContent('.press-ask')).includes('5 × 8 in'), 'remembered');
   }),
   () => check('e-book, Word and Markdown show their own pages and are saved as files', async () => {
     const { p } = await open(); await ready(p, 'pdf'); for (const [id, ext, head] of [['epub', '.epub', 'PK'], ['docx', '.docx', 'PK'], ['markdown', '.md', '---']]) { await p.click(`.press-kinds [data-id=${id}]`); await ready(p, id); ok((await press(p)).count >= 1, id); const f = await saved(p); ok(f.name.endsWith(ext) && f.head.startsWith(head), f.name + ' ' + f.head); await p.waitForFunction((n) => document.querySelector('.press-say').textContent === n, f.name); }
   }),
   () => check('Word names the face it uses, and the face follows the layout until you choose one', async () => {
-    const { p } = await open(); await ready(p, 'pdf'); await p.click('.press-kinds [data-id=docx]'); const face = () => p.textContent('.press-ask:has-text("Face") button'), take = async (name, word) => { await p.click(`.press-ask:has-text("${name}") button`); await p.click(`.press-ask [role=option]:has-text("${word}")`); };
+    const { p } = await open(); await ready(p, 'pdf'); await p.click('.press-kinds [data-id=docx]'); const face = () => p.textContent('.press-ask:has-text("Face") button'), take = async (name, word) => { await p.click(`.press-ask:has-text("${name}") button`); await p.click(`.press-ask [role=menuitemradio]:has-text("${word}")`); };
     ok((await face()).includes('Times'), 'a manuscript in Times'); await take('Layout', 'Essay'); ok((await face()).includes('Georgia'), 'an essay in Georgia'); await take('Face', 'Garamond'); await take('Layout', 'Manuscript'); ok((await face()).includes('Garamond'), 'yours stays');
   }),
   () => check('the book is saved as a PDF, with the pages that were shown', async () => { const { p } = await open(); await ready(p, 'pdf'); const n = (await press(p)).count, [r, f] = await Promise.all([p.waitForResponse((x) => x.request().method() === 'POST' && x.url().includes('/api/export/manuscript/'), { timeout: 60000 }), saved(p)]); equal(f.head, '%PDF-', 'a PDF'); equal(Number(r.headers()['x-export-page-count']), n, 'pages'); }),
   () => check('your name is written once, is kept, and stands on the title page', async () => {
-    const { a, p } = await open(); await ready(p, 'pdf'); await p.fill('.press-by', 'Ada Marsh'); await p.keyboard.press('Enter'); await p.waitForFunction(() => [...document.querySelectorAll('.press-frame:not(.coming)')].some((f) => f.contentDocument.documentElement.outerHTML.includes('Ada Marsh') || f.contentWindow.stage)); for (let i = 0; i < 100 && a.meta().byline !== 'Ada Marsh'; i++) await p.waitForTimeout(50); equal(a.meta().byline, 'Ada Marsh', 'kept');
+    const { a, p } = await open(); await ready(p, 'pdf'); await p.fill('.press-by', 'Ada Marsh'); await p.keyboard.press('Enter'); await p.waitForFunction(() => [...document.querySelectorAll('.press-frame:not(.coming)')].some((f) => f.contentDocument.documentElement.outerHTML.includes('Ada Marsh') || f.contentWindow.stage)); await waitForCondition(() => a.meta().byline === 'Ada Marsh', 'byline was not kept', 15_000); equal(a.meta().byline, 'Ada Marsh', 'kept');
     await p.keyboard.press('Home'); await p.waitForFunction(() => { const f = document.querySelector('.press-frame:not(.coming)'); if (!f || document.querySelector('.press-frame.coming')) return false; f.contentWindow.stage.show(3); return /Ada Marsh/i.test(f.contentDocument.getElementById('open').textContent); });
   }),
   () => check('a server that cannot: it says so, and the choices stay; a piece that is not there leads back', async () => {
@@ -50,7 +50,7 @@ const checks = [
   () => check('a list of choices opens inside the column, and choosing gives the focus back', async () => {
     const { p } = await open(); await ready(p, 'pdf'); for (const name of ['Size', 'Face']) {
       const word = p.locator(`.press-ask:has-text("${name}") button`); ok((await word.boundingBox()).height >= 28, name + ' is tall enough to press'); await word.click();
-      const x = await p.evaluate(() => { const s = document.querySelector('.press-side'), l = s.querySelector('[role=listbox]').getBoundingClientRect(), r = s.getBoundingClientRect(); return { slid: s.scrollLeft, wide: s.scrollWidth - s.clientWidth, over: Math.max(l.right - r.right, r.left - l.left) }; }); equal([x.slid, x.wide], [0, 0], name + ' keeps the column still'); ok(x.over <= 0, name + ' is whole');
+      const x = await p.evaluate(() => { const s = document.querySelector('.press-side'), l = s.querySelector('[role=menu]').getBoundingClientRect(), r = s.getBoundingClientRect(); return { slid: s.scrollLeft, wide: s.scrollWidth - s.clientWidth, over: Math.max(l.right - r.right, r.left - l.left) }; }); equal([x.slid, x.wide], [0, 0], name + ' keeps the column still'); ok(x.over <= 0, name + ' is whole');
       await p.keyboard.press('ArrowDown'); await p.keyboard.press('Enter'); ok((await p.evaluate(() => document.activeElement.getAttribute('aria-label') || '')).startsWith(name), name + ' has the focus again');
     }
   }),

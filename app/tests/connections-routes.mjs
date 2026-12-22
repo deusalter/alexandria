@@ -563,6 +563,8 @@ async function run() {
         // 4d. Switching mode Off via HTTP PUT /api/discoveries/settings stops an active SSE look immediately
         //     AND saving a background discovery emits a live SSE `change` event on /api/events!
         let releaseFirstCall = null;
+        let markFirstCallEntered = null;
+        const firstCallEntered = new Promise((resolve) => { markFirstCallEntered = resolve; });
         let httpCalls = 0;
         let acceptNext = false;
         setConnectionsTestHooks({
@@ -588,7 +590,10 @@ async function run() {
               });
             }
             if (httpCalls === 1) {
-              await new Promise((resolve) => { releaseFirstCall = resolve; });
+              await new Promise((resolve) => {
+                releaseFirstCall = resolve;
+                markFirstCallEntered();
+              });
             }
             return noReply;
           },
@@ -608,9 +613,18 @@ async function run() {
           body: JSON.stringify({ between: ['w-a', 'w-b'], agent: 'claude', maxAttempts: 4 }),
         }).then((r) => r.text());
 
-        // Wait until call 1 is in flight, then choose Off via HTTP PUT /settings
-        for (let w = 0; w < 80 && !releaseFirstCall; w++) {
-          await new Promise((r) => setTimeout(r, 25));
+        // Wait until call 1 enters the runner, then choose Off via HTTP PUT /settings
+        let enterTimer;
+        try {
+          await Promise.race([
+            firstCallEntered,
+            new Promise((_, reject) => {
+              enterTimer = setTimeout(() => reject(new Error('Expected first SSE look call to enter runner within 15s')), 15_000);
+              enterTimer.unref();
+            }),
+          ]);
+        } finally {
+          clearTimeout(enterTimer);
         }
         assert.ok(releaseFirstCall, 'Expected first SSE look call to enter runner');
         const putOff = await authedFetch(regSrv, `${base}/api/discoveries/settings`, {

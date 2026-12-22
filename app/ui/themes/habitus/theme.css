@@ -439,7 +439,7 @@ html[data-theme=habitus] .note .nd {
   margin-bottom: 3px;
 }
 html[data-theme=habitus] .note .nt {
-  font-family: var(--f-you);
+  font-family: var(--f-you); font-size-adjust: none; font-size: .86em; /* the typewriter reports a false x-height */
   font-style: normal;
   color: var(--ink-you);
 }
@@ -1341,6 +1341,9 @@ html[data-theme=habitus] .reading-body[data-arranged-by]::before {
   border: 1px dotted var(--accent);
   background: var(--leaf);
 }
+
+/* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
+html[data-theme=habitus] { --f-sc: "STIX Two Text", serif; --rail-r: 30; }
 
 /* The hairlines of Bodoni are cut for small sizes, or they break up on a screen. */
 html[data-theme=habitus] .even { font-variation-settings: "opsz" 13; }

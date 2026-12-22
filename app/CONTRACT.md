@@ -53,6 +53,7 @@ Plain files a person or a coding agent can read without the app. Every write is 
   .alexandria/index.db                 rebuildable SQLite cache (metadata, FTS5 search index, linked notes); delete it and it comes back
   .alexandria/notes.db                 disposable notes link/backlink/tag/task cache (rebuilt from plain files; unified search wires into index.db in the routes PR)
   .alexandria/connections-cache.json   rebuildable local embedding cache (safe to delete anytime)
+  .alexandria/connections-notes-cache.json  rebuildable linked-notes paragraph & link cache (safe to delete anytime)
   .alexandria/discoveries-index.json   rebuildable discovery listing/search cache (safe to delete anytime)
   .alexandria/models/<name>.json       optional local static embedding tables fetched only on explicit request
 ```
@@ -105,7 +106,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/manuscripts/:id/versions/:v/restore` | `{ n? }` | as `GET draft`; the present is kept as a version first |
 | `PUT /api/manuscripts/:msId/chapters/:n` | `{ title?, text, baseRevision?, expectedRevision? }` (Markdown) | `{ chapter, words, revision }` (or `409` `{ error, conflict: true, currentRevision, currentText }` on stale revision or destination collision) |
 | `POST /api/memory` | `{ date?, title, body }` | `{ entry }` |
-| `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version }]` |
+| `GET /api/agents` | | `[{ id: 'claude'|'codex'|'antigravity', installed, version, isolated, canReadLocalFiles, isolationNote, allowedOnPrivateArchive, blockedOnArchive, blockedReason }]` |
 | `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
 | `POST /api/summon` | `{ agent, prompt, anchor?, place, threadId?, graph?, state?, allowRearrange?, useMcp?, blind?, replyToTurnId?, retry? }` | `text/event-stream`: `started { threadId, turnId, agent, outboundId }`, `delta { text }` repeated, optional `arrangement { id, agent, scope, graph, say, do, refused }`, then `done { summon, thread, turn, do, refused, arrangement, memoryUpdates, outbound, ms }` or `error { message, code }`. Saved under `summons/`. Returns HTTP 403 JSON if the anchor is excluded. |
 | `GET /api/conversations`, `POST /api/conversations` | `?anchorRef=&limit=` / same body as `/api/summon` | `{ conversations }` / SSE conversation stream. |
@@ -117,6 +118,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/agent-memory/restore`, `POST /api/agent-memory/:id/restore` | `{ id, clearReply?, note? }` | `{ item }`: restores a trashed (Undo), withdrawn, or contested entry. |
 | `POST /api/agent-memory/read` | `{ agent }` | `text/event-stream`: `reading { title }`, `claim { item }` for each grounded claim kept, then `done { added }` or `none { reason }`. Enforces privacy exclusions and logs outbound. |
 | `GET/POST/DELETE /api/privacy/exclusions` | `{ ref, kind?, label?, allow? }` / `?ref=` | Read or update `privacy/exclusions.json` (exclusions and explicit allow overrides). |
+| `POST /api/privacy/agents` | `{ agent, allow: true\|false }` | `{ exclusions, agents }`: explicitly allow or disallow an unisolated agent (one that can read other files on this computer) on archives with exclusions or Obsidian imports. Off by default. |
 | `POST /api/privacy/preview` | `{ agent, prompt?, anchor?, threadId?, place? }` | `{ allowed, blockedReason?, willSend, excluded, summary }` before any agent call. |
 | `GET /api/privacy/outbound` | `?agent=&limit=` | `{ records }` from `privacy/outbound.jsonl` (exact passages sent + sha256). |
 | `GET /api/proposals`, `PATCH/DELETE /api/proposals/:id` | `{ status }` | List, update status, or trash-delete agent-proposed notes in `proposals/notes.jsonl`. |
@@ -134,7 +136,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
 | `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 | `POST /api/notes/import/obsidian/dry-run` | `{ vaultPath }` | Strictly read-only Obsidian vault preview: folder list (`path`, `depth`, `notes`, `words`, `attachments`, `new`, `changed`, `same`, `conflict`, `suggest`, `allowAgents: false`, optional `chapters`), totals, and `skipped[]` |
-| `POST /api/notes/import/obsidian/run` | `{ vaultPath, folders?: [{ path, action, allowAgents?, title?, chapterOrder? }] }` (`?stream=1` or `Accept: text/event-stream` for SSE) | Copies from the vault strictly read-only into `notes`, `daybook`, `manuscript`, `sources`, or `exclude` with incremental hash tracking, keep-both conflicts, and default `allowAgents: false`; returns `{ report }` (or SSE `progress` events followed by `done { report }`) |
+| `POST /api/notes/import/obsidian/run` | `{ vaultPath, folders?: [{ path, action, allowAgents?, title?, chapterOrder? }] }` (`?stream=1` or `Accept: text/event-stream` for SSE) | Copies from the vault strictly read-only into `notes`, `daybook`, `manuscript`, `sources`, or `exclude` with incremental hash tracking, keep-both conflicts, and default `allowAgents: false`; disconnecting the stream leaves the import running; returns `{ report }` (or SSE `progress` events followed by `done { report }`, including `stopped` and `remaining`) |
+| `POST /api/notes/import/obsidian/stop` | | Stops an in-flight Obsidian import cleanly between files, keeping everything already copied in place with privacy rules and manifest intact so a later re-run resumes without duplicates; returns `{ stopping, running, done?, total?, folder? }` |
+| `GET /api/notes/import/obsidian/progress` | | Live status of an in-flight Obsidian import (`{ running, stopping, done?, total?, folder?, startedAt?, lastReport? }`) so a reloaded page can show progress and Stop again |
 | `GET /api/notes/import/obsidian/reports` | | `{ reports }` — saved Obsidian import reports, newest first |
 | `GET /api/export/options` | | `{ formats, citationStyles, citationFormats, draftImportFormats }` (plain option definitions for Studio) |
 | `GET /api/export/preview/:msId?format=…` | the same options as an export, `night=1`, `ticket` | One HTML page for a frame, showing the pages of that export. A frame sends no header: it needs a ticket from `POST /api/session/ticket?target=preview`, good for one look |
@@ -160,9 +164,9 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/discoveries` | `?status=&q=&limit=&cursor=` | `{ items, nextCursor, total, counts: { new, kept, contested, dismissed } }` backed by plain `discoveries/d-*.json` files and rebuildable `.alexandria/discoveries-index.json` |
 | `GET /api/discoveries/settings`, `PUT /api/discoveries/settings` | `{ mode?: 'off'\|'ask'\|'daily', perDay?, ceiling?, agent?, respectBattery?, idleSeconds?, localEmbeddings? }` | Current discovery limits, `usedToday`, `remainingToday`, `foundToday`, `supportedAgents`, `pausedReason`, `onBattery`, and `busy` (strictly `mode: 'off'` by default) |
 | `POST /api/discoveries/activity` | `{}` | Records typing/reading activity to defer unasked daily background checks (`{ ok, lastActivityAt }`) |
-| `GET /api/discoveries/candidates` | `?about=&limit=` | Local privacy-filtered candidate pairs (`{ candidates, stats }`) without calling an agent |
+| `GET /api/discoveries/candidates` | `?about=&limit=` | Local privacy-filtered candidate pairs (`{ candidates, localOnly, stats }`) across books, manuscripts, memories, and linked notes (`note:<path>`, skipping already-linked note pairs) without calling an agent; `localOnly` holds strong unjudged local leads whose side(s) are excluded from agents (weak excluded-side pairs are dropped) |
 | `GET /api/discoveries/graph-links` | | Non-dismissed discovery links (`{ links: [{ discovery, from, to, why, agent, strength, status, kind }] }`) |
-| `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, ceilingReached?, modeOff? }` |
+| `POST /api/discoveries/look` | `{ between?: [ref]\|[ref, ref], about?, agent?, maxAttempts? }` | `text/event-stream`: `looking { left, right, signal, attempt, total }` as each real pair is judged, then `found { discovery, attempts }` or `none { reason, attempts, blocked?, alreadyLinked?, ceilingReached?, modeOff?, localOnly? }` (passages under `note:` / `note-folder:` exclusions are never sent to any agent, nor their title or folder) |
 | `GET /api/discoveries/:id`, `DELETE /api/discoveries/:id` | | Read one discovery (`{ discovery }`) or move it to `trash/discoveries/` (`{ ok, id, trashedTo }`) |
 | `POST /api/discoveries/:id/verdict`, `POST /api/discoveries/:id/answer` | `{ verdict: 'kept'\|'contested'\|'dismissed'\|'new', reason?, answer?, agent? }` / `{ agent?, reason? }` | Saves your verdict and verbatim reason, updates preference learning (undone cleanly by `'new'`), and optionally asks the agent to answer a contested discovery (`answers[]`) |
 
@@ -196,7 +200,8 @@ Real agents can arrange the interface and the five standalone WebGL graphs (`cel
 
 ## Archive MCP server (`app/server/mcp/server.mjs`)
 
-- Speaks MCP JSON-RPC 2.0 over stdio (`node app/server/mcp/server.mjs --archive <dir> --agent <claude|codex|antigravity>`).
+- Speaks MCP JSON-RPC 2.0 over stdio (`node app/server/mcp/server.mjs --archive <dir> --agent <claude|codex|antigravity>`, or `--token <hex>` for isolated single-use handoff without passing the archive path in CLI arguments).
 - Exposes seven tools: `search_archive`, `read_passage`, `list_notes`, `propose_note`, `list_own_memory`, `add_own_memory`, and `revise_own_memory`.
-- Strictly read-only towards your books, notes, manuscripts, and personal memory; enforces `privacy/exclusions.json`, records outbound reads to `privacy/outbound.jsonl`, and fences all returned archival material inside `<archive-material>` blocks.
+- Covers books, marginal annotations, linked notes under `memory/notes/**` (`note:<path>`), manuscripts, and personal memory; enforces `privacy/exclusions.json` (including `note:` and `note-folder:` exclusions for text, titles, folder names, counts, and links), records outbound reads to `privacy/outbound.jsonl`, and fences all returned archival material inside `<archive-material>` blocks.
 - `GET /api/mcp/commands` returns one copyable registration command each for Claude Code (`claude mcp add`), Codex (`codex mcp add`), and Antigravity (`agy mcp add`).
+- `GET /api/agents` includes per-agent isolation fields (`isolated`, `canReadLocalFiles`, `isolationNote`, `allowedOnPrivateArchive`, `blockedOnArchive`, `blockedReason`). Any agent that can read other files on this computer is blocked (`403`) on archives with excluded items or Obsidian imports until allowed via `POST /api/privacy/agents` (`{ agent, allow: true|false }`).

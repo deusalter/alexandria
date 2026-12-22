@@ -377,7 +377,21 @@ async function run() {
     // 5. Server close terminates active SSE connections cleanly without hanging
     await check('server.close() closes active SSE streams cleanly and releases index handles', async () => {
       const t0 = performance.now();
-      await srv.close();
+      let closeTimer;
+      try {
+        await Promise.race([
+          srv.close(),
+          new Promise((_, reject) => {
+            closeTimer = setTimeout(
+              () => reject(new Error('server.close() hung on active SSE stream (timed out after 15000 ms)')),
+              15_000
+            );
+            closeTimer.unref();
+          }),
+        ]);
+      } finally {
+        clearTimeout(closeTimer);
+      }
       const elapsed = performance.now() - t0;
       srv = null;
       assert.ok(elapsed < 15_000, `Expected shutdown without hanging on active SSE stream, took ${Math.round(elapsed)} ms`);

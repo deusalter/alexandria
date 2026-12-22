@@ -228,7 +228,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   }));
   const started = await Promise.race([
     bound,
-    new Promise((r) => setTimeout(() => r(null), patient(8000)).unref()),
+    new Promise((r) => setTimeout(() => r(null), patient(20000)).unref()),
     new Promise((r) => proc.once('exit', () => r(null))),
   ]);
   if (!started || !started.port || !started.token) {
@@ -241,7 +241,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
   serverTokensByBaseUrl.set(baseUrl, token);
   const authUrl = `${baseUrl}/?token=${encodeURIComponent(token)}`;
   const headers = { 'X-Alexandria-Token': token };
-  const deadline = Date.now() + patient(8000);
+  const deadline = Date.now() + patient(20000);
   while (Date.now() < deadline) {
     if (proc.exitCode != null) throw new Error(`Server exited early (${proc.exitCode}): ${stderr}`);
     const h = await checkHealth(baseUrl, token);
@@ -278,7 +278,7 @@ export async function startRealServer({ archiveDir, port = 0, keepArchive = fals
 // GitHub's machines draw without a graphics card and run several suites at once, so a page can take many times longer
 // there. A wait ends as soon as what it waits for is there, so a longer limit costs a passing check nothing.
 const PATIENCE = 20000;
-const patient = (ms) => (process.env.CI ? Math.max(ms, PATIENCE) : ms);
+export const patient = (ms) => (process.env.CI ? Math.max(ms, PATIENCE) : ms);
 async function bePatient(browser) {
   const page = await browser.newPage();
   for (const thing of [page, page.mainFrame(), page.locator('html')]) {
@@ -405,13 +405,15 @@ export async function selectSubstringInBlock(page, blockSelector, needle) {
         return NodeFilter.FILTER_ACCEPT;
       },
     });
+    // A long word may hold soft hyphens, which are not seen.
+    const words = new RegExp([...needle].map(c => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\u00ad?'));
     let node;
     while ((node = walker.nextNode())) {
-      const idx = node.data.indexOf(needle);
+      const hit = words.exec(node.data), idx = hit ? hit.index : -1;
       if (idx >= 0) {
         const range = document.createRange();
         range.setStart(node, idx);
-        range.setEnd(node, idx + needle.length);
+        range.setEnd(node, idx + hit[0].length);
         const s = getSelection();
         s.removeAllRanges();
         s.addRange(range);

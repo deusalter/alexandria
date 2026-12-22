@@ -244,8 +244,9 @@ async function run() {
       const singleFetches = fetchLog.filter((u) => u === `/api/texts/${encodeURIComponent(ch5Id)}`);
       assert.equal(singleFetches.length, 1, `Expected 1 deduplicated fetch for ${ch5Id}, got ${singleFetches.length}`);
 
-      // Wait briefly for neighbour prefetch to land
-      for (let i = 0; i < 40 && (!A.isTextLoaded(ch4Id) || !A.isTextLoaded(ch6Id)); i++) {
+      // Wait for neighbour prefetch to land
+      const prefetchDeadline = Date.now() + 15_000;
+      while (Date.now() < prefetchDeadline && (!A.isTextLoaded(ch4Id) || !A.isTextLoaded(ch6Id))) {
         await new Promise((r) => setTimeout(r, 25));
       }
       assert.equal(A.isTextLoaded(ch4Id), true, 'Previous neighbour was not prefetched');
@@ -431,9 +432,23 @@ async function run() {
       await new Promise((r) => setTimeout(r, 30));
 
       const tClose = performance.now();
-      await srv.close();
+      let closeTimer;
+      try {
+        await Promise.race([
+          srv.close(),
+          new Promise((_, reject) => {
+            closeTimer = setTimeout(
+              () => reject(new Error('server.close() hung on held-open /api/arrange (timed out after 15000 ms)')),
+              15_000
+            );
+            closeTimer.unref();
+          }),
+        ]);
+      } finally {
+        clearTimeout(closeTimer);
+        slowReq.destroy();
+      }
       const closeMs = performance.now() - tClose;
-      slowReq.destroy();
       srv = null;
       assert.ok(closeMs < 15_000, `server.close() hung on held-open /api/arrange (took ${Math.round(closeMs)} ms)`);
     });

@@ -13,7 +13,7 @@ import { searchFor, searching } from '../search.js';
 import { hand } from '../hand.js';
 import { commandFor, keyName, run } from '../commands.js';
 import { onKey } from '../keys.js';
-import { openMenu } from '../mind/menu.js';
+import { openMenu } from '../menu.js';
 import { slashTo } from '../mind/find-key.js';
 import { addressOf, graphCard, graphFind } from '../mind/graph-card.js';
 import { PLACES, back, go, redraw } from '../router.js';

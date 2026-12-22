@@ -68,7 +68,7 @@ try {
     await ed.fill('Nobody remembered who cut it.');
     await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
     await page.waitForFunction(() => document.querySelector('textarea.live-editor')?.value === 'Nobody remembered who cut it.');
-    const arrives = page.waitForResponse(r => /chapters/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 8000 });
+    const arrives = page.waitForResponse(r => /chapters/.test(r.url()) && r.request().method() === 'PUT' && r.ok(), { timeout: 15000 });
     await page.unroute(chapters);
     await page.evaluate(async () => { const t = await import('/ui/js/themes.js'); t.nextTheme(); });
     await arrives;

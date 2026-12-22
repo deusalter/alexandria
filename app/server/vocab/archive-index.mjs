@@ -1,5 +1,6 @@
 import { loadArchive } from '../archive.mjs';
 import { getExclusions, loadArchiveExclusionMap, matchExclusion } from '../memory/privacy.mjs';
+import { listAllowedLinkedNotes, readAllowedLinkedNote } from '../memory/linked-notes.mjs';
 
 export const PASSAGE_REF_TYPES = new Set([
   'block',
@@ -8,6 +9,7 @@ export const PASSAGE_REF_TYPES = new Set([
   'chapter',
   'annotation',
   'memory',
+  'linked-note',
 ]);
 
 export const BESIDE_REF_TYPES = new Set([
@@ -17,6 +19,7 @@ export const BESIDE_REF_TYPES = new Set([
   'chapter',
   'annotation',
   'memory',
+  'linked-note',
 ]);
 
 function blockPlainText(block) {
@@ -178,6 +181,16 @@ export function buildArchiveRefIndex(archive) {
       type: 'memory',
       title: m.title || m.id,
       text: [...paras, ...turns].filter(Boolean).join('\n\n'),
+    });
+  }
+
+  for (const n of Array.isArray(archive.linkedNotes) ? archive.linkedNotes : []) {
+    if (!n || typeof n.ref !== 'string') continue;
+    byRef.set(n.ref, {
+      ref: n.ref,
+      type: 'linked-note',
+      title: n.displayTitle || n.title || n.ref,
+      text: typeof n.content === 'string' ? n.content : '',
     });
   }
 
@@ -376,6 +389,16 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
     }
   }
 
+  const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 12 });
+  if (linkedList.notes.length > 0 && place !== 'graph') {
+    push('Linked notes (use for desk.set / passages.gather):');
+    for (const n of linkedList.notes.slice(0, 10)) {
+      const displayTitle = n.folder ? `${n.folder} · ${n.title}` : n.title;
+      const snip = clipVerbatim(n.opening || n.title, 80);
+      if (!push(`- ${n.ref} (${clipText(displayTitle, 45)}): ${snip}`)) break;
+    }
+  }
+
   if (lines.length === 0) return '';
   const body = escapeMaterialTag(lines.join('\n'));
   return [
@@ -386,6 +409,16 @@ export async function buildArchivePromptContext(archiveDir, { place = 'reader', 
 }
 
 export async function loadArchiveRefIndex(archiveDir) {
-  const archive = await loadArchive(archiveDir);
-  return buildArchiveRefIndex(archive);
+  const [archive, exclusions] = await Promise.all([
+    loadArchive(archiveDir),
+    getExclusions(archiveDir),
+  ]);
+  const archiveMap = exclusions.items.length > 0 ? await loadArchiveExclusionMap(archiveDir) : null;
+  const linkedNotes = [];
+  const linkedList = await listAllowedLinkedNotes(archiveDir, exclusions, archiveMap, { limit: 200 });
+  for (const meta of linkedList.notes) {
+    const loaded = await readAllowedLinkedNote(archiveDir, meta.ref, exclusions, archiveMap);
+    if (loaded.note) linkedNotes.push(loaded.note);
+  }
+  return buildArchiveRefIndex({ ...archive, linkedNotes });
 }
