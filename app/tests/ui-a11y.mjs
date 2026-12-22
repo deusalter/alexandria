@@ -1,12 +1,11 @@
 #!/usr/bin/env node
-// Accessibility guard (core 5): every place, in every theme, has names for all controls,
-// one main heading, sensible keyboard order, visible focus, no trap, polite live region,
-// 200% root text scaling, and forced-colors support. Finishes within a minute.
+// Every place, in every theme, by keyboard and by ear: names for all controls, one main heading, visible focus,
+// no trap, a place said once when you arrive, text at twice the size, and high contrast.
 //
-// As PR 4 (graphs), PR 3 (reader/studio), and PR 2 (frame/notes/ask) land, entries are
-// removed from PENDING so the guard becomes strict across every place without exceptions.
+// PENDING is what is still missing. It only ever gets shorter: a gap that is not in it fails here.
 import fs from 'node:fs';
 import path from 'node:path';
+import { EAR, listen, twice } from './ear.mjs';
 import {
   ALL_THEMES,
   MOCK_AGENTS,
@@ -21,12 +20,12 @@ import {
 const runner = createRunner();
 const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
 
-// Known pre-existing gaps tracked in #256, cleared as PR 4, PR 3, and PR 2 land.
-// Never fail if another PR fixes an item early; always fail on any new regression.
+// The gaps of #256 that are not mended yet.
 const PENDING = {
   NO_H1: new Set(['studio', 'human-memory', 'human-memory/notes', 'agent-memory', 'settings', 'settings/keys', 'graph']),
   MULTI_H1: new Set(['reader']),
   TRAPS: new Set(['graph']),
+  SAID: new Set(['library', 'library/classics', 'library/details', 'sources', 'reader']),
   INVISIBLE_FOCUS: {
     studio: ['.cm-content'],
     'human-memory': ['.nc-find', '.db-write'],
@@ -142,7 +141,7 @@ try {
     id: 'd-001', agent: 'claude', status: 'new', date: '2026-12-20',
     title: 'Pencil marks in fog', thesis: 'Pencil soundings record honest uncertainty.',
     explanation: 'White paper with a pencil date.', wrongIf: 'Pencil was merely cheaper.',
-    strength: 0.85, nodes: [{ ref: `${ch1}:3`, quote: 'white paper and a date in pencil' }],
+    strength: 0.85, nodes: [{ ref: `${ch1}:1`, quote: 'mark cut into stone' }, { ref: `${book.texts[1]}:1`, quote: 'an empty bay where soundings stop' }],
   }));
   const projRes = await post('/api/scholar/projects', { title: 'Coastal Datum', manuscriptId: msId });
   if (projRes?.project?.id) {
@@ -152,11 +151,12 @@ try {
   }
   srv = await srv.restart();
 
-  browser = await launchBrowser();
+  browser = await launchBrowser({ args: EAR });
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   await authenticateContext(ctx, srv);
   const page = await ctx.newPage();
   page.on('pageerror', e => pageErrors.push(e.message));
+  const ear = await listen(page);
   const cdp = await ctx.newCDPSession(page);
   await cdp.send('Accessibility.enable');
 
@@ -193,10 +193,15 @@ try {
     ['settings/keys', '#settings/keys', '.set-keys'],
   ];
 
-  await runner.check('Every place has title, mounted live region, control names, heading, visible focus, and no trap', async () => {
+  await runner.check('Every place says once where you are, and has a title, one heading, named controls, visible focus and no trap', async () => {
     const problems = [];
     for (const [key, hash, sel] of places) {
+      await ear.said({ quiet: 40 });
       await nav(hash, sel);
+      const heard = await ear.said();
+      const again = [...twice(heard), ...heard.filter(l => l.includes('(unheard)'))];
+      if (!heard.length) problems.push(`${key}: nothing is said on arriving`);
+      if (again.length && !PENDING.SAID.has(key)) problems.push(`${key}: said twice or not heard: ${again.join('; ')}`);
       const title = await page.title();
       if (!title.includes('— Alexandria')) problems.push(`${key}: bad document.title "${title}"`);
       const liveOk = await page.evaluate(() => {
@@ -307,7 +312,7 @@ try {
   ok(pageErrors.length === 0, 'Page errors: ' + pageErrors.join('; '));
   const elapsedSec = ((Date.now() - t0) / 1000).toFixed(1);
   console.log(`ui-a11y completed in ${elapsedSec}s`);
-  ok(Date.now() - t0 < 60000, `Suite exceeded 60s budget (${elapsedSec}s)`);
+  ok(Date.now() - t0 < (process.env.CI ? 180000 : 60000), `It took too long (${elapsedSec}s)`);
 } finally {
   if (browser) await browser.close();
   if (srv) await srv.stop(true);
