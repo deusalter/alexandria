@@ -75,7 +75,7 @@ try {
   await runner.check('a book you ask for is shown, whatever the shelf was narrowed to; and once you go on, it stays behind', async () => {
     const p = await open(10, [1280, 800], { libShow: 'in:Sea' }), chosen = () => p.locator('.shelf [aria-selected=true]').getAttribute('id');
     await p.keyboard.press('/'); await p.keyboard.type('Soundings 7'); await p.waitForFunction(() => /Soundings 7/.test(document.querySelector('#goto, #finder').innerText)); await p.keyboard.press('Enter');
-    await p.waitForFunction(() => location.hash !== '#library'); await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library/w7'); await p.reload(); await p.waitForSelector('#book-w7[aria-selected=true]');
+    await p.waitForFunction(() => location.hash !== '#library'); await p.goto(srv.baseUrl + '/ui/index.html?theme=mordant&light=day&nohint#library/w7'); await p.waitForSelector('#book-w7[aria-selected=true]'); await p.reload(); await p.waitForSelector('#book-w7[aria-selected=true]');
     ok(await p.locator('.shelf [role=option]').count() === 10, 'the others are still away');
     await p.getByRole('button', { name: /^Order/ }).click(); await p.getByRole('menuitemradio', { name: 'by author' }).click(); await p.waitForFunction(() => location.hash === '#library'); ok(await chosen() === 'book-w7', 'another order let go of it');
     await p.locator('.shelf').focus(); await p.keyboard.press('ArrowRight'); const next = await chosen(); ok(next !== 'book-w7', 'the arrow did nothing'); ok(await p.evaluate(() => location.hash) === '#library', 'the address still names it');
