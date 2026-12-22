@@ -19,14 +19,20 @@
 .mn-lead { --fit-least: 26; --fit-most: 56; display: flex !important; flex-direction: column; justify-content: safe center; min-height: 0; margin: var(--s-4) 0; }
 .mn-fit { font-size: calc(var(--fit, 30) * 1px); line-height: 1.24; letter-spacing: -.01em; }
 .mn-lead > .mn-of, .mn-lead > .mn-text > .mn-of { margin-top: var(--s-4); }
-.mn-lead.mn-writing { --fit-most: 150; } .mn-writing .mn-fit { line-height: 1.04; letter-spacing: -.022em; margin-left: -.03em; }
+.mn-lead.mn-writing { --fit-most: 150; } .mn-writing .mn-fit { line-height: clamp(1.04, 1.34 - var(--fit) * .002, 1.26); letter-spacing: -.02em; margin-inline-start: -.03em; }
 .mn-lead.mn-writing > .mn-before { max-width: 44em; margin-bottom: var(--s-4); font-size: var(--t-4); line-height: 1.45; }
 .mn-lead.mn-question { --fit-most: 104; max-width: 82%; } .mn-question .mn-fit { line-height: 1.12; letter-spacing: -.016em; text-wrap: balance; }
 [data-side=r] .mn-lead.mn-question { margin-left: 18%; }
 
+.mn-lead .mn-fit.is-tall { line-height: 1.4; } .mn-lead .mn-fit.is-broken, .mn-rest .mn-words { overflow-wrap: anywhere; }
+/* The other way round: the page begins with the rest, and your sentence breaks off at its foot. */
+[data-lead=writing][data-side=r]:not([data-rest="0"]) .mn-sheet { grid-template-rows: auto auto minmax(calc(250 * var(--u)), 1fr); }
+[data-lead=writing][data-side=r] .mn-rest { margin-top: var(--s-4); padding: 0 0 var(--s-5); } [data-lead=writing][data-side=r] .mn-rest::before { top: auto; bottom: 0; }
+
 /* The book at one side, as tall as the page. */
 [data-lead=reading] .mn-sheet { grid-template-columns: minmax(0, 37fr) minmax(0, 63fr); column-gap: var(--s-6); }
 [data-lead=reading] .mn-sheet > :not(.mn-plate) { grid-column: 2; } [data-lead=reading] .mn-sheet > .mn-plate { grid-area: 1 / 1 / 4 / 2; cursor: pointer; }
+[data-lead=reading] .mn-lead .mn-text { flex: none; padding-inline-end: var(--s-4); }
 [data-lead=reading][data-side=r] .mn-sheet { grid-template-columns: minmax(0, 63fr) minmax(0, 37fr); }
 [data-lead=reading][data-side=r] .mn-sheet > :not(.mn-plate) { grid-column: 1; } [data-lead=reading][data-side=r] .mn-sheet > .mn-plate { grid-column: 2; }
 

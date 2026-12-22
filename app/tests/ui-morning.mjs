@@ -9,7 +9,7 @@ import { authenticateContext, startRealServer, launchBrowser, createRunner, crea
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-morning-')), put = (f, x) => { const p = path.join(dir, f); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, typeof x === 'string' ? x : JSON.stringify(x)); };
 const runner = createRunner(), browser = await launchBrowser(), errors = [], srv = await startRealServer({ archiveDir: dir, keepArchive: true });
 const context = async (day, o = {}) => { const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', timezoneId: 'Europe/London', ...o }); await authenticateContext(c, srv); if (day) await c.clock.install({ time: new Date(day) }); return c; };
-const start = async (day, hash = '', query = '') => { const p = await (await context(day)).newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}${hash}`); await p.waitForSelector('#main .page'); return p; };
+const start = async (day, hash = '', query = '') => { const p = await (await context(day)).newPage(); p.setDefaultTimeout(patient(12000)); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text())); await p.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&light=day&nohint${query}${hash}`); await p.waitForSelector('#main .page'); return p; };
 const where = (p) => p.evaluate(() => location.hash), stands = (p) => p.waitForSelector('.morning.is-set'), lead = (p) => p.getAttribute('.page.morning', 'data-lead');
 const state = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.json'), 'utf8')), kept = (test, msg) => waitForCondition(() => { try { return test(state()); } catch { return false; } }, msg);
 const text = (p, sel) => p.locator(sel).first().evaluate((el) => el.textContent.replace(/\s+/g, ' ').trim());
@@ -25,17 +25,20 @@ try {
       const m = await import('/ui/js/morning.js'), at = (s) => { const i = s.indexOf('|'); return m.brokenAt(s.replace('|', ''), i); };
       return {
         open: at('One. Two is here. They ran over|'), done: at('One. Two is here.|'), between: at('One. | Two is here.'), inside: at('One. Two is| here.'), empty: at('First words.\n\nThen more.\n\n|'), rule: at('A last line.\n\n***|'), name: at('He met Mr. Smith at the gate|'),
-        head: at('# A heading of yours|'), none: at('|'), runs: m.runs('It was *his* log[^2], he said', 11), end: m.runs('And so', 6),
+        head: at('# A heading of yours|'), middle: at('They ran| over into'), said: at('“Is it?” Yes. “It is.”|'), han: at('他合上了书。海是灰色的|'), arabic: at('أغلق الكتاب. كان البحر|'), none: at('|'), runs: m.runs('It was *his* log[^2], he said', 11), end: m.runs('And so', 6),
         day: [m.dayOf(new Date(2027, 2, 2, 3, 59)), m.dayOf(new Date(2027, 2, 2, 4, 0)), m.dayOf(new Date(2027, 0, 1, 1, 0))], asked: [m.askedIn('Slate. Why does it end with a book?\nI do not know.'), m.askedIn('Really?'), m.askedIn('No question here.')],
       };
     });
-    assert.deepEqual(r.open, { before: 'Two is here.', words: 'They ran over', at: 13 }); assert.deepEqual(r.done, { before: 'One.', words: 'Two is here.', at: 12 }); assert.equal(r.between.words, 'One.'); assert.deepEqual(r.inside, { before: 'One.', words: 'Two is here.', at: 6 });
+    assert.deepEqual(r.open, { before: 'Two is here.', words: 'They ran over', at: 13 }); assert.deepEqual(r.done, { before: 'One.', words: 'Two is here.', at: null }); assert.equal(r.between.words, 'One.'); assert.deepEqual(r.inside, { before: 'One.', words: 'Two is here.', at: null });
     assert.equal(r.empty.words, 'Then more.'); assert.equal(r.rule.words, 'A last line.'); assert.equal(r.name.words, 'He met Mr. Smith at the gate'); assert.equal(r.head.words, 'A heading of yours'); assert.equal(r.none, null);
+    assert.equal(r.middle.at, 8); assert.equal(r.said.at, null); assert.deepEqual(r.han, { before: '他合上了书。', words: '海是灰色的', at: 5 }); assert.equal(r.arabic.words, 'كان البحر'); assert.ok(r.arabic.at);
+    const cut = await p.evaluate(async () => { const { near } = await import('/ui/js/morning.js'), w = (n) => Array.from({ length: n }, (_, i) => 'word' + i).join(' '), a = `${w(40)}, and ${w(20)}`, b = w(200), c = '海是灰色的，'.repeat(60) + '他'; return [near(a, a.length, 34), near(b, b.length, 34), near(c, c.length, 34), near('short', 5, 34)].map((x) => [x.words, x.at === x.words.length, x.whole]); });
+    assert.deepEqual(cut[0].slice(0, 3), ['and ' + Array.from({ length: 20 }, (_, i) => 'word' + i).join(' '), true, false]); assert.match(cut[1][0], /^word1\d\d .*word199$/); assert.match(cut[2][0], /^(海是灰色的，)+他$/); assert.ok(cut[2][0].length < 100); assert.deepEqual(cut[3], ['short', true, true]);
     assert.deepEqual(r.runs, [{ text: 'It was ', em: false }, { text: 'his', em: true }, { caret: true }, { text: ' log', em: false }, { text: ', he said', em: false }]); assert.deepEqual(r.end, [{ text: 'And so', em: false }, { caret: true }]);
     assert.deepEqual(r.day, ['2027-03-01', '2027-03-02', '2026-12-31']); assert.deepEqual(r.asked, ['Why does it end with a book?', '', '']);
     const on = await p.evaluate(async () => { const { readOn } = await import('/ui/js/morning.js'), long = 'word '.repeat(70).trim(), B = [{ id: 'b:1', kind: 'h', text: 'Heading' }, { id: 'b:2', kind: 'p', text: 'First one. Second one stands here. Third.' }, { id: 'b:3', kind: 'p', text: `${long}; and ${long}.` }];
       return [readOn(B, 'b:2', 12, { least: 4 }), readOn(B, 'b:2', 400, { least: 4 }), readOn(B, 'b:1', 0, { least: 2 }), readOn([], 'x', 0)]; });
-    assert.deepEqual(on[0], { before: 'First one.', next: ['Second one stands here.'] }); assert.match(on[1].next[0], /^word .*word; and /); assert.equal(on[2].next[0], 'First one.'); assert.equal(on[3], null);
+    assert.deepEqual(on[0], { before: 'First one.', next: ['Second one stands here.'] }); assert.match(on[1].next[0], /^word .*word;$/); assert.equal(on[2].next[0], 'First one.'); assert.equal(on[3], null);
     await p.context().close();
   });
 
@@ -66,9 +69,9 @@ try {
   await runner.check('it opens once a day, before four it is still yesterday, and not at all if you would rather go on', async () => {
     let p = await start('2027-03-02T18:00:00Z'); assert.ok((await where(p)).startsWith('#studio'), 'twice in one day'); await p.context().close();
     p = await start('2027-03-03T03:10:00Z'); assert.ok((await where(p)).startsWith('#studio'), 'at ten past three in the night'); await p.context().close();
-    p = await start(null, '#settings/look'); await p.getByRole('radio', { name: 'Where you stopped' }).click(); await kept((s) => s.opens === 'left', 'the choice was not kept'); await p.context().close();
+    p = await start('2027-03-02T21:00:00Z', '#settings/look'); await p.getByRole('radio', { name: 'Where you stopped' }).click(); await kept((s) => s.opens === 'left', 'the choice was not kept'); await p.context().close();
     p = await start('2027-03-03T09:00:00Z'); assert.ok((await where(p)).startsWith('#studio'), 'it opened though you chose otherwise'); await p.click('.wordmark'); await stands(p); await kept((s) => s.morning?.past?.length === 1 && s.morning.page.lead !== s.morning.past[0].lead, 'yesterday leads again'); assert.equal(await lead(p), state().morning.page.lead); await p.context().close();
-    p = await start(null, '#settings/look'); await p.getByRole('radio', { name: 'The morning page' }).click(); await kept((s) => s.opens === 'morning', 'the choice was not kept'); await p.context().close();
+    p = await start('2027-03-03T10:00:00Z', '#settings/look'); await p.getByRole('radio', { name: 'The morning page' }).click(); await kept((s) => s.opens === 'morning', 'the choice was not kept'); await p.context().close();
   });
 
   await runner.check('a find and a question of your own stand on it for one day, each opening where it is', async () => {
@@ -82,6 +85,13 @@ try {
     for (const [key, sel] of [['ArrowRight', 0], ['ArrowRight', 1], ['ArrowLeft', 0], ['ArrowLeft', 3]]) { await p.keyboard.press(key); assert.ok(await p.locator('.mn-it').nth(sel).evaluate((el) => el === document.activeElement), `${key} does not go to ${sel}`); }
     await p.click('.mn-question'); await p.waitForFunction(() => location.hash === '#human-memory/h-2027-03-03'); await p.goBack(); await stands(p); await p.click('.mn-found'); await p.waitForFunction(() => location.hash === '#discovery/d-001'); await kept((s) => s.morning.page.found === 'd-001', 'not kept'); await p.context().close();
     p = await start('2027-03-05T09:00:00Z', '#morning'); await stands(p); assert.equal(await p.locator('.mn-found, .mn-question').count(), 0, 'shown on a second day'); await p.context().close();
+  });
+
+  await runner.check('on a day with nothing new it is not yesterday’s page again: words you marked lead, or it does not open', async () => {
+    let p = await start('2027-03-06T09:00:00Z'); assert.ok(!(await where(p)).startsWith('#morning'), 'the same page with another date'); await p.context().close();
+    const id = `t-${work.id.slice(2)}-2`, quote = 'A conscientious hydrographer leaves doubt visible rather than inventing a shoal.', made = await fetch(`${srv.baseUrl}/api/annotations`, { method: 'POST', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ workId: work.id, textId: id, target: `${id}:2`, start: 0, end: quote.length, quote, note: '' }) }); assert.ok(made.ok, await made.text());
+    p = await start('2027-03-07T09:00:00Z'); await stands(p); assert.equal(await lead(p), 'reading'); assert.equal(await text(p, '.mn-lead .mn-words'), quote); assert.match(await text(p, '.mn-lead .mn-of'), /White Paper/); assert.equal(await p.locator('.mn-rest .mn-it').count(), 2, 'where you stopped is not there');
+    await p.click('.mn-lead'); await p.waitForFunction((id) => location.hash.startsWith('#reader/' + id), id); await kept((s) => s.morning.page.shelf, 'not kept'); await p.context().close();
   });
 
   await runner.check('whatever leads, everything can be read without scrolling, and no word is cut', async () => {

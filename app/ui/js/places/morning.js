@@ -42,35 +42,42 @@ function plate(work) {
 /** Each thing as it is drawn. big: it leads the page, and more of it is shown. */
 const DRAW = {
   writing: (t, big, w = near(t.words, t.at, big ? 90 : 34)) => [
-    t.before && w.whole && (big || t.before.length < 170) ? h('span', { dir: 'auto', class: 'mn-before', html: md(t.before) }) : null,
-    h('span', { dir: 'auto', class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
+    t.before && w.whole && (big || t.before.length < 170) ? h('span', { class: 'mn-before', html: md(t.before) }) : null,
+    h('span', { class: 'mn-words' + (big ? ' mn-fit' : '') }, runs(w.words, w.at).map(r => (r.caret ? caret() : r.em ? h('em', null, r.text) : r.text))),
     of(t.name, t.part),
   ],
   reading: (t, big, on = t.said(big ? {} : { least: 14, most: 32 })) => [
     big ? null : plate(t.work),
     h('span', { class: 'mn-text' },
-      h('span', { dir: 'auto', class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
-        on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { dir: 'auto', class: 'mn-before' }, on.before + ' '), p))),
+      h('span', { class: 'mn-words mk-book' + (big ? ' mn-fit' : '') },
+        on.next.map((p, i) => h('span', { class: 'mn-p' }, i || !on.before ? null : h('span', { class: 'mn-before' }, on.before + ' '), p))),
       of(t.name, t.part || t.work.author)),
   ],
   found: (t, big) => [
     ...t.ends.flatMap((e, i) => [
       i ? h('span', { class: 'mn-thought voice', 'data-agent': t.agent }, h('span', { class: big ? 'mn-fit' : null }, t.thought), h('span', { class: 'mn-of' }, agentName(t.agent))) : null,
-      h('span', { class: 'mn-end' }, h('span', { dir: 'auto', class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, big ? 60 : 30)), of(e.name, e.part)),
+      h('span', { class: 'mn-end' }, h('span', { class: 'mn-words ' + (e.yours ? 'mk-you' : 'mk-book') + (big ? ' mn-fit' : '') }, clause(e.words, big ? 60 : 30)), of(e.name, e.part)),
     ]),
   ],
   question: (t, big) => [
-    h('span', { dir: 'auto', class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.words) }),
+    h('span', { class: 'mn-words' + (t.agent ? ' voice' : ' mk-you') + (big ? ' mn-fit' : ''), 'data-agent': t.agent || null, html: md(t.words) }),
     of(t.agent ? agentName(t.agent) : t.name, t.part),
   ],
 };
 
+DRAW.shelf = DRAW.reading; // another book of yours, on a day with nothing new
+const formOf = t => (t.kind === 'shelf' ? 'reading' : t.kind);
+
+const TALL = /[^\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Common}\p{Script=Inherited}]/u; // letters that stand higher or hang lower than these need more room between lines
 /** Sets the words that lead as large as their room allows, all of them at one size. */
 function fit(lead) {
-  const all = [...lead.querySelectorAll('.mn-fit')], css = getComputedStyle(lead), u = parseFloat(css.getPropertyValue('--ax-scale')) || 1, least = u * css.getPropertyValue('--fit-least'), most = u * css.getPropertyValue('--fit-most');
+  const all = [...lead.querySelectorAll('.mn-fit')]; all.forEach(el => { el.classList.remove('is-broken'); el.classList.toggle('is-tall', TALL.test(el.textContent)); });
+  const css = getComputedStyle(lead), u = parseFloat(css.getPropertyValue('--ax-scale')) || 1, least = u * css.getPropertyValue('--fit-least'), most = u * css.getPropertyValue('--fit-most');
   const holds = n => { lead.style.setProperty('--fit', n); return lead.scrollHeight <= lead.clientHeight + 1 && all.every(el => el.scrollWidth <= el.clientWidth + 1); };
   if (!all.length || holds(most)) return;
   let a = least, b = most;
+  // One word that is wider than the page at the smallest size is broken after all.
+  if (!holds(least)) all.forEach(el => el.classList.add('is-broken'));
   while (b - a > .5) { const mid = (a + b) / 2; if (holds(mid)) a = mid; else b = mid; }
   lead.style.setProperty('--fit', a);
 }
@@ -102,11 +109,12 @@ export function mount(main, route, ctx) {
   today(now).then(made => {
     if (gone) return;
     if (!made) return ctx.go('#library', { replace: true });
-    const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${t.kind}${i ? '' : ' mn-lead'}`, href: t.href, 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i)));
+    const things = made.things.map((t, i) => h('a', { class: `mn-it mn-${formOf(t)}${i ? '' : ' mn-lead'}`, href: t.href, dir: 'auto', 'data-id': 'morning:' + t.kind, 'data-agent': t.agent || null }, DRAW[t.kind](t, !i)));
     const [lead, ...rest] = things, book = made.things[0];
-    Object.assign(page.dataset, { lead: book.kind, side: made.side, rest: rest.length });
-    if (book.kind === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
-    sheet.append(lead, rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '');
+    Object.assign(page.dataset, { lead: formOf(book), side: made.side, rest: rest.length });
+    if (formOf(book) === 'reading') { const el = plate(book.work); el.inert = false; el.addEventListener('click', () => ctx.go(book.href)); sheet.prepend(el); }
+    const under = rest.length ? h('div', { class: 'mn-rest', 'data-count': rest.length }, rest) : '';
+    sheet.append(...(book.kind === 'writing' && made.side === 'r' ? [under, lead] : [lead, under])); // on the other side: your sentence breaks off at the foot of the page
     page.querySelectorAll('.mn-plate').forEach(el => el._draw());
     keepSettled(sheet, () => { fit(lead); page.querySelectorAll('.mn-found').forEach(el => thread(el, el === lead)); page.querySelectorAll('.mn-plate').forEach(el => el._settle()); });
     page.classList.add('is-set');

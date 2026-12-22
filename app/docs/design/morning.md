@@ -8,7 +8,7 @@ Four things, and only those there are. Nothing is said about one that is missing
 
 | Thing | Where it comes from | Opens |
 | --- | --- | --- |
-| **The sentence you stopped writing at** | Your draft, at the caret, which stands where you left it | The Studio, there |
+| **The sentence you stopped writing at** | Your draft, at the caret, which stands where you left it. A sentence you finished stands whole, without a caret | The Studio, there |
 | **The page you stopped reading at** | Your book, from the sentence you had reached; the one before it is soft, because you have read it | The Reader, there |
 | **What was found** | The newest discovery you have not answered: both passages, and the thought on a dotted thread between them | Discoveries, at it |
 | **One question** | An agent's, about what you read or write; without an agent, one you wrote yourself, with the day you wrote it | Where it comes from |
@@ -36,8 +36,9 @@ The date is the title, in the theme's own display face. No thing has a label: a 
 
 ## Never the same twice
 
-- What led yesterday does not lead today if there is anything else.
-- The side the book stands on, which passage is high, and the order under the rule change with the day.
+- What led yesterday does not lead today if something else is new.
+- The side the book stands on, which passage is high, and the order under the rule change with the day. Your sentence stands at the head of the page one time and breaks off at its foot the next.
+- Words that stood on yesterday's page do not lead. When you have neither read nor written since, and nothing was found, the shelf leads quietly: a book of yours open at words you once marked, or another book at its first page, each once in sixty days. When there is not even that, no page is made and the app opens where you stopped.
 - A question is not asked twice, and a discovery that has led does not lead again.
 - During one day the page stays as it was made. Only the two places where you stopped move with you.
 
@@ -55,4 +56,4 @@ It is made while you are away, only where *A few a day* is chosen for unasked lo
 
 ## Room
 
-At 1280 by 800 everything stands without scrolling. Words are never cut in the middle: a passage ends at a sentence or a clause, and a long sentence of yours is set smaller until it fits. With one thing only, that thing has the whole page.
+At 1280 by 800 everything stands without scrolling. Words are never cut in the middle: a passage ends at a sentence or a clause, and a sentence of yours is set as large as its length allows, in any script; of a very long one, the end. With one thing only, that thing has the whole page.
