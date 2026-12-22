@@ -35,6 +35,7 @@ const MAX_CEILING = 1_000;
 const CALL_TIMEOUT_MS = 300_000;
 const MAX_FINDINGS_PER_PART = 8;
 const MAX_CLAIMS = 24;
+const MAX_NEAREST = 3; // beside the word that the books do not answer it, the nearest they come
 // While another computer that shares the archive saved the errand this recently, it is running there.
 const ELSEWHERE_MS = 10 * 60_000;
 
@@ -286,7 +287,8 @@ function readingPrompt(rec, work, passages) {
     `The question: ${rec.question}`,
     '',
     'Note what in this part bears on the question, for it or against it. Rules:',
-    `- At most ${MAX_FINDINGS_PER_PART} findings, the most telling first. If nothing here bears on the question, give an empty list.`,
+    `- At most ${MAX_FINDINGS_PER_PART} findings, the most telling first. A finding helps to answer this very question. What only shares a word or a subject with it is none.`,
+    '- Most parts of most books have nothing to say to a question. Then an empty list is the right answer.',
     '- Each finding is one or two plain sentences and rests on at least one quotation.',
     '- A quotation is copied character for character from one passage, at least three words and at most forty, with the reference that stands in brackets before that passage.',
     '- Say only what the passage says. Nothing from your own knowledge of the book.',
@@ -314,13 +316,15 @@ function answerPrompt(rec, findings) {
     'Answer it as a list of claims, in the order somebody would want to read them. Rules:',
     `- At most ${MAX_CLAIMS} claims. Each is one or two plain sentences that can stand alone.`,
     '- With each claim, the findings it rests on. Only what the findings say. Where they disagree, say so.',
-    '- If they do not settle the question, say that in a claim.',
+    '- First judge whether they answer the question that was asked: "yes", "partly" or "no". A claim that only comes near it does not answer it.',
+    '- If "partly", say in a claim what they leave open.',
+    `- If "no", the first claim says so in one sentence, without findings, and after it come at most ${MAX_NEAREST} claims: the nearest the books come, or none.`,
     '- Speak of the books and of what they say, never of findings, notes or yourself.',
     `- ${DATA_RULE(nonce)}`,
     '',
     fence(nonce, body),
     '',
-    'Reply with JSON only: {"claims":[{"text":"...","findings":["f1"]}]}',
+    'Reply with JSON only: {"answered":"yes","claims":[{"text":"...","findings":["f1"]}]}',
   ].join('\n');
 }
 
@@ -437,7 +441,7 @@ async function ask(archiveDir, id, controller, { prompt, items, excluded, key })
   });
   const parsed = extractJsonObjectWithPredicate(raw, (o) => Array.isArray(o[key]));
   if (!parsed.ok) throw new NotJson();
-  return parsed.value[key];
+  return parsed.value;
 }
 
 async function readParts(archiveDir, id, controller) {
@@ -501,6 +505,7 @@ async function readParts(archiveDir, id, controller) {
         raw = await ask(archiveDir, id, controller, call).catch((e) => { if (e instanceof NotJson) return null; throw e; });
       }
     }
+    raw &&= raw.findings;
     await change(archiveDir, id, (r) => {
       r.parts[n].state = raw ? 'read' : 'failed';
       if (raw) for (const p of now.passages) r.cut?.[p.textId]?.read.push(digest(p.words));
@@ -516,7 +521,7 @@ async function readParts(archiveDir, id, controller) {
 async function writeAnswer(archiveDir, id, controller, rec) {
   const standing = await standingFindings(archiveDir, rec);
   const used = findingsThatFit(standing, partCharsFor(rec.agent));
-  let raw = [];
+  let raw = { answered: 'no', claims: [] };
   if (used.length > 0) {
     const call = {
       key: 'claims',
@@ -543,8 +548,9 @@ async function writeAnswer(archiveDir, id, controller, rec) {
   await change(archiveDir, id, (r) => {
     if (r.answer) (r.earlier ||= []).push(r.answer);
     const before = (r.earlier || []).reduce((n, a) => n + a.claims.length, 0);
+    const answered = ['yes', 'partly', 'no'].includes(raw.answered) ? raw.answered : 'yes';
     const claims = [];
-    for (const c of raw.slice(0, MAX_CLAIMS)) {
+    for (const c of raw.claims.slice(0, answered === 'no' ? 1 + MAX_NEAREST : MAX_CLAIMS)) {
       const text = oneLine(c?.text, 800);
       if (!text) continue;
       const from = [...new Set((Array.isArray(c.findings) ? c.findings : []).map((x) => String(x).replace(/[[\]\s]/g, '')))].filter((x) => byId.has(x));
@@ -554,7 +560,7 @@ async function writeAnswer(archiveDir, id, controller, rec) {
       }
       claims.push({ id: `c${before + claims.length + 1}`, text, findings: from, evidence, supported: evidence.length > 0, state: 'open' });
     }
-    r.answer = { at: new Date().toISOString(), claims, ...(standing.length > used.length ? { findingsLeftOut: standing.length - used.length } : {}) };
+    r.answer = { at: new Date().toISOString(), answered, claims, ...(standing.length > used.length ? { findingsLeftOut: standing.length - used.length } : {}) };
     r.state = 'done';
     r.endedAt = r.answer.at;
     delete r.seenAt;
@@ -702,6 +708,7 @@ async function summaryOf(archiveDir, rec) {
     writing: now.state === 'running' && (!at || rec.calls.made >= rec.calls.ceiling - 1),
     found: rec.findings.length,
     claims: rec.answer ? rec.answer.claims.length : null,
+    answered: rec.answer?.answered || null,
     isNew: now.state === 'done' && !rec.seenAt,
   };
 }

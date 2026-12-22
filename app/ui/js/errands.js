@@ -61,7 +61,7 @@ export function whereItIs(e) {
   if (e.writing) return 'Writing it down';
   if (e.reading) return `${nameOf(e.reading)}, ${e.reading.chapter} of ${count(e.reading.chapters, 'chapter')}`;
   if (e.state === 'stopped') return 'Stopped';
-  if (e.state === 'done') return e.claims ? count(e.claims, 'claim') : 'Nothing found';
+  if (e.state === 'done') return e.answered === 'no' || !e.claims ? 'Not answered' : count(e.claims, 'claim');
   return '';
 }
 
