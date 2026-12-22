@@ -2056,7 +2056,7 @@ export function createCslProcessor({
 
   return {
     style: {
-      id: style.id,
+      id: styleId && styleId !== 'custom' ? styleId : style.id,
       title: style.title,
       class: style.styleClass,
       isNoteStyle: style.isNoteStyle,
