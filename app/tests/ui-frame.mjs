@@ -106,7 +106,7 @@ try {
   });
 
   await runner.check('the bar’s buttons open what they say', async () => {
-    await open(page, '#library'); await page.click('#to-search'); await page.waitForSelector('#goto:not([hidden]) input'); await page.keyboard.press('Escape');
+    await open(page, '#library'); await page.click('#to-search'); await page.waitForSelector('#finder:not([hidden]) input'); await page.keyboard.press('Escape');
     await page.click('#to-settings'); await page.waitForSelector('.page.settings'); await page.click('.set-nav >> text=Archive');
     await page.waitForFunction((dir) => document.querySelector('.set-path')?.textContent === dir, srv.archiveDir);
     ok(/1 book/.test(await page.locator('.set-archive').innerText()), 'the archive does not say what it holds');

@@ -168,14 +168,22 @@ function assertJsonOrEmptyContentType(req, httpError) {
 
 function assertRestoreContentType(req, httpError) {
   const ct = contentTypeOf(req);
-  if (ct !== 'application/json' && ct !== 'application/zip' && ct !== 'application/octet-stream') {
-    throw httpError(415, 'Content-Type must be application/json, application/zip, or application/octet-stream.');
+  if (
+    ct !== 'application/json' &&
+    ct !== 'application/zip' &&
+    ct !== 'application/x-zip-compressed' &&
+    ct !== 'application/octet-stream'
+  ) {
+    throw httpError(
+      415,
+      'Content-Type must be application/json, application/zip, application/x-zip-compressed, or application/octet-stream.'
+    );
   }
 }
 
 function assertLocalFolderParam(rawPath, label, httpError) {
   const s = String(rawPath || '').trim();
-  if (/^(?:\\\\|\/\/)/.test(s)) {
+  if (/^[\\/]{2}/.test(s)) {
     throw httpError(400, `${label} must be a local folder, not a network share.`);
   }
 }
@@ -509,7 +517,8 @@ export const routes = [
         return;
       }
       assertLocalFolderParam(folder, 'Backup folder', httpError);
-      const backups = await listBackups(folder, { archiveId: settings.archiveId || undefined, archiveDir });
+      const listAll = query.get('all') === 'true' || query.get('all') === '1';
+      const backups = await listBackups(folder, listAll ? {} : { archiveDir });
       sendJson(res, 200, { folder, backups });
     },
   },
