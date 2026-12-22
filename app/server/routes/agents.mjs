@@ -322,10 +322,15 @@ export const routes = [
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         throw httpError(400, 'Request body must be a JSON object.');
       }
+      const stance = typeof body.stance === 'string' ? body.stance.trim() : '';
+      const status = typeof body.status === 'string' ? body.status.trim() : '';
+      if (!stance && !status) {
+        throw httpError(400, 'stance is required (right, not-so, confirmed, contested, or rejected).');
+      }
       const item = await contestMemoryEntry(archiveDir, params.id, {
         text: typeof body.text === 'string' ? body.text : '',
-        stance: typeof body.stance === 'string' ? body.stance : null,
-        status: typeof body.status === 'string' ? body.status : undefined,
+        stance: stance || null,
+        status: status || undefined,
       });
       const [enriched] = await enrichMemoryEvidenceTitles(archiveDir, [item]);
       sendJson(res, 200, { item: enriched });

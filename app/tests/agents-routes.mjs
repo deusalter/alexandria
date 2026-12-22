@@ -211,6 +211,14 @@ async function main() {
       assert.equal(listed.length, 1);
       assert.equal(listed[0].id, created.id);
 
+      // Reply with text and no stance/status is refused with 400
+      const noStanceResp = await fetch(`${base}/api/agent-memory/${created.id}/reply`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: 'A note without stance' }),
+      });
+      assert.equal(noStanceResp.status, 400);
+
       // Reply "right" with no text confirms
       const rightResp = await fetch(`${base}/api/agent-memory/${created.id}/reply`, {
         method: 'POST',

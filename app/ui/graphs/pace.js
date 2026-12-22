@@ -2,13 +2,13 @@
 
    Nobody sees the grain of a picture that flies past, and everybody sees it stutter. So while the camera travels a graph
    may be drawn with fewer pixels, as many as this computer manages at sixty pictures a second. While only the birds or
-   the light drift, thirty are enough, with more pixels. At rest it always has all of them (rest.js).
+   the light drift slowly, fourteen are enough, and every pixel counts. At rest it always has all of them (rest.js).
 
      const pace = createPace();
      pace.grain('travels')              // 1: every pixel, 0.5: half as many each way
      pace.took(34, 'travels', now)      // what the last picture took, in milliseconds */
 const STEPS = [1, 0.8, 0.64, 0.5],
-  LONGEST = { travels: 19.5, drifts: 36 }, // milliseconds: sixty a second and thirty, and a little
+  LONGEST = { travels: 19.5, drifts: 70 }, // milliseconds: sixty a second and fourteen, and a little
   ENOUGH = 9, // pictures that say how it goes
   AT_FIRST = 30000; // before it is tried otherwise again, and twice as long each time after that
 
@@ -16,7 +16,9 @@ const STEPS = [1, 0.8, 0.64, 0.5],
 const usual = all => (all.reduce((sum, ms) => sum + ms, 0) - Math.max(...all)) / (all.length - 1);
 
 export function createPace() {
-  const ways = Object.fromEntries(Object.keys(LONGEST).map(how => [how, { step: 0, took: [], whole: 0, settled: 0, given: 0, wait: AT_FIRST }]));
+  const ways = Object.fromEntries(
+    Object.keys(LONGEST).map(how => [how, { step: 0, took: [], whole: 0, settled: 0, given: 0, wait: AT_FIRST }]),
+  );
   let last = null;
   return {
     grain: how => (ways[how] ? STEPS[ways[how].step] : 1),

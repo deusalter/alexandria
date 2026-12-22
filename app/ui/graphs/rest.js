@@ -80,7 +80,7 @@ export function createRest(opts = {}) {
   const travelsFn = typeof opts.travels === 'function' ? opts.travels : () => false;
   const onGrainFn = typeof opts.onGrain === 'function' ? opts.onGrain : null;
   const pace = onGrainFn && createPace();
-  let grain = 1, travelledAt = -Infinity;
+  let grain = 1, travelledAt = -Infinity, pressed = null;   // pressed: where the pointer went down, until it moves: a click is no journey
 
   const reducedMQ = typeof window.matchMedia === 'function'
     ? window.matchMedia('(prefers-reduced-motion: reduce)')
@@ -200,7 +200,7 @@ export function createRest(opts = {}) {
 
     needDraw = false;
     if (pace) {
-      if (travelsFn()) travelledAt = now;
+      if (!pressed && travelsFn()) travelledAt = now;
       const how = now - travelledAt < SETTLES_MS ? 'travels' : windRaw > 0 ? 'drifts' : 'still';
       pace.took(real * 1000, how, now);
       if (pace.grain(how) !== grain) onGrainFn((grain = pace.grain(how)));
@@ -232,6 +232,11 @@ export function createRest(opts = {}) {
   for (const ev of wakeEvents) {
     window.addEventListener(ev, wake, { passive: true, capture: true });
   }
+
+  const passive = { passive: true, capture: true };
+  window.addEventListener('pointerdown', (e) => { pressed = [e.clientX, e.clientY]; }, passive);
+  window.addEventListener('pointermove', (e) => { if (pressed && Math.hypot(e.clientX - pressed[0], e.clientY - pressed[1]) > 3) pressed = null; }, passive);
+  for (const ev of ['pointerup', 'pointercancel', 'blur']) window.addEventListener(ev, () => { pressed = null; }, passive);
 
   // Wake on parent/window messages (except sleep: true)
   window.addEventListener('message', (ev) => {
