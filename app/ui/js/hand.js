@@ -36,31 +36,16 @@ const LIST_SURFACE_ALIAS = { notes: 'human-memory' };
 const LIST_RULES = {
   'human-memory': {
     list: ['entries', 'notes'],
-    view: ['daybook', 'folders', 'all'],
-    folder: { type: 'string', maxLength: 160 },
-    query: { type: 'string', nonEmpty: true, maxLength: 120 },
-    order: ['chronological', 'reverse', 'kind', 'count', 'title', 'updated'],
+    order: ['chronological', 'reverse', 'kind', 'count', 'title'],
   },
   'agent-memory': {
     agent: ['claude', 'codex', 'antigravity'],
     group: ['all', 'understanding', 'hypotheses', 'interpretations', 'research'],
     order: ['default', 'confidence', 'recent'],
-    query: { type: 'string', nonEmpty: true, maxLength: 120 },
   },
   discovery: {
     group: ['all', 'new', 'kept', 'contested', 'dismissed'],
     order: ['status', 'strength', 'recent', 'agent'],
-    query: { type: 'string', nonEmpty: true, maxLength: 120 },
-  },
-  questions: {
-    filter: ['all', 'open', 'answered'],
-    order: ['recent', 'title'],
-    query: { type: 'string', nonEmpty: true, maxLength: 120 },
-  },
-  sources: {
-    filter: ['all', 'cited', 'unfinished'],
-    order: ['cited', 'author', 'year', 'title'],
-    query: { type: 'string', nonEmpty: true, maxLength: 120 },
   },
 };
 
@@ -68,14 +53,22 @@ function normListSurface(surf) {
   return LIST_SURFACE_ALIAS[surf] || surf;
 }
 
-function buildPullFromIds(ids, label, query) {
+function buildPullFromIds(ids, label, query, { allowUnloaded = false } = {}) {
   const seen = new Set();
   const kept = [];
   let bookCount = 0;
   let msCount = 0;
+  const archiveLoaded = (A.works && A.works.length > 0) || (A.manuscripts && A.manuscripts.length > 0);
   for (const raw of Array.isArray(ids) ? ids : []) {
     const id = typeof raw === 'string' ? raw.trim() : '';
     if (!id || seen.has(id)) continue;
+    if (!archiveLoaded && allowUnloaded) {
+      seen.add(id);
+      kept.push(id);
+      if (id.startsWith('ms-')) msCount++;
+      else bookCount++;
+      continue;
+    }
     const item = A.get(id);
     if (!item) continue;
     const isMs = id.startsWith('ms-') && (A.manuscripts || []).some(m => m.id === id);
@@ -111,7 +104,7 @@ function untouchedState(theme, light) {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null,
     libraryPull: null,
-    lists: { 'human-memory': null, 'agent-memory': null, discovery: null, questions: null, sources: null },
+    lists: { 'human-memory': null, 'agent-memory': null, discovery: null },
     by: {},
   };
 }
@@ -121,7 +114,7 @@ export const hand = {
   layout: {
     notes: null, glosses: null, chrome: null, graph: null, chapters: null,
     libraryOrder: null, libraryPull: null,
-    lists: { 'human-memory': null, 'agent-memory': null, discovery: null, questions: null, sources: null },
+    lists: { 'human-memory': null, 'agent-memory': null, discovery: null },
     tune: {}, by: {},
   },
   base: null,   // { theme, light } before any agent touched anything
@@ -238,20 +231,13 @@ function check(d) {
     case 'list.arrange': {
       const surf = normListSurface(t.surface);
       const rules = LIST_RULES[surf];
-      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, agent-memory, discovery, questions, sources.`);
+      if (!rules) return refuse(d, `“${t.surface ?? ''}” is not a list an agent may arrange. Surfaces: human-memory, notes, agent-memory, discovery.`);
       if (surf === 'agent-memory' && p.agent === 'claude-code') p.agent = 'claude';
       const keys = Object.keys(p).filter(k => !k.startsWith('_') && p[k] != null);
       if (!keys.length) return refuse(d, `Arranging ${surf} needs at least one option (${Object.keys(rules).join(', ')}).`);
       for (const k of keys) {
-        const rule = rules[k];
-        if (!rule) return refuse(d, `“${k}” cannot be arranged on ${surf}. Allowed: ${Object.keys(rules).join(', ')}.`);
-        if (Array.isArray(rule)) {
-          if (!rule.includes(p[k])) return refuse(d, `${surf}.${k} may be ${rule.join(', ')}, not “${p[k]}”.`);
-        } else if (rule && rule.type === 'string') {
-          if (typeof p[k] !== 'string') return refuse(d, `${surf}.${k} must be text.`);
-          if (rule.nonEmpty && !p[k].trim()) return refuse(d, `${surf}.${k} cannot be empty.`);
-          if (rule.maxLength && p[k].length > rule.maxLength) return refuse(d, `${surf}.${k} exceeds ${rule.maxLength} characters.`);
-        }
+        if (!rules[k]) return refuse(d, `“${k}” cannot be arranged on ${surf}. Allowed: ${Object.keys(rules).join(', ')}.`);
+        if (!rules[k].includes(p[k])) return refuse(d, `${surf}.${k} may be ${rules[k].join(', ')}, not “${p[k]}”.`);
       }
       return { ok: true };
     }
@@ -320,7 +306,9 @@ function derive(upto) {
     if (d.verb === 'library.pull') {
       if (p.clear) { st.libraryPull = null; delete st.by.libraryPull; }
       else {
-        const pull = p._pull || (Array.isArray(p.ids) && p.ids.length ? buildPullFromIds(p.ids, p.label, p.query) : computeLibraryPull(p.query));
+        const pull = p._pull || (Array.isArray(p.ids) && p.ids.length
+          ? buildPullFromIds(p.ids, p.label, p.query, { allowUnloaded: true })
+          : computeLibraryPull(p.query));
         if (pull && pull.count) {
           const labelled = (typeof p.label === 'string' && p.label.trim().slice(0, 80)) || pull.label;
           st.libraryPull = Object.assign({}, pull, { label: labelled, by: a });
@@ -346,7 +334,7 @@ function derive(upto) {
 function apply(st, opts = {}) {
   const root = document.documentElement.style;
   ['--leaf', '--ground', '--ink', '--ink-you', '--text-size', '--leading', '--measure'].forEach(k => root.removeProperty(k));
-  const lists = Object.assign({ 'human-memory': null, 'agent-memory': null, discovery: null, questions: null, sources: null }, st.lists || {});
+  const lists = Object.assign({ 'human-memory': null, 'agent-memory': null, discovery: null }, st.lists || {});
   hand.layout = {
     notes: st.notes || null,
     glosses: st.glosses || null,
@@ -411,31 +399,22 @@ function sentence(d) {
     case 'list.arrange': {
       const surf = normListSurface(t.surface);
       if (surf === 'human-memory') {
-        const ord = { chronological: 'chronological', reverse: 'newest first', kind: 'by kind', count: 'most notes first', title: 'by title', updated: 'by recently updated' }[p.order] || p.order;
-        const extras = [p.view ? p.view : null, p.folder ? `folder “${p.folder}”` : null, p.query ? `“${p.query}”` : null, ord || null].filter(Boolean);
-        if (p.list === 'notes') return `${a} opened Your notes in books` + (extras.length ? `, ${extras.join(', ')}` : '');
-        if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (extras.length ? `, ${extras.join(', ')}` : '');
-        return `${a} arranged Notes` + (extras.length ? `: ${extras.join(', ')}` : '');
+        const ord = { chronological: 'chronological', reverse: 'newest first', kind: 'by kind', count: 'most notes first', title: 'by title' }[p.order] || p.order;
+        if (p.list === 'notes') return `${a} opened Your notes in books` + (ord ? `, ordered ${ord}` : '');
+        if (p.list === 'entries') return `${a} opened Journals, letters, conversations` + (ord ? `, ordered ${ord}` : '');
+        return `${a} arranged Notes` + (ord ? `: ${ord}` : '');
       }
       if (surf === 'agent-memory') {
         const grp = { all: 'All', understanding: 'Believes', hypotheses: 'Testing', interpretations: 'Readings', research: 'Research' }[p.group] || p.group;
         const ord = { default: 'default order', confidence: 'by confidence', recent: 'by recent' }[p.order] || p.order;
-        const parts = [p.agent ? agentName(AGENT_ALIAS[p.agent] || p.agent) : null, grp || null, p.query ? `“${p.query}”` : null, ord || null].filter(Boolean);
+        const parts = [p.agent ? agentName(AGENT_ALIAS[p.agent] || p.agent) : null, grp || null, ord || null].filter(Boolean);
         return `${a} arranged Agents’ memory` + (parts.length ? `: ${parts.join(', ')}` : '');
       }
       if (surf === 'discovery') {
         const grp = { all: 'All', new: 'New', kept: 'Kept', contested: 'Contested', dismissed: 'Dismissed' }[p.group] || p.group;
         const ord = { status: 'by status', strength: 'by strength', recent: 'by recent', agent: 'by agent' }[p.order] || p.order;
-        const parts = [grp || null, p.query ? `“${p.query}”` : null, ord || null].filter(Boolean);
+        const parts = [grp || null, ord || null].filter(Boolean);
         return `${a} arranged Discoveries` + (parts.length ? `: ${parts.join(', ')}` : '');
-      }
-      if (surf === 'questions') {
-        const parts = [p.filter || null, p.query ? `“${p.query}”` : null, p.order ? `by ${p.order}` : null].filter(Boolean);
-        return `${a} arranged Questions` + (parts.length ? `: ${parts.join(', ')}` : '');
-      }
-      if (surf === 'sources') {
-        const parts = [p.filter || null, p.query ? `“${p.query}”` : null, p.order ? `by ${p.order}` : null].filter(Boolean);
-        return `${a} arranged Sources` + (parts.length ? `: ${parts.join(', ')}` : '');
       }
       return `${a} asked to arrange “${t.surface || ''}”`;
     }
@@ -671,7 +650,7 @@ hand.applyView = function (name) {
 };
 
 hand.describe = function () {
-  const st = derive(); const r = state.route;
+  const st = derive(); const r = state.route || { surface: 'library', arg: null };
   const lines = [
     `place: ${r.surface}${r.arg ? ' (' + r.arg + ')' : ''}`,
     `theme: ${st.theme} [${themeOrder.join(', ')}]; condition: ${st.light}`,
@@ -697,7 +676,7 @@ function drawStamp() {
   s.hidden = false; s.dataset.agent = agents[0]; s.innerHTML = '';
   // In the bar, on every place: whose it is (press it for the list), what was done, and the way back.
   if (hand.holding) { s.append(h('span', null, 'As it was')); return; }
-  const pull = state.route.surface === 'library' && hand.layout.libraryPull;
+  const pull = state.route && state.route.surface === 'library' && hand.layout.libraryPull;
   s.append(h('button', { type: 'button', class: 'st-name', onclick: () => hand.toggle(true), title: 'What the agents changed (H)' }, agentName(agents[0]),
     agents.length > 1 ? [h('span', { class: 'st-rest' }, ', ' + agents.slice(1).map(agentName).join(', ')), h('span', { class: 'st-few' }, ' +' + (agents.length - 1))] : null),
     h('span', { class: 'st-what' }, pull && pull.label ? pull.label : act.length + ' change' + (act.length > 1 ? 's' : '')),
@@ -738,13 +717,13 @@ function draw() {
   el.append(h('details', { class: 'given' }, h('summary', { class: 'label', title: 'What an agent is given, and the log as JSON' }, 'Data'),
     h('pre', null, hand.describe()), h('pre', null, JSON.stringify(hand.log.map(e => Object.assign({ status: e.status }, e.d, e.why ? { refused: e.why } : {})), null, 1))));
 }
-hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (['reader', 'studio'].includes(state.route.surface)) redraw(); else if (graphHost.shown) dispatchEvent(new Event('resize')); };
+hand.slim = function (on) { document.body.classList.toggle('hand-slim', on); store.set('hand.slim', on); draw(); if (state.route && ['reader', 'studio'].includes(state.route.surface)) redraw(); else if (graphHost.shown) dispatchEvent(new Event('resize')); };
 hand.toggle = function (show) {
   const el = document.getElementById('hand');
   show = show == null ? el.hidden : show;
   if (show) draw();
   el.hidden = !show; document.body.classList.toggle('hand-open', show);
-  if (document.body.classList.contains('hand-slim') && ['reader', 'studio'].includes(state.route.surface)) redraw();
+  if (document.body.classList.contains('hand-slim') && state.route && ['reader', 'studio'].includes(state.route.surface)) redraw();
   if (graphHost.shown) dispatchEvent(new Event('resize'));
 };
 /** Once, when the app starts: the views and active arrangements you kept, and the way in from outside. */
@@ -782,7 +761,25 @@ hand.start = function () {
       drawStamp();
     }
   }
-  on('theme', ({ id, chosen }) => { if (chosen) hand.userChangedTheme(id); });
+  on('theme', ({ id, light, chosen }) => {
+    if (chosen) hand.userChangedTheme(id);
+    else if (hand.base && light) {
+      hand.base.light = light;
+      let any = false;
+      hand.log.forEach(e => {
+        if (e.status === 'applied' && e.d.verb === 'theme.switch' && e.d.params && e.d.params.light) {
+          e.status = 'superseded';
+          e.statusNote = STATUS.supersededTheme;
+          any = true;
+        }
+      });
+      if (any) apply(derive(), { noRender: true });
+      saveState();
+    }
+  });
+  on('archive:changed', () => {
+    if (hand.anyActive()) apply(derive(), { noRender: true });
+  });
   window.alexandria = {
     direct: hand.direct, describe: hand.describe,
     get log() { return hand.log.map(e => ({ n: e.n, batch: e.batch, status: e.status, said: sentence(e.d), reason: e.d.reason, refused: e.why, shellRefused: e.shellRefused, graphRefused: e.graphRefused })); },

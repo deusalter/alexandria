@@ -503,7 +503,161 @@ try {
     }
   });
 
-  // 6. Zero uncaught page errors
+  // 6. Extended shell options (library.order title/year, library.pull ids, list.arrange notes) apply cleanly and survive reload + Step back
+  await runner.check('extended shell options apply in browser, survive reload and archive redraws, and Step back persists', async () => {
+    const libraryUrl = `${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`;
+    await page.goto(libraryUrl, { waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+
+    const workId = imported.work.id;
+    const directRes = await page.evaluate((wid) => {
+      const r1 = window.alexandria.direct([
+        { agent: 'codex', verb: 'library.order', target: { surface: 'library' }, params: { by: 'year' }, reason: 'Stand by year.' },
+      ]);
+      const r2 = window.alexandria.direct([
+        { agent: 'codex', verb: 'library.order', target: { surface: 'library' }, params: { by: 'title' }, reason: 'Stand by title.' },
+      ]);
+      const r3 = window.alexandria.direct([
+        { agent: 'claude-code', verb: 'library.pull', target: { surface: 'library' }, params: { ids: [wid], label: 'Northern coast' }, reason: 'Pull northern work.' },
+      ]);
+      const r4 = window.alexandria.direct([
+        { agent: 'antigravity', verb: 'list.arrange', target: { surface: 'notes' }, params: { list: 'notes', order: 'chronological' }, reason: 'Oldest notes first.' },
+      ]);
+      const r5 = window.alexandria.direct([
+        { agent: 'claude-code', verb: 'tokens.tune', target: { surface: 'reader' }, params: { leading: 1.74 }, reason: 'Open leading.' },
+        { agent: 'claude-code', verb: 'layout.arrange', target: { region: 'chrome' }, params: { state: 'quiet' }, reason: 'Quiet bar.' },
+      ]);
+      return { r1, r2, r3, r4, r5, desc: window.alexandria.describe() };
+    }, workId);
+
+    for (const [k, arr] of Object.entries({ r1: directRes.r1, r2: directRes.r2, r3: directRes.r3, r4: directRes.r4, r5: directRes.r5 })) {
+      if (!arr.every(x => x.status === 'applied')) {
+        throw new Error(`Expected ${k} to apply cleanly, got ${JSON.stringify(arr)}`);
+      }
+    }
+    if (!directRes.desc.includes('order=title') || !directRes.desc.includes('Northern coast')) {
+      throw new Error(`Expected library state reflected in hand.describe(), got: ${directRes.desc}`);
+    }
+
+    // Wait for debounced store PUT /api/state to flush, then reload the page.
+    await page.waitForTimeout(250);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+
+    const afterReload = await page.evaluate(() => ({
+      leading: document.documentElement.style.getPropertyValue('--leading'),
+      chromeQuiet: document.body.classList.contains('chrome-quiet'),
+      stampHidden: document.getElementById('stamp').hidden,
+      stampText: document.getElementById('stamp').textContent,
+      desc: window.alexandria.describe(),
+    }));
+    if (afterReload.leading !== '1.74' || !afterReload.chromeQuiet || afterReload.stampHidden) {
+      throw new Error(`Expected arrangements to survive reload, got ${JSON.stringify(afterReload)}`);
+    }
+    if (!afterReload.desc.includes('order=title') || !afterReload.desc.includes('Northern coast')) {
+      throw new Error(`Expected library pull/order to survive reload, got: ${afterReload.desc}`);
+    }
+
+    // Step back undoes the last batch (leading + chrome quiet) whole, and stays undone after reload.
+    await page.locator('#stamp .st-back').click();
+    await page.waitForTimeout(250);
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.page.library .shelf', { timeout: 6000 });
+
+    const afterStepBackReload = await page.evaluate(() => ({
+      leading: document.documentElement.style.getPropertyValue('--leading'),
+      chromeQuiet: document.body.classList.contains('chrome-quiet'),
+      desc: window.alexandria.describe(),
+    }));
+    if (afterStepBackReload.leading || afterStepBackReload.chromeQuiet) {
+      throw new Error(`Expected stepped-back batch to stay undone after reload, got ${JSON.stringify(afterStepBackReload)}`);
+    }
+    if (!afterStepBackReload.desc.includes('Northern coast')) {
+      throw new Error(`Expected earlier batches to remain active after stepping back last batch, got: ${afterStepBackReload.desc}`);
+    }
+
+    // Revert all cleanly before next check.
+    await page.evaluate(() => window.alexandria.revert());
+    await page.waitForTimeout(250);
+  });
+
+  // 7. Graph arrangement survives reload and archive:changed redraw, and arrangeState sends lastOpen
+  await runner.check('graph arrangement survives reload and archive redraw, and arrangeState sends lastOpen', async () => {
+    await page.goto(readerUrl, { waitUntil: 'load' });
+    await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
+    await page.waitForTimeout(200);
+
+    let capturedArrangeBody = null;
+    await page.route('**/api/arrange', route => {
+      capturedArrangeBody = JSON.parse(route.request().postData() || '{}');
+      route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: makeSse([
+          {
+            event: 'done',
+            data: {
+              id: 'arr-graph-persist',
+              agent: 'codex',
+              scope: 'graph',
+              graph: 'celestial',
+              say: 'Switched to daytime copperplate chart.',
+              do: [{ verb: 'ink', target: null, params: { condition: 'chart' }, reason: 'Daytime chart.' }],
+              refused: [],
+              ms: 40,
+            },
+          },
+        ]),
+      });
+    });
+
+    try {
+      await page.goto(graphUrl, { waitUntil: 'load' });
+      await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
+
+      await openAskAndSubmit(page, '@codex Make it look like a chart', 'codex');
+      await page.waitForFunction(
+        () => window.alexandria?.log?.some(e => e.status === 'applied' && /arranged/i.test(e.said)),
+        undefined,
+        { timeout: 10000 }
+      );
+
+      if (!capturedArrangeBody?.state?.lastOpen?.book?.id) {
+        throw new Error(`Expected arrangeState on Graph to include lastOpen.book, got ${JSON.stringify(capturedArrangeBody?.state?.lastOpen)}`);
+      }
+
+      // Reload the Graph page and verify the graph arrangement stays applied and replays onto the fresh iframe.
+      await page.waitForTimeout(250);
+      await page.reload({ waitUntil: 'load' });
+      await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
+
+      const afterGraphReload = await page.evaluate(() => ({
+        stampHidden: document.getElementById('stamp').hidden,
+        activeGraph: window.alexandria?.log?.filter(e => e.status === 'applied' && /arranged/i.test(e.said)).length || 0,
+      }));
+      if (afterGraphReload.stampHidden || afterGraphReload.activeGraph < 1) {
+        throw new Error(`Expected graph arrangement to survive reload, got ${JSON.stringify(afterGraphReload)}`);
+      }
+
+      // Trigger an archive:changed refresh and verify the graph arrangement is NOT marked 'left' and stays applied.
+      await page.evaluate(() => window.AX.live.refreshCorpus());
+      await page.waitForSelector('#graph-host[data-state="ready"]', { timeout: 15000 });
+      const afterRefresh = await page.evaluate(() => ({
+        stampHidden: document.getElementById('stamp').hidden,
+        activeGraph: window.alexandria?.log?.filter(e => e.status === 'applied' && /arranged/i.test(e.said)).length || 0,
+      }));
+      if (afterRefresh.stampHidden || afterRefresh.activeGraph < 1) {
+        throw new Error(`Expected graph arrangement to survive archive:changed redraw, got ${JSON.stringify(afterRefresh)}`);
+      }
+
+      await page.evaluate(() => window.alexandria.revert());
+      await page.waitForTimeout(250);
+    } finally {
+      await page.unroute('**/api/arrange');
+    }
+  });
+
+  // 8. Zero uncaught page errors
   await runner.check('zero uncaught page errors', async () => {
     if (pageErrors.length) throw new Error(pageErrors.join(' | '));
   });

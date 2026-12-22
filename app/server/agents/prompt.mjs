@@ -3,15 +3,11 @@ import { GRAPH_IDS, loadVocab } from '../vocab/validate.mjs';
 import { compactVocabForPrompt } from '../arrange.mjs';
 
 function escapeMaterial(str) {
-  return String(str || '').replace(/<\/?\s*archive-material\b[^>]*>?/gi, (m) =>
-    m.startsWith('</') ? '<\\/archive-material>' : '<\\archive-material>'
-  );
+  return String(str || '').replace(/<(\/?)\s*archive-material\b/gi, '<\\$1archive-material');
 }
 
 function escapePromptTag(str) {
-  return String(str || '').replace(/<\/?\s*reader-prompt\b[^>]*>?/gi, (m) =>
-    m.startsWith('</') ? '<\\/reader-prompt>' : '<\\reader-prompt>'
-  );
+  return String(str || '').replace(/<(\/?)\s*reader-prompt\b/gi, '<\\$1reader-prompt');
 }
 
 function safeJson(v) {
@@ -149,11 +145,25 @@ export function buildConversationPrompt({
   }
 
   // Unified answer-or-rearrange + optional memory / crux protocol.
+  const supportedSet = Array.isArray(state?.supportedVerbs)
+    ? new Set(state.supportedVerbs.filter((v) => typeof v === 'string'))
+    : null;
+  const hasVerb = (v) => Boolean(supportedSet && supportedSet.has(v));
+  const hasAnyArchiveVerb =
+    hasVerb('desk.set') ||
+    hasVerb('passages.gather') ||
+    hasVerb('thread.follow') ||
+    hasVerb('page.fold') ||
+    hasVerb('library.group');
+  const rearrangeExamples = hasAnyArchiveVerb
+    ? ' ("put what I wrote about X beside this chapter", "show me the three chapters where the argument turns", "which of my notes contradict this page", "lay out everything I have on solitude, oldest first", "make the graph show only what touches this essay", "make it look like a winter sky")'
+    : ' ("make this easier on my eyes", "sort my library by year", "show only my kept discoveries", "make the graph show only what touches this essay", "make it look like a winter sky")';
+
   const actionRules = [
     '--- Response & Optional Actions (Words vs. Rearranging) ---',
     'Decide well between answering in words, rearranging the page/graph, or BOTH:',
     '1. Factual, interpretive, or literary questions ("who is…", "why does…", "what does X mean?", "explain…", "summarize…", "does book A mention B?") -> answer in clear prose ONLY and OMIT the ```alexandria-actions block completely.',
-    '2. Requests to move, show, find, compare side by side, lay out, put beside, fold, group, sort, filter, switch theme/graph, or change the look/atmosphere ("put what I wrote about X beside this chapter", "show me the three chapters where the argument turns", "which of my notes contradict this page", "lay out everything I have on solitude, oldest first", "make the graph show only what touches this essay", "make it look like a winter sky") -> write ONE concise prose sentence saying what you moved, AND append ONE fenced ```alexandria-actions block at the very end.',
+    `2. Requests to rearrange the page or graph${rearrangeExamples} -> write ONE concise prose sentence saying what you moved, AND append ONE fenced \`\`\`alexandria-actions block at the very end.`,
     'Rearrangements are purely visual JSON directives applied safely by Alexandria\'s interface (they never edit disk files); you are always permitted to emit them when asked.',
     '```alexandria-actions',
     '{ "do": [ { "verb": "...", "target": ..., "params": { ... }, "why": "<one short sentence>" } ], "memory": [], "crux": null }',
@@ -181,16 +191,12 @@ export function buildConversationPrompt({
       );
     } else {
       const compactShell = compactVocabForPrompt(shellVocab, state);
-      const supportedSet = Array.isArray(state?.supportedVerbs)
-        ? new Set(state.supportedVerbs.filter((v) => typeof v === 'string'))
-        : null;
-      const hasVerb = (v) => Boolean(supportedSet && supportedSet.has(v));
       const hints = [];
       if (hasVerb('desk.set')) hints.push('put notes/passages beside open chapter -> desk.set');
       if (hasVerb('passages.gather')) hints.push('compare passages or contradicting notes side by side -> passages.gather');
       if (hasVerb('thread.follow')) hints.push('trace turning chapters or lay out items on a topic in order -> thread.follow');
       if (hasVerb('page.fold')) hints.push('fold a chapter to key paragraphs -> page.fold');
-      hints.push("sort/filter Notes, Agents' memory, Discoveries, Questions, or Sources -> list.arrange");
+      hints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
       hints.push(
         hasVerb('library.group')
           ? 'order/pull/group Library -> library.order / library.pull / library.group'

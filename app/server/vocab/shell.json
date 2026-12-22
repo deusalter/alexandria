@@ -140,8 +140,6 @@
                   "notes",
                   "agent-memory",
                   "discovery",
-                  "questions",
-                  "sources",
                   "graph"
                 ],
                 "description": "Optional surface context (typically 'reader' or 'studio')."
@@ -211,8 +209,6 @@
                   "notes",
                   "agent-memory",
                   "discovery",
-                  "questions",
-                  "sources",
                   "graph"
                 ],
                 "description": "Optional surface context (e.g. 'reader' for notes/glosses, 'studio' for chapters)."
@@ -370,7 +366,7 @@
       }
     },
     "list.arrange": {
-      "description": "Arrange the active list, view, filter, query, or sort order on Notes (human-memory/notes), Agents' memory, Discoveries, Questions, or Sources.",
+      "description": "Arrange the active list, agent filter, group filter, or sort order on Notes (human-memory or notes), Agents' memory, or Discoveries.",
       "targets": {
         "description": "Object specifying which list surface to arrange.",
         "shapes": [
@@ -379,7 +375,7 @@
               "surface": {
                 "type": "enum",
                 "required": true,
-                "values": ["human-memory", "notes", "agent-memory", "discovery", "questions", "sources"],
+                "values": ["human-memory", "notes", "agent-memory", "discovery"],
                 "description": "Target list surface."
               }
             }
@@ -397,25 +393,9 @@
                 "values": ["entries", "notes"],
                 "description": "Show your daybook/entries ('entries') or notes beside books ('notes')."
               },
-              "view": {
-                "type": "enum",
-                "values": ["daybook", "folders", "all"],
-                "description": "Show the daybook, folders, or all notes."
-              },
-              "folder": {
-                "type": "string",
-                "maxLength": 160,
-                "description": "Optional folder relative path to focus inside Notes (empty string for root)."
-              },
-              "query": {
-                "type": "string",
-                "nonEmpty": true,
-                "maxLength": 120,
-                "description": "Optional search or topic filter across your notes and daybook."
-              },
               "order": {
                 "type": "enum",
-                "values": ["chronological", "reverse", "kind", "count", "title", "updated"],
+                "values": ["chronological", "reverse", "kind", "count", "title"],
                 "description": "Sort order for Notes (chronological = oldest first, reverse = newest first)."
               }
             }
@@ -428,25 +408,9 @@
                 "values": ["entries", "notes"],
                 "description": "Show your daybook/entries ('entries') or notes beside books ('notes')."
               },
-              "view": {
-                "type": "enum",
-                "values": ["daybook", "folders", "all"],
-                "description": "Show the daybook, folders, or all notes."
-              },
-              "folder": {
-                "type": "string",
-                "maxLength": 160,
-                "description": "Optional folder relative path to focus inside Notes (empty string for root)."
-              },
-              "query": {
-                "type": "string",
-                "nonEmpty": true,
-                "maxLength": 120,
-                "description": "Optional search or topic filter across your notes and daybook."
-              },
               "order": {
                 "type": "enum",
-                "values": ["chronological", "reverse", "kind", "count", "title", "updated"],
+                "values": ["chronological", "reverse", "kind", "count", "title"],
                 "description": "Sort order for Notes (chronological = oldest first, reverse = newest first)."
               }
             }
@@ -468,12 +432,6 @@
                 "type": "enum",
                 "values": ["default", "confidence", "recent"],
                 "description": "Sort order for Agents' memory."
-              },
-              "query": {
-                "type": "string",
-                "nonEmpty": true,
-                "maxLength": 120,
-                "description": "Optional topic or text filter on claims."
               }
             }
           },
@@ -489,54 +447,6 @@
                 "type": "enum",
                 "values": ["status", "strength", "recent", "agent"],
                 "description": "Sort order for Discoveries."
-              },
-              "query": {
-                "type": "string",
-                "nonEmpty": true,
-                "maxLength": 120,
-                "description": "Optional topic or book filter on discoveries."
-              }
-            }
-          },
-          "questions": {
-            "requiresAnyParam": true,
-            "params": {
-              "filter": {
-                "type": "enum",
-                "values": ["all", "open", "answered"],
-                "description": "Filter Questions by status."
-              },
-              "order": {
-                "type": "enum",
-                "values": ["recent", "title"],
-                "description": "Sort order for Questions."
-              },
-              "query": {
-                "type": "string",
-                "nonEmpty": true,
-                "maxLength": 120,
-                "description": "Optional text filter on questions and claims."
-              }
-            }
-          },
-          "sources": {
-            "requiresAnyParam": true,
-            "params": {
-              "filter": {
-                "type": "enum",
-                "values": ["all", "cited", "unfinished"],
-                "description": "Filter Sources to all, cited in the piece, or unfinished records missing details."
-              },
-              "order": {
-                "type": "enum",
-                "values": ["cited", "author", "year", "title"],
-                "description": "Sort order for Sources."
-              },
-              "query": {
-                "type": "string",
-                "nonEmpty": true,
-                "maxLength": 120,
-                "description": "Optional author, title, or keyword filter on sources."
               }
             }
           }
@@ -629,7 +539,7 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["reader", "studio", "library", "human-memory", "notes", "agent-memory", "discovery", "questions", "sources", "graph"]
+                "values": ["reader", "studio", "library", "human-memory", "notes", "agent-memory", "discovery", "graph"]
               }
             }
           }
@@ -692,7 +602,7 @@
               "surface": {
                 "type": "enum",
                 "required": false,
-                "values": ["reader", "studio", "library", "human-memory", "notes", "agent-memory", "discovery", "questions", "sources", "graph"]
+                "values": ["reader", "studio", "library", "human-memory", "notes", "agent-memory", "discovery", "graph"]
               }
             }
           }

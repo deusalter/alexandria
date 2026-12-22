@@ -39,9 +39,7 @@ function blockPlainText(block) {
 }
 
 function escapeMaterialTag(str) {
-  return String(str || '').replace(/<\/?\s*archive-material\b[^>]*>?/gi, (m) =>
-    m.startsWith('</') ? '<\\/archive-material>' : '<\\archive-material>'
-  );
+  return String(str || '').replace(/<(\/?)\s*archive-material\b/gi, '<\\$1archive-material');
 }
 
 function clipText(str, max) {

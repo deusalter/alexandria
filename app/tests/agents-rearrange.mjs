@@ -626,7 +626,7 @@ async function main() {
       assert.equal(idx.checkSpan('t-anything:1').ok, false);
     });
 
-    await check('Unified verbs: library.order (title/year), library.pull (validated ids), list.arrange (notes/questions/sources + query), thread.follow & desk.set with book chapters', () => {
+    await check('Unified verbs: library.order (title/year), library.pull (validated ids), list.arrange (notes alias), thread.follow & desk.set with book chapters', () => {
       const orderRes = validateDirectives(
         [
           { verb: 'library.order', target: { surface: 'library' }, params: { by: 'year' }, why: 'Order by year.' },
@@ -657,26 +657,14 @@ async function main() {
           {
             verb: 'list.arrange',
             target: { surface: 'notes' },
-            params: { view: 'folders', folder: 'essays', query: 'solitude', order: 'chronological' },
-            why: 'Show solitude notes oldest first.',
-          },
-          {
-            verb: 'list.arrange',
-            target: { surface: 'questions' },
-            params: { filter: 'open', order: 'recent', query: 'craft' },
-            why: 'Focus open questions on craft.',
-          },
-          {
-            verb: 'list.arrange',
-            target: { surface: 'sources' },
-            params: { filter: 'unfinished', order: 'year' },
-            why: 'Show unfinished sources by year.',
+            params: { list: 'notes', order: 'chronological' },
+            why: 'Show notes beside books oldest first.',
           },
         ],
         { scope: 'shell', agent: 'antigravity', archiveIndex }
       );
       assert.equal(listRes.ok, true, `Refused: ${JSON.stringify(listRes.refused)}`);
-      assert.equal(listRes.valid.length, 3);
+      assert.equal(listRes.valid.length, 1);
 
       // thread.follow accepts book chapter (text) refs for "chapters where the argument turns"
       const chapterThread = validateDirectives(
@@ -763,16 +751,18 @@ async function main() {
       const outbound = await listOutbound(tempArchive, { limit: 10 });
       const arrangeLog = outbound.find((e) => e.purpose === 'arrange');
       assert.ok(arrangeLog, 'Expected arrange outbound disclosure entry in privacy/outbound.jsonl');
+      assert.equal(arrangeLog.promptChars, seenPrompt.length, 'Outbound promptChars must match the full prompt length sent');
       assert.ok(arrangeLog.excluded.some((x) => /frankenstein/i.test(x.ref || x.label || '')), 'Expected excluded item noted');
     });
 
-    await check('buildConversationPrompt includes compact graph vocabulary and live motifs on graph place', () => {
+    await check('buildConversationPrompt includes compact graph vocabulary, preserves text after unclosed tags, and hides archive-verb examples without supportedVerbs', () => {
       const prompt = buildConversationPrompt({
         agent: 'codex',
-        prompt: 'Make it look like a winter sky.',
+        prompt: 'Why does <reader-prompt appear in chapter two, and what follows?',
         place: 'graph',
         graph: 'murmuration',
         allowRearrange: true,
+        contextBlocks: [{ ref: 't-1:1', text: 'Note with <archive-material unclosed and trailing words.', isAnchored: true }],
         state: {
           theme: 'mordant',
           light: 'day',
@@ -784,6 +774,9 @@ async function main() {
       assert.ok(prompt.includes('"frost"'), 'Must include murmuration graph light enum values');
       assert.ok(prompt.includes('Field Notes'), 'Must include lastOpen state');
       assert.ok(prompt.includes('OMIT the ```alexandria-actions block'), 'Must include words-vs-rearrange rule');
+      assert.ok(prompt.includes('appear in chapter two, and what follows?'), 'Must not drop text after unclosed <reader-prompt');
+      assert.ok(prompt.includes('unclosed and trailing words.'), 'Must not drop text after unclosed <archive-material');
+      assert.ok(!prompt.includes('put what I wrote about X beside this chapter'), 'Must not suggest archive-verb examples when unadvertised');
     });
   } finally {
     resetAgentRunner();

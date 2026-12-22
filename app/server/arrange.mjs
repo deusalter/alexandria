@@ -330,7 +330,7 @@ function filterShellVocabForClient(vocab, state) {
   const description =
     'Presentation-only directive vocabulary for the Alexandria shell (window.alexandria.direct). Agents may switch themes, tune reading typography and colour tokens within contrast limits, arrange allowed regions, order or pull forward Library works' +
     archivePart +
-    ', arrange Notes, Agents\' memory, Discoveries, Questions, and Sources lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.';
+    ", arrange Notes, Agents' memory, and Discoveries lists, forward validated directives to arrangeable standalone graphs, and keep or revert views.";
   return {
     ...vocab,
     description,
@@ -518,7 +518,7 @@ export function buildArrangePrompt({
   if (hasVerb('passages.gather')) shellHints.push('compare passages or contradicting notes side by side -> passages.gather');
   if (hasVerb('thread.follow')) shellHints.push('trace turning chapters or lay out material on a topic in order -> thread.follow');
   if (hasVerb('page.fold')) shellHints.push('fold a chapter to its argument -> page.fold');
-  shellHints.push("sort/filter Notes, Agents' memory, Discoveries, Questions, or Sources -> list.arrange");
+  shellHints.push("sort/filter Notes, Agents' memory, or Discoveries -> list.arrange");
   shellHints.push(
     hasVerb('library.group')
       ? 'order/pull/group Library shelves -> library.order / library.pull / library.group'
@@ -982,7 +982,30 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
 
   const useMcpForArrange = opts?.useMcp !== undefined ? Boolean(opts.useMcp) : !injectedRunner;
 
+  const firstPrompt = buildArrangePrompt({
+    agent,
+    request: rawRequest.trim(),
+    place,
+    graph,
+    state: promptState,
+    vocab: isGraphPlace ? graphVocab : shellVocab,
+    shellVocab,
+    retryError: null,
+    useMcp: useMcpForArrange,
+  });
+
   const ledgerItems = [];
+  if (promptState && typeof promptState === 'object') {
+    const { archiveContext: _ac, ...stateSnap } = promptState;
+    if (Object.keys(stateSnap).length > 0) {
+      ledgerItems.push({
+        ref: 'arrange-state',
+        kind: 'state',
+        title: `Interface state (${place}${graph ? ':' + graph : ''})`,
+        text: safeJsonStringify(stateSnap),
+      });
+    }
+  }
   if (promptState?.openText?.id) {
     ledgerItems.push({
       ref: promptState.openText.id,
@@ -1005,7 +1028,7 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
     place,
     items: ledgerItems,
     excluded: excludedRefs,
-    promptChars: rawRequest.trim().length,
+    promptChars: firstPrompt.length,
   });
 
   // Begin SSE response.
@@ -1060,17 +1083,19 @@ export async function handleArrange(req, res, archiveDir, body, opts = {}) {
   sendSse('progress', { stage: 'thinking', message: 'Thinking…' });
 
   const executeAttempt = async (attempt, retryError) => {
-    const prompt = buildArrangePrompt({
-      agent,
-      request: rawRequest.trim(),
-      place,
-      graph,
-      state: promptState,
-      vocab: isGraphPlace ? graphVocab : shellVocab,
-      shellVocab,
-      retryError,
-      useMcp: useMcpForArrange,
-    });
+    const prompt = attempt === 1 && !retryError
+      ? firstPrompt
+      : buildArrangePrompt({
+          agent,
+          request: rawRequest.trim(),
+          place,
+          graph,
+          state: promptState,
+          vocab: isGraphPlace ? graphVocab : shellVocab,
+          shellVocab,
+          retryError,
+          useMcp: useMcpForArrange,
+        });
 
     if (injectedRunner) {
       const out = await injectedRunner({
