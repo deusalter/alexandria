@@ -258,7 +258,7 @@ body.embed #proposal { right: 12px; bottom: 54px; }
 body.embed #flash { top: 48px; }
 body.embed #hud { right: 12px; top: 44px; }
 /* ---- hosted mode (?embed=1&hosted=1): shell owns all chrome, log, stamp and commissioning */
-body.hosted #frame, body.hosted #title, body.hosted #keybtn, body.hosted #plaque, body.hosted #scrub, body.hosted #flash, body.hosted #hud, body.hosted #record, body.hosted #proposal, body.hosted #loading, body.hosted #detail, body.hosted #search, body.hosted #page { display: none !important; }
+body.hosted #frame, body.hosted #loading, body.hosted #title, body.hosted #keybtn, body.hosted #plaque, body.hosted #scrub, body.hosted #flash, body.hosted #hud, body.hosted #record, body.hosted #proposal, body.hosted #loading, body.hosted #detail, body.hosted #search, body.hosted #page { display: none !important; }
 body.hosted #detail { right: 12px; top: 12px; bottom: 12px; }
 body.hosted #legend { left: 12px; top: 12px; max-height: calc(100vh - 24px); }
 body.hosted #search { bottom: 20px; }
@@ -272,6 +272,7 @@ body.hosted #search { bottom: 20px; }
 </head>
 <body>
 <canvas id="gl"></canvas>
+<script type="module" async src="./js/render.js"></script>
 <canvas id="cartoon"></canvas>
 <canvas id="figs"></canvas>
 <div id="fade"></div>

@@ -13,7 +13,7 @@ export const store = {
     memory[key] = value;
     unsent.add(key);
     clearTimeout(timers[key]);
-    timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, key.startsWith('scroll.') ? 300 : 80);
+    timers[key] = setTimeout(() => { sending = sending.then(() => send(key)).catch(() => {}); }, /^(scroll|place)\./.test(key) ? 300 : 80);
   },
   /** Starts with nothing remembered. What is kept on disk stays until something new is set. */
   forget() { memory = {}; },

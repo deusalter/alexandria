@@ -150,6 +150,17 @@ try {
     must(/above mean high water/.test(await page.textContent('.cm-more')), 'its summary is missing');
   });
 
+  await runner.check('a claim with no passages stands in the middle', async () => {
+    const id = await add('codex', 'You read at night.', 0.5, { kind: 'research', evidence: [] });
+    await at('agent-memory/codex/' + id);
+    const off = await page.evaluate(() => {
+      const r = document.querySelector('.cm-mid').getBoundingClientRect();
+      return Math.abs((r.left + r.right) / 2 - innerWidth / 2);
+    });
+    must(off < 40, 'it stands ' + Math.round(off) + ' off the middle');
+    await sent('DELETE', '/api/agent-memory/' + id);
+  });
+
   await runner.check('a long claim can be read and answered to its end', async () => {
     const id = await add('codex', 'You keep more than you use.', 0.6, {
       kind: 'research',

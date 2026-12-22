@@ -605,6 +605,7 @@ export const COMPOSITE_FS = `#version 300 es
 precision highp float;
 in vec2 vUv; out vec4 o;
 uniform sampler2D uSky, uAbs;
+uniform highp int uOne;   // always 1 (../../programs.js)
 uniform float uTime, uGrain, uFlat, uNight, uCloud, uHaze, uWind, uWater, uGlint, uLights, uMist, uAurora;
 uniform vec2 uRes;
 uniform vec3 uWB, uSun, uSkyTop, uSkyLow, uCloudWarm, uWaterDeep, uGlintCol;
@@ -619,7 +620,7 @@ float fbm1(float x){ return 0.5 * vn1(x) + 0.27 * vn1(x * 2.13 + 5.0) + 0.14 * v
 float h2(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float vn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
   return mix(mix(h2(i), h2(i + vec2(1, 0)), f.x), mix(h2(i + vec2(0, 1)), h2(i + vec2(1, 1)), f.x), f.y); }
-float fbm2(vec2 p){ float s = 0.0, a = 0.5; for (int k = 0; k < 5; k++) { s += a * vn2(p); p = p * 2.03 + vec2(17.1, 5.3); a *= 0.5; } return s; }
+float fbm2(vec2 p){ float s = 0.0, a = 0.5; for (int k = 0; k < 5 * uOne; k++) { s += a * vn2(p); p = p * 2.03 + vec2(17.1, 5.3); a *= 0.5; } return s; }
 vec2 uvOf(vec3 rd){ float f = dot(rd, uFwd); return vec2(dot(rd, uRight) / (f * uTanH * uAspect), dot(rd, uUp) / (f * uTanH)) * 0.5 + 0.5; }
 // the sky above the water for any ray at or above the horizon: twilight scattering, crepuscular fan, aurora curtains, layered clouds, sea-haar & three distant hill ridges
 vec3 skyLand(vec3 rd, float pxEl, out float landM){
@@ -760,25 +761,28 @@ void main(){
   vec4 Ab = texture(uAbs, vUv);
   vec3 T = exp(-Ab.rgb);
   float emis = Ab.a;
-  if (rd.y >= 0.0 || uWater < 0.5) {
-    vec3 r2 = rd; if (uWater < 0.5) r2.y = max(r2.y, 0.0);
-    scene = skyLand(r2, pxEl, lm);
-  } else {
-    // the water: a deep, luminous rippled mirror reflecting the twilight sky, aurora/clouds, shore, sun-path and flocks
-    float hUv = clamp(uvOf(normalize(vec3(rd.x, 0.0, rd.z))).y, 0.02, 0.95);
-    float wFrac = clamp((hUv - vUv.y) / max(hUv, 0.01), 0.0, 1.0);
+  // the water is a deep, luminous rippled mirror of the twilight sky, aurora, clouds, shore, sun-path and flocks: both
+  // look at the sky along one ray, in one place, so that it is compiled once
+  bool water = rd.y < 0.0 && uWater >= 0.5;
+  vec3 ray = rd; if (uWater < 0.5) ray.y = max(ray.y, 0.0);
+  float hUv = 0.5, wFrac = 0.0, fineRipple = 0.0; vec2 g = vec2(0.0);
+  if (water) {
+    hUv = clamp(uvOf(normalize(vec3(rd.x, 0.0, rd.z))).y, 0.02, 0.95);
+    wFrac = clamp((hUv - vUv.y) / max(hUv, 0.01), 0.0, 1.0);
     float dn = 1.0 / max(-rd.y, 0.004);
     vec2 wp = rd.xz * dn;
     float t = uTime * (0.20 + 0.64 * uWind);
     // anisotropic horizontal wavelets + swell
-    vec2 g = vec2(fbm2(wp * vec2(0.65, 3.4) + vec2(t * 0.22, t)) - 0.5,
+    g = vec2(fbm2(wp * vec2(0.65, 3.4) + vec2(t * 0.22, t)) - 0.5,
                   fbm2(wp * vec2(1.10, 4.8) - vec2(0.0, t * 0.74) + 9.0) - 0.5);
-    float fineRipple = vn2(wp * vec2(2.8, 15.0) + vec2(t * 0.42, -t * 1.15)) - 0.5;
+    fineRipple = vn2(wp * vec2(2.8, 15.0) + vec2(t * 0.42, -t * 1.15)) - 0.5;
     float rough = 0.007 + 0.023 * uWind;
     // sweep reflected elevation higher across the water band so clouds, aurora & dusk zenith mirror cleanly
     float reflY = mix(-rd.y, -rd.y * 2.55 + 0.028 * wFrac, smoothstep(0.0, 0.62, wFrac));
-    vec3 rm = normalize(vec3(rd.x + g.x * rough * 2.1, reflY + (abs(g.y) + abs(fineRipple) * 0.35) * rough * 1.4, rd.z));
-    scene = skyLand(rm, pxEl * 2.4, lm);
+    ray = normalize(vec3(rd.x + g.x * rough * 2.1, reflY + (abs(g.y) + abs(fineRipple) * 0.35) * rough * 1.4, rd.z));
+  }
+  scene = skyLand(ray, water ? pxEl * 2.4 : pxEl, lm);
+  if (water) {
     float fres = 0.12 + 0.88 * pow(1.0 - clamp(-rd.y * 1.38 + abs(g.y) * 0.025, 0.0, 1.0), 3.1);
     vec3 deep = uWaterDeep + scene * mix(0.14, 0.34, uMist);
     scene = mix(deep, scene * 0.94, clamp(fres * mix(1.02, 1.12, uMist), 0.0, 0.94));

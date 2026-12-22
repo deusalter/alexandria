@@ -1,170 +1,71 @@
-#!/usr/bin/env node
-// UI test: Open imported book in Reader, navigate chapters, mark & note passage,
-// reload & restart server to confirm persistence, edit & delete note, verify Your notes in books.
+// Marking and annotating: the fewest moves, kept in the archive, never lost, never touching the book's words.
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
-import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
+import { openReader, equal, ok, select } from './helpers/reader.mjs';
+import { patient } from './ui-harness.mjs';
 
-const runner = createRunner();
-const epubDir = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-reader-'));
-const epubPath = path.join(epubDir, 'northern-soundings.epub');
-fs.writeFileSync(epubPath, createSampleEpub());
+const B = (n, b = 2) => `t-moby-dick-${n}:${b}`;
+const until = async (fn, what) => { for (const end = Date.now() + patient(6000); Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return; throw new Error('never: ' + what); };
+const words = async (p, n, len = 24, b = 2) => { const w = await p.evaluate(([id, len]) => document.querySelector(`[data-block="${id}"]`)._text.slice(4, 4 + len).trim(), [B(n, b), len]); await select(p, B(n, b), w); await p.waitForSelector('.selbar:not([hidden])'); return w; };
 
-let srv = null;
-let browser = null;
-const pageErrors = [];
-
-async function selectSubstringInBlock(page, blockSelector, needle) {
-  const ok = await page.evaluate(({ sel, needle }) => {
-    const blk = document.querySelector(sel);
-    if (!blk) return false;
-    const walker = document.createTreeWalker(blk, NodeFilter.SHOW_TEXT, {
-      acceptNode(n) {
-        if (n.parentElement && n.parentElement.closest('.pn, .speaker, .fnref, .fnmark')) return NodeFilter.FILTER_REJECT;
-        return NodeFilter.FILTER_ACCEPT;
-      },
-    });
-    let node;
-    while ((node = walker.nextNode())) {
-      const idx = node.data.indexOf(needle);
-      if (idx >= 0) {
-        const range = document.createRange();
-        range.setStart(node, idx);
-        range.setEnd(node, idx + needle.length);
-        const s = getSelection();
-        s.removeAllRanges();
-        s.addRange(range);
-        document.dispatchEvent(new Event('selectionchange'));
-        return true;
-      }
-    }
-    return false;
-  }, { sel: blockSelector, needle });
-  if (!ok) throw new Error(`Could not select "${needle}" in ${blockSelector}`);
+// Two archives side by side; in each, one check after another, because they write to the same files.
+async function lane(t, checks) {
+  const open = (n, o) => t.page('#reader/t-moby-dick-' + n, o);
+  const kept = (n) => { let raw = ''; try { raw = fs.readFileSync(path.join(t.dir, 'notes', 'w-moby-dick.jsonl'), 'utf8'); } catch { /* none yet */ } return raw.split('\n').filter(Boolean).map((l) => JSON.parse(l)).filter((a) => a.textId === 't-moby-dick-' + n); };
+  for (const one of checks({ t, check: t.runner.check, open, kept })) await one();
 }
-
-try {
-  srv = await startRealServer();
-  // Import our sample EPUB via API so we start with a real 2-chapter book
-  const importRes = await fetch(`${srv.baseUrl}/api/import`, {
-    method: 'POST',
-    headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': 'northern-soundings.epub' },
-    body: fs.readFileSync(epubPath),
-  });
-  if (!importRes.ok) throw new Error('Setup import failed: ' + await importRes.text());
-  const imported = await importRes.json();
-
-  browser = await launchBrowser();
-  const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-  await authenticateContext(ctx, srv);
-  const page = await ctx.newPage();
-  page.on('pageerror', e => pageErrors.push(e.message));
-
-  await runner.check('open real book from Library into Reader', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#library`, { waitUntil: 'load' });
-    await page.waitForSelector('.lib-go .primary', { timeout: 6000 });
-    await page.locator('.lib-go .primary').click();
-    await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
-    const text = await page.locator('.page.reader .column').innerText();
-    if (!text.includes('mark cut into stone')) throw new Error('Chapter 1 text missing in Reader');
-    if (text.includes('undefined')) throw new Error('Literal "undefined" printed in Reader');
-  });
-
-  await runner.check('chapter navigation switches to Chapter II and back', async () => {
-    await page.waitForSelector('.live-chap-nav', { timeout: 5000 });
-    const nextBtn = page.locator('.live-chap-nav').getByRole('button', { name: /Next/i }).or(page.locator('.live-chap-nav a', { hasText: /Next/i }));
-    await nextBtn.first().click();
-    await page.waitForFunction(() => document.querySelector('.page.reader .column')?.innerText.includes('nautical chart'), { timeout: 6000 });
-    const prevBtn = page.locator('.live-chap-nav').getByRole('button', { name: /Prev/i }).or(page.locator('.live-chap-nav a', { hasText: /Prev/i }));
-    await prevBtn.first().click();
-    await page.waitForFunction(() => document.querySelector('.page.reader .column')?.innerText.includes('mark cut into stone'), { timeout: 6000 });
-  });
-
-  await runner.check('select passage and mark it via selection bar', async () => {
-    await selectSubstringInBlock(page, '.column p.blk', 'mark cut into stone');
-    await page.waitForSelector('.selbar:not([hidden])', { timeout: 4000 });
-    await page.locator('.selbar button', { hasText: /Mark/i }).click();
-    await page.waitForSelector('mark.hl', { timeout: 6000 });
-    const hlText = await page.locator('mark.hl').first().innerText();
-    if (!hlText.includes('mark cut into stone')) throw new Error('Unexpected highlight text: ' + hlText);
-  });
-
-  await runner.check('select passage and write a note via N key composer', async () => {
-    await page.waitForFunction(() => performance.now() > 800);
-    await selectSubstringInBlock(page, '.column p.blk:nth-of-type(2)', 'measuring twice across the grey channel');
-    await page.keyboard.press('n');
-    await page.waitForSelector('.note.writing textarea.note-input', { timeout: 5000 });
-    await page.locator('.note.writing textarea.note-input').fill('Compare this with the Admiralty datum notes.');
-    await page.locator('.note.writing textarea.note-input').press('Enter');
-    await page.waitForSelector('.margin.right .note:not(.writing) .nt', { timeout: 6000 });
-    const noteTxt = await page.locator('.margin.right .note:not(.writing) .nt').first().innerText();
-    if (!noteTxt.includes('Admiralty datum notes')) throw new Error('Note text not rendered: ' + noteTxt);
-  });
-
-  await runner.check('mark and note persist after full page reload', async () => {
-    await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.margin.right .note .nt', { timeout: 6000 });
-    const noteTxt = await page.locator('.margin.right .note .nt').first().innerText();
-    if (!noteTxt.includes('Admiralty datum notes')) throw new Error('Note missing after reload');
-    const hlCount = await page.locator('mark.hl').count();
-    if (hlCount < 2) throw new Error(`Expected >=2 highlights after reload, got ${hlCount}`);
-  });
-
-  await runner.check('note persists after full server restart', async () => {
-    srv = await srv.restart();
-    await authenticateContext(ctx, srv);
-    await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.margin.right .note .nt', { timeout: 6000 });
-    const noteTxt = await page.locator('.margin.right .note .nt').first().innerText();
-    if (!noteTxt.includes('Admiralty datum notes')) throw new Error('Note missing after server restart');
-  });
-
-  await runner.check('note appears in Your memory -> Your notes in books', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#human-memory/notes`, { waitUntil: 'load' });
-    await page.waitForSelector('.hn', { timeout: 6000 });
-    const txt = await page.locator('.mem-pane').innerText();
-    if (!txt.includes('Admiralty datum notes') || !txt.includes('Northern Soundings')) {
-      throw new Error('Your notes in books missing saved note: ' + txt.slice(0, 200));
-    }
-  });
-
-  await runner.check('edit note in Reader persists across reload', async () => {
-    await page.goto(`${srv.baseUrl}/ui/index.html?theme=mordant&nohint#reader/${imported.texts[0]}`, { waitUntil: 'load' });
-    await page.waitForSelector('.margin.right .note', { timeout: 6000 });
-    const noteCard = page.locator('.margin.right .note').first();
-    await noteCard.hover();
-    await noteCard.getByRole('button', { name: /Edit/i }).click();
-    const ta = page.locator('.margin.right .note textarea.note-input').first();
-    await ta.fill('Updated: compare with the 1857 soundings ledger.');
-    await ta.press('Enter');
-    await page.waitForFunction(() => document.querySelector('.margin.right .note .nt')?.innerText.includes('1857 soundings ledger'), { timeout: 6000 });
-    await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.margin.right .note .nt', { timeout: 6000 });
-    const updated = await page.locator('.margin.right .note .nt').first().innerText();
-    if (!updated.includes('1857 soundings ledger')) throw new Error('Edited note did not persist: ' + updated);
-  });
-
-  await runner.check('delete note removes it across reload', async () => {
-    const noteCard = page.locator('.margin.right .note').first();
-    await noteCard.hover();
-    await noteCard.getByRole('button', { name: /Delete/i }).click();
-    await page.waitForFunction(() => document.querySelectorAll('.margin.right .note').length === 0, { timeout: 6000 });
-    await page.reload({ waitUntil: 'load' });
-    await page.waitForSelector('.page.reader .blk', { timeout: 6000 });
-    const remaining = await page.locator('.margin.right .note').count();
-    if (remaining !== 0) throw new Error(`Expected 0 notes after delete+reload, got ${remaining}`);
-  });
-
-  await runner.check('zero uncaught page errors', async () => {
-    if (pageErrors.length) throw new Error(pageErrors.join(' | '));
-  });
-
-  await ctx.close();
-} finally {
-  if (browser) await browser.close();
-  if (srv) await srv.stop(true);
-  fs.rmSync(epubDir, { recursive: true, force: true });
-}
-
-process.exit(runner.finish() ? 1 : 0);
+const first = await openReader(), second = await openReader(undefined, first);
+await Promise.all([lane(first, ({ t, check, open, kept }) => [
+  () => check('N begins a note in the right margin; it is saved as it is written, and stays after a reload', async () => {
+    const p = await open(6), w = await words(p, 6); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('First line\nsecond, with “quotes” & <b>signs</b>'); await until(() => kept(6)[0]?.note.endsWith('</b>'), 'saved while typing');
+    await p.keyboard.press('Escape'); ok(await p.evaluate(() => document.activeElement.classList.contains('column')), 'focus returns to the page'); equal([kept(6).length, kept(6)[0].quote, kept(6)[0].note], [1, w, 'First line\nsecond, with “quotes” & <b>signs</b>'], 'note');
+    await p.reload(); const mine = p.locator('.book[data-text="t-moby-dick-6"] .nt'); await mine.waitFor(); equal(await mine.innerText(), 'First line\nsecond, with “quotes” & <b>signs</b>', 'after reload');
+    const where = () => p.evaluate(() => { const P = AX.state.page, n = P.right.querySelector('.note').getBoundingClientRect(), m = P.col.querySelector('mark').getBoundingClientRect(), c = P.col.getBoundingClientRect(); return [n.left > c.right, Math.abs(n.top - m.top) < 24]; }), r = await where(); if (!r[1]) await until(async () => (await where())[1], 'at its line'); ok(r[0], 'on the right');
+  }),
+  () => check('a mark over two paragraphs is kept in both, and overlapping marks each keep their words', async () => {
+    const p = await open(9); await p.evaluate(async ([a, b]) => { const { rangeOf } = await import('/ui/reader/offsets.js'), q = (id) => document.querySelector(`[data-block="${id}"]`), r = document.createRange(), x = rangeOf(q(a), 10, 20), y = rangeOf(q(b), 0, 12); r.setStart(x.startContainer, x.startOffset); r.setEnd(y.endContainer, y.endOffset); const s = getSelection(); s.removeAllRanges(); s.addRange(r); }, [B(9, 2), B(9, 3)]);
+    await p.waitForSelector('.selbar:not([hidden])'); await p.keyboard.press('m'); await until(() => kept(9).length === 2, 'two'); equal(kept(9).map((a) => a.target), [B(9, 2), B(9, 3)], 'each paragraph'); const all = await p.evaluate((id) => document.querySelector(`[data-block="${id}"]`)._text, B(9, 2)); equal(kept(9)[0].quote, all.slice(10).trim(), 'words');
+  }),
+  () => check('when it cannot be saved the note stays, says so, and is saved on trying again', async () => {
+    const p = await open(10); await words(p, 10); await p.route('**/api/annotations', (r) => r.abort()); await p.keyboard.press('n'); await p.keyboard.type('Keep me'); await p.waitForSelector('.saying .read-status >> text=could not be saved'); equal(await p.locator('.nt').innerText(), 'Keep me', 'still there'); equal(kept(10).length, 0, 'not kept yet');
+    await p.unroute('**/api/annotations'); await p.click('.read-status >> text=Try again'); await until(() => kept(10)[0]?.note === 'Keep me', 'saved');
+  }),
+  () => check('nothing typed is lost when the window closes at once, or when you leave after a save that failed', async () => {
+    const p = await open(11); await words(p, 11); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.route('**/api/annotations*', (r) => r.abort()); await p.keyboard.type('Typed and gone'); await p.reload(); equal(kept(11).length, 0, 'the archive never heard of it');
+    await p.unroute('**/api/annotations*'); await p.reload(); await p.waitForSelector('.book[data-text="t-moby-dick-11"] .nt >> text=Typed and gone'); equal(kept(11).map((a) => a.note), ['Typed and gone'], 'kept after all, once'); equal(await p.evaluate(() => localStorage.getItem('alexandria.unsaved-notes')), null, 'nothing left behind');
+    await p.click('.book[data-text="t-moby-dick-11"] .nt'); await p.keyboard.press('End'); await p.route('**/api/annotations/*', (r) => r.abort()); await p.keyboard.type(', and changed'); await p.waitForSelector('.saying .read-status >> text=could not be saved'); await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library');
+    await p.unroute('**/api/annotations/*'); await p.evaluate(() => AX.go('#reader/t-moby-dick-11')); await until(() => kept(11)[0].note === 'Typed and gone, and changed', 'the change too'); equal(kept(11).length, 1, 'one note');
+  }),
+  () => check('a note from another day can be removed and brought back, whole', async () => {
+    let p = await open(13); const w = await words(p, 13); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('Bring me back'); await p.keyboard.press('Escape'); await until(() => kept(13).length === 1, 'kept'); await p.reload(); const n = p.locator('.book[data-text="t-moby-dick-13"] .note'); await n.waitFor();
+    // The button is there while the pointer is on the note, and a late face can still move the note from under it.
+    for (let i = 0; i < 12; i++) { await n.hover(); if (await n.getByRole('button', { name: 'Remove' }).click({ timeout: 700 }).then(() => true, () => false)) break; } await until(() => kept(13).length === 0, 'removed'); await p.route('**/api/annotations', (r) => r.abort()); await p.click('.read-status >> text=Undo'); await p.waitForSelector('.saying .read-status >> text=could not be brought back'); await p.unroute('**/api/annotations');
+    await p.click('.read-status >> text=Try again'); await until(() => kept(13).length === 1, 'back'); equal([kept(13)[0].quote, kept(13)[0].note], [w, 'Bring me back']); await n.waitFor();
+  }),
+  () => check('leaving the book in the middle of a word saves the whole of it, once', async () => {
+    const p = await open(12); await words(p, 12); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('In one breath'); await p.evaluate(() => AX.go('#library')); await p.waitForSelector('.page.library'); await p.evaluate(() => AX.go('#reader/t-moby-dick-12'));
+    await until(() => kept(12).length === 1, 'kept'); await p.waitForSelector('.book[data-text="t-moby-dick-12"] .nt >> text=In one breath'); await p.waitForTimeout(300); equal(kept(12).map((a) => a.note), ['In one breath'], 'once');
+  }),
+  () => check('notes stand in Your memory, and outlive the server', async () => {
+    await t.restart(); const p = await open(6); equal(await p.locator('.book[data-text="t-moby-dick-6"] .note').count(), 1, 'after a restart');
+    await p.evaluate(() => AX.go('#human-memory')); await p.waitForSelector('.page.nts'); ok((await p.evaluate(() => JSON.stringify(ALEXANDRIA.annotations))).includes('First line'), 'in memory');
+  }),
+]), lane(second, ({ check, open, kept }) => [
+  () => check('M marks the selected words; pressing the mark offers to remove it; undo brings it back', async () => {
+    const p = await open(5), w = await words(p, 5); equal(await p.locator('.selbar button').allTextContents(), ['Mark', 'Note', 'Ask', 'Copy'], 'four words');
+    await p.keyboard.press('m'); await until(() => kept(5).length === 1, 'kept'); equal([kept(5)[0].quote, kept(5)[0].note], [w, ''], 'mark');
+    await p.click(`mark[data-a="${kept(5)[0].id}"]`); await p.click('.selbar >> text=Remove'); await until(() => kept(5).length === 0, 'removed'); equal(await p.locator(`[data-block="${B(5)}"] mark`).count(), 0, 'gone from the page');
+    await p.click('.read-status >> text=Undo'); await until(() => kept(5).length === 1, 'back'); equal(kept(5)[0].quote, w, 'the same words');
+  }),
+  () => check('pressing the empty right margin starts a note on that line’s sentence; leaving it empty leaves nothing', async () => {
+    const p = await open(7); await p.evaluate((id) => document.querySelector(`[data-block="${id}"]`).scrollIntoView({ block: 'center' }), B(7)); const at = await p.evaluate((id) => { const P = AX.state.page, r = document.querySelector(`[data-block="${id}"]`).getClientRects()[0], m = P.right.getBoundingClientRect(); return [m.left + m.width / 2, r.top + 12]; }, B(7));
+    await p.mouse.click(...at); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.press('Escape'); await until(async () => await p.locator('.book[data-text="t-moby-dick-7"] .note').count() === 0, 'withdrawn'); equal([kept(7).length, await p.locator('.book[data-text="t-moby-dick-7"] mark').count()], [0, 0], 'nothing left');
+    await p.mouse.click(...at); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('On the sentence.'); await until(() => kept(7).length === 1, 'kept'); const s = await p.evaluate((id) => document.querySelector(`[data-block="${id}"]`)._text, B(7)); ok(s.includes(kept(7)[0].quote) && /[.!?”]$/.test(kept(7)[0].quote), 'a whole sentence: ' + kept(7)[0].quote);
+  }),
+  () => check('emptying a note keeps the mark; Remove takes both', async () => {
+    const p = await open(8); await words(p, 8); await p.keyboard.press('n'); await p.keyboard.type('Soon gone'); await until(() => kept(8)[0]?.note === 'Soon gone', 'kept');
+    await p.keyboard.press('Control+a'); await p.keyboard.press('Delete'); await p.keyboard.press('Escape'); await until(() => kept(8)[0]?.note === '', 'emptied'); await until(async () => await p.locator('.book[data-text="t-moby-dick-8"] .note').count() === 0, 'the row goes'); equal([await p.locator('.book[data-text="t-moby-dick-8"] .note').count(), await p.locator(`[data-block="${B(8)}"] mark`).count() > 0], [0, true], 'mark stays');
+    await words(p, 8, 24, 3); await p.keyboard.press('n'); await p.keyboard.type('Second'); await until(() => kept(8).length === 2, 'second'); await p.click('.book[data-text="t-moby-dick-8"] .note-acts >> text=Remove'); await until(() => kept(8).length === 1, 'removed');
+  }),
+])]);
+await first.finish();

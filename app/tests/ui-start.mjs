@@ -11,6 +11,10 @@ async function until(what, fn) {
   throw new Error('Never happened: ' + what);
 }
 const worn = page => page.evaluate(() => ({ ...document.documentElement.dataset }));
+// Where you are in the text: the paragraph at the top of the page, as the Reader tells it, and as it is kept.
+const reading = page => page.evaluate(() => AX.state.page?.flow?.place()?.block || null);
+const keptPlace = async srv => Object.entries(await stateOf(srv)).find(([k]) => k.startsWith('place.'))?.[1]?.block;
+const scrollTo = (page, y) => page.evaluate(async to => { const s = document.querySelector('.page-run'); s.scrollTop = to; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return s.scrollTop; }, y);
 const expect = (got, want, what) => { if (got !== want) throw new Error(`${what}: expected ${want}, got ${got}`); };
 
 let srv = null, browser = null;
@@ -42,7 +46,7 @@ try {
     await page.context().close();
   });
 
-  let text = null;
+  let text = null, place = null;
   await runner.check('what you did last is kept when the window closes at once', async () => {
     const page = await visit();
     await page.waitForSelector('.page.library');
@@ -52,12 +56,11 @@ try {
     await page.waitForFunction(() => document.documentElement.dataset.light === 'night');
     await page.click('#places a[href="#reader"]');
     await page.waitForSelector('.page.reader [data-block]');
+    await page.waitForFunction(() => location.hash.startsWith('#reader/t-')); // it names the chapter once that is on the page
     text = await page.evaluate(() => location.hash);
-    await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 900; });
-    await page.waitForFunction(() => document.querySelector('#main .scroller').scrollTop === 900);
-    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const top = await scrollTo(page, 900); if (Math.abs(top - 900) > 60) throw new Error('scrolled to 900, and is at ' + top); place = await reading(page);
     await page.close({ runBeforeUnload: true });
-    await until('the server has the reading position', async () => Object.entries(await stateOf(srv)).some(([k, v]) => k.startsWith('scroll.') && v === 900));
+    if (!place) throw new Error('no paragraph at the top'); await until('the server has the reading position', async () => await keptPlace(srv) === place);
   });
 
   await runner.check('the next start puts your theme on before anything is drawn, then the page where you were', async () => {
@@ -71,7 +74,7 @@ try {
     await page.waitForSelector('.page.reader');
     expect(new URL(page.url()).search, '', 'the address');
     expect(new URL(page.url()).hash, text, 'the place');
-    await page.waitForFunction(() => Math.abs(document.querySelector('#main .scroller').scrollTop - 900) < 3);
+    await page.waitForFunction(b => AX.state.page?.flow?.place()?.block === b, place);
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const faded = () => page.evaluate(() => document.body.classList.contains('quiet'));
     expect(await faded(), false, 'the bar out of the way before you read on');
@@ -84,10 +87,9 @@ try {
     const id = (await stateOf(srv))['last.reader'], away = '#reader/' + id + '?at=' + id + ':3';
     let page = await visit('/ui/index.html' + away);
     await page.waitForFunction(() => document.querySelector('.page.reader .flash'));
-    const at = () => page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop));
-    await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 1200; });
-    await until('the server has the new position', async () => (await stateOf(srv))['scroll.' + id] === 1200);
-    const back = async how => { await page.waitForSelector('.page.reader'); await page.waitForTimeout(700); const got = await at(); if (Math.abs(got - 1200) > 8) throw new Error(how + ': expected 1200, got ' + got); }; // the faces may settle by a few pixels
+    await scrollTo(page, 1200); const there = await reading(page);
+    await until('the server has the new position', async () => await keptPlace(srv) === there);
+    const back = async how => { await page.waitForSelector('.page.reader'); await page.waitForFunction(() => AX.state.page?.flow?.place()); await page.waitForTimeout(700); expect(await reading(page), there, how); };
     await page.reload(); await back('the position after a reload');
     await fetch(`${srv.baseUrl}/api/state`, { method: 'PUT', headers: { ...srv.headers, 'content-type': 'application/json' }, body: JSON.stringify({ key: 'lastPlace', value: away }) });
     await page.context().close();
@@ -108,10 +110,10 @@ try {
     await page.keyboard.press('Escape');
     await page.evaluate(to => { location.hash = to; }, '#reader/' + id);
     await page.waitForSelector('.page.reader [data-block]');
-    await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 700; });
+    await page.waitForFunction(() => AX.state.page?.flow?.place()); await scrollTo(page, 700); const there = await reading(page);
     await page.waitForTimeout(800); // the late frame has come by now
-    expect(await page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop)), 700, 'where the page is');
-    await until('the server has that place', async () => (await stateOf(srv))['scroll.' + id] === 700);
+    const top = await page.locator('.page-run').evaluate(s => s.scrollTop); if (Math.abs(top - 700) > 40) throw new Error('scrolled to 700, and is at ' + top); // a late face may shift it by part of a line
+    await until('the server has that place', async () => await keptPlace(srv) === there);
     await page.context().close();
   });
 
