@@ -125,7 +125,7 @@ function show(main, r) {
     return;
   }
   if (known.absent) {
-    page.append(h('div', { class: 'mind-empty' }, h('h1', null, 'No discoveries yet')));
+    page.append(h('div', { class: 'mind-empty', 'data-empty': 'true' }, h('h1', null, 'No discoveries yet')));
     return;
   }
   if (looking && (r.arg === 'look' || !known.items.length)) return look(page);
@@ -145,7 +145,7 @@ function show(main, r) {
 const failed = () =>
   h(
     'div',
-    { class: 'mind-empty' },
+    { class: 'mind-empty', 'data-empty': 'true' },
     h('p', null, 'Your discoveries could not be read.'),
     b('Try again', () => redraw(), 'main big'),
   );
@@ -309,7 +309,7 @@ function none(page) {
   page.append(
     h(
       'div',
-      { class: 'mind-empty' },
+      { class: 'mind-empty', 'data-empty': 'true' },
       h('h1', null, 'Nothing new'),
       b('Look now', () => go('#discovery/look'), 'main big'),
     ),
@@ -422,7 +422,7 @@ function choose(page) {
     page.append(
       h(
         'div',
-        { class: 'mind-empty' },
+        { class: 'mind-empty', 'data-empty': 'true' },
         h('h1', null, 'Discoveries'),
         h('a', { class: 'mbt main big', href: '#library' }, books.length ? 'Add another book' : 'Add two books'),
       ),
