@@ -68,7 +68,7 @@ function render({ restore = null, keepScroll = false } = {}) {
   const scroll = landing = restore != null ? restore : keep != null ? keep : savedScroll(r);
   const scroller = main.querySelector('.scroller');
   if (scroller) scroller.scrollTop = 0;
-  if (scroll != null) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) s.scrollTop = scroll; });
+  if (scroll != null && !state.place.arriving) requestAnimationFrame(() => { const s = main.querySelector('.scroller'); if (s) s.scrollTop = scroll; });
   document.body.classList.remove('quiet');
 }
 

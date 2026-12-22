@@ -7,6 +7,16 @@ import AdmZip from 'adm-zip';
 import { startServer } from '../server/index.mjs';
 
 let failed = 0;
+let activeToken = '';
+
+const rawFetch = globalThis.fetch;
+const fetch = (url, init = {}) => {
+  const headers = new Headers(init.headers || {});
+  if (activeToken && !headers.has('X-Alexandria-Token')) {
+    headers.set('X-Alexandria-Token', activeToken);
+  }
+  return rawFetch(url, { ...init, headers });
+};
 
 async function check(name, fn) {
   try {
@@ -23,9 +33,12 @@ async function withServer(fn) {
   const archiveDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-scholar-api-'));
   const srv = await startServer({ archiveDir, port: 0, host: '127.0.0.1' });
   const baseUrl = srv.url || `http://127.0.0.1:${srv.port}`;
+  const prevToken = activeToken;
+  activeToken = srv.token || '';
   try {
     await fn({ archiveDir, baseUrl, port: srv.port });
   } finally {
+    activeToken = prevToken;
     await srv.close();
     await fs.rm(archiveDir, { recursive: true, force: true });
   }
@@ -72,7 +85,8 @@ async function seedLibraryBook(archiveDir) {
 
 function rawHttpGet(port, rawPath) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: rawPath }, (res) => {
+    const headers = activeToken ? { 'X-Alexandria-Token': activeToken } : {};
+    const req = http.request({ host: '127.0.0.1', port, method: 'GET', path: rawPath, headers }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));

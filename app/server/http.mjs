@@ -1,5 +1,9 @@
-export const MAX_JSON_BYTES = 10 * 1024 * 1024; // 10 MB
+import { API_SECURITY_HEADERS } from './security.mjs';
+
+export const MAX_JSON_BYTES = 2 * 1024 * 1024; // 2 MB
+export const MAX_CHAPTER_BYTES = 10 * 1024 * 1024; // 10 MB
 export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024; // 100 MB
+export const MAX_URL_LENGTH = 8192;
 
 export function httpError(statusCode, message) {
   const err = new Error(message);
@@ -10,6 +14,7 @@ export function httpError(statusCode, message) {
 export function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = Buffer.from(JSON.stringify(payload), 'utf8');
   res.writeHead(statusCode, {
+    ...API_SECURITY_HEADERS,
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': String(body.length),
     'Cache-Control': 'no-store',
@@ -22,34 +27,48 @@ export function readRawBody(req, maxBytes = MAX_UPLOAD_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
-    let rejected = false;
+    let settled = false;
+    let tooLarge = false;
+
+    const contentLengthHeader = req.headers['content-length'];
+    if (contentLengthHeader !== undefined) {
+      const declared = Number(contentLengthHeader);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        tooLarge = true;
+      }
+    }
 
     req.on('data', (chunk) => {
-      if (rejected) return;
+      if (settled) return;
       total += chunk.length;
-      if (total > maxBytes) {
-        rejected = true;
-        reject(httpError(413, 'Request body is too large.'));
-        req.resume();
+      if (tooLarge || total > maxBytes) {
+        tooLarge = true;
+        // Stop buffering in memory immediately; finish draining so browsers read the 413 response cleanly.
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
 
     req.on('end', () => {
-      if (rejected) return;
+      if (settled) return;
+      settled = true;
+      if (tooLarge) {
+        reject(httpError(413, 'Request body is too large.'));
+        return;
+      }
       resolve(Buffer.concat(chunks, total));
     });
 
     req.on('error', (err) => {
-      if (rejected) return;
-      rejected = true;
+      if (settled) return;
+      settled = true;
       reject(err);
     });
 
     req.on('aborted', () => {
-      if (rejected) return;
-      rejected = true;
+      if (settled) return;
+      settled = true;
       reject(httpError(400, 'Request was aborted.'));
     });
   });

@@ -51,6 +51,8 @@ const CHAPTER = /^t-[^:]+$/;
 
 /** Whether an id is a chapter, one of which nothing is known here yet included. */
 export const isChapter = id => A.typeOf(id) === 'text' || (onDemand() && !A.get(id) && CHAPTER.test(id || '') && !missing.has(id));
+/** The chapter that something named by its place in one (t-…:2) is in. */
+export const chapterOf = ref => { const id = String(ref || '').split(':')[0]; return id !== ref && isChapter(id) ? id : null; };
 /** Whether an id can be opened: it is here, or it is a chapter that can be asked for. */
 export const canOpen = id => !!id && (!!A.get(id) || isChapter(id));
 /** Whether a chapter's words are here. */
@@ -96,9 +98,24 @@ async function readAgain(changes) {
   let fresh, at;
   do { // a note written meanwhile may not be in what came back
     at = writes;
-    const code = await api('GET', '/api/corpus.js?mode=lean&t=' + Date.now());
-    const box = { ALEXANDRIA: null };
-    fresh = new Function('window', 'globalThis', code + '\nreturn window.ALEXANDRIA;')(box, box);
+    const { ticket } = await api('POST', '/api/session/ticket');
+    fresh = await new Promise((resolve, reject) => {
+      const prev = window.ALEXANDRIA;
+      const s = document.createElement('script');
+      s.src = '/api/corpus.js?mode=lean&ticket=' + encodeURIComponent(ticket) + '&t=' + Date.now();
+      s.onload = () => {
+        const next = window.ALEXANDRIA;
+        window.ALEXANDRIA = prev;
+        s.remove();
+        resolve(next);
+      };
+      s.onerror = () => {
+        window.ALEXANDRIA = prev;
+        s.remove();
+        reject(new Error('Could not read the archive again.'));
+      };
+      document.head.appendChild(s);
+    });
     if (!fresh || typeof fresh !== 'object') throw new Error('Could not read the archive again.');
     missing.clear();
     // What is on screen keeps its words, also when you turn to another chapter meanwhile.
@@ -112,6 +129,7 @@ async function readAgain(changes) {
     if (have && have.configurable === false) { if (have.writable) A[key] = fresh[key]; }
     else Object.defineProperty(A, key, descs[key]);
   }
+  window.ALEXANDRIA = A;
   emit('archive:changed', { changes });
   return A;
 }
