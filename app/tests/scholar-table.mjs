@@ -1,0 +1,549 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import zlib from 'node:zlib';
+
+import { startServer as startAppServer } from '../server/index.mjs';
+import { createSource } from '../server/scholar/sources.mjs';
+import { createProject, createResearchNote, listResearchNotes } from '../server/scholar/notes.mjs';
+import {
+  exportReadingTableCsv,
+  exportReadingTableDocx,
+  guardCsvCell,
+  resetTableProposalRunner,
+  setTableProposalRunner,
+} from '../server/scholar/table.mjs';
+
+let failed = 0;
+
+async function check(name, fn) {
+  try {
+    await fn();
+    console.log(`PASS: ${name}`);
+  } catch (err) {
+    failed += 1;
+    console.log(`FAIL: ${name} — ${err?.stack || err}`);
+  }
+}
+
+async function withTempArchive(fn) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-table-'));
+  try {
+    // Seed two real books with chapter blocks and page labels
+    const seedBook = async (workId, meta, chapters) => {
+      await fs.mkdir(path.join(dir, 'books', workId, 'text'), { recursive: true });
+      await fs.writeFile(path.join(dir, 'books', workId, 'meta.json'), JSON.stringify(meta, null, 2));
+      for (const ch of chapters) {
+        await fs.writeFile(path.join(dir, 'books', workId, 'text', `${ch.id}.json`), JSON.stringify(ch, null, 2));
+      }
+    };
+
+    await seedBook(
+      'w-phaedrus',
+      { id: 'w-phaedrus', title: 'Phaedrus', author: 'Plato', translator: 'Benjamin Jowett', year: 2011, publisher: 'Cambridge University Press', publisherPlace: 'Cambridge', edition: 'PDF' },
+      [
+        {
+          id: 't-phaedrus-1',
+          workId: 'w-phaedrus',
+          title: 'Part I',
+          blocks: [
+            { id: 't-phaedrus-1:0', n: 0, type: 'para', pageLabel: '274e', text: 'For this discovery of yours will create forgetfulness in the learners’ souls, because they will not use their memories.' },
+            { id: 't-phaedrus-1:1', n: 1, type: 'para', pageLabel: '275a', text: 'You have invented an elixir not of memory, but of reminding; and you offer your pupils the appearance of wisdom, not true wisdom.' },
+          ],
+        },
+      ]
+    );
+
+    await seedBook(
+      'w-charts',
+      { id: 'w-charts', title: 'Northern Sea Charts', author: 'Eleanor Vance', year: 2024, publisher: 'Archival Press', publisherPlace: 'Oxford' },
+      [
+        {
+          id: 't-charts-1',
+          workId: 'w-charts',
+          title: 'Soundings',
+          blocks: [
+            { id: 't-charts-1:0', n: 0, type: 'para', page: 42, text: 'Surveyors kept blank paper beside every coastline so later voyages could verify depth soundings before printing.' },
+            { id: 't-charts-1:1', n: 1, type: 'para', page: 43, text: 'Copperplates were corrected by hammering the plate from behind whenever a shoal shifted in winter.' },
+          ],
+        },
+      ]
+    );
+
+    return await fn(dir);
+  } finally {
+    resetTableProposalRunner();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+async function startServer(archiveDir) {
+  const srv = await startAppServer({ archiveDir, port: 0, host: '127.0.0.1' });
+  const baseUrl = srv.url || `http://127.0.0.1:${srv.port}`;
+  const token = srv.token || '';
+  const reqJson = async (method, urlPath, body, extraHeaders = {}) => {
+    const res = await fetch(`${baseUrl}${urlPath}`, {
+      method,
+      headers: {
+        'X-Alexandria-Token': token,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        ...extraHeaders,
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+    const text = await res.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch {}
+    return { status: res.status, headers: res.headers, text, json };
+  };
+  return {
+    baseUrl,
+    token,
+    reqJson,
+    close: () => srv.close(),
+  };
+}
+
+/** Minimal ZIP reader to inspect every entry of a real .docx buffer. */
+function readZipEntries(buf) {
+  const entries = new Map();
+  // Locate EOCD
+  let eocd = -1;
+  for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
+    if (buf.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  assert.ok(eocd >= 0, 'Valid ZIP EOCD found');
+  const cdCount = buf.readUInt16LE(eocd + 10);
+  let pos = buf.readUInt32LE(eocd + 16);
+  for (let i = 0; i < cdCount; i++) {
+    assert.equal(buf.readUInt32LE(pos), 0x02014b50, 'Central directory signature');
+    const method = buf.readUInt16LE(pos + 10);
+    const compSize = buf.readUInt32LE(pos + 20);
+    const nameLen = buf.readUInt16LE(pos + 28);
+    const extraLen = buf.readUInt16LE(pos + 30);
+    const commentLen = buf.readUInt16LE(pos + 32);
+    const localOff = buf.readUInt32LE(pos + 42);
+    const name = buf.subarray(pos + 46, pos + 46 + nameLen).toString('utf8');
+    pos += 46 + nameLen + extraLen + commentLen;
+
+    const lNameLen = buf.readUInt16LE(localOff + 26);
+    const lExtraLen = buf.readUInt16LE(localOff + 28);
+    const dataStart = localOff + 30 + lNameLen + lExtraLen;
+    const raw = buf.subarray(dataStart, dataStart + compSize);
+    const data = method === 0 ? raw : zlib.inflateRawSync(raw);
+    entries.set(name, data);
+  }
+  return entries;
+}
+
+await check('One-store projection, source pinning/unpinning, verbatim human fill, and refusal of invented quotes', async () => {
+  await withTempArchive(async (archiveDir) => {
+    const srv = await startServer(archiveDir);
+    try {
+      await createSource(archiveDir, {
+        id: 'plato-phaedrus',
+        type: 'book',
+        title: 'Phaedrus',
+        author: [{ literal: 'Plato' }],
+        translator: [{ family: 'Jowett', given: 'Benjamin' }],
+        issued: { 'date-parts': [[2011]] },
+        publisher: 'Cambridge University Press',
+        'publisher-place': 'Cambridge',
+        workId: 'w-phaedrus',
+      });
+      const proj = await createProject(archiveDir, { title: 'On Memory' });
+      const q1 = await createResearchNote(archiveDir, proj.id, { kind: 'question', title: 'Does writing weaken memory?' });
+      const q2 = await createResearchNote(archiveDir, proj.id, { kind: 'question', title: 'How were charts revised?' });
+
+      // Evidence laid via regular notes API appears automatically in the reading table (one store, no copy)
+      await createResearchNote(archiveDir, proj.id, {
+        kind: 'evidence',
+        title: 'Thamus warns Theuth',
+        parentId: q1.id,
+        links: [{
+          ref: q1.id,
+          relation: 'supports',
+          workId: 'w-phaedrus',
+          textId: 't-phaedrus-1',
+          blockId: 't-phaedrus-1:0',
+          start: 4,
+          end: 57,
+          page: '274e',
+          quote: 'this discovery of yours will create forgetfulness in ',
+        }],
+      });
+
+      // Pin second Library book (no scholar source yet)
+      const pinRes = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/sources`, { workId: 'w-charts' });
+      assert.equal(pinRes.status, 200);
+      assert.equal(pinRes.json.row.rowKey, 'w-charts');
+      assert.equal(pinRes.json.row.readable, true);
+
+      // Pinning w-phaedrus resolves to existing linked source plato-phaedrus (never duplicates row)
+      const pinDup = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/sources`, { workId: 'w-phaedrus' });
+      assert.equal(pinDup.status, 200);
+      assert.equal(pinDup.json.row.rowKey, 'plato-phaedrus');
+
+      const t1 = await srv.reqJson('GET', `/api/scholar/projects/${proj.id}/table`);
+      assert.equal(t1.status, 200);
+      assert.equal(t1.json.rows.length, 2, 'Two unified rows without duplicating w-phaedrus');
+      assert.equal(t1.json.columns.length, 2);
+      const c1 = t1.json.cells[`plato-phaedrus::${q1.id}`];
+      assert.equal(c1.entries.length, 1);
+      assert.equal(c1.entries[0].shortCitation, 'Plato, Phaedrus, 274e');
+      assert.equal(t1.json.bibliography.length, 2);
+
+      // Human cell fill rejects invented quotes not in block
+      const badFill = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, {
+        rowKey: 'w-charts',
+        questionId: q2.id,
+        textId: 't-charts-1',
+        blockId: 't-charts-1:1',
+        quote: 'This sentence was never written in the book.',
+      });
+      assert.equal(badFill.status, 400);
+
+      // Human cell fill succeeds for verbatim quote, auto-populates offsets & page, and writes a plain .md note
+      const okFill = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells`, {
+        rowKey: 'w-charts',
+        questionId: q2.id,
+        textId: 't-charts-1',
+        blockId: 't-charts-1:1',
+        quote: 'Copperplates were corrected by hammering the plate from behind',
+        relation: 'answers',
+      });
+      assert.equal(okFill.status, 201);
+      assert.equal(okFill.json.entry.page, 'p. 43');
+      assert.equal(okFill.json.entry.start, 0);
+      assert.equal(okFill.json.entry.end, 62);
+      const notesOnDisk = await listResearchNotes(archiveDir, proj.id);
+      assert.ok(notesOnDisk.some((n) => n.id === okFill.json.note.id && n.kind === 'evidence'));
+
+      // Unpinning a source never deletes evidence notes
+      const unpin = await srv.reqJson('DELETE', `/api/scholar/projects/${proj.id}/table/sources/plato-phaedrus`);
+      assert.equal(unpin.status, 200);
+      assert.equal((await listResearchNotes(archiveDir, proj.id)).length, notesOnDisk.length);
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+await check('Agent proposal preview, privacy exclusions, verbatim verification, honest nothing-found, keep, and mid-run stop', async () => {
+  await withTempArchive(async (archiveDir) => {
+    const srv = await startServer(archiveDir);
+    try {
+      const proj = await createProject(archiveDir, { title: 'Verification Study' });
+      const q1 = await createResearchNote(archiveDir, proj.id, { kind: 'question', title: 'Does writing harm memory?' });
+      const q2 = await createResearchNote(archiveDir, proj.id, { kind: 'question', title: 'Are printing presses discussed?' });
+      const q3 = await createResearchNote(archiveDir, proj.id, { kind: 'question', title: 'How were copperplates corrected?' });
+
+      // Preview disclosure works with zero agent calls
+      const prev = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose/preview`, {
+        agent: 'claude',
+        cells: [
+          { rowKey: 'w-phaedrus', questionId: q1.id },
+          { rowKey: 'w-phaedrus', questionId: q2.id },
+          { rowKey: 'w-charts', questionId: q3.id },
+        ],
+      });
+      assert.equal(prev.status, 200);
+      assert.equal(prev.json.allowed, true);
+      assert.equal(prev.json.cellCount, 3);
+      assert.ok(prev.json.totalChars > 100);
+      assert.ok(prev.json.estimatedTokens > 20);
+      assert.ok(prev.json.cells[0].willSend.some((w) => w.kind === 'book' && w.id === 'w-phaedrus'));
+
+      // Refuses propose without confirm: true
+      const noConfirm = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, {
+        agent: 'claude',
+        cells: [{ rowKey: 'w-phaedrus', questionId: q1.id }],
+      });
+      assert.equal(noConfirm.status, 400);
+
+      // Run 3 cells via deterministic mock runner:
+      // 1 -> valid verbatim quote; 2 -> honest found:false; 3 -> hallucinated quote (must be rejected)
+      setTableProposalRunner(async ({ cell }) => {
+        if (cell.questionId === q1.id) {
+          return JSON.stringify({
+            found: true,
+            textId: 't-phaedrus-1',
+            blockId: 't-phaedrus-1:1',
+            quote: 'an elixir not of memory, but of reminding',
+            relation: 'supports',
+            note: 'Writing as reminding, not memory',
+          });
+        }
+        if (cell.questionId === q2.id) {
+          return JSON.stringify({
+            found: false,
+            reason: 'The dialogue never discusses printing presses.',
+          });
+        }
+        return JSON.stringify({
+          found: true,
+          textId: 't-charts-1',
+          blockId: 't-charts-1:1',
+          quote: 'This quote was invented by the model.',
+          relation: 'answers',
+        });
+      });
+
+      const runRes = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, {
+        agent: 'claude',
+        confirm: true,
+        cells: [
+          { rowKey: 'w-phaedrus', questionId: q1.id },
+          { rowKey: 'w-phaedrus', questionId: q2.id },
+          { rowKey: 'w-charts', questionId: q3.id },
+        ],
+      });
+      assert.equal(runRes.status, 200);
+      assert.equal(runRes.json.proposed, 1);
+      assert.equal(runRes.json.none, 1);
+      assert.equal(runRes.json.rejected, 1);
+
+      // Verify table state: cell 1 has signed proposed entry; cell 2 is EMPTY with signed notFound; cell 3 is EMPTY
+      await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/sources`, { workId: 'w-phaedrus' });
+      const tbl = await srv.reqJson('GET', `/api/scholar/projects/${proj.id}/table`);
+      const cell1 = tbl.json.cells[`w-phaedrus::${q1.id}`];
+      assert.equal(cell1.entries.length, 1);
+      assert.equal(cell1.entries[0].status, 'proposed');
+      assert.equal(cell1.entries[0].proposedBy, 'claude');
+      assert.equal(cell1.entries[0].page, '275a');
+
+      const cell2 = tbl.json.cells[`w-phaedrus::${q2.id}`];
+      assert.equal(cell2.entries.length, 0, 'Nothing-found cell stays genuinely empty');
+      assert.equal(cell2.notFound.agent, 'claude');
+      assert.ok(cell2.notFound.reason.includes('printing presses'));
+
+      const cell3 = tbl.json.cells[`w-charts::${q3.id}`];
+      assert.equal(cell3, undefined, 'Hallucinated quote was rejected and never saved');
+
+      // Outbound log recorded the calls
+      const outboundLog = await fs.readFile(path.join(archiveDir, 'privacy', 'outbound.jsonl'), 'utf8');
+      assert.ok(outboundLog.includes('"purpose":"reading-table"'));
+
+      // Keeping cell 1 promotes status: 'proposed' -> 'verified' while keeping proposedBy
+      const kept = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/cells/${cell1.entries[0].noteId}/keep`);
+      assert.equal(kept.status, 200);
+      assert.equal(kept.json.note.status, 'verified');
+      assert.equal(kept.json.note.proposedBy, 'claude');
+
+      // Privacy exclusion blocks excluded book from preview and from runner
+      const exclPost = await srv.reqJson('POST', '/api/privacy/exclusions', { ref: 'w-charts', kind: 'book', label: 'Northern Sea Charts' });
+      assert.equal(exclPost.status, 200);
+      let runnerCalledForExcluded = false;
+      setTableProposalRunner(async () => { runnerCalledForExcluded = true; return '{"found":false}'; });
+      const exclPrev = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose/preview`, {
+        agent: 'claude',
+        cells: [{ rowKey: 'w-charts', questionId: q3.id }],
+      });
+      assert.equal(exclPrev.status, 200);
+      assert.equal(exclPrev.json.allowed, false);
+      assert.equal(exclPrev.json.excluded.length, 1);
+      const exclRun = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose?stream=0`, {
+        agent: 'claude',
+        confirm: true,
+        cells: [{ rowKey: 'w-charts', questionId: q3.id }],
+      });
+      assert.equal(exclRun.json.excluded, 1);
+      assert.equal(runnerCalledForExcluded, false, 'Excluded book is never sent to agent');
+
+      // Stopping mid-run via POST .../stop preserves cell 1 saved before stop and skips remaining cells
+      let calls = 0;
+      let releaseSecond;
+      const secondStarted = new Promise((r) => { releaseSecond = r; });
+      setTableProposalRunner(async ({ cell, signal }) => {
+        calls += 1;
+        if (calls === 1) {
+          return JSON.stringify({
+            found: true,
+            textId: 't-phaedrus-1',
+            blockId: 't-phaedrus-1:0',
+            quote: 'create forgetfulness in the learners’ souls',
+            relation: 'supports',
+          });
+        }
+        releaseSecond();
+        await new Promise((_, reject) => {
+          signal.addEventListener('abort', () => {
+            const e = new Error('Aborted');
+            e.name = 'AbortError';
+            reject(e);
+          }, { once: true });
+        });
+        return '{"found":false}';
+      });
+
+      const sseRes = await fetch(`${srv.baseUrl}/api/scholar/projects/${proj.id}/table/propose`, {
+        method: 'POST',
+        headers: {
+          'X-Alexandria-Token': srv.token,
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream',
+        },
+        body: JSON.stringify({
+          agent: 'claude',
+          confirm: true,
+          cells: [
+            { rowKey: 'w-phaedrus', questionId: q2.id },
+            { rowKey: 'w-phaedrus', questionId: q3.id },
+          ],
+        }),
+      });
+      assert.equal(sseRes.status, 200);
+
+      const reader = sseRes.body.getReader();
+      const dec = new TextDecoder();
+      let sseBuf = '';
+      let runId = null;
+      const readLoop = (async () => {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          sseBuf += dec.decode(value, { stream: true });
+          if (!runId) {
+            const m = /"runId":"([^"]+)"/.exec(sseBuf);
+            if (m) runId = m[1];
+          }
+        }
+      })();
+
+      await secondStarted;
+      assert.ok(runId, 'Received runId in started SSE event');
+      const stopRes = await srv.reqJson('POST', `/api/scholar/projects/${proj.id}/table/propose/${runId}/stop`);
+      assert.equal(stopRes.status, 200);
+      assert.equal(stopRes.json.stopped, true);
+      await readLoop;
+
+      assert.ok(sseBuf.includes('"stopped":true'), 'SSE done event reports stopped: true');
+      assert.equal(calls, 2);
+      // Cell 1 saved before stop is still on disk
+      const afterStop = await listResearchNotes(archiveDir, proj.id);
+      assert.ok(afterStop.some((n) => n.links?.[0]?.quote === 'create forgetfulness in the learners’ souls'), 'First cell saved before stop remains on disk');
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+await check('Word (.docx) export is landscape, readable at 5 questions wide, repeats heading row, cites page + short citation, includes bibliography beneath, and CSV guards formulas', async () => {
+  await withTempArchive(async (archiveDir) => {
+    const srv = await startServer(archiveDir);
+    try {
+      await createSource(archiveDir, {
+        id: 'plato-phaedrus',
+        type: 'book',
+        title: 'Phaedrus',
+        author: [{ literal: 'Plato' }],
+        issued: { 'date-parts': [[2011]] },
+        publisher: 'Cambridge University Press',
+        'publisher-place': 'Cambridge',
+        workId: 'w-phaedrus',
+      });
+      const proj = await createProject(archiveDir, { title: 'Memory & Charts' });
+      const qs = [];
+      for (const title of [
+        'Does writing weaken memory?',
+        'What counts as reminding?',
+        'How are charts verified?',
+        'How are plates corrected?',
+        '=SUM(1,2) formula heading?',
+      ]) {
+        qs.push(await createResearchNote(archiveDir, proj.id, { kind: 'question', title }));
+      }
+
+      // Kept evidence + formula-injection test cases
+      await createResearchNote(archiveDir, proj.id, {
+        kind: 'evidence',
+        title: '+Leading plus note',
+        parentId: qs[0].id,
+        links: [{ ref: qs[0].id, relation: 'supports', workId: 'w-phaedrus', textId: 't-phaedrus-1', blockId: 't-phaedrus-1:0', start: 4, end: 50, page: '274e', quote: 'this discovery of yours will create forgetfulness' }],
+      });
+      await createResearchNote(archiveDir, proj.id, {
+        kind: 'evidence',
+        title: '-Leading minus note',
+        parentId: qs[2].id,
+        links: [{ ref: qs[2].id, relation: 'answers', workId: 'w-charts', textId: 't-charts-1', blockId: 't-charts-1:0', start: 0, end: 52, page: 'p. 42', quote: 'Surveyors kept blank paper beside every coastline so' }],
+      });
+      // Proposed entry (omitted by default, included when includeProposed=1)
+      await createResearchNote(archiveDir, proj.id, {
+        kind: 'evidence',
+        title: '@Proposed note',
+        status: 'proposed',
+        proposedBy: 'claude',
+        parentId: qs[1].id,
+        links: [{ ref: qs[1].id, relation: 'supports', workId: 'w-phaedrus', textId: 't-phaedrus-1', blockId: 't-phaedrus-1:1', start: 21, end: 62, page: '275a', quote: 'an elixir not of memory, but of reminding' }],
+      });
+
+      // 1. Word (.docx) export via HTTP
+      const docxRes = await fetch(`${srv.baseUrl}/api/scholar/projects/${proj.id}/table/export?format=docx`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.equal(docxRes.status, 200);
+      assert.ok(docxRes.headers.get('content-type').includes('wordprocessingml.document'));
+      const docxBuf = Buffer.from(await docxRes.arrayBuffer());
+      const zip = readZipEntries(docxBuf);
+      assert.ok(zip.has('[Content_Types].xml') && zip.has('word/document.xml') && zip.has('word/styles.xml') && zip.has('word/footer1.xml'));
+      const docXml = zip.get('word/document.xml').toString('utf8');
+
+      // Landscape 11x8.5
+      assert.ok(docXml.includes('w:orient="landscape"') && docXml.includes('w:w="15840" w:h="12240"'), 'Landscape page setup');
+      // Repeating heading row
+      assert.ok(docXml.includes('<w:tblHeader/>'), 'Heading row repeats on every page');
+      // 6 grid columns (Source + 5 questions), each question column >= 2200 twips (>1.5 in)
+      const colWidths = [...docXml.matchAll(/<w:gridCol w:w="(\d+)"\/>/g)].map((m) => Number(m[1]));
+      assert.equal(colWidths.length, 6, '1 source column + 5 question columns');
+      for (const w of colWidths.slice(1)) {
+        assert.ok(w >= 2200, `Question column width ${w} twips is readable at 5 questions wide`);
+      }
+      // Passages, page + short citation, and bibliography beneath
+      assert.ok(docXml.includes('create forgetfulness'), 'Kept passage included');
+      assert.ok(docXml.includes('274e') && docXml.includes('Phaedrus'), 'Page and short citation included');
+      assert.ok(docXml.includes('p. 42') && docXml.includes('Northern Sea Charts'), 'Second source page and short citation included');
+      assert.ok(docXml.includes('Bibliography') && docXml.includes('Cambridge University Press'), 'Formatted bibliography beneath table');
+      assert.ok(!docXml.includes('elixir not of memory'), 'Proposed cell excluded by default');
+
+      // With includeProposed=1, proposed cell appears clearly signed
+      const docxProp = await exportReadingTableDocx(archiveDir, proj.id, { includeProposed: true });
+      const docXmlProp = readZipEntries(docxProp.buffer).get('word/document.xml').toString('utf8');
+      assert.ok(docXmlProp.includes('elixir not of memory') && docXmlProp.includes('Proposed by Claude'));
+
+      // 2. CSV export & formula-injection guard
+      assert.equal(guardCsvCell('=1+1'), "'=1+1");
+      assert.equal(guardCsvCell('+cmd'), "'+cmd");
+      assert.equal(guardCsvCell('-2+3'), "'-2+3");
+      assert.equal(guardCsvCell('@SUM(A1)'), "'@SUM(A1)");
+      assert.equal(guardCsvCell('  =1+1'), "'  =1+1");
+      assert.equal(guardCsvCell('\t=1+1'), "'\t=1+1");
+      assert.equal(guardCsvCell('Normal text'), 'Normal text');
+
+      const csvRes = await fetch(`${srv.baseUrl}/api/scholar/projects/${proj.id}/table/export?format=csv`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
+      assert.equal(csvRes.status, 200);
+      const csvBuf = Buffer.from(await csvRes.arrayBuffer());
+      assert.equal(csvBuf[0], 0xef, 'UTF-8 BOM byte 0');
+      assert.equal(csvBuf[1], 0xbb, 'UTF-8 BOM byte 1');
+      assert.equal(csvBuf[2], 0xbf, 'UTF-8 BOM byte 2');
+      const csvText = csvBuf.toString('utf8');
+      assert.ok(csvText.includes("'=SUM(1,2) formula heading?"), 'Dangerous formula header guarded with leading quote');
+      assert.ok(csvText.includes('Plato, Phaedrus, 274e'), 'Short citation and page present in CSV cell');
+      assert.ok(!csvText.includes('elixir not of memory'), 'Proposed cell omitted from CSV by default');
+
+      const csvProp = await exportReadingTableCsv(archiveDir, proj.id, { includeProposed: true });
+      assert.ok(csvProp.buffer.toString('utf8').includes('Proposed by Claude'));
+    } finally {
+      await srv.close();
+    }
+  });
+});
+
+if (failed > 0) {
+  console.log(`scholar-table: ${failed} failed`);
+  process.exit(1);
+}
+console.log('scholar-table: all passed');

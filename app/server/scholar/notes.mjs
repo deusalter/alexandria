@@ -25,6 +25,7 @@ const MANAGED_FM_KEYS = new Set([
   'kind',
   'title',
   'status',
+  'proposedBy',
   'parentId',
   'relatedIds',
   'tags',
@@ -199,6 +200,7 @@ function serializeNoteMarkdown(note, extraFrontMatterLines = []) {
   lines.push(`kind: ${yamlScalar(note.kind)}`);
   lines.push(`title: ${yamlScalar(note.title)}`);
   lines.push(`status: ${yamlScalar(note.status)}`);
+  if (note.proposedBy) lines.push(`proposedBy: ${yamlScalar(note.proposedBy)}`);
   if (note.parentId) lines.push(`parentId: ${yamlScalar(note.parentId)}`);
   if (note.relatedIds?.length) {
     lines.push('relatedIds:');
@@ -242,6 +244,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
         kind: 'evidence',
         title: fallbackId,
         status: 'verified',
+        proposedBy: null,
         parentId: null,
         relatedIds: [],
         tags: [],
@@ -355,6 +358,7 @@ function parseNoteMarkdownWithMeta(rawText, fallbackId, projectId) {
       kind,
       title: titleStr,
       status: statusStr,
+      proposedBy: fm.proposedBy != null && String(fm.proposedBy).trim() !== '' ? String(fm.proposedBy).trim() : null,
       parentId: fm.parentId != null && String(fm.parentId).trim() !== '' ? String(fm.parentId) : null,
       relatedIds: Array.isArray(fm.relatedIds) ? fm.relatedIds.map(String) : [],
       tags: Array.isArray(fm.tags) ? fm.tags.map(String) : [],
@@ -546,6 +550,8 @@ export async function updateProject(archiveDir, projectId, patch) {
       title,
       description,
       manuscriptId,
+      ...(patch.tableSources !== undefined ? { tableSources: Array.isArray(patch.tableSources) ? [...new Set(patch.tableSources.map((s) => String(s).trim()).filter(Boolean))] : [] } : {}),
+      ...(patch.tableChecks !== undefined ? { tableChecks: Array.isArray(patch.tableChecks) ? patch.tableChecks : [] } : {}),
       updated: new Date().toISOString(),
     };
     await atomicWriteJson(metaPath, updated);
@@ -684,6 +690,9 @@ export async function createResearchNote(archiveDir, projectId, input) {
   const status = typeof input.status === 'string' && input.status.trim()
     ? input.status.trim()
     : DEFAULT_STATUS_BY_KIND[kind];
+  const proposedBy = input.proposedBy != null && String(input.proposedBy).trim() !== ''
+    ? assertSafeId(String(input.proposedBy).trim(), 'proposedBy')
+    : null;
 
   return withLock(archiveDir, async () => {
     const metaPath = safeResolve(projectsRoot(archiveDir), projectId, 'project.json');
@@ -714,6 +723,7 @@ export async function createResearchNote(archiveDir, projectId, input) {
       kind,
       title,
       status,
+      proposedBy,
       parentId,
       relatedIds,
       tags,
@@ -731,6 +741,9 @@ export async function createResearchNote(archiveDir, projectId, input) {
 function serializeFieldLines(key, note) {
   if (key === 'kind' || key === 'title' || key === 'status' || key === 'updated') {
     return [`${key}: ${yamlScalar(note[key])}`];
+  }
+  if (key === 'proposedBy') {
+    return note.proposedBy ? [`proposedBy: ${yamlScalar(note.proposedBy)}`] : [];
   }
   if (key === 'parentId') {
     return note.parentId ? [`parentId: ${yamlScalar(note.parentId)}`] : [];
@@ -834,7 +847,7 @@ function patchNoteMarkdown(rawText, patch, updatedNote) {
   }
 
   const keysToRewrite = new Set(['updated']);
-  for (const k of ['kind', 'title', 'status', 'parentId', 'relatedIds', 'tags', 'links']) {
+  for (const k of ['kind', 'title', 'status', 'proposedBy', 'parentId', 'relatedIds', 'tags', 'links']) {
     if (patch[k] !== undefined) keysToRewrite.add(k);
   }
 
@@ -893,6 +906,9 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
       ? (typeof patch.title === 'string' && patch.title.trim() ? patch.title.trim() : (() => { throw httpError(400, 'Research note title cannot be empty.'); })())
       : existing.title;
     const status = patch.status !== undefined && String(patch.status).trim() ? String(patch.status).trim() : existing.status;
+    const proposedBy = patch.proposedBy !== undefined
+      ? (patch.proposedBy ? assertSafeId(String(patch.proposedBy).trim(), 'proposedBy') : null)
+      : (existing.proposedBy || null);
     const parentId = patch.parentId !== undefined
       ? (patch.parentId ? assertSafeId(String(patch.parentId).trim(), 'parentId') : null)
       : existing.parentId;
@@ -910,6 +926,7 @@ export async function updateResearchNote(archiveDir, projectId, noteId, patch) {
       kind,
       title,
       status,
+      proposedBy,
       parentId,
       relatedIds,
       tags,
