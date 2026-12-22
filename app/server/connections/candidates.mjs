@@ -273,6 +273,9 @@ function distributionalCosine(embA, embB) {
  * and the other side is non-scientific literary or moral prose using figurative nature/sea terms.
  */
 function hasEmpiricalScienceMetaphorMismatch(uA, cpA, uB, cpB) {
+  // Never block a person's own questions, notes, memories, or drafts from matching scientific books!
+  if (uA.provenance === 'human' || uB.provenance === 'human') return false;
+
   const sciProfile = (u, cp) => {
     const hits = (u.text.match(EMPIRICAL_SCIENCE_RE) || []).length;
     const chSci = EMPIRICAL_CHAPTER_RE.test(String(u.chapterTitle || ''));
@@ -417,13 +420,13 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
         // zero-shared-word parallels like urns <-> furniture), OR 1 sharp non-broad axis backed
         // by BOTH strong distributional context and shared distinctive terms.
         if (sharedAxes.length < 2) {
-          const sharpSingle = nonBroadShared.length === 1 && nonBroadShared[0].prod >= 0.42
-            && (!hasCorpusDist || (cSim >= 0.62 && distSim >= 0.28 && distinctiveSharedCount >= 2));
+          const sharpSingle = nonBroadShared.length === 1 && nonBroadShared[0].prod >= 0.44
+            && (!hasCorpusDist || (cSim >= 0.64 && distSim >= 0.3 && distinctiveSharedCount >= 2));
           if (!sharpSingle) continue;
         } else {
           if (nonBroadShared.length === 0) {
-            if (hasCorpusDist ? distSim < 0.3 : cSim < 0.65) continue;
-          } else if (hasCorpusDist && sharedAxes.length === 2 && distSim < 0.16 && distinctiveSharedCount < 2) {
+            if (hasCorpusDist ? distSim < 0.34 : cSim < 0.65) continue;
+          } else if (hasCorpusDist && sharedAxes.length === 2 && distSim < 0.24 && distinctiveSharedCount < 2) {
             continue;
           }
         }
@@ -432,7 +435,7 @@ function detectArgumentParallels(ctx, { aboutIndices = null } = {}) {
         const semSim = dotProduct(embeddings[a], embeddings[b]);
         const minArg = Math.min(argScores[a], argScores[b]);
         const avgArg = (argScores[a] + argScores[b]) * 0.5;
-        if (minArg < 0.32 || uA.words < 20 || uB.words < 20) continue;
+        if (minArg < (hasCorpusDist ? 0.36 : 0.32) || uA.words < 20 || uB.words < 20) continue;
 
         // Calibrated score so argument-parallel does not crowd out higher-precision rare imagery / allusions
         const distPart = hasCorpusDist ? Math.max(0, distSim) * 0.32 : semSim * 0.32;
@@ -567,16 +570,22 @@ function detectSemanticNeighbors(ctx, { aboutIndices = null } = {}) {
           const distSim = distributionalCosine(embeddings[a], embeddings[b]);
           const sharedAxes = topSharedAxes(conceptProfiles[a], conceptProfiles[b]);
           const nonBroadShared = sharedAxes.filter((ax) => !BROAD_TOPICAL_AXES.has(ax.id));
+          const isHumanPair = units[a].provenance === 'human' || units[b].provenance === 'human';
+          const sharedRare = sharedRareStems(stemSets[a], stemSets[b], idfMap);
+          const distinctiveShared = sharedRare.filter((x) => x[1] >= 2.2).length;
           if (N >= 80 && embData.modelTag === 'builtin-v2') {
-            if (distSim < 0.3) continue;
-            if (nonBroadShared.length === 0 && distSim < 0.42) continue;
-            if (sharedAxes.length <= 1 && distSim < 0.38) continue;
+            if (!isHumanPair && Math.min(argScores[a], argScores[b]) < 0.3) continue;
+            if (distSim < 0.4) continue;
+            if (!isHumanPair && nonBroadShared.length === 0) continue;
+            if (!isHumanPair && distinctiveShared < 2 && sharedAxes.length < 2) continue;
+            if (sharedAxes.length <= 1 && distSim < 0.48) continue;
           }
 
           const lex = fastJaccard(stemSets[a], stemSets[b]);
           const distPart = N >= 80 && embData.modelTag === 'builtin-v2' ? Math.max(0, distSim) * 0.34 : sim * 0.34;
-          const score = clamp(sim * 0.48 + distPart + (argScores[a] + argScores[b]) * 0.08 + (lex < 0.12 ? 0.02 : 0), 0, 0.85);
-          if (score < 0.5) continue;
+          const cap = (!isHumanPair && N >= 80 && embData.modelTag === 'builtin-v2') ? 0.72 : 0.85;
+          const score = clamp((sim * 0.42 + distPart + (argScores[a] + argScores[b]) * 0.08 + (lex < 0.12 ? 0.02 : 0)) * (cap === 0.72 ? 0.86 : 1), 0, cap);
+          if (score < 0.48) continue;
 
           seen.add(key);
           hits.push({ key, a, b, sim, lex, sharedAxes, score });
@@ -624,7 +633,7 @@ function extractMidSentenceCaps(text) {
 }
 
 function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
-  const { units, stemSets, embData } = ctx;
+  const { units, stemSets, argScores, embData } = ctx;
   const { embeddings, conceptProfiles, idfMap } = embData;
   const N = units.length;
   if (N < 2) return [];
@@ -638,6 +647,8 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
 
   for (let i = 0; i < N; i++) {
     const u = units[i];
+    // Skip sprawling multi-hundred-word geographic/natural catalogues in large books (false-positive magnets)
+    if (N >= 80 && u.provenance === 'book' && u.words > 340 && (u.form === 'verse' || argScores[i] < 0.22)) continue;
     const stems = u.stems;
     const tokens = u.tokens;
     const midCaps = extractMidSentenceCaps(u.text);
@@ -704,10 +715,12 @@ function detectRarePhrases(ctx, { aboutIndices = null } = {}) {
   for (const acc of pairAcc.values()) {
     const sem = dotProduct(embeddings[acc.a], embeddings[acc.b]);
     const cSim = dotProduct(conceptProfiles[acc.a].conceptUnit, conceptProfiles[acc.b].conceptUnit);
+    const distSim = distributionalCosine(embeddings[acc.a], embeddings[acc.b]);
     if (acc.phrases.length < 2 && (acc.raritySum < minSingleRarity || sem < 0.36)) continue;
-    if (sem < 0.25) continue;
+    if (sem < 0.28) continue;
+    if (N >= 80 && acc.phrases.length < 3 && distSim < 0.16 && cSim < 0.45) continue;
     // Require >= 3 distinct stems across matched rare phrases OR meaningful conceptual backing
-    if (acc.stems.size < 3 && cSim < 0.4) continue;
+    if (acc.stems.size < 3 && cSim < 0.42) continue;
     const normRarity = Math.min(1, acc.raritySum / Math.max(6, minRareIdf * 6.5));
     const score = clamp(0.14 + normRarity * 0.44 + sem * 0.32 + cSim * 0.1, 0, 0.9);
     if (score < 0.5) continue;
@@ -872,7 +885,8 @@ function detectQuotationAndAllusion(ctx, { aboutIndices = null } = {}) {
         const nonBroadShared = sharedAxes.filter((ax) => !BROAD_TOPICAL_AXES.has(ax.id));
         // Casual single name-drops ("Plato", "Homer", "Solomon") must share real thematic AND contextual grounding
         if (N >= 80) {
-          if (cSim < 0.52 || distSim < 0.24 || sem < 0.44) continue;
+          if (cSim < 0.56 || distSim < 0.28 || sem < 0.46) continue;
+          if (Math.min(argScores[a], argScores[b]) < 0.32 && units[a].provenance === 'book' && units[b].provenance === 'book') continue;
           if (sharedAxes.length < 2 && nonBroadShared.length === 0) continue;
         } else if (sem < 0.36 && cSim < 0.42) {
           continue;
@@ -915,8 +929,14 @@ function extractSubstantiveQuestions(unit) {
     if (!s.text.endsWith('?') && !s.text.endsWith('?”') && !s.text.endsWith('?"')) continue;
     const wc = countWords(s.text);
     if (wc < 7 || wc > 40) continue;
-    // Skip rhetorical travel/exclamation fillers ("What may not be expected...", "What do you care...")
-    if (/^(?:what may not|what do you care|what care|what matter|who knows|why not|is it not true)\b/i.test(s.text.trim())) {
+    // Skip rhetorical travel/exclamation fillers and personal letter/dialogue character questions in books
+    if (/^(?:what may not|what do you care|what care|what matter|who knows|why not|is it not true|and pray\b)/i.test(s.text.trim())) {
+      continue;
+    }
+    if (unit.provenance === 'book' && /\b(?:my\s+(?:dear|sister|brother|friend|beloved)|dear\s+[A-Z]|tell\s+me|do\s+you\s+not\s+see|would\s+you\s+not|pray\s+tell|will\s+you\s+not|shall\s+(?:i|we)\s+(?:meet|see|find|go|return)|will\s+you\s+(?:meet|see|come|go))\b/i.test(s.text)) {
+      continue;
+    }
+    if (unit.provenance === 'book' && /^(?:but|and|or|so|then)\s+when\s+(?:s?he|they|i|we)\b/i.test(s.text.trim())) {
       continue;
     }
     const { stems } = extractContentTokens(s.text);
@@ -1017,26 +1037,36 @@ function detectQuestionAnswer(ctx, { aboutIndices = null } = {}) {
       if (hasEmpiricalScienceMetaphorMismatch(qUnit, conceptProfiles[qi], units[aiIdx], conceptProfiles[aiIdx])) continue;
 
       // Score strictly against the QUESTION SENTENCE'S own concepts and distinctive stems
+      const isHumanQ = qUnit.provenance === 'human';
+      if (!isHumanQ && N >= 80 && (ad < 0.42 || argScores[aiIdx] < 0.34)) continue;
       const qCSim = dotProduct(qItem.qConceptUnit, conceptProfiles[aiIdx].conceptUnit);
       const shared = sharedRareStems(qItem.qStems, stemSets[aiIdx], idfMap);
       const minQIdf = Math.min(2.1, Math.max(0.95, Math.log(1 + (N + 1) / 3) * 0.58));
       const distinctiveShared = shared.filter((x) => x[1] >= minQIdf);
       const sem = dotProduct(embeddings[qi], embeddings[aiIdx]);
       const distSim = distributionalCosine(embeddings[qi], embeddings[aiIdx]);
-      if (qCSim < 0.48 && distinctiveShared.length < 2) continue;
-      if (distinctiveShared.length === 0 && (qCSim < 0.6 || (N >= 80 && distSim < 0.18))) continue;
-      if (qCSim < 0.34 && distinctiveShared.length < 3) continue;
+      if (isHumanQ) {
+        if (qCSim < 0.48 && distinctiveShared.length < 2) continue;
+        if (distinctiveShared.length === 0 && (qCSim < 0.6 || (N >= 80 && distSim < 0.18))) continue;
+        if (qCSim < 0.34 && distinctiveShared.length < 3) continue;
+      } else {
+        if (distinctiveShared.length < 2) continue;
+        if (qCSim < 0.56 && distinctiveShared.length < 3) continue;
+        if (N >= 80 && distSim < 0.24) continue;
+      }
 
       const rareBoost = Math.min(0.16, shared.slice(0, 3).reduce((s, x) => s + x[1], 0) / 34);
       const raw = (qCSim * 0.36 + Math.max(0, distSim) * 0.16 + sem * 0.12 + ad * 0.2 + rareBoost) * qItem.priority;
       // Smooth compression avoids clamping multiple pairs at the same ceiling value
-      const score = Math.round((raw / (raw + 0.22)) * 10000) / 10000;
-      if (raw < 0.46) continue;
+      const score = isHumanQ
+        ? Math.round((raw / (raw + 0.22)) * 10000) / 10000
+        : Math.round(clamp((raw / (raw + 0.28)) * 0.96, 0, 0.78) * 10000) / 10000;
+      if (raw < (isHumanQ ? 0.46 : 0.54)) continue;
       bestForQ.push({ aiIdx, ad, sem, qCSim, score, shared });
     }
 
     bestForQ.sort((a, b) => b.score - a.score);
-    for (const hit of bestForQ.slice(0, 2)) {
+    for (const hit of bestForQ.slice(0, qUnit.provenance === 'human' ? 2 : 1)) {
       const key = unitPairKey(qUnit, units[hit.aiIdx]);
       if (seen.has(key)) continue;
       seen.add(key);
@@ -1151,20 +1181,32 @@ function computeLocalTraitVectorForName(preparedSentences, name) {
     const s = preparedSentences[i];
     if (!nameRe.test(s.text)) continue;
 
-    // Split sentence into clauses so another clause's actor ("the trembling Dough-Boy", "Ahab clung...") doesn't bleed onto `name`
+    // Split sentence into clauses so another clause's actor ("the trembling Dough-Boy", "he spared them...") doesn't bleed onto `name`
     const masked = s.text.replace(PHYSICAL_BROKEN_OBJECT_RE, ' ');
-    const clauses = masked.split(/(?:[;:—–]|,\s+(?:but|while|though|whereas|so|when)\b)/i);
+    const clauses = masked.split(/(?:[;:—–]|,\s+(?:but|while|though|whereas|so|when|s?he|they|i|we|it|who|which)\b)/i);
     let sentTraits = 0;
 
+    const passivePrepRe = new RegExp(`\\b(?:to|from|for|of|with|about|near|beside|toward|towards|before|behind|against|upon)\\s+(?:(?:poor|dear|my|his|our|the)\\s+)?${escaped}\\b(?!['’]s)`, 'i');
     for (const clause of clauses) {
       if (!nameRe.test(clause)) continue;
       const rawTokens = clause.match(/[A-Za-z'’-]+/g) || [];
       const namePositions = [];
+      let hasNonPassiveMention = false;
       for (let ti = 0; ti < rawTokens.length; ti++) {
         const cleanTok = rawTokens[ti].replace(/^['’-]+|['’-]+$/g, '').replace(/['’]s$/i, '');
-        if (cleanTok === name) namePositions.push(ti);
+        if (cleanTok === name) {
+          namePositions.push(ti);
+          const isPossessive = /['’]s$/i.test(rawTokens[ti]);
+          const prevTok = ti > 0 ? rawTokens[ti - 1].toLowerCase() : '';
+          const prev2Tok = ti > 1 ? rawTokens[ti - 2].toLowerCase() : '';
+          const isPrepObj = !isPossessive && (
+            /^(?:to|from|for|of|with|about|near|beside|toward|towards|before|behind|against|upon)$/.test(prevTok) ||
+            (/^(?:poor|dear|my|his|our|the)$/.test(prevTok) && /^(?:to|from|for|of|with|about|near|beside|toward|towards|before|behind|against|upon)$/.test(prev2Tok))
+          );
+          if (!isPrepObj) hasNonPassiveMention = true;
+        }
       }
-      if (namePositions.length === 0) continue;
+      if (namePositions.length === 0 || (!hasNonPassiveMention && passivePrepRe.test(clause))) continue;
 
       const countedIdx = new Set();
       for (const pos of namePositions) {
@@ -1805,7 +1847,7 @@ export async function generateCandidates(archive, opts = {}) {
     excludeKeys = null,
     preferences = null,
     maxPerWorkPair = 4,
-    maxPerUnit = 2,
+    maxPerUnit: maxPerUnitOpt = null,
     signals = null,
   } = opts;
 
@@ -1888,7 +1930,16 @@ export async function generateCandidates(archive, opts = {}) {
       mergedByKey.set(cand.key, { ...cand, signals: [cand.signal] });
     } else if (!prev.signals.includes(cand.signal)) {
       prev.signals.push(cand.signal);
-      prev.score = Math.min(0.96, Math.max(prev.score, cand.score) + 0.05);
+      // Do not double-boost when built-in `semantic` merely echoes the same concept axes as `argument-parallel`
+      const redundantSemantic = embData.modelTag === 'builtin-v2' && (
+        (cand.signal === 'semantic' && prev.signals.includes('argument-parallel')) ||
+        (cand.signal === 'argument-parallel' && prev.signals.includes('semantic'))
+      );
+      if (!redundantSemantic) {
+        prev.score = Math.min(0.95, Math.max(prev.score, cand.score) + 0.04);
+      } else {
+        prev.score = Math.max(prev.score, cand.score);
+      }
       const candSpec = SIGNAL_SPECIFICITY[cand.signal] || 0;
       const prevSpec = SIGNAL_SPECIFICITY[prev.signal] || 0;
       if (candSpec > prevSpec || (candSpec === prevSpec && cand.score > prev.rawScore)) {
@@ -1922,6 +1973,7 @@ export async function generateCandidates(archive, opts = {}) {
   const selectedKeys = new Set();
   const workPairCounts = new Map();
   const unitCounts = new Map();
+  const maxPerUnit = maxPerUnitOpt != null ? maxPerUnitOpt : (units.length >= 80 ? 1 : 2);
 
   const tryAccept = (cand) => {
     if (selectedKeys.has(cand.key)) return false;
@@ -1948,11 +2000,12 @@ export async function generateCandidates(archive, opts = {}) {
     const wb = sigWeights && typeof sigWeights[b] === 'number' ? sigWeights[b] : 1;
     return wb - wa || baseSignalOrder.indexOf(a) - baseSignalOrder.indexOf(b);
   });
-  for (let round = 0; round < 5 && selected.length < limit; round++) {
+  for (let round = 0; round < 8 && selected.length < limit; round++) {
     for (const sig of signalOrder) {
       if (selected.length >= limit) break;
       // Limit lowest-precision broad signals during round-robin so sharp imagery, allusion, and drift fill first
-      if ((sig === 'semantic' || sig === 'argument-parallel') && round >= 3) continue;
+      if (sig === 'semantic' && round >= 2) continue;
+      if (sig === 'argument-parallel' && round >= 4) continue;
       const arr = bySignalPool.get(sig) || [];
       while (arr.length > 0) {
         const next = arr.shift();

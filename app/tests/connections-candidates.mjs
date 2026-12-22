@@ -773,7 +773,7 @@ async function run() {
         });
         assert.ok(lateDcRes.candidates.length >= 1, `Late Divine Comedy block (${lateDcBlockId}) was unreachable`);
 
-        // Dynamically identify editorial/critical chapters in Emerson, Phaedrus, and Religio Medici
+        // Dynamically identify third-person editorial/critical chapters in Emerson, Phaedrus, and Religio Medici
         const emWork = devArchive.works.find((w) => /emerson/i.test(w.author || '') || /emerson/i.test(w.short || ''));
         const emEditorialIds = new Set(
           (emWork ? devArchive.texts.filter((t) => t.workId === emWork.id) : [])
@@ -783,14 +783,48 @@ async function run() {
         assert.ok(emEditorialIds.size >= 1, 'Expected Emerson editorial/critical chapters in dev-archive');
         const introEditorialIds = new Set(
           devArchive.texts
-            .filter((t) => /^introduction$/i.test(String(t.title || '').trim()))
+            .filter((t) => /^introduction$/i.test(String(t.title || '').trim()) && /phaedrus|religio/i.test(t.id))
             .map((t) => t.id)
         );
+        assert.ok(introEditorialIds.size >= 1, 'Expected editorial Introduction chapters in dev-archive');
         const devUnits = extractArchiveUnits(devArchive);
         for (const u of devUnits) {
           assert.ok(!emEditorialIds.has(u.textId), `Editorial chapter leaked into units: ${u.ref}`);
           assert.ok(!introEditorialIds.has(u.textId), `Editorial Introduction chapter leaked into units: ${u.ref}`);
         }
+
+        // A reader's own biological question MUST still be answered by Origin of Species (never blocked by book-to-book science guard!)
+        const waldenText = devArchive.texts.find((t) => /walden/i.test(t.id) && (t.blocks || []).length > 0);
+        assert.ok(waldenText, 'Expected Walden chapter in dev-archive');
+        const qArchive = {
+          ...devArchive,
+          annotations: [
+            ...(devArchive.annotations || []),
+            {
+              id: 'a-darwin-q',
+              workId: waldenText.workId,
+              target: waldenText.blocks[0].id,
+              kind: 'question',
+              quote: '',
+              note: 'Why do living things on islands resemble those of the nearest mainland?',
+            },
+          ],
+        };
+        const darwinQRes = await generateCandidates(qArchive, {
+          archiveDir: tmpDevCache,
+          about: 'a-darwin-q',
+          signals: ['question-answer'],
+          limit: 5,
+          useCache: true,
+        });
+        assert.ok(darwinQRes.candidates.length >= 1, 'Expected question-answer results for reader island biology question');
+        const topAnswer = darwinQRes.candidates[0].left.ref === 'a-darwin-q'
+          ? darwinQRes.candidates[0].right
+          : darwinQRes.candidates[0].left;
+        assert.ok(
+          /origin of species/i.test(topAnswer.workTitle || '') || /darwin/i.test(topAnswer.author || ''),
+          `Expected Origin of Species as top answer to reader island question, got ${topAnswer.workTitle} (${topAnswer.ref})`
+        );
 
         // Zero boilerplate phrases, critics' opinions of Emerson, or pronoun characters like "They"
         for (const c of r1.candidates) {
@@ -816,6 +850,8 @@ async function run() {
           { id: 'w-botany', title: 'Natural Varieties', author: 'Charles Naturalist', year: 1859 },
           { id: 'w-gifts', title: 'Moral Essays', author: 'Ralph Essayist', year: 1844 },
           { id: 'w-ship', title: 'The Long Voyage', author: 'Herman Sailor', year: 1851 },
+          { id: 'w-author-intro', title: 'Letters from the Coast', author: 'Jane Walker', year: 1892 },
+          { id: 'w-king-author', title: 'Chronicles of Winter', author: 'Martin King', year: 1880 },
         ],
         texts: [
           {
@@ -825,6 +861,28 @@ async function run() {
             blocks: [
               { id: 't-dial-intro:1', kind: 'p', text: 'The Dialogue on Memory is closely connected with the Symposium, and Plato introduces the subject with rhetorical irony.' },
               { id: 't-dial-intro:2', kind: 'p', text: 'In this dialogue Plato compares written records to seeds sown in gardens of Adonis.' },
+            ],
+          },
+          {
+            id: 't-author-intro',
+            workId: 'w-author-intro',
+            title: 'Introduction',
+            blocks: [
+              { id: 't-author-intro:1', kind: 'p', text: 'When I first walked the winter coast, I kept small notebooks in my coat pocket to record how tides rearrange the shingle.' },
+              { id: 't-author-intro:2', kind: 'p', text: 'I tried to describe ordinary mornings plainly, without borrowing grand manners from travel books.' },
+              { id: 't-author-intro:3', kind: 'p', text: 'I read the works of many poets by the fire, and I found criticism less useful than rain.' },
+              { id: 't-author-intro:4', kind: 'p', text: 'Before this volume was published, I revised every chapter along the harbor wall.' },
+            ],
+          },
+          {
+            id: 't-king-1',
+            workId: 'w-king-author',
+            title: 'Chapter 1',
+            blocks: [
+              { id: 't-king-1:1', kind: 'p', text: 'Winter roads froze across Normandy while heralds carried sealed dispatches between coastal garrisons.' },
+            ],
+            footnotes: [
+              { id: 't-king-1:fn1', mark: '1', paragraphs: ['The king was then absent in France with the greater part of his army and treasury.'] },
             ],
           },
           {
@@ -844,6 +902,7 @@ async function run() {
             ],
             footnotes: [
               { id: 't-gifts-1:fn1', mark: '1', paragraphs: ['Of this seventeenth-century prose writer, Essayist says: no thinker still acts more deeply on modern culture.'] },
+              { id: 't-gifts-1:fn2', mark: '2', paragraphs: ['Baron George Cuvier (1769-1832). An illustrious French naturalist and statesman who wrote on geology.'] },
             ],
           },
           {
@@ -879,7 +938,10 @@ async function run() {
 
       const units = extractArchiveUnits(noiseArchive);
       assert.equal(units.some((u) => u.textId === 't-dial-intro'), false, 'Translator/editor INTRODUCTION must be excluded');
+      assert.equal(units.some((u) => u.textId === 't-author-intro'), true, 'Author’s own first-person Introduction must be preserved');
       assert.equal(units.some((u) => u.ref === 't-gifts-1:fn1'), false, 'Third-person editorial footnote must be excluded');
+      assert.equal(units.some((u) => u.ref === 't-gifts-1:fn2'), false, 'Biographical lifespan editor glossary footnote must be excluded');
+      assert.equal(units.some((u) => u.ref === 't-king-1:fn1'), true, 'Ordinary lowercase word matching author surname ("king") must NOT drop footnote');
 
       const res = await generateCandidates(noiseArchive, { limit: 20, useCache: false });
       const botanyPair = res.candidates.find(

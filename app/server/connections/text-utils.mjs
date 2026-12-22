@@ -221,6 +221,22 @@ export function extractContentTokens(text, { includeDialogueFiller = false } = {
   return { words, tokens, stems };
 }
 
+function buildAuthorSurnameRe(workAuthor, global = false) {
+  if (!workAuthor) return null;
+  const rawParts = String(workAuthor)
+    .trim()
+    .replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\-\s]/g, ' ')
+    .split(/\s+/)
+    .filter((p) => p.length >= 4);
+  const last = rawParts.pop();
+  if (!last) return null;
+  const titled = last[0].toUpperCase() + last.slice(1).toLowerCase();
+  const upper = last.toUpperCase();
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = titled === upper ? `\\b${esc(titled)}\\b` : `\\b(?:${esc(titled)}|${esc(upper)})\\b`;
+  return new RegExp(pattern, global ? 'g' : '');
+}
+
 /**
  * Detect whether a chapter looks like edition frontmatter/backmatter/TOC/editorial commentary
  * rather than the work's own text.
@@ -232,20 +248,28 @@ export function isBoilerplateChapter(textObj, workAuthor = '') {
   if (blocks.length === 0) return true;
 
   const blockText = (b) => (b && b.lines ? b.lines.map((l) => (typeof l === 'string' ? l : (l?.text || ''))).join(' ') : String(b?.text || ''));
-  const surname = workAuthor
-    ? normalizeText(workAuthor).split(/\s+/).filter((p) => p.length >= 4).pop() || ''
-    : '';
+  const authorReSingle = buildAuthorSurnameRe(workAuthor, false);
+  const authorReGlobal = buildAuthorSurnameRe(workAuthor, true);
 
   if (title && BOILERPLATE_CHAPTER_TITLE_RE.test(title)) {
-    if (/^introduction$/i.test(title)) {
+    if (/^introduction\.?$/i.test(title)) {
       const sample = blocks.slice(0, 5).map(blockText).join(' ');
+      const explicitEditor = /\b(?:translated by|edited by|introduction by|prefatory note by|biographical (?:note|sketch)|editor['’]s note|translator['’]s (?:note|preface))\b/i.test(sample);
+      if (explicitEditor) return true;
+
+      const authorThirdPerson = authorReSingle ? authorReSingle.test(sample) : false;
+      const firstPersonI = (sample.match(/\bI\b/g) || []).length;
+      // Preserve an author's own first-person Introduction (e.g., Darwin's Origin of Species
+      // or a writer's own opening essay) even if it mentions "works of", "criticism", or "published".
+      if (firstPersonI >= 2 && !authorThirdPerson) {
+        return false;
+      }
+
       const hasEditorialCue = /\b(?:treatise|published|edition|author|born in|was written|biography|readers of|dialogues?|symposium|translator|writings? of|works? of|seventeenth century|eighteenth century|nineteenth century|literary history|criticism|commentary)\b/i.test(sample);
-      const authorThirdPerson = surname ? new RegExp(`\\b${surname}\\b`, 'i').test(sample) : false;
-      const firstPersonI = (blocks.slice(0, 3).map(blockText).join(' ').match(/\bI\b/g) || []).length;
-      if (hasEditorialCue || (authorThirdPerson && firstPersonI <= 1)) {
+      if ((hasEditorialCue && firstPersonI === 0) || (authorThirdPerson && firstPersonI <= 1)) {
         return true;
       }
-      // Fall through to general commentary checks instead of returning early
+      // Fall through to general third-person commentary check
     } else {
       return true;
     }
@@ -253,13 +277,13 @@ export function isBoilerplateChapter(textObj, workAuthor = '') {
 
   // Detect unlabeled editorial introductions/critical commentary written in third person about the work's author
   // (e.g., Jowett's introduction to Plato's Phaedrus or critics' opinions of Emerson).
-  if (surname && blocks.length >= 4) {
+  if (authorReGlobal && blocks.length >= 4) {
     const opening = blocks.slice(0, 5).map(blockText).join(' ');
-    const authorRe = new RegExp(`\\b${surname}\\b`, 'gi');
-    const authorHits = (opening.match(authorRe) || []).length;
+    const firstPersonI = (opening.match(/\bI\b/g) || []).length;
+    const authorHits = (opening.match(authorReGlobal) || []).length;
     const commentaryRe = /\b(?:dialogues?|treatise|writings? of|works? of|philosophy of|poetical works|later writings|critic|criticism|biograph|edition|translated|literary history)\b/gi;
     const commentaryHits = (opening.match(commentaryRe) || []).length;
-    if (authorHits >= 2 && commentaryHits >= 2) {
+    if (authorHits >= 2 && commentaryHits >= 2 && firstPersonI <= 1) {
       return true;
     }
   }

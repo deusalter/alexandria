@@ -16,12 +16,19 @@ function isEditorialFootnote(text, author) {
   const s = String(text || '').trim();
   if (!s) return true;
   if (/^(?:see\s+note|cf\.|compare\s+p\.|ed\.|trans\.|editor[’']s\s+note)/i.test(s)) return true;
-  const surname = author
-    ? normalizeText(author).split(/\s+/).filter((p) => p.length >= 4).pop() || ''
-    : '';
-  if (surname) {
-    // Third-person scholarly commentary citing the book's own author ("Emerson says:", "in Browne's...")
-    const refRe = new RegExp(`\\b${surname}(?:['’]s|\\s+(?:says|wrote|writes|refers|quotes|alludes|means|uses|had|was|is))\\b`, 'i');
+  // Biographical encyclopedia glossary notes added by editors ("Baron George Cuvier (1769-1832). An illustrious...")
+  if (/^[A-Z][^\n]{1,70}\((?:c\.\s*)?\d{3,4}\s*[-–—]\s*\d{3,4}\)\.?/.test(s)) return true;
+  const rawParts = author
+    ? String(author).trim().replace(/[^A-Za-zÀ-ÖØ-öø-ÿ'\-\s]/g, ' ').split(/\s+/).filter((p) => p.length >= 4)
+    : [];
+  const last = rawParts.pop() || '';
+  if (last) {
+    // Match surname case-sensitively (TitleCase or ALLCAPS) so ordinary lowercase words like "king" are never dropped
+    const titled = last[0].toUpperCase() + last.slice(1).toLowerCase();
+    const upper = last.toUpperCase();
+    const esc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const namePat = titled === upper ? esc(titled) : `(?:${esc(titled)}|${esc(upper)})`;
+    const refRe = new RegExp(`\\b${namePat}(?:['’]s|\\s+(?:says|wrote|writes|refers|quotes|alludes|means|uses|had|was|is))\\b`);
     if (refRe.test(s)) return true;
   }
   return false;

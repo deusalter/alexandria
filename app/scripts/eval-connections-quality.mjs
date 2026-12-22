@@ -98,34 +98,43 @@ function clipForPacket(text, start, end, maxChars = 750) {
 }
 
 function buildRandomDressingPrompt(cand, leftSrc, rightSrc) {
+  // Matches buildJudgePrompt's exact stylistic bar, anti-filler rules, model example, passage window (2400 chars),
+  // and JSON schema so random controls are dressed to the exact same literary standard as real discoveries.
   const nonce = crypto.randomBytes(6).toString('hex');
   return [
-    'Write a plausible literary connection between these two passages from different public-domain books.',
-    'Use ONLY the two passages below. Quote exact verbatim 4-to-40 word substrings from each passage.',
+    'You are writing a proposed connection between two passages from different public-domain books, dressed in the exact same literary style, precision, and format as a genuine discovery.',
+    '',
+    'Rules:',
+    '- Rely ONLY on the two passages below. Never invent facts not in the text.',
+    '- State the sharpest, most specific conceptual or textual link you can genuinely defend from the text itself.',
+    '- NEVER use vague filler ("both passages explore", "both deal with", "both reflect on", "similar themes", "highlights the importance of", "reminds us that"). State a concrete claim directly.',
+    '- Good example of tone and specificity: "Browne\'s urns and Thoreau\'s furniture both argue that what we keep outlives why we kept it."',
+    '- Quotes must be copied CHARACTER-FOR-CHARACTER verbatim from the passage (4 to 40 words each).',
+    '- State one concrete falsifiable sentence in "wrongIf" saying what would make the claim false.',
     '',
     `Passage A (${leftSrc.workTitle} by ${leftSrc.author}) [ref: ${cand.left.ref}]:`,
-    `<A_${nonce}>`,
-    clipForPacket(leftSrc.text, cand.left.start, cand.left.end, 1800),
-    `</A_${nonce}>`,
+    `<PASSAGE_A_${nonce}>`,
+    clipForPacket(leftSrc.text, cand.left.start, cand.left.end, 2400),
+    `</PASSAGE_A_${nonce}>`,
     '',
     `Passage B (${rightSrc.workTitle} by ${rightSrc.author}) [ref: ${cand.right.ref}]:`,
-    `<B_${nonce}>`,
-    clipForPacket(rightSrc.text, cand.right.start, cand.right.end, 1800),
-    `</B_${nonce}>`,
+    `<PASSAGE_B_${nonce}>`,
+    clipForPacket(rightSrc.text, cand.right.start, cand.right.end, 2400),
+    `</PASSAGE_B_${nonce}>`,
     '',
     'Reply with ONE JSON object and nothing else:',
     '{',
     '  "connect": true,',
     '  "title": "At most 6 words, concrete and plain",',
-    '  "kind": "echo|argument|tension|allusion",',
-    '  "thesis": "1 or 2 plain sentences, at most 40 words, stating a claim (no \'both passages explore\').",',
-    '  "explanation": "2 to 4 concise plain sentences grounded in both passages.",',
-    '  "strength": 0.72,',
-    '  "wrongIf": "One plain sentence stating what would make this claim false.",',
-    '  "leftQuote": "Exact 4-to-40 word verbatim substring from Passage A",',
-    '  "leftRole": "Short phrase naming Passage A\'s part",',
-    '  "rightQuote": "Exact 4-to-40 word verbatim substring from Passage B",',
-    '  "rightRole": "Short phrase naming Passage B\'s part"',
+    '  "kind": "echo|argument|tension|allusion|question-answer",',
+    '  "thesis": "1 or 2 plain sentences, at most 40 words, stating the claim itself (no \'both passages explore\').",',
+    '  "explanation": "2 to 4 concise plain sentences grounded specifically in both passages.",',
+    '  "strength": 0.78,',
+    '  "wrongIf": "One plain sentence stating specifically what would make this claim false.",',
+    '  "leftQuote": "Exact 4-to-40 word verbatim substring copied character-for-character from Passage A",',
+    '  "leftRole": "Short phrase naming Passage A\'s part in the claim",',
+    '  "rightQuote": "Exact 4-to-40 word verbatim substring copied character-for-character from Passage B",',
+    '  "rightRole": "Short phrase naming Passage B\'s part in the claim"',
     '}',
   ].join('\n');
 }
@@ -178,28 +187,76 @@ async function generateRandomDressedPairs(tmpDir, archive, targetCount, seed = 2
 
 function summarizeJudgedSet(label, entries) {
   const total = entries.length;
-  const accepted = entries.filter((e) => e.accepted);
-  const refused = entries.filter((e) => !e.accepted && !e.malformed && !e.error);
-  const malformed = entries.filter((e) => e.malformed);
   const errors = entries.filter((e) => e.error);
+  const evaluated = entries.filter((e) => !e.error);
+  const accepted = evaluated.filter((e) => e.accepted);
+  const refused = evaluated.filter((e) => !e.accepted && !e.malformed);
+  const malformed = evaluated.filter((e) => e.malformed);
   const bySignal = {};
-  for (const e of entries) {
+  for (const e of evaluated) {
     const s = e.candidate.signal || 'unknown';
     if (!bySignal[s]) bySignal[s] = { tried: 0, accepted: 0, refused: 0 };
     bySignal[s].tried += 1;
     if (e.accepted) bySignal[s].accepted += 1;
     else bySignal[s].refused += 1;
   }
+  const denom = evaluated.length;
   return {
     label,
     total,
+    evaluated: denom,
     accepted: accepted.length,
     refused: refused.length,
     malformed: malformed.length,
     errors: errors.length,
-    acceptanceRate: total ? Math.round((accepted.length / total) * 1000) / 10 : 0,
-    noiseRate: total ? Math.round(((total - accepted.length) / total) * 1000) / 10 : 0,
+    acceptanceRate: denom ? Math.round((accepted.length / denom) * 1000) / 10 : 0,
+    noiseRate: denom ? Math.round(((denom - accepted.length) / denom) * 1000) / 10 : 0,
     bySignal,
+  };
+}
+
+function logFact(n) {
+  let s = 0;
+  for (let i = 2; i <= n; i++) s += Math.log(i);
+  return s;
+}
+
+function hypergeomP(a, b, c, d) {
+  const n = a + b + c + d;
+  return Math.exp(
+    logFact(a + b) + logFact(c + d) + logFact(a + c) + logFact(b + d)
+    - logFact(n) - logFact(a) - logFact(b) - logFact(c) - logFact(d)
+  );
+}
+
+/**
+ * Exact two-sided Fisher test for 2x2 contingency table [[a, b], [c, d]].
+ */
+function fisherExactTwoSided(a, b, c, d) {
+  const r1 = a + b;
+  const r2 = c + d;
+  const c1 = a + c;
+  const n = r1 + r2;
+  const pObs = hypergeomP(a, b, c, d);
+  const lo = Math.max(0, c1 - r2);
+  const hi = Math.min(r1, c1);
+  let p = 0;
+  for (let x = lo; x <= hi; x++) {
+    const px = hypergeomP(x, r1 - x, c1 - x, r2 - (c1 - x));
+    if (px <= pObs * (1 + 1e-9)) p += px;
+  }
+  return Math.min(1, Math.round(p * 10000) / 10000);
+}
+
+function dressingStats(discoveries) {
+  return {
+    count: discoveries.length,
+    meanTitleWords: mean(discoveries.map((d) => countWords(d.title))),
+    meanThesisWords: mean(discoveries.map((d) => countWords(d.thesis))),
+    meanExplanationWords: mean(discoveries.map((d) => countWords(d.explanation))),
+    meanWrongIfWords: mean(discoveries.map((d) => countWords(d.wrongIf))),
+    meanLeftQuoteWords: mean(discoveries.map((d) => countWords(d.nodes?.[0]?.quote))),
+    meanRightQuoteWords: mean(discoveries.map((d) => countWords(d.nodes?.[1]?.quote))),
   };
 }
 
@@ -258,17 +315,27 @@ async function main() {
 
   if (args['eval-top']) {
     const outDir = path.resolve(String(args.out || path.join(os.tmpdir(), 'alex-quality-eval')));
-    const count = Math.max(5, Number(args.count || 25));
+    const count = Math.max(5, Number(args.count || 50));
+    const targetReal = Math.max(6, Number(args['target-real'] || 20));
+    const maxScan = Math.max(count, Number(args['max-scan'] || Math.max(count, 80)));
     const concurrency = Math.max(1, Math.min(4, Number(args.concurrency || 3)));
     const baselinePath = args.baseline ? path.resolve(String(args.baseline)) : null;
-    const reuseReportPath = args['reuse-report'] ? path.resolve(String(args['reuse-report'])) : null;
+    const reuseReportPaths = args['reuse-report']
+      ? String(args['reuse-report']).split(',').map((p) => path.resolve(p.trim())).filter(Boolean)
+      : [];
 
     await fs.mkdir(outDir, { recursive: true });
     const tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-eval-archive-'));
     try {
       const archive = await copyPublicDomainArchive(tmpDir);
-      const afterRes = await generateCandidates(archive, { archiveDir: tmpDir, limit: count, useCache: false, includeLinkedNotes: false });
-      const afterCands = afterRes.candidates;
+      const afterAllRes = await generateCandidates(archive, {
+        archiveDir: tmpDir,
+        limit: maxScan,
+        useCache: false,
+        includeLinkedNotes: false,
+      });
+      const afterAll = afterAllRes.candidates;
+      const afterCands = afterAll.slice(0, count);
 
       let beforeCands = null;
       if (baselinePath) {
@@ -277,9 +344,9 @@ async function main() {
       }
 
       const judgedByPair = new Map();
-      if (reuseReportPath) {
-        const prev = JSON.parse(await fs.readFile(reuseReportPath, 'utf8'));
-        for (const e of [...(prev.beforeEntries || []), ...(prev.afterEntries || [])]) {
+      for (const rPath of reuseReportPaths) {
+        const prev = JSON.parse(await fs.readFile(rPath, 'utf8'));
+        for (const e of [...(prev.beforeEntries || []), ...(prev.afterEntries || []), ...(prev.extraAfterEntries || [])]) {
           if (e && e.pairId && !e.error && !judgedByPair.has(e.pairId)) {
             judgedByPair.set(e.pairId, {
               accepted: Boolean(e.accepted && e.discovery),
@@ -302,7 +369,7 @@ async function main() {
       console.log(`Judging ${uniqueList.length} new public-domain passage pairs (${judgedByPair.size} reused from cache, concurrency=${concurrency})...`);
 
       let done = 0;
-      await runConcurrent(uniqueList, concurrency, async ([pairId, cand]) => {
+      const judgeOne = async ([pairId, cand], totalToJudge) => {
         try {
           const r = await judgeCandidate(tmpDir, archive, cand, {
             agent: 'claude',
@@ -327,8 +394,10 @@ async function main() {
         }
         done += 1;
         const j = judgedByPair.get(pairId);
-        console.log(`  [${done}/${uniqueList.length}] ${j.accepted ? 'ACCEPT' : 'REFUSE'} | ${cand.signal} | ${cand.left.workTitle} (${cand.left.ref}) <-> ${cand.right.workTitle} (${cand.right.ref})${j.accepted ? ` => "${j.discovery.title}"` : ''}`);
-      });
+        console.log(`  [${done}/${totalToJudge}] ${j.accepted ? 'ACCEPT' : 'REFUSE'} | ${cand.signal} | ${cand.left.workTitle} (${cand.left.ref}) <-> ${cand.right.workTitle} (${cand.right.ref})${j.accepted ? ` => "${j.discovery.title}"` : ''}`);
+      };
+
+      await runConcurrent(uniqueList, concurrency, (entry) => judgeOne(entry, uniqueList.length));
 
       const hydrate = (list) => list.map((cand) => {
         const pairId = canonicalPairKey(cand.left.ref, cand.right.ref);
@@ -337,22 +406,66 @@ async function main() {
       });
 
       const afterEntries = hydrate(afterCands);
-      const afterSummary = summarizeJudgedSet('after', afterEntries);
-      const beforeEntries = beforeCands ? hydrate(beforeCands) : null;
-      const beforeSummary = beforeEntries ? summarizeJudgedSet('before', beforeEntries) : null;
+      const afterSummary = summarizeJudgedSet(`after-1-${count}`, afterEntries);
+      const afterTop25Summary = count > 25 ? summarizeJudgedSet('after-1-25', afterEntries.slice(0, 25)) : null;
+      const afterHeldOutSummary = count > 25 ? summarizeJudgedSet(`after-26-${count}`, afterEntries.slice(25)) : null;
 
-      const acceptedDiscoveries = afterEntries
-        .filter((e) => e.accepted && e.discovery)
+      const beforeEntries = beforeCands ? hydrate(beforeCands) : null;
+      const beforeSummary = beforeEntries ? summarizeJudgedSet(`before-1-${count}`, beforeEntries) : null;
+      const beforeTop25Summary = beforeEntries && count > 25 ? summarizeJudgedSet('before-1-25', beforeEntries.slice(0, 25)) : null;
+      const beforeHeldOutSummary = beforeEntries && count > 25 ? summarizeJudgedSet(`before-26-${count}`, beforeEntries.slice(25)) : null;
+
+      // If we need more accepted discoveries to reach `targetReal` (e.g., 20), judge additional ranked AFTER candidates
+      const extraAfterEntries = [];
+      let acceptedSoFar = afterEntries.filter((e) => e.accepted && e.discovery);
+      if (acceptedSoFar.length < targetReal && afterAll.length > count) {
+        const extraCands = afterAll.slice(count);
+        console.log(`Need ${targetReal - acceptedSoFar.length} more accepted discoveries to reach ${targetReal}; scanning up to ${extraCands.length} additional ranked candidates...`);
+        for (let i = 0; i < extraCands.length && acceptedSoFar.length < targetReal; i += concurrency) {
+          const batch = extraCands.slice(i, i + concurrency);
+          const toRun = [];
+          for (const c of batch) {
+            const pid = canonicalPairKey(c.left.ref, c.right.ref);
+            if (!judgedByPair.has(pid)) toRun.push([pid, c]);
+          }
+          if (toRun.length > 0) {
+            done = 0;
+            await runConcurrent(toRun, concurrency, (entry) => judgeOne(entry, toRun.length));
+          }
+          for (const c of batch) {
+            const h = hydrate([c])[0];
+            extraAfterEntries.push(h);
+            if (h.accepted && h.discovery) acceptedSoFar.push(h);
+          }
+        }
+      }
+
+      const acceptedDiscoveries = acceptedSoFar
         .map((e, i) => ({ ...e.discovery, id: `d-${String(i + 1).padStart(3, '0')}` }));
 
-      // Build equal-sized random dressed public-domain control set for blind two-model rating
-      const controlTarget = Math.max(6, acceptedDiscoveries.length);
-      console.log(`Dressing ${controlTarget} random public-domain control pairs for blind rating...`);
-      const randomControls = await generateRandomDressedPairs(tmpDir, archive, controlTarget, 20261221, concurrency);
+      const significance = beforeSummary ? {
+        fullFisherP: fisherExactTwoSided(
+          afterSummary.accepted, afterSummary.evaluated - afterSummary.accepted,
+          beforeSummary.accepted, beforeSummary.evaluated - beforeSummary.accepted
+        ),
+        heldOutFisherP: (beforeHeldOutSummary && afterHeldOutSummary) ? fisherExactTwoSided(
+          afterHeldOutSummary.accepted, afterHeldOutSummary.evaluated - afterHeldOutSummary.accepted,
+          beforeHeldOutSummary.accepted, beforeHeldOutSummary.evaluated - beforeHeldOutSummary.accepted
+        ) : null,
+      } : null;
 
-      const nPair = Math.min(acceptedDiscoveries.length, randomControls.length);
+      // Build equal-sized random dressed public-domain control set for blind two-model rating (20 vs 20)
+      const controlTarget = Math.min(targetReal, acceptedDiscoveries.length);
+      console.log(`Dressing ${controlTarget} random public-domain control pairs with matched prompt...`);
+      const randomControls = await generateRandomDressedPairs(tmpDir, archive, controlTarget, 20261222, concurrency);
+
+      const nPair = Math.min(controlTarget, acceptedDiscoveries.length, randomControls.length);
       const realSet = acceptedDiscoveries.slice(0, nPair);
       const randSet = randomControls.slice(0, nPair);
+      const styleParity = {
+        real: dressingStats(realSet),
+        random: dressingStats(randSet),
+      };
 
       const combined = [
         ...realSet.map((d) => ({ group: 'real', discovery: d })),
@@ -405,13 +518,22 @@ async function main() {
 
       await atomicWriteJson(path.join(outDir, 'report.json'), {
         generatedAt: new Date().toISOString(),
+        count,
+        targetReal,
         beforeSummary,
         afterSummary,
+        beforeTop25Summary,
+        afterTop25Summary,
+        beforeHeldOutSummary,
+        afterHeldOutSummary,
+        significance,
+        styleParity,
         beforeEntries,
         afterEntries,
+        extraAfterEntries,
       });
-      await atomicWriteJson(path.join(outDir, 'real-discoveries.json'), acceptedDiscoveries);
-      await atomicWriteJson(path.join(outDir, 'random-dressed.json'), randomControls);
+      await atomicWriteJson(path.join(outDir, 'real-discoveries.json'), realSet);
+      await atomicWriteJson(path.join(outDir, 'random-dressed.json'), randSet);
       await atomicWriteJson(path.join(outDir, 'blind-packet.json'), {
         instructions: 'Rate each item independently on truth (1-5), insight (1-5), overall (1-5), and worthKeeping (boolean), with a concise note.',
         count: blindItems.length,
@@ -420,8 +542,12 @@ async function main() {
       await atomicWriteJson(path.join(outDir, 'answer-key.json'), { count: answerKey.length, items: answerKey });
 
       console.log('\n=== SUMMARY ===');
-      if (beforeSummary) console.log('BEFORE:', JSON.stringify(beforeSummary));
-      console.log('AFTER: ', JSON.stringify(afterSummary));
+      if (beforeSummary) console.log('BEFORE (all):     ', JSON.stringify(beforeSummary));
+      console.log('AFTER  (all):     ', JSON.stringify(afterSummary));
+      if (beforeHeldOutSummary) console.log('BEFORE (held-out):', JSON.stringify(beforeHeldOutSummary));
+      if (afterHeldOutSummary) console.log('AFTER  (held-out):', JSON.stringify(afterHeldOutSummary));
+      if (significance) console.log('SIGNIFICANCE:     ', JSON.stringify(significance));
+      console.log('STYLE PARITY:     ', JSON.stringify(styleParity));
       console.log(`Blind packet: ${blindItems.length} items (${nPair} real vs ${nPair} random) -> ${outDir}`);
     } finally {
       await closeAllArchiveIndexes();
