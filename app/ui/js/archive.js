@@ -94,13 +94,6 @@ export function known(id) {
 // ---------- reading it again ----------
 let writes = 0;                  // notes or conversations changed here
 let reading = Promise.resolve(); // one reading at a time, in the order they were asked for
-const keptSummons = new Map();   // conversations written here, so a lagging corpus never reverts them
-
-const turnCountOf = s =>
-  Array.isArray(s && s.turns) && s.turns.length
-    ? s.turns.length
-    : ((s && (s.prompt || (Array.isArray(s.response) ? s.response.length : s.response))) ? 2 : 0) +
-      (Array.isArray(s && s.followups) ? s.followups.length : 0);
 
 /** Reads the archive again into the same A, so everything holding A sees what is new.
     changes says what was written, when the caller knows. */
@@ -139,29 +132,6 @@ async function readAgain(changes) {
     inUse.forEach(id => fresh.pinText(id));
   } while (at !== writes);
   fresh.works.forEach(nameless);
-  if (keptSummons.size && Array.isArray(fresh.summons)) {
-    let added = false;
-    for (const [id, kept] of keptSummons) {
-      const inFresh = fresh.get(id);
-      if (!inFresh) {
-        if (kept._seen) keptSummons.delete(id);
-        else {
-          const { _seen: _, ...plain } = kept;
-          fresh.summons.push({ ...plain, turns: kept.turns ? kept.turns.map(t => ({ ...t })) : undefined });
-          added = true;
-        }
-      } else {
-        kept._seen = true;
-        const freshN = turnCountOf(inFresh), keptN = turnCountOf(kept);
-        if (freshN > keptN) keptSummons.delete(id);
-        else if (keptN > freshN || (kept.turns && !inFresh.turns)) {
-          const { _seen: _, ...plain } = kept;
-          Object.assign(inFresh, plain, { turns: kept.turns ? kept.turns.map(t => ({ ...t })) : inFresh.turns });
-        }
-      }
-    }
-    if (added) fresh.reindex();
-  }
   const descs = Object.getOwnPropertyDescriptors(fresh);
   for (const key of Object.keys(descs)) {
     const have = Object.getOwnPropertyDescriptor(A, key);
@@ -173,28 +143,16 @@ async function readAgain(changes) {
   return A;
 }
 
-/** Puts a conversation the server has just written into A.summons at once, so opening it again has the newest
-    turns before refresh() finishes (and an older corpus read cannot revert it). With null, removes it. */
+/** Puts a server-saved conversation summary into A.summons at once (without turns, so reopening still fetches
+    live/full state from the server), and bumps writes so an older in-flight refresh() re-reads instead of reverting it. */
 export function putSummons(id, summons) {
-  if (!id) return;
+  if (!id || !summons) return;
   writes++;
   const have = A.get(id);
-  if (!summons) {
-    keptSummons.delete(id);
-    if (have && Array.isArray(A.summons)) {
-      const i = A.summons.indexOf(have);
-      if (i >= 0) A.summons.splice(i, 1);
-      A.reindex();
-    }
-    return;
-  }
-  const prev = keptSummons.get(id);
-  const copy = { ...summons, id, ...(Array.isArray(summons.turns) ? { turns: summons.turns.map(t => ({ ...t })) } : {}) };
-  keptSummons.set(id, { ...copy, _seen: Boolean(prev && prev._seen) });
-  if (have) Object.assign(have, copy);
+  if (have) Object.assign(have, summons);
   else {
     if (!Array.isArray(A.summons)) A.summons = [];
-    A.summons.push(copy);
+    A.summons.push({ id, ...summons });
     A.reindex();
   }
 }
