@@ -187,6 +187,32 @@ try {
     await open('Garden/Planting plan.md');
   });
 
+  await runner.check('private goes for all in a folder, and agents may read all of it only when you say all', async () => {
+    fs.mkdirSync(path.join(root, 'Garden', 'Beds', 'North'), { recursive: true });
+    const may = async folder => (await (await fetch(srv.baseUrl + '/api/notes/tree?folder=' + encodeURIComponent(folder), { headers: srv.headers })).json()).allowAgents;
+    const choose = async (label, now) => {
+      await at('/f/Garden');
+      await page.click('.nc-here .nc-more, .nc-more');
+      await page.locator('.mind-menu button', { hasText: label }).last().click();
+      await waitForCondition(async () => String([await may('Garden'), await may('Garden/Beds/North')]) === now, label);
+    };
+    await choose(/^Private$/, 'false,false');
+    await fetch(srv.baseUrl + '/api/notes/privacy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...srv.headers },
+      body: JSON.stringify({ folder: 'Garden/Beds', allowAgents: true }),
+    });
+    must((await may('Garden/Beds/North')) === true, 'a folder inside cannot be opened alone');
+    await choose(/^Private$/, 'false,false');
+    await fetch(srv.baseUrl + '/api/notes/privacy', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', ...srv.headers },
+      body: JSON.stringify({ folder: 'Garden/Beds', allowAgents: false }),
+    });
+    await choose(/^Agents may read$/, 'true,false');
+    await choose(/^Agents may read all of it$/, 'true,true');
+  });
+
   await runner.check('a note that is slow has its name, and one that could not be read is asked for again', async () => {
     let how = 'slow',
       go;
