@@ -11,6 +11,13 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { failingChecksOf } from '../scripts/sweep-report.mjs';
+import {
+  DEFAULT_BROWSER_PLACES,
+  DEFAULT_MIN_FREE_BYTES,
+  createResourceGuard,
+  createSlotQueue,
+  isBrowserSuite,
+} from './helpers/run-guard.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.resolve(DIR, '..');
@@ -68,34 +75,32 @@ if (listOnly) { console.log(suites.join('\n')); process.exit(0); }
 // A place is a file naming the run that holds it, for as long as one suite takes. One left behind by a run that has
 // gone, or older than a suite may take, is free, so a wait always ends.
 const LONGEST = 300000;
-const PLACES = path.join(os.tmpdir(), 'alexandria-test-places');
-const places = Math.max(1, Number(process.env.ALEX_TEST_PLACES) || Math.max(4, Math.round(os.cpus().length / 4)));
-const mine = new Set(); let told = false;
-process.on('exit', () => { for (const file of mine) leave(file); });
-function leave(file) { mine.delete(file); try { if (fs.readFileSync(file, 'utf8') === String(process.pid)) fs.rmSync(file); } catch { /* already gone */ } }
-function isFree(file) {
-  try {
-    const age = Date.now() - fs.statSync(file).mtimeMs; const pid = Number(fs.readFileSync(file, 'utf8'));
-    if (age > LONGEST + 60000) return true;
-    if (!pid) return age > 5000;
-    process.kill(pid, 0); return false;
-  } catch (e) { return e.code === 'ESRCH'; }
-}
-async function takePlace() {
-  if (process.env.CI) return null;
-  fs.mkdirSync(PLACES, { recursive: true });
-  for (;;) {
-    for (let i = 0; i < places; i++) {
-      const file = path.join(PLACES, String(i));
-      // Either step can lose to another run doing the same; then this place is not ours.
-      try { if (fs.existsSync(file) && isFree(file)) fs.rmSync(file, { force: true });
-        fs.writeFileSync(file, String(process.pid), { flag: 'wx' }); } catch { continue; }
-      mine.add(file); return file;
-    }
-    if (!told) { told = true; console.log(`waiting: ${places} suites are running on this computer`); }
-    await new Promise((r) => setTimeout(r, 300 + Math.random() * 400));
-  }
-}
+const generalPlaces = createSlotQueue({
+  dir: process.env.ALEX_TEST_PLACES_DIR || path.join(os.tmpdir(), 'alexandria-test-places'),
+  limit: Math.max(1, Number(process.env.ALEX_TEST_PLACES) || Math.max(4, Math.round(os.cpus().length / 4))),
+  staleMs: LONGEST + 60000,
+  label: 'suites',
+});
+const browserPlaces = createSlotQueue({
+  dir: process.env.ALEX_TEST_BROWSER_PLACES_DIR || path.join(os.tmpdir(), 'alexandria-browser-places'),
+  limit: Math.max(1, Number(process.env.ALEX_TEST_BROWSER_PLACES) || DEFAULT_BROWSER_PLACES),
+  staleMs: LONGEST + 60000,
+  label: 'browser suites',
+});
+const hasMinFree = process.env.ALEX_TEST_MIN_FREE_GB !== undefined && process.env.ALEX_TEST_MIN_FREE_GB !== '';
+const minFreeEnv = hasMinFree ? Number(process.env.ALEX_TEST_MIN_FREE_GB) : NaN;
+const hasMaxWait = process.env.ALEX_TEST_MAX_WAIT_MS !== undefined && process.env.ALEX_TEST_MAX_WAIT_MS !== '';
+const maxWaitEnv = hasMaxWait ? Number(process.env.ALEX_TEST_MAX_WAIT_MS) : NaN;
+const resourceGuard = createResourceGuard({
+  minFreeBytes: Number.isFinite(minFreeEnv) && minFreeEnv >= 0
+    ? Math.round(minFreeEnv * 1024 ** 3)
+    : Math.min(DEFAULT_MIN_FREE_BYTES, Math.floor(os.totalmem() * 0.5)),
+  ...(Number.isFinite(maxWaitEnv) && maxWaitEnv > 0 ? { maxWaitMs: maxWaitEnv } : {}),
+});
+const releasePlaces = () => { browserPlaces.releaseAll(); generalPlaces.releaseAll(); resourceGuard.stopSampling(); };
+process.on('exit', releasePlaces);
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { releasePlaces(); process.exit(sig === 'SIGINT' ? 130 : 143); });
+if (!process.env.CI) resourceGuard.startSampling();
 
 const seeded = spawnSync(process.execPath, [path.join(APP, 'scripts', 'seed.mjs')], { encoding: 'utf8' });
 if (seeded.status !== 0) { console.log(seeded.stdout + seeded.stderr); process.exit(1); }
@@ -148,8 +153,14 @@ for (let round = 1; round <= repeat; round++) {
   const worker = async () => {
     while (queue.length) {
       const file = queue.shift();
-      const place = await takePlace(); // the suite first: with none left there is nothing to wait for
+      let browserPlace = null;
+      let place = null;
       try {
+        if (!process.env.CI) {
+          if (isBrowserSuite(file)) browserPlace = await browserPlaces.acquire();
+          place = await generalPlaces.acquire();
+          await resourceGuard.waitForResources();
+        }
         const { ok, ms, failingChecks } = await run(file, round);
         const st = stats.get(file);
         st.sumMs += ms;
@@ -162,7 +173,8 @@ for (let round = 1; round <= repeat; round++) {
         }
         writeReport();
       } finally {
-        if (place) leave(place);
+        if (place) generalPlaces.release(place);
+        if (browserPlace) browserPlaces.release(browserPlace);
       }
     }
   };

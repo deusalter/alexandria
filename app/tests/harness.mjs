@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { aggregateReports, failingChecksOf, formatSweepMarkdown } from '../scripts/sweep-report.mjs';
+import { createResourceGuard, createSlotQueue, isBrowserSuite } from './helpers/run-guard.mjs';
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 let failed = 0;
@@ -140,6 +141,128 @@ await check('waits hold out on GitHub, and give up when told to on your computer
   const [there, here] = await Promise.all([{ CI: 'true' }, { CI: '' }].map((env) => node(['--input-type=module', '-e', waits], env)));
   assert.equal(there.out, Array(5).fill('held out').join());
   assert.equal(here.out, Array(5).fill('gave up').join());
+});
+
+await check('run-guard caps browser slots across worktrees, clears dead PIDs, waits for RAM/CPU up to the cap, and skips on CI', async () => {
+  assert.equal(isBrowserSuite('ui-reader-page.mjs'), true);
+  assert.equal(isBrowserSuite('harness.mjs'), true);
+  assert.equal(isBrowserSuite('old-archive.mjs'), false);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-guard-test-'));
+  try {
+    // 1. Shared slot queue clears dead PIDs and makes a 3rd caller wait until one releases.
+    const slotDir = path.join(tmp, 'browser-slots');
+    fs.mkdirSync(slotDir, { recursive: true });
+    fs.writeFileSync(path.join(slotDir, '0'), '999999'); // dead process left behind
+    const livePids = new Set([1001, 1002, 1003]);
+    const logs = [];
+    const q1 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1001, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
+    const q2 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1002, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
+    const q3 = createSlotQueue({ dir: slotDir, limit: 2, pid: 1003, label: 'browser suites', pollMs: 10, jitterMs: 0, isAlive: (p) => livePids.has(p), log: (m) => logs.push(m) });
+    const s1 = await q1.acquire();
+    const s2 = await q2.acquire();
+    let gotThird = false;
+    const p3 = q3.acquire().then((f) => { gotThird = true; return f; });
+    await new Promise((r) => setTimeout(r, 35));
+    assert.equal(gotThird, false, 'third browser suite must wait while both slots are held');
+    assert.ok(logs.some((l) => /waiting: 2 browser suites are running on this computer/.test(l)), `missing wait line: ${logs}`);
+    q1.release(s1);
+    const s3 = await p3;
+    assert.equal(gotThird, true);
+    q2.release(s2);
+    q3.release(s3);
+
+    // 2. Resource guard waits while memory < 8 GB free and resumes once memory rises, logging one line.
+    let clock = 0;
+    let freeBytes = 4 * 1024 ** 3;
+    let cpuTotal = 1000;
+    let cpuIdle = 500;
+    const memLogs = [];
+    const memGuard = createResourceGuard({
+      minFreeBytes: 8 * 1024 ** 3,
+      maxWaitMs: 180_000,
+      pollMs: 1000,
+      freemem: () => freeBytes,
+      cpus: () => [{ times: { user: cpuTotal - cpuIdle, nice: 0, sys: 0, idle: cpuIdle, irq: 0 } }],
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        cpuTotal += 100;
+        cpuIdle += 50;
+        if (clock >= 3000) freeBytes = 10 * 1024 ** 3;
+      },
+      log: (m) => memLogs.push(m),
+    });
+    const memRes = await memGuard.waitForResources();
+    assert.deepEqual(memRes, { waited: true, timedOut: false });
+    assert.equal(clock, 3000);
+    assert.equal(memLogs.length, 1);
+    assert.match(memLogs[0], /^waiting: 4\.0 GB free \(< 8\.0 GB\), up to 3m$/);
+
+    // 3. Resource guard waits when CPU has been >= 95% full for 10 s, and goes on anyway after 3 minutes.
+    clock = 0;
+    cpuTotal = 1000;
+    cpuIdle = 500;
+    const cpuLogs = [];
+    const cpuGuard = createResourceGuard({
+      minFreeBytes: 8 * 1024 ** 3,
+      cpuFullMs: 10_000,
+      maxWaitMs: 180_000,
+      pollMs: 1000,
+      freemem: () => 16 * 1024 ** 3,
+      cpus: () => [{ times: { user: cpuTotal - cpuIdle, nice: 0, sys: 0, idle: cpuIdle, irq: 0 } }],
+      now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        cpuTotal += 100;
+        cpuIdle += 1; // 99% busy continuously
+      },
+      log: (m) => cpuLogs.push(m),
+    });
+    // 9 seconds full should not wait yet.
+    for (let i = 0; i < 9; i++) {
+      clock += 1000;
+      cpuTotal += 100;
+      cpuIdle += 1;
+      cpuGuard.sampleCpu(clock);
+    }
+    assert.deepEqual(await cpuGuard.waitForResources(), { waited: false, timedOut: false });
+    // Reaching 10 seconds full triggers waiting up to 3 minutes, then goes on anyway.
+    clock += 1000;
+    cpuTotal += 100;
+    cpuIdle += 1;
+    cpuGuard.sampleCpu(clock);
+    const capRes = await cpuGuard.waitForResources();
+    assert.deepEqual(capRes, { waited: true, timedOut: true });
+    assert.equal(clock, 190_000);
+    assert.equal(cpuLogs.length, 1);
+    assert.match(cpuLogs[0], /^waiting: processor full for 10s, up to 3m$/);
+
+    // 4. End-to-end run.mjs waits and prints one line when free RAM is below threshold, and skips both on CI.
+    const placesDir = path.join(tmp, 'e2e-places');
+    const browserDir = path.join(tmp, 'e2e-browser');
+    const waitRun = await node(['run.mjs', 'old-archive.mjs'], {
+      CI: '',
+      ALEX_TEST_PLACES_DIR: placesDir,
+      ALEX_TEST_BROWSER_PLACES_DIR: browserDir,
+      ALEX_TEST_MIN_FREE_GB: '999999',
+      ALEX_TEST_MAX_WAIT_MS: '60',
+    });
+    assert.equal(waitRun.code, 0, waitRun.out);
+    assert.match(waitRun.out, /waiting: .* GB free \(< 999999\.0 GB\)/);
+
+    const ciRun = await node(['run.mjs', 'old-archive.mjs'], {
+      CI: 'true',
+      ALEX_TEST_PLACES_DIR: placesDir,
+      ALEX_TEST_BROWSER_PLACES_DIR: browserDir,
+      ALEX_TEST_MIN_FREE_GB: '999999',
+      ALEX_TEST_MAX_WAIT_MS: '5000',
+    });
+    assert.equal(ciRun.code, 0, ciRun.out);
+    assert.doesNotMatch(ciRun.out, /^waiting:/m);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 console.log(`failed: ${failed}`);
