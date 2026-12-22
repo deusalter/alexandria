@@ -286,5 +286,5 @@ html[data-light=night] .z-leaf { box-shadow: 0 0 0 1px #2a2927; }
 html[data-theme=zwischenraum] { --page-fade: 0px; }
 
 /* People: the leaf is as wide as the lines on it */
-html[data-theme=zwischenraum] .writing-page.names .z-leaf { left: calc(16 * var(--u)) !important; right: calc(16 * var(--u)); width: auto !important; } html[data-theme=zwischenraum] .writing-page.names .z-pin { display: none; }
+html[data-theme=zwischenraum] .writing-page.names .z-leaf { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(16 * var(--u)) !important; right: calc(16 * var(--u)); width: auto !important; } html[data-theme=zwischenraum] .writing-page.names .z-pin { display: none; }
 html[data-theme=zwischenraum] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 80%, var(--ink)); } html[data-theme=zwischenraum][data-light=night] .people-page { --accent-ink: color-mix(in oklab, var(--accent) 66%, var(--ink)); }

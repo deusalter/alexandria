@@ -1160,4 +1160,4 @@ html[data-theme=lucubration] #toast {
 html[data-theme=lucubration] { --rail-r: 16; }
 
 /* People: the lamp lights the whole sheet */
-html[data-theme=lucubration] .writing-page.names .luc-well { left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
+html[data-theme=lucubration] .writing-page.names .luc-well { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
