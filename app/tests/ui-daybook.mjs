@@ -59,6 +59,41 @@ try {
     put('2025-03-04-the-estuary.md', HEAD + BODY);
   });
 
+  await runner.check('two files that ask for the same name are never taken for each other', async () => {
+    put('2024-02-10-beta.md', '---\ndate: 2024-02-10\ntitle: Beta\n---\n\nBody of beta.\n');
+    await call('GET', '/api/corpus.json');
+    put('2024-02-10-alpha.md', '---\ndate: 2024-02-10\ntitle: Alpha\n---\n\nBody of alpha.\n');
+    let entries;
+    for (let i = 0; i < 80; i++) {
+      entries = (await call('GET', '/api/corpus.json')).body.memories.filter(m => m.date === '2024-02-10');
+      if (entries.length === 2) break;
+      await new Promise(r => setTimeout(r, 100));
+    }
+    must(entries.length === 2, 'they are not both there');
+    for (const m of entries) {
+      const { body } = await call('GET', '/api/memory/' + m.id);
+      must(body.body === `Body of ${m.title.toLowerCase()}.\n`, `${m.title} opens ${JSON.stringify(body)}`);
+    }
+    for (const n of ['alpha', 'beta']) fs.unlinkSync(path.join(yours, `2024-02-10-${n}.md`));
+  });
+
+  await runner.check('the last words before the window closes go in, or beside what changed meanwhile', async () => {
+    put('2024-03-01-last.md', '---\nid: h-2024-03-01\ndate: 2024-03-01\ntitle: Last\n---\n\nOne.\n');
+    const last = (body, was) => call('PUT', '/api/memory/h-2024-03-01', { body, was, beside: '2024-03-01' });
+    must((await last('One. Two.\n', ['Zero.\n', 'One.\n'])).status === 200, 'refused');
+    must(read('2024-03-01-last.md').endsWith('One. Two.\n'), 'not saved');
+    put('2024-03-01-last.md', '---\nid: h-2024-03-01\ndate: 2024-03-01\ntitle: Last\n---\n\nElsewhere.\n');
+    must((await last('One. Two. Three.\n', ['One.\n', 'One. Two.\n'])).status === 200, 'refused');
+    must(read('2024-03-01-last.md').endsWith('Elsewhere.\n'), 'the other version was written over');
+    const all = fs.readdirSync(yours).filter(n => n.startsWith('2024-03-01'));
+    must(all.length === 2 && all.some(n => read(n).includes('One. Two. Three.')), 'your words are gone');
+    for (const n of all) fs.unlinkSync(path.join(yours, n));
+    for (let i = 0; i < 80; i++) {
+      if (!(await call('GET', '/api/corpus.json')).body.memories.some(m => /^2024/.test(m.date))) return;
+      await new Promise(r => setTimeout(r, 100));
+    }
+  });
+
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await authenticateContext(ctx, srv);
@@ -104,6 +139,37 @@ try {
     await page.waitForSelector('.today .md-edit:focus');
     await page.keyboard.type('Stars.');
     await file(newest()[0], t => t.endsWith('Rain all day. Then it stopped.\n\nStars.'));
+    must(newest().length === 1, 'today was given a second file');
+  });
+
+  await runner.check('a box is ticked on a day that is not open, and a press between paragraphs opens the one above', async () => {
+    put('2025-02-02-list.md', '---\nid: h-2025-02-02\ndate: 2025-02-02\ntitle: List\n---\n\n- [ ] rope\n- [ ] lamp\n\nSecond.\n\nThird.\n');
+    await call('GET', '/api/corpus.json');
+    await page.goto(page.url().replace(/#.*/, '#human-memory/h-2025-02-02'));
+    await page.reload();
+    await page.waitForSelector('.db-day.found .md-box');
+    await page.locator('.db-day.found .md-box').nth(1).click();
+    await file('2025-02-02-list.md', t => t.includes('- [ ] rope\n- [x] lamp'));
+    await page.reload();
+    const second = page.locator('.db-day.found .md-block', { hasText: 'Second.' });
+    await second.waitFor();
+    await second.evaluate(e => e.scrollIntoView({ block: 'center' }));
+    const r = await second.boundingBox();
+    await page.mouse.click(r.x + 20, r.y + r.height + 3);
+    await page.waitForSelector('.md-edit:focus');
+    must((await page.inputValue('.md-edit')) === 'Second.', await page.inputValue('.md-edit'));
+    fs.unlinkSync(path.join(yours, '2025-02-02-list.md'));
+  });
+
+  await runner.check('today, emptied again, is still there to be written on', async () => {
+    const name = newest()[0],
+      whole = read(name);
+    fs.writeFileSync(path.join(yours, name), whole.replace(/(\r?\n---\r?\n)[^]*$/, '$1'));
+    await call('GET', '/api/corpus.json');
+    await at();
+    await page.waitForSelector('.today .db-write');
+    await page.fill('.today .db-write', 'Once more.');
+    await file(name, t => t.endsWith('Once more.'));
     must(newest().length === 1, 'today was given a second file');
   });
 
