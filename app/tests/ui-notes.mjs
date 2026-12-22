@@ -186,6 +186,30 @@ try {
     await choose(/^Agents may read all of it$/, 'true,true');
   });
 
+  await runner.check('the window asks before it closes only while older words are still on their way', async () => {
+    await at('/n/Garden/Diary.md');
+    await page.waitForSelector('.sheet');
+    const asks = () => page.evaluate(() => !dispatchEvent(new Event('beforeunload', { cancelable: true })));
+    must(!(await asks()), 'it asks though nothing was written');
+    let go;
+    const held = new Promise(r => (go = r));
+    await page.route('**/api/notes/file', async r => {
+      if (r.request().method() === 'PUT') await held;
+      await r.continue();
+    });
+    await page.click('.sheet-end');
+    const sent = page.waitForRequest(r => r.method() === 'PUT');
+    await page.keyboard.type('Peas.');
+    await sent;
+    await page.keyboard.type(' Leeks.');
+    must(await asks(), 'it closes over your last words');
+    go();
+    await waitForCondition(() => read('Garden/Diary.md').includes('Peas. Leeks.'), 'they are not in the file');
+    await page.waitForTimeout(300);
+    must(!(await asks()), 'it still asks');
+    await page.unroute('**/api/notes/file');
+  });
+
   await runner.check('a note that is slow has its name, and one that could not be read is asked for again', async () => {
     let how = 'slow',
       go;
