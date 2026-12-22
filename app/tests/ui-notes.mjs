@@ -232,8 +232,7 @@ try {
     must(await asks(), 'it closes over your last words');
     go();
     await waitForCondition(() => read('Garden/Diary.md').includes('Peas. Leeks.'), 'they are not in the file');
-    await page.waitForTimeout(300);
-    must(!(await asks()), 'it still asks');
+    await waitForCondition(async () => !(await asks()), 'it still asks');
     await page.unroute('**/api/notes/file');
   });
 
