@@ -95,6 +95,25 @@ try {
     await page.context().close();
   });
 
+  await runner.check('on a slow computer a key works as soon as the page is there, and where you have scrolled to is where you stay', async () => {
+    const id = (await stateOf(srv))['last.reader'];
+    const page = await visit('/ui/index.html#library', async p => {
+      await p.addInitScript(() => { const raf = window.requestAnimationFrame.bind(window); window.requestAnimationFrame = f => setTimeout(() => raf(f), 350); }); // frames come late
+      await p.route('**/api/state', async r => { await new Promise(done => setTimeout(done, 600)); await r.continue().catch(() => {}); }); // and so does the server
+    });
+    await page.waitForLoadState('load');
+    await page.keyboard.press('g');
+    await page.waitForSelector('.go-input', { timeout: 5000 });
+    await page.keyboard.press('Escape');
+    await page.evaluate(to => { location.hash = to; }, '#reader/' + id);
+    await page.waitForSelector('.page.reader [data-block]');
+    await page.locator('#main .scroller').evaluate(s => { s.scrollTop = 700; });
+    await page.waitForTimeout(800); // the late frame has come by now
+    expect(await page.locator('#main .scroller').evaluate(s => Math.round(s.scrollTop)), 700, 'where the page is');
+    await until('the server has that place', async () => (await stateOf(srv))['scroll.' + id] === 700);
+    await page.context().close();
+  });
+
   await runner.check('every theme opens in its own first light when you have chosen none', async () => {
     const page = await visit('/ui/index.html');
     await page.waitForSelector('#main .page');
