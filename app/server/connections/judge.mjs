@@ -5,13 +5,8 @@
 // privacy/exclusions.json and privacy/outbound.jsonl, and answer contested discoveries.
 
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { spawn } from 'node:child_process';
-import { StringDecoder } from 'node:string_decoder';
-
 import { todayIso } from '../fs-atomic.mjs';
+import { probeSingleAgent, streamAgentReply } from '../agents/cli.mjs';
 import {
   getExclusions,
   loadArchiveExclusionMap,
@@ -37,16 +32,11 @@ export const VALID_DISCOVERY_KINDS = [
 ];
 
 const KIND_SET = new Set(VALID_DISCOVERY_KINDS);
-const PROBE_TIMEOUT_MS = 5_000;
-const PROBE_CACHE_TTL_MS = 30_000;
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_PASSAGE_CHARS = 2_400;
 const MIN_STRENGTH = 0.45;
 
 const BANNED_THESIS_RE = /\b(both passages (explore|examine|discuss|reflect|highlight|deal with|show|reveal|focus on|touch on|illustrate|consider)|these (two )?passages (both|share|explore|examine|discuss|reflect|highlight|deal with)|share a common theme|common theme of)\b/i;
-
-let probeCache = null;
-let probeCacheAt = 0;
 
 export function strengthLabel(strength) {
   const n = Number(strength);
@@ -181,282 +171,28 @@ export async function checkRefsPrivacy(archiveDir, entries = [], { archive = nul
   return { allowed: excluded.length === 0, excluded };
 }
 
-// ---------- Isolated CLI resolution & execution (read-only, tool-less, shell: false) ----------
+// ---------- Isolated CLI execution (delegated to the single launcher in agents/cli.mjs) ----------
 
-async function fileExists(p) {
-  try {
-    await fs.access(p);
-    return true;
-  } catch {
-    return false;
+async function resolveInstalledJudgeBin(agentId) {
+  let info = await probeSingleAgent(agentId, false);
+  if (!info || !info.installed || !info.bin) {
+    info = await probeSingleAgent(agentId, true);
   }
-}
-
-function killProcessTree(child, { force = false } = {}) {
-  if (!child) return;
-  if (!force && child.exitCode !== null) return;
-  if (process.platform === 'win32' && child.pid) {
-    try {
-      const killer = spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], {
-        shell: false,
-        windowsHide: true,
-        stdio: 'ignore',
-      });
-      killer.on('error', () => {});
-      killer.unref();
-    } catch {}
-  }
-  if (child.exitCode === null) {
-    try { child.kill('SIGTERM'); } catch {}
-    if (process.platform !== 'win32') {
-      setTimeout(() => {
-        try { if (child.exitCode === null) child.kill('SIGKILL'); } catch {}
-      }, 1500).unref();
-    }
-  }
-}
-
-function runQuick(executable, args, timeoutMs = PROBE_TIMEOUT_MS) {
-  return new Promise((resolve) => {
-    let stdout = '';
-    let stderr = '';
-    let settled = false;
-    let timedOut = false;
-    let child;
-    try {
-      child = spawn(executable, args, {
-        shell: false,
-        windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-    } catch (err) {
-      resolve({ code: -1, stdout: '', stderr: String(err?.message || err), timedOut: false });
-      return;
-    }
-    const timer = setTimeout(() => { timedOut = true; killProcessTree(child); }, timeoutMs);
-    timer.unref();
-    const finish = (code) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      resolve({ code, stdout, stderr, timedOut });
-    };
-    child.stdout.on('data', (c) => { if (stdout.length < 16_384) stdout += c.toString('utf8'); });
-    child.stderr.on('data', (c) => { if (stderr.length < 16_384) stderr += c.toString('utf8'); });
-    child.on('error', () => finish(-1));
-    child.on('close', (code) => finish(code ?? -1));
-  });
-}
-
-async function whereLookup(names) {
-  const cmd = process.platform === 'win32' ? 'where.exe' : 'which';
-  for (const name of names) {
-    const res = await runQuick(cmd, [name], 3_000);
-    if (res.code === 0 && res.stdout) {
-      for (const line of res.stdout.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)) {
-        if (await fileExists(line)) return line;
-      }
-    }
-  }
-  return null;
-}
-
-async function resolveWindowsCmdShim(cmdPath, fallbackRel = null) {
-  const dir = path.dirname(cmdPath);
-  try {
-    const raw = await fs.readFile(cmdPath, 'utf8');
-    const patterns = [
-      /"%(?:~)?dp0%[\\/]([^"]+\.m?js)"/gi,
-      /%(?:~)?dp0%[\\/]([^\s"]+\.m?js)/gi,
-    ];
-    for (const re of patterns) {
-      for (const m of raw.matchAll(re)) {
-        const jsPath = path.resolve(dir, m[1].replace(/\\/g, path.sep));
-        if (await fileExists(jsPath)) return { executable: process.execPath, prefixArgs: [jsPath] };
-      }
-    }
-  } catch {}
-  if (fallbackRel) {
-    const jsPath = path.resolve(dir, fallbackRel);
-    if (await fileExists(jsPath)) return { executable: process.execPath, prefixArgs: [jsPath] };
-  }
-  return null;
-}
-
-async function normalizeExecutable(found, fallbackRel = null) {
-  if (!found) return null;
-  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(found)) {
-    return resolveWindowsCmdShim(found, fallbackRel);
-  }
-  return { executable: found, prefixArgs: [] };
-}
-
-async function resolveAgentBinary(agentId) {
-  if (agentId === 'claude') {
-    const homeBin = path.join(os.homedir(), '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude');
-    if (await fileExists(homeBin)) return { executable: homeBin, prefixArgs: [] };
-    const found = await whereLookup(process.platform === 'win32' ? ['claude.exe', 'claude.cmd', 'claude'] : ['claude']);
-    return normalizeExecutable(found);
-  }
-  if (agentId === 'codex') {
-    const codexRel = path.join('node_modules', '@openai', 'codex', 'bin', 'codex.js');
-    const names = process.platform === 'win32' ? ['codex.cmd', 'codex.exe', 'codex'] : ['codex'];
-    const found = await whereLookup(names);
-    if (!found) return null;
-    const norm = await normalizeExecutable(found, codexRel);
-    if (norm) return norm;
-    const dir = path.dirname(found);
-    const siblingCmd = path.join(dir, 'codex.cmd');
-    if (await fileExists(siblingCmd)) return resolveWindowsCmdShim(siblingCmd, codexRel);
-    const siblingJs = path.resolve(dir, codexRel);
-    if (await fileExists(siblingJs)) return { executable: process.execPath, prefixArgs: [siblingJs] };
-    return null;
-  }
-  if (agentId === 'antigravity') {
-    const found = await whereLookup(process.platform === 'win32' ? ['agy.exe', 'agy.cmd', 'agy'] : ['agy']);
-    return normalizeExecutable(found);
-  }
-  return null;
-}
-
-async function getAgentBinary(agentId) {
-  const now = Date.now();
-  if (!probeCache || now - probeCacheAt > PROBE_CACHE_TTL_MS) {
-    probeCache = new Map();
-    probeCacheAt = now;
-  }
-  if (probeCache.has(agentId)) return probeCache.get(agentId);
-  const bin = await resolveAgentBinary(agentId);
-  probeCache.set(agentId, bin);
-  return bin;
-}
-
-function buildIsolatedInvocation(agentId, bin, emptyWorkDir, prompt) {
-  if (agentId === 'claude') {
-    return {
-      executable: bin.executable,
-      args: [
-        ...bin.prefixArgs,
-        '-p',
-        '--output-format', 'stream-json',
-        '--verbose',
-        '--include-partial-messages',
-        '--tools', '',
-        '--permission-mode', 'plan',
-        '--permission-prompts', 'none',
-        '--no-session-persistence',
-        '--disable-slash-commands',
-        '--restricted',
-        '--strict-mcp-config',
-      ],
-      stdinText: prompt,
-    };
-  }
-  if (agentId === 'codex') {
-    return {
-      executable: bin.executable,
-      args: [
-        ...bin.prefixArgs,
-        'exec',
-        '--sandbox', 'read-only',
-        '--skip-git-repo-check',
-        '--ephemeral',
-        '--json',
-        '-c', 'approval_policy="never"',
-        '-C', emptyWorkDir,
-        '-',
-      ],
-      stdinText: prompt,
-    };
-  }
-  if (agentId === 'antigravity') {
-    return {
-      executable: bin.executable,
-      args: [
-        ...bin.prefixArgs,
-        '--mode', 'plan',
-        '--sandbox',
-        '--output-format', 'stream-json',
-        `-p=${prompt}`,
-      ],
-      stdinText: null,
-    };
-  }
-  throw new Error(`Unsupported agent: ${agentId}`);
-}
-
-function createStreamCollector(agentId, onCliError) {
-  let sawDelta = false;
-  let emittedText = '';
-  const streamedItemIds = new Set();
-
-  const emit = (text) => {
-    if (!text) return;
-    sawDelta = true;
-    emittedText += text;
-  };
-
-  function handleLine(rawLine) {
-    const line = rawLine.trim();
-    if (!line) return;
-    let obj;
-    try { obj = JSON.parse(line); } catch { return; }
-    if (!obj || typeof obj !== 'object') return;
-
-    if (agentId === 'claude') {
-      if (obj.type === 'stream_event' && obj.event) {
-        const ev = obj.event;
-        if (ev.type === 'content_block_delta' && ev.delta?.type === 'text_delta' && typeof ev.delta.text === 'string') {
-          emit(ev.delta.text);
-        }
-      } else if (obj.type === 'result') {
-        if (obj.is_error) {
-          onCliError(String(obj.result || obj.error || 'Claude returned an error.').trim());
-        } else if (!sawDelta && typeof obj.result === 'string' && obj.result.length > 0) {
-          emit(obj.result);
-        }
-      }
-      return;
-    }
-
-    if (agentId === 'codex') {
-      if ((obj.type === 'item.delta' || obj.type === 'response.output_text.delta') && typeof obj.delta === 'string') {
-        if (obj.item_id) streamedItemIds.add(obj.item_id);
-        emit(obj.delta);
-      } else if (obj.type === 'item.completed' && obj.item?.type === 'agent_message' && typeof obj.item.text === 'string') {
-        if (!obj.item.id || !streamedItemIds.has(obj.item.id)) {
-          if (obj.item.id) streamedItemIds.add(obj.item.id);
-          emit(obj.item.text);
-        }
-      } else if (obj.type === 'error' || obj.type === 'turn.failed') {
-        onCliError(String(obj.message || obj.error?.message || 'Codex returned an error.').trim());
-      }
-      return;
-    }
-
-    if (agentId === 'antigravity') {
-      if (obj.event === 'step_update' && obj.step_update?.step_type === 'agent_response' && typeof obj.step_update.text_delta === 'string') {
-        emit(obj.step_update.text_delta);
-      } else if (obj.event === 'result' && obj.result) {
-        if (obj.result.status && obj.result.status !== 'SUCCESS') {
-          onCliError(String(obj.result.error || obj.result.message || `Antigravity exited with ${obj.result.status}.`).trim());
-        } else if (!sawDelta && typeof obj.result.response === 'string') {
-          emit(obj.result.response);
-        }
-      } else if (obj.event === 'error') {
-        onCliError(String(obj.error?.message || obj.message || 'Antigravity returned an error.').trim());
-      }
-    }
-  }
-
-  return { handleLine, getText: () => emittedText };
+  return info && info.installed && info.bin ? info.bin : null;
 }
 
 /**
- * Run an installed CLI agent inside a fresh empty temporary directory so it can NEVER
- * read archive files beyond the two passages passed in the prompt.
+ * Run an installed CLI agent inside a fresh empty temporary directory via the single
+ * centralized agent launcher (`agents/cli.mjs`), with no tools and no archive path.
  */
-export async function runIsolatedAgentPrompt({ agent, prompt, signal = null, timeoutMs = DEFAULT_TIMEOUT_MS, bin = null }) {
+export async function runIsolatedAgentPrompt({
+  agent,
+  prompt,
+  archiveDir = null,
+  signal = null,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  bin = null,
+}) {
   const agentId = normalizeAgentId(agent);
   if (!agentId) {
     const err = new Error(`Unsupported agent: ${agent}`);
@@ -470,110 +206,31 @@ export async function runIsolatedAgentPrompt({ agent, prompt, signal = null, tim
     throw err;
   }
 
-  let resolvedBin = bin || await getAgentBinary(agentId);
-  if (!resolvedBin) {
-    probeCache = null;
-    resolvedBin = await getAgentBinary(agentId);
-  }
+  const resolvedBin = bin || await resolveInstalledJudgeBin(agentId);
   if (!resolvedBin) {
     const err = new Error(`Agent ${agentId} is not installed.`);
     err.statusCode = 503;
     throw err;
   }
 
-  const emptyWorkDir = await fs.mkdtemp(path.join(os.tmpdir(), 'alex-judge-'));
   try {
-    const invocation = buildIsolatedInvocation(agentId, resolvedBin, emptyWorkDir, prompt);
-    return await new Promise((resolve, reject) => {
-      let child;
-      try {
-        child = spawn(invocation.executable, invocation.args, {
-          cwd: emptyWorkDir,
-          shell: false,
-          windowsHide: true,
-          stdio: ['pipe', 'pipe', 'pipe'],
-        });
-      } catch (err) {
-        reject(new Error(`Failed to start ${agentId}: ${err?.message || err}`));
-        return;
-      }
-
-      let settled = false;
-      let cliError = null;
-      let stderrBuf = '';
-      let lineBuf = '';
-      const stdoutDecoder = new StringDecoder('utf8');
-      const stderrDecoder = new StringDecoder('utf8');
-
-      const detachChild = () => {
-        try { child.stdin?.destroy(); } catch {}
-        try { child.stdout?.destroy(); } catch {}
-        try { child.stderr?.destroy(); } catch {}
-        try { child.unref(); } catch {}
-      };
-      const cleanup = () => {
-        clearTimeout(timer);
-        if (signal) signal.removeEventListener('abort', onAbort);
-      };
-      const doneResolve = (v) => { if (!settled) { settled = true; cleanup(); resolve(v); } };
-      const doneReject = (e) => { if (!settled) { settled = true; cleanup(); reject(e); } };
-      const onAbort = () => {
-        killProcessTree(child, { force: true });
-        detachChild();
-        const err = new Error('Discovery check cancelled.');
-        err.aborted = true;
-        doneReject(err);
-      };
-
-      if (signal) signal.addEventListener('abort', onAbort, { once: true });
-      const timer = setTimeout(() => {
-        killProcessTree(child, { force: true });
-        detachChild();
-        doneReject(new Error(`Agent ${agentId} timed out after ${Math.round(timeoutMs / 1000)} seconds.`));
-      }, timeoutMs);
-      timer.unref();
-
-      const collector = createStreamCollector(agentId, (msg) => { if (!cliError) cliError = msg; });
-
-      child.stdout.on('data', (chunk) => {
-        if (settled) return;
-        lineBuf += stdoutDecoder.write(chunk);
-        let idx;
-        while ((idx = lineBuf.indexOf('\n')) !== -1) {
-          collector.handleLine(lineBuf.slice(0, idx));
-          lineBuf = lineBuf.slice(idx + 1);
-        }
-      });
-      child.stderr.on('data', (chunk) => {
-        if (stderrBuf.length < 8_192) stderrBuf += stderrDecoder.write(chunk);
-      });
-      child.stdin.on('error', () => {});
-      if (invocation.stdinText != null) child.stdin.end(invocation.stdinText, 'utf8');
-      else child.stdin.end();
-
-      child.on('error', (err) => doneReject(new Error(`Failed to run ${agentId}: ${err?.message || err}`)));
-      child.on('close', (code) => {
-        if (settled) return;
-        lineBuf += stdoutDecoder.end();
-        stderrBuf += stderrDecoder.end();
-        if (lineBuf.trim()) collector.handleLine(lineBuf);
-        const out = collector.getText().trim();
-        if (!out) {
-          const stderrLine = stderrBuf.split(/\r?\n/).map((l) => l.trim()).find((l) => l && !l.toLowerCase().startsWith('warning:'));
-          if (cliError || (code && code !== 0)) {
-            doneReject(new Error(cliError || stderrLine || `Agent ${agentId} exited with code ${code}.`));
-            return;
-          }
-        }
-        if (code && code !== 0 && cliError) {
-          doneReject(new Error(cliError));
-          return;
-        }
-        doneResolve(out);
-      });
+    const out = await streamAgentReply({
+      agent: agentId,
+      prompt,
+      archiveDir,
+      signal,
+      useMcp: false,
+      timeoutMs,
+      bin: resolvedBin,
     });
-  } finally {
-    await fs.rm(emptyWorkDir, { recursive: true, force: true }).catch(() => {});
+    return String(out || '').trim();
+  } catch (err) {
+    if (err?.aborted || signal?.aborted) {
+      const cancelErr = new Error('Discovery check cancelled.');
+      cancelErr.aborted = true;
+      throw cancelErr;
+    }
+    throw err;
   }
 }
 
@@ -1023,11 +680,7 @@ async function invokeAgentWithAudit({
       if (err && typeof err === 'object') err.dispatched = false;
       throw err;
     }
-    preResolvedBin = await getAgentBinary(agentId);
-    if (!preResolvedBin) {
-      probeCache = null;
-      preResolvedBin = await getAgentBinary(agentId);
-    }
+    preResolvedBin = await resolveInstalledJudgeBin(agentId);
     if (!preResolvedBin) {
       const err = new Error(`Agent ${agentId} is not installed.`);
       err.statusCode = 503;
@@ -1053,7 +706,7 @@ async function invokeAgentWithAudit({
   try {
     raw = typeof runner === 'function'
       ? await runner({ agent: agentId, prompt, signal, timeoutMs, purpose: runnerMeta.purpose, ...runnerMeta.extra })
-      : await runIsolatedAgentPrompt({ agent: agentId, prompt, signal, timeoutMs, bin: preResolvedBin });
+      : await runIsolatedAgentPrompt({ agent: agentId, prompt, archiveDir, signal, timeoutMs, bin: preResolvedBin });
   } catch (err) {
     if (err && typeof err === 'object') err.dispatched = true;
     throw err;

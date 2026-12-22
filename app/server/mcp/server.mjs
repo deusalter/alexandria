@@ -1,3 +1,5 @@
+import fsSync from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -1022,25 +1024,74 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude' } = {}) {
   };
 }
 
+function readAndConsumeArchiveToken(token) {
+  const clean = typeof token === 'string' ? token.trim() : '';
+  if (!/^[a-f0-9]{32}$/i.test(clean)) {
+    throw new Error('Invalid --token argument.');
+  }
+  const tokenPath = path.join(os.tmpdir(), `alex-mcp-tok-${clean}.json`);
+  let raw;
+  try {
+    raw = fsSync.readFileSync(tokenPath, 'utf8');
+  } catch {
+    throw new Error('MCP archive token file could not be read.');
+  }
+  try {
+    fsSync.unlinkSync(tokenPath);
+  } catch {}
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('MCP archive token file is not valid JSON.');
+  }
+  if (!parsed || typeof parsed.archiveDir !== 'string' || !parsed.archiveDir.trim()) {
+    throw new Error('MCP archive token file is missing archiveDir.');
+  }
+  return {
+    archiveDir: parsed.archiveDir.trim(),
+    agent: typeof parsed.agent === 'string' && parsed.agent.trim() ? parsed.agent.trim() : null,
+  };
+}
+
 function parseCliArgs(argv) {
   let archiveDir = null;
-  let agent = 'claude';
+  let agent = null;
+  let token = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a === '--archive' && argv[i + 1]) {
+    if (a === '--archive') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) {
+        throw new Error('Missing value after --archive.');
+      }
       archiveDir = argv[++i];
     } else if (a.startsWith('--archive=')) {
       archiveDir = a.slice('--archive='.length);
-    } else if (a === '--agent' && argv[i + 1]) {
+    } else if (a === '--token') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) {
+        throw new Error('Missing value after --token.');
+      }
+      token = argv[++i];
+    } else if (a.startsWith('--token=')) {
+      token = a.slice('--token='.length);
+    } else if (a === '--agent') {
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) {
+        throw new Error('Missing value after --agent.');
+      }
       agent = argv[++i];
     } else if (a.startsWith('--agent=')) {
       agent = a.slice('--agent='.length);
     }
   }
-  if (!archiveDir) {
-    throw new Error('Missing required --archive <dir> argument.');
+  if (token) {
+    const fromTok = readAndConsumeArchiveToken(token);
+    archiveDir = fromTok.archiveDir;
+    if (!agent && fromTok.agent) agent = fromTok.agent;
   }
-  const canonicalAgent = normalizeAgentId(agent);
+  if (!archiveDir) {
+    throw new Error('Missing required --archive <dir> or --token <hex> argument.');
+  }
+  const canonicalAgent = normalizeAgentId(agent || 'claude');
   if (!canonicalAgent) {
     throw new Error(`Invalid --agent "${agent}". Expected claude, codex, or antigravity.`);
   }

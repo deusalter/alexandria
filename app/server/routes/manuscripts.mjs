@@ -1,5 +1,5 @@
 import { createManuscript, saveManuscriptChapter } from '../writes.mjs';
-import { httpError, MAX_JSON_BYTES, wrapSingle } from '../http.mjs';
+import { httpError, MAX_CHAPTER_BYTES, MAX_JSON_BYTES, wrapSingle } from '../http.mjs';
 import {
   createNamedVersion,
   getDraft,
@@ -136,7 +136,7 @@ export const routes = [
     path: '/api/manuscripts/:msId/chapters/:n',
     paramLabels: { msId: 'manuscript id', n: 'chapter number' },
     async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
-      const body = await readJsonBody(req);
+      const body = await readJsonBody(req, MAX_CHAPTER_BYTES);
       try {
         const result = await saveManuscriptChapter(archiveDir, params.msId, params.n, body);
         sendJson(res, 200, result);

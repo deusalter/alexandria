@@ -8,6 +8,7 @@ import {
   searchTextsByName,
 } from '../archive.mjs';
 import { buildCorpusData, buildCorpusScript } from '../corpus.mjs';
+import { API_SECURITY_HEADERS } from '../security.mjs';
 
 const MAX_BATCH_TEXT_IDS = 20;
 const GZIP_MIN_BYTES = 16384;
@@ -35,8 +36,13 @@ export const routes = [
         includeTexts: includeBlocks,
         includeGraph: includeBlocks || isGraphMode,
       });
-      let body = Buffer.from(String(script), 'utf8');
+      const output =
+        query.get('format') === 'esm'
+          ? `${String(script)}\nexport default globalThis.ALEXANDRIA;\n`
+          : String(script);
+      let body = Buffer.from(output, 'utf8');
       const headers = {
+        ...API_SECURITY_HEADERS,
         'Content-Type': 'application/javascript; charset=utf-8',
         'Cache-Control': 'no-store',
         Vary: 'Accept-Encoding',

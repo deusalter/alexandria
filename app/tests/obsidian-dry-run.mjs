@@ -190,14 +190,14 @@ async function run() {
 
       const bad = await fetch(`${base}/api/notes/import/obsidian/dry-run`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
         body: JSON.stringify({ vaultPath: '' }),
       });
       assert.equal(bad.status, 400);
 
       const ok = await fetch(`${base}/api/notes/import/obsidian/dry-run`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Alexandria-Token': srv.token },
         body: JSON.stringify({ vaultPath: vaultDir }),
       });
       assert.equal(ok.status, 200);
@@ -205,7 +205,9 @@ async function run() {
       assert.equal(dry.totals.files, 12);
       assert.equal(dry.totals.skipped, 11);
 
-      const repRes = await fetch(`${base}/api/notes/import/obsidian/reports`);
+      const repRes = await fetch(`${base}/api/notes/import/obsidian/reports`, {
+        headers: { 'X-Alexandria-Token': srv.token },
+      });
       assert.equal(repRes.status, 200);
       const repJson = await repRes.json();
       assert.deepEqual(repJson.reports, []);
