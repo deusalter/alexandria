@@ -170,8 +170,8 @@ An empty archive opens on the Library with ten classics in outline. *Add your ow
 Its books stand on your shelf as they will once they are here, in the cloth or the colour each will have, before anything is copied. The same shelf, the same strip, the same keys as the Library.
 
 - *To bring in*, *Here already* and *Cannot be read* are the choice of the first picker, and only those with a book in them are offered. One that cannot be read says why in the strip.
-- All are taken until you say otherwise. *Leave it out*, Space or Enter makes a book an outline, and again fills it; by series or by tag, a whole group at once.
-- *Bring in 43 books* is the only main act, and its number is the shelf's. Then you are in the Library, and they come as any others do.
+- All are taken until you say otherwise, and *All* and *None* stand beside the pickers. *Leave it out*, Space or Enter makes a book an outline, and again fills it; by series or by tag, a whole group at once.
+- *Bring in 43 books* is the only main act, and its number is the shelf's. Then you are in the Library, and they come as any others do: the line above the shelf counts down, *Stop* stops it, and it goes on by itself after a restart.
 - It stays as you left it until you ask for a Calibre library again. Calibre's own files are never touched.
 
 ## Highlights that wait for their book

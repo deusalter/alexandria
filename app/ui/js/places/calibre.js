@@ -82,9 +82,9 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
   const all = () => S.books.filter(SHOWS.find(s => s[0] === S.show)[2]).sort(compare).map(b => ({ ...b, offered: b.state === 'ready' ? S.out.has(b.n) : b.state !== 'here' }));
   const standing = all(), groups = groupsOf(standing, groupOf), ready = S.books.filter(b => b.state === 'ready'), choose = key => id => { S[key] = id; redraw({ keepScroll: false }); };
 
-  const line = addingLine(), every = h('button', { type: 'button', class: 'word', onclick: () => leave(ready, S.out.size < ready.length) });
+  const line = addingLine(), [whole, none] = [['All', false], ['None', true]].map(([name, out]) => h('button', { type: 'button', class: 'word', onclick: () => leave(ready, out) }, name));
   const lead = h('div', { class: 'lib-lead' }, h('h1', null, pick('Which books', shows, S.show, choose('show')), ' ', pick('Order', Object.entries(orders).map(([id, [name]]) => [id, name]), sort, choose('sort'))),
-    h('div', { class: 'lib-do' }, line.el, S.show === 'ready' ? every : null, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close')));
+    S.show === 'ready' ? h('div', { class: 'cal-all' }, whole, none) : null, h('div', { class: 'lib-do' }, line.el, h('button', { type: 'button', class: 'word', title: 'Close (Esc)', onclick: close }, 'Close')));
   const shelf = h('div', { class: 'shelf' }), strip = h('section', { class: 'lib-hand', 'aria-live': 'polite' });
   page.append(lead, shelf, strip);
 
@@ -115,7 +115,7 @@ export function mountCalibre(page, app, { ORDERS, groupsOf, shelve, fitTitle }) 
     const b = inHand(), n = ready.length - S.out.size, out = S.out.has(b.n), word = (label, onclick) => h('button', { type: 'button', class: 'word', onclick }, label);
     const set = (sort === 'series' && b.series) || (sort === 'tag' && b.tag) ? groups.find(g => g.ids.includes(b.id)) : null, theirs = set && set.ids.length > 1 ? ctx.all.filter(x => set.ids.includes(x.id)) : null, gone = theirs && theirs.every(x => S.out.has(x.n));
     const at = document.activeElement, on = strip.contains(at) && [...strip.querySelectorAll('button')].indexOf(at);
-    every.textContent = S.out.size < ready.length ? 'Leave all out' : 'Take them all';
+    whole.setAttribute('aria-pressed', String(!S.out.size)); none.setAttribute('aria-pressed', String(!n));
     strip.replaceChildren(
       h('div', { class: 'lib-book' }, h('p', { class: 'lib-by' }, b.author), h('h2', { class: 'lib-title' }, b.title), h('p', { class: 'lib-of' }, b.state === 'ready' || b.state === 'here' ? [b.series && b.series + (b.place ? ' ' + b.place : ''), b.yearLabel, b.format].filter(Boolean).join(' · ') : why(b))),
       h('div', { class: 'lib-go' },

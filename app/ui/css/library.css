@@ -62,6 +62,7 @@
 /* A Calibre library: which folder it is in; then it stands as the Library does. */
 .cal-ask { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-4); padding: 0 var(--edge); }
 .cal-ask h1 { margin: 0; font: var(--title-style) var(--title-weight) var(--t-7)/1 var(--f-display); } .cal-ask p { margin: 0; } .cal-ask > div, .cal-words { display: flex; align-items: center; gap: var(--s-5); }
+.cal-all { display: flex; gap: var(--s-4); } .cal-all [aria-pressed=true] { color: var(--ground-soft); text-decoration-color: transparent; }
 .cal-where { width: min(100%, calc(640 * var(--u))); height: calc(44 * var(--u)); padding: 0; border: 0; border-bottom: 1px solid color-mix(in srgb, currentColor 45%, transparent); background: none; color: inherit; font: var(--t-4)/1 var(--f-label); text-align: center; }
 .cal-where::placeholder { color: var(--ground-soft); opacity: 1; } .cal-where:focus-visible { outline: none !important; border-bottom-color: var(--accent); box-shadow: 0 1px 0 var(--accent) !important; }
 

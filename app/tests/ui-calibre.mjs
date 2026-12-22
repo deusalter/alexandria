@@ -26,15 +26,16 @@ const BOOKS = [ // title, author, year, series, its place, format
   ['Old Reader Book', 'Martin Gale', 1910, '', 1, 'MOBI'],
   ['Lost Pages', 'Nora Hale', 1911, '', 1, 'GONE'],
 ];
-function makeLibrary() {
+const MANY = Array.from({ length: 24 }, (_, i) => [`Logbook ${i + 1}`, 'Ruth Lind', 1920 + i, 'Logbooks', i + 1, 'EPUB']);
+function makeLibrary(library, books) {
   fs.mkdirSync(library, { recursive: true });
   const db = new DatabaseSync(path.join(library, 'metadata.db'));
   db.exec(`CREATE TABLE books (id INTEGER PRIMARY KEY, title TEXT, sort TEXT, pubdate TEXT, series_index REAL DEFAULT 1.0, author_sort TEXT, isbn TEXT DEFAULT '', path TEXT, has_cover BOOL DEFAULT 0);
     CREATE TABLE authors (id INTEGER PRIMARY KEY, name TEXT, sort TEXT); CREATE TABLE books_authors_link (id INTEGER PRIMARY KEY, book INTEGER, author INTEGER);
     CREATE TABLE series (id INTEGER PRIMARY KEY, name TEXT, sort TEXT); CREATE TABLE books_series_link (id INTEGER PRIMARY KEY, book INTEGER, series INTEGER);
     CREATE TABLE tags (id INTEGER PRIMARY KEY, name TEXT); CREATE TABLE books_tags_link (id INTEGER PRIMARY KEY, book INTEGER, tag INTEGER);
-    CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, uncompressed_size INTEGER, name TEXT); INSERT INTO series VALUES (1, 'Tide Tables', 'Tide Tables');`);
-  BOOKS.forEach(([title, author, year, series, place, format], i) => {
+    CREATE TABLE data (id INTEGER PRIMARY KEY, book INTEGER, format TEXT, uncompressed_size INTEGER, name TEXT); INSERT INTO series VALUES (1, '${books[0][3]}', '');`);
+  books.forEach(([title, author, year, series, place, format], i) => {
     const id = i + 1, at = `${author}/${title} (${id})`, name = `${title} - ${author}`, sort = author.split(' ').reverse().join(', ');
     fs.mkdirSync(path.join(library, at), { recursive: true });
     if (format !== 'GONE') fs.writeFileSync(path.join(library, at, `${name}.${format.toLowerCase()}`), format === 'EPUB' ? createSampleEpub({ title, author, year: String(year), chapters: [{ title: 'Chapter I', body: [`This is the first page of ${title}, and there is no other.`] }] }) : 'x');
@@ -49,7 +50,7 @@ function makeLibrary() {
 
 let srv = null, browser = null;
 try {
-  makeLibrary();
+  makeLibrary(library, BOOKS); makeLibrary(path.join(dir, 'Many'), MANY);
   srv = await startRealServer();
   await importEpubApi(srv.baseUrl, createSampleEpub(), 'soundings.epub', srv.token);
   browser = await launchBrowser();
@@ -132,6 +133,18 @@ try {
     const [light, salt] = [real('harbour'), real('salt')];
     must(colours[1] && colours[1] === light.spineColor, `From its cover: ${colours[1]}, and here it is ${light.spineColor}`);
     must(!colours[3] && told.find(b => b.id === 3).spineColor === salt.spineColor, `Without a cover: ${told.find(b => b.id === 3).spineColor}, and here it is ${salt.spineColor}`);
+  });
+
+  await runner.check('many say how many are left, and go on when the app was closed half way', async () => {
+    await open(); await lookInside(path.join(dir, 'Many')); await main('Bring in 24 books');
+    await page.getByRole('button', { name: 'None' }).click(); await main('Bring in'); await page.getByRole('button', { name: 'All', exact: true }).click(); await main('Bring in 24 books');
+    const was = here().length; await page.locator('.lib-go .primary').click();
+    await until(() => /^Adding, \d+ left/.test(document.querySelector('.adding')?.textContent));
+    await comes(() => here().length >= was + 2);
+    srv = await srv.restart(); const then = here().length; must(then < was + 24, 'They were all there before it closed'); await authenticateContext(ctx, srv);
+    await open(); await until(() => /^Adding, \d+ left/.test(document.querySelector('.adding')?.textContent));
+    for (const end = Date.now() + 4 * ms; here().length < was + 24 && Date.now() < end;) await page.waitForTimeout(200);
+    must(here().length === was + 24, `${here().length - was} of 24 came`);
   });
 
   await runner.check('no errors on the page', async () => { must(!errors.length, errors.join(' | ')); });
