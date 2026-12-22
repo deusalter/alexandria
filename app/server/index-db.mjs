@@ -1132,7 +1132,7 @@ export class ArchiveIndex extends EventEmitter {
     this._warmReconciling = false;
     this._pendingMutationScopes = new Map(); // scope -> count
     this._pendingFullMutations = 0;
-    this._pendingClientId = null;
+    this._activeMutationClientIds = [];
     this._stmts = null;
   }
 
@@ -1512,7 +1512,7 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
-  beginMutation(dirtyPaths = null) {
+  beginMutation(dirtyPaths = null, { clientId = null } = {}) {
     if (dirtyPaths && dirtyPaths.length > 0) {
       for (const p of dirtyPaths) {
         const key = toPosixRel(p);
@@ -1521,25 +1521,71 @@ export class ArchiveIndex extends EventEmitter {
     } else {
       this._pendingFullMutations += 1;
     }
+    if (clientId && typeof clientId === 'string') {
+      this._activeMutationClientIds.push(clientId);
+    }
   }
 
-  finishMutation(dirtyPaths = null, { clientId = null } = {}) {
-    if (dirtyPaths && dirtyPaths.length > 0) {
-      for (const p of dirtyPaths) {
-        const key = toPosixRel(p);
+  _getActiveMutationClientId() {
+    return this._activeMutationClientIds.length > 0
+      ? this._activeMutationClientIds[this._activeMutationClientIds.length - 1]
+      : null;
+  }
+
+  async flushWatchChanges() {
+    if (this.closed) return null;
+    if (this._watchTimer) {
+      clearTimeout(this._watchTimer);
+      this._watchTimer = null;
+    }
+    // Wait for any watcher scan already in flight inside _syncQueue so it cannot pick up a
+    // subsequent HTTP write without its clientId.
+    await this._syncQueue;
+    if (this.closed) return null;
+    if (!this._watchNeedsFullScan && this._watchDirtyPaths.size === 0) return null;
+    return this.sync({ clientId: null });
+  }
+
+  async finishMutation(dirtyPaths = null, { clientId = null } = {}) {
+    const normalizedPaths = dirtyPaths && dirtyPaths.length > 0 ? dirtyPaths.map(toPosixRel) : null;
+    if (normalizedPaths) {
+      for (const key of normalizedPaths) {
         const cur = this._pendingMutationScopes.get(key) || 0;
         if (cur <= 1) this._pendingMutationScopes.delete(key);
         else this._pendingMutationScopes.set(key, cur - 1);
-        this._watchDirtyPaths.add(key);
       }
     } else {
       this._pendingFullMutations = Math.max(0, this._pendingFullMutations - 1);
-      this._watchNeedsFullScan = true;
     }
     if (clientId && typeof clientId === 'string') {
-      this._pendingClientId = clientId;
+      const idx = this._activeMutationClientIds.lastIndexOf(clientId);
+      if (idx !== -1) this._activeMutationClientIds.splice(idx, 1);
     }
-    return this.sync({ clientId: clientId || null });
+
+    let result;
+    if (normalizedPaths) {
+      // Sync ONLY this mutation's own scope with clientId so unrelated hand edits in _watchDirtyPaths
+      // are never merged into or tagged with this client's id.
+      result = await this.sync({ dirtyPaths: new Set(normalizedPaths), clientId: clientId || null });
+      for (const wp of [...this._watchDirtyPaths]) {
+        const covered = normalizedPaths.some(
+          (sp) =>
+            wp === sp ||
+            wp.startsWith(`${sp}/`) ||
+            (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
+        );
+        if (covered) this._watchDirtyPaths.delete(wp);
+      }
+    } else {
+      result = await this.sync({ force: true, clientId: clientId || null });
+      this._watchDirtyPaths.clear();
+      this._watchNeedsFullScan = false;
+    }
+
+    if (!this.closed && !this._hasPendingMutations() && (this._watchDirtyPaths.size > 0 || this._watchNeedsFullScan)) {
+      this._scheduleWatchSync();
+    }
+    return result;
   }
 
   async _doSync(opts = {}) {
@@ -1570,8 +1616,7 @@ export class ArchiveIndex extends EventEmitter {
       };
     }
 
-    const clientId = opts.clientId || this._pendingClientId || null;
-    this._pendingClientId = null;
+    const clientId = opts.clientId || null;
 
     let dirtySet = null;
     if (opts.dirtyPaths && opts.dirtyPaths.size > 0 && !opts.force && this._hasSyncedOnce) {
@@ -4184,11 +4229,50 @@ export class ArchiveIndex extends EventEmitter {
     }
   }
 
+  _pathOverlapsPendingScope(wp) {
+    if (this._pendingFullMutations > 0) return true;
+    for (const sp of this._pendingMutationScopes.keys()) {
+      if (
+        wp === sp ||
+        wp.startsWith(`${sp}/`) ||
+        sp.startsWith(`${wp}/`) ||
+        (sp === 'books:meta' && (wp === 'books' || wp.startsWith('books/')))
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   _scheduleWatchSync() {
     if (this._watchTimer) clearTimeout(this._watchTimer);
     this._watchTimer = setTimeout(() => {
       this._watchTimer = null;
       if (this.closed) return;
+      if (this._hasPendingMutations()) {
+        if (this._pendingFullMutations > 0 || this._watchNeedsFullScan) {
+          this._scheduleWatchSync();
+          return;
+        }
+        // Flush any dirty watcher paths outside active mutation scopes right away so long-running
+        // requests (like /api/summon or /api/arrange) never silence unrelated SSE events.
+        const readyPaths = [];
+        for (const wp of [...this._watchDirtyPaths]) {
+          if (!this._pathOverlapsPendingScope(wp)) {
+            readyPaths.push(wp);
+            this._watchDirtyPaths.delete(wp);
+          }
+        }
+        if (readyPaths.length > 0) {
+          this.sync({ dirtyPaths: new Set(readyPaths), clientId: null }).catch((err) => {
+            if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
+          });
+        }
+        if (this._watchDirtyPaths.size > 0) {
+          this._scheduleWatchSync();
+        }
+        return;
+      }
       this.sync().catch((err) => {
         if (!this.closed && this.listenerCount('error') > 0) this.emit('error', err);
       });
@@ -4314,9 +4398,15 @@ export function closeAllArchiveIndexes() {
   activeRegistry.clear();
 }
 
-export function beginArchiveMutation(archiveDir, dirtyRelPaths = null) {
+export function beginArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
-  if (idx) idx.beginMutation(dirtyRelPaths);
+  if (idx) idx.beginMutation(dirtyRelPaths, opts);
+}
+
+export async function flushArchiveWatchChanges(archiveDir) {
+  const idx = getActiveArchiveIndex(archiveDir);
+  if (!idx) return null;
+  return idx.flushWatchChanges();
 }
 
 export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts = {}) {
@@ -4328,8 +4418,9 @@ export async function endArchiveMutation(archiveDir, dirtyRelPaths = null, opts 
 export async function notifyArchiveChanged(archiveDir, dirtyRelPaths = null, opts = {}) {
   const idx = getActiveArchiveIndex(archiveDir);
   if (!idx) return null;
+  const effectiveClientId = opts.clientId !== undefined ? opts.clientId : idx._getActiveMutationClientId();
   if (dirtyRelPaths && dirtyRelPaths.length > 0) {
-    return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: opts.clientId || null });
+    return idx.sync({ dirtyPaths: new Set(dirtyRelPaths.map(toPosixRel)), clientId: effectiveClientId || null });
   }
-  return idx.sync({ force: true, clientId: opts.clientId || null });
+  return idx.sync({ force: true, clientId: effectiveClientId || null });
 }
