@@ -40,15 +40,18 @@ export async function makeQuestions(o) {
     back.busy = false; if (dead) return; if (failed) { draw(); offer(failed); return; } if (gone === back) gone = null; tell(); open = back.was; draw();
   }
 
+  // Words that could not be kept wait for their line to be on the page again.
+  const hold = (t, v) => { if (dead || !t.isConnected) lost.set(t.dataset.key, v); };
+
   // ---- what is written stands where it is read ----
   function words(n, cls, name, after) {
     const t = h('textarea', { class: 'ask-words ' + cls, rows: 1, 'aria-label': name, spellcheck: 'true', 'data-key': n.kind + ':' + n.id }); t.defaultValue = n.title; let was = n.title;
-    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v) { t.value = was; return; } const old = was; was = v; t.defaultValue = v; change(n, { title: v }).then(() => after?.(v), () => { was = old; t.defaultValue = old; if (dead) lost.set(t.dataset.key, v); }); };
+    const keep = () => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (v === was || !n.id) return; if (!v) { t.value = was; return; } const old = was; was = v; t.defaultValue = v; change(n, { title: v }).then(() => after?.(v), () => { was = old; t.defaultValue = old; hold(t, v); }); };
     t.addEventListener('blur', () => { if (!drawing) keep(); }); t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); t.blur(); } else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); t.value = was; t.blur(); } }); t.readOnly = !n.id; return t;
   }
   function field(name, make, cls = '') {
     const t = h('textarea', { class: 'ask-words ask-new ' + cls, rows: 1, 'aria-label': name, placeholder: name, spellcheck: 'true', 'data-key': [cls.trim(), open.q, open.c].join(':') }); let busy = false;
-    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; if (dead) lost.set(t.dataset.key, v); } busy = false; };
+    const done = async (stays) => { const v = t.value.replace(/\s*\n\s*/g, ' ').trim(); if (!v || busy) return; busy = true; t.readOnly = true; try { await make(v, () => stays && (document.activeElement === t || document.activeElement === document.body)); } catch { t.readOnly = false; hold(t, v); } busy = false; };
     t.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); done(true); } else if (e.key === 'Escape' && t.value) { e.preventDefault(); e.stopPropagation(); t.value = ''; } }); t.addEventListener('blur', () => { if (!drawing) done(false); }); return t;
   }
   // Not while the mouse is down: what you are pressing would be gone before you let go.
@@ -69,8 +72,8 @@ export async function makeQuestions(o) {
   // Drawing takes the focus away for a moment; that is not you leaving a line.
   function draw() {
     const kept = [...root.querySelectorAll('textarea')].filter((t) => !t.readOnly && t.value !== t.defaultValue).map((t) => ({ key: t.dataset.key, value: t.value })), at = document.activeElement, key = at?.dataset?.key, sel = key && [at.selectionStart, at.selectionEnd];
-    drawing = true; lay(); drawing = false; for (const k of kept) { const t = root.querySelector(`textarea[data-key="${CSS.escape(k.key)}"]`); if (t) t.value = k.value; }
-    for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t) { t.value = value; lost.delete(key); } }
+    drawing = true; lay(); drawing = false; for (const k of kept) { const t = root.querySelector(`textarea[data-key="${CSS.escape(k.key)}"]`); if (t) t.value = k.value; else lost.set(k.key, k.value); }
+    for (const [key, value] of lost) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t && t.value === t.defaultValue) { t.value = value; lost.delete(key); } }
     if (key) { const t = root.querySelector(`textarea[data-key="${CSS.escape(key)}"]`); if (t) { t.focus({ preventScroll: true }); t.setSelectionRange(...sel); } }
   }
   function lay() {

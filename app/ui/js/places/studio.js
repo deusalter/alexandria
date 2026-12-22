@@ -32,6 +32,7 @@ const context = shell => ({
   scale: () => scale,
   bring: '#bring-in',
   exported: id => '#export/' + id,
+  asked: id => '#questions/' + id,
   tuned: () => { const t = hand.layout.tune || {}; return { size: t.size, leading: t.leading, chars: t.measure }; },
   chapters: () => hand.layout.chapters || null,
   furniture: P => { if (state.route.surface === 'studio') drawFurniture(P); },
