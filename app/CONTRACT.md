@@ -73,6 +73,17 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `GET /api/mcp/commands` | | `{ archiveDir, entrypoint, claude, codex, antigravity }`: one copyable CLI command (`command`) and `stdio` descriptor per coding agent to register Alexandria's read-only MCP server. |
 | `POST /api/summon` | `{ agent, prompt, anchor: { textId, block, quote } | null, place }` | `text/event-stream`: `delta { text }` repeated, then `done { summon }` or `error { message }`. The finished summon is saved under `summons/`. |
 | `GET /api/state`, `PUT /api/state` | `{ key, value }` | `{ state }` |
+| `GET /api/notes/tree` | `?folder=&includeAttachments=true&sync=0` | One-level folder listing: `{ root, folder, allowAgents, trail, folders: [{ path, name, notes, folders, attachments, words, updated, allowAgents }], files, counts }` |
+| `GET /api/notes/list` | `?folder=&recursive=true&tag=&kind=&q=&sort=&limit=&offset=` | `{ total, limit, offset, notes: [{ id, path, folder, title, opening, words, updated, mtimeMs, allowAgents, match? }] }`; `q=` searches titles first then body words |
+| `GET /api/notes/file` | `?path=<relPath>` | `{ note }` (verbatim Markdown/text or binary metadata, outgoing links, sentence backlinks, tags, tasks, front matter, `allowAgents`) |
+| `POST /api/notes/file` | `{ path?, folder?, title?, content? }` | `201 { note }`; calling with only `{ folder }` creates `Untitled.md` (or `Untitled 2.md` …) with `title: ""` |
+| `PUT /api/notes/file` | `{ path, content, expectedMtimeMs? }` | `{ note }` saved verbatim (`409` on mtime conflict, `422` on non-UTF-8 file) |
+| `DELETE /api/notes/file`, `POST /api/notes/trash` | `?path=` / `{ path }` | `{ trashed: { id, originalPath, trashRelPath, isDir, trashedAt } }` |
+| `GET /api/notes/trash`, `POST /api/notes/trash/restore` | `{ id, targetPath? }` | `{ items }` / `{ restored }` |
+| `POST /api/notes/folder`, `POST /api/notes/move` | `{ path }` / `{ from, to, updateLinks? }` | `{ folder, ref }` / `{ moved, updatedFiles, skippedFiles? }` |
+| `GET /api/notes/backlinks`, `/links`, `/resolve`, `/tags`, `/tasks`, `/search` | query params | Sentence backlinks (`{ path, title, folder, text, start, end }`), outgoing links, resolution, tags, tasks, full-text search |
+| `GET /api/notes/raw`, `POST /api/notes/attachment` | `?path=<relPath>` (+ raw bytes for POST) | Serves raw attachment (`nosniff`, sandboxed CSP on SVG/HTML) / saves attachment |
+| `GET /api/notes/privacy`, `PUT /api/notes/privacy` | `{ folder, allowAgents }` or `{ folders }` | Folder-level agent exclusion rules synced with `privacy/exclusions.json` |
 
 ## Rules both sides keep
 

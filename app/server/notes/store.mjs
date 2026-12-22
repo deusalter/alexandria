@@ -13,6 +13,11 @@ import {
   notesRootDir,
   openNoteIndex,
   syncNoteIndex,
+  ensureNoteIndexReady,
+  enqueueArchiveOp,
+  bumpArchiveWriteGen,
+  escapeSqlLike,
+  recordIndexedFolder,
   isFullSyncDone,
   indexSingleFile,
   removeIndexedPaths,
@@ -21,8 +26,10 @@ import {
   queryBacklinks,
   queryOutgoingLinks,
   queryUnresolvedLinks,
+  queryListSearch,
   querySearchNotes,
 } from './index-db.mjs';
+import { notifyArchiveChanged } from '../index-db.mjs';
 import {
   readPrivacyDoc,
   evaluateAgentAccess,
@@ -38,14 +45,11 @@ const MARKDOWN_EXT_RE = /\.(?:md|markdown)$/i;
 // ignoreBOM: true preserves any leading UTF-8 BOM (\uFEFF) verbatim on read/rewrite
 const STRICT_UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-const writeQueues = new Map();
-
 function enqueueWrite(archiveDir, fn) {
-  const key = path.resolve(archiveDir);
-  const prev = writeQueues.get(key) || Promise.resolve();
-  const next = prev.then(fn, fn);
-  writeQueues.set(key, next.catch(() => {}));
-  return next;
+  return enqueueArchiveOp(archiveDir, async () => {
+    bumpArchiveWriteGen(archiveDir);
+    return fn();
+  });
 }
 
 function isMarkdownPath(p) {
@@ -408,167 +412,281 @@ async function moveFileOrDirAtomic(srcAbs, destAbs) {
   throw lastErr;
 }
 
-function buildFolderTree(folders, fileRows, privacyDoc, { includeAttachments = true } = {}) {
-  const root = {
-    path: '',
-    name: '',
-    allowAgents: evaluateAgentAccess(privacyDoc, '', { isFolder: true }).allowed,
-    noteCount: 0,
-    attachmentCount: 0,
-    totalWords: 0,
-    folders: [],
-    files: [],
-  };
-
-  const nodeMap = new Map([['', root]]);
-
-  const ensureFolderNode = (folderPath) => {
-    if (!folderPath) return root;
-    if (nodeMap.has(folderPath)) return nodeMap.get(folderPath);
-    const parentPath = path.posix.dirname(folderPath) === '.' ? '' : path.posix.dirname(folderPath);
-    const parentNode = ensureFolderNode(parentPath);
-    const node = {
-      path: folderPath,
-      name: path.posix.basename(folderPath),
-      allowAgents: evaluateAgentAccess(privacyDoc, folderPath, { isFolder: true }).allowed,
-      noteCount: 0,
-      attachmentCount: 0,
-      totalWords: 0,
-      folders: [],
-      files: [],
-    };
-    parentNode.folders.push(node);
-    nodeMap.set(folderPath, node);
-    return node;
-  };
-
-  for (const folder of folders) {
-    ensureFolderNode(folder);
+function safeNotifyDataIndex(archiveDir, relNotePaths = null) {
+  try {
+    const dirty = Array.isArray(relNotePaths)
+      ? relNotePaths.map((p) => `memory/notes/${String(p).replace(/^\/+/, '')}`)
+      : null;
+    Promise.resolve(notifyArchiveChanged(archiveDir, dirty)).catch(() => {});
+  } catch {
+    // Non-fatal if unified archive index is not active
   }
+}
 
-  for (const row of fileRows) {
-    const isNote = row.kind === 'markdown' || row.kind === 'text';
-    if (!isNote && !includeAttachments) continue;
-    const node = ensureFolderNode(row.folder);
-    node.files.push({
-      id: `note:${row.path}`,
-      path: row.path,
-      folder: row.folder,
-      name: row.name,
-      ext: row.ext,
-      kind: row.kind,
-      title: row.title,
-      words: row.words,
-      mtimeMs: row.mtime_ms,
-      size: row.size,
-      tags: JSON.parse(row.tags_json || '[]'),
-      allowAgents: evaluateAgentAccess(privacyDoc, row.path, { isFolder: false }).allowed,
+function buildTrail(folderNorm) {
+  if (!folderNorm) return [];
+  const parts = folderNorm.split('/');
+  const trail = [];
+  for (let i = 0; i < parts.length; i++) {
+    trail.push({
+      path: parts.slice(0, i + 1).join('/'),
+      name: parts[i],
     });
-    if (isNote) node.noteCount += 1;
-    else node.attachmentCount += 1;
-    node.totalWords += row.words || 0;
   }
-
-  // Sort recursively and aggregate recursive counts
-  const finalize = (node) => {
-    node.folders.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
-    node.files.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
-    let totalNotes = node.noteCount;
-    let totalAttachments = node.attachmentCount;
-    let totalWords = node.totalWords;
-    for (const child of node.folders) {
-      finalize(child);
-      totalNotes += child.totalNoteCount;
-      totalAttachments += child.totalAttachmentCount;
-      totalWords += child.totalWords;
-    }
-    node.totalNoteCount = totalNotes;
-    node.totalAttachmentCount = totalAttachments;
-    node.totalWords = totalWords;
-  };
-  finalize(root);
-  return root;
+  return trail;
 }
 
 /**
- * List the folder tree and metadata of all free notes (no bodies loaded).
+ * List one level of folders and direct files inside `folder` (fast warm SQLite query).
+ * Each returned child folder includes recursive `notes` count, direct subfolder count,
+ * latest `updated` ISO timestamp across its subtree, and `allowAgents`.
  */
-export async function getNotesTree(archiveDir, { folder = '', includeAttachments = true } = {}) {
+export async function getNotesTree(
+  archiveDir,
+  { folder = '', includeAttachments = true, sync = false } = {}
+) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db, folders } = await syncNoteIndex(archiveDir);
+  const { db, folders: allFolders } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
   const privacyDoc = await readPrivacyDoc(archiveDir);
 
-  let rows;
-  let filteredFolders = folders;
-  if (folderNorm) {
-    const prefix = `${folderNorm}/%`;
-    rows = db.prepare(`
-      SELECT path, folder, name, ext, kind, title, words, mtime_ms, size, tags_json
-      FROM files
-      WHERE folder = ? OR folder LIKE ?
-      ORDER BY path ASC
-    `).all(folderNorm, prefix);
-    filteredFolders = folders.filter((f) => f === folderNorm || f.startsWith(`${folderNorm}/`));
-  } else {
-    rows = db.prepare(`
-      SELECT path, folder, name, ext, kind, title, words, mtime_ms, size, tags_json
-      FROM files
-      ORDER BY path ASC
-    `).all();
+  const prefix = folderNorm ? `${folderNorm}/` : '';
+
+  // Aggregate counts per folder in a single SQLite GROUP BY query (~30 rows even at 1,750+ notes)
+  const aggRows = folderNorm
+    ? db.prepare(`
+        SELECT
+          folder,
+          SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
+          SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(words) AS words,
+          MAX(mtime_ms) AS max_mtime
+        FROM files
+        WHERE folder = ? OR folder LIKE ? ESCAPE '\\'
+        GROUP BY folder
+      `).all(folderNorm, `${escapeSqlLike(folderNorm)}/%`)
+    : db.prepare(`
+        SELECT
+          folder,
+          SUM(CASE WHEN kind IN ('markdown', 'text') THEN 1 ELSE 0 END) AS notes,
+          SUM(CASE WHEN kind NOT IN ('markdown', 'text') THEN 1 ELSE 0 END) AS attachments,
+          SUM(words) AS words,
+          MAX(mtime_ms) AS max_mtime
+        FROM files
+        GROUP BY folder
+      `).all();
+
+  const knownFolders = new Set();
+  for (const f of allFolders) {
+    if (!folderNorm || f === folderNorm || f.startsWith(prefix)) {
+      knownFolders.add(f);
+    }
+  }
+  for (const r of aggRows) {
+    if (r.folder) {
+      const parts = r.folder.split('/');
+      for (let i = 1; i <= parts.length; i++) {
+        const anc = parts.slice(0, i).join('/');
+        if (!folderNorm || anc === folderNorm || anc.startsWith(prefix)) {
+          knownFolders.add(anc);
+        }
+      }
+    }
   }
 
-  const tree = buildFolderTree(filteredFolders, rows, privacyDoc, { includeAttachments });
+  // Direct child folders of folderNorm
+  const directChildren = new Map(); // childPath -> { path, name, notes, attachments, words, maxMtime, subFolders: Set }
+  for (const f of knownFolders) {
+    if (!f || f === folderNorm) continue;
+    const rest = folderNorm ? f.slice(prefix.length) : f;
+    const slashIdx = rest.indexOf('/');
+    const childName = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+    const childPath = folderNorm ? `${folderNorm}/${childName}` : childName;
+    if (!directChildren.has(childPath)) {
+      directChildren.set(childPath, {
+        path: childPath,
+        name: childName,
+        notes: 0,
+        attachments: 0,
+        words: 0,
+        maxMtime: 0,
+        subFolders: new Set(),
+      });
+    }
+    if (slashIdx !== -1) {
+      const deeper = rest.slice(slashIdx + 1);
+      const nextSlash = deeper.indexOf('/');
+      const directSub = nextSlash === -1 ? deeper : deeper.slice(0, nextSlash);
+      directChildren.get(childPath).subFolders.add(directSub);
+    }
+  }
+
+  let totalNotes = 0;
+  let totalAttachments = 0;
+  let totalFiles = 0;
+  for (const r of aggRows) {
+    const n = Number(r.notes) || 0;
+    const a = Number(r.attachments) || 0;
+    const w = Number(r.words) || 0;
+    const m = Number(r.max_mtime) || 0;
+    totalNotes += n;
+    totalAttachments += a;
+    totalFiles += n + a;
+
+    if (r.folder && r.folder !== folderNorm) {
+      const rest = folderNorm ? r.folder.slice(prefix.length) : r.folder;
+      const slashIdx = rest.indexOf('/');
+      const childName = slashIdx === -1 ? rest : rest.slice(0, slashIdx);
+      const childPath = folderNorm ? `${folderNorm}/${childName}` : childName;
+      const entry = directChildren.get(childPath);
+      if (entry) {
+        entry.notes += n;
+        entry.attachments += a;
+        entry.words += w;
+        if (m > entry.maxMtime) entry.maxMtime = m;
+      }
+    }
+  }
+
+  const foldersOut = [...directChildren.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+    .map((c) => ({
+      path: c.path,
+      name: c.name,
+      notes: c.notes,
+      folders: c.subFolders.size,
+      attachments: c.attachments,
+      words: c.words,
+      updated: c.maxMtime > 0 ? new Date(c.maxMtime).toISOString() : null,
+      mtimeMs: c.maxMtime || null,
+      allowAgents: evaluateAgentAccess(privacyDoc, c.path, { isFolder: true }).allowed,
+    }));
+
+  // Direct files inside folderNorm only
+  const directFileRows = includeAttachments
+    ? db.prepare(`
+        SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, tags_json
+        FROM files
+        WHERE folder = ?
+        ORDER BY name ASC
+      `).all(folderNorm)
+    : db.prepare(`
+        SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, tags_json
+        FROM files
+        WHERE folder = ? AND kind IN ('markdown', 'text')
+        ORDER BY name ASC
+      `).all(folderNorm);
+
+  const filesOut = directFileRows.map((r) => ({
+    id: `note:${r.path}`,
+    path: r.path,
+    folder: r.folder,
+    name: r.name,
+    ext: r.ext,
+    kind: r.kind,
+    title: r.title,
+    opening: r.opening || '',
+    words: r.words,
+    updated: r.mtime_ms ? new Date(r.mtime_ms).toISOString() : null,
+    mtimeMs: r.mtime_ms,
+    size: r.size,
+    tags: JSON.parse(r.tags_json || '[]'),
+    allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
+  }));
+
+  const trail = buildTrail(folderNorm);
+  const currentAllowAgents = evaluateAgentAccess(privacyDoc, folderNorm, { isFolder: true }).allowed;
+
   return {
     root: folderNorm,
-    tree: folderNorm ? findSubtree(tree, folderNorm) || {
+    folder: folderNorm,
+    allowAgents: currentAllowAgents,
+    trail,
+    folders: foldersOut,
+    files: filesOut,
+    tree: {
       path: folderNorm,
-      name: path.posix.basename(folderNorm),
-      allowAgents: evaluateAgentAccess(privacyDoc, folderNorm, { isFolder: true }).allowed,
-      noteCount: 0,
-      attachmentCount: 0,
-      totalNoteCount: 0,
-      totalAttachmentCount: 0,
-      totalWords: 0,
-      folders: [],
-      files: [],
-    } : tree,
+      name: folderNorm ? path.posix.basename(folderNorm) : '',
+      allowAgents: currentAllowAgents,
+      folders: foldersOut,
+      files: filesOut,
+    },
     counts: {
-      files: rows.length,
-      notes: rows.filter((r) => r.kind === 'markdown' || r.kind === 'text').length,
-      attachments: rows.filter((r) => r.kind !== 'markdown' && r.kind !== 'text').length,
-      folders: filteredFolders.length,
+      files: totalFiles,
+      notes: totalNotes,
+      attachments: totalAttachments,
+      folders: knownFolders.size,
     },
   };
 }
 
-function findSubtree(node, targetPath) {
-  if (node.path === targetPath) return node;
-  for (const child of node.folders) {
-    if (targetPath === child.path || targetPath.startsWith(`${child.path}/`)) {
-      return findSubtree(child, targetPath);
-    }
-  }
-  return null;
-}
-
 /**
- * List notes with optional filtering by folder, tag, kind, sort, and pagination.
+ * List notes with optional filtering by folder, tag, kind, live query `q` (titles first,
+ * then body words with `{ text, start, end }` match), sort, and pagination.
  */
 export async function listNotes(
   archiveDir,
-  { folder = '', recursive = true, tag = null, kind = null, sort = 'name', limit = 500, offset = 0 } = {}
+  {
+    folder = '',
+    recursive = true,
+    tag = null,
+    kind = null,
+    q = null,
+    sort = 'name',
+    limit = 500,
+    offset = 0,
+    sync = false,
+  } = {}
 ) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db } = await syncNoteIndex(archiveDir);
+  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
   const privacyDoc = await readPrivacyDoc(archiveDir);
+
+  const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
+  const off = Math.max(0, Number(offset) || 0);
+
+  if (typeof q === 'string' && q.trim()) {
+    const { total, rows } = queryListSearch(db, q, {
+      folder: folderNorm,
+      recursive,
+      tag,
+      kind,
+      limit: cap,
+      offset: off,
+    });
+    return {
+      total,
+      limit: cap,
+      offset: off,
+      q: q.trim(),
+      notes: rows.map((r) => ({
+        id: `note:${r.path}`,
+        path: r.path,
+        folder: r.folder,
+        name: r.name,
+        ext: r.ext,
+        kind: r.kind,
+        title: r.title,
+        opening: r.opening || '',
+        words: r.words,
+        updated: r.mtime_ms ? new Date(r.mtime_ms).toISOString() : null,
+        mtimeMs: r.mtime_ms,
+        size: r.size,
+        hasFrontMatter: Boolean(r.has_frontmatter),
+        tags: JSON.parse(r.tags_json || '[]'),
+        aliases: JSON.parse(r.aliases_json || '[]'),
+        allowAgents: evaluateAgentAccess(privacyDoc, r.path, { isFolder: false }).allowed,
+        ...(r.match ? { match: r.match } : {}),
+      })),
+    };
+  }
 
   const where = [];
   const params = [];
 
   if (folderNorm) {
     if (recursive) {
-      where.push('(f.folder = ? OR f.folder LIKE ?)');
-      params.push(folderNorm, `${folderNorm}/%`);
+      where.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+      params.push(folderNorm, `${escapeSqlLike(folderNorm)}/%`);
     } else {
       where.push('f.folder = ?');
       params.push(folderNorm);
@@ -596,12 +714,9 @@ export async function listNotes(
         ? 'ORDER BY f.words DESC, f.path ASC'
         : 'ORDER BY f.path ASC';
 
-  const cap = Math.max(1, Math.min(5000, Number(limit) || 500));
-  const off = Math.max(0, Number(offset) || 0);
-
   const totalRow = db.prepare(`SELECT COUNT(*) AS c FROM files f ${whereSql}`).get(...params);
   const rows = db.prepare(`
-    SELECT path, folder, name, ext, kind, title, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json
+    SELECT path, folder, name, ext, kind, title, opening, words, mtime_ms, size, has_frontmatter, tags_json, aliases_json
     FROM files f
     ${whereSql}
     ${orderSql}
@@ -620,7 +735,9 @@ export async function listNotes(
       ext: r.ext,
       kind: r.kind,
       title: r.title,
+      opening: r.opening || '',
       words: r.words,
+      updated: r.mtime_ms ? new Date(r.mtime_ms).toISOString() : null,
       mtimeMs: r.mtime_ms,
       size: r.size,
       hasFrontMatter: Boolean(r.has_frontmatter),
@@ -636,7 +753,7 @@ export async function listNotes(
  * walking the full archive, parses Markdown metadata on demand, and attaches
  * cached backlinks + outgoing link resolutions + agent privacy state.
  */
-export async function getNote(archiveDir, relPath) {
+export async function getNote(archiveDir, relPath, { alreadyQueued = false } = {}) {
   const requestedPath = validateRelPath(relPath);
   const root = notesRootDir(archiveDir);
   await assertNoSymlinkEscape(root, requestedPath);
@@ -666,7 +783,7 @@ export async function getNote(archiveDir, relPath) {
   // If a full sync has never run on this cache yet, sync once so backlinks are complete.
   const db = await openNoteIndex(archiveDir);
   if (!isFullSyncDone(db)) {
-    await syncNoteIndex(archiveDir);
+    await syncNoteIndex(archiveDir, { alreadyQueued });
   }
   const backlinks = queryBacklinks(db, normPath);
 
@@ -705,7 +822,8 @@ export async function getNote(archiveDir, relPath) {
     }
 
     const content = decoded.text;
-    const parsed = parseMarkdown(content, { fallbackTitle: stem || name });
+    const isUntitledEmpty = /^Untitled(?: \d+)?$/i.test(stem) && content.trim() === '';
+    const parsed = parseMarkdown(content, { fallbackTitle: isUntitledEmpty ? '' : (stem || name) });
     const lookup = buildLookupFromDb(db);
     const outgoingLinks = parsed.links.map((link) => {
       const resolved = resolveLinkTarget(lookup, link, normPath);
@@ -736,6 +854,8 @@ export async function getNote(archiveDir, relPath) {
       ext,
       kind,
       title: parsed.title,
+      opening: parsed.opening || '',
+      updated: new Date(mtimeMs).toISOString(),
       mtimeMs,
       size,
       words: parsed.words,
@@ -870,7 +990,22 @@ export async function getNote(archiveDir, relPath) {
  * Create a new plain Markdown (or text) note atomically without altering content.
  */
 export async function createNote(archiveDir, { path: rawPath, folder = '', title = '', content = '' } = {}) {
-  let relPath;
+  if (rawPath !== undefined && rawPath !== null && typeof rawPath !== 'string') {
+    throw httpError(400, 'Note path must be a string.');
+  }
+  if (title !== undefined && title !== null && typeof title !== 'string') {
+    throw httpError(400, 'Note title must be a string.');
+  }
+  if (folder !== undefined && folder !== null && typeof folder !== 'string') {
+    throw httpError(400, 'Folder path must be a string.');
+  }
+  if (typeof content !== 'string') {
+    throw httpError(400, 'Note content must be a string.');
+  }
+
+  let relPath = null;
+  let untitledMode = false;
+
   if (typeof rawPath === 'string' && rawPath.trim()) {
     relPath = validateRelPath(rawPath);
     if (!path.posix.extname(relPath)) relPath += '.md';
@@ -880,15 +1015,23 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
     const folderNorm = validateRelPath(folder, { allowEmpty: true });
     relPath = validateRelPath(folderNorm ? `${folderNorm}/${cleanTitle}.md` : `${cleanTitle}.md`);
   } else {
-    throw httpError(400, 'Note path or title is required.');
-  }
-
-  if (typeof content !== 'string') {
-    throw httpError(400, 'Note content must be a string.');
+    // Allow creating an untitled note in `folder` (returns `Untitled.md`, `Untitled 2.md`, ... with `title: ""`)
+    untitledMode = true;
   }
 
   return enqueueWrite(archiveDir, async () => {
     const root = notesRootDir(archiveDir);
+    if (untitledMode) {
+      const folderNorm = validateRelPath(folder || '', { allowEmpty: true });
+      let candidate = folderNorm ? `${folderNorm}/Untitled.md` : 'Untitled.md';
+      let n = 2;
+      while (await pathStat(await assertNoSymlinkEscape(root, candidate))) {
+        candidate = folderNorm ? `${folderNorm}/Untitled ${n}.md` : `Untitled ${n}.md`;
+        n += 1;
+      }
+      relPath = candidate;
+    }
+
     await assertNoLinkMetaOnNewSegments(root, relPath);
     const absPath = await assertNoSymlinkEscape(root, relPath);
     if (await pathStat(absPath)) {
@@ -897,7 +1040,8 @@ export async function createNote(archiveDir, { path: rawPath, folder = '', title
 
     await atomicWriteFile(absPath, content, 'utf8');
     await indexSingleFile(archiveDir, relPath, { reResolveAll: true });
-    return getNote(archiveDir, relPath);
+    safeNotifyDataIndex(archiveDir, [relPath]);
+    return getNote(archiveDir, relPath, { alreadyQueued: true });
   });
 }
 
@@ -959,7 +1103,8 @@ export async function saveNote(
     }
 
     await indexSingleFile(archiveDir, normPath, { reResolveAll: false });
-    return getNote(archiveDir, normPath);
+    safeNotifyDataIndex(archiveDir, [normPath]);
+    return getNote(archiveDir, normPath, { alreadyQueued: true });
   });
 }
 
@@ -977,6 +1122,7 @@ export async function createFolder(archiveDir, folderPath) {
       throw httpError(409, `A file already exists at "${norm}".`);
     }
     await ensureDir(absDir);
+    await recordIndexedFolder(archiveDir, norm);
     return { folder: norm, ref: `note-folder:${norm}` };
   });
 }
@@ -995,7 +1141,8 @@ export async function saveAttachment(archiveDir, relPath, buffer, { overwrite = 
     }
     await atomicWriteFile(absPath, buffer);
     await indexSingleFile(archiveDir, normPath, { reResolveAll: true });
-    return getNote(archiveDir, normPath);
+    safeNotifyDataIndex(archiveDir, [normPath]);
+    return getNote(archiveDir, normPath, { alreadyQueued: true });
   });
 }
 
@@ -1172,7 +1319,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Ensure index is current BEFORE the move so we know exact pre-move link resolutions!
-    const { db } = await syncNoteIndex(archiveDir);
+    const { db } = await syncNoteIndex(archiveDir, { alreadyQueued: true });
     const preLookup = buildLookupFromDb(db);
 
     // Build map of every moved file: oldRelPath -> newRelPath
@@ -1294,6 +1441,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
         const raw = decoded.text;
         const sourceMoved = movedMap.has(oldSourceRel);
 
+        let fileHasUnrepresentableLink = false;
         const { content: rewritten, changes } = rewriteLinksInMarkdown(raw, (link) => {
           if (link.external || !link.target) return null;
 
@@ -1308,6 +1456,27 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           const postCheck = resolveLinkTarget(postLookup, link, newSourceRel);
           const wouldRepointOrBreak = postCheck.resolvedPath !== expectedNewTarget;
 
+          // Helper: ensure any wiki-link target we emit never contains `# ^ [ ]` (e.g. when a note moves
+          // into a pre-existing folder like `C#/` or `Papers [2024]/`). Prefer bare stem when unambiguous;
+          // otherwise leave link unchanged and mark the file skipped rather than corrupting the link.
+          const pickSafeWikiTarget = (candidateTarget) => {
+            if (!LINK_META_SEGMENT_RE.test(candidateTarget)) {
+              return { target: candidateTarget };
+            }
+            const isMd = isMarkdownPath(expectedNewTarget);
+            const hadMdExt = isMarkdownPath(link.target);
+            const baseName = path.posix.basename(expectedNewTarget);
+            const bareStem = isMd ? (hadMdExt ? baseName : stripMarkdownExt(baseName)) : baseName;
+            if (
+              !LINK_META_SEGMENT_RE.test(bareStem) &&
+              resolveLinkTarget(postLookup, { ...link, target: bareStem }, newSourceRel).resolvedPath === expectedNewTarget
+            ) {
+              return { target: bareStem };
+            }
+            fileHasUnrepresentableLink = true;
+            return null;
+          };
+
           // If the link resolved via front-matter alias and STILL resolves to expectedNewTarget, keep it
           if (resolved.matchedBy === 'alias') {
             if (!wouldRepointOrBreak) return null;
@@ -1315,7 +1484,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
             if (resolveLinkTarget(postLookup, { ...link, target: nextWiki }, newSourceRel).resolvedPath !== expectedNewTarget) {
               nextWiki = formatNewWikiTarget(link.target, expectedNewTarget, postStemCounts, postNameCounts, { forceFullPath: true });
             }
-            return { target: nextWiki };
+            return pickSafeWikiTarget(nextWiki);
           }
 
           const isRelativeSyntax =
@@ -1338,7 +1507,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
                 link.target.startsWith('./'),
                 isMarkdownPath(link.target) || !isMarkdownPath(expectedNewTarget)
               );
-              return { target: nextRel };
+              return pickSafeWikiTarget(nextRel);
             }
             let nextWiki = formatNewWikiTarget(
               link.target,
@@ -1357,7 +1526,7 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
                 { forceFullPath: true }
               );
             }
-            return { target: nextWiki };
+            return pickSafeWikiTarget(nextWiki);
           }
 
           if (!targetWasMoved && !sourceMoved && !wouldRepointOrBreak) return null;
@@ -1374,6 +1543,10 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
           );
           return { target: nextRel };
         });
+
+        if (fileHasUnrepresentableLink) {
+          skippedFiles.push({ path: newSourceRel, reason: 'unrepresentable-wikilink-target' });
+        }
 
         if (changes > 0) {
           await atomicWriteFile(sourceAbs, rewritten, 'utf8');
@@ -1408,7 +1581,12 @@ export async function moveNoteOrFolder(archiveDir, fromRaw, toRaw, { updateLinks
     }
 
     // Resync index cleanly after move + rewrites
-    await syncNoteIndex(archiveDir);
+    await syncNoteIndex(archiveDir, { alreadyQueued: true });
+    safeNotifyDataIndex(archiveDir, [
+      ...movedMap.keys(),
+      ...movedMap.values(),
+      ...updatedFiles.map((f) => f.path),
+    ]);
 
     return {
       moved: {
@@ -1491,10 +1669,11 @@ export async function trashPath(archiveDir, relPath) {
     await writeTrashEntries(archiveDir, entries);
 
     if (isDir) {
-      await syncNoteIndex(archiveDir);
+      await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
       await removeIndexedPaths(archiveDir, [normPath]);
     }
+    safeNotifyDataIndex(archiveDir, isDir ? null : [normPath]);
 
     return { trashed: entry };
   });
@@ -1539,29 +1718,30 @@ export async function restoreTrash(archiveDir, trashId, { targetPath = null } = 
     await writeTrashEntries(archiveDir, entries);
 
     if (entry.isDir) {
-      await syncNoteIndex(archiveDir);
+      await syncNoteIndex(archiveDir, { alreadyQueued: true });
     } else {
       await indexSingleFile(archiveDir, destRel, { reResolveAll: true });
     }
+    safeNotifyDataIndex(archiveDir, entry.isDir ? null : [destRel]);
 
     return { restored: { id: trashId, path: destRel, isDir: entry.isDir } };
   });
 }
 
-export async function getBacklinks(archiveDir, relPath) {
+export async function getBacklinks(archiveDir, relPath, { sync = false } = {}) {
   const normPath = validateRelPath(relPath);
-  const { db } = await syncNoteIndex(archiveDir);
+  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
   return { path: normPath, backlinks: queryBacklinks(db, normPath) };
 }
 
-export async function getOutgoingLinks(archiveDir, relPath) {
+export async function getOutgoingLinks(archiveDir, relPath, { sync = false } = {}) {
   const normPath = validateRelPath(relPath);
-  const { db } = await syncNoteIndex(archiveDir);
+  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
   return { path: normPath, links: queryOutgoingLinks(db, normPath) };
 }
 
-export async function resolveLink(archiveDir, rawTarget, fromPath = '') {
-  const { db } = await syncNoteIndex(archiveDir);
+export async function resolveLink(archiveDir, rawTarget, fromPath = '', { sync = false } = {}) {
+  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
   const lookup = buildLookupFromDb(db);
   const fromNorm = fromPath ? validateRelPath(fromPath) : '';
 
@@ -1576,8 +1756,8 @@ export async function resolveLink(archiveDir, rawTarget, fromPath = '') {
   return resolveLinkTarget(lookup, { target, heading, blockId, external: false }, fromNorm);
 }
 
-export async function listTags(archiveDir) {
-  const { db } = await syncNoteIndex(archiveDir);
+export async function listTags(archiveDir, { sync = false } = {}) {
+  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
   const rows = db.prepare(`
     SELECT MIN(tag) AS tag, tag_lower AS tagLower, COUNT(DISTINCT source_path) AS count
     FROM tags
@@ -1587,9 +1767,9 @@ export async function listTags(archiveDir) {
   return { tags: rows };
 }
 
-export async function listTasks(archiveDir, { status = 'all', folder = '', tag = null } = {}) {
+export async function listTasks(archiveDir, { status = 'all', folder = '', tag = null, sync = false } = {}) {
   const folderNorm = validateRelPath(folder, { allowEmpty: true });
-  const { db } = await syncNoteIndex(archiveDir);
+  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(sync) });
 
   const where = [];
   const params = [];
@@ -1599,8 +1779,8 @@ export async function listTasks(archiveDir, { status = 'all', folder = '', tag =
     where.push('t.done = 1');
   }
   if (folderNorm) {
-    where.push('(f.folder = ? OR f.folder LIKE ?)');
-    params.push(folderNorm, `${folderNorm}/%`);
+    where.push("(f.folder = ? OR f.folder LIKE ? ESCAPE '\\')");
+    params.push(folderNorm, `${escapeSqlLike(folderNorm)}/%`);
   }
   if (tag) {
     const tLower = String(tag).trim().replace(/^#/, '').toLowerCase();
@@ -1630,14 +1810,14 @@ export async function listTasks(archiveDir, { status = 'all', folder = '', tag =
 }
 
 export async function searchNotes(archiveDir, query, opts = {}) {
-  const { db } = await syncNoteIndex(archiveDir);
+  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(opts.sync) });
   const folder = opts.folder ? validateRelPath(opts.folder, { allowEmpty: true }) : null;
   const results = querySearchNotes(db, query, { ...opts, folder });
   return { query: String(query || ''), results };
 }
 
 export async function getUnresolvedLinks(archiveDir, opts = {}) {
-  const { db } = await syncNoteIndex(archiveDir);
+  const { db } = await ensureNoteIndexReady(archiveDir, { force: Boolean(opts.sync) });
   const folder = opts.folder ? validateRelPath(opts.folder, { allowEmpty: true }) : null;
   return { links: queryUnresolvedLinks(db, { ...opts, folder }) };
 }
