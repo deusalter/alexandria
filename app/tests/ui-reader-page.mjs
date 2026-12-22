@@ -1,4 +1,6 @@
 // The Reader as a book: opening, moving, two pages, contents, finding, going back, bookmarks, type.
+import fs from 'node:fs';
+import path from 'node:path';
 import { openReader, equal, ok, at, kept, select } from './helpers/reader.mjs';
 
 const t = await openReader(), check = t.runner.check, M = '#reader/t-moby-dick-';
@@ -25,6 +27,12 @@ await t.together([
     await p.setViewportSize({ width: 1000, height: 700 }); await settle(p); equal((await at(p)).block, was.block, 'after window');
     await p.evaluate(() => AX.userSetTheme('glossa')); await settle(p); await p.evaluate(() => document.fonts.ready); await settle(p); equal((await at(p)).block, was.block, 'after theme');
   }),
+  () => check('a chapter above that grows or shrinks by itself moves nothing, and you are still in your chapter', async () => {
+    const p = await t.page(M + '42'), where = () => p.evaluate(() => { const s = document.querySelector('.page-run'), P = AX.state.page; return [P.id, Math.round(P.page.getBoundingClientRect().top - s.getBoundingClientRect().top)]; }); await p.waitForSelector('.book[data-text="t-moby-dick-41"] .blk'); await settle(p);
+    const above = async (px) => { await p.evaluate((px) => { document.querySelector('.book[data-text="t-moby-dick-41"]').style.paddingBottom = px + 'px'; document.querySelector('.page-run').dispatchEvent(new Event('scroll')); }, px); await settle(p); };   // the browser may tell of an earlier scroll just then
+    equal(await where(), ['t-moby-dick-42', 0], 'as it opens'); await above(500); equal(await where(), ['t-moby-dick-42', 0], 'taller'); await above(0); equal(await where(), ['t-moby-dick-42', 0], 'lower');
+    await p.mouse.move(600, 400); await p.mouse.wheel(0, 900); await settle(p); const was = await where(); ok(was[1] < -300, 'scrolled'); await above(500); equal(await where(), was, 'in the middle of the chapter');
+  }),
   () => check('in Lucubration chapters that follow each other lie on one leaf', async () => {
     const p = await t.page(M + '41'); await p.waitForSelector('.book[data-text="t-moby-dick-42"] .blk'); await p.evaluate(() => AX.userSetTheme('lucubration')); await p.waitForFunction(() => document.querySelectorAll('.luc-well').length > 1); await settle(p);
     const [a, b] = await p.evaluate(() => ['41', '42'].map((n) => { const r = document.querySelector(`.book[data-text="t-moby-dick-${n}"] .luc-well`).getBoundingClientRect(); return [r.top, r.bottom, r.left, r.width]; }));
@@ -40,6 +48,97 @@ await t.together([
     const p = await t.page(M + '42'); await press(p, 'c'); equal(await p.textContent('.pp-row.here .pp-t'), 'The Whiteness of the Whale', 'here'); ok(await p.evaluate(() => { const a = document.querySelector('.page-panel').getBoundingClientRect(), c = AX.state.page.col.getBoundingClientRect(); return a.right <= c.left; }), 'covers no text');
     await p.keyboard.type('quarter-deck'); await p.waitForFunction(() => document.querySelectorAll('.pp-row.chapter').length === 1); await press(p, 'Enter'); await active(p, 't-moby-dick-36'); ok(await p.isHidden('.page-panel'), 'closes');
     equal(await p.textContent('.way-back'), 'Back to Chapter 42', 'way back'); await press(p, 'Alt+ArrowLeft'); await active(p, 't-moby-dick-42'); equal(await p.locator('.way-back').count(), 0, 'gone');
+  }),
+  () => check('in all themes two pages fit a large window, and the contents cover no word and stay at your chapter when the theme changes', async () => {
+    const p = await t.page(M + '42', { w: 1920, h: 1080 }), wide = await t.page(M + '42'), one = [], wrong = []; await wide.keyboard.press('c'); await wide.waitForSelector('.pp-row.here');
+    for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
+      for (const q of [p, wide]) { await q.evaluate((x) => AX.userSetTheme(x), theme); await q.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); await q.evaluate(() => document.fonts.ready); await settle(q); }
+      if (!await p.evaluate(() => { const f = AX.state.page.flow; f.setType({ turned: true }); return f.geo.spread; })) one.push(theme);
+      if (!await wide.waitForFunction(() => { const a = document.querySelector('.page-panel').getBoundingClientRect(), c = AX.state.page.col.getBoundingClientRect(), r = document.querySelector('.pp-row.here').getBoundingClientRect(), l = document.querySelector('.pp-list').getBoundingClientRect(); return a.right <= c.left && r.top >= l.top && r.bottom <= l.bottom; }, null, { timeout: 3000 }).catch(() => null)) wrong.push(theme);
+    }
+    equal([one, wrong], [[], []], 'one page only, contents in the way');
+  }),
+  () => check('on a large screen what stands beside the words keeps to its lines when pages turn, forth and back', async () => {
+    const dir = path.join(t.dir, 'memory', 'agents', 'codex'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), [1, 5, 9, 12].map((n) => JSON.stringify({ id: 'cx-i-32-' + n, agent: 'codex', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-32:' + n, title: 'A title', text: 'Words of an agent beside the page.' })).join('\n') + '\n');
+    const p = await t.page(M + '32', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await settle(p); const wrong = [], met = new Set();
+    for (const key of ['', 'ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft']) {
+      if (key) await press(p, key); const r = await p.evaluate(() => { const P = AX.state.page, top = P.body.getBoundingClientRect().top, foot = document.querySelector('.read-foot').getBoundingClientRect().top;
+        return P.items.left.filter((x) => x._shown).map((x) => { const b = x.el.getBoundingClientRect(); return { id: x.block, sheet: P.flow.place().sheet, off: Math.round(b.top - top - x._top), line: Math.round(x._top - x._y), over: Math.round(b.bottom - foot) }; }); });
+      for (const x of r) { met.add(x.sheet); if (Math.abs(x.off) > 2 || x.over > 0) wrong.push(x); }
+    }
+    equal([...met].sort(), [1, 2, 3], 'they stand on three sheets'); equal(wrong, [], 'where they were put');
+  }),
+  () => check('across two pages an agent’s words and their paragraph show the same number, in every theme, with paragraph numbers or without', async () => {
+    const dir = path.join(t.dir, 'memory', 'agents', 'antigravity'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'ag-i-33', agent: 'antigravity', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-33:3', title: 'A title', text: 'Words of an agent beside the page.' }) + '\n');
+    const p = await t.page(M + '33', { w: 1920, h: 1080 }); await p.waitForSelector('.margin.left .gloss'); await press(p, 'y'); await p.click('.type-line >> text=Turn'); await press(p, 'Escape'); const wrong = {};
+    for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) for (const numbers of [false, true]) {
+      await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await p.evaluate((n) => AX.state.page.flow.setType({ numbers: n }), numbers); await settle(p);
+      const bad = await p.evaluate(() => { const P = AX.state.page, far = P.items.left.find((x) => x._shown && x.block.endsWith(':3')), mark = far?.el.querySelector('.who-no'), no = P.tethers.querySelector('.no'); if (!far) return 'no words'; const b = P.col.querySelector(`[data-block="${far.block}"]`);
+        if (b.getClientRects()[0].left < innerWidth / 2) return 'on the near page'; if (!mark || !no || mark.textContent !== no.textContent) return 'numbers ' + [mark?.textContent, no?.textContent]; const m = mark.getBoundingClientRect(), g = far.el.getBoundingClientRect(), n = no.getBoundingClientRect(); if (!m.width || m.right > g.right + 1 || m.bottom > g.bottom) return 'cut in the margin';
+        if (!(+getComputedStyle(P.tethers).zIndex > 0)) return 'under the sheet'; const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true }), light = (v) => { ink.fillStyle = v; ink.fillRect(0, 0, 1, 1); const [r, g, b] = [...ink.getImageData(0, 0, 1, 1).data].map((x) => (x / 255) ** 2.2); return .2126 * r + .7152 * g + .0722 * b + .05; }, two = [light(getComputedStyle(no).fill), light(getComputedStyle(document.documentElement).getPropertyValue('--leaf').trim())].sort((a, b) => b - a); if (two[0] / two[1] < 4) return 'too pale to read ' + (two[0] / two[1]).toFixed(1); const hits = (r) => r.width && r.left < n.right && r.right > n.left && r.top < n.bottom && r.bottom > n.top; for (const e of [...P.page.querySelectorAll('.pn, .t-barnum')]) if (+getComputedStyle(e).opacity > .1 && hits(e.getBoundingClientRect())) return 'over the number of the paragraph'; return ''; });
+      if (bad) wrong[theme + (numbers ? ' numbered' : '')] = bad;
+    }
+    equal(wrong, {}, 'themes');
+  }),
+  () => check('in Legenda a note is in the hand from its first letter, and in italic once it is long', async () => {
+    const p = await t.page(M + '88'); await p.evaluate(() => AX.userSetTheme('legenda')); await p.waitForFunction(() => document.documentElement.dataset.theme === 'legenda' && AX.state.page?.page.isConnected); await settle(p);
+    const first = await p.evaluate(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-88"] .blk')].find((b) => b._text?.length > 80)._text.slice(0, 20).trim()), block = await p.evaluate(() => [...document.querySelectorAll('.book[data-text="t-moby-dick-88"] .blk')].find((b) => b._text?.length > 80).dataset.block);
+    await select(p, block, first); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); const hand = () => p.evaluate(() => document.querySelector('.note .nt').classList.contains('lg-hand'));
+    await p.keyboard.type('A short'); ok(await hand(), 'short'); await p.keyboard.insertText(' note that goes on and on'.repeat(8)); ok(!await hand(), 'long'); await press(p, 'Escape'); ok(!await hand(), 'and stays so');
+  }),
+  () => check('a chapter is measured once and then drawn, however many paragraphs it has, in every theme', async () => {
+    const p = await t.page(M + '42'), cdp = await p.context().newCDPSession(p); await cdp.send('Performance.enable'); const count = async () => (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount').value;
+    const many = {}; ok(await p.evaluate(() => AX.state.page.col.querySelectorAll('[data-block]').length) > 20, 'paragraphs');
+    for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
+      await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && AX.state.page?.page.isConnected, theme); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const before = await count(); await p.evaluate(() => { const P = AX.state.page; P.flow.settle(P); document.body.offsetHeight; }); const n = await count() - before; if (n > 9) many[theme] = n;
+    }
+    equal(many, {}, 'times the book was laid out');
+  }),
+  () => check('on a large screen what stands beside the words grows with them, in every theme, and keeps clear of its neighbours and of the edge', async () => {
+    const dir = path.join(t.dir, 'memory', 'agents', 'claude'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'cl-i-33', agent: 'claude', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-33:2', title: 'A title', text: 'Words of an agent that take more than one line in the margin beside the page.' }) + '\n');
+    const p = await t.page(M + '33', { w: 1920, h: 1080 }); await p.waitForFunction(() => document.querySelectorAll('.book').length > 1); await p.waitForSelector('.margin.left .gloss'); for (const [n, w] of [[1, 'Concerning the officers'], [2, 'The large importance']]) { await select(p, 't-moby-dick-33:' + n, w); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('A note that is as long as it takes to fill two or three lines of the margin, and then goes on for a while.'); await press(p, 'Escape'); }
+    const wrong = {}; for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
+      await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.book .blk'), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const bad = await p.evaluate(() => {
+        const P = AX.state.page, out = [], scale = +getComputedStyle(document.documentElement).getPropertyValue('--ax-scale'), sheet = P.page.querySelector('.pe-wheel .w-leaf')?.getBoundingClientRect(), page = sheet || document.querySelector('.page-run').getBoundingClientRect(); if (scale < 1.1) out.push('scale ' + scale);
+        for (const side of ['left', 'right']) { const all = P.items[side].filter((x) => x._shown).map((x) => ({ el: x.el, r: x.el.getBoundingClientRect() })).sort((a, b) => a.r.top - b.r.top); if (all.length < (side === 'left' ? 1 : 2)) out.push(side + ' ' + all.length);
+          all.forEach(({ el, r }, i) => { if (Math.abs(el.currentCSSZoom - scale) > .01) out.push('size ' + el.currentCSSZoom); if (i && r.top < all[i - 1].r.bottom + 8) out.push('over its neighbour'); if (r.left < page.left + 4 || r.right > page.right - 4) out.push('at the edge'); const it = P.items[side].find((x) => x.el === el); if (it._top - it._y > 240) out.push('far from its line'); }); }
+        if (document.querySelectorAll('.book').length < 2) out.push('one chapter'); for (const e of document.querySelectorAll('.book .furniture *')) if (e.closest('.book') !== P.page && getComputedStyle(e).position === 'fixed' && e.checkVisibility()) out.push('drawn at the edge by another chapter too');
+        for (const m of P.col.querySelectorAll('mark')) if (/-gradient\(/.test(getComputedStyle(m).backgroundImage)) out.push('a mark that the first line would not show');
+        return out; });
+      if (bad.length) wrong[theme] = bad;
+    }
+    equal(wrong, {}, 'themes');
+  }),
+  () => check('in every theme, in a small window and a large one, a note is on the sheet or beside it, nothing is drawn under the words at the foot, and your note is left as you wrote it', async () => {
+    const dir = path.join(t.dir, 'memory', 'agents', 'codex'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'interpretations.jsonl'), JSON.stringify({ id: 'cx-i-35', agent: 'codex', kind: 'interpretation', date: '2026-12-20', target: 't-moby-dick-35:2', title: 'A title', text: 'Words of an agent.' }) + '\n');
+    const p = await t.page(M + '35'); await p.waitForSelector('.margin.left .gloss'); await select(p, 't-moby-dick-35:1', 'It was during'); await p.keyboard.press('n'); await p.keyboard.type('A few words of mine.'); await p.keyboard.press('Escape'); await p.waitForSelector('.margin.right .note');
+    const wrong = {}; for (const [width, height] of [[1280, 800], [1920, 1080]]) { await p.setViewportSize({ width, height }); for (const theme of await p.evaluate(async () => (await import('/ui/js/themes.js')).themeOrder)) {
+      await p.evaluate((x) => AX.userSetTheme(x), theme); await p.waitForFunction((x) => document.documentElement.dataset.theme === x && document.querySelector('.margin.left .gloss') && document.querySelector('.margin.right .note'), theme); await p.evaluate(() => document.fonts.ready); await settle(p);
+      const bad = await p.evaluate(() => {
+        const out = [], P = AX.state.page, box = (e) => e.getBoundingClientRect(), sheet = P.page.querySelector('.luc-well, .hb-leaf, .z-leaf'), s = sheet && box(sheet);
+        for (const e of P.page.querySelectorAll('.margin.left .gloss, .margin.right .note')) { const r = box(e); if (s && !(r.right <= s.left || r.left >= s.right || (r.left >= s.left && r.right <= s.right))) out.push('across the edge of the sheet: ' + e.className); }
+        for (const e of document.querySelectorAll('.read-foot button')) { const r = box(e); if (r.width) for (const d of document.querySelectorAll('#ornament svg, .book .furniture *')) { const q = box(d); if (getComputedStyle(d).position === 'fixed' || d.closest('#ornament')) if (q.width && q.height > 60 && q.right - q.left < 200 && q.left < r.right && q.right > r.left && q.top < r.bottom && q.bottom > r.top) out.push('under ' + e.textContent); } }
+        const nt = P.page.querySelector('.margin.right .note .nt'); if (nt.textContent !== 'A few words of mine.' || nt.children.length) out.push('your words: ' + nt.innerHTML);
+        return out; });
+      if (bad.length) wrong[theme + ' ' + width] = bad;
+    } }
+    equal(wrong, {}, 'themes'); await p.close();
+  }),
+  () => check('a line cut by the bar ends softly, the beginning of a chapter does not; an opening line is fuller than its small capitals alone would make it', async () => {
+    const p = await t.page(M + '42'), fade = (yes) => p.waitForFunction((yes) => { const r = document.querySelector('.page-run'); return r.classList.contains('cut') === yes && (parseFloat(getComputedStyle(r).getPropertyValue('--fade-top')) > 20) === yes; }, yes);
+    await fade(false); await p.mouse.move(640, 400); await p.mouse.wheel(0, 300); await fade(true); await press(p, ']'); await active(p, 't-moby-dick-43'); await fade(false); await p.evaluate(() => AX.state.page.flow.setType({ turned: true })); await fade(false); await p.evaluate(() => AX.state.page.flow.setType({ turned: false }));
+    const gaps = await p.evaluate(async () => { const f = AX.state.page.flow, out = []; for (let i = 1; i < 18; i += 2) { const P = await f.go('t-moby-dick-' + i), el = P.col.querySelector('p.first'); if (!el) continue;
+      const gap = () => { el.style.textAlign = 'start'; const b = el.getClientRects()[0], y = b.top + f.geo.line / 2, all = document.createRange(); all.selectNodeContents(el); const end = Math.max(...[...all.getClientRects()].filter((r) => Math.abs((r.top + r.bottom) / 2 - y) < f.geo.line * .6).map((r) => r.right)); el.style.textAlign = ''; return (b.right - end) / f.geo.read; };
+      const now = gap(), by = el.style.getPropertyValue('--open-by'); el.style.removeProperty('--open-by'); out.push([gap(), now]); if (by) el.style.setProperty('--open-by', by); } return out; });
+    const sum = (k) => gaps.reduce((n, x) => n + x[k], 0); ok(gaps.length > 5 && gaps.every(([was, now]) => now <= was + .05) && sum(1) < sum(0) * .85, 'gaps before and now: ' + JSON.stringify(gaps.map((x) => x.map((n) => +n.toFixed(2)))));
+  }),
+  () => check('what stands at the foot can be seen and pressed while you read; the vine keeps clear of your words and of the scroll bar', async () => {
+    const p = await t.page(M + '10'); await p.evaluate(() => AX.userSetTheme('mordant')); await select(p, 't-moby-dick-10:2', 'But being now'); await p.keyboard.press('n'); await p.waitForFunction(() => document.activeElement.classList.contains('nt')); await p.keyboard.type('A note as wide as the margin, and wider, so that it has to go on'); await press(p, 'Escape', 'ArrowDown');
+    await p.waitForFunction(() => document.querySelector('.reading-host').classList.contains('away')); await p.waitForFunction(() => { const o = +getComputedStyle(document.querySelector('.read-foot .acts')).opacity; return o > .5 && o < .7; }); await p.waitForSelector('.book[data-text="t-moby-dick-10"] .m-vine circle', { state: 'attached' });
+    const r = await p.evaluate(() => { const b = document.querySelector('.book[data-text="t-moby-dick-10"]'), box = (s) => [...b.querySelectorAll(s)].map((e) => e.getBoundingClientRect()), page = b.getBoundingClientRect(); return [Math.min(...box('.m-vine > path:first-child').map((x) => x.left)) - Math.max(...box('.margin.right .nt').map((x) => x.right)), page.right - Math.max(...box('.m-vine circle').map((x) => x.right))]; }); ok(r[0] >= 6 && r[1] >= 6, 'too near: ' + r);
+    await p.click('.read-foot >> text=Contents'); await p.waitForSelector('.page-panel:not([hidden])');
   }),
   () => check('pressing a chapter or a found line goes there, and there is a way back', async () => {
     const p = await t.page(M + '42'); await press(p, 'c'); await p.click('.pp-row.chapter >> text=The Dart'); await active(p, 't-moby-dick-62'); await p.waitForSelector('.way-back'); equal(await p.textContent('.way-back'), 'Back to Chapter 42', 'after a chapter'); await press(p, 'Alt+ArrowLeft'); await active(p, 't-moby-dick-42');

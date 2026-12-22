@@ -149,8 +149,9 @@ kit.registerTheme({
       // Calm opaque flat --leaf cast-shadow well strictly behind .column
       const well = document.createElement('div');
       well.className = 'luc-well';
-      const gutter = Math.max(24, parseFloat(getComputedStyle(P.body).columnGap) || 44);
-      const padX = Math.min(34, Math.floor(gutter * 0.62)) * z;
+      // The sheet ends a little before what stands beside it, and as far from the words on one side as on the other
+      const k = kit.scale, beside = [colR.left - P.left.getBoundingClientRect().right, P.right.getBoundingClientRect().left - colR.right];
+      const padX = Math.max(16 * k, Math.min(...beside) - 13 * k);
       const L = colR.left - pageR.left - padX;
       const W = colR.width + padX * 2;
       const T = Math.max(12, bodyR.top - pageR.top + Math.round(14 * z));
@@ -163,7 +164,6 @@ kit.registerTheme({
       });
       // Chapters that follow each other down the page lie on one leaf: a strip of it alone is a blot on the sky
       if (P.page.parentElement?.classList.contains('page-run') && !P.page.classList.contains('turned')) { well.classList.add('runs-on'); well.style.top = well.style.height = ''; }
-      el.append(well);
 
       // Age-coloured vertical flame-wick rail on the outer viewport margin
       const wick = document.createElement('div');
@@ -171,7 +171,8 @@ kit.registerTheme({
       const railH = innerWidth >= 1920 ? 340 : innerWidth <= 1440 ? 220 : 280;
       wick.style.height = railH + 'px';
       const svg = svgEl('svg', { width: 24, height: railH, viewBox: `0 0 24 ${railH}` });
-      svg.append(svgEl('line', { class: 'wk-line', x1: 12, y1: 0, x2: 12, y2: railH }));
+      const burnt = svgEl('line', { class: 'wk-line burnt', x1: 12, y1: 0, x2: 12, y2: railH }), left = svgEl('line', { class: 'wk-line', x1: 12, y1: 0, x2: 12, y2: railH });
+      svg.append(burnt, left);
 
       const isDay = ctx.light === 'day';
       const colH = Math.max(1, P.col.offsetHeight * z);
@@ -187,9 +188,9 @@ kit.registerTheme({
         const f = clamp((m.getBoundingClientRect().top - colTop) / colH, 0.02, 0.98);
         const y = Math.round(f * railH);
         svg.append(svgEl('circle', {
-          cx: 12,
+          cx: 5,
           cy: y,
-          r: 2.3,
+          r: 2,
           fill: afterglow(ann && ann.date, isDay),
         }));
       });
@@ -210,21 +211,18 @@ kit.registerTheme({
         });
       }
 
-      const barH = 18;
-      const here = svgEl('rect', {
-        class: 'wk-here',
-        x: 10,
-        y: Math.round(clamp(ctx.progress || 0, 0, 1) * (railH - barH)),
-        width: 4,
-        height: barH,
-      });
+      // The flame stands at your place, and what you have read of the wick is burnt.
+      const here = svgEl('g', { class: 'wk-here' });
+      here.append(svgEl('path', { d: 'M12 -19C12.6 -14.4 16.4 -11.6 16.4 -6.2C16.4 -2.6 14.4 0 12 0C9.6 0 7.6 -2.6 7.6 -6.2C7.6 -9.6 10.6 -12.6 12 -19Z' }), svgEl('path', { class: 'wk-core', d: 'M12 -10.5C12.4 -8.2 14 -7 14 -4.4C14 -2.4 13.2 -1 12 -1C10.8 -1 10 -2.4 10 -4.4C10 -6.2 11.4 -7.8 12 -10.5Z' }));
       svg.append(here);
       wick.append(svg);
-      el.append(wick);
+      el.append(well, wick);   // only now: what is drawn before the marks are measured has the whole book laid out again
 
       P.onProgress = p => {
-        here.setAttribute('y', Math.round(clamp(p || 0, 0, 1) * (railH - barH)));
+        const y = Math.round(clamp(p || 0, 0, 1) * (railH - 14));
+        here.style.transform = `translateY(${y}px)`; left.style.transform = `translateY(${y}px) scaleY(${1 - y / railH})`;
       };
+      P.onProgress(ctx.progress);
     },
   },
 

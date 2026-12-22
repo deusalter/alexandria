@@ -316,17 +316,15 @@ html[data-theme=lucubration] .luc-well {
   position: absolute;
   background: var(--leaf);
   pointer-events: none;
-  box-shadow:
-    0 0 26px 12px var(--leaf),
-    -24px 18px 60px 26px rgba(10, 9, 12, .88),
-    -56px 30px 96px 36px rgba(10, 12, 26, .68),
-    10px -2px 28px 6px rgba(21, 18, 14, .78);
+  box-shadow: 0 0 0 1px rgba(233, 169, 91, .09), 0 10px 26px rgba(4, 5, 14, .5), -18px 22px 64px rgba(4, 5, 14, .5);   /* a cut sheet, and the shadow the lamp gives it */
 }
 html[data-theme=lucubration][data-light=day] .luc-well {
-  box-shadow:
-    0 0 22px 10px var(--leaf),
-    0 12px 40px rgba(31, 29, 26, .08);
+  box-shadow: 0 0 0 1px rgba(96, 72, 40, .07), 0 3px 10px rgba(70, 52, 30, .09), -10px 16px 44px rgba(70, 52, 30, .1);
 }
+/* The sheet has an edge of its own; what stands beside it begins clear of that. */
+html[data-theme=lucubration] :is(.book, .writing-page):not(.narrow) .margin.left { margin-right: var(--clear); }
+html[data-theme=lucubration] :is(.book, .writing-page):not(.narrow) .margin.right { margin-left: var(--clear); }
+html[data-theme=lucubration] :is(.book, .writing-page) { --clear: clamp(0px, calc(var(--margin-w, 300px) - 236px * var(--ax-scale, 1)), 30px * var(--ax-scale, 1)); }
 html[data-theme=lucubration] .luc-well.runs-on { top: 0; bottom: -1px; clip-path: inset(0 -170px); }
 /* Outer-margin vertical flame-wick rail tracking reading progress & mark ages */
 html[data-theme=lucubration] .luc-wick {
@@ -347,11 +345,10 @@ html[data-theme=lucubration] .luc-wick .wk-line {
   stroke: var(--rule);
   stroke-width: 1;
 }
-html[data-theme=lucubration] .luc-wick .wk-here {
-  fill: var(--accent);
-  opacity: .9;
-  transition: y 180ms var(--ease);
-}
+html[data-theme=lucubration] .luc-wick .burnt { opacity: .4; }
+html[data-theme=lucubration] .luc-wick .wk-here { fill: var(--accent); }
+html[data-theme=lucubration] .luc-wick .wk-core { fill: #FFE9C2; opacity: .75; }
+html[data-theme=lucubration] .luc-wick :is(.wk-here, .wk-line:not(.burnt)) { transition: transform 180ms var(--ease); }
 
 html[data-theme=lucubration] .column {
   background: var(--leaf);
@@ -387,9 +384,9 @@ html[data-theme=lucubration] .desk a.on {
   border-bottom-color: var(--accent);
 }
 /* Signature Lucubration opening line in true small caps */
-html[data-theme=lucubration] .page.reader .text-head + .blk::first-line {
+html[data-theme=lucubration] .page.reader .text-head + p.first::first-line {
   font-variant-caps: all-small-caps;
-  letter-spacing: .05em;
+  letter-spacing: calc(.05em + var(--open-by, 0em));
 }
 html[data-theme=lucubration] .pn {
   font-family: var(--f-label);
@@ -451,14 +448,12 @@ html[data-theme=lucubration] .mk-book {
 
 html[data-theme=lucubration] .note {
   background: var(--leaf);
-  padding: 12px 16px 14px;
+  padding: 8px 14px 9px;
   border-left: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  box-shadow:
-    0 0 16px 6px var(--leaf),
-    -14px 12px 32px rgba(8, 7, 10, .82);
+  box-shadow: 0 0 0 1px rgba(233, 169, 91, .07), 0 8px 22px rgba(4, 5, 14, .45);
 }
 html[data-theme=lucubration][data-light=day] .note {
-  box-shadow: 0 4px 18px rgba(31, 29, 26, .08);
+  box-shadow: 0 0 0 1px rgba(96, 72, 40, .06), 0 4px 14px rgba(70, 52, 30, .09);
 }
 html[data-theme=lucubration] .note .nd {
   display: flex;
@@ -614,7 +609,7 @@ html[data-theme=lucubration] .mk-agent[data-agent=codex] {
   font-size: 12.8px;
   line-height: 1.62;
   letter-spacing: -.01em;
-  border-left: 2.5px solid var(--p-codex);
+  border-left: 2px solid color-mix(in srgb, var(--p-codex) 55%, transparent);
   box-shadow:
     -6px 6px 10px rgba(5, 5, 11, .92),
     0 0 0 1px color-mix(in srgb, var(--p-codex) 20%, transparent);
@@ -627,7 +622,7 @@ html[data-theme=lucubration] .mk-agent[data-agent=codex]::before {
   top: -3px;
   height: 3px;
   pointer-events: none;
-  background: linear-gradient(180deg, rgba(236, 130, 122, .65), rgba(242, 240, 252, .92), rgba(132, 166, 246, .62));
+  background: linear-gradient(180deg, rgba(236, 130, 122, .5), rgba(203, 198, 220, .5), rgba(132, 166, 246, .5));
 }
 html[data-theme=lucubration][data-light=day] .mk-agent[data-agent=codex] {
   box-shadow: -4px 4px 0 rgba(70, 60, 99, .14), 0 0 0 1px rgba(70, 60, 99, .22);
@@ -1158,6 +1153,8 @@ html[data-theme=lucubration] #toast {
 
 /* The page: a face with real small capitals beside the text's, and what is drawn at the window's edge (docs/design/page.md). */
 html[data-theme=lucubration] { --rail-r: 16; }
+/* A note of the book has no card of its own: it begins clear of the lamplit leaf. */
+html[data-theme=lucubration] .book .margin.right > .fnote { left: 14px; }
 
 /* People: the lamp lights the whole sheet */
 html[data-theme=lucubration] .writing-page.names .luc-well { top: calc(14 * var(--u)) !important; bottom: calc(-2 * var(--u)); height: auto !important; left: calc(34 * var(--u)) !important; right: calc(34 * var(--u)); width: auto !important; } html[data-theme=lucubration] .writing-page.names .luc-wick { display: none; }
