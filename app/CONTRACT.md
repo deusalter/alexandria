@@ -148,7 +148,7 @@ All JSON unless noted. Errors: `{ error: "plain sentence" }` with a 4xx or 5xx s
 | `POST /api/export/manuscript/:msId` | `{ format: 'docx'\|'epub'\|'pdf'\|'markdown', ...options }` | Binary download (`Content-Disposition: attachment`, `X-Export-Word-Count`, `X-Export-Page-Count` for PDF) |
 | `POST /api/export/citation` | `{ textId?, blockId?, workId?, quote?, style?: 'chicago'\|'mla'\|'apa'\|'plain', format?, page?, chapter?, locator? }` | `{ style, quote, citation, citeTag, text, markdown, html, source }` |
 | `POST /api/drafts/preview` | raw file upload (`x-filename`: `.docx`, `.md`, `.txt`, `.scriv.zip`) or `{ path, splitMode?, title?, kind? }` | `{ title, subtitle, byline, kind, parts, chapters: [{ title, part, firstWords, words, text }], warnings }` without writing to disk |
-| `POST /api/drafts/import` | raw file upload (`x-filename`), `{ path, ... }`, or edited split `{ title, subtitle?, byline?, kind?, parts?, chapters }` | `201 { manuscript, chapters, warnings }` |
+| `POST /api/drafts/import` | raw file upload (`x-filename`), `{ path, ... }`, or edited split `{ title, subtitle?, byline?, kind?, parts?, chapters }` (JSON at most 64 MB) | `201 { manuscript, chapters, warnings }` |
 | `POST /api/backup` | `{ save?: boolean, destDir?, includeTrash?, thin?: boolean }` (optional) | `.zip` binary download, or `{ ok, path, filename, size, fileCount, totalBytes, manifest, thinned? }` when saving to a folder |
 | `GET /api/backup/settings`, `PUT /api/backup/settings` | `{ enabled?, folder?, keepDaily?, keepWeekly?, keepMonthly?, runNow? }` | `{ settings, interruptedRestore? }` (stored locally in `backup-settings.json`, excluded from backups) |
 | `GET /api/backup/list` | optional `?dir=<folder>` | `{ folder, backups }` |
