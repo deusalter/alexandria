@@ -29,6 +29,8 @@ import {
   dryRunObsidianVault,
   importObsidianVault,
   listObsidianReports,
+  stopObsidianImport,
+  getObsidianImportProgress,
 } from '../notes/obsidian.mjs';
 import { MAX_UPLOAD_BYTES } from '../http.mjs';
 
@@ -400,6 +402,22 @@ export const routes = [
       } finally {
         if (!res.writableEnded) res.end();
       }
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/notes/import/obsidian/stop',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const state = stopObsidianImport(archiveDir);
+      sendJson(res, 200, state);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/notes/import/obsidian/progress',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const progress = getObsidianImportProgress(archiveDir);
+      sendJson(res, 200, progress);
     },
   },
   {

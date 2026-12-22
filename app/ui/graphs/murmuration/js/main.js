@@ -5,8 +5,8 @@
 // drawn only between birds that have landed. Where a flock flies, and how it holds itself, mean
 // something: see `cst` below and the legend.
 
-import { program, texture, target, bindTex } from './gl.js';
-import * as SH from './shaders.js';
+import { gl, programs } from './early.js';
+import { texture, target, bindTex } from './gl.js';
 import { makeChoreo, AGENTS, VERBS, MOODS } from './choreo.js';
 import { createRest } from '../../rest.js';
 import { HOSTED, hosted } from '../../hosted.js';
@@ -44,8 +44,7 @@ const gauss = () => { let u = 0, v = 0; while (u === 0) u = rng(); v = rng(); re
 
 // ------------------------------------------------------------------------------------------------
 // WebGL2
-const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, premultipliedAlpha: false, powerPreference: 'high-performance' });
-if (!gl || !gl.getExtension('EXT_color_buffer_float')) {
+if (!gl) {
   $('#fail').classList.add('on');
   throw new Error('WebGL2 with EXT_color_buffer_float is required');
 }
@@ -432,12 +431,7 @@ let st = [target(gl, TEXW, TEXW, gl.RGBA32F, RGBA, F), target(gl, TEXW, TEXW, gl
 gl.bindTexture(gl.TEXTURE_2D, st[0].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 gl.bindTexture(gl.TEXTURE_2D, st[1].tex); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, TEXW, TEXW, RGBA, F, state0);
 
-const pSim = program(gl, SH.TRI_VS, SH.SIM_FS, 'sim');
-const pBird = program(gl, SH.BIRD_VS, SH.BIRD_FS, 'bird');
-const pEdge = program(gl, SH.EDGE_VS, SH.EDGE_FS, 'edge');
-const pBun = program(gl, SH.BUNDLE_VS, SH.BUNDLE_FS, 'bundle');
-const pSky = program(gl, SH.TRI_VS, SH.SKY_FS, 'sky');
-const pComp = program(gl, SH.TRI_VS, SH.COMPOSITE_FS, 'composite');
+const { sim: pSim, bird: pBird, edge: pEdge, bundle: pBun, sky: pSky, composite: pComp } = await programs.ready();
 
 const triVAO = gl.createVertexArray();
 const birdVAO = gl.createVertexArray();
