@@ -20,20 +20,28 @@ function picture(path, more) {
 const BLANK = { path: null, title: '', content: '', mtimeMs: null, outgoingLinks: [], embeds: [], backlinks: [] };
 export async function note(P, at) {
   let n;
+  // A slow one has its name already.
+  const name = P.path && h('h1', { class: 'ns-title' }, stem(P.path)),
+    slow = setTimeout(() => name && P.leaf.append(name), 300);
+  const arrived = () => (clearTimeout(slow), name?.remove());
   try {
     n = P.path ? (await ask('/api/notes/file', { path: P.path })).note : BLANK;
   } catch (e) {
+    arrived();
     if (!P.page.isConnected) return;
-    P.leaf.append(
-      h(
+    const gone = e.status === 404,
+      said = h(
         'div',
         { class: 'mind-empty' },
-        h('p', null, e.status === 404 ? 'This note is not here any more.' : 'This note could not be read.'),
-        h('a', { class: 'mbt main big', href: toFolder(P.folder) }, 'Back to the folder'),
-      ),
-    );
+        h('p', null, gone ? 'This note is not here any more.' : 'This note could not be read.'),
+        gone
+          ? h('a', { class: 'mbt main big', href: toFolder(P.folder) }, 'Back to the folder')
+          : b('Try again', () => (said.remove(), note(P, at)), 'main big'),
+      );
+    P.leaf.append(said);
     return;
   }
+  arrived();
   if (!P.page.isConnected) return;
   if (P.path && (!isNote(P.path) || n.content == null)) return file(P, n);
   let mtime = n.mtimeMs,

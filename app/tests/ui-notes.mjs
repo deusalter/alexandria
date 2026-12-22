@@ -160,6 +160,30 @@ try {
     await open('Garden/Planting plan.md');
   });
 
+  await runner.check('a note that is slow has its name, and one that could not be read is asked for again', async () => {
+    let how = 'slow',
+      go;
+    const held = new Promise(r => (go = r));
+    await page.route('**/api/notes/file?**', async r => {
+      if (how === 'slow') await held;
+      if (how === 'bad') return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no"}' });
+      await r.continue();
+    });
+    await at('/n/Garden/Diary.md');
+    await page.waitForSelector('h1.ns-title');
+    how = 'bad';
+    go();
+    await page.waitForSelector('textarea.ns-title');
+    must(!(await page.$('h1.ns-title')), 'its name is there twice');
+    await at('/n/Garden/Diary.md');
+    await page.waitForSelector('text=This note could not be read.');
+    how = '';
+    await page.click('text=Try again');
+    await page.waitForSelector('textarea.ns-title');
+    must(!(await page.$('.mind-empty')), 'it still says it could not be read');
+    await page.unroute('**/api/notes/file?**');
+  });
+
   await runner.check('a picture is shown, and a file that is neither is saved as a copy', async () => {
     const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
     put('Garden/dot.png', Buffer.from(dot, 'base64'));

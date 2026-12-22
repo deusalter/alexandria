@@ -112,6 +112,7 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .nc-foot { padding: var(--s-3) 0; margin-left: calc(-1 * var(--s-3)); }
 .nc-foot .mbt { color: var(--ground-soft); }
 .mind .nc-none { font: var(--t-3)/1.5 var(--f-label); color: var(--ground-soft); padding: var(--s-3) 0; }
+.nc-none + .mbt { margin-left: calc(-1 * var(--s-3)); }
 .nc-list .nc-hit { padding: var(--s-3) 0; margin-left: var(--s-3); }
 .nc-hit > span { display: block; }
 .nc-t { font: var(--t-3)/1.35 var(--f-you); }
