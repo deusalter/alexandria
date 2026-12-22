@@ -2,7 +2,7 @@
 // UI test: all five WebGL graphs rest cleanly with zero scheduled rAFs when idle or hidden,
 // wake on pointer move and graph.direct at rest, and redraw immediately when shown after resize.
 // What an agent asks for while nobody can see the graph is carried out and answered then, and can be stepped back.
-import { createSampleEpub, startRealServer, launchBrowser, createRunner } from './ui-harness.mjs';
+import { createSampleEpub, startRealServer, launchBrowser, authenticateContext, createRunner } from './ui-harness.mjs';
 
 const GRAPHS = [
   {
@@ -64,8 +64,10 @@ async function waitQuiet(page, minQuietMs = 180, timeout = PATIENCE) {
   );
 }
 
-async function testGraph(browser, baseUrl, spec) {
+async function testGraph(browser, srv, spec) {
+  const { baseUrl } = srv;
   const ctx = await browser.newContext({ viewport: SMALL, deviceScaleFactor: 1 });
+  await authenticateContext(ctx, srv);
   await ctx.addInitScript(() => {
     const track = (window.__rafTrack = { count: 0, pending: 0, ids: new Set(), quietSince: 0, lastCount: 0 });
     const origRAF = window.requestAnimationFrame.bind(window);
@@ -277,7 +279,7 @@ try {
   for (const [name, buf] of [['northern-soundings.epub', epub1], ['salt-marsh-letters.epub', epub2]]) {
     const res = await fetch(`${srv.baseUrl}/api/import`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/epub+zip', 'x-filename': name },
+      headers: { ...srv.headers, 'Content-Type': 'application/epub+zip', 'x-filename': name },
       body: buf,
     });
     if (!res.ok) throw new Error(`import ${name} failed: ${await res.text()}`);
@@ -289,7 +291,7 @@ try {
   const queue = GRAPHS.slice();
   const lane = async () => {
     for (let spec; (spec = queue.shift()); ) {
-      await runner.check(`${spec.name}: rests, wakes on move & graph.direct, stops on hide/sleep`, () => testGraph(browser, srv.baseUrl, spec));
+      await runner.check(`${spec.name}: rests, wakes on move & graph.direct, stops on hide/sleep`, () => testGraph(browser, srv, spec));
     }
   };
   await Promise.all([lane(), lane()]);
