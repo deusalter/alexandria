@@ -139,6 +139,12 @@ function objectIn(said) {
   }
 }
 
+/** Without the list of which group has which number: an id is made of a title, and that of a private group is told to nobody. */
+const unnumbered = made => {
+  const { groups: _groups, ...rest } = made || {};
+  return rest;
+};
+
 /** Asks an agent for a composition, or, with { composition, picture } of what it made, to look at it and mend it.
     tell(event, data): 'colour' { name, hex } and 'title' { title } while it is still writing. Resolves to
     { composition }, { refused, attempt } when the app cannot draw what it wrote (attempt goes along when it is asked to mend it), or { done: true } when it leaves it as it is. */
@@ -161,7 +167,9 @@ export async function askForComposition(archiveDir, body, { signal, tell = () =>
   const groups = numbered(graph, before?.groups),
     how = { works: archive.works, kept: groups, withheld, nameless: Boolean(body.nameless), wish };
   const prompt =
-    before || refused ? again(body.graph, graph, attempt || {}, { ...how, round, rounds, refused, notes }) : ask(body.graph, graph, how);
+    before || refused
+      ? again(body.graph, graph, unnumbered(attempt), { ...how, round, rounds, refused, notes })
+      : ask(body.graph, graph, how);
   const told = graph.clusters.map((c, i) => (withheld.has(i) ? null : c.name)).filter(Boolean);
   await recordOutbound(archiveDir, {
     agent,
