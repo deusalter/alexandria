@@ -165,8 +165,9 @@ try {
       go;
     const held = new Promise(r => (go = r));
     await page.route('**/api/notes/file?**', async r => {
-      if (how === 'slow') await held;
-      if (how === 'bad') return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no"}' });
+      const now = how;
+      if (now === 'slow') await held;
+      if (now === 'bad') return r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"no"}' });
       await r.continue();
     });
     await at('/n/Garden/Diary.md');
