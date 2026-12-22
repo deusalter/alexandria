@@ -1,0 +1,48 @@
+name: macOS DMG build and proof
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'release/**'
+    tags:
+      - 'v*.*.*'
+
+jobs:
+  macos-dmg:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - name: Build Apple silicon and Intel unsigned DMGs
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:mac -- --publish never
+      - name: Install from DMG, verify macOS app, and capture screenshots
+        run: node scripts/macos-dmg-proof.mjs --out ../macos-screenshots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-screenshots
+          path: macos-screenshots
+          if-no-files-found: warn
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-dmgs
+          path: |
+            app/dist/Alexandria-*-arm64.dmg
+            app/dist/Alexandria-*-x64.dmg
+          if-no-files-found: error

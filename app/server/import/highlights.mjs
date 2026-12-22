@@ -1120,23 +1120,27 @@ function tokenizeWithSpans(raw) {
   return tokens;
 }
 
-function findQuoteInBlock(blockText, quote) {
+function yieldLoop() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+function findQuoteInBlock(blockText, quote, { allowFuzzy = true, qFold = null, qToks = null } = {}) {
   if (!blockText || !quote) return null;
 
   // Pass 1: exact normalized string match (smart quotes, dashes, diacritics, whitespace folded)
   // Respect word boundaries so short highlights like "war" do not land inside "toward".
   const isWordChar = (ch) => Boolean(ch && /[\p{L}\p{N}]/u.test(ch));
   const bFold = buildFoldedIndex(blockText);
-  const qFold = buildFoldedIndex(quote);
-  if (qFold.norm.length >= 2) {
-    const startsWord = isWordChar(qFold.norm[0]);
-    const endsWord = isWordChar(qFold.norm[qFold.norm.length - 1]);
+  const qf = qFold || buildFoldedIndex(quote);
+  if (qf.norm.length >= 2) {
+    const startsWord = isWordChar(qf.norm[0]);
+    const endsWord = isWordChar(qf.norm[qf.norm.length - 1]);
     let from = 0;
-    while (from <= bFold.norm.length - qFold.norm.length) {
-      const idx = bFold.norm.indexOf(qFold.norm, from);
+    while (from <= bFold.norm.length - qf.norm.length) {
+      const idx = bFold.norm.indexOf(qf.norm, from);
       if (idx === -1) break;
       const start = bFold.mapStart[idx];
-      const end = bFold.mapEnd[idx + qFold.norm.length - 1];
+      const end = bFold.mapEnd[idx + qf.norm.length - 1];
       const leftOk = !startsWord || start === 0 || !isWordChar(blockText[start - 1]);
       const rightOk = !endsWord || end >= blockText.length || !isWordChar(blockText[end]);
       if (leftOk && rightOk) {
@@ -1147,37 +1151,37 @@ function findQuoteInBlock(blockText, quote) {
   }
 
   // Pass 2: punctuation-insensitive exact word sequence match
-  const qToks = tokenizeWithSpans(quote);
-  if (qToks.length === 0) return null;
+  const qt = qToks || tokenizeWithSpans(quote);
+  if (qt.length === 0) return null;
   const bToks = tokenizeWithSpans(blockText);
-  if (bToks.length >= qToks.length) {
-    const firstWord = qToks[0].word;
-    for (let i = 0; i <= bToks.length - qToks.length; i++) {
+  if (bToks.length >= qt.length) {
+    const firstWord = qt[0].word;
+    for (let i = 0; i <= bToks.length - qt.length; i++) {
       if (bToks[i].word !== firstWord) continue;
       let match = true;
-      for (let k = 1; k < qToks.length; k++) {
-        if (bToks[i + k].word !== qToks[k].word) {
+      for (let k = 1; k < qt.length; k++) {
+        if (bToks[i + k].word !== qt[k].word) {
           match = false;
           break;
         }
       }
       if (match) {
         const start = bToks[i].start;
-        const end = bToks[i + qToks.length - 1].end;
+        const end = bToks[i + qt.length - 1].end;
         return { start, end, score: 0.98, matchedQuote: blockText.slice(start, end) };
       }
     }
   }
 
-  // Pass 4 (for long quotes >= 8 words): tolerant fuzzy word-window match (>= 85% overlap, matching edge anchors)
-  if (qToks.length >= 8 && bToks.length >= Math.floor(qToks.length * 0.8)) {
-    const qSet = new Set(qToks.map((t) => t.word));
-    const headAnchor = qToks[0].word;
-    const headAlt = qToks[1].word;
-    const tailAnchor = qToks[qToks.length - 1].word;
-    const tailAlt = qToks[qToks.length - 2].word;
-    const minLen = Math.max(6, Math.floor(qToks.length * 0.82));
-    const maxLen = Math.ceil(qToks.length * 1.18);
+  // Pass 4 (ONLY in title-matched books, for long quotes >= 8 words): tolerant fuzzy word-window match
+  if (allowFuzzy && qt.length >= 8 && bToks.length >= Math.floor(qt.length * 0.8)) {
+    const qSet = new Set(qt.map((t) => t.word));
+    const headAnchor = qt[0].word;
+    const headAlt = qt[1].word;
+    const tailAnchor = qt[qt.length - 1].word;
+    const tailAlt = qt[qt.length - 2].word;
+    const minLen = Math.max(6, Math.floor(qt.length * 0.82));
+    const maxLen = Math.ceil(qt.length * 1.18);
 
     let best = null;
     for (let i = 0; i < bToks.length; i++) {
@@ -1210,61 +1214,108 @@ function findQuoteInBlock(blockText, quote) {
   return null;
 }
 
-function findQuoteInChapters(chapters, quote) {
-  if (!quote || !quote.trim()) return null;
+function fastWordSet(foldedStr) {
+  const words = new Set();
+  const re = /[\p{L}\p{N}]+/gu;
+  let m;
+  while ((m = re.exec(foldedStr))) {
+    words.add(m[0]);
+  }
+  return words;
+}
 
-  // Single-block search across all chapters first
+function chapterWordCoverage(wordSet, qUniqueWords) {
+  if (qUniqueWords.length === 0) return 0;
+  let hits = 0;
+  for (let i = 0; i < qUniqueWords.length; i++) {
+    if (wordSet.has(qUniqueWords[i])) hits++;
+  }
+  return hits / qUniqueWords.length;
+}
+
+function findQuoteInChapters(workIndex, quote, { allowFuzzy = true } = {}) {
+  if (!quote || !quote.trim() || !workIndex || !workIndex.chapters.length) return null;
+
+  const qFold = buildFoldedIndex(quote);
+  const qToks = tokenizeWithSpans(quote);
+  if (qToks.length === 0 && qFold.norm.length < 2) return null;
+
+  const qUniqueWords = [...new Set(qToks.map((t) => t.word))];
+  const canFuzzy = allowFuzzy && qToks.length >= 8;
+
+  // Work-level fast reject: O(k) word-set lookup skips absent books in microseconds!
+  if (qUniqueWords.length > 0) {
+    if (canFuzzy) {
+      if (chapterWordCoverage(workIndex.workWordSet, qUniqueWords) < 0.82) return null;
+    } else {
+      for (let i = 0; i < qUniqueWords.length; i++) {
+        if (!workIndex.workWordSet.has(qUniqueWords[i])) return null;
+      }
+    }
+  }
+
+  // Pick rarest/longest anchor word from the quote for fast per-block prefiltering
+  const anchorWord = qUniqueWords.reduce((best, w) => (w.length > best.length ? w : best), '');
+
   let bestFuzzy = null;
-  for (const ch of chapters) {
-    const blocks = Array.isArray(ch.blocks) ? ch.blocks : [];
-    for (let bi = 0; bi < blocks.length; bi++) {
-      const b = blocks[bi];
-      const text = blockPlainText(b);
-      if (!text) continue;
-      const hit = findQuoteInBlock(text, quote);
+  const fuzzyChapters = [];
+
+  for (const ch of workIndex.chapters) {
+    if (qUniqueWords.length > 0) {
+      let allPresent = true;
+      for (let i = 0; i < qUniqueWords.length; i++) {
+        if (!ch.wordSet.has(qUniqueWords[i])) {
+          allPresent = false;
+          break;
+        }
+      }
+      if (!allPresent) {
+        if (canFuzzy && chapterWordCoverage(ch.wordSet, qUniqueWords) >= 0.85) {
+          fuzzyChapters.push(ch);
+        }
+        continue;
+      }
+    }
+
+    // Exact candidate chapter: check individual blocks (skipping blocks lacking the anchor word!)
+    for (let bi = 0; bi < ch.blocks.length; bi++) {
+      const b = ch.blocks[bi];
+      if (!b.rawText) continue;
+      if (anchorWord && !b.folded.includes(anchorWord)) continue;
+      const hit = findQuoteInBlock(b.rawText, quote, { allowFuzzy: false, qFold, qToks });
       if (hit) {
-        const blockId = b.id || `${ch.id}:${bi}`;
-        const candidate = {
+        return {
           textId: ch.id,
-          target: blockId,
+          target: b.id,
           start: hit.start,
           end: hit.end,
           quote: hit.matchedQuote,
           score: hit.score,
         };
-        if (hit.score >= 0.98) return candidate;
-        if (!bestFuzzy || candidate.score > bestFuzzy.score) bestFuzzy = candidate;
       }
     }
-  }
-  if (bestFuzzy) return bestFuzzy;
 
-  // Pass 3: multi-paragraph highlight spanning consecutive blocks
-  const qToks = tokenizeWithSpans(quote);
-  if (qToks.length >= 5) {
-    for (const ch of chapters) {
-      const blocks = Array.isArray(ch.blocks) ? ch.blocks : [];
-      for (let bi = 0; bi < blocks.length - 1; bi++) {
-        const b0Text = blockPlainText(blocks[bi]);
-        if (!b0Text) continue;
-        // Concatenate up to 4 consecutive blocks with spaces
-        const pieces = [b0Text];
-        for (let k = 1; k < 4 && bi + k < blocks.length; k++) {
-          const nextText = blockPlainText(blocks[bi + k]);
-          if (!nextText) break;
-          pieces.push(nextText);
+    // Pass 3: multi-paragraph highlight spanning consecutive blocks inside this candidate chapter
+    if (qToks.length >= 5) {
+      const firstWord = qToks[0].word;
+      for (let bi = 0; bi < ch.blocks.length - 1; bi++) {
+        const b0 = ch.blocks[bi];
+        if (!b0.rawText || (firstWord && !b0.folded.includes(firstWord))) continue;
+        const pieces = [b0.rawText];
+        for (let k = 1; k < 4 && bi + k < ch.blocks.length; k++) {
+          const nextB = ch.blocks[bi + k];
+          if (!nextB.rawText) break;
+          pieces.push(nextB.rawText);
           const joined = pieces.join('\n');
-          const hit = findQuoteInBlock(joined, quote);
-          if (hit && hit.score >= 0.95 && hit.start < b0Text.length) {
-            // Anchor cleanly inside starting block so Reader highlights [start, end] verbatim
-            const endInFirst = Math.min(b0Text.length, hit.end);
-            const blockId = blocks[bi].id || `${ch.id}:${bi}`;
+          const hit = findQuoteInBlock(joined, quote, { allowFuzzy: false, qFold, qToks });
+          if (hit && hit.score >= 0.95 && hit.start < b0.rawText.length) {
+            const endInFirst = Math.min(b0.rawText.length, hit.end);
             return {
               textId: ch.id,
-              target: blockId,
+              target: b0.id,
               start: hit.start,
               end: endInFirst,
-              quote: b0Text.slice(hit.start, endInFirst),
+              quote: b0.rawText.slice(hit.start, endInFirst),
               fullQuote: normSpace(quote),
               score: hit.score,
             };
@@ -1272,9 +1323,38 @@ function findQuoteInChapters(chapters, quote) {
         }
       }
     }
+
+    if (canFuzzy) fuzzyChapters.push(ch);
   }
 
-  return null;
+  // Fuzzy pass ONLY on title-matched books when exact & multi-block passes did not match
+  if (canFuzzy && fuzzyChapters.length > 0) {
+    const headAnchor = qToks[0].word;
+    const headAlt = qToks[1].word;
+    const tailAnchor = qToks[qToks.length - 1].word;
+    const tailAlt = qToks[qToks.length - 2].word;
+    for (const ch of fuzzyChapters) {
+      for (let bi = 0; bi < ch.blocks.length; bi++) {
+        const b = ch.blocks[bi];
+        if (!b.rawText) continue;
+        if (!b.folded.includes(headAnchor) && !b.folded.includes(headAlt)) continue;
+        if (!b.folded.includes(tailAnchor) && !b.folded.includes(tailAlt)) continue;
+        const hit = findQuoteInBlock(b.rawText, quote, { allowFuzzy: true, qFold, qToks });
+        if (hit && (!bestFuzzy || hit.score > bestFuzzy.score)) {
+          bestFuzzy = {
+            textId: ch.id,
+            target: b.id,
+            start: hit.start,
+            end: hit.end,
+            quote: hit.matchedQuote,
+            score: hit.score,
+          };
+        }
+      }
+    }
+  }
+
+  return bestFuzzy;
 }
 
 function scoreBookTitleMatch(highlightTitle, highlightAuthor, workMeta) {
@@ -1346,8 +1426,9 @@ async function loadWorkChapters(archiveDir, work, chapterCache) {
   try {
     entries = await fs.readdir(textDir, { withFileTypes: true });
   } catch {
-    chapterCache.set(work.id, []);
-    return [];
+    const empty = { chapters: [], workWordSet: new Set() };
+    chapterCache.set(work.id, empty);
+    return empty;
   }
   const files = entries
     .filter((e) => e.isFile() && e.name.endsWith('.json'))
@@ -1355,14 +1436,29 @@ async function loadWorkChapters(archiveDir, work, chapterCache) {
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
 
   const chapters = [];
-  for (const f of files) {
-    const ch = await readJsonIfExists(safeResolve(textDir, f), null);
-    if (ch && typeof ch === 'object' && Array.isArray(ch.blocks)) {
-      chapters.push(ch);
+  const workWordSet = new Set();
+  for (let i = 0; i < files.length; i++) {
+    if (i > 0 && i % 8 === 0) await yieldLoop();
+    const ch = await readJsonIfExists(safeResolve(textDir, files[i]), null);
+    if (!ch || typeof ch !== 'object' || !Array.isArray(ch.blocks)) continue;
+    const indexedBlocks = [];
+    const chapterFoldedParts = [];
+    for (let bi = 0; bi < ch.blocks.length; bi++) {
+      const b = ch.blocks[bi];
+      const rawText = blockPlainText(b);
+      if (!rawText) continue;
+      const folded = foldPunct(rawText);
+      indexedBlocks.push({ id: b.id || `${ch.id}:${bi}`, rawText, folded });
+      chapterFoldedParts.push(folded);
     }
+    const wordSet = fastWordSet(chapterFoldedParts.join(' '));
+    for (const w of wordSet) workWordSet.add(w);
+    chapters.push({ id: ch.id, blocks: indexedBlocks, wordSet });
   }
-  chapterCache.set(work.id, chapters);
-  return chapters;
+
+  const workIndex = { chapters, workWordSet };
+  chapterCache.set(work.id, workIndex);
+  return workIndex;
 }
 
 async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { strictWorkId = null } = {}) {
@@ -1386,8 +1482,8 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
     if (!targetWork) {
       return { placed: false, reason: 'book-not-in-library', matchedWorkId: null };
     }
-    const chapters = await loadWorkChapters(archiveDir, targetWork, chapterCache);
-    const match = findQuoteInChapters(chapters, item.quote);
+    const workIndex = await loadWorkChapters(archiveDir, targetWork, chapterCache);
+    const match = findQuoteInChapters(workIndex, item.quote, { allowFuzzy: true });
     if (match) {
       return { placed: true, workId: targetWork.id, match };
     }
@@ -1403,20 +1499,20 @@ async function placeHighlightInWorks(archiveDir, item, works, chapterCache, { st
   const tried = new Set();
   for (const { w } of ranked) {
     tried.add(w.id);
-    const chapters = await loadWorkChapters(archiveDir, w, chapterCache);
-    const match = findQuoteInChapters(chapters, item.quote);
+    const workIndex = await loadWorkChapters(archiveDir, w, chapterCache);
+    const match = findQuoteInChapters(workIndex, item.quote, { allowFuzzy: true });
     if (match) {
       return { placed: true, workId: w.id, match };
     }
   }
 
-  // Safe word-only fallback across remaining books ONLY for long quotes (>= 6 words, >= 32 chars, exact word sequence)
+  // Safe word-only fallback across remaining books ONLY for long quotes (>= 6 words, >= 32 chars, exact word sequence, NO fuzzy!)
   const qToks = tokenizeWithSpans(item.quote);
   if (qToks.length >= 6 && normSpace(item.quote).length >= 32) {
     for (const w of works) {
       if (tried.has(w.id)) continue;
-      const chapters = await loadWorkChapters(archiveDir, w, chapterCache);
-      const match = findQuoteInChapters(chapters, item.quote);
+      const workIndex = await loadWorkChapters(archiveDir, w, chapterCache);
+      const match = findQuoteInChapters(workIndex, item.quote, { allowFuzzy: false });
       if (match && match.score >= 0.98) {
         return { placed: true, workId: w.id, match };
       }
@@ -1621,11 +1717,41 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     throw err;
   }
 
-  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
-    const works = await loadArchiveWorks(archiveDir);
-    const chapterCache = new Map();
-    const state = await scanExistingImportState(archiveDir);
+  // Phase 1 (read-only, OUTSIDE the write lock, yielding between highlights so the app stays responsive):
+  const works = await loadArchiveWorks(archiveDir);
+  const chapterCache = new Map();
+  const initialState = await scanExistingImportState(archiveDir);
+  const planned = []; // { item, importKey, res } | { duplicate: true }
+  const batchSeenKeys = new Set(initialState.seenKeys);
 
+  for (let i = 0; i < parsedItems.length; i++) {
+    if (options.signal && options.signal.aborted) {
+      const err = new Error('Import was cancelled.');
+      err.name = 'AbortError';
+      throw err;
+    }
+    if (i > 0) await yieldLoop();
+
+    const item = parsedItems[i];
+    const importKey = makeImportKey(item);
+    if (batchSeenKeys.has(importKey)) {
+      planned.push({ duplicate: true });
+      continue;
+    }
+    batchSeenKeys.add(importKey);
+    const res = await placeHighlightInWorks(archiveDir, item, works, chapterCache);
+    planned.push({ duplicate: false, item, importKey, res });
+  }
+
+  if (options.signal && options.signal.aborted) {
+    const err = new Error('Import was cancelled.');
+    err.name = 'AbortError';
+    throw err;
+  }
+
+  // Phase 2 (brief serialized atomic commit under the notes lock):
+  return enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
+    const state = await scanExistingImportState(archiveDir);
     const newByWork = new Map(); // workId -> [annotationObj]
     const newWaiting = [];
     let placed = 0;
@@ -1633,24 +1759,17 @@ export async function importHighlightsBuffer(archiveDir, buffer, filename = '', 
     let duplicates = 0;
     const touchedWorks = new Set();
 
-    for (let i = 0; i < parsedItems.length; i++) {
-      if (options.signal && options.signal.aborted) {
-        const err = new Error('Import was cancelled.');
-        err.name = 'AbortError';
-        throw err;
+    for (const entry of planned) {
+      if (entry.duplicate) {
+        duplicates++;
+        continue;
       }
-      if (i > 0 && i % 25 === 0) {
-        await new Promise((r) => setImmediate(r));
-      }
-
-      const item = parsedItems[i];
-      const importKey = makeImportKey(item);
+      const { item, importKey, res } = entry;
       if (state.seenKeys.has(importKey)) {
         duplicates++;
         continue;
       }
 
-      const res = await placeHighlightInWorks(archiveDir, item, works, chapterCache);
       if (res.placed) {
         const sig = `${res.workId}\0${res.match.target}\0${res.match.start}\0${res.match.end}\0${normMatchKey(res.match.quote)}\0${normSpace(item.note || '')}`;
         if (state.seenExact.has(sig)) {
@@ -1845,21 +1964,54 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
     throw err;
   }
 
+  // Phase 1 (read-only matching OUTSIDE the notes lock, yielding per highlight):
+  const initialWaitingRows = await readJsonlFile(waitingPath);
+  if (initialWaitingRows.length === 0) {
+    return { placed: 0, remaining: 0, works: [] };
+  }
+
+  const works = await loadArchiveWorks(archiveDir, workId || null);
+  if (works.length === 0) {
+    if (key && workId) {
+      throw httpError(404, 'Book not found in your archive.');
+    }
+    return { placed: 0, remaining: initialWaitingRows.filter((r) => r.obj).length, works: [] };
+  }
+
+  const chapterCache = new Map();
+  const strictWorkId = key && workId ? workId : null;
+  const placementsById = new Map(); // waitingId -> { workId, match }
+  let matchedAnyInStrictGroup = false;
+
+  for (let i = 0; i < initialWaitingRows.length; i++) {
+    const item = initialWaitingRows[i].obj;
+    if (!item || typeof item !== 'object' || !item.id) continue;
+    const itemKey = item.key || makeBookGroupKey(item.bookTitle, item.bookAuthor);
+    if (key && itemKey !== key) continue;
+    if (i > 0) await yieldLoop();
+    const res = await placeHighlightInWorks(archiveDir, item, works, chapterCache, { strictWorkId });
+    if (res.placed) {
+      placementsById.set(item.id, { workId: res.workId, match: res.match });
+      if (strictWorkId) matchedAnyInStrictGroup = true;
+    }
+  }
+
+  // If nothing at all placed (including a wrong manual book choice), leave waiting rows untouched!
+  if (placementsById.size === 0) {
+    return {
+      placed: 0,
+      remaining: initialWaitingRows.filter((r) => r.obj).length,
+      works: [],
+    };
+  }
+
+  // Phase 2 (brief serialized atomic commit under the notes lock):
   const result = await enqueueWrite(archiveQueueKey(archiveDir, 'notes'), async () => {
     const state = await scanExistingImportState(archiveDir);
     if (state.waitingRows.length === 0) {
       return { placed: 0, remaining: 0, works: [] };
     }
 
-    const works = await loadArchiveWorks(archiveDir, workId || null);
-    if (works.length === 0) {
-      if (key && workId) {
-        throw httpError(404, 'Book not found in your archive.');
-      }
-      return { placed: 0, remaining: state.waitingRows.filter((r) => r.obj).length, works: [] };
-    }
-
-    const chapterCache = new Map();
     const newByWork = new Map();
     const keptLines = [];
     const touchedWorks = new Set();
@@ -1874,44 +2026,44 @@ export async function reconcileWaitingHighlights(archiveDir, { key = null, workI
       }
 
       const itemKey = item.key || makeBookGroupKey(item.bookTitle, item.bookAuthor);
-      if (key && itemKey !== key) {
-        keptLines.push(row.raw);
-        continue;
-      }
+      const hit = item.id ? placementsById.get(item.id) : null;
 
-      const strictWorkId = key && workId ? workId : null;
-      const res = await placeHighlightInWorks(archiveDir, item, works, chapterCache, { strictWorkId });
-
-      if (res.placed) {
-        const sig = `${res.workId}\0${res.match.target}\0${res.match.start}\0${res.match.end}\0${normMatchKey(res.match.quote)}\0${normSpace(item.note || '')}`;
+      if (hit) {
+        const sig = `${hit.workId}\0${hit.match.target}\0${hit.match.start}\0${hit.match.end}\0${normMatchKey(hit.match.quote)}\0${normSpace(item.note || '')}`;
         if (!state.seenExact.has(sig)) {
           state.seenExact.add(sig);
           const ann = {
             id: state.allocAnnotationId(),
             date: item.date || todayIso(),
             kind: item.note ? 'note' : 'highlight',
-            workId: res.workId,
-            textId: res.match.textId,
-            target: res.match.target,
+            workId: hit.workId,
+            textId: hit.match.textId,
+            target: hit.match.target,
             targetType: 'block',
-            quote: res.match.quote,
-            start: res.match.start,
-            end: res.match.end,
+            quote: hit.match.quote,
+            start: hit.match.start,
+            end: hit.match.end,
             note: item.note || '',
             motifs: Array.isArray(item.motifs) ? item.motifs.map(String) : [],
             links: [],
             source: item.source || 'kindle',
             importKey: item.importKey || makeImportKey(item),
-            ...(res.match.fullQuote ? { fullQuote: res.match.fullQuote } : {}),
+            ...(hit.match.fullQuote ? { fullQuote: hit.match.fullQuote } : {}),
           };
-          if (!newByWork.has(res.workId)) newByWork.set(res.workId, []);
-          newByWork.get(res.workId).push(ann);
-          touchedWorks.add(res.workId);
+          if (!newByWork.has(hit.workId)) newByWork.set(hit.workId, []);
+          newByWork.get(hit.workId).push(ann);
+          touchedWorks.add(hit.workId);
         }
         placed++;
         changed = true;
       } else {
-        if (strictWorkId && (item.matchedWorkId !== strictWorkId || item.reason !== 'passage-not-found')) {
+        // Only record matchedWorkId on remaining rows if at least one highlight in this group actually matched strictWorkId
+        if (
+          strictWorkId &&
+          matchedAnyInStrictGroup &&
+          itemKey === key &&
+          (item.matchedWorkId !== strictWorkId || item.reason !== 'passage-not-found')
+        ) {
           const updated = { ...item, matchedWorkId: strictWorkId, reason: 'passage-not-found' };
           keptLines.push(JSON.stringify(updated));
           changed = true;

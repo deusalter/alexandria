@@ -2,6 +2,7 @@
 // { ready, destroy, focus, show(route) }. Everything it needs from the app comes in ctx; it knows no theme and no server.
 import { EditorView } from '../vendor/codemirror/view.js';
 import { redo, undo } from '../vendor/codemirror/commands.js';
+import { keyLabel } from '../js/commands.js';
 import { h } from '../reader/set.js';
 import { makeTypeLine, fit } from '../reader/type.js';
 import { add, bodyOf, indexAt, joinUp, places, section, sectionOf, sections, split, wordsIn } from './text.js';
@@ -28,7 +29,7 @@ export function mount(host, route, ctx) {
 
   // ---- the parts ----
   const page = h('div', { class: 'page reading studio writing-page even' }), run = h('div', { class: 'desk-run' }), place = h('div', { class: 'read-place' }), status = h('div', { class: 'read-status', role: 'status' }), dock = h('div', { class: 'desk-dock', hidden: true }); page.append(run);
-  const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${key})`, onclick: (e) => fn(e.currentTarget) }, name);
+  const word = (name, key, fn) => h('button', { type: 'button', title: `${name} (${keyLabel(key)})`, onclick: (e) => fn(e.currentTarget) }, name);
   const buttons = { contents: word('Contents', 'Alt C', (b) => toggle('contents', b)), find: word('Find', 'Ctrl F', (b) => toggle('find', b)), versions: word('Versions', 'Alt V', (b) => toggle('versions', b)), sources: word('Sources', 'Alt S', (b) => toggle('sources', b)), suggest: word('Edits', 'Alt G', (b) => toggle('suggest', b)), note: word('Note', 'Ctrl Alt M', () => sides?.note()), footnote: word('Footnote', 'Ctrl Alt F', () => sides?.foot()), beside: word('Beside', 'Alt B', (b) => next(b)), type: word('Type', 'Alt Y', (b) => toggle('type', b)) };
   const far = h('div', { class: 'acts far' }, buttons.note, buttons.footnote, buttons.beside, buttons.type), foot = h('div', { class: 'read-foot even' }, h('div', { class: 'acts' }, buttons.contents, buttons.find, buttons.versions, ...(ctx.desk ? [buttons.sources, buttons.suggest] : [])), h('div', { class: 'middle' }, place, status), far);
   const label = h('div', { class: 'thread-label', hidden: true }), thread = h('div', { class: 'read-thread', 'aria-hidden': 'true' }), root = h('div', { class: 'reading-host desk-host' }, page, dock, foot, thread, label); host.append(root);
@@ -42,7 +43,7 @@ export function mount(host, route, ctx) {
     geo = { W, H: page.clientHeight, scale, write, line, measure: wide, gutter, narrow, margin: Math.round(Math.max(0, Math.min(320 * scale, (W - wide) / 2 - gutter - edge))) };
     for (const [k, v] of Object.entries({ write, line, measure: wide, gutter, 'margin-w': geo.margin })) page.style.setProperty('--' + k, v + 'px'); page.classList.toggle('narrow', narrow); root.classList.toggle('tight', W < 860 * scale);
   }
-  function dress(where) { if (!view) { measure(); return; } if (aimed) return again(); const { from, off } = where || stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
+  function dress(where) { if (!view) { measure(); return; } requestAnimationFrame(fits); if (aimed) return again(); const { from, off } = where || stood(); anchored = { top: view.scrollDOM.scrollTop, from, off }; dressing = true; measure(); view.requestMeasure(); view.dispatch({ effects: EditorView.scrollIntoView(from, { y: 'start', yMargin: 0 }) });
     requestAnimationFrame(() => { if (dead) return; dressing = false; if (!aimed) { view.scrollDOM.scrollTop = view.lineBlockAt(from).top + inset() + off * geo.line; anchored = { top: view.scrollDOM.scrollTop, from, off }; } sides.dress(); sides.soon(); panelWidth(); paint(); }); }
   // Where the page is on its way to, until it is there: a face or a new width that comes in between does not lead it back.
   let aimed = null, aiming = 0;
@@ -77,8 +78,10 @@ export function mount(host, route, ctx) {
       const at = { n: s.n, kind: s.kind, at: st().selection.main.head - s.pos }; store.set(PLACE, at); if (s.kind === 'chapter') { store.set('last.studio', ms.id + '/' + two(s.n)); ctx.replace?.(`#studio/${ms.id}/${two(s.n)}`); }
     }, 250);
   }
-  function say(text, act, long) { clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); wake(); if (!long) sayTimer = setTimeout(hush, act ? 9000 : 2200); }
-  function hush() { clearTimeout(sayTimer); foot.classList.remove('saying'); status.replaceChildren(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); }
+  // A message that is wider than the room between the buttons stands on a line of its own above them.
+  function fits() { foot.classList.remove('tall'); if (foot.classList.contains('saying')) foot.classList.toggle('tall', status.offsetWidth > status.parentNode.clientWidth + 1); }
+  function say(text, act, long) { clearTimeout(sayTimer); status.replaceChildren(text, act ? h('button', { type: 'button', onclick: () => { hush(); act.fn(); } }, act.word) : ''); foot.classList.add('saying'); fits(); wake(); if (!long) sayTimer = setTimeout(hush, act ? 9000 : 2200); }
+  function hush() { clearTimeout(sayTimer); foot.classList.remove('saying', 'tall'); status.replaceChildren(); if (draft?.trouble) say(draft.trouble, { word: 'Try now', fn: () => draft.save() }, true); }
 
   // ---- the line of the manuscript, along the very edge: a stretch for each chapter, as long as it is ----
   let spans = [];
@@ -149,7 +152,7 @@ export function mount(host, route, ctx) {
     if (type.held && u.transactions.some((t) => t.isUserEvent('input') || t.isUserEvent('delete') || t.isUserEvent('select'))) requestAnimationFrame(() => !dead && !find.open && hold());
   }
   async function start() {
-    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: hush, onMeta: (m) => ctx.kept?.(m), onKept: () => ctx.unsaved?.(), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return;
+    measure(); draft = await openDraft(ms.id, { api: ctx.api, local: ctx.local, apply: (s) => view.dispatch(s), onTrouble: hush, onMeta: (m) => ctx.kept?.(m), onKept: () => ctx.unsaved?.(), onOutside: () => say('A chapter was changed somewhere else. Both texts are kept.') }); if (dead) return draft.close();
     desk = ctx.desk?.({ id: ms.id, root, essay, view: () => view, meta: () => draft.meta, patch: (what) => draft.patch(what), say, printed: () => sides?.soon(), width: leftRoom, see: (pos) => go(pos, { focus: false }), readAt: (...a) => { shut(null); wake(); beside.at(...a); press(buttons.beside, true); store.set('beside.' + ms.id, true); }, open: (what, more) => toggle(what, null, more), closed: (from, what = 'sources') => { press(buttons[what], false); refocus(from); }, dock, narrow: () => geo.narrow, sides: () => sides, save: () => draft.save(), to: (pos) => go(pos), told: (n) => { buttons.suggest.textContent = 'Edits' + (n ? ' ' + n : ''); } }); ed = makeEditor({ parent: run, doc: draft.doc, undo: draft.undo, curl: type.curl, lang: ms.lang || 'en', label: over, unnamed: generic, refs: (id, pos, state) => String(numberOf(id, pos, state, desk?.printed) || id), onChange: update, extensions: [hits, desk?.extensions || []] }); view = ed.view;
     if (!sections(st()).some((s) => s.kind === 'chapter')) view.dispatch(add(st(), st().field(places).length - 1, 'chapter', draft.newN()));
     sides = makeSides({ printed: desk?.printed, press: desk?.press, view, page, dock, narrow: () => geo.narrow, remarks: () => ctx.remarks?.(ms.id) || [], furniture: (P) => ctx.furniture?.(P), title: () => { const s = now(); return s ? nameOf(s) : ''; } });

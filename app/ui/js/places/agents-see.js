@@ -4,6 +4,7 @@ import { h } from '../dom.js';
 import { forget } from '../mind/folders.js';
 import { choice, markChoice, toast } from '../pieces.js';
 import { hrefFor } from '../router.js';
+import { keyLabel } from '../commands.js';
 
 const word = (label, onclick, more) => h('button', { type: 'button', class: 'word', onclick, ...more }, label);
 const agentOf = id => (id === 'claude-code' ? 'claude' : id);
@@ -16,7 +17,7 @@ export function command(text) {
     // The desktop window grants no page the clipboard, but lets what is selected be copied.
     getSelection().selectAllChildren(code);
     const done = document.execCommand('copy');
-    if (!done) { toast('It is selected. Press Ctrl C.'); return; }
+    if (!done) { toast(`It is selected. Press ${keyLabel('Ctrl C')}.`); return; }
     getSelection().removeAllRanges(); copy.textContent = 'Copied'; setTimeout(() => { copy.textContent = 'Copy'; }, 1600);
   });
   return h('div', { class: 'see-connect' }, code, copy);
