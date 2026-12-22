@@ -9,6 +9,7 @@ import { ask, b, forget, isNote, linksFollowed, nowOpen, parent, startMoving, st
 import { keeps } from './keeping.js';
 import { margin } from './margin.js';
 import { openMenu } from '../menu.js';
+import { renderEmbed } from './embed.js';
 import { pages } from './pdf.js';
 import { sheet } from './sheet.js';
 import { failed } from './undo.js';
@@ -119,15 +120,14 @@ export async function note(P, at) {
       web(href)
         ? h('a', { href, target: '_blank', rel: 'noreferrer noopener' }, kids)
         : link(plain(href.replace(/\.md(?=#|$)/i, '')), kids.map(k => k.textContent || k).join('')),
-    embed: (target, alt) => {
-      const [t, size] = target.split('|');
-      if (web(t)) return h('a', { href: t, target: '_blank', rel: 'noreferrer noopener' }, alt || t);
-      const e = (n.embeds || []).find(x => x.target === t || x.raw === target) || resolved(t) || {},
-        path = e.resolvedPath;
-      if (!path) return h('span', { class: 'wl new', 'data-embed': target, 'data-alt': alt || null }, alt || t);
-      if (PICTURE.test(path)) return picture(path, { alt: alt || '', width: /^\d+/.test(size || '') ? parseInt(size, 10) : null });
-      return h('a', { class: 'wl embed', href: toNote(path) }, alt || stem(path));
-    },
+    embed: (target, alt) =>
+      renderEmbed(target, alt, {
+        P,
+        currentPath: P.path,
+        embedsList: n.embeds || [],
+        resolveLocal: resolved,
+        baseCtx: ctx,
+      }),
     up: () => title.focus(),
   };
   const title = h('textarea', {
