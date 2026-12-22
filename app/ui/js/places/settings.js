@@ -200,6 +200,37 @@ function keys(host) {
 }
 
 // ---------- about ----------
+/** A notice as prose: blank lines part paragraphs, and lines wrapped at seventy columns run on again. */
+function paragraphs(text) {
+  return text.split(/\n\s*\n/).map(block => {
+    // Rules drawn with punctuation are page furniture of a plain file.
+    const rows = block.split('\n').map(row => row.trim()).filter(row => row && !/^[-=*_~#]{3,}$/.test(row));
+    return rows.reduce((out, row, i) => {
+      if (!i) return row;
+      // A long line was wrapped, unless what follows starts something of its own.
+      const runsOn = rows[i - 1].length >= 55 && !/^([*•–-]|\(?[a-z0-9]{1,3}[.)]|copyright|\(c\)|©)\s/i.test(row);
+      return out + (runsOn ? ' ' : '\n') + row;
+    }, '');
+  }).filter(Boolean);
+}
+
+/** Every part the app ships that somebody else made, a line each, opening to its notice. */
+function builtWith() {
+  const list = h('section', { class: 'set-built', 'aria-labelledby': 'built-with' }, h('h2', { id: 'built-with' }, 'Built with'));
+  fetch('/ui/THIRD-PARTY-LICENSES.json').then(res => (res.ok ? res.json() : Promise.reject(new Error(String(res.status))))).then(({ parts, terms }) => {
+    for (const part of parts) {
+      const row = h('details', null, h('summary', null, `${[part.name, part.version].filter(Boolean).join(' ')}, ${part.licence}`));
+      row.addEventListener('toggle', () => {
+        if (!row.open || row.childElementCount > 1) return;
+        const notice = part.terms ? `${part.notice}\n\n${terms[part.terms]}` : part.notice;
+        row.append(h('div', { class: 'set-notice' }, paragraphs(notice).map(p => h('p', null, p))));
+      });
+      list.append(row);
+    }
+  }).catch(() => list.append(h('p', { class: 'set-soft' }, 'Written when the app is built: npm run licences')));
+  return list;
+}
+
 function about(host) {
   const desktop = window.alexandriaDesktop;
   const rows = A.meta && A.meta.version ? [line('Version', A.meta.version)] : [];
@@ -290,29 +321,7 @@ function about(host) {
     rows.push(line('Updates', btn, status));
   }
 
-  let sheet = null;
-  const view = word('View', async () => {
-    if (sheet) {
-      sheet.remove();
-      sheet = null;
-    } else {
-      const text = sheet = h('pre', { class: 'set-licences', tabindex: '0', 'aria-label': 'Licences' });
-      host.append(text);
-      try {
-        const res = await fetch('/ui/THIRD-PARTY-LICENSES.txt');
-        if (!res.ok) throw new Error(String(res.status));
-        text.textContent = await res.text();
-      } catch {
-        text.textContent = 'Not written yet. From a source checkout: npm run licences';
-      }
-    }
-    view.textContent = sheet ? 'Hide' : 'View';
-    view.setAttribute('aria-expanded', String(Boolean(sheet)));
-  });
-  view.setAttribute('aria-expanded', 'false');
-  rows.push(line('Licences', view));
-
-  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows));
+  host.append(h('p', { class: 'set-title' }, 'Alexandria'), lines(...rows), builtWith());
   return stopProgress;
 }
 

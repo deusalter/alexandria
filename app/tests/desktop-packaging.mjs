@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { _electron as electron } from 'playwright-core';
 import { resolveStarterLibraryPath } from '../server/starters.mjs';
 import { buildApplicationMenuTemplate } from '../desktop/menu.mjs';
-import { createRunner } from './ui-harness.mjs';
+import { authenticateContext, createRunner, launchBrowser, patient, startRealServer } from './ui-harness.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
@@ -103,19 +103,18 @@ await runner.check('packaging: one version everywhere, from package.json to what
 });
 
 await runner.check('packaging: the third-party notices name every program, vendored folder, font and book that ships', async () => {
-  const { buildLicences, programs, vendored, fonts, starterBooks } = await import('../scripts/licences.mjs');
-  const text = buildLicences();
-  const lock = JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package-lock.json'), 'utf8'));
-  for (const name of Object.keys(JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package.json'), 'utf8')).dependencies)) {
-    assert.ok(programs().some((p) => p.name === name), `${name} missing`);
-  }
+  const { buildLicences, parts, programs, vendored, starterBooks } = await import('../scripts/licences.mjs');
+  const list = parts();
+  const text = buildLicences(list);
+  const pkg = JSON.parse(await fsp.readFile(path.join(APP_DIR, 'package.json'), 'utf8'));
+  for (const name of Object.keys(pkg.dependencies)) assert.ok(list.some((p) => p.name === name), `${name} missing`);
   for (const p of programs()) assert.ok(text.includes(`\n${p.name} ${p.version} (`) && p.text.length > 200, `${p.name}: no notice`);
-  for (const v of vendored()) assert.ok(text.includes(`\n${v.name}\n`), `ui/vendor/${v.name} missing`);
+  for (const v of vendored()) assert.ok(text.includes(v.text), `ui/vendor/${v.name} missing`);
   const folders = (await fsp.readdir(path.join(APP_DIR, 'ui', 'fonts'), { withFileTypes: true })).filter((e) => e.isDirectory());
-  assert.equal(fonts().length, folders.length);
-  for (const f of folders) assert.ok(text.includes(`\n${f.name} (`), `font ${f.name} missing`);
+  const faces = list.filter((p) => p.terms);
+  assert.equal(faces.length, folders.length);
+  for (const f of faces) assert.ok(/copyright|©/i.test(f.notice) && text.includes(`\n${f.name} (${f.licence})`), `font ${f.name} has no notice`);
   assert.equal(starterBooks().length, 10);
-  assert.ok(text.includes(lock.packages['node_modules/electron'].version));
   assert.match(text, /SIL OPEN FONT LICENSE Version 1\.1/);
   assert.match(text, /Apache License\s+Version 2\.0/);
 
@@ -124,6 +123,41 @@ await runner.check('packaging: the third-party notices name every program, vendo
   assert.match(yml, /to:\s*THIRD-PARTY-LICENSES\.txt/);
   const nsh = await fsp.readFile(path.join(APP_DIR, 'desktop', 'installer.nsh'), 'utf8');
   assert.match(nsh, /resources\\THIRD-PARTY-LICENSES\.txt/);
+});
+
+await runner.check('packaging: About lists what the app is built with, a line each, opening by keyboard in the page', async () => {
+  const { writeLicences, parts, LICENCES_FILE, LICENCES_DATA } = await import('../scripts/licences.mjs');
+  const made = [LICENCES_FILE, LICENCES_DATA].filter((f) => !fs.existsSync(f));
+  writeLicences();
+  const server = await startRealServer({});
+  const browser = await launchBrowser();
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    await authenticateContext(context, server);
+    const page = await context.newPage();
+    await page.goto(server.authUrl);
+    await page.waitForFunction(() => document.documentElement.dataset.surface === 'library', null, { timeout: patient(20000) });
+    await page.evaluate(() => { window.location.hash = '#settings/about'; });
+    const rows = page.locator('.set-built summary');
+    await rows.first().waitFor({ timeout: patient(20000) });
+    assert.equal(await rows.count(), parts().length);
+    assert.match(await rows.first().innerText(), /^Electron \d+\.\d+\.\d+, MIT$/);
+    await rows.first().focus();
+    await page.keyboard.press('Enter');
+    const notice = page.locator('.set-built details[open] .set-notice');
+    await notice.waitFor({ timeout: patient(10000) });
+    assert.match(await notice.innerText(), /Electron contributors/);
+    // Lines of the licence that were wrapped in its file run on again here.
+    assert.match((await notice.locator('p').allTextContents()).join('\n'), /Permission is hereby granted, free of charge, to any person obtaining a copy of/);
+    const boxes = await page.evaluate(() => [...document.querySelectorAll('.set-built, .set-built *')].filter((el) => /auto|scroll/.test(getComputedStyle(el).overflowY)).length);
+    assert.equal(boxes, 0, 'the page scrolls, not a box inside it');
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('.set-built details[open]'), null, { timeout: patient(10000) });
+  } finally {
+    await browser.close();
+    await server.stop();
+    for (const f of made) fs.rmSync(f, { force: true });
+  }
 });
 
 await runner.check('packaging: after-pack.cjs strips unused Chromium locale packs while keeping en-US and en-GB', async () => {

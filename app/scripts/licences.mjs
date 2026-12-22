@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Writes ui/THIRD-PARTY-LICENSES.txt: the notices for everything Alexandria ships that somebody
-// else made. Each one is read from the thing itself (the package, the vendored folder, the font
-// file), so nothing here is typed from memory. Every build runs it (desktop/before-pack.cjs);
-// from a source checkout run: npm run licences
+// Writes the notices for everything Alexandria ships that somebody else made, twice over:
+// ui/THIRD-PARTY-LICENSES.txt, the plain file beside the program, and the .json beside it, from
+// which Settings → About lists the same parts. Each notice is read from the thing itself (the
+// package, the vendored folder, the font file), so nothing here is typed from memory. Every build
+// runs it (desktop/before-pack.cjs); from a source checkout run: npm run licences
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
@@ -10,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 const APP_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const LICENCES_FILE = path.join(APP_DIR, 'ui', 'THIRD-PARTY-LICENSES.txt');
+export const LICENCES_DATA = path.join(APP_DIR, 'ui', 'THIRD-PARTY-LICENSES.json');
 
 const read = (file) => fs.readFileSync(file, 'utf8').replace(/^﻿/, '').replace(/\r\n?/g, '\n').trim();
 const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -46,16 +48,19 @@ OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWA
 export function programs() {
   const lock = readJson(inApp('package-lock.json'));
   const out = [];
+  const leftOut = read(inApp('electron-builder.yml')).includes('"!node_modules/@napi-rs/**"');
   for (const [key, entry] of Object.entries(lock.packages)) {
     // Builds of one package for one system (those with `os` or `cpu`) share its licence, and
     // listing them would make this file differ between machines.
     if (!key || entry.dev || entry.os || entry.cpu) continue;
     const dir = inApp(key);
     const name = key.slice(key.lastIndexOf('node_modules/') + 'node_modules/'.length);
+    if (leftOut && name.startsWith('@napi-rs/')) continue;
     const pkg = readJson(path.join(dir, 'package.json'));
     const licence = pkg.license || entry.license;
     const files = licenceFiles(dir);
-    let text = files.map((f) => `--- ${path.relative(dir, f).split(path.sep).join('/')} ---\n\n${read(f)}`).join('\n\n');
+    // With several licence files (pdfjs has a dozen), each says which part of the package it is for.
+    let text = files.map((f) => (files.length > 1 ? `${path.relative(dir, f).split(path.sep).join('/')}\n\n` : '') + read(f)).join('\n\n');
     if (!text) {
       if (licence !== 'MIT') throw new Error(`${name} (${licence}) has no licence file: add its notice to scripts/licences.mjs`);
       const author = typeof pkg.author === 'string' ? pkg.author : pkg.author?.name;
@@ -148,6 +153,8 @@ function fontNames(file) {
 
 export function fonts() {
   const root = inApp('ui', 'fonts');
+  // Each family by the name the interface calls it.
+  const families = new Map([...read(path.join(root, 'fonts.css')).matchAll(/font-family: "([^"]+)"[^}]*?url\("\/ui\/fonts\/([^/]+)\//g)].map((m) => [m[2], m[1]]));
   return fs.readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).sort((a, b) => byName(a.name, b.name)).map((entry) => {
     const copyrights = new Set();
     const licences = new Set();
@@ -160,7 +167,7 @@ export function fonts() {
       if (names[0]) copyrights.add(names[0].replace(/\s+/g, ' '));
     }
     if (licences.size !== 1 || !copyrights.size) throw new Error(`ui/fonts/${entry.name}: cannot tell its licence from the files: add it by hand in scripts/licences.mjs`);
-    return { name: entry.name, licence: [...licences][0], copyrights: [...copyrights] };
+    return { name: entry.name, family: families.get(entry.name) || entry.name, licence: [...licences][0], copyrights: [...copyrights] };
   });
 }
 
@@ -170,42 +177,75 @@ export function starterBooks() {
     .sort(byName);
 }
 
-export function buildLicences() {
-  const electron = readJson(inApp('package-lock.json')).packages['node_modules/electron'].version;
-  const rule = '='.repeat(72);
-  const part = (title) => `${rule}\n${title}\n${rule}`;
-  const out = [
-    'Alexandria is built from other people’s work as well as its own. These are their notices.',
-    part('ELECTRON, CHROMIUM AND NODE.JS'),
-    `Alexandria runs on Electron ${electron}, which contains Chromium, Node.js and V8. Their many notices are in LICENSES.chromium.html: beside the program on Windows, and in Alexandria.app/Contents/Resources on a Mac.`,
-    read(inApp('node_modules', 'electron', 'LICENSE')),
-    part('PROGRAMS'),
-  ];
-  for (const p of programs()) out.push(`${'-'.repeat(72)}\n${p.name} ${p.version} (${p.licence})\n\n${p.text}`);
-  out.push(part('CODE COPIED INTO THE INTERFACE'));
-  for (const v of vendored()) out.push(`${'-'.repeat(72)}\n${v.name}\n\n${v.text}`);
+const squeeze = (text) => text.replace(/\s+/g, ' ').trim();
 
+function licenceOf(name, text) {
+  if (/Permission is hereby granted, free of charge/.test(squeeze(text))) return 'MIT';
+  if (/Permission to use, copy, modify, and\/or distribute/.test(squeeze(text))) return 'ISC';
+  throw new Error(`ui/vendor/${name}: name its licence in scripts/licences.mjs`);
+}
+
+const OF_ELECTRON = 'Alexandria runs on Electron, which contains Chromium, Node.js and V8. Their many notices are in LICENSES.chromium.html: beside the program on Windows, and in Alexandria.app/Contents/Resources on a Mac.';
+const OF_BOOKS = 'Each is a Project Gutenberg edition, in the public domain in the USA, and carries Project Gutenberg’s licence inside the book.';
+const VENDOR_NAMES = { codemirror: 'CodeMirror', temml: 'Temml', mermaid: 'Mermaid' };
+
+/** Everything that ships, one entry a part, in the order it is listed. */
+export function parts() {
+  const electron = readJson(inApp('package-lock.json')).packages['node_modules/electron'].version;
+  const out = [{ group: 'electron', name: 'Electron', version: electron, licence: 'MIT', notice: `${OF_ELECTRON}\n\n${read(inApp('node_modules', 'electron', 'LICENSE'))}` }];
+  const packages = programs();
+  for (const p of packages) out.push({ group: 'program', name: p.name, version: p.version, licence: p.licence, notice: p.text });
+  for (const v of vendored()) {
+    // A package that is also copied into the interface is listed once.
+    if (packages.some((p) => p.name === v.name && squeeze(p.text) === squeeze(v.text))) continue;
+    const name = v.name.replace(/\.js$/, '');
+    out.push({ group: 'copied', name: VENDOR_NAMES[name] || name, licence: licenceOf(v.name, v.text), notice: v.text });
+  }
   // The build fetches a word-vector model from the moment this script exists, and ships it.
   const models = inApp('models', 'LICENSE');
-  if (fs.existsSync(models)) out.push(part('WORD VECTORS'), read(models));
+  if (fs.existsSync(models)) out.push({ group: 'vectors', name: 'potion-base-8M word vectors', licence: 'MIT', notice: read(models) });
   else if (fs.existsSync(inApp('scripts', 'fetch-vector-model.mjs'))) throw new Error('the word-vector model has no licence: add app/models/LICENSE');
+  for (const f of fonts()) out.push({ group: 'font', name: f.family, licence: f.licence, notice: f.copyrights.join('\n'), terms: f.licence });
+  const books = starterBooks();
+  out.push({ group: 'books', name: `${books.length} books from Project Gutenberg`, licence: 'public domain in the USA', notice: `${OF_BOOKS}\n\n${books.join('\n')}` });
+  return out;
+}
 
-  out.push(part('FONTS'));
-  const families = fonts();
-  out.push(families.map((f) => `${f.name} (${f.licence})\n${f.copyrights.map((c) => `  ${c}`).join('\n')}`).join('\n\n'));
+/** The licence texts that many fonts share, kept once. */
+export function sharedTerms() {
+  return { 'OFL-1.1': read(inApp('scripts', 'licence-texts', 'OFL-1.1.txt')), 'Apache-2.0': read(inApp('scripts', 'licence-texts', 'Apache-2.0.txt')) };
+}
 
-  out.push(part('BOOKS THAT COME WITH THE APP'));
-  out.push(`Each is a Project Gutenberg edition, in the public domain in the USA, and carries Project Gutenberg’s licence inside the book.\n\n${starterBooks().map((b) => `  ${b}`).join('\n')}`);
-
-  out.push(part('SIL OPEN FONT LICENSE 1.1'), read(inApp('scripts', 'licence-texts', 'OFL-1.1.txt')));
-  out.push(part('APACHE LICENSE 2.0'), read(inApp('scripts', 'licence-texts', 'Apache-2.0.txt')));
+export function buildLicences(list = parts()) {
+  const rule = '='.repeat(72);
+  const heading = (title) => `${rule}\n${title}\n${rule}`;
+  const of = (group) => list.filter((p) => p.group === group);
+  const set = (p) => `${'-'.repeat(72)}\n${p.name}${p.version ? ` ${p.version}` : ''} (${p.licence})\n\n${p.notice}`;
+  const out = [
+    'Alexandria is built from other people’s work as well as its own. These are their notices.',
+    heading('ELECTRON, CHROMIUM AND NODE.JS'),
+    ...of('electron').map(set),
+    heading('PROGRAMS'),
+    ...of('program').map(set),
+    heading('CODE COPIED INTO THE INTERFACE'),
+    ...of('copied').map(set),
+    ...(of('vectors').length ? [heading('WORD VECTORS'), ...of('vectors').map(set)] : []),
+    heading('FONTS'),
+    of('font').map((p) => `${p.name} (${p.licence})\n${p.notice.split('\n').map((c) => `  ${c}`).join('\n')}`).join('\n\n'),
+    heading('BOOKS THAT COME WITH THE APP'),
+    ...of('books').map((p) => p.notice),
+  ];
+  const terms = sharedTerms();
+  out.push(heading('SIL OPEN FONT LICENSE 1.1'), terms['OFL-1.1'], heading('APACHE LICENSE 2.0'), terms['Apache-2.0']);
   return `${out.join('\n\n')}\n`;
 }
 
 export function writeLicences() {
-  const text = buildLicences();
+  const list = parts();
+  const text = buildLicences(list);
   fs.writeFileSync(LICENCES_FILE, text);
-  console.log(`${path.relative(APP_DIR, LICENCES_FILE)}: ${(Buffer.byteLength(text) / 1024).toFixed(0)} KB`);
+  fs.writeFileSync(LICENCES_DATA, JSON.stringify({ parts: list.map(({ group, ...part }) => part), terms: sharedTerms() }));
+  console.log(`${path.relative(APP_DIR, LICENCES_FILE)}: ${list.length} parts, ${(Buffer.byteLength(text) / 1024).toFixed(0)} KB`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) writeLicences();
