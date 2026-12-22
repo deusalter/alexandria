@@ -136,6 +136,7 @@ window.addEventListener('message', ev => {
 function markReady(gid) {
   G.frames[gid].ready = true;
   room(gid);
+  hand.replayGraph(gid);
   if (G.gid !== gid) return;
   G.ready = true; host.dataset.state = 'ready'; hand.redraw();
 }
@@ -219,9 +220,10 @@ const drawings = () => {
 };
 
 // The archive changed: the frames kept from before show the old one, so they go, and the open one is drawn again.
+// Active graph arrangements stay in hand.log and replay automatically when the fresh frame reports ready.
 on('archive:changed', () => {
   const open = G.shown && G.gid;
-  for (const id of Object.keys(G.frames)) { G.frames[id].frame.remove(); delete G.frames[id]; hand.graphLeft(id); }
+  for (const id of Object.keys(G.frames)) { G.frames[id].frame.remove(); delete G.frames[id]; }
   G.frame = null; G.gid = null; G.ready = false;
   if (open) G.show(open);
 });
