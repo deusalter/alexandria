@@ -296,6 +296,23 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     }
   }
 
+  /**
+   * The first look over a large archive takes longer than a search may. It happens once the client has
+   * its list of tools, while the agent is still reading the question, and only where it may read.
+   */
+  let warming = null;
+  function warm() {
+    if (warming || !isExternal) return warming;
+    if (!evaluateExternalAccess(getExternalMcpConfigSync(resolvedArchiveDir), effectiveCwd).allowed) return null;
+    warming = (async () => {
+      ensureRetainedIndex();
+      const { exclusions, archiveMap } = await loadPrivacyContext();
+      await searchArchive(resolvedArchiveDir, { q: 'alexandria', kind: 'passage', limit: 1 });
+      await searchAllowedLinkedNotes(resolvedArchiveDir, 'alexandria', exclusions, archiveMap, { scoreText: scoreTextMatch, makeSnippet, limit: 1 });
+    })().catch(() => {});
+    return warming;
+  }
+
   function outboundMeta(toolName, extra = {}) {
     return {
       source: isExternal ? 'external-mcp' : 'in-app-mcp',
@@ -1323,6 +1340,7 @@ export function createMcpDispatcher({ archiveDir, agent = 'claude', external = f
     agent: canonicalAgent,
     archiveDir: resolvedArchiveDir,
     handleMessage,
+    warm,
     close,
   };
 }
@@ -1446,6 +1464,7 @@ if (isDirectEntry()) {
       try {
         const reply = await dispatcher.handleMessage(msg);
         writeResponse(reply);
+        if (msg?.method === 'tools/list') setTimeout(() => dispatcher.warm(), 20).unref();
       } catch (err) {
         if (msg && Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== undefined) {
           writeResponse({
