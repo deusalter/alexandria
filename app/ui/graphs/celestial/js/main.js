@@ -1,10 +1,12 @@
 // main.js — Uranographia: a celestial atlas of one mind.
 import { buildSky, GREEK, TYPES, KINDS, PROVS, FIG_EXT, FIG_RES, FIG_COLS, eclToEq, eqToEcl } from './layout.js';
 import { gl, programs } from './early.js';
+import * as SH from './shaders.js';
 import { target, freeTarget, dataTex, buffer, attr } from './gl.js';
 import { createHand, AGENTS, AGENT_IDS, VERBS } from './hand.js';
 import { createRest, FAST } from '../../rest.js';
 import { HOSTED } from '../../hosted.js';
+import { compose, wardrobe, dress, facts, lettering } from '../../composed.js';
 import { yours } from '../../yours.js';
 import { milkyWay } from './yours.js';
 
@@ -87,7 +89,26 @@ const focusTex = dataTex(gl, gl.R8, gl.RED, gl.UNSIGNED_BYTE, texW, texW, focusD
 const fieldTex = dataTex(gl, gl.R16F, gl.RED, gl.FLOAT, sky.fig.W, sky.fig.H, sky.fig.data, gl.LINEAR);
 
 // programs
-const P = await programs.ready();
+const plain = await programs.ready();
+/* What an agent composed (../../composed.js), worn instead of the night sky or the chart. */
+let P = plain, made = null;
+const change = wardrobe(gl, programs, { star: [SH.STAR_VS, SH.STAR_FS], edge: [SH.EDGE_VS, SH.EDGE_FS], line: [SH.LINE_VS, SH.LINE_FS], fig: [SH.FIG_VS, SH.FIG_FS], comp: [SH.FS_VS, SH.COMP_FS] });
+async function wear(composition) {
+  const c = composition && compose({ star: { colour: '#e8e2d2' }, sky: { colour: '#161b28' }, ...composition });
+  const next = await change(c, c && facts(g, A.works, { kept: c.groups })); if (next === undefined) return false;
+  made = c || null; P = next ? { ...plain, ...next } : plain; if (made) letter(); setTheme(condition(), true); return true;
+}
+/** The names are written so that they can be read on this sky, and the other lines keep to its light. */
+function letter() {
+  const sky = made.parts.sky, grounds = [-1.5, -1, -0.5, 0, 0.5, 1, 1.5].flatMap((x) => [-0.75, -0.4, 0, 0.4, 0.75].map((y) => { const edge = Math.hypot(x, y) / 0.88, th = Math.min(edge * THETA_CHART, Math.PI), s = Math.sin(th) / (edge * 0.88 || 1);
+    return sky.value('colour', { x, y, time: 20, gx: x * s, gy: y * s, gz: Math.cos(th), edge: Math.min(4, edge), outside: +(edge > 1), starry: 0 }); }));
+  const l = made.letters = lettering(grounds), rgb = (h) => `rgba(${[1, 3, 5].map((k) => parseInt(h.slice(k, k + 2), 16)).join(',')},`, own = COL[l.dark ? 0 : 1];
+  made.col = { name: rgb(l.ink), star: own.star, greek: rgb(l.soft), grid: rgb(l.soft), ecl: rgb(l.soft), halo: rgb(l.halo) };
+  const line = (part, truths, seen) => [...(part?.value('colour', truths) || (l.dark ? [0.55, 0.52, 0.45] : [0.06, 0.05, 0.05])), part?.value('seen', truths) ?? seen];
+  made.chart = line(made.parts.chart, {}, 0.4);
+  made.ties = new Float32Array([0, 1].flatMap((agent) => [1, 0.6, 0.3].flatMap((strength) => line(made.parts.ties, { strength, agent }, 0.8))));
+}
+const condition = () => (made ? +!made.letters.dark : st.userTheme);
 
 // geometry
 const quadBuf = buffer(gl, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]));
@@ -1756,6 +1777,7 @@ const COL_LOOK = {
   boreal: { name: 'rgba(226,244,236,', star: COL[0].star, greek: 'rgba(196,236,230,', grid: 'rgba(136,206,204,', ecl: 'rgba(194,218,164,', halo: 'rgba(8,36,46,' },
 };
 function overlayColors() {
+  if (made) return made.col;
   const tn = arrNow().ink && arrNow().ink.tint;
   if (tn === 'vellum' && st.theme === 1) return COL_LOOK.vellum;
   if (tn === 'boreal' && st.theme === 0) return COL_LOOK.boreal;
@@ -2666,7 +2688,7 @@ const pal = () => {
 const _projM = new Float32Array(9);
 const _viewT = new Float32Array(9);
 const _lineAlpha = new Float32Array(8);
-const _flatBufs = new Map();
+const _flatBufs = new Map(), ONES = new Float32Array(12).fill(1);
 function setProj(p) {
   const u = p.u;
   _projM[0] = B.R[0]; _projM[1] = B.U[0]; _projM[2] = B.F[0];
@@ -2705,12 +2727,12 @@ function render() {
   gl.bindFramebuffer(gl.FRAMEBUFFER, scene.fbo);
   gl.viewport(0, 0, scene.w, scene.h);
   gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.enable(gl.BLEND); const over = () => gl.blendFunc(gl.ONE, made ? gl.ONE_MINUS_SRC_ALPHA : gl.ONE); over();
 
   // graticule
-  gl.useProgram(P.line.p); setProj(P.line);
+  gl.useProgram(P.line.p); setProj(P.line); if (made) gl.uniform4fv(P.line.u.uChart, made.chart);
   gl.uniform1f(P.line.u.uDpr, dpr);
-  gl.uniform3fv(P.line.u.uLineCol, flat(pl.lines, 'lines'));
+  gl.uniform3fv(P.line.u.uLineCol, made ? ONES : flat(pl.lines, 'lines'));
   const ga = grow * (0.45 + 0.4 * wFar) * (1 - 0.5 * wNear);
   for (let k = 0; k < pl.lineA.length; k++) _lineAlpha[k] = pl.lineA[k] * ga * (k >= 2 ? 1 : 0.9);
   gl.uniform1fv(P.line.u.uLineAlpha, _lineAlpha.subarray(0, pl.lineA.length));
@@ -2718,7 +2740,7 @@ function render() {
 
   // engraved figures
   if (C > 0 && figA > 0.001 && !OFF.has('fig')) {
-    gl.useProgram(P.fig.p); setProj(P.fig);
+    gl.useProgram(P.fig.p); setProj(P.fig); if (made) dress(gl, P, P.fig, mt, reduceMotion, 5);
     bindTex(0, fieldTex); gl.uniform1i(P.fig.u.uField, 0);
     gl.uniform2f(P.fig.u.uFieldTexel, 1 / sky.fig.W, 1 / sky.fig.H);
     gl.uniform1f(P.fig.u.uFig, figA); gl.uniform1f(P.fig.u.uTheme, st.theme);
@@ -2746,7 +2768,7 @@ function render() {
           const F = cometFrame(c, arrNow().fig[c] || sk);
           if (!F) continue;
           if (!boundComet) {
-            gl.useProgram(P.comet.p); setProj(P.comet);
+            gl.useProgram(P.comet.p); setProj(P.comet); if (made) gl.blendFuncSeparate(gl.ONE, gl.ONE, gl.ZERO, gl.ONE);
             gl.uniform1f(P.comet.u.uTheme, st.theme);
             gl.bindVertexArray(vaoComet);
             boundComet = true;
@@ -2768,8 +2790,8 @@ function render() {
   }
 
   // relations
-  const E_ = P.edge;
-  gl.useProgram(E_.p); setProj(E_);
+  const E_ = P.edge; over();
+  gl.useProgram(E_.p); setProj(E_); if (made) gl.uniform4fv(E_.u.uTie, made.ties);
   bindTex(0, posTex); bindTex(1, attrTex); bindTex(2, focusTex);
   gl.uniform1i(E_.u.uPos, 0); gl.uniform1i(E_.u.uAttr, 1); gl.uniform1i(E_.u.uFocus, 2); gl.uniform1i(E_.u.uTexW, texW);
   gl.uniform1f(E_.u.uZoomF, zoomF); gl.uniform1f(E_.u.uZoomL, zl); gl.uniform1f(E_.u.uDpr, dpr); gl.uniform1f(E_.u.uEpoch, st.epochShown);
@@ -2788,7 +2810,7 @@ function render() {
 
   // stars
   const St = P.star;
-  gl.useProgram(St.p); setProj(St);
+  gl.useProgram(St.p); setProj(St); if (made) dress(gl, P, St, mt, reduceMotion, 5);
   gl.uniform1i(St.u.uPos, 0); gl.uniform1i(St.u.uAttr, 1); gl.uniform1i(St.u.uFocus, 2); gl.uniform1i(St.u.uTexW, texW);
   gl.uniform1f(St.u.uTime, mt); gl.uniform1fv(St.u.uCG, cg48); gl.uniform1f(St.u.uDeco, deco); gl.uniform1f(St.u.uEpoch, st.epochShown);
   gl.uniform1f(St.u.uZoomF, zoomF); gl.uniform1f(St.u.uGain, gain); gl.uniform1f(St.u.uTheme, st.theme);
@@ -2801,7 +2823,7 @@ function render() {
   // ---- density of the catalogue (quarter resolution)
   const milky = deco * grow * (0.9 * wFar + 0.55 * wMid + 0.12 * wNear);
   gl.bindFramebuffer(gl.FRAMEBUFFER, dens.fbo); gl.viewport(0, 0, dens.w, dens.h);
-  gl.clear(gl.COLOR_BUFFER_BIT);
+  gl.clear(gl.COLOR_BUFFER_BIT); gl.blendFunc(gl.ONE, gl.ONE);
   if (milky > 0.001 && n > 0) {
     gl.useProgram(P.splat.p); setProj(P.splat);
     gl.uniform1i(P.splat.u.uPos, 0); gl.uniform1i(P.splat.u.uTexW, texW);
@@ -2810,7 +2832,7 @@ function render() {
   }
 
   // ---- bloom (night only, decoration)
-  const bloomOn = st.theme === 0 && deco > 0;
+  const bloomOn = (made || st.theme === 0) && deco > 0;
   gl.bindVertexArray(vaoFS);
   if (bloomOn) {
     gl.disable(gl.BLEND);
@@ -2836,7 +2858,7 @@ function render() {
   // ---- composite
   gl.disable(gl.BLEND);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, canvas.width, canvas.height);
-  const Cp = P.comp; gl.useProgram(Cp.p);
+  const Cp = P.comp; gl.useProgram(Cp.p); if (made) { dress(gl, P, Cp, mt, reduceMotion, 5); gl.uniform4fv(Cp.u.uChart, made.chart); gl.uniform1f(Cp.u.uStereo ?? null, stereoShown); }
   bindTex(0, scene.tex); bindTex(1, mips[0].tex); bindTex(2, dens.tex);
   gl.uniform1i(Cp.u.uScene, 0); gl.uniform1i(Cp.u.uBloom, 1); gl.uniform1i(Cp.u.uDens, 2);
   gl.uniform2f(Cp.u.uVP, canvas.width, canvas.height); gl.uniform2f(Cp.u.uOff, cam.off[0] * dpr, cam.off[1] * dpr);
@@ -3004,7 +3026,7 @@ function updateArrangement(dt, instant = false) {
   show.stereo = step(show.stereo, stereoT);
   if (Math.abs(stereoT - show.stereo) < 1e-4) show.stereo = stereoT;
   stereoShown = show.stereo;
-  const th = a.ink && a.ink.condition != null ? a.ink.condition : st.userTheme;
+  const th = !made && a.ink && a.ink.condition != null ? a.ink.condition : condition();
   if (th !== st.theme) setTheme(th, instant);
   const by = a.order ? a.order.by : null;
   if (by !== orderBy) { orderBy = by; ordTarget = orderTargets(by); }
@@ -3909,6 +3931,7 @@ function showProposal(p) {
   amb.propAge = 0;
 }
 window.graph = {
+  wear: async (composition) => { const worn = await wear(composition); if (sched) sched.wake(); return worn; },
   direct: (list, opts) => { const r = hand.direct(list, opts); if (sched) sched.wake(); return r; },
   plan: (agent, request, target) => hand.request(agent, request, target ?? viewCentreCluster()),
   ask: (agent, request, target) => { const r = hand.direct(hand.request(agent, request, target ?? viewCentreCluster())); if (sched) sched.wake(); return r; },
@@ -4215,6 +4238,7 @@ const joinApp = () => mine.join({
 });
 basis(); projectAll();
 mine.place(milkyWay({
+  light: () => (made && !made.letters.dark ? made.letters : null),
   sky, project, edge: thetaMax, bring: bringPoints,
   view: () => ({ key: [...cam.q.map((v) => v.toFixed(6)), cam.logS.toFixed(4), cam.k.toFixed(3), cam.off[0].toFixed(1), cam.off[1].toFixed(1), st.sky, ''].join(), scale: scale(), zoom: Math.max(1, scale() / scaleFar()) }),
 }), { after: canvas, sched });

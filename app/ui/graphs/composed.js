@@ -49,7 +49,76 @@ const PANE = {
   heart: ['0 at the metal, 1 in the middle of the pane', 'hgt'],
 };
 
+/* a direction in the sky or on the globe, for patterns that stay with it when it turns */
+const SKYWARD = {
+  gx: ['a place on the sky, for patterns that turn with the stars: gx, gy and gz, each -1 to 1; gz is 1 at the pole, in the middle of the chart', 'madeFar.x'],
+  gy: ['', 'madeFar.y'],
+  gz: ['', 'madeFar.z'],
+};
+
 export const PARTS = {
+  celestial: {
+    star: {
+      at: 'MADE_STAR',
+      about: 'every star is one of the person’s things; the brightest are the most tied. A star stays where it is',
+      knows: {
+        ...THING,
+        ...PLACE,
+        ...SKYWARD,
+        bright: ['0 the faintest star, 1 the brightest', 'madeBright'],
+      },
+      gives: {
+        colour: ['colour', 'its colour', 'madeColour'],
+        size: ['number', 'times its size, 0.3 to 4', 'madeSize', 0.3, 4],
+        light: ['number', '0 painted, 1 a lamp with a glow around it, 2 a bright lamp', 'madeLight', 0, 2.5],
+        rays: ['number', 'the fine cross of light on it: 0 none, 1 long', 'madeRays', 0, 1],
+        seen: ['number', '0 not there, 1 whole', 'madeSeen', 0, 1],
+      },
+    },
+    sky: {
+      at: 'MADE_SKY',
+      about: 'everything behind the stars',
+      knows: {
+        ...PLACE,
+        ...SKYWARD,
+        edge: ['0 in the middle of the chart, 1 at its rim, more than 1 outside', 'madeEdge', 4],
+        outside: ['1 outside the round chart, 0 in it', 'madeOutside'],
+        starry: ['1 where the stars are crowded, 0 where there are none', 'madeStarry'],
+      },
+      gives: { colour: ['colour', 'its colour', 'madeColour'] },
+    },
+    figure: {
+      at: 'MADE_FIGURE',
+      about:
+        'the engraved figure of each constellation: its outline and hatching, and a wash of colour in its body. What is true of a thing is told here for its whole group',
+      knows: {
+        ...GROUP,
+        ...PLACE,
+        ...SKYWARD,
+        shade: ['0 on the lit side of the body, 1 in its shadow', 'shade'],
+        heart: ['0 at its outline, 1 in the middle of the body', 'madeHeart'],
+      },
+      gives: {
+        colour: ['colour', 'the colour of its lines', 'madeColour'],
+        seen: ['number', 'its lines: 0 not there, 1 whole. 0.5 unless you say otherwise', 'madeSeen', 0, 1],
+        wash: ['colour', 'the colour of its body', 'madeWash'],
+        fill: ['number', 'how thick that is: 0 to 1. 0.3 unless you say otherwise', 'madeFill', 0, 1],
+      },
+    },
+    chart: {
+      about: 'the circles and hours of the chart, and its rim: one colour for all of them',
+      knows: {},
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+    },
+    ties: {
+      about: 'the lines that draw a constellation, and those between two of them',
+      knows: {
+        strength: ['1 for the lines that draw a constellation, 0.6 between two constellations, 0.3 for all others'],
+        agent: ['1 when an agent supposed it'],
+      },
+      gives: { colour: ['colour', 'its colour'], seen: ['number', '0 not there, 1 whole', '', 0, 1] },
+    },
+  },
   murmuration: {
     bird: {
       at: 'MADE_BIRD',

@@ -4,8 +4,9 @@ const TAU = Math.PI * 2, GAP = 0.05, STEPS = 144;
 const rnd = (k, salt) => { const x = Math.sin(k * 12.9898 + salt * 78.233) * 43758.5453; return x - Math.floor(x); };
 
 /* sky: what buildSky returned. project(x, y, z, out) → { x, y, th } in the window; edge(): how far from the middle of the
-   view the sky is drawn; bring(points, free): turns the view to them. */
-export const milkyWay = ({ sky, project, edge, view, bring }) => (notes) => {
+   view the sky is drawn; bring(points, free): turns the view to them. light(): { ink, halo } to write with on a light sky
+   an agent composed, null at night. */
+export const milkyWay = ({ sky, project, edge, view, bring, light = () => null }) => (notes) => {
   const { count, folders, weight, x, y, r, seen } = notes;
   // The bed of the river: between the figure at the pole and the figures around it, wherever there is most room.
   const inner = sky.C ? sky.rho[sky.pole] * 1.12 : 0.3, bed = new Float32Array(STEPS), wide = new Float32Array(STEPS);
@@ -41,24 +42,26 @@ export const milkyWay = ({ sky, project, edge, view, bring }) => (notes) => {
   const P = { x: 0, y: 0, th: 0 }, size = Math.max(0.85, Math.min(2.5, 10 / Math.pow(count, 0.34))); let last = '', scale = 1;
   const curve = (a, off, out) => { const [dx, dy, dz] = dir(a, off); return project(dx, dy, dz, out); };
   return {
-    ink: '#fff8e8', halo: 'rgba(5, 8, 18, .85)', thread: '#ffeecb', titleSize: 20,
+    get ink() { return light()?.ink || '#fff8e8'; }, get halo() { return light()?.halo || 'rgba(5, 8, 18, .85)'; }, get thread() { return light()?.ink || '#ffeecb'; }, titleSize: 20,
     font: (px) => `400 ${px}px "La Belle Aurore", "IM Fell English", cursive`,
     step(dt, wind, win) {
-      const v = view(), now = v.key + win.w + 'x' + win.h; if (now === last) return false; last = now; scale = v.scale;
+      const v = view(), now = v.key + win.w + 'x' + win.h + (light()?.ink || ''); if (now === last) return false; last = now; scale = v.scale;
       const grow = Math.min(2.6, Math.pow(v.zoom, 0.45)), far = edge() - 0.03;
       for (let k = 0; k < count; k++) { project(place[k * 3], place[k * 3 + 1], place[k * 3 + 2], P); x[k] = P.x; y[k] = P.y; r[k] = size * grow * (0.62 + 0.9 * Math.sqrt(weight[k])); seen[k] = P.th < far && P.x > -20 && P.x < win.w + 20 && P.y > -20 && P.y < win.h + 20 ? 1 : 0; }
       return true;
     },
     under(pen, dim) {
+      if (light()) return;
       const far = edge() - 0.05; pen.globalCompositeOperation = 'lighter';
       for (const p of puffs) { project(p.at[0], p.at[1], p.at[2], P); if (P.th > far) continue; const s = p.size * scale * 1.9; pen.globalAlpha = p.a * (0.13 - 0.07 * dim); pen.drawImage(glow, P.x - s, P.y - s, 2 * s, 2 * s); }
       pen.globalCompositeOperation = 'source-over'; pen.globalAlpha = 1;
     },
     dots(pen, shade) {
+      const day = light();
       for (let k = 0; k < count; k++) {
         if (!seen[k]) continue; const s = shade(k), big = r[k] > size * 1.15;
-        if (big && s > 0.5) { pen.globalAlpha = 0.55 * s; const q = r[k] * 4.2; pen.drawImage(glow, x[k] - q, y[k] - q, 2 * q, 2 * q); }
-        pen.globalAlpha = s * (0.62 + 0.38 * rnd(k, 5)); pen.fillStyle = rnd(k, 6) > 0.72 ? '#ffe3b8' : '#fffaf0'; pen.beginPath(); pen.arc(x[k], y[k], r[k], 0, TAU); pen.fill();
+        if (big && s > 0.5 && !day) { pen.globalAlpha = 0.55 * s; const q = r[k] * 4.2; pen.drawImage(glow, x[k] - q, y[k] - q, 2 * q, 2 * q); }
+        pen.globalAlpha = s * (0.62 + 0.38 * rnd(k, 5)); pen.fillStyle = day ? day.ink : rnd(k, 6) > 0.72 ? '#ffe3b8' : '#fffaf0'; pen.beginPath(); pen.arc(x[k], y[k], r[k], 0, TAU); pen.fill();
       }
       pen.globalAlpha = 1;
     },
@@ -74,7 +77,7 @@ export const milkyWay = ({ sky, project, edge, view, bring }) => (notes) => {
         for (let k = 0; k < letters.length; k++) { const step = way * widths[k] / speed; curve(t + step / 2, 0, a0); curve(t + step / 2 + way * 0.01, 0, a1); glyphs.push([letters[k], a0.x, a0.y, Math.atan2(a1.y - a0.y, a1.x - a0.x), widths[k]]); t += step; }
         for (const pass of [0, 1]) for (const [c, gx, gy, rot, w] of glyphs) {
           pen.save(); pen.translate(gx, gy); pen.rotate(rot); pen.globalAlpha = shade(f);
-          if (pass) { pen.fillStyle = '#fff3d6'; pen.fillText(c, -w / 2, px * 0.3); } else { pen.strokeStyle = 'rgba(6, 9, 20, .78)'; pen.lineWidth = 5; pen.strokeText(c, -w / 2, px * 0.3); }
+          if (pass) { pen.fillStyle = light()?.ink || '#fff3d6'; pen.fillText(c, -w / 2, px * 0.3); } else { pen.strokeStyle = light()?.halo || 'rgba(6, 9, 20, .78)'; pen.lineWidth = 5; pen.strokeText(c, -w / 2, px * 0.3); }
           pen.restore();
         }
       });
