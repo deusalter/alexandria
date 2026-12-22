@@ -43,6 +43,6 @@ Princeton University and LICENSEE agrees to preserve same.
 
 ## Webster’s Unabridged Dictionary, 1913
 
-Public domain. Transcribed for Project Gutenberg, eBook 29765, <https://www.gutenberg.org/ebooks/29765>; the Project Gutenberg header, footer and name are not part of the packed entries.
+Public domain.
 
 Kept: the entries for words WordNet does not have, for the small words that hold a sentence together, and for words it marks obsolete, archaic or poetic, with their senses, notes, etymologies and quotations. Changed here: the pronunciation respelling that opens each entry is left out, lines are rejoined, and a few letters the transcription left as character codes are restored (`□` where the code is not known).

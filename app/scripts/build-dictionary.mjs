@@ -220,7 +220,6 @@ const meta = {
     webster: {
       name: 'Webster’s Unabridged Dictionary, 1913',
       licence: 'Public domain',
-      url: 'https://www.gutenberg.org/ebooks/29765',
     },
   },
 };
