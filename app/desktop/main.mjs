@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, screen, session, shell } from 'electron';
 import {
   checkPortableFolderAccess,
   defaultArchiveDir,
@@ -26,6 +26,15 @@ import {
 import { extractDocumentPathsFromArgv, importDocumentViaServer, isSupportedDocumentPath } from './file-open.mjs';
 import { resolveAppIconPath } from './icons.mjs';
 import { buildApplicationMenuTemplate, buildContextMenuTemplate } from './menu.mjs';
+import {
+  computeQuickNoteBounds,
+  formatAcceleratorForDisplay,
+  normalizeQuickNoteConfig,
+  QUICK_NOTE_MAX_HEIGHT,
+  QUICK_NOTE_MIN_HEIGHT,
+  QUICK_NOTE_WIDTH,
+  QuickNoteShortcutManager,
+} from './quick-note.mjs';
 import { RecoveryStore } from './recovery.mjs';
 import { getSecureWebPreferences, hardenSession, hardenWebContents } from './security.mjs';
 import { applySpellcheckSettings } from './spelling.mjs';
@@ -37,6 +46,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const APP_DIR = path.resolve(__dirname, '..');
 const PRELOAD_PATH = path.join(__dirname, 'preload.cjs');
 const WELCOME_PRELOAD_PATH = path.join(__dirname, 'welcome-preload.cjs');
+const QUICK_NOTE_PRELOAD_PATH = path.join(__dirname, 'quick-note-preload.cjs');
 
 let PACKAGE_VERSION = '0.1.0';
 try {
@@ -151,6 +161,11 @@ let closingPromise = null;
 let serverClosedForQuit = false;
 let mainWindow = null;
 let setupWindow = null;
+let quickNoteWindow = null;
+let quickNoteReady = false;
+let quickNoteLoadedOrigin = null;
+let quickNoteShortcuts = null;
+let quickNoteShortcutStatus = { enabled: false, accelerator: '', registered: false, taken: false, error: null };
 let welcomeServer = null;
 let switchingArchive = false;
 let windowStateTracker = null;
@@ -160,6 +175,7 @@ let spellState = { enabled: true, languages: [], available: [] };
 let focusMode = false;
 let currentLight = 'day';
 let currentTheme = 'mordant';
+let currentGround = '#F3EDDD';
 let currentSurface = 'library';
 let pendingOpenFiles = [...initialCliFiles];
 let flushingClose = false;
@@ -304,6 +320,200 @@ async function closeSetupWindow() {
   await closeWelcomeServer();
 }
 
+function destroyQuickNoteWindow() {
+  if (quickNoteWindow && !quickNoteWindow.isDestroyed()) {
+    quickNoteWindow.destroy();
+  }
+  quickNoteWindow = null;
+  quickNoteReady = false;
+  quickNoteLoadedOrigin = null;
+}
+
+function flushQuickNoteSaves(timeoutMs = 4000) {
+  return new Promise((resolve) => {
+    if (!quickNoteWindow || quickNoteWindow.isDestroyed() || quickNoteWindow.webContents.isDestroyed() || !quickNoteReady) {
+      resolve({ saved: true });
+      return;
+    }
+    let settled = false;
+    const finish = (result = { saved: true }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ipcMain.removeListener('quick-note:quit-ready', onReady);
+      resolve(result);
+    };
+    const onReady = (event, payload) => {
+      if (!quickNoteWindow || quickNoteWindow.isDestroyed() || event.sender !== quickNoteWindow.webContents) return;
+      finish(payload && typeof payload === 'object' ? payload : { saved: true });
+    };
+    const timer = setTimeout(() => finish({ saved: false }), timeoutMs);
+    ipcMain.on('quick-note:quit-ready', onReady);
+    try {
+      quickNoteWindow.webContents.send('quick-note:flush-before-quit');
+    } catch {
+      finish({ saved: false });
+    }
+  });
+}
+
+async function ensureQuickNoteWindow(serverInfo) {
+  if (!serverInfo) return null;
+  const origin = `http://${serverInfo.host}:${serverInfo.port}`;
+  if (quickNoteWindow && !quickNoteWindow.isDestroyed() && quickNoteLoadedOrigin === origin) {
+    return quickNoteWindow;
+  }
+  destroyQuickNoteWindow();
+
+  const bounds = computeQuickNoteBounds(
+    screen.getCursorScreenPoint(),
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay(),
+    { width: QUICK_NOTE_WIDTH, height: QUICK_NOTE_MIN_HEIGHT }
+  );
+
+  const bgHex = cssColorToHex(currentGround) || (currentLight === 'night' ? '#100C0A' : '#F3EDDD');
+  const win = new BrowserWindow({
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    frame: false,
+    transparent: false,
+    hasShadow: true,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    backgroundColor: bgHex,
+    show: false,
+    webPreferences: getSecureWebPreferences(QUICK_NOTE_PRELOAD_PATH),
+  });
+
+  quickNoteWindow = win;
+  quickNoteReady = false;
+  quickNoteLoadedOrigin = origin;
+
+  win.on('close', (event) => {
+    if (!quitRequested && !serverClosedForQuit && mainWindow && !mainWindow.isDestroyed()) {
+      event.preventDefault();
+      win.hide();
+    }
+  });
+
+  win.on('closed', () => {
+    if (quickNoteWindow === win) {
+      quickNoteWindow = null;
+      quickNoteReady = false;
+      quickNoteLoadedOrigin = null;
+    }
+  });
+
+  const url = serverInfo.token
+    ? `${origin}/ui/quick-note.html?token=${encodeURIComponent(serverInfo.token)}`
+    : `${origin}/ui/quick-note.html`;
+
+  const loaded = new Promise((resolve) => {
+    win.webContents.once('did-finish-load', () => {
+      quickNoteReady = true;
+      resolve();
+    });
+    win.webContents.once('did-fail-load', () => resolve());
+  });
+
+  await win.loadURL(url).catch(() => {});
+  await loaded;
+  return win;
+}
+
+function hideQuickNoteWindow() {
+  if (!quickNoteWindow || quickNoteWindow.isDestroyed()) return;
+  const mainWasFocused = Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused());
+  quickNoteWindow.blur();
+  quickNoteWindow.hide();
+  if (process.platform === 'darwin' && !mainWasFocused && (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible())) {
+    try {
+      app.hide();
+    } catch {
+      // Ignore if macOS hide is unavailable.
+    }
+  }
+}
+
+async function toggleQuickNoteWindow() {
+  if (!started) {
+    if (setupWindow && !setupWindow.isDestroyed()) focusMainWindow();
+    return { ok: false, reason: 'no-archive' };
+  }
+  const win = await ensureQuickNoteWindow(started);
+  if (!win || win.isDestroyed()) return { ok: false };
+
+  if (win.isVisible()) {
+    win.webContents.send('quick-note:toggle');
+    return { ok: true, visible: false };
+  }
+
+  const bounds = computeQuickNoteBounds(
+    screen.getCursorScreenPoint(),
+    screen.getAllDisplays(),
+    screen.getPrimaryDisplay(),
+    { width: QUICK_NOTE_WIDTH, height: QUICK_NOTE_MIN_HEIGHT }
+  );
+  const bgHex = cssColorToHex(currentGround) || (currentLight === 'night' ? '#100C0A' : '#F3EDDD');
+  try {
+    win.setBackgroundColor(bgHex);
+  } catch {
+    // Ignore invalid color strings.
+  }
+  win.setBounds(bounds, false);
+  win.webContents.send('quick-note:show', {
+    theme: currentTheme,
+    light: currentLight,
+    ground: bgHex,
+  });
+
+  if (!hideWindow) {
+    win.show();
+    win.focus();
+  }
+  return { ok: true, visible: true };
+}
+
+function getQuickNoteShortcutPayload(overrideCfg = null) {
+  const cfg = normalizeQuickNoteConfig(overrideCfg || (desktopConfig ? desktopConfig.quickNote : null));
+  return {
+    enabled: cfg.enabled,
+    accelerator: cfg.accelerator,
+    label: cfg.enabled ? formatAcceleratorForDisplay(cfg.accelerator, process.platform) : 'Off',
+    registered: Boolean(quickNoteShortcutStatus.registered),
+    taken: Boolean(quickNoteShortcutStatus.taken),
+    error: quickNoteShortcutStatus.error || null,
+  };
+}
+
+function applyQuickNoteShortcutConfig(cfg) {
+  if (!quickNoteShortcuts) {
+    quickNoteShortcuts = new QuickNoteShortcutManager(globalShortcut);
+  }
+  const norm = normalizeQuickNoteConfig(cfg);
+  if (smokeTest) {
+    quickNoteShortcutStatus = {
+      enabled: norm.enabled,
+      accelerator: norm.accelerator,
+      registered: false,
+      taken: false,
+      error: null,
+    };
+    return getQuickNoteShortcutPayload(norm);
+  }
+  quickNoteShortcutStatus = quickNoteShortcuts.apply(norm, () => {
+    void toggleQuickNoteWindow();
+  });
+  return getQuickNoteShortcutPayload(norm);
+}
+
 async function switchToArchive(targetDir, { includeStarterBooks = false, persistChoice = true, onSeedProgress = null } = {}) {
   if (switchingArchive) return { error: 'Already switching archive.' };
   const inspection = await inspectArchiveFolder(targetDir);
@@ -326,7 +536,19 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
       });
     }
 
-    // 2. Right before swapping the window, freeze the current editor and flush EVERY last keystroke.
+    // 2. Right before swapping the window, flush quick-note and freeze the current editor so every keystroke is saved.
+    if (quickNoteWindow && !quickNoteWindow.isDestroyed() && started) {
+      const qnFlush = await flushQuickNoteSaves(4000);
+      if (!qnFlush.saved && !smokeTest) {
+        if (!hideWindow && !quickNoteWindow.isDestroyed()) {
+          quickNoteWindow.show();
+          quickNoteWindow.focus();
+        }
+        return { canceled: true };
+      }
+      if (!quickNoteWindow.isDestroyed()) quickNoteWindow.hide();
+    }
+
     if (mainWindow && !mainWindow.isDestroyed() && started) {
       editorFrozen = true;
       const flushResult = await flushRendererSaves(mainWindow, { freeze: true });
@@ -399,6 +621,7 @@ async function switchToArchive(targetDir, { includeStarterBooks = false, persist
     }
 
     await closeSetupWindow();
+    destroyQuickNoteWindow();
     rebuildMenu();
     return { ok: true, archiveDir: started.archiveDir };
   } catch (err) {
@@ -466,10 +689,19 @@ function syncThemeToChrome({ light, ground } = {}) {
   currentLight = nextLight;
   nativeTheme.themeSource = nextLight === 'night' ? 'dark' : 'light';
 
+  const bgHex = cssColorToHex(ground) || (nextLight === 'night' ? '#171614' : '#efece4');
+  currentGround = bgHex;
+
   if (mainWindow && !mainWindow.isDestroyed()) {
-    const bgHex = cssColorToHex(ground) || (nextLight === 'night' ? '#171614' : '#efece4');
     try {
       mainWindow.setBackgroundColor(bgHex);
+    } catch {
+      // Ignore invalid color strings.
+    }
+  }
+  if (quickNoteWindow && !quickNoteWindow.isDestroyed()) {
+    try {
+      quickNoteWindow.setBackgroundColor(bgHex);
     } catch {
       // Ignore invalid color strings.
     }
@@ -914,6 +1146,10 @@ function isSetupSender(event) {
   return Boolean(setupWindow && !setupWindow.isDestroyed() && event && event.sender === setupWindow.webContents);
 }
 
+function isQuickNoteSender(event) {
+  return Boolean(quickNoteWindow && !quickNoteWindow.isDestroyed() && event && event.sender === quickNoteWindow.webContents);
+}
+
 function registerIpcHandlers() {
   ipcMain.handle('desktop:get-state', (event) => {
     if (!isMainSender(event)) return null;
@@ -953,6 +1189,57 @@ function registerIpcHandlers() {
     if (!isMainSender(event)) return { ok: false };
     await openSetupWindow({ canCancel: true });
     return { ok: true };
+  });
+
+  ipcMain.handle('desktop:get-quick-note-shortcut', (event) => {
+    if (!isMainSender(event)) return null;
+    return getQuickNoteShortcutPayload();
+  });
+
+  ipcMain.handle('desktop:set-quick-note-shortcut', async (event, opts) => {
+    if (!isMainSender(event)) return null;
+    const nextCfg = normalizeQuickNoteConfig(opts);
+    const status = applyQuickNoteShortcutConfig(nextCfg);
+    if (desktopConfig && (!nextCfg.enabled || !status.taken)) {
+      desktopConfig = { ...desktopConfig, quickNote: nextCfg };
+      await saveDesktopConfig(getUserDataDir(), desktopConfig).catch(() => {});
+    }
+    return status;
+  });
+
+  ipcMain.handle('desktop:open-quick-note', async (event) => {
+    if (!isMainSender(event)) return { ok: false };
+    return toggleQuickNoteWindow();
+  });
+
+  ipcMain.handle('quick-note:get-state', (event) => {
+    if (!isQuickNoteSender(event)) return null;
+    return {
+      theme: currentTheme,
+      light: currentLight,
+      ground: currentGround,
+    };
+  });
+
+  ipcMain.on('quick-note:resize', (event, rawHeight) => {
+    if (!isQuickNoteSender(event) || !quickNoteWindow || quickNoteWindow.isDestroyed()) return;
+    const nextH = Math.max(QUICK_NOTE_MIN_HEIGHT, Math.min(QUICK_NOTE_MAX_HEIGHT, Math.round(Number(rawHeight) || QUICK_NOTE_MIN_HEIGHT)));
+    const cur = quickNoteWindow.getBounds();
+    if (cur.height !== nextH) {
+      quickNoteWindow.setBounds({ x: cur.x, y: cur.y, width: cur.width, height: nextH }, false);
+    }
+  });
+
+  ipcMain.on('quick-note:hide', (event) => {
+    if (!isQuickNoteSender(event)) return;
+    hideQuickNoteWindow();
+  });
+
+  ipcMain.on('quick-note:saved', (event, entryId) => {
+    if (!isQuickNoteSender(event)) return;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('desktop:memory-added', { id: typeof entryId === 'string' ? entryId : '' });
+    }
   });
 
   ipcMain.handle('setup:get-initial-state', (event) => {
@@ -1269,6 +1556,18 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       if (flushingClose) return;
       flushingClose = true;
       void (async () => {
+        if (quickNoteWindow && !quickNoteWindow.isDestroyed() && (quitRequested || process.platform !== 'darwin')) {
+          const qnFlush = await flushQuickNoteSaves(4000);
+          if (!qnFlush.saved && !smokeTest) {
+            if (!hideWindow && !quickNoteWindow.isDestroyed()) {
+              quickNoteWindow.show();
+              quickNoteWindow.focus();
+            }
+            flushingClose = false;
+            quitRequested = false;
+            return;
+          }
+        }
         const flushResult = await flushRendererSaves(win);
         if (flushResult && flushResult.reason === 'open-composer' && !smokeTest && !win.isDestroyed()) {
           const res = dialog.showMessageBoxSync(win, {
@@ -1312,6 +1611,8 @@ async function createMainWindow(serverInfo, { preloadedBounds = undefined } = {}
       flushingClose = false;
       if (quitRequested || process.platform !== 'darwin') {
         void closeSetupWindow();
+        destroyQuickNoteWindow();
+        if (quickNoteShortcuts) quickNoteShortcuts.unregisterOwn();
       }
     }
   });
@@ -1591,9 +1892,22 @@ if (!gotSingleInstanceLock) {
       mainWindow.close();
       return;
     }
-    if (!started && !welcomeServer && !recoveryStore) return;
+    if (!started && !welcomeServer && !recoveryStore && !quickNoteWindow) return;
     event.preventDefault();
     void (async () => {
+      if (quickNoteWindow && !quickNoteWindow.isDestroyed()) {
+        const qnFlush = await flushQuickNoteSaves(4000);
+        if (!qnFlush.saved && !smokeTest) {
+          if (!hideWindow && !quickNoteWindow.isDestroyed()) {
+            quickNoteWindow.show();
+            quickNoteWindow.focus();
+          }
+          quitRequested = false;
+          return;
+        }
+        destroyQuickNoteWindow();
+      }
+      if (quickNoteShortcuts) quickNoteShortcuts.unregisterOwn();
       await closeSetupWindow().catch(() => {});
       if (windowStateTracker) {
         await windowStateTracker.flush().catch(() => {});
@@ -1621,8 +1935,12 @@ if (!gotSingleInstanceLock) {
     }
   });
 
+  app.on('will-quit', () => {
+    if (quickNoteShortcuts) quickNoteShortcuts.unregisterOwn();
+  });
+
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) {
+    if ((!mainWindow || mainWindow.isDestroyed()) && (!setupWindow || setupWindow.isDestroyed())) {
       if (started) {
         void createMainWindow(started);
       } else if (desktopConfig) {
@@ -1797,6 +2115,10 @@ function registerInProcessPdfPrinter() {
         await createMainWindow(started, { preloadedBounds: boot.savedBounds });
         applyAndRefreshSpellcheck();
         rebuildMenu();
+      }
+
+      if (!smokeTest) {
+        applyQuickNoteShortcutConfig(desktopConfig ? desktopConfig.quickNote : null);
       }
 
       // Prune stale recent files lazily in the background after window creation.

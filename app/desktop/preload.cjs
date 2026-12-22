@@ -30,6 +30,9 @@ const desktopApi = Object.freeze({
   openBookDialog: () => ipcRenderer.invoke('desktop:open-book-dialog'),
   chooseFolder: (from) => ipcRenderer.invoke('desktop:choose-folder', String(from || '')),
   switchArchive: () => ipcRenderer.invoke('desktop:open-archive-switcher'),
+  getQuickNoteShortcut: () => ipcRenderer.invoke('desktop:get-quick-note-shortcut'),
+  setQuickNoteShortcut: (opts) => ipcRenderer.invoke('desktop:set-quick-note-shortcut', opts && typeof opts === 'object' ? { enabled: Boolean(opts.enabled), accelerator: typeof opts.accelerator === 'string' ? opts.accelerator : '' } : { enabled: false, accelerator: '' }),
+  openQuickNote: () => ipcRenderer.invoke('desktop:open-quick-note'),
   onMenuAction: (listener) => {
     if (typeof listener !== 'function') return () => {};
     const wrapped = (_event, payload) => {
@@ -611,6 +614,14 @@ window.addEventListener('drop', (e) => {
 
   e.preventDefault();
   ipcRenderer.send('desktop:open-dropped-files', paths);
+});
+
+ipcRenderer.on('desktop:memory-added', (_event, payload) => {
+  const id = payload && typeof payload.id === 'string' ? payload.id : '';
+  window.dispatchEvent(new CustomEvent('alexandria:memory-added', { detail: { id } }));
+  if (window.AX && window.AX.live && typeof window.AX.live.refreshCorpus === 'function') {
+    void window.AX.live.refreshCorpus(id ? [{ kind: 'memory', action: 'added', id }] : []);
+  }
 });
 
 // ---------- 5. Focus Full Screen & Menu actions ----------
