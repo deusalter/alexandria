@@ -16,6 +16,7 @@ async function open(a, ctx) {
     window.texts = () => Object.fromEntries(M.sections(v.state).filter((s) => s.kind === 'chapter').map((s) => [s.n, M.bodyOf(v.state, s)]));
   }, t.MS); return p;
 }
+const until = async (fn, what) => { for (const end = Date.now() + 10000; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) if (await fn()) return; throw new Error("never: " + what); };
 const saved = (p) => p.waitForFunction(() => draft.settled(), null, { timeout: 8000 });
 
 await Promise.all([
@@ -29,6 +30,14 @@ await Promise.all([
     ok((await p.evaluate(() => said[0])).includes('kept in this window'), 'says so'); await p.evaluate(() => type(1, 'More. ')); await p.close(); ok(a.files()['01'].startsWith('The lorries'), 'not saved');
     p = await open(a, c); ok((await p.evaluate(() => texts()[1])).startsWith('More. Kept. The'), 'there again'); await saved(p); ok(a.files()['01'].startsWith('More. Kept. The'), 'saved'); equal(await p.evaluate(() => other.length), 0, 'nothing to settle');
     await p.evaluate(() => { K.undo(v); K.undo(v); }); await saved(p); ok(a.files()['01'].startsWith('The lorries'), 'and undone after it');
+  }),
+  t.runner.check('a manuscript you left never takes the copy of what you wrote after coming back', async () => {
+    for (const status of [200, 500]) {
+      const a = await t.archive(), p = await open(a); let free, held = 0; const wait = new Promise((r) => { free = r; }); await p.route('**/draft', async (r) => { if (r.request().method() !== 'PUT') return r.continue(); if (held++) return; await wait; return status === 200 ? r.continue() : r.fulfill({ status, contentType: 'application/json', body: '{"error":"no"}' }); });
+      await p.evaluate(() => type(1, 'Left. ')); await until(() => held, 'a save on its way');
+      await p.evaluate(async (id) => { window.gone = draft.close(); const api = async (m, u, body) => { const r = await fetch(u, { method: m, headers: { 'content-type': 'application/json', 'x-alexandria-token': localStorage.getItem('alexandria.token') }, body: body && JSON.stringify(body) }), d = await r.json(); if (!r.ok) throw Object.assign(new Error(d.error), { status: r.status, data: d }); return d; }; window.draft = await D.openDraft(id, { api, local: localStorage, apply: (s) => window.v.dispatch(s) }); document.getElementById('d').replaceChildren(); window.ed = E.makeEditor({ parent: document.getElementById('d'), doc: draft.doc, undo: draft.undo, onChange: (u) => draft.changed(u) }); window.v = ed.view; await draft.start(v.state); type(1, 'Back. '); }, t.MS);
+      const copy = () => p.evaluate(() => Object.entries(localStorage).find(([k]) => k.startsWith('alexandria.unsaved.'))?.[1] || ''); await until(async () => (await copy()).includes('Back. Left. '), 'the newer words are kept'); free(); await p.evaluate(() => gone); ok((await copy()).includes('Back. Left. '), 'and stay, after ' + status); await p.close();
+    }
   }),
   t.runner.check('it says why, and when this browser has no room for the words either', async () => {
     const a = await t.archive(), p = await open(a); await p.route('**/draft', (r) => r.fulfill({ status: 507, contentType: 'application/json', body: '{"error":"Disk is full."}' })); await p.evaluate(() => type(1, 'Kept. ')); await p.waitForFunction(() => /disk is full. Your words are kept in this window/.test(said.at(-1)));

@@ -32,7 +32,10 @@ async function load(id, o, free) {
   const asSent = (list) => JSON.stringify(list.map((e) => e.kind === 'part' ? { part: e.n, title: e.title } : { ...more.get(e.n), n: e.n, title: e.title })); order = asSent(first);
 
   // Words this browser kept because the archive had not taken them when the window closed.
-  let kept = null; try { kept = JSON.parse(o.local?.getItem(KEY)); } catch { /* not ours, or cut short */ }
+  // copy: what stands there from this manuscript as it is open here. Another's copy is never taken away or written over
+  // by one that is being left: you may have come back, or have it open in another window, with newer words.
+  let copy = null, leaving = false; const there = () => { try { return o.local?.getItem(KEY) ?? null; } catch { return null; } };
+  let kept = null; try { kept = JSON.parse(copy = there()); } catch { /* not ours, or cut short */ }
   if (kept && !(Array.isArray(kept.order) && kept.texts && kept.base)) kept = null;
   const found = kept; if (kept?.clean) kept = null;  // everything was saved: only its undo history is of use
   const crossed = [];                                // chapters changed both here and elsewhere
@@ -54,9 +57,10 @@ async function load(id, o, free) {
   const settled = (state) => !dirty(state).length && JSON.stringify(sent(state)) === order;
   function journal(withUndo) {
     clearTimeout(keeping); keeping = 0; nowhere = false; if (!st || !o.local) return; const words = dirty(st), now = sent(st), clean = !words.length && JSON.stringify(now) === order;
-    if (clean && !withUndo) { try { if (o.local.getItem(KEY) !== null) { o.local.removeItem(KEY); o.onKept?.(); } } catch { /* nothing to keep */ } return; }
+    if (clean && !withUndo) { try { if (copy !== null && there() === copy) { o.local.removeItem(KEY); copy = null; o.onKept?.(); } } catch { /* nothing to keep */ } return; }
+    if (o.alone || (leaving && ![copy, null].includes(there()))) return;
     const it = { at: new Date().toISOString(), base: revs(), order: now, texts: Object.fromEntries(words.map(([k, b]) => [k, b])), ...(clean && { clean }) }, u = withUndo && packUndo(st);
-    for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { o.local.setItem(KEY, JSON.stringify(x)); o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
+    for (const x of u ? [{ ...it, undo: { print: print(st.doc), ...u } }, it] : [it]) try { const s = JSON.stringify(x); o.local.setItem(KEY, s); copy = s; o.onKept?.(); return; } catch { /* no room: without the undo, or not at all */ }
     nowhere = !clean;
   }
 
@@ -137,6 +141,6 @@ async function load(id, o, free) {
     // The window is about to close: the words, and the undo history with them.
     async last() { const other = await Promise.allSettled([...patching]), ok = await save() && other.every((x) => x.status === 'fulfilled'); if (ok) await Promise.race([keepUndo(), new Promise((r) => setTimeout(r, 1000))]); else journal(true); return ok; },
     async keep(name) { if (!await save()) throw new Error('These words are not in the archive yet.'); return (await o.api('POST', url + '/versions', name ? { name } : {})).version; },
-    async close() { journal(true); removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
+    async close() { journal(true); leaving = true; removeEventListener('beforeunload', ask); removeEventListener('pagehide', leave); document.removeEventListener('visibilitychange', back); removeEventListener('focus', back); const ok = await save(); await Promise.allSettled([...patching]); if (ok) { await keepUndo(); journal(); } else journal(true); dead = true; clearTimeout(timer); clearTimeout(undoing); clearTimeout(keeping); free(); return ok; },
   };
 }
