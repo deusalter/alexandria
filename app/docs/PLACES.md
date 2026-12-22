@@ -62,6 +62,7 @@ The shell does not draw on `archive:changed`. Whoever wrote something decides wh
 | `commands.js`, `everywhere.js` | what you can do, by name and key; the list for every place |
 | `keys.js` | the keyboard: runs commands, then the open place's keys; Esc closes one thing |
 | `places/settings.js` | Settings: `#settings/<part>`, one entry of `PARTS` for each |
+| `places/questions.js` | Questions: `#questions/<manuscript>`. Questions, claims, and what speaks for and against them, from `ui/desk/questions.js` |
 | `themes.js`, `theme-kit.js` | wearing a theme, day and night; what a theme may use ([THEMES.md](THEMES.md)) |
 | `page.js` | the reading page: column, margins, tethers, notes and glosses beside their words |
 | `ask.js`, `arrange.js` | asking an agent for an answer, or for an arrangement; `card.js` and `stream.js` are shared by both |
