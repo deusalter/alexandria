@@ -57,6 +57,12 @@ import {
   runTableProposals,
   stopTableProposalRun,
 } from '../scholar/table.mjs';
+import {
+  actOnReturningMark,
+  getReturningMarks,
+  listLetGoMarks,
+  recordShownReturns,
+} from '../scholar/returns.mjs';
 import { assertSafeId } from '../scholar/util.mjs';
 
 const VALID_DUPLICATE_MODES = new Set(['rename', 'skip', 'overwrite']);
@@ -1107,6 +1113,52 @@ export const routes = [
         sendJson(res, 201, { ...result, saved: source });
         return;
       }
+      sendJson(res, 200, result);
+    },
+  },
+
+  // -------------------------------------------------------------------------
+  // What You Marked Comes Back (mind 11 engine)
+  // -------------------------------------------------------------------------
+  {
+    method: 'GET',
+    path: '/api/scholar/returns',
+    async handler(req, res, { archiveDir, query, sendJson }) {
+      const result = await getReturningMarks(archiveDir, {
+        for: query.get('for') || undefined,
+        limit: query.get('limit') || undefined,
+        textId: query.get('textId') || undefined,
+        manuscriptId: query.get('manuscriptId') || undefined,
+        chapter: query.get('chapter') || undefined,
+        recordShown: parseBoolParam(query.get('recordShown')),
+      });
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'GET',
+    path: '/api/scholar/returns/let-go',
+    async handler(_req, res, { archiveDir, sendJson }) {
+      const result = await listLetGoMarks(archiveDir);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/returns/shown',
+    async handler(req, res, { archiveDir, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await recordShownReturns(archiveDir, body);
+      sendJson(res, 200, result);
+    },
+  },
+  {
+    method: 'POST',
+    path: '/api/scholar/returns/:annotationId/action',
+    paramLabels: { annotationId: 'annotation id' },
+    async handler(req, res, { archiveDir, params, readJsonBody, sendJson }) {
+      const body = await readJsonBody(req);
+      const result = await actOnReturningMark(archiveDir, params.annotationId, body);
       sendJson(res, 200, result);
     },
   },
