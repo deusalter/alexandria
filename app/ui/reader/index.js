@@ -165,8 +165,7 @@ export function mount(host, route, ctx) {
   function key(e) { let mine = false; keys(e, () => { mine = true; e.preventDefault(); }); return mine; }
   function keys(e, done) {
     if (dead || e.defaultPrevented) return;
-    if (e.shiftKey && /^(Arrow|Page|Home|End)/.test(e.key)) passage.grow();
-    const k = e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING);
+    const k = e.key, low = k.length === 1 ? k.toLowerCase() : k, typing = e.target.closest?.(EDITING); if (!typing && e.shiftKey && /^(Arrow|Page|Home|End)/.test(k)) passage.grow();
     if ((e.ctrlKey || e.metaKey) && !e.altKey) {
       if (!typing && (low === 'z' || low === 'y')) { done(); if (!ctx.over?.(e) && low === 'z' && !e.shiftKey) notes.undo(); return; }
       if (ctx.over?.(e)) return;

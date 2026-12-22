@@ -83,16 +83,17 @@ export function makePassage(o) {
     }
   }
   function end() { if (!on) return; on = false; o.root.classList.remove('passage'); draw(); }
-  // Shift with the arrows makes it longer or shorter; anything that lets go of the words ends it.
+  // Shift with the arrows makes it longer or shorter, also down to nothing on the way to growing the other way; anything
+  // else that lets go of the words ends it.
   const changed = () => {
-    if (!on) return; const sel = notes().current(); if (!sel) return end();
-    last = sel.parts.map((p) => ({ textId: pageAt(p.el).id, block: p.block, start: p.start, end: p.end })); if (growing) follow(); growing = false; draw();
-  }, pointed = () => end();
+    const grew = growing; growing = false; if (grew) follow(); if (!on) return; const sel = notes().current(); if (!sel) return grew ? draw() : end();
+    last = sel.parts.map((p) => ({ textId: pageAt(p.el).id, block: p.block, start: p.start, end: p.end })); draw();
+  }, pointed = () => { growing = false; end(); };
   document.addEventListener('selectionchange', changed); o.root.addEventListener('pointerdown', pointed, true);
 
   // The browser pushes a page that turns sideways to show where the words end now: it is put straight, and turned to there.
   function follow() {
-    if (!flow().type.turned) return; flow().rejoin(); const s = getSelection(), el = blockAt(s.focusNode); if (!el?._text) return;
+    if (!flow().type.turned) return; flow().rejoin(); const s = getSelection(), el = s.rangeCount && blockAt(s.focusNode); if (!el?._text) return;
     const at = offsetAt(el, s.focusNode, s.focusOffset), first = s.getRangeAt(0).startContainer === s.focusNode && s.getRangeAt(0).startOffset === s.focusOffset, a = first ? at : at - 1; if (a < 0 || a >= el._text.length) return;   // the last letter that is chosen, or the first when it grows upwards
     const r = rangeOf(el, a, a + 1), q = r && [...r.getClientRects()].at(-1), P = pageAt(el), c = P.col.getBoundingClientRect(); if (q && (q.left < c.left - 9 || q.left >= c.right)) o.go({ textId: P.id, block: el.dataset.block, start: a, end: a + 1 });   // held there, whatever is set anew
   }
@@ -103,6 +104,6 @@ export function makePassage(o) {
   // Taken off the page and put on it again, as when the theme changes, the browser has let go of the words.
   function again() { if (on && last.every(elOf)) take(last); else end(); }
 
-  return { choose, mark, draw, again, shows, moved, letGo, grow() { growing = on; }, get on() { return on; },
+  return { choose, mark, draw, again, shows, moved, letGo, grow() { growing = true; }, get on() { return on; },
     destroy() { dead = true; end(); document.removeEventListener('selectionchange', changed); o.root.removeEventListener('pointerdown', pointed, true); } };
 }
