@@ -16,7 +16,7 @@ export function mount(main, r, ctx) {
     asked = hand.layout.lists['human-memory'] || {}; // how an agent put them, when one did
   const only = kind === 'notes' ? 'notes' : asked.list || null;
   daybook(P, { entry: kind === 'notes' ? null : kind, book: book || null, only, order: asked.order });
-  ctx.onKey(['n'], () => toToday(P));
+  ctx.onKey(['n', 'N'], () => toToday(P));
   return {
     destroy() {
       for (const f of P.stop) f();

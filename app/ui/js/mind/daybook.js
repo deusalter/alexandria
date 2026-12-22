@@ -44,7 +44,7 @@ async function send(k) {
   if (k.busy || !unsaved(k)) return;
   k.busy = true;
   let again = 0;
-  const text = k.text;
+  const text = (k.sent = k.text);
   try {
     await api('PUT', place(k.id), { body: text, was: k.was });
     k.was = text;
@@ -108,7 +108,7 @@ addEventListener('beforeunload', e => {
   };
   let safe = true;
   for (const k of new Set(kept.values()))
-    if (unsaved(k)) safe = last('PUT', place(k.id), k.busy ? { body: k.text } : { body: k.text, was: k.was }) && !k.late && safe;
+    if (unsaved(k)) safe = last('PUT', place(k.id), { body: k.text, was: k.busy ? [k.was, k.sent] : k.was, beside: (A.get(k.id) || {}).date || iso() }) && !k.late && safe;
   if (fresh && !fresh.id && fresh.text.trim())
     safe =
       !fresh.making &&
@@ -233,7 +233,7 @@ function yours(P, m) {
     }),
     h('div', { class: 'sheet-end' }),
   );
-  const open = async at => {
+  const open = async (at, box = -1) => {
     let k;
     try {
       k = await opened(m.id);
@@ -248,12 +248,25 @@ function yours(P, m) {
       s.destroy();
     });
     still.replaceWith(s.el);
+    if (box >= 0) return s.el.querySelectorAll('.md-box')[box]?.click();
     if (!at) return s.el.lastChild.click();
-    const under = document.elementFromPoint(at.clientX, at.clientY);
+    let under = document.elementFromPoint(at.clientX, at.clientY);
+    if (under === s.el) under = [...s.el.children].findLast(x => x.getBoundingClientRect().top <= at.clientY); // between two paragraphs
     (under && s.el.contains(under) ? under : s.el.lastChild).dispatchEvent(
       new MouseEvent('click', { bubbles: true, cancelable: true, clientX: at.clientX, clientY: at.clientY }),
     );
   };
+  // A box is ticked where it stands, open or not.
+  still.addEventListener(
+    'click',
+    e => {
+      const box = e.target.closest('.md-box');
+      if (!box) return;
+      e.stopPropagation();
+      open(null, [...still.querySelectorAll('.md-box')].indexOf(box));
+    },
+    true,
+  );
   still.addEventListener('click', e => {
     if (!e.target.closest('a') && getSelection().isCollapsed) open(e);
   });
@@ -318,7 +331,9 @@ function writeToday(P, has) {
   const today = iso();
   if (fresh && fresh.date !== today && !fresh.making && (fresh.id || !fresh.text.trim())) fresh = null;
   const made = has || (fresh && fresh.id && fresh.date === today ? { id: fresh.id, date: today, title: longDate(today) } : null);
-  if (made) return yours(P, made);
+  const says = made && (kept.has(made.id) ? kept.get(made.id).text : ((A.get(made.id) || {}).text || []).join('\n'));
+  if (made && says.trim()) return yours(P, made);
+  if (made) fresh = { date: today, text: '', id: made.id }; // everything in it was taken out again
   fresh ||= { date: today, text: '' };
   const f = fresh;
   const box = h('textarea', { class: 'mk-you db-write', rows: 3, placeholder: 'Write', 'aria-label': 'Today', spellcheck: 'true' });
@@ -330,7 +345,7 @@ function writeToday(P, has) {
   box.addEventListener('input', () => {
     fit();
     f.text = box.value;
-    if (f.id) return write(f.id, f.text);
+    if (f.id) return opened(f.id).then(() => write(f.id, f.text), () => ((f.id = null), begin()));
     clearTimeout(f.timer);
     f.timer = setTimeout(begin, 700);
   });
@@ -364,9 +379,11 @@ function foreEdge(P, scroll, at) {
       let year = '',
         mo = '';
       P.lines = [];
-      for (let i = 0; i < at.length; i += each) {
-        const some = at.slice(i, i + each),
-          d = some[0].date;
+      for (let i = 0, some; i < at.length; i += some.length) {
+        const d = at[i].date;
+        some = at.slice(i, i + each);
+        const turns = some.findIndex(x => x.date.slice(0, 4) !== d.slice(0, 4)); // every year has a line of its own
+        if (turns > 0) some = some.slice(0, turns);
         if (d.slice(0, 4) !== year) {
           year = d.slice(0, 4);
           edge.append(jump('fe-year', year, some[0].row));

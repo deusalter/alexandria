@@ -39,7 +39,7 @@ export const PLACE_KEYS = {
   library: [['← → ↑ ↓', 'Choose a book'], ['Page ↑ ↓', 'Letter or year'], ['Enter', 'Open it']],
   reader: [['[ ]', 'Chapter'], ['Space', 'Page'], ['M', 'Mark'], ['N', 'Note']],
   studio: [['[ ]', 'Chapter'], ['Enter', 'Write'], ['Esc', 'Leave the text']],
-  'human-memory': [['[ ]', 'Note']],
+  'human-memory': [['N', 'Today']],
   'agent-memory': [['[ ]', 'Agent'], ['← →', 'Claim'], ['K', 'That is right'], ['C', 'Not so'], ['X', 'Forget it']],
   discovery: [['[ ]', 'Discovery'], ['K', 'Keep'], ['C', 'Contest'], ['X', 'Dismiss']],
   graph: [['Shift D', 'Ornament']],

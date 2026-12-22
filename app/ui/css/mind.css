@@ -100,7 +100,9 @@ button.th-sure:hover { text-decoration: underline; text-underline-offset: 3px; }
 .db-from { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); text-decoration: none; }
 .db-from:hover { text-decoration: underline; }
 .nts .db-do { display: flex; align-items: center; gap: var(--s-3); }
-.nts .db-do button { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); background: none; border: 0; padding: 0; min-height: 0; opacity: 0; }
+.nts .db-do button { font: var(--t-1)/1.8 var(--f-label); color: var(--ink-soft); background: none; border: 0; padding: 0; min-height: 28px; opacity: 0; }
+.mind .db-who { font: var(--t-1)/1.6 var(--f-label); color: var(--ink-soft); }
+.db-turn + .db-turn { margin-top: var(--s-3); }
 .nts .db-note:is(:hover, :focus-within) .db-do button { opacity: 1; }
 .nts .db-do button:hover { color: inherit; text-decoration: underline; }
 .db-day.found .db-date b { color: var(--accent); }
