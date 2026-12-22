@@ -72,6 +72,46 @@ const checks = [
     const { p } = await open('Words.', []); const out = []; p.on('request', (r) => { if (!r.url().startsWith('http://127.0.0.1')) out.push(r.url()); }); await p.keyboard.press('Alt+s'); await p.waitForSelector('.src-panel .pp-none'); await p.evaluate(() => navigator.clipboard.writeText('@book{ong1982, author={Ong, Walter J.}, title={Orality and Literacy}, year={1982}, publisher={Methuen}, address={London}}')); await p.focus('.src-panel .pp-find'); await p.keyboard.press('Control+v');
     await p.waitForSelector('.src.open:has-text("Orality and Literacy")'); equal(out.filter((u) => !/^(data|blob):/.test(u)), [], 'the network');
   }),
+  () => check('typing @ in a chapter or part title offers nothing and inserts no citation', async () => {
+    const a = await t.archive({ title: 'On Shelves', kind: 'novel', parts: [{ n: 1, title: 'First Part' }], chapters: [{ n: 1, part: 1, title: 'Opening Chapter', text: 'Body line.' }] });
+    const at = a.dir + '/scholar/sources'; fs.mkdirSync(at, { recursive: true }); for (const s of [PLATO, MELVILLE]) fs.writeFileSync(`${at}/${s.id}.json`, JSON.stringify(s));
+    const p = t.watch(await (await t.context()).newPage()); await p.goto(`${a.base}/ui/index.html?theme=mordant&nohint#studio/${t.MS}/01`, { timeout: 45000 }); await p.waitForFunction(() => window.AX?.state.page?.view); await p.evaluate(() => document.fonts.ready);
+
+    // Chapter title: @mel offers nothing, Enter and Tab insert no citation
+    await put(p, 'Opening Chapter');
+    await p.keyboard.type(' @mel', { delay: 10 });
+    await p.waitForTimeout(200);
+    equal(await p.evaluate(() => document.querySelector('.cite-offer')?.hidden), true, 'no offer in chapter title');
+    await p.keyboard.press('Tab');
+    await p.waitForTimeout(100);
+    await p.keyboard.press('Enter');
+    await within(() => a.meta().chapters[0].title.includes('@mel'), 'chapter title keeps raw @mel');
+    ok(!a.meta().chapters[0].title.includes('[@melville'), 'no citation inserted in chapter title');
+    ok(!a.files()['01'].includes('[@melville'), 'no citation leaked to body from chapter title');
+
+    // Part title: @mel offers nothing and Sources Cite button does not insert into part title
+    await put(p, 'First Part');
+    await p.keyboard.type(' @mel', { delay: 10 });
+    await p.waitForTimeout(200);
+    equal(await p.evaluate(() => document.querySelector('.cite-offer')?.hidden), true, 'no offer in part title');
+    await p.keyboard.press('Enter');
+    await within(() => a.meta().parts[0].title.includes('@mel'), 'part title keeps raw @mel');
+    ok(!a.meta().parts[0].title.includes('[@melville'), 'no citation inserted in part title');
+    await put(p, 'First Part @mel');
+    await p.keyboard.press('Alt+s'); await p.waitForSelector('.src.one:has-text("Moby-Dick")');
+    await p.click('.src.one:has-text("Moby-Dick")'); await p.click('.src-acts button:has-text("Cite")');
+    await p.waitForSelector('.src-panel', { state: 'hidden' });
+    await p.waitForTimeout(150);
+    ok(!a.meta().parts[0].title.includes('[@melville'), 'Sources Cite does not insert in part title');
+    ok(!a.files()['01'].includes('[@melville'), 'Sources Cite from part title does not insert in body');
+
+    // Caret at very start of chapter body still offers and inserts citation normally
+    await p.evaluate(() => { const v = AX.state.page.view, at = v.state.doc.toString().indexOf('Body line.'); v.dispatch({ selection: { anchor: at }, scrollIntoView: true }); v.focus(); });
+    await p.keyboard.type('@mel', { delay: 10 });
+    await p.waitForSelector('.cite-offer:not([hidden])');
+    await p.keyboard.press('Enter');
+    await within(() => a.files()['01'].startsWith('[@melville-moby-dick]'), 'citation works at start of chapter body');
+  }),
 ];
 await Promise.all([0, 1, 2].map(async () => { while (checks.length) await checks.shift()(); }));
 await t.finish();
