@@ -2,6 +2,7 @@
 // beside the page, and what an agent would change.
 import { makeCiting, nameOfStyle } from './citing.js';
 import { makeNear } from './near.js';
+import * as yes from '../js/while-writing.js';
 import { makePictures } from './pictures.js';
 import { makeQuoting } from './quoting.js';
 import { makeSources } from './sources.js';
@@ -23,7 +24,7 @@ export function makeDesk(room) {
     works: () => citing.works, missing: () => citing.missing, uses: citing.uses, see: (c) => room.see(c.from), cite: citing.put, read: (workId) => room.readAt(workId), changed: citing.again,
   });
   const suggesting = makeSuggesting(room);
-  const popped = () => citing.open || quoting.open || suggesting.strip.open, near = makeNear({ ...room, quote: quoting.take, busy: popped });
+  const popped = () => citing.open || quoting.open || suggesting.strip.open, near = makeNear({ ...room, yes, quote: quoting.take, busy: popped });
   // What a citation prints as: printed(pos), and all those that print as notes.
   const printed = Object.assign((pos) => citing.at(pos), { notes: citing.notes, all: citing.all });
   return {
