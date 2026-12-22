@@ -863,14 +863,23 @@ async function run() {
       // Add new chapter ordered at position 2 with same title "Interlude"
       await writeFixture(b3Vault, 'Novel/c.md', '---\norder: 2\ntitle: Interlude\n---\nBrand new middle interlude.\n');
       await importObsidianVault(b3Archive, { vaultPath: b3Vault, folders: [{ path: 'Novel', action: 'manuscript' }] });
-      assert.equal(
-        await fsp.readFile(editedPath, 'utf8'),
-        'Carefully edited Interlude in Alexandria.\n',
-        'B3: edited 02-interlude.md must NEVER be overwritten by new chapter'
-      );
       const b3Meta = JSON.parse(await fsp.readFile(path.join(b3Archive, 'manuscripts', b3MsId, 'manuscript.json'), 'utf8'));
       const b3Files = new Set(b3Meta.chapters.map((c) => c.file));
       assert.equal(b3Files.size, 3, 'B3: all 3 chapters must point to distinct files');
+      assert.equal(
+        await fsp.readFile(path.join(b3Archive, 'manuscripts', b3MsId, b3Meta.chapters[2].file), 'utf8'),
+        'Carefully edited Interlude in Alexandria.\n',
+        'B3: edited Interlude text must NEVER be overwritten by new chapter'
+      );
+      // Saving chapter 2 in Studio must NOT overwrite chapter 3 even though both share the title "Interlude"!
+      await saveManuscriptChapter(b3Archive, b3MsId, 2, { title: 'Interlude', text: 'Edited new chapter 2.\n' });
+      const b3MetaAfterSave = JSON.parse(await fsp.readFile(path.join(b3Archive, 'manuscripts', b3MsId, 'manuscript.json'), 'utf8'));
+      assert.equal(new Set(b3MetaAfterSave.chapters.map((c) => c.file)).size, 3, 'B3/N1: distinct files after Studio save');
+      assert.equal(
+        await fsp.readFile(path.join(b3Archive, 'manuscripts', b3MsId, b3MetaAfterSave.chapters[2].file), 'utf8'),
+        'Carefully edited Interlude in Alexandria.\n',
+        'B3/N1: chapter 3 text stays intact after saving chapter 2 with same title'
+      );
 
       // B4: editing source file preserves user-edited book metadata in meta.json
       const metaFile = path.join(mArchive, 'books', srcId, 'meta.json');
@@ -1047,6 +1056,41 @@ async function run() {
         await fsp.readFile(path.join(n1Archive, 'manuscripts', n1MsId, stairCh.file), 'utf8'),
         '# Stair\n\nStair text.\n'
       );
+
+      // N1 same-slug (Cyrillic titles all slugifying to `chapter`): inserting a chapter & saving in Studio must NEVER overwrite another chapter
+      const cyrArchive = path.join(tmpRoot, 'n1-cyr-archive');
+      const cyrVault = path.join(tmpRoot, 'n1-cyr-vault');
+      await fsp.mkdir(cyrArchive, { recursive: true });
+      await fsp.mkdir(cyrVault, { recursive: true });
+      await writeFixture(cyrVault, 'Novel/01 Дверь.md', '# Дверь\n\nТекст двери.\n');
+      await writeFixture(cyrVault, 'Novel/03 Зал.md', '# Зал\n\nТекст зала.\n');
+      const cyrR1 = await importObsidianVault(cyrArchive, {
+        vaultPath: cyrVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      const cyrMsId = cyrR1.manuscripts[0].id;
+      await writeFixture(cyrVault, 'Novel/02 Лестница.md', '# Лестница\n\nТекст лестницы.\n');
+      await importObsidianVault(cyrArchive, {
+        vaultPath: cyrVault,
+        folders: [{ path: 'Novel', action: 'manuscript' }],
+      });
+      await saveManuscriptChapter(cyrArchive, cyrMsId, 2, { title: 'Лестница', text: 'Новая редакция лестницы.\n' });
+      const cyrMeta = JSON.parse(await fsp.readFile(path.join(cyrArchive, 'manuscripts', cyrMsId, 'manuscript.json'), 'utf8'));
+      assert.deepEqual(
+        cyrMeta.chapters.map((c) => ({ n: c.n, file: c.file, title: c.title })),
+        [
+          { n: 1, file: '01-chapter.md', title: 'Дверь' },
+          { n: 2, file: '02-chapter.md', title: 'Лестница' },
+          { n: 3, file: '03-chapter.md', title: 'Зал' },
+        ]
+      );
+      assert.equal(
+        await fsp.readFile(path.join(cyrArchive, 'manuscripts', cyrMsId, '03-chapter.md'), 'utf8'),
+        '# Зал\n\nТекст зала.\n',
+        'N1 Cyrillic: chapter 3 text must survive Studio save of chapter 2'
+      );
+      closeNoteIndex(cyrArchive);
+      closeArchiveIndex(cyrArchive);
 
       // B2 (remaining): retitle in Studio with text unchanged -> re-import unchanged -> edit vault text -> title stays!
       const b2Archive = path.join(tmpRoot, 'b2-title-archive');

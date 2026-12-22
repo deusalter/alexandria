@@ -477,6 +477,16 @@ export async function importObsidianVault(
       effectiveChoices.filter((c) => c.allowAgents === true).map((c) => c.path)
     );
 
+    // Clean up any abandoned `.alexandria/.epub-stage-*` directories left by a previously interrupted import
+    const dotAlexDir = safeResolve(archiveDir, '.alexandria');
+    try {
+      for (const name of await fsp.readdir(dotAlexDir)) {
+        if (name.startsWith('.epub-stage-')) {
+          await fsp.rm(path.join(dotAlexDir, name), { recursive: true, force: true }).catch(() => {});
+        }
+      }
+    } catch {}
+
     const { files: discoveredFiles, skipped } = await walkVaultReadOnly(resolvedVault);
     const totalWork = discoveredFiles.length;
     const totalDiscovered = totalWork + skipped.length;
@@ -1182,6 +1192,8 @@ export async function importObsidianVault(
             prevChMeta?.title && (cls.status === 'same' || cls.status === 'conflict' || cls.studioRetitled || studioRenamedTitle)
               ? prevChMeta.title
               : ch.title;
+          // Track latest vault title whenever the user has not customized the title in Studio
+          nextManifestRec.importedTitle = studioRenamedTitle ? (prevImportedTitle || ch.title) : ch.title;
 
           const entryObj = {
             ...(prevChMeta || {}),
@@ -1230,20 +1242,116 @@ export async function importObsidianVault(
         });
       }
 
-      // N1: keep `n` and `id` (`<msId>/<nn>`) strictly consistent across all chapters so
-      // `PUT /api/manuscripts/:msId/chapters/:n` always resolves unambiguously to the chapter being edited.
+      // N1: keep `n`, `id` (`<msId>/<nn>`), and the leading `<nn>-` filename prefix strictly aligned
+      // across all chapters using a collision-free two-phase rename so saving ANY chapter in Studio
+      // (including non-Latin or duplicate titles that share a slug) can NEVER overwrite another chapter.
+      const diskFilesNow = new Set();
+      try {
+        for (const name of await fsp.readdir(msDir)) {
+          if (name.toLowerCase().endsWith('.md')) diskFilesNow.add(name.toLowerCase());
+        }
+      } catch {}
+
+      const plannedRenames = []; // { entryObj, oldFile, newFile, tmpFile }
+      const claimedFinalNames = new Set();
+      const shiftingSourceNames = new Set();
+
       for (let idx = 0; idx < chapterMetaEntries.length; idx++) {
         const entryObj = chapterMetaEntries[idx];
         const finalN = idx + 1;
-        const finalId = `${msId}/${String(finalN).padStart(2, '0')}`;
+        const nn = String(finalN).padStart(2, '0');
+        const finalId = `${msId}/${nn}`;
         entryObj.n = finalN;
         entryObj.id = finalId;
+
+        const curFile = typeof entryObj.file === 'string' ? entryObj.file : '';
+        const slug = slugify(entryObj.title, 'chapter');
+        const canonicalFile = `${nn}-${slug}.md`;
+
+        // Keep current file untouched if it already matches `<nn>-...` and has no duplicate-disambiguation suffix
+        // colliding with its own canonical name (unless another chapter claimed it).
+        const needsRename =
+          curFile &&
+          (!curFile.startsWith(`${nn}-`) ||
+            (curFile.toLowerCase() !== canonicalFile.toLowerCase() &&
+              !claimedFinalNames.has(canonicalFile.toLowerCase())));
+
+        if (needsRename) {
+          shiftingSourceNames.add(curFile.toLowerCase());
+        } else if (curFile) {
+          claimedFinalNames.add(curFile.toLowerCase());
+        }
+      }
+
+      for (let idx = 0; idx < chapterMetaEntries.length; idx++) {
+        const entryObj = chapterMetaEntries[idx];
+        const finalN = idx + 1;
+        const nn = String(finalN).padStart(2, '0');
+        const curFile = typeof entryObj.file === 'string' ? entryObj.file : '';
+        if (!curFile || !shiftingSourceNames.has(curFile.toLowerCase())) continue;
+
+        const slug = slugify(entryObj.title, 'chapter');
+        let targetFile = `${nn}-${slug}.md`;
+        let suf = 2;
+        while (
+          claimedFinalNames.has(targetFile.toLowerCase()) ||
+          (diskFilesNow.has(targetFile.toLowerCase()) && !shiftingSourceNames.has(targetFile.toLowerCase()))
+        ) {
+          targetFile = `${nn}-${slug}-${suf}.md`;
+          suf += 1;
+        }
+        claimedFinalNames.add(targetFile.toLowerCase());
+
+        if (targetFile !== curFile) {
+          const tmpFile = `.reorg-${process.pid}-${idx}-${crypto.randomBytes(4).toString('hex')}.md.tmp`;
+          plannedRenames.push({ entryObj, oldFile: curFile, newFile: targetFile, tmpFile });
+        }
+      }
+
+      if (plannedRenames.length > 0) {
+        const renameWithRetry = async (srcAbs, dstAbs) => {
+          let lastErr = null;
+          for (let attempt = 0; attempt < 6; attempt++) {
+            try {
+              await fsp.rename(srcAbs, dstAbs);
+              return;
+            } catch (err) {
+              lastErr = err;
+              if (err && (err.code === 'EPERM' || err.code === 'EACCES' || err.code === 'EBUSY')) {
+                await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+                continue;
+              }
+              throw err;
+            }
+          }
+          throw lastErr;
+        };
+        // Phase A: move all shifting files to unique temp names so swaps/shifts never collide
+        for (const r of plannedRenames) {
+          const oldAbs = safeResolve(msDir, r.oldFile);
+          if (await statIfExists(oldAbs)) {
+            await renameWithRetry(oldAbs, safeResolve(msDir, r.tmpFile));
+            r.movedToTmp = true;
+          }
+        }
+        // Phase B: move all temp files to their final aligned `<nn>-<slug>.md` names
+        for (const r of plannedRenames) {
+          if (r.movedToTmp) {
+            await renameWithRetry(safeResolve(msDir, r.tmpFile), safeResolve(msDir, r.newFile));
+          }
+          r.entryObj.file = r.newFile;
+        }
+      }
+
+      for (let idx = 0; idx < chapterMetaEntries.length; idx++) {
+        const entryObj = chapterMetaEntries[idx];
         const tracked = vaultChapterRelByEntry.get(entryObj);
         if (tracked) {
           await journalFile(tracked.relPath, {
             ...tracked.manifestRecord,
-            chapterId: finalId,
-            chapterN: finalN,
+            destRelPath: `manuscripts/${msId}/${entryObj.file}`,
+            chapterId: entryObj.id,
+            chapterN: entryObj.n,
           });
         }
       }
