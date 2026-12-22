@@ -203,7 +203,11 @@ export function column(P) {
         ...at.notes.map(entry),
         P.folder || moving ? null : h('div', { class: 'nc-recent' }),
         ...at.files.map(f =>
-          h('a', { class: 'nc-note file' + (P.path === f.path ? ' on' : ''), href: toNote(f.path), 'data-id': f.path }, f.name),
+          h(
+            'a',
+            { class: 'nc-note file' + (P.path === f.path ? ' on' : ''), href: toNote(f.path), 'data-id': f.path },
+            f.name.replace(/\.canvas$/i, ''),
+          ),
         ),
       ].filter(Boolean),
     );

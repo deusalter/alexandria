@@ -15,6 +15,7 @@ import { failed } from './undo.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const PICTURE = /\.(png|jpe?g|gif|webp|avif|svg|bmp)$/i;
 const COLOR_PRESET_RE = /^[1-6]$/;
+const COLOR_HEX_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 2.5;
 
@@ -192,9 +193,17 @@ export function patchCanvasPositions(rawText, movedMap) {
   }
 }
 
-function normalizeColor(c) {
+function parseColor(c) {
   const s = String(c ?? '').trim();
-  return COLOR_PRESET_RE.test(s) ? s : null;
+  if (COLOR_PRESET_RE.test(s)) return { attr: s, hex: null };
+  if (COLOR_HEX_RE.test(s)) return { attr: 'custom', hex: s };
+  return { attr: null, hex: null };
+}
+
+function applyCustomColor(el, color) {
+  if (color && color.hex) {
+    el.style.setProperty('--cv', `color-mix(in oklab, var(--ink) 34%, ${color.hex})`);
+  }
 }
 
 function chooseSide(from, to) {
@@ -348,7 +357,7 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
       y: Number.isFinite(Number(x.y)) ? Number(x.y) : 0,
       width: Math.max(80, Number.isFinite(Number(x.width)) ? Number(x.width) : 240),
       height: Math.max(48, Number.isFinite(Number(x.height)) ? Number(x.height) : 120),
-      color: normalizeColor(x.color),
+      color: parseColor(x.color),
       el: null,
     }));
   const byId = new Map(nodes.map(nd => [nd.id, nd]));
@@ -363,7 +372,7 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
       toSide: ['top', 'right', 'bottom', 'left'].includes(e.toSide) ? e.toSide : null,
       fromEnd: e.fromEnd === 'arrow' ? 'arrow' : 'none',
       toEnd: e.toEnd === 'none' ? 'none' : 'arrow',
-      color: normalizeColor(e.color),
+      color: parseColor(e.color),
       label: typeof e.label === 'string' ? e.label : '',
       groupEl: null,
       pathEl: null,
@@ -447,7 +456,7 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
       maxX = Math.max(maxX, nd.x + nd.width);
       maxY = Math.max(maxY, nd.y + nd.height);
     }
-    const pad = 48;
+    const pad = 32;
     const bw = Math.max(1, maxX - minX);
     const bh = Math.max(1, maxY - minY);
     zoom = clamp(Math.min((vw - pad * 2) / bw, (vh - pad * 2) / bh, 1), MIN_ZOOM, MAX_ZOOM);
@@ -497,6 +506,8 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
   defs.append(mkEnd, mkStart);
   const edgeSvg = svgEl('svg', { class: 'cv-edges', width: '1', height: '1', 'aria-hidden': 'true' });
   edgeSvg.append(defs);
+  // Labels sit in a separate SVG layer above cards so closely spaced cards never clip arrow words.
+  const labelSvg = svgEl('svg', { class: 'cv-edge-labels', width: '1', height: '1', 'aria-hidden': 'true' });
 
   const updateEdges = () => {
     for (const e of edges) {
@@ -523,8 +534,9 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
     const g = svgEl('g', {
       class: 'cv-edge',
       'data-edge-id': e.id,
-      'data-color': e.color,
+      'data-color': e.color.attr,
     });
+    applyCustomColor(g, e.color);
     const pathEl = svgEl('path', {
       fill: 'none',
       'marker-end': e.toEnd === 'arrow' ? `url(#${markerEndId})` : null,
@@ -533,7 +545,14 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
     g.append(pathEl);
     e.groupEl = g;
     e.pathEl = pathEl;
+    edgeSvg.append(g);
     if (e.label) {
+      const lg = svgEl('g', {
+        class: 'cv-edge-label-wrap',
+        'data-edge-id': e.id,
+        'data-color': e.color.attr,
+      });
+      applyCustomColor(lg, e.color);
       const bg = svgEl('rect', { class: 'cv-edge-label-bg' });
       const text = svgEl('text', {
         class: 'cv-edge-label',
@@ -541,11 +560,11 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
         'dominant-baseline': 'central',
       });
       text.textContent = e.label;
-      g.append(bg, text);
+      lg.append(bg, text);
+      labelSvg.append(lg);
       e.labelBg = bg;
       e.labelEl = text;
     }
-    edgeSvg.append(g);
   }
 
   const mdCtx = makeReadOnlyCtx(P);
@@ -598,7 +617,7 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
       class: isGroup ? 'cv-node cv-group' : 'cv-node',
       'data-kind': ['text', 'file', 'link', 'group'].includes(nd.type) ? nd.type : 'unknown',
       'data-node-id': nd.id,
-      'data-color': nd.color,
+      'data-color': nd.color.attr,
       tabindex: '0',
       role: 'group',
       'aria-label': isGroup
@@ -610,6 +629,7 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
             : `Card ${nd.id}`,
     };
     const el = h('div', attrs);
+    applyCustomColor(el, nd.color);
     nd.el = el;
     placeNode(nd);
 
@@ -755,12 +775,13 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
     return el;
   };
 
-  // Draw groups behind edges, edges behind regular nodes so lines stay cleanly readable.
+  // Draw groups behind edges, edges behind regular nodes, and edge labels above cards.
   const groups = nodes.filter(nd => nd.type === 'group');
   const cards = nodes.filter(nd => nd.type !== 'group');
   for (const nd of groups) stage.append(buildNodeEl(nd));
   stage.append(edgeSvg);
   for (const nd of cards) stage.append(buildNodeEl(nd));
+  stage.append(labelSvg);
   updateEdges();
 
   // Pan by dragging empty background.
@@ -838,22 +859,34 @@ export function canvasView(P, n, { saveCopy, raw, picture }) {
   toolbar.children[0].setAttribute('aria-label', 'Zoom out');
   toolbar.children[2].setAttribute('aria-label', 'Zoom in');
 
+  const backlinks = Array.isArray(n.backlinks) ? n.backlinks : [];
   const moreBtn = h(
     'button',
     {
       type: 'button',
       class: 'nc-more',
       'aria-label': 'This canvas',
-      onclick: e =>
-        openMenu(
-          e.currentTarget,
-          [
-            { label: 'Save a copy', act: saveCopy },
-            { label: 'Move', act: () => enqueueSave().then(() => startMoving(P.path)) },
-            { label: 'Move to the trash', act: () => enqueueSave().then(() => throwAway(P.path, toFolder(P.folder))) },
-          ],
-          { label: 'This canvas' },
-        ),
+      onclick: e => {
+        const items = [
+          { label: 'Save a copy', act: saveCopy },
+          { label: 'Move', act: () => enqueueSave().then(() => startMoving(P.path)) },
+          { label: 'Move to the trash', act: () => enqueueSave().then(() => throwAway(P.path, toFolder(P.folder))) },
+        ];
+        if (backlinks.length) {
+          const seen = new Set();
+          const unique = backlinks.filter(l => l && l.path && !seen.has(l.path) && seen.add(l.path));
+          if (unique.length) {
+            items.push(null);
+            for (const l of unique.slice(0, 12)) {
+              items.push({
+                label: `Linked from: ${l.title || stem(l.path)}`,
+                act: () => enqueueSave().then(() => go(toNote(l.path))),
+              });
+            }
+          }
+        }
+        openMenu(e.currentTarget, items, { label: 'This canvas' });
+      },
     },
     '▾',
   );

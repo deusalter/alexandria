@@ -56,7 +56,8 @@ const boardRaw =
     '            "x": 380,',
     '            "y": 0,',
     '            "width": 260,',
-    '            "height": 160',
+    '            "height": 160,',
+    '            "color": "#2a6f97"',
     '        },',
     '        {',
     '            "id": "n-img",',
@@ -112,7 +113,7 @@ try {
   const brokenFile = path.join(root, 'Broken.canvas');
 
   fs.writeFileSync(plainFile, '# Plain\n\nNo canvas here.\n', 'utf8');
-  fs.writeFileSync(compFile, '# Companion\n\nIntro line.\n\n## Details\n\nSounding depth is seven fathoms.\n', 'utf8');
+  fs.writeFileSync(compFile, '# Companion\n\nIntro line linking [[Board.canvas]].\n\n## Details\n\nSounding depth is seven fathoms.\n', 'utf8');
   fs.writeFileSync(path.join(root, 'sketch.png'), TINY_PNG);
   fs.writeFileSync(boardFile, boardRaw, 'utf8');
   fs.writeFileSync(brokenFile, '{ "nodes": [ broken json', 'utf8');
@@ -154,6 +155,8 @@ try {
       const link = document.querySelector('.cv-node[data-kind="link"][data-node-id="n-link"] a');
       const badLink = document.querySelector('.cv-node[data-kind="link"][data-node-id="n-badlink"]');
       const edge = document.querySelector('.cv-edge[data-edge-id="e1"]');
+      const edgeLabel = document.querySelector('.cv-edge-labels .cv-edge-label');
+      const sidebarItem = document.querySelector('.nc-note.file[data-id="Board.canvas"]');
       return {
         grpColor: grp?.dataset.color,
         grpLabel: grp?.querySelector('.cv-group-label')?.textContent,
@@ -161,6 +164,8 @@ try {
         txtInlineBg: txt?.style.backgroundColor || '',
         txtInlineBorder: txt?.style.borderColor || '',
         txtHasBold: !!txt?.querySelector('strong'),
+        fileColor: file?.dataset.color || '',
+        fileCvVar: file?.style.getPropertyValue('--cv') || '',
         fileBody: file?.querySelector('.cv-body')?.textContent || '',
         fileTitle: file?.querySelector('.cv-file-title')?.textContent || '',
         hasImg: !!img,
@@ -168,16 +173,25 @@ try {
         badLinkAnchors: badLink?.querySelectorAll('a').length ?? -1,
         edgeColor: edge?.dataset.color,
         edgePath: edge?.querySelector('path')?.getAttribute('d') || '',
-        edgeLabel: edge?.querySelector('.cv-edge-label')?.textContent || '',
+        edgeLabel: edgeLabel?.textContent || '',
+        sidebarLabel: sidebarItem?.textContent || '',
       };
     });
     must(state.grpColor === '2' && state.grpLabel === 'Field Notes', 'group node mismatch: ' + JSON.stringify(state));
     must(state.txtColor === '1' && !state.txtInlineBg && !state.txtInlineBorder && state.txtHasBold, 'text node mismatch: ' + JSON.stringify(state));
+    must(state.fileColor === 'custom' && state.fileCvVar.includes('#2a6f97'), 'custom hex color missing: ' + JSON.stringify(state));
     must(state.fileBody.includes('seven fathoms') && !state.fileBody.includes('Intro line'), 'file subpath slice failed: ' + state.fileBody);
     must(state.hasImg, 'image file node did not render');
     must(state.safeHref === 'https://example.org/survey', 'safe link href mismatch: ' + state.safeHref);
     must(state.badLinkAnchors === 0, 'javascript: link must never render as <a>');
     must(state.edgeColor === '4' && state.edgePath.startsWith('M ') && state.edgeLabel === 'cites', 'edge mismatch: ' + JSON.stringify(state));
+    must(state.sidebarLabel === 'Board', 'sidebar should omit .canvas suffix, got: ' + state.sidebarLabel);
+
+    // Backlink appears in canvas menu as "Linked from"
+    await page.locator('.ns.is-canvas .nc-more').click();
+    const menuText = await page.locator('.mind-menu').textContent();
+    must(menuText.includes('Linked from: Companion'), 'canvas menu missing backlink: ' + menuText);
+    await page.keyboard.press('Escape');
 
     // Pan & zoom controls work without modifying disk
     await page.locator('.cv-tools button[aria-label="Zoom in"]').click();
