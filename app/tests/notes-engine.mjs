@@ -1055,7 +1055,7 @@ async function run() {
           content: '- a\n    - b\n\n  back in a\n\n    still in a [[Old]] #tagx\n\n    - [ ] task [[Old]]\n',
         });
 
-        // 6. YAML keys with spaces, Unicode accents, quotes, and nested empty block scalars
+        // 6. YAML keys with spaces, Unicode accents, quotes, colons without space, list-item keys, and nested block scalars
         await createNote(sub, {
           path: 'yaml-unicode-keys.md',
           content: [
@@ -1063,15 +1063,30 @@ async function run() {
             "related note: '[[Old]]'",
             "título: '[[Old]]'",
             '"up": \'[[Old]]\'',
+            "a:b: '[[Old]]'",
             'my text: |',
             "  'tis [[Old]]",
             'o:',
             '  a: |',
             "  b: '[[Old]]'",
+            'people:',
+            "- name: '[[Old]]'",
+            "- related note: '[[Old]]'",
+            '- "up": \'[[Old]]\'',
+            "- - k: '[[Old]]'",
+            "- anchored: &a '[[Old]]'",
+            '- blk: |',
+            "    'tis [[Old]]",
             '---',
             'Body [[Old]]',
             '',
           ].join('\n'),
+        });
+
+        // 7. List item opening a code fence on the marker line keeps its list level after the fence closes
+        await createNote(sub, {
+          path: 'list-marker-fence-cont.md',
+          content: '- ```js\n  let a;\n  ```\n\t- [ ] sub [[Old]] #tagz\n\n    still in the item [[Old]]\n',
         });
 
         await moveNoteOrFolder(sub, 'Old.md', "Bob's.md");
@@ -1110,8 +1125,21 @@ async function run() {
         assert.ok(yuk.content.includes("related note: '[[Bob''s]]'"), `Spaced YAML key single quote escaped: ${yuk.content}`);
         assert.ok(yuk.content.includes("título: '[[Bob''s]]'"), `Accented YAML key single quote escaped: ${yuk.content}`);
         assert.ok(yuk.content.includes('"up": \'[[Bob\'\'s]]\''), `Quoted YAML key single quote escaped: ${yuk.content}`);
+        assert.ok(yuk.content.includes("a:b: '[[Bob''s]]'"), `Colon-in-key single quote escaped: ${yuk.content}`);
         assert.ok(yuk.content.includes("  'tis [[Bob's]]"), `Spaced-key block scalar not escaped: ${yuk.content}`);
         assert.ok(yuk.content.includes("  b: '[[Bob''s]]'"), `Sibling after empty nested block scalar escaped: ${yuk.content}`);
+        assert.ok(yuk.content.includes("- name: '[[Bob''s]]'"), `List-item key single quote escaped: ${yuk.content}`);
+        assert.ok(yuk.content.includes("- related note: '[[Bob''s]]'"), `List-item spaced key single quote escaped: ${yuk.content}`);
+        assert.ok(yuk.content.includes('- "up": \'[[Bob\'\'s]]\''), `List-item quoted key single quote escaped: ${yuk.content}`);
+        assert.ok(yuk.content.includes("- - k: '[[Bob''s]]'"), `Nested list-item key single quote escaped: ${yuk.content}`);
+        assert.ok(yuk.content.includes("- anchored: &a '[[Bob''s]]'"), `List-item anchored key single quote escaped: ${yuk.content}`);
+        assert.ok(yuk.content.includes("    'tis [[Bob's]]"), `List-item block scalar not escaped: ${yuk.content}`);
+
+        const lmfc = await getNote(sub, 'list-marker-fence-cont.md');
+        assert.ok(lmfc.content.includes("\t- [ ] sub [[Bob's]] #tagz"), `Task after list-marker fence must update: ${lmfc.content}`);
+        assert.ok(lmfc.content.includes("    still in the item [[Bob's]]"), `Continuation para after list-marker fence must update: ${lmfc.content}`);
+        assert.ok(lmfc.tags.includes('tagz'), 'Tag after list-marker fence must be extracted');
+        assert.equal(lmfc.tasks.length, 1, 'Task after list-marker fence must be extracted');
       } finally {
         closeNoteIndex(sub);
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});

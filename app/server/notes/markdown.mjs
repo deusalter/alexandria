@@ -378,17 +378,50 @@ function columnsAfterPrefix(str, startCol = 0) {
 }
 
 function matchYamlKeyValuePrefix(line) {
-  const seq = /^[ \t]*-[ \t]+/.exec(line);
-  if (seq) {
-    return { prefixLen: seq[0].length, keyIndent: leadingColumns(line), rest: line.slice(seq[0].length) };
+  let offset = 0;
+  let hasSeq = false;
+  let seqIndent = 0;
+
+  // Consume one or more leading YAML sequence item prefixes (`- `, `- - `)
+  while (true) {
+    const seq = /^[ \t]*-[ \t]+/.exec(line.slice(offset));
+    if (!seq) break;
+    if (!hasSeq) {
+      hasSeq = true;
+      seqIndent = leadingColumns(line.slice(offset));
+    }
+    offset += seq[0].length;
   }
-  const qk = /^[ \t]*(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*')[ \t]*:(?:[ \t]+|$)/.exec(line);
+
+  const sub = line.slice(offset);
+  const subCol = columnsAfterPrefix(line.slice(0, offset), 0);
+
+  // Quoted mapping key: `"..." : ` or `'...' : `
+  const qk = /^[ \t]*(?:"(?:\\.|[^"\\])*"|'(?:''|[^'])*')[ \t]*:(?:[ \t]+|$)/.exec(sub);
   if (qk) {
-    return { prefixLen: qk[0].length, keyIndent: leadingColumns(line), rest: line.slice(qk[0].length) };
+    return {
+      prefixLen: offset + qk[0].length,
+      keyIndent: subCol + leadingColumns(sub),
+      rest: sub.slice(qk[0].length),
+    };
   }
-  const uk = /^[ \t]*([^:\r\n'"[\]{}#][^:\r\n]*?)[ \t]*:(?:[ \t]+|$)/.exec(line);
+
+  // Unquoted mapping key (allows spaces, Unicode, and colons not followed by whitespace/EOL such as `a:b:`)
+  const uk = /^[ \t]*([^:\r\n'"[\]{}#](?:[^:\r\n]|:(?![ \t]|$))*?)[ \t]*:(?:[ \t]+|$)/.exec(sub);
   if (uk) {
-    return { prefixLen: uk[0].length, keyIndent: leadingColumns(line), rest: line.slice(uk[0].length) };
+    return {
+      prefixLen: offset + uk[0].length,
+      keyIndent: subCol + leadingColumns(sub),
+      rest: sub.slice(uk[0].length),
+    };
+  }
+
+  if (hasSeq) {
+    return {
+      prefixLen: offset,
+      keyIndent: seqIndent,
+      rest: sub,
+    };
   }
   return null;
 }
@@ -696,7 +729,7 @@ function scanProtectedRanges(text, bodyOffset, lineOffsets) {
         if (!openedInsideList) {
           listStack.length = 0;
         } else {
-          popListsAbove(indentCols);
+          popListsAbove(openedListCol);
         }
         inFence = true;
         fenceChar = marker[0];
