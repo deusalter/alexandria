@@ -187,9 +187,23 @@ try {
     await page.keyboard.type('Orchard');
     await page.keyboard.press('Enter');
     await waitForCondition(() => has('Orchard/Draft thought.md'), 'it was left without a name');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Orchard');
     must(!has('Garden') && read('Orchard/Draft thought.md') === 'Draft thought', 'the old folder came back');
     await page.waitForTimeout(300);
     must(await page.evaluate(() => document.getElementById('toast').hidden || !/not found/.test(document.getElementById('toast').textContent)), 'it says something is missing');
+    // Trashing the folder of an unnamed note leaves it behind instead of keeping a stale editor open.
+    await row('.nc-top a, .nc-top button', 'New').click();
+    await page.waitForSelector('.ns-title:focus');
+    await page.keyboard.press('Enter');
+    await page.keyboard.type('Draft trash');
+    await page.click('.nc-here .nc-more');
+    await page.click('.mind-menu >> text=Move to the trash');
+    await page.waitForSelector('#toast >> text=Undo');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory');
+    await page.click('#toast >> text=Undo');
+    await waitForCondition(() => has('Orchard/Draft trash.md'), 'trashed folder did not come back');
+    await page.waitForFunction(() => decodeURIComponent(location.hash) === '#human-memory/f/Orchard');
+    fs.unlinkSync(path.join(root, 'Orchard', 'Draft trash.md'));
     fs.renameSync(path.join(root, 'Orchard'), path.join(root, 'Garden'));
     await fetch(`${srv.baseUrl}/api/notes/tree?sync=1`, { headers: srv.headers });
   });

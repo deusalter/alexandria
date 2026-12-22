@@ -362,12 +362,12 @@ function nameIt(P, was, done) {
 /** An empty page. It has no file until something is written on it. */
 export const newNote = P => go([HOME + '/new', enc(P.folder)].filter(Boolean).join('/'));
 async function move(from, to, isFolder) {
-  const here = openPage, hash = location.hash;
+  const here = openPage;
   await openPage?.save?.(); // the last words go with it
   const done = await api('POST', '/api/notes/move', { from, to, updateLinks: true });
   forget();
   linksFollowed(done);
-  if (openPage === here && location.hash === hash) go((isFolder ? toFolder : toNote)(to), { replace: true });
+  if (openPage === here) go((isFolder ? toFolder : toNote)(to), { replace: true });
   return done;
 }
 export function linksFollowed(done) {
@@ -386,17 +386,17 @@ async function putHere(P) {
   }
 }
 export async function throwAway(path, then) {
-  const from = openPage, startHash = location.hash;
+  const from = openPage;
   try {
     await openPage?.save?.();
     const { trashed } = await api('POST', '/api/notes/trash', { path });
     forget();
-    if (openPage === from && location.hash === startHash) go(then, { replace: true });
+    if (openPage === from) go(then, { replace: true });
     sayUndo('In the trash.', async () => {
-      const here = openPage, hash = location.hash;
+      const here = openPage;
       await api('POST', '/api/notes/trash/restore', { id: trashed.id });
       forget();
-      if (openPage === here && location.hash === hash) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
+      if (openPage === here) go((isNote(path) ? toNote : toFolder)(path), { replace: true });
     });
   } catch (e) {
     failed(e);
