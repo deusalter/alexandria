@@ -926,6 +926,76 @@ async function run() {
         await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
       }
     });
+
+    await check('incremental lookup cache and targeted link resolution stay exact across create, alias/heading save, move, and trash', async () => {
+      const sub = await fsp.mkdtemp(path.join(os.tmpdir(), 'alexandria-notes-inc-'));
+      try {
+        // Seed links pointing at a not-yet-created target via stem, relative path, alias, heading, and block ID
+        await createNote(sub, {
+          path: 'Ref/Linker.md',
+          content: [
+            '# Linker',
+            'Bare: [[TargetNote]]',
+            'Heading: [[TargetNote#Deep Section]]',
+            'Block: [[TargetNote#^blk1]]',
+            'Alias: [[Alt Name]]',
+            'Relative: [rel](../Dest/TargetNote.md)',
+          ].join('\n') + '\n',
+        });
+
+        let out = await getOutgoingLinks(sub, 'Ref/Linker.md');
+        assert.ok(out.links.every((l) => l.status === 'unresolved'), 'All links start unresolved');
+
+        // Creating Dest/TargetNote.md must resolve stem + relative links immediately via targeted indexSingleFile
+        await createNote(sub, {
+          path: 'Dest/TargetNote.md',
+          content: '# TargetNote\n\nPlain body.\n',
+        });
+        out = await getOutgoingLinks(sub, 'Ref/Linker.md');
+        const byRaw = (raw) => out.links.find((l) => l.raw === raw);
+        assert.equal(byRaw('[[TargetNote]]')?.status, 'resolved');
+        assert.equal(byRaw('[[TargetNote]]')?.resolvedPath, 'Dest/TargetNote.md');
+        assert.equal(byRaw('[rel](../Dest/TargetNote.md)')?.status, 'resolved');
+        assert.equal(byRaw('[[TargetNote#Deep Section]]')?.status, 'missing-heading');
+        assert.equal(byRaw('[[TargetNote#^blk1]]')?.status, 'missing-block');
+        assert.equal(byRaw('[[Alt Name]]')?.status, 'unresolved');
+
+        // Saving TargetNote with alias, heading, and block ID must update cached lookup + re-resolve all incoming links
+        await saveNote(
+          sub,
+          'Dest/TargetNote.md',
+          '---\naliases: [Alt Name]\n---\n# TargetNote\n\n## Deep Section\n\nAnchored line ^blk1\n'
+        );
+        out = await getOutgoingLinks(sub, 'Ref/Linker.md');
+        assert.equal(byRaw('[[TargetNote#Deep Section]]')?.status, 'resolved');
+        assert.equal(byRaw('[[TargetNote#^blk1]]')?.status, 'resolved');
+        assert.equal(byRaw('[[Alt Name]]')?.status, 'resolved');
+        assert.equal(byRaw('[[Alt Name]]')?.resolvedPath, 'Dest/TargetNote.md');
+
+        const bl = await getBacklinks(sub, 'Dest/TargetNote.md');
+        assert.equal(bl.backlinks.length, 5, 'All 5 incoming links must appear in backlinks');
+
+        // Moving Dest/TargetNote.md -> Archive/MovedTarget.md uses incremental applyMoveIndexUpdate
+        await moveNoteOrFolder(sub, 'Dest/TargetNote.md', 'Archive/MovedTarget.md');
+        const movedBl = await getBacklinks(sub, 'Archive/MovedTarget.md');
+        assert.equal(movedBl.backlinks.length, 5, 'All 5 backlinks must follow incremental move update');
+        const oldBl = await getBacklinks(sub, 'Dest/TargetNote.md');
+        assert.equal(oldBl.backlinks.length, 0, 'Old path must have 0 backlinks after move');
+
+        // Trashing Archive/MovedTarget.md uses targeted removeIndexedPaths -> links become unresolved
+        const tr = await trashPath(sub, 'Archive/MovedTarget.md');
+        out = await getOutgoingLinks(sub, 'Ref/Linker.md');
+        assert.ok(out.links.every((l) => l.status === 'unresolved'), 'Trashing target must mark incoming links unresolved');
+
+        // Restoring brings all 5 backlinks back immediately
+        await restoreTrash(sub, tr.trashed.id);
+        const restoredBl = await getBacklinks(sub, 'Archive/MovedTarget.md');
+        assert.equal(restoredBl.backlinks.length, 5, 'Restoring target must re-resolve all 5 backlinks');
+      } finally {
+        closeNoteIndex(sub);
+        await fsp.rm(sub, { recursive: true, force: true }).catch(() => {});
+      }
+    });
   } finally {
     closeNoteIndex(tmpArchive);
     await fsp.rm(tmpArchive, { recursive: true, force: true }).catch(() => {});
