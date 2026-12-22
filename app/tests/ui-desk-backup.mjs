@@ -1,0 +1,33 @@
+// Backup in Settings: a folder is chosen, the first backup is made at once, and when the last one was is always said.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { authenticateContext, createRunner, launchBrowser, startRealServer } from './ui-harness.mjs';
+import { equal, ok } from './helpers/bare.mjs';
+import { saidOf, sizeOf } from '../ui/desk/backup.js';
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'alex-back-')), dir = path.join(root, 'archive'), to = path.join(root, 'kept'); fs.mkdirSync(dir); fs.mkdirSync(to);
+const { check, finish } = createRunner(), browser = await launchBrowser(), server = await startRealServer({ archiveDir: dir, keepArchive: true }), errors = [];
+const zips = () => fs.readdirSync(to).filter((n) => n.endsWith('.zip')), settings = async () => (await (await fetch(server.baseUrl + '/api/backup/settings', { headers: server.headers })).json()).settings;
+try {
+  const c = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }); await authenticateContext(c, server); const p = await c.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message));
+  const open = async () => { await p.goto(`${server.baseUrl}/ui/index.html?theme=mordant&nohint#settings/backup`, { timeout: 45000 }); await p.waitForSelector('.back:not([hidden])'); }, title = () => p.textContent('.back .set-title');
+  await check('days, times and sizes are said plainly', () => {
+    const now = new Date(2026, 2, 5, 9, 0), at = (...d) => new Date(...d).toISOString(); equal([saidOf(at(2026, 2, 5, 0, 5), now), saidOf(at(2026, 2, 4, 23, 59), now), saidOf(at(2026, 1, 3, 14, 20), now), saidOf(at(2025, 11, 31, 8, 0), now)], ['Backed up today, 00:05', 'Backed up yesterday, 23:59', 'Backed up on 3 February, 14:20', 'Backed up on 31 December 2025, 08:00'], 'when'); equal([sizeOf(300), sizeOf(5.04e6), sizeOf(4.2e7), sizeOf(2.5e9)], ['1 KB', '5.0 MB', '42 MB', '2.5 GB'], 'sizes');
+  });
+  await check('the first folder chosen is the first backup, and one every day after', async () => {
+    await open(); equal(await title(), 'No backup yet', 'none'); equal(await p.isVisible('text=Back up now'), false, 'nowhere to put one yet'); await p.click('text=Choose a folder'); await p.fill('.back-path', 'kept'); await p.keyboard.press('Enter'); ok((await p.textContent('.back-say')).includes('whole path'), 'half a path is not used'); equal((await settings()).folder, null, 'nothing kept');
+    await p.fill('.back-path', to); await p.keyboard.press('Enter'); await p.waitForSelector('.back-list li'); ok(/^Backed up today, \d\d:\d\d$/.test(await title()), await title()); equal(zips().length, 1, 'one'); const s = await settings(); equal([s.enabled, s.folder], [true, to], 'every day');
+  });
+  await check('another now, beside the first; and every day turned off by keyboard', async () => {
+    await p.click('text=Back up now'); await p.waitForFunction(() => document.querySelectorAll('.back-list li').length === 2); equal(zips().length, 2, 'two'); await p.focus('.back [role=radio][aria-checked=true]'); await p.keyboard.press('ArrowRight'); await p.waitForSelector('.back [data-on=false][aria-checked=true]'); for (let i = 0; i < 50 && (await settings()).enabled; i++) await p.waitForTimeout(50); equal((await settings()).enabled, false, 'off'); await open(); await p.waitForSelector('.back [data-on=false][aria-checked=true]');
+  });
+  await check('what goes wrong is said, and the last backup is still told', async () => {
+    const was = await title(); await p.route('**/api/backup', (r) => r.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"The disk is full."}' })); await p.click('text=Back up now'); await p.waitForFunction(() => /could not be backed up\. The disk is full/.test(document.querySelector('.back-say').textContent)); equal(await title(), was, 'title'); ok(await p.isEnabled('text=Back up now'), 'again');
+  });
+  await check('in the app the computer’s own window chooses the folder', async () => {
+    const other = path.join(root, 'other'); fs.mkdirSync(other); await p.unroute('**/api/backup'); await p.addInitScript((f) => { window.alexandriaDesktop = { isDesktop: true, chooseFolder: async () => f, onMenuAction: () => () => {}, getState: async () => ({}) }; }, other); await p.reload(); await p.waitForSelector('.back:not([hidden])'); await p.click('.back >> text=Change'); await p.waitForFunction((f) => document.querySelector('.back .set-path').textContent === f && document.querySelectorAll('.back-list li').length === 1, other); equal(fs.readdirSync(other).length, 1, 'a backup there too');
+  });
+  await check('no errors on the page', () => equal(errors, [], 'errors'));
+} finally { await browser.close(); await server.stop(false); fs.rmSync(root, { recursive: true, force: true }); }
+process.exit(finish() ? 1 : 0);

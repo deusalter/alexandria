@@ -1,4 +1,5 @@
 /* Settings: #settings/<part>. Each part is one entry of PARTS and draws itself into the host it is given. */
+import { backup } from '../../desk/backup.js';
 import { A, AGENTS, agentName, api, hasWords, isChapter, openChapter } from '../archive.js';
 import { on } from '../bus.js';
 import { every, keyLabel, run } from '../commands.js';
@@ -118,7 +119,7 @@ function about(host) {
 }
 
 let inNav = false; // the focus was in the list of parts, and stays there
-const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['keys', 'Keys', keys], ['about', 'About', about]];
+const PARTS = [['look', 'Look', look], ['agents', 'Agents', agents], ['archive', 'Archive', archive], ['backup', 'Backup', host => backup(host, { api })], ['keys', 'Keys', keys], ['about', 'About', about]];
 
 export function mount(main, route, ctx) {
   const to = p => { inNav = nav.contains(document.activeElement); ctx.go('#settings/' + p, { replace: true }); };
