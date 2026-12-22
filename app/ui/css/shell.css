@@ -318,10 +318,6 @@ html[data-surface=graph] body.hand-open.hand-slim .graph-bar { padding-right: 29
 .hand-head h2 { font: 400 26px var(--f-display); margin: 0; }
 .hand-head .x { font-size: 12px; color: var(--ink-soft); }
 .hand-intro { font-size: 13px; color: var(--ink-soft); margin: 6px 0 16px; line-height: 1.4; }
-.req { padding: 10px 0; border-top: 1px solid var(--rule); }
-.rq { font-size: 16px; font-style: italic; margin-bottom: 6px; }
-.ra { display: flex; gap: 14px; }
-.ra .ask-a { opacity: 1; font-size: 13px; border-bottom: 1px solid currentColor; }
 .lh { margin: 20px 0 6px; }
 .hlog { list-style: none; padding: 0; margin: 0; }
 .he { padding: 9px 0 9px 12px; border-left: 3px solid var(--p-claude); margin-bottom: 8px; font-size: 13.5px; line-height: 1.4; }
@@ -352,7 +348,7 @@ button { text-transform: inherit; letter-spacing: inherit; }
 .hand-head .hb { display: flex; gap: 12px; }
 .hand-head .slim-btn { font-size: 12px; color: var(--ink-soft); }
 body.hand-slim #hand { width: 272px; padding: 14px 16px 30px; }
-body.hand-slim #hand .reqs, body.hand-slim #hand .hand-intro, body.hand-slim #hand .given, body.hand-slim #hand .he .hr, body.hand-slim #hand .views, body.hand-slim #hand .lh.vh { display: none; }
+body.hand-slim #hand .hand-intro, body.hand-slim #hand .given, body.hand-slim #hand .he .hr, body.hand-slim #hand .views, body.hand-slim #hand .lh.vh { display: none; }
 body.hand-slim #hand .hand-head h2 { font-size: 19px; }
 body.hand-slim .he { font-size: 12.5px; padding: 6px 0 6px 10px; margin-bottom: 4px; }
 body.hand-slim .hand-ctl button { font-size: 12px; padding: 4px 7px; }
