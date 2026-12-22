@@ -2,6 +2,8 @@
 // UI test: walking the five graphs in words by keyboard arrows alone (core 5 / #256).
 // Verifies no iframe Tab trap, single h1, polite #say announcements, arrow walk across
 // nodes -> ties -> link (with why) -> far end -> back, PageDown across hubs, and Esc focus return.
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import {
   authenticateContext,
   createRunner,
@@ -22,7 +24,7 @@ let browser = null;
 try {
   srv = await startRealServer();
   // Two books sharing distinctive words so the real graph builds cross-book `echoes` ties with `why`.
-  await importEpubApi(srv.baseUrl, createSampleEpub({
+  const imp1 = await importEpubApi(srv.baseUrl, createSampleEpub({
     title: 'The Northern Soundings',
     author: 'Clara Fenwick',
     year: '1894',
@@ -34,7 +36,7 @@ try {
       ],
     }],
   }), 'northern-soundings.epub');
-  await importEpubApi(srv.baseUrl, createSampleEpub({
+  const imp2 = await importEpubApi(srv.baseUrl, createSampleEpub({
     title: 'Letters from the Salt Marsh',
     author: 'Thomas Aldridge',
     year: '1908',
@@ -46,6 +48,27 @@ try {
       ],
     }],
   }), 'salt-marsh.epub');
+
+  // Add a real discovery tying paragraph 1 of each chapter so the graph carries a discovery edge (.gc-over).
+  const t1 = imp1.texts[0], t2 = imp2.texts[0];
+  await fs.mkdir(path.join(srv.archiveDir, 'discoveries'), { recursive: true });
+  await fs.writeFile(path.join(srv.archiveDir, 'discoveries', 'd-001.json'), JSON.stringify({
+    id: 'd-001',
+    date: '2026-12-01',
+    agent: 'claude',
+    title: 'Two benchmarks',
+    kind: 'resonance',
+    thesis: 'Both observers anchor their measurements to granite marks cut above the tide.',
+    explanation: 'Each opens with a physical datum cut into coastal rock.',
+    strength: 0.9,
+    status: 'kept',
+    wrongIf: 'If neither text mentions a datum.',
+    nodes: [
+      { ref: `${t1}:1`, start: 0, end: 52, quote: 'Every coast begins with a hydrographer benchmark cut' },
+      { ref: `${t2}:1`, start: 0, end: 54, quote: 'A conscientious hydrographer checks the granite skerries' },
+    ],
+    motifs: [],
+  }, null, 2));
 
   browser = await launchBrowser();
   const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
@@ -96,18 +119,28 @@ try {
     // 2. Walk down to a tie and follow it with ArrowRight (if first node only has `holds`, step into its chapter to find a cross-tie `echoes`)
     let linkFound = false;
     const findCrossTie = async () => {
-      const ties = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside, label: b.getAttribute('aria-label') })));
-      return ties.find(t => !t.inside);
+      const ties = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside, label: b.getAttribute('aria-label') || '' })));
+      return ties.find(t => !t.inside && t.label.startsWith('echoes:'));
     };
     let cross = await findCrossTie();
     if (!cross) {
-      // Step into first contained chapter via ArrowDown -> ArrowRight
-      await page.keyboard.press('ArrowDown');
-      await page.keyboard.press('ArrowRight');
-      await waitForCondition(async () => (await page.locator('.gc h2').textContent()) !== first.title, 'Did not step into contained node');
-      cross = await findCrossTie();
+      // Find a book hub, then step into its chapter where the echoes tie lives
+      for (let h = 0; h < 6 && !cross; h++) {
+        const hasInside = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].findIndex(b => b.dataset.inside));
+        if (hasInside >= 0) {
+          const wasTitle = (await page.locator('.gc h2').textContent())?.trim();
+          for (let s = 0; s <= hasInside; s++) await page.keyboard.press('ArrowDown');
+          await page.keyboard.press('ArrowRight');
+          await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== wasTitle, 'Did not step into contained node');
+          cross = await findCrossTie();
+          if (cross) break;
+        }
+        await page.keyboard.press('PageDown');
+        await page.waitForTimeout(80);
+        cross = await findCrossTie();
+      }
     }
-    ok(cross, 'Expected a cross-tie (echoes) to follow in the real graph');
+    ok(cross, 'Expected an echoes cross-tie to follow in the real graph');
 
     // Focus that cross-tie purely with ArrowDown presses
     for (let step = 0; step <= cross.i; step++) await page.keyboard.press('ArrowDown');
@@ -140,6 +173,7 @@ try {
     ok(linkState.ghostIns === 0, 'Ghost inscription stayed visible over Cloisonne link: ' + linkState.ghostIns);
     ok(linkState.activeCls === 'gc-end', 'Focus not on far end of link: ' + JSON.stringify(linkState));
     ok(linkState.said && linkState.said.includes(linkState.why), 'Link reason not announced in #say: ' + JSON.stringify(linkState));
+    ok(linkState.said.includes('The Northern Soundings') && linkState.said.includes('Letters from the Salt Marsh'), 'Link announcement missing book names: ' + linkState.said);
     if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT });
     linkFound = true;
     ok(linkFound, 'Did not reach link card');
@@ -149,7 +183,17 @@ try {
     await page.keyboard.press('ArrowRight');
     await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() === targetName, `Did not walk to ${targetName}`);
 
-    // ArrowLeft steps cleanly back to the previous node
+    // With a node card open and focus moved outside .gc, ArrowRight focuses its first tie (does not jump hubs)
+    await page.locator('.gfoot-which').focus();
+    await page.keyboard.press('ArrowRight');
+    const afterOutsideRight = await page.evaluate(() => ({
+      title: document.querySelector('.gc h2')?.textContent?.trim(),
+      inTies: !!document.activeElement?.closest?.('.gc-ties'),
+    }));
+    ok(afterOutsideRight.title === targetName && afterOutsideRight.inTies, 'ArrowRight with focus outside card jumped away: ' + JSON.stringify(afterOutsideRight));
+
+    // ArrowLeft from a tie returns to Open, then ArrowLeft steps cleanly back to the previous node
+    await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('ArrowLeft');
     await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== targetName, 'ArrowLeft did not step back');
 
@@ -165,6 +209,53 @@ try {
     ok(afterEsc.tag === 'BUTTON' && afterEsc.cls.includes('gfoot-which'), 'Esc did not restore focus to graph foot button: ' + JSON.stringify(afterEsc));
   });
 
+  await runner.check('Arrow walk works across a discovery tie (.gc-over) without losing the trail', async () => {
+    // Walk from the first book -> its chapter -> its discovery tie (which opens .gc-over and hides .gc)
+    await page.evaluate(() => document.getElementById('main')?.focus());
+    await page.keyboard.press('ArrowDown');
+    await page.waitForSelector('.gc:not([hidden]) h2');
+    // Reach the discovery node "Two benchmarks" via Find or PageDown
+    let foundDisc = false;
+    for (let i = 0; i < 12; i++) {
+      const h2 = (await page.locator('.gc h2').textContent())?.trim();
+      if (h2 === 'Two benchmarks') { foundDisc = true; break; }
+      await page.keyboard.press('PageDown');
+      await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== h2, 'PageDown stuck');
+    }
+    ok(foundDisc, 'Could not reach discovery node "Two benchmarks" via PageDown');
+    // Step into a passage tied to the discovery, then follow the discovery tie between the two passages
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForSelector('.gc-over');
+    // .gc is now hidden while .gc-over is visible: ArrowDown/ArrowUp must stay inside .gc-over
+    await page.keyboard.press('ArrowDown');
+    const inOver = await page.evaluate(() => ({
+      overOpen: !!document.querySelector('.gc-over'),
+      activeInOver: !!document.activeElement?.closest?.('.gc-over'),
+    }));
+    ok(inOver.overOpen && inOver.activeInOver, 'ArrowDown inside discovery overlay escaped or closed it: ' + JSON.stringify(inOver));
+
+    // ArrowLeft on .gc-over steps back cleanly to "Two benchmarks" (closing .gc-over)
+    await page.keyboard.press('ArrowLeft');
+    await waitForCondition(async () => !await page.locator('.gc-over').count() && (await page.locator('.gc h2').textContent())?.trim() === 'Two benchmarks', 'ArrowLeft from .gc-over did not step back to Two benchmarks');
+
+    // Follow the discovery tie again, then ArrowRight crosses to the far end node
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowRight');
+    await page.waitForSelector('.gc-over');
+    await page.keyboard.press('ArrowRight');
+    await waitForCondition(async () => !await page.locator('.gc-over').count() && (await page.locator('.gc:not([hidden]) h2').count()) === 1, 'ArrowRight from .gc-over did not cross to far end');
+    const farTitle = (await page.locator('.gc h2').textContent())?.trim();
+    ok(farTitle && farTitle !== 'Two benchmarks', 'ArrowRight from .gc-over stayed on same node: ' + farTitle);
+
+    // ArrowLeft from the far end still remembers the trail back to "Two benchmarks"
+    await page.keyboard.press('ArrowLeft');
+    await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() === 'Two benchmarks', 'Trail lost after crossing discovery tie');
+
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.gc[hidden]', { state: 'attached' });
+  });
+
   await runner.check('Works across Murmuration and Planet (Mordant night) too', async () => {
     await page.evaluate(() => window.AX.setLight('night'));
     for (const [label, gid] of [['Murmuration', 'murmuration'], ['Planet', 'planet']]) {
@@ -174,29 +265,50 @@ try {
       await page.evaluate(() => document.getElementById('main')?.focus());
       await page.keyboard.press('ArrowDown');
       await page.waitForSelector('.gc:not([hidden]) h2');
-      // Step to a cross-tie link so both ends light up
-      const ties = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside })));
-      let cross = ties.find(t => !t.inside);
-      if (!cross) {
-        const was = (await page.locator('.gc h2').textContent())?.trim();
-        await page.keyboard.press('ArrowDown');
-        await page.keyboard.press('ArrowRight');
-        await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== was, `${label}: did not step into chapter`);
-        const chTies = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside })));
-        cross = chTies.find(t => !t.inside);
+      // Step to an echoes cross-tie link so both ends light up beside .gc
+      const findEcho = () => page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].map((b, i) => ({ i, inside: b.dataset.inside, label: b.getAttribute('aria-label') || '' })).find(t => !t.inside && t.label.startsWith('echoes:')));
+      let cross = await findEcho();
+      for (let h = 0; h < 6 && !cross; h++) {
+        const hasInside = await page.evaluate(() => [...document.querySelectorAll('.gc-ties button')].findIndex(b => b.dataset.inside));
+        if (hasInside >= 0) {
+          const was = (await page.locator('.gc h2').textContent())?.trim();
+          for (let s = 0; s <= hasInside; s++) await page.keyboard.press('ArrowDown');
+          await page.keyboard.press('ArrowRight');
+          await waitForCondition(async () => (await page.locator('.gc h2').textContent())?.trim() !== was, `${label}: did not step into chapter`);
+          cross = await findEcho();
+          if (cross) break;
+        }
+        await page.keyboard.press('PageDown');
+        await page.waitForTimeout(80);
+        cross = await findEcho();
       }
-      ok(cross, `${label}: expected a cross-tie`);
+      ok(cross, `${label}: expected an echoes cross-tie`);
       for (let s = 0; s <= cross.i; s++) await page.keyboard.press('ArrowDown');
       await page.keyboard.press('ArrowRight');
       await page.waitForSelector('.gc .gc-why');
       await page.waitForTimeout(300);
-      const match = await page.evaluate(() => {
+      const check = await page.evaluate((g) => {
         const f = document.querySelector('#graph-host iframe.graph-frame:not([hidden])');
         const litIds = (f?.contentWindow?.graph?.lit?.() || []).map(x => x.id);
         const endIds = [...document.querySelectorAll('.gc-end')].map(e => e.dataset.id);
-        return litIds.length === 2 && endIds.every(id => litIds.includes(id));
-      });
-      ok(match, `${label}: lit ends do not match card ends`);
+        const overlap = [];
+        if (g === 'planet' && f?.contentDocument) {
+          const fr = f.getBoundingClientRect();
+          const cr = document.querySelector('.gc')?.getBoundingClientRect();
+          if (cr) {
+            for (const lb of f.contentDocument.querySelectorAll('#labels .lb.focus')) {
+              const st = f.contentWindow.getComputedStyle(lb);
+              if (st.visibility === 'hidden' || parseFloat(st.opacity) < 0.05) continue;
+              const r = lb.getBoundingClientRect();
+              const L = fr.left + r.left, R = fr.left + r.right, T = fr.top + r.top, B = fr.top + r.bottom;
+              if (L < cr.right && R > cr.left && T < cr.bottom && B > cr.top) overlap.push({ text: lb.textContent.trim(), R, cardLeft: cr.left });
+            }
+          }
+        }
+        return { match: litIds.length === 2 && endIds.every(id => litIds.includes(id)), overlap };
+      }, gid);
+      ok(check.match, `${label}: lit ends do not match card ends`);
+      ok(check.overlap.length === 0, `${label}: focus label runs under .gc card: ${JSON.stringify(check.overlap)}`);
       if (process.env.SHOT) await page.screenshot({ path: process.env.SHOT.replace(/\.png$/, `-${gid}-night.png`) });
       await page.keyboard.press('Escape');
       await page.waitForSelector('.gc[hidden]', { state: 'attached' });

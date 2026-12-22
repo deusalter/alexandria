@@ -104,12 +104,16 @@ export function graphCard(stage, tell, opts = {}) {
     trail = [];
     return visitNode(hubs[next].id, { record: false, key: true });
   };
-  const focusables = () => [...card.querySelectorAll('button:not([disabled]), a[href]')].filter(el => el.getClientRects().length);
+  const surface = () => (!card.hidden ? card : over);
+  const focusables = () => {
+    const box = surface();
+    return box ? [...box.querySelectorAll('button:not([disabled]), a[href]')].filter(el => el.getClientRects().length) : [];
+  };
 
   /* parts, and what Enter does next if you are not somewhere else, as in the drawing or in Ask. */
   const show = (parts, next) => {
     const ae = document.activeElement;
-    const here = walking || !ae || ae === document.body || ae.id === 'main' || card.contains(ae) || ae.closest?.('.gfoot') != null;
+    const here = walking || !ae || ae === document.body || ae.id === 'main' || card.contains(ae) || (over && over.contains(ae)) || ae.closest?.('.gfoot') != null;
     walking = false;
     if (over) over.remove();
     over = null;
@@ -178,7 +182,8 @@ export function graphCard(stage, tell, opts = {}) {
   function stepKey(key) {
     if (key === 'PageDown') return stepHub(1);
     if (key === 'PageUp') return stepHub(-1);
-    if (card.hidden || !cur) {
+    const box = surface();
+    if (!box || !cur) {
       if (key === 'ArrowDown' || key === 'ArrowRight') return stepHub(1);
       if (key === 'ArrowUp' || key === 'ArrowLeft') return stepHub(-1);
       return false;
@@ -202,25 +207,30 @@ export function graphCard(stage, tell, opts = {}) {
           return true;
         }
         const firstTie = card.querySelector('.gc-ties button');
-        if (firstTie && ae && ae.classList.contains('main')) {
+        if (firstTie) {
           firstTie.focus();
           firstTie.scrollIntoView({ block: 'nearest' });
+          return true;
+        }
+        if (items.length && idx < 0) {
+          items[0].focus();
           return true;
         }
         return stepHub(1);
       }
       if (cur.type === 'link') {
-        const endBtn = (ae && ae.closest?.('.gc-end')) || card.querySelector('.gc-why + .gc-end');
+        const endBtn = ae && ae.closest?.('.gc-end');
         if (endBtn) {
           endBtn.click();
           return true;
         }
+        if (cur.to) return visitNode(cur.to, { record: false, key: true });
       }
       return false;
     }
     if (key === 'ArrowLeft') {
       if (cur.type === 'link') {
-        const prev = trail.pop() || from;
+        const prev = trail.pop() || cur.from || from;
         if (prev) return visitNode(prev, { record: false, key: true });
       }
       if (cur.type === 'node') {
@@ -273,16 +283,20 @@ export function graphCard(stage, tell, opts = {}) {
       const found = l.discovery && (A.discoveries || []).find(d => d.id === l.discovery);
       card.style.setProperty('--cloth', 'transparent');
       const [top, foot] = l.target.id === from ? [l.target, l.source] : [l.source, l.target];
-      cur = { type: 'link', link: l, from: top.id };
+      cur = { type: 'link', link: l, from: top.id, to: foot.id };
       const why = h(
         'div',
         { class: 'gc-why', 'data-tie': l.kind, 'data-agent': AGENTS.includes(l.by) ? l.by : null },
         said(l.why || TIE[l.kind] || l.kind, l.by, l.kind),
       );
       show([end(top), why, end(foot)], '.gc-why + .gc-end');
+      const endName = n => {
+        const [book, title] = split(n);
+        return book ? `${title} (${book})` : title;
+      };
       const who = AGENTS.includes(l.by) ? agentName(l.by) + ': ' : '';
       const reason = l.why ? ` ${who}${l.why}` : '';
-      announce(`${split(top)[1]} ${TIE[l.kind] || l.kind} ${split(foot)[1]}.${reason}`);
+      announce(`${endName(top)} ${TIE[l.kind] || l.kind} ${endName(foot)}.${reason}`);
       if (!found) return;
       // Its two pages may have to be brought first; meanwhile the card says why.
       readFor(found.nodes).then(() => {
