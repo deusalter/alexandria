@@ -41,10 +41,12 @@ function isA(dict, key, kinds, today = false) {
 }
 
 /**
- * The words the packed table says this is a form of, without what the transcription's broken lines put there: a form
- * is never just the opening of its own word ("dog" is not "dogtooth"), and "can" is no longer "began".
+ * The words the packed table says this is a form of, without what the transcription's broken lines put there. Those
+ * name a word that runs on well past the form ("dog", "dogtooth"); a letter or two more is a real form ("hid",
+ * "hide"). And "can" is no longer "began".
  */
-const formsOf = (dict, word) => (dict.find('forms', word) || []).filter((of) => !of.startsWith(word) && !(word === 'can' && of === 'begin'));
+const formsOf = (dict, word) => (dict.find('forms', word) || [])
+  .filter((of) => !(of.startsWith(word) && of.length - word.length > 2) && !(word === 'can' && of === 'begin'));
 
 /** The keys to answer for a word: the word itself where it is kept, then the words it is a form of. */
 function keysFor(dict, asked) {

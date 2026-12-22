@@ -213,6 +213,41 @@ try {
     assert.deepEqual([body.language.name, body.dictionary, body.found], ['German', false, false]);
   });
 
+  await check('a Greek file that cannot be read does not hide the ancient one, and an elision may be a koronis', async () => {
+    await fs.mkdir(path.join(dictionaries, 'el'), { recursive: true });
+    await fs.writeFile(path.join(dictionaries, 'el', 'bad.ifo'), 'hello\n');
+    const { entries, covered, skipped } = await look('ψυχή', 'el', 'grc');
+    assert.deepEqual([covered, entries[0]?.source], [true, 'liddell dictionary']);
+    assert.ok(skipped.some((s) => s.file === 'el/bad.ifo'));
+    assert.equal(keyOf('ἀλλ\u1fbd', 'grc'), keyOf('ἀλλ’', 'grc'));
+    await fs.rm(path.join(dictionaries, 'el'), { recursive: true });
+  });
+
+  await check('one bad entry leaves the good ones, a file in another encoding is named, spaces are not shown', async () => {
+    const es = path.join(dictionaries, 'es');
+    await stardict(es, 'half', [['os1', 'good'], ['os2', 'x']]);
+    const idx = await fs.readFile(path.join(es, 'half.idx'));
+    idx.writeUInt32BE(9999, idx.length - 8); // the second entry's place, past the end of the text
+    await fs.writeFile(path.join(es, 'half.idx'), idx);
+    await fs.writeFile(path.join(es, 'spaced.tsv'), ' perro \tdog\n');
+    await fs.writeFile(path.join(es, 'latin1.tsv'), Buffer.from('a\u00f1o\tyear\n', 'latin1'));
+    await fs.writeFile(path.join(es, 'wide.tsv'), Buffer.from('luz\tlight\n', 'utf16le'));
+    const { entries, skipped } = await look('os', 'es');
+    assert.deepEqual(entries.map((e) => e.texts[0]), ['good']);
+    assert.deepEqual(skipped.filter((s) => s.file.startsWith('es/')).map((s) => s.file).sort(), ['es/half.ifo', 'es/latin1.tsv', 'es/wide.tsv']);
+    assert.equal((await look('perro', 'es')).entries[0].word, 'perro');
+    await fs.rm(es, { recursive: true });
+  });
+
+  await check('past two hundred files the rest are said to be left out', async () => {
+    const nl = path.join(dictionaries, 'nl');
+    await fs.mkdir(nl, { recursive: true });
+    await Promise.all(Array.from({ length: 230 }, (_, i) => fs.writeFile(path.join(nl, `${String(i).padStart(3, '0')}.tsv`), 'wa\twhat\n')));
+    const { skipped } = await look('wa', 'nl');
+    assert.equal(skipped.filter((s) => /Only the first 200/.test(s.reason)).length, 1);
+    await fs.rm(nl, { recursive: true });
+  });
+
   await check('the list names your dictionaries and what was left out', async () => {
     const body = await get('list');
     const yours = body.dictionaries.filter((d) => !d.builtIn);

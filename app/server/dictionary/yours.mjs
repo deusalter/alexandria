@@ -40,8 +40,8 @@ async function found(archiveDir, languageOf) {
       } else if (entry.isSymbolicLink()) {
         skipped.push({ file: at, reason: 'It is a link to somewhere else. Put the file itself here.' });
       } else if (kind) {
-        seen++;
-        if (code) dictionaries.push({ file, at, kind, language: code });
+        if (++seen > MOST.files) skipped.push({ file: at, reason: `Only the first ${MOST.files} dictionaries are read. This one and any after it are left out.` });
+        else if (code) dictionaries.push({ file, at, kind, language: code });
         else skipped.push({ file: at, reason: 'Put it in a folder named for its language, such as dictionaries/la.' });
       }
     }
@@ -102,24 +102,30 @@ export function releaseYours() {
 }
 
 /**
- * The word in your dictionaries for the language `codes` names, the first of them you have any for. `covered` is
- * false when you have none; `skipped` names the files of yours that could not be read.
+ * The word in your dictionaries for the language `codes` names, the first of them you have one that opens.
+ * `covered` is false when you have none; `skipped` names the files of yours that could not be read.
  */
 export async function lookupYours(archiveDir, codes, word, languageOf) {
   const all = await found(archiveDir, languageOf);
-  const code = codes.find((c) => all.dictionaries.some((d) => d.language === c));
   const skipped = [...all.skipped];
   const entries = [];
-  let covered = false;
-  for (const dictionary of all.dictionaries.filter((d) => d.language === code)) {
+  let covered = null; // the language whose dictionaries are answering
+  const asked = codes.flatMap((code) => all.dictionaries.filter((d) => d.language === code));
+  for (const dictionary of asked) {
+    const code = dictionary.language;
+    if (covered && code !== covered) break;
     try {
       const { book, words, forms } = await loaded(dictionary);
-      covered = true;
+      covered = code;
       const key = keyOf(word, code);
       const numbers = (map) => [map.get(key) ?? []].flat();
       const direct = numbers(words);
       const through = numbers(forms).filter((n) => !direct.includes(n));
-      const read = await Promise.all([...direct, ...through].slice(0, MOST.entries).map(async (n) => ({ n, ...await book.entry(n) })));
+      // An entry that cannot be read does not take the others with it.
+      const tried = await Promise.allSettled([...direct, ...through].slice(0, MOST.entries).map(async (n) => ({ n, ...await book.entry(n) })));
+      const failed = tried.find((t) => t.status === 'rejected');
+      if (failed) skipped.push({ file: dictionary.at, reason: reason(failed.reason) });
+      const read = tried.filter((t) => t.status === 'fulfilled').map((t) => t.value);
       // Spelled as you asked, accents and all, comes first.
       const exact = (e) => Number(e.word.normalize('NFC').toLowerCase() === word.normalize('NFC').toLowerCase());
       for (const { n, word: headword, text } of read.sort((a, b) => exact(b) - exact(a))) {
@@ -130,7 +136,7 @@ export async function lookupYours(archiveDir, codes, word, languageOf) {
       skipped.push({ file: dictionary.at, reason: reason(err) });
     }
   }
-  return { entries, covered, skipped };
+  return { entries, covered: Boolean(covered), skipped };
 }
 
 /** Every dictionary of yours, opened to see that it can be, and what was left out. */

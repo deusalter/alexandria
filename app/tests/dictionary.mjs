@@ -92,7 +92,7 @@ await check('old verb forms, endings and the table’s broken lines do not lead 
   for (const [word, wrong] of [['canst', 'cane'], ['hadst', 'hade'], ['cares', 'car'], ['hopes', 'hop'], ['can', 'begin'], ['dog', 'dogtooth'], ['well', 'welldrain']]) {
     assert.ok(!answered(word).includes('>' + wrong), word + ' gave ' + wrong);
   }
-  for (const [word, of] of [['glasses', 'glass'], ['goes', 'go'], ['churches', 'church'], ['cares', 'care'], ['hopes', 'hope']]) assert.ok(answered(word).includes('>' + of), word);
+  for (const [word, of] of [['hid', 'hide'], ['slid', 'slide'], ['bit', 'bite'], ['protozoa', 'protozoan'], ['glasses', 'glass'], ['goes', 'go'], ['churches', 'church'], ['cares', 'care'], ['hopes', 'hope']]) assert.ok(answered(word).includes('>' + of), word);
 });
 
 await check('old forms, old spellings and elisions are read', () => {

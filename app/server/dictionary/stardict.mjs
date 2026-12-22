@@ -1,6 +1,7 @@
 // Reads the two dictionary formats a person may put in their archive: StarDict (.ifo, .idx, .dict or .dict.dz, and
 // .syn, the dictionary's own list of other forms) and tab-separated text. Files are only read. Whatever markup an
 // entry carries comes out as plain text: no tags, no links, nothing that loads anything.
+import { isUtf8 } from 'node:buffer';
 import fs from 'node:fs/promises';
 import zlib from 'node:zlib';
 import { Parser } from 'htmlparser2';
@@ -233,6 +234,7 @@ export async function openStardict(ifo, add) {
 export async function openTabbed(file, add) {
   const bytes = await whole(file, [''], LIMITS.text);
   if (!bytes) throw new Unread('It is not there.');
+  if (!isUtf8(bytes) || bytes.includes(0)) throw new Unread('It is not saved as UTF-8. Save it again in that encoding.');
   const lines = [];
   let at = bytes.subarray(0, 3).equals(Buffer.from([0xef, 0xbb, 0xbf])) ? 3 : 0;
   for (let n = 0; at < bytes.length; n++) {
@@ -257,7 +259,7 @@ export async function openTabbed(file, add) {
       const [start, tab, end] = lines[n];
       const meaning = bytes.toString('utf8', tab + 1, Math.min(end, tab + 1 + LIMITS.entry)).replace(/\\([nt\\])/g, (_, c) => escapes[c]);
       return {
-        word: bytes.toString('utf8', start, tab).split('|')[0],
+        word: bytes.toString('utf8', start, tab).split('|')[0].trim(),
         text: tidy(/<\/?[a-z][^<>]*>/i.test(meaning) ? unmarked(meaning, true) : meaning),
       };
     },
