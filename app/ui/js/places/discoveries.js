@@ -531,12 +531,23 @@ function choose(page) {
     canvas.setAttribute('width', all.width);
     canvas.setAttribute('height', all.height);
     canvas.replaceChildren();
+    const below = m.top > left.getBoundingClientRect().bottom; // in a narrow window
     for (const p of [left, right]) {
       const r = p.chosen() && p.chosen().getBoundingClientRect(),
         box = p.getBoundingClientRect(),
         y = r && r.top + r.height / 2;
       if (!r || y < box.top || y > box.bottom) continue;
-      if (p === left) thread(canvas, r.right + 9, y, m.left - 2, m.top + m.height / 2, 'l');
+      if (below)
+        thread(
+          canvas,
+          p === left ? r.right + 9 : r.left - 9,
+          y,
+          m.left + m.width / 2,
+          m.top - 4,
+          p === left ? 'l' : 'r',
+          m.left + m.width / 2,
+        );
+      else if (p === left) thread(canvas, r.right + 9, y, m.left - 2, m.top + m.height / 2, 'l');
       else thread(canvas, r.left - 9, y, m.right + 2, m.top + m.height / 2, 'r');
     }
   };

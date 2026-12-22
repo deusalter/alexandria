@@ -54,11 +54,21 @@ export function pile({ side, label, any, things, on, choose }) {
     now().scrollIntoView({ block: 'nearest' });
     choose(id);
   }
+  // The arrows go through the pile; the first letters of a name go straight to it.
+  let typed = '',
+    last = 0;
   el.addEventListener('keydown', e => {
-    const s = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (!s) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const s = { ArrowDown: 1, ArrowUp: -1 }[e.key],
+      letter = e.key.length === 1 && (e.key !== ' ' || (typed && e.timeStamp - last < 900));
+    if (!s && !letter) return;
     e.preventDefault();
-    take(rows[(rows.findIndex(r => r.id === on) + s + rows.length) % rows.length].id);
+    e.stopPropagation();
+    if (s) return take(rows[(rows.findIndex(r => r.id === on) + s + rows.length) % rows.length].id);
+    typed = (e.timeStamp - last < 900 ? typed : '') + e.key.toLowerCase();
+    last = e.timeStamp;
+    const to = things.find(t => t.name.toLowerCase().startsWith(typed)) || things.find(t => t.name.toLowerCase().includes(' ' + typed));
+    if (to) take(to.id);
   });
   mark();
   return Object.assign(el, {

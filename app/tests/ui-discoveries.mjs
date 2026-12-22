@@ -202,6 +202,12 @@ try {
     await page.click('text=Look between them');
     must(/two different books/.test(await page.textContent('body')), 'one book was looked at against itself');
     await page.locator('.pick').nth(1).getByRole('radio').nth(2).click();
+    await page.waitForFunction(() => document.querySelectorAll('.choosing .threads path').length === 2);
+    const names = await page.locator('.pick').nth(1).getByRole('radio').allInnerTexts();
+    await page.keyboard.type(names[1].slice(0, 3)); // the first letters of a name go to it, and the arrows go on from there
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[1], 'the letters did not go to the book');
+    await page.keyboard.press('ArrowDown');
+    must((await page.locator('.pick').nth(1).locator('.on').innerText()) === names[2], 'the arrow did not go on from it');
     await page.click('text=Look between them');
     await page.waitForSelector('.join .th-title');
     await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 4');

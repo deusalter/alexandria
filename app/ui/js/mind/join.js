@@ -174,10 +174,12 @@ export function settleLeaf(el, height = HEIGHT) {
   view.style.clipPath = `inset(${top - v.top}px -20px ${v.bottom - foot}px -20px)`;
 }
 
-/** A dotted thread with its knot at x1, y1. Coordinates are the window's. */
-export function thread(canvas, x1, y1, x2, y2, side) {
-  const o = rect(canvas.parentElement),
-    m = (x1 + x2) / 2 - o.left;
+/** A dotted thread with its knot at x1, y1. Coordinates are the window's. It bends by way of cx: half-way, if nothing is said. */
+export function thread(canvas, x1, y1, x2, y2, side, cx = (x1 + x2) / 2) {
+  const box = canvas.parentElement,
+    at = rect(box),
+    o = { left: at.left, top: at.top - box.scrollTop },
+    m = cx - o.left;
   const g = svg('g', { class: side });
   g.append(
     svg('path', { d: `M${x1 - o.left},${y1 - o.top} C${m},${y1 - o.top} ${m},${y2 - o.top} ${x2 - o.left},${y2 - o.top}` }),
@@ -266,8 +268,14 @@ export function join(d, { below = [], arriving = false } = {}) {
       z = nearest(right.words, false),
       ya = a.top + a.height / 2,
       yz = z.top + z.height / 2;
-    thread(canvas, a.right + 9, ya, b.left, within(ya), 'l');
-    thread(canvas, z.left - 9, yz, b.right, within(yz), 'r');
+    if (rect(left).bottom <= b.top) {
+      // A narrow window: the leaves lie above and below the thought, and the threads go round by the margins.
+      thread(canvas, a.right + 9, ya, b.right, (b.top + b.bottom) / 2, 'l', all.right + 6);
+      thread(canvas, z.left - 9, yz, b.left, (b.top + b.bottom) / 2, 'r', all.left - 6);
+    } else {
+      thread(canvas, a.right + 9, ya, b.left, within(ya), 'l');
+      thread(canvas, z.left - 9, yz, b.right, within(yz), 'r');
+    }
     if (arriving && matchMedia('(prefers-reduced-motion: reduce)').matches) arriving = false;
     if (arriving) {
       arriving = false;
