@@ -14,7 +14,7 @@ export function makeContents(o) {
   const list = h('div', { class: 'pp-list', id: 'desk-list', role: 'listbox', tabindex: '0', 'aria-label': 'Parts, chapters and scenes' }), gap = h('div', { class: 'pp-gap', hidden: true });
   const name = field('pp-name', 'Name', { onchange: () => { const r = rows[on]; if (r && !r.scene) view.dispatch(rename(st(), r.i, name.value)); } }), about = h('textarea', { class: 'pp-about', rows: '3', 'aria-label': 'What happens in it', placeholder: 'What happens in it', onchange: () => { const r = rows[on]; if (r?.s.kind === 'chapter') { draft.tell(r.s.n, { summary: about.value.trim() }); later(); } } });
   const long = h('span'), chapterGoal = goal('Words you want in this chapter', () => draft.more.get(rows[on]?.s.n)?.target, (n) => { draft.tell(rows[on].s.n, { target: n }); later(); });
-  const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word), off = button('Remove', () => take(), 'Delete'), runOn = button('Join', () => { const r = rows[on], t = r && joinUp(st(), r.i); if (!t) return; const before = 'c' + section(st(), r.i - 1).n; view.dispatch({ ...t, scrollIntoView: false }); draw(before); o.say('Joined to the one before.', { word: 'Undo', fn: () => { o.undo(); if (open) draw(r.key); } }); }, 'Join to the chapter before');
+  const button = (word, fn, key) => h('button', { type: 'button', title: key || null, onclick: fn }, word), off = button('Remove', () => take(), 'Delete'), runOn = button('Join', () => { const r = rows[on], t = r && joinUp(st(), r.i); if (!t) return; const before = 'c' + section(st(), r.i - 1).n; view.dispatch({ ...t, scrollIntoView: false }); draw(before); o.say('Joined to the one before.', { word: 'Undo', fn: () => undone(r.key) }); }, 'Join to the chapter before');
   const card = h('div', { class: 'pp-card' }, name, about, h('div', { class: 'pp-acts' }, h('span', { class: 'pp-long' }, long, ' of ', chapterGoal), runOn, off));
   const foot = h('div', { class: 'pp-foot' }, button(o.essay ? 'New section' : 'New chapter', () => fresh('chapter'), 'Insert'), button('New part', () => fresh('part')), h('a', { href: '#studio/new', class: 'pp-all' }, 'Manuscripts'));
   const el = h('aside', { class: 'page-panel even desk-panel', 'aria-label': 'Contents', hidden: true }, top, list, card, foot); o.host.append(el); list.append(gap);
@@ -30,11 +30,11 @@ export function makeContents(o) {
     const put = (r, cls, ...kids) => { r.el = h('div', { class: 'pp-row ' + cls, role: 'option', id: 'dk-' + rows.length, 'aria-selected': 'false' }, ...kids); r.el._r = r; rows.push(r); out.push(r.el); };
     for (const s of all) {
       const bare = !s.title.trim(), text = s.title.trim() || o.generic(s.i, state);
-      if (s.kind === 'part') { put({ key: 'p' + s.n, s, i: s.i }, 'part' + (bare ? ' bare' : ''), h('span', { class: 'pp-t' }, text)); continue; }
+      if (s.kind === 'part') { put({ key: 'p' + s.n, s, i: s.i }, 'part' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), h('span', { class: 'pp-t' }, text)); continue; }
       no++; const n = o.words(s), more = draft.more.get(s.n) || {}; put({ key: 'c' + s.n, s, i: s.i }, 'chapter' + (bare ? ' bare' : '') + (s.i === cur ? ' here' : ''), o.essay || bare ? null : h('span', { class: 'pp-n' }, String(no)), h('span', { class: 'pp-t' }, text, more.summary ? h('span', { class: 'pp-what' }, more.summary) : null, rule(n, most, more.target)), h('span', { class: 'pp-w' }, n ? o.num(n) : ''));
       if (s.i === cur) { const l = scenes(state, s); if (l.length > 1) l.forEach((sc, k) => put({ key: 's' + s.n + '.' + k, s, i: s.i, scene: k, pos: sc.from }, 'scene', h('span', { class: 'pp-t' }, first(sc)))); }
     }
-    list.replaceChildren(...out, gap); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.key === 'c' + all[cur]?.n); choose(Math.max(0, at), keep ? 'nearest' : null); sums();
+    list.replaceChildren(...out, gap); let at = rows.findIndex((r) => r.key === key); if (at < 0) at = rows.findIndex((r) => r.i === cur && r.scene == null); choose(Math.max(0, at), keep ? 'nearest' : null); sums();
   }
   function sums() { count.textContent = o.num(o.total()) + ' words'; day.textContent = o.num(Math.max(0, o.today())); for (const g of [bookGoal, dayGoal, chapterGoal]) g.sync(); if (document.activeElement !== title) title.value = o.meta().title; }
   function choose(i, into = 'nearest') {
@@ -58,9 +58,11 @@ export function makeContents(o) {
     const r = rows[on], state = st(), l = state.field(places); let after = r ? r.i : l.length - 1; if (kind === 'chapter' && r?.s.kind === 'part') after += reach(state, r.i) - 1; if (kind === 'part') while (after + 1 < l.length && l[after + 1].kind === 'chapter') after++;
     const n = kind === 'part' ? draft.newPart() : draft.newN(); view.dispatch(add(state, after, kind, n)); draw((kind === 'part' ? 'p' : 'c') + n); see(rows[on]); name.focus();
   }
+  // The word that was pressed goes away with its message: the list has the keys again.
+  const undone = (key) => { o.undo(); if (open) { draw(key); list.focus({ preventScroll: true }); } };
   function take() {
     const r = rows[on]; if (!r || r.scene != null) return; const t = remove(st(), r.i), what = r.s.title.trim() || o.generic(r.i, st()); if (!t) return; view.dispatch(t); rows.splice(on, 1); draw(rows[Math.min(on, rows.length - 1)]?.key); list.focus({ preventScroll: true });
-    o.say(r.s.kind === 'part' ? 'Removed. Its chapters stay.' : `Removed ${what}.`, { word: 'Undo', fn: () => { o.undo(); if (open) draw(r.key); } });
+    o.say(r.s.kind === 'part' ? 'Removed. Its chapters stay.' : `Removed ${what}.`, { word: 'Undo', fn: () => undone(r.key) });
   }
 
   // ---- by keyboard, by mouse ----
@@ -73,6 +75,8 @@ export function makeContents(o) {
     if (d && e.altKey) { done(); if (Math.abs(d) === 1) shift(d); } else if (d) { done(); step(on + d); } else if (k === 'Home' || k === 'End') { done(); step(k === 'Home' ? 0 : rows.length - 1); }
     else if (k === 'Enter') { done(); const r = rows[on]; was = null; close(true); o.go(head(r)); } else if (k === 'Delete') { done(); take(); } else if (k === 'Insert') { done(); fresh('chapter'); } else if (k === 'F2') { done(); if (!card.hidden) name.focus(); }
   });
+  // Pressed twice, it goes there and closes. The first press draws the list anew, so what was pressed is known by its name.
+  let pressed = null, twice = null; list.addEventListener('mousedown', (e) => { twice = e.detail === 2 ? pressed : null; });
   list.addEventListener('pointerdown', (e) => { const r = e.target.closest('.pp-row')?._r; if (!r || e.button) return; list.focus({ preventScroll: true }); drag = { r, y: e.clientY, id: e.pointerId, on: false, to: null }; });
   list.addEventListener('pointermove', (e) => {
     if (!drag) return; if (!drag.on) { if (Math.abs(e.clientY - drag.y) < 5) return; drag.on = true; list.setPointerCapture(drag.id); drag.r.el.classList.add('dragged'); }
@@ -81,12 +85,12 @@ export function makeContents(o) {
     const end = rows.at(-1).el, y = next ? next.el.offsetTop : (drag.r.scene != null ? may.at(-1).el : end).offsetTop + (drag.r.scene != null ? may.at(-1).el : end).offsetHeight; gap.hidden = false; gap.style.top = y + 'px';
   });
   function drop(yes) {
-    const g = drag; drag = null; gap.hidden = true; if (!g) return; g.r.el.classList.remove('dragged'); if (!g.on) { if (yes) { was = null; choose(rows.indexOf(g.r)); see(g.r); draw(g.r.key); } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
+    const g = drag; drag = null; gap.hidden = true; if (!g) return; g.r.el.classList.remove('dragged'); if (!g.on) { if (yes) { const same = twice && rows.find((x) => x.key === twice), r = same || g.r; pressed = r.key; was = null; choose(rows.indexOf(r)); if (same) { close(true); o.go(head(r)); } else { see(r); draw(r.key); } } return; }   // a click goes there; looking around with the arrows can be taken back with Escape
     if (!yes || !g.at) return;
     const state = st(), l = state.field(places); if (g.r.scene != null) { const n = scenes(state, g.r.s).length, to = g.to ? (g.to.scene > g.r.scene ? g.to.scene - 1 : g.to.scene) : n - 1, t = moveScene(state, g.r.s, g.r.scene, to); if (t) { view.dispatch({ ...t, scrollIntoView: false }); draw(`s${g.r.s.n}.${to}`); } return; }
     const t = move(state, g.r.i, g.to ? g.to.i : l.length); if (t) { view.dispatch({ ...t, scrollIntoView: false }); draw(g.r.key); see(rows[on]); }
   }
-  list.addEventListener('pointerup', () => drop(true)); list.addEventListener('pointercancel', () => drop(false)); list.addEventListener('dblclick', (e) => { if (e.target.closest('.pp-row')) { was = null; close(true); view.focus(); } });
+  list.addEventListener('pointerup', () => drop(true)); list.addEventListener('pointercancel', () => drop(false));
   list.addEventListener('focus', () => { gap.hidden = true; });
 
   function resize() { if (open) el.style.width = o.width() + 'px'; }
