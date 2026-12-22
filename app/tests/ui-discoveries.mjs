@@ -223,6 +223,47 @@ try {
     await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 2');
     await page.evaluate(() => window.alexandria.stepBack());
     await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 1');
+    await page.evaluate(() =>
+      window.alexandria.direct([
+        { agent: 'codex', verb: 'list.arrange', target: { surface: 'discovery' }, params: { group: 'kept' }, reason: 'What you kept.' },
+      ]),
+    );
+    await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 2');
+    await page.click('.fd-kinds >> text=New'); // your own choice comes before an agent's
+    await page.waitForFunction(() => document.querySelector('.th-title')?.textContent === 'Thought 1');
+  });
+
+  await runner.check('with nothing new, everything at the foot of the page can be pressed', async () => {
+    items = [make(1, { status: 'kept' })];
+    await at('library');
+    await page.click('#places a[href="#discovery"]');
+    await page.waitForSelector('text=Nothing new');
+    const foot = await page.locator('.fd-foot').boundingBox();
+    must(foot.y + foot.height > 790 && foot.height < 80, `the foot is at ${foot.y}, ${foot.height} high`);
+    await page.click('.fd-look >> text=When you ask');
+    await page.waitForSelector('.mind-menu');
+    await page.keyboard.press('Escape');
+    await page.click('.fd-kinds >> text=Kept');
+    await page.waitForSelector('.ix-row');
+  });
+
+  await runner.check('a book chosen for a look and then thrown away leaves its side open', async () => {
+    await page.click('text=Look now');
+    await page.locator('.pick').nth(0).getByRole('radio').nth(1).click();
+    await page.evaluate(() => {
+      window.gone = ALEXANDRIA.works;
+      const third = { ...gone[1], id: 'w-third', title: 'A third book', short: 'Third' };
+      ALEXANDRIA.works = [gone[1], third];
+      location.hash = '#library';
+    });
+    await page.waitForSelector('.finds', { state: 'detached' });
+    await page.evaluate(() => (location.hash = '#discovery/look'));
+    await page.waitForSelector('.pick');
+    must((await page.locator('.pick').nth(0).locator('.on').textContent()) === 'Any book', 'the side is not open');
+    await page.evaluate(() => (ALEXANDRIA.works = window.gone));
+    items = [make(1), make(2, { status: 'kept' })];
+    await at('discovery');
+    await page.waitForSelector('.join');
   });
 
   await runner.check('a page that cannot be read is asked for once, and the words still stand', async () => {
