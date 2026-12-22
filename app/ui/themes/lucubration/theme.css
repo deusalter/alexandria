@@ -326,6 +326,7 @@ html[data-theme=lucubration][data-light=day] .luc-well {
     0 0 22px 10px var(--leaf),
     0 12px 40px rgba(31, 29, 26, .08);
 }
+html[data-theme=lucubration] .luc-well.runs-on { top: 0; bottom: -1px; clip-path: inset(0 -170px); }
 /* Outer-margin vertical flame-wick rail tracking reading progress & mark ages */
 html[data-theme=lucubration] .luc-wick {
   position: fixed;
