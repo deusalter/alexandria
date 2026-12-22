@@ -24,6 +24,7 @@ async function paint(what, then = () => {}) {
   const c = await make(what);
   if (!c) return;
   last = c.id;
+  if (what.wish === wish.trim()) wish = ''; // it has been granted
   if (place) then(c, await place.show(c));
   else
     toast(`${agentName(c.agent)} has painted “${c.title}” of your graph.`, 9000, {
@@ -249,7 +250,7 @@ export function picturesPlace(main, graph) {
     ];
     function start(agent) {
       forgive();
-      paint({ agent, graph, wish: wish.trim() }, () => (wish = ''));
+      paint({ agent, graph, wish: wish.trim() });
     }
     function draw_() {
       const m = making && !making.failed ? making : null;
@@ -279,6 +280,7 @@ export function picturesPlace(main, graph) {
         return;
       }
       delete who.dataset.doing;
+      if (line !== document.activeElement) line.value = wish;
       washes.replaceChildren();
       draft.hidden = true;
       acts.replaceChildren(
