@@ -280,7 +280,7 @@ export const UI_SELECTORS = {
 
   // Elements whose class names may lose the live- prefix or change mk-her -> mk-you
   emptyState: '.live-empty, [data-empty], .empty-state',
-  fileInput: 'input[type="file"][accept*="epub"], .live-import-input',
+  fileInput: 'input[type="file"][accept*="epub"]',
   humanMark: '.mk-her, .mk-you',
   chapNav: 'nav[aria-label="Chapters"], .live-chap-nav',
   editor: 'textarea[aria-label="Chapter text"], .live-editor',
