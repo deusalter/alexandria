@@ -225,7 +225,7 @@ try {
       await r.continue();
     });
     await page.click('.sheet-end');
-    const sent = page.waitForRequest(r => r.method() === 'PUT');
+    const sent = page.waitForRequest(r => r.method() === 'PUT' && r.url().endsWith('/api/notes/file'));
     await page.keyboard.type('Peas.');
     await sent;
     await page.keyboard.type(' Leeks.');
