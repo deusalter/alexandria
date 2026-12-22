@@ -2,7 +2,7 @@
    One colour, chinagraph red, and it belongs to your decisions. */
 html[data-theme=zwischenraum] {
   --ground: #0e0e0d; --ground-2: #060606; --leaf: #ebe5d6; --ink: #1e1c19; --ink-soft: #54514b; --rule: #2e2d2a; --accent: #c9432a;
-  --ground-ink: #d8d5cb; --ground-soft: #98958d;
+  --ground-ink: #d8d5cb; --ground-soft: #98958d; --ground-you: #d6cdbb;
   --ink-you: #2a2622; --p-you: #a62d18; --p-book: #1e1c19; --p-correspondent: #465059;
   --p-claude: #c2b8d4; --p-codex: #9fc6d6; --p-antigravity: #e0cb92;
   --g-claude: #0d0e13; --g-codex: #081012; --g-antigravity: #120f09; --on-agent: #e4e0ec;
@@ -33,6 +33,9 @@ html[data-theme=zwischenraum] .modes a, html[data-theme=zwischenraum] .agent-swi
 html[data-theme=zwischenraum] .modes a.on, html[data-theme=zwischenraum] .agent-switch a.on,
 html[data-theme=zwischenraum] .modes a:hover, html[data-theme=zwischenraum] .agent-switch a:hover { opacity: 1; }
 
+/* Search lies on the dark ground by day too: your words are light on it. */
+html[data-theme=zwischenraum] #finder { --ink-you: #d6cdbb; }
+
 /* panels, menus, Help, Hand, Go to, Stamp — warm buff card by day, darkroom plate by night */
 html[data-theme=zwischenraum] .menu,
 html[data-theme=zwischenraum] #hand {
@@ -41,7 +44,7 @@ html[data-theme=zwischenraum] #hand {
   color: var(--ink);
 }
 html[data-theme=zwischenraum] #hand .label { font-size: 11.5px; }
-html[data-theme=zwischenraum] :is(#hand, .gc, .gc-over .thought) .mk-name[data-agent] { color: #1e1c19; }
+html[data-theme=zwischenraum] :is(#hand, .gc, .gc-over .thought, .dl-dock :is(.dl-who, .dl-foot)) .mk-name[data-agent] { color: #1e1c19; }
 html[data-theme=zwischenraum] #hand .he .hr { border: 0 !important; box-shadow: none !important; }
 html[data-theme=zwischenraum] #hand .he .hw { color: var(--red-light); }
 html[data-theme=zwischenraum] #toast { background: #ebe5d6; color: #1e1c19; font-family: "Special Elite"; }
@@ -52,9 +55,9 @@ html[data-theme=zwischenraum][data-light=night] #hand {
   --ink: #d4cdc0; --ink-soft: #a39e92; --soft: #a39e92; --ink-you: #dfd7c6; --p-book: #d4cdc0; --rule: #34322e;
   color: var(--ink);
 }
-html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought) .mk-name[data-agent=claude] { color: var(--p-claude); }
-html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought) .mk-name[data-agent=codex] { color: var(--p-codex); }
-html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought) .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
+html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought, .dl-dock :is(.dl-who, .dl-foot)) .mk-name[data-agent=claude] { color: var(--p-claude); }
+html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought, .dl-dock :is(.dl-who, .dl-foot)) .mk-name[data-agent=codex] { color: var(--p-codex); }
+html[data-theme=zwischenraum][data-light=night] :is(#hand, .gc, .gc-over .thought, .dl-dock :is(.dl-who, .dl-foot)) .mk-name[data-agent=antigravity] { color: var(--p-antigravity); }
 html[data-theme=zwischenraum][data-light=night] #hand .he .hw { color: var(--red-dark); }
 html[data-theme=zwischenraum][data-light=night] #toast { background: #262420; color: #e2dcd0; border: 1px solid #46433d; }
 
@@ -93,6 +96,7 @@ html[data-theme=zwischenraum] .mk-agent {
   border: 1px solid #353430;
 }
 html[data-theme=zwischenraum] .mk-agent:not(.margin > *) { position: relative; }
+html[data-theme=zwischenraum] .margin.left > .dlg { box-sizing: border-box; padding-right: calc(16 * var(--u)); } /* clear of the page's edge */
 html[data-theme=zwischenraum] .mk-agent::before {
   content: ""; position: absolute; left: 0; right: 0; top: 0; height: 11px;
   background-repeat: no-repeat, no-repeat;

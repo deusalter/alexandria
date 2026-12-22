@@ -5,6 +5,8 @@ import { h } from './dom.js';
 import { openMenu } from './menu.js';
 import { PLACES, hrefFor } from './router.js';
 
+export const count = (n, one, many = one + 's') => n.toLocaleString() + ' ' + (n === 1 ? one : many);
+
 let toastTimer = null;
 /** A short message at the foot of the window. action: { label, run }, one thing to do about it. */
 export function toast(msg, ms = 2600, action = null) {
